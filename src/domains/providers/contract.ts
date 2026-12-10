@@ -4,6 +4,7 @@ import type { ModelRunInfo, ModelTier } from "../../core/model-tier.js";
 import type { OAuthLoginCallbacks } from "../../engine/oauth.js";
 import type { AuthOperationOptions } from "../../engine/types.js";
 import type { AuthCredential, AuthResolution, AuthStatus } from "./auth/index.js";
+import type { RoutePlan } from "./route-defaults.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import type { ConnectionDescriptor, CopilotModelContextWindows } from "./types/connection-descriptor.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
@@ -57,6 +58,8 @@ export interface ConnectionStatus {
 	probeCapabilities?: Partial<CapabilityFlags> | null;
 	/** Probe-only capabilities keyed by wire model id for selected-model resolution. */
 	probeModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>> | null;
+	/** Canonical upstream endpoint identity per wire model id for gateway runtimes like LiteLLM. */
+	discoveredModelEndpoints?: Readonly<Record<string, string>> | null;
 	/** Probe-only per-model context windows by tier, when a runtime lists context tiers (e.g. copilot-sdk). */
 	probeModelContextWindows?: Readonly<CopilotModelContextWindows> | null;
 	/** Wire model id the probe-only capabilities were read from, when known. */
@@ -226,4 +229,11 @@ export interface ProvidersContract {
 	 * and prompt_submit hooks, which run before a turn exists, receive it.
 	 */
 	chatModel?(): ModelRunInfo | null;
+
+	/**
+	 * The session's computed default route plan (defaults table with reasons, metered proposals, unrouted roles and
+	 * inventory). Held for the session from boot; pass `{ recompute: true }` on an explicit plan request to refresh it
+	 * and update the injected `default` route layer.
+	 */
+	planRoutes?(options?: { recompute?: boolean }): RoutePlan;
 }

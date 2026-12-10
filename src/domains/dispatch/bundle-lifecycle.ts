@@ -30,6 +30,7 @@ import {
 	resolveDispatchAdmissionStage,
 	withStoreGrantBoundaries,
 } from "./admission-scope.js";
+import type { RouteReads } from "./bundle-route.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { operatorContainedYolo } from "./bundle-support.js";
 import type { DispatchLifecycleStage, PeerPromptComposition } from "./bundle-types.js";
@@ -37,7 +38,6 @@ import {
 	connectionToolCapability,
 	enforceCapabilityGate,
 	type ResolvedConnection,
-	readWorkerConnections,
 	resolveDispatchConnection,
 } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
@@ -177,6 +177,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		metadataDeadlineAt: number,
 		signal?: AbortSignal,
 		checkoutRoot?: CheckoutRootLookup,
+		reads?: RouteReads,
 	): Promise<DispatchLifecycleStage> {
 		const recipe = agents.get(req.agentId);
 		if (!recipe) {
@@ -186,8 +187,11 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
 		publishDispatchPathScope(req, pathScope);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
-		const workerConnections = readWorkerConnections(settings);
-		const resolveConnection = () => resolveDispatchConnection(req, recipe, settings, providers, workerConnections);
+		const snapshot = reads?.snapshot ?? rt.core.routeObserver.snapshot();
+		const resolveConnection = () =>
+			resolveDispatchConnection(req, recipe, settings, providers, {
+				measured: { hostId: placement.host.id, samplesFor: snapshot.samplesFor },
+			});
 		// The route the listing serves is the one resolution would pick now, else the named connection.
 		const listingConnectionId = (): string | null => {
 			try {

@@ -26,6 +26,7 @@ import {
 } from "./lessons.js";
 import { annotateRepeatedFailure, rememberFailure } from "./rules.js";
 import {
+	contextAtRisk,
 	type InterventionScope,
 	interventionSettings,
 	NO_EFFECTS,
@@ -43,9 +44,7 @@ import {
 	WORKSPACE_CHANGING_CLASSES,
 } from "./tool-step.js";
 
-const TURN_LOG_LIMIT = 40;
-const TURN_LOG_CALL_MAX_CHARS = 300;
-const TURN_LOG_READ_EXCERPT_CHARS = 240;
+const READ_EXCERPT_CHARS = 240;
 
 export function observeBeforeTool(scope: InterventionScope, input: MiddlewareHookInput): void {
 	const prepared = prepareToolStep(input);
@@ -70,11 +69,11 @@ export function observeAfterTool(
 	const outcome = input.metadata?.resultKind === "error" ? "error" : "ok";
 	scope.toolStep += 1;
 	scope.toolsSinceMemoryStep += 1;
-	scope.toolsSinceLessonPass += 1;
 	const live = interventionSettings(scope);
 	// The model tiers of bank maintenance and correction run only when their surface says `model`; the rules tier below
-	// (failure entries, repeated-failure annotation and reminder) runs either way.
-	if (live.surfaces.bank === "model" && scope.toolsSinceMemoryStep >= live.everyNTools)
+	// (failure entries, repeated-failure annotation and reminder) runs either way. Bank maintenance waits until context
+	// can be lost: restoration after a fold and a reminder citing a fact the model lost are its only consumers.
+	if (live.surfaces.bank === "model" && scope.toolsSinceMemoryStep >= live.everyNTools && contextAtRisk(scope))
 		scope.pendingTriggers.add("interval");
 	if (outcome === "error") {
 		for (const watch of scope.deliveries) {
@@ -116,26 +115,15 @@ export function observeAfterTool(
 		prepared.toolName === ToolNames.Read && outcome === "ok" && typeof input.toolArgs?.path === "string"
 			? repositoryRelativePath(input.toolArgs.path, [root])
 			: null;
-	// A successful read carries a bounded excerpt of what it returned, so the
-	// lesson pass can quote the source a fact came from. The excerpt is also
-	// the only text that read can later vouch for.
-	const readExcerpt = readPath === null ? "" : shortText(redactForMemoryRoute(digest.text), TURN_LOG_READ_EXCERPT_CHARS);
+	// A successful read keeps a bounded excerpt of what it returned: the only text that read can later vouch for when
+	// a source-cited lesson in the bank is reviewed.
+	const readExcerpt = readPath === null ? "" : shortText(redactForMemoryRoute(digest.text), READ_EXCERPT_CHARS);
 	if (readPath !== null) {
 		recordObservedRead(scope.observedReads, readPath, readExcerpt);
 		noteReadEvidence(scope, readPath, readExcerpt, root);
 		recordShownRead(scope, readPath, input.toolResultDetails);
 	}
-	const excerpt =
-		outcome === "error"
-			? ` => ${shortText(redactForMemoryRoute(digest.text), 160)}`
-			: readExcerpt
-				? ` => ${readExcerpt}`
-				: "";
-	scope.turnLog.push(
-		`${scope.toolStep}. ${outcome === "ok" ? "ok" : "FAILED"}: ${shortText(redactForMemoryRoute(command ?? prepared.callDescription), TURN_LOG_CALL_MAX_CHARS)}${excerpt}`,
-	);
 	observeChainSteps(scope, prepared.toolName, input);
-	while (scope.turnLog.length > TURN_LOG_LIMIT) scope.turnLog.shift();
 	scope.trajectory.push(step);
 	if (scope.trajectory.length > live.windowSteps) scope.trajectory.splice(0, scope.trajectory.length - live.windowSteps);
 	if (outcome === "ok" && WORKSPACE_CHANGING_CLASSES.has(String(input.metadata?.actionClass))) {
@@ -174,24 +162,19 @@ export function observeAfterTool(
 /**
  * A gateway chain ran real steps under one outer call. Its settled, admitted
  * children (the canonical receipts every other ledger reader expands) add
- * their own lesson-log lines and evidence: a shell child's exact command when
- * it reported success with exit 0, a read child's excerpt as shown. The
- * outer call keeps its single trajectory step, failure episode and
- * reminder semantics; a failed or blocked child is logged and proves nothing.
+ * their own evidence: a shell child's exact command when it reported success
+ * with exit 0, a read child's excerpt as shown. The outer call keeps its
+ * single trajectory step, failure episode and reminder semantics; a failed or
+ * blocked child proves nothing.
  */
 function observeChainSteps(scope: InterventionScope, toolName: string, input: MiddlewareHookInput): void {
 	const children = gatewayChainReceipts(toolName, { details: input.toolResultDetails });
 	for (const child of children) {
 		const details = isRecord(child.result.details) ? child.result.details : {};
 		const settled = child.admission.outcome === "ok" && child.admission.decision === "allowed" && details.kind === "ok";
-		const label = `${scope.toolStep}.${child.id}`;
 		if (child.capability === ToolNames.Bash && typeof child.args.command === "string") {
 			// The same receipt rule a direct shell call meets.
-			const succeeded = successfulShellReceipt(settled, details);
-			if (succeeded) rememberSucceededCommand(scope, child.args.command, child.args.cwd);
-			scope.turnLog.push(
-				`${label} ${succeeded ? "ok" : "FAILED"}: ${shortText(redactForMemoryRoute(child.args.command), TURN_LOG_CALL_MAX_CHARS)}`,
-			);
+			if (successfulShellReceipt(settled, details)) rememberSucceededCommand(scope, child.args.command, child.args.cwd);
 			continue;
 		}
 		// The same verify rule a direct call meets: the run's own judgement decides, never the chain's wrapper.
@@ -201,14 +184,9 @@ function observeChainSteps(scope: InterventionScope, toolName: string, input: Mi
 			settled && child.capability === ToolNames.Read && typeof child.args.path === "string"
 				? repositoryRelativePath(child.args.path, [workspaceRoot(scope)])
 				: null;
-		const excerpt =
-			path === null ? "" : shortText(redactForMemoryRoute(chainChildText(child.result)), TURN_LOG_READ_EXCERPT_CHARS);
-		if (path !== null) {
-			recordObservedRead(scope.observedReads, path, excerpt);
-			noteReadEvidence(scope, path, excerpt, workspaceRoot(scope));
-		}
-		scope.turnLog.push(
-			`${label} ${settled ? "ok" : "FAILED"}: ${shortText(`${child.capability}${path === null ? "" : ` ${path}`}`, TURN_LOG_CALL_MAX_CHARS)}${excerpt ? ` => ${excerpt}` : ""}`,
-		);
+		if (path === null) continue;
+		const excerpt = shortText(redactForMemoryRoute(chainChildText(child.result)), READ_EXCERPT_CHARS);
+		recordObservedRead(scope.observedReads, path, excerpt);
+		noteReadEvidence(scope, path, excerpt, workspaceRoot(scope));
 	}
 }

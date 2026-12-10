@@ -3,8 +3,6 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import { removeConnectionFromSettings, useConnectionInSettings } from "../../core/config.js";
-import type { ActiveRoutingPosture, ActiveRoutingRole } from "../../core/defaults.js";
-import { ACTIVE_ROUTING_POSTURES, ACTIVE_ROUTING_ROLES } from "../../core/defaults.js";
 import { MAX_FRAME_RATE, MIN_FRAME_RATE } from "../../core/frame-clock.js";
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
 import { settingsChangeKind } from "../../core/settings-change-kind.js";
@@ -15,22 +13,11 @@ import { validateSettings } from "../../core/settings-validate.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { InteropAgentId } from "../../domains/interop/index.js";
 import { delegationEntryForKind, interopAgentKind } from "../../domains/interop/index.js";
-import { thinkingLevelFromChoiceLabel } from "../../domains/providers/index.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "../theme/index.js";
-import {
-	type EditableSettingId,
-	type SettingsCenterItem,
-	SHIPPED_ESCALATION,
-	SITE_OFF_CHOICE,
-} from "./settings-center-model.js";
-import {
-	DELEGATION_ADD_PREFIX,
-	DELEGATION_REMOVE_PREFIX,
-	parseEnumListSetting,
-	parseScopedModelSelection,
-} from "./settings-editors.js";
+import { type EditableSettingId, type SettingsCenterItem, SHIPPED_ESCALATION } from "./settings-center-model.js";
+import { DELEGATION_ADD_PREFIX, DELEGATION_REMOVE_PREFIX, parseScopedModelSelection } from "./settings-editors.js";
 import { formatSettingsValue } from "./settings-presentation.js";
 
 export function formatThreshold(value: number, fallback = "0.8"): string {
@@ -61,7 +48,7 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		id.startsWith("setting.") ||
 		settingControl(settingsPathForRow(id))?.kind === "number" ||
 		id === "fleet.concurrency" ||
-		["chat.modelPicker.favorites", "interface.keybindings", "fleet.adaptiveRouting.agentRoles"].includes(id)
+		["chat.modelPicker.favorites", "interface.keybindings"].includes(id)
 	) {
 		applyControlValue(settings, settingsPathForRow(id), value, settingsRuntimeFacts());
 		return;
@@ -92,14 +79,8 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "integrations.git.commitAuthor":
 			if (value === "auto" || value === "human") settings.integrations.git.commitAuthor = value;
 			return;
-		case "chat.thinkingLevel":
-			settings.chat.thinkingLevel = thinkingLevelFromChoiceLabel(value) ?? settings.chat.thinkingLevel;
-			return;
 		case "context.memory.enabled":
 			if (value === "true" || value === "false") settings.context.memory.enabled = value === "true";
-			return;
-		case "fleet.default.thinkingLevel":
-			settings.fleet.default.thinkingLevel = thinkingLevelFromChoiceLabel(value) ?? settings.fleet.default.thinkingLevel;
 			return;
 		case "fleet.staggerSharedPrefix":
 			if (value === "true" || value === "false") settings.fleet.staggerSharedPrefix = value === "true";
@@ -157,33 +138,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 				.map((entry) => entry.trim())
 				.filter(Boolean);
 			return;
-		case "chat.connection": {
-			const connection = value === "(unset)" || value === "" ? null : value;
-			// Switching connections re-bases the model on the new connection default.
-			if (connection !== settings.chat.connection) {
-				settings.chat.model = connection
-					? (settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null)
-					: null;
-			}
-			settings.chat.connection = connection;
-			return;
-		}
-		case "chat.model":
-			settings.chat.model = value === "(unset)" || value === "" ? null : value;
-			return;
-		case "fleet.default.connection": {
-			const connection = value === "(unset)" || value === "" ? null : value;
-			if (connection !== settings.fleet.default.connection) {
-				settings.fleet.default.model = connection
-					? (settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null)
-					: null;
-			}
-			settings.fleet.default.connection = connection;
-			return;
-		}
-		case "fleet.default.model":
-			settings.fleet.default.model = value === "(unset)" || value === "" ? null : value;
-			return;
 		case "chat.modelPicker.cycleSet":
 			settings.chat.modelPicker.cycleSet =
 				parseScopedModelSelection(value) ??
@@ -198,16 +152,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 				...(settings.fleet.permissions.escalation ?? SHIPPED_ESCALATION),
 				fallback: value,
 			};
-			return;
-		}
-		case "fleet.adaptiveRouting.roles": {
-			const outcome = parseEnumListSetting(value, ACTIVE_ROUTING_ROLES);
-			if ("values" in outcome) settings.fleet.adaptiveRouting.roles = outcome.values as ActiveRoutingRole[];
-			return;
-		}
-		case "fleet.adaptiveRouting.postures": {
-			const outcome = parseEnumListSetting(value, ACTIVE_ROUTING_POSTURES);
-			if ("values" in outcome) settings.fleet.adaptiveRouting.postures = outcome.values as ActiveRoutingPosture[];
 			return;
 		}
 		case "chat.prewarm":
@@ -239,10 +183,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 
 /** Per-entry rows route to the same mutations the `pancode connections` CLI applies. */
 function applyEntrySettingChange(settings: PancodeSettings, id: string, value: string): boolean {
-	if (id === "systemOne.use") {
-		settings.systemOne.use = value === SITE_OFF_CHOICE || value === "" ? null : value;
-		return true;
-	}
 	if (id.startsWith("connections.")) {
 		const connectionId = id.slice("connections.".length);
 		if (value === "use") useConnectionInSettings(settings, connectionId);

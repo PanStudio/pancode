@@ -7,6 +7,7 @@ import type { PancodeSettings } from "../core/config.js";
 import type { OutputStyle } from "../core/defaults.js";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
+import { mainRoute } from "../core/route-layers.js";
 import type { YoloShellState } from "../core/sandbox/main-session.js";
 import type { SandboxOutcome } from "../core/sandbox/status.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
@@ -227,7 +228,7 @@ function findCurrentStatus(
 	statuses: ReadonlyArray<ConnectionStatus>,
 	settings: Readonly<PancodeSettings> | undefined,
 ): ConnectionStatus | null {
-	const connectionId = settings?.chat?.connection ?? null;
+	const connectionId = settings ? (mainRoute(settings)?.connection ?? null) : null;
 	if (!connectionId) return null;
 	return statuses.find((status) => status.connection.id === connectionId) ?? null;
 }
@@ -1014,9 +1015,10 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 	private stats(mode: WelcomeDashboardMode, terminalRows: number | undefined): WelcomeDashboardStats {
 		const settings = this.deps.getSettings?.();
 		const statuses = this.deps.providers.list();
+		const main = settings ? mainRoute(settings) : null;
 		const current = findCurrentStatus(statuses, settings);
-		const connectionLabel = current?.connection.id ?? settings?.chat?.connection ?? null;
-		const modelLabel = settings?.chat?.model ?? current?.connection.defaultModel ?? null;
+		const connectionLabel = current?.connection.id ?? main?.connection ?? null;
+		const modelLabel = main?.model ?? current?.connection.defaultModel ?? null;
 		const workspace = this.deps.getWorkspaceSnapshot?.() ?? null;
 		const cwd = workspace?.cwd ?? process.cwd();
 		const { route, routeReason } = deriveRoute(current, connectionLabel, modelLabel);
@@ -1166,8 +1168,9 @@ export function createBootWelcome(
 	submitKeyLabel: string | null,
 	getKeyLabel?: WelcomeDashboardDeps["getKeyLabel"],
 ): Component {
-	const connection = settings.connections.find((entry) => entry.id === settings.chat.connection);
-	const model = settings.chat.model ?? connection?.defaultModel ?? null;
+	const main = mainRoute(settings);
+	const connection = settings.connections.find((entry) => entry.id === main?.connection);
+	const model = main?.model ?? connection?.defaultModel ?? null;
 	const version = readPancodeVersionLabel();
 	const mode = richWelcomeEnabled() ? "launchpad" : "session";
 	const stats: WelcomeDashboardStats = {
@@ -1176,7 +1179,7 @@ export function createBootWelcome(
 		lastSession: "checking",
 		cwd: process.cwd(),
 		workspace: null,
-		connectionLabel: settings.chat.connection ?? null,
+		connectionLabel: main?.connection ?? null,
 		modelLabel: model,
 		// Only the live header, after the connection check, may say no model is connected: the boot frame read the bare
 		// leaves, so a route only the active preset names drew "nothing can run" until the check replaced it.

@@ -151,7 +151,7 @@ Other settings apply at the boundary shown in the inventory. The routing classif
 
 ## Presets
 
-A preset is a named template that maps role slots to routes, so one choice switches every model PanCode uses ([presets.ts](../../src/core/presets.ts)). `presets.use` names the active preset; every other key under `presets` is a preset. Each slot holds a route written `connection/model[:thinking]`, the form `/model` reads, and a preset may also carry an `agents` map that moves an agent to another slot.
+A preset is a named template that maps role slots to routes, so one choice switches every model PanCode uses ([routes.ts](../../src/core/routes.ts)). `presets.use` names the active preset; every other key under `presets` is a preset. Each slot holds a route written `connection/model[:thinking]`, the form `/model` reads, and a preset may also carry an `agents` map that moves an agent to another slot.
 
 ```yaml
 presets:
@@ -225,10 +225,8 @@ This inventory lists compiled defaults and selected optional settings in the ver
 
 | Key | Default | When it applies |
 | --- | --- | --- |
-| `presets.use` | `null` | next session; `/preset <name>` switches the running session only, `--preset <name>` picks one for a launch |
-| `chat.connection` | `null` | next session |
-| `chat.model` | `null` | next session |
-| `chat.thinkingLevel` | `low` | next session |
+| `routes` | `{}` | next turn; per-scope route table mapping roles/groups (`main`, `side`, side roles, `agents`, `agents.fast|balanced|deep`, agent ids, `use`, `task.<job>`) to targets |
+| `routeSets` | `{}` | next turn; named route tables activated via `routes.use`, `/routes use <set>`, or `--routes <set>` |
 | `chat.modelPicker.cycleSet` | `[]` | immediately for this session; next session as the saved default |
 | `chat.modelPicker.favorites` | `[]` | immediately |
 | `chat.modelPicker.recentLimit` | `12` | immediately |
@@ -265,16 +263,9 @@ explains worker route selection.
 
 | Key | Default | When it applies |
 | --- | --- | --- |
-| `fleet.default.connection` | `null` | next dispatch |
-| `fleet.default.model` | `null` | next dispatch |
-| `fleet.default.thinkingLevel` | `off` | next dispatch |
 | `fleet.rosters` | `{}` | next dispatch |
-| `fleet.defaultHost` | `null` | next dispatch |
 | `fleet.hosts` | `[]` | next dispatch |
 | `fleet.hosts[].allowUnsandboxed` | absent (`false`) | next dispatch; user settings only (ignored from project layers); admits native workers on a host whose recorded check found no OS sandbox, with their commands unsandboxed; ignored under `safety.sandbox: required` |
-| `fleet.adaptiveRouting.roles` | `[]` | next dispatch |
-| `fleet.adaptiveRouting.postures` | `[]` | next dispatch |
-| `fleet.adaptiveRouting.agentRoles` | `[]` | next dispatch |
 | `fleet.permissions.mode` | `judge` | next dispatch; `judge` hands a native local worker's ordinary ask to the main session's safety judge at autonomy `default` and runs as `deny` elsewhere; a project layer can only tighten it |
 | `fleet.permissions.escalation.timeoutMs` | `120000` | next dispatch |
 | `fleet.permissions.escalation.fallback` | `deny` | next dispatch |

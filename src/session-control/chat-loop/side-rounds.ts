@@ -51,7 +51,7 @@ export function createChatLoopSideRounds(
 				result = await withEndpointSlot(prepared.runtime, (slot) =>
 					sideQuestionRound({
 						...sideCallJournal(prepared.runtime, "btw", prepared.origin),
-						beforeRequest: sideCallAdmission(prepared.origin, slot, options.signal),
+						beforeRequest: sideCallAdmission(prepared.origin, slot, options.signal, undefined, prepared.runtime.connectionId),
 						admitFlow: () => deps.admitFlow?.(prepared.runtime) ?? null,
 						model: prepared.runtime.agent.state.model,
 						// Read-only: the round appends its own message to this copy, so
@@ -109,7 +109,13 @@ export function createChatLoopSideRounds(
 									runOutOfTurnRound({
 										...sideCallJournal(prepared.runtime, "helper", prepared.origin),
 										purpose: "draft",
-										beforeRequest: sideCallAdmission(prepared.origin, slot, options.signal),
+										beforeRequest: sideCallAdmission(
+											prepared.origin,
+											slot,
+											options.signal,
+											undefined,
+											prepared.runtime.connectionId,
+										),
 										admitFlow: () => deps.admitFlow?.(prepared.runtime) ?? null,
 										model: prepared.runtime.agent.state.model,
 										// One snapshot for every candidate, read-only as the side question's is.
@@ -162,7 +168,7 @@ export function createChatLoopSideRounds(
 				result = await withEndpointSlot(prepared.runtime, (slot) =>
 					runHandoffRound({
 						...sideCallJournal(prepared.runtime, "handoff", prepared.origin),
-						beforeRequest: sideCallAdmission(prepared.origin, slot, options.signal),
+						beforeRequest: sideCallAdmission(prepared.origin, slot, options.signal, undefined, prepared.runtime.connectionId),
 						admitFlow: () => deps.admitFlow?.(prepared.runtime) ?? null,
 						model: prepared.runtime.agent.state.model,
 						// Read-only, exactly as the side-question round treats it.

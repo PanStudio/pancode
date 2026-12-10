@@ -8,6 +8,7 @@
 
 import type { CallObservation } from "../../core/call-failure.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
+import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 
 export interface LlmRequestUsage {
 	/** True only when fields were read directly from provider usage, including explicit zero (#434). */
@@ -42,6 +43,8 @@ export type LlmRequestAdmission = (request: {
 	readonly engine?: string;
 	readonly connectionId: string;
 	readonly model: string;
+	/** Where the resolved route came from, journaled on `call.started`. */
+	readonly route?: CallRouteOrigin;
 	readonly signal: AbortSignal;
 }) => Promise<LlmRequestAccounting>;
 
@@ -61,6 +64,8 @@ export type OneShotPort = (request: {
 	model: string | null;
 	/** The level the round asks; absent asks for off. */
 	thinkingLevel?: ThinkingLevel;
+	/** Where the resolved route came from, journaled on `call.started`. */
+	route?: CallRouteOrigin;
 	system: string;
 	user: string;
 	schema?: object;

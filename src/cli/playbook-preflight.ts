@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
-import type { PresetSlot } from "../core/presets.js";
-import { isPresetSlot, PRESET_SLOTS, presetRoute } from "../core/presets.js";
+import { parseRouteTable } from "../core/routes.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import {
 	loadPlaybook,
@@ -51,28 +50,41 @@ export function playbookAgents(playbook: Playbook): Array<{ id: string; agent: s
 }
 
 /**
- * The one preflight `playbook validate` and `fleet run` share: every step route names a known connection and a slot the
- * active preset routes, and
- * every agent is a known, non-shadow recipe. Returns the first diagnostic, or null. `agentSpec` answers undefined for
- * an unknown agent. `fleet run` adds the checks that need a booted session (scope, budget) after this one.
+ * The one preflight `playbook validate` and `fleet run` share: every step `route` parses cleanly and names a known
+ * connection (or configured `acp:<peer>`), and every agent is a known, non-shadow recipe. Returns the first
+ * diagnostic, or null. `agentSpec` answers undefined for an unknown agent. `fleet run` adds the checks that need a
+ * booted session (scope, budget) after this one.
  */
 export function playbookPreflightDiagnostic(
 	playbook: Playbook,
 	deps: {
-		settings: Pick<Readonly<PancodeSettings>, "connections" | "presets">;
+		settings: Pick<Readonly<PancodeSettings>, "connections" | "routes" | "routeSets"> & {
+			integrations?: Pick<Readonly<PancodeSettings>["integrations"], "externalAgents">;
+		};
 		agentSpec: (id: string) => AgentSpec | null | undefined;
 	},
 ): string | null {
 	const connections = new Set(deps.settings.connections.map((connection) => connection.id));
-	const checkRoute = (id: string, route: { connection?: string; slot?: string }): string | null => {
-		if (route.connection !== undefined && !connections.has(route.connection)) {
-			return `unknown connection '${route.connection}' at step '${id}'`;
+	const externalIds = new Set((deps.settings.integrations?.externalAgents?.entries ?? []).map((entry) => entry.id));
+	const checkRoute = (id: string, step: { route?: string | ReadonlyArray<string> }): string | null => {
+		if (step.route === undefined) return null;
+		const parsed = parseRouteTable({ seat: step.route });
+		if (parsed.issues.length > 0) {
+			return `invalid route at step '${id}': ${parsed.issues[0]?.message ?? "invalid route"}`;
 		}
-		if (route.slot !== undefined && !isPresetSlot(route.slot)) {
-			return `unknown slot '${route.slot}' at step '${id}'; slots are ${PRESET_SLOTS.join(", ")}`;
-		}
-		if (route.slot !== undefined && presetRoute(deps.settings, route.slot as PresetSlot) === null) {
-			return `slot '${route.slot}' at step '${id}' is not set by the active preset`;
+		const targets = parsed.table.routes.seat?.to ?? [];
+		for (const target of targets) {
+			if (target === "main") continue;
+			if (target.connection.startsWith("acp:")) {
+				const peerId = target.connection.slice("acp:".length);
+				if (!peerId || !externalIds.has(peerId)) {
+					return `unknown external agent '${peerId}' at step '${id}'`;
+				}
+				continue;
+			}
+			if (!connections.has(target.connection)) {
+				return `unknown connection '${target.connection}' at step '${id}'`;
+			}
 		}
 		return null;
 	};

@@ -7,7 +7,7 @@ import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../../core/config.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { parsePackagedYaml } from "../../core/packaged-yaml.js";
-import { presetRoute, WORKER_SLOTS } from "../../core/presets.js";
+import { routeLayersOf } from "../../core/route-layers.js";
 import { BOOLEAN_CAPABILITY_KEYS } from "../../core/runtime-vocabulary.js";
 import { isRecord } from "../../core/type-guards.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
@@ -399,19 +399,26 @@ export function loadModelProfiles(
  * a difference means a `model-catalog.d` overlay disagrees with the profile.
  */
 export function compareConfiguredModelProfiles(
-	settings: Pick<PancodeSettings, "connections" | "chat" | "fleet" | "context" | "presets">,
+	settings: Pick<PancodeSettings, "connections" | "routes" | "routeSets">,
 	profiles: ModelProfiles,
 	fallback: Pick<KnowledgeBase, "lookup">,
 ): ProfileComparison[] {
 	const rows: ProfileComparison[] = [];
+	const routeTargets: Array<{ connection: string; model: string | null }> = [];
+	for (const layer of routeLayersOf(settings)) {
+		const tables = layer.set ? [layer.table, layer.set.table] : [layer.table];
+		for (const table of tables) {
+			for (const entry of Object.values(table.routes)) {
+				for (const target of entry.to) {
+					if (target !== "main") routeTargets.push(target);
+				}
+			}
+		}
+	}
 	for (const connection of settings.connections) {
 		const models = new Set<string>();
 		if (connection.defaultModel?.trim()) models.add(connection.defaultModel.trim());
-		if (settings.chat.connection === connection.id && settings.chat.model?.trim()) models.add(settings.chat.model.trim());
-		for (const route of [
-			settings.fleet.default,
-			...[...WORKER_SLOTS, "memory" as const].flatMap((slot) => presetRoute(settings, slot) ?? []),
-		]) {
+		for (const route of routeTargets) {
 			if (route.connection === connection.id && route.model?.trim()) models.add(route.model.trim());
 		}
 		for (const modelId of models.size ? models : [null]) {

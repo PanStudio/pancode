@@ -103,10 +103,9 @@ as in: pancode config set <path> -- -1
                     and the bytes written are approved
   --json            one JSON object: version, path, scope, value, file
 
-Routing (chat.connection, chat.model, fleet.*, connections) is refused: use
-pancode connections use, a preset,
-or pancode configure. List and structured settings are edited
-with pancode configure --settings or in the settings file.
+Connections and fleet hosts are managed by pancode configure and pancode fleet hosts.
+routes.* keys are validated like any setting key (or use pancode routes).
+List and structured settings are edited with pancode configure --settings or in the settings file.
 
 An unknown path or an invalid value exits 2 and writes nothing.
 `;

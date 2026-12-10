@@ -7,7 +7,6 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionEmbeddingRequest } from "@pancode/sdk/extension";
 import type { PancodeSettings } from "../../core/config.js";
-import { semanticUsable } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
@@ -27,6 +26,7 @@ import {
 	embeddingProfileIdentity,
 	qualifyEmbeddingProfile,
 } from "../providers/embedding/index.js";
+import { resolveSideRoute } from "../providers/index.js";
 import { createSafetyPolicyEngine } from "../safety/policy-engine.js";
 import {
 	type ExtractionResult,
@@ -54,9 +54,19 @@ function configured(
 ): PancodeSettings["context"]["semantic"] & { connection: string; model: string; assetIdentity: string } {
 	const config = settings.context.semantic;
 	if (!config.enabled) throw new Error("Semantic indexing is disabled. Configure it explicitly first.");
-	if (!semanticUsable(config))
-		throw new Error("Semantic indexing requires a pinned connection, model and asset identity.");
-	return config;
+	const resolution = resolveSideRoute(undefined, settings, "embed");
+	const first = resolution.targets[0];
+	const connection = first?.target.connection.trim() ?? "";
+	const model = first?.model?.trim() ?? "";
+	const assetIdentity = config.assetIdentity?.trim() ?? "";
+	if (resolution.status !== "routed" || !connection || !model || !assetIdentity) {
+		throw new Error(
+			resolution.status !== "routed"
+				? (resolution.explanation[0] ?? "Semantic indexing requires routes.embed and an asset identity.")
+				: "Semantic indexing requires a pinned embed route (routes.embed) and asset identity.",
+		);
+	}
+	return { ...config, connection, model, assetIdentity };
 }
 
 async function providerInput(

@@ -23,9 +23,10 @@ import {
 	awaitEventDrain,
 	LOCAL_RUN_HOST,
 	recordFinalRunTimingAndDrops,
+	routeMoveFields,
 	runProvenanceFields,
 	runSettlementReceiptFields,
-	sealRouteDecision,
+	sealRouteResolution,
 } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { classifyFailure, isContextOverflowFailure } from "./failure-classification.js";
@@ -105,7 +106,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 		outputCapture,
 		permissionRequestedAttempts,
 		req,
-		routeDecision,
+		routeResolution,
 		runJournal,
 		runningRowPersisted,
 		runtimeId,
@@ -153,6 +154,9 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			wireModelId,
 			runtimeId,
 			runtimeKind: "acp-delegation",
+			...(req.routeFrom !== undefined ? { routeFrom: req.routeFrom } : {}),
+			...(req.routeSkipped !== undefined && req.routeSkipped.length > 0 ? { routeSkipped: [...req.routeSkipped] } : {}),
+			...routeMoveFields(req, connectionId, wireModelId),
 			outcome,
 			outcomeCode: delegation.outcomeCode,
 			outcomeDetail,
@@ -193,7 +197,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			// own tools, so no zero-activity note is derived from this record.
 			toolActivity: summarizeToolActivity(toolStats, acpToolActionClass),
 			verification: deriveRunVerification({ toolStats: finalToolStats }, { acpDelegation: true }),
-			routingIntent: req.routingIntent ?? defaultRoutingIntent(req),
+			routingIntent: req.routingIntent ?? defaultRoutingIntent(),
 			effectiveFailover: rt.retry.failoverModeFor(req),
 			quality: createRunResultQuality({ runtimeEnforceable: false, enforcementPassed: null, resultContract: null }),
 			autonomy: "default",
@@ -477,7 +481,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			const receipt = await settleRunResult(
 				runRegistryRef,
 				envelope.id,
-				sealRouteDecision(receiptDraft, routeDecision),
+				sealRouteResolution(receiptDraft, routeResolution),
 				ledgerPatch,
 				runJournal,
 				{ terminal, processExitCode: result.exitCode, frameType: null, usage: callUsage?.snapshot()?.facts },

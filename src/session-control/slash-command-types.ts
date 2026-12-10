@@ -6,7 +6,6 @@ import type { PancodeSettings } from "../core/config.js";
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
-import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
 import type { AttachOperations } from "../domains/attach/host.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
@@ -191,13 +190,22 @@ type SlashCommandVariant =
 	| { kind: "tasks-remove"; id: string }
 	| { kind: "memory" }
 	| { kind: "memory-seed" }
-	/** `/remember <text>`, `/remember undo|scope|forget ...`: operator-stated memory and its chip actions. */
+	/** `/remember [--for <duration>] <text>`, `/remember undo|scope ...`: operator-stated memory and its chip actions. */
 	| {
 			kind: "remember";
-			action: "remember" | "undo" | "scope" | "forget";
+			action: "remember" | "undo" | "scope";
 			text?: string;
+			forDuration?: string;
 			scope?: OperatorMemoryScope;
 			captureId?: string;
+	  }
+	/** `/forget <text | #n | id> [--purge]` and `/forget undo [decisionId]`. */
+	| {
+			kind: "forget";
+			action: "forget" | "undo";
+			target?: string;
+			purge?: boolean;
+			decisionId?: string;
 	  }
 	| { kind: "view"; filter?: string }
 	| { kind: "view-verify"; runId: string }
@@ -208,7 +216,7 @@ type SlashCommandVariant =
 	| { kind: "thinking-picker" }
 	| { kind: "model" }
 	| { kind: "model-set"; pattern: string }
-	| { kind: "preset"; name?: string }
+	| { kind: "routes"; subcommand?: "use"; name?: string }
 	| { kind: "settings"; area?: SettingsAreaId }
 	/** `target` is an id, unique id prefix, or exact name; absent opens the picker. */
 	| { kind: "resume"; target?: string }
@@ -300,13 +308,11 @@ export interface ContextClearCommandOptions {
 
 export interface RunCommandOptions {
 	readOnly?: boolean;
-	slot?: string;
 	workerRuntime?: string;
-	connection?: string;
+	route?: string | string[];
+	hosts?: string[];
 	/** Place this run in a PanCode-created task worktree and retain it for review. */
 	worktree?: boolean;
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
 	toolProfile?: ToolProfileName;
 	requiredCapabilities?: string[];
 	/** Hand the receipt's answer to the main agent when the run finishes. Off by default. */
@@ -641,14 +647,16 @@ interface SessionCommandContext {
 	openThinkingPicker?: () => void;
 	/** Open the model picker when no model pattern was supplied. */
 	openModel?: () => void;
+	/** Open the interactive `/routes` overlay. Absent on ACP/headless hosts, where `/routes` prints its table. */
+	openRoutes?: () => void;
 	/** Live providers contract used by `/model <pattern>` to resolve directly. */
 	providers: ProvidersContract;
 	getChatConnection?: () => string | null | undefined;
 	/** The live chat model, including a session-scoped `/model` switch. */
 	getChatModel?: () => string | null | undefined;
-	/** The effective routing view; `presets.use` names the session's active preset. */
-	getRouting?: () => Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections" | "fleet">> | undefined;
-	/** Switch this session to a preset; false when the host cannot. */
+	/** The effective routing view (layered routes, routeSets, connections). */
+	getRouting?: () => Readonly<Pick<PancodeSettings, "routes" | "routeSets" | "connections">> | undefined;
+	/** Switch this session to a route set; false when the host cannot. */
 	applyPreset?: (name: string) => boolean;
 	/** The session's effective autonomy level. */
 	getAutonomy?: () => AutonomyLevel;

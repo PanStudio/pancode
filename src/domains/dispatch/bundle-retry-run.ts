@@ -3,7 +3,7 @@
 
 import { writeHeadlessDiagnostic } from "../../core/diagnostics.js";
 import { requestOriginFor } from "./admission-scope.js";
-import { applyActiveRouteSelection, asAssignmentId } from "./assignment.js";
+import { asAssignmentId } from "./assignment.js";
 import type { AssignmentAttemptStartEvent } from "./assignment-events.js";
 import { type AttemptLedgerSeat, suppressRetrySeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -12,10 +12,8 @@ import type { ActiveRun, NextRetryRoute } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { decideRetry, type RetryDecision } from "./failure-classification.js";
-import { resolveJointRoute } from "./joint-route-resolver.js";
 import * as recovery from "./recovery-candidates.js";
-import { eligibleAlternateRoute } from "./retry-route-plan.js";
-import { assertApprovedRecoveryCapability } from "./route-approval.js";
+import { nextChainTarget, type PlannedRetryRoute } from "./retry-route-plan.js";
 import { newRunId } from "./state.js";
 import type { RunOutcome, RunResult } from "./types.js";
 import type { DispatchFailoverCandidate } from "./validation.js";
@@ -23,7 +21,7 @@ import type { WriteRootContinuation } from "./write-root-requests.js";
 
 export function createRetryRunner(rt: DispatchRuntime) {
 	const { context } = rt;
-	const { agents, assignments, getEffectiveSettings, providers, connectionCooldownReason } = rt.core;
+	const { agents, assignments, getEffectiveSettings, providers, routeObserver, connectionCooldownReason } = rt.core;
 
 	function assertRouteWithinApprovedEnvelope(req: DispatchRequest, effective: DispatchFailoverCandidate): void {
 		if (rt.retry.failoverModeFor(req) !== "approved") return;
@@ -44,7 +42,6 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				host: run.host?.id ?? "local",
 			},
 			allowed: run.req.allowedCandidates ?? [],
-			approval: run.req.routeApproval ?? null,
 			decision,
 		});
 	}
@@ -59,7 +56,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			rt.retry.assignmentPolicyFor(run.req).maxRetries,
 		),
 		/** Routes chosen at scheduling, by a context overflow or an unmet obligation, in the order to try them. */
-		plannedRoutes: ReadonlyArray<DispatchFailoverCandidate> = [],
+		plannedRoutes: ReadonlyArray<PlannedRetryRoute> = [],
 		moveReason = reason,
 		continuation: WriteRootContinuation = {},
 		/** An obligation retry: a refused route falls through to the next other-model route, never the failed model. */
@@ -110,84 +107,25 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				!refused.some((entry) => entry.connection === candidate.connection && entry.model === candidate.model);
 		const reasonKey = rt.retry.retryReasonKey(rt.control.controlRootFor(run.runId), attempt);
 		rt.retry.retryReasons.set(reasonKey, reason);
+		const retrySamples = routeObserver.snapshot().samplesFor;
 		try {
 			if (rt.retry.failoverModeFor(run.req) === "approved") {
 				const candidates =
 					plannedRoutes.length > 0
 						? plannedRoutes.map((candidate) => ({ ...candidate }))
 						: approvedRetryCandidates(run, decision);
-				if (run.req.routeApproval === undefined) {
-					const candidate = candidates[0] as DispatchFailoverCandidate;
-					retryReq.agentId = candidate.agentId;
-					retryReq.connection = candidate.connection;
-					retryReq.model = candidate.model;
-					retryReq.host = candidate.host;
-					if (otherModelFallThrough) {
-						// The envelope's later other-model candidates, in order, once each.
-						let index = 0;
-						nextRoute = () => {
-							index += 1;
-							return candidates[index] ?? null;
-						};
-					}
-				} else {
-					const approval = run.req.routeApproval;
-					const settings = getEffectiveSettings();
-					const approvedEnvelope = retryReq.allowedCandidates as DispatchFailoverCandidate[];
-					/** The retry before any selection, so a later candidate starts from the same request. */
-					const unselected: DispatchRequest = { ...retryReq };
-					let lastError: unknown;
-					/** Apply the first candidate from `start` the active resolver and the approval admit; its index, or null. */
-					const selectFrom = (start: number): number | null => {
-						for (let index = start; index < candidates.length; index += 1) {
-							const candidate = candidates[index] as DispatchFailoverCandidate;
-							const bounded: DispatchRequest = {
-								...unselected,
-								agentId: candidate.agentId,
-								connection: candidate.connection,
-								model: candidate.model,
-								host: candidate.host,
-								allowedCandidates: [candidate],
-							};
-							try {
-								const active = resolveJointRoute(
-									rt.route.jointRouteInput(bounded, undefined, settings, "active").input,
-								).decision;
-								assertApprovedRecoveryCapability(approval, active.selected);
-								const selected = applyActiveRouteSelection(bounded, active);
-								for (const key of Object.keys(retryReq)) {
-									if (!Object.hasOwn(unselected, key)) Reflect.deleteProperty(retryReq, key);
-								}
-								Object.assign(retryReq, unselected);
-								retryReq.routeAttemptDecision = active;
-								Object.assign(retryReq, selected);
-								retryReq.allowedCandidates = approvedEnvelope;
-								return index;
-							} catch (error) {
-								lastError = error;
-							}
-						}
-						return null;
+				const candidate = candidates[0] as DispatchFailoverCandidate;
+				retryReq.agentId = candidate.agentId;
+				retryReq.connection = candidate.connection;
+				retryReq.model = candidate.model;
+				retryReq.host = candidate.host;
+				if (otherModelFallThrough) {
+					// The envelope's later other-model candidates, in order, once each.
+					let index = 0;
+					nextRoute = () => {
+						index += 1;
+						return candidates[index] ?? null;
 					};
-					let selectedIndex = selectFrom(0);
-					if (selectedIndex === null) {
-						const detail = lastError instanceof Error ? lastError.message : String(lastError);
-						throw new Error(`dispatch: approved recovery has no active-eligible route (${detail})`);
-					}
-					if (otherModelFallThrough) {
-						// Admission refused the selected candidate: the next other-model
-						// one in the envelope, with its own active decision, once each.
-						nextRoute = () => {
-							selectedIndex = selectedIndex === null ? null : selectFrom(selectedIndex + 1);
-							if (selectedIndex === null || retryReq.connection === undefined || retryReq.model === undefined) return null;
-							return {
-								connection: retryReq.connection,
-								model: retryReq.model,
-								agentId: retryReq.agentId,
-								...(retryReq.host !== undefined ? { host: retryReq.host } : {}),
-							};
-						};
-					}
 				}
 				delete retryReq.plannedHost;
 			} else {
@@ -202,55 +140,77 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				if (plannedRoute !== undefined) {
 					retryReq.connection = plannedRoute.connection;
 					retryReq.model = plannedRoute.model;
+					if (plannedRoute.thinkingLevel !== undefined) retryReq.thinkingLevel = plannedRoute.thinkingLevel;
+					else if (plannedRoute.routeResolution !== undefined) delete retryReq.thinkingLevel;
+					if (plannedRoute.routeFrom !== undefined) retryReq.routeFrom = plannedRoute.routeFrom;
+					if (plannedRoute.routeResolution !== undefined) retryReq.routeResolution = plannedRoute.routeResolution;
 					if (otherModelFallThrough) {
 						nextRoute = (refused) => {
-							const next = eligibleAlternateRoute(
-								{ agents, getEffectiveSettings, providers, connectionCooldownReason },
+							const next = nextChainTarget(
+								{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor: retrySamples },
 								run,
 								retryReq,
-								undefined,
-								notRefused(refused),
-								true,
+								{ excludedParts: ["model"], allowed: notRefused(refused) },
 							);
-							return next === null ? null : { connection: next.connection, model: next.model };
+							return next === null
+								? null
+								: {
+										connection: next.connection,
+										model: next.model,
+										...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
+										routeFrom: next.routeFrom,
+										routeResolution: next.routeResolution,
+									};
 						};
 					}
 				}
-				// Automatic placement re-selects only the failed route component.
+				// Automatic placement walks `hosts` skipping failed hosts in `reroutes`.
 				if (excludesHost) {
 					delete retryReq.host;
 					delete retryReq.plannedHost;
 				}
-				if (plannedRoute === undefined && decision.excludedRouteParts.includes("connection")) {
-					const alternate = eligibleAlternateRoute(
-						{ agents, getEffectiveSettings, providers, connectionCooldownReason },
+				const excludesConnection = decision.excludedRouteParts.includes("connection");
+				const excludesModel = decision.excludedRouteParts.includes("model");
+				if (plannedRoute === undefined && (excludesConnection || excludesModel)) {
+					const excludedParts = decision.excludedRouteParts.filter(
+						(part): part is "connection" | "model" => part === "connection" || part === "model",
+					);
+					const alternate = nextChainTarget(
+						{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor: retrySamples },
 						run,
 						retryReq,
-						undefined,
-						undefined,
+						{ excludedParts },
 					);
 					if (alternate !== null) {
 						retryReq.connection = alternate.connection;
 						retryReq.model = alternate.model;
+						if (alternate.thinkingLevel !== undefined) retryReq.thinkingLevel = alternate.thinkingLevel;
+						else delete retryReq.thinkingLevel;
+						retryReq.routeFrom = alternate.routeFrom;
+						retryReq.routeResolution = alternate.routeResolution;
 						nextRoute = (refused) => {
-							const next = eligibleAlternateRoute(
-								{ agents, getEffectiveSettings, providers, connectionCooldownReason },
+							const next = nextChainTarget(
+								{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor: retrySamples },
 								run,
 								retryReq,
-								undefined,
-								notRefused(refused),
+								{ excludedParts, allowed: notRefused(refused) },
 							);
-							return next === null ? null : { connection: next.connection, model: next.model };
+							return next === null
+								? null
+								: {
+										connection: next.connection,
+										model: next.model,
+										...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
+										routeFrom: next.routeFrom,
+										routeResolution: next.routeResolution,
+									};
 						};
 					} else {
-						// No other route can serve the request, so placement picks again.
-						// That is usually the failed route itself, which the chain may
-						// retry after backoff because the breaker guards new work only.
-						delete retryReq.connection;
+						// One target (or an exhausted chain) means no failover: keep the run's current route.
+						retryReq.connection = run.connectionId;
+						retryReq.model = run.wireModelId;
 					}
 				}
-				// A planned route already moved off the failed model; placement would be free to pick it again.
-				if (plannedRoute === undefined && decision.excludedRouteParts.includes("model")) delete retryReq.model;
 				if (decision.excludedRouteParts.includes("runtime")) delete retryReq.workerRuntime;
 			}
 			const handle = await dispatchRetryAcrossAlternates(run, retryReq, nextRoute, moveReason);
@@ -366,8 +326,12 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				if (next === null) throw new RetryRoutesRefusedError(`no other route would take the retry: ${skipped}`);
 				retryReq.connection = next.connection;
 				retryReq.model = next.model;
+				if (next.thinkingLevel !== undefined) retryReq.thinkingLevel = next.thinkingLevel;
+				else delete retryReq.thinkingLevel;
 				if (next.agentId !== undefined) retryReq.agentId = next.agentId;
 				if (next.host !== undefined) retryReq.host = next.host;
+				if (next.routeFrom !== undefined) retryReq.routeFrom = next.routeFrom;
+				if (next.routeResolution !== undefined) retryReq.routeResolution = next.routeResolution;
 				retryReq.runIdHint = newRunId();
 				retryReq.routeMove = {
 					fromConnectionId: run.connectionId,

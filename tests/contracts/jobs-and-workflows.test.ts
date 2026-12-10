@@ -1322,8 +1322,7 @@ describe("template turnPolicy when", () => {
 			...(entry.uncached === true ? { cache: { retention: "none" as const } } : {}),
 		}));
 		const context = dispatchStubContext({ settings });
-		settings.chat.connection = `route-${route.model}`;
-		settings.chat.model = route.model;
+		settings.routes.main = `route-${route.model}/${route.model}`;
 		const providers = {
 			...(context.getContract("providers") as ProvidersContract),
 			modelTierOverride: (id: string) => routes.find((entry) => entry.model === id)?.tier ?? null,
@@ -1542,8 +1541,7 @@ describe("template turnPolicy when", () => {
 								);
 							}
 							if (switchTo !== undefined && turns.length === 1) {
-								settings.chat.connection = `route-${switchTo.model}`;
-								settings.chat.model = switchTo.model;
+								settings.routes.main = `route-${switchTo.model}/${switchTo.model}`;
 							}
 							const message = {
 								role: "assistant",

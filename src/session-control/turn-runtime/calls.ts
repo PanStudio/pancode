@@ -11,6 +11,7 @@ import { classifyCallFailure } from "../../core/call-failure.js";
 import { rememberMessageCalls } from "../../core/message-accounting.js";
 import { projectConnectionOrigin } from "../../core/project-connection-urls.js";
 import { parseProviderQuotaExhaustion } from "../../core/quota-exhaustion.js";
+import { routeOf } from "../../core/route-layers.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import { mainAgent } from "../../core/telemetry/context.js";
 import type { FailureCause } from "../../core/telemetry/enums.js";
@@ -313,6 +314,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		});
 		const choice = middlewareToolChoice.current();
 		const textOnly = state.synthesisToolLock || choice.kind === "none";
+		const mainStep = routeOf(deps.getSettings(), "main").steps.find((entry) => entry.skipped === null);
 		scope.modelCall = beginCall(
 			{
 				...(objects && Object.keys(objects).length > 0 ? { objects } : {}),
@@ -323,6 +325,16 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 					requestedModel: scope.localRuntime.wireModelId,
 					reportedModel: { kind: "unknown", reason: "not-observed" },
 				},
+				...(mainStep !== undefined
+					? {
+							route: {
+								scope: mainStep.scope,
+								key: mainStep.key,
+								...(mainStep.set !== undefined ? { set: mainStep.set } : {}),
+								index: 0,
+							},
+						}
+					: {}),
 				roundKind: textOnly ? "text-only" : choice.kind === "required" ? "required" : "normal",
 				toolChoice: textOnly ? "none" : choice.kind === "required" ? { name: choice.toolName } : "auto",
 				...requestedThinking(scope.localRuntime.agent.state.thinkingLevel),

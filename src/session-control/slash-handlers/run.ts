@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
 import { existsSync } from "node:fs";
-import { THINKING_LEVELS, type ThinkingLevel } from "../../core/defaults.js";
-import { agentRoute } from "../../core/presets.js";
+import { routeOf } from "../../core/route-layers.js";
+import { formatRouteTarget, parseRouteTarget } from "../../core/routes.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { parseCouncilReport, parseOracleResult } from "../../domains/agents/index.js";
 import { AdmissionCanceledError } from "../../domains/dispatch/admission-error.js";
@@ -225,22 +225,18 @@ export async function handleRun(
 	options: RunCommandOptions = {},
 ): Promise<void> {
 	const decisionRefs = activeDecisionRefs(deps.getDecisionBoard?.() ?? []);
-	const selectedRuntime = options.connection ? deps.runtimeForConnection?.(options.connection) : options.workerRuntime;
+	const firstRouteTarget =
+		options.route === undefined
+			? null
+			: parseRouteTarget(Array.isArray(options.route) ? (options.route[0] ?? "") : options.route);
+	const selectedRuntime =
+		firstRouteTarget !== null ? deps.runtimeForConnection?.(firstRouteTarget.connection) : options.workerRuntime;
 	if (selectedRuntime && isInteropHeadlessRuntime(selectedRuntime)) {
 		deps.notice(
 			"warn",
 			options.worktree
 				? `External CLI ${selectedRuntime} will run in a PanCode-created Git worktree. The worktree separates Git changes but does not confine the peer's filesystem, shell, or network tools.`
 				: `External CLI ${selectedRuntime} will run in the current checkout; edits may appear immediately. The peer's own tools may access paths outside this checkout.`,
-		);
-	}
-	if (options.connection && options.slot) {
-		deps.notice("warn", `--connection ${options.connection} takes precedence; --slot ${options.slot} will be ignored`);
-	}
-	if (options.connection && options.workerRuntime) {
-		deps.notice(
-			"warn",
-			`--connection ${options.connection} takes precedence; --runtime ${options.workerRuntime} will be ignored`,
 		);
 	}
 	await runAttributed(
@@ -251,13 +247,13 @@ export async function handleRun(
 			executionRole: requestRunRole({ agentId, ...(options.readOnly ? { readOnly: true } : {}) }, deps.getAgentRoleFacts),
 			requestOrigin: "user",
 			...(decisionRefs.length > 0 ? { decisionRefs } : {}),
-			...(options.slot ? { slot: options.slot } : {}),
+			...(options.route !== undefined ? { route: options.route } : {}),
+			...(options.hosts && options.hosts.length > 0
+				? { hosts: options.hosts, ...(options.hosts.length === 1 ? { host: options.hosts[0] as string } : {}) }
+				: {}),
 			...(options.workerRuntime ? { workerRuntime: options.workerRuntime } : {}),
-			...(options.connection ? { connection: options.connection } : {}),
 			...(options.worktree ? { worktree: true as const, apply: "preserve" as const } : {}),
 			...(options.readOnly ? { readOnly: true } : {}),
-			...(options.model ? { model: options.model } : {}),
-			...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
 			...(options.toolProfile ? { toolProfile: options.toolProfile } : {}),
 			...(options.requiredCapabilities && options.requiredCapabilities.length > 0
 				? { requiredCapabilities: options.requiredCapabilities }
@@ -282,11 +278,9 @@ export function externalRunAgent(agentId: string, ctx: SlashCommandContext): str
 /** `/run` flags an external agent cannot honour; refusing them beats dropping them silently. */
 export function externalIgnoredFlags(options: RunCommandOptions): string[] {
 	const used: Array<[boolean, string]> = [
-		[options.slot !== undefined, "--slot"],
+		[options.route !== undefined, "--route"],
+		[(options.hosts?.length ?? 0) > 0, "--host"],
 		[options.workerRuntime !== undefined, "--runtime"],
-		[options.connection !== undefined, "--connection"],
-		[options.model !== undefined, "--model"],
-		[options.thinkingLevel !== undefined, "--thinking"],
 		[options.toolProfile !== undefined, "--tool-profile"],
 		[(options.requiredCapabilities?.length ?? 0) > 0, "--require"],
 		[options.worktree === true, "--worktree"],
@@ -402,7 +396,7 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 			expectedOutputs: [],
 			verification: [],
 		},
-		...(crossLineage ? { connection: crossLineage.connection, model: crossLineage.model } : {}),
+		...(crossLineage !== null ? { route: crossLineage } : {}),
 		...(turnConstraints !== undefined ? { turnConstraints } : {}),
 	};
 	const progressBus = ctx.dispatch.ownsProgressBus?.(ctx.bus) === true ? undefined : ctx.bus;
@@ -411,13 +405,13 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 		try {
 			handle = await ctx.dispatch.dispatch(request);
 		} catch (err) {
-			if (!crossLineage) throw err;
+			if (crossLineage === null) throw err;
 			// The pin is a preference: a route admission refuses must not cost the answer.
 			ctx.notice(
 				"warn",
-				`/oracle could not use ${crossLineage.connection}/${crossLineage.model} for an independent opinion (${err instanceof Error ? err.message : String(err)}); asking the default route`,
+				`/oracle could not use ${crossLineage} for an independent opinion (${err instanceof Error ? err.message : String(err)}); asking the default route`,
 			);
-			const { connection: _connection, model: _model, ...unpinned } = request;
+			const { route: _route, ...unpinned } = request;
 			handle = await ctx.dispatch.dispatch(unpinned);
 		}
 		for await (const event of handle.events) {
@@ -465,15 +459,22 @@ function oracleMainModel(ctx: SlashCommandContext): { connection: string | null;
 /**
  * A second opinion from the main model's own family mostly repeats it, so
  * `/oracle` pins a reachable model of another family when one is configured.
- * An operator whose active preset routes the oracle's slot keeps that route; the
- * answer then says whether it was independent.
+ * An operator whose active route table explicitly binds `oracle` keeps that
+ * route; the answer then says whether it was independent.
  */
 function oracleCrossLineageRoute(
 	ctx: SlashCommandContext,
 	main: { connection: string | null; model: string | null },
-): { connection: string; model: string } | null {
+): string | null {
 	const routing = ctx.getRouting?.();
-	if (routing && agentRoute(routing, ORACLE_AGENT_ID).route !== null) return null;
+	if (
+		routing &&
+		routeOf(routing, ORACLE_AGENT_ID).steps.some(
+			(step) => step.skipped === null && step.scope !== "default" && step.key === ORACLE_AGENT_ID,
+		)
+	) {
+		return null;
+	}
 	let statuses: ReturnType<ProvidersContract["list"]>;
 	try {
 		statuses = ctx.providers.list();
@@ -490,7 +491,8 @@ function oracleCrossLineageRoute(
 				available: status.available,
 			})),
 	);
-	return chooseSecondOpinionRoute(main, candidates);
+	const chosen = chooseSecondOpinionRoute(main, candidates);
+	return chosen ? formatRouteTarget({ connection: chosen.connection, model: chosen.model, thinkingLevel: null }) : null;
 }
 
 /** The line the oracle note closes with, so the main agent weighs agreement by how independent the advisor was. */
@@ -696,10 +698,4 @@ export function shareWorkerRun(runId: string | undefined, ctx: SlashCommandConte
 		return;
 	}
 	ctx.submitOperatorNote(note);
-}
-
-export const RUN_THINKING_LEVELS: ReadonlyArray<ThinkingLevel> = THINKING_LEVELS;
-
-export function isRunThinkingLevel(value: string): value is ThinkingLevel {
-	return RUN_THINKING_LEVELS.some((level) => level === value);
 }

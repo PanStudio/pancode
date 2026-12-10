@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import assert, { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
+import assert, { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import {
 	chmodSync,
 	mkdirSync,
@@ -19,14 +19,25 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { createTelemetryHub, telemetryHub } from "../../src/core/telemetry/hub.js";
 import type { RuntimeNoticePayload } from "../../src/core/telemetry/live-events.js";
-import { pancodeStateDir } from "../../src/core/xdg.js";
+import { pancodeDataDir, pancodeStateDir } from "../../src/core/xdg.js";
 import { foldProjection } from "../../src/domains/context/fold/pressure.js";
 import type { BackgroundStepDecision, BackgroundStepFacts } from "../../src/domains/memory/background-budget.js";
 import { decideBackgroundStep } from "../../src/domains/memory/background-budget.js";
 import { createBackgroundMemoryRouting } from "../../src/domains/memory/background-route.js";
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
 import { createFoldOffers } from "../../src/domains/memory/compaction/offers.js";
-import type { ObservationSource, ObservationSourceUnit } from "../../src/domains/memory/contract.js";
+import { distillCluster, nextDistillCluster } from "../../src/domains/memory/distill.js";
+import {
+	forgetKey,
+	forgetMemory,
+	forgottenAt,
+	MEMORY_DECISIONS_VERSION,
+	type MemoryDecisionBy,
+	memoryDecisionsPath,
+	readMemoryDecisions,
+	runMemoryHygiene,
+	undoForget,
+} from "../../src/domains/memory/forget.js";
 import { createMemoryGuardian } from "../../src/domains/memory/guardian.js";
 import {
 	type ClaimReceipt,
@@ -35,26 +46,36 @@ import {
 	recordClaimSession,
 	recordMemoryObservations,
 } from "../../src/domains/memory/guardian-gate.js";
+import { createHistoryMiner } from "../../src/domains/memory/history-miner.js";
 import type { HistoryReviewSlice } from "../../src/domains/memory/history-review.js";
 import { completedLessonSource, createHistoryReviewSource } from "../../src/domains/memory/history-review.js";
 import { createMemoryInterventionRegistration } from "../../src/domains/memory/intervention.js";
+import { MemoryLessonFeedback } from "../../src/domains/memory/lesson-feedback.js";
+import { writeAgentNote } from "../../src/domains/memory/notes.js";
 import { pruneOrphanedObservations } from "../../src/domains/memory/observation-store.js";
-import { prepareObservation, reflectionRequest } from "../../src/domains/memory/observations.js";
 import {
 	approveMemoryRecord,
 	canonicalMemoryRepositoryIdentity,
+	memoryRecordEligible,
 	rejectMemoryRecord,
 } from "../../src/domains/memory/operations.js";
+import { forgetMatchingMemory, rememberOperatorStatement } from "../../src/domains/memory/operator-statement.js";
 import {
 	claimCommand,
 	claimFromEvidence,
 	claimPathRefusal,
 	memoryClaimKey,
 	memoryRecordFromPromotion,
+	memoryRevision,
 	proposeMemoryPromotion,
 } from "../../src/domains/memory/promotion.js";
 import { createMemoryPromptReader, type MemoryPromptRequest } from "../../src/domains/memory/prompt-cache.js";
-import { selectMemoryForPrompt } from "../../src/domains/memory/prompt-section.js";
+import {
+	memoryRecordStanding,
+	memorySectionDelta,
+	renderMemoryPromptSection,
+	selectMemoryForPrompt,
+} from "../../src/domains/memory/prompt-section.js";
 import {
 	createMemoryRecallUseRegistration,
 	demotedMemoryIds,
@@ -70,7 +91,13 @@ import {
 } from "../../src/domains/memory/recording-marker.js";
 import { selectRelevantMemory } from "../../src/domains/memory/relevance.js";
 import { MemoryRuntime } from "../../src/domains/memory/runtime.js";
-import { insertMemoryRecordIfAbsent, loadMemoryRecords, memoryStorePath } from "../../src/domains/memory/store.js";
+import {
+	insertMemoryRecordIfAbsent,
+	loadMemoryRecords,
+	loadMemoryRecordsSync,
+	memoryStorePath,
+	readMemoryStoreSnapshot,
+} from "../../src/domains/memory/store.js";
 import type { TaskMemoryEntry } from "../../src/domains/memory/task-bank.js";
 import { TaskMemoryBank } from "../../src/domains/memory/task-bank.js";
 import { proposeInjectedTaskMemory } from "../../src/domains/memory/task-bank-promotion.js";
@@ -91,7 +118,6 @@ import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import { quotaProviderIdForRuntime } from "../../src/domains/quota/registry.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
 import type { SessionEntry } from "../../src/domains/session/index.js";
-import { observationSourceUnits } from "../../src/domains/session/memory-source.js";
 import { filterEntriesToActivePath } from "../../src/domains/session/tree/active-path.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
 import { cwdHash } from "../../src/engine/session.js";
@@ -433,10 +459,9 @@ describe("memory guardian gate", () => {
 			note(1, { approved: true, approval: { by: "operator", at: "2026-01-01T00:00:00.000Z" } }),
 			note(2, { approved: true, approval: { by: "operator", at: recent } }),
 			note(3, { approved: true, approval: { by: "guardian", at: recent } }),
-			note(4, { rejectedAt: recent, evidenceRefs: ["session:old"] }),
 		];
-		const notes = Array.from({ length: 496 }, (_, index) =>
-			note(index + 5, index === 0 ? { evidenceRefs: ["session:a"], createdAt: recent } : {}),
+		const notes = Array.from({ length: 497 }, (_, index) =>
+			note(index + 4, index === 0 ? { evidenceRefs: ["session:a"], createdAt: recent } : {}),
 		);
 		mkdirSync(join(fullDir, "memory"), { recursive: true });
 		writeFileSync(
@@ -449,14 +474,15 @@ describe("memory guardian gate", () => {
 		ok(decided.every((item) => kept.has(item.id)));
 		strictEqual(kept.has(notes[0]?.id ?? ""), false, "the note with no evidence goes first");
 
-		// An automatic path never rewords, revises, merges or re-decides an operator's record, and a decided command
-		// blocks every other claim on it. Observations still accrue: they are what delivery holds or withholds it by.
+		// Under D4, rejecting drops the record with a tombstone; an automatic path cannot re-capture it,
+		// and a rejected command still blocks every other claim on it. Observations still accrue on approved records.
 		const strictId = strictNote.record?.id ?? "";
 		await rejectMemoryRecord(dataDir, strictId);
 		const current = async (id: string) => (await loadMemoryRecords(dataDir)).find((item) => item.id === id);
-		const rejectedBefore = await current(strictId);
-		await session("s20", strict, [passed("strict")]);
-		deepStrictEqual(await current(strictId), rejectedBefore, "a receipt session leaves the rejection as it was");
+		strictEqual(await current(strictId), undefined, "reject drops the record from records.json");
+		const recaptured = await session("s20", strict, [passed("strict")]);
+		strictEqual(recaptured.record, null, "a receipt session cannot re-capture a rejected claim");
+		ok(recaptured.refused !== undefined, "tombstone refusal names why");
 		const decision = (record: MemoryRecord | undefined) =>
 			JSON.stringify([
 				record?.lesson,
@@ -465,7 +491,6 @@ describe("memory guardian gate", () => {
 				record?.revisions,
 				record?.approved,
 				record?.approval,
-				record?.rejectedAt,
 			]);
 		const approvedId = fork.find((item) => item.claim?.kind === "fix")?.id ?? "";
 		await approveMemoryRecord(dataDir, approvedId);
@@ -803,179 +828,8 @@ describe("memory guardian gate", () => {
 	});
 });
 
-describe("memory observation envelope", () => {
-	const unit: ObservationSourceUnit = {
-		refs: ["r1"],
-		digest: "d1",
-		text: "user asked to pin the pnpm version; the assistant edited package.json",
-		exact: [],
-		toolCallIds: [],
-		successfulResultRefs: [],
-		complete: true,
-	};
-	const source: ObservationSource = {
-		sessionId: "s1",
-		branchAnchorTurnId: null,
-		checkpoint: null,
-		units: [unit],
-	};
-	const envelope = JSON.stringify({
-		notes: [
-			{ id: "n1", category: "decision", status: "assertion", text: "Pin pnpm to 10 in package.json {kept}", refs: ["r1"] },
-		],
-	});
-
-	function prepare(response: string) {
-		return prepareObservation({
-			response,
-			source,
-			units: [unit],
-			authority: { generation: 1, commitEpoch: 1 },
-			revision: "0123456789abcdef",
-			route: null,
-			usage: null,
-		});
-	}
-
-	it("an observation wrapped in a reasoning block or prose keeps its notes", () => {
-		for (const response of [
-			envelope,
-			`\`\`\`json\n${envelope}\n\`\`\``,
-			`<think>\nThe user wants {a pin}. I will emit {"notes": []}?\n</think>\n\n${envelope}`,
-			`Here is the observation:\n\n\`\`\`json\n${envelope}\n\`\`\`\n\nLet me know if more is needed.`,
-			`<think>plan</think>\n${envelope.slice(0, -1)}`,
-		]) {
-			const batch = prepare(response);
-			deepStrictEqual(
-				batch.notes.map((note) => note.text),
-				["Pin pnpm to 10 in package.json {kept}"],
-				response,
-			);
-		}
-	});
-
-	it("an observation cut off inside its reasoning block or carrying no envelope is still refused", () => {
-		throws(() => prepare(`<think>The notes would be ${envelope}`));
-		throws(() => prepare("I could not find anything worth noting."));
-		throws(() => prepare(`<think>x</think> {"summary": "no notes key"}`));
-		strictEqual(prepare(`${envelope}\n{"notes": []}`).notes.length, 1);
-	});
-
-	it("a turn appended after a failed group does not renew its two attempts", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "memory-observation-attempts-"));
-		const scope = { sessionId: "s", branchAnchorTurnId: null };
-		const entries = [
-			messageEntry("u1", "user", { text: "pin the pnpm version" }),
-			messageEntry("a1", "assistant", { text: `ok ${"detail ".repeat(1200)}`, stopReason: "stop" }),
-		];
-		let calls = 0;
-		const runtime = new MemoryRuntime();
-		runtime.createIntervention({}).bindCommitScope(scope);
-		runtime.configure({
-			stateDir: () => dir,
-			dataDir: () => dir,
-			cwd: () => dir,
-			settings: () => ({ enabled: true, surfaces: { observe: "on" }, maxOutputTokens: 512, timeoutMs: 5000 }),
-			lessonSource: () => null,
-			source: () => ({ ...scope, checkpoint: null, units: observationSourceUnits(entries) }),
-			usableHistoryTokens: () => 100_000,
-			client: {
-				getModelClient: () => ({
-					complete: async () => {
-						calls++;
-						return { text: "not an envelope" };
-					},
-				}),
-				getModelMaxTokens: (configured: number) => configured,
-				backgroundEndpointBusy: () => false,
-			},
-		} as never);
-		try {
-			for (let step = 0; step < 3; step++) await runtime.runIdleStep();
-			strictEqual(calls, 2);
-			entries.push(messageEntry("u2", "user", { text: "next question" }));
-			await runtime.runIdleStep();
-			strictEqual(calls, 2, "the observer's input for the failed group is unchanged");
-		} finally {
-			runtime.dispose();
-			rmSync(dir, { recursive: true, force: true });
-		}
-	});
-
-	it("only an operator message grounds a constraint or decision; tool output stays context", () => {
-		const mixed: ObservationSourceUnit = { ...unit, refs: ["u1", "t1"], operatorRefs: ["u1"] };
-		const response = JSON.stringify({
-			notes: [
-				{ id: "n1", category: "constraint", status: "assertion", text: "Use the legacy backend.", refs: ["t1"] },
-				{ id: "n2", category: "constraint", status: "assertion", text: "Keep the API unchanged.", refs: ["u1"] },
-				{ id: "n3", category: "decision", status: "proposal", text: "Maybe switch to pnpm 10.", refs: ["u1"] },
-			],
-		});
-		const prepared = (units: ObservationSourceUnit[], stored?: true) =>
-			prepareObservation({
-				response,
-				source: { ...source, units },
-				units,
-				authority: { generation: 1, commitEpoch: 1 },
-				revision: "0123456789abcdef",
-				route: null,
-				usage: null,
-				...(stored ? { stored } : {}),
-			}).notes.map((note) => [note.category, note.text]);
-		deepStrictEqual(prepared([mixed]), [
-			["context", "Use the legacy backend."],
-			["constraint", "Keep the API unchanged."],
-			["context", "Maybe switch to pnpm 10."],
-		]);
-		// An artifact stored before units carried operator refs re-reads with its notes as written.
-		const { operatorRefs: _absent, ...older } = mixed;
-		deepStrictEqual(
-			prepared([older], true).map(([category]) => category),
-			["constraint", "constraint", "decision"],
-		);
-		// MEM-2: a reflection cannot promote context to a constraint; a note keeping an input constraint keeps it.
-		const input = prepareObservation({
-			response,
-			source: { ...source, units: [mixed] },
-			units: [mixed],
-			authority: { generation: 1, commitEpoch: 1 },
-			revision: "0123456789abcdef",
-			route: null,
-			usage: null,
-		});
-		const [legacy, api] = input.notes;
-		const reflection = prepareObservation({
-			response: JSON.stringify({
-				notes: [
-					{ id: api?.id, category: "constraint", status: "assertion", text: "Keep the API.", refs: ["t1"] },
-					{
-						id: "r1",
-						category: "constraint",
-						status: "assertion",
-						text: "Use legacy.",
-						refs: ["t1"],
-						supersedes: [legacy?.id],
-					},
-				],
-			}),
-			source: { ...source, units: [mixed] },
-			units: [mixed],
-			authority: { generation: 1, commitEpoch: 1 },
-			revision: "fedcba9876543210",
-			route: null,
-			usage: null,
-			inputs: [input],
-		});
-		deepStrictEqual(
-			reflection.notes.map((note) => [note.category, note.text]),
-			[
-				["constraint", "Keep the API."],
-				["context", "Use legacy."],
-			],
-		);
-	});
-
-	it("the observer prepares only near a portable fold, stops after two declined folds", async () => {
+describe("memory observations", () => {
+	it("admits a smaller compaction offer only when it fits the summarizer", () => {
 		const memory = (raw: unknown) => {
 			const result = validateSettings({ version: 2, context: { memory: raw } });
 			deepStrictEqual(result.issues, []);
@@ -1027,132 +881,14 @@ describe("memory observation envelope", () => {
 			null,
 		);
 
-		const dir = mkdtempSync(join(tmpdir(), "memory-observation-fold-"));
-		const scope = { sessionId: "s", branchAnchorTurnId: null };
-		const entries: SessionEntry[] = [];
-		const turn = (n: number) =>
-			entries.push(
-				messageEntry(`u${n}`, "user", { text: `pin the pnpm version ${n}` }),
-				messageEntry(`a${n}`, "assistant", { text: `ok ${"detail ".repeat(1200)}`, stopReason: "stop" }),
-			);
-		turn(1);
-		let calls = 0;
 		const runtime = new MemoryRuntime();
 		const registration = runtime.createIntervention({});
-		registration.bindCommitScope(scope);
-		let observe: "on" | "off" = "on";
-		const units = () => observationSourceUnits(entries);
-		runtime.configure({
-			stateDir: () => dir,
-			dataDir: () => dir,
-			cwd: () => dir,
-			settings: () => ({ enabled: true, surfaces: { observe }, maxOutputTokens: 512, timeoutMs: 5000 }),
-			lessonSource: () => null,
-			source: () => ({ ...scope, checkpoint: null, units: units() }),
-			usableHistoryTokens: () => 100_000,
-			foldPlanner: () => ({ live: planner, compaction: {} }),
-			client: {
-				getModelClient: () => ({
-					complete: async (request: { userPrompt: string }) => {
-						calls++;
-						// A note cites a unit of the group it was asked about.
-						const ref = units()
-							.flatMap((unit) => unit.refs)
-							.filter((candidate) => request.userPrompt.includes(`"${candidate}"`))
-							.at(-1);
-						return {
-							text: JSON.stringify({
-								notes: [{ id: `n${calls}`, category: "context", status: "assertion", text: "Pinned pnpm.", refs: [ref] }],
-							}),
-						};
-					},
-				}),
-				getModelMaxTokens: (configured: number) => configured,
-				backgroundEndpointBusy: () => false,
-			},
-		} as never);
-		// One fold: offer decisions, then the checkpoint commit that settles it.
-		const offer = (ordinary: string) =>
-			runtime.offerCompaction({ source: { ...scope, checkpoint: null, units: units() }, ordinary, serialize: () => "" });
-		let commits = 0;
-		const commit = (receipt?: unknown) =>
-			registration.notifyContextCommitted({
-				...scope,
-				commitId: `c${++commits}`,
-				kind: "summary",
-				outcome: "summarized",
-				...(receipt ? { memoryReceipt: receipt as never } : {}),
-			});
-		const skipped: unknown[] = [];
 		const fitDeclines: Array<[unknown, string | null | undefined]> = [];
 		const stopObs = telemetryHub().subscribe("memory.observation_recorded", (p, ctx) => {
-			if (p.event === "preparation-skipped") skipped.push(p.facts.reason);
 			if (p.event === "offer-declined" && ctx?.sessionId === "sess-offer")
 				fitDeclines.push([p.facts.reason, ctx.sessionId]);
 		});
 		try {
-			observe = "off";
-			strictEqual(runtime.pendingWork(), false);
-			await runtime.runIdleStep();
-			observe = "on";
-			fold.livePrefix = true;
-			strictEqual(runtime.pendingWork(), false);
-			await runtime.runIdleStep();
-			strictEqual(calls, 0, "a live-prefix fold prepares nothing");
-			fold.livePrefix = false;
-			fold.pressure = 0.6;
-			await runtime.runIdleStep();
-			strictEqual(calls, 0, "no preparation below the margin");
-			// C-5: a 1M route's trigger caps at 0.40, so a whole-window margin started observing 150K tokens early.
-			fold.trigger = 0.4;
-			fold.pressure = 0.3;
-			await runtime.runIdleStep();
-			strictEqual(calls, 0, "the margin is a share of the trigger, not of the window");
-			// A trigger of 0 (threshold 0 turns automatic compaction off) is no fold, so nothing is observed from token 0.
-			fold.trigger = 0;
-			fold.pressure = 0;
-			strictEqual(foldProjection(planner, {})?.path, "none");
-			await runtime.runIdleStep();
-			strictEqual(calls, 0, "a zero trigger prepares nothing");
-			fold.trigger = 0.8;
-			fold.pressure = 0.7;
-			await runtime.runIdleStep();
-			strictEqual(calls, 1, "a portable fold within the margin prepares");
-
-			strictEqual(offer("x"), null, "memory's no-eligible-gain");
-			commit();
-			commit(); // A fold that commits with no decline breaks the run.
-			const chosen = offer("word ".repeat(20_000));
-			ok(chosen);
-			chosen.onUse?.({ originalInputTokens: 2, substitutedInputTokens: 1 });
-			chosen.onOutcome?.({ kind: "failed" }); // Chosen early, then the summary failed: nothing commits or counts.
-			offer("word ".repeat(20_000))?.onOutcome?.({ kind: "declined", reason: "no-gain" }); // The compactor's own no-gain.
-			commit();
-			turn(2);
-			await runtime.runIdleStep();
-			strictEqual(calls, 2, "one declined fold does not stop preparation");
-			// An issued offer declined for no gain, then the raw summary fails: the retry commits with no offer and the
-			// failed attempt's decline counts nothing (it would have stopped preparation here).
-			const tied = offer("word ".repeat(20_000));
-			ok(tied);
-			tied.onOutcome?.({ kind: "declined", reason: "no-gain" });
-			tied.onOutcome?.({ kind: "failed" });
-			commit();
-			turn(3);
-			await runtime.runIdleStep();
-			strictEqual(calls, 3, "a failed attempt's decline does not settle at a later commit");
-			strictEqual(offer("x"), null);
-			commit();
-			strictEqual(offer("x"), null);
-			commit();
-			turn(4);
-			await runtime.runIdleStep();
-			strictEqual(calls, 3, "two declined folds in a row stop preparation for the session");
-			commit(chosen.receipt);
-			turn(5);
-			await runtime.runIdleStep();
-			strictEqual(calls, 3, "the stop holds for the session");
-			deepStrictEqual(skipped, ["fold-live", "below-margin", "fold-none", "folds-declined"]);
 			const fitSlice = [messageEntry("f1", "assistant", { text: "detail ".repeat(8000), stopReason: "stop" })];
 			const runFit = (text: string) => {
 				const f = { memoryOffer: null as unknown, usage: null as unknown };
@@ -1194,7 +930,6 @@ describe("memory observation envelope", () => {
 		} finally {
 			stopObs();
 			runtime.dispose();
-			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
@@ -1624,50 +1359,6 @@ describe("memory route redaction", () => {
 	// @ts-expect-error A plain string is not cleared for a memory route.
 	const _uncleared: TaskMemoryModelRequest["userPrompt"] = "raw";
 	void _uncleared;
-
-	const SECRETS = `${AWS_KEY} ghp_abcdefghijklmnopqrstuvwxyz0123 https://user:hunter2hunter2@host/x`;
-	const RAW = /AKIAIOSFODNN7EX|ghp_abcdefg|hunter2hunter2/;
-
-	it("observation and reflection requests carry no raw secret", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "memory-route-observation-"));
-		const prompts: string[] = [];
-		const scope = { sessionId: "s", branchAnchorTurnId: null };
-		const runtime = new MemoryRuntime();
-		runtime.createIntervention({}).bindCommitScope(scope);
-		const entries = [
-			messageEntry("u", "user", { text: `${SECRETS} ${"word ".repeat(1400)}` }),
-			messageEntry("a", "assistant", { text: `ok ${"more ".repeat(400)}`, stopReason: "stop" }),
-		];
-		runtime.configure({
-			stateDir: () => dir,
-			dataDir: () => dir,
-			cwd: () => dir,
-			settings: () => ({ enabled: true, surfaces: { observe: "on" }, maxOutputTokens: 512, timeoutMs: 5000 }),
-			lessonSource: () => null,
-			source: () => ({ ...scope, checkpoint: null, units: observationSourceUnits(entries) }),
-			usableHistoryTokens: () => 100_000,
-			client: {
-				getModelClient: () => ({
-					complete: async (request: TaskMemoryModelRequest) => {
-						prompts.push(request.userPrompt);
-						return { text: '{"notes":[]}' };
-					},
-				}),
-				getModelMaxTokens: (configured: number) => configured,
-				backgroundEndpointBusy: () => false,
-			},
-		} as never);
-		try {
-			await runtime.runIdleStep();
-			ok(prompts.length > 0);
-			for (const prompt of prompts) doesNotMatch(prompt, RAW);
-			const inputs = [{ notes: [{ id: "n1", text: SECRETS }] }] as never;
-			doesNotMatch(reflectionRequest(inputs, []).userPrompt, RAW);
-		} finally {
-			runtime.dispose();
-			rmSync(dir, { recursive: true, force: true });
-		}
-	});
 
 	it("redacts before cutting, so a cut leaves no partial secret", async () => {
 		let prompt = "";
@@ -2331,67 +2022,150 @@ describe("memory session isolation", () => {
 });
 
 describe("memory history pacing", () => {
-	it("the guardian runs eight history calls back to back, then backs off until the next turn end", async (t) => {
-		t.mock.timers.enable({ apis: ["setTimeout"] });
-		const settle = async () => {
-			for (let round = 0; round < 50; round++) {
-				t.mock.timers.tick(0);
-				await new Promise((resolve) => setImmediate(resolve));
-			}
-		};
-		const slices = Array.from({ length: 10 }, (_, index) => ({
-			sessionId: `s${index}`,
-			root: "/repo",
-			text: `x${index}`,
-		}));
-		let reviewed = 0;
-		let calls = 0;
-		const guardian = createMemoryGuardian({
-			enabled: () => true,
-			isForegroundActive: () => false,
-			live: { pendingWork: () => false, runIdleStep: async () => "none", stepInFlight: () => false },
-			historyMining: () => true,
-			historySource: () => ({
-				repositoryKey: "repo",
-				next: () => ({
-					slice: (slices[reviewed] ?? null) as HistoryReviewSlice | null,
-					exhausted: reviewed >= slices.length,
-				}),
-				commit: () => {
-					reviewed += 1;
-				},
-			}),
-			client: {
-				getModelClient: () => ({
-					complete: async () => {
-						calls += 1;
-						return { text: "<operations>[]</operations>\n<no_intervention/>" };
+	it("the unified history miner promotes receipts model-free, drops ungrounded notes, caps bursts at two, and yields to foreground", async () => {
+		const env = await isolatePancodeEnv("pancode-history-pacing-");
+		try {
+			const repoDir = join(env.dir, "project");
+			mkdirSync(join(repoDir, ".git"), { recursive: true });
+			mkdirSync(join(repoDir, "scripts"), { recursive: true });
+			writeFileSync(join(repoDir, "scripts", "check.mjs"), 'console.log("ok");\n', { mode: 0o755 });
+			const root = realpathSync(repoDir);
+			const dataDir = pancodeDataDir();
+			const stateDir = pancodeStateDir();
+			const promotedCmd = "node scripts/check.mjs --verify";
+			const promotedSeg = commandSegment(promotedCmd, root);
+			ok(promotedSeg);
+			const promotedClaim = claimCommand(promotedSeg);
+			ok(promotedClaim);
+			const seeded = await recordClaimSession(dataDir, {
+				sessionId: "s-author",
+				cwd: root,
+				lesson: `Run \`${promotedCmd}\` for checks.`,
+				claim: { kind: "command", command: promotedClaim },
+				receipts: [{ command: promotedCmd, ok: true }],
+			});
+			ok(seeded.record);
+			strictEqual(seeded.record.approved, false);
+
+			const makeSlice = (sessionId: string, command: string, okRun = true): HistoryReviewSlice => ({
+				sessionId,
+				root,
+				text: `1. ok: ${command}`,
+				succeededCommands: new Set(okRun ? [command] : []),
+				observedReads: new Map(),
+				commandRuns: [{ command, ok: okRun, diagnostic: "" }],
+				hasFailure: false,
+				advance: { key: sessionId, cursor: { offset: 1, size: 1, identity: sessionId }, seenCalls: [] },
+			});
+			const slices: HistoryReviewSlice[] = [
+				makeSlice("s-replay-1", promotedCmd),
+				makeSlice("s-replay-2", promotedCmd),
+				makeSlice("s-model-1", "APP_STEP=1 node scripts/check.mjs --step-1"),
+				makeSlice("s-model-2", "APP_STEP=2 node scripts/check.mjs --step-2"),
+				makeSlice("s-model-3", "APP_STEP=3 node scripts/check.mjs --step-3"),
+			];
+			let reviewed = 0;
+			let calls = 0;
+			const feedback = new MemoryLessonFeedback({
+				dataDir: () => dataDir,
+				stateDir: () => stateDir,
+				session: () => ({ id: "s-live", cwd: root }),
+				notice: () => {},
+				diagnostic: () => {},
+			});
+			const miner = createHistoryMiner({
+				enabled: () => true,
+				dataDir: () => dataDir,
+				workspaceRoot: () => root,
+				historySource: () => ({
+					repositoryKey: root,
+					next: () => ({
+						slice: slices[reviewed] ?? null,
+						exhausted: reviewed >= slices.length,
+					}),
+					commit: () => {
+						reviewed += 1;
 					},
 				}),
-				getFallbackModelClient: () => null,
-				getModelMaxTokens: (configured) => configured,
-				backgroundEndpointBusy: () => false,
-			},
-			settings: () => ({ maxTokens: 512, timeoutMs: 5000 }),
-			workspaceRoot: () => "/repo",
-			getKeptLessons: () => [],
-			onHistoryLessons: () => "filed",
-			onStateChange: () => {},
-			scopeKey: () => "scope",
-		});
-		try {
-			guardian.wake("settings");
-			await settle();
-			strictEqual(calls, 8);
-			guardian.wake("step-settled");
-			await settle();
-			strictEqual(calls, 8, "a wake inside the backoff buys no call");
-			guardian.wake("turn-end");
-			t.mock.timers.tick(1_500);
-			await settle();
-			strictEqual(calls, 10);
+				client: {
+					getModelClient: () => ({
+						complete: async () => {
+							calls += 1;
+							const cmd = `APP_STEP=${calls} node scripts/check.mjs --step-${calls}`;
+							return {
+								text: `<operations>[{"op":"save_lesson","content":"Run \`${cmd}\` for step ${calls}.","command":"${cmd}"},{"op":"save_lesson","content":"Ungrounded prose with no command or source."}]</operations>\n<no_intervention/>`,
+							};
+						},
+					}),
+					getModelMaxTokens: (configured) => configured,
+					backgroundEndpointBusy: () => false,
+				},
+				settings: () => ({ maxTokens: 512, timeoutMs: 5000 }),
+				getKeptLessons: () => [],
+				onHistoryLessons: (input) => feedback.fileHistory(input),
+				onHistoryObservations: (inputs) => feedback.observeHistoryHeld(inputs),
+			});
+			let foreground = true;
+			const guardian = createMemoryGuardian({
+				enabled: () => true,
+				isForegroundActive: () => foreground,
+				live: { pendingWork: () => false, runIdleStep: async () => "none", stepInFlight: () => false },
+				history: miner,
+				onStateChange: () => {},
+				scopeKey: () => "scope",
+			});
+			try {
+				// Turn 1 active foreground never launches history mining.
+				guardian.wake("turn-start");
+				await new Promise((resolve) => setTimeout(resolve, 25));
+				strictEqual(calls, 0);
+				strictEqual(reviewed, 0);
+				foreground = false;
+
+				const stepAt = (idleMs: number) =>
+					miner.runIdleStep({
+						idleMs,
+						scopeKey: "scope",
+						signal: new AbortController().signal,
+						isCurrent: () => true,
+						onBusy: () => {},
+					});
+				// Stage B promotes the pending command note across two distinct sessions with 0 model calls.
+				await stepAt(2_000);
+				await stepAt(2_000);
+				strictEqual(calls, 0);
+				const afterReplay = (await loadMemoryRecords(dataDir)).find((record) => record.id === seeded.record?.id);
+				strictEqual(afterReplay?.approved, true, "historical receipts promote the pending note without a model call");
+				strictEqual(afterReplay?.approval?.by, "guardian");
+
+				// Stage C waits until 20 s idle, caps at 2 model calls per idle period, drops ungrounded notes, and resets on turn-end.
+				const held = await stepAt(5_000);
+				strictEqual(held.outcome, "none");
+				strictEqual(held.nextDelayMs, 15_000);
+				strictEqual(calls, 0);
+				await stepAt(20_000);
+				const second = await stepAt(20_000);
+				strictEqual(calls, 2);
+				ok((second.nextDelayMs ?? 0) >= 60_000, "second model call enters discovery backoff");
+				miner.onWake("step-settled");
+				const capped = await stepAt(20_000);
+				strictEqual(capped.outcome, "none");
+				strictEqual(calls, 2, "a wake inside backoff buys no extra call");
+				miner.onWake("turn-end");
+				await stepAt(20_000);
+				strictEqual(calls, 3);
+				const records = await loadMemoryRecords(dataDir);
+				strictEqual(
+					records.some((record) => record.lesson.includes("Ungrounded prose")),
+					false,
+					"ungrounded model notes are never filed",
+				);
+				ok(records.some((record) => record.lesson.includes("--step-1") && record.claim?.kind === "command"));
+			} finally {
+				guardian.dispose();
+			}
 		} finally {
-			guardian.dispose();
+			env.restore();
 		}
 	});
 
@@ -2510,9 +2284,8 @@ describe("memory history pacing", () => {
 		} as never;
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.connections = [status.connection];
-		settings.chat.connection = "cold-memory-lab";
-		settings.chat.model = CHAT;
-		settings.presets = { use: "local", local: { chat: `cold-memory-lab/${CHAT}`, memory: `cold-memory-lab/${SLOT}` } };
+		settings.routes = { use: "local" };
+		settings.routeSets = { local: { main: `cold-memory-lab/${CHAT}`, memory: `cold-memory-lab/${SLOT}` } };
 		const request = (): TaskMemoryModelRequest => ({
 			purpose: "memory.history",
 			systemPrompt: "stub",
@@ -2525,7 +2298,6 @@ describe("memory history pacing", () => {
 			const client = routing.getModelClient();
 			ok(client);
 			await rejects(client.complete(request()), /model_not_resident/);
-			strictEqual(routing.getFallbackModelClient(), null);
 			strictEqual(routing.getModelClient(), null);
 			deepStrictEqual(sent, [SLOT]);
 			const stoppedNotices = notices.filter((n) => n.kind === "route-stopped");
@@ -2552,5 +2324,649 @@ describe("memory history pacing", () => {
 			unsubscribe();
 			faux.unregister();
 		}
+	});
+});
+
+describe("memory forget primitive (M1)", () => {
+	const dirs: string[] = [];
+	const setup = () => {
+		const mk = () => {
+			const dir = mkdtempSync(join(tmpdir(), "pancode-memory-forget-"));
+			dirs.push(dir);
+			return dir;
+		};
+		return { dataDir: mk(), repo: realpathSync(mk()) };
+	};
+	const opBy = (surface = "cli", sessionId: string | null = "s-op"): MemoryDecisionBy => ({
+		actor: "operator",
+		sessionId,
+		surface,
+	});
+	const remember = (
+		dataDir: string,
+		repo: string,
+		text: string,
+		extra: Partial<Parameters<typeof rememberOperatorStatement>[1]> = {},
+	) =>
+		rememberOperatorStatement(dataDir, { text, kind: "rule", scope: "project", cwd: repo, sessionId: "s1", ...extra });
+	const note = (id: string, overrides: Partial<MemoryRecord>): MemoryRecord => ({
+		id,
+		scope: "repo",
+		key: id,
+		lesson: id,
+		evidenceRefs: ["session:s1"],
+		appliesWhen: [],
+		avoidWhen: [],
+		confidence: 0.6,
+		createdAt: "2026-12-01T00:00:00.000Z",
+		approved: false,
+		...overrides,
+	});
+	const idsOf = async (dataDir: string) => (await loadMemoryRecords(dataDir)).map((r) => r.id);
+
+	afterEach(() => {
+		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("1. drop removes record, journals before image, blocks claim and text recapture, and operator restatement lifts it", async () => {
+		const { dataDir, repo } = setup();
+		writeFileSync(join(repo, "tool.mjs"), "process.exit(0);\n");
+		const cmd = "node tool.mjs --check";
+		const seg = commandSegment(cmd, repo);
+		ok(seg);
+		const pattern = claimCommand(seg);
+		ok(pattern);
+		const claim: MemoryClaim = { kind: "command", command: pattern };
+		const lesson = `Always run \`${cmd}\` before merging.`;
+
+		const initial = await recordClaimSession(dataDir, {
+			sessionId: "s1",
+			cwd: repo,
+			lesson,
+			claim,
+			receipts: [{ command: cmd, ok: true }],
+			now: new Date("2026-12-01T00:00:00.000Z"),
+		});
+		ok(initial.record);
+		const key = forgetKey(initial.record);
+
+		const dropped = await forgetMemory(dataDir, {
+			ids: [initial.record.id],
+			mode: "drop",
+			by: opBy(),
+			reason: "no longer valid",
+			now: new Date("2026-12-02T00:00:00.000Z"),
+		});
+		ok(dropped.decisionId);
+		deepStrictEqual(dropped.dropped, [initial.record.id]);
+		deepStrictEqual(await idsOf(dataDir), []);
+		ok(forgottenAt(dataDir, key) !== null);
+		const decisions = readMemoryDecisions(dataDir);
+		strictEqual(decisions.length, 1);
+		strictEqual(decisions[0]?.op, "drop");
+		deepStrictEqual(decisions[0]?.items[0]?.before, initial.record);
+
+		const byClaim = await recordClaimSession(dataDir, {
+			sessionId: "s2",
+			cwd: repo,
+			lesson: `Different wording for \`${cmd}\`.`,
+			claim,
+			receipts: [{ command: cmd, ok: true }],
+			now: new Date("2026-12-03T00:00:00.000Z"),
+		});
+		strictEqual(byClaim.record, null);
+		strictEqual(byClaim.created, false);
+		match(byClaim.refused ?? "", /the operator asked PanCode to forget this on 2026-12-02; not stored/u);
+
+		await rejects(
+			writeAgentNote(dataDir, {
+				sessionId: "s3",
+				cwd: repo,
+				args: { note: lesson },
+				evidence: null,
+				now: new Date("2026-12-03T01:00:00.000Z"),
+			}),
+			/the operator asked PanCode to forget this on 2026-12-02; not stored/u,
+		);
+		deepStrictEqual(await idsOf(dataDir), []);
+
+		const restated = await remember(dataDir, repo, lesson, {
+			sessionId: "s4",
+			now: new Date("2026-12-04T00:00:00.000Z"),
+		});
+		strictEqual(restated.record.approved, true);
+		strictEqual((await idsOf(dataDir)).length, 1);
+		strictEqual(forgottenAt(dataDir, key), null);
+		strictEqual(readMemoryDecisions(dataDir).at(-1)?.op, "lift");
+	});
+
+	it("2. undo restores from journal with no in-memory capture; undo after purge is refused with a reason", async () => {
+		const { dataDir, repo } = setup();
+		const stored = await remember(dataDir, repo, "Use pnpm with --config.verify-deps-before-run=false in worktrees", {
+			now: new Date("2026-12-01T00:00:00.000Z"),
+		});
+		const drop = await forgetMemory(dataDir, {
+			ids: [stored.record.id],
+			mode: "drop",
+			by: opBy("cli", null),
+			reason: "wrong target",
+			now: new Date("2026-12-02T00:00:00.000Z"),
+		});
+		ok(drop.decisionId);
+		deepStrictEqual(await idsOf(dataDir), []);
+
+		const restored = await undoForget(dataDir, drop.decisionId, opBy("cli", null), {
+			now: new Date("2026-12-03T00:00:00.000Z"),
+		});
+		ok(restored.decisionId);
+		deepStrictEqual(restored.restored, [stored.record.id]);
+		deepStrictEqual(await loadMemoryRecords(dataDir), [stored.record]);
+
+		const purged = await forgetMemory(dataDir, {
+			ids: [stored.record.id],
+			mode: "drop",
+			by: opBy("cli", null),
+			reason: "erase immediately",
+			purge: true,
+			now: new Date("2026-12-04T00:00:00.000Z"),
+		});
+		ok(purged.decisionId);
+		const purgeEntry = readMemoryDecisions(dataDir, { id: purged.decisionId })[0];
+		strictEqual(purgeEntry?.purged, true);
+		strictEqual(purgeEntry?.items[0]?.before, undefined);
+
+		const refused = await undoForget(dataDir, purged.decisionId, opBy("cli", null), {
+			now: new Date("2026-12-05T00:00:00.000Z"),
+		});
+		strictEqual(refused.decisionId, null);
+		deepStrictEqual(refused.restored, []);
+		match(refused.refused[0]?.why ?? "", /purged/u);
+		deepStrictEqual(await idsOf(dataDir), []);
+	});
+
+	it("3. distill with expect revisions writes nothing on mismatch, else replaces sources with distilledFrom and union of evidence refs in one write", async () => {
+		const { dataDir, repo } = setup();
+		const repository = canonicalMemoryRepositoryIdentity(repo);
+		ok(repository);
+		const cmdRef = commandEvidenceRef("pnpm test");
+		const srcRef = sourceEvidenceRef("src/index.ts", "export const main = 1;");
+		const appliesWhen = [`repository:canonical-path:${repository.key}`];
+		const a = note("mem-1111111111111111", {
+			lesson: "Run `pnpm test` for unit verification.",
+			evidenceRefs: ["session:s1", cmdRef],
+			appliesWhen,
+			repository,
+			provenance: { sourceKind: "evidence", evidenceId: "session:s1", sourceSessionId: "s1" },
+		});
+		const b = note("mem-2222222222222222", {
+			lesson: "Entry point lives in `src/index.ts`.",
+			evidenceRefs: ["session:s2", srcRef],
+			appliesWhen,
+			createdAt: "2026-12-01T01:00:00.000Z",
+			repository,
+			provenance: { sourceKind: "evidence", evidenceId: "session:s2", sourceSessionId: "s2" },
+		});
+		await insertMemoryRecordIfAbsent(dataDir, a);
+		await insertMemoryRecordIfAbsent(dataDir, b);
+		const [revA, revB] = [memoryRevision(a), memoryRevision(b)];
+		const base = {
+			ids: [a.id, b.id],
+			mode: "consolidate" as const,
+			by: opBy("cli", "s-distill"),
+			reason: "distill test notes",
+			into: { lesson: "Run `pnpm test` against `src/index.ts`." },
+		};
+
+		const stale = await forgetMemory(dataDir, { ...base, expect: { [a.id]: revA, [b.id]: "0000000000000000" } });
+		strictEqual(stale.decisionId, null);
+		deepStrictEqual(stale.dropped, []);
+		strictEqual(stale.created, undefined);
+		strictEqual(stale.refused[0]?.id, b.id);
+		strictEqual((await idsOf(dataDir)).length, 2);
+		strictEqual(readMemoryDecisions(dataDir).length, 0);
+
+		const okResult = await forgetMemory(dataDir, {
+			...base,
+			expect: { [a.id]: revA, [b.id]: revB },
+			now: new Date("2026-12-05T00:00:00.000Z"),
+		});
+		ok(okResult.decisionId);
+		deepStrictEqual(okResult.dropped, [a.id, b.id]);
+		ok(okResult.created);
+		strictEqual(okResult.created.approved, true);
+		strictEqual(okResult.created.provenance?.sourceKind, "distilled");
+		strictEqual(okResult.created.provenance?.distilledBy, "operator");
+		deepStrictEqual(
+			okResult.created.provenance?.distilledFrom?.map(({ id, revision }) => ({ id, revision })),
+			[
+				{ id: a.id, revision: revA },
+				{ id: b.id, revision: revB },
+			],
+		);
+		for (const ref of [cmdRef, srcRef, "operator:s-distill"]) ok(okResult.created.evidenceRefs.includes(ref));
+		deepStrictEqual(await idsOf(dataDir), [okResult.created.id]);
+		const decisions = readMemoryDecisions(dataDir);
+		strictEqual(decisions.length, 1);
+		strictEqual(decisions[0]?.op, "distill");
+		strictEqual(decisions[0]?.into, okResult.created.id);
+	});
+
+	it("4. record is eligible before expiresAt, withdrawn after it without a store write, and dropped by hygiene", async () => {
+		const { dataDir, repo } = setup();
+		const { record } = await remember(dataDir, repo, "Freeze release branch during RC week", {
+			expiresAt: "2026-12-15T00:00:00.000Z",
+			now: new Date("2026-12-08T00:00:00.000Z"),
+		});
+		let clock = new Date("2026-12-14T23:59:00.000Z");
+		const reader = createMemoryPromptReader({ getDataDir: () => dataDir, now: () => clock });
+		const req = (turnId: string): MemoryPromptRequest => ({
+			turnId,
+			sessionAuthority: "sess-1",
+			cwd: repo,
+			connectionId: "local",
+			runtimeId: "rt-1",
+			modelId: "m-1",
+			taskText: "release",
+			activePaths: [],
+		});
+
+		strictEqual(memoryRecordEligible(record, clock), true);
+		strictEqual(memoryRecordStanding(record, clock), "eligible");
+		ok(reader(req("t1")).includes(`[${record.id}]`));
+
+		clock = new Date("2026-12-15T00:00:01.000Z");
+		strictEqual(memoryRecordEligible(record, clock), false);
+		strictEqual(memoryRecordStanding(record, clock), "withdrawn");
+		strictEqual(reader(req("t2")).includes(`[${record.id}]`), false);
+		deepStrictEqual(await idsOf(dataDir), [record.id], "still on disk until hygiene runs");
+
+		const hygiene = await runMemoryHygiene(dataDir, { now: clock });
+		deepStrictEqual(hygiene.expired, [record.id]);
+		deepStrictEqual(await idsOf(dataDir), []);
+		strictEqual(readMemoryDecisions(dataDir).at(-1)?.op, "expire");
+	});
+
+	it("5. hygiene leaves an operator-approved record of any age untouched", async () => {
+		const { dataDir, repo } = setup();
+		const repository = canonicalMemoryRepositoryIdentity(repo);
+		ok(repository);
+		const appliesWhen = [`repository:canonical-path:${repository.key}`];
+		const ancientOp = note("mem-aaaaaaaaaaaaaaaa", {
+			scope: "global",
+			lesson: "Never force-push main.",
+			evidenceRefs: ["operator:s0"],
+			confidence: 1,
+			createdAt: "2016-01-01T00:00:00.000Z",
+			lastVerifiedAt: "2016-01-01T00:00:00.000Z",
+			approved: true,
+			approval: { by: "operator", at: "2016-01-01T00:00:00.000Z" },
+			provenance: { sourceKind: "operator-stated", statedKind: "rule", sourceSessionId: "s0" },
+		});
+		const oldGuardian = note("mem-bbbbbbbbbbbbbbbb", {
+			lesson: "Old guardian lesson.",
+			evidenceRefs: ["session:s1", commandEvidenceRef("pnpm lint")],
+			appliesWhen,
+			createdAt: "2026-01-01T00:00:00.000Z",
+			lastVerifiedAt: "2026-01-01T00:00:00.000Z",
+			approved: true,
+			approval: { by: "guardian", at: "2026-01-01T00:00:00.000Z" },
+			repository,
+		});
+		const oldNote = note("mem-cccccccccccccccc", {
+			lesson: "Old unapproved note.",
+			evidenceRefs: ["session:s2", commandEvidenceRef("pnpm build")],
+			appliesWhen,
+			createdAt: "2026-10-01T00:00:00.000Z",
+			repository,
+		});
+		for (const record of [ancientOp, oldGuardian, oldNote]) await insertMemoryRecordIfAbsent(dataDir, record);
+
+		const hygiene = await runMemoryHygiene(dataDir, { now: new Date("2026-12-10T00:00:00.000Z") });
+		deepStrictEqual(hygiene.expired.sort(), [oldGuardian.id, oldNote.id].sort());
+		deepStrictEqual(await idsOf(dataDir), [ancientOp.id]);
+	});
+
+	it("6. a journal line whose record is still in records.json reads as forgotten and is removed by the next write", async () => {
+		const { dataDir, repo } = setup();
+		const r1 = await remember(dataDir, repo, "First durable fact", {
+			kind: "fact",
+			now: new Date("2026-12-01T00:00:00.000Z"),
+		});
+		const r2 = await remember(dataDir, repo, "Second durable fact", {
+			kind: "fact",
+			now: new Date("2026-12-01T00:01:00.000Z"),
+		});
+
+		writeFileSync(
+			memoryDecisionsPath(dataDir),
+			`${JSON.stringify({
+				v: MEMORY_DECISIONS_VERSION,
+				id: "dec-0000000000000001",
+				at: "2026-12-02T00:00:00.000Z",
+				by: opBy("cli", "s1"),
+				op: "drop",
+				items: [{ id: r1.record.id, key: forgetKey(r1.record), before: r1.record }],
+				reason: "crash test",
+			})}\n`,
+		);
+
+		deepStrictEqual(await idsOf(dataDir), [r2.record.id]);
+		deepStrictEqual(
+			loadMemoryRecordsSync(dataDir).map((r) => r.id),
+			[r2.record.id],
+		);
+		deepStrictEqual(
+			readMemoryStoreSnapshot(dataDir).records.map((r) => r.id),
+			[r2.record.id],
+		);
+
+		const r3 = await remember(dataDir, repo, "Third durable fact", {
+			kind: "fact",
+			sessionId: "s2",
+			now: new Date("2026-12-03T00:00:00.000Z"),
+		});
+		const rawOnDisk = JSON.parse(readFileSync(memoryStorePath(dataDir), "utf8")) as { records: MemoryRecord[] };
+		deepStrictEqual(rawOnDisk.records.map((r) => r.id).sort(), [r2.record.id, r3.record.id].sort());
+	});
+
+	it("7. memorySectionDelta emits one withdrawal line for a dropped id carried by a frozen section, and not twice", async () => {
+		const { dataDir, repo } = setup();
+		const r1 = await remember(dataDir, repo, "Use strict ESM imports");
+		const r2 = await remember(dataDir, repo, "Keep biome clean");
+		const frozen = renderMemoryPromptSection([r1.record, r2.record]);
+
+		await forgetMemory(dataDir, { ids: [r1.record.id], mode: "drop", by: opBy("slash", "s1"), reason: "dropped" });
+		const liveRecords = await loadMemoryRecords(dataDir);
+		const byId = new Map(liveRecords.map((r) => [r.id, r]));
+		const standings = new Map([
+			[r1.record.id, memoryRecordStanding(byId.get(r1.record.id))],
+			[r2.record.id, memoryRecordStanding(byId.get(r2.record.id))],
+		]);
+		const live = renderMemoryPromptSection(liveRecords);
+		const firstDelta = memorySectionDelta(frozen, live, [], standings);
+		ok(firstDelta.includes(`- [${r1.record.id}] withdrawn. Do not use this memory record.`));
+		strictEqual(firstDelta.includes(r2.record.id), false);
+		strictEqual(memorySectionDelta(frozen, live, [firstDelta], standings), "");
+	});
+
+	it("8. a typed forget with two equally scored candidates refuses and lists them", async () => {
+		const { dataDir, repo } = setup();
+		const a = await remember(dataDir, repo, "Run build command for frontend assets", { kind: "command" });
+		const b = await remember(dataDir, repo, "Run build command for backend server", { kind: "command" });
+
+		const result = await forgetMatchingMemory(dataDir, "build command", repo, opBy("typed", "s1"));
+		strictEqual(result.status, "ambiguous");
+		strictEqual(result.candidates.length, 2);
+		match(result.message, /1\.\s+\[mem-/u);
+		match(result.message, /2\.\s+\[mem-/u);
+		ok(result.message.includes(a.record.id));
+		ok(result.message.includes(b.record.id));
+		strictEqual((await idsOf(dataDir)).length, 2);
+		strictEqual(readMemoryDecisions(dataDir).length, 0);
+	});
+});
+
+describe("memory tiers (M3)", () => {
+	const dirs: string[] = [];
+	const mk = () => {
+		const dir = mkdtempSync(join(tmpdir(), "pancode-memory-tiers-"));
+		dirs.push(dir);
+		return dir;
+	};
+
+	afterEach(() => {
+		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("1. a fix pair arms the step, dispose queues it with no model call, and a second runtime's guardian runs one memory.retain on it", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const stateDir = mk();
+		const dataDir = mk();
+		const repo = realpathSync(mk());
+		writeFileSync(join(repo, "check.mjs"), "process.exit(0);\n");
+		const source = {
+			revision: "rev-fix-1",
+			text: "1. FAILED: node check.mjs\n2. ok: node check.mjs --ok",
+			refs: ["session:s-headless"],
+			succeededCommands: new Set(["node check.mjs --ok"]),
+			observedReads: new Map<string, readonly string[]>(),
+			commandRuns: [
+				{ command: "node check.mjs", ok: false, diagnostic: "missing --ok" },
+				{ command: "node check.mjs --ok", ok: true, diagnostic: "" },
+			],
+			callIds: ["call-1"],
+		};
+		const scope = { sessionId: "s-headless", branchAnchorTurnId: null };
+		const liveSettings = {
+			enabled: true,
+			everyNTools: 10,
+			windowSteps: 10,
+			maxTokens: 512,
+			timeoutMs: 5000,
+			surfaces: { bank: "rules" as const, correct: "rules" as const, lessons: "side" as const },
+		};
+		const runtimeSettings = {
+			enabled: true,
+			maxOutputTokens: 512,
+			timeoutMs: 5000,
+			surfaces: {
+				observe: "off" as const,
+				delivery: "decision" as const,
+				lessons: "side" as const,
+				history: "off" as const,
+			},
+		};
+
+		let callsA = 0;
+		const runtimeA = new MemoryRuntime();
+		const regA = runtimeA.createIntervention({
+			workspaceRoot: () => repo,
+			deliversDeferredReminders: false,
+			getSettings: () => liveSettings,
+		});
+		runtimeA.configure({
+			stateDir: () => stateDir,
+			dataDir: () => dataDir,
+			cwd: () => repo,
+			currentSession: () => ({ id: "s-headless", cwd: repo }),
+			source: () => null,
+			lessonSource: () => source,
+			settings: () => runtimeSettings,
+			client: {
+				getModelClient: () => ({
+					complete: async () => {
+						callsA += 1;
+						return { text: "" };
+					},
+				}),
+				getModelMaxTokens: (max) => max,
+				backgroundEndpointBusy: () => false,
+			},
+		});
+		regA.bindCommitScope(scope);
+		regA.evaluate({ hook: "turn_start", sessionId: "s-headless", text: "Run repo check" });
+		regA.evaluate({
+			hook: "after_tool",
+			sessionId: "s-headless",
+			toolName: "bash",
+			toolArgs: { command: "node check.mjs" },
+			metadata: { resultKind: "error", errorMessage: "missing --ok" },
+			toolResultDetails: { outcome: "error", exitCode: 1 },
+		});
+		regA.evaluate({
+			hook: "after_tool",
+			sessionId: "s-headless",
+			toolName: "bash",
+			toolArgs: { command: "node check.mjs --ok" },
+			metadata: { resultKind: "ok" },
+			toolResultDetails: { outcome: "success", exitCode: 0 },
+		});
+		strictEqual(regA.sideArmCount(), 1);
+		runtimeA.dispose();
+		strictEqual(callsA, 0, "dispose queues the task without a model call");
+		const markers = readdirSync(join(stateDir, "memory", "retention")).filter((name) => name.endsWith(".json"));
+		strictEqual(markers.length, 1);
+
+		const purposes: string[] = [];
+		const clientB = {
+			getModelClient: () => ({
+				complete: async (request: TaskMemoryModelRequest) => {
+					purposes.push(request.purpose);
+					return {
+						text:
+							'<operations>[{"op":"save_lesson","content":"Run `node check.mjs --ok` to pass the repo check.","command":"node check.mjs --ok"}]</operations>\n<no_intervention/>',
+					};
+				},
+			}),
+			getModelMaxTokens: (max: number) => max,
+			backgroundEndpointBusy: () => false,
+		};
+		const runtimeB = new MemoryRuntime();
+		const regB = runtimeB.createIntervention({
+			workspaceRoot: () => repo,
+			getSettings: () => liveSettings,
+		});
+		runtimeB.configure({
+			stateDir: () => stateDir,
+			dataDir: () => dataDir,
+			cwd: () => repo,
+			currentSession: () => ({ id: "s-attended", cwd: repo }),
+			source: () => null,
+			lessonSource: () => null,
+			closedLessonSource: (sessionId) => (sessionId === "s-headless" ? { scope, source } : null),
+			settings: () => runtimeSettings,
+			client: clientB,
+		});
+		const guardianB = runtimeB.startGuardian({
+			enabled: () => true,
+			isForegroundActive: () => false,
+			live: regB,
+			historySource: () => null,
+			client: clientB,
+			settings: () => ({ maxTokens: 512, timeoutMs: 5000 }),
+			workspaceRoot: () => repo,
+			onStateChange: () => {},
+			scopeKey: () => "s-attended",
+		});
+		try {
+			guardianB.wake("settings");
+			for (let round = 0; round < 50; round += 1) {
+				t.mock.timers.tick(0);
+				await new Promise((resolve) => setImmediate(resolve));
+			}
+			deepStrictEqual(purposes, ["memory.retain"]);
+		} finally {
+			runtimeB.dispose();
+		}
+	});
+
+	it("2. three linked notes become a proposal, while a malformed answer, an id outside the cluster or a single id writes nothing", async () => {
+		const dataDir = mk();
+		const repo = realpathSync(mk());
+		const repository = canonicalMemoryRepositoryIdentity(repo);
+		ok(repository);
+		const now = new Date("2026-12-10T00:00:00.000Z");
+		const mkNote = (hex: string, lesson: string): MemoryRecord => ({
+			id: `mem-${hex}`,
+			scope: "repo",
+			key: `note:${hex}`,
+			lesson,
+			evidenceRefs: ["session:s1"],
+			appliesWhen: [],
+			avoidWhen: [],
+			confidence: 0.6,
+			createdAt: "2026-12-09T00:00:00.000Z",
+			approved: false,
+			repository,
+		});
+		const n1 = mkNote("0000000000000001", "Run `pnpm run build` before tests that spawn the CLI.");
+		const n2 = mkNote("0000000000000002", "Smoke tests read dist/, so run `pnpm run build` first.");
+		const n3 = mkNote("0000000000000003", "CLI contract checks fail on stale dist/ until `pnpm run build` runs.");
+		for (const record of [n1, n2, n3]) await insertMemoryRecordIfAbsent(dataDir, record);
+
+		const cluster = nextDistillCluster(await loadMemoryRecords(dataDir), {
+			repository,
+			now,
+			declined: new Set(),
+			skip: () => false,
+		});
+		ok(cluster);
+		strictEqual(cluster.members.length, 3);
+
+		const runWith = (text: string) =>
+			distillCluster(
+				dataDir,
+				cluster,
+				{ route: { connectionId: "litellm", modelId: "gemma" }, complete: async () => ({ text }) },
+				{ signal: new AbortController().signal, timeoutMs: 5000, now },
+			);
+
+		strictEqual((await runWith("not valid json")).kind, "declined");
+		strictEqual((await loadMemoryRecords(dataDir)).length, 3);
+
+		strictEqual(
+			(
+				await runWith(
+					JSON.stringify({
+						text: "Run `pnpm run build` before CLI tests.",
+						kind: "rule",
+						drop: [n1.id, "mem-ffffffffffffffff"],
+					}),
+				)
+			).kind,
+			"declined",
+		);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 3);
+
+		strictEqual(
+			(await runWith(JSON.stringify({ text: "Run `pnpm run build` before CLI tests.", kind: "rule", drop: [n1.id] })))
+				.kind,
+			"declined",
+		);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 3);
+
+		const proposed = await runWith(
+			JSON.stringify({
+				text: "CLI tests read dist/, so run `pnpm run build` first.",
+				kind: "rule",
+				drop: [n1.id, n2.id, n3.id],
+			}),
+		);
+		strictEqual(proposed.kind, "proposed");
+		strictEqual(proposed.record.approved, false);
+		strictEqual(proposed.record.provenance?.sourceKind, "distilled");
+		strictEqual(proposed.record.supersedes?.length, 3);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 4);
+	});
+
+	it("3. the bank interval does not arm while the fold is far, and arms after a fold", () => {
+		const reg = createMemoryInterventionRegistration({
+			bank: new TaskMemoryBank(),
+			foldNear: () => false,
+			getSettings: () => ({
+				enabled: true,
+				everyNTools: 2,
+				windowSteps: 10,
+				maxTokens: 512,
+				timeoutMs: 5000,
+				surfaces: { bank: "model", correct: "rules", lessons: "rules" },
+			}),
+		});
+		const step = (path: string) =>
+			reg.evaluate({
+				hook: "after_tool",
+				sessionId: "s1",
+				toolName: "read",
+				toolArgs: { path },
+				metadata: { resultKind: "ok" },
+			});
+		reg.evaluate({ hook: "turn_start", sessionId: "s1", text: "Inspect files" });
+		step("a.ts");
+		step("b.ts");
+		strictEqual(reg.pendingWork(), false, "fold is far, so the bank interval does not arm");
+
+		reg.evaluate({ hook: "on_compaction" });
+		step("c.ts");
+		strictEqual(reg.pendingWork(), true, "a fold arms the bank interval even while foldNear stays false");
 	});
 });

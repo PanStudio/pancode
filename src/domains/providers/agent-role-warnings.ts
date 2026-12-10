@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
+import { agentsRoute, mainRoute } from "../../core/route-layers.js";
 import { AGENT_ROLE_TOOLS_REQUIRED_REASON, supportsAgentRoleTools } from "./capabilities.js";
 import type { ProvidersContract } from "./contract.js";
 import { probeCapabilitiesForModel, resolveModelCapabilities } from "./model-capabilities.js";
@@ -13,9 +14,11 @@ import { probeCapabilitiesForModel, resolveModelCapabilities } from "./model-cap
  * model that cannot use any.
  */
 export function agentRoleToolWarnings(providers: ProvidersContract, settings: Readonly<PancodeSettings>): string[] {
+	const main = mainRoute(settings);
+	const agents = agentsRoute(settings).target;
 	const roles: ReadonlyArray<{ label: string; connection: string | null; model: string | null }> = [
-		{ label: "orchestrator", connection: settings.chat.connection, model: settings.chat.model },
-		{ label: "workers.default", connection: settings.fleet.default.connection, model: settings.fleet.default.model },
+		{ label: "orchestrator", connection: main?.connection ?? null, model: main?.model ?? null },
+		{ label: "workers.default", connection: agents?.connection ?? null, model: agents?.model ?? null },
 	];
 	const warnings: string[] = [];
 	for (const role of roles) {

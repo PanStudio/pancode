@@ -11,7 +11,7 @@ import type { TurnControlRunner } from "./turn-control-runner.js";
 export { runOutOfTurnRound } from "./side-question.js";
 export { createTurnControlRunner } from "./turn-control-runner.js";
 
-import type { RouteName, RouteSource } from "../core/route-provenance.js";
+import { mainRoute } from "../core/route-layers.js";
 import type { LiveBudgetView } from "../domains/context/budget/live-view.js";
 import type { WorkerContextSnapshot } from "../domains/context/worker/contract.js";
 import type { MemoryInterventionRegistration } from "../domains/memory/intervention/types.js";
@@ -897,7 +897,7 @@ export interface CreateChatLoopDeps {
 	/** The api 2 extensions' pinned context blocks; only a main session supplies them, so workers never see one. */
 	pinnedContext?: () => ReadonlyArray<PinnedContextBlock>;
 	/** Live source of each active route for the attended prompt (DF-7). */
-	getRouteSources?: () => Readonly<Record<RouteName, RouteSource>>;
+	getRouteSources?: () => Readonly<Record<string, string>>;
 	/** Structured, redacted task-bank export supplied only to an explicit context-handoff skill request. */
 	getTaskMemoryHandoffSource?: () => string;
 	/**
@@ -972,11 +972,11 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		identity: () => deps.session?.current()?.id ?? null,
 		ensureConversation: () => {
 			if (!deps.session || deps.session.current()) return;
-			const settings = deps.getSettings();
+			const main = mainRoute(deps.getSettings());
 			deps.session.create({
 				cwd: process.cwd(),
-				...(settings.chat.connection ? { connection: settings.chat.connection } : {}),
-				...(settings.chat.model ? { model: settings.chat.model } : {}),
+				...(main?.connection ? { connection: main.connection } : {}),
+				...(main?.model ? { model: main.model } : {}),
 			});
 		},
 		notice: (text) => loop.emitNotice(text),

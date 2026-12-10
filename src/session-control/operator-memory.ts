@@ -17,9 +17,15 @@ import { basename } from "node:path";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import {
+	canonicalMemoryRepositoryIdentity,
 	classifyOperatorStatement,
 	type DurableOperatorScope,
 	detectOperatorMemoryIntent,
+	type ForgetOutcome,
+	forgetMemory,
+	isMemoryRecordExpired,
+	type MemoryDecision,
+	type MemoryDecisionBy,
 	type MemoryRecord,
 	type MemoryRecordStanding,
 	OPERATOR_SECRET_REFUSAL,
@@ -29,12 +35,15 @@ import {
 	type OperatorSessionNote,
 	type OperatorStatedKind,
 	operatorStatementHoldsSecret,
-	operatorStatementMatch,
+	readMemoryDecisions,
 	rememberOperatorStatement,
-	restoreOperatorStatement,
-	retractOperatorStatement,
+	resolveForgetCandidate,
 	slashRememberIntent,
+	type TaskMemoryEntry,
+	undoForget as undoForgetDecision,
 } from "../domains/memory/index.js";
+import { memoryRevision } from "../domains/memory/promotion.js";
+import { readMemoryStoreSnapshot } from "../domains/memory/store.js";
 import type { TaskMemoryModelClient } from "../domains/memory/task-memory-policy.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import { foldOperatorNotes, OPERATOR_NOTE_ENTRY, type OperatorNoteEntryData } from "../domains/session/entries.js";
@@ -47,8 +56,14 @@ export interface OperatorMemoryStorePort {
 	cwd(): string;
 	/** The background memory route, or null when none is configured or its endpoint is busy. */
 	modelClient(): TaskMemoryModelClient | null;
-	/** Dedicated non-chat memory route only; returns null if unset, resolved to chat, or unavailable. */
-	dedicatedModelClient?(): TaskMemoryModelClient | null;
+	/** Route for role `title` (`routes.title`), or null when off, unrouted, or busy. */
+	titleModelClient?(): TaskMemoryModelClient | null;
+	/** Current session task-bank entries eligible for typed / `/forget` matching. */
+	bankEntries?(): ReadonlyArray<TaskMemoryEntry>;
+	/** Remove one entry from the current session task bank; returns true when removed. */
+	deleteBankEntry?(id: string): boolean;
+	/** Restore a deleted task-bank entry on undo. */
+	restoreBankEntry?(entry: TaskMemoryEntry): void;
 }
 
 /** The chip a surface shows for one capture: TUI as a transcript line, ACP as `_meta["pancode/memory"]`. */
@@ -68,14 +83,16 @@ interface OperatorMemoryReport {
 }
 
 export interface OperatorMemoryCommands {
-	/** `/remember <text>`. */
-	remember(text: string): Promise<OperatorMemoryReport>;
-	/** `/remember undo [capture]`: the latest capture when none is named. */
+	/** `/remember [--for <duration>] <text>`. */
+	remember(text: string, options?: { forDuration?: string }): Promise<OperatorMemoryReport>;
+	/** `/remember undo [capture-or-decision]`: the latest capture or journal decision when none is named. */
 	undo(captureId?: string): Promise<OperatorMemoryReport>;
 	/** `/remember scope <scope> [capture]`. */
 	rescope(scope: OperatorMemoryScope, captureId?: string): Promise<OperatorMemoryReport>;
-	/** `/remember forget <text>`. */
-	forget(text: string): Promise<OperatorMemoryReport>;
+	/** `/forget <text | #n | id> [--purge]`. */
+	forget(target: string, options?: { purge?: boolean }): Promise<OperatorMemoryReport>;
+	/** `/forget undo [decisionId]`. */
+	undoForget(decisionId?: string): Promise<OperatorMemoryReport>;
 }
 
 interface OperatorMemory extends OperatorMemoryCommands {
@@ -99,11 +116,18 @@ interface OperatorMemoryDeps {
 	emit(report: OperatorMemoryReport): void;
 	/** A headless `pancode run` has no `/remember`; its notices name only what the CLI can do. */
 	headless?: boolean;
+	/** Surface label recorded on journal decisions (defaults to `"headless"` or `"tui"`). */
+	surface?: string;
 }
 
 type Placement =
 	| { scope: "session"; noteId: string; replaced: OperatorSessionNote | null }
-	| { scope: DurableOperatorScope; recordId: string; previous: MemoryRecord | null };
+	| { scope: DurableOperatorScope; recordId: string; revision: string; previous: MemoryRecord | null };
+
+type ForgetCandidate =
+	| { kind: "pin"; id: string; label: string; text: string; note: OperatorSessionNote }
+	| { kind: "bank"; id: string; label: string; text: string; entry: TaskMemoryEntry }
+	| { kind: "record"; id: string; label: string; text: string; record: MemoryRecord };
 
 interface Capture {
 	id: string;
@@ -112,9 +136,16 @@ interface Capture {
 	/** The operator named the scope; classification never moves it. */
 	explicitScope: boolean;
 	sessionId: string | null;
+	/** Expiry requested via `/remember --for`. */
+	expiresAt?: string;
+	forDuration?: string;
 	/** Undefined for a forget. */
 	placement?: Placement;
-	retraction?: { kind: "note"; note: OperatorSessionNote } | { kind: "record"; previous: MemoryRecord };
+	/** Local-only retraction (session pin or bank entry) or durable journal decision id. */
+	retraction?:
+		| { kind: "note"; note: OperatorSessionNote }
+		| { kind: "bank"; entry: TaskMemoryEntry }
+		| { kind: "decision"; decisionId: string; purged: boolean };
 	undone: boolean;
 }
 
@@ -125,14 +156,36 @@ const SCOPE_WORDS: Record<OperatorMemoryScope, string> = {
 };
 
 const MAX_CAPTURES = 32;
+const MAX_EXPIRY_DAYS = 3650;
+const DURATION_UNITS_MS: Record<string, number> = {
+	m: 60_000,
+	h: 3_600_000,
+	d: 86_400_000,
+	w: 7 * 86_400_000,
+};
+const UNDOABLE_DECISION_OPS = new Set<MemoryDecision["op"]>(["drop", "expire", "merge", "distill", "reject", "evict"]);
 
-function rememberedText(scope: OperatorMemoryScope, headless: boolean): string {
+/** Parse a D8 duration flag value such as `7d`, `24h`, `2w`, or `30m` into milliseconds, or null if invalid. */
+function parseOperatorDurationMs(raw: string): number | null {
+	const match = /^\s*(\d+)\s*([mhdw])\s*$/iu.exec(raw);
+	if (match === null) return null;
+	const amount = Number.parseInt(match[1] ?? "", 10);
+	const unit = (match[2] ?? "").toLowerCase();
+	const unitMs = DURATION_UNITS_MS[unit];
+	if (!Number.isSafeInteger(amount) || amount < 1 || unitMs === undefined) return null;
+	const ms = amount * unitMs;
+	if (!Number.isFinite(ms) || ms > MAX_EXPIRY_DAYS * 86_400_000) return null;
+	return ms;
+}
+
+function rememberedText(scope: OperatorMemoryScope, headless: boolean, forDuration?: string): string {
+	const expiry = forDuration ? ` (expires in ${forDuration})` : "";
 	if (headless)
 		return scope === "session"
-			? `Remembered for ${SCOPE_WORDS[scope]}`
-			: `Remembered for ${SCOPE_WORDS[scope]} · review: pancode memory list`;
+			? `Remembered for ${SCOPE_WORDS[scope]}${expiry}`
+			: `Remembered for ${SCOPE_WORDS[scope]}${expiry} · review: pancode memory list`;
 	const others = (["session", "project", "global"] as const).filter((value) => value !== scope).join("|");
-	return `Remembered for ${SCOPE_WORDS[scope]} · change scope: /remember scope ${others} · undo: /remember undo`;
+	return `Remembered for ${SCOPE_WORDS[scope]}${expiry} · change scope: /remember scope ${others} · undo: /remember undo`;
 }
 
 function clip(text: string, max = 80): string {
@@ -140,13 +193,247 @@ function clip(text: string, max = 80): string {
 	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+function recordCandidateLabel(record: MemoryRecord): string {
+	const scope = record.scope === "repo" ? "project" : record.scope;
+	if ((record.supersedes?.length ?? 0) > 0 && !record.approved) return `${scope} proposal`;
+	return record.approved ? `${scope} lesson` : `${scope} note`;
+}
+
+function recordAppliesToWorkspace(record: MemoryRecord, repositoryKey: string | null): boolean {
+	if (record.scope === "global") return true;
+	return record.scope === "repo" && repositoryKey !== null && record.repository?.key === repositoryKey;
+}
+
+function latestUndoableDecision(decisions: ReadonlyArray<MemoryDecision>): MemoryDecision | null {
+	const undone = new Set(
+		decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])),
+	);
+	for (let index = decisions.length - 1; index >= 0; index -= 1) {
+		const decision = decisions[index];
+		if (
+			decision !== undefined &&
+			UNDOABLE_DECISION_OPS.has(decision.op) &&
+			decision.purged !== true &&
+			!undone.has(decision.id) &&
+			decision.items.some((item) => item.before !== undefined)
+		) {
+			return decision;
+		}
+	}
+	return null;
+}
+
+function formatRefusalList(outcome: ForgetOutcome): string {
+	return outcome.refused.map((item) => `${item.id}: ${item.why}`).join("; ");
+}
+
+function collectForgetCandidates(
+	store: OperatorMemoryStorePort,
+	sessionNotes: ReadonlyArray<OperatorSessionNote>,
+): ForgetCandidate[] {
+	const candidates: ForgetCandidate[] = [];
+	for (const note of sessionNotes) {
+		candidates.push({ kind: "pin", id: note.id, label: "session pin", text: note.text, note });
+	}
+	for (const entry of store.bankEntries?.() ?? []) {
+		candidates.push({ kind: "bank", id: entry.id, label: `task bank (${entry.kind})`, text: entry.content, entry });
+	}
+	for (const record of readMemoryStoreSnapshot(store.dataDir()).records) {
+		candidates.push({
+			kind: "record",
+			id: record.id,
+			label: recordCandidateLabel(record),
+			text: record.lesson,
+			record,
+		});
+	}
+	return candidates;
+}
+
+function resolveTextForgetCandidate(query: string, allCandidates: ReadonlyArray<ForgetCandidate>, cwd: string) {
+	const repositoryKey = canonicalMemoryRepositoryIdentity(cwd)?.key ?? null;
+	const now = new Date();
+	const applicable = allCandidates.filter(
+		(candidate) =>
+			candidate.kind !== "record" ||
+			(recordAppliesToWorkspace(candidate.record, repositoryKey) && !isMemoryRecordExpired(candidate.record, now)),
+	);
+	return resolveForgetCandidate(query, applicable);
+}
+
+function ambiguousForgetReport(
+	query: string,
+	listed: ReadonlyArray<ForgetCandidate>,
+	headless: boolean,
+): OperatorMemoryReport {
+	const lines = listed.map(
+		(candidate, index) => `  ${index + 1}. [${candidate.label}] "${clip(candidate.text, 64)}" (${candidate.id})`,
+	);
+	const guidance = headless
+		? "Pick one with `pancode memory forget <id>`:"
+		: "Pick one with `/forget #n` or `/forget <id>`:";
+	return {
+		level: "warning",
+		text: `More than one memory matches "${clip(query)}"; nothing was forgotten. ${guidance}\n${lines.join("\n")}`,
+		chip: {
+			version: 1,
+			captureId: `ref-${randomBytes(4).toString("hex")}`,
+			action: "refused",
+			text: `Ambiguous forget: ${listed.length} candidates match "${clip(query, 48)}".`,
+		},
+	};
+}
+
+function resolveRememberExpiry(
+	scope: OperatorMemoryScope | null,
+	forDuration: string | undefined,
+): { ok: true; expiresAt?: string; forDuration?: string } | { ok: false; report: OperatorMemoryReport } {
+	if (forDuration === undefined) return { ok: true };
+	const ms = parseOperatorDurationMs(forDuration);
+	if (ms === null) {
+		return {
+			ok: false,
+			report: {
+				level: "warning",
+				text: `Not remembered: invalid --for duration "${forDuration}"; use a positive duration such as 7d, 24h, or 2w.`,
+			},
+		};
+	}
+	if (scope === "session") {
+		return {
+			ok: false,
+			report: {
+				level: "warning",
+				text: "Not remembered: --for sets expiry on project or global memory; session notes already end with this session.",
+			},
+		};
+	}
+	return { ok: true, expiresAt: new Date(Date.now() + ms).toISOString(), forDuration: forDuration.trim() };
+}
+
+function buildForgetUndoHint(capture: Capture, purge: boolean, headless: boolean): string {
+	if (purge) return "purged; cannot be undone";
+	if (capture.retraction?.kind === "decision") {
+		return headless
+			? `undo: pancode memory undo ${capture.retraction.decisionId}`
+			: `undo: /forget undo ${capture.retraction.decisionId}`;
+	}
+	return headless ? "" : "undo: /forget undo";
+}
+
+async function runUndoDurableDecision(
+	store: OperatorMemoryStorePort,
+	decisionId: string | undefined,
+	by: MemoryDecisionBy,
+	captures: ReadonlyArray<Capture>,
+): Promise<OperatorMemoryReport> {
+	let targetId = decisionId;
+	if (targetId === undefined) {
+		const latest = latestUndoableDecision(readMemoryDecisions(store.dataDir()));
+		if (latest === null) {
+			return { level: "info", text: "Nothing to undo: no undoable memory decision is recorded." };
+		}
+		targetId = latest.id;
+	}
+	let outcome: ForgetOutcome;
+	try {
+		outcome = await undoForgetDecision(store.dataDir(), targetId, by);
+	} catch (error) {
+		return { level: "error", text: `Undo failed: ${error instanceof Error ? error.message : String(error)}` };
+	}
+	const restored = outcome.restored ?? [];
+	const updated = outcome.updated ?? [];
+	const restoredCount = restored.length + updated.length;
+	if (restoredCount === 0) {
+		const why = outcome.refused.length > 0 ? formatRefusalList(outcome) : `decision ${targetId} could not be undone`;
+		return { level: "warning", text: `Undo refused: ${why}.` };
+	}
+	const matching = captures.find((capture) => capture.id === targetId);
+	if (matching !== undefined) matching.undone = true;
+	const skipped = outcome.refused.length > 0 ? ` (skipped: ${formatRefusalList(outcome)})` : "";
+	const summary =
+		matching !== undefined
+			? `Remembered again: "${clip(matching.text)}"${skipped}`
+			: `Undid ${targetId}: restored ${restoredCount} record${restoredCount === 1 ? "" : "s"}${skipped}.`;
+	return {
+		level: "info",
+		text: summary,
+		chip: {
+			version: 1,
+			captureId: targetId,
+			action: "undone",
+			text: matching?.text ?? targetId,
+		},
+	};
+}
+
+async function placeDurableRecord(
+	store: OperatorMemoryStorePort,
+	text: string,
+	kind: OperatorStatedKind,
+	scope: DurableOperatorScope,
+	sessionId: string | null,
+	expiresAt?: string,
+): Promise<Extract<Placement, { scope: DurableOperatorScope }>> {
+	const write = await rememberOperatorStatement(store.dataDir(), {
+		text,
+		kind,
+		scope,
+		cwd: store.cwd(),
+		sessionId,
+		...(expiresAt !== undefined ? { expiresAt } : {}),
+	});
+	return { scope, recordId: write.record.id, revision: memoryRevision(write.record), previous: write.previous };
+}
+
+async function unplaceDurableRecord(
+	store: OperatorMemoryStorePort,
+	placement: Extract<Placement, { scope: DurableOperatorScope }>,
+	sessionId: string | null,
+	by: MemoryDecisionBy,
+	reason: string,
+): Promise<void> {
+	if (placement.previous === null) {
+		const outcome = await forgetMemory(store.dataDir(), {
+			ids: [placement.recordId],
+			mode: "drop",
+			by,
+			reason,
+			expect: { [placement.recordId]: placement.revision },
+		});
+		if (outcome.refused.length > 0 && outcome.dropped.length === 0) {
+			throw new Error(formatRefusalList(outcome));
+		}
+		return;
+	}
+	const previous = placement.previous;
+	const previousScope: DurableOperatorScope = previous.scope === "global" ? "global" : "project";
+	await rememberOperatorStatement(store.dataDir(), {
+		text: previous.lesson,
+		kind: previous.provenance?.statedKind ?? "fact",
+		scope: previousScope,
+		cwd: previous.repository?.key ?? store.cwd(),
+		sessionId: previous.provenance?.sourceSessionId ?? sessionId,
+		...(previous.expiresAt !== undefined ? { expiresAt: previous.expiresAt } : {}),
+	});
+}
+
 export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	const captures: Capture[] = [];
 	/** Pins taken before any session existed; written to the session the first turn creates. */
 	let pending: OperatorNoteEntryData[] = [];
+	/** Numbered candidates from the latest refused forget, addressable via `/forget #n`. */
+	let lastCandidates: ForgetCandidate[] = [];
 	const headless = deps.headless === true;
+	const surface = deps.surface ?? (headless ? "headless" : "tui");
 
 	const sessionId = (): string | null => deps.session?.current()?.id ?? null;
+
+	const decisionBy = (): MemoryDecisionBy => ({
+		actor: "operator",
+		sessionId: sessionId(),
+		surface,
+	});
 
 	const appendNote = (data: OperatorNoteEntryData): void => {
 		if (!deps.session?.current()) {
@@ -187,27 +474,20 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		return { scope: "session", noteId, replaced };
 	};
 
-	const unpin = (noteId: string): void => appendNote({ version: 1, action: "unpin", id: noteId });
+	const unpin = (noteId: string, text?: string): void =>
+		appendNote({ version: 1, action: "unpin", id: noteId, ...(text !== undefined ? { text } : {}) });
 
 	const place = async (
 		store: OperatorMemoryStorePort,
 		text: string,
 		kind: OperatorStatedKind,
 		scope: OperatorMemoryScope,
-	): Promise<Placement> => {
-		if (scope === "session") return pin(text, kind);
-		const write = await rememberOperatorStatement(store.dataDir(), {
-			text,
-			kind,
-			scope,
-			cwd: store.cwd(),
-			sessionId: sessionId(),
-		});
-		return { scope, recordId: write.record.id, previous: write.previous };
-	};
+		expiresAt?: string,
+	): Promise<Placement> =>
+		scope === "session" ? pin(text, kind) : placeDurableRecord(store, text, kind, scope, sessionId(), expiresAt);
 
-	/** Take back what one placement did: unpin or restore the replaced pin, remove or restore the record. */
-	const unplace = async (store: OperatorMemoryStorePort, placement: Placement): Promise<void> => {
+	/** Take back what one placement did: unpin or restore the replaced pin, drop or restore the record. */
+	const unplace = async (store: OperatorMemoryStorePort, placement: Placement, reason: string): Promise<void> => {
 		if (placement.scope === "session") {
 			if (placement.replaced === null) unpin(placement.noteId);
 			else
@@ -220,7 +500,33 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				});
 			return;
 		}
-		await restoreOperatorStatement(store.dataDir(), placement.recordId, placement.previous);
+		await unplaceDurableRecord(store, placement, sessionId(), decisionBy(), reason);
+	};
+
+	/**
+	 * Move a remembered statement to `toScope` without writing a spurious drop tombstone when both scopes are durable
+	 * (`project` <-> `global`), and without losing a session pin if a durable write fails.
+	 */
+	const movePlacement = async (
+		store: OperatorMemoryStorePort,
+		from: Placement,
+		text: string,
+		kind: OperatorStatedKind,
+		toScope: OperatorMemoryScope,
+		reason: string,
+		expiresAt?: string,
+	): Promise<Placement> => {
+		if (from.scope !== "session" && toScope !== "session") {
+			const moved = await place(store, text, kind, toScope, expiresAt);
+			return moved.scope === "session" ? moved : { ...moved, previous: from.previous };
+		}
+		if (from.scope === "session") {
+			const moved = await place(store, text, kind, toScope, expiresAt);
+			await unplace(store, from, reason);
+			return moved;
+		}
+		await unplace(store, from, reason);
+		return place(store, text, kind, toScope, expiresAt);
 	};
 
 	const keep = (capture: Capture): void => {
@@ -237,14 +543,14 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		text: capture.text,
 	});
 
-	const unavailable = (): OperatorMemoryReport => ({
+	const unavailable = (verb = "Not remembered"): OperatorMemoryReport => ({
 		level: "warning",
-		text: "Not remembered: memory is off (context.memory.enabled), so nothing would carry it to a later turn.",
+		text: `${verb}: memory is off (context.memory.enabled), so nothing would carry it to a later turn.`,
 	});
 
-	const failed = (error: unknown): OperatorMemoryReport => ({
+	const failed = (error: unknown, verb = "Not remembered"): OperatorMemoryReport => ({
 		level: "error",
-		text: `Not remembered: ${error instanceof Error ? error.message : String(error)}`,
+		text: `${verb}: ${error instanceof Error ? error.message : String(error)}`,
 	});
 
 	/** Move a capture the operator did not scope when the background route places it elsewhere. */
@@ -271,16 +577,27 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				// The operator may have moved or undone it meanwhile; their action wins.
 				if (verdict === null || capture.undone || capture.placement !== placement) return;
 				const scope = capture.explicitScope ? placement.scope : verdict.scope;
+				// A record carrying --for expiry stays durable; never demote it to a session pin.
+				if (capture.expiresAt !== undefined && scope === "session") return;
 				if (scope === placement.scope && verdict.kind === capture.kind) return;
-				await unplace(store, placement);
+				capture.placement = await movePlacement(
+					store,
+					placement,
+					capture.text,
+					verdict.kind,
+					scope,
+					"reclassify operator statement",
+					capture.expiresAt,
+				);
 				capture.kind = verdict.kind;
-				// Restoring the first placement put back any record it replaced, so this write finds that record
-				// again and its predecessor stays what undo restores.
-				capture.placement = await place(store, capture.text, capture.kind, scope);
 				// A kind-only refinement leaves the scope the operator was already told;
 				// announcing it again printed the same "Remembered for this project" twice.
 				if (scope !== placement.scope)
-					deps.emit({ level: "success", text: rememberedText(scope, headless), chip: chip(capture, "remembered") });
+					deps.emit({
+						level: "success",
+						text: rememberedText(scope, headless, capture.forDuration),
+						chip: chip(capture, "remembered"),
+					});
 			})
 			.catch(() => {
 				// The first placement stands; classification only ever refines it.
@@ -290,15 +607,20 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 
 	const remember = async (
 		intent: Extract<OperatorMemoryIntent, { action: "remember" }>,
+		options?: { forDuration?: string },
 	): Promise<OperatorMemoryReport> => {
 		const store = deps.store;
 		if (store === undefined || !store.enabled()) return unavailable();
+		const expiry = resolveRememberExpiry(intent.scope, options?.forDuration);
+		if (!expiry.ok) return expiry.report;
 		const capture: Capture = {
 			id: `cap-${randomBytes(4).toString("hex")}`,
 			text: intent.text,
 			kind: intent.kind,
 			explicitScope: intent.scope !== null,
 			sessionId: sessionId(),
+			...(expiry.expiresAt !== undefined ? { expiresAt: expiry.expiresAt } : {}),
+			...(expiry.forDuration !== undefined ? { forDuration: expiry.forDuration } : {}),
 			undone: false,
 		};
 		// The refusal chip never carries the statement: it holds the secret, and ACP would put it on the wire.
@@ -314,7 +636,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				text: `Not remembered: ${intent.text.length} characters is more than one memory holds (${OPERATOR_STATEMENT_MAX_CHARS}). Say the fact itself in a sentence or two.`,
 			};
 		try {
-			capture.placement = await place(store, intent.text, intent.kind, intent.scope ?? "project");
+			capture.placement = await place(store, intent.text, intent.kind, intent.scope ?? "project", expiry.expiresAt);
 		} catch (error) {
 			return failed(error);
 		}
@@ -322,59 +644,158 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		classify(store, capture);
 		return {
 			level: "success",
-			text: rememberedText(capture.placement.scope, headless),
+			text: rememberedText(capture.placement.scope, headless, expiry.forDuration),
 			chip: chip(capture, "remembered"),
 		};
 	};
 
-	const forget = async (text: string): Promise<OperatorMemoryReport> => {
-		const store = deps.store;
-		if (store === undefined || !store.enabled()) return unavailable();
+	const applyForgetCandidate = async (
+		store: OperatorMemoryStorePort,
+		candidate: ForgetCandidate,
+		purge: boolean,
+	): Promise<OperatorMemoryReport> => {
 		const capture: Capture = {
 			id: `cap-${randomBytes(4).toString("hex")}`,
-			text,
-			kind: "fact",
+			text: candidate.text,
+			kind: candidate.kind === "record" ? (candidate.record.provenance?.statedKind ?? "fact") : "fact",
 			explicitScope: true,
 			sessionId: sessionId(),
 			undone: false,
 		};
-		const note = notes()
-			.map((candidate) => ({ candidate, score: operatorStatementMatch(text, candidate.text) }))
-			.filter((match) => match.score > 0)
-			.sort((left, right) => right.score - left.score)[0];
 		try {
-			if (note !== undefined && note.score >= 2) {
-				unpin(note.candidate.id);
-				capture.retraction = { kind: "note", note: note.candidate };
-				capture.text = note.candidate.text;
-			} else {
-				const retracted = await retractOperatorStatement(store.dataDir(), text, store.cwd());
-				if (retracted !== null) {
-					capture.retraction = { kind: "record", previous: retracted.previous };
-					capture.text = retracted.previous.lesson;
-				} else if (note !== undefined) {
-					unpin(note.candidate.id);
-					capture.retraction = { kind: "note", note: note.candidate };
-					capture.text = note.candidate.text;
+			if (candidate.kind === "pin") {
+				unpin(candidate.note.id, candidate.note.text);
+				capture.retraction = { kind: "note", note: candidate.note };
+			} else if (candidate.kind === "bank") {
+				if (!(store.deleteBankEntry?.(candidate.entry.id) ?? false)) {
+					return {
+						level: "info",
+						text: `Task bank entry ${candidate.entry.id} is no longer present; nothing was forgotten.`,
+					};
 				}
+				capture.retraction = { kind: "bank", entry: candidate.entry };
+			} else {
+				const revision = memoryRevision(candidate.record);
+				const outcome = await forgetMemory(store.dataDir(), {
+					ids: [candidate.record.id],
+					mode: "drop",
+					by: decisionBy(),
+					reason: purge ? "operator forgot with --purge" : "operator forgot",
+					...(purge ? { purge: true } : {}),
+					expect: { [candidate.record.id]: revision },
+				});
+				if (outcome.dropped.length === 0) {
+					const why =
+						outcome.refused.length > 0 ? formatRefusalList(outcome) : `${candidate.record.id} is no longer in the store`;
+					return {
+						level: "warning",
+						text: `Nothing was forgotten: ${why}.`,
+						chip: { ...chip(capture, "refused"), text: why },
+					};
+				}
+				// Compaction reads unpin entries in the session ledger to drop forgotten statements from its trailer.
+				unpin(candidate.record.id, candidate.record.lesson);
+				const decisionId = outcome.decisionId ?? capture.id;
+				capture.id = decisionId;
+				capture.retraction = { kind: "decision", decisionId, purged: purge };
 			}
 		} catch (error) {
-			return failed(error);
+			return failed(error, "Forget failed");
 		}
-		if (capture.retraction === undefined)
-			return { level: "info", text: `Nothing remembered matches "${clip(text)}"; nothing was forgotten.` };
+		lastCandidates = [];
 		keep(capture);
+		const undoHint = buildForgetUndoHint(capture, purge, headless);
 		return {
 			level: "success",
-			text: headless ? `Forgot "${clip(capture.text)}"` : `Forgot "${clip(capture.text)}" · undo: /remember undo`,
+			text: undoHint ? `Forgot "${clip(capture.text)}" · ${undoHint}` : `Forgot "${clip(capture.text)}"`,
 			chip: chip(capture, "forgot"),
 		};
 	};
+
+	const forget = async (target: string, options?: { purge?: boolean }): Promise<OperatorMemoryReport> => {
+		const store = deps.store;
+		if (store === undefined || !store.enabled()) return unavailable("Not forgotten");
+		const trimmed = target.trim();
+		if (trimmed.length === 0)
+			return { level: "warning", text: "usage: /forget <text | #n | id> [--purge] | /forget undo [decisionId]" };
+		const purge = options?.purge === true;
+
+		const refMatch = /^#(\d+)$/u.exec(trimmed);
+		if (refMatch !== null) {
+			const number = Number.parseInt(refMatch[1] ?? "", 10);
+			const chosen = number >= 1 ? lastCandidates[number - 1] : undefined;
+			if (chosen === undefined) {
+				return {
+					level: "warning",
+					text:
+						lastCandidates.length === 0
+							? "No candidate list is pending; name text or a record id to forget."
+							: `Candidate #${number} is out of range (1..${lastCandidates.length}).`,
+				};
+			}
+			return applyForgetCandidate(store, chosen, purge);
+		}
+
+		let allCandidates: ForgetCandidate[];
+		try {
+			allCandidates = collectForgetCandidates(store, notes());
+		} catch (error) {
+			return failed(error, "Forget failed");
+		}
+		const byId = allCandidates.find((candidate) => candidate.id === trimmed);
+		if (byId !== undefined) return applyForgetCandidate(store, byId, purge);
+
+		const resolution = resolveTextForgetCandidate(trimmed, allCandidates, store.cwd());
+		if (resolution.status === "none") {
+			return { level: "info", text: `Nothing remembered matches "${clip(trimmed)}"; nothing was forgotten.` };
+		}
+		if (resolution.status === "matched") return applyForgetCandidate(store, resolution.match.candidate, purge);
+		const competing = resolution.candidates.map((item) => item.candidate);
+		lastCandidates = competing;
+		return ambiguousForgetReport(trimmed, competing, headless);
+	};
+
+	const undoDurableDecision = (
+		store: OperatorMemoryStorePort,
+		decisionId: string | undefined,
+	): Promise<OperatorMemoryReport> => runUndoDurableDecision(store, decisionId, decisionBy(), captures);
 
 	const find = (captureId?: string): Capture | undefined =>
 		captureId === undefined
 			? [...captures].reverse().find((capture) => !capture.undone)
 			: captures.find((capture) => capture.id === captureId);
+
+	const undoLocalCapture = async (store: OperatorMemoryStorePort, capture: Capture): Promise<OperatorMemoryReport> => {
+		if (capture.retraction?.kind === "decision") {
+			return undoDurableDecision(store, capture.retraction.decisionId);
+		}
+		try {
+			if (capture.placement !== undefined) {
+				await unplace(store, capture.placement, "operator undid remember");
+			} else if (capture.retraction?.kind === "note") {
+				appendNote({
+					version: 1,
+					action: "pin",
+					id: capture.retraction.note.id,
+					text: capture.retraction.note.text,
+					kind: capture.retraction.note.kind,
+				});
+			} else if (capture.retraction?.kind === "bank") {
+				if (store.restoreBankEntry === undefined) {
+					return {
+						level: "warning",
+						text: `Undo unavailable: task bank entry ${capture.retraction.entry.id} cannot be restored.`,
+					};
+				}
+				store.restoreBankEntry(capture.retraction.entry);
+			}
+		} catch (error) {
+			return { level: "error", text: `Undo failed: ${error instanceof Error ? error.message : String(error)}` };
+		}
+		capture.undone = true;
+		const what = capture.placement !== undefined ? "No longer remembered" : "Remembered again";
+		return { level: "info", text: `${what}: "${clip(capture.text)}"`, chip: chip(capture, "undone") };
+	};
 
 	const handle = (intent: OperatorMemoryIntent): Promise<OperatorMemoryReport> =>
 		intent.action === "forget" ? forget(intent.text) : remember(intent);
@@ -388,35 +809,43 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				return { captureOnly: intent.captureOnly };
 			});
 		},
-		async remember(text) {
+		async remember(text, options) {
 			const intent = slashRememberIntent(text);
-			return intent === null ? { level: "warning", text: "usage: /remember <what to remember>" } : remember(intent);
+			return intent === null
+				? { level: "warning", text: "usage: /remember [--for <duration>] <what to remember>" }
+				: remember(intent, options);
 		},
 		forget,
-		async undo(captureId) {
-			const capture = find(captureId);
+		async undoForget(decisionId) {
 			const store = deps.store;
-			if (capture === undefined || capture.undone)
-				return { level: "info", text: "Nothing to undo: no remembered or forgotten statement is pending." };
-			if (store === undefined || !store.enabled()) return unavailable();
-			try {
-				if (capture.placement !== undefined) await unplace(store, capture.placement);
-				else if (capture.retraction?.kind === "note")
-					appendNote({
-						version: 1,
-						action: "pin",
-						id: capture.retraction.note.id,
-						text: capture.retraction.note.text,
-						kind: capture.retraction.note.kind,
-					});
-				else if (capture.retraction?.kind === "record")
-					await restoreOperatorStatement(store.dataDir(), capture.retraction.previous.id, capture.retraction.previous);
-			} catch (error) {
-				return { level: "error", text: `Undo failed: ${error instanceof Error ? error.message : String(error)}` };
+			if (store === undefined || !store.enabled()) return unavailable("Undo unavailable");
+			if (decisionId !== undefined) {
+				const local = captures.find((capture) => capture.id === decisionId && capture.retraction !== undefined);
+				if (local !== undefined && !local.undone && local.retraction?.kind !== "decision") {
+					return undoLocalCapture(store, local);
+				}
+				return undoDurableDecision(store, decisionId);
 			}
-			capture.undone = true;
-			const what = capture.placement !== undefined ? "No longer remembered" : "Remembered again";
-			return { level: "info", text: `${what}: "${clip(capture.text)}"`, chip: chip(capture, "undone") };
+			const latestForget = [...captures].reverse().find((capture) => !capture.undone && capture.retraction !== undefined);
+			if (latestForget?.retraction !== undefined && latestForget.retraction.kind !== "decision") {
+				return undoLocalCapture(store, latestForget);
+			}
+			const latestDecisionId =
+				latestForget?.retraction?.kind === "decision" ? latestForget.retraction.decisionId : undefined;
+			return undoDurableDecision(store, latestDecisionId);
+		},
+		async undo(captureId) {
+			const store = deps.store;
+			if (store === undefined || !store.enabled()) return unavailable("Undo unavailable");
+			const capture = find(captureId);
+			if (capture !== undefined) {
+				if (capture.undone) {
+					return { level: "info", text: "Nothing to undo: that capture was already undone." };
+				}
+				return undoLocalCapture(store, capture);
+			}
+			// Cross-restart undo: a named decision id (e.g. from the GUI chip) or bare undo reaches the journal.
+			return undoDurableDecision(store, captureId);
 		},
 		async rescope(scope, captureId) {
 			const capture = find(captureId);
@@ -424,17 +853,37 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			if (capture?.placement === undefined || capture.undone)
 				return { level: "info", text: "Nothing to move: no remembered statement is pending." };
 			if (store === undefined || !store.enabled()) return unavailable();
+			if (scope === "session" && capture.expiresAt !== undefined)
+				return {
+					level: "warning",
+					text: "Not moved: a record with --for expiry stays in project or global memory.",
+				};
 			capture.explicitScope = true;
 			const from = capture.placement;
 			if (from.scope === scope)
-				return { level: "info", text: rememberedText(scope, headless), chip: chip(capture, "remembered") };
+				return {
+					level: "info",
+					text: rememberedText(scope, headless, capture.forDuration),
+					chip: chip(capture, "remembered"),
+				};
 			try {
-				await unplace(store, from);
-				capture.placement = await place(store, capture.text, capture.kind, scope);
+				capture.placement = await movePlacement(
+					store,
+					from,
+					capture.text,
+					capture.kind,
+					scope,
+					`operator moved scope to ${scope}`,
+					capture.expiresAt,
+				);
 			} catch (error) {
 				return failed(error);
 			}
-			return { level: "success", text: rememberedText(scope, headless), chip: chip(capture, "remembered") };
+			return {
+				level: "success",
+				text: rememberedText(scope, headless, capture.forDuration),
+				chip: chip(capture, "remembered"),
+			};
 		},
 		sessionNotes: notes,
 		noteStandings(ids) {

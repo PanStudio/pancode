@@ -370,7 +370,7 @@ test("headless --answers keeps configure_pancode strictly preview-only without p
 		strictEqual(registry.get(ToolNames.RestartSession), undefined, "headless --answers never offers restart_session");
 		const preview = await registry.invoke({
 			tool: ToolNames.ConfigurePancode,
-			args: { action: "preview", path: "chat.thinkingLevel", value: "high" },
+			args: { action: "preview", path: "chat.maxOutputTokens", value: "4096" },
 		});
 		const previewText = preview.kind === "ok" && preview.result.kind === "ok" ? preview.result.output : "";
 		match(previewText, /not applied: no operator is attached to approve it \(headless run\)/u);
@@ -380,7 +380,7 @@ test("headless --answers keeps configure_pancode strictly preview-only without p
 			args: { action: "apply", proposalId: "any" },
 		});
 		match(apply.kind === "ok" && apply.result.kind === "error" ? apply.result.message : "", /headless run/u);
-		deepStrictEqual([parks, readSettings().chat.thinkingLevel], [0, "low"], level);
+		deepStrictEqual([parks, readSettings().chat.maxOutputTokens], [0, 0], level);
 	}
 });
 
@@ -528,7 +528,7 @@ test("a run refused because the only target is reserved for memory stops at that
 	});
 	writeFileSync(
 		settingsPath(),
-		'version: 2\nconnections:\n  - { id: litellm, runtime: litellm, url: "http://127.0.0.1:9", defaultModel: m1, auth: { apiKeyEnvVar: RUNMEM_LITELLM_KEY } }\npresets:\n  use: home\n  home: { memory: litellm/m1 }\n',
+		'version: 2\nconnections:\n  - { id: litellm, runtime: litellm, url: "http://127.0.0.1:9", defaultModel: m1, auth: { apiKeyEnvVar: RUNMEM_LITELLM_KEY } }\nroutes:\n  use: home\nrouteSets:\n  home: { memory: litellm/m1 }\n',
 	);
 	// A null result would boot the run, which then prints the generic no-target line after the memory refusal.
 	assert.equal(await borrowHeadlessRoute(undefined, undefined), 2);
@@ -572,16 +572,10 @@ test("headless run plans and preflights a trusted project's chat route, not the 
 		"  - { id: user-route, runtime: openai-compat, url: 'http://127.0.0.1:1/v1', defaultModel: user-model }",
 		`  - { id: project-route, runtime: openai-compat, url: '${fixture.url}', defaultModel: mock-model, auth: { apiKeyEnvVar: PANCODE_TEST_OPENAI_KEY } }`,
 	].join("\n");
-	writeFileSync(
-		settingsPath(),
-		`version: 2\n${connections}\nchat: { connection: user-route, model: user-model, thinkingLevel: low }\n`,
-	);
+	writeFileSync(settingsPath(), `version: 2\n${connections}\nroutes: { main: user-route/user-model:low }\n`);
 	const repo = join(home.dir, "repo");
 	mkdirSync(join(repo, ".pancode"), { recursive: true });
-	writeFileSync(
-		join(repo, ".pancode", "settings.local.yaml"),
-		"chat: { connection: project-route, model: mock-model, thinkingLevel: high }\n",
-	);
+	writeFileSync(join(repo, ".pancode", "settings.local.yaml"), "routes: { main: project-route/mock-model:high }\n");
 	recordProjectSurfaceTrust(repo, "settings", captureProjectSurface(repo, "settings").contentHash as string);
 	const env = { ...process.env, NODE_ENV: "test", NO_COLOR: "1", PANCODE_TEST_OPENAI_KEY: "fixture-key" };
 	const cli = ["--no-context-files", "--no-skills", "run"];
@@ -656,7 +650,7 @@ test("headless run prints one stderr diagnostic line for a multi-line provider e
 			"version: 2",
 			"connections:",
 			`  - { id: test-route, runtime: openai-compat, url: '${url}', defaultModel: mock-model, auth: { apiKeyEnvVar: PANCODE_TEST_OPENAI_KEY } }`,
-			"chat: { connection: test-route, model: mock-model, thinkingLevel: off }",
+			"routes: { main: test-route/mock-model:off }",
 			"",
 		].join("\n"),
 	);
@@ -828,8 +822,7 @@ test("setup --next: nothing found, a key found, and a ready route; it writes not
 		settings.connections = [
 			{ id: "claude", runtime: "anthropic", defaultModel: "claude-sonnet-5", auth: { apiKeyEnvVar: "ANTHROPIC_API_KEY" } },
 		];
-		settings.chat.connection = "claude";
-		settings.chat.model = "claude-sonnet-5";
+		settings.routes.main = "claude/claude-sonnet-5";
 	});
 	assert.deepEqual(await nextStepLines(noServers), [...head, "       Chat uses claude / claude-sonnet-5."]);
 	assert.deepEqual(await nextStepLines(noServers, "win32"), [
@@ -881,8 +874,7 @@ test("every surface prints the setup status's sentence for a missing credential 
 	initializePancodeHome();
 	updateSettings((settings) => {
 		settings.connections = [{ id: "oa", runtime: "openai", defaultModel: "gpt-x" }];
-		settings.chat.connection = "oa";
-		settings.chat.model = "gpt-x";
+		settings.routes.main = "oa/gpt-x";
 	});
 	const credential = describeMissing({ kind: "credential", connection: "oa", provider: "openai" }).sentence;
 	assert.equal(credential, "openai has no key or sign-in stored. Run: pancode auth login openai");
@@ -959,8 +951,7 @@ test("a chat route at an address a project chose says to define it in user setti
 	const url = "https://llm.lab.example.org/v1";
 	updateSettings((settings) => {
 		settings.connections = [{ id: "lab-gateway", runtime: "openai", url, defaultModel: "gpt-x" }];
-		settings.chat.connection = "lab-gateway";
-		settings.chat.model = "gpt-x";
+		settings.routes.main = "lab-gateway/gpt-x";
 	});
 	noteProjectConnections([{ id: "lab-gateway", url }]);
 	// A key in the shell does not change it: PanCode sends none to an address a project chose.
@@ -991,8 +982,7 @@ test("a project-chosen address never gets a well-known key variable suggested fo
 		settings.connections = [
 			{ id: "gateway", runtime: "openai", url, defaultModel: "m", auth: { apiKeyEnvVar: "ANTHROPIC_API_KEY" } },
 		];
-		settings.chat.connection = "gateway";
-		settings.chat.model = "m";
+		settings.routes.main = "gateway/m";
 	});
 	noteProjectConnections([{ id: "gateway", url }]);
 	const missing = firstMissing(readSettings());

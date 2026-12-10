@@ -7,7 +7,8 @@ import { loadDomains } from "../core/domain-loader.js";
 import { formatElapsed } from "../core/format-time.js";
 import { sha256Hex } from "../core/hash.js";
 import { asDirectoryPathBoundary } from "../core/path-boundary.js";
-import { agentRoute, isPresetSlot } from "../core/presets.js";
+import { routeOf, targetWithDefaultModel } from "../core/route-layers.js";
+import { agentRole } from "../core/routes.js";
 import { cloneRunToolBudgetEnvelope, formatEffectiveBudget } from "../core/run-budget-envelope.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import type { Fact, FactSum } from "../core/telemetry/fact.js";
@@ -74,7 +75,6 @@ const PLAN_ESTIMATE_MS = 8 * 60 * 1000;
 const RUN_ESTIMATE_MS = 60 * 60 * 1000;
 
 export interface WikiModelRoute {
-	slot?: string;
 	connection?: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
@@ -94,9 +94,8 @@ interface ModelWikiGenerateOptions {
  * and every page writer are pinned identically, so a wiki never silently mixes
  * models across its own pages.
  */
-function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model" | "thinkingLevel" | "slot"> {
+function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model" | "thinkingLevel"> {
 	return {
-		...(route.slot !== undefined ? { slot: route.slot } : {}),
 		...(route.connection !== undefined ? { connection: route.connection } : {}),
 		...(route.model !== undefined ? { model: route.model } : {}),
 		...(route.thinkingLevel !== undefined ? { thinkingLevel: route.thinkingLevel } : {}),
@@ -1068,14 +1067,8 @@ async function loadWikiDispatch(): Promise<{
 }
 
 /**
- * Resolve the wire model id the wiki dispatches will run on, so wiki metadata
- * records the real model instead of a placeholder. Mirrors dispatch's
- * default-connection precedence for a request with no explicit connection: the
- * agent's preset slot, then the worker default, then the first configured connection;
- * the model follows the same slot/default/connection.defaultModel order and is
- * canonicalized through providers. This approximates dispatch resolution: it
- * does not replicate the best-available health-ranking fallback that only
- * matters when the primary connection is unavailable. Best-effort and never throws.
+ * Resolve the wire model id the wiki dispatches will run on through the shared route table, so wiki metadata records
+ * the real model instead of a placeholder. Best-effort and never throws.
  */
 export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Promise<string> {
 	const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);
@@ -1084,19 +1077,13 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		const providers = loaded.getContract("providers");
 		if (!config || !providers) return UNRESOLVED_DOCUMENTER_MODEL;
 		const settings = config.get();
-		const workers = settings.fleet;
-		// Keyed on the dispatched agent id and nothing else, because that is what dispatch
-		// reads. Another agent's slot here would record a model no dispatch ever ran.
-		const profile = agentRoute(
-			settings,
-			WIKI_AGENT_ID,
-			route.slot !== undefined && isPresetSlot(route.slot) ? route.slot : undefined,
-		).route;
-		const connectionId =
-			route.connection ?? profile?.connection ?? workers?.default?.connection ?? settings.connections?.[0]?.id ?? null;
+		const resolution = routeOf(settings, agentRole(WIKI_AGENT_ID, "balanced"));
+		const first = resolution.targets[0];
+		const resolved = first ? targetWithDefaultModel(settings, first) : null;
+		const connectionId = route.connection ?? resolved?.connection ?? null;
 		if (!connectionId) return UNRESOLVED_DOCUMENTER_MODEL;
 		const connection = providers.getConnection(connectionId);
-		const requestedModel = route.model ?? profile?.model ?? workers?.default?.model ?? connection?.defaultModel ?? null;
+		const requestedModel = route.model ?? resolved?.model ?? connection?.defaultModel ?? null;
 		if (!requestedModel) return UNRESOLVED_DOCUMENTER_MODEL;
 		const status = providers.list().find((entry) => entry.connection.id === connectionId);
 		return status ? canonicalizeWireModelId(status, requestedModel) : requestedModel;

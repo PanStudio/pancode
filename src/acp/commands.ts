@@ -144,7 +144,7 @@ export const ACP_COMMAND_RULES: ReadonlyArray<AcpCommandRule> = BUILTIN_SLASH_CO
 const COMMAND_REQUIREMENTS: Record<string, ReadonlyArray<keyof AcpCommandHost>> = {
 	eggs: ["eggsCommand"],
 	// Advertised only where the session can switch: a listing alone would offer a switch that cannot happen.
-	preset: ["getRouting", "applyPreset"],
+	routes: ["getRouting", "applyPreset"],
 	doctor: ["runDoctor"],
 	share: ["listWorkerRuns", "submitOperatorNote"],
 	fleet: ["listWorkerRuns", "submitOperatorNote"],
@@ -156,6 +156,7 @@ const COMMAND_REQUIREMENTS: Record<string, ReadonlyArray<keyof AcpCommandHost>> 
 	tasks: ["userTasks", "submitTurn"],
 	memory: ["seedTaskMemory"],
 	remember: ["operatorMemory"],
+	forget: ["operatorMemory"],
 	export: ["exportTranscript"],
 	loop: ["jobs"],
 	report: ["reportHost"],

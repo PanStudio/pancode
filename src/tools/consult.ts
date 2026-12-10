@@ -4,7 +4,7 @@
  * `consult`: the main agent asks the bound System One engine for advice.
  *
  * It is a direct tool, registered only on the session registry and only when a
- * `systemOne.use` route is named at startup. Unnamed, the registry, the gateway
+ * `routes.decide` target is bound at startup. Unnamed, the registry, the gateway
  * listing, the tool signature and the prompt are exactly what they were before
  * the tool existed. Workers never get it: a worker runs one assigned task under
  * a result contract, and the main agent is the one responsible for choices.

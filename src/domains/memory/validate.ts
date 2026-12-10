@@ -3,6 +3,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { isRecord } from "../../core/type-guards.js";
 import {
+	MEMORY_DISTILLED_FROM_MAX,
 	MEMORY_OBSERVATIONS_MAX,
 	MEMORY_REVISIONS_MAX,
 	MEMORY_SCOPES,
@@ -11,8 +12,10 @@ import {
 	type MemoryApproval,
 	type MemoryClaim,
 	type MemoryClaimCommand,
+	type MemoryDistilledSource,
 	type MemoryObservation,
 	type MemoryPromotionRedaction,
+	type MemoryProvenanceSourceKind,
 	type MemoryRecord,
 	type MemoryRecordProvenance,
 	type MemoryRecordValidationResult,
@@ -20,6 +23,7 @@ import {
 	type MemoryRevision,
 	type MemoryRuntimeIdentity,
 	type MemoryScope,
+	type MemorySupersedesRef,
 	type MemoryValidationIssue,
 	OPERATOR_STATED_KINDS,
 	type OperatorStatedKind,
@@ -27,12 +31,17 @@ import {
 
 const ID_PATTERN = /^mem-[a-f0-9]{16}$/;
 
-const PROVENANCE_SOURCE_KINDS: ReadonlyArray<string> = [
+const PROVENANCE_SOURCE_KINDS: ReadonlyArray<MemoryProvenanceSourceKind> = [
 	"evidence",
 	"task-bank-entry",
 	"handoff-snapshot",
 	"operator-stated",
+	"distilled",
 ];
+
+function isProvenanceSourceKind(value: string): value is MemoryProvenanceSourceKind {
+	return (PROVENANCE_SOURCE_KINDS as ReadonlyArray<string>).includes(value);
+}
 
 function isOperatorStatedKind(value: string): value is OperatorStatedKind {
 	return (OPERATOR_STATED_KINDS as ReadonlyArray<string>).includes(value);
@@ -77,9 +86,9 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 			"confidence",
 			"createdAt",
 			"lastVerifiedAt",
+			"expiresAt",
 			"regressions",
 			"approved",
-			"rejectedAt",
 			"repository",
 			"runtime",
 			"agent",
@@ -88,6 +97,7 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 			"observations",
 			"claim",
 			"revisions",
+			"supersedes",
 			"deliveredCount",
 			"lastDeliveredAt",
 		],
@@ -119,9 +129,9 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 	}
 	const createdAt = readIsoString(value, `${path}.createdAt`, issues);
 	const lastVerifiedAt = readOptionalIsoString(value, `${path}.lastVerifiedAt`, issues);
+	const expiresAt = readOptionalIsoString(value, `${path}.expiresAt`, issues);
 	const regressions = readOptionalStringArray(value, `${path}.regressions`, issues);
 	const approved = readBoolean(value, `${path}.approved`, issues);
-	const rejectedAt = readOptionalIsoString(value, `${path}.rejectedAt`, issues);
 	const repository = readOptionalMemoryRepositoryIdentity(value, `${path}.repository`, issues);
 	const runtime = readOptionalNamedIdentity(value, `${path}.runtime`, "runtime", issues);
 	const agent = readOptionalNamedIdentity(value, `${path}.agent`, "agent", issues);
@@ -130,10 +140,11 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 	const observations = readOptionalObservations(value, `${path}.observations`, issues);
 	const claim = readOptionalClaim(value, `${path}.claim`, issues);
 	const revisions = readOptionalRevisions(value, `${path}.revisions`, issues);
+	const supersedes = readOptionalSupersedes(value, `${path}.supersedes`, issues);
 	const deliveredCount = readOptionalCount(value, `${path}.deliveredCount`, issues);
 	const lastDeliveredAt = readOptionalIsoString(value, `${path}.lastDeliveredAt`, issues);
-	if (approved === true && rejectedAt !== undefined) {
-		issues.push({ path: `${path}.rejectedAt`, message: "approved records must not be rejected" });
+	if (approved === true && supersedes !== undefined) {
+		issues.push({ path: `${path}.supersedes`, message: "approved records must not carry supersedes" });
 	}
 	if (approved === true && approval === undefined) {
 		issues.push({ path: `${path}.approval`, message: "approved records must name their approver" });
@@ -183,8 +194,8 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 		approved,
 	};
 	if (lastVerifiedAt !== undefined) record.lastVerifiedAt = lastVerifiedAt;
+	if (expiresAt !== undefined) record.expiresAt = expiresAt;
 	if (regressions !== undefined) record.regressions = regressions;
-	if (rejectedAt !== undefined) record.rejectedAt = rejectedAt;
 	if (repository !== undefined) record.repository = repository;
 	if (runtime !== undefined) record.runtime = runtime;
 	if (agent !== undefined) record.agent = agent;
@@ -193,6 +204,7 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 	if (observations !== undefined) record.observations = observations;
 	if (claim !== undefined) record.claim = claim;
 	if (revisions !== undefined) record.revisions = revisions;
+	if (supersedes !== undefined) record.supersedes = supersedes;
 	if (deliveredCount !== undefined) record.deliveredCount = deliveredCount;
 	if (lastDeliveredAt !== undefined) record.lastDeliveredAt = lastDeliveredAt;
 	return record;
@@ -455,6 +467,123 @@ function readOptionalNamedIdentity<T extends "runtime" | "agent">(
 	return { kind, key } as T extends "runtime" ? MemoryRuntimeIdentity : MemoryAgentIdentity;
 }
 
+function readOptionalSupersedes(
+	record: Record<string, unknown>,
+	path: string,
+	issues: MemoryValidationIssue[],
+): MemorySupersedesRef[] | undefined {
+	const field = fieldName(path);
+	if (!Object.hasOwn(record, field)) return undefined;
+	const value = record[field];
+	if (!Array.isArray(value) || value.length === 0 || value.length > MEMORY_DISTILLED_FROM_MAX) {
+		issues.push({ path, message: `expected array of 1 to ${MEMORY_DISTILLED_FROM_MAX} superseded records` });
+		return undefined;
+	}
+	const supersedes: MemorySupersedesRef[] = [];
+	for (let index = 0; index < value.length; index += 1) {
+		const item: unknown = value[index];
+		const itemPath = `${path}[${index}]`;
+		if (!isRecord(item)) {
+			issues.push({ path: itemPath, message: "expected object" });
+			continue;
+		}
+		rejectUnexpectedFields(item, itemPath, ["id", "revision"], issues);
+		const id = readString(item, `${itemPath}.id`, issues);
+		if (id !== null && !ID_PATTERN.test(id)) {
+			issues.push({ path: `${itemPath}.id`, message: "expected mem- followed by 16 lowercase hex characters" });
+		}
+		const revision = readString(item, `${itemPath}.revision`, issues);
+		if (revision !== null && !REVISION_PATTERN.test(revision)) {
+			issues.push({ path: `${itemPath}.revision`, message: "expected 16 lowercase hex characters" });
+		}
+		if (id !== null && ID_PATTERN.test(id) && revision !== null && REVISION_PATTERN.test(revision)) {
+			supersedes.push({ id, revision });
+		}
+	}
+	return supersedes;
+}
+
+function readOptionalDistilledFrom(
+	record: Record<string, unknown>,
+	path: string,
+	issues: MemoryValidationIssue[],
+): MemoryDistilledSource[] | undefined {
+	const field = fieldName(path);
+	if (!Object.hasOwn(record, field)) return undefined;
+	const value = record[field];
+	if (!Array.isArray(value) || value.length === 0 || value.length > MEMORY_DISTILLED_FROM_MAX) {
+		issues.push({ path, message: `expected array of 1 to ${MEMORY_DISTILLED_FROM_MAX} distilled sources` });
+		return undefined;
+	}
+	const sources: MemoryDistilledSource[] = [];
+	for (let index = 0; index < value.length; index += 1) {
+		const item: unknown = value[index];
+		const itemPath = `${path}[${index}]`;
+		if (!isRecord(item)) {
+			issues.push({ path: itemPath, message: "expected object" });
+			continue;
+		}
+		rejectUnexpectedFields(
+			item,
+			itemPath,
+			["id", "revision", "key", "sourceKind", "approvedBy", "held", "contradicted"],
+			issues,
+		);
+		const id = readString(item, `${itemPath}.id`, issues);
+		if (id !== null && !ID_PATTERN.test(id)) {
+			issues.push({ path: `${itemPath}.id`, message: "expected mem- followed by 16 lowercase hex characters" });
+		}
+		const revision = readString(item, `${itemPath}.revision`, issues);
+		if (revision !== null && !REVISION_PATTERN.test(revision)) {
+			issues.push({ path: `${itemPath}.revision`, message: "expected 16 lowercase hex characters" });
+		}
+		const key = readString(item, `${itemPath}.key`, issues);
+		const sourceKindRaw = readOptionalSourceString(item, `${itemPath}.sourceKind`, issues);
+		if (sourceKindRaw !== undefined && !isProvenanceSourceKind(sourceKindRaw)) {
+			issues.push({
+				path: `${itemPath}.sourceKind`,
+				message: "expected evidence, task-bank-entry, handoff-snapshot, operator-stated, or distilled",
+			});
+		}
+		const approvedByRaw = readOptionalSourceString(item, `${itemPath}.approvedBy`, issues);
+		if (approvedByRaw !== undefined && approvedByRaw !== "operator" && approvedByRaw !== "guardian") {
+			issues.push({ path: `${itemPath}.approvedBy`, message: "expected operator or guardian" });
+		}
+		const held = readNumber(item, `${itemPath}.held`, issues);
+		if (held !== null && (!Number.isSafeInteger(held) || held < 0)) {
+			issues.push({ path: `${itemPath}.held`, message: "expected non-negative integer" });
+		}
+		const contradicted = readNumber(item, `${itemPath}.contradicted`, issues);
+		if (contradicted !== null && (!Number.isSafeInteger(contradicted) || contradicted < 0)) {
+			issues.push({ path: `${itemPath}.contradicted`, message: "expected non-negative integer" });
+		}
+		if (
+			id !== null &&
+			ID_PATTERN.test(id) &&
+			revision !== null &&
+			REVISION_PATTERN.test(revision) &&
+			key !== null &&
+			held !== null &&
+			Number.isSafeInteger(held) &&
+			held >= 0 &&
+			contradicted !== null &&
+			Number.isSafeInteger(contradicted) &&
+			contradicted >= 0
+		) {
+			sources.push({
+				id,
+				revision,
+				key,
+				...(sourceKindRaw !== undefined && isProvenanceSourceKind(sourceKindRaw) ? { sourceKind: sourceKindRaw } : {}),
+				...(approvedByRaw === "operator" || approvedByRaw === "guardian" ? { approvedBy: approvedByRaw } : {}),
+				held,
+				contradicted,
+			});
+		}
+	}
+	return sources;
+}
+
 function readOptionalMemoryProvenance(
 	record: Record<string, unknown>,
 	path: string,
@@ -480,14 +609,16 @@ function readOptionalMemoryProvenance(
 			"sourceEntryLastTouchedAt",
 			"redaction",
 			"statedKind",
+			"distilledFrom",
+			"distilledBy",
 		],
 		issues,
 	);
 	const sourceKind = readString(value, `${path}.sourceKind`, issues);
-	if (sourceKind !== null && !PROVENANCE_SOURCE_KINDS.includes(sourceKind)) {
+	if (sourceKind !== null && !isProvenanceSourceKind(sourceKind)) {
 		issues.push({
 			path: `${path}.sourceKind`,
-			message: "expected evidence, task-bank-entry, handoff-snapshot, or operator-stated",
+			message: "expected evidence, task-bank-entry, handoff-snapshot, operator-stated, or distilled",
 		});
 	}
 	const statedKind = readOptionalSourceString(value, `${path}.statedKind`, issues);
@@ -507,6 +638,8 @@ function readOptionalMemoryProvenance(
 	const sourceEntryCreatedAt = readOptionalIsoString(value, `${path}.sourceEntryCreatedAt`, issues);
 	const sourceEntryLastTouchedAt = readOptionalIsoString(value, `${path}.sourceEntryLastTouchedAt`, issues);
 	const redaction = readOptionalPromotionRedaction(value, `${path}.redaction`, issues);
+	const distilledFrom = readOptionalDistilledFrom(value, `${path}.distilledFrom`, issues);
+	const distilledBy = readOptionalSourceString(value, `${path}.distilledBy`, issues);
 	if (sourceKind === "evidence") {
 		if (evidenceId === undefined)
 			issues.push({ path: `${path}.evidenceId`, message: "evidence source requires evidence id" });
@@ -531,10 +664,28 @@ function readOptionalMemoryProvenance(
 	if (sourceKind === "operator-stated" && (sourceEntryId !== undefined || sourceEntryKind !== undefined)) {
 		issues.push({ path, message: "operator-stated source must not carry task-memory entry fields" });
 	}
-	if (sourceKind === null || !PROVENANCE_SOURCE_KINDS.includes(sourceKind)) {
+	if (sourceKind === "distilled") {
+		if (distilledFrom === undefined) {
+			issues.push({ path: `${path}.distilledFrom`, message: "distilled source requires distilledFrom" });
+		}
+		if (distilledBy === undefined) {
+			issues.push({ path: `${path}.distilledBy`, message: "distilled source requires distilledBy" });
+		}
+		if (sourceEntryId !== undefined || sourceEntryKind !== undefined) {
+			issues.push({ path, message: "distilled source must not carry task-memory entry fields" });
+		}
+	} else {
+		if (distilledFrom !== undefined) {
+			issues.push({ path: `${path}.distilledFrom`, message: "distilledFrom requires distilled sourceKind" });
+		}
+		if (distilledBy !== undefined) {
+			issues.push({ path: `${path}.distilledBy`, message: "distilledBy requires distilled sourceKind" });
+		}
+	}
+	if (sourceKind === null || !isProvenanceSourceKind(sourceKind)) {
 		return undefined;
 	}
-	const provenance: MemoryRecordProvenance = { sourceKind: sourceKind as MemoryRecordProvenance["sourceKind"] };
+	const provenance: MemoryRecordProvenance = { sourceKind };
 	if (statedKind !== undefined && isOperatorStatedKind(statedKind)) provenance.statedKind = statedKind;
 	if (evidenceId !== undefined) provenance.evidenceId = evidenceId;
 	if (sourceSessionId !== undefined) provenance.sourceSessionId = sourceSessionId;
@@ -545,6 +696,8 @@ function readOptionalMemoryProvenance(
 	if (sourceEntryCreatedAt !== undefined) provenance.sourceEntryCreatedAt = sourceEntryCreatedAt;
 	if (sourceEntryLastTouchedAt !== undefined) provenance.sourceEntryLastTouchedAt = sourceEntryLastTouchedAt;
 	if (redaction !== undefined) provenance.redaction = redaction;
+	if (distilledFrom !== undefined) provenance.distilledFrom = distilledFrom;
+	if (distilledBy !== undefined) provenance.distilledBy = distilledBy;
 	return provenance;
 }
 

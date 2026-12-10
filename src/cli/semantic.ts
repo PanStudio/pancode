@@ -3,7 +3,10 @@
 import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { PancodeSettings, updateSettings } from "../core/config.js";
+import { semanticEmbedTarget } from "../core/config.js";
 import { SEMANTIC_MODALITIES, type SemanticModality } from "../core/defaults.js";
+import { detachRouteLayers } from "../core/route-layers.js";
+import { formatRouteTarget } from "../core/routes.js";
 import { SEMANTIC_SOURCE_KINDS, type SemanticSourceKind } from "../domains/semantic/types.js";
 
 const SEMANTIC_HELP = `pancode semantic configure --connection <id> --model <id> --asset-identity <identity>
@@ -308,18 +311,22 @@ async function executeSemanticRequest(
 		const modalities = [...new Set<SemanticModality>(request.modalities ?? ["text"])];
 		if (!modalities.includes("text") || modalities.some((value) => !SEMANTIC_MODALITIES.includes(value)))
 			throw new Error("--modality requires text and only qualified text/image/audio/mixed values");
-		const next: SemanticConfiguration = {
-			enabled: true,
+		const currentEmbed = semanticEmbedTarget(context.settings);
+		const embedTarget = formatRouteTarget({
 			connection: request.connection,
 			model: request.model,
+			thinkingLevel: null,
+		});
+		const next: SemanticConfiguration = {
+			enabled: true,
 			assetIdentity: request.assetIdentity,
 			projectorIdentity: request.projectorIdentity ?? null,
 			// The canary is part of the profile identity: an unchanged recipe keeps its namespace and
 			// qualification, while --qualify measures afresh.
 			canaryFingerprint:
 				!request.qualify &&
-				config.connection === request.connection &&
-				config.model === request.model &&
+				currentEmbed?.connection === request.connection &&
+				currentEmbed?.model === request.model &&
 				config.assetIdentity === request.assetIdentity &&
 				config.projectorIdentity === (request.projectorIdentity ?? null)
 					? config.canaryFingerprint
@@ -330,6 +337,8 @@ async function executeSemanticRequest(
 		};
 		const proposed = structuredClone(context.settings);
 		proposed.context.semantic = next;
+		proposed.routes.embed = embedTarget;
+		detachRouteLayers(proposed);
 		if (request.qualify) {
 			const qualified = await bridge.qualifySemantic({ projectRoot, settings: proposed });
 			context.signal.throwIfAborted();
@@ -337,8 +346,10 @@ async function executeSemanticRequest(
 		}
 		const saved = context.updateSettings((draft) => {
 			draft.context.semantic = { ...next, inboxes: draft.context.semantic.inboxes };
+			draft.routes.embed = embedTarget;
+			detachRouteLayers(draft);
 		});
-		return { configuration: saved.context.semantic, qualified: request.qualify };
+		return { configuration: saved.context.semantic, route: embedTarget, qualified: request.qualify };
 	}
 	if (request.command === "status" && !config.enabled)
 		return { enabled: false, configured: false, inboxes: config.inboxes };
@@ -391,9 +402,10 @@ async function executeSemanticRequest(
 		return { registration, preview, indexed: false };
 	}
 	if (request.command === "qualify") {
+		const currentEmbed = semanticEmbedTarget(context.settings);
 		const pinnedRecipe = JSON.stringify([
-			config.connection,
-			config.model,
+			currentEmbed?.connection ?? null,
+			currentEmbed?.model ?? null,
 			config.assetIdentity,
 			config.projectorIdentity,
 		]);
@@ -401,9 +413,14 @@ async function executeSemanticRequest(
 		context.signal.throwIfAborted();
 		const saved = context.updateSettings((draft) => {
 			const current = draft.context.semantic;
+			const nextEmbed = semanticEmbedTarget(draft);
 			if (
-				JSON.stringify([current.connection, current.model, current.assetIdentity, current.projectorIdentity]) !==
-				pinnedRecipe
+				JSON.stringify([
+					nextEmbed?.connection ?? null,
+					nextEmbed?.model ?? null,
+					current.assetIdentity,
+					current.projectorIdentity,
+				]) !== pinnedRecipe
 			)
 				throw new Error("Semantic configuration changed during qualification; qualify the new recipe explicitly");
 			current.canaryFingerprint = qualified.canaryFingerprint;

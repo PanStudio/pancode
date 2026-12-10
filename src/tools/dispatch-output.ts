@@ -11,7 +11,6 @@ import { assignmentNotRetried } from "../domains/dispatch/assignment.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { WithheldCapability } from "../domains/dispatch/envelope.js";
 import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisions.js";
-import { explainRouteDecision } from "../domains/dispatch/routing-intent.js";
 import { isSucceededCheckerVerdict } from "../domains/dispatch/run-result-facts.js";
 import type { RunEnvelope, RunResult } from "../domains/dispatch/types.js";
 import { extractRunProvenance, provenanceCompactSuffix } from "../domains/evidence/provenance.js";
@@ -530,7 +529,22 @@ export function formatDispatchOutput(
 		const perRunOutputBytes = form === "compact" ? runAnswerBudgetBytes(view) : shareBytes;
 		const helperLines = compactHelperResultLines(view, PRODUCER_INTEGRITY, perRunOutputBytes);
 		const outcome = receipt.outcome ?? (receipt.exitCode === 0 ? "succeeded" : "failed");
-		if (helperLines !== null) return { runId: receipt.runId, outcome, answered: true, lines: helperLines };
+		const routeFromSuffix = receipt.routeFrom ? ` route_from=${receipt.routeFrom}` : "";
+		const skippedParts: string[] = [];
+		for (const skip of receipt.routeSkipped ?? []) {
+			skippedParts.push(`${skip.target}(${skip.reason})`);
+		}
+		if (receipt.routeMove !== undefined) {
+			skippedParts.push(
+				`${receipt.routeMove.fromConnectionId}/${receipt.routeMove.fromModelId}(${receipt.routeMove.reason})`,
+			);
+		}
+		const routeSkippedSuffix = skippedParts.length > 0 ? ` skipped=${JSON.stringify(skippedParts.join("; "))}` : "";
+		if (helperLines !== null) {
+			const [first, ...rest] = helperLines;
+			const tagged = first !== undefined ? [`${first}${routeFromSuffix}${routeSkippedSuffix}`, ...rest] : helperLines;
+			return { runId: receipt.runId, outcome, answered: true, lines: tagged };
+		}
 		const note = successNote(receipt);
 		const noteSuffix = note !== null ? ` note=${note}` : "";
 		// A non-success outcome is load-bearing evidence (a timeout has no
@@ -554,8 +568,8 @@ export function formatDispatchOutput(
 		const labels = runEvidenceLabels(view, PRODUCER_INTEGRITY, agentTraits);
 		const evidenceSuffix = ` ${(form === "compact" ? compactEvidenceLabels(labels) : labels).join(" ")}`;
 		const routingSuffix =
-			form === "full" && receipt.routeDecision !== undefined && receipt.routingIntent !== undefined
-				? ` route_decision=${receipt.routeDecision.decisionHash} route_mode=${receipt.routeDecision.mode}`
+			form === "full" && receipt.routeResolution !== undefined
+				? ` route_order=${receipt.routeResolution.order} route_pos=${receipt.routeResolution.position}`
 				: "";
 		const external = receipt.runtimeKind === "subprocess" || receipt.delegation !== undefined;
 		const changedPaths = receipt.worktree?.changedPaths ?? receipt.checkoutChanges?.changedPaths ?? [];
@@ -609,7 +623,7 @@ export function formatDispatchOutput(
 			outcome,
 			answered: answerText.length > 0,
 			lines: [
-				`- ${stepLabel}${receipt.runId} agent=${receipt.agentId} exit=${receipt.exitCode} connection=${receipt.connectionId} model=${receipt.wireModelId}${hostSuffix} tokens=${renderFactField(receipt.spend.totalTokens)}${evidenceSuffix}${outcomeSuffix}${noteSuffix}${failure}${provenance}${routingSuffix}${placementSuffix}${uncommittedSuffix}${run.recording ? ` recording_manifest=${JSON.stringify(run.recording.manifestPath)}` : ""}`,
+				`- ${stepLabel}${receipt.runId} agent=${receipt.agentId} exit=${receipt.exitCode} connection=${receipt.connectionId} model=${receipt.wireModelId}${routeFromSuffix}${routeSkippedSuffix}${hostSuffix} tokens=${renderFactField(receipt.spend.totalTokens)}${evidenceSuffix}${outcomeSuffix}${noteSuffix}${failure}${provenance}${routingSuffix}${placementSuffix}${uncommittedSuffix}${run.recording ? ` recording_manifest=${JSON.stringify(run.recording.manifestPath)}` : ""}`,
 				`  ${workerTextLabel(trustStatus, view)}`,
 				...output.split("\n").map((line) => `  ${line}`),
 				...workerTextNonEvidenceNotices(view, trustStatus, answerText).map((notice) => `  ${notice}`),
@@ -859,9 +873,7 @@ export function dispatchDetails(
 				...(provenance.pipeline !== undefined ? { pipeline: provenance.pipeline } : {}),
 				...(provenance.personaOverride !== undefined ? { personaOverride: provenance.personaOverride } : {}),
 				...(provenance.escalation !== undefined ? { escalation: provenance.escalation } : {}),
-				...(receipt.routeDecision !== undefined && receipt.routingIntent !== undefined
-					? { routing: explainRouteDecision(receipt.routeDecision, receipt.routingIntent) }
-					: {}),
+				...(receipt.routeResolution !== undefined ? { routing: receipt.routeResolution } : {}),
 				// The route the worker actually ran, as `run --agent` prints it: resolved model id, thinking, windows.
 				...(receipt.runtimeResolution !== undefined ? { runtimeResolution: receipt.runtimeResolution } : {}),
 			};

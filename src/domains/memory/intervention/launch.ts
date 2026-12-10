@@ -4,7 +4,6 @@
 import type { MiddlewareHookEvaluationContext } from "../../middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../../middleware/types.js";
 import type { TaskMemoryPolicyReason } from "../task-memory-policy.js";
-import { sideLessonArmed } from "./evidence.js";
 import { cancelStoppedTurn, observeSession } from "./lifecycle.js";
 import { captureContentGuard, offerCurrent } from "./offers.js";
 import { runPromptedStep } from "./prompted-step.js";
@@ -49,15 +48,14 @@ export async function evaluateAsync(
 	}
 	const boundaryHook =
 		input.hook === "turn_end" || (input.hook === "after_tool" && input.metadata?.stage === "tool_batch_end");
-	if (input.hook === "turn_end" && !scope.disposed && interventionSettings(scope).enabled && sideLessonArmed(scope))
-		scope.pendingTriggers.add("turn_end");
 	if (scope.disposed || !interventionSettings(scope).enabled || !boundaryHook || scope.pendingTriggers.size === 0)
 		return NO_EFFECTS;
 	const boundary = input.turnId ?? input.metadata?.userTurnId?.toString() ?? `tool-step:${scope.toolStep}`;
 	if (boundary === scope.lastPromptedBoundary) return NO_EFFECTS;
-	// One row rather than none, so a headless operator reading the log sees
-	// why the tier never ran instead of finding nothing and guessing.
-	if (deps.deliversDeferredReminders === false) {
+	// Without a next turn a step launched at the turn's end has no request to ride, so a headless run starts none
+	// there; mid-turn its reminder still rides the run's next request, as it does on every other surface. One row
+	// rather than none, so a headless operator reading the log sees why the tier did not run.
+	if (deps.deliversDeferredReminders === false && input.hook === "turn_end") {
 		emitTelemetry(
 			scope,
 			[...scope.pendingTriggers],
@@ -106,7 +104,7 @@ export async function evaluateAsync(
 
 export function pendingWork(scope: InterventionScope): boolean {
 	if (scope.disposed || !interventionSettings(scope).enabled) return false;
-	return scope.pendingTriggers.size > 0 || sideLessonArmed(scope);
+	return scope.pendingTriggers.size > 0;
 }
 
 export function owesBoundaryStep(scope: InterventionScope): boolean {
@@ -123,14 +121,8 @@ export function owesBoundaryStep(scope: InterventionScope): boolean {
 
 export async function runIdleStep(scope: InterventionScope): Promise<MemoryStepLaunchOutcome> {
 	if (scope.disposed || !interventionSettings(scope).enabled || scope.promptedStepInFlight) return "none";
-	if (scope.deps.deliversDeferredReminders === false) return "none";
-	// Checked before arming `idle_review`, which would otherwise wait for the
-	// next tool boundary and run a lesson pass mid-turn.
+	if (scope.deps.deliversDeferredReminders === false || scope.pendingTriggers.size === 0) return "none";
 	if (scope.lastLaunchSkipped) return "skipped";
-	if (scope.pendingTriggers.size === 0) {
-		if (!sideLessonArmed(scope)) return "none";
-		scope.pendingTriggers.add("idle_review");
-	}
 	if (scope.lastLaunchYielded && endpointStillBusy(scope)) return "yielded";
 	scope.lastPromptedBoundary = `idle:${scope.toolStep}`;
 	return launchPromptedStep(scope, false);
@@ -152,16 +144,7 @@ function launchPromptedStep(scope: InterventionScope, priorRulesReminder: boolea
 	const triggers = [...scope.pendingTriggers];
 	scope.pendingTriggers.clear();
 	const priorToolsSinceMemoryStep = scope.toolsSinceMemoryStep;
-	const priorToolsSinceLessonPass = scope.toolsSinceLessonPass;
-	const consolidates = triggers.includes("turn_end") || triggers.includes("idle_review");
-	const priorArms = scope.armsSinceLessonPass;
-	const priorLessonPassTurn = scope.lessonPassTurn;
 	scope.toolsSinceMemoryStep = 0;
-	if (consolidates) {
-		scope.toolsSinceLessonPass = 0;
-		scope.armsSinceLessonPass = 0;
-		scope.lessonPassTurn = scope.turnSequence;
-	}
 	scope.consecutiveErrors = 0;
 	const rulesAlreadySpoke = scope.rulesInjectedSincePromptedStep || priorRulesReminder;
 	scope.rulesInjectedSincePromptedStep = false;
@@ -170,26 +153,16 @@ function launchPromptedStep(scope: InterventionScope, priorRulesReminder: boolea
 	scope.promptedStepInFlight = true;
 	notifyStepActivity(scope);
 	let outcome: MemoryStepLaunchOutcome = "none";
-	const restoreConsolidation = () => {
-		if (!consolidates) return;
-		scope.toolsSinceLessonPass += priorToolsSinceLessonPass;
-		scope.armsSinceLessonPass += priorArms;
-		scope.lessonPassTurn = priorLessonPassTurn;
-	};
 	const settled = runPromptedStep(scope, {
-		deterministicTrigger: triggers.some(
-			(trigger) => trigger !== "interval" && trigger !== "turn_end" && trigger !== "idle_review",
-		),
+		deterministicTrigger: triggers.some((trigger) => trigger !== "interval"),
 		suppressIntervention: rulesAlreadySpoke,
 		triggerReasons: triggers,
 	})
 		.then((result) => {
 			if (!contentCurrent()) return;
 			if (budgetSkipped(result.reason)) {
-				// Nothing was reviewed. The lesson counters come back so the next turn
-				// end still covers this work; the triggers and the interval count do
-				// not, so the cadence decides again instead of every tool step.
-				restoreConsolidation();
+				// Nothing was reviewed. The triggers and the interval count do not come back, so the cadence decides
+				// again instead of every tool step.
 				scope.lastLaunchYielded = false;
 				scope.lastLaunchUnavailable = false;
 				scope.lastLaunchSkipped = true;
@@ -205,7 +178,6 @@ function launchPromptedStep(scope: InterventionScope, priorRulesReminder: boolea
 				// an unavailable one parks until a turn end or recovery wake.
 				for (const trigger of triggers) scope.pendingTriggers.add(trigger);
 				scope.toolsSinceMemoryStep += priorToolsSinceMemoryStep;
-				restoreConsolidation();
 				scope.lastPromptedBoundary = null;
 				scope.lastLaunchYielded = yielded;
 				scope.lastLaunchUnavailable = unavailable;

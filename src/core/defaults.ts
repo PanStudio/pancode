@@ -15,7 +15,7 @@ import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js
 import { DEFAULT_FRAME_RATE } from "./frame-clock.js";
 import type { FundingDefinitions } from "./funding-config.js";
 import type { ModelTier } from "./model-tier.js";
-import type { PresetSettings } from "./presets.js";
+import type { RouteSetsRaw, RouteTableRaw } from "./route-layers.js";
 import type {
 	EgressMode,
 	EgressPresetName,
@@ -27,18 +27,9 @@ import type {
 	WorkerIsolationMode,
 } from "./sandbox/types.js";
 import type { TelemetrySettings } from "./telemetry/capture.js";
-import { ROUTING_POSTURES, type RoutingPosture } from "./telemetry/run-vocabulary.js";
 import { DEFAULT_OPTION_AS_ALT, type OptionAsAlt } from "./views/keyboard-actions.js";
-import { RUN_ROLES, type RunRole } from "./views/run-roles.js";
-import type { ThinkingLevel } from "./views/thinking-levels.js";
 
 export { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
-
-interface RouteConnection {
-	connection: string | null;
-	model: string | null;
-	thinkingLevel: ThinkingLevel;
-}
 
 export const COUNCIL_MEMBER_LABEL_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
 export const THEME_NAMED_COLORS = [
@@ -59,9 +50,7 @@ export const THEME_NAMED_COLORS = [
 type ThemeNamedColor = (typeof THEME_NAMED_COLORS)[number];
 interface WorkerRosterMember {
 	label: string;
-	connection: string;
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
+	route: string | string[];
 	color?: ThemeNamedColor | string;
 	/** Agent recipe id this member runs as; a council run checks it against the installed agents. */
 	agent?: string;
@@ -74,8 +63,6 @@ export type WorkerRosters = Record<string, { members: WorkerRosterMember[] }>;
  * every question of an ask in one schema-bound request.
  */
 type SystemOneEngineKind = "systemone" | "llm";
-/** One route name, an ordered list, `off` or null. A later settings layer's list replaces the earlier one. */
-export type SystemOneUse = string | string[] | null;
 
 export interface SystemOneEngineSettings {
 	kind: SystemOneEngineKind;
@@ -92,11 +79,6 @@ export interface SystemOneEngineSettings {
 }
 
 interface SystemOneSettings {
-	/**
-	 * The opt-in: an ordered list of routes, each `jev`, `memory`, `main`, a declared engine or a connection.
-	 * Unset and `off` send nothing, and a route nobody named is never used. Applies on the next start.
-	 */
-	use: SystemOneUse;
 	engines: Record<string, SystemOneEngineSettings>;
 }
 
@@ -156,7 +138,6 @@ interface FleetHistorySettings {
 }
 
 interface FleetRouteSettings {
-	default: RouteConnection;
 	rosters: WorkerRosters;
 }
 
@@ -465,19 +446,6 @@ export interface DelegationAgentConfig {
 	 * unless the operator opts this agent into the bounded projection.
 	 */
 	projectContext?: "none" | "bounded";
-	/**
-	 * Agent roles this peer runs when a dispatch of that role names no native
-	 * route and the active preset pins to no slot, keyed by agent id, each with an
-	 * optional default model and thinking level the request may still override.
-	 * On an Antigravity (`agy acp`) entry a role that the active preset also pins
-	 * is refused before launch rather than silently run natively.
-	 */
-	roles?: Record<string, DelegationRoleRoute>;
-}
-
-export interface DelegationRoleRoute {
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
 }
 
 interface DelegationDefaults {
@@ -589,11 +557,8 @@ interface FleetWorktreesSettings {
 }
 
 export interface FleetSettings extends FleetRouteSettings {
-	/** Standing worker host preference; null leaves unpinned work local and permits a session question. */
-	defaultHost: string | null;
 	/** Experimental worker prewarm. After a turn reading predicts a dispatch, the `workerPrepare` site is asked which recipe it would name first, and only a measured build's answer starts a worker; off by default. */
 	hosts: FleetHostSettings[];
-	adaptiveRouting: RoutingActivationSettings;
 	permissions: FleetPermissionsSettings;
 	concurrency: "auto" | number;
 	/** On by default: a parallel batch's native workers that share a prompt prefix start after the first one streams; handles return at once. */
@@ -604,28 +569,6 @@ export interface FleetSettings extends FleetRouteSettings {
 	retry: FleetRetrySettings;
 	limits: FleetLimitsSettings;
 	history: FleetHistorySettings;
-}
-
-/** Roles whose authority is narrow enough for active joint routing: every role but the builder. */
-export const ACTIVE_ROUTING_ROLES = RUN_ROLES.filter((role): role is Exclude<RunRole, "builder"> => role !== "builder");
-export type ActiveRoutingRole = (typeof ACTIVE_ROUTING_ROLES)[number];
-
-/** Manual is exact rather than adaptive, so it is never an activated posture. */
-export const ACTIVE_ROUTING_POSTURES = ROUTING_POSTURES.filter(
-	(posture): posture is Exclude<RoutingPosture, "manual"> => posture !== "manual",
-);
-export type ActiveRoutingPosture = (typeof ACTIVE_ROUTING_POSTURES)[number];
-
-export interface ActiveAgentRole {
-	agentId: string;
-	executionRole: RunRole;
-}
-
-export interface RoutingActivationSettings {
-	roles: ActiveRoutingRole[];
-	postures: ActiveRoutingPosture[];
-	/** Exact pairs only; independent agent and role lists would authorize their cross-product. */
-	agentRoles: ActiveAgentRole[];
 }
 
 /**
@@ -647,7 +590,7 @@ interface SteeringSettings {
 	triage: SteeringTriageSettings;
 }
 
-interface ChatSettings extends RouteConnection {
+interface ChatSettings {
 	modelPicker: ModelSelectorSettings;
 	maxOutputTokens: number;
 	prewarm: boolean;
@@ -680,24 +623,22 @@ export interface MemorySurfaceSettings {
 	 */
 	delivery: MemoryDeliveryMode;
 	/**
-	 * Who writes cross-session notes. `agent`, the default, attaches `memory_note` to sessions that start with it, so
-	 * the main agent writes notes whose command or read the host binds as evidence; `rules` pairs a failed command
-	 * with the next success of the same program and subcommand that changed only its options and files that pair as
-	 * a note; `side` adds the side-model lesson pass and completion retention, armed only by such a pair and run at
-	 * most once per turn; `off` writes nothing. Rules capture runs under every mode but `off`. `agent` is a policy
-	 * choice, not a measured win: if the author comparison shows it no better than `rules`, `rules` becomes the default.
+	 * Who writes cross-session notes, cumulatively from `off` through `side`. `off` writes nothing; `rules` pairs a
+	 * failed command with the next success of the same program and subcommand that changed only its options and files
+	 * that pair as a note; `agent` adds `memory_note` to sessions that start with it, so the main agent writes notes
+	 * whose command or read the host binds as evidence; `side` (the default) keeps both and adds one idle lesson step
+	 * per armed completed task between turns.
 	 */
 	lessons: MemoryLessonsMode;
 	/**
-	 * In-session correction after repeated failures. `rules` (the default) keeps the repeated-failure annotation and
-	 * turn-end reminder and makes no model call; `model` adds the model step on `tool_error_streak` and `loop_signal`.
-	 * Rules by default as a policy choice: 111 lane model calls produced no reminder.
+	 * In-session correction after repeated failures. `rules` keeps the repeated-failure annotation and turn-end
+	 * reminder with no model call; `model` (the default) adds the model step on `tool_error_streak` and `loop_signal`.
 	 */
 	correct: "rules" | "model";
 	/**
-	 * Task-bank maintenance between folds. `rules` (the default) writes procedural entries from failures and knowledge
-	 * from operator statements; `model` adds the `interval` model step every `cadenceToolCalls` tools. Rules by default
-	 * as a policy choice: 818 lane model calls, a product read by restoration 11 times.
+	 * Task-bank maintenance between folds. `rules` writes procedural entries from failures and knowledge from operator
+	 * statements with no model call; `model` (the default) adds the `interval` model step every `cadenceToolCalls`
+	 * tools once the next automatic fold is near (or after a fold has already run).
 	 */
 	bank: "rules" | "model";
 	/**
@@ -712,8 +653,8 @@ export interface MemorySurfaceSettings {
 export const MEMORY_DELIVERY_MODES = ["off", "section", "decision", "broadcast"] as const;
 export type MemoryDeliveryMode = (typeof MEMORY_DELIVERY_MODES)[number];
 
-/** Note authorship modes in the order /settings offers them. */
-export const MEMORY_LESSONS_MODES = ["agent", "rules", "side", "off"] as const;
+/** Note authorship modes in cumulative order as /settings offers them. */
+export const MEMORY_LESSONS_MODES = ["off", "rules", "agent", "side"] as const;
 export type MemoryLessonsMode = (typeof MEMORY_LESSONS_MODES)[number];
 
 interface MemorySettings {
@@ -738,8 +679,6 @@ export type SemanticModality = (typeof SEMANTIC_MODALITIES)[number];
 /** The optional local semantic index and its explicit ingestion roots. */
 interface SemanticSettings {
 	enabled: boolean;
-	connection: string | null;
-	model: string | null;
 	assetIdentity: string | null;
 	projectorIdentity: string | null;
 	canaryFingerprint: string | null;
@@ -986,11 +925,9 @@ export const DEFAULT_SETTINGS = {
 	version: 2 as const,
 	connections: [] as ConnectionDescriptor[],
 	funding: {} as FundingDefinitions,
-	presets: { use: null } as PresetSettings,
+	routes: {} as RouteTableRaw,
+	routeSets: {} as RouteSetsRaw,
 	chat: {
-		connection: null as string | null,
-		model: null as string | null,
-		thinkingLevel: "low" as ThinkingLevel,
 		modelPicker: {
 			cycleSet: [] as string[],
 			favorites: [] as string[],
@@ -1019,12 +956,6 @@ export const DEFAULT_SETTINGS = {
 		} as SteeringSettings,
 	} as ChatSettings,
 	fleet: {
-		defaultHost: null as string | null,
-		default: {
-			connection: null as string | null,
-			model: null as string | null,
-			thinkingLevel: "off" as ThinkingLevel,
-		} as RouteConnection,
 		rosters: {} as WorkerRosters,
 		/**
 		 * Experimental. With the `workerPrepare` site bound, a measured pick of the
@@ -1033,11 +964,6 @@ export const DEFAULT_SETTINGS = {
 		 * turn settles. Off, no recipe question is asked and nothing is held.
 		 */
 		hosts: [] as FleetHostSettings[],
-		adaptiveRouting: {
-			roles: [] as ActiveRoutingRole[],
-			postures: [] as ActiveRoutingPosture[],
-			agentRoles: [] as ActiveAgentRole[],
-		} as RoutingActivationSettings,
 		permissions: {
 			mode: "judge" as WorkerPermissionMode,
 			escalation: { timeoutMs: 120000, fallback: "deny" } as WorkerEscalationSettings,
@@ -1069,9 +995,9 @@ export const DEFAULT_SETTINGS = {
 			surfaces: {
 				observe: "off",
 				delivery: "decision",
-				lessons: "agent",
-				correct: "rules",
-				bank: "rules",
+				lessons: "side",
+				correct: "model",
+				bank: "model",
 				history: "off",
 			},
 			cadenceToolCalls: 10,
@@ -1081,8 +1007,6 @@ export const DEFAULT_SETTINGS = {
 		} as MemorySettings,
 		semantic: {
 			enabled: false,
-			connection: null,
-			model: null,
 			assetIdentity: null,
 			projectorIdentity: null,
 			canaryFingerprint: null,
@@ -1092,7 +1016,6 @@ export const DEFAULT_SETTINGS = {
 		} as SemanticSettings,
 	} as ContextSettings,
 	systemOne: {
-		use: null,
 		engines: {},
 	} as SystemOneSettings,
 	safety: {

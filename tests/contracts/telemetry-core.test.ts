@@ -565,7 +565,9 @@ describe("telemetry token sources", () => {
 			throw new Error("fixture journal unavailable");
 		});
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		Object.assign(settings.chat, { connection: connection.id, model: "chat", thinkingLevel: "off", prewarm: false });
+		settings.connections = [connection];
+		settings.routes.main = `${connection.id}/chat:off`;
+		settings.chat.prewarm = false;
 		const loop = createChatLoop({
 			getSettings: () => settings,
 			providers,
@@ -912,13 +914,11 @@ describe("telemetry token sources", () => {
 						: r,
 				);
 			const producers: Array<[AgentRole, SurfaceId]> = [
-				["memory", "memory.observe"],
-				["memory", "memory.reflect"],
 				["memory", "memory.bank"],
 				["memory", "memory.correct"],
-				["memory", "memory.lesson"],
 				["memory", "memory.retain"],
 				["memory", "memory.history"],
+				["memory", "memory.consolidate"],
 				["memory", "memory.classify"],
 				["compaction", "compaction.history"],
 				["compaction", "compaction.split"],
@@ -972,19 +972,19 @@ describe("telemetry token sources", () => {
 			ok(report);
 			const [turn] = report.turns;
 			const row = turn?.rows.find((r) => r.source === "role:memory/memory.bank");
-			strictEqual(`${row?.label}:${row?.total}`, "memory calls (memory.bank):102");
+			strictEqual(`${row?.label}:${row?.total}`, "memory calls (memory.bank):100");
 			ok(
 				turn?.rows.some((r) => r.source === "role:safety-judge/judge") &&
 					turn?.rows.some((r) => r.source === "role:helper"),
 			);
 			ok(!turn?.rows.some((r) => r.source === "role:memory"));
 			const mem = turn?.roles.find((r) => r.role === "memory");
-			strictEqual(`${mem?.calls}/${mem?.unmeasuredCalls}`, "8/1");
+			strictEqual(`${mem?.calls}/${mem?.unmeasuredCalls}`, "6/1");
 			strictEqual(
 				(turn?.rows.filter((r) => r.source.startsWith("role:memory/")) ?? []).reduce((s, r) => s + r.total, 0),
 				mem?.input.total,
 			);
-			ok(renderTokenSources(report, true).includes("memory calls (memory.observe)"));
+			ok(renderTokenSources(report, true).includes("memory calls (memory.bank)"));
 
 			const admit = (role: "safety-judge" | "system-one") =>
 				makeSideAdmit(sid, role, { id: "judge-target", runtime: "fixture" }, "token-sources-repo");
@@ -1001,7 +1001,8 @@ describe("telemetry token sources", () => {
 				settings: () =>
 					({
 						...DEFAULT_SETTINGS,
-						chat: { ...DEFAULT_SETTINGS.chat, connection: "judge-target", model: "m" },
+						connections: [{ id: "judge-target", runtime: "fixture", defaultModel: "m" }],
+						routes: { main: "judge-target/m" },
 					}) as PancodeSettings,
 				complete: async (req) => {
 					(await admit("safety-judge")({ connectionId: req.connectionId, model: req.model ?? "m", signal }))(null);
@@ -1438,13 +1439,13 @@ describe("telemetry kernel", () => {
 		] as const)
 			strictEqual(validPayload("compaction.settled", { ...outcome, ...patch }), okExpected);
 
-		// run.settled v2 (M12)
+		// run.settled v3
 		const golden = new URL("../fixtures/telemetry/golden/vccap2ywu7n8/runs/2s47tzn7p4bz/journal.jsonl", import.meta.url);
 		const sealed = readFileSync(golden, "utf8")
 			.split("\n")
 			.filter((l) => l.includes('"k":"run.settled"'))
 			.map((l) => JSON.parse(l.slice(0, l.lastIndexOf("\t"))) as TelemetryRecord<"run.settled">)[0];
-		ok(sealed !== undefined && sealed.kv === 2);
+		ok(sealed !== undefined && sealed.kv === 3);
 		const readRole = (executionRole: string) => {
 			const res = readTelemetryRecord({ ...sealed, data: { ...sealed.data, executionRole } });
 			return res.kind === "record" && res.record.k === "run.settled" ? res.record.data.executionRole : res;
@@ -1459,7 +1460,7 @@ describe("telemetry kernel", () => {
 				{ sessionId: "vccap2ywu7n8", runId: "2s47tzn7p4bz", agent: { role: "worker", id: "2s47tzn7p4bz" } },
 				{ t: sealed.t, mono: 0 },
 			).kv,
-			2,
+			3,
 		);
 
 		// checkRecordSchema compileAfter=1

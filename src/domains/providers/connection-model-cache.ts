@@ -44,6 +44,8 @@ export interface ConnectionModelSnapshot {
 	 * it still lists models, and its capabilities count as unknown.
 	 */
 	modelCapabilities?: Record<string, CachedModelCapabilities>;
+	/** Canonical upstream endpoint identity per wire model id, for proxies like LiteLLM. */
+	modelEndpoints?: Record<string, string>;
 	/**
 	 * Each model's context window on every tier the listing published, for runtimes whose window depends on a
 	 * connection's context tier. `modelCapabilities` holds the writing connection's tier; this lets any tier resolve.
@@ -58,6 +60,8 @@ export interface ConnectionModelSnapshot {
 export type CachedModelCapabilities = Partial<
 	Pick<
 		CapabilityFlags,
+		| "chat"
+		| "embeddings"
 		| "tools"
 		| "reasoning"
 		| "reasoningLevels"
@@ -85,6 +89,7 @@ interface ConnectionModelCacheOptions {
 	modelLabels?: Readonly<Record<string, string>>;
 	modelCreatedAt?: Readonly<Record<string, string>>;
 	modelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>>;
+	modelEndpoints?: Readonly<Record<string, string>>;
 	modelContextWindows?: Readonly<CopilotModelContextWindows>;
 	modelRates?: Readonly<Record<string, CatalogRow>>;
 }
@@ -140,6 +145,8 @@ function cachedCapabilities(value: unknown): CachedModelCapabilities | null {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
 	const row = value as Record<string, unknown>;
 	const out: CachedModelCapabilities = {};
+	if (typeof row.chat === "boolean") out.chat = row.chat;
+	if (typeof row.embeddings === "boolean") out.embeddings = row.embeddings;
 	if (typeof row.tools === "boolean") out.tools = row.tools;
 	if (typeof row.reasoning === "boolean") out.reasoning = row.reasoning;
 	if (Array.isArray(row.reasoningLevels) && row.reasoningLevels.length > 0 && row.reasoningLevels.every(isThinkingLevel))
@@ -264,6 +271,8 @@ function parseSnapshot(value: unknown): ConnectionModelSnapshot | null {
 	if (modelCreatedAt !== undefined) snapshot.modelCreatedAt = modelCreatedAt;
 	const modelCapabilities = normalizedCapabilities(models, row.modelCapabilities);
 	if (modelCapabilities !== undefined) snapshot.modelCapabilities = modelCapabilities;
+	const modelEndpoints = normalizedLabels(models, row.modelEndpoints);
+	if (modelEndpoints !== undefined) snapshot.modelEndpoints = modelEndpoints;
 	const modelContextWindows = normalizedContextWindows(models, row.modelContextWindows);
 	if (modelContextWindows !== undefined) snapshot.modelContextWindows = modelContextWindows;
 	const modelRates = normalizedRates(models, row.modelRates);
@@ -335,7 +344,14 @@ export function recordConnectionModelSnapshot(
 	models: ReadonlyArray<string>,
 	options: Pick<
 		ConnectionModelCacheOptions,
-		"cacheDir" | "nowMs" | "modelLabels" | "modelCreatedAt" | "modelCapabilities" | "modelContextWindows" | "modelRates"
+		| "cacheDir"
+		| "nowMs"
+		| "modelLabels"
+		| "modelCreatedAt"
+		| "modelCapabilities"
+		| "modelEndpoints"
+		| "modelContextWindows"
+		| "modelRates"
 	> = {},
 ): boolean {
 	if (connection.id.length === 0 || connection.runtime.length === 0) return false;
@@ -353,6 +369,8 @@ export function recordConnectionModelSnapshot(
 	if (modelCreatedAt !== undefined) snapshot.modelCreatedAt = modelCreatedAt;
 	const modelCapabilities = normalizedCapabilities(snapshot.models, options.modelCapabilities);
 	if (modelCapabilities !== undefined) snapshot.modelCapabilities = modelCapabilities;
+	const modelEndpoints = normalizedLabels(snapshot.models, options.modelEndpoints);
+	if (modelEndpoints !== undefined) snapshot.modelEndpoints = modelEndpoints;
 	const modelContextWindows = normalizedContextWindows(snapshot.models, options.modelContextWindows);
 	if (modelContextWindows !== undefined) snapshot.modelContextWindows = modelContextWindows;
 	const modelRates = normalizedRates(snapshot.models, options.modelRates);
@@ -394,6 +412,7 @@ export function recordProbedModelSnapshot(
 		...(probe.modelLabels ? { modelLabels: probe.modelLabels } : {}),
 		...(probe.modelCreatedAt ? { modelCreatedAt: probe.modelCreatedAt } : {}),
 		...(runtime.listsModelCapabilities && probe.modelCapabilities ? { modelCapabilities: probe.modelCapabilities } : {}),
+		...(probe.modelEndpoints ? { modelEndpoints: probe.modelEndpoints } : {}),
 		...(probe.modelContextWindows ? { modelContextWindows: probe.modelContextWindows } : {}),
 		...(probe.modelRates ? { modelRates: probe.modelRates } : {}),
 	});

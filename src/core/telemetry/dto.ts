@@ -28,17 +28,22 @@ import {
 import { EvidenceAssessedSchema, EvidenceFindingsObjectSchema } from "./evidence-schemas.js";
 import { FactSumSchema, factSchema } from "./fact.js";
 import { AttemptIdSchema, CallIdSchema, ExistingId, TelemetryAgentSchema } from "./id-schemas.js";
-import { RunFeedBodySchema, RunResultObjectSchema, RunSettledSchema } from "./run-schemas.js";
+import {
+	RouteResolutionSummarySchema,
+	RunFeedBodySchema,
+	RunResultObjectSchema,
+	RunSettledSchema,
+} from "./run-schemas.js";
 import {
 	HOST_CHECK_NOT_RUN_REASONS,
 	HOST_VERIFICATION_STATUSES,
 	RECEIPT_VERIFICATION_BASES,
 	RECEIPT_VERIFICATION_STATES,
-	ROUTING_POSTURES,
 	VALIDATION_GROUNDING_BASES,
 	WORKER_CHANNEL_FAILURES,
 } from "./run-vocabulary.js";
 import {
+	CallRouteOriginSchema,
 	CallSettledSchema,
 	ObjectRefSchema,
 	PricingSchema,
@@ -356,6 +361,8 @@ const CallRowSchema = Type.Object(
 			},
 			closed,
 		),
+		/** Where this call's route came from (`resolveRoute` step origin and position in `targets`). */
+		route: Type.Optional(CallRouteOriginSchema),
 		roundKind: RoundKind,
 		toolChoice: text,
 		/** `incomplete` when no trustworthy settlement exists; that never asserts a request was sent. */
@@ -924,21 +931,12 @@ const RunTimelineEntrySchema = Type.Union([
 	callEntry,
 	runEntry,
 	gapEntry,
-	/** A route.decided this run's journal holds: a decision its own steps were dispatched under (#434). */
+	/** A route.decided this run's journal holds: the route resolution summary it was dispatched under (#434). */
 	Type.Object(
 		{
 			kind: Type.Literal("route"),
 			...at,
-			mode: vocabulary(["fixed", "shadow", "active"]),
-			posture: vocabulary(ROUTING_POSTURES),
-			decisionHash: ExistingId,
-			executed: Type.Object(
-				{ agentId: ExistingId, connectionId: ExistingId, modelId: ExistingId, runtimeId: ExistingId, hostId: ExistingId },
-				closed,
-			),
-			/** Whether the policy would have run another route, and whether the route that ran passed every hard filter. */
-			differs: Type.Boolean(),
-			executedAdmissible: Type.Boolean(),
+			...RouteResolutionSummarySchema.properties,
 		},
 		closed,
 	),

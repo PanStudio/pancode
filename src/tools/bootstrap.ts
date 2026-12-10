@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { WorkerRosters } from "../core/defaults.js";
+import { routeLayersOf } from "../core/route-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../core/termination.js";
 import { ToolNames } from "../core/tool-names.js";
@@ -51,7 +52,7 @@ interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities
 	requestSelfCompact?: RequestSelfCompact;
 	/** The session's memory stores. Only the orchestrator owns a task bank, so workers never get the tool. */
 	memoryRecall?: MemoryRecallDeps;
-	/** Present only when the session starts with `context.memory.surfaces.lessons: agent`; workers never get it. */
+	/** Present only when the session starts with `context.memory.surfaces.lessons: agent` or `side`; workers never get it. */
 	memoryNote?: MemoryNoteDeps;
 	captureWorkerContext?: () => WorkerContextSnapshot | null;
 	dispatch?: DispatchContract;
@@ -156,7 +157,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 								(selected === "local" || known) &&
 								question.options?.some((option) => option.label === selected)
 							)
-								rememberSessionFleetHost(sessionId, selected);
+								rememberSessionFleetHost(sessionId, selected, deps.getSettings?.());
 						}
 						return result;
 					},
@@ -171,9 +172,11 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			builtin(
 				createConfigurePancodeTool({
 					interactive: false,
+					getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
 					...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
 					...(deps.getSavedSettings ? { getSavedSettings: deps.getSavedSettings } : {}),
 					...(deps.updateSavedSettings ? { updateSavedSettings: deps.updateSavedSettings } : {}),
+					...(deps.updateProjectSettings ? { updateProjectSettings: deps.updateProjectSettings } : {}),
 				}),
 				{ path: "src/tools/configure-pancode.ts", scope: "core" },
 			),
@@ -238,6 +241,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 		// rather than only the ones the model dispatched through this tool, so a
 		// second sink here would transcribe a tool-path run twice.
 		const dispatchRunEvents = createDispatchRunEventRegistry({ journal: null });
+		const getSettings = deps.getSettings;
 		const dispatchToolDeps = {
 			dispatch,
 			getWorkspaceRoot: () => deps.session?.current()?.cwd,
@@ -252,6 +256,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			...(deps.getSandboxIsolation ? { getSandboxIsolation: deps.getSandboxIsolation } : {}),
 			...(deps.getCostCeilingUsd ? { getCostCeilingUsd: deps.getCostCeilingUsd } : {}),
 			...(deps.getWorkerRosters ? { getWorkerRosters: deps.getWorkerRosters } : {}),
+			...(getSettings ? { getRouteLayers: () => routeLayersOf(getSettings()) } : {}),
 			...(deps.getDispatchSchemaComposition ? { getSchemaComposition: deps.getDispatchSchemaComposition } : {}),
 			...(deps.dispatchBackground ? { background: deps.dispatchBackground } : {}),
 			...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),

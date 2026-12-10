@@ -506,9 +506,7 @@ export function chatHarness(options: ChatHarnessOptions) {
 	const contextWindow = route.window ?? DEFAULT_WINDOW;
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.chat.connection = CAPTURE_TARGET_A;
-	settings.chat.model = CAPTURE_MODEL;
-	settings.chat.thinkingLevel = "off";
+	settings.routes.main = `${CAPTURE_TARGET_A}/${CAPTURE_MODEL}:off`;
 	const factsFor = (id: string): RouteFacts => (id === CAPTURE_TARGET_B ? { ...route, ...options.routeB } : route);
 	const connection = (id: string) => {
 		const facts = factsFor(id);

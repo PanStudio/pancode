@@ -4,14 +4,15 @@ import { bashShellPath } from "../core/bash-shell.js";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { semanticUsable } from "../core/config.js";
 import type { CatalogRanker } from "../core/precomputed-rank.js";
-import type { RouteProvenance } from "../core/route-provenance.js";
 import type { ContextRecalledPayload } from "../core/telemetry/live-events.js";
 import { ToolNames } from "../core/tool-names.js";
+import type { AgentSpec } from "../domains/agents/spec.js";
 import type { BudgetProvider } from "../domains/context/budget/inspection.js";
 import type { WorkerRecall } from "../domains/context/worker/recall.js";
 import type { ReadRecallPort } from "../domains/context/working-set/reread.js";
-import type { BudgetEconomicsPort } from "../domains/dispatch/contract.js";
+import type { BudgetEconomicsPort, RouteBreakerView } from "../domains/dispatch/contract.js";
 import type { LoadSkillsInput } from "../domains/hub/index.js";
+import type { RoutePlan } from "../domains/providers/index.js";
 import type { SessionContract, SessionMeta } from "../domains/session/contract.js";
 import type { DecisionBoardStore } from "../domains/session/decision-board.js";
 import type { SessionEntry } from "../domains/session/entries.js";
@@ -28,6 +29,7 @@ import { builtin, gatewayPromptHint } from "./builtin-tool-catalog.js";
 import { codeNavToolSurface } from "./codewiki/code-nav-surface.js";
 import { createConfigurePancodeTool } from "./configure-pancode.js";
 import { type ConsultDeps, createConsultTool } from "./consult.js";
+import type { KeymapView } from "./context/harness-review.js";
 import type { ContextSemanticDeps } from "./context/semantic.js";
 import { createContextToolSurface } from "./context/surface.js";
 import { countTool } from "./count.js";
@@ -130,8 +132,16 @@ export interface CoreToolBootstrapDeps {
 	getSavedSettings?: () => Readonly<PancodeSettings>;
 	/** Persist a saved settings mutation through the config domain (config.update). */
 	updateSavedSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
-	/** Live source of each active and saved route; absent where no saved layers exist. */
-	getRouteProvenance?: () => RouteProvenance;
+	/** Persist a project-local settings mutation (`.pancode/settings.local.yaml`). */
+	updateProjectSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
+	/** Read-only default route plan (R4's `planRoutes()`) for context settings, plan and review scopes. */
+	getRoutePlan?: () => RoutePlan | null;
+	/** Effective keymap (registry plus operator overrides) projected by the host for context(scope="keys"). */
+	getKeymap?: () => KeymapView | null;
+	/** Discovered agent specs for context settings and review role projections. */
+	getAgentSpecs?: () => ReadonlyArray<AgentSpec>;
+	/** In-process circuit breakers for route cooling findings in context(scope="review"). */
+	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
 	workerRecall?: WorkerRecall;
 	/** A worker's run-scoped workspace probe for context(scope=workspace); absent in session registries. */
 	workerWorkspace?: () => WorkspaceSnapshot;
@@ -331,7 +341,7 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		),
 	});
 	const semantic: ContextSemanticDeps = deps.semantic ?? {
-		isEnabled: () => semanticUsable(deps.getSettings?.().context.semantic),
+		isEnabled: () => semanticUsable(deps.getSettings?.()),
 		loadSearch: async () => {
 			const { searchSemantic } = await import("../domains/semantic/index.js");
 			return (request, context) => {
@@ -366,7 +376,10 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		...(deps.getContextBudget ? { getContextBudget: deps.getContextBudget } : {}),
 		...(deps.getBudgetEconomics ? { getBudgetEconomics: deps.getBudgetEconomics } : {}),
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		...(deps.getRouteProvenance ? { getRouteProvenance: deps.getRouteProvenance } : {}),
+		...(deps.getRoutePlan ? { getRoutePlan: deps.getRoutePlan } : {}),
+		...(deps.getKeymap ? { getKeymap: deps.getKeymap } : {}),
+		...(deps.getAgentSpecs ? { getAgentSpecs: deps.getAgentSpecs } : {}),
+		...(deps.getRouteBreakers ? { getRouteBreakers: deps.getRouteBreakers } : {}),
 		...(deps.workerRecall ? { workerRecall: deps.workerRecall } : {}),
 		...(deps.workerWorkspace ? { workerWorkspace: deps.workerWorkspace } : {}),
 		getCwd,
@@ -392,9 +405,11 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 			...builtin(
 				createConfigurePancodeTool({
 					interactive,
+					getCwd,
 					...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
 					...(deps.getSavedSettings ? { getSavedSettings: deps.getSavedSettings } : {}),
 					...(deps.updateSavedSettings ? { updateSavedSettings: deps.updateSavedSettings } : {}),
+					...(deps.updateProjectSettings ? { updateProjectSettings: deps.updateProjectSettings } : {}),
 				}),
 				{
 					path: "src/tools/configure-pancode.ts",
@@ -431,7 +446,7 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 	const session = deps.session;
 	const readSessionEntries = deps.readSessionEntries;
 	// Keep the advertised schema fixed even if settings change before first use (#432).
-	const contextSurface = createContextToolSurface(deps.getSettings?.().context.semantic);
+	const contextSurface = createContextToolSurface(deps.getSettings?.());
 	registry.register({
 		...builtin(
 			lazyTool(

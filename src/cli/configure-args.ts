@@ -36,9 +36,6 @@ Non-interactive flags:
   --runtime <runtimeId>            runtime to use when registering non-interactively
   --url <url>                      connection base URL (http(s):// or ws://)
   --model <wireModelId>            default model id for this connection
-  --orchestrator-model <id>        model to use when setting chat default
-  --background-model <id>          model to use for proactive task memory
-  --fleet-model <id>               model to use when setting fleet default
   --api-key-env <VAR>              read API key from this env var at call time
   --api-key <literal>              store API key in credentials.yaml
   --force                          save a model outside the runtime catalog, or one the
@@ -46,11 +43,8 @@ Non-interactive flags:
   --model-router                   mark the connection as a model router (one URL, a backend per model)
   --lifecycle <user-managed|pancode-managed>
                                    resident model lifecycle policy
-  --set-orchestrator               use this connection for chat
   --verify                         with --id: send one short test request first; save only if it answers
   --no-verify                      guided setup saves without sending its test request
-  --set-background                 use this connection for proactive task memory
-  --set-fleet-default              use this connection for the fleet default
   --context-window <N>             capability override
   --max-tokens <N>                 output token capability override
   --reasoning <true|false>         capability override
@@ -77,17 +71,11 @@ export interface ParsedArgs {
 	runtime?: string;
 	url?: string;
 	model?: string;
-	orchestratorModel?: string;
-	backgroundModel?: string;
-	workerModel?: string;
 	apiKeyEnv?: string;
 	apiKey?: string;
 	force: boolean;
 	modelRouter: boolean;
 	lifecycle?: ConnectionDescriptor["lifecycle"];
-	setOrchestrator: boolean;
-	setBackground: boolean;
-	setWorkerDefault: boolean;
 	contextWindow?: number;
 	maxTokens?: number;
 	reasoning?: boolean;
@@ -112,9 +100,6 @@ export function parseSetupArgs(argv: ReadonlyArray<string>): ParsedArgs {
 		settings: false,
 		force: false,
 		modelRouter: false,
-		setOrchestrator: false,
-		setBackground: false,
-		setWorkerDefault: false,
 	};
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i] as string;
@@ -174,15 +159,6 @@ export function parseSetupArgs(argv: ReadonlyArray<string>): ParsedArgs {
 			case "--model":
 				out.model = need();
 				break;
-			case "--orchestrator-model":
-				out.orchestratorModel = need();
-				break;
-			case "--background-model":
-				out.backgroundModel = need();
-				break;
-			case "--fleet-model":
-				out.workerModel = need();
-				break;
 			case "--api-key-env":
 				out.apiKeyEnv = need();
 				break;
@@ -203,20 +179,11 @@ export function parseSetupArgs(argv: ReadonlyArray<string>): ParsedArgs {
 				out.lifecycle = v;
 				break;
 			}
-			case "--set-orchestrator":
-				out.setOrchestrator = true;
-				break;
 			case "--verify":
 				out.verify = true;
 				break;
 			case "--no-verify":
 				out.verify = false;
-				break;
-			case "--set-background":
-				out.setBackground = true;
-				break;
-			case "--set-fleet-default":
-				out.setWorkerDefault = true;
 				break;
 			case "--context-window": {
 				const n = Number(need());
@@ -266,8 +233,5 @@ export function emptyArgs(): ParsedArgs {
 		settings: false,
 		force: false,
 		modelRouter: false,
-		setOrchestrator: false,
-		setBackground: false,
-		setWorkerDefault: false,
 	};
 }

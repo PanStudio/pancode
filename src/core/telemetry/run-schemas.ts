@@ -5,6 +5,7 @@
 import type { Static } from "typebox";
 import { Type } from "typebox";
 import { MAX_REFUSED_PACKAGE_CHECKS, REFUSED_PACKAGE_CHECK_MAX_COMMAND_CHARS } from "../host-verification.js";
+import { ROUTE_SCOPES } from "../routes.js";
 import { RunEconomicsSchema } from "./economy.js";
 import { RunBoundKind, RunOutcome, RunOutcomeCode, RunTerminalReason, vocabulary } from "./enums.js";
 import { FactSumSchema, factSchema } from "./fact.js";
@@ -19,7 +20,6 @@ import {
 	HOST_VERIFICATION_STATUSES,
 	RECEIPT_VERIFICATION_BASES,
 	RECEIPT_VERIFICATION_STATES,
-	ROUTING_POSTURES,
 	RUN_ASSURANCES,
 	RUN_HASH_CANONICALIZATIONS,
 	RUN_HASH_SUBJECTS,
@@ -169,6 +169,41 @@ const SettledBlockedAttemptSchema = Type.Object(
 	},
 	closed,
 );
+/** Where a resolved route entry came from. */
+export const RouteResolutionOriginSchema = Type.Object(
+	{
+		scope: vocabulary(ROUTE_SCOPES),
+		key: ExistingId,
+		set: Type.Optional(ExistingId),
+	},
+	closed,
+);
+
+/**
+ * The route resolution summary carried by both `route.decided` and `run.settled.routeResolution`: role, concrete
+ * target, winning origin, 0-based position in the target list, ordering mode, and ordering reasons.
+ */
+export const RouteResolutionSummarySchema = Type.Object(
+	{
+		role: ExistingId,
+		target: Type.Object(
+			{
+				connection: ExistingId,
+				model: nullable(ExistingId),
+				thinkingLevel: nullable(ExistingId),
+				host: ExistingId,
+			},
+			closed,
+		),
+		origin: nullable(RouteResolutionOriginSchema),
+		position: count,
+		order: vocabulary(["listed", "measured"]),
+		reasons: Type.Array(text, { maxItems: 64 }),
+	},
+	closed,
+);
+export type RouteResolutionSummary = Static<typeof RouteResolutionSummarySchema>;
+
 /**
  * A finished run's one persisted record (#434). Version 1. What the run delivered (its output, failure text, worktree
  * and check commands) is content, kept in the run scope's `run-result` object that `result` names, so the seal covers
@@ -220,52 +255,19 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 				),
 			),
 			/**
-			 * The route decision the run executed under, as route history and readiness fold it; null when none was observed.
-			 * `executed` is the executed route's whole identity, hashes only, so the fold keys and drift-checks it from this
-			 * record alone (#434).
+			 * The resolved route summary the run executed under, as route history folds it; null when none was recorded.
 			 */
-			routeDecision: nullable(
-				Type.Object(
-					{
-						decisionHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
-						mode: vocabulary(["fixed", "shadow", "active"]),
-						durationMs: duration,
-						constraintsValid: Type.Boolean(),
-						executed: Type.Object(
-							{
-								agentId: ExistingId,
-								specFingerprint: digest,
-								executionRole: vocabulary(roles),
-								connectionId: ExistingId,
-								modelId: ExistingId,
-								runtimeId: ExistingId,
-								hostId: ExistingId,
-								thinkingLevel: nullable(ExistingId),
-								toolSignature: digest,
-								promptCompositionHash: digest,
-								endpointIdentityHash: digest,
-								settingsFingerprint: digest,
-							},
-							closed,
-						),
-					},
-					closed,
-				),
-			),
+			routeResolution: nullable(RouteResolutionSummarySchema),
 			/** The run's retry attempt within its assignment, 0 for the first (`RunLineage.attempt`). */
 			attempt: count,
 			/** Queue wait and user-observed end-to-end time from the run's phase marks; null where a mark is missing. */
 			phaseTiming: Type.Object({ queueWaitMs: nullable(duration), totalEndToEndMs: nullable(duration) }, closed),
-			/** The routing request the run was admitted under, which a continuation it seeds inherits. */
+			/** The routing bounds the run was admitted under, which a continuation it seeds inherits. */
 			routingIntent: Type.Object(
 				{
-					posture: vocabulary(ROUTING_POSTURES),
 					maxCostUsd: nullable(Type.Number({ minimum: 0 })),
 					deadlineMs: nullable(duration),
-					minimumQuality: nullable(Type.Number()),
 					requiredCapabilities: Type.Array(ExistingId, { maxItems: 64 }),
-					locality: vocabulary(["local-only", "prefer-local", "any"]),
-					failover: vocabulary(["none", "approved"]),
 				},
 				closed,
 			),
@@ -836,101 +838,8 @@ export const WorkerChannelFailedSchema = Type.Object(
 	closed,
 );
 
-/**
- * Closed routing vocabularies (#434). The dispatch domain maps its decision onto them, and a code or filter it does
- * not know reads as `unknown`, so a renamed reason surfaces instead of passing as free text.
- */
-export const ROUTE_HARD_FILTERS = [
-	"manual-pins",
-	"approved-envelope",
-	"audience",
-	"authority",
-	"required-tools",
-	"required-skills",
-	"result-contract",
-	"response-schema-support",
-	"locality",
-	"authentication",
-	"network-policy",
-	"endpoint-reachability",
-	"model-context",
-	"resource-fit",
-	"capacity-lease-availability",
-	"budget",
-	"deadline",
-	"cooldown",
-	"routing-intent",
-	"fixed-executed-route",
-	"unknown",
-] as const;
-export const ROUTE_REASONS = [
-	"hard-filter-rejected",
-	"active-readiness-excluded",
-	"posture-floor-excluded",
-	"posture-floors-unsatisfiable",
-	"manual-posture-exact-route",
-	"no-admissible-candidate",
-	"executed-route-not-admissible",
-	"shadow-advisory-only",
-	"shadow-differs-from-executed",
-	"observer-failure-fixed-route",
-	"unknown",
-] as const;
-function routeTuple<const R extends readonly string[]>(roles: R) {
-	return Type.Object(
-		{
-			agentId: ExistingId,
-			executionRole: vocabulary(roles),
-			connectionId: ExistingId,
-			modelId: ExistingId,
-			runtimeId: ExistingId,
-			hostId: ExistingId,
-		},
-		closed,
-	);
-}
-const finiteOrNull = Type.Union([Type.Number(), Type.Null()]);
-/**
- * One routing decision, in the journal of the session or run that asked (#434). Candidates, verdicts and reasons
- * are the decision's own; prompts, specs and settings appear only through the decision hash.
- */
-function routeDecidedSchema<const R extends readonly string[]>(roles: R) {
-	const route = routeTuple(roles);
-	return Type.Object(
-		{
-			policyVersion: ExistingId,
-			mode: vocabulary(["fixed", "shadow", "active"]),
-			posture: vocabulary(ROUTING_POSTURES),
-			decisionHash: ExistingId,
-			decisionDurationMs: duration,
-			confidence: finiteOrNull,
-			selected: route,
-			executed: route,
-			fallbacks: Type.Array(route),
-			recommendedAgentId: ExistingId,
-			candidates: Type.Array(
-				Type.Object(
-					{
-						route: route,
-						rejection: Type.Union([vocabulary(ROUTE_HARD_FILTERS), Type.Null()]),
-						/** Null for a rejected candidate, which is never scored. */
-						score: finiteOrNull,
-						dominated: Type.Boolean(),
-						samples: count,
-						ready: Type.Boolean(),
-					},
-					closed,
-				),
-			),
-			reasons: Type.Array(Type.Object({ code: vocabulary(ROUTE_REASONS), count: Type.Optional(count) }, closed)),
-			/** Whether the policy would have run another route, and whether the route that ran passed every hard filter. */
-			verdict: Type.Object({ differs: Type.Boolean(), executedAdmissible: Type.Boolean() }, closed),
-		},
-		closed,
-	);
-}
-/** `route.decided` version 2, its routes naming execution roles in the fleet role vocabulary (M12). */
-export const RouteDecidedSchema = routeDecidedSchema(EXECUTION_ROLE_VOCABULARY);
+/** `route.decided` version 3: carries the route resolution summary directly. */
+export const RouteDecidedSchema = RouteResolutionSummarySchema;
 const sha256OrNull = Type.Union([sha256Hex, Type.Null()]);
 const gateSubject = Type.Object({ runId: ExistingId, digest: sha256OrNull }, closed);
 /** A decided review or compete gate, in the journal of the run the gate's group belongs to (#434). */

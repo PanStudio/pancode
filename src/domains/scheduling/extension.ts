@@ -9,11 +9,12 @@
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../../core/config.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
-import { sideRoute } from "../../core/presets.js";
+import { mainRoute, routeOf } from "../../core/route-layers.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import type { BudgetAlertPayload, ConfigChangePayload, ConfigChangeSource } from "../../core/telemetry/live-events.js";
+import { liveAttemptConnectionId } from "../../core/telemetry/producer.js";
 import type { ConfigContract } from "../config/contract.js";
 import type { SessionSpend } from "../telemetry/contract.js";
 import {
@@ -123,14 +124,19 @@ export function createSchedulingBundle(
 
 	function resolveAdmissionRoute(
 		explicit: RouteCostFunding | undefined,
+		connectionId: string | undefined,
 		callTelemetry: TelemetryContext | undefined,
 		current: Readonly<PancodeSettings>,
 	): RouteCostFunding | undefined {
 		if (explicit !== undefined) return explicit;
+		const actualConnectionId = connectionId ?? liveAttemptConnectionId(callTelemetry?.attemptId);
+		if (actualConnectionId !== undefined) return routeFundingForConnection(current, actualConnectionId);
 		const role = callTelemetry?.agent.role;
-		if (role === "main") return routeFundingForConnection(current, current.chat.connection);
-		if (role === "compaction") return routeFundingForConnection(current, sideRoute(current, "compaction").connection);
-		if (role === "memory") return routeFundingForConnection(current, sideRoute(current, "memory").connection);
+		if (role === "main") return routeFundingForConnection(current, mainRoute(current)?.connection ?? null);
+		if (role === "compaction")
+			return routeFundingForConnection(current, routeOf(current, "compaction").targets[0]?.connection ?? null);
+		if (role === "memory")
+			return routeFundingForConnection(current, routeOf(current, "memory").targets[0]?.connection ?? null);
 		return undefined;
 	}
 
@@ -197,6 +203,7 @@ export function createSchedulingBundle(
 			additionalPricing,
 			getCeilingUsd,
 			route,
+			connectionId,
 			contextTokens,
 			onBlocked,
 			telemetry,
@@ -227,7 +234,7 @@ export function createSchedulingBundle(
 			};
 			for (;;) {
 				syncBudget();
-				const effectiveRoute = resolveAdmissionRoute(route, telemetry, currentSettings());
+				const effectiveRoute = resolveAdmissionRoute(route, connectionId, telemetry, currentSettings());
 				if (effectiveRoute !== undefined && !routeCarriesSpendCeiling(effectiveRoute)) {
 					if (held) recordHold("cleared", 0);
 					return;

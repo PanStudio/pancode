@@ -5,6 +5,38 @@ export { compactionFailureOf } from "./compaction/checkpoint-validation.js";
 export { checkoutWithholding, consolidateMemory, type MemoryConsolidation } from "./consolidate.js";
 export type { MemoryPromptSelection, ObservationSourceUnit } from "./contract.js";
 export { buildDispatchMemorySection } from "./dispatch-section.js";
+export {
+	distillClusterKey,
+	type ForgetActor,
+	type ForgetConsolidateTarget,
+	type ForgetMode,
+	type ForgetOutcome,
+	type ForgetRefusal,
+	type ForgetRequest,
+	forgetKey,
+	forgetMemory,
+	forgetTextKey,
+	forgottenAt,
+	isMemoryRecordExpired,
+	MEMORY_BEFORE_RETENTION_DAYS,
+	MEMORY_DECISION_OPS,
+	MEMORY_DECISIONS_VERSION,
+	MEMORY_GUARDIAN_LESSON_EXPIRE_DAYS,
+	MEMORY_NOTE_EXPIRE_DAYS,
+	type MemoryDecision,
+	type MemoryDecisionBy,
+	type MemoryDecisionFilter,
+	type MemoryDecisionItem,
+	type MemoryDecisionOp,
+	type MemoryHygieneOutcome,
+	type MemoryTombstone,
+	memoryDecisionsPath,
+	memoryRecordExpiresAt,
+	readMemoryDecisions,
+	readMemoryTombstones,
+	runMemoryHygiene,
+	undoForget,
+} from "./forget.js";
 export { completedLessonSource } from "./history-review.js";
 export { lessonSubject } from "./lesson-evidence.js";
 export { MemoryManifest } from "./manifest.js";
@@ -22,6 +54,11 @@ export {
 	classifyOperatorStatement,
 	type DurableOperatorScope,
 	detectOperatorMemoryIntent,
+	type ForgetCandidate,
+	type ForgetMatchingMemoryResult,
+	type ForgetMatchResolution,
+	forgetMatchingMemory,
+	normalizeOperatorStatement,
 	OPERATOR_SECRET_REFUSAL,
 	OPERATOR_STATEMENT_MAX_CHARS,
 	type OperatorMemoryIntent,
@@ -29,8 +66,8 @@ export {
 	operatorStatementHoldsSecret,
 	operatorStatementMatch,
 	rememberOperatorStatement,
-	restoreOperatorStatement,
-	retractOperatorStatement,
+	resolveForgetCandidate,
+	type ScoredForgetCandidate,
 	slashRememberIntent,
 } from "./operator-statement.js";
 export {
@@ -69,7 +106,6 @@ export {
 	memoryRecordCount,
 	memoryStatus,
 	memoryStorePath,
-	pruneStaleMemoryRecords,
 	repairMemoryStore,
 } from "./store.js";
 export { TaskMemoryBank, type TaskMemoryEntry, type TaskMemorySnapshot } from "./task-bank.js";
@@ -91,11 +127,15 @@ export {
 	taskMemoryBankSize,
 } from "./task-memory-status.js";
 export { createTaskMemoryTrace } from "./task-memory-trace.js";
-export type {
-	MemoryAgentIdentity,
-	MemoryProposalResult,
-	MemoryRecord,
-	MemoryRepositoryIdentity,
-	MemoryRuntimeIdentity,
-	OperatorStatedKind,
+export {
+	MEMORY_DISTILLED_FROM_MAX,
+	type MemoryAgentIdentity,
+	type MemoryDistilledSource,
+	type MemoryProposalResult,
+	type MemoryProvenanceSourceKind,
+	type MemoryRecord,
+	type MemoryRepositoryIdentity,
+	type MemoryRuntimeIdentity,
+	type MemorySupersedesRef,
+	type OperatorStatedKind,
 } from "./types.js";

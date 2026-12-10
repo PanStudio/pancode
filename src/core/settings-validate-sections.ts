@@ -12,17 +12,10 @@ import {
 	validateStoreRoots,
 } from "@pancode/store/paths";
 import type { PancodeSettings } from "./config.js";
-import {
-	type DelegationRoleRoute,
-	PROFILE_IDS,
-	STORE_BACKEND_KINDS,
-	type StoreS3Setting,
-	type StoreSharedSetting,
-	THINKING_LEVELS,
-} from "./defaults.js";
+import { PROFILE_IDS, STORE_BACKEND_KINDS, type StoreS3Setting, type StoreSharedSetting } from "./defaults.js";
 import { MODEL_TIERS } from "./model-tier.js";
-import type { PresetBody, PresetSettings, PresetSlot } from "./presets.js";
-import { isReservedPresetName, PRESET_SLOTS, parseSlotRoute } from "./presets.js";
+import { formatRouteEntry, type RouteSetRaw, type RouteSetsRaw, type RouteTableRaw } from "./route-layers.js";
+import { parseRouteTable, RESERVED_ROUTE_NAMES, ROLE_WANTS, SIDE_ROLES } from "./routes.js";
 import { parseEgressAllowEntry, upstreamProxyProblem } from "./sandbox/egress/policy.js";
 import { homeReadRootProblem } from "./sandbox/home-read-roots.js";
 import { EGRESS_MODES, EGRESS_PRESET_NAMES, HOME_READ_MODES, HOME_READ_TOOLCHAINS } from "./sandbox/types.js";
@@ -41,47 +34,19 @@ import { TOOL_GOVERNANCE } from "./settings-validate-connection.js";
 import { MAX_TIMER_DELAY_MS } from "./timers.js";
 import { isRecord } from "./type-guards.js";
 
-/**
- * Routing references (orchestrator/worker connections, scope, favorites) must
- * point at a configured connection id. Dangling references are normalized away
- * deterministically rather than rejected: deleting a connection must not brick
- * every session that still mentions it.
- */
-type FleetRoute = PancodeSettings["fleet"]["default"];
 type ExternalAgentDefaults = PancodeSettings["integrations"]["externalAgents"]["defaults"];
 export type ExternalAgent = PancodeSettings["integrations"]["externalAgents"]["entries"][number];
 export type FleetHostConfig = PancodeSettings["fleet"]["hosts"][number];
 
-export function validateRoute(
-	issues: Issues,
-	path: string,
-	value: unknown,
-	defaults: FleetRoute,
-	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
-): FleetRoute {
-	const out = structuredClone(defaults);
-	const raw = expectMap(issues, path, value, ["connection", "model", "thinkingLevel"]);
-	if (!raw) return out;
-	if ("connection" in raw) {
-		if (raw.connection === null) out.connection = null;
-		else {
-			const parsed = expectString(issues, `${path}.connection`, raw.connection);
-			if (parsed !== undefined) out.connection = connections.some((entry) => entry.id === parsed) ? parsed : null;
-		}
-	}
-	if ("model" in raw) {
-		if (raw.model === null) out.model = null;
-		else {
-			const parsed = expectString(issues, `${path}.model`, raw.model);
-			if (parsed !== undefined) out.model = parsed;
-		}
-	}
-	const read = fieldReader(issues, path, raw, out);
-	read.oneOf("thinkingLevel", THINKING_LEVELS);
-	if (!out.connection) out.model = null;
-	else if (out.model === null)
-		out.model = connections.find((entry) => entry.id === out.connection)?.defaultModel ?? null;
-	return out;
+const NON_AGENT_ROUTE_KEYS: ReadonlySet<string> = new Set(["main", "side", ...SIDE_ROLES.map((spec) => spec.id)]);
+const AGENT_GROUP_ROUTE_KEYS: ReadonlySet<string> = new Set(["agents", ...ROLE_WANTS.map((want) => `agents.${want}`)]);
+const RESERVED_SET_NAMES: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+
+let knownAgentsSource: (() => ReadonlySet<string>) | null = null;
+
+/** Register the live known-agents provider (native recipes), used by route validation once the agents domain boots. */
+export function registerKnownAgentsSource(source: (() => ReadonlySet<string>) | null): void {
+	knownAgentsSource = source;
 }
 
 export function normalizeModelRefs(
@@ -118,7 +83,6 @@ export function validateExternalAgent(
 		"toolGovernance",
 		"trustedUnmediated",
 		"projectContext",
-		"roles",
 	]);
 	if (!raw) return null;
 	const id = "id" in raw ? expectString(issues, `${path}.id`, raw.id) : undefined;
@@ -128,6 +92,10 @@ export function validateExternalAgent(
 	if (id === undefined || command === undefined) return null;
 	if (id === "auto") {
 		issues.add(`${path}.id`, "'auto' is reserved for coordinator-owned agent selection");
+		return null;
+	}
+	if (RESERVED_ROUTE_NAMES.has(id)) {
+		issues.add(`${path}.id`, `'${id}' is a reserved route name and cannot name an agent`);
 		return null;
 	}
 	if (seen.has(id)) {
@@ -156,71 +124,7 @@ export function validateExternalAgent(
 		const parsed = expectStringRecord(issues, `${path}.env`, raw.env);
 		if (parsed !== undefined && Object.keys(parsed).length > 0) agent.env = parsed;
 	}
-	if ("roles" in raw) {
-		const roles = validateDelegationRoles(issues, `${path}.roles`, raw.roles);
-		if (Object.keys(roles).length > 0) agent.roles = roles;
-	}
 	return agent;
-}
-
-/**
- * A role belongs to at most one peer, and a peer id is never a role: the first
- * entry that claims a role keeps it and later claims are dropped with an issue.
- */
-export function dropConflictingDelegationRoles(issues: Issues, entries: ExternalAgent[]): void {
-	const peerIds = new Set(entries.map((entry) => entry.id));
-	const claimed = new Map<string, string>();
-	for (const entry of entries) {
-		if (entry.roles === undefined) continue;
-		for (const role of Object.keys(entry.roles)) {
-			const owner = claimed.get(role);
-			const problem = peerIds.has(role)
-				? `'${role}' is an external agent id, not a role`
-				: owner !== undefined
-					? `role '${role}' is already routed to external agent '${owner}'`
-					: null;
-			if (problem === null) {
-				claimed.set(role, entry.id);
-				continue;
-			}
-			issues.add("integrations.externalAgents.entries", `'${entry.id}' roles.${role}: ${problem}; dropped`);
-			delete entry.roles[role];
-		}
-		if (Object.keys(entry.roles).length === 0) delete entry.roles;
-	}
-}
-
-function validateDelegationRoles(issues: Issues, path: string, value: unknown): Record<string, DelegationRoleRoute> {
-	const roles: Record<string, DelegationRoleRoute> = {};
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map of agent id to {model, thinkingLevel}, got ${describe(value)}`);
-		return roles;
-	}
-	for (const [rawRole, rawRoute] of Object.entries(value)) {
-		const role = rawRole.trim();
-		if (!role || role === "auto") {
-			issues.add(path, `'${rawRole}' is not an agent id`);
-			continue;
-		}
-		const route: DelegationRoleRoute = {};
-		if (rawRoute !== null && !isRecord(rawRoute)) {
-			issues.add(`${path}.${role}`, `expected a map, got ${describe(rawRoute)}`);
-			continue;
-		}
-		if (isRecord(rawRoute)) {
-			issues.unknownKeys(`${path}.${role}`, rawRoute, ["model", "thinkingLevel"]);
-			if ("model" in rawRoute && rawRoute.model !== null) {
-				const parsed = expectString(issues, `${path}.${role}.model`, rawRoute.model);
-				if (parsed !== undefined) route.model = parsed;
-			}
-			if ("thinkingLevel" in rawRoute && rawRoute.thinkingLevel !== null) {
-				const parsed = expectEnum(issues, `${path}.${role}.thinkingLevel`, rawRoute.thinkingLevel, THINKING_LEVELS);
-				if (parsed !== undefined) route.thinkingLevel = parsed;
-			}
-		}
-		roles[role] = route;
-	}
-	return roles;
 }
 
 export function validateFleetHost(
@@ -402,24 +306,9 @@ export function validateEgress(issues: Issues, rawValue: unknown, settings: Panc
 }
 
 export function validateSystemOne(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
-	const raw = expectMap(issues, "systemOne", rawValue, ["use", "engines"]);
+	const raw = expectMap(issues, "systemOne", rawValue, ["engines"]);
 	if (!raw) return;
 	const next = settings.systemOne;
-	if ("use" in raw) {
-		if (raw.use === null) next.use = null;
-		else if (Array.isArray(raw.use)) {
-			const names = raw.use.filter((name): name is string => typeof name === "string" && name.trim().length > 0);
-			if (names.length !== raw.use.length) {
-				issues.add("systemOne.use", "expected a list of route names, each an engine, a connection, jev, memory or main");
-			} else next.use = names;
-		} else {
-			const use = expectString(issues, "systemOne.use", raw.use);
-			if (use !== undefined) {
-				if (use.trim().length === 0) issues.add("systemOne.use", "expected a route name, a list of them, or off");
-				else next.use = use;
-			}
-		}
-	}
 	if ("engines" in raw) {
 		const rawEngines = expectMap(issues, "systemOne.engines", raw.engines);
 		if (rawEngines) {
@@ -467,54 +356,130 @@ export function validateTelemetry(issues: Issues, rawValue: unknown, settings: P
 	if (research) fieldReader(issues, "telemetry.research", research, next.research).bool(...TELEMETRY_CAPTURE_FLAGS);
 }
 
-/**
- * `presets`: each named preset maps slots to `connection[/model][:thinking]` routes and may pin agents to slots. A route
- * on a connection this file does not define is dropped with an issue.
- */
-export function validatePresets(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
+function validateRouteEntries(
+	issues: Issues,
+	prefix: string,
+	rawValue: unknown,
+	settings: PancodeSettings,
+	allowUse: boolean,
+	knownAgents?: ReadonlySet<string>,
+): { entries: RouteSetRaw; use: string | null } {
+	const parsed = parseRouteTable(rawValue);
+	for (const issue of parsed.issues) {
+		const path = issue.key === "(root)" ? prefix : `${prefix}.${issue.key}`;
+		issues.add(path, issue.message);
+	}
+	const connectionIds = new Set(settings.connections.map((entry) => entry.id));
+	const externalAgentIds = new Set(settings.integrations.externalAgents.entries.map((entry) => entry.id));
+	const activeKnownAgents = knownAgents ?? knownAgentsSource?.();
+	const isKnownAgent = (agentId: string): boolean =>
+		externalAgentIds.has(agentId) || (activeKnownAgents !== undefined ? activeKnownAgents.has(agentId) : true);
+
+	const entries: RouteSetRaw = {};
+	for (const [key, entry] of Object.entries(parsed.table.routes)) {
+		const path = `${prefix}.${key}`;
+		const isNonAgent = NON_AGENT_ROUTE_KEYS.has(key);
+		const isAgentGroup = AGENT_GROUP_ROUTE_KEYS.has(key);
+		if (!isNonAgent && !isAgentGroup) {
+			if (RESERVED_ROUTE_NAMES.has(key)) {
+				issues.add(path, `'${key}' is a reserved route name and cannot be routed`);
+				continue;
+			}
+			if (!isKnownAgent(key)) {
+				issues.add(path, `unknown agent '${key}'`);
+				continue;
+			}
+		}
+		if (entry.order === "measured" && isNonAgent) {
+			issues.add(path, "order: measured is only valid on agent roles");
+			continue;
+		}
+		for (const target of entry.to) {
+			if (target === "main") continue;
+			if (target.connection.startsWith("acp:")) {
+				const peerId = target.connection.slice("acp:".length);
+				if (!peerId || !externalAgentIds.has(peerId)) {
+					issues.add(path, `unknown external agent '${peerId}'`);
+				}
+				continue;
+			}
+			if (!connectionIds.has(target.connection)) {
+				issues.add(path, `unknown connection '${target.connection}'`);
+			}
+		}
+		entries[key] = formatRouteEntry(entry);
+	}
+	for (const [job, agent] of Object.entries(parsed.table.tasks)) {
+		const path = `${prefix}.task.${job}`;
+		if (RESERVED_ROUTE_NAMES.has(agent)) {
+			issues.add(path, `'${agent}' is a reserved route name and cannot name a task agent`);
+			continue;
+		}
+		if (!isKnownAgent(agent)) {
+			issues.add(path, `unknown agent '${agent}'`);
+			continue;
+		}
+		entries[`task.${job}`] = agent;
+	}
+	let use: string | null = null;
+	if (!allowUse) {
+		if (parsed.use !== null || (isRecord(rawValue) && Object.hasOwn(rawValue, "use"))) {
+			issues.add(`${prefix}.use`, "a route set cannot contain 'use'");
+		}
+	} else if (parsed.use !== null) {
+		if (Object.hasOwn(settings.routeSets, parsed.use)) use = parsed.use;
+		else issues.add(`${prefix}.use`, `no route set named '${parsed.use}'`);
+	}
+	return { entries, use };
+}
+
+/** `routeSets`: named route tables with the same shape as `routes`, without `use`. */
+export function validateRouteSets(
+	issues: Issues,
+	rawValue: unknown,
+	settings: PancodeSettings,
+	knownAgents?: ReadonlySet<string>,
+): void {
 	if (!isRecord(rawValue)) {
-		issues.add("presets", `expected a map, got ${describe(rawValue)}`);
+		issues.add("routeSets", `expected a map, got ${describe(rawValue)}`);
 		return;
 	}
-	const out: PresetSettings = { use: null };
+	const out: RouteSetsRaw = {};
 	for (const [rawName, rawBody] of Object.entries(rawValue)) {
 		const name = rawName.trim();
-		if (name === "use") continue;
-		if (isReservedPresetName(name)) {
-			issues.add("presets", `'${name}' is a reserved name and cannot name a preset`);
+		if (!name) {
+			issues.add("routeSets", "empty route set name");
 			continue;
 		}
-		const path = `presets.${name}`;
-		const body = expectMap(issues, path, rawBody, [...PRESET_SLOTS, "agents"]);
-		if (!name || !body) {
-			if (!name) issues.add("presets", "empty preset name");
+		if (RESERVED_SET_NAMES.has(name)) {
+			issues.add("routeSets", `'${name}' is a reserved name and cannot name a route set`);
 			continue;
 		}
-		const preset: PresetBody = {};
-		for (const slot of PRESET_SLOTS) {
-			const text = slot in body ? expectString(issues, `${path}.${slot}`, body[slot]) : undefined;
-			if (text === undefined) continue;
-			const route = parseSlotRoute(text);
-			if (route === null) issues.add(`${path}.${slot}`, "expected connection/model[:thinking]");
-			else if (settings.connections.some((entry) => entry.id === route.connection)) preset[slot] = text.trim();
-			else issues.add(`${path}.${slot}`, `unknown connection '${route.connection}'; the slot is dropped`);
+		const path = `routeSets.${name}`;
+		if (!isRecord(rawBody)) {
+			issues.add(path, `expected a map, got ${describe(rawBody)}`);
+			continue;
 		}
-		if ("agents" in body) {
-			const agents = expectMap(issues, `${path}.agents`, body.agents);
-			const pins: Record<string, PresetSlot> = {};
-			for (const [agentId, slot] of Object.entries(agents ?? {})) {
-				const parsed = expectEnum(issues, `${path}.agents.${agentId}`, slot, PRESET_SLOTS);
-				if (parsed !== undefined) pins[agentId] = parsed;
-			}
-			preset.agents = pins;
-		}
-		out[name] = preset;
+		out[name] = validateRouteEntries(issues, path, rawBody, settings, false, knownAgents).entries;
 	}
-	const use =
-		rawValue.use === undefined || rawValue.use === null ? null : expectString(issues, "presets.use", rawValue.use);
-	if (use && Object.hasOwn(out, use) && isRecord(out[use])) out.use = use;
-	else if (use) issues.add("presets.use", `no preset named '${use}'`);
-	settings.presets = out;
+	settings.routeSets = out;
+}
+
+/** `routes`: role/group entries, optional `use`, and `task.<job>` agent mappings, parsed through `parseRouteTable`. */
+export function validateRoutes(
+	issues: Issues,
+	rawValue: unknown,
+	settings: PancodeSettings,
+	knownAgents?: ReadonlySet<string>,
+): void {
+	if (!isRecord(rawValue)) {
+		issues.add("routes", `expected a map, got ${describe(rawValue)}`);
+		return;
+	}
+	const { entries, use } = validateRouteEntries(issues, "routes", rawValue, settings, true, knownAgents);
+	const out: RouteTableRaw = { ...entries };
+	if (use !== null) out.use = use;
+	settings.routes = out;
 }
 
 export function validatePrompts(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {

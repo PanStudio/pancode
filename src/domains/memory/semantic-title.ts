@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Semantic session titles generated asynchronously on a dedicated `memory` role model
- * (never the chat model). When no dedicated memory route is configured, or inference
+ * Semantic session titles generated asynchronously on role `title` (`routes.title`,
+ * never the chat model). When role `title` is off/unrouted, or inference
  * fails/returns unusable output, callers emit nothing and leave the session name untouched.
  */
 
@@ -158,7 +158,7 @@ function parseSemanticTitle(raw: string): SemanticSessionTitle | null {
 }
 
 /**
- * Ask the dedicated background `memory` role route for a crisp 4–7 word semantic title.
+ * Ask role `title` for a crisp 4–7 word semantic title.
  * Returns null on any error, cancellation, or malformed JSON so the caller leaves
  * the existing session name untouched without affecting the main chat turn.
  */

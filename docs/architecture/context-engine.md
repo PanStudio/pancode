@@ -398,7 +398,7 @@ Repository Source Code
 | Fold checkpoints | `src/domains/context/fold/`, [context-fold.ts](../../src/session-control/context-fold.ts) | `FoldCheckpoint`, `foldTriggerReserve`, `evictionPressure`, `fitOutputReserve`, `summaryOutputCap` |
 | Output reserve | [output-budget.ts](../../src/engine/apis/output-budget.ts), `src/session-control/output-reserve.ts` | `resolveReservedOutputTokens`, `resolveTurnOutputReserve`, `resolveFitOutputReserve` |
 | Step checkpoints | [step-start.ts](../../src/session-control/step-start.ts) | `createStepStartTracker`, `sessionStepChainStore` |
-| Route sources | [route-provenance.ts](../../src/core/route-provenance.ts) | `resolveRouteProvenance`, `formatRouteSources` |
+| Route sources | [route-layers.ts](../../src/core/route-layers.ts) | `resolveRouteProvenance`, `formatRouteSources` |
 | Observation pool | [observation.ts](../../src/tools/observation.ts) | per-turn pool sizing |
 | Project handbooks | [pancode-md.ts](../../src/domains/context/pancode-md.ts) | `loadProjectPancodeMd`, `HANDBOOK_TARGETS` |
 | Codemap artifact | [artifact.ts](../../src/domains/context/codewiki/artifact.ts) | `writeCodewiki`, `readCodewiki` |

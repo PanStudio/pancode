@@ -16,6 +16,7 @@ import {
 	isFundingInstant,
 	isInstitutionalPool,
 } from "./funding-config.js";
+import { RESERVED_ROUTE_NAMES } from "./routes.js";
 import { BOOLEAN_CAPABILITY_KEYS } from "./runtime-vocabulary.js";
 import {
 	describe,
@@ -405,6 +406,10 @@ export function validateConnection(
 	if (!("id" in raw)) issues.add(`${path}.id`, "required");
 	if (!("runtime" in raw)) issues.add(`${path}.runtime`, "required");
 	if (id === undefined || runtime === undefined) return null;
+	if (RESERVED_ROUTE_NAMES.has(id)) {
+		issues.add(`${path}.id`, `'${id}' is a reserved route name and cannot name a connection`);
+		return null;
+	}
 	const connection: PancodeSettings["connections"][number] = { id, runtime };
 	const read = fieldReader(issues, path, raw, connection);
 	read.str("url");

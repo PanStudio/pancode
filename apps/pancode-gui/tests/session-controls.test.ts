@@ -587,17 +587,16 @@ describe("session controls", { concurrency: 4 }, () => {
 			});
 		const before = await readFile(join(h.home.path, "acp.jsonl"), "utf8");
 		assert.equal((await mutate(`${base}/settings`, { "chat.apiKey": "must-not-cross" })).status, 422);
-		assert.equal((await mutate(`${base}/settings`, { "chat.model": "\ninvalid" })).status, 422);
+		assert.equal((await mutate(`${base}/settings`, { "chat.model": "next-model" })).status, 422);
 		assert.equal(await readFile(join(h.home.path, "acp.jsonl"), "utf8"), before);
 		const settings = await json(await h.request(`${base}/settings`), routes.sessionSettings.response);
-		assert.equal(settings.editable.length, 4);
+		assert.deepEqual(settings.editable, ["safety.autonomy"]);
 		assert.doesNotMatch(JSON.stringify(settings), /must-be-stripped/);
 		const changed = await json(
-			await mutate(`${base}/settings`, { "chat.model": "next-model", "chat.thinkingLevel": "high" }),
+			await mutate(`${base}/settings`, { "safety.autonomy": "default" }),
 			routes.patchSessionSettings.response,
 		);
-		assert.equal(changed.settings.chat.model, "next-model");
-		assert.equal(changed.settings.chat.thinkingLevel, "high");
+		assert.equal(changed.settings.safety.autonomy, "default");
 		const connections = await json(await h.request(`${base}/connections`), routes.sessionConnections.response);
 		assert.equal(connections.truncated, true);
 		assert.doesNotMatch(JSON.stringify(connections), /apiKey|must-be-stripped/);

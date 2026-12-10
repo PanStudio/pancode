@@ -8,13 +8,13 @@
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { isColdRouteFailure, markColdRouteFailure } from "../../../core/call-failure.js";
+import { markColdRouteFailure } from "../../../core/call-failure.js";
 import type { PancodeSettings } from "../../../core/config.js";
 import type { ThinkingLevel } from "../../../core/defaults.js";
 import type { SideCallAuth } from "../../../core/oauth-retry.js";
-import { sideRoute } from "../../../core/presets.js";
 import { pruneProviderCheckpoints } from "../../../core/provider-checkpoint.js";
 import { providerCheckpointFromMessage } from "../../../core/provider-checkpoint-handle.js";
+import { mainRoute } from "../../../core/route-layers.js";
 import type { EventPayload } from "../../../core/telemetry/events.js";
 import { telemetryHub } from "../../../core/telemetry/hub.js";
 import { pricingBasisFields } from "../../../core/telemetry/pricing.js";
@@ -24,7 +24,6 @@ import type { EffectivePricing } from "../../providers/catalog.js";
 import type { ProvidersContract, ResolvedRuntimeConnection, RuntimeTier } from "../../providers/index.js";
 import {
 	applyModelCapabilityPatch,
-	coldRouteDecision,
 	connectionRequiresAuth,
 	endpointCapacitiesForStatuses,
 	endpointCapacityFor,
@@ -32,13 +31,15 @@ import {
 	modelEndpointKey,
 	modelLoadAllowanceMs,
 	prepareBackgroundModelMetadata,
+	type ResolvedSideTarget,
 	refineRuntimeConnectionWithModelHints,
-	refuseStoppedSlot,
 	registerForegroundStream,
 	resolveEffectivePricing,
 	resolveRuntimeConnection,
 	resolveSideCallAuth,
+	resolveSideRoute,
 	routerEndpointKey,
+	walkSideRouteChain,
 } from "../../providers/index.js";
 import type { SchedulingContract } from "../../scheduling/contract.js";
 import type { SessionContract } from "../../session/contract.js";
@@ -132,27 +133,24 @@ interface CompactionResolution extends SideCallAuth {
 	apiKey?: string;
 }
 
-async function resolveCompactionModel(
-	settings: PancodeSettings,
+async function resolveCompactionTarget(
+	entry: ResolvedSideTarget,
 	providers: ProvidersContract,
 	signal?: AbortSignal,
-	ignoreOverride = false,
-): Promise<CompactionResolution | null> {
-	// The preset's compaction slot, or the chat route when it is unset or the slot's attempt is being retried on chat.
-	const slot = ignoreOverride ? null : sideRoute(settings, "compaction");
-	const connectionId = slot?.connection ?? settings.chat.connection;
-	const wireModelId = slot?.model ?? settings.chat.model;
-	const requestedThinkingLevel = slot?.thinkingLevel ?? "off";
-	if (!connectionId || !wireModelId) return null;
-	await prepareBackgroundModelMetadata(providers, connectionId, signal);
-	const status = providers.list().find((entry) => entry.connection.id === connectionId);
-	const onSlot = slot?.source === "slot";
-	if (!status?.available) {
-		// An unavailable slot connection falls back like a failed load: the summary runs on the chat route instead.
-		const error = new Error("the compaction route's connection is unavailable; check it with pancode connections");
-		throw onSlot ? markColdRouteFailure(error) : error;
+): Promise<CompactionResolution> {
+	const connectionId = entry.target.connection;
+	const wireModelId = entry.model;
+	const requestedThinkingLevel = entry.target.thinkingLevel ?? "off";
+	if (!connectionId || !wireModelId) {
+		throw markColdRouteFailure(new Error("the compaction route names no model; select a connection/model target"));
 	}
-	if (onSlot) refuseStoppedSlot(providers, connectionId, wireModelId);
+	await prepareBackgroundModelMetadata(providers, connectionId, signal);
+	const status = providers.list().find((candidate) => candidate.connection.id === connectionId);
+	if (!status?.available) {
+		throw markColdRouteFailure(
+			new Error("the compaction route's connection is unavailable; check it with pancode connections"),
+		);
+	}
 	const resolved = resolveRuntimeConnection(providers, {
 		connectionId,
 		wireModelId,
@@ -228,9 +226,11 @@ export async function admitCompactionSummaryCall(
 	admission: CompactionFlowAdmission | undefined,
 	hold: AdmissionHold,
 	signal?: AbortSignal,
+	connectionId?: string,
 ): Promise<void> {
 	await admission?.scheduling?.admitPaidRequest?.({
 		waitForRaise: admission.headless !== true,
+		...(connectionId !== undefined ? { connectionId } : {}),
 		...(admission.getCeilingUsd ? { getCeilingUsd: admission.getCeilingUsd } : {}),
 		// The ceiling held this summary call, so its admission stage reads as a budget wait (#424, #434).
 		onBlocked: () => {
@@ -296,42 +296,12 @@ export async function runCompactionFlow(
 		budget?.signal?.throwIfAborted();
 		const systemPrompt = await readCompactionSystemPrompt(settings.context.compaction.systemPrompt, meta.cwd);
 		budget?.signal?.throwIfAborted();
-		let resolved: CompactionResolution | null;
-		// A cold compaction slot hands the summary to the chat route once, before a byte goes to the slot.
-		let resolvedOnChat = false;
-		try {
-			resolved = await resolveCompactionModel(settings, providers, budget?.signal);
-		} catch (error) {
-			if (!isColdRouteFailure(error) || budget?.signal?.aborted) throw error;
-			const chat = await resolveCompactionModel(settings, providers, budget?.signal, true).catch(() => null);
-			const slot = sideRoute(settings, "compaction");
-			if (chat === null || (chat.connectionId === slot.connection && chat.wireModelId === slot.model)) throw error;
-			const decision = coldRouteDecision({
-				providers,
-				role: "compaction",
-				connectionId: slot.connection ?? chat.connectionId,
-				modelId: slot.model ?? settings.chat.model ?? chat.wireModelId,
-				error,
-				sessionId: meta.id,
-				fallbackTo: `${chat.connectionId}/${chat.wireModelId}`,
-			});
-			if (decision !== "fallback") throw error;
-			budget?.onRouteFallback?.({ connectionId: chat.connectionId, modelId: chat.wireModelId });
-			resolved = chat;
-			resolvedOnChat = true;
+		const sideResolution = resolveSideRoute(providers, settings, "compaction");
+		if (sideResolution.status !== "routed" || sideResolution.targets.length === 0) {
+			throw new Error(
+				sideResolution.explanation[0] ?? "no compaction route configured; set routes.compaction or routes.main",
+			);
 		}
-		budget?.signal?.throwIfAborted();
-		if (!resolved) {
-			throw new Error("no model configured; set chat.connection + chat.model");
-		}
-		// Summarize only the active branch: after a /tree switch the raw file
-		// still holds abandoned sibling turns, and a summary that folds them in
-		// would persist abandoned content back into the active context. The full
-		// file read stays in place for protected artifacts and the masking
-		// rewrite, which are session-global. The task board is not: it used to
-		// read the full file too (last taskLedger entry in file order, with no
-		// branch filter at all), which was a second, independent instance of this
-		// same bug. See the taskBoard wiring below for the fix.
 		if (!isOriginCurrent()) throw new Error("compaction session or branch changed before summarization");
 		// The summary calls of the current route attempt; `callIds` stays operation-wide across attempts.
 		let attemptCalls = 0;
@@ -343,12 +313,12 @@ export async function runCompactionFlow(
 			onRouteFallback,
 			...compactionBudget
 		} = budget ?? {};
-		const hasOverride = !resolvedOnChat && sideRoute(settings, "compaction").source === "slot";
+		const main = mainRoute(settings);
 		// A call's own signal wakes it when parked in admission, a split fold's sibling failure included (MD10).
-		const admitSummary = async (hold: AdmissionHold, signal?: AbortSignal): Promise<void> => {
+		const admitSummary = async (hold: AdmissionHold, connectionId: string, signal?: AbortSignal): Promise<void> => {
 			if (admission?.summaryAdmitted) return;
 			await budget?.beforeSummaryCall?.(hold, signal);
-			await admitCompactionSummaryCall(admission, hold, signal ?? budget?.signal);
+			await admitCompactionSummaryCall(admission, hold, signal ?? budget?.signal, connectionId);
 		};
 		// Two summaries admitted together both read the same settled spend, so under a cost ceiling a split fold's pair
 		// runs in sequence and the second is admitted against what the first spent (MD2, MD10).
@@ -358,13 +328,23 @@ export async function runCompactionFlow(
 			return (admission.getCeilingUsd?.() ?? scheduling.ceilingUsd()) > 0 || (scheduling.runCostCap?.() ?? null) !== null;
 		};
 
+		const preparedRoutes = new Map<number, CompactionResolution>();
+		const prepareTarget = async (entry: ResolvedSideTarget): Promise<CompactionResolution> => {
+			const cached = preparedRoutes.get(entry.index);
+			if (cached !== undefined) return cached;
+			const next = await resolveCompactionTarget(entry, providers, budget?.signal);
+			preparedRoutes.set(entry.index, next);
+			return next;
+		};
+
 		// One summary attempt on one route; every route-dependent setting comes from `route`.
 		const runOnRoute = async (
+			entry: ResolvedSideTarget,
 			route: CompactionResolution,
-			allowNative: boolean,
 			isFallback: boolean,
 		): Promise<CompactResult> => {
 			attemptCalls = 0;
+			const onMainRoute = main !== null && route.connectionId === main.connection && route.wireModelId === main.model;
 			// A compaction summary is a full streamed request against its resolved connection.
 			// The whole transcript goes to it, so the session's restrictions decide first.
 			const flowViolation = admission?.admitFlow?.({
@@ -373,18 +353,13 @@ export async function runCompactionFlow(
 				wireModelId: route.wireModelId,
 			});
 			const nativeEnabled =
-				allowNative &&
+				!isFallback &&
+				onMainRoute &&
 				settings.context.compaction.provider === "native" &&
-				!hasOverride &&
 				route.runtimeId === "openai-codex";
 			let nativeAdmission: Promise<void> | undefined;
 			let nativeAdmissionShared = false;
-			// The live prefix is the chat route's cached request; another connection never rides it.
-			const onChatRoute =
-				!hasOverride ||
-				isFallback ||
-				(route.connectionId === settings.chat.connection && route.wireModelId === settings.chat.model);
-			// A summary that fell back to the chat route shares its small window with the history it reads (bt-18).
+			// A summary that fell back to the main route shares its small window with the history it reads (bt-18).
 			const routeSummaryOutputCap = isFallback ? (summaryOutputCap ?? chatRouteSummaryOutputCap) : summaryOutputCap;
 			// Hold the same canonical endpoint slot as an ordinary turn, /btw round, or
 			// pre-warm so dispatch admission and background memory see its real usage.
@@ -397,6 +372,7 @@ export async function runCompactionFlow(
 									origin: meta,
 									acquire: telemetry.acquireTelemetrySession,
 									role: "compaction",
+									route: entry.origin,
 									...(budget?.chargeTurnId !== undefined ? { turnId: budget.chargeTurnId } : {}),
 									connectionId: route.connectionId,
 									runtimeId: route.runtimeId,
@@ -437,7 +413,7 @@ export async function runCompactionFlow(
 					summaryThinkingLevel: route.effectiveThinkingLevel,
 					...(route.requestedThinkingLevel !== "off" ? { summaryReasoning: route.effectiveThinkingLevel } : {}),
 					...compactionBudget,
-					...(onChatRoute && livePrefix ? { livePrefix } : {}),
+					...(onMainRoute && livePrefix ? { livePrefix } : {}),
 					...(routeSummaryOutputCap !== undefined ? { summaryOutputCap: routeSummaryOutputCap } : {}),
 					...(nativeEnabled && providerCompaction ? { providerCompaction } : {}),
 					...(nativeEnabled
@@ -452,12 +428,12 @@ export async function runCompactionFlow(
 					beforeSummaryCall: (hold, signal) => {
 						if (flowViolation !== undefined && flowViolation !== null)
 							throw tagCompactionFailure(new Error(`compaction refused: ${flowViolation}`), "refused");
-						if (!nativeEnabled || !providerCompaction) return admitSummary(hold, signal);
+						if (!nativeEnabled || !providerCompaction) return admitSummary(hold, route.connectionId, signal);
 						if (nativeAdmission === undefined) {
-							nativeAdmission = admitSummary(hold, signal);
+							nativeAdmission = admitSummary(hold, route.connectionId, signal);
 							return nativeAdmission;
 						}
-						if (nativeAdmissionShared) return admitSummary(hold, signal);
+						if (nativeAdmissionShared) return admitSummary(hold, route.connectionId, signal);
 						nativeAdmissionShared = true;
 						return nativeAdmission;
 					},
@@ -486,60 +462,53 @@ export async function runCompactionFlow(
 			}
 		};
 
-		let activeRoute = resolved;
-		let result: CompactResult;
-		try {
-			result = await runOnRoute(activeRoute, !hasOverride, resolvedOnChat);
-		} catch (error) {
-			// A summary too large for the compaction slot's window, by the local fit check or the
-			// provider's own overflow, runs once more on the chat route unless both routes report known windows and the
-			// chat route's window is no larger than the override's (an unreported 0 window lets the server decide).
-			// A cold slot (the residency guard's 409 or 503) runs once on the chat route whatever its window.
-			const cold = isColdRouteFailure(error);
-			const isWindowFallbackCause =
-				compactionFailureOf(error, false).cause === "window" || isProviderOverflowFailure(error);
-			if (!hasOverride || budget?.signal?.aborted || !(isWindowFallbackCause || cold)) throw error;
-			let fallback: CompactionResolution | null;
-			try {
-				fallback = await resolveCompactionModel(settings, providers, budget?.signal, true);
-			} catch {
-				// An unresolvable chat route leaves the override's own failure to report.
-				budget?.signal?.throwIfAborted();
-				throw error;
-			}
-			budget?.signal?.throwIfAborted();
+		const assertOriginCurrent = (): void => {
 			if (!isOriginCurrent()) {
 				throw tagCompactionFailure(
 					new Error("compaction session or branch changed; summary discarded and originating usage retained"),
 					"superseded",
 				);
 			}
-			const sameRoute =
-				fallback === null ||
-				(fallback.connectionId === activeRoute.connectionId && fallback.wireModelId === activeRoute.wireModelId);
-			const smallerOrEqualWindow =
-				fallback !== null &&
-				fallback.model.contextWindow > 0 &&
-				activeRoute.model.contextWindow > 0 &&
-				fallback.model.contextWindow <= activeRoute.model.contextWindow;
-			if (sameRoute || (!cold && smallerOrEqualWindow) || fallback === null) throw error;
-			if (
-				cold &&
-				coldRouteDecision({
-					providers,
-					role: "compaction",
-					connectionId: activeRoute.connectionId,
-					modelId: activeRoute.wireModelId,
-					error,
-					sessionId: meta.id,
-					fallbackTo: `${fallback.connectionId}/${fallback.wireModelId}`,
-				}) !== "fallback"
-			)
-				throw error;
-			onRouteFallback?.({ connectionId: fallback.connectionId, modelId: fallback.wireModelId });
-			activeRoute = fallback;
-			result = await runOnRoute(activeRoute, false, true);
-		}
+		};
+		let activeRoute: CompactionResolution | null = null;
+		const result = await walkSideRouteChain({
+			providers,
+			role: "compaction",
+			resolution: sideResolution,
+			sessionId: meta.id,
+			...(budget?.signal ? { signal: budget.signal } : {}),
+			run: async (entry, { isFallback }) => {
+				const route = await prepareTarget(entry);
+				budget?.signal?.throwIfAborted();
+				assertOriginCurrent();
+				activeRoute = route;
+				return runOnRoute(entry, route, isFallback);
+			},
+			extraAdvanceReason: (error) =>
+				compactionFailureOf(error, false).cause === "window" || isProviderOverflowFailure(error)
+					? "summary exceeded the route's context window"
+					: null,
+			acceptNext: async (next, previous, _error, cold) => {
+				assertOriginCurrent();
+				if (cold) return true;
+				const prevRoute = preparedRoutes.get(previous.index);
+				let candidateRoute: CompactionResolution;
+				try {
+					candidateRoute = await prepareTarget(next);
+				} catch {
+					budget?.signal?.throwIfAborted();
+					return false;
+				}
+				const prevWindow = prevRoute?.model.contextWindow ?? 0;
+				const nextWindow = candidateRoute.model.contextWindow;
+				return !(prevWindow > 0 && nextWindow > 0 && nextWindow <= prevWindow);
+			},
+			onFallback: (next) => {
+				onRouteFallback?.({ connectionId: next.target.connection, modelId: next.model ?? "default" });
+			},
+		});
+		if (activeRoute === null) throw new Error("compaction completed without a resolved route");
+		const resolvedRoute: CompactionResolution = activeRoute;
 		// What the summary request was sent with, journaled whatever the outcome (CTX-2).
 		if (result.summaryMaxTokens !== undefined) closure.summaryOutputCap = Math.round(result.summaryMaxTokens);
 		if (result.summaryRoomTokens !== undefined) closure.summaryRoomTokens = Math.round(result.summaryRoomTokens);
@@ -561,7 +530,7 @@ export async function runCompactionFlow(
 			return result;
 		}
 		if (result.usage) {
-			result.usage = { ...result.usage, connectionId: activeRoute.connectionId, modelId: activeRoute.wireModelId };
+			result.usage = { ...result.usage, connectionId: resolvedRoute.connectionId, modelId: resolvedRoute.wireModelId };
 		}
 
 		// Refold before publishing the carry. The projection above was resolved

@@ -12,7 +12,6 @@
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { GLYPH } from "../core/glyphs.js";
-import { PRESET_SLOTS, type PresetSlot } from "../core/presets.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import { editMemberGoal } from "../domains/session/index.js";
@@ -219,10 +218,13 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	const editConfig = async (thread: GoalEntry): Promise<void> => {
 		const config: ThreadConfig = thread.thread.config ?? {};
 		const effective = deps.settings();
+		const mainEntry = config.routes?.main;
+		const mainLabel = typeof mainEntry === "string" ? mainEntry : mainEntry ? JSON.stringify(mainEntry) : null;
+		const otherRouteCount = Object.keys(config.routes ?? {}).filter((key) => key !== "main").length;
 		const choices = [
-			`Main route (${config.routes?.chat ?? `inherit: ${effective?.model ?? "unset"}`})`,
+			`Main route (${mainLabel ?? `inherit: ${effective?.model ?? "unset"}`})`,
 			`Autonomy (${config.autonomy ?? `inherit: ${effective?.autonomy ?? "default"}`})`,
-			`Pin agent${Object.keys(config.agents ?? {}).length > 0 ? ` (${Object.keys(config.agents ?? {}).length} pinned)` : ""}`,
+			`Route role${otherRouteCount > 0 ? ` (${otherRouteCount} set)` : ""}`,
 			...(Object.keys(config).length > 0 ? ["Clear thread config"] : []),
 		];
 		const pick = await ask("Thread config", `Panos settings for "${thread.row.title}" only`, choices);
@@ -231,14 +233,14 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		if (index === 0) {
 			const route = await ask(
 				"Main route",
-				"Type connection[/model][:thinking] for this thread's chat, or pick Inherit.",
+				"Type connection[/model][:thinking] for this thread's main route, or pick Inherit.",
 				["Inherit"],
 				true,
 			);
 			if (!route) return;
-			const { chat: _chat, ...routes } = config.routes ?? {};
+			const { main: _main, ...routes } = config.routes ?? {};
 			const value = route.text ?? (route.option === "Inherit" ? null : route.option);
-			next = { ...config, routes: value ? { ...routes, chat: value } : routes };
+			next = { ...config, routes: value ? { ...routes, main: value } : routes };
 			if (Object.keys(next.routes ?? {}).length === 0) delete next.routes;
 		} else if (index === 1) {
 			// Yolo stays behind its activation gate (#407): a thread offers it only once the user file accepted it, the
@@ -251,16 +253,18 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 				level.option === "Inherit" ? rest : { ...rest, autonomy: level.option as NonNullable<ThreadConfig["autonomy"]> };
 		} else if (index === 2) {
 			const pin = await ask(
-				"Pin agent",
-				`Type agent=slot (slots: ${PRESET_SLOTS.join(", ")}); agent= alone unpins it.`,
+				"Route role",
+				"Type role=connection[/model][:thinking] (for example coder=claude/sonnet-5-5); role= alone clears it.",
 				[],
 				true,
 			);
-			const [agent, slot] = (pin?.text ?? "").split("=").map((part) => part.trim());
-			if (!agent) return;
-			const { [agent]: _dropped, ...agents } = config.agents ?? {};
-			next = { ...config, agents: slot ? { ...agents, [agent]: slot as PresetSlot } : agents };
-			if (Object.keys(next.agents ?? {}).length === 0) delete next.agents;
+			const eq = (pin?.text ?? "").indexOf("=");
+			const role = eq > 0 ? (pin?.text ?? "").slice(0, eq).trim() : "";
+			const target = eq > 0 ? (pin?.text ?? "").slice(eq + 1).trim() : "";
+			if (!role) return;
+			const { [role]: _dropped, ...routes } = config.routes ?? {};
+			next = { ...config, routes: target ? { ...routes, [role]: target } : routes };
+			if (Object.keys(next.routes ?? {}).length === 0) delete next.routes;
 		} else if (index === 3) {
 			next = {};
 		}
@@ -361,11 +365,13 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const config = thread.thread.config;
 		const effective = deps.settings();
 		const configured = config !== undefined && Object.keys(config).length > 0;
-		const agents = Object.keys(config?.agents ?? {}).length;
+		const extraRoutes = Object.keys(config?.routes ?? {}).filter((key) => key !== "main").length;
+		const mainEntry = config?.routes?.main;
+		const mainText = typeof mainEntry === "string" ? mainEntry : undefined;
 		const chipText = [
-			`${GLYPH.threadConfig} ${modelWord(config?.routes?.chat) ?? modelWord(effective?.model) ?? "no model"}`,
+			`${GLYPH.threadConfig} ${modelWord(mainText) ?? modelWord(effective?.model) ?? "no model"}`,
 			config?.autonomy ?? effective?.autonomy ?? "default",
-			...(agents > 0 ? [`${agents} agent${agents === 1 ? "" : "s"}`] : []),
+			...(extraRoutes > 0 ? [`${extraRoutes} route${extraRoutes === 1 ? "" : "s"}`] : []),
 		].join(` ${GLYPH.sep} `);
 		const chip = banded("config", theme.fg(configured ? "accent" : "metadata", chipText));
 		const chipWidth = visibleWidth(chipText);

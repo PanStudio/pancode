@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { readDispatchScopeNotice } from "../../core/dispatch-scope-notice.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { flushPackActivities, PLUGIN_RESOURCE_USE, recordPackActivity } from "../../core/pack-activity.js";
+import { type RouteEntryValue, registerRouteWriters } from "../../core/route-layers.js";
 import { setThreadSettingsSource, type ThreadSettingsLayer } from "../../core/settings-layers.js";
 import type { SkillActivation } from "../../core/skill-activation.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
@@ -36,7 +37,14 @@ import {
 	startSession,
 	startSessionAsync,
 } from "./manager.js";
-import { requireJoinableThread, threadSettingsLayer, threadStoreGeneration } from "./thread-store.js";
+import {
+	editMemberGoal,
+	effectiveThreadId,
+	requireJoinableThread,
+	threadForMember,
+	threadSettingsLayer,
+	threadStoreGeneration,
+} from "./thread-store.js";
 import { type ForkResult, forkFromState, forkSessionAtRest } from "./tree/fork.js";
 import { appendEntryToSessionFile, readTreeBundle, removeSessionDirectory, tombstoneSession } from "./tree/manager.js";
 import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot } from "./tree/navigator.js";
@@ -189,6 +197,38 @@ function buildStartSessionInput(input: SessionCreateInput | undefined) {
 			...(initialEntries !== undefined ? { initialEntries } : {}),
 		},
 	};
+}
+
+function writeThreadRouteKey(meta: SessionMeta, key: string, value: RouteEntryValue | null): void {
+	const threadId = effectiveThreadId(meta);
+	const existing = threadForMember(meta);
+	const nextRoutes = { ...(existing.config?.routes ?? {}) };
+	if (value === null) delete nextRoutes[key];
+	else nextRoutes[key] = value;
+	const { routes: _oldRoutes, ...restConfig } = existing.config ?? {};
+	const nextConfig = Object.keys(nextRoutes).length > 0 ? { ...restConfig, routes: nextRoutes } : restConfig;
+	editMemberGoal({ sessionId: meta.id, threadId, revision: existing.revision }, { kind: "config", config: nextConfig });
+}
+
+function subscribeSessionScopeNotices(
+	context: DomainContext,
+	getState: () => { state: SessionManagerState | null; currentTurnId: string | null },
+): () => void {
+	return context.bus.subscribe("run.scope_notice_raised", (payload) => {
+		const notice = readDispatchScopeNotice(payload);
+		const { state, currentTurnId } = getState();
+		if (notice === null || !state) return;
+		try {
+			appendEntry(state, {
+				kind: "custom",
+				customType: "pancode.scope-notice",
+				parentTurnId: currentTurnId,
+				data: { code: notice.code, level: notice.level, message: notice.message },
+			});
+		} catch {
+			// Advisory only; the live notice already reached the operator.
+		}
+	});
 }
 
 export function createSessionBundle(context: DomainContext): DomainBundle<SessionContract> {
@@ -643,34 +683,26 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		},
 	};
 
-	/** Custom entry type that records a dispatch scope notice in the session. */
-	const SCOPE_NOTICE_CUSTOM_TYPE = "pancode.scope-notice";
 	let unsubscribeScopeNotices: (() => void) | null = null;
+	let unregisterThreadRouteWriter: (() => void) | null = null;
 
 	const extension: DomainExtension = {
 		async start() {
 			setThreadSettingsSource(currentThreadLayer);
-			// Sessions are created lazily by the CLI. Dispatch scope notices reach
-			// every surface only on the live bus; record each in the open session so
-			// a warning such as an overlapping write root stays checkable afterwards.
-			unsubscribeScopeNotices = context.bus.subscribe("run.scope_notice_raised", (payload) => {
-				const notice = readDispatchScopeNotice(payload);
-				if (notice === null || !state) return;
-				try {
-					appendEntry(state, {
-						kind: "custom",
-						customType: SCOPE_NOTICE_CUSTOM_TYPE,
-						// The notice hangs off the turn it followed, so /fork and /tree keep it on that branch.
-						parentTurnId: currentTurnId,
-						data: { code: notice.code, level: notice.level, message: notice.message },
-					});
-				} catch {
-					// Advisory only; the live notice already reached the operator.
-				}
+			unregisterThreadRouteWriter = registerRouteWriters({
+				thread: (key, value) => {
+					if (!state) throw new Error("thread route scope requires an active session");
+					writeThreadRouteKey(state.meta, key, value);
+					threadLayerCache = null;
+					context.getContract("config")?.reload?.();
+				},
 			});
+			unsubscribeScopeNotices = subscribeSessionScopeNotices(context, () => ({ state, currentTurnId }));
 		},
 		async stop() {
 			setThreadSettingsSource(null);
+			unregisterThreadRouteWriter?.();
+			unregisterThreadRouteWriter = null;
 			unsubscribeScopeNotices?.();
 			unsubscribeScopeNotices = null;
 			await createChain;

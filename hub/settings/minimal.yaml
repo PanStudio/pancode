@@ -3,7 +3,6 @@ description: Lean single-session settings with delegation side-subsystems off wh
 pancodeVersion: 0.9.6
 settings:
   chat:
-    thinkingLevel: low
     modelPicker:
       recentLimit: 12
     maxOutputTokens: 0
@@ -25,11 +24,6 @@ settings:
         timeoutMs: 8000
         autoInterrupt: false
   fleet:
-    default:
-      thinkingLevel: 'off'
-    adaptiveRouting:
-      roles: []
-      postures: []
     permissions:
       mode: judge
       escalation:
@@ -73,8 +67,8 @@ settings:
         observe: 'off'
         delivery: 'off'
         lessons: 'off'
-        correct: rules
-        bank: rules
+        correct: model
+        bank: model
         history: 'off'
       cadenceToolCalls: 10
       trajectorySteps: 8

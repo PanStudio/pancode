@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * `pancode memory consolidate`: the explicit, model-free pass over the durable store (DESIGN 4.4, MD7).
+ * Memory hygiene: the model-free policy over the durable store (DESIGN 4.4 and 4.11, decision D1). The idle guardian
+ * runs it unasked in attended sessions, and `pancode memory consolidate` runs it now. Every removal is a
+ * `forgetMemory` decision of `by.actor: "policy"`, journaled and undoable for 30 days. In order:
  *
- * It runs when the operator runs it. There is no automatic cadence and no model call. In one locked read-modify-write
- * of the store it:
- *
- * - merges records whose claim identity (`memoryClaimKey`) is equal into one, the others' wordings kept as earlier
- *   revisions and their verdicts and deliveries joined. Distinct claims are never merged, whatever their subject.
- * - re-checks every lesson of the current repository against the current checkout by its pinned evidence, the same
+ * - the age and evidence rules (`runMemoryHygiene`): a record past its own expiry, a note nobody decided on 30 days
+ *   after it was last observed (a distillation proposal included), a gate-approved lesson 180 days after it was last
+ *   verified, and an automatic note with no evidence, author or observation are dropped. Store-wide: time and
+ *   evidence need no checkout.
+ * - merge records whose claim identity (`memoryClaimKey`) is equal into the oldest lesson or note (`foldEqualClaims`).
+ *   Distinct claims are never merged, whatever their subject.
+ * - re-check every lesson of the current repository against the current checkout by its pinned evidence, the same
  *   delivery check sessions make (`checkoutDeliveryCheck`): a lesson that is certainly dead is demoted to the notes
  *   with a regression, or, when an operator approved it, only reported as withheld with its approval intact.
- * - drops notes nobody decided on that carry no command or source evidence, came from the automatic tier rather than
- *   an author, and were never observed or delivered.
  *
- * The pass sees the records retrieval would let into this checkout (`repositoryApplies` over the fingerprinted
- * identity): another repository's records, an earlier repository at this same path included, are left as they are.
- * An operator-approved or operator-rejected record is never merged, demoted, dropped or rewritten. A store and
- * checkout with nothing to do are left byte for byte as they were, so a second run started beside the first, which
- * waits on the store lock and reads the consolidated store, changes nothing.
+ * Merges and demotions see the records retrieval would let into this checkout (`repositoryApplies` over the
+ * fingerprinted identity). An operator-decided record is never merged, demoted, expired by age, dropped or rewritten.
+ * Merges and demotions are planned from the store without its lock; each write names the revisions it was planned
+ * from (`expect`), so a record another session rewrote meanwhile aborts that write and the next pass plans again. A
+ * store and checkout with nothing to do are left byte for byte as they were.
  */
 
 import { canonicalCheckout } from "../../core/project-root.js";
+import { forgetMemory, type MemoryDecisionBy, runMemoryHygiene } from "./forget.js";
 import { boundedVerdicts, operatorDecided } from "./guardian-gate.js";
 import { checkoutDeliveryCheck } from "./lesson-projection.js";
 import {
@@ -31,10 +33,10 @@ import {
 	repositoryApplies,
 } from "./operations.js";
 import { memoryClaimKey, memoryRevision, revisionAuthor } from "./promotion.js";
-import { mutateMemoryRecords } from "./store.js";
+import { mutateMemoryRecords, readMemoryStoreSnapshot } from "./store.js";
 import { MEMORY_REVISIONS_MAX, type MemoryObservation, type MemoryRecord, type MemoryRevision } from "./types.js";
 
-type MemoryConsolidationAction = "merged" | "demoted" | "withheld" | "dropped";
+type MemoryConsolidationAction = "merged" | "demoted" | "withheld" | "expired" | "dropped";
 
 export interface MemoryConsolidationItem {
 	id: string;
@@ -49,10 +51,13 @@ export interface MemoryConsolidation {
 	merged: number;
 	demoted: number;
 	withheld: number;
+	expired: number;
 	dropped: number;
 	/** Whether the store was written; false leaves it as it was. */
 	changed: boolean;
 	items: MemoryConsolidationItem[];
+	/** Planned merges the store refused: a record changed or went since the plan read it. The next pass replans. */
+	refused: Array<{ id: string; why: string }>;
 }
 
 interface MemoryConsolidationOptions {
@@ -61,10 +66,12 @@ interface MemoryConsolidationOptions {
 	now?: Date;
 }
 
+const HYGIENE_BY: MemoryDecisionBy = { actor: "policy", sessionId: null, surface: "hygiene" };
+
 /**
  * Why an approved lesson of the working directory's repository is out of the prompts its sessions build: the same
  * delivery check consolidation and session load make, against the checkout as it is now. Null for a lesson delivered
- * here or one this checkout's pass leaves alone. `memory list` and `memory prune` report it; nothing is written.
+ * here or one this checkout's pass leaves alone. `memory list` reports it; nothing is written.
  */
 export function checkoutWithholding(cwd: string): (record: MemoryRecord) => string | null {
 	primeMemoryRepositoryFingerprint(cwd);
@@ -77,77 +84,113 @@ export function checkoutWithholding(cwd: string): (record: MemoryRecord) => stri
 	};
 }
 
+/** One pass of the hygiene rules over the store; see the module comment. */
 export async function consolidateMemory(
 	dataDir: string,
 	options: MemoryConsolidationOptions,
 ): Promise<MemoryConsolidation> {
-	const at = (options.now ?? new Date()).toISOString();
+	const now = options.now ?? new Date();
+	const aged = await runMemoryHygiene(dataDir, { now });
 	// The identity retrieval uses: its fingerprint tells this repository from an earlier one at the same path.
 	primeMemoryRepositoryFingerprint(options.cwd);
 	const repository = canonicalMemoryRepositoryIdentity(options.cwd);
 	const check = checkoutDeliveryCheck(canonicalCheckout(options.cwd).checkout);
-	return mutateMemoryRecords<MemoryConsolidation>(dataDir, (records) => {
-		const outcome: MemoryConsolidation = {
-			scanned: records.length,
-			merged: 0,
-			demoted: 0,
-			withheld: 0,
-			dropped: 0,
-			changed: false,
-			items: [],
-		};
-		const replaced = new Map<string, MemoryRecord>();
-		const removed = new Set<string>();
-		const inScope = records.filter((record) => repositoryApplies(record, repository));
+	const { records } = readMemoryStoreSnapshot(dataDir);
+	const inScope = records.filter((record) => repositoryApplies(record, repository));
+	const revisions = new Map(inScope.map((record) => [record.id, memoryRevision(record)]));
+	const outcome: MemoryConsolidation = {
+		scanned: records.length + aged.expired.length + aged.droppedNotes.length,
+		merged: 0,
+		demoted: 0,
+		withheld: 0,
+		expired: aged.expired.length,
+		dropped: aged.droppedNotes.length,
+		changed: aged.expired.length + aged.droppedNotes.length > 0,
+		items: [
+			...aged.expired.map((id) => ({ id, action: "expired" as const, reason: "expired" })),
+			...aged.droppedNotes.map((id) => ({
+				id,
+				action: "dropped" as const,
+				reason: "no evidence, no author and no observation",
+			})),
+		],
+		refused: [],
+	};
 
-		for (const group of claimGroups(inScope)) {
-			const [first, ...rest] = [...group].sort(survivorOrder);
-			if (first === undefined || rest.length === 0) continue;
-			const survivor = cloneMemoryRecord(first);
-			for (const other of rest) {
-				foldInto(survivor, other);
-				removed.add(other.id);
-				outcome.items.push({ id: other.id, action: "merged", into: survivor.id });
-				outcome.merged += 1;
-			}
-			replaced.set(survivor.id, survivor);
+	const merged = new Set<string>();
+	for (const group of claimGroups(inScope)) {
+		const [survivor, ...others] = [...group].sort(survivorOrder);
+		if (survivor === undefined || others.length === 0) continue;
+		const ids = others.map((record) => record.id);
+		const reason = "merged into the record of the same claim";
+		const result = await forgetMemory(dataDir, {
+			ids,
+			mode: "consolidate",
+			into: { survivorId: survivor.id, foldSurvivor: foldEqualClaims },
+			by: HYGIENE_BY,
+			reason,
+			expect: Object.fromEntries([survivor, ...others].map((record) => [record.id, revisions.get(record.id) ?? ""])),
+			now,
+		});
+		outcome.refused.push(...result.refused);
+		for (const id of result.dropped) {
+			merged.add(id);
+			outcome.items.push({ id, action: "merged", into: survivor.id, reason });
 		}
+		outcome.merged += result.dropped.length;
+		if (result.dropped.length > 0) outcome.changed = true;
+	}
 
-		for (const original of inScope) {
-			if (removed.has(original.id)) continue;
-			const record = replaced.get(original.id) ?? original;
-			if (!record.approved || record.scope !== "repo") continue;
-			const failed = check(record);
-			if (failed === null) continue;
-			const reason = `failed its delivery check: ${failed}`;
-			if (operatorDecided(record)) {
-				outcome.items.push({ id: record.id, action: "withheld", reason });
-				outcome.withheld += 1;
-				continue;
-			}
-			const note = replaced.has(record.id) ? record : cloneMemoryRecord(record);
+	const demotes: Array<{ id: string; reason: string }> = [];
+	for (const record of inScope) {
+		if (merged.has(record.id) || !record.approved || record.scope !== "repo") continue;
+		const failed = check(record);
+		if (failed === null) continue;
+		const reason = `failed its delivery check: ${failed}`;
+		if (operatorDecided(record)) {
+			outcome.items.push({ id: record.id, action: "withheld", reason });
+			outcome.withheld += 1;
+		} else demotes.push({ id: record.id, reason });
+	}
+	if (demotes.length > 0) {
+		const demoted = await demoteDeadLessons(dataDir, demotes, revisions, now);
+		for (const { id, reason } of demoted) outcome.items.push({ id, action: "demoted", reason });
+		outcome.demoted = demoted.length;
+		if (demoted.length > 0) outcome.changed = true;
+	}
+	return outcome;
+}
+
+/**
+ * Demote lessons whose delivery check failed, in one locked write. A lesson rewritten, decided by an operator or
+ * already demoted since the plan read it is left as it is.
+ */
+async function demoteDeadLessons(
+	dataDir: string,
+	demotes: ReadonlyArray<{ id: string; reason: string }>,
+	revisions: ReadonlyMap<string, string>,
+	now: Date,
+): Promise<Array<{ id: string; reason: string }>> {
+	const at = now.toISOString();
+	return mutateMemoryRecords(dataDir, (records) => {
+		const done: Array<{ id: string; reason: string }> = [];
+		const next = records.map((record) => {
+			const planned = demotes.find((item) => item.id === record.id);
+			if (
+				planned === undefined ||
+				!record.approved ||
+				operatorDecided(record) ||
+				memoryRevision(record) !== revisions.get(record.id)
+			)
+				return record;
+			const note = cloneMemoryRecord(record);
 			note.approved = false;
 			Reflect.deleteProperty(note, "approval");
-			note.regressions = [...(note.regressions ?? []), `demoted by memory consolidate at ${at}: ${reason}`];
-			replaced.set(note.id, note);
-			outcome.items.push({ id: note.id, action: "demoted", reason });
-			outcome.demoted += 1;
-		}
-
-		for (const original of inScope) {
-			if (removed.has(original.id)) continue;
-			if (!droppable(replaced.get(original.id) ?? original)) continue;
-			removed.add(original.id);
-			outcome.items.push({ id: original.id, action: "dropped", reason: "no evidence, no author and no observation" });
-			outcome.dropped += 1;
-		}
-
-		if (replaced.size === 0 && removed.size === 0) return { result: outcome };
-		outcome.changed = true;
-		return {
-			records: records.filter((record) => !removed.has(record.id)).map((record) => replaced.get(record.id) ?? record),
-			result: outcome,
-		};
+			note.regressions = [...(note.regressions ?? []), `demoted by memory hygiene at ${at}: ${planned.reason}`];
+			done.push(planned);
+			return note;
+		});
+		return done.length === 0 ? { result: done } : { records: next, result: done };
 	});
 }
 
@@ -173,10 +216,16 @@ function survivorOrder(left: MemoryRecord, right: MemoryRecord): number {
 }
 
 /**
- * Fold one record of the same claim into the survivor. The survivor's current wording and evidence stay current, so
- * verdicts already counted toward it still count; the other's wordings join as earlier revisions. Verdicts are joined
- * once per session, kind and revision, within the verdict window; deliveries are summed.
+ * Fold equal-claim records into their survivor under `forgetMemory`'s lock: the survivor's id, wording, evidence and
+ * claim stay, while others' wordings join as earlier revisions and verdicts/deliveries combine without losing
+ * concurrent observations.
  */
+function foldEqualClaims(survivor: MemoryRecord, others: ReadonlyArray<MemoryRecord>): MemoryRecord {
+	const folded = cloneMemoryRecord(survivor);
+	for (const other of others) foldInto(folded, other);
+	return folded;
+}
+
 function foldInto(survivor: MemoryRecord, other: MemoryRecord): void {
 	const current = memoryRevision(survivor);
 	const known = new Map<string, MemoryRevision>();
@@ -237,20 +286,4 @@ function latest(...values: Array<string | undefined>): string | undefined {
 
 function unique(values: ReadonlyArray<string>): string[] {
 	return [...new Set(values)];
-}
-
-/**
- * A note the automatic tier wrote that nothing supports: nobody approved or rejected it, it cites no command or
- * source evidence, and no session ever observed or was delivered it. Proposals filed for the operator (from evidence,
- * a claim, a handoff or their own words) wait for them, evidence or not.
- */
-function droppable(record: MemoryRecord): boolean {
-	return (
-		!record.approved &&
-		record.rejectedAt === undefined &&
-		record.provenance?.sourceKind === "task-bank-entry" &&
-		!record.evidenceRefs.some((ref) => /^(?:command|source):/u.test(ref)) &&
-		(record.observations ?? []).length === 0 &&
-		(record.deliveredCount ?? 0) === 0
-	);
 }

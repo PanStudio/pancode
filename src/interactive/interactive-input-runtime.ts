@@ -1047,6 +1047,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		view: "View",
 		model: "Model",
 		"model-scope": "Model cycle set",
+		routes: "Routes",
 		settings: "Settings",
 		resume: "Resume",
 		tree: "Session tree",

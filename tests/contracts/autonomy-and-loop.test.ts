@@ -790,7 +790,11 @@ describe("autonomy window", () => {
 		const rules = ["remote-code", "publish", "unclear", "destroy-data"];
 		const seat = createSafetyJudgeHost({
 			settings: () =>
-				({ ...DEFAULT_SETTINGS, chat: { ...DEFAULT_SETTINGS.chat, connection: "local", model: "m" } }) as PancodeSettings,
+				({
+					...DEFAULT_SETTINGS,
+					connections: [{ id: "local", runtime: "litellm", defaultModel: "m" }],
+					routes: { main: "local/m" },
+				}) as PancodeSettings,
 			complete: async () => ({
 				text: JSON.stringify({ verdict: "block", rule: rules.shift(), reason: "Not asked for." }),
 			}),
@@ -923,9 +927,7 @@ describe("autonomy cap tool boundary", () => {
 
 	function fixture(opts: FixtureOptions = {}) {
 		const settings = createLoopTestSettings((s) => {
-			s.chat.connection = connection.id;
-			s.chat.model = model.id;
-			s.chat.thinkingLevel = "off";
+			s.routes.main = `${connection.id}/${model.id}:off`;
 			s.connections = [{ ...connection, defaultModel: model.id }];
 			opts.configureSettings?.(s);
 		});

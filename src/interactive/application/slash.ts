@@ -261,6 +261,7 @@ export function createAppSlash(scope: ApplicationScope) {
 		attach: attachController,
 		...(loopJobs ? { jobs: loopJobs.jobs } : {}),
 		openModel: () => scope.overlayLifecycle.openModelOverlayState(),
+		openRoutes: () => scope.overlayLifecycle.openRoutesOverlayState(),
 		applyModelSession: (ref) => scope.overlayLifecycle.applyModelSessionState(ref),
 		openSettings: (area) => {
 			if (!area) return scope.overlayLifecycle.openSettingsOverlayState();

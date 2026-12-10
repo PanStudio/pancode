@@ -47,8 +47,8 @@ export interface MemoryNoteWritten {
 	/** False when the store already held this claim; the session's words are then a revision or nothing. */
 	created: boolean;
 	evidence: "command" | "source" | "none";
-	/** What the record is now: an unverified note, a lesson already, or a claim the operator rejected (left as it is). */
-	standing: "note" | "lesson" | "operator-rejected";
+	/** What the record is now: an unverified note or a promoted lesson. */
+	standing: "note" | "lesson";
 }
 
 /**
@@ -61,7 +61,6 @@ export function exercisesWork(segment: CommandSegment): boolean {
 }
 
 function standingOf(record: MemoryRecord): MemoryNoteWritten["standing"] {
-	if (record.rejectedAt !== undefined) return "operator-rejected";
 	return record.approved ? "lesson" : "note";
 }
 
@@ -153,6 +152,7 @@ export async function writeAgentNote(
 			receipts: [{ command: evidence.segment.text, ok: true }],
 			now: new Date(at),
 		});
+		if (result.refused !== undefined) throw new Error(result.refused);
 		if (result.record === null) throw new Error("the store did not keep the note");
 		return {
 			id: result.record.id,
@@ -177,6 +177,7 @@ export async function writeAgentNote(
 			...(appliesWhen.length > 0 ? { appliesWhen } : {}),
 		});
 		const result = await insertMemoryRecordIfAbsent(dataDir, record);
+		if (result.refused !== undefined) throw new Error(result.refused);
 		return {
 			id: result.record.id,
 			created: result.created,
@@ -213,5 +214,6 @@ export async function writeAgentNote(
 		"agent note",
 	);
 	const result = await insertMemoryRecordIfAbsent(dataDir, record);
+	if (result.refused !== undefined) throw new Error(result.refused);
 	return { id: result.record.id, created: result.created, evidence: "none", standing: standingOf(result.record) };
 }

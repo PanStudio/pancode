@@ -14,14 +14,12 @@ import { createConnection } from "node:net";
 import chalk from "chalk";
 import type { PancodeSettings } from "../core/config.js";
 import { resolveFundingBinding } from "../core/funding-config.js";
-import { presetRoute, setActivePresetSlot } from "../core/presets.js";
-import { acpFleetDefaultRefusal } from "../core/runtime-vocabulary.js";
+import { mainRoute, routeOf } from "../core/route-layers.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { getCatalogModelForRuntime } from "../domains/providers/catalog.js";
 import { credentialsPresent } from "../domains/providers/credentials.js";
 import { connectionFundingEvidence, FUNDING_SIGNAL_LABELS } from "../domains/providers/funding-evidence.js";
 import {
-	isFleetDefaultEligibleRuntime,
 	isOrchestratorEligibleRuntime,
 	listKnownModelsForRuntime,
 	type ProviderSupportEntry,
@@ -361,58 +359,14 @@ export function applyConnection(settings: PancodeSettings, descriptor: Connectio
 	} else settings.connections.push(descriptor);
 }
 
-export function setOrchestratorPointer(
-	settings: PancodeSettings,
-	descriptor: ConnectionDescriptor,
-	model?: string | null,
-): void {
-	const runtime = getRuntimeRegistry().get(descriptor.runtime);
-	if (!runtime) {
-		throw new Error(
-			`cannot use connection '${descriptor.id}' as orchestrator connection because ${runtimeNotRegistered(descriptor.runtime)}`,
-		);
-	}
-	if (!isOrchestratorEligibleRuntime(runtime)) {
-		throw new Error(
-			`cannot use connection '${descriptor.id}' as orchestrator connection because runtime '${runtime.id}' is not an HTTP/native runtime`,
-		);
-	}
-	settings.chat.connection = descriptor.id;
-	settings.chat.model = model ?? descriptor.defaultModel ?? null;
-}
-
-export function setWorkerDefaultPointer(
-	settings: PancodeSettings,
-	descriptor: ConnectionDescriptor,
-	model?: string | null,
-): void {
-	const runtime = getRuntimeRegistry().get(descriptor.runtime);
-	if (runtime && !isFleetDefaultEligibleRuntime(runtime)) throw new Error(acpFleetDefaultRefusal(descriptor.id));
-	settings.fleet.default.connection = descriptor.id;
-	settings.fleet.default.model = model ?? descriptor.defaultModel ?? null;
-}
-
-export function setBackgroundPointer(
-	settings: PancodeSettings,
-	descriptor: ConnectionDescriptor,
-	model?: string | null,
-): void {
-	const runtime = getRuntimeRegistry().get(descriptor.runtime);
-	if (!runtime || !isOrchestratorEligibleRuntime(runtime)) {
-		throw new Error(
-			`cannot use connection '${descriptor.id}' as background connection because runtime '${descriptor.runtime}' is not an HTTP/native runtime`,
-		);
-	}
-	setActivePresetSlot(settings, "memory", descriptor.id, model ?? descriptor.defaultModel ?? null);
-}
-
 export function assertOrchestratorReplacementEligible(
 	settings: PancodeSettings,
 	descriptor: ConnectionDescriptor,
 ): void {
-	if (settings.chat.connection !== descriptor.id && presetRoute(settings, "memory")?.connection !== descriptor.id)
-		return;
-	const role = settings.chat.connection === descriptor.id ? "orchestrator" : "background";
+	const mainConn = mainRoute(settings)?.connection;
+	const memConn = routeOf(settings, "memory").targets[0]?.connection;
+	if (mainConn !== descriptor.id && memConn !== descriptor.id) return;
+	const role = mainConn === descriptor.id ? "orchestrator" : "background";
 	const runtime = getRuntimeRegistry().get(descriptor.runtime);
 	if (!runtime) {
 		throw new Error(

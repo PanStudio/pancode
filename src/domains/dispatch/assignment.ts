@@ -1,21 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
-	type ActiveAgentRole,
-	type ActiveRoutingPosture,
-	type ActiveRoutingRole,
-	THINKING_LEVELS,
-} from "../../core/defaults.js";
-import type { RoutingPosture } from "../../core/telemetry/run-vocabulary.js";
-import type { AgentCapabilityClass } from "../agents/spec.js";
-import {
 	type AssignmentAttemptStartEvent,
 	type AssignmentEventStream,
 	createAssignmentEventStream,
 } from "./assignment-events.js";
-import type { DispatchRequest } from "./contract.js";
-import { withAttemptRole } from "./execution-role.js";
-import { type RouteDecisionV1, routeCandidateKey } from "./route-decision.js";
 import type { RunHostIdentity, RunOutcome, RunResult } from "./types.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "./validation.js";
 
@@ -43,91 +32,6 @@ export interface AssignmentPolicy {
 	maxRetries: number;
 	failover: DispatchFailoverMode;
 	allowedCandidates: ReadonlyArray<DispatchFailoverCandidate>;
-}
-
-interface RoutingActivationSnapshot {
-	roles: ReadonlyArray<ActiveRoutingRole>;
-	postures: ReadonlyArray<ActiveRoutingPosture>;
-	agentRoles: ReadonlyArray<ActiveAgentRole>;
-}
-
-/** Activation is explicit in both dimensions and never widens mutation authority. */
-export function activeRoutingEnabled(input: {
-	settings: RoutingActivationSnapshot;
-	role: DispatchRequest["executionRole"];
-	posture: RoutingPosture;
-	capabilityClass: AgentCapabilityClass;
-	failover: DispatchFailoverMode;
-}): boolean {
-	if (input.posture === "manual" || input.failover !== "approved") return false;
-	if (input.capabilityClass !== "read-only" && input.capabilityClass !== "verification") return false;
-	return (
-		input.settings.roles.includes(input.role as ActiveRoutingRole) &&
-		input.settings.postures.includes(input.posture as ActiveRoutingPosture)
-	);
-}
-
-/** Bind an admitted active decision back onto the exact dispatch tuple. */
-export function applyActiveRouteSelection(req: DispatchRequest, decision: RouteDecisionV1): DispatchRequest {
-	if (decision.mode !== "active") throw new Error("dispatch: cannot apply a non-active route decision");
-	if (routeCandidateKey(decision.selected) !== routeCandidateKey(decision.executedRoute)) {
-		throw new Error("dispatch: active decision selected and executed route identities differ");
-	}
-	const executionRole = withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0);
-	const activeAutoRoot = req.lineage === undefined && req.agentSelection?.mode === "auto";
-	if (
-		decision.selected.executionRole !== executionRole &&
-		!(activeAutoRoot && decision.selected.executionRole !== "recovery")
-	) {
-		throw new Error("dispatch: active route selection cannot change execution role outside an approved auto root");
-	}
-	if (decision.selected.agentId !== req.agentId && !activeAutoRoot) {
-		throw new Error("dispatch: active route selection cannot change agent outside an approved auto root");
-	}
-	if (
-		activeAutoRoot &&
-		(decision.agentSelection.request !== "auto" ||
-			decision.agentSelection.baselineAgentId !== req.agentSelection?.baselineAgentId ||
-			(decision.selected.agentId !== decision.agentSelection.baselineAgentId &&
-				decision.agentSelection.authorityTransition?.basis !== "same-authority" &&
-				decision.agentSelection.authorityTransition?.basis !== req.agentSelection?.authorityBasis))
-	) {
-		throw new Error("dispatch: active auto selection lacks its trusted authority basis");
-	}
-	const envelope = [decision.selected, ...decision.approvedFallbacks].map(
-		(candidate): DispatchFailoverCandidate => ({
-			agentId: candidate.agentId,
-			connection: candidate.connectionId,
-			model: candidate.modelId,
-			host: candidate.hostId,
-		}),
-	);
-	const selected: DispatchRequest = {
-		...req,
-		agentId: decision.selected.agentId,
-		executionRole: decision.selected.executionRole,
-		connection: decision.selected.connectionId,
-		model: decision.selected.modelId,
-		workerRuntime: decision.selected.runtimeId,
-		host: decision.selected.hostId,
-		failover: "approved",
-		allowedCandidates: envelope,
-	};
-	if (decision.selected.thinkingLevel === undefined) {
-		delete selected.thinkingLevel;
-	} else if (!(THINKING_LEVELS as ReadonlyArray<string>).includes(decision.selected.thinkingLevel)) {
-		throw new Error(`dispatch: active route selected unsupported thinking level '${decision.selected.thinkingLevel}'`);
-	} else {
-		selected.thinkingLevel = decision.selected.thinkingLevel as NonNullable<DispatchRequest["thinkingLevel"]>;
-	}
-	return selected;
-}
-
-/** Fail closed if lifecycle or placement changed any sealed active identity field. */
-export function assertActiveRouteIdentity(decision: RouteDecisionV1, actual: RouteDecisionV1["selected"]): void {
-	if (routeCandidateKey(actual) !== routeCandidateKey(decision.selected)) {
-		throw new Error("dispatch: active route identity drifted after lifecycle or placement resolution");
-	}
 }
 
 export interface DispatchAssignment {

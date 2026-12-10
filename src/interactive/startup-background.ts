@@ -3,7 +3,8 @@
 import { publishPancodeCompileCache } from "../core/compile-cache.js";
 import type { PancodeSettings } from "../core/config.js";
 import { canonicalEndpointUrl } from "../core/endpoint-key.js";
-import { presetRoute, WORKER_SLOTS } from "../core/presets.js";
+import { agentsRoute, mainRoute, routeLayersOf } from "../core/route-layers.js";
+import { parseRouteTable, SIDE_ROLES } from "../core/routes.js";
 import { endpointCapacityUsage } from "../domains/dispatch/index.js";
 import { observeCacheDeployment } from "../domains/providers/cache-deployment.js";
 import { type EffectivePricing, resolveEffectivePricing } from "../domains/providers/catalog.js";
@@ -91,12 +92,31 @@ export async function prepareWorkerConnections(input: StartupPreparation): Promi
 	const { settings, providers, signal, isBusy } = input;
 	if (signal.aborted || isBusy()) return;
 	publishPancodeCompileCache();
-	const routes = [
-		settings.fleet.default,
-		...WORKER_SLOTS.flatMap((slot) => presetRoute(settings, slot) ?? []),
-		...Object.values(settings.fleet.rosters).flatMap((roster) => roster.members),
-	];
-	const mainConnection = settings.chat.connection ? providers.getConnection(settings.chat.connection) : null;
+	const routes: Array<{ connection: string | null | undefined; model?: string | null | undefined }> = [];
+	const agents = agentsRoute(settings).target;
+	if (agents) routes.push(agents);
+	const sideIds = new Set(["main", "side", ...SIDE_ROLES.map((spec) => spec.id)]);
+	for (const layer of routeLayersOf(settings)) {
+		const tables = layer.set ? [layer.table, layer.set.table] : [layer.table];
+		for (const table of tables) {
+			for (const [key, entry] of Object.entries(table.routes)) {
+				if (sideIds.has(key)) continue;
+				for (const target of entry.to) {
+					if (target !== "main") routes.push(target);
+				}
+			}
+		}
+	}
+	for (const roster of Object.values(settings.fleet.rosters)) {
+		for (const member of roster.members) {
+			const entry = parseRouteTable({ seat: member.route }).table.routes.seat;
+			for (const target of entry?.to ?? []) {
+				if (target !== "main") routes.push(target);
+			}
+		}
+	}
+	const mainConnId = mainRoute(settings)?.connection ?? null;
+	const mainConnection = mainConnId ? providers.getConnection(mainConnId) : null;
 	const mainEndpoints = new Set([
 		mainConnection ? canonicalEndpointKey(mainConnection) : null,
 		canonicalEndpointUrl(mainConnection?.cache?.deployment?.controlUrl),
@@ -105,7 +125,7 @@ export async function prepareWorkerConnections(input: StartupPreparation): Promi
 	let remaining = 4;
 	for (const route of routes) {
 		if (signal.aborted || isBusy()) return;
-		if (!route.connection || route.connection === settings.chat.connection) continue;
+		if (!route.connection || route.connection === mainConnId) continue;
 		const status = providers.list().find((entry) => entry.connection.id === route.connection);
 		if (!status?.available || !status.runtime || status.runtime.kind !== "http") continue;
 		if (

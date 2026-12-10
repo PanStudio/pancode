@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SessionConfig, SetConfigOption } from "../../contracts/session-config.js";
-import type {
-	AcpSafeSettings as SafeSettings,
-	AcpSafeSettingsPatch as SafeSettingsPatch,
-} from "../../contracts/wire.js";
+import type { AcpSafeSettings as SafeSettings } from "../../contracts/wire.js";
 import { formatTime } from "../api/clock.js";
 import { ACP_CONNECTION_MODEL_LIMIT, catalogMayBeCut, type ModelOption } from "../pages/model-picker-model.js";
 
@@ -46,15 +43,6 @@ export function conversationChanges(
 	)
 		changes.push({ configId: "thinkingLevel", value: draft.thinking });
 	return changes;
-}
-
-export function savedRoutePatch(draft: RouteDraft, reported: RouteDraft): SafeSettingsPatch {
-	const patch: SafeSettingsPatch = {};
-	if (draft.connection !== reported.connection) patch["chat.connection"] = draft.connection || null;
-	if (draft.model !== reported.model) patch["chat.model"] = draft.model || null;
-	if (draft.thinking !== reported.thinking)
-		patch["chat.thinkingLevel"] = draft.thinking as NonNullable<SafeSettingsPatch["chat.thinkingLevel"]>;
-	return patch;
 }
 
 /** Capabilities come from the engine's resolution of this exact connection and model. */

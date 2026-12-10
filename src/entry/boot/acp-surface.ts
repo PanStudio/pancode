@@ -4,12 +4,15 @@
 import { readPancodeVersionLabel } from "../../core/build-info.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/defaults.js";
+import { mainRoute, setRoute } from "../../core/route-layers.js";
+import { buildRouteTableSnapshot, routeProbeSnapshot } from "../../core/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { routingChangeNotices } from "../../core/session-routing.js";
 import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
+import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
@@ -27,8 +30,62 @@ import { reloadPluginResourcesAndNotify } from "../plugin-reload.js";
 import { createSessionExtensionHosting } from "../session-extension-hosting.js";
 import { acpCommandHost } from "./acp-commands.js";
 import { acpFleetControl } from "./acp-fleet.js";
+import { pendingDistillationNotice } from "./session-start.js";
 import type { BootSurfaceInput, BootSurfaceSeams } from "./surface.js";
 
+function acpStartupHints(
+	contextDomain: BootSurfaceInput["contextDomain"],
+	attended: boolean,
+	memoryEnabled: boolean,
+): Array<{ level: "info" | "warning"; text: string }> {
+	const hints = contextDomain ? [...contextDomain.startupHints()] : [];
+	if (attended && memoryEnabled) {
+		const notice = pendingDistillationNotice(pancodeDataDir());
+		if (notice !== null) hints.push({ level: "info", text: notice });
+	}
+	return hints;
+}
+
+function createAcpRoutesControl(input: {
+	getCurrentSettings: BootSurfaceInput["getCurrentSettings"];
+	agents: BootSurfaceInput["agents"];
+	providers: BootSurfaceInput["providers"];
+	dispatch: BootSurfaceInput["dispatch"];
+}) {
+	const snapshot = () => {
+		const agents = (input.agents?.listSpecs() ?? [])
+			.filter((spec) => spec.audience !== "internal")
+			.map((spec) => ({ id: spec.id, wants: spec.latencyClass }));
+		const probes = routeProbeSnapshot(input.providers.list(), input.dispatch?.routeBreakers?.());
+		return buildRouteTableSnapshot(input.getCurrentSettings(), {
+			agents,
+			probes,
+			orderMeasured: createMeasuredRouteOrderer(),
+		});
+	};
+	return {
+		get: snapshot,
+		set: ({
+			role,
+			entry,
+			scope: targetScope,
+		}: {
+			role: string;
+			entry: Parameters<typeof setRoute>[2];
+			scope: Parameters<typeof setRoute>[0];
+		}) => {
+			setRoute(targetScope, role, entry);
+			if (targetScope !== "session") {
+				try {
+					setRoute("session", role, null);
+				} catch {
+					// Session scope writer may be absent outside a running session.
+				}
+			}
+			return snapshot();
+		},
+	};
+}
 /** An ACP-served session (and the GUI, which spawns `pancode acp`): serves the wired session over stdio. */
 export async function runAcpSurface(
 	surface: BootSurfaceInput,
@@ -261,6 +318,7 @@ export async function runAcpSurface(
 				read: readAcpSafeSettings,
 				commit: commitAcpSafeSettings,
 			},
+			routes: createAcpRoutesControl({ getCurrentSettings, agents, providers, dispatch }),
 			// A request typed in an ACP client means what it means in the terminal: skills,
 			// prompt templates and `@path` references expand the same way. Attached images
 			// are judged by their bytes, never by the client's label, and resized like a
@@ -368,9 +426,9 @@ export async function runAcpSurface(
 					}
 				: {}),
 			contextLedger: () => chat.contextLedger(),
+			startupHints: () => acpStartupHints(contextDomain, acpInterviews, getCurrentSettings().context.memory.enabled),
 			...(contextDomain
 				? {
-						startupHints: () => contextDomain.startupHints(),
 						cancelContextOperation: (sessionId: string, cwd: string, operationId?: string) =>
 							contextDomain.cancelOperation?.(sessionId, cwd, operationId) ?? false,
 					}
@@ -443,16 +501,16 @@ export async function runAcpSurface(
 			bus,
 			autonomy: resolveBaselineAutonomy,
 			routing: () => {
-				const settings = getCurrentSettings();
+				const main = mainRoute(getCurrentSettings());
 				return {
-					connection: settings.chat.connection,
-					model: settings.chat.model,
+					connection: main?.connection ?? null,
+					model: main?.model ?? null,
 				};
 			},
 			setSessionRouting: (patch, source) => {
-				const current = getCurrentSettings();
-				const connection = patch.connection ?? current.chat.connection;
-				const model = patch.model ?? current.chat.model;
+				const currentMain = mainRoute(getCurrentSettings());
+				const connection = patch.connection ?? currentMain?.connection ?? null;
+				const model = patch.model ?? currentMain?.model ?? null;
 				if (connection && model && (patch.connection !== undefined || patch.model !== undefined)) {
 					selectAtScope({ connection, model, thinkingLevel: patch.thinkingLevel }, "session", source);
 					// ACP acknowledges choices before a turn; resume must see them even without inference (Y4 finding 4).

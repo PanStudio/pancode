@@ -34,11 +34,10 @@ const JUDGED_REQUEST_FIELDS = new Set<string>([
 /**
  * Plan-view task fields the host re-renders from the narrowed intent. Every
  * other field must match, so host-derived fields re-planned for the rewrite
- * (agentDecision, routingIntent, a field added later) cannot drift (WX3). The
- * worker context provenance follows the seed readScopeHolds bounds, and
- * routeApproval is judged by routeApprovalNarrows.
+ * (routingIntent, a field added later) cannot drift (WX3). The worker context
+ * provenance follows the seed readScopeHolds bounds.
  */
-const INTENT_DERIVED_TASK_FIELDS = new Set<string>(["task", "briefing", "intent", "workerContext", "routeApproval"]);
+const INTENT_DERIVED_TASK_FIELDS = new Set<string>(["task", "briefing", "intent", "workerContext"]);
 
 /** Plan-view fields rendered from the tasks; every other plan-level field must match. */
 const RENDERED_PLAN_FIELDS = new Set<string>(["tasks", "text", "hash"]);
@@ -46,26 +45,10 @@ const RENDERED_PLAN_FIELDS = new Set<string>(["tasks", "text", "hash"]);
 const fieldsExcept = (value: object, excluded: ReadonlySet<string>): Record<string, unknown> =>
 	Object.fromEntries(Object.entries(value).filter(([key]) => !excluded.has(key)));
 
-/** The same route decision under bounds that stay equal or shrink. */
-function routeApprovalNarrows(
-	original: DispatchPlanTaskView["routeApproval"],
-	rewritten: DispatchPlanTaskView["routeApproval"],
-): boolean {
-	if (original === null || rewritten === null) return original === rewritten;
-	if (original.version !== rewritten.version || !isDeepStrictEqual(original.decision, rewritten.decision)) return false;
-	if (original.deadlineMs !== null && (rewritten.deadlineMs === null || rewritten.deadlineMs > original.deadlineMs))
-		return false;
-	return (
-		rewritten.totalCostUpperBoundUsd <= original.totalCostUpperBoundUsd && rewritten.maxAttempts <= original.maxAttempts
-	);
-}
-
 function taskViewNarrows(original: DispatchPlanTaskView, rewritten: DispatchPlanTaskView): boolean {
-	return (
-		isDeepStrictEqual(
-			fieldsExcept(original, INTENT_DERIVED_TASK_FIELDS),
-			fieldsExcept(rewritten, INTENT_DERIVED_TASK_FIELDS),
-		) && routeApprovalNarrows(original.routeApproval, rewritten.routeApproval)
+	return isDeepStrictEqual(
+		fieldsExcept(original, INTENT_DERIVED_TASK_FIELDS),
+		fieldsExcept(rewritten, INTENT_DERIVED_TASK_FIELDS),
 	);
 }
 

@@ -336,7 +336,7 @@ export async function runHeadlessSurface(
 					}
 				: {}),
 			...(runCostCap !== null ? { costCap: { maxUsd: runCostCap.maxUsd, unpricedRoutes } } : {}),
-			getSessionHeader: () => printJsonSessionHeader(session?.current() ?? null, getCurrentSettings().chat),
+			getSessionHeader: () => printJsonSessionHeader(session?.current() ?? null, getCurrentSettings()),
 		});
 		unsubscribeInternalFault();
 		if (internalFault) {
@@ -356,11 +356,8 @@ export async function runHeadlessSurface(
 			}
 		}
 		if (code === 0) {
-			const deadline = headless.deadline;
-			await memoryOwner.retainTask(
-				"headless",
-				deadline?.expired() ? 0 : Math.min(5000, deadline?.remainingMs?.() ?? 5000),
-			);
+			// The armed task's lesson step waits on disk for the next attended process; the exit waits on no model.
+			memoryOwner.queueTaskLessons();
 			const meta = session?.current();
 			if (meta) saveTaskBankSnapshot(pancodeStateDir(), meta.id, taskMemoryBank.snapshot());
 		}

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
-import { presetNames } from "../../core/presets.js";
+import { routeOf, STANDARD_ROUTE_ROLES } from "../../core/route-layers.js";
+import { explainRoute } from "../../core/routes.js";
 import { resolveSettingsArea, SETTINGS_AREAS } from "../../core/settings-areas.js";
 import {
 	acceptsImageInput,
 	copilotContextTierLabel,
-	formatPresetRoleRow,
-	presetRoleRows,
 	resolveModelCapabilities,
 	resolveModelReference,
 } from "../../domains/providers/index.js";
@@ -114,38 +113,68 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 	},
 	{
-		name: "preset",
+		name: "routes",
 		rank: 2,
 		// ACP clients switch their own session; the notice is the reply they show.
 		acp: {},
-		description: "Switch this session to a preset, or list them",
+		description: "Open the routes table, or switch this session to a route set",
 		group: "Model and context",
-		kinds: ["preset"],
-		args: { positionals: [{ name: "name", required: false }] },
+		kinds: ["routes"],
+		args: {
+			subcommands: {
+				use: {
+					positionals: [{ name: "name", required: true }],
+				},
+			},
+		},
+		subcommandDescriptions: {
+			use: "Switch this session to a named route set",
+		},
 		fromArgs(parsed) {
-			if (parsed.error) return { kind: "usage-error", command: "preset", reason: parsed.error };
-			const name = parsed.positionals[0];
-			return name ? { kind: "preset", name } : { kind: "preset" };
+			if (parsed.error) return { kind: "usage-error", command: "routes", reason: parsed.error };
+			if (parsed.subcommand === "use") {
+				const name = parsed.positionals[0];
+				if (!name) return { kind: "usage-error", command: "routes", subcommand: "use", reason: "usage: /routes use <set>" };
+				return { kind: "routes", subcommand: "use", name };
+			}
+			const stray = parsed.positionals[0];
+			if (stray !== undefined) {
+				return {
+					kind: "usage-error",
+					command: "routes",
+					reason: `unknown subcommand '${stray}'; use /routes or /routes use <set>`,
+				};
+			}
+			return { kind: "routes" };
 		},
 		handle(command, ctx) {
-			if (command.kind !== "preset") return;
+			if (command.kind !== "routes") return;
 			const routing = ctx.getRouting?.();
-			const presets = routing?.presets ?? { use: null };
-			const names = presetNames({ presets });
-			if (command.name === undefined) {
-				const listed = names.map((name) => (name === presets.use ? `${name} (active)` : name)).join(", ");
-				const lines = [listed ? `presets: ${listed}` : "no presets defined; add them under presets in settings"];
+			const routeSets = routing?.routeSets ?? {};
+			const names = Object.keys(routeSets);
+			if (command.subcommand === undefined) {
+				if (ctx.openRoutes) {
+					ctx.openRoutes();
+					return;
+				}
+				const lines: string[] = [];
+				if (names.length > 0) lines.push(`route sets: ${names.join(", ")}`);
 				if (routing) {
-					const byId = new Map(ctx.providers.list().map((status) => [status.connection.id, status]));
-					lines.push(...presetRoleRows(routing, (id) => byId.get(id)).map(formatPresetRoleRow));
+					for (const spec of STANDARD_ROUTE_ROLES) {
+						lines.push(...explainRoute(routeOf(routing, spec)));
+					}
+				} else {
+					lines.push("no routing view available");
 				}
 				ctx.notice("info", lines.join("\n"));
-			} else if (!names.includes(command.name)) {
-				ctx.notice("error", `no preset named '${command.name}'; defined: ${names.join(", ") || "none"}`);
-			} else if (ctx.applyPreset?.(command.name)) {
-				ctx.notice("success", `active this session: preset ${command.name}`);
-			} else {
-				ctx.notice("error", "preset cannot be switched right now");
+			} else if (command.subcommand === "use" && command.name !== undefined) {
+				if (!names.includes(command.name)) {
+					ctx.notice("error", `no route set named '${command.name}'; defined: ${names.join(", ") || "none"}`);
+				} else if (ctx.applyPreset?.(command.name)) {
+					ctx.notice("success", `active this session: route set ${command.name}`);
+				} else {
+					ctx.notice("error", "route set cannot be switched right now");
+				}
 			}
 			ctx.render?.();
 		},

@@ -33,15 +33,7 @@ import {
 	WORKER_SPEC_VERSIONS,
 } from "../../lib/worker-wire/spec-contract.js";
 import type { FleetProjectVerification } from "./fleet-project-verification.js";
-import type {
-	FactState,
-	HostConnectionFact,
-	HostResourceFact,
-	RouteFactEvaluationOptions,
-	RouteFactRequirement,
-	RouteFactVerdict,
-} from "./route-facts.js";
-import { evaluateRouteFacts } from "./route-facts.js";
+import type { FactState, HostConnectionFact, HostResourceFact } from "./route-facts.js";
 import type { SshHostEndpoint } from "./transport.js";
 import { buildSshArgs } from "./transport.js";
 
@@ -254,25 +246,6 @@ export function fleetPreflightVerdict(
 	if (!record.ok)
 		return deny(`host '${host.id}' failed its last fleet preflight: ${record.detail ?? "see pancode doctor"}`);
 	return { ok: true, reason: null };
-}
-
-/**
- * Route-admission view of the stored host-local facts. Every fact is keyed by
- * the host that observed it, so a requirement for host B is never satisfied by
- * evidence host A produced.
- */
-export function routeFactVerdict(
-	requirement: RouteFactRequirement,
-	records: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
-	options?: RouteFactEvaluationOptions,
-): RouteFactVerdict {
-	const connections: HostConnectionFact[] = [];
-	const resources: HostResourceFact[] = [];
-	for (const record of records) {
-		connections.push(...record.connections);
-		if (record.resources !== null) resources.push(record.resources);
-	}
-	return evaluateRouteFacts(connections, resources, requirement, options);
 }
 
 /** The sandbox the placed host recorded for this project, or null when it has no record. */

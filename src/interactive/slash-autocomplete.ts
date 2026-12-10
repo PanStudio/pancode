@@ -235,7 +235,7 @@ const COMPLETION_SLOT_MANIFEST: Readonly<Record<string, CompletionSlotName>> = {
 	"tasks/remove:pos:id": "tasks",
 	"view/verify:pos:runId": "runs",
 	"model:pos:pattern": "models",
-	"preset:pos:name": "presets",
+	"routes/use:pos:name": "presets",
 	"thinking:pos:level": "thinking-levels",
 	"archive/export:pos:path": "paths",
 	"archive/import:pos:path": "paths",

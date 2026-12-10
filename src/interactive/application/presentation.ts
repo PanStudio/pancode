@@ -6,6 +6,7 @@
  * parts, the setting actions, the notice sinks and the attach controller.
  */
 
+import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
@@ -117,7 +118,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 					const settings = deps.getSettings?.();
 					return settings
 						? {
-								model: settings.chat.model,
+								model: mainRoute(settings)?.model ?? null,
 								autonomy: settings.safety.autonomy,
 								yoloAccepted: settings.safety.yoloAccepted,
 							}

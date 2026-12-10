@@ -8,6 +8,16 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import {
+	appendMemoryDecisionUnlocked,
+	decisionItemForRecord,
+	decisionsStatStamp,
+	findBlockingTombstone,
+	isRecordForgottenInJournal,
+	type MemoryJournalFold,
+	readJournalFold,
+	tombstoneRefusalMessage,
+} from "./forget.js";
+import {
 	AGENT_NOTE_EVIDENCE_PREFIX,
 	MEMORY_VERSION,
 	type MemoryRecord,
@@ -17,8 +27,6 @@ import {
 import { validateMemoryRecord } from "./validate.js";
 
 const MEMORY_STORE_MAX_RECORDS = 500;
-const MEMORY_STALE_APPROVED_DAYS = 180;
-const MEMORY_STALE_UNAPPROVED_DAYS = 30;
 /** Prompt compilation fails closed above this read ceiling; store writers are unchanged. */
 export const MEMORY_PROMPT_STORE_MAX_BYTES = 16 * 1024 * 1024;
 
@@ -95,7 +103,9 @@ export interface MemoryMutationOptions {
  */
 export function readMemoryStoreSnapshot(dataDir: string): MemoryStoreSnapshot {
 	const path = resolve(memoryStorePath(dataDir));
-	const stamp = memoryStoreStatStamp(path);
+	const storeStamp = memoryStoreStatStamp(path);
+	const decStamp = decisionsStatStamp(dataDir);
+	const stamp = storeStamp === null ? null : `${storeStamp}|${decStamp}`;
 	if (stamp !== null) {
 		const cached = snapshotCache.get(path);
 		if (cached?.stamp === stamp) return cached.snapshot;
@@ -105,7 +115,7 @@ export function readMemoryStoreSnapshot(dataDir: string): MemoryStoreSnapshot {
 		fd = openSync(path, "r");
 	} catch (error) {
 		if (isErrorWithCode(error) && error.code === "ENOENT") {
-			cacheMemoryStoreSnapshot(path, "missing", EMPTY_MEMORY_SNAPSHOT);
+			cacheMemoryStoreSnapshot(path, `missing|${decStamp}`, EMPTY_MEMORY_SNAPSHOT);
 			return EMPTY_MEMORY_SNAPSHOT;
 		}
 		snapshotCache.delete(path);
@@ -134,14 +144,21 @@ export function readMemoryStoreSnapshot(dataDir: string): MemoryStoreSnapshot {
 	}
 	try {
 		const raw = Buffer.concat(chunks);
-		const { records } = parseAndValidate(raw.toString("utf8"), path);
+		const fold = readJournalFold(dataDir);
+		const parsed = parseAndValidate(raw.toString("utf8"), path);
+		const records = parsed.records.filter((record) => !isRecordForgottenInJournal(fold, record));
 		if (records.length > MEMORY_STORE_MAX_RECORDS) throw new Error("memory prompt store exceeds record limit");
+		const rawHash = sha256Hex(raw);
+		const revision = fold.stamp === "missing" ? rawHash : sha256Hex(`${rawHash}|${fold.stamp}`);
 		const snapshot: MemoryStoreSnapshot = Object.freeze({
-			revision: sha256Hex(raw),
+			revision,
 			records: Object.freeze(records),
 		});
-		if (beforeStamp === afterStamp) cacheMemoryStoreSnapshot(path, afterStamp, snapshot);
-		else snapshotCache.delete(path);
+		if (beforeStamp === afterStamp && decStamp === fold.stamp) {
+			cacheMemoryStoreSnapshot(path, `${afterStamp}|${fold.stamp}`, snapshot);
+		} else {
+			snapshotCache.delete(path);
+		}
 		return snapshot;
 	} catch (error) {
 		snapshotCache.delete(path);
@@ -170,7 +187,12 @@ export async function loadMemoryStore(dataDir: string): Promise<ParsedMemoryStor
 		if (isErrorWithCode(error) && error.code === "ENOENT") return { records: [], invalid: [] };
 		throw error;
 	}
-	return parseAndValidate(raw, memoryStorePath(dataDir));
+	const parsed = parseAndValidate(raw, memoryStorePath(dataDir));
+	const fold = readJournalFold(dataDir);
+	return {
+		records: parsed.records.filter((record) => !isRecordForgottenInJournal(fold, record)),
+		invalid: parsed.invalid,
+	};
 }
 
 /**
@@ -180,7 +202,9 @@ export async function loadMemoryStore(dataDir: string): Promise<ParsedMemoryStor
  * prompt compile site to thread an async boundary through the chat loop.
  */
 export function loadMemoryRecordsSync(dataDir: string): MemoryRecord[] {
-	return readParsedStoreSync(dataDir).records;
+	const parsed = readParsedStoreRawSync(dataDir);
+	const fold = readJournalFold(dataDir);
+	return parsed.records.filter((record) => !isRecordForgottenInJournal(fold, record));
 }
 
 /** How many records the operator's store holds, as context reports it. */
@@ -188,7 +212,7 @@ export function memoryRecordCount(): number {
 	return loadMemoryRecordsSync(pancodeDataDir()).length;
 }
 
-function readParsedStoreSync(dataDir: string): ParsedMemoryStore {
+function readParsedStoreRawSync(dataDir: string): ParsedMemoryStore {
 	let raw: string;
 	try {
 		raw = readFileSync(memoryStorePath(dataDir), "utf8");
@@ -288,18 +312,26 @@ export function repairMemoryStore(dataDir: string): MemoryStoreRepair | null {
 	return withStateFileLockSync(memoryStorePath(dataDir), () => {
 		const plan = planMemoryStoreRepair(dataDir);
 		if (plan === null) return null;
-		writeMemoryRecordsUnlocked(dataDir, plan.records, new Set(plan.records.map((record) => record.id)));
+		const { kept, evicted } = evictForRoom(plan.records, new Set(plan.records.map((record) => record.id)));
+		journalEvictionsUnlocked(dataDir, evicted, new Date().toISOString());
+		writeMemoryFileUnlocked(dataDir, kept);
 		return plan.repair;
 	});
 }
 
-function writeMemoryRecordsUnlocked(
-	dataDir: string,
-	records: ReadonlyArray<MemoryRecord>,
-	storedIds: ReadonlySet<string>,
-): string {
-	const sorted = sortMemoryRecords(evictForRoom(records, storedIds));
-	const store: MemoryStoreFile = { version: MEMORY_VERSION, records: sorted };
+function journalEvictionsUnlocked(dataDir: string, evicted: ReadonlyArray<MemoryRecord>, at: string): void {
+	if (evicted.length === 0) return;
+	appendMemoryDecisionUnlocked(dataDir, {
+		at,
+		by: { actor: "policy", sessionId: null, surface: "store" },
+		op: "evict",
+		items: evicted.map((record) => decisionItemForRecord(record, false)),
+		reason: `memory store cap (${MEMORY_STORE_MAX_RECORDS}) reached`,
+	});
+}
+
+function writeMemoryFileUnlocked(dataDir: string, records: ReadonlyArray<MemoryRecord>): string {
+	const store: MemoryStoreFile = { version: MEMORY_VERSION, records: sortMemoryRecords(records) };
 	const path = memoryStorePath(dataDir);
 	safeResourceWrite(path, `${JSON.stringify(store, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
 	snapshotCache.delete(resolve(path));
@@ -310,18 +342,18 @@ function writeMemoryRecordsUnlocked(
  * At the cap, make room from notes nobody decided on: first those with no
  * command or source evidence ref that no agent wrote through `memory_note`,
  * then the other unpromoted notes, the one observed longest
- * ago first. A lesson, an operator approval or rejection, and a record this
+ * ago first. A lesson, an operator decision, and a record this
  * write adds are never evicted, so a write never reports a record it already
  * dropped.
  */
 function evictForRoom(
 	records: ReadonlyArray<MemoryRecord>,
 	storedIds: ReadonlySet<string>,
-): ReadonlyArray<MemoryRecord> {
+): { kept: ReadonlyArray<MemoryRecord>; evicted: MemoryRecord[] } {
 	const excess = records.length - MEMORY_STORE_MAX_RECORDS;
-	if (excess <= 0) return records;
+	if (excess <= 0) return { kept: records, evicted: [] };
 	const evictable = records
-		.filter((record) => storedIds.has(record.id) && !record.approved && record.rejectedAt === undefined)
+		.filter((record) => storedIds.has(record.id) && !record.approved && record.approval?.by !== "operator")
 		.sort(
 			(left, right) =>
 				Number(hasEvidenceRef(left)) - Number(hasEvidenceRef(right)) ||
@@ -329,14 +361,15 @@ function evictForRoom(
 				left.id.localeCompare(right.id),
 		);
 	if (evictable.length < excess) {
-		throw new Error(`memory store limit reached (${MEMORY_STORE_MAX_RECORDS}); run pancode memory prune --stale`);
+		throw new Error(`memory store limit reached (${MEMORY_STORE_MAX_RECORDS}); run pancode memory consolidate`);
 	}
-	const evicted = new Set(evictable.slice(0, excess));
-	return records.filter((record) => !evicted.has(record));
+	const evicted = evictable.slice(0, excess);
+	const evictedSet = new Set(evicted);
+	return { kept: records.filter((record) => !evictedSet.has(record)), evicted };
 }
 
 /** The newest thing the store saw of a record: a verdict, a delivery, or its creation. */
-function lastObservedAt(record: MemoryRecord): string {
+export function lastObservedAt(record: MemoryRecord): string {
 	let latest = record.lastDeliveredAt ?? record.createdAt;
 	for (const item of record.observations ?? []) if (item.at > latest) latest = item.at;
 	return latest;
@@ -349,17 +382,25 @@ function hasEvidenceRef(record: MemoryRecord): boolean {
 	);
 }
 
+export interface MemoryMutationContext {
+	readonly fold: MemoryJournalFold;
+}
+
+export type MemoryMutationResult<T> =
+	| { records: ReadonlyArray<MemoryRecord>; beforeWrite?: () => void; result: T }
+	| { result: T };
+
 /**
  * The one way to change the store. Several sessions and `pancode memory`
  * share `records.json`, so the read, the edit and the write happen under one
  * cross-process lock: a whole-file write from a stale copy would lose
- * concurrent observations or replace an operator's approval or rejection.
+ * concurrent observations or replace an operator's decision.
  * Callers never nest it: a mutation that needs to look before it writes does
  * both inside `mutate`.
  */
 export async function mutateMemoryRecords<T>(
 	dataDir: string,
-	mutate: (records: MemoryRecord[]) => { records: ReadonlyArray<MemoryRecord>; result: T } | { result: T },
+	mutate: (records: MemoryRecord[], context: MemoryMutationContext) => MemoryMutationResult<T>,
 	options: MemoryMutationOptions = {},
 ): Promise<T> {
 	return withStateFileLock(
@@ -367,12 +408,37 @@ export async function mutateMemoryRecords<T>(
 		() => {
 			options.signal?.throwIfAborted();
 			if (options.isCurrent?.() === false) throw new Error("memory write lost content authority");
-			const parsed = readParsedStoreSync(dataDir);
-			const outcome = mutate(parsed.records);
+			const parsed = readParsedStoreRawSync(dataDir);
+			const fold = readJournalFold(dataDir, true);
+			const live = parsed.records.filter((record) => !isRecordForgottenInJournal(fold, record));
+			const outcome = mutate(live, { fold });
 			options.signal?.throwIfAborted();
 			if (options.isCurrent?.() === false) throw new Error("memory write lost content authority");
 			if ("records" in outcome) {
-				writeMemoryRecordsUnlocked(dataDir, outcome.records, new Set(parsed.records.map((record) => record.id)));
+				// Plan eviction before appending any decision line so a cap refusal never writes a phantom journal entry.
+				const { kept, evicted } = evictForRoom(outcome.records, new Set(live.map((record) => record.id)));
+				outcome.beforeWrite?.();
+				const now = new Date().toISOString();
+				if (parsed.invalid.length > 0) {
+					appendMemoryDecisionUnlocked(dataDir, {
+						at: now,
+						by: { actor: "policy", sessionId: null, surface: "store" },
+						op: "invalid",
+						items: parsed.invalid.map((item, index) => ({
+							id:
+								typeof item.record === "object" &&
+								item.record !== null &&
+								"id" in item.record &&
+								typeof (item.record as { id?: unknown }).id === "string"
+									? (item.record as { id: string }).id
+									: `invalid-${index}`,
+							key: `invalid:${index}`,
+						})),
+						reason: `dropped ${parsed.invalid.length} invalid record(s) during store write`,
+					});
+				}
+				journalEvictionsUnlocked(dataDir, evicted, now);
+				writeMemoryFileUnlocked(dataDir, kept);
 			}
 			return outcome.result;
 		},
@@ -380,16 +446,20 @@ export async function mutateMemoryRecords<T>(
 	);
 }
 
-/** Insert `record` unless the store already holds it or `findExisting` names an equivalent. */
+/** Insert `record` unless tombstoned or the store already holds it or `findExisting` names an equivalent. */
 export async function insertMemoryRecordIfAbsent(
 	dataDir: string,
 	record: MemoryRecord,
 	findExisting?: (records: ReadonlyArray<MemoryRecord>) => MemoryRecord | null,
 	options: MemoryMutationOptions = {},
-): Promise<{ record: MemoryRecord; created: boolean }> {
-	return mutateMemoryRecords<{ record: MemoryRecord; created: boolean }>(
+): Promise<{ record: MemoryRecord; created: boolean; refused?: string }> {
+	return mutateMemoryRecords<{ record: MemoryRecord; created: boolean; refused?: string }>(
 		dataDir,
-		(records) => {
+		(records, { fold }) => {
+			const blocked = findBlockingTombstone(fold.tombstones, record);
+			if (blocked !== null) {
+				return { result: { record, created: false, refused: tombstoneRefusalMessage(blocked) } };
+			}
 			const existing = records.find((item) => item.id === record.id) ?? findExisting?.(records) ?? null;
 			if (existing !== null) return { result: { record: existing, created: false } };
 			return { records: [...records, record], result: { record, created: true } };
@@ -398,39 +468,8 @@ export async function insertMemoryRecordIfAbsent(
 	);
 }
 
-export async function updateMemoryRecord(
-	dataDir: string,
-	memoryId: string,
-	update: (record: MemoryRecord) => MemoryRecord,
-): Promise<MemoryRecord> {
-	return mutateMemoryRecords(dataDir, (records) => {
-		const index = records.findIndex((record) => record.id === memoryId);
-		const current = records[index];
-		if (current === undefined) throw new Error(`memory record not found: ${memoryId}`);
-		const updated = update(current);
-		return { records: replaceAt(records, index, updated), result: updated };
-	});
-}
-
-export async function pruneStaleMemoryRecords(dataDir: string, now: Date = new Date()): Promise<MemoryRecord[]> {
-	return mutateMemoryRecords(dataDir, (records) => ({
-		records: records.filter((record) => !isStaleMemoryRecord(record, now)),
-		result: records.filter((record) => isStaleMemoryRecord(record, now)),
-	}));
-}
-
-function isStaleMemoryRecord(record: MemoryRecord, now: Date): boolean {
-	const reference = record.lastVerifiedAt ?? record.createdAt;
-	const referenceMs = Date.parse(reference);
-	if (!Number.isFinite(referenceMs)) return true;
-	const staleAfterDays = record.approved ? MEMORY_STALE_APPROVED_DAYS : MEMORY_STALE_UNAPPROVED_DAYS;
-	return now.getTime() - referenceMs > staleAfterDays * 24 * 60 * 60 * 1000;
-}
-
 export function memoryStatus(record: MemoryRecord): MemoryStatus {
-	if (record.approved) return "approved";
-	if (record.rejectedAt !== undefined) return "rejected";
-	return "proposed";
+	return record.approved ? "approved" : "proposed";
 }
 
 export function sortMemoryRecords(records: ReadonlyArray<MemoryRecord>): MemoryRecord[] {
@@ -445,10 +484,6 @@ function compareMemoryRecords(left: MemoryRecord, right: MemoryRecord): number {
 	const byCreated = left.createdAt.localeCompare(right.createdAt);
 	if (byCreated !== 0) return byCreated;
 	return left.id.localeCompare(right.id);
-}
-
-function replaceAt(records: ReadonlyArray<MemoryRecord>, index: number, record: MemoryRecord): MemoryRecord[] {
-	return records.map((item, itemIndex) => (itemIndex === index ? record : item));
 }
 
 function scopeRank(scope: MemoryRecord["scope"]): number {

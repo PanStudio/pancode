@@ -15,6 +15,7 @@ import { GLYPH } from "../core/glyphs.js";
 import { canonicalizePath } from "../core/path-canonical.js";
 import { pancodeWorkspaceRoot } from "../core/project-root.js";
 import { proxyEnvSummary } from "../core/proxy-env.js";
+import { mainRoute } from "../core/route-layers.js";
 import { sandboxAvailability, sandboxNetworkIsolation } from "../core/sandbox/availability.js";
 import { egressGrants, redactedUpstreamProxy } from "../core/sandbox/egress/policy.js";
 import { homeReadList } from "../core/sandbox/home-read-roots.js";
@@ -35,7 +36,6 @@ import { hostSandboxStatus, sandboxStatusLine } from "../core/sandbox/status.js"
 import type { SandboxMode } from "../core/sandbox/types.js";
 import { unixSocketHostState } from "../core/sandbox/unix-sockets.js";
 import { physicalSandboxPath } from "../core/sandbox/worker-process.js";
-import { presetLeaves } from "../core/session-routing.js";
 import {
 	type LayeredSettings,
 	layeredConfineList,
@@ -172,10 +172,10 @@ function readUserSettings(): PancodeSettings | null {
  */
 function copilotTierFindings(settings: PancodeSettings | null): DoctorFinding[] {
 	if (settings === null) return [];
-	const chat = presetLeaves(settings).chat;
+	const main = mainRoute(settings);
 	return settings.connections.flatMap((connection) => {
 		if (copilotContextTierOf(connection) !== "long_context") return [];
-		const modelId = chat.connection === connection.id && chat.model ? chat.model : connection.defaultModel;
+		const modelId = main?.connection === connection.id && main.model ? main.model : connection.defaultModel;
 		const snapshot = readConnectionModelSnapshot(connection);
 		const label = copilotContextTierLabel(connection, {
 			modelId,
@@ -500,15 +500,15 @@ export function chatReadinessFinding(
 	} catch {
 		return warn("cannot run until settings.yaml loads; the settings.yaml row says why");
 	}
-	// The route a session here runs on, the active preset's chat slot included.
-	const settings = presetLeaves(layered.settings);
+	const settings = layered.settings;
 	const verdict = classifyDefaultConnection(settings, inspectComponent);
 	if (verdict.kind === "no-connection") return warn(UNCONFIGURED);
 	if (verdict.kind === "ineligible-runtime") {
 		return broken(`cannot run: ${describeVerdict(verdict)} Run \`pancode configure\` to choose a chat connection.`);
 	}
-	const connectionId = settings.chat.connection ?? "";
-	const model = settings.chat.model?.trim();
+	const main = mainRoute(settings);
+	const connectionId = main?.connection ?? "";
+	const model = main?.model?.trim();
 	if (verdict.kind === "missing-component") {
 		const route = model ? `connection '${connectionId}', model '${model}'` : `connection '${connectionId}'`;
 		return broken(`${route}; ${describeVerdict(verdict)}`);

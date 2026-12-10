@@ -3,7 +3,7 @@
 
 /** Connection, fleet host and endpoint rows, with the route breaker words and health segments. */
 import type { PancodeSettings } from "../../core/config.js";
-import { presetRoute } from "../../core/presets.js";
+import { agentsRoute, mainRoute, routeOf } from "../../core/route-layers.js";
 import { capacityLeaseUsage } from "../../domains/dispatch/capacity-lease.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import {
@@ -56,12 +56,15 @@ export function connectionRows(
 	const providers = options?.providers;
 	const statuses = new Map(providers?.list().map((status) => [status.connection.id, status] as const) ?? []);
 	const breakers = options?.getRouteBreakers?.() ?? [];
+	const mainConn = mainRoute(settings)?.connection ?? null;
+	const agentsConn = agentsRoute(settings).target?.connection ?? null;
+	const memoryConn = routeOf(settings, "memory").targets[0]?.connection ?? null;
 	return settings.connections.map((connection) => {
 		const status = statuses.get(connection.id);
 		const roles = [
-			settings.chat.connection === connection.id ? "chat" : null,
-			settings.fleet.default.connection === connection.id ? "fleet" : null,
-			presetRoute(settings, "memory")?.connection === connection.id ? "memory" : null,
+			mainConn === connection.id ? "main" : null,
+			agentsConn === connection.id ? "agents" : null,
+			memoryConn === connection.id ? "memory" : null,
 		].filter((role) => role !== null);
 		const health = status?.health.status ?? "unknown";
 		const operation = options?.getConnectionOperation?.(connection.id) ?? null;

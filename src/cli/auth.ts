@@ -6,7 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { readSettings } from "../core/config.js";
 import { canOpenBrowser, openBrowser } from "../core/open-browser.js";
 import { proxyEnvSummary } from "../core/proxy-env.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { mainRoute } from "../core/route-layers.js";
 import {
 	authNotRequiredStatus,
 	connectionRequiresAuth,
@@ -180,10 +180,9 @@ function statusRows(rows: ReadonlyArray<ConnectableProviderRow>, auth: ReturnTyp
 }
 
 function defaultAuthConnection(rows: ReadonlyArray<ConnectableProviderRow>): string | undefined {
-	const settings = presetLeaves(readSettings());
-	const activeConnection = settings.chat.connection
-		? settings.connections.find((entry) => entry.id === settings.chat.connection)
-		: undefined;
+	const settings = readSettings();
+	const mainConn = mainRoute(settings)?.connection ?? null;
+	const activeConnection = mainConn ? settings.connections.find((entry) => entry.id === mainConn) : undefined;
 	if (activeConnection && rows.some((row) => row.entry.runtimeId === activeConnection.runtime)) {
 		return activeConnection.runtime;
 	}
@@ -256,8 +255,9 @@ function statusForResolvedConnection(
 
 /** The row holding the active chat connection's key, else its runtime's row, else the first choice. */
 function defaultLogoutChoice(choices: ReadonlyArray<LogoutChoice>): LogoutChoice | undefined {
-	const settings = presetLeaves(readSettings());
-	const active = settings.chat.connection ? resolveCliProviderReference(settings.chat.connection) : null;
+	const settings = readSettings();
+	const mainConn = mainRoute(settings)?.connection ?? null;
+	const active = mainConn ? resolveCliProviderReference(mainConn) : null;
 	const runtime = active ? resolveLogoutReference(`${RUNTIME_LOGOUT_PREFIX}${active.runtime.id}`) : null;
 	const holds = (reference: typeof active) =>
 		reference

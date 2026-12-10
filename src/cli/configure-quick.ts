@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
+import { agentsRoute, mainRoute } from "../core/route-layers.js";
+import { formatRouteTarget } from "../core/routes.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { renderUsdLimit } from "../core/telemetry/render.js";
@@ -23,13 +25,7 @@ import {
 	resolveLocalConcurrency,
 } from "../domains/scheduling/local-capacity.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
-import {
-	applyConnection,
-	connectionApiKeyRef,
-	deriveConnectionId,
-	setOrchestratorPointer,
-	setWorkerDefaultPointer,
-} from "./configure-connection.js";
+import { applyConnection, connectionApiKeyRef, deriveConnectionId } from "./configure-connection.js";
 import { ConfigureNavigation, type ConfigurePrompts } from "./configure-prompts.js";
 import { createInstallPresenter } from "./install-presenter.js";
 import { credentialFileProtection, credentialWriteFailed } from "./shared.js";
@@ -64,7 +60,7 @@ async function connect(url: string, key: string | undefined): Promise<Connection
 			return false;
 		}
 	});
-	const existing = matches.find((connection) => connection.id === settings.chat.connection) ?? matches[0];
+	const existing = matches.find((connection) => connection.id === mainRoute(settings)?.connection) ?? matches[0];
 	let runtime = existing ? registry.get(existing.runtime) : null;
 	let token = key;
 	if (existing && runtime && token === undefined) {
@@ -126,7 +122,8 @@ async function connect(url: string, key: string | undefined): Promise<Connection
 export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"connected" | "back" | "quit"> {
 	const initial = readSettings();
 	const first = initial.connections.length === 0;
-	const current = initial.connections.find((connection) => connection.id === initial.chat.connection);
+	const initialMain = mainRoute(initial);
+	const current = initial.connections.find((connection) => connection.id === initialMain?.connection);
 	let url = current?.url ?? "";
 	let key: string | undefined;
 	let connection: Connection | undefined;
@@ -205,7 +202,7 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 					continue;
 				}
 				const preferred =
-					connection.existing?.id === initial.chat.connection ? initial.chat.model : connection.connection.defaultModel;
+					connection.existing?.id === initialMain?.connection ? initialMain?.model : connection.connection.defaultModel;
 				model = preferred && connection.models.includes(preferred) ? preferred : (connection.models[0] ?? "");
 				step = connection.models.length === 1 ? "save" : "model";
 				continue;
@@ -284,8 +281,19 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 				if (JSON.stringify(savedConnection) !== JSON.stringify(connection?.existing))
 					throw new Error("This connection changed during setup. Reopen Quick Connect to keep those changes.");
 				applyConnection(settings, descriptor);
-				setOrchestratorPointer(settings, descriptor, model);
-				if (first && !settings.fleet.default.connection) setWorkerDefaultPointer(settings, descriptor, model);
+				const mainTarget = formatRouteTarget({
+					connection: descriptor.id,
+					model: model ?? descriptor.defaultModel ?? null,
+					thinkingLevel: mainRoute(settings)?.thinkingLevel ?? null,
+				});
+				settings.routes.main = mainTarget;
+				if (first && !agentsRoute(settings).target) {
+					settings.routes.agents = formatRouteTarget({
+						connection: descriptor.id,
+						model: model ?? descriptor.defaultModel ?? null,
+						thinkingLevel: null,
+					});
+				}
 			};
 			const preview = readSettings();
 			apply(preview);

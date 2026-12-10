@@ -14,6 +14,7 @@
 import type { ThinkingLevel } from "../../../core/defaults.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { ceilChars } from "../../../core/token-split.js";
+import { pancodeDataDir } from "../../../core/xdg.js";
 import { outputClampMargin } from "../../../engine/ai.js";
 import type { EngineModel } from "../../../engine/types.js";
 import { foldWorkingSet, lazyCodeSkeleton, projectWorkingSet, recallableRefs } from "../../context/index.js";
@@ -42,7 +43,9 @@ import {
 } from "../../session/index.js";
 import { buildLivePrefixUserText, COMPACTION_SYSTEM_PROMPT } from "../compaction-prompts.js";
 import type { MemoryCompactionOffer } from "../contract.js";
+import { forgetTextKey, readMemoryTombstones } from "../forget.js";
 import { observationTracing, traceObservation } from "../observation-events.js";
+import { detectOperatorMemoryIntent, normalizeOperatorStatement } from "../operator-statement.js";
 import { selectBoundedPrefixCut } from "./bounded-prefix.js";
 import { checkedHistorySummary, tagCompactionFailure } from "./checkpoint-validation.js";
 import {
@@ -213,13 +216,16 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 	}
 
 	// Notes pinned with "remember ... for this session" stand for the whole session, wherever their entry sits;
-	// one the operator undid or retracted leaves the block even when an earlier checkpoint carried it.
+	// one the operator undid, unpinned, or forgot leaves the block even when an earlier checkpoint carried it.
 	const pinned = standingOperatorNotes(input.entries);
 	const unpinned = new Set(
 		input.entries.flatMap((entry) => {
 			if (entry.kind !== "custom" || entry.customType !== OPERATOR_NOTE_ENTRY) return [];
 			const data = entry.data as { id?: unknown; text?: unknown } | undefined;
-			return typeof data?.text === "string" && !pinned.some((note) => note.id === data.id) ? [data.text.trim()] : [];
+			if (typeof data?.text !== "string") return [];
+			if (pinned.some((note) => note.id === data.id)) return [];
+			const normalized = normalizeOperatorStatement(data.text);
+			return normalized.length > 0 ? [normalized] : [];
 		}),
 	);
 	const systemPrompt = input.systemPrompt ?? COMPACTION_SYSTEM_PROMPT;
@@ -653,6 +659,7 @@ function buildCutPresentation({
 	// The instructions also ride verbatim as an operator note, so they survive
 	// a summarizer that ignores them and carry into later checkpoints (DF-7).
 	const compactInstructions = input.instructions?.trim();
+	const tombstones = readMemoryTombstones(pancodeDataDir());
 	const operatorNotes = [
 		...extractOperatorNotes(
 			[
@@ -660,8 +667,17 @@ function buildCutPresentation({
 				...entries.slice(boundaryStart, slices.cut.firstKeptEntryIndex),
 			],
 			compactInstructions ? `/compact: ${compactInstructions}` : undefined,
-			// "Remember that X" is kept as typed, so an undone pin's text inside it drops the sentence too.
-		).filter((note) => ![...unpinned].some((text) => note.includes(text))),
+			// "Remember that X" is kept as typed, so an undone pin or forgotten durable statement drops the sentence too.
+		).filter((note) => {
+			const normalized = normalizeOperatorStatement(note);
+			if ([...unpinned].some((text) => normalized.includes(text))) return false;
+			if (tombstones.size > 0) {
+				if (tombstones.has(forgetTextKey(note))) return false;
+				const intent = detectOperatorMemoryIntent(note);
+				if (intent?.action === "remember" && tombstones.has(forgetTextKey(intent.text))) return false;
+			}
+			return true;
+		}),
 		...pinned.map((note) => note.text.trim()),
 	]
 		.filter((note, index, all) => all.indexOf(note) === index)

@@ -6,18 +6,16 @@ import type { PancodeSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
-import { sideRoute } from "../../core/presets.js";
+import { routeOf } from "../../core/route-layers.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
-import { liveHistoryBudget } from "../../domains/context/budget/inspection.js";
 import {
 	createBackgroundCallJournal,
 	createBackgroundMemoryRouting,
 	createMemoryFlowAdmission,
-	memoryObservationCapacity,
 	memoryRouteConfigured,
 } from "../../domains/memory/background-route.js";
 import type { MemoryGuardian } from "../../domains/memory/guardian.js";
@@ -190,11 +188,14 @@ export function wireBootMemory(input: BootMemoryInput) {
 			workspaceRoot: memoryWorkspaceRoot,
 		}),
 	);
+	const memoryEnabledNow = (): boolean =>
+		(cells.effectiveSettingsForDispatch?.() ?? cells.getCurrentSettings()).context.memory.enabled;
 	const memoryRouteAvailable = (): boolean =>
 		memoryRouteConfigured(effectiveSettings(() => cells.effectiveSettingsForDispatch?.() ?? config?.get()));
 	memoryGuardian = memoryOwner.startGuardian({
 		// A headless run exits after its turn, so there is no idle time to use.
-		enabled: () => options.headless === undefined && memoryRouteAvailable(),
+		// Attended sessions keep the guardian on whenever memory is enabled so model-free hygiene runs even without a memory route.
+		enabled: () => options.headless === undefined && memoryEnabledNow(),
 		isForegroundActive: () => isChatStreaming(),
 		// History review waits for a turn that bound a session (ACP and TUI alike); before it, a review bills none (C-20).
 		awaitFirstTurn: true,
@@ -207,25 +208,10 @@ export function wireBootMemory(input: BootMemoryInput) {
 				cwd: memoryWorkspaceRoot(),
 				currentSessionId: session?.current()?.id ?? null,
 			}),
-		client: createBackgroundMemoryRouting(
-			providers,
-			() => cells.effectiveSettingsForDispatch?.(),
-			bus,
-			admitMemoryFlow,
-			false,
-			backgroundSessionSpendUsd,
-			backgroundCallJournal,
-		),
-		settings: () => {
-			const memory = cells.effectiveSettingsForDispatch?.().context.memory ?? memorySettings;
-			return { maxTokens: memory.maxOutputTokens, timeoutMs: memory.timeoutMs };
-		},
 		workspaceRoot: memoryWorkspaceRoot,
 		telemetry: historyReviews.telemetry,
 		onStateChange: guardianState.publish,
 	});
-	const memoryEnabledNow = (): boolean =>
-		(cells.effectiveSettingsForDispatch?.() ?? cells.getCurrentSettings()).context.memory.enabled;
 	const beforeTurnRecorded = (target: SessionContract): void => {
 		if (!memoryEnabledNow()) markMemoryOffRecording(target);
 	};
@@ -233,7 +219,6 @@ export function wireBootMemory(input: BootMemoryInput) {
 		if (session) beforeTurnRecorded(session);
 	};
 	const memoryActiveEntries = createMemorySessionProjection(() => session);
-	const liveHistory = (): { usable: number; used: number } | null => liveHistoryBudget(cells.chat.inspectLiveBudget());
 	memoryOwner.configure({
 		stateDir: pancodeStateDir,
 		dataDir: pancodeDataDir,
@@ -244,8 +229,6 @@ export function wireBootMemory(input: BootMemoryInput) {
 		},
 		notice: memoryNotice,
 		diagnostic: memoryDiagnostic,
-		observerHistoryTokens: () =>
-			memoryObservationCapacity(providers, cells.effectiveSettingsForDispatch?.() ?? cells.getCurrentSettings()),
 		lessonSource: () => {
 			// A retained lesson carries no label and reaches every later session, whatever route it was reviewed under.
 			const meta = session?.current();
@@ -273,14 +256,13 @@ export function wireBootMemory(input: BootMemoryInput) {
 				...projection.observation,
 			};
 		},
-		usableHistoryTokens: () => liveHistory()?.usable ?? 0,
 		foldPlanner: () => {
 			const settings = cells.getCurrentSettings();
 			return {
 				live: cells.chat,
 				compaction: {
 					provider: settings.context.compaction.provider,
-					slotted: sideRoute(settings, "compaction").source === "slot",
+					slotted: routeOf(settings, "compaction").status === "routed",
 				},
 			};
 		},

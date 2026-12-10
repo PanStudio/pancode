@@ -3,6 +3,7 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import type { FrameClock } from "../core/frame-clock.js";
+import { mainRoute } from "../core/route-layers.js";
 import type { PendingSkillRequest } from "../core/skill-activation.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
@@ -218,6 +219,7 @@ export interface InteractiveSlashRuntimeDeps {
 	/** The shared job control behind `/loop`. Absent where no session-owned job host exists. */
 	jobs?: JobOperations;
 	openModel: () => void;
+	openRoutes?: () => void;
 	/** Apply a resolved `/model <pattern>` swap for this session the way Enter in the picker does, notice included. */
 	applyModelSession?: (ref: PendingModelScope) => void;
 	openSettings: (area?: SettingsAreaId) => void;
@@ -279,11 +281,12 @@ export function resolveThinkingCapability(
 	providers: ProvidersContract,
 	settings: Readonly<PancodeSettings>,
 ): ResolvedThinkingCapability | null {
+	const main = mainRoute(settings);
 	const resolved = resolveModelRuntimeCapabilitiesForProviders(
 		providers,
-		settings.chat.connection,
-		settings.chat.model,
-		settings.chat.thinkingLevel ?? "off",
+		main?.connection ?? null,
+		main?.model ?? null,
+		main?.thinkingLevel ?? "off",
 	);
 	return resolved?.thinking ?? null;
 }

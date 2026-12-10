@@ -2,284 +2,148 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import { readSettings } from "../core/config.js";
-import type { PresetSettings } from "../core/presets.js";
-import { PRESET_SLOTS } from "../core/presets.js";
-import { isRecord } from "../core/type-guards.js";
-import { runtimeComponentForRuntime } from "../domains/install/components.js";
-import { inspectRuntimeComponent } from "../domains/install/index.js";
-import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
-import { isOrchestratorEligibleRuntime, readConnectionModelSnapshot } from "../domains/providers/index.js";
-import type {
-	PanCodeRoleDefinition,
-	PanCodeRoleId,
-	SettingsLeafChange,
-	SubscriptionConnectionInput,
-	SubscriptionRoleMap,
-	SubscriptionVendor,
-} from "../domains/providers/model-role-map.js";
+import { mainRoute, type SetRouteOptions } from "../core/route-layers.js";
+import { formatRouteTarget, type RouteTarget } from "../core/routes.js";
 import {
-	buildRoleMapSettingsDiff,
-	classifyModelId,
-	PANCODE_ROLE_DEFINITIONS,
-	resolveSubscriptionRoleMap,
-	servesFleetWorkersOnly,
-	subscriptionVendorForRuntime,
-} from "../domains/providers/model-role-map.js";
+	isOrchestratorEligibleRuntime,
+	planRoutes,
+	type RouteProposal,
+	type RouteStatusSnapshot,
+	resolveMeteredProposals,
+} from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import { createConfigurePancodeTool } from "../tools/configure-pancode.js";
 import type { Answers, Wizard } from "./configure-onboarding-state.js";
 
-const ROLE_LABELS: Readonly<Record<PanCodeRoleId, string>> = {
-	"panos-chat": "Panos main chat",
-	"critical-verdicts": "Critical verdicts (oracle, debugger)",
-	"harness-mechanics": "Shadow, bootstrap, and harness",
-	memory: "Proactive memory",
-	"portable-compaction": "Portable compaction",
-	workers: "Verifiers, testers, and workers",
-	architect: "Architect",
-};
-
-const PROPOSAL_ID_PATTERN = /proposalId="([^"]+)"/u;
-
-function defaultTierForVendor(vendor: SubscriptionVendor): string {
-	return vendor === "codex" ? "plus" : "pro";
-}
-
-function hasClassifiableModels(models: ReadonlyArray<string> | undefined, vendor: SubscriptionVendor): boolean {
-	return Boolean(models?.some((id) => classifyModelId(id, vendor) !== null));
-}
-
-function primaryRoleInput(
-	answers: Answers,
-	descriptor: ConnectionDescriptor,
-	runtime: RuntimeDescriptor,
-	vendor: SubscriptionVendor,
-): SubscriptionConnectionInput {
-	const base: SubscriptionConnectionInput = {
-		connectionId: descriptor.id,
-		vendor,
-		runtimeId: runtime.id,
-		chatEligible: isOrchestratorEligibleRuntime(runtime),
+function onboardingStatusFor(answers: Answers, descriptor: ConnectionDescriptor): RouteStatusSnapshot | null {
+	const models = answers.inventory?.models ?? answers.probe?.models;
+	if (!models || models.length === 0) return null;
+	return {
+		connection: descriptor,
+		available: true,
+		health: { status: "healthy" },
+		probeModelCapabilities: answers.probe?.modelCapabilities ?? null,
+		...(answers.probe?.modelEndpoints ? { discoveredModelEndpoints: answers.probe.modelEndpoints } : {}),
+		discoveredModels: models,
+		discoveredModelStates: answers.probe?.modelStates ?? null,
 	};
-	if (answers.chooseModel === true && answers.model) {
-		const pickedFamily = classifyModelId(answers.model, vendor)?.family;
-		if (pickedFamily !== undefined) base.preferredFamily = pickedFamily;
-	}
-	const inventory = answers.inventory;
-	const liveInventory =
-		inventory !== undefined &&
-		(inventory.source === "probe" || inventory.source === "cache") &&
-		inventory.models.length > 0;
-	if (vendor === "copilot") {
-		if (liveInventory) return { ...base, reportedModels: inventory.models };
-		const snapshot = readConnectionModelSnapshot(descriptor)?.models;
-		if (snapshot && snapshot.length > 0) return { ...base, reportedModels: snapshot };
-		return { ...base, tier: defaultTierForVendor(vendor) };
-	}
-	if (liveInventory && hasClassifiableModels(inventory.models, vendor)) {
-		return { ...base, reportedModels: inventory.models };
-	}
-	if (answers.detectedTier !== undefined) {
-		return { ...base, tier: answers.detectedTier };
-	}
-	const snapshot = readConnectionModelSnapshot(descriptor)?.models;
-	if (snapshot && hasClassifiableModels(snapshot, vendor)) {
-		return { ...base, reportedModels: snapshot };
-	}
-	return { ...base, tier: defaultTierForVendor(vendor) };
 }
 
-function connectedOtherSubscriptions(
-	primaryId: string,
-	inspectComponent: typeof inspectRuntimeComponent = inspectRuntimeComponent,
-): SubscriptionConnectionInput[] {
-	const saved = readSettings();
-	const registry = getRuntimeRegistry();
-	const auth = openAuthStorage();
-	const others: SubscriptionConnectionInput[] = [];
-	for (const connection of saved.connections) {
-		if (connection.id === primaryId) continue;
-		const vendor = subscriptionVendorForRuntime(connection.runtime);
-		if (vendor === null) continue;
-		const runtime = registry.get(connection.runtime);
-		if (!runtime) continue;
-		const component = runtimeComponentForRuntime(connection.runtime);
-		if (component !== null && inspectComponent(component).state !== "installed") continue;
-		if (
-			connectionRequiresAuth(connection, runtime) &&
-			!auth.statusForConnection(resolveAuthConnection(connection, runtime), { includeFallback: false }).available
-		) {
-			continue;
-		}
-		const snapshot = readConnectionModelSnapshot(connection)?.models ?? connection.wireModels;
-		const useReported =
-			vendor === "copilot"
-				? Boolean(snapshot && snapshot.length > 0)
-				: Boolean(snapshot && hasClassifiableModels(snapshot, vendor));
-		others.push({
-			connectionId: connection.id,
-			vendor,
-			runtimeId: connection.runtime,
-			chatEligible: isOrchestratorEligibleRuntime(runtime),
-			...(useReported && snapshot ? { reportedModels: snapshot } : { tier: defaultTierForVendor(vendor) }),
-		});
+function formatPlanLines(
+	main: RouteTarget | null,
+	routes: Readonly<Record<string, { to: ReadonlyArray<RouteTarget | "main"> }>>,
+	reasons: Readonly<Record<string, string>>,
+	unrouted: ReadonlyArray<{ readonly role: string; readonly reason: string }>,
+): string[] {
+	const lines: string[] = [];
+	if (main !== null) lines.push(`  main -> ${formatRouteTarget(main)} (saved)`);
+	for (const [role, entry] of Object.entries(routes)) {
+		const first = entry.to[0];
+		if (!first) continue;
+		const targetText = first === "main" ? "main" : formatRouteTarget(first);
+		const reason = reasons[role];
+		lines.push(`  ${role} -> ${targetText}${reason ? ` (${reason})` : ""}`);
 	}
-	return others;
-}
-
-/** A route onboarding does not write: Antigravity serves only part of its role's agents, which the operator pins. */
-function boundAgentsNote(vendor: SubscriptionVendor): string {
-	return servesFleetWorkersOnly(vendor) ? " (not written: workspace-edit agents only; pin them with agents)" : "";
-}
-
-function formatRoleLine(plan: SubscriptionRoleMap, role: PanCodeRoleDefinition): string {
-	const label = ROLE_LABELS[role.id];
-	const entry = plan.roles[role.id];
-	switch (entry.resolution) {
-		case "exact":
-			return `${label}: ${entry.assigned.connectionId}/${entry.assigned.modelId}${boundAgentsNote(entry.assigned.vendor)}`;
-		case "same-family-fallback":
-			return `${label}: ${entry.assigned.connectionId}/${entry.assigned.modelId}${boundAgentsNote(entry.assigned.vendor)} (same-family fallback from ${entry.desiredClass})`;
-		case "cross-subscription-proposal":
-			return `${label}: proposed ${entry.proposal.connectionId}/${entry.proposal.modelId}${boundAgentsNote(entry.proposal.vendor)} (${entry.proposal.vendor}, optional)`;
-		case "unassigned":
-			return entry.sameSeatAlternative
-				? `${label}: unassigned (other family available: ${entry.sameSeatAlternative.modelId})`
-				: `${label}: unassigned`;
+	for (const item of unrouted) {
+		if (item.role === "main" && main !== null) continue;
+		lines.push(`  ${item.role}: unrouted (${item.reason})`);
 	}
-}
-
-function formatDiffLine(change: SettingsLeafChange): string {
-	const after = change.after as PresetSettings;
-	const preset = after.use === null ? undefined : after[after.use];
-	if (!isRecord(preset)) return change.preview;
-	const slots = PRESET_SLOTS.flatMap((slot) => (typeof preset[slot] === "string" ? [`${slot} ${preset[slot]}`] : []));
-	return `preset ${after.use} (active): ${slots.join(", ")}`;
-}
-
-type RoleMapAction = "apply" | "apply-proposals" | "skip";
-
-async function previewRoleBatch(
-	tool: ReturnType<typeof createConfigurePancodeTool>,
-	wizard: Wizard,
-	changes: ReadonlyArray<SettingsLeafChange>,
-): Promise<string | null | undefined> {
-	const preview = await tool.run({
-		action: "preview",
-		changes: changes.map((change) => ({ path: change.path, value: change.value })),
-	});
-	if (preview.kind !== "ok") {
-		wizard.presenter.warn(`Could not preview model role assignments: ${preview.message}`);
-		return undefined;
-	}
-	return PROPOSAL_ID_PATTERN.exec(preview.output)?.[1] ?? null;
+	return lines;
 }
 
 /**
- * Resolve model role assignments for a newly chosen subscription connection, preview the batch
- * diff through `configure_pancode`, and apply all changes atomically on one approval. Same-family
- * fallback runs first on the primary seat; cross-subscription suggestions stay optional proposals.
+ * Show the computed default route plan (`planRoutes()`) for any newly added connection (local AI, API key or
+ * subscription). Onboarding writes only `routes.main`; computed defaults stay computed unless the operator pins them.
+ * Metered cross-provider proposals are asked once per `(role, target)`: yes writes to user `routes` through `setRoute`,
+ * no is recorded in the state root so it is not asked again.
  */
 export async function offerRoleMapAssignment(
 	wizard: Wizard,
 	answers: Answers,
 	descriptor: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
-	options: { inspectComponent?: typeof inspectRuntimeComponent } = {},
+	options: { setRouteOptions?: SetRouteOptions; stateDir?: string } = {},
 ): Promise<void> {
-	const vendor = subscriptionVendorForRuntime(runtime.id);
-	if (vendor === null) return;
+	const settings = readSettings();
+	const registry = getRuntimeRegistry();
+	const chatEligible = isOrchestratorEligibleRuntime(runtime);
+	const main: RouteTarget | null =
+		answers.mode === "first" && chatEligible
+			? {
+					connection: descriptor.id,
+					model: answers.model ?? descriptor.defaultModel ?? null,
+					thinkingLevel: answers.thinking ?? null,
+				}
+			: (mainRoute(settings) ??
+				(chatEligible
+					? {
+							connection: descriptor.id,
+							model: answers.model ?? descriptor.defaultModel ?? null,
+							thinkingLevel: null,
+						}
+					: null));
 
-	const primary = primaryRoleInput(answers, descriptor, runtime, vendor);
-	const otherConnections = connectedOtherSubscriptions(descriptor.id, options.inspectComponent);
-	const plan = resolveSubscriptionRoleMap({
-		primary,
-		...(otherConnections.length > 0 ? { otherConnections } : {}),
-	});
-	const diff = buildRoleMapSettingsDiff(plan, readSettings());
-	if (diff.changes.length === 0 && diff.proposals.length === 0) return;
-
-	const tool = createConfigurePancodeTool({ interactive: true, getAutonomy: () => "default" });
-	let primaryProposalId: string | null = null;
-	if (diff.changes.length > 0) {
-		const previewed = await previewRoleBatch(tool, wizard, diff.changes);
-		if (previewed === undefined) return;
-		primaryProposalId = previewed;
-	}
-	if (primaryProposalId === null && diff.proposals.length === 0) return;
-
-	const roleLines = PANCODE_ROLE_DEFINITIONS.map((role) => formatRoleLine(plan, role));
-	const allDiffLines = [
-		...diff.changes.map(formatDiffLine),
-		...diff.proposals.flatMap((entry) => entry.changes).map((change) => `[proposed] ${formatDiffLine(change)}`),
-	];
-	const diffLines = allDiffLines.slice(0, 12);
-	if (allDiffLines.length > 12) diffLines.push(`... ${allDiffLines.length - 12} more changes`);
-	const proposalCount = diff.proposals.length;
-	const choices: Array<{ value: RoleMapAction; label: string; hint?: string }> = [];
-	if (primaryProposalId !== null) {
-		choices.push({
-			value: "apply",
-			label: "Apply role assignments",
-			hint: `${diff.changes.length} settings changes applied in one batch`,
-		});
-	}
-	if (proposalCount > 0) {
-		const proposedRoles = diff.proposals.map((entry) => entry.role).join(", ");
-		choices.push({
-			value: "apply-proposals",
-			label:
-				primaryProposalId !== null ? "Apply with cross-subscription suggestions" : "Apply cross-subscription suggestions",
-			hint: `also assigns ${proposedRoles} from connected subscription`,
-		});
-	}
-	choices.push({
-		value: "skip",
-		label: "Skip for now",
-		hint: "keep the saved default model only",
+	const liveStatus = onboardingStatusFor(answers, descriptor);
+	const plan = planRoutes({
+		settings,
+		main,
+		...(liveStatus !== null ? { statuses: [liveStatus] } : {}),
+		runtimeFor: (id) => registry.get(id),
+		...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
 	});
 
-	const decision = await wizard.select<RoleMapAction>({
-		heading: [
-			"",
-			chalk.bold("Apply model role assignments"),
-			...roleLines,
-			...(diffLines.length > 0 ? ["Settings diff:", ...diffLines] : []),
-			...(proposalCount > 0
-				? ["Cross-subscription suggestions are proposals only and apply only if you select them below."]
-				: []),
-		],
-		choices,
-		initialIndex: 0,
-		railPrefix: wizard.rail,
-		backLabel: "skip",
-		clearOnExit: true,
-		input: wizard.input,
-		output: wizard.output,
-	});
-	if (decision.kind !== "selected" || decision.value === "skip") return;
+	const lines = formatPlanLines(plan.main, plan.table.routes, plan.reasons, plan.unrouted);
+	if (lines.length > 0) {
+		wizard.presenter.note(
+			[
+				"Computed default routes (not written; defaults stay computed unless pinned via `/routes` or `pancode routes set`):",
+				...lines,
+			].join("\n"),
+		);
+	}
 
-	let applyProposalId = primaryProposalId;
-	let appliedCount = diff.changes.length;
-	if (decision.value === "apply-proposals") {
-		const merged = buildRoleMapSettingsDiff(plan, readSettings(), {
-			acceptedProposals: diff.proposals.map((entry) => entry.role),
+	if (plan.pendingProposals.length === 0) return;
+
+	const confirmProposal = async (proposal: RouteProposal): Promise<boolean> => {
+		const targetText = formatRouteTarget(proposal.target);
+		const decision = await wizard.select<"yes" | "no">({
+			heading: [
+				"",
+				chalk.bold(`Metered route suggestion for ${proposal.role}`),
+				`  ${proposal.role} -> ${targetText}`,
+				`  ${proposal.reason}`,
+				"  Metered providers are never enabled automatically. Saying no remembers your choice.",
+			],
+			choices: [
+				{ value: "yes", label: `Pin ${proposal.role} to ${targetText}`, hint: "writes user routes" },
+				{ value: "no", label: "No, keep computed default", hint: "do not ask again for this pair" },
+			],
+			initialIndex: 1,
+			railPrefix: wizard.rail,
+			backLabel: "skip",
+			clearOnExit: true,
+			input: wizard.input,
+			output: wizard.output,
 		});
-		if (merged.changes.length === 0) return;
-		const mergedProposalId = await previewRoleBatch(tool, wizard, merged.changes);
-		if (mergedProposalId === undefined) return;
-		applyProposalId = mergedProposalId;
-		appliedCount = merged.changes.length;
-	}
-	if (applyProposalId === null) return;
+		return decision.kind === "selected" && decision.value === "yes";
+	};
 
-	const applied = await tool.run({ action: "apply", proposalId: applyProposalId });
-	if (applied.kind !== "ok") {
-		wizard.presenter.warn(`Could not apply model role assignments: ${applied.message}`);
-		return;
+	try {
+		const outcome = await resolveMeteredProposals(plan.pendingProposals, {
+			attended: true,
+			confirm: confirmProposal,
+			...(options.setRouteOptions !== undefined ? { setRouteOptions: options.setRouteOptions } : {}),
+			...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
+		});
+		if (outcome.applied.length > 0) {
+			const summary = outcome.applied.map((item) => `${item.role}=${formatRouteTarget(item.target)}`).join(", ");
+			wizard.presenter.completedStep(`pinned metered route suggestions (${summary})`);
+			wizard.answer("Routes", summary);
+		}
+	} catch (error) {
+		wizard.presenter.warn(
+			`Could not save metered route suggestion: ${error instanceof Error ? error.message : String(error)}`,
+		);
 	}
-	wizard.presenter.completedStep(`applied model role assignments (${appliedCount} settings changes in one batch)`);
-	wizard.answer("Roles", `${appliedCount} settings updated for ${descriptor.id}`);
 }

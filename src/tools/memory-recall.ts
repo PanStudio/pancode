@@ -16,6 +16,16 @@ export interface MemoryRecallDeps {
 	/** Off means off: a recalled record would enter the next request and the ledger as a tool result. */
 	enabled?: () => boolean;
 	onRecall?: (ids: readonly string[]) => void;
+	observations?: (
+		query: string,
+		remaining: { entries: number; tokens: number },
+	) => readonly {
+		source: "observation";
+		sessionId: string;
+		ref: string;
+		text: string;
+		score: number;
+	}[];
 	/** The live session task bank; null when the session has none. */
 	bank: () => TaskMemorySnapshot | null;
 	/** The durable store as read now. A throw reports as a tool error. */
@@ -63,7 +73,20 @@ export function createMemoryRecallTool(deps: MemoryRecallDeps): ToolSpec {
 				} catch {
 					/* Diagnostics never change recall results. */
 				}
-				return { kind: "ok", output: renderMemoryRecall(hits), details: { hits } };
+				const primary = hits.length ? renderMemoryRecall(hits) : "";
+				const effectiveLimit =
+					limit !== undefined && Number.isFinite(limit)
+						? Math.min(MEMORY_RECALL_MAX_LIMIT, Math.max(1, Math.floor(limit)))
+						: MEMORY_RECALL_DEFAULT_LIMIT;
+				const entries = effectiveLimit - hits.length;
+				const tokens = 256 - Math.ceil(primary.length / 4);
+				const observations = entries > 0 && tokens > 0 ? (deps.observations?.(query, { entries, tokens }) ?? []) : [];
+				if (!observations.length) return { kind: "ok", output: primary || renderMemoryRecall([]), details: { hits } };
+				return {
+					kind: "ok",
+					output: [primary, ...observations.map((hit) => hit.text)].filter(Boolean).join("\n"),
+					details: { hits: [...hits, ...observations] },
+				};
 			} catch (err) {
 				return { kind: "error", message: `memory_recall: ${err instanceof Error ? err.message : String(err)}` };
 			}

@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The System One instance a composition root builds once: settings in, routes
- * resolved per ask, engines memoized, every ask through the runner.
- *
- * Which routes exist is fixed at startup, because `use` also decides whether the tool
- * registers at all. What each named route means is resolved from live settings on each
- * ask, so an edited engine applies to the next question and is rebuilt only when its own
- * configuration changed. A route the settings stop naming is dropped at once: never use
- * a route nobody names.
+ * The System One instance a composition root builds once: settings in, role `decide` (or `triage` for typed steering
+ * triage) resolved per ask through `resolveSideRoute`, engines memoized, every ask through the runner.
  */
 
 import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
+import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import type { ProvidersContract } from "../providers/contract.js";
 import {
 	backgroundMemoryAdmissionLimit,
@@ -28,7 +23,7 @@ import { ENGINE_KINDS } from "./engine-kinds.js";
 import type { EngineHost } from "./engines/shared.js";
 import type { DecisionFlowCheck, RunnerRoute } from "./runner.js";
 import { createRunner } from "./runner.js";
-import { effectiveSystemOne, resolveChoice, routeNames } from "./selection.js";
+import { type ResolvedDecideEngine, resolveDecideRoutes, type SystemOneRole } from "./selection.js";
 import type {
 	AskOptions,
 	DecisionEngine,
@@ -41,7 +36,7 @@ import type {
 
 interface SystemOneDeps {
 	settings: () => Readonly<PancodeSettings>;
-	providers: Pick<ProvidersContract, "getConnection" | "getRuntime"> & Partial<Pick<ProvidersContract, "auth">>;
+	providers: Pick<ProvidersContract, "getConnection" | "getRuntime"> & Partial<Pick<ProvidersContract, "auth" | "list">>;
 	credentialsPresent: () => ReadonlySet<string>;
 	oneShot?: OneShotPort;
 	admitLlmRequest?: LlmRequestAdmission;
@@ -58,6 +53,7 @@ interface Usable {
 	readonly cfg: PancodeSettings["systemOne"]["engines"][string];
 	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
+	readonly routeOrigin: CallRouteOrigin;
 }
 
 const CREDENTIAL_CHECK_MS = 5_000;
@@ -83,14 +79,7 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 		...(deps.flowCheck ? { flowCheck: deps.flowCheck } : {}),
 		slotsFull: (destination) => slotsFullOn(deps.providers, destination),
 	});
-	let startupRoutes: ReadonlyArray<string> | null = null;
-	/** The routes fixed at startup that the settings still name, in startup order. */
-	function namedRoutes(settings: Readonly<PancodeSettings>): ReadonlyArray<string> {
-		const live = routeNames(settings.systemOne.use);
-		startupRoutes ??= live;
-		return startupRoutes.filter((name) => live.includes(name));
-	}
-	// One engine per configured name, replaced when its configuration digest moves.
+	// One engine per resolved target name, replaced when its configuration or route origin moves.
 	const engines = new Map<string, { digest: string; engine: DecisionEngine }>();
 
 	let credentialCheck: { at: number; present: ReadonlySet<string> } | null = null;
@@ -106,30 +95,22 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 		return credentialCheck.present.has(required) ? null : `${required} is not set, so nothing is sent`;
 	}
 
-	function usableRoute(
-		settings: Readonly<PancodeSettings>,
-		name: string,
-	): { usable: Usable } | { problem: string; cfg?: Usable["cfg"] } {
-		const resolved = resolveChoice(settings, name);
-		if (resolved.kind === "unavailable") return { problem: resolved.problem };
-		if (resolved.kind !== "engine") return { problem: `'${name}' is not a route` };
-		const cfg = resolved.engine;
-		const effective = effectiveSystemOne(settings, [name]);
-		const connection =
-			deps.providers.getConnection(cfg.connection) ?? effective.connections.find((entry) => entry.id === cfg.connection);
-		if (!connection) return { problem: `connection '${cfg.connection}' is not configured`, cfg };
+	function usableEngine(resolved: ResolvedDecideEngine): { usable: Usable } | { problem: string; cfg: Usable["cfg"] } {
+		const { name, engine: cfg, connection, origin } = resolved;
 		const runtime = deps.providers.getRuntime(connection.runtime);
 		if (!runtime) return { problem: `runtime '${connection.runtime}' is not registered`, cfg };
 		const problem = ENGINE_KINDS[cfg.kind].problem(
 			{ name, cfg, connection, runtime, ...(deps.oneShot !== undefined ? { oneShot: deps.oneShot } : {}) },
 			missingKey,
 		);
-		return problem !== null ? { problem, cfg } : { usable: { name, cfg, connection, runtime } };
+		return problem !== null ? { problem, cfg } : { usable: { name, cfg, connection, runtime, routeOrigin: origin } };
 	}
 
 	function digestOf(usable: Usable): string {
-		const { name, cfg, connection, runtime } = usable;
-		return sha256Hex(JSON.stringify({ name, cfg, connection, runtime: runtime.id, port: deps.oneShot !== undefined }));
+		const { name, cfg, connection, runtime, routeOrigin } = usable;
+		return sha256Hex(
+			JSON.stringify({ name, cfg, connection, runtime: runtime.id, routeOrigin, port: deps.oneShot !== undefined }),
+		);
 	}
 
 	function engineFor(usable: Usable): { digest: string; engine: DecisionEngine } {
@@ -146,19 +127,24 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 		return built;
 	}
 
-	function usableRoutes(): { routes: RunnerRoute[]; problems: string[] } {
+	function usableRoutes(role: SystemOneRole, announce: boolean): { routes: RunnerRoute[]; problems: string[] } {
 		const settings = deps.settings();
+		const resolved = resolveDecideRoutes(settings, deps.providers, role, { announce });
 		const routes: RunnerRoute[] = [];
 		const problems: string[] = [];
-		for (const name of namedRoutes(settings)) {
-			const route = usableRoute(settings, name);
+		if (resolved.resolution.status !== "routed") {
+			problems.push(resolved.resolution.explanation[0] ?? `role '${role}' has no route`);
+			return { routes, problems };
+		}
+		for (const item of resolved.engines) {
+			const route = usableEngine(item);
 			if ("problem" in route) {
 				problems.push(route.problem);
 				continue;
 			}
 			const built = engineFor(route.usable);
 			routes.push({
-				name,
+				name: item.name,
 				engine: built.engine,
 				digest: built.digest,
 				timeoutMs: ENGINE_KINDS[route.usable.cfg.kind].routeTimeoutMs,
@@ -168,17 +154,19 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 	}
 
 	return {
-		bound(): boolean {
+		bound(role: SystemOneRole = "decide"): boolean {
 			try {
 				const settings = deps.settings();
-				return namedRoutes(settings).some((name) => "usable" in usableRoute(settings, name));
+				const resolved = resolveDecideRoutes(settings, deps.providers, role, { announce: false });
+				return resolved.engines.some((item) => "usable" in usableEngine(item));
 			} catch {
 				return false;
 			}
 		},
 		async ask<O, V>(point: DecisionPoint<O, V>, object: O, options: AskOptions = {}): Promise<Verdict<V> | null> {
 			try {
-				const { routes, problems } = usableRoutes();
+				const role: SystemOneRole = options.role ?? "decide";
+				const { routes, problems } = usableRoutes(role, true);
 				if (routes.length === 0) {
 					options.onFailure?.(problems[0] ?? "System One has no route");
 					return null;
@@ -194,23 +182,24 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 				return null;
 			}
 		},
-		routes(): ReadonlyArray<RouteInfo> {
+		routes(role: SystemOneRole = "decide"): ReadonlyArray<RouteInfo> {
 			const settings = deps.settings();
-			return namedRoutes(settings).map((name): RouteInfo => {
+			const resolved = resolveDecideRoutes(settings, deps.providers, role, { announce: false });
+			return resolved.engines.map((item): RouteInfo => {
 				try {
-					const route = usableRoute(settings, name);
+					const route = usableEngine(item);
 					if ("problem" in route) {
 						return {
-							name,
+							name: item.name,
 							problem: route.problem,
-							...(route.cfg !== undefined
-								? { kind: route.cfg.kind, connection: route.cfg.connection, model: route.cfg.model ?? null }
-								: {}),
+							kind: route.cfg.kind,
+							connection: route.cfg.connection,
+							model: route.cfg.model ?? null,
 						};
 					}
 					const { engine } = engineFor(route.usable);
 					return {
-						name,
+						name: item.name,
 						kind: engine.kind,
 						profile: engine.profile,
 						connection: route.usable.cfg.connection,
@@ -219,7 +208,7 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 						windowCounts: engine.capabilities.windowCounts,
 					};
 				} catch (err) {
-					return { name, problem: err instanceof Error ? err.message : String(err) };
+					return { name: item.name, problem: err instanceof Error ? err.message : String(err) };
 				}
 			});
 		},

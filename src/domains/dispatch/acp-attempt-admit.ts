@@ -25,7 +25,7 @@ import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchReq
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { assertAcpWorkerIsolationAdmitted } from "./model-route-binding.js";
-import type { RouteDecisionV1 } from "./route-decision.js";
+import type { RouteResolutionSummary } from "./route-decision.js";
 import { createRunCallUsage } from "./run-call-usage.js";
 import { openRunTelemetry, type RunTelemetryJournal } from "./run-telemetry.js";
 import type { RunPhaseMarks } from "./types.js";
@@ -37,7 +37,7 @@ export async function admitAcpDelegation(
 	req: DispatchRequest,
 	settings: EffectiveSettings,
 	timing: RunPhaseMarks,
-	routeDecision: RouteDecisionV1,
+	routeResolution: RouteResolutionSummary,
 	probeClaims: ProbeClaim[],
 	observer?: DispatchAdmissionObserver,
 	hostRun?: DispatchPreparationOptions["hostRun"],
@@ -212,7 +212,7 @@ export async function admitAcpDelegation(
 	};
 	delegation.req = req;
 	delegation.timing = timing;
-	delegation.routeDecision = routeDecision;
+	delegation.routeResolution = routeResolution;
 	delegation.observer = observer;
 	delegation.hostRun = hostRun;
 	delegation.runJournal = runJournal;

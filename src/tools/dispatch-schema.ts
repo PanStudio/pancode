@@ -5,9 +5,7 @@ import type { TSchema } from "typebox";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type { FleetSettings } from "../core/defaults.js";
-import { ROUTING_POSTURES } from "../core/telemetry/run-vocabulary.js";
 import { isRecord } from "../core/type-guards.js";
-import { THINKING_LEVELS } from "../core/views/thinking-levels.js";
 import { RESULT_SUMMARY_MAX_BYTES_CEILING } from "../domains/agents/result-contract-allowance.js";
 import { WORKER_CONTEXT_SPLICE_TOKENS } from "../domains/context/worker/contract.js";
 import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
@@ -31,26 +29,21 @@ export interface DispatchSchemaComposition {
 	council: boolean;
 	/** `candidates`, `judge`, `apply_winner`: distinct executions may share one fleet route. */
 	compete: boolean;
-	/** `routing.posture`, `minimumQuality`, `locality`, `failover`: they act only once adaptive routing is activated. */
-	adaptiveRouting: boolean;
 }
 
 export const FULL_DISPATCH_SCHEMA_COMPOSITION: DispatchSchemaComposition = Object.freeze({
 	council: true,
 	compete: true,
-	adaptiveRouting: true,
 });
 
-type FleetShape = Pick<FleetSettings, "rosters" | "adaptiveRouting">;
+type FleetShape = Pick<FleetSettings, "rosters">;
 
 export function dispatchSchemaCompositionFor(fleet: FleetShape): DispatchSchemaComposition {
-	const routing = fleet.adaptiveRouting;
 	return {
 		council: Object.keys(fleet.rosters).length > 0,
 		// The runner isolates candidate executions and dispatches a separate judge;
 		// route diversity is not required. Normal admission still validates routes.
 		compete: true,
-		adaptiveRouting: routing.roles.length > 0 || routing.postures.length > 0 || routing.agentRoles.length > 0,
 	};
 }
 
@@ -74,6 +67,9 @@ export const COORDINATOR_DISPATCH_ARGUMENTS = {
 	},
 };
 
+const RouteTargetSchema = Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })]);
+const HostTargetSchema = Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })]);
+
 /** Ordinary delegation on the permanent surface. Advanced composition is described on demand. */
 export function coordinatorDispatchParameters() {
 	const intent = Type.Object({
@@ -86,15 +82,14 @@ export function coordinatorDispatchParameters() {
 		verification: Type.Optional(DispatchVerificationSchema),
 	});
 	return Type.Object({
-		host: Type.Optional(Type.String()),
-		connection: Type.Optional(Type.String()),
-		model: Type.Optional(Type.String()),
-		list: Type.Optional(Type.Boolean({ description: "List worker recipes and their tools." })),
+		host: Type.Optional(HostTargetSchema),
+		route: Type.Optional(RouteTargetSchema),
+		list: Type.Optional(Type.Boolean({ description: "List worker recipes and tools." })),
 		agent: Type.Optional(Type.String({ description: "Recipe id from list." })),
 		task: Type.Optional(
 			Type.String({
 				description:
-					"One self-contained assignment with outcome and constraints, never the operator's words; omit with list, tasks, or playbook. A checker runs task lines `check: <command>`.",
+					"Self-contained assignment (outcome & constraints), not operator text; omit with list/tasks/playbook. Checker runs `check: <cmd>` lines.",
 			}),
 		),
 		intent: Type.Optional(intent),
@@ -102,7 +97,7 @@ export function coordinatorDispatchParameters() {
 		// `context` stays off too, but a model cannot ask for a field it never saw, so a fork worker ran isolated (FL-5).
 		// The tool description leaves briefing to this line, and detach to its own sentence, to stay in the byte budget.
 		briefing: Type.Optional(
-			Type.String({ description: "Parent evidence; history (context fork or splice): gateway describe dispatch." }),
+			Type.String({ description: "Parent evidence; fork/splice history: gateway describe dispatch." }),
 		),
 		// A plain string: this schema is checked before the canonical one, so an
 		// enum here would refuse the compete and council modes describe teaches.
@@ -110,14 +105,12 @@ export function coordinatorDispatchParameters() {
 		mode: Type.Optional(
 			Type.String({
 				description:
-					"parallel: independent tasks; sequential: ordered tasks; pipeline: tasks consuming the previous result. compete, council, review, select, envelope and team: gateway describe dispatch.",
+					"parallel|sequential|pipeline; compete, council, review, select, envelope, team: gateway describe dispatch.",
 			}),
 		),
 		// false is accepted as omitted: a model told "expected true" spent a round on it (bt-23).
 		worktree: Type.Optional(Type.Boolean()),
-		apply: Type.Optional(
-			StringEnum(["merge", "preserve"], { description: "With worktree: merge (default) or keep the branch." }),
-		),
+		apply: Type.Optional(StringEnum(["merge", "preserve"], { description: "worktree: merge (default) or preserve." })),
 		detach: Type.Optional(Type.Boolean()),
 		// Last for the same reason: a batch stays reachable after any option a model opens with.
 		tasks: Type.Optional(
@@ -125,7 +118,8 @@ export function coordinatorDispatchParameters() {
 				Type.Union([
 					Type.String(),
 					Type.Object({
-						host: Type.Optional(Type.String()),
+						host: Type.Optional(HostTargetSchema),
+						route: Type.Optional(RouteTargetSchema),
 						agent: Type.Optional(Type.String()),
 						task: Type.String(),
 						briefing: Type.Optional(Type.String()),
@@ -140,9 +134,7 @@ export function coordinatorDispatchParameters() {
 const CouncilMemberSchema = Type.Object(
 	{
 		label: Type.Optional(Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$" })),
-		connection: Type.Optional(Type.String()),
-		model: Type.Optional(Type.String()),
-		thinking: Type.Optional(StringEnum(THINKING_LEVELS)),
+		route: Type.Optional(RouteTargetSchema),
 		agent: Type.Optional(Type.String({ description: "Agent this member runs as; defaults to the call's agent." })),
 	},
 	{ additionalProperties: false },
@@ -320,9 +312,16 @@ function judgeSchema(composition: DispatchSchemaComposition) {
 							: "Judge recipe id (default: oracle, or researcher if oracle is seated).",
 				}),
 			),
-			model: Type.Optional(Type.String()),
-			connection: Type.Optional(Type.String()),
-			host: Type.Optional(Type.String({ description: "Fleet host pin for the judge." })),
+			route: Type.Optional(
+				Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
+					description: "Route target or fallback list (`connection[/model][:thinking]`, `main`, or `off`).",
+				}),
+			),
+			host: Type.Optional(
+				Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
+					description: "Fleet host id or fallback list for the judge.",
+				}),
+			),
 		},
 		{
 			description: both
@@ -433,9 +432,16 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 							}),
 						),
 						budget: Type.Optional(DispatchBudgetSchema),
-						connection: Type.Optional(Type.String()),
-						model: Type.Optional(Type.String()),
-						host: Type.Optional(Type.String({ description: "Fleet host pin: local or a fleet.hosts id." })),
+						route: Type.Optional(
+							Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
+								description: "Route target or fallback list (`connection[/model][:thinking]`, `main`, or `off`).",
+							}),
+						),
+						host: Type.Optional(
+							Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
+								description: "Fleet host id or fallback list: local or fleet.hosts ids.",
+							}),
+						),
 						worktree: Type.Optional(
 							Type.Boolean({ description: "true runs this writer in an isolated git worktree; false works in place." }),
 						),
@@ -463,7 +469,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 							minItems: 2,
 							maxItems: 5,
 							description:
-								"Explicit council members, 2 to 5; set per-member connection/model for model diversity when multiple recipes share one preset slot.",
+								"Explicit council members, 2 to 5; set per-member route for model diversity when multiple recipes share one route.",
 						}),
 					),
 					synthesis: Type.Optional(StringEnum(["none", "judge", "vote"] as const, { description: "Council synthesis." })),
@@ -541,9 +547,16 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 						max_cycles: Type.Optional(
 							Type.Number({ description: "Review/revise cycles before an operator decision (default 2, max 4)." }),
 						),
-						host: Type.Optional(Type.String({ description: "Fleet host pin for the reviewer." })),
-						model: Type.Optional(Type.String({ description: "Model for the reviewer." })),
-						connection: Type.Optional(Type.String({ description: "Connection for the reviewer." })),
+						host: Type.Optional(
+							Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
+								description: "Fleet host id or fallback list for the reviewer.",
+							}),
+						),
+						route: Type.Optional(
+							Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
+								description: "Route target or fallback list for the reviewer.",
+							}),
+						),
 					}),
 				],
 				{
@@ -558,9 +571,17 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 						Type.Union(
 							[
 								Type.Number(),
-								Type.Array(Type.Object({ connection: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
+								Type.Array(
+									Type.Union([
+										Type.String(),
+										Type.Object({
+											route: Type.Optional(RouteTargetSchema),
+											host: Type.Optional(HostTargetSchema),
+										}),
+									]),
+								),
 							],
-							{ description: "Compete candidates, 2 to 4 (default 2), or one {connection, model} each." },
+							{ description: "Compete candidates, 2 to 4 (default 2), or one route target / {route, host} each." },
 						),
 					),
 					team: Type.Optional(
@@ -617,37 +638,29 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		persona: Type.Optional(Type.String({ description: "Default persona for the batch, max 8000 chars." })),
 		tool_profile: Type.Optional(StringEnum(TOOL_PROFILE_NAMES, { description: "Default worker tool profile." })),
 		budget: Type.Optional(DispatchBudgetSchema),
-		connection: Type.Optional(
-			Type.String({
-				description: "Connection ID; configured external CLI selects headless mode.",
+		route: Type.Optional(
+			Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
+				description: "Route target or fallback list (`connection[/model][:thinking]`, `main`, or `off`).",
 			}),
 		),
-		model: Type.Optional(Type.String({ description: "Default model override." })),
-		host: Type.Optional(Type.String({ description: "Default fleet host pin (omit for automatic placement)." })),
+		host: Type.Optional(
+			Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
+				description: "Default fleet host id or fallback list (omit for automatic placement).",
+			}),
+		),
 		routing: Type.Optional(
 			Type.Object(
 				{
-					...(composition.adaptiveRouting ? { posture: Type.Optional(StringEnum(ROUTING_POSTURES)) } : {}),
 					maxCostUsd: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
 					deadlineMs: Type.Optional(Type.Integer({ exclusiveMinimum: 0 })),
-					...(composition.adaptiveRouting ? { minimumQuality: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })) } : {}),
 					requiredCapabilities: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
-					...(composition.adaptiveRouting
-						? {
-								locality: Type.Optional(StringEnum(["local-only", "prefer-local", "any"] as const)),
-								failover: Type.Optional(StringEnum(["none", "approved"] as const)),
-							}
-						: {}),
 				},
 				{
 					additionalProperties: false,
-					description: composition.adaptiveRouting
-						? "Advisory posture and hard routing bounds; exact connection, model, and host pins stay manual."
-						: "Hard routing bounds: cost ceiling, deadline, and required model capabilities.",
+					description: "Hard routing bounds: cost ceiling, deadline, and required model capabilities.",
 				},
 			),
 		),
-		thinking_level: Type.Optional(StringEnum(THINKING_LEVELS)),
 		cwd: Type.Optional(Type.String({ description: "Default worker working directory." })),
 		timeout_ms: Type.Optional(Type.Number({ description: "Abort the dispatch after this many ms." })),
 		max_output_bytes: Type.Optional(

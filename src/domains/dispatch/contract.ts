@@ -35,11 +35,10 @@ import type { LedgerAssignment } from "./ledger-assignment.js";
 import type { LiveCollectiveRegistry } from "./live-collectives.js";
 import type { DispatchOwner } from "./ownership.js";
 import type { DispatchReservationRecord, ReservationTopology } from "./reservation-store.js";
-import type { ApprovedAssignmentRoute } from "./route-approval.js";
-import type { RouteDecisionV1 } from "./route-decision.js";
+import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RouteCandidateForecast } from "./route-policy.js";
 import type { DispatchRequestOrigin, RunEnvelope, RunHostIdentity, RunLineage, RunResult, RunStatus } from "./types.js";
-import type { DispatchFailoverCandidate, JobSpec } from "./validation.js";
+import type { JobSpec } from "./validation.js";
 import type { WorkerApprovalWindowView } from "./worker-approval-window.js";
 import type { WriteBoundaryAttribution } from "./write-boundary.js";
 
@@ -189,10 +188,8 @@ export interface DispatchRequest extends JobSpec {
 	systemPrompt?: string;
 	/** Trusted side-store lease reference; never serialized into a worker spec or receipt. */
 	reservation?: { ownerId: string; memberId: string };
-	/** Registry-authenticated active approval; never accepted from model JSON. */
-	routeApproval?: ApprovedAssignmentRoute;
-	/** Resolver-authored active decision for this approved recovery attempt. */
-	routeAttemptDecision?: ApprovedAssignmentRoute["decision"];
+	/** Host-derived resolution summary preserved across plan pinning and retries; never model-authored. */
+	routeResolution?: RouteResolutionSummary;
 	/**
 	 * The peers collective this run's attempts sit in, and its task there; absent, the ledger tool is stripped from the
 	 * run. Each attempt takes its own seat on admission.
@@ -362,8 +359,8 @@ export interface DispatchPlanTaskResolution {
 	costUpperBoundUsd: number;
 	/** False when the numeric estimate is only the unknown-pricing admission sentinel. */
 	costUpperBoundKnown: boolean;
-	/** Required plan projection: null means this task remains shadow/fixed. */
-	routeApproval: ApprovedAssignmentRoute | null;
+	/** Resolved route summary carried to the plan card and sealed into `route.decided` / `run.settled`. */
+	routeResolution: RouteResolutionSummary;
 	/** Admission parts only the run can settle, named on the plan card instead of passing silently. */
 	checkedAtRun?: ReadonlyArray<string>;
 	/**
@@ -376,8 +373,12 @@ export interface DispatchPlanTaskResolution {
 	 * workspace.
 	 */
 	writes?: string;
-	/** Which setting chose this route (`fleet default`, a preset slot, a connection named in the call). */
+	/** First `explainRoute` line naming the route and where it came from. */
 	route?: string;
+	/** `<scope>:<key>` origin of the winning route (for example `user:agents`). */
+	routeFrom?: string;
+	/** Targets skipped during route resolution before the winning target was taken. */
+	routeSkipped?: ReadonlyArray<{ target: string; reason: string }>;
 	/** One line per capability the run's envelope withheld, with why and what would keep it (M7). */
 	withheld?: ReadonlyArray<string>;
 	/**
@@ -401,7 +402,6 @@ export interface DispatchDerivedGrants {
 
 export interface DispatchAgentPlanResolution {
 	resolution: DispatchPlanTaskResolution;
-	decision: RouteDecisionV1;
 	agentSpec: AgentSpec;
 }
 
@@ -601,13 +601,8 @@ export interface DispatchContract {
 	 * observe.
 	 */
 	derivedGrants?(req: DispatchRequest): DispatchDerivedGrants | null;
-	/** One shared joint-resolver proposal for a typed Scout successor; never a second agent selector. */
+	/** Deterministic Scout successor selection resolved through the shared route table. */
 	planAgentSelection(input: DispatchAgentPlanInput): DispatchAgentPlanResolution;
-	/**
-	 * The resolved route, then eligible alternates; plan approval seals the list so failover stays inside what the
-	 * operator saw.
-	 */
-	routeCandidates?(req: DispatchRequest): ReadonlyArray<DispatchFailoverCandidate>;
 	/** Live open collectives driven by `executePlan`, for R3 safe-point graph edits. */
 	readonly collectives?: LiveCollectiveRegistry;
 	/** Durable transactional reservations prepared before a plan can be approved. */

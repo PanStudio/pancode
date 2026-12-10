@@ -554,12 +554,6 @@ export class Supervisor {
 		return projected(schema, raw, "upstream_acp", "PanCode returned an invalid control response.");
 	}
 	settings(id: string, patch?: SafeSettingsPatch) {
-		if (patch)
-			for (const key of ["chat.connection", "chat.model"] as const) {
-				const value = patch[key];
-				if (value && Buffer.byteLength(value) > (key === "chat.connection" ? 128 : 256))
-					throw new AppProblem("validation", "Setting exceeds its UTF-8 byte limit.");
-			}
 		return this.projected(
 			id,
 			patch ? ACP_SETTINGS_PATCH_SAFE_METHOD : ACP_SETTINGS_GET_SAFE_METHOD,

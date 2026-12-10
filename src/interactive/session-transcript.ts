@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
+import { mainRoute } from "../core/route-layers.js";
 import { collectSessionEntries } from "../domains/session/compaction/session-entries.js";
 import type { SessionContract, SessionEntry } from "../domains/session/index.js";
 import { openSession, sessionPaths } from "../engine/session.js";
@@ -12,7 +13,7 @@ import {
 
 type SessionOwner = Pick<SessionContract, "create" | "current" | "readEntries">;
 type SessionChat = Pick<ChatLoop, "resetForSession">;
-type RoutingSettings = Pick<PancodeSettings, "chat">;
+type RoutingSettings = Pick<PancodeSettings, "connections" | "routes" | "routeSets">;
 
 export interface SessionTranscriptDeps {
 	session?: SessionOwner;
@@ -232,8 +233,9 @@ export function createSessionTranscript(deps: SessionTranscriptDeps): SessionTra
 		const input: { cwd: string; connection?: string; model?: string } = {
 			cwd: deps.getCwd?.() ?? process.cwd(),
 		};
-		if (settings?.chat.connection) input.connection = settings.chat.connection;
-		if (settings?.chat.model) input.model = settings.chat.model;
+		const main = settings ? mainRoute(settings) : null;
+		if (main?.connection) input.connection = main.connection;
+		if (main?.model) input.model = main.model;
 		deps.session.create(input);
 	};
 

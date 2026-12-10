@@ -19,10 +19,10 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CLAUDE_AUTH_ENV } from "../../../core/claude-environment.js";
 import type { PancodeSettings } from "../../../core/config.js";
-import { PRESET_SLOTS, type PresetBody, parseSlotRoute, presetNames } from "../../../core/presets.js";
+import { mainRoute } from "../../../core/route-layers.js";
+import { parseRouteTable } from "../../../core/routes.js";
 import { findBuiltinRuntimeBootMetadata } from "../../../core/runtimes/boot-manifest.js";
 import { referencedOpenCodeCredentials } from "../../../core/runtimes/external-cli-policy.js";
-import { presetLeaves } from "../../../core/session-routing.js";
 import { findEngineEnvKeys } from "../../../engine/env-api-keys.js";
 
 export interface PresetEnvConnections {
@@ -54,23 +54,26 @@ export interface RunEnvPolicy {
 export function presetConnectionsFromSettings(
 	settings: Readonly<PancodeSettings>,
 ): Record<string, PresetEnvConnections> {
-	const fallbackChat = presetLeaves(settings).chat.connection;
+	const fallbackChat = mainRoute(settings)?.connection ?? null;
 	const out: Record<string, PresetEnvConnections> = Object.create(null);
-	for (const name of presetNames(settings)) {
-		const body = settings.presets[name] as PresetBody;
+	for (const [name, body] of Object.entries(settings.routeSets)) {
+		const parsed = parseRouteTable(body).table;
 		let chat: string | null = null;
 		let hasChat = false;
 		const other = new Set<string>();
-		for (const slot of PRESET_SLOTS) {
-			const raw = body[slot];
-			if (typeof raw !== "string") continue;
-			const parsed = parseSlotRoute(raw);
-			if (parsed === null) continue;
-			if (slot === "chat") {
-				chat = parsed.connection;
-				hasChat = true;
-			} else {
-				other.add(parsed.connection);
+		for (const [key, entry] of Object.entries(parsed.routes)) {
+			for (const target of entry.to) {
+				if (target === "main") continue;
+				if (key === "main") {
+					if (!hasChat) {
+						chat = target.connection;
+						hasChat = true;
+					} else {
+						other.add(target.connection);
+					}
+				} else {
+					other.add(target.connection);
+				}
 			}
 		}
 		out[name] = { chat: hasChat ? chat : fallbackChat, other: [...other] };

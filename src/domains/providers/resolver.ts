@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { splitThinkingSuffix } from "../../core/presets.js";
+import { splitThinkingSuffix } from "../../core/routes.js";
 import { getCatalogModelForRuntime } from "./catalog.js";
 import type { ProvidersContract } from "./contract.js";
 import { isOrchestratorEligibleRuntime } from "./eligibility.js";

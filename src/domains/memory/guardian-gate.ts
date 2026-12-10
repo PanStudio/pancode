@@ -29,6 +29,13 @@
  */
 
 import { COMMAND_EVIDENCE_REF_PREFIX, commandSegments, receiptVouches } from "./command-evidence.js";
+import {
+	appendMemoryDecisionUnlocked,
+	findBlockingTombstone,
+	forgetKey,
+	type MemoryTombstone,
+	tombstoneRefusalMessage,
+} from "./forget.js";
 import { commandRefKeys } from "./lesson-evidence.js";
 import { canonicalMemoryRepositoryIdentity, checkoutPosition, cloneMemoryRecord } from "./operations.js";
 import {
@@ -89,11 +96,11 @@ export interface MemoryGateOutcome {
 }
 
 /**
- * Whether the operator owns a record's standing: their approval or rejection. No automatic path demotes, merges,
- * prunes or rewrites one.
+ * Whether the operator owns a record's standing. No automatic path demotes,
+ * merges, expires by age, or rewrites one.
  */
 export function operatorDecided(record: MemoryRecord): boolean {
-	return record.rejectedAt !== undefined || record.approval?.by === "operator";
+	return record.approval?.by === "operator";
 }
 
 /**
@@ -116,9 +123,14 @@ function gateSpeaksFor(record: MemoryRecord): boolean {
 /**
  * Pure verdict over one record's retained verdicts. `store` is the rest of the
  * store as read inside the same locked mutation, so a record approved a moment
- * earlier counts.
+ * earlier counts. `tombstones` carries dropped/rejected command keys so a
+ * rejected command cannot be promoted under another claim.
  */
-export function evaluateMemoryGate(record: MemoryRecord, store: ReadonlyArray<MemoryRecord> = []): MemoryGateVerdict {
+export function evaluateMemoryGate(
+	record: MemoryRecord,
+	store: ReadonlyArray<MemoryRecord> = [],
+	tombstones?: ReadonlyMap<string, MemoryTombstone>,
+): MemoryGateVerdict {
 	if (record.scope !== "repo" || operatorDecided(record) || !gateSpeaksFor(record)) return "hold";
 	const observations = record.observations ?? [];
 	if (record.approved) {
@@ -145,35 +157,45 @@ export function evaluateMemoryGate(record: MemoryRecord, store: ReadonlyArray<Me
 			.map((item) => item.sessionId),
 	);
 	if (demonstrations.size < MEMORY_GATE_DEMONSTRATIONS) return "hold";
-	return commandAlreadyClaimed(record, store) ? "hold" : "approve";
+	return commandAlreadyClaimed(record, store, tombstones) ? "hold" : "approve";
 }
 
 /**
- * A decided record speaks for its claim and its command. When an approved or
- * operator-rejected record of the same repository has the same claim identity
- * (two records of one claim, which `pancode memory consolidate` merges), or
- * carries one of this record's `command:` refs under any claim (a fix claim
- * recommending a command the operator rejected as a plain command), which
- * should stand is the operator's call, so this one waits as a pending note. A stored record's unverified `command-claimed:`
- * ref counts as its claim here, and both sides compare evidence identities, so
- * a spelling such as
- * `corepack pnpm -s test` against `pnpm test` meet as one command.
+ * A decided record or operator tombstone speaks for its claim and its command.
+ * When an approved record or operator tombstone of the same repository has the
+ * same claim identity, or carries one of this record's `command:` refs under
+ * any claim (a fix claim recommending a command the operator rejected as a
+ * plain command), which should stand is the operator's call, so this one waits
+ * as a pending note.
  */
-function commandAlreadyClaimed(record: MemoryRecord, store: ReadonlyArray<MemoryRecord>): boolean {
+function commandAlreadyClaimed(
+	record: MemoryRecord,
+	store: ReadonlyArray<MemoryRecord>,
+	tombstones?: ReadonlyMap<string, MemoryTombstone>,
+): boolean {
 	const commands = commandKeys(record, true);
 	const identity = memoryClaimKey(record);
 	const repository = record.repository;
 	if (repository === undefined) return false;
-	return store.some(
+	const liveClaimed = store.some(
 		(other) =>
 			other.id !== record.id &&
-			(other.approved || other.rejectedAt !== undefined) &&
+			other.approved &&
 			other.scope === "repo" &&
 			other.repository?.kind === repository.kind &&
 			other.repository.key === repository.key &&
 			((identity !== null && memoryClaimKey(other) === identity) ||
 				[...commandKeys(other, false)].some((key) => commands.has(key))),
 	);
+	if (liveClaimed || tombstones === undefined) return liveClaimed;
+	const claimKey = identity === null ? null : `claim:${identity}`;
+	for (const tombstone of tombstones.values()) {
+		if (tombstone.by.actor !== "operator") continue;
+		if (tombstone.repositoryKey !== undefined && tombstone.repositoryKey !== repository.key) continue;
+		if (claimKey !== null && tombstone.key === claimKey) return true;
+		if (tombstone.commandKeys?.some((key) => commands.has(key))) return true;
+	}
+	return false;
 }
 
 function commandKeys(record: MemoryRecord, verifiedOnly: boolean): Set<string> {
@@ -188,8 +210,9 @@ export function applyMemoryGate(
 	record: MemoryRecord,
 	at: string,
 	store: ReadonlyArray<MemoryRecord> = [],
+	tombstones?: ReadonlyMap<string, MemoryTombstone>,
 ): MemoryGateVerdict {
-	const verdict = evaluateMemoryGate(record, store);
+	const verdict = evaluateMemoryGate(record, store, tombstones);
 	if (verdict === "approve") {
 		record.approved = true;
 		record.lastVerifiedAt = at;
@@ -263,7 +286,7 @@ export async function recordMemoryObservations(
 	const at = now.toISOString();
 	return mutateMemoryRecords(
 		dataDir,
-		(records) => {
+		(records, { fold }) => {
 			const byId = new Map(records.map((record) => [record.id, record]));
 			const touched = new Map<string, MemoryRecord>();
 			for (const input of inputs) {
@@ -286,8 +309,13 @@ export async function recordMemoryObservations(
 				});
 			}
 			if (touched.size === 0) return { result: outcome };
-			gateTouched(records, touched, at, outcome);
-			return { records: records.map((record) => touched.get(record.id) ?? record), result: outcome };
+			gateTouched(records, touched, at, outcome, fold.tombstones);
+			const beforeWrite = journalGateVerdicts(dataDir, outcome.approved, outcome.demoted, at, null);
+			return {
+				records: records.map((record) => touched.get(record.id) ?? record),
+				...(beforeWrite !== undefined ? { beforeWrite } : {}),
+				result: outcome,
+			};
 		},
 		options,
 	);
@@ -298,6 +326,7 @@ function gateTouched(
 	touched: ReadonlyMap<string, MemoryRecord>,
 	at: string,
 	outcome: MemoryGateOutcome,
+	tombstones?: ReadonlyMap<string, MemoryTombstone>,
 ): void {
 	for (const record of touched.values()) {
 		// Approvals made earlier in this loop are part of the store the next verdict reads.
@@ -305,6 +334,7 @@ function gateTouched(
 			record,
 			at,
 			records.map((candidate) => touched.get(candidate.id) ?? candidate),
+			tombstones,
 		);
 		if (verdict === "approve") outcome.approved.push(record);
 		else if (verdict === "demote") outcome.demoted.push(record);
@@ -386,6 +416,7 @@ interface ClaimSessionResult {
 	created: boolean;
 	verdict: "held" | "contradicted" | null;
 	gate: MemoryGateVerdict | null;
+	refused?: string;
 }
 
 /**
@@ -395,7 +426,8 @@ interface ClaimSessionResult {
  * the current revision; a different wording a demonstrating session brings is
  * a new revision, and only verdicts on it count from then on. An operator's
  * decision and a lesson are never reworded. A session whose receipts neither
- * hold nor contradict the claim writes nothing.
+ * hold nor contradict the claim writes nothing. A tombstoned claim or text is
+ * refused inside the lock.
  */
 export async function recordClaimSession(dataDir: string, input: ClaimSessionInput): Promise<ClaimSessionResult> {
 	const repository = canonicalMemoryRepositoryIdentity(input.cwd);
@@ -412,7 +444,13 @@ export async function recordClaimSession(dataDir: string, input: ClaimSessionInp
 	const identity = memoryClaimKey(candidate);
 	return mutateMemoryRecords<ClaimSessionResult>(
 		dataDir,
-		(records) => {
+		(records, { fold }) => {
+			const blocked = findBlockingTombstone(fold.tombstones, candidate);
+			if (blocked !== null) {
+				return {
+					result: { record: null, created: false, verdict, gate: null, refused: tombstoneRefusalMessage(blocked) },
+				};
+			}
 			const existing = records.find((record) => record.id === candidate.id || memoryClaimKey(record) === identity);
 			// No receipt verdict, or the operator's decision: nothing is written.
 			if (verdict === null || (existing !== undefined && operatorDecided(existing)))
@@ -425,11 +463,54 @@ export async function recordClaimSession(dataDir: string, input: ClaimSessionInp
 			observeMemoryRecord(record, { sessionId: input.sessionId, kind: verdict, ...scope }, at);
 			const next =
 				existing === undefined ? [...records, record] : records.map((item) => (item === existing ? record : item));
-			const gate = applyMemoryGate(record, at, next);
-			return { records: next, result: { record, created: existing === undefined, verdict, gate } };
+			const gate = applyMemoryGate(record, at, next, fold.tombstones);
+			const beforeWrite = journalGateVerdicts(
+				dataDir,
+				gate === "approve" ? [record] : [],
+				gate === "demote" ? [record] : [],
+				at,
+				input.sessionId,
+			);
+			return {
+				records: next,
+				...(beforeWrite !== undefined ? { beforeWrite } : {}),
+				result: { record, created: existing === undefined, verdict, gate },
+			};
 		},
 		input.writeOptions,
 	);
+}
+
+/** Build a `beforeWrite` hook that journals guardian-gate approvals and demotions inside the store lock. */
+export function journalGateVerdicts(
+	dataDir: string,
+	approved: ReadonlyArray<MemoryRecord>,
+	demoted: ReadonlyArray<MemoryRecord>,
+	at: string,
+	sessionId: string | null,
+): (() => void) | undefined {
+	if (approved.length === 0 && demoted.length === 0) return undefined;
+	const by = { actor: "policy", sessionId, surface: "guardian-gate" } as const;
+	return () => {
+		if (approved.length > 0) {
+			appendMemoryDecisionUnlocked(dataDir, {
+				at,
+				by,
+				op: "approve",
+				items: approved.map((record) => ({ id: record.id, key: forgetKey(record) })),
+				reason: "guardian gate approved after independent demonstrations",
+			});
+		}
+		if (demoted.length > 0) {
+			appendMemoryDecisionUnlocked(dataDir, {
+				at,
+				by,
+				op: "demote",
+				items: demoted.map((record) => ({ id: record.id, key: forgetKey(record) })),
+				reason: "contradicted after guardian approval",
+			});
+		}
+	};
 }
 
 /**

@@ -1,9 +1,8 @@
 name: fleet
-description: Multi-worker defaults enabling adaptive routing, and tmpfs-capable worktrees without machine-specific wiring.
+description: Multi-worker defaults with tmpfs-capable worktrees without machine-specific wiring.
 pancodeVersion: 0.9.6
 settings:
   chat:
-    thinkingLevel: low
     modelPicker:
       recentLimit: 12
     maxOutputTokens: 0
@@ -25,20 +24,6 @@ settings:
         timeoutMs: 8000
         autoInterrupt: true
   fleet:
-    default:
-      thinkingLevel: 'off'
-    adaptiveRouting:
-      roles:
-        - explorer
-        - seat
-        - checker
-        - reviewer
-        - judge
-      postures:
-        - quality
-        - balanced
-        - latency
-        - economy
     permissions:
       mode: judge
       escalation:
@@ -81,9 +66,9 @@ settings:
       surfaces:
         observe: 'off'
         delivery: decision
-        lessons: agent
-        correct: rules
-        bank: rules
+        lessons: side
+        correct: model
+        bank: model
         history: 'off'
       cadenceToolCalls: 10
       trajectorySteps: 8

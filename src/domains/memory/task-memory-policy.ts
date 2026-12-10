@@ -643,10 +643,10 @@ const MAINTENANCE_OPERATIONS: ReadonlySet<TaskMemoryOperation["op"]> = new Set([
 	"save_procedural",
 	"delete",
 ]);
-/** The two verbs the turn-end lesson pass documents. */
 /** A quote shorter than this matches too much source to bind a fact to a location. */
 const LESSON_QUOTE_MIN_CHARS = 12;
 
+/** The two verbs the lesson prompts document. */
 const LESSON_PASS_OPERATIONS: ReadonlySet<TaskMemoryOperation["op"]> = new Set(["save_lesson", "delete"]);
 
 const OPERATIONS_OPEN = "<operations>";

@@ -2258,20 +2258,10 @@
 											"$ref": "#/components/schemas/Array_56672dbe"
 										},
 										"wired": {
-											"type": "array",
-											"items": {
-												"type": "string",
-												"maxLength": 128
-											},
-											"maxItems": 16
+											"$ref": "#/components/schemas/Array_0d5bdb71"
 										},
 										"diagnostics": {
-											"type": "array",
-											"items": {
-												"type": "string",
-												"maxLength": 512
-											},
-											"maxItems": 16
+											"$ref": "#/components/schemas/Array_06f3de8a"
 										}
 									},
 									"additionalProperties": false
@@ -2691,20 +2681,10 @@
 											"$ref": "#/components/schemas/Array_56672dbe"
 										},
 										"wired": {
-											"type": "array",
-											"items": {
-												"type": "string",
-												"maxLength": 128
-											},
-											"maxItems": 16
+											"$ref": "#/components/schemas/Array_0d5bdb71"
 										},
 										"diagnostics": {
-											"type": "array",
-											"items": {
-												"type": "string",
-												"maxLength": 512
-											},
-											"maxItems": 16
+											"$ref": "#/components/schemas/Array_06f3de8a"
 										}
 									},
 									"additionalProperties": false
@@ -11589,7 +11569,7 @@
 													"required": ["settled", "seal", "result"],
 													"properties": {
 														"settled": {
-															"$ref": "#/components/schemas/Union_8d8c21a9"
+															"$ref": "#/components/schemas/Union_045db51f"
 														},
 														"seal": {
 															"$ref": "#/components/schemas/Union_4dc8870f"
@@ -13341,7 +13321,7 @@
 		"/api/workspaces/{id}/routing": {
 			"get": {
 				"operationId": "routing",
-				"summary": "Offline models, fleet profiles and agent bindings",
+				"summary": "Resolved model-role routes and cached model inventory",
 				"security": [
 					{
 						"bearer": []
@@ -13365,7 +13345,7 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["models", "preset", "slots", "default", "bindings", "truncated"],
+									"required": ["models", "activeSet", "routeSets", "hasSessionRoute", "rows", "truncated"],
 									"properties": {
 										"models": {
 											"type": "array",
@@ -13432,155 +13412,198 @@
 											},
 											"maxItems": 2000
 										},
-										"preset": {
+										"activeSet": {
 											"anyOf": [
 												{
 													"type": "string",
-													"maxLength": 256
+													"maxLength": 128
 												},
 												{
 													"type": "null"
 												}
 											]
 										},
-										"slots": {
-											"type": "array",
-											"items": {
-												"type": "object",
-												"required": ["slot", "connection", "runtime", "model", "thinkingLevel"],
-												"properties": {
-													"slot": {
-														"type": "string",
-														"maxLength": 256
-													},
-													"connection": {
-														"type": "string",
-														"maxLength": 256
-													},
-													"runtime": {
-														"anyOf": [
-															{
-																"type": "string",
-																"maxLength": 256
-															},
-															{
-																"type": "null"
-															}
-														]
-													},
-													"model": {
-														"anyOf": [
-															{
-																"type": "string",
-																"maxLength": 256
-															},
-															{
-																"type": "null"
-															}
-														]
-													},
-													"thinkingLevel": {
-														"type": "string",
-														"maxLength": 256
-													}
-												},
-												"additionalProperties": false
-											},
-											"maxItems": 2000
+										"routeSets": {
+											"$ref": "#/components/schemas/Array_9e08fca4"
 										},
-										"default": {
-											"anyOf": [
-												{
-													"type": "object",
-													"required": ["connection", "runtime", "model", "thinkingLevel"],
-													"properties": {
-														"connection": {
-															"type": "string",
-															"maxLength": 256
-														},
-														"runtime": {
-															"anyOf": [
-																{
-																	"type": "string",
-																	"maxLength": 256
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"model": {
-															"anyOf": [
-																{
-																	"type": "string",
-																	"maxLength": 256
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"thinkingLevel": {
-															"type": "string",
-															"maxLength": 256
-														},
-														"source": {
-															"$ref": "#/components/schemas/Union_aebda74a"
-														}
-													},
-													"additionalProperties": false
-												},
-												{
-													"type": "null"
-												}
-											]
+										"hasSessionRoute": {
+											"type": "boolean"
 										},
-										"bindings": {
-											"type": "array",
-											"items": {
-												"type": "object",
-												"required": ["agentId", "slot", "connection", "model", "resolved"],
-												"properties": {
-													"agentId": {
-														"type": "string",
-														"maxLength": 256
-													},
-													"slot": {
-														"type": "string",
-														"maxLength": 256
-													},
-													"connection": {
-														"anyOf": [
-															{
-																"type": "string",
-																"maxLength": 256
-															},
-															{
-																"type": "null"
-															}
-														]
-													},
-													"model": {
-														"anyOf": [
-															{
-																"type": "string",
-																"maxLength": 256
-															},
-															{
-																"type": "null"
-															}
-														]
-													},
-													"resolved": {
-														"type": "boolean"
-													}
-												},
-												"additionalProperties": false
-											},
-											"maxItems": 2000
+										"rows": {
+											"$ref": "#/components/schemas/Array_f99696be"
 										},
 										"truncated": {
 											"type": "boolean"
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			},
+			"post": {
+				"operationId": "setRoute",
+				"summary": "Set or clear one role route through ACP",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						}
+					},
+					{
+						"name": "X-Pancode-Epoch",
+						"in": "header",
+						"required": false,
+						"schema": {
+							"type": "string"
+						},
+						"description": "Expected server epoch. A mismatch refuses the command before admission; refresh server state before retrying."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"required": ["role", "entry", "scope"],
+								"properties": {
+									"role": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 128,
+										"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+									},
+									"entry": {
+										"anyOf": [
+											{
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 512,
+												"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+											},
+											{
+												"$ref": "#/components/schemas/Array_b16fb7e5"
+											},
+											{
+												"type": "object",
+												"properties": {
+													"to": {
+														"$ref": "#/components/schemas/Union_fe4b0cb3"
+													},
+													"host": {
+														"$ref": "#/components/schemas/Union_fe4b0cb3"
+													},
+													"order": {
+														"$ref": "#/components/schemas/Union_4054e1e9"
+													}
+												},
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"scope": {
+										"anyOf": [
+											{
+												"type": "string",
+												"const": "session"
+											},
+											{
+												"type": "string",
+												"const": "thread"
+											},
+											{
+												"type": "string",
+												"const": "project.local"
+											},
+											{
+												"type": "string",
+												"const": "user"
+											}
+										]
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["activeSet", "routeSets", "hasSessionRoute", "rows"],
+									"properties": {
+										"activeSet": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 128
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"routeSets": {
+											"$ref": "#/components/schemas/Array_9e08fca4"
+										},
+										"hasSessionRoute": {
+											"type": "boolean"
+										},
+										"rows": {
+											"$ref": "#/components/schemas/Array_f99696be"
 										}
 									},
 									"additionalProperties": false
@@ -14058,7 +14081,7 @@
 		"/api/routing": {
 			"get": {
 				"operationId": "userRouting",
-				"summary": "Offline models, fleet profiles and agent bindings from the user layer alone",
+				"summary": "Resolved model-role routes and cached model inventory from the user layer alone",
 				"security": [
 					{
 						"bearer": []
@@ -14072,7 +14095,7 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["models", "preset", "slots", "default", "bindings", "truncated"],
+									"required": ["models", "activeSet", "routeSets", "hasSessionRoute", "rows", "truncated"],
 									"properties": {
 										"models": {
 											"type": "array",
@@ -14139,155 +14162,189 @@
 											},
 											"maxItems": 2000
 										},
-										"preset": {
+										"activeSet": {
 											"anyOf": [
 												{
 													"type": "string",
-													"maxLength": 256
+													"maxLength": 128
 												},
 												{
 													"type": "null"
 												}
 											]
 										},
-										"slots": {
-											"type": "array",
-											"items": {
-												"type": "object",
-												"required": ["slot", "connection", "runtime", "model", "thinkingLevel"],
-												"properties": {
-													"slot": {
-														"type": "string",
-														"maxLength": 256
-													},
-													"connection": {
-														"type": "string",
-														"maxLength": 256
-													},
-													"runtime": {
-														"anyOf": [
-															{
-																"type": "string",
-																"maxLength": 256
-															},
-															{
-																"type": "null"
-															}
-														]
-													},
-													"model": {
-														"anyOf": [
-															{
-																"type": "string",
-																"maxLength": 256
-															},
-															{
-																"type": "null"
-															}
-														]
-													},
-													"thinkingLevel": {
-														"type": "string",
-														"maxLength": 256
-													}
-												},
-												"additionalProperties": false
-											},
-											"maxItems": 2000
+										"routeSets": {
+											"$ref": "#/components/schemas/Array_9e08fca4"
 										},
-										"default": {
-											"anyOf": [
-												{
-													"type": "object",
-													"required": ["connection", "runtime", "model", "thinkingLevel"],
-													"properties": {
-														"connection": {
-															"type": "string",
-															"maxLength": 256
-														},
-														"runtime": {
-															"anyOf": [
-																{
-																	"type": "string",
-																	"maxLength": 256
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"model": {
-															"anyOf": [
-																{
-																	"type": "string",
-																	"maxLength": 256
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"thinkingLevel": {
-															"type": "string",
-															"maxLength": 256
-														},
-														"source": {
-															"$ref": "#/components/schemas/Union_aebda74a"
-														}
-													},
-													"additionalProperties": false
-												},
-												{
-													"type": "null"
-												}
-											]
+										"hasSessionRoute": {
+											"type": "boolean"
 										},
-										"bindings": {
-											"type": "array",
-											"items": {
-												"type": "object",
-												"required": ["agentId", "slot", "connection", "model", "resolved"],
-												"properties": {
-													"agentId": {
-														"type": "string",
-														"maxLength": 256
-													},
-													"slot": {
-														"type": "string",
-														"maxLength": 256
-													},
-													"connection": {
-														"anyOf": [
-															{
-																"type": "string",
-																"maxLength": 256
-															},
-															{
-																"type": "null"
-															}
-														]
-													},
-													"model": {
-														"anyOf": [
-															{
-																"type": "string",
-																"maxLength": 256
-															},
-															{
-																"type": "null"
-															}
-														]
-													},
-													"resolved": {
-														"type": "boolean"
-													}
-												},
-												"additionalProperties": false
-											},
-											"maxItems": 2000
+										"rows": {
+											"$ref": "#/components/schemas/Array_f99696be"
 										},
 										"truncated": {
 											"type": "boolean"
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			},
+			"post": {
+				"operationId": "userSetRoute",
+				"summary": "Set or clear one role route at user scope through ACP",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						}
+					},
+					{
+						"name": "X-Pancode-Epoch",
+						"in": "header",
+						"required": false,
+						"schema": {
+							"type": "string"
+						},
+						"description": "Expected server epoch. A mismatch refuses the command before admission; refresh server state before retrying."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"required": ["role", "entry", "scope"],
+								"properties": {
+									"role": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 128,
+										"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+									},
+									"entry": {
+										"anyOf": [
+											{
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 512,
+												"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+											},
+											{
+												"$ref": "#/components/schemas/Array_b16fb7e5"
+											},
+											{
+												"type": "object",
+												"properties": {
+													"to": {
+														"$ref": "#/components/schemas/Union_fe4b0cb3"
+													},
+													"host": {
+														"$ref": "#/components/schemas/Union_fe4b0cb3"
+													},
+													"order": {
+														"$ref": "#/components/schemas/Union_4054e1e9"
+													}
+												},
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"scope": {
+										"anyOf": [
+											{
+												"type": "string",
+												"const": "session"
+											},
+											{
+												"type": "string",
+												"const": "thread"
+											},
+											{
+												"type": "string",
+												"const": "project.local"
+											},
+											{
+												"type": "string",
+												"const": "user"
+											}
+										]
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["activeSet", "routeSets", "hasSessionRoute", "rows"],
+									"properties": {
+										"activeSet": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 128
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"routeSets": {
+											"$ref": "#/components/schemas/Array_9e08fca4"
+										},
+										"hasSessionRoute": {
+											"type": "boolean"
+										},
+										"rows": {
+											"$ref": "#/components/schemas/Array_f99696be"
 										}
 									},
 									"additionalProperties": false
@@ -16735,6 +16792,19 @@
 													"type": "boolean"
 												},
 												"patch_safe": {
+													"type": "boolean"
+												}
+											},
+											"additionalProperties": false
+										},
+										"routes": {
+											"type": "object",
+											"required": ["get", "set"],
+											"properties": {
+												"get": {
+													"type": "boolean"
+												},
+												"set": {
 													"type": "boolean"
 												}
 											},
@@ -24805,10 +24875,30 @@
 													"required": ["connection", "model", "thinkingLevel"],
 													"properties": {
 														"connection": {
-															"$ref": "#/components/schemas/Union_e331c0cd"
+															"anyOf": [
+																{
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 128,
+																	"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+																},
+																{
+																	"type": "null"
+																}
+															]
 														},
 														"model": {
-															"$ref": "#/components/schemas/Union_fb55d141"
+															"anyOf": [
+																{
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 256,
+																	"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+																},
+																{
+																	"type": "null"
+																}
+															]
 														},
 														"thinkingLevel": {
 															"$ref": "#/components/schemas/Union_018af501"
@@ -24832,27 +24922,11 @@
 										"editable": {
 											"type": "array",
 											"items": {
-												"anyOf": [
-													{
-														"type": "string",
-														"const": "chat.connection"
-													},
-													{
-														"type": "string",
-														"const": "chat.model"
-													},
-													{
-														"type": "string",
-														"const": "chat.thinkingLevel"
-													},
-													{
-														"type": "string",
-														"const": "safety.autonomy"
-													}
-												]
+												"type": "string",
+												"const": "safety.autonomy"
 											},
-											"maxItems": 4,
-											"minItems": 4,
+											"maxItems": 1,
+											"minItems": 1,
 											"uniqueItems": true
 										}
 									},
@@ -24932,15 +25006,6 @@
 							"schema": {
 								"type": "object",
 								"properties": {
-									"chat.connection": {
-										"$ref": "#/components/schemas/Union_e331c0cd"
-									},
-									"chat.model": {
-										"$ref": "#/components/schemas/Union_fb55d141"
-									},
-									"chat.thinkingLevel": {
-										"$ref": "#/components/schemas/Union_018af501"
-									},
 									"safety.autonomy": {
 										"$ref": "#/components/schemas/Union_0657f444"
 									}
@@ -24968,10 +25033,30 @@
 													"required": ["connection", "model", "thinkingLevel"],
 													"properties": {
 														"connection": {
-															"$ref": "#/components/schemas/Union_e331c0cd"
+															"anyOf": [
+																{
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 128,
+																	"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+																},
+																{
+																	"type": "null"
+																}
+															]
 														},
 														"model": {
-															"$ref": "#/components/schemas/Union_fb55d141"
+															"anyOf": [
+																{
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 256,
+																	"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+																},
+																{
+																	"type": "null"
+																}
+															]
 														},
 														"thinkingLevel": {
 															"$ref": "#/components/schemas/Union_018af501"
@@ -24995,27 +25080,11 @@
 										"editable": {
 											"type": "array",
 											"items": {
-												"anyOf": [
-													{
-														"type": "string",
-														"const": "chat.connection"
-													},
-													{
-														"type": "string",
-														"const": "chat.model"
-													},
-													{
-														"type": "string",
-														"const": "chat.thinkingLevel"
-													},
-													{
-														"type": "string",
-														"const": "safety.autonomy"
-													}
-												]
+												"type": "string",
+												"const": "safety.autonomy"
 											},
-											"maxItems": 4,
-											"minItems": 4,
+											"maxItems": 1,
+											"minItems": 1,
 											"uniqueItems": true
 										}
 									},
@@ -28445,7 +28514,7 @@
 													"required": ["settled", "seal", "result"],
 													"properties": {
 														"settled": {
-															"$ref": "#/components/schemas/Union_8d8c21a9"
+															"$ref": "#/components/schemas/Union_045db51f"
 														},
 														"seal": {
 															"$ref": "#/components/schemas/Union_4dc8870f"
@@ -31872,13 +31941,6 @@
 			}
 		},
 		"schemas": {
-			"Array_03efb017": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_canonicalization_field_function_3d060c7c"
-				},
-				"maxItems": 512
-			},
 			"Array_049df995": {
 				"type": "array",
 				"items": {
@@ -31892,6 +31954,22 @@
 					"$ref": "#/components/schemas/Object_category_label_percent_0f68f102"
 				},
 				"maxItems": 32
+			},
+			"Array_06f3de8a": {
+				"type": "array",
+				"items": {
+					"type": "string",
+					"maxLength": 512
+				},
+				"maxItems": 16
+			},
+			"Array_0d5bdb71": {
+				"type": "array",
+				"items": {
+					"type": "string",
+					"maxLength": 128
+				},
+				"maxItems": 16
 			},
 			"Array_0e929bca": {
 				"type": "array",
@@ -32005,6 +32083,12 @@
 				},
 				"maxItems": 16
 			},
+			"Array_44c6a962": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_admission_agent_attempt_bf839f3d"
+				}
+			},
 			"Array_479fdf57": {
 				"type": "array",
 				"items": {
@@ -32095,6 +32179,14 @@
 				},
 				"minItems": 1,
 				"maxItems": 64
+			},
+			"Array_5a0eb700": {
+				"type": "array",
+				"items": {
+					"type": "string",
+					"maxLength": 512
+				},
+				"maxItems": 32
 			},
 			"Array_605e9bdc": {
 				"type": "array",
@@ -32270,6 +32362,14 @@
 				},
 				"maxItems": 32
 			},
+			"Array_9e08fca4": {
+				"type": "array",
+				"items": {
+					"type": "string",
+					"maxLength": 128
+				},
+				"maxItems": 64
+			},
 			"Array_9e16c3c4": {
 				"type": "array",
 				"items": {
@@ -32328,6 +32428,17 @@
 					"$ref": "#/components/schemas/Object_data_mimeType_30aaac04"
 				},
 				"maxItems": 4
+			},
+			"Array_b16fb7e5": {
+				"type": "array",
+				"items": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 512,
+					"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+				},
+				"minItems": 1,
+				"maxItems": 16
 			},
 			"Array_b2602db8": {
 				"type": "array",
@@ -32450,12 +32561,6 @@
 				},
 				"maxItems": 64
 			},
-			"Array_d87ed409": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_admission_agent_attempt_b8afd528"
-				}
-			},
 			"Array_dccae6b5": {
 				"type": "array",
 				"items": {
@@ -32549,6 +32654,20 @@
 				"items": {
 					"$ref": "#/components/schemas/Object_access_durationSeconds_key_d1689a99"
 				}
+			},
+			"Array_f65e5a1e": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_canonicalization_field_function_606b666f"
+				},
+				"maxItems": 512
+			},
+			"Array_f99696be": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_explanation_fallbacks_group_2e536ff8"
+				},
+				"maxItems": 256
 			},
 			"Array_fabe31a2": {
 				"type": "array",
@@ -32821,7 +32940,7 @@
 						"additionalProperties": false
 					},
 					"calls": {
-						"$ref": "#/components/schemas/Array_d87ed409"
+						"$ref": "#/components/schemas/Array_44c6a962"
 					},
 					"matched": {
 						"type": "integer",
@@ -32991,45 +33110,6 @@
 					"session_entry"
 				]
 			},
-			"Enum_58e6181e": {
-				"enum": [
-					"worker-prompt",
-					"compiled-system-prompt",
-					"dynamic-messages",
-					"tool-names",
-					"tool-schemas",
-					"briefing",
-					"steering",
-					"worker-context-snapshot",
-					"worker-context-seed",
-					"project-context",
-					"plan-text",
-					"execution-plan",
-					"run-settlement",
-					"validation-result",
-					"response-schema",
-					"result-contract",
-					"safety-rule-pack",
-					"project-safety-policy",
-					"protected-artifacts",
-					"worker-permit",
-					"worker-envelope",
-					"mcp-server",
-					"mcp-surface",
-					"mcp-skill-manifest",
-					"checkout-tree",
-					"check-payload",
-					"task-diff",
-					"route-decision",
-					"agent-spec",
-					"route-prompt-composition",
-					"endpoint",
-					"settings",
-					"skill-file",
-					"package-provenance",
-					"evidence-packet"
-				]
-			},
 			"Enum_5e388d42": {
 				"enum": ["run_seal", "run_record", "gate_decision", "finish_contract", "compatibility"]
 			},
@@ -33134,6 +33214,43 @@
 			"Enum_a31a8781": {
 				"enum": ["succeeded", "failed", "timed_out", "stalled", "canceled", "denied_by_policy", "spawn_failed", "unknown"]
 			},
+			"Enum_a719bdb1": {
+				"enum": [
+					"worker-prompt",
+					"compiled-system-prompt",
+					"dynamic-messages",
+					"tool-names",
+					"tool-schemas",
+					"briefing",
+					"steering",
+					"worker-context-snapshot",
+					"worker-context-seed",
+					"project-context",
+					"plan-text",
+					"execution-plan",
+					"run-settlement",
+					"validation-result",
+					"response-schema",
+					"result-contract",
+					"safety-rule-pack",
+					"project-safety-policy",
+					"protected-artifacts",
+					"worker-permit",
+					"worker-envelope",
+					"mcp-server",
+					"mcp-surface",
+					"mcp-skill-manifest",
+					"checkout-tree",
+					"check-payload",
+					"task-diff",
+					"agent-spec",
+					"endpoint",
+					"settings",
+					"skill-file",
+					"package-provenance",
+					"evidence-packet"
+				]
+			},
 			"Enum_a76013c0": {
 				"enum": ["pass", "fail", "unknown", "not_applicable", "not_reached"]
 			},
@@ -33185,6 +33302,9 @@
 			},
 			"Enum_bd7ae760": {
 				"enum": ["open", "closed", "ended-abnormally", "unverifiable", "unknown"]
+			},
+			"Enum_c1afcd7b": {
+				"enum": ["call", "session", "thread", "project.local", "project", "user", "default"]
 			},
 			"Enum_c4680f4e": {
 				"enum": [
@@ -35601,7 +35721,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_admission_agent_attempt_b8afd528": {
+			"Object_admission_agent_attempt_bf839f3d": {
 				"type": "object",
 				"required": [
 					"callId",
@@ -35630,7 +35750,7 @@
 					"economics"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_8b5aac95"
+					"$ref": "#/components/schemas/Shape_b14a7fa6"
 				},
 				"additionalProperties": false
 			},
@@ -35692,7 +35812,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_agentId_answerBudgetBytes_apiCalls_8bcbdbf9": {
+			"Object_agentId_answerBudgetBytes_apiCalls_e492b195": {
 				"type": "object",
 				"required": [
 					"version",
@@ -35702,7 +35822,7 @@
 					"identity",
 					"route",
 					"host",
-					"routeDecision",
+					"routeResolution",
 					"attempt",
 					"phaseTiming",
 					"routingIntent",
@@ -35748,7 +35868,7 @@
 					"digest"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_5a37f593"
+					"$ref": "#/components/schemas/Shape_dac12039"
 				},
 				"additionalProperties": false
 			},
@@ -35880,82 +36000,6 @@
 					},
 					"suggestedAgentId": {
 						"$ref": "#/components/schemas/Union_21b008c5"
-					}
-				},
-				"additionalProperties": false
-			},
-			"Object_agentId_connectionId_endpointIdentityHash_f47a66da": {
-				"type": "object",
-				"required": [
-					"agentId",
-					"specFingerprint",
-					"executionRole",
-					"connectionId",
-					"modelId",
-					"runtimeId",
-					"hostId",
-					"thinkingLevel",
-					"toolSignature",
-					"promptCompositionHash",
-					"endpointIdentityHash",
-					"settingsFingerprint"
-				],
-				"properties": {
-					"agentId": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 512
-					},
-					"specFingerprint": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 256
-					},
-					"executionRole": {
-						"$ref": "#/components/schemas/Enum_c81979a1"
-					},
-					"connectionId": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 512
-					},
-					"modelId": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 512
-					},
-					"runtimeId": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 512
-					},
-					"hostId": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 512
-					},
-					"thinkingLevel": {
-						"$ref": "#/components/schemas/Union_21b008c5"
-					},
-					"toolSignature": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 256
-					},
-					"promptCompositionHash": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 256
-					},
-					"endpointIdentityHash": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 256
-					},
-					"settingsFingerprint": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 256
 					}
 				},
 				"additionalProperties": false
@@ -38043,7 +38087,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_canonicalization_field_function_3d060c7c": {
+			"Object_canonicalization_field_function_606b666f": {
 				"type": "object",
 				"required": ["field", "label", "function", "canonicalization", "subject", "hash"],
 				"properties": {
@@ -38063,7 +38107,7 @@
 						"$ref": "#/components/schemas/Enum_6e0d3d09"
 					},
 					"subject": {
-						"$ref": "#/components/schemas/Enum_58e6181e"
+						"$ref": "#/components/schemas/Enum_a719bdb1"
 					},
 					"store": {
 						"enum": ["run-journals", "context-seeds"]
@@ -38758,6 +38802,29 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_connection_host_model_934b03c1": {
+				"type": "object",
+				"required": ["connection", "model", "thinkingLevel", "host"],
+				"properties": {
+					"connection": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 512
+					},
+					"model": {
+						"$ref": "#/components/schemas/Union_21b008c5"
+					},
+					"thinkingLevel": {
+						"$ref": "#/components/schemas/Union_21b008c5"
+					},
+					"host": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 512
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_connection_model_noAnswer_c7a76ef3": {
 				"type": "object",
 				"properties": {
@@ -38791,6 +38858,31 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_connection_model_thinkingLevel_dc1bde1b": {
+				"type": "object",
+				"required": ["connection", "model", "thinkingLevel"],
+				"properties": {
+					"connection": {
+						"type": "string",
+						"maxLength": 128
+					},
+					"model": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 256
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"thinkingLevel": {
+						"$ref": "#/components/schemas/Union_77b1787d"
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_connection_options_e6e8e548": {
 				"type": "object",
 				"required": ["options"],
@@ -38812,14 +38904,6 @@
 				"required": ["connections", "truncated"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_666f00b4"
-				},
-				"additionalProperties": false
-			},
-			"Object_constraintsValid_decisionHash_durationMs_82c12d19": {
-				"type": "object",
-				"required": ["decisionHash", "mode", "durationMs", "constraintsValid", "executed"],
-				"properties": {
-					"$ref": "#/components/schemas/Shape_61142fd5"
 				},
 				"additionalProperties": false
 			},
@@ -39027,21 +39111,10 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_deadlineMs_failover_locality_da525918": {
+			"Object_deadlineMs_maxCostUsd_requiredCapabilities_ec39c4b6": {
 				"type": "object",
-				"required": [
-					"posture",
-					"maxCostUsd",
-					"deadlineMs",
-					"minimumQuality",
-					"requiredCapabilities",
-					"locality",
-					"failover"
-				],
+				"required": ["maxCostUsd", "deadlineMs", "requiredCapabilities"],
 				"properties": {
-					"posture": {
-						"enum": ["manual", "quality", "balanced", "latency", "economy"]
-					},
 					"maxCostUsd": {
 						"anyOf": [
 							{
@@ -39064,24 +39137,8 @@
 							}
 						]
 					},
-					"minimumQuality": {
-						"anyOf": [
-							{
-								"type": "number"
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
 					"requiredCapabilities": {
 						"$ref": "#/components/schemas/Array_e2dd0398"
-					},
-					"locality": {
-						"enum": ["local-only", "prefer-local", "any"]
-					},
-					"failover": {
-						"enum": ["none", "approved"]
 					}
 				},
 				"additionalProperties": false
@@ -39729,6 +39786,29 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_explanation_fallbacks_group_2e536ff8": {
+				"type": "object",
+				"required": [
+					"role",
+					"group",
+					"wants",
+					"status",
+					"target",
+					"targetText",
+					"origin",
+					"originText",
+					"fallbacks",
+					"hosts",
+					"placedBy",
+					"order",
+					"state",
+					"explanation"
+				],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_108f8072"
+				},
+				"additionalProperties": false
+			},
 			"Object_file_fix_surface_0afb9979": {
 				"type": "object",
 				"required": ["surface", "file", "verdict", "fix"],
@@ -40121,6 +40201,31 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_index_key_scope_4d29fdf1": {
+				"type": "object",
+				"required": ["scope", "key", "index"],
+				"properties": {
+					"scope": {
+						"$ref": "#/components/schemas/Enum_c1afcd7b"
+					},
+					"key": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 512
+					},
+					"set": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 512
+					},
+					"index": {
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_issues_keyboard_layers_183ac0ac": {
 				"type": "object",
 				"required": ["rows", "layers", "issues"],
@@ -40158,6 +40263,45 @@
 				"required": ["key", "usedPct", "resetsAt"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_bf0f88a0"
+				},
+				"additionalProperties": false
+			},
+			"Object_key_scope_set_3ffc07c5": {
+				"type": "object",
+				"required": ["scope", "key"],
+				"properties": {
+					"scope": {
+						"type": "string",
+						"maxLength": 32
+					},
+					"key": {
+						"type": "string",
+						"maxLength": 128
+					},
+					"set": {
+						"type": "string",
+						"maxLength": 128
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_key_scope_set_ce149c11": {
+				"type": "object",
+				"required": ["scope", "key"],
+				"properties": {
+					"scope": {
+						"$ref": "#/components/schemas/Enum_c1afcd7b"
+					},
+					"key": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 512
+					},
+					"set": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 512
+					}
 				},
 				"additionalProperties": false
 			},
@@ -40874,6 +41018,14 @@
 				"required": ["optionAsAlt", "overrides"],
 				"properties": {
 					"$ref": "#/components/schemas/Shape_2ba5abde"
+				},
+				"additionalProperties": false
+			},
+			"Object_order_origin_position_6a1f3e6a": {
+				"type": "object",
+				"required": ["role", "target", "origin", "position", "order", "reasons"],
+				"properties": {
+					"$ref": "#/components/schemas/Shape_56f0de07"
 				},
 				"additionalProperties": false
 			},
@@ -41639,7 +41791,7 @@
 						"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
 					},
 					"settled": {
-						"$ref": "#/components/schemas/Union_8d8c21a9"
+						"$ref": "#/components/schemas/Union_045db51f"
 					},
 					"seal": {
 						"$ref": "#/components/schemas/Union_4dc8870f"
@@ -42109,7 +42261,7 @@
 								},
 								{
 									"type": "object",
-									"required": ["kind", "at", "mode", "posture", "decisionHash", "executed", "differs", "executedAdmissible"],
+									"required": ["kind", "at", "role", "target", "origin", "position", "order", "reasons"],
 									"properties": {
 										"kind": {
 											"type": "string",
@@ -42119,54 +42271,27 @@
 											"type": "string",
 											"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
 										},
-										"mode": {
-											"enum": ["fixed", "shadow", "active"]
-										},
-										"posture": {
-											"enum": ["manual", "quality", "balanced", "latency", "economy"]
-										},
-										"decisionHash": {
+										"role": {
 											"type": "string",
 											"minLength": 1,
 											"maxLength": 512
 										},
-										"executed": {
-											"type": "object",
-											"required": ["agentId", "connectionId", "modelId", "runtimeId", "hostId"],
-											"properties": {
-												"agentId": {
-													"type": "string",
-													"minLength": 1,
-													"maxLength": 512
-												},
-												"connectionId": {
-													"type": "string",
-													"minLength": 1,
-													"maxLength": 512
-												},
-												"modelId": {
-													"type": "string",
-													"minLength": 1,
-													"maxLength": 512
-												},
-												"runtimeId": {
-													"type": "string",
-													"minLength": 1,
-													"maxLength": 512
-												},
-												"hostId": {
-													"type": "string",
-													"minLength": 1,
-													"maxLength": 512
-												}
-											},
-											"additionalProperties": false
+										"target": {
+											"$ref": "#/components/schemas/Object_connection_host_model_934b03c1"
 										},
-										"differs": {
-											"type": "boolean"
+										"origin": {
+											"$ref": "#/components/schemas/Union_07f8726f"
 										},
-										"executedAdmissible": {
-											"type": "boolean"
+										"position": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										},
+										"order": {
+											"enum": ["listed", "measured"]
+										},
+										"reasons": {
+											"$ref": "#/components/schemas/Array_d853a408"
 										}
 									},
 									"additionalProperties": false
@@ -42654,6 +42779,53 @@
 				},
 				"payload": {
 					"$ref": "#/components/schemas/Object_agentId_attempt_host_c477c85b"
+				}
+			},
+			"Shape_108f8072": {
+				"role": {
+					"type": "string",
+					"maxLength": 128
+				},
+				"group": {
+					"$ref": "#/components/schemas/Union_227def1c"
+				},
+				"wants": {
+					"$ref": "#/components/schemas/Union_079df4e2"
+				},
+				"status": {
+					"$ref": "#/components/schemas/Union_4d2c7204"
+				},
+				"target": {
+					"$ref": "#/components/schemas/Union_90be9fb5"
+				},
+				"targetText": {
+					"type": "string",
+					"maxLength": 512
+				},
+				"origin": {
+					"$ref": "#/components/schemas/Union_980d1a9d"
+				},
+				"originText": {
+					"type": "string",
+					"maxLength": 256
+				},
+				"fallbacks": {
+					"$ref": "#/components/schemas/Array_06f3de8a"
+				},
+				"hosts": {
+					"$ref": "#/components/schemas/Array_0d5bdb71"
+				},
+				"placedBy": {
+					"$ref": "#/components/schemas/Union_980d1a9d"
+				},
+				"order": {
+					"$ref": "#/components/schemas/Union_4054e1e9"
+				},
+				"state": {
+					"$ref": "#/components/schemas/Union_c2f65d28"
+				},
+				"explanation": {
+					"$ref": "#/components/schemas/Array_5a0eb700"
 				}
 			},
 			"Shape_11943715": {
@@ -43912,6 +44084,30 @@
 					"$ref": "#/components/schemas/Union_aa0baad3"
 				}
 			},
+			"Shape_56f0de07": {
+				"role": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 512
+				},
+				"target": {
+					"$ref": "#/components/schemas/Object_connection_host_model_934b03c1"
+				},
+				"origin": {
+					"$ref": "#/components/schemas/Union_07f8726f"
+				},
+				"position": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 9007199254740991
+				},
+				"order": {
+					"enum": ["listed", "measured"]
+				},
+				"reasons": {
+					"$ref": "#/components/schemas/Array_d853a408"
+				}
+			},
 			"Shape_57ab7aea": {
 				"p50": {
 					"$ref": "#/components/schemas/Object_display_fact_f46a055e"
@@ -43995,239 +44191,6 @@
 							"type": "null"
 						}
 					]
-				}
-			},
-			"Shape_5a37f593": {
-				"version": {
-					"type": "number",
-					"const": 1
-				},
-				"agentId": {
-					"type": "string",
-					"minLength": 1,
-					"maxLength": 512
-				},
-				"executionRole": {
-					"$ref": "#/components/schemas/Enum_c81979a1"
-				},
-				"requestOrigin": {
-					"$ref": "#/components/schemas/Union_d7ccdb8b"
-				},
-				"identity": {
-					"$ref": "#/components/schemas/Union_5cd84371"
-				},
-				"route": {
-					"$ref": "#/components/schemas/Object_connectionId_runtimeId_runtimeKind_8d6f0dc2"
-				},
-				"host": {
-					"$ref": "#/components/schemas/Union_7868fdd1"
-				},
-				"reroutes": {
-					"$ref": "#/components/schemas/Array_271ea871"
-				},
-				"routeDecision": {
-					"$ref": "#/components/schemas/Union_c486d529"
-				},
-				"attempt": {
-					"type": "integer",
-					"minimum": 0,
-					"maximum": 9007199254740991
-				},
-				"phaseTiming": {
-					"$ref": "#/components/schemas/Object_queueWaitMs_totalEndToEndMs_02a09d83"
-				},
-				"routingIntent": {
-					"$ref": "#/components/schemas/Object_deadlineMs_failover_locality_da525918"
-				},
-				"startedAt": {
-					"type": "string",
-					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
-				},
-				"endedAt": {
-					"type": "string",
-					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
-				},
-				"outcome": {
-					"$ref": "#/components/schemas/Enum_7c26d95b"
-				},
-				"outcomeCode": {
-					"$ref": "#/components/schemas/Union_ce243827"
-				},
-				"exitCode": {
-					"anyOf": [
-						{
-							"type": "integer"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"outcomeDetail": {
-					"anyOf": [
-						{
-							"type": "string",
-							"maxLength": 1024
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"failureMessage": {
-					"anyOf": [
-						{
-							"type": "string",
-							"maxLength": 1024
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"terminalReason": {
-					"$ref": "#/components/schemas/Enum_8bfbcdd9"
-				},
-				"callIds": {
-					"$ref": "#/components/schemas/Union_90280c4e"
-				},
-				"processExitCode": {
-					"anyOf": [
-						{
-							"type": "integer"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"boundKind": {
-					"$ref": "#/components/schemas/Union_f6453495"
-				},
-				"stepPipeline": {
-					"$ref": "#/components/schemas/Object_done_stepTool_stoppedBy_0b2ff353"
-				},
-				"repairRounds": {
-					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				},
-				"frameType": {
-					"anyOf": [
-						{
-							"type": "string",
-							"maxLength": 4096
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"usage": {
-					"$ref": "#/components/schemas/Object_cacheRead_cacheWrite_cacheWrite1h_b72cbf03"
-				},
-				"totalTokens": {
-					"$ref": "#/components/schemas/Union_4b61f76f"
-				},
-				"apiCalls": {
-					"$ref": "#/components/schemas/Union_4b61f76f"
-				},
-				"pricing": {
-					"$ref": "#/components/schemas/Object_freeRule_pricedBy_rateRef_4354ce63"
-				},
-				"economics": {
-					"$ref": "#/components/schemas/Object_additive_comparison_funding_fd391e96"
-				},
-				"toolCalls": {
-					"type": "integer",
-					"minimum": 0,
-					"maximum": 9007199254740991
-				},
-				"tools": {
-					"$ref": "#/components/schemas/Array_0e929bca"
-				},
-				"skills": {
-					"$ref": "#/components/schemas/Array_a62e240b"
-				},
-				"toolActivity": {
-					"$ref": "#/components/schemas/Union_8b6f6387"
-				},
-				"capabilityMismatch": {
-					"$ref": "#/components/schemas/Union_26e30db3"
-				},
-				"budget": {
-					"$ref": "#/components/schemas/Union_e315aa3b"
-				},
-				"context": {
-					"$ref": "#/components/schemas/Object_briefingBytes_project_worker_7fcee349"
-				},
-				"upstream": {
-					"$ref": "#/components/schemas/Object_gatewayRoutes_responseModelIds_efe23277"
-				},
-				"blockedAttempts": {
-					"$ref": "#/components/schemas/Array_cbd5fc6c"
-				},
-				"guardBlockedAttempts": {
-					"$ref": "#/components/schemas/Array_cbd5fc6c"
-				},
-				"permissionRequestedAttempts": {
-					"$ref": "#/components/schemas/Array_cbd5fc6c"
-				},
-				"escalations": {
-					"$ref": "#/components/schemas/Union_ae6654b9"
-				},
-				"flowRestrictions": {
-					"$ref": "#/components/schemas/Union_db2664c0"
-				},
-				"toolGovernance": {
-					"$ref": "#/components/schemas/Union_2f4b4e0c"
-				},
-				"verification": {
-					"$ref": "#/components/schemas/Object_basis_detail_state_8ef9228e"
-				},
-				"quality": {
-					"$ref": "#/components/schemas/Union_409ae0f7"
-				},
-				"validationGrounding": {
-					"$ref": "#/components/schemas/Union_5d10142d"
-				},
-				"unclassifiedAfterLastCheck": {
-					"$ref": "#/components/schemas/Object_commands_count_302a6639"
-				},
-				"routeWarnings": {
-					"$ref": "#/components/schemas/Array_5164076d"
-				},
-				"answerBudgetBytes": {
-					"type": "integer",
-					"minimum": 1,
-					"maximum": 1000000
-				},
-				"verdict": {
-					"$ref": "#/components/schemas/Object_assurance_obligation_rules_9cfd70de"
-				},
-				"envelope": {
-					"$ref": "#/components/schemas/Object_approval_digest_exec_006c41c8"
-				},
-				"worktree": {
-					"$ref": "#/components/schemas/Union_7acf3e39"
-				},
-				"hostVerification": {
-					"$ref": "#/components/schemas/Union_4d4e769e"
-				},
-				"contextProvenance": {
-					"enum": ["recorded", "invalid", "not_applicable", "unknown"]
-				},
-				"hashes": {
-					"$ref": "#/components/schemas/Array_03efb017"
-				},
-				"result": {
-					"$ref": "#/components/schemas/Object_canonicalization_function_id_9126948f"
-				},
-				"at": {
-					"type": "string",
-					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
-				},
-				"digest": {
-					"type": "string",
-					"pattern": "^[0-9a-f]{64}$"
 				}
 			},
 			"Shape_5ad5e775": {
@@ -44338,25 +44301,6 @@
 				},
 				"amount": {
 					"$ref": "#/components/schemas/Object_kind_method_value_d16943a5"
-				}
-			},
-			"Shape_61142fd5": {
-				"decisionHash": {
-					"type": "string",
-					"pattern": "^[0-9a-f]{64}$"
-				},
-				"mode": {
-					"enum": ["fixed", "shadow", "active"]
-				},
-				"durationMs": {
-					"type": "number",
-					"minimum": 0
-				},
-				"constraintsValid": {
-					"type": "boolean"
-				},
-				"executed": {
-					"$ref": "#/components/schemas/Object_agentId_connectionId_endpointIdentityHash_f47a66da"
 				}
 			},
 			"Shape_61296a73": {
@@ -44860,93 +44804,6 @@
 					"$ref": "#/components/schemas/Object_catalog_connection-rates_free_7d2fe779"
 				}
 			},
-			"Shape_8b5aac95": {
-				"callId": {
-					"type": "string",
-					"pattern": "^cal_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-				},
-				"attemptId": {
-					"type": "string",
-					"pattern": "^att_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-				},
-				"attempt": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"agent": {
-					"$ref": "#/components/schemas/Object_id_role_c2969b16"
-				},
-				"owner": {
-					"$ref": "#/components/schemas/Object_runId_sessionId_turnId_6e913239"
-				},
-				"startedAt": {
-					"type": "string",
-					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
-				},
-				"settledAt": {
-					"$ref": "#/components/schemas/Union_9d36f13d"
-				},
-				"connection": {
-					"$ref": "#/components/schemas/Object_api_connectionId_reportedModel_ce35f63a"
-				},
-				"roundKind": {
-					"$ref": "#/components/schemas/Enum_413aacec"
-				},
-				"toolChoice": {
-					"type": "string",
-					"maxLength": 4096
-				},
-				"disposition": {
-					"$ref": "#/components/schemas/Union_f0839e51"
-				},
-				"stop": {
-					"$ref": "#/components/schemas/Union_a3b2704f"
-				},
-				"usage": {
-					"$ref": "#/components/schemas/Union_d25f5705"
-				},
-				"usd": {
-					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				},
-				"pricedBy": {
-					"$ref": "#/components/schemas/Enum_500084aa"
-				},
-				"stages": {
-					"$ref": "#/components/schemas/Union_a498a47f"
-				},
-				"timing": {
-					"$ref": "#/components/schemas/Object_admissionWait_harness_modelTime_6d8a929a"
-				},
-				"admission": {
-					"$ref": "#/components/schemas/Union_6872feba"
-				},
-				"transport": {
-					"$ref": "#/components/schemas/Object_connectionReused_continuation_kind_936f9623"
-				},
-				"cache": {
-					"$ref": "#/components/schemas/Object_breakUsd_expectedColdReasons_firstDivergentSection_fe6edefb"
-				},
-				"quota": {
-					"$ref": "#/components/schemas/Union_6838a905"
-				},
-				"responseId": {
-					"anyOf": [
-						{
-							"type": "string",
-							"maxLength": 4096
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"billing": {
-					"$ref": "#/components/schemas/Union_1795e506"
-				},
-				"economics": {
-					"$ref": "#/components/schemas/Object_additive_comparison_funding_e34b6b15"
-				}
-			},
 			"Shape_906a0e23": {
 				"version": {
 					"type": "number",
@@ -45373,6 +45230,96 @@
 				},
 				"control": {
 					"$ref": "#/components/schemas/Object_controller_sessionId_ad59bd8d"
+				}
+			},
+			"Shape_b14a7fa6": {
+				"callId": {
+					"type": "string",
+					"pattern": "^cal_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+				},
+				"attemptId": {
+					"type": "string",
+					"pattern": "^att_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+				},
+				"attempt": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"agent": {
+					"$ref": "#/components/schemas/Object_id_role_c2969b16"
+				},
+				"owner": {
+					"$ref": "#/components/schemas/Object_runId_sessionId_turnId_6e913239"
+				},
+				"startedAt": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+				},
+				"settledAt": {
+					"$ref": "#/components/schemas/Union_9d36f13d"
+				},
+				"connection": {
+					"$ref": "#/components/schemas/Object_api_connectionId_reportedModel_ce35f63a"
+				},
+				"route": {
+					"$ref": "#/components/schemas/Object_index_key_scope_4d29fdf1"
+				},
+				"roundKind": {
+					"$ref": "#/components/schemas/Enum_413aacec"
+				},
+				"toolChoice": {
+					"type": "string",
+					"maxLength": 4096
+				},
+				"disposition": {
+					"$ref": "#/components/schemas/Union_f0839e51"
+				},
+				"stop": {
+					"$ref": "#/components/schemas/Union_a3b2704f"
+				},
+				"usage": {
+					"$ref": "#/components/schemas/Union_d25f5705"
+				},
+				"usd": {
+					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
+				},
+				"pricedBy": {
+					"$ref": "#/components/schemas/Enum_500084aa"
+				},
+				"stages": {
+					"$ref": "#/components/schemas/Union_a498a47f"
+				},
+				"timing": {
+					"$ref": "#/components/schemas/Object_admissionWait_harness_modelTime_6d8a929a"
+				},
+				"admission": {
+					"$ref": "#/components/schemas/Union_6872feba"
+				},
+				"transport": {
+					"$ref": "#/components/schemas/Object_connectionReused_continuation_kind_936f9623"
+				},
+				"cache": {
+					"$ref": "#/components/schemas/Object_breakUsd_expectedColdReasons_firstDivergentSection_fe6edefb"
+				},
+				"quota": {
+					"$ref": "#/components/schemas/Union_6838a905"
+				},
+				"responseId": {
+					"anyOf": [
+						{
+							"type": "string",
+							"maxLength": 4096
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"billing": {
+					"$ref": "#/components/schemas/Union_1795e506"
+				},
+				"economics": {
+					"$ref": "#/components/schemas/Object_additive_comparison_funding_e34b6b15"
 				}
 			},
 			"Shape_b1913496": {
@@ -46313,6 +46260,239 @@
 				"queued": {
 					"type": "boolean",
 					"const": true
+				}
+			},
+			"Shape_dac12039": {
+				"version": {
+					"type": "number",
+					"const": 1
+				},
+				"agentId": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 512
+				},
+				"executionRole": {
+					"$ref": "#/components/schemas/Enum_c81979a1"
+				},
+				"requestOrigin": {
+					"$ref": "#/components/schemas/Union_d7ccdb8b"
+				},
+				"identity": {
+					"$ref": "#/components/schemas/Union_5cd84371"
+				},
+				"route": {
+					"$ref": "#/components/schemas/Object_connectionId_runtimeId_runtimeKind_8d6f0dc2"
+				},
+				"host": {
+					"$ref": "#/components/schemas/Union_7868fdd1"
+				},
+				"reroutes": {
+					"$ref": "#/components/schemas/Array_271ea871"
+				},
+				"routeResolution": {
+					"$ref": "#/components/schemas/Union_17d20b16"
+				},
+				"attempt": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 9007199254740991
+				},
+				"phaseTiming": {
+					"$ref": "#/components/schemas/Object_queueWaitMs_totalEndToEndMs_02a09d83"
+				},
+				"routingIntent": {
+					"$ref": "#/components/schemas/Object_deadlineMs_maxCostUsd_requiredCapabilities_ec39c4b6"
+				},
+				"startedAt": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+				},
+				"endedAt": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+				},
+				"outcome": {
+					"$ref": "#/components/schemas/Enum_7c26d95b"
+				},
+				"outcomeCode": {
+					"$ref": "#/components/schemas/Union_ce243827"
+				},
+				"exitCode": {
+					"anyOf": [
+						{
+							"type": "integer"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"outcomeDetail": {
+					"anyOf": [
+						{
+							"type": "string",
+							"maxLength": 1024
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"failureMessage": {
+					"anyOf": [
+						{
+							"type": "string",
+							"maxLength": 1024
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"terminalReason": {
+					"$ref": "#/components/schemas/Enum_8bfbcdd9"
+				},
+				"callIds": {
+					"$ref": "#/components/schemas/Union_90280c4e"
+				},
+				"processExitCode": {
+					"anyOf": [
+						{
+							"type": "integer"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"boundKind": {
+					"$ref": "#/components/schemas/Union_f6453495"
+				},
+				"stepPipeline": {
+					"$ref": "#/components/schemas/Object_done_stepTool_stoppedBy_0b2ff353"
+				},
+				"repairRounds": {
+					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
+				},
+				"frameType": {
+					"anyOf": [
+						{
+							"type": "string",
+							"maxLength": 4096
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"usage": {
+					"$ref": "#/components/schemas/Object_cacheRead_cacheWrite_cacheWrite1h_b72cbf03"
+				},
+				"totalTokens": {
+					"$ref": "#/components/schemas/Union_4b61f76f"
+				},
+				"apiCalls": {
+					"$ref": "#/components/schemas/Union_4b61f76f"
+				},
+				"pricing": {
+					"$ref": "#/components/schemas/Object_freeRule_pricedBy_rateRef_4354ce63"
+				},
+				"economics": {
+					"$ref": "#/components/schemas/Object_additive_comparison_funding_fd391e96"
+				},
+				"toolCalls": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 9007199254740991
+				},
+				"tools": {
+					"$ref": "#/components/schemas/Array_0e929bca"
+				},
+				"skills": {
+					"$ref": "#/components/schemas/Array_a62e240b"
+				},
+				"toolActivity": {
+					"$ref": "#/components/schemas/Union_8b6f6387"
+				},
+				"capabilityMismatch": {
+					"$ref": "#/components/schemas/Union_26e30db3"
+				},
+				"budget": {
+					"$ref": "#/components/schemas/Union_e315aa3b"
+				},
+				"context": {
+					"$ref": "#/components/schemas/Object_briefingBytes_project_worker_7fcee349"
+				},
+				"upstream": {
+					"$ref": "#/components/schemas/Object_gatewayRoutes_responseModelIds_efe23277"
+				},
+				"blockedAttempts": {
+					"$ref": "#/components/schemas/Array_cbd5fc6c"
+				},
+				"guardBlockedAttempts": {
+					"$ref": "#/components/schemas/Array_cbd5fc6c"
+				},
+				"permissionRequestedAttempts": {
+					"$ref": "#/components/schemas/Array_cbd5fc6c"
+				},
+				"escalations": {
+					"$ref": "#/components/schemas/Union_ae6654b9"
+				},
+				"flowRestrictions": {
+					"$ref": "#/components/schemas/Union_db2664c0"
+				},
+				"toolGovernance": {
+					"$ref": "#/components/schemas/Union_2f4b4e0c"
+				},
+				"verification": {
+					"$ref": "#/components/schemas/Object_basis_detail_state_8ef9228e"
+				},
+				"quality": {
+					"$ref": "#/components/schemas/Union_409ae0f7"
+				},
+				"validationGrounding": {
+					"$ref": "#/components/schemas/Union_5d10142d"
+				},
+				"unclassifiedAfterLastCheck": {
+					"$ref": "#/components/schemas/Object_commands_count_302a6639"
+				},
+				"routeWarnings": {
+					"$ref": "#/components/schemas/Array_5164076d"
+				},
+				"answerBudgetBytes": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 1000000
+				},
+				"verdict": {
+					"$ref": "#/components/schemas/Object_assurance_obligation_rules_9cfd70de"
+				},
+				"envelope": {
+					"$ref": "#/components/schemas/Object_approval_digest_exec_006c41c8"
+				},
+				"worktree": {
+					"$ref": "#/components/schemas/Union_7acf3e39"
+				},
+				"hostVerification": {
+					"$ref": "#/components/schemas/Union_4d4e769e"
+				},
+				"contextProvenance": {
+					"enum": ["recorded", "invalid", "not_applicable", "unknown"]
+				},
+				"hashes": {
+					"$ref": "#/components/schemas/Array_f65e5a1e"
+				},
+				"result": {
+					"$ref": "#/components/schemas/Object_canonicalization_function_id_9126948f"
+				},
+				"at": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+				},
+				"digest": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{64}$"
 				}
 			},
 			"Shape_dc3dcae3": {
@@ -47691,6 +47871,16 @@
 					}
 				]
 			},
+			"Union_045db51f": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_agentId_answerBudgetBytes_apiCalls_e492b195"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
 			"Union_0507f64f": {
 				"anyOf": [
 					{
@@ -47733,6 +47923,22 @@
 					}
 				]
 			},
+			"Union_079df4e2": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "fast"
+					},
+					{
+						"type": "string",
+						"const": "balanced"
+					},
+					{
+						"type": "string",
+						"const": "deep"
+					}
+				]
+			},
 			"Union_07d8ac92": {
 				"anyOf": [
 					{
@@ -47750,6 +47956,16 @@
 					{
 						"type": "string",
 						"const": "D"
+					}
+				]
+			},
+			"Union_07f8726f": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_key_scope_set_ce149c11"
+					},
+					{
+						"type": "null"
 					}
 				]
 			},
@@ -47928,6 +48144,16 @@
 					}
 				]
 			},
+			"Union_17d20b16": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_order_origin_position_6a1f3e6a"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
 			"Union_1873e253": {
 				"anyOf": [
 					{
@@ -48021,6 +48247,22 @@
 					{
 						"type": "string",
 						"const": "mcp_event"
+					}
+				]
+			},
+			"Union_227def1c": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "main"
+					},
+					{
+						"type": "string",
+						"const": "side"
+					},
+					{
+						"type": "string",
+						"const": "agents"
 					}
 				]
 			},
@@ -48376,6 +48618,18 @@
 					}
 				]
 			},
+			"Union_4054e1e9": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "listed"
+					},
+					{
+						"type": "string",
+						"const": "measured"
+					}
+				]
+			},
 			"Union_409ae0f7": {
 				"anyOf": [
 					{
@@ -48601,6 +48855,22 @@
 					},
 					{
 						"type": "null"
+					}
+				]
+			},
+			"Union_4d2c7204": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "routed"
+					},
+					{
+						"type": "string",
+						"const": "off"
+					},
+					{
+						"type": "string",
+						"const": "unrouted"
 					}
 				]
 			},
@@ -49037,6 +49307,16 @@
 					}
 				]
 			},
+			"Union_77b1787d": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Union_018af501"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
 			"Union_7868fdd1": {
 				"anyOf": [
 					{
@@ -49290,16 +49570,6 @@
 					}
 				]
 			},
-			"Union_8d8c21a9": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_agentId_answerBudgetBytes_apiCalls_8bcbdbf9"
-					},
-					{
-						"type": "null"
-					}
-				]
-			},
 			"Union_8e0a3a0f": {
 				"anyOf": [
 					{
@@ -49363,6 +49633,16 @@
 					{
 						"type": "string",
 						"const": "acp-client"
+					}
+				]
+			},
+			"Union_90be9fb5": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_connection_model_thinkingLevel_dc1bde1b"
+					},
+					{
+						"type": "null"
 					}
 				]
 			},
@@ -49477,6 +49757,16 @@
 					{
 						"type": "string",
 						"const": "compaction"
+					}
+				]
+			},
+			"Union_980d1a9d": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_key_scope_set_3ffc07c5"
+					},
+					{
+						"type": "null"
 					}
 				]
 			},
@@ -49967,10 +50257,27 @@
 					}
 				]
 			},
-			"Union_c486d529": {
+			"Union_c2f65d28": {
 				"anyOf": [
 					{
-						"$ref": "#/components/schemas/Object_constraintsValid_decisionHash_durationMs_82c12d19"
+						"type": "string",
+						"const": "resident"
+					},
+					{
+						"type": "string",
+						"const": "cold"
+					},
+					{
+						"type": "string",
+						"const": "cooling"
+					},
+					{
+						"type": "string",
+						"const": "quota"
+					},
+					{
+						"type": "string",
+						"const": "unavailable"
 					},
 					{
 						"type": "null"
@@ -50294,19 +50601,6 @@
 					}
 				]
 			},
-			"Union_e331c0cd": {
-				"anyOf": [
-					{
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 128,
-						"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
-					},
-					{
-						"type": "null"
-					}
-				]
-			},
 			"Union_e42b027a": {
 				"anyOf": [
 					{
@@ -50587,19 +50881,6 @@
 					}
 				]
 			},
-			"Union_fb55d141": {
-				"anyOf": [
-					{
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 256,
-						"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
-					},
-					{
-						"type": "null"
-					}
-				]
-			},
 			"Union_fcdd3a82": {
 				"anyOf": [
 					{
@@ -50623,6 +50904,19 @@
 					},
 					{
 						"type": "null"
+					}
+				]
+			},
+			"Union_fe4b0cb3": {
+				"anyOf": [
+					{
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 512,
+						"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+					},
+					{
+						"$ref": "#/components/schemas/Array_b16fb7e5"
 					}
 				]
 			},
@@ -50759,7 +51053,7 @@
 						]
 					},
 					"lastCalls": {
-						"$ref": "#/components/schemas/Array_d87ed409"
+						"$ref": "#/components/schemas/Array_44c6a962"
 					},
 					"workerStops": {
 						"type": "array",

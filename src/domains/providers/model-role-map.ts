@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Shipped vendor subscription model inventory.
+ *
+ * Supplies the known model catalog per vendor subscription tier (when a live CLI/SDK listing has not run yet),
+ * maps runtime ids to subscription vendors, and classifies subscription model ids into family, `ModelTier`, product
+ * line and relative version rank for `route-defaults.ts`.
+ */
 
-import type { PancodeSettings } from "../../core/config.js";
-import { settingsValuesEqual } from "../../core/config.js";
-import type { PresetBody, PresetSettings, PresetSlot } from "../../core/presets.js";
-import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
-import { formatControlValue } from "../../core/settings-controls.js";
-import { isRecord } from "../../core/type-guards.js";
+import type { ModelTier } from "../../core/model-tier.js";
 
 /** Date the shipped vendor subscription tables below were verified against public vendor documentation. */
 export const SUBSCRIPTION_MODEL_INDEX_DATE = "2026-12-02";
@@ -17,9 +19,6 @@ export type SubscriptionVendor = (typeof SUBSCRIPTION_VENDORS)[number];
 const MODEL_FAMILIES = ["anthropic", "openai", "google"] as const;
 export type ModelFamily = (typeof MODEL_FAMILIES)[number];
 
-const MODEL_CLASSES = ["haiku-class", "sonnet-class", "opus-class", "fable-class"] as const;
-export type ModelClass = (typeof MODEL_CLASSES)[number];
-
 /**
  * How a subscription tier grants access to a model:
  * - included: covered by the subscription's standard allowance.
@@ -28,14 +27,15 @@ export type ModelClass = (typeof MODEL_CLASSES)[number];
  */
 type ModelAccessKind = "included" | "usage-credits" | "admin-opt-in";
 
-interface ClassifiedModel {
+export interface ClassifiedModel {
 	readonly id: string;
 	readonly family: ModelFamily;
-	readonly classes: readonly [ModelClass, ...ModelClass[]];
+	readonly tier: ModelTier;
+	readonly line: string;
 	readonly rank: number;
 }
 
-interface SubscriptionModelEntry extends ClassifiedModel {
+export interface SubscriptionModelEntry extends ClassifiedModel {
 	readonly access: ModelAccessKind;
 }
 
@@ -61,7 +61,7 @@ interface VendorSubscriptionIndex {
 	readonly multiFamily: boolean;
 	/**
 	 * `fleet-workers`: the vendor's own agent loop runs over ACP (Antigravity), so the connection serves only fleet
-	 * workers whose recipes edit the workspace, never Panos chat, memory, compaction, shadow or verification roles.
+	 * workers whose recipes edit the workspace, never Panos chat, side roles or verification agents.
 	 */
 	readonly eligibility: "panos-and-fleet" | "fleet-workers";
 	readonly eligibilityNote: string;
@@ -70,30 +70,30 @@ interface VendorSubscriptionIndex {
 	readonly tiers: Readonly<Record<string, SubscriptionTierSpec>>;
 }
 
-const CLAUDE_LINE_CLASS: Readonly<Record<string, ModelClass>> = {
-	fable: "fable-class",
-	opus: "opus-class",
-	sonnet: "sonnet-class",
-	haiku: "haiku-class",
+const CLAUDE_LINE_TIER: Readonly<Record<string, ModelTier>> = {
+	fable: "frontier",
+	opus: "frontier",
+	sonnet: "standard",
+	haiku: "small",
 };
 
-const GPT_LINE_CLASS: Readonly<Record<string, ModelClass>> = {
-	astra: "fable-class",
-	sol: "opus-class",
-	terra: "sonnet-class",
-	codex: "sonnet-class",
-	luna: "haiku-class",
-	mini: "haiku-class",
-	nano: "haiku-class",
+const GPT_LINE_TIER: Readonly<Record<string, ModelTier>> = {
+	astra: "frontier",
+	sol: "frontier",
+	terra: "standard",
+	codex: "standard",
+	luna: "small",
+	mini: "small",
+	nano: "small",
 };
 
-const GEMINI_LINE_CLASSES: Readonly<Record<string, readonly [ModelClass, ...ModelClass[]]>> = {
-	carbon: ["fable-class"],
-	neon: ["opus-class", "sonnet-class"],
-	argon: ["sonnet-class"],
-	pro: ["sonnet-class"],
-	hydrogen: ["haiku-class"],
-	flash: ["haiku-class"],
+const GEMINI_LINE_TIER: Readonly<Record<string, ModelTier>> = {
+	carbon: "frontier",
+	neon: "frontier",
+	argon: "standard",
+	pro: "standard",
+	hydrogen: "small",
+	flash: "small",
 };
 
 function parseVersionRank(majorText: string | undefined, minorText: string | undefined, hasSuffix: boolean): number {
@@ -105,7 +105,7 @@ function parseVersionRank(majorText: string | undefined, minorText: string | und
 }
 
 /**
- * Classify a wire model id into its family, role class labels, and relative rank.
+ * Classify a wire model id into its family, `ModelTier`, product line and relative rank.
  * Preserves the caller's exact `id` string so CLI-reported spellings stay intact on the wire.
  */
 export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): ClassifiedModel | null {
@@ -119,9 +119,9 @@ export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): 
 	const hasBracketSuffix = bracket !== null;
 
 	// Claude Code exposes bare aliases alongside concrete ids; rank aliases below concrete snapshots.
-	if (Object.hasOwn(CLAUDE_LINE_CLASS, lower)) {
-		const modelClass = CLAUDE_LINE_CLASS[lower];
-		if (modelClass) return { id: stripped, family: "anthropic", classes: [modelClass], rank: hasBracketSuffix ? 0.5 : 1 };
+	if (Object.hasOwn(CLAUDE_LINE_TIER, lower)) {
+		const tier = CLAUDE_LINE_TIER[lower];
+		if (tier) return { id: stripped, family: "anthropic", tier, line: lower, rank: hasBracketSuffix ? 0.5 : 1 };
 	}
 
 	const claude =
@@ -135,21 +135,22 @@ export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): 
 			legacy ? claude[2] : claude[3],
 			hasBracketSuffix || Boolean(claude[4]),
 		);
-		return { id: stripped, family: "anthropic", classes: [CLAUDE_LINE_CLASS[line] ?? "haiku-class"], rank };
+		return { id: stripped, family: "anthropic", tier: CLAUDE_LINE_TIER[line] ?? "small", line, rank };
 	}
 
 	const gpt = /^gpt-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(astra|sol|terra|luna|codex|mini|nano)(?:[-.]([\w.-]+))?$/u.exec(
 		lower,
 	);
 	if (gpt) {
-		const line = gpt[3] ?? "";
+		const rawLine = gpt[3] ?? "";
 		const suffix = gpt[4];
-		const miniCodex = line === "codex" && suffix !== undefined && /(?:^|[-.])(mini|nano)(?:$|[-.])/u.test(suffix);
-		const modelClass = miniCodex ? "haiku-class" : (GPT_LINE_CLASS[line] ?? "haiku-class");
+		const miniCodex = rawLine === "codex" && suffix !== undefined && /(?:^|[-.])(mini|nano)(?:$|[-.])/u.test(suffix);
+		const line = miniCodex ? "mini" : rawLine;
 		return {
 			id: stripped,
 			family: "openai",
-			classes: [modelClass],
+			tier: GPT_LINE_TIER[line] ?? "small",
+			line,
 			rank: parseVersionRank(gpt[1], gpt[2], hasBracketSuffix || Boolean(suffix)),
 		};
 	}
@@ -157,11 +158,12 @@ export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): 
 	const gemini =
 		/^gemini-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(carbon|neon|argon|hydrogen|pro|flash)(?:[-.]([\w.-]+))?$/u.exec(lower);
 	if (gemini) {
-		const classes = GEMINI_LINE_CLASSES[gemini[3] ?? ""] ?? (["haiku-class"] as const);
+		const line = gemini[3] ?? "";
 		return {
 			id: stripped,
 			family: "google",
-			classes,
+			tier: GEMINI_LINE_TIER[line] ?? "small",
+			line,
 			rank: parseVersionRank(gemini[1], gemini[2], hasBracketSuffix || Boolean(gemini[4])),
 		};
 	}
@@ -493,452 +495,7 @@ export function subscriptionVendorForRuntime(runtimeId: string): SubscriptionVen
 	return Object.hasOwn(RUNTIME_TO_VENDOR, key) ? (RUNTIME_TO_VENDOR[key] ?? null) : null;
 }
 
-export type PanCodeRoleId =
-	| "panos-chat"
-	| "critical-verdicts"
-	| "harness-mechanics"
-	| "memory"
-	| "portable-compaction"
-	| "workers"
-	| "architect";
-
-export interface PanCodeRoleDefinition {
-	readonly id: PanCodeRoleId;
-	readonly label: string;
-	readonly desiredClass: ModelClass;
-	/** Chat, memory, and compaction require an orchestrator-eligible HTTP runtime. */
-	readonly requiresChatRuntime: boolean;
-	/** The preset slot onboarding writes this role's route to. */
-	readonly slot: PresetSlot;
-}
-
-function roleDef(
-	id: PanCodeRoleId,
-	label: string,
-	desiredClass: ModelClass,
-	requiresChatRuntime: boolean,
-	slot: PresetSlot,
-): PanCodeRoleDefinition {
-	return { id, label, desiredClass, requiresChatRuntime, slot };
-}
-
-/** Role mapping across PanCode's chat loop, side surfaces, and the built-in agents (their slots are `AGENT_SLOTS`). */
-export const PANCODE_ROLE_DEFINITIONS: ReadonlyArray<PanCodeRoleDefinition> = [
-	roleDef("panos-chat", "Panos main chat", "opus-class", true, "chat"),
-	roleDef("critical-verdicts", "Critical safety and release verdicts", "opus-class", false, "critical"),
-	roleDef(
-		"harness-mechanics",
-		"Shadow agents, context bootstrap, and harness mechanics",
-		"haiku-class",
-		false,
-		"harness",
-	),
-	roleDef("memory", "Proactive memory", "haiku-class", true, "memory"),
-	roleDef("portable-compaction", "Portable compaction", "haiku-class", true, "compaction"),
-	roleDef("workers", "Verifiers, testers, reviewers, and token-heavy workers", "sonnet-class", false, "workers"),
-	roleDef("architect", "Architect and serious work", "fable-class", false, "architect"),
-];
-
-/**
- * Fallback class order within the same family when `desiredClass` is absent on the seat.
- * Stepping down avoids jumping into higher-cost classes for opus/fable; sonnet prefers opus before haiku for quality.
- */
-const SAME_FAMILY_FALLBACK_ORDER: Readonly<Record<ModelClass, ReadonlyArray<ModelClass>>> = {
-	"fable-class": ["opus-class", "sonnet-class", "haiku-class"],
-	"opus-class": ["sonnet-class", "fable-class", "haiku-class"],
-	"sonnet-class": ["opus-class", "haiku-class", "fable-class"],
-	"haiku-class": ["sonnet-class", "opus-class", "fable-class"],
-};
-
-export interface SubscriptionConnectionInput extends TierModelQueryOptions {
-	connectionId: string;
-	vendor: SubscriptionVendor;
-	runtimeId?: string;
-	chatEligible?: boolean;
-	tier?: string;
-	/** Model ids reported by the vendor's official CLI or SDK; authoritative over the static tier table when supplied. */
-	reportedModels?: ReadonlyArray<string>;
-	preferredFamily?: ModelFamily;
-}
-
-interface ResolveRoleMapInput {
-	primary: SubscriptionConnectionInput;
-	/** Other connected subscriptions proposed (never silently routed) when the primary seat lacks the family. */
-	otherConnections?: ReadonlyArray<SubscriptionConnectionInput>;
-}
-
-interface AssignedRoleRoute {
-	readonly connectionId: string;
-	readonly vendor: SubscriptionVendor;
-	readonly modelId: string;
-	readonly family: ModelFamily;
-	readonly assignedClass: ModelClass;
-}
-
-export interface CrossSubscriptionProposal extends AssignedRoleRoute {
-	readonly matchKind: "same-family-exact" | "same-family-fallback" | "other-family-exact" | "other-family-fallback";
-	readonly reason: string;
-}
-
-interface RoleAssignmentBase {
-	readonly role: PanCodeRoleId;
-	readonly desiredClass: ModelClass;
-	readonly reason: string;
-}
-
-export type RoleAssignment = RoleAssignmentBase &
-	(
-		| { readonly resolution: "exact" | "same-family-fallback"; readonly assigned: AssignedRoleRoute }
-		| {
-				readonly resolution: "cross-subscription-proposal";
-				readonly assigned: null;
-				readonly proposal: CrossSubscriptionProposal;
-		  }
-		| { readonly resolution: "unassigned"; readonly assigned: null; readonly sameSeatAlternative?: AssignedRoleRoute }
-	);
-
-export interface SubscriptionRoleMap {
-	readonly indexDate: string;
-	readonly primaryConnectionId: string;
-	readonly primaryVendor: SubscriptionVendor;
-	readonly primaryTier?: string;
-	readonly preferredFamily: ModelFamily;
-	readonly inventorySource: "cli-reported" | "tier-index" | "none";
-	readonly roles: Readonly<Record<PanCodeRoleId, RoleAssignment>>;
-}
-
-interface PreparedConnection {
-	readonly input: SubscriptionConnectionInput;
-	readonly chatEligible: boolean;
-	readonly models: ReadonlyArray<ClassifiedModel>;
-	readonly inventorySource: "cli-reported" | "tier-index" | "none";
-}
-
-function prepareConnection(input: SubscriptionConnectionInput): PreparedConnection {
-	const meta =
-		input.runtimeId !== undefined ? findBuiltinRuntimeBootMetadata(input.runtimeId.trim().toLowerCase()) : null;
-	const chatEligible = input.chatEligible ?? (meta === null || meta.kind === "http");
-	if (input.reportedModels !== undefined) {
-		const seen = new Set<string>();
-		const models: ClassifiedModel[] = [];
-		for (const rawId of input.reportedModels) {
-			const classified = classifyModelId(rawId, input.vendor);
-			const key = classified?.id.toLowerCase();
-			if (!classified || !key || seen.has(key)) continue;
-			seen.add(key);
-			models.push(classified);
-		}
-		return { input, chatEligible, models, inventorySource: "cli-reported" };
-	}
-	if (input.tier !== undefined && tierSpecFor(input.vendor, input.tier) !== undefined) {
-		return {
-			input,
-			chatEligible,
-			models: listTierModels(input.vendor, input.tier, input),
-			inventorySource: "tier-index",
-		};
-	}
-	return { input, chatEligible, models: [], inventorySource: "none" };
-}
-
-interface FamilyMatch {
-	readonly model: ClassifiedModel;
-	readonly assignedClass: ModelClass;
-	readonly fallbackStep: number;
-}
-
-function selectInFamily(
-	models: ReadonlyArray<ClassifiedModel>,
-	family: ModelFamily,
-	desiredClass: ModelClass,
-): FamilyMatch | null {
-	const classes = [desiredClass, ...SAME_FAMILY_FALLBACK_ORDER[desiredClass]];
-	for (let step = 0; step < classes.length; step += 1) {
-		const target = classes[step];
-		if (!target) continue;
-		let best: ClassifiedModel | null = null;
-		for (const model of models) {
-			if (model.family === family && model.classes.includes(target) && (best === null || model.rank > best.rank)) {
-				best = model;
-			}
-		}
-		if (best !== null) return { model: best, assignedClass: target, fallbackStep: step };
-	}
-	return null;
-}
-
-/** The one role a fleet-workers vendor serves. */
-const FLEET_WORKERS_ROLE: PanCodeRoleId = "workers";
-
-/** Why a connection cannot serve a role, or null when it can. */
-function roleBlockedReason(conn: PreparedConnection, role: PanCodeRoleDefinition): string | null {
-	const label = `Connection ${conn.input.connectionId} (${conn.input.runtimeId ?? conn.input.vendor})`;
-	if (SUBSCRIPTION_MODEL_INDEX[conn.input.vendor].eligibility === "fleet-workers" && role.id !== FLEET_WORKERS_ROLE)
-		return `${label} runs its own agent loop and serves only workspace-edit workers, not ${role.label.toLowerCase()}`;
-	if (role.requiresChatRuntime && !conn.chatEligible)
-		return `${label} is worker-only and cannot serve ${role.label.toLowerCase()}`;
-	return null;
-}
-
-function toRoute(conn: PreparedConnection, match: FamilyMatch, family: ModelFamily): AssignedRoleRoute {
-	return {
-		connectionId: conn.input.connectionId,
-		vendor: conn.input.vendor,
-		modelId: match.model.id,
-		family,
-		assignedClass: match.assignedClass,
-	};
-}
-
-function pickCrossSubscriptionProposal(
-	role: PanCodeRoleDefinition,
-	preferredFamily: ModelFamily,
-	others: ReadonlyArray<PreparedConnection>,
-): CrossSubscriptionProposal | null {
-	const families = [preferredFamily, ...MODEL_FAMILIES.filter((family) => family !== preferredFamily)];
-	// Prefer same-family over other-family, then closer fallback class, then higher version rank within the same family.
-	let best: { conn: PreparedConnection; family: ModelFamily; match: FamilyMatch; sameFamily: boolean } | null = null;
-	for (const candidate of others) {
-		if (roleBlockedReason(candidate, role) !== null) continue;
-		for (const family of families) {
-			const match = selectInFamily(candidate.models, family, role.desiredClass);
-			if (!match) continue;
-			const sameFamily = family === preferredFamily;
-			const beatsBest =
-				best === null ||
-				(sameFamily && !best.sameFamily) ||
-				(sameFamily === best.sameFamily &&
-					(match.fallbackStep < best.match.fallbackStep ||
-						(match.fallbackStep === best.match.fallbackStep &&
-							family === best.family &&
-							match.model.rank > best.match.model.rank)));
-			if (beatsBest) best = { conn: candidate, family, match, sameFamily };
-			// Within one candidate connection, stop checking other families once preferredFamily matches.
-			if (sameFamily) break;
-		}
-	}
-	if (!best) return null;
-	const route = toRoute(best.conn, best.match, best.family);
-	return {
-		...route,
-		matchKind: `${best.sameFamily ? "same-family" : "other-family"}-${best.match.fallbackStep === 0 ? "exact" : "fallback"}`,
-		reason: `Propose ${route.connectionId}/${route.modelId} (${route.family} ${route.assignedClass}) from connected ${route.vendor} subscription for explicit operator approval.`,
-	};
-}
-
-function sameSeatOtherFamilyAlternative(
-	primary: PreparedConnection,
-	preferredFamily: ModelFamily,
-	role: PanCodeRoleDefinition,
-): AssignedRoleRoute | undefined {
-	if (roleBlockedReason(primary, role) !== null) return undefined;
-	let best: { match: FamilyMatch; family: ModelFamily } | undefined;
-	for (const family of MODEL_FAMILIES) {
-		if (family === preferredFamily) continue;
-		const match = selectInFamily(primary.models, family, role.desiredClass);
-		if (match && (best === undefined || match.fallbackStep < best.match.fallbackStep)) best = { match, family };
-	}
-	return best ? toRoute(primary, best.match, best.family) : undefined;
-}
-
-/**
- * Pure subscription-to-role resolver. Assigns each role to the primary seat's preferred family
- * (exact then same-family fallback), or proposes another connected subscription without silent
- * cross-account routing. A fleet-workers vendor (Antigravity) serves only the workers role, for the agents that edit
- * the workspace.
- */
-export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): SubscriptionRoleMap {
-	const primary = prepareConnection(input.primary);
-	const vendorSpec = SUBSCRIPTION_MODEL_INDEX[input.primary.vendor];
-	const preferredFamily =
-		input.primary.preferredFamily ??
-		(vendorSpec.multiFamily
-			? MODEL_FAMILIES.find((family) => primary.models.some((model) => model.family === family))
-			: undefined) ??
-		vendorSpec.defaultFamily;
-	const base = {
-		indexDate: SUBSCRIPTION_MODEL_INDEX_DATE,
-		primaryConnectionId: input.primary.connectionId,
-		primaryVendor: input.primary.vendor,
-		...(input.primary.tier !== undefined ? { primaryTier: input.primary.tier } : {}),
-		preferredFamily,
-		inventorySource: primary.inventorySource,
-	};
-
-	const others = (input.otherConnections ?? [])
-		.filter((candidate) => candidate.connectionId !== input.primary.connectionId)
-		.map(prepareConnection);
-
-	const roles = {} as Record<PanCodeRoleId, RoleAssignment>;
-	for (const role of PANCODE_ROLE_DEFINITIONS) {
-		const blocked = roleBlockedReason(primary, role);
-		const match = blocked !== null ? null : selectInFamily(primary.models, preferredFamily, role.desiredClass);
-		if (match) {
-			const exact = match.fallbackStep === 0;
-			roles[role.id] = {
-				role: role.id,
-				desiredClass: role.desiredClass,
-				resolution: exact ? "exact" : "same-family-fallback",
-				assigned: toRoute(primary, match, preferredFamily),
-				reason: exact
-					? `Matched ${preferredFamily} ${role.desiredClass} model ${match.model.id} on ${primary.input.connectionId}.`
-					: `Seat ${primary.input.connectionId} offers no ${preferredFamily} ${role.desiredClass} model; fell back to same-family ${match.assignedClass} model ${match.model.id}.`,
-			};
-			continue;
-		}
-
-		const proposal = pickCrossSubscriptionProposal(role, preferredFamily, others);
-		if (proposal) {
-			const why =
-				blocked !== null
-					? `${blocked}.`
-					: `Seat ${primary.input.connectionId} offers no ${preferredFamily} model for ${role.label.toLowerCase()}.`;
-			roles[role.id] = {
-				role: role.id,
-				desiredClass: role.desiredClass,
-				resolution: "cross-subscription-proposal",
-				assigned: null,
-				proposal,
-				reason: `${why} ${proposal.reason}`,
-			};
-			continue;
-		}
-
-		const sameSeatAlternative = sameSeatOtherFamilyAlternative(primary, preferredFamily, role);
-		const reason =
-			blocked !== null
-				? `${blocked}, and no connected subscription that can was supplied.`
-				: primary.inventorySource === "none"
-					? `No subscription tier or CLI-reported model list was supplied for ${primary.input.connectionId}.`
-					: `Seat ${primary.input.connectionId} offers no ${preferredFamily} model for ${role.label.toLowerCase()} and no other connected subscription can cover it.`;
-		roles[role.id] = {
-			role: role.id,
-			desiredClass: role.desiredClass,
-			resolution: "unassigned",
-			assigned: null,
-			reason,
-			...(sameSeatAlternative !== undefined ? { sameSeatAlternative } : {}),
-		};
-	}
-
-	return { ...base, roles };
-}
-
-/** Onboarding writes one leaf: the whole `presets` map, with the new preset named in `use`. */
-type RoleMapSettingsLeafPath = "presets";
-
-type RoleMapSettingsSnapshot = Pick<PancodeSettings, "presets">;
-
-export interface SettingsLeafChange {
-	readonly path: RoleMapSettingsLeafPath;
-	/** Control text value ready for `applyControlValue` and `configure_pancode`. */
-	readonly value: string;
-	readonly before: unknown;
-	readonly after: unknown;
-	readonly preview: string;
-}
-
-interface CrossSubscriptionDiffProposal {
-	readonly role: PanCodeRoleId;
-	readonly proposal: CrossSubscriptionProposal;
-	/** Exact leaf edits that would be added if the operator explicitly accepts this proposal. */
-	readonly changes: ReadonlyArray<SettingsLeafChange>;
-}
-
-interface RoleMapSettingsDiff {
-	/** The preset edit, safe for one approval and apply. */
-	readonly changes: ReadonlyArray<SettingsLeafChange>;
-	/** Unapproved cross-subscription proposals kept out of `changes` so no cross-account route applies silently. */
-	readonly proposals: ReadonlyArray<CrossSubscriptionDiffProposal>;
-	/** Roles that remained unassigned with no eligible route. */
-	readonly unassigned: ReadonlyArray<{ readonly role: PanCodeRoleId; readonly reason: string }>;
-	readonly patch: { presets?: PresetSettings };
-}
-
-interface BuildRoleMapDiffOptions {
-	/** Cross-subscription role proposals the operator explicitly approved for inclusion in `changes`. */
-	acceptedProposals?: ReadonlyArray<PanCodeRoleId>;
-}
-
-type RoleRoute = Pick<AssignedRoleRoute, "connectionId" | "modelId" | "vendor">;
-
 /** True for a vendor that runs its own agent and serves only workspace-edit workers (Antigravity). */
 export function servesFleetWorkersOnly(vendor: SubscriptionVendor): boolean {
 	return SUBSCRIPTION_MODEL_INDEX[vendor].eligibility === "fleet-workers";
-}
-
-/** The preset named for the primary seat, its slots replaced by the routes and every other slot and pin kept. */
-function buildChangesForRoutes(
-	presetName: string,
-	routes: Readonly<Partial<Record<PanCodeRoleId, RoleRoute>>>,
-	current: RoleMapSettingsSnapshot,
-): { changes: SettingsLeafChange[]; patch: RoleMapSettingsDiff["patch"] } {
-	if (Object.keys(routes).length === 0) return { changes: [], patch: {} };
-	const existing = current.presets[presetName];
-	const preset: PresetBody = isRecord(existing) ? structuredClone(existing as PresetBody) : {};
-	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
-		const route = routes[roleDef.id];
-		if (route) preset[roleDef.slot] = `${route.connectionId}/${route.modelId}`;
-	}
-	const next: PresetSettings = { ...structuredClone(current.presets), [presetName]: preset, use: presetName };
-	if (settingsValuesEqual(next, current.presets)) return { changes: [], patch: {} };
-	return {
-		changes: [
-			{
-				path: "presets",
-				value: JSON.stringify(next),
-				before: current.presets,
-				after: next,
-				preview: `presets: ${formatControlValue(current.presets)} -> ${formatControlValue(next)}`,
-			},
-		],
-		patch: { presets: next },
-	};
-}
-
-/**
- * Convert a resolved subscription role map into one edit of `presets`: a preset named for the primary connection,
- * made active. Unaccepted cross-subscription proposals are returned separately so they can be presented for explicit
- * operator approval without ever creating a silent cross-account route. A fleet-workers route (Antigravity) is left
- * unassigned: it serves only the workspace-edit agents of its group, which the operator pins by hand.
- */
-export function buildRoleMapSettingsDiff(
-	plan: SubscriptionRoleMap,
-	currentSettings: RoleMapSettingsSnapshot,
-	options: BuildRoleMapDiffOptions = {},
-): RoleMapSettingsDiff {
-	const accepted = new Set<PanCodeRoleId>(options.acceptedProposals ?? []);
-	const activeRoutes: Partial<Record<PanCodeRoleId, RoleRoute>> = {};
-	const pendingProposals: Array<{ role: PanCodeRoleId; proposal: CrossSubscriptionProposal }> = [];
-	const unassigned: Array<{ role: PanCodeRoleId; reason: string }> = [];
-
-	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
-		const assignment = plan.roles[roleDef.id];
-		const route =
-			assignment.assigned ?? (assignment.resolution === "cross-subscription-proposal" ? assignment.proposal : null);
-		if (route !== null && servesFleetWorkersOnly(route.vendor)) {
-			unassigned.push({
-				role: roleDef.id,
-				reason: `${route.connectionId} serves only workspace-edit agents; set a slot to it by hand and pin those agents to it with the preset's agents map`,
-			});
-		} else if (assignment.assigned !== null) {
-			activeRoutes[roleDef.id] = assignment.assigned;
-		} else if (assignment.resolution === "cross-subscription-proposal") {
-			if (accepted.has(assignment.role)) activeRoutes[roleDef.id] = assignment.proposal;
-			else pendingProposals.push({ role: roleDef.id, proposal: assignment.proposal });
-		} else if (assignment.resolution === "unassigned") {
-			unassigned.push({ role: roleDef.id, reason: assignment.reason });
-		}
-	}
-
-	// `use` names the active preset, so a connection with that id gets a preset name of its own.
-	const presetName = plan.primaryConnectionId === "use" ? "use-preset" : plan.primaryConnectionId;
-	const { changes, patch } = buildChangesForRoutes(presetName, activeRoutes, currentSettings);
-	const afterActive = patch.presets ? { presets: patch.presets } : currentSettings;
-	const proposals: CrossSubscriptionDiffProposal[] = pendingProposals.map(({ role, proposal }) => ({
-		role,
-		proposal,
-		changes: buildChangesForRoutes(presetName, { [role]: proposal }, afterActive).changes,
-	}));
-	return { changes, proposals, unassigned, patch };
 }

@@ -217,6 +217,7 @@ export interface OverlayLifecycleController {
 	openModelOverlayState(): void;
 	/** `/model <pattern>` lands here: applied for this session, as Enter in the picker does. */
 	applyModelSessionState(ref: PendingModelScope): void;
+	openRoutesOverlayState(initialRole?: string): void;
 	openSettingsOverlayState(section?: SettingsSectionId, rowId?: SettingsCenterRowId): void;
 	openResumeOverlayState(target?: string): void;
 	/** After a boot resume, offer Continue / Fork here when the session's directory is gone (C199). */
@@ -326,6 +327,26 @@ function loadReportHost(
 	);
 }
 
+function queueNavigatorDeps(deps: Pick<OverlayLifecycleRuntimeDeps, "queueNavigator" | "app" | "keybindings">) {
+	if (!deps.queueNavigator) return {};
+	return {
+		queueNavigator: {
+			chat: deps.app.chat,
+			toEditor: deps.queueNavigator.toEditor,
+			sendNow: deps.queueNavigator.sendNow,
+			restoreAll: deps.queueNavigator.restoreAll,
+			matchesRestoreAll: (data: string) => deps.keybindings.matches(data, "pancode.message.dequeue"),
+		},
+	};
+}
+
+function routeAgentsFor(agents: OverlayLifecycleRuntimeDeps["app"]["agents"]) {
+	return () =>
+		(agents?.listSpecs() ?? [])
+			.filter((spec) => spec.audience !== "internal")
+			.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }));
+}
+
 function permissionCardsPort(
 	overlayPermission: OverlayPermissionLifecycle | null,
 	refreshUi: () => void,
@@ -356,7 +377,6 @@ function askUserQuestionsPort(
 		onQuestionClosed: (listener) => overlayAskUser.onQuestionClosed(listener),
 	};
 }
-
 export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): OverlayLifecycleController {
 	const {
 		tui,
@@ -514,6 +534,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.onSetThinkingLevel ? { onSetThinkingLevel: deps.app.onSetThinkingLevel } : {}),
 		...(deps.app.getFleetHosts ? { getFleetHosts: deps.app.getFleetHosts } : {}),
 		...(deps.app.getRouteBreakers ? { getRouteBreakers: deps.app.getRouteBreakers } : {}),
+		...(deps.app.agents ? { getRouteAgents: routeAgentsFor(deps.app.agents) } : {}),
 		connectConnection: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
 		...(deps.app.interop ? { getInteropProposals: interopProposalsFor(deps.app.interop) } : {}),
 		...(deps.openModelOverlay ? { openModelOverlay: deps.openModelOverlay } : {}),
@@ -620,17 +641,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		startDispatchBoardTicker: () => interactiveTickers.startDispatchBoardTicker(),
 		closeOverlay,
 		showOverlayFrame,
-		...(deps.queueNavigator
-			? {
-					queueNavigator: {
-						chat: deps.app.chat,
-						toEditor: deps.queueNavigator.toEditor,
-						sendNow: deps.queueNavigator.sendNow,
-						restoreAll: deps.queueNavigator.restoreAll,
-						matchesRestoreAll: (data: string) => keybindings.matches(data, "pancode.message.dequeue"),
-					},
-				}
-			: {}),
+		...queueNavigatorDeps(deps),
 		...(deps.openUsageOverlay ? { openUsageOverlay: deps.openUsageOverlay } : {}),
 		...(deps.openContextOverlay ? { openContextOverlay: deps.openContextOverlay } : {}),
 		...(deps.openContextResetOverlay ? { openContextResetOverlay: deps.openContextResetOverlay } : {}),
@@ -710,6 +721,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		forgetReportState: (id) => withReportHost((host) => host.forget(id)),
 		openModelOverlayState: overlayModelSelectors.openModelOverlayState,
 		applyModelSessionState: overlayModelSelectors.applyModelSessionState,
+		openRoutesOverlayState: overlayModelSelectors.openRoutesOverlayState,
 		openSettingsOverlayState: overlayModelSelectors.openSettingsOverlayState,
 		openResumeOverlayState: overlaySessions.openResume,
 		probeBootResumeCwdState: overlaySessions.probeBootResumeCwd,

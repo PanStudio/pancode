@@ -121,15 +121,6 @@ const DECLARATIONS: ReadonlyArray<DeclarationRow> = [
 	},
 	{ path: /^hostVerification\.checks\[\]\.report\..*\.sha256$/u, declaration: commitment("check-payload", "utf8-text") },
 	{ path: /^worktree\.diffHash$/u, declaration: commitment("task-diff", "task-diff-v1") },
-	{ path: /^routeDecision\.decisionHash$/u, declaration: commitment("route-decision", "json-insertion-order") },
-	{ path: /^routeDecision\..*\.specFingerprint$/u, declaration: commitment("agent-spec", "json-insertion-order") },
-	{ path: /^routeDecision\..*\.toolSignature$/u, declaration: commitment("tool-names", "json-insertion-order") },
-	{
-		path: /^routeDecision\..*\.promptCompositionHash$/u,
-		declaration: commitment("route-prompt-composition", "json-insertion-order"),
-	},
-	{ path: /^routeDecision\..*\.endpointIdentityHash$/u, declaration: commitment("endpoint", "json-sorted-prefixed-v1") },
-	{ path: /^routeDecision\..*\.settingsFingerprint$/u, declaration: commitment("settings", "json-sorted-prefixed-v1") },
 	{ path: /^skillActivations\[\]\.hash$/u, declaration: commitment("skill-file", "utf8-text") },
 	{
 		path: /^skillActivations\[\]\.owner\.(?:digest|envelopeDigest)$/u,
@@ -151,14 +142,6 @@ const OPAQUE_SUBTREES: ReadonlyArray<RegExp> = [
 	/^delegation\.toolCallLog\[\]\.arguments$/u,
 	/^output\.structured\.data$/u,
 ];
-
-/**
- * Declared subtrees `labelledRunHashes` does not list. A route decision's candidate evaluations and agent selection
- * carry five hashes per candidate route, so a home with a wide catalog reached 685 entries, past run.settled's 512,
- * and every worker run failed to settle. `routeDecision.decisionHash` already commits to all of them, and
- * run.settled keeps only the executed route, so listing them added nothing a reader of the record can resolve.
- */
-const UNLISTED_SUBTREES: ReadonlyArray<RegExp> = [/^routeDecision\.(?:candidateEvaluations|agentSelection)$/u];
 
 /** The declaration for one normalized result field path, or null when the set does not declare it. */
 function runHashDeclaration(path: string, agentId: string): RunHashDeclaration | null {
@@ -197,7 +180,6 @@ export function labelledRunHashes(draft: object, agentId: string): RunHash[] {
 	const hashes: RunHash[] = [];
 	const visit = (value: unknown, path: string, pattern: string) => {
 		if (OPAQUE_SUBTREES.some((subtree) => subtree.test(pattern))) return;
-		if (UNLISTED_SUBTREES.some((subtree) => subtree.test(pattern))) return;
 		if (Array.isArray(value)) {
 			for (const [index, item] of value.entries()) visit(item, `${path}[${index}]`, `${pattern}[]`);
 			return;

@@ -26,7 +26,7 @@
  */
 
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
-import { registerBackgroundStream } from "../providers/index.js";
+import { registerBackgroundStream, registerForegroundStream } from "../providers/index.js";
 import { TaskMemoryEndpointBusyError, TaskMemoryEndpointPreemptedError } from "./task-memory-policy.js";
 
 /** What the announcer needs: somewhere to publish, and the route to name. */
@@ -44,6 +44,10 @@ interface MemoryStepEndpointAnnouncerDeps {
 	admit?: () => boolean;
 	/** Bound the step was admitted under; a foreground claim past it preempts the step. */
 	admissionLimit?: number;
+	/** Reserve as a foreground stream (preempting lower-priority background holds, e.g. role `title`). */
+	foreground?: boolean;
+	/** Model-scoped key for foreground registration and cache-disturbance reporting when `endpointKey` is router-scoped. */
+	foregroundEndpointKey?: string | null;
 }
 
 /**
@@ -63,6 +67,22 @@ export function announceMemoryStepEndpoint<Request extends { signal: AbortSignal
 	return async (request: Request): Promise<Response> => {
 		if (deps.admit !== undefined && !deps.admit()) {
 			throw new TaskMemoryEndpointBusyError("background memory endpoint is busy");
+		}
+		if (deps.foreground === true) {
+			const foregroundKey = deps.foregroundEndpointKey ?? endpointKey;
+			const releaseEndpointSlot = registerForegroundStream(foregroundKey);
+			try {
+				return await complete(request);
+			} finally {
+				releaseEndpointSlot();
+				if (bus !== null) {
+					try {
+						bus.emit("memory.step_completed", { endpointKey: foregroundKey, connectionId });
+					} catch {
+						// The safe bus already contains listener errors; this covers the rest.
+					}
+				}
+			}
 		}
 		// Preemption aborts only this transport. The policy's own signal still
 		// owns cancellation for reset and shutdown.

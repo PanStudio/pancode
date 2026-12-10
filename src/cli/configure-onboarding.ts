@@ -26,7 +26,7 @@
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { formatRouteTarget } from "../core/routes.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
@@ -48,8 +48,6 @@ import {
 	deriveConnectionId,
 	PROTOCOL_COMPAT_RUNTIME_IDS,
 	railPrefix,
-	setOrchestratorPointer,
-	setWorkerDefaultPointer,
 } from "./configure-connection.js";
 import type { ConfigureWizardHost } from "./configure-host.js";
 import {
@@ -149,13 +147,14 @@ function applyAnswers(
 	// The first connection is the one everything points at. A second connection is a
 	// choice, and that is what the settings menu is for; asking a new user
 	// which of their one connection should answer chat is not a question.
-	if (answers.mode === "first" && chatEligible) setOrchestratorPointer(settings, descriptor, answers.model ?? null);
+	const model = answers.model ?? descriptor.defaultModel ?? null;
+	const thinkingLevel = answers.thinking ?? null;
+	if (answers.mode === "first" && chatEligible) {
+		settings.routes.main = formatRouteTarget({ connection: descriptor.id, model, thinkingLevel });
+	}
 	const runtime = answers.runtime;
-	if (answers.mode === "first" && runtime !== undefined && isFleetDefaultEligibleRuntime(runtime))
-		setWorkerDefaultPointer(settings, descriptor, answers.model ?? null);
-	if (answers.mode === "first" && answers.thinking !== undefined) {
-		settings.chat.thinkingLevel = answers.thinking;
-		settings.fleet.default.thinkingLevel = answers.thinking;
+	if (answers.mode === "first" && runtime !== undefined && isFleetDefaultEligibleRuntime(runtime)) {
+		settings.routes.agents = formatRouteTarget({ connection: descriptor.id, model, thinkingLevel });
 	}
 }
 
@@ -237,7 +236,7 @@ export async function runOnboardingWizard(
 		const settings = readSettings();
 		const { classifyDefaultConnection } = await import("./default-connection.js");
 		// Readiness reads the projected route; discovery below gets the saved settings, so nothing projected is persisted.
-		if (classifyDefaultConnection(presetLeaves(settings)).kind !== "usable") {
+		if (classifyDefaultConnection(settings).kind !== "usable") {
 			const { collectOnboardingRoutes } = await import("./detect-chat-routes.js");
 			offered.push(...(await collectOnboardingRoutes(settings)));
 		}

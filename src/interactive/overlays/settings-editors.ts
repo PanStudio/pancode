@@ -9,7 +9,6 @@ import {
 	connectionRequiresAuth,
 	isOrchestratorEligibleRuntime,
 	type ProvidersContract,
-	type RuntimeDescriptor,
 	resolveModelRuntimeCapabilitiesForProviders,
 } from "../../domains/providers/index.js";
 import type { Component } from "../../engine/tui.js";
@@ -125,69 +124,6 @@ function textEditor(
 	return new SubmenuWrapper(title, input, DRAFT_EDITOR_KEYS("confirm"), joinNotes(replace ? undefined : restored, note));
 }
 
-/** A connection picker over the connections whose runtime `eligible` admits for the setting it writes. */
-export function selectConnectionSubmenu(
-	providers: ProvidersContract,
-	eligible: (runtime: RuntimeDescriptor) => boolean,
-): SettingSubmenuBuilder {
-	return (currentValue: string, done: (val?: string) => void) => {
-		const statuses = providers.list().filter((status) => status.runtime !== null && eligible(status.runtime));
-		if (statuses.length === 0) {
-			const list = new ChoiceList([{ value: "back", label: "Back to settings" }]);
-			list.onSelect = list.onCancel = () => done();
-			return new SubmenuWrapper(
-				"No connections available",
-				list,
-				undefined,
-				"In Models, choose Add a connection. Once a compatible connection is set up, it will appear here.",
-			);
-		}
-		const items = statuses.map((status) => ({
-			value: status.connection.id,
-			label: `${status.connection.id} (${status.connection.url ?? "no url"})`,
-		}));
-		return selectListSubmenu("Select connection", items)(currentValue, done);
-	};
-}
-
-export function selectModelSubmenu(
-	providers: ProvidersContract,
-	getActiveConnection: () => string | undefined,
-): SettingSubmenuBuilder {
-	return (currentValue: string, done: (val?: string) => void) => {
-		const connectionId = getActiveConnection();
-		const status = providers.list().find((s) => s.connection.id === connectionId);
-		const models = status ? modelsForConnection(status) : [];
-		const current = currentValue || "(unset)";
-		const items = [
-			{ value: "(unset)", label: "Use connection default" },
-			...models.map((model) => ({ value: model, label: model })),
-		];
-		if (currentValue && currentValue !== "(unset)" && !models.includes(currentValue))
-			items.push({ value: currentValue, label: `${currentValue} (current)` });
-		return chooseOrCustomize(
-			connectionId ? `Select model for ${connectionId}` : "Choose a model",
-			models.length
-				? "Choose a listed model or enter an exact model id."
-				: "No models are listed. Use the connection default or enter a model id you know.",
-			items.map((item) =>
-				item.value === current ? { ...item, mark: pancodeTheme().fg("selectedOption", GLYPH.ok) } : item,
-			),
-			current,
-			done,
-			(finish, replace) =>
-				textEditor(
-					connectionId ? `Model id for ${connectionId}` : "Model id",
-					current === "(unset)" ? "" : current,
-					finish,
-					"A typed model id is unverified. Leave blank to use the connection default.",
-					replace,
-				),
-			"Type a model id",
-		);
-	};
-}
-
 export function editTextSubmenu(
 	title: string,
 	note?: string,
@@ -204,55 +140,6 @@ export function editTextSubmenu(
 			current,
 			done,
 			(finish, replace) => textEditor(title, current, finish, note, replace),
-		);
-	};
-}
-
-/**
- * The comma-separated set an activation list holds, refused in place when an
- * entry is not one of the legal values. Silently dropping the unknown entry
- * would leave the operator looking at a list they thought they had activated,
- * so the editor stays open and names both the entry and the vocabulary.
- */
-export function parseEnumListSetting(
-	value: string,
-	legal: readonly string[],
-): { values: string[] } | { refusal: string } {
-	const entries = value
-		.split(",")
-		.map((entry) => entry.trim())
-		.filter((entry) => entry.length > 0);
-	const unknown = entries.find((entry) => !legal.includes(entry));
-	if (unknown !== undefined) {
-		return { refusal: `Not applied: '${unknown}' is not one of ${legal.join(", ")}.` };
-	}
-	const duplicate = entries.find((entry, index) => entries.indexOf(entry) !== index);
-	if (duplicate !== undefined) return { refusal: `Not applied: '${duplicate}' is listed twice.` };
-	return { values: entries };
-}
-
-export function editEnumListSubmenu(
-	title: string,
-	legal: readonly string[],
-	labels?: Readonly<Record<string, string>>,
-): SettingSubmenuBuilder {
-	return (current, done) => {
-		const selected = new Set(current.split(",").map((value) => value.trim()));
-		const label = (value: string): string =>
-			`${selected.has(value) ? GLYPH.ok : GLYPH.hollow} ${labels?.[value] ?? value}`;
-		const apply = { value: "", label: "Use these choices" };
-		const list = new ChoiceList([...legal.map((value) => ({ value, label: label(value) })), apply]);
-		list.onSelect = (choice) => {
-			if (choice === apply) return done(legal.filter((value) => selected.has(value)).join(", "));
-			if (!selected.delete(choice.value)) selected.add(choice.value);
-			choice.label = label(choice.value);
-		};
-		list.onCancel = () => done();
-		return new SubmenuWrapper(
-			title,
-			list,
-			[{ key: "Enter", verb: "toggle or continue" }],
-			"Select any you want, then choose Use these choices. Leave all unchecked to use none.",
 		);
 	};
 }

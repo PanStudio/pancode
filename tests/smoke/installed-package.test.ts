@@ -233,10 +233,9 @@ async function assertInstalledReasoningReplay(bin: string, cwd: string, home: st
 				auth: { apiKeyEnvVar: "PANCODE_REPLAY_FIXTURE_KEY" },
 			},
 		];
-		settings.chat.connection = "replay";
-		settings.chat.model = modelId;
+		settings.routes = { main: `replay/${modelId}`, use: "replay" };
 		settings.chat.maxOutputTokens = 16384;
-		settings.presets = { use: "replay", replay: { workers: `replay/${modelId}:xhigh` } };
+		settings.routeSets = { replay: { agents: `replay/${modelId}:xhigh` } };
 		settings.context.memory.enabled = false;
 		mkdirSync(join(home, "config/agents"), { recursive: true });
 		writeFileSync(join(home, "config/settings.yaml"), JSON.stringify(settings));
@@ -262,16 +261,7 @@ Compute the requested coefficient and report the value in one line.
 		);
 		const result = await run(
 			bin,
-			[
-				"run",
-				"--agent",
-				"replay-fixture",
-				"--slot",
-				"workers",
-				"--output-format",
-				"stream-json",
-				"Compute the coefficient.",
-			],
+			["run", "--agent", "replay-fixture", "--output-format", "stream-json", "Compute the coefficient."],
 			cwd,
 			{ ...isolatedEnv(home), PANCODE_REPLAY_FIXTURE_KEY: "fixture" },
 		);

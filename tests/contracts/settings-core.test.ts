@@ -22,6 +22,7 @@ import { saveControl } from "../../src/cli/configure-controls.js";
 import { type PancodeSettings, readSettings, settingsPath, updateSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { installDiagnosticSink } from "../../src/core/diagnostics.js";
+import { mainRoute, routeOf } from "../../src/core/route-layers.js";
 import { applyOverrides, getAtPath } from "../../src/core/session-routing.js";
 import { applyControlValue, orderAreaEntries, SETTING_CONTROLS } from "../../src/core/settings-controls.js";
 import {
@@ -357,7 +358,7 @@ describe("settings authority", () => {
 		mkdirSync(join(home.dir, "config"), { recursive: true });
 		writeFileSync(
 			join(home.dir, "config", "settings.yaml"),
-			`version: 2\nconnections:\n  - { id: gw, runtime: litellm, url: http://192.0.2.1:4000, defaultModel: m }\npresets:\n  use: p\n  p: { chat: gw/a, memory: gw/b }\n  q: { chat: gw/d }\nsafety:\n  autonomy: default\n  scratchRoots: [${home.dir}/scratch]\n`,
+			`version: 2\nconnections:\n  - { id: gw, runtime: litellm, url: http://192.0.2.1:4000, defaultModel: m }\nroutes:\n  use: p\nrouteSets:\n  p: { main: gw/a, memory: gw/b }\n  q: { main: gw/d }\nsafety:\n  autonomy: default\n  scratchRoots: [${home.dir}/scratch]\n`,
 		);
 		const before = readLayeredSettings(workspace);
 		setThreadSettingsSource(() => null);
@@ -365,13 +366,20 @@ describe("settings authority", () => {
 
 		const thread = { path: join(home.dir, "t_x.json"), config: {}, roots: [join(home.dir, "extra")] };
 		setThreadSettingsSource(() => thread);
-		Object.assign(thread, { config: { routes: { chat: "gw/c:high" }, autonomy: "yolo" } });
+		Object.assign(thread, { config: { routes: { main: "gw/c:high" }, autonomy: "yolo" } });
 		const layered = readLayeredSettings(workspace);
-		const preset = layered.settings.presets.p as Record<string, string>;
-		deepStrictEqual([preset.chat, preset.memory], ["gw/c:high", "gw/b"]);
-		// A session-scope /preset q still routes the thread's slots.
-		strictEqual((layered.settings.presets.q as Record<string, string>).chat, "gw/c:high");
-		strictEqual(layered.sources["presets.p.chat"], "thread");
+		const mainRes = routeOf(layered.settings, "main");
+		const memRes = routeOf(layered.settings, "memory");
+		deepStrictEqual(
+			[mainRes.targets[0], memRes.targets[0]],
+			[
+				{ connection: "gw", model: "c", thinkingLevel: "high" },
+				{ connection: "gw", model: "b", thinkingLevel: null },
+			],
+		);
+		strictEqual(mainRes.steps.find((step) => step.skipped === null)?.scope, "thread");
+		strictEqual(memRes.steps.find((step) => step.skipped === null)?.scope, "user");
+		strictEqual(layered.sources["routes.main"], "thread");
 		strictEqual(layered.settings.safety.autonomy, "default");
 		ok(layered.issues.some((issue) => issue.origin === "thread" && issue.path === "safety.autonomy"));
 		deepStrictEqual(layered.settings.safety.scratchRoots, [join(home.dir, "scratch"), join(home.dir, "extra")]);
@@ -446,8 +454,7 @@ describe("settings controls", () => {
 			{ id: "first", runtime: "openai-compat", defaultModel: "first-model" },
 			{ id: "second", runtime: "openai-compat", defaultModel: "second-model" },
 		];
-		settings.chat.connection = "first";
-		settings.chat.model = "custom-model";
+		settings.routes.main = "first/custom-model";
 		return settings;
 	}
 
@@ -486,11 +493,10 @@ describe("settings controls", () => {
 			["context.workingSet.target", "1"],
 			["fleet.hosts", "{}"],
 			["interface.keybindings", "{"],
-			["chat.connection", "typo"],
-			["fleet.defaultHost", "typo"],
+			["routes.main", "typo/model"],
 			["chat.modelPicker.favorites", "typo/model"],
-			["presets", '{"p":{"nope":"typo/model"}}'],
-			["presets", '{"p":{"agents":{"scout":"typo"}}}'],
+			["routes", '{"main":"typo/model"}'],
+			["routeSets", '{"p":{"use":"other"}}'],
 			["integrations.hub.confirmedRemote", "https://example.com"],
 		] as const) {
 			const settings = fixture();
@@ -505,17 +511,17 @@ describe("settings controls", () => {
 		);
 		const deadHost = validateSettings({ version: 2, fleet: { default: { host: "local" } } });
 		assert.ok(
-			deadHost.issues.some((issue) => issue.path === "fleet.default.host"),
-			"fleet.default.host must be rejected as an unknown key",
+			deadHost.issues.some((issue) => issue.path === "fleet.default"),
+			"fleet.default must be rejected as an unknown key",
 		);
 	});
 
-	it("changing a role connection clears only that role's previous model override", () => {
+	it("changing a route updates only that role and resolves its connection default model", () => {
 		const settings = fixture();
 		const before = structuredClone(settings);
-		applyControlValue(settings, "chat.connection", "second", settingsRuntimeFacts());
-		assert.equal(settings.chat.connection, "second");
-		assert.equal(settings.chat.model, null);
+		applyControlValue(settings, "routes.main", "second", settingsRuntimeFacts());
+		assert.equal(settings.routes.main, "second");
+		assert.deepEqual(mainRoute(settings), { connection: "second", model: "second-model", thinkingLevel: null });
 		assert.deepEqual(settings.fleet, before.fleet);
 		assert.deepEqual(settings.connections, before.connections);
 	});
@@ -524,21 +530,21 @@ describe("settings controls", () => {
 		const env = await isolatePancodeEnv("pancode-settings-controls-");
 		t.after(() => env.restore());
 		updateSettings(() => fixture());
-		saveControl("chat.connection", "second");
+		saveControl("routes.main", "second");
 		saveControl("safety.limits.sessionCostUsd", "7");
 		saveControl("chat.modelPicker.favorites", "second/second-model");
 		saveControl("context.compaction.systemPrompt", "/tmp/summary.md");
 		saveControl("context.compaction.systemPrompt", "");
 		const saved = parseYaml(readFileSync(join(env.dir, "config", "settings.yaml"), "utf8"));
-		assert.equal(saved.chat.model, null);
+		assert.equal(saved.routes.main, "second");
 		assert.equal(saved.context?.compaction?.systemPrompt, undefined);
 		const effective = readSettings();
-		assert.equal(effective.chat.model, "second-model");
+		assert.equal(mainRoute(effective)?.model, "second-model");
 		assert.equal(effective.safety.limits.sessionCostUsd, 7);
 		assert.deepEqual(effective.chat.modelPicker.favorites, ["second/second-model"]);
 		assert.equal(effective.connections.length, 2);
 		const content = readFileSync(join(env.dir, "config", "settings.yaml"), "utf8");
-		assert.throws(() => saveControl("chat.connection", "missing"));
+		assert.throws(() => saveControl("routes.main", "missing/model"));
 		assert.equal(readFileSync(join(env.dir, "config", "settings.yaml"), "utf8"), content);
 	});
 
@@ -579,12 +585,12 @@ describe("settings controls", () => {
 		t.after(() => env.restore());
 		updateSettings(() => fixture());
 		const file = join(env.dir, "config", "settings.yaml");
-		const original = `# operator comment\n${readFileSync(file, "utf8").replace("connection: first", "connection: 'first'")}`;
+		const original = `# operator comment\n${readFileSync(file, "utf8").replace("main: first/custom-model", "main: 'first/custom-model'")}`;
 		writeFileSync(file, original);
 		saveControl("safety.limits.sessionCostUsd", "7");
 		const next = readFileSync(file, "utf8");
 		assert.ok(next.startsWith("# operator comment\n"));
-		assert.ok(next.includes("connection: 'first'"));
+		assert.ok(next.includes("main: 'first/custom-model'"));
 		assert.ok(/sessionCostUsd: 7\b/u.test(next));
 		const before = new Set(original.split("\n"));
 		const changed = next.split("\n").filter((line) => !before.has(line));
@@ -719,22 +725,21 @@ describe("settings export", () => {
 				},
 			],
 			funding: { lab: { scheme: "declared", payer: "sponsor" } },
+			routes: { main: "gw/corp-private-model:high", embed: "gw/embed-v1", decide: "gw", use: "fast" },
+			routeSets: {
+				fast: { agents: { to: "gw/corp-private-model:low", host: "gpu1" }, coder: "gw/corp-private-model:low" },
+			},
 			chat: {
-				connection: "gw",
-				model: "corp-private-model",
-				thinkingLevel: "high",
+				maxOutputTokens: 4096,
 				modelPicker: { cycleSet: ["gw/corp-private-model"], favorites: ["gw/corp-private-model"], recentLimit: 20 },
 				steering: { triage: { enabled: true } },
 			},
-			presets: { use: "fast", fast: { workers: "gw/corp-private-model:low", agents: { coder: "workers" } } },
 			fleet: {
-				defaultHost: "gpu1",
-				default: { connection: "gw", model: "corp-private-model", thinkingLevel: "medium" },
 				rosters: {
 					council: {
 						members: [
-							{ label: "alpha", connection: "gw", model: "corp-private-model" },
-							{ label: "beta", connection: "gw", model: "corp-private-model" },
+							{ label: "alpha", route: "gw/corp-private-model" },
+							{ label: "beta", route: "gw/corp-private-model" },
 						],
 					},
 				},
@@ -756,15 +761,13 @@ describe("settings export", () => {
 				memory: { enabled: true },
 				semantic: {
 					enabled: false,
-					connection: "gw",
-					model: "embed-v1",
 					assetIdentity: "sha256:asset-stamp-999",
 					projectorIdentity: "projector-v3",
 					canaryFingerprint: "canary-fp-777",
 					inboxes: [{ id: "docs", root: "/home/alice/docs", scope: "global", project: null }],
 				},
 			},
-			systemOne: { use: "gw", engines: { local: { kind: "llm", connection: "gw" } } },
+			systemOne: { engines: { local: { kind: "llm", connection: "gw" } } },
 			safety: {
 				sandbox: "required",
 				scratchRoots: ["/var/tmp/alice-scratch"],
@@ -829,7 +832,7 @@ describe("settings export", () => {
 		strictEqual(hasSecretShapedValue(parsed.document), false);
 
 		const exported = parsed.document.settings;
-		strictEqual(leaf(exported, "chat.thinkingLevel"), "high");
+		strictEqual(leaf(exported, "chat.maxOutputTokens"), 4096);
 		strictEqual(leaf(exported, "fleet.concurrency"), 4);
 		strictEqual(leaf(exported, "safety.sandbox"), "required");
 		strictEqual(leaf(exported, "interface.outputDetail"), "compact");
@@ -871,7 +874,7 @@ describe("settings export", () => {
 		const env = await isolatePancodeEnv("pancode-settings-import-reject-");
 		t.after(() => env.restore());
 		updateSettings((settings) => {
-			settings.chat.thinkingLevel = "medium";
+			settings.chat.maxOutputTokens = 2048;
 		});
 		const beforeText = readFileSync(settingsPath(), "utf8");
 		const base = (settings: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
@@ -910,12 +913,12 @@ describe("settings export", () => {
 			disallowed("store.roots", [], "store"),
 			[
 				"secret description",
-				base({ chat: { thinkingLevel: "high" } }, { description: "sk_test_1234567890abcdef" }),
+				base({ chat: { maxOutputTokens: 4096 } }, { description: "sk_test_1234567890abcdef" }),
 				/secret-shaped/u,
 			],
 			[
 				"secret version",
-				base({ chat: { thinkingLevel: "high" } }, { pancodeVersion: "ghp_1234567890abcdefghij1234567890" }),
+				base({ chat: { maxOutputTokens: 4096 } }, { pancodeVersion: "ghp_1234567890abcdefghij1234567890" }),
 				/secret-shaped/u,
 			],
 			["secret leaf", base(nested("chat.replyLanguage", "ghp_1234567890abcdefghij1234567890")), /secret-shaped/u],
@@ -947,7 +950,7 @@ describe("settings export", () => {
 		const projectDir = join(env.dir, "project");
 		mkdirSync(join(projectDir, ".pancode"), { recursive: true });
 		const projectSettingsFile = join(projectDir, ".pancode", "settings.yaml");
-		writeFileSync(projectSettingsFile, "chat:\n  thinkingLevel: high\n", "utf8");
+		writeFileSync(projectSettingsFile, "chat:\n  maxOutputTokens: 4096\n", "utf8");
 
 		updateSettings((settings) => {
 			settings.connections = [{ id: "gw", runtime: "openai-compat", url: "http://192.0.2.1:4000/v1" }];
@@ -962,7 +965,7 @@ describe("settings export", () => {
 				name: "tweak",
 				description: "Small portable tweak",
 				pancodeVersion: "0.9.4",
-				settings: { chat: { thinkingLevel: "high" }, interface: { outputDetail: "compact" } },
+				settings: { chat: { maxOutputTokens: 4096 }, interface: { outputDetail: "compact" } },
 			}),
 			"utf8",
 		);
@@ -975,9 +978,9 @@ describe("settings export", () => {
 		// Unattended in default autonomy: prints unified diff and auto-denies without writing.
 		const unattendedDefault = await runImport([importFile], { cwd: projectDir, interactive: false });
 		strictEqual(unattendedDefault.code, 2);
-		match(unattendedDefault.out, /--- settings\.yaml[\s\S]*\+\+\+ settings\.yaml[\s\S]*\+ {2}thinkingLevel: high/u);
+		match(unattendedDefault.out, /--- settings\.yaml[\s\S]*\+\+\+ settings\.yaml[\s\S]*\+ {2}maxOutputTokens: 4096/u);
 		match(unattendedDefault.err, /attended operator/u);
-		strictEqual(readSettings().chat.thinkingLevel, "low");
+		strictEqual(readSettings().chat.maxOutputTokens, 0);
 
 		// Switch to yolo: unattended still auto-denies, attended still prompts.
 		updateSettings((settings) => {
@@ -986,7 +989,7 @@ describe("settings export", () => {
 		const unattendedYolo = await runImport([importFile, "--json"], { cwd: projectDir, interactive: false });
 		strictEqual(unattendedYolo.code, 2);
 		strictEqual(JSON.parse(unattendedYolo.out).error.code, "confirmation_required");
-		strictEqual(readSettings().chat.thinkingLevel, "low");
+		strictEqual(readSettings().chat.maxOutputTokens, 0);
 
 		let prompts = 0;
 		const reply = (text: string) => async () => {
@@ -997,7 +1000,7 @@ describe("settings export", () => {
 		strictEqual(declinedYolo.code, 1);
 		strictEqual(prompts, 1);
 		match(declinedYolo.err, /declined/u);
-		strictEqual(readSettings().chat.thinkingLevel, "low");
+		strictEqual(readSettings().chat.maxOutputTokens, 0);
 
 		// Approving writes ONLY XDG user settings and preserves excluded keys and project settings.
 		const approvedYolo = await runImport([importFile], { cwd: projectDir, interactive: true, ask: reply("yes") });
@@ -1005,11 +1008,11 @@ describe("settings export", () => {
 		strictEqual(prompts, 2);
 		match(approvedYolo.out, /Applied 2 setting change\(s\)/u);
 		const after = readSettings();
-		strictEqual(after.chat.thinkingLevel, "high");
+		strictEqual(after.chat.maxOutputTokens, 4096);
 		strictEqual(after.interface.outputDetail, "compact");
 		strictEqual(after.connections[0]?.id, "gw");
 		strictEqual(after.safety.yoloAccepted, true);
-		strictEqual(readFileSync(projectSettingsFile, "utf8"), "chat:\n  thinkingLevel: high\n");
+		strictEqual(readFileSync(projectSettingsFile, "utf8"), "chat:\n  maxOutputTokens: 4096\n");
 
 		// Re-importing the same file is a no-op and does not prompt.
 		const noop = await runImport([importFile], { cwd: projectDir, interactive: false });
@@ -1032,8 +1035,6 @@ describe("settings export", () => {
 			}),
 			everyday: DEFAULT_SETTINGS,
 			fleet: fromDefaults({
-				"fleet.adaptiveRouting.roles": ["explorer", "seat", "checker", "reviewer", "judge"],
-				"fleet.adaptiveRouting.postures": ["quality", "balanced", "latency", "economy"],
 				"fleet.worktrees.root": "auto",
 				"interface.desktopNotifications": true,
 				"interface.guiTurnCapacity": 8,
@@ -1328,53 +1329,23 @@ describe("project settings save", () => {
 			const configDir = join(workspace, ".pancode");
 			mkdirSync(configDir, { recursive: true });
 			const teamFile = join(configDir, "settings.yaml");
-			writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    host: local\n");
+			writeFileSync(teamFile, "chat:\n  maxOutputTokens: 1024\nfleet:\n  bogusKey: local\n");
 			approveProjectSettings(workspace);
 			const trustedHash = captureProjectSurface(workspace, "settings").contentHash;
 			strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
 
 			// Simulate an unreviewed replacement (such as git pull) before repair runs.
-			writeFileSync(teamFile, "chat:\n  thinkingLevel: high\nfleet:\n  default:\n    host: local\n");
+			writeFileSync(teamFile, "chat:\n  maxOutputTokens: 2048\nfleet:\n  bogusKey: local\n");
 			const result = removeUnknownProjectSettingsKeys(workspace);
 			strictEqual(result.removed.length, 1);
-			strictEqual(result.removed[0]?.path, "fleet.default.host");
+			strictEqual(result.removed[0]?.path, "fleet.bogusKey");
 
 			const after = captureProjectSurface(workspace, "settings");
 			strictEqual(after.verdict, "changed");
 			ok(after.contentHash !== trustedHash);
 			// Restoring settings A still reads as trusted, confirming the repair recorded no new trust hash.
-			writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    host: local\n");
+			writeFileSync(teamFile, "chat:\n  maxOutputTokens: 1024\nfleet:\n  bogusKey: local\n");
 			strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
-		} finally {
-			home.restore();
-		}
-	});
-
-	it("project fleet repair inherits user hosts only when the project omits fleet.hosts", async () => {
-		const home = await isolatePancodeEnv("pancode-doctor-project-hosts-replace-");
-		try {
-			const workspace = join(home.dir, "workspace");
-			const configDir = join(workspace, ".pancode");
-			mkdirSync(configDir, { recursive: true });
-			writeFileSync(settingsPath(), "fleet:\n  hosts:\n    - id: blade\n      host: blade.lan\n");
-
-			// Explicit empty fleet.hosts replaces user hosts at runtime, so defaultNode: blade must be rejected, not written.
-			const teamFile = join(configDir, "settings.yaml");
-			const replacedText = "fleet:\n  hosts: []\n  defaultNode: blade\n";
-			writeFileSync(teamFile, replacedText);
-			const rejected = removeUnknownProjectSettingsKeys(workspace, undefined, { renameSuggested: true });
-			strictEqual(rejected.renamed?.length ?? 0, 0);
-			strictEqual(rejected.removed.length, 0);
-			ok(rejected.skipped.includes("fleet.defaultNode"));
-			strictEqual(readFileSync(teamFile, "utf8"), replacedText);
-
-			// When the project omits fleet.hosts, user hosts are inherited and defaultNode: blade renames cleanly.
-			writeFileSync(teamFile, "fleet:\n  defaultNode: blade\n");
-			const accepted = removeUnknownProjectSettingsKeys(workspace, undefined, { renameSuggested: true });
-			strictEqual(accepted.renamed?.length, 1);
-			strictEqual(accepted.renamed?.[0]?.from, "fleet.defaultNode");
-			strictEqual(accepted.renamed?.[0]?.to, "fleet.defaultHost");
-			strictEqual(readFileSync(teamFile, "utf8"), "fleet:\n  defaultHost: blade\n");
 		} finally {
 			home.restore();
 		}

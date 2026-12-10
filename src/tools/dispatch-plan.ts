@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { renderUsdEstimate, renderUsdLimit } from "../core/telemetry/render.js";
+import { renderUsdLimit } from "../core/telemetry/render.js";
 import {
 	parseWorkerContextPolicy,
 	type WorkerContextPolicy,
@@ -28,6 +28,7 @@ import { parseWorkerContextProvenance } from "../lib/worker-wire/context-seed.js
 import { sha256Hex } from "../core/hash.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { isRecord } from "../core/type-guards.js";
+import { THINKING_LEVELS } from "../core/views/thinking-levels.js";
 import type { ResultContract } from "../domains/agents/result-contract-types.js";
 import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
@@ -36,12 +37,10 @@ import type { FleetRunCard } from "../domains/dispatch/fleet-run-card.js";
 import { type DispatchIntent, isDispatchIntent } from "../domains/dispatch/intent.js";
 import { DispatchPathScopeInferenceError, resolveDispatchPathScope } from "../domains/dispatch/path-scope.js";
 import {
-	type ApprovedAssignmentRoute,
-	cloneApprovedAssignmentRoute,
-	isApprovedAssignmentRoute,
-} from "../domains/dispatch/route-approval.js";
-import { isRouteDecisionAgentSelection, type RouteDecisionV1 } from "../domains/dispatch/route-decision.js";
-import { ROUTE_POLICY_VERSION } from "../domains/dispatch/route-policy.js";
+	cloneRouteResolutionSummary,
+	isRouteResolutionSummary,
+	type RouteResolutionSummary,
+} from "../domains/dispatch/route-decision.js";
 import { isRoutingIntent, type RoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { DispatchPlanTopology, RunPlanProvenance } from "../domains/dispatch/types.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "../domains/dispatch/validation.js";
@@ -103,14 +102,14 @@ export interface DispatchPlanTaskView {
 	council?: { label: string; color?: string; round: number; rounds: number; synthesis: "none" | "judge" | "vote" };
 	/** One-based source task or gate cycle/candidate number. */
 	position?: number;
-	/** Normalized advisory posture and hard bounds sealed into the plan. */
+	/** Hard routing bounds sealed into the plan. */
 	routingIntent?: RoutingIntent;
 	/** Approved failover mode sealed into the plan. */
 	failover?: DispatchFailoverMode;
 	/** Exact approved fallback tuples, order-significant, present only for approved failover. */
 	allowedCandidates?: ReadonlyArray<DispatchFailoverCandidate>;
-	/** Active authority is always explicit; null is the shadow/fixed posture. */
-	routeApproval: ApprovedAssignmentRoute | null;
+	/** Resolved route summary sealed into the plan; null on un-previewed drafts. */
+	routeResolution?: RouteResolutionSummary | null;
 	/** Concrete baseline and authenticated authority basis for agent:auto; null for explicit requests. */
 	agentSelection: NonNullable<DispatchRequest["agentSelection"]> | null;
 	stepId: string | null;
@@ -118,7 +117,6 @@ export interface DispatchPlanTaskView {
 	executionRole: ExecutionRole;
 	expectedResultContract: ResultContract["kind"] | null;
 	authorityGrant: DispatchPlanAuthorityGrant;
-	agentDecision: RouteDecisionV1 | null;
 	wave: number | null;
 	intent?: DispatchIntent;
 	resolvedVerification?: NonNullable<DispatchRequest["resolvedVerification"]>;
@@ -128,8 +126,14 @@ export interface DispatchPlanTaskView {
 	limits?: string;
 	/** Where the run writes, from its envelope (M7). */
 	writes?: string;
-	/** Which setting chose the route (`fleet default`, a preset slot, a connection named in the call). */
+	/** Resolved thinking level sealed onto the approved task so plan pinning preserves `:thinking`. */
+	thinkingLevel?: NonNullable<DispatchRequest["thinkingLevel"]>;
+	/** First `explainRoute` line naming the route and where it came from. */
 	route?: string;
+	/** `<scope>:<key>` origin of the winning route (for example `user:agents`). */
+	routeFrom?: string;
+	/** Targets skipped during route resolution before the winning target was taken. */
+	routeSkipped?: ReadonlyArray<{ target: string; reason: string }>;
 	/** Capabilities the run's envelope withheld, one line each (M7). */
 	withheld?: ReadonlyArray<string>;
 	/** Each candidate route's forecast beside the choice, one line each, the route that runs first (R4). */
@@ -200,21 +204,23 @@ export interface ResolvedDispatchPlanArtifact {
 				| "checkedAtRun"
 				| "limits"
 				| "writes"
+				| "thinkingLevel"
 				| "route"
+				| "routeFrom"
+				| "routeSkipped"
+				| "routeResolution"
 				| "withheld"
 				| "forecasts"
 			> &
 			Required<
 				Pick<
 					DispatchPlanTaskView,
-					| "routeApproval"
 					| "agentSelection"
 					| "stepId"
 					| "dependencies"
 					| "executionRole"
 					| "expectedResultContract"
 					| "authorityGrant"
-					| "agentDecision"
 					| "wave"
 				>
 			>
@@ -231,15 +237,18 @@ export interface ResolvedDispatchPlanArtifact {
  */
 export function withCompeteCandidateRoute(
 	request: DispatchRequest,
-	routes: ReadonlyArray<{ connection?: string; model?: string }> | undefined,
+	routes:
+		| ReadonlyArray<{ route?: string | ReadonlyArray<string>; host?: string; hosts?: ReadonlyArray<string> }>
+		| undefined,
 	index: number,
 ): DispatchRequest {
-	const route = routes?.[index - 1];
-	if (route === undefined) return request;
+	const entry = routes?.[index - 1];
+	if (entry === undefined) return request;
 	return {
 		...request,
-		...(route.connection !== undefined ? { connection: route.connection } : {}),
-		...(route.model !== undefined ? { model: route.model } : {}),
+		...(entry.route !== undefined ? { route: Array.isArray(entry.route) ? [...entry.route] : entry.route } : {}),
+		...(entry.host !== undefined ? { host: entry.host } : {}),
+		...(entry.hosts !== undefined ? { hosts: [...entry.hosts] } : {}),
 	};
 }
 
@@ -259,7 +268,7 @@ export function withResolvedPlanTaskPin(
 		failover: _failover,
 		allowedCandidates: _candidates,
 		agentSelection: _agentSelection,
-		routeApproval: _approval,
+		routeResolution: _routeResolution,
 		assignmentDeadlineAt: _deadline,
 		runWallMs: _wall,
 		executionRole: _executionRole,
@@ -284,7 +293,9 @@ export function withResolvedPlanTaskPin(
 		routingIntent: structuredClone(task.routingIntent),
 		failover: task.failover,
 		...(task.agentSelection === null ? {} : { agentSelection: structuredClone(task.agentSelection) }),
-		...(task.routeApproval === null ? {} : { routeApproval: cloneApprovedAssignmentRoute(task.routeApproval) }),
+		...(task.routeResolution !== undefined && task.routeResolution !== null
+			? { routeResolution: cloneRouteResolutionSummary(task.routeResolution) }
+			: {}),
 		...(task.allowedCandidates === undefined
 			? {}
 			: { allowedCandidates: task.allowedCandidates.map((candidate) => ({ ...candidate })) }),
@@ -309,6 +320,11 @@ export function withResolvedPlanTaskPin(
 			: {}),
 		connection: task.connection,
 		model: task.model,
+		...(task.thinkingLevel !== undefined ? { thinkingLevel: task.thinkingLevel } : {}),
+		...(task.routeFrom !== undefined ? { routeFrom: task.routeFrom } : {}),
+		...(task.routeSkipped !== undefined && task.routeSkipped.length > 0
+			? { routeSkipped: task.routeSkipped.map((entry) => ({ ...entry })) }
+			: {}),
 		host: task.host,
 		plannedHost: {
 			id: task.host,
@@ -408,25 +424,28 @@ function renderInferredPathScope(task: DispatchPlanTaskView, cwd: string | undef
 	return lines;
 }
 
+function firstString(value: unknown): string | undefined {
+	if (typeof value === "string" && value.trim().length > 0) return value.trim();
+	if (Array.isArray(value) && typeof value[0] === "string" && value[0].trim().length > 0) return value[0].trim();
+	return undefined;
+}
+
 function taskViews(args: Record<string, unknown>): DispatchPlanTaskView[] {
 	const tasks = Array.isArray(args.tasks) ? args.tasks : [];
 	const sharedAgent = str(args.agent) ?? "coder";
-	const sharedModel = str(args.model);
-	const sharedHost = str(args.host);
-	const sharedConnection = str(args.connection);
+	const sharedHost = firstString(args.host);
+	const sharedRoute = firstString(args.route);
 	return tasks.map((item) => {
 		const record = isRecord(item) ? item : {};
 		const view: DispatchPlanTaskView = {
 			agent: str(record.agent) ?? sharedAgent,
 			task: str(item) ?? str(record.task) ?? "(invalid task)",
-			routeApproval: null,
 			agentSelection: null,
 			stepId: null,
 			dependencies: [],
 			executionRole: "builder",
 			expectedResultContract: null,
 			authorityGrant: null,
-			agentDecision: null,
 			wave: null,
 		};
 		const capture = "record" in record ? record.record : args.record;
@@ -439,12 +458,10 @@ function taskViews(args: Record<string, unknown>): DispatchPlanTaskView[] {
 			const apply = "apply" in record ? record.apply : args.apply;
 			view.apply = apply === "preserve" ? "preserve" : "merge";
 		}
-		const model = str(record.model) ?? sharedModel;
-		if (model !== undefined) view.model = model;
-		const host = str(record.host) ?? sharedHost;
+		const host = firstString(record.host) ?? sharedHost;
 		if (host !== undefined) view.host = host;
-		const connection = str(record.connection) ?? sharedConnection;
-		if (connection !== undefined) view.connection = connection;
+		const route = firstString(record.route) ?? sharedRoute;
+		if (route !== undefined) view.route = route;
 		const failover = failoverModeOf(record.failover) ?? failoverModeOf(args.failover);
 		if (failover !== undefined) view.failover = failover;
 		const rawCandidates = "allowedCandidates" in record ? record.allowedCandidates : args.allowedCandidates;
@@ -566,7 +583,7 @@ function renderPlanText(
 		const routingText =
 			routing === undefined
 				? ""
-				: ` posture=${routing.posture} maxCostUsd=${routing.maxCostUsd ?? "none"} deadlineMs=${routing.deadlineMs ?? "none"} minimumQuality=${routing.minimumQuality ?? "none"} locality=${routing.locality}`;
+				: ` maxCostUsd=${routing.maxCostUsd ?? "none"} deadlineMs=${routing.deadlineMs ?? "none"}`;
 		lines.push(
 			`  ${index + 1}.${role} agent=${safeField(task.agent)}${connection}${model}${host}${failover}${routingText} task_bytes=${Buffer.byteLength(task.task, "utf8")} task_sha256=${sha256Hex(task.task)} task_preview=${JSON.stringify(safeField(task.task, false, true))}`,
 		);
@@ -579,6 +596,10 @@ function renderPlanText(
 		if (task.limits !== undefined) lines.push(`    limits: ${safeField(task.limits)}`);
 		if (task.writes !== undefined) lines.push(`    writes: ${safeField(task.writes)}`);
 		if (task.route !== undefined) lines.push(`    route: ${safeField(task.route)}`);
+		if (task.routeResolution?.order === "measured" && task.routeResolution.reasons.length > 0) {
+			lines.push("    order follows run history");
+			for (const reason of task.routeResolution.reasons) lines.push(`      ${safeField(reason)}`);
+		}
 		for (const line of task.withheld ?? []) lines.push(`    withheld: ${safeField(line)}`);
 		for (const line of task.forecasts ?? []) lines.push(`    forecast: ${safeField(line)}`);
 		for (const note of task.checkedAtRun ?? []) lines.push(`    checked at run: ${safeField(note)}`);
@@ -593,13 +614,6 @@ function renderPlanText(
 				);
 			}
 		}
-		if (task.routeApproval !== null) {
-			const approval = task.routeApproval;
-			const selected = approval.decision.selected;
-			lines.push(
-				`    active policy=${safeField(approval.decision.policyVersion)} decision=${approval.decision.decisionHash} runtime=${safeField(selected.runtimeId)} thinking=${safeField(selected.thinkingLevel ?? "default")} totalCostUpperBoundUsd=${renderUsdEstimate(approval.totalCostUpperBoundUsd)} deadlineMs=${approval.deadlineMs ?? "none"} maxAttempts=${approval.maxAttempts}`,
-			);
-		}
 		if (task.agentSelection !== null) {
 			lines.push(
 				`    agent-selection=auto baseline=${safeField(task.agentSelection.baselineAgentId)} authority=${task.agentSelection.approvedAuthorities.map((authority) => safeField(authority)).join(",")} basis=${task.agentSelection.authorityBasis}`,
@@ -609,18 +623,6 @@ function renderPlanText(
 			lines.push(
 				`    step=${safeField(task.stepId)} wave=${task.wave ?? "?"} role=${task.executionRole} dependencies=${task.dependencies.map((dependency) => safeField(dependency)).join(",") || "none"} result=${task.expectedResultContract ?? "none"} authority=${task.authorityGrant?.requested ?? "none"} basis=${task.authorityGrant?.basis ?? "none"}`,
 			);
-			const agentReasons = task.agentDecision?.agentSelection.evaluations
-				.filter((evaluation) => evaluation.rejections.length > 0)
-				.slice(0, 8)
-				.map(
-					(evaluation) =>
-						`${safeField(evaluation.agentId)}:${evaluation.rejections
-							.slice(0, 4)
-							.map((rejection) => safeField(rejection))
-							.join(",")}`,
-				);
-			if (agentReasons !== undefined && agentReasons.length > 0)
-				lines.push(`    agent-exclusions=${agentReasons.join(";")}`);
 		}
 		if (task.context !== undefined)
 			lines.push(
@@ -676,21 +678,23 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		"routingIntent",
 		"failover",
 		"allowedCandidates",
-		"routeApproval",
+		"routeResolution",
 		"agentSelection",
 		"stepId",
 		"dependencies",
 		"executionRole",
 		"expectedResultContract",
 		"authorityGrant",
-		"agentDecision",
 		"wave",
 		"intent",
 		"resolvedVerification",
 		"checkedAtRun",
 		"limits",
 		"writes",
+		"thinkingLevel",
 		"route",
+		"routeFrom",
+		"routeSkipped",
 		"withheld",
 		"forecasts",
 	]);
@@ -704,14 +708,12 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		"connection",
 		"routingIntent",
 		"failover",
-		"routeApproval",
 		"agentSelection",
 		"stepId",
 		"dependencies",
 		"executionRole",
 		"expectedResultContract",
 		"authorityGrant",
-		"agentDecision",
 		"wave",
 	])
 		if (!Object.hasOwn(value, key)) return false;
@@ -757,6 +759,11 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 		return false;
 	if (value.limits !== undefined && (typeof value.limits !== "string" || value.limits.length === 0)) return false;
 	if (value.writes !== undefined && (typeof value.writes !== "string" || value.writes.length === 0)) return false;
+	if (
+		value.thinkingLevel !== undefined &&
+		(typeof value.thinkingLevel !== "string" || !(THINKING_LEVELS as ReadonlyArray<string>).includes(value.thinkingLevel))
+	)
+		return false;
 	if (value.route !== undefined && (typeof value.route !== "string" || value.route.length === 0)) return false;
 	if (
 		value.withheld !== undefined &&
@@ -778,8 +785,12 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 	if (value.worktreeDestination !== undefined && typeof value.worktreeDestination !== "string") return false;
 	if (failoverModeOf(value.failover) === undefined) return false;
 	if (!isRoutingIntent(value.routingIntent)) return false;
-	if (value.routeApproval !== null && !isApprovedAssignmentRoute(value.routeApproval)) return false;
-	if (value.routeApproval !== null && value.failover !== "approved") return false;
+	if (
+		value.routeResolution !== undefined &&
+		value.routeResolution !== null &&
+		!isRouteResolutionSummary(value.routeResolution)
+	)
+		return false;
 	if (value.agentSelection !== null && !isResolvedAgentSelection(value.agentSelection)) return false;
 	if (
 		!isExecutionRole(value.executionRole) ||
@@ -796,7 +807,6 @@ function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["
 	)
 		return false;
 	if (value.authorityGrant !== null && !isAuthorityGrant(value.authorityGrant)) return false;
-	if (value.agentDecision !== null && !isAgentDecision(value.agentDecision)) return false;
 	if (value.intent !== undefined && !isDispatchIntent(value.intent)) return false;
 	if (
 		value.resolvedVerification !== undefined &&
@@ -879,23 +889,6 @@ function isAuthorityGrant(value: unknown): value is Exclude<DispatchPlanAuthorit
 		Object.keys(value).sort().join("\u0000") === "basis\u0000requested" &&
 		AGENT_AUTOMATION_AUTHORITIES.includes(value.requested as AgentAutomationAuthority) &&
 		(value.basis === "operator-plan-approval" || value.basis === "yolo-policy" || value.basis === "harness-read-only")
-	);
-}
-
-function isAgentDecision(value: unknown): value is RouteDecisionV1 {
-	return (
-		isRecord(value) &&
-		value.policyVersion === ROUTE_POLICY_VERSION &&
-		(value.mode === "shadow" || value.mode === "active" || value.mode === "fixed") &&
-		isRecord(value.selected) &&
-		isRecord(value.executedRoute) &&
-		Array.isArray(value.approvedFallbacks) &&
-		Array.isArray(value.candidateEvaluations) &&
-		Array.isArray(value.hardConstraints) &&
-		Array.isArray(value.reasonCodes) &&
-		typeof value.decisionHash === "string" &&
-		/^[0-9a-f]{64}$/u.test(value.decisionHash) &&
-		isRouteDecisionAgentSelection(value.agentSelection)
 	);
 }
 
@@ -1019,7 +1012,7 @@ export function resolvedDispatchPlanFromArgs(args: Record<string, unknown>): Res
 					task.stepId === null ||
 					task.expectedResultContract === null ||
 					task.authorityGrant === null ||
-					(selected && (task.agentDecision === null || task.agentSelection === null)) ||
+					(selected && task.agentSelection === null) ||
 					task.wave === null ||
 					task.role !== "task" ||
 					task.position === undefined,
@@ -1036,7 +1029,6 @@ export function resolvedDispatchPlanFromArgs(args: Record<string, unknown>): Res
 				task.dependencies.length > 0 ||
 				task.expectedResultContract !== null ||
 				task.authorityGrant !== null ||
-				task.agentDecision !== null ||
 				task.wave !== null,
 		)
 	)
@@ -1055,7 +1047,12 @@ export function resolvedDispatchPlanFromArgs(args: Record<string, unknown>): Res
 			...(task.checkedAtRun !== undefined ? { checkedAtRun: [...task.checkedAtRun] } : {}),
 			...(typeof task.limits === "string" ? { limits: task.limits } : {}),
 			...(typeof task.writes === "string" ? { writes: task.writes } : {}),
+			...(typeof task.thinkingLevel === "string" ? { thinkingLevel: task.thinkingLevel } : {}),
 			...(typeof task.route === "string" ? { route: task.route } : {}),
+			...(typeof task.routeFrom === "string" ? { routeFrom: task.routeFrom } : {}),
+			...(Array.isArray(task.routeSkipped) && task.routeSkipped.length > 0
+				? { routeSkipped: task.routeSkipped.map((entry) => ({ target: entry.target, reason: entry.reason })) }
+				: {}),
 			...(task.withheld !== undefined ? { withheld: [...task.withheld] } : {}),
 			...(task.forecasts !== undefined ? { forecasts: [...task.forecasts] } : {}),
 			...(task.context !== undefined ? { context: parseWorkerContextPolicy(task.context) } : {}),
@@ -1073,14 +1070,15 @@ export function resolvedDispatchPlanFromArgs(args: Record<string, unknown>): Res
 			connection: task.connection.trim(),
 			failover: task.failover,
 			routingIntent: structuredClone(task.routingIntent),
-			routeApproval: task.routeApproval === null ? null : cloneApprovedAssignmentRoute(task.routeApproval),
+			...(task.routeResolution !== undefined && task.routeResolution !== null
+				? { routeResolution: cloneRouteResolutionSummary(task.routeResolution) }
+				: {}),
 			agentSelection: task.agentSelection === null ? null : structuredClone(task.agentSelection),
 			stepId: task.stepId,
 			dependencies: [...task.dependencies],
 			executionRole: task.executionRole,
 			expectedResultContract: task.expectedResultContract,
 			authorityGrant: task.authorityGrant === null ? null : { ...task.authorityGrant },
-			agentDecision: task.agentDecision === null ? null : structuredClone(task.agentDecision),
 			wave: task.wave,
 			...(task.failover === "approved" && canonicalCandidates(task.allowedCandidates) !== null
 				? { allowedCandidates: canonicalCandidates(task.allowedCandidates) as DispatchFailoverCandidate[] }

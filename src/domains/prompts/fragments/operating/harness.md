@@ -32,6 +32,6 @@ surfaces: [attended, headless]
   revise it there if it changes.
 - {context} Content marked [evicted] comes back with `context` scope=recall. {self_compact} At a natural
   boundary, `self_compact` keeps a handoff you wrote.
-- {pancode_docs} PanCode itself: `pancode_docs` first, live values from context scope=settings, changes via
-  configure_pancode (Guidance carries procedures). Never guess PanCode's limits, caps or defaults from memory:
-  query `pancode_docs` or say you do not know. Never for the workspace.
+- {pancode_docs} PanCode itself: read live state via context (settings, plan, review, keys), agents or terminal;
+  `pancode_docs` for docs; configure_pancode for edits. Never guess routes, limits, agents, tabs or keys from memory.
+  Never for the workspace.

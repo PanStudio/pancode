@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Asynchronous session titler wired strictly to a dedicated `memory` role route
- * (`operatorMemory.dedicatedModelClient()`).
+ * Asynchronous session titler wired to role `title` (`operatorMemory.titleModelClient()`).
  *
- * - Never emits a prompt-derived fallback title: if no dedicated memory route is
- *   configured, or the call fails/times out/returns junk, nothing is emitted or saved.
+ * - Never emits a prompt-derived fallback title: if role `title` is off/unrouted,
+ *   or the call fails/times out/returns junk, nothing is emitted or saved.
  * - Runs completely off the submit path: `onOperatorTurn` only bumps the turn
  *   generation, aborts any in-flight call, and schedules one `setImmediate` callback.
  * - Supersession runs before dedup: every new turn invalidates any earlier in-flight
@@ -204,8 +203,8 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		if (disposed || sGen !== sessionGeneration || tGen !== turnGeneration) return;
 		if (operatorOwnedSessions.has(sessionId)) return;
 		if (deps.session?.current()?.id !== sessionId) return;
-		// Titles run ONLY on a dedicated non-chat memory route; never fall back to chat.
-		const client = deps.store?.dedicatedModelClient?.() ?? null;
+		// Titles route through role `title` (`routes.title`, falling back to `side` / defaults); never fall back to main.
+		const client = deps.store?.titleModelClient?.() ?? null;
 		if (client === null) return;
 
 		lastModelCallAt.set(sessionId, now());

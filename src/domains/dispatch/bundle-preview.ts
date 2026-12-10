@@ -11,7 +11,6 @@ import {
 	WORKER_EXTENSION_HOOKS_MAX,
 	type WorkerExtensionHook,
 } from "../../lib/worker-wire/protocol.js";
-import type { CheckoutRootLookup } from "../../tools/task-worktree.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import {
 	type AgentSpec,
@@ -28,8 +27,9 @@ import { compileWorkerFlowPolicy, flowUnmediatedAgentRefusal } from "../safety/i
 import type { ProtectedArtifactState } from "../safety/protected-artifacts.js";
 import { workerPermissionModeForPermit } from "../safety/worker-permit.js";
 import { resolveAcpDelegationLifecycle, withAcpDelegationRoute } from "./acp-delegation-lifecycle.js";
-import { routeValidationProjection } from "./active-route-planner.js";
 import { resolveDispatchAdmissionStage, withStoreGrantBoundaries } from "./admission-scope.js";
+import { routeValidationProjection } from "./attempt-admit.js";
+import type { RouteReads } from "./bundle-route.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
 	ACP_SPEC_FINGERPRINT,
@@ -47,6 +47,7 @@ import { type EffectiveSettings, judgeRoutedPermit, resolveDispatchEnvelopeStage
 import { dispatchResultContract } from "./execution-role.js";
 import { architectPlanOutsideWriteRoots } from "./intent-compatibility.js";
 import { resolveDispatchPathScope } from "./path-scope.js";
+import { parseRouteOriginString, routeResolutionSummary } from "./route-decision.js";
 import { planCardLimits, resolveRunWall, runWallCapMs } from "./run-limits.js";
 import {
 	assertDenyToolsEnforceable,
@@ -239,9 +240,9 @@ export function createRoutePreview(rt: DispatchRuntime) {
 	function previewFixed(
 		req: DispatchRequest,
 		settings: EffectiveSettings = getEffectiveSettings(),
-		checkoutRoot?: CheckoutRootLookup,
+		reads?: RouteReads,
 	): DispatchPlanTaskResolution {
-		return previewFixedStages(req, settings, checkoutRoot).resolution;
+		return previewFixedStages(req, settings, reads).resolution;
 	}
 
 	/**
@@ -253,14 +254,19 @@ export function createRoutePreview(rt: DispatchRuntime) {
 	function previewFixedStages(
 		req: DispatchRequest,
 		settings: EffectiveSettings,
-		checkoutRoot?: CheckoutRootLookup,
+		reads?: RouteReads,
 	): {
 		resolution: DispatchPlanTaskResolution;
 		grants: DispatchDerivedGrants | null;
 		/** Null for an ACP delegation, whose budget admission prices nothing. */
 		pricing: EffectivePricing | null;
 	} {
-		req = withAcpDelegationRoute(req, settings);
+		const checkoutRoot = reads?.checkoutRoot;
+		const snapshot = reads?.snapshot ?? rt.core.routeObserver.snapshot();
+		req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass, {
+			hostId: req.host ?? "local",
+			samplesFor: snapshot.samplesFor,
+		});
 		const validation = routeValidationProjection(req, true);
 		const validated = validateJobSpec(validation.jobSpec);
 		if (!validated.ok) throw new Error(`dispatch: invalid spec: ${validated.errors.join("; ")}`);
@@ -278,14 +284,17 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				settings,
 			);
 			const delegationRecipe = agents.get(req.agentId);
+			const delegationHost = previewHost({ ...req, host: "local" }).host;
+			const delegationModel =
+				withoutDelegationStandInModel(req, lifecycle.agentConfig.id).model ?? lifecycle.agentConfig.id;
 			const resolution: DispatchPlanTaskResolution = {
 				agentId: req.agentId,
 				specFingerprint:
 					delegationRecipe !== null ? agentSpecFingerprint(normalizeAgentSpec(delegationRecipe)) : ACP_SPEC_FINGERPRINT,
 				connectionId: `delegation:${lifecycle.agentConfig.id}`,
-				wireModelId: withoutDelegationStandInModel(req, lifecycle.agentConfig.id).model ?? lifecycle.agentConfig.id,
+				wireModelId: delegationModel,
 				runtimeId: "acp",
-				host: previewHost({ ...req, host: "local" }).host,
+				host: delegationHost,
 				thinkingLevel: req.thinkingLevel ?? null,
 				// An external ACP agent runs its own tool loop, so PanCode cannot observe
 				// its surface. The named signature is that unknown, stated once.
@@ -294,7 +303,21 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				settingsFingerprint: computeSettingsFingerprint(settings ?? null),
 				costUpperBoundUsd: UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD,
 				costUpperBoundKnown: false,
-				routeApproval: null,
+				routeResolution: req.routeResolution ?? {
+					role: req.agentId,
+					target: {
+						connection: `delegation:${lifecycle.agentConfig.id}`,
+						model: delegationModel,
+						thinkingLevel: req.thinkingLevel ?? null,
+						host: delegationHost.id,
+					},
+					origin: parseRouteOriginString(req.routeFrom),
+					position: 0,
+					order: "listed",
+					reasons: [],
+				},
+				...(req.routeFrom !== undefined ? { routeFrom: req.routeFrom } : {}),
+				...(req.routeSkipped !== undefined && req.routeSkipped.length > 0 ? { routeSkipped: [...req.routeSkipped] } : {}),
 			};
 			return { resolution, grants: null, pricing: null };
 		}
@@ -305,7 +328,9 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const placement = previewHost(req);
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
-		const connection = resolveDispatchConnection(req, recipe, settings, providers);
+		const connection = resolveDispatchConnection(req, recipe, settings, providers, {
+			measured: { hostId: placement.host.id, samplesFor: snapshot.samplesFor },
+		});
 		assertWorkerContextRequest(req, connection.runtime.kind === "http");
 		enforceCapabilityGate(connection.connection.id, connection.modelCapabilities, req.requiredCapabilities);
 		const mcpRuntimeRefusal = workerMcpRuntimeRefusal(req.agentId, admission.allowedTools, connection.runtime);
@@ -371,7 +396,16 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			settingsFingerprint: computeSettingsFingerprint(settings ?? null),
 			costUpperBoundUsd,
 			costUpperBoundKnown,
-			routeApproval: null,
+			routeResolution:
+				req.routeResolution ??
+				routeResolutionSummary({
+					role: req.agentId,
+					resolution: connection.resolution,
+					connection: connection.connection.id,
+					model: connection.wireModelId,
+					thinkingLevel: connection.thinkingLevel,
+					host: placement.host.id,
+				}),
 			limits: planCardLimits({
 				priced: costUpperBoundKnown,
 				costUpperBoundUsd,
@@ -387,6 +421,8 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			}),
 			writes: writeModeLine(stage.envelope.write),
 			...(connection.routeSource !== undefined ? { route: connection.routeSource } : {}),
+			routeFrom: connection.routeFrom,
+			...(connection.routeSkipped.length > 0 ? { routeSkipped: [...connection.routeSkipped] } : {}),
 			...(stage.envelope.withheld.length > 0 ? { withheld: withheldLines(stage.envelope.withheld) } : {}),
 		};
 		return {

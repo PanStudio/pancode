@@ -35,9 +35,8 @@ export interface FleetRunCardStep {
 	/** Declared write boundary: null is no claim, empty is the claim "changes nothing". */
 	writes: ReadonlyArray<string> | null;
 	loop?: { loopId: string; role: "check" | "repair"; attempt: number };
-	/** The connection or slot the playbook pinned for this step. */
-	connection?: string;
-	slot?: string;
+	/** The step-level route override the playbook pinned for this step. */
+	stepRoute?: string;
 	gate?: { path: string; commandId?: string };
 	plan?: { roster: ReadonlyArray<string>; maxTasks: number; proposals: boolean };
 	expect?: "red";
@@ -123,8 +122,9 @@ function cardStep(
 		...(step.argv !== undefined ? { argv: step.argv.map(cardField) } : {}),
 		writes: step.writes === undefined ? null : step.writes.map(cardField),
 		...(step.loop !== undefined ? { loop: { ...step.loop, loopId: cardField(step.loop.loopId) } } : {}),
-		...(step.connection !== undefined ? { connection: cardField(step.connection) } : {}),
-		...(step.slot !== undefined ? { slot: cardField(step.slot) } : {}),
+		...(step.stepRoute !== undefined
+			? { stepRoute: cardField(typeof step.stepRoute === "string" ? step.stepRoute : step.stepRoute.join(", ")) }
+			: {}),
 		...(step.gate !== undefined
 			? {
 					gate: {
@@ -250,8 +250,7 @@ function stepDetail(step: FleetRunCardStep): string[] {
 		...(step.route?.endpoint !== undefined
 			? [`endpoint ${step.route.endpoint.label} (${step.route.endpoint.limit})`]
 			: []),
-		...(step.connection !== undefined ? [`connection ${step.connection}`] : []),
-		...(step.slot !== undefined ? [`slot ${step.slot}`] : []),
+		...(step.stepRoute !== undefined ? [`route ${step.stepRoute}`] : []),
 		...(step.gate !== undefined
 			? [`gate path ${step.gate.path}${step.gate.commandId !== undefined ? `${SEP}run ${step.gate.commandId}` : ""}`]
 			: []),

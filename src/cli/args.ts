@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/defaults.js";
 import { parseDuration } from "../core/duration.js";
-import type { PresetSlot } from "../core/presets.js";
-import { isPresetSlot, PRESET_SLOTS } from "../core/presets.js";
+import { parseRouteFlag } from "../core/route-layers.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../core/tool-limit-flags.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -50,7 +49,10 @@ export interface RunCliArgs {
 	 * v2, whose writer reframes the JSON stream underneath. `--json` and `--json-events` were removed in 0.8.5.
 	 */
 	json: boolean;
-	connection?: string;
+	/** `--route role=target` (repeatable): call-scope route overrides. */
+	routes?: Record<string, string>;
+	/** `--routes <set>`: call-scope route set. */
+	routeSet?: string;
 	model?: string;
 	thinking?: ThinkingLevel;
 	autonomy?: AutonomyLevel;
@@ -61,10 +63,6 @@ export interface RunCliArgs {
 	readOnly: boolean;
 	sampling?: RunSamplingArgs;
 	agentId?: string;
-	/** `--slot`: the preset slot whose route the `--agent` worker takes. */
-	slot?: PresetSlot;
-	/** `--preset`: the preset this run routes by. */
-	preset?: string;
 	agentRuntime?: string;
 	toolProfile?: string;
 	required: string[];
@@ -152,8 +150,7 @@ const IMAGE_ATTACHMENT = /\.(?:png|jpe?g|gif|webp)$/i;
 export function dispatchOnlyFlagConflict(parsed: RunCliArgs): string | null {
 	const flags = [
 		parsed.record === true ? "--record" : null,
-		parsed.slot !== undefined ? "--slot" : null,
-		parsed.agentRuntime !== undefined ? "--agent-runtime" : null,
+		parsed.agentRuntime !== undefined ? "--runtime" : null,
 		parsed.toolProfile !== undefined ? "--tool-profile" : null,
 		parsed.worktree === true ? "--worktree" : null,
 		parsed.review !== undefined ? "--review" : null,
@@ -386,9 +383,19 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 			parsed.trustTaskFile = true;
 			continue;
 		}
-		if (arg === "--connection") {
-			const value = need(arg);
-			if (value !== null) parsed.connection = value;
+		if (arg === "--route" || arg?.startsWith("--route=")) {
+			const value = arg === "--route" ? need(arg) : arg.slice("--route=".length);
+			if (value !== null) {
+				const spec = parseRouteFlag(value);
+				if (typeof spec === "string") parsed.diagnostics.push({ type: "error", message: `--route: ${spec}` });
+				else parsed.routes = { ...parsed.routes, [spec.role]: spec.target };
+			}
+			continue;
+		}
+		if (arg === "--routes" || arg?.startsWith("--routes=")) {
+			const value = arg === "--routes" ? need(arg) : arg.slice("--routes=".length);
+			if (value !== null && value.trim().length > 0) parsed.routeSet = value;
+			else if (value !== null) parsed.diagnostics.push({ type: "error", message: "--routes requires a route set name" });
 			continue;
 		}
 		if (arg === "--model") {
@@ -470,19 +477,7 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 			if (value !== null) parsed.agentId = value;
 			continue;
 		}
-		if (arg === "--slot") {
-			const value = need(arg);
-			if (value !== null && isPresetSlot(value)) parsed.slot = value;
-			else if (value !== null)
-				parsed.diagnostics.push({ type: "error", message: `--slot must be one of: ${PRESET_SLOTS.join("|")}` });
-			continue;
-		}
-		if (arg === "--preset") {
-			const value = need(arg);
-			if (value !== null) parsed.preset = value;
-			continue;
-		}
-		if (arg === "--agent-runtime") {
+		if (arg === "--runtime") {
 			const value = need(arg);
 			if (value !== null) parsed.agentRuntime = value;
 			continue;

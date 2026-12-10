@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
+import { mainRoute } from "../../core/route-layers.js";
 import {
 	type LiveBudgetInput,
 	type LiveBudgetView,
@@ -96,10 +97,11 @@ export function createTurnContextBudget(
 		};
 		if (!agentRuntime) {
 			const snapshot = shared.currentContextSnapshot;
+			const main = mainRoute(settings);
 			return sha256Json([
 				"historical/1",
-				settings.chat?.connection ?? null,
-				settings.chat?.model ?? null,
+				main?.connection ?? null,
+				main?.model ?? null,
 				snapshot?.snapshotId ?? null,
 				snapshot ? snapshotInputTokens(snapshot) : null,
 				snapshot?.sources.total ?? null,
@@ -174,8 +176,8 @@ export function createTurnContextBudget(
 		settings: Readonly<PancodeSettings>,
 	): LiveBudgetAccounting => {
 		// Inspection uses already-loaded capture facts, never a diagnostic-ledger scan.
-		const sameRoute =
-			!snapshot || (snapshot.providerId === settings.chat?.connection && snapshot.modelId === settings.chat?.model);
+		const main = mainRoute(settings);
+		const sameRoute = !snapshot || (snapshot.providerId === main?.connection && snapshot.modelId === main?.model);
 		// A saved request from model A cannot acquire model B's window while
 		// retaining A's identity and input measurement. Keep that capture coherent.
 		const window =
@@ -187,9 +189,9 @@ export function createTurnContextBudget(
 				: shared.windowWithoutRuntime();
 		const pendingTokens = shared.pendingUserInputTokens();
 		return {
-			connectionId: snapshot?.providerId ?? settings.chat?.connection ?? null,
+			connectionId: snapshot?.providerId ?? main?.connection ?? null,
 			runtimeId: snapshot?.runtimeId ?? null,
-			modelId: snapshot?.modelId ?? settings.chat?.model ?? null,
+			modelId: snapshot?.modelId ?? main?.model ?? null,
 			modelApi: null,
 			effectiveWindow: window.contextWindow > 0 ? window.contextWindow : null,
 			windowSource: window.contextWindowSource,

@@ -98,8 +98,7 @@ export interface PendingOffer {
 interface ResettableScopeFields {
 	stepContext: TelemetryContext | undefined;
 	observedSessionId: string | undefined;
-	/** Evidence arms (fix pairs, verified declared `done`s) since the last side lesson pass, and in the whole scope. */
-	armsSinceLessonPass: number;
+	/** Evidence arms (fix pairs, verified declared `done`s) in this scope; the lesson step reviews the ones since its last. */
 	armsInScope: number;
 	/**
 	 * The step of this operator turn's last passed check, and of the session's last change of the tree: a declared
@@ -109,9 +108,6 @@ interface ResettableScopeFields {
 	lastTreeChangeStep: number;
 	/** Orders every check and change those two record, a gateway chain's steps included. */
 	evidenceSequence: number;
-	/** Operator turns in this scope, and the one the last side lesson pass ran in: at most one pass per turn. */
-	turnSequence: number;
-	lessonPassTurn: number;
 	toolStep: number;
 	lastTurnEndStep: number;
 	/**
@@ -124,9 +120,6 @@ interface ResettableScopeFields {
 	lastInjectedOperationFingerprint: string | null;
 	currentTask: string;
 	toolsSinceMemoryStep: number;
-	// Counted apart from the maintenance cadence: an interval step that fired on
-	// a turn's last tools left nothing "since the last step" and starved the pass.
-	toolsSinceLessonPass: number;
 	// The last launch yielded to occupancy. Until the endpoint has room, a new
 	// boundary keeps its triggers pending instead of recording another drop.
 	lastLaunchYielded: boolean;
@@ -177,8 +170,6 @@ export interface InterventionScope extends ResettableScopeFields {
 	readonly trajectory: TrajectoryStep[];
 	readonly failures: Map<string, FailedAttempt>;
 	readonly deliveries: DeliveryWatch[];
-	/** This turn's calls in order, for the turn-end lesson pass. */
-	readonly turnLog: string[];
 	/**
 	 * Complete commands this session scope executed successfully, each exactly
 	 * as the shell tool received it and taken only from that tool's own success
@@ -191,10 +182,8 @@ export interface InterventionScope extends ResettableScopeFields {
 	/** Keys of commands a verify run executed from the root without passing, to the check id that ran them (CLI-P52). */
 	readonly unpassedVerifyChecks: Map<string, string>;
 	/**
-	 * Excerpts of successful read results, by repository-relative path, exactly
-	 * as the turn log showed them to the lesson pass. A source-cited lesson is
-	 * grounded only by a quote inside one of these that the current checkout
-	 * still holds (`lessonEvidence`).
+	 * Bounded, redacted excerpts of successful read results, by repository-relative path. A source-cited lesson in the
+	 * bank is grounded only by a quote inside one of these that the current checkout still holds (`lessonEvidence`).
 	 */
 	readonly observedReads: Map<string, string[]>;
 	/** The last lone failed shell invocation per command subject, waiting for a success that fixes it. */
@@ -223,13 +212,10 @@ function resettableScopeFields(): ResettableScopeFields {
 	return {
 		stepContext: undefined,
 		observedSessionId: undefined,
-		armsSinceLessonPass: 0,
 		armsInScope: 0,
 		checkStepThisTurn: 0,
 		lastTreeChangeStep: 0,
 		evidenceSequence: 0,
-		turnSequence: 0,
-		lessonPassTurn: -1,
 		toolStep: 0,
 		lastTurnEndStep: 0,
 		lastWorkspaceChangeStep: 0,
@@ -237,7 +223,6 @@ function resettableScopeFields(): ResettableScopeFields {
 		lastInjectedOperationFingerprint: null,
 		currentTask: "(current task unavailable)",
 		toolsSinceMemoryStep: 0,
-		toolsSinceLessonPass: 0,
 		lastLaunchYielded: false,
 		lastLaunchUnavailable: false,
 		lastLaunchSkipped: false,
@@ -274,7 +259,6 @@ export function createInterventionScope(deps: MemoryInterventionDeps): Intervent
 		trajectory: [],
 		failures: new Map(),
 		deliveries: [],
-		turnLog: [],
 		succeededCommands: new Set(),
 		succeededSegments: new Map(),
 		unpassedVerifyChecks: new Map(),
@@ -328,6 +312,19 @@ export function interventionSettings(scope: InterventionScope): Omit<
 			lessons: live?.surfaces?.lessons ?? deps.surfaces?.lessons ?? DEFAULT_SETTINGS.context.memory.surfaces.lessons,
 		},
 	};
+}
+
+/**
+ * Whether this session can lose context it holds now: it lost some already (a fold or a working-set reduction), or the
+ * host reports the next automatic fold near. An unknown projection counts as near, so the configured cadence stands.
+ */
+export function contextAtRisk(scope: InterventionScope): boolean {
+	if (scope.contextLostAt !== null) return true;
+	try {
+		return scope.deps.foldNear?.() !== false;
+	} catch {
+		return true;
+	}
 }
 
 export function keptLessons(scope: InterventionScope): ReadonlyArray<KeptLesson> {

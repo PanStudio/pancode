@@ -19,17 +19,21 @@ import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from "nod
 import { join } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { commandSegment, parseSourceEvidenceRef, sourceEvidenceRef } from "./command-evidence.js";
 import { recordUnsettled } from "./delivery-ledger.js";
+import { forgetKey, forgetTextKey, readMemoryTombstones } from "./forget.js";
 import { type MemoryGateOutcome, recordMemoryObservations } from "./guardian-gate.js";
+import type { HistoryHeldObservation } from "./history-miner.js";
 import type { MemoryDeliveryOutcome, MemoryKnowledgeReview } from "./intervention/types.js";
 import type { MemoryObservationEvent } from "./observation-events.js";
 import { observationDigest } from "./observations.js";
-import { checkoutPosition } from "./operations.js";
+import { canonicalMemoryRepositoryIdentity, checkoutPosition } from "./operations.js";
+import { claimCommand } from "./promotion.js";
 import { takeMemoryStoreNotices } from "./store.js";
 import type { TaskMemoryEntry } from "./task-bank.js";
 import { TASK_MEMORY_CONTENT_MAX_CHARS } from "./task-bank.js";
 import { evidenceIdentity, proposeInjectedTaskMemory } from "./task-bank-promotion.js";
-import type { MemoryObservationKind, MemoryRecord } from "./types.js";
+import type { MemoryClaim, MemoryObservationKind, MemoryRecord } from "./types.js";
 
 interface LessonFeedbackPorts {
 	dataDir(): string;
@@ -218,21 +222,38 @@ export class MemoryLessonFeedback {
 	}
 
 	/**
-	 * File lessons history review found in an earlier session, with that session
-	 * as provenance. A lesson the host bound to evidence it observed in that
-	 * session is observed held; the store's gate decides from there. The
+	 * File grounded lessons history mining found in an earlier session, with
+	 * that session as provenance. Ungrounded entries are never filed. The
 	 * candidates are saved first, so the caller may advance its history cursor
 	 * on `filed` or `pending` and must not on `failed`.
 	 */
 	async fileHistory(input: HistoryLessons): Promise<HistoryFiling> {
-		if (input.grounded.length + input.ungrounded.length === 0) return "filed";
-		const path = this.#saveHistoryCandidates(input);
-		const filed = await this.#fileHistoryEntries(input);
+		if (input.grounded.length === 0) return "filed";
+		const groundedOnly: HistoryLessons = { ...input, ungrounded: [] };
+		const path = this.#saveHistoryCandidates(groundedOnly);
+		const filed = await this.#fileHistoryEntries(groundedOnly);
 		if (filed) {
 			if (path !== null) this.#removeCandidates(path);
 			return "filed";
 		}
 		return path === null ? "failed" : "pending";
+	}
+
+	/**
+	 * Record cross-session `held` verdicts that deterministic history receipt
+	 * replay observed against existing pending claims. Reports gate promotions
+	 * and delivery-ledger updates through the same path as live sessions.
+	 */
+	async observeHistoryHeld(inputs: ReadonlyArray<HistoryHeldObservation>): Promise<boolean> {
+		if (inputs.length === 0) return true;
+		try {
+			const outcome = await recordMemoryObservations(this.#ports.dataDir(), inputs);
+			this.#reportGate(outcome);
+			return true;
+		} catch (error) {
+			this.#storeFailure("history receipt observations not recorded")(error);
+			return false;
+		}
 	}
 
 	/**
@@ -266,7 +287,7 @@ export class MemoryLessonFeedback {
 				filed += 1;
 				this.#ports.event?.("history-candidates-replayed", {
 					sourceSessionId: saved.sessionId,
-					count: saved.grounded.length + saved.ungrounded.length,
+					count: saved.grounded.length,
 				});
 			} else {
 				this.#replayFailed.add(path);
@@ -363,18 +384,30 @@ export class MemoryLessonFeedback {
 	}
 
 	async #fileHistoryEntries(input: HistoryLessons): Promise<boolean> {
-		const entries = [...input.grounded, ...input.ungrounded];
+		const dataDir = this.#ports.dataDir();
+		const cwd = existsSync(input.root) ? input.root : (this.#ports.session()?.cwd ?? input.root);
+		const repository = canonicalMemoryRepositoryIdentity(cwd);
+		const tombstones = readMemoryTombstones(dataDir);
+		const entries = input.grounded.filter((entry) => {
+			if (tombstones.size === 0) return true;
+			if (tombstones.has(forgetTextKey(entry.content))) return false;
+			if (repository === null) return true;
+			const claim = entryClaimForTombstone(entry, cwd);
+			if (claim === null) return true;
+			return !tombstones.has(forgetKey({ scope: "repo", repository, claim, appliesWhen: [], lesson: entry.content }));
+		});
+		if (entries.length === 0) return true;
 		try {
-			const result = await proposeInjectedTaskMemory(this.#ports.dataDir(), {
+			const result = await proposeInjectedTaskMemory(dataDir, {
 				sessionId: input.sessionId,
-				cwd: input.root,
+				cwd,
 				entries,
 				...(input.commandVerified !== undefined ? { commandVerified: new Set(input.commandVerified) } : {}),
 			});
 			for (const error of result.errors) this.#ports.diagnostic(`proposed record not written for ${error}`);
 			const held = [
 				...new Set(
-					input.grounded.flatMap((entry) => {
+					entries.flatMap((entry) => {
 						const record = result.recordByEntry.get(entry.id);
 						return record === undefined ? [] : [record.id];
 					}),
@@ -383,7 +416,7 @@ export class MemoryLessonFeedback {
 			if (held.length > 0)
 				this.#reportGate(
 					await recordMemoryObservations(
-						this.#ports.dataDir(),
+						dataDir,
 						held.map((memoryId) => ({ memoryId, sessionId: input.sessionId, kind: "held" as const })),
 					),
 				);
@@ -581,6 +614,20 @@ function candidateEntry(value: unknown): boolean {
 		typeof entry.createdAt === "string" &&
 		typeof entry.lastTouchedAt === "string"
 	);
+}
+
+function entryClaimForTombstone(entry: TaskMemoryEntry, root: string): MemoryClaim | null {
+	const command = entry.evidenceCommand?.trim();
+	if (command) {
+		const seg = commandSegment(command, root);
+		const cmd = seg === null ? null : claimCommand(seg);
+		if (cmd !== null) return { kind: "command", command: cmd };
+	}
+	if (entry.evidenceSource !== undefined) {
+		const parsed = parseSourceEvidenceRef(sourceEvidenceRef(entry.evidenceSource.path, entry.evidenceSource.quote));
+		if (parsed !== null) return { kind: "source", path: parsed.path, spanHash: parsed.spanHash };
+	}
+	return null;
 }
 
 function errorText(error: unknown): string {

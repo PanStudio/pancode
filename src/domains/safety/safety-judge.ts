@@ -7,7 +7,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { sideRoute } from "../../core/presets.js";
+import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import { STORE_REPLACES_ARG } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { SESSION_CODE_CONSENT_RULE_ID, TERMINAL_SURFACE_RULE_ID } from "../../core/views/approval-words.js";
@@ -167,18 +167,27 @@ interface SafetyJudgeRoots {
 	temp: { root: string; env: string | null } | null;
 }
 
-/** The judge's route is the active preset's `judge` slot, or the session's main chat route when the slot is unset. */
+/** The judge's route comes from `routeOf(settings, "judge")`; `off` disables it, and an unrouted waited-on judge falls back to `main`. */
 export function resolveSafetyJudgeConfig(
 	settings: Readonly<PancodeSettings>,
 	workspace: string = process.cwd(),
 ): SafetyJudgeConfig {
 	const judge = settings.safety.judge;
-	const route = sideRoute(settings, "judge");
+	const resolution = routeOf(settings, "judge");
+	const first = resolution.targets[0];
+	const route =
+		first !== undefined
+			? targetWithDefaultModel(settings, first)
+			: resolution.status === "unrouted"
+				? mainRoute(settings)
+				: null;
 	return {
-		enabled: judge.enabled,
-		connection: route.connection,
-		model: route.model,
-		...(route.thinkingLevel !== null ? { thinkingLevel: route.thinkingLevel } : {}),
+		enabled: judge.enabled && resolution.status !== "off",
+		connection: route?.connection ?? null,
+		model: route?.model ?? null,
+		...(route?.thinkingLevel !== null && route?.thinkingLevel !== undefined
+			? { thinkingLevel: route.thinkingLevel }
+			: {}),
 		environment: cleanLines(judge.environment),
 		allow: cleanLines(judge.allow),
 		deny: cleanLines(judge.deny),

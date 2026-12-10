@@ -108,7 +108,6 @@ const EVIDENCE_LABEL: Readonly<Record<MemoryRecallEvidence, string>> = {
 function memoryNoteRecord(record: MemoryRecord): boolean {
 	return (
 		!record.approved &&
-		record.rejectedAt === undefined &&
 		(record.regressions?.length ?? 0) === 0 &&
 		record.scope === "repo" &&
 		(record.evidenceRefs.some((ref) => /^(?:command|source):/u.test(ref)) ||

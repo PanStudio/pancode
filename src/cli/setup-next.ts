@@ -7,7 +7,7 @@
  */
 import { readSettings } from "../core/config.js";
 import { readPancodeVersion } from "../core/package-root.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { mainRoute } from "../core/route-layers.js";
 import {
 	formatComponentConnections,
 	missingRuntimeComponents,
@@ -64,16 +64,15 @@ export async function nextStepLines(
 	const lines = [`PanCode ${readPancodeVersion()} is installed.`, `Next:  ${nextCommand}`];
 	let settings: ReturnType<typeof readSettings>;
 	try {
-		settings = presetLeaves(readSettings());
+		settings = readSettings();
 	} catch {
 		lines.push(`${INDENT}Your settings need a repair first. Run: pancode doctor`);
 		return lines;
 	}
 	const { classifyDefaultConnection, firstMissing } = await import("./default-connection.js");
 	if (classifyDefaultConnection(settings, inspect).kind === "usable") {
-		lines.push(
-			`${INDENT}Chat uses ${settings.chat.connection}${settings.chat.model ? ` / ${settings.chat.model}` : ""}.`,
-		);
+		const main = mainRoute(settings);
+		lines.push(`${INDENT}Chat uses ${main?.connection ?? "(none)"}${main?.model ? ` / ${main.model}` : ""}.`);
 		lines.push(...extraMissingComponentLines(settings, null, inspect));
 		return lines;
 	}

@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
-import { makeDirectorySync } from "../../core/make-directory.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { canonicalProjectRoot, checkoutHead, repositoryRoot } from "../../core/project-root.js";
-import { memoryRoot, sortMemoryRecords, updateMemoryRecord } from "./store.js";
+import {
+	appendMemoryDecisionUnlocked,
+	applyDistillUnlocked,
+	forgetKey,
+	isMemoryRecordExpiredByField,
+	readMemoryDecisions,
+	rejectMemoryWithTombstone,
+} from "./forget.js";
+import { memoryRevision } from "./promotion.js";
+import { mutateMemoryRecords, sortMemoryRecords } from "./store.js";
 import type {
 	MemoryAgentIdentity,
 	MemoryClaim,
@@ -23,20 +31,71 @@ export async function approveMemoryRecord(
 	memoryId: string,
 	now: Date = new Date(),
 ): Promise<MemoryRecord> {
-	let cleared: string[] = [];
-	const approved = await updateMemoryRecord(dataDir, memoryId, (record) => {
-		cleared = [...(record.regressions ?? [])];
-		return approveRecord(record, now);
+	const at = now.toISOString();
+	return mutateMemoryRecords(dataDir, (records) => {
+		const index = records.findIndex((record) => record.id === memoryId);
+		const current = records[index];
+		if (current === undefined) throw new Error(`memory record not found: ${memoryId}`);
+		if (current.supersedes !== undefined && current.supersedes.length > 0) {
+			const byId = new Map(records.map((record) => [record.id, record]));
+			const changed = current.supersedes
+				.filter((ref) => {
+					const source = byId.get(ref.id);
+					return source === undefined || memoryRevision(source) !== ref.revision;
+				})
+				.map((ref) => ref.id);
+			if (changed.length > 0) {
+				throw new Error(`cannot approve distillation proposal; source record(s) changed: ${changed.join(", ")}`);
+			}
+			const applied = applyDistillUnlocked(
+				dataDir,
+				records,
+				byId,
+				current.supersedes.map((ref) => ref.id),
+				{
+					target: {
+						lesson: current.lesson,
+						key: current.key,
+						distilledBy: current.provenance?.distilledBy ?? "operator",
+						...(current.expiresAt !== undefined ? { expiresAt: current.expiresAt } : {}),
+						proposalId: current.id,
+					},
+					by: { actor: "operator", sessionId: null, surface: "operator" },
+					reason: "approved distillation proposal",
+					at,
+				},
+			);
+			if (!("records" in applied) || applied.result.created === undefined) {
+				const detail = applied.result.refused.map((item) => `${item.id}: ${item.why}`).join("; ");
+				throw new Error(`cannot approve distillation proposal: ${detail || "refused"}`);
+			}
+			return {
+				records: applied.records,
+				...(applied.beforeWrite !== undefined ? { beforeWrite: applied.beforeWrite } : {}),
+				result: applied.result.created,
+			};
+		}
+		const cleared = [...(current.regressions ?? [])];
+		const approved = approveRecord(current, now);
+		return {
+			records: records.map((record, itemIndex) => (itemIndex === index ? approved : record)),
+			beforeWrite: () =>
+				appendMemoryDecisionUnlocked(dataDir, {
+					at,
+					by: { actor: "operator", sessionId: null, surface: "operator" },
+					op: "approve",
+					items: [{ id: approved.id, key: forgetKey(approved) }],
+					reason: "approved",
+					...(cleared.length > 0 ? { clearedRegressions: cleared } : {}),
+				}),
+			result: approved,
+		};
 	});
-	if (cleared.length > 0)
-		appendClearedRegressions(dataDir, { id: approved.id, at: now.toISOString(), regressions: cleared });
-	return approved;
 }
 
 /**
- * The regressions an operator re-approval cleared from one record. Approval removes `regressions` from the record so
- * it can stand in the prompt again; this line keeps what was overturned and when it was cleared, so a re-approved
- * record still shows it was once contradicted. Kept beside the store, not in it, so the record schema is unchanged.
+ * The regressions an operator re-approval cleared from one record. Backed by
+ * `D/memory/decisions.jsonl` (D3), which replaced `regressions-cleared.jsonl`.
  */
 export interface ClearedMemoryRegressions {
 	id: string;
@@ -45,67 +104,46 @@ export interface ClearedMemoryRegressions {
 	regressions: string[];
 }
 
-function memoryRegressionsClearedPath(dataDir: string): string {
-	return join(memoryRoot(dataDir), "regressions-cleared.jsonl");
-}
-
-function appendClearedRegressions(dataDir: string, entry: Omit<ClearedMemoryRegressions, "by">): void {
-	const path = memoryRegressionsClearedPath(dataDir);
-	makeDirectorySync(dirname(path));
-	// One small line with O_APPEND, written after the approval landed, so it never names a clearing that did not happen.
-	appendFileSync(
-		path,
-		`${JSON.stringify({ id: entry.id, at: entry.at, by: "operator", regressions: entry.regressions })}\n`,
-		{
-			mode: 0o600,
-		},
-	);
-}
-
-/** Every recorded clearing, oldest first, optionally for one record. A torn or foreign line is skipped. */
+/** Every recorded clearing, oldest first, optionally for one record, read from `decisions.jsonl`. */
 export function readClearedMemoryRegressions(dataDir: string, memoryId?: string): ClearedMemoryRegressions[] {
-	let text: string;
-	try {
-		text = readFileSync(memoryRegressionsClearedPath(dataDir), "utf8");
-	} catch {
-		return [];
-	}
 	const entries: ClearedMemoryRegressions[] = [];
-	for (const line of text.split("\n")) {
-		if (line.trim().length === 0) continue;
-		let value: unknown;
-		try {
-			value = JSON.parse(line);
-		} catch {
-			continue;
-		}
-		if (typeof value !== "object" || value === null) continue;
-		const { id, at, regressions } = value as Record<string, unknown>;
-		if (typeof id !== "string" || typeof at !== "string" || !Array.isArray(regressions)) continue;
+	for (const decision of readMemoryDecisions(dataDir, { op: "approve" })) {
+		if (decision.clearedRegressions === undefined || decision.clearedRegressions.length === 0) continue;
+		const id = decision.items[0]?.id;
+		if (id === undefined) continue;
 		if (memoryId !== undefined && id !== memoryId) continue;
-		const notes = regressions.filter((item): item is string => typeof item === "string");
-		entries.push({ id, at, by: "operator", regressions: notes });
+		entries.push({ id, at: decision.at, by: "operator", regressions: [...decision.clearedRegressions] });
 	}
 	return entries;
 }
 
+/** Reject a durable record or proposal by dropping it with a tombstone (D4). */
 export async function rejectMemoryRecord(
 	dataDir: string,
 	memoryId: string,
 	now: Date = new Date(),
 ): Promise<MemoryRecord> {
-	return updateMemoryRecord(dataDir, memoryId, (record) => rejectRecord(record, now));
+	const dropped = await rejectMemoryWithTombstone(
+		dataDir,
+		memoryId,
+		{ actor: "operator", sessionId: null, surface: "operator" },
+		now,
+	);
+	if (dropped === null) throw new Error(`memory record not found: ${memoryId}`);
+	return dropped;
 }
 
 /**
- * Whether a record may stand in a prompt at all: operator-approved, evidence-linked and not contradicted. Fresh
- * selection and the withdrawal of a record an already compiled prompt carries both read this one predicate.
+ * Whether a record may stand in a prompt at all: approved, evidence-linked, not
+ * contradicted, and not past its `expiresAt`. Fresh selection and the withdrawal
+ * of a record an already compiled prompt carries both read this one predicate.
  */
-export function memoryRecordEligible(record: MemoryRecord): boolean {
+export function memoryRecordEligible(record: MemoryRecord, now: Date = new Date()): boolean {
 	return (
 		record.approved &&
 		record.evidenceRefs.length > 0 &&
-		(record.regressions === undefined || record.regressions.length === 0)
+		(record.regressions === undefined || record.regressions.length === 0) &&
+		!isMemoryRecordExpiredByField(record, now)
 	);
 }
 
@@ -118,8 +156,9 @@ export function eligibleMemoryRecords(
 	const activeRepository = canonicalActiveRepository(options.activeRepository);
 	const activeRuntime = validActiveNamedIdentity(options.activeRuntime, "runtime");
 	const activeAgent = validActiveNamedIdentity(options.activeAgent, "agent");
+	const now = options.now ?? new Date();
 	return sortMemoryRecords(records)
-		.filter(memoryRecordEligible)
+		.filter((record) => memoryRecordEligible(record, now))
 		.filter((record) => allowedScopes === null || allowedScopes.has(record.scope))
 		.filter((record) => repositoryApplies(record, activeRepository))
 		.filter((record) => runtimeApplies(record, activeRuntime))
@@ -141,8 +180,8 @@ export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
 		approved: record.approved,
 	};
 	if (record.lastVerifiedAt !== undefined) next.lastVerifiedAt = record.lastVerifiedAt;
+	if (record.expiresAt !== undefined) next.expiresAt = record.expiresAt;
 	if (record.regressions !== undefined) next.regressions = [...record.regressions];
-	if (record.rejectedAt !== undefined) next.rejectedAt = record.rejectedAt;
 	if (record.repository !== undefined) next.repository = { ...record.repository };
 	if (record.runtime !== undefined) next.runtime = { ...record.runtime };
 	if (record.agent !== undefined) next.agent = { ...record.agent };
@@ -157,12 +196,16 @@ export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
 							sourceFields: [...record.provenance.redaction.sourceFields],
 						},
 					}),
+			...(record.provenance.distilledFrom === undefined
+				? {}
+				: { distilledFrom: record.provenance.distilledFrom.map((item) => ({ ...item })) }),
 		};
 	}
 	if (record.approval !== undefined) next.approval = { ...record.approval };
 	if (record.observations !== undefined) next.observations = record.observations.map((item) => ({ ...item }));
 	if (record.claim !== undefined) next.claim = cloneClaim(record.claim);
 	if (record.revisions !== undefined) next.revisions = record.revisions.map((item) => ({ ...item }));
+	if (record.supersedes !== undefined) next.supersedes = record.supersedes.map((item) => ({ ...item }));
 	if (record.deliveredCount !== undefined) next.deliveredCount = record.deliveredCount;
 	if (record.lastDeliveredAt !== undefined) next.lastDeliveredAt = record.lastDeliveredAt;
 	return next;
@@ -394,17 +437,8 @@ function approveRecord(record: MemoryRecord, now: Date): MemoryRecord {
 	next.approved = true;
 	next.lastVerifiedAt = now.toISOString();
 	next.approval = { by: "operator", at: now.toISOString() };
-	// An operator approval overrides the guardian's demotion along with the rejection.
+	// An operator approval overrides the guardian's demotion.
 	Reflect.deleteProperty(next, "regressions");
-	Reflect.deleteProperty(next, "rejectedAt");
-	return next;
-}
-
-function rejectRecord(record: MemoryRecord, now: Date): MemoryRecord {
-	const next = cloneMemoryRecord(record);
-	next.approved = false;
-	next.rejectedAt = now.toISOString();
-	Reflect.deleteProperty(next, "approval");
 	return next;
 }
 

@@ -483,7 +483,6 @@ export function dispatchCardBody(
 	if (detail !== null)
 		bodyLines.push(...cardWrappedValueLines(theme, "detail", theme.fg("annotation", detail), contentWidth));
 	const phase = row.telemetry?.settled?.phaseTiming;
-	const routeDecisionMs = row.telemetry?.settled?.routeDecision?.durationMs;
 	const hostChecks =
 		row.telemetry?.result?.state === "resolved" ? row.telemetry.result.value.hostVerification?.checks : undefined;
 	const ranChecks = hostChecks?.filter((check) => check.notRun === undefined && check.durationMs > 0) ?? [];
@@ -502,9 +501,6 @@ export function dispatchCardBody(
 						`host checks ${formatElapsed(hostChecksMs)}${ranChecks.length > 1 ? ` (${ranChecks.length})` : ""}`,
 					),
 				]
-			: []),
-		...(options.expanded === true && routeDecisionMs !== undefined && routeDecisionMs > 0
-			? [theme.fg("annotation", `route ${formatElapsed(routeDecisionMs)}`)]
 			: []),
 	];
 	bodyLines.push(

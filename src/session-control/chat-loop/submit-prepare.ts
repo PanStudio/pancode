@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { detectPancodeRepo, PANCODE_SELF_DEVELOPMENT_SKILLS } from "../../core/pancode-repo.js";
 import { isPlanOnlyRequest } from "../../core/plan-request.js";
 import { hostFramedTexts, neutralizeFraming } from "../../core/reminder-framing.js";
+import { mainRoute } from "../../core/route-layers.js";
 import type { PendingSkillToolPolicy, SkillActivation } from "../../core/skill-activation.js";
 import { skillActivationFromToolDetails, withModelSkillActivation } from "../../core/skill-activation.js";
 import { mainAgent } from "../../core/telemetry/context.js";
@@ -265,7 +266,12 @@ export async function prepareSubmittedTurn(
 		return null;
 	}
 	if (!agentRuntime) {
-		emitAdmissionNotice(notConfiguredNotice(deps.getSettings().chat), nullRuntimeAdmissionReason(), "error");
+		const main = mainRoute(deps.getSettings());
+		emitAdmissionNotice(
+			notConfiguredNotice({ connection: main?.connection ?? null, model: main?.model ?? null }),
+			nullRuntimeAdmissionReason(),
+			"error",
+		);
 		return null;
 	}
 	// A template step policy scoped by `when` applies only on a matching route, read at each turn's start (C5).

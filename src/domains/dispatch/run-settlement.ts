@@ -33,7 +33,7 @@ import { telemetryObjectRef } from "../telemetry/objects.js";
 import { runSettledDigest } from "../telemetry/run-digest.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
 import { deriveEnvelopePhaseDurations } from "./phase-timing.js";
-import { type RouteDecisionV1, routeConstraintValidity } from "./route-decision.js";
+import { cloneRouteResolutionSummary, type RouteResolutionSummary } from "./route-decision.js";
 import { defaultRoutingIntent, type RoutingIntent } from "./routing-intent.js";
 import type { RunCallUsage, RunUsageFacts } from "./run-call-usage.js";
 import { unobservedRunUsageFacts } from "./run-call-usage.js";
@@ -109,30 +109,9 @@ function repairRounds(terminal: ResolvedTerminalReason | undefined, reported?: n
 		: { kind: "unknown", reason: "not-observed" };
 }
 
-/** The decision as run.settled records it, with the executed route's whole identity for the route history fold. */
-function routeDecisionOf(decision: RouteDecisionV1 | undefined): RunSettled["routeDecision"] {
-	if (decision === undefined) return null;
-	const executed = decision.executedRoute;
-	return {
-		decisionHash: decision.decisionHash,
-		mode: decision.mode,
-		durationMs: decision.decisionDurationMs,
-		constraintsValid: routeConstraintValidity(decision).valid,
-		executed: {
-			agentId: executed.agentId,
-			specFingerprint: executed.specFingerprint,
-			executionRole: executed.executionRole,
-			connectionId: executed.connectionId,
-			modelId: executed.modelId,
-			runtimeId: executed.runtimeId,
-			hostId: executed.hostId,
-			thinkingLevel: executed.thinkingLevel ?? null,
-			toolSignature: executed.toolSignature,
-			promptCompositionHash: executed.promptCompositionHash,
-			endpointIdentityHash: executed.endpointIdentityHash,
-			settingsFingerprint: executed.settingsFingerprint,
-		},
-	};
+/** The route resolution summary as `run.settled` records it, cloned for redaction safety. */
+function routeResolutionOf(resolution: RouteResolutionSummary | undefined): RunSettled["routeResolution"] {
+	return resolution === undefined ? null : cloneRouteResolutionSummary(resolution);
 }
 
 const UNMARKED_PHASES: RunPhaseDurations = { queueWaitMs: null, totalEndToEndMs: null };
@@ -373,10 +352,10 @@ export function settleFinishedRun(
 			route: routeOf(receipt),
 			host: hostOf(receipt),
 			...(reroutes !== undefined ? { reroutes } : {}),
-			routeDecision: routeDecisionOf(receipt.routeDecision),
+			routeResolution: routeResolutionOf(receipt.routeResolution),
 			attempt: receipt.lineage?.attempt ?? 0,
 			phaseTiming: input.phaseTiming ?? UNMARKED_PHASES,
-			routingIntent: routingIntentOf(receipt.routingIntent ?? defaultRoutingIntent({})),
+			routingIntent: routingIntentOf(receipt.routingIntent ?? defaultRoutingIntent()),
 			startedAt: receipt.startedAt,
 			endedAt: receipt.endedAt,
 			outcome: receipt.outcome,
@@ -594,10 +573,10 @@ export function settleUnfinishedRun(
 			route: routeOf(run),
 			host: hostOf(run),
 			...(reroutes !== undefined ? { reroutes } : {}),
-			routeDecision: null,
+			routeResolution: null,
 			attempt: run.lineage?.attempt ?? 0,
 			phaseTiming: deriveEnvelopePhaseDurations(run, input.endedAt),
-			routingIntent: routingIntentOf(defaultRoutingIntent({})),
+			routingIntent: routingIntentOf(defaultRoutingIntent()),
 			startedAt: run.startedAt,
 			endedAt: input.endedAt,
 			outcome: input.outcome,

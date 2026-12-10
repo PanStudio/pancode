@@ -6,7 +6,7 @@ import { MEMORY_NOTE_MAX_CHARS, type MemoryNoteArgs, type MemoryNoteWritten } fr
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
 export interface MemoryNoteDeps {
-	/** `context.memory.surfaces.lessons` is still `agent` and memory is on; the tool refuses otherwise. */
+	/** `context.memory.surfaces.lessons` is still `agent` or `side` and memory is on; the tool refuses otherwise. */
 	enabled: () => boolean;
 	/** Binds the note's evidence in this session and writes it; a refusal or a store failure throws its reason. */
 	write: (args: MemoryNoteArgs) => Promise<MemoryNoteWritten>;
@@ -19,7 +19,7 @@ const EVIDENCE_TEXT: Readonly<Record<MemoryNoteWritten["evidence"], string>> = {
 };
 
 /**
- * Orchestrator-only, and attached only to sessions that start with `context.memory.surfaces.lessons: agent`
+ * Orchestrator-only, and attached only to sessions that start with `context.memory.surfaces.lessons: agent` or `side`
  * (DESIGN 4.4). It writes one unverified note; it never approves, promotes or rewrites a lesson or an operator's
  * decision.
  */

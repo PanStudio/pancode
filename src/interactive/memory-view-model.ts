@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type {
+	MemoryDecision,
 	MemoryPromptSelection,
 	MemoryRecord,
 	RecallUseEntry,
@@ -8,14 +9,19 @@ import type {
 	TaskMemoryOperatorStatus,
 	TaskMemorySnapshot,
 } from "../domains/memory/index.js";
-import { lessonSubject, MEMORY_MAIN_PROMPT_SCOPES } from "../domains/memory/index.js";
+import { isMemoryRecordExpired, lessonSubject, MEMORY_MAIN_PROMPT_SCOPES } from "../domains/memory/index.js";
+import { lessonCommands } from "../domains/memory/lesson-evidence.js";
 import { stampLocal } from "./format-time.js";
 
-export type MemoryReviewState = "approved" | "pending" | "rejected";
+export type MemoryReviewState = "approved" | "pending";
 
 export function memoryReviewState(record: MemoryRecord): MemoryReviewState {
-	if (record.rejectedAt !== undefined) return "rejected";
 	return record.approved ? "approved" : "pending";
+}
+
+export function memoryProposalSummary(record: MemoryRecord): string | null {
+	if (record.approved || record.supersedes === undefined || record.supersedes.length === 0) return null;
+	return `replaces ${record.supersedes.length} record${record.supersedes.length === 1 ? "" : "s"}`;
 }
 
 export function memoryBankEntries(snapshot: TaskMemorySnapshot): TaskMemoryEntry[] {
@@ -68,9 +74,14 @@ function reachLine(
 	memoryOn: boolean,
 	refusal: string | null,
 ): string {
-	if (record.rejectedAt !== undefined) return "Rejected by operator; never shown.";
+	if (isMemoryRecordExpired(record)) return "Expired; excluded from the prompt and recall.";
 	if (record.regressions?.length) return "Contradicted; excluded from the prompt and recall.";
-	if (!record.approved) return "Awaiting approval; excluded from the prompt and recall.";
+	if (!record.approved) {
+		const proposal = memoryProposalSummary(record);
+		return proposal !== null
+			? `Distillation proposal (${proposal}); awaiting approval.`
+			: "Awaiting approval; excluded from the prompt and recall.";
+	}
 	if (!record.evidenceRefs.length) return "No evidence recorded; excluded from the prompt and recall.";
 	const reach = memoryReach(record, eligible);
 	if (reach === "none")
@@ -112,6 +123,15 @@ export function memoryDeliveryWithheld(
 }
 
 /**
+ * Whether use can be scored from tool evidence for this record. Plain facts, preferences, and rules that recommend no
+ * command are unscored, so reporting "used in 0" reads as a failure when there is no signal (design 3.5a).
+ */
+function recordRecommendsCommand(record: MemoryRecord): boolean {
+	if (record.claim?.kind === "command" || record.claim?.kind === "fix") return true;
+	return lessonCommands(record.lesson, record.evidenceRefs).recommended.length > 0;
+}
+
+/**
  * Verdicts counted once per session: two from one session are one track-record entry. A delivery is a reminder the
  * host framed into a request; the turns that carried the lesson by the prompt, a reminder or memory_recall are the
  * recall ledger's, counted as each turn settles.
@@ -124,8 +144,13 @@ function trackRecord(record: MemoryRecord, use: RecallUseEntry | undefined): str
 	const heldElsewhere = [...held].filter((sessionId) => sessionId !== source).length;
 	const delivered = record.deliveredCount ?? 0;
 	const carried = use?.recalled ?? 0;
+	const used = use?.used ?? 0;
+	const carryLine =
+		recordRecommendsCommand(record) || used > 0
+			? `Carried into ${carried} turn${carried === 1 ? "" : "s"} by the prompt, a reminder or memory_recall; used in ${used}.`
+			: `Carried ${carried} time${carried === 1 ? "" : "s"} by the prompt, a reminder or memory_recall.`;
 	return [
-		`Carried into ${carried} turn${carried === 1 ? "" : "s"} by the prompt, a reminder or memory_recall; used in ${use?.used ?? 0}.`,
+		carryLine,
 		`Delivered ${delivered} time${delivered === 1 ? "" : "s"} as a reminder; held in ${heldElsewhere} later sessions${
 			source !== undefined && held.has(source) ? " and in the session it came from" : ""
 		}; contradicted after delivery in ${sessions("contradicted").size} sessions.`,
@@ -163,13 +188,13 @@ export function memoryLessonDetail(
 	const observations = record.observations ?? [];
 	// The repository condition repeats the applicability line above it.
 	const when = record.appliesWhen.filter((condition) => !condition.startsWith("repository:"));
-	const approval = record.rejectedAt
-		? `Rejected by operator at ${record.rejectedAt}.`
-		: record.approved
-			? record.approval
-				? `Approved by ${record.approval.by} at ${record.approval.at}.`
-				: "Approved; reviewer and approval time were not recorded."
-			: "Not approved.";
+	const approval = record.approved
+		? record.approval
+			? `Approved by ${record.approval.by} at ${record.approval.at}.`
+			: "Approved; reviewer and approval time were not recorded."
+		: "Not approved.";
+	const proposal = memoryProposalSummary(record);
+	const distilledFrom = record.provenance?.distilledFrom ?? [];
 	return [
 		// The pane names the lesson first, so a key pressed on it is never blind.
 		`# ${record.lesson.split("\n")[0]?.trim() || record.id}`,
@@ -182,6 +207,12 @@ export function memoryLessonDetail(
 		"## Applies",
 		applicability(record),
 		reachLine(record, eligible, selection, memoryOn, use.refusal ?? null),
+		...(proposal !== null && record.supersedes !== undefined
+			? [
+					`Proposal: ${proposal} (${record.supersedes.map((item) => item.id).join(", ")}). Press a to apply or x to reject.`,
+				]
+			: []),
+		...(record.expiresAt !== undefined ? [`Expires: ${stampLocal(record.expiresAt)} (${record.expiresAt})`] : []),
 		...when.map((condition) => `When: ${condition}`),
 		...record.avoidWhen.map((condition) => `Not when: ${condition}`),
 		...(record.regressions ?? []).map((regression) => `Contradiction: ${regression}`),
@@ -194,6 +225,11 @@ export function memoryLessonDetail(
 		...claimLine(record),
 		...(record.evidenceRefs.length ? record.evidenceRefs.map((ref) => `- ${ref}`) : ["No evidence reference recorded."]),
 		...(record.provenance?.evidenceId ? [`Evidence artifact: ${record.provenance.evidenceId}`] : []),
+		...(record.provenance?.distilledBy ? [`Distilled by: ${record.provenance.distilledBy}`] : []),
+		...distilledFrom.map(
+			(source) =>
+				`- source ${source.id} (${source.sourceKind ?? "unknown"}, held ${source.held}, contradicted ${source.contradicted})`,
+		),
 		approval,
 		...observations
 			.slice(-6)
@@ -201,6 +237,66 @@ export function memoryLessonDetail(
 			.map((item) => `- ${item.kind} at ${item.at}; session ${item.sessionId}`),
 		"",
 		`Record ID: ${record.id}`,
+	];
+}
+
+export const FORGOTTEN_DECISION_OPS: ReadonlySet<MemoryDecision["op"]> = new Set([
+	"drop",
+	"expire",
+	"merge",
+	"distill",
+	"reject",
+	"evict",
+]);
+
+export function undoneDecisionIds(decisions: ReadonlyArray<MemoryDecision>): Set<string> {
+	return new Set(decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])));
+}
+
+export function isDecisionRestorable(decision: MemoryDecision, undone: ReadonlySet<string>): boolean {
+	return (
+		FORGOTTEN_DECISION_OPS.has(decision.op) &&
+		decision.purged !== true &&
+		!undone.has(decision.id) &&
+		decision.items.some((item) => item.before !== undefined)
+	);
+}
+
+export function latestRestorableDecisionId(decisions: ReadonlyArray<MemoryDecision>): string | null {
+	const undone = undoneDecisionIds(decisions);
+	for (let index = decisions.length - 1; index >= 0; index -= 1) {
+		const decision = decisions[index];
+		if (decision !== undefined && isDecisionRestorable(decision, undone)) return decision.id;
+	}
+	return null;
+}
+
+export function memoryDecisionDetail(decision: MemoryDecision, undone: boolean): string[] {
+	const state = decision.purged
+		? "Purged; record content was erased and cannot be restored."
+		: undone
+			? "Already restored by a later undo decision."
+			: decision.items.some((item) => item.before !== undefined)
+				? "Restorable within the 30-day undo window. Press r to restore."
+				: "Tombstone only; retained record image has expired.";
+	return [
+		`# ${decision.op} (${decision.id})`,
+		`**When:** ${stampLocal(decision.at)} (${decision.at})`,
+		`**By:** ${decision.by.actor} via ${decision.by.surface}${decision.by.sessionId ? ` (session ${decision.by.sessionId})` : ""}`,
+		`**State:** ${state}`,
+		...(decision.reason.length > 0 ? [`**Reason:** ${decision.reason}`] : []),
+		...(decision.into !== undefined ? [`**Replaced by:** ${decision.into}`] : []),
+		...(decision.undoes !== undefined ? [`**Undoes:** ${decision.undoes}`] : []),
+		"",
+		"## Affected records",
+		...(decision.items.length === 0
+			? ["None."]
+			: decision.items.flatMap((item) => [
+					`- ${item.id} (${item.key})`,
+					...(item.before !== undefined ? [`  ${item.before.scope}: ${item.before.lesson}`] : []),
+				])),
+		"",
+		`Decision ID: ${decision.id}`,
 	];
 }
 
@@ -236,11 +332,12 @@ export function memoryTaskDetail(entry: TaskMemoryEntry): string[] {
 	].filter((line, index, lines) => line !== "" || lines[index - 1] !== "");
 }
 
-/** Every displayed field participates, including changed text, applicability and feedback. */
+/** Every displayed field participates, including changed text, applicability, feedback and decisions. */
 export function memoryViewSignature(
 	status: TaskMemoryOperatorStatus,
 	records: readonly MemoryRecord[],
 	eligibility: unknown,
+	decisions: readonly MemoryDecision[] = [],
 ): string {
-	return JSON.stringify([status, records, eligibility]);
+	return JSON.stringify([status, records, eligibility, decisions]);
 }
