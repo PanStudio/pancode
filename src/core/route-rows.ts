@@ -78,10 +78,17 @@ export interface RouteProbeSnapshot {
 	readonly breakers?: ReadonlyArray<RouteProbeBreaker>;
 }
 
+export type MeasureRouteOrder = (
+	spec: RoleSpec,
+	targets: ReadonlyArray<RouteTarget>,
+	hosts: ReadonlyArray<string>,
+) => { targets: ReadonlyArray<RouteTarget>; reasons: ReadonlyArray<string> };
+
 export interface BuildRouteRowsOptions {
 	readonly agents?: ReadonlyArray<RouteAgentDescriptor>;
 	readonly probes?: RouteProbeSnapshot;
 	readonly unusable?: RouteUnusable;
+	readonly orderMeasured?: MeasureRouteOrder;
 }
 
 export interface RouteTableSnapshot {
@@ -225,9 +232,14 @@ export function routeProbeSnapshot(
 export function buildRouteRow(
 	settings: RouteSettingsView,
 	spec: RoleSpec,
-	options: { probes?: RouteProbeSnapshot; unusable?: RouteUnusable } = {},
+	options: { probes?: RouteProbeSnapshot; unusable?: RouteUnusable; orderMeasured?: MeasureRouteOrder } = {},
 ): RouteRow {
-	const resolution = routeOf(settings, spec, options.unusable);
+	let resolution = routeOf(settings, spec, options.unusable);
+	if (resolution.status === "routed" && resolution.order === "measured" && options.orderMeasured !== undefined) {
+		const resolvedTargets = resolution.targets.map((item) => targetWithDefaultModel(settings, item));
+		const ordered = options.orderMeasured(spec, resolvedTargets, resolution.hosts);
+		resolution = { ...resolution, targets: ordered.targets, reasons: ordered.reasons };
+	}
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const firstRaw = resolution.targets[0];
 	const target = firstRaw === undefined ? null : targetWithDefaultModel(settings, firstRaw);
@@ -254,6 +266,7 @@ export function buildRouteRows(settings: RouteSettingsView, options: BuildRouteR
 	const rowOptions = {
 		...(options.probes !== undefined ? { probes: options.probes } : {}),
 		...(options.unusable !== undefined ? { unusable: options.unusable } : {}),
+		...(options.orderMeasured !== undefined ? { orderMeasured: options.orderMeasured } : {}),
 	};
 	return collectRouteRoles(settings, options.agents).map((spec) => buildRouteRow(settings, spec, rowOptions));
 }

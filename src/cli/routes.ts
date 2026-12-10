@@ -39,6 +39,7 @@ import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { isUserVisibleAgent } from "../domains/agents/spec.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
+import { createMeasuredRouteOrderer } from "../domains/dispatch/index.js";
 import { createExtensionsDomainModule } from "../domains/extensions/module.js";
 import { loadSkills } from "../domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../domains/install/index.js";
@@ -452,13 +453,21 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 		);
 	const whyRole = parsed.flags.why;
 	return withRouteEnv(cwd, ["routes"], json, (env) => {
+		const orderMeasured = createMeasuredRouteOrderer();
 		if (whyRole !== undefined) {
-			const row = buildRouteRow(env.settings, findRoleSpec(whyRole, env.agents), { probes: env.probes });
+			const row = buildRouteRow(env.settings, findRoleSpec(whyRole, env.agents), {
+				probes: env.probes,
+				orderMeasured,
+			});
 			if (json) writeJson(process.stdout, jsonDocument({ row, explanation: row.explanation }));
 			else process.stdout.write(`${row.explanation.join("\n")}\n`);
 			return EXIT_CODES.success;
 		}
-		const snapshot = buildRouteTableSnapshot(env.settings, { agents: env.agents, probes: env.probes });
+		const snapshot = buildRouteTableSnapshot(env.settings, {
+			agents: env.agents,
+			probes: env.probes,
+			orderMeasured,
+		});
 		if (json) writeJson(process.stdout, jsonDocument(snapshot));
 		else process.stdout.write(formatTable(snapshot.rows, snapshot.activeSet));
 		return EXIT_CODES.success;

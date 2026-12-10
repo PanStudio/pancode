@@ -9,7 +9,10 @@
  * followed by targets under a floor in their listed order. Ties are broken stably by listed index.
  */
 
+import type { MeasureRouteOrder } from "../../core/route-rows.js";
 import { renderCredit } from "../../core/telemetry/render.js";
+import { pancodeStateDir } from "../../core/xdg.js";
+import { createDurableQualitySourceCache, type DurableQualitySources } from "./durable-quality-sources.js";
 import {
 	clearsRouteFloors,
 	compareRankedRoutes,
@@ -126,5 +129,31 @@ export function orderTargets<T>(
 		targets: entries.map((entry) => entry.target),
 		reasons: entries.map((entry) => entry.reason),
 		entries,
+	};
+}
+
+/**
+ * Create a lazy, snapshot-consistent `orderMeasured` callback for route-explanation surfaces (`pancode routes --why`).
+ * Reads settled run history from `stateDir` at most once per orderer instance.
+ */
+export function createMeasuredRouteOrderer(stateDir = pancodeStateDir()): MeasureRouteOrder {
+	const cache = createDurableQualitySourceCache({ stateDir });
+	let snapshot: DurableQualitySources | undefined;
+	return (spec, targets, hosts) => {
+		snapshot ??= cache.read();
+		const host = hosts[0] ?? "local";
+		const ordered = orderTargets(targets, (target) =>
+			cache.samplesFor(
+				{
+					role: spec.id,
+					connection: target.connection,
+					model: target.model,
+					thinkingLevel: target.thinkingLevel ?? "off",
+					host,
+				},
+				snapshot,
+			),
+		);
+		return { targets: ordered.targets, reasons: ordered.reasons };
 	};
 }

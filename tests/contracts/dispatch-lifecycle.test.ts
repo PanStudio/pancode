@@ -7,6 +7,7 @@ import { hostname, tmpdir } from "node:os";
 import path, { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { setThreadSettingsSource } from "../../src/core/settings-layers.js";
@@ -55,12 +56,18 @@ import { emitSettledDispatchEvent } from "../../src/domains/dispatch/run-finish.
 import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
-import type { SpawnedWorker, SpawnedWorkerResult, WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
+import {
+	type SpawnedWorker,
+	type SpawnedWorkerResult,
+	spawnWorkerProcess,
+	type WorkerSpec,
+} from "../../src/domains/dispatch/worker-spawn.js";
 import { resolveWriteRootRequest } from "../../src/domains/dispatch/write-root-requests.js";
 import { buildDispatchMemorySection } from "../../src/domains/memory/dispatch-section.js";
 import { memoryStorePath } from "../../src/domains/memory/store.js";
 import type { MemoryRecord } from "../../src/domains/memory/types.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
+import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import { grantEffectDescriptor, grantEffectDigest } from "../../src/domains/safety/grant-effect.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
 import { storeToolDetail } from "../../src/domains/session/tool-details.js";
@@ -2392,4 +2399,71 @@ it("a retry after a session switch keeps the owning session's goal roots; a requ
 	deepStrictEqual([retried.includes(join(cwd, "a-extra")), retried.includes(join(cwd, "b-extra"))], [true, false]);
 	const foreign = await run({ ownerSessionId: "A" });
 	deepStrictEqual([foreign.includes(join(cwd, "a-extra")), foreign.includes(join(cwd, "b-extra"))], [false, false]);
+});
+
+it("a measured route entry reorders which target runs once six labeled outcomes accrue (faux worker)", {
+	timeout: 90_000,
+}, async (t) => {
+	const env = await isolatePancodeEnv("pancode-measured-route-faux-");
+	const workerEntry = fileURLToPath(new URL("../../dist/worker/entry.js", import.meta.url));
+	const passingVerdict = JSON.stringify({
+		verdict: "pass",
+		checks: [{ name: "check", passed: true, evidence: "ok" }],
+	});
+	const failingVerdict = JSON.stringify({
+		verdict: "fail",
+		checks: [{ name: "check", passed: false, evidence: "failed" }],
+	});
+	t.after(() => env.restore());
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.retry.maxRetries = 0;
+	settings.fleet.retry.breakerThreshold = 100;
+	settings.connections = [{ id: "fixture", runtime: "litellm", url: "http://127.0.0.1:9", defaultModel: "model-a" }];
+	settings.routes.scout = { to: ["fixture/model-a", "fixture/model-b"], order: "measured" };
+	const bundle = makeDispatchBundle(dispatchStubContext({ settings, runtime: litellm }), {
+		spawnWorker: (spec, options) => spawnWorkerProcess(process.execPath, [workerEntry], spec, options),
+	});
+	await bundle.extension.start();
+	t.after(() => bundle.extension.stop?.());
+
+	process.env.PANCODE_WORKER_FAUX = "1";
+	const dispatchScout = async (route?: string) => {
+		const handle = await bundle.contract.dispatch({
+			agentId: "scout",
+			executionRole: "explorer",
+			task: "Inspect workspace root.",
+			cwd: env.dir,
+			requestOrigin: "internal",
+			resultContractOverride: { kind: "review-verdict" },
+			...(route !== undefined ? { route } : {}),
+		});
+		return await handle.finalPromise;
+	};
+
+	// Before history accrues, the listed order runs model-a first and records unmeasured reasons.
+	process.env.PANCODE_WORKER_FAUX_TEXT = failingVerdict;
+	const first = await dispatchScout();
+	strictEqual(first.wireModelId, "model-a");
+	strictEqual(first.routeResolution?.order, "measured");
+	match(first.routeResolution?.reasons[0] ?? "", /^0 of 6 labels, keeps its place$/);
+	for (let i = 1; i < 6; i += 1) {
+		const receipt = await dispatchScout();
+		strictEqual(receipt.wireModelId, "model-a");
+	}
+
+	// Accrue six passing labeled outcomes on model-b under the same (role, connection, model, thinking, host) key.
+	process.env.PANCODE_WORKER_FAUX_TEXT = passingVerdict;
+	for (let i = 0; i < 6; i += 1) {
+		const receipt = await dispatchScout("fixture/model-b");
+		strictEqual(receipt.wireModelId, "model-b");
+		strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? receipt.outcome);
+	}
+
+	// With six passing labels on model-b and six failing labels on model-a, measured ordering switches scout to model-b.
+	const reordered = await dispatchScout();
+	strictEqual(reordered.wireModelId, "model-b");
+	strictEqual(reordered.routeResolution?.order, "measured");
+	strictEqual(reordered.routeResolution?.target.model, "model-b");
+	match(reordered.routeResolution?.reasons[0] ?? "", /^q 0\.\d{2}, .*, 6 labels$/);
+	match(reordered.routeResolution?.reasons[1] ?? "", /^q 0\.00, below floor, 6 labels$/);
 });

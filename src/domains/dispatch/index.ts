@@ -26,6 +26,7 @@ export {
 export { DISPATCH_INTENT_PATH_LIST_CAP, declaredScopeIntent } from "./intent.js";
 export type { RecordingReference } from "./recording.js";
 export { readRunRecording } from "./recording.js";
+export { createMeasuredRouteOrderer } from "./route-order.js";
 export { runUsageFromCallRecords } from "./run-call-usage.js";
 export type {
 	FleetRunContext,
