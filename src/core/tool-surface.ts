@@ -59,7 +59,7 @@ export const COORDINATOR_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.AskUser,
 	ToolNames.Consult,
 	ToolNames.Finish,
-	// Attached only to a session that starts with `context.memory.surfaces.lessons: agent` (DESIGN 4.4, Q2).
+	// Attached only to a session that starts with `context.memory.surfaces.lessons: agent` or `side` (DESIGN 4.4, Q2).
 	ToolNames.MemoryNote,
 ]);
 

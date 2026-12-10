@@ -485,15 +485,15 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"context.memory.surfaces.lessons": [
 		"Note authorship",
-		"Who writes notes for later sessions: agent (the main agent gets memory_note in sessions that start with it, and PanCode binds its command or read as evidence), rules (PanCode files a failed command and the option change that fixed it), side (adds the memory model's lesson pass, only after such a fix), or off. Agent by default as a policy choice, not a measured win.",
+		"Cumulative note writers for later sessions: off writes nothing, rules pairs a failed command with its option-only fix, agent adds memory_note (with host-bound command or read evidence), and side (default) keeps both and adds one idle lesson step per armed completed task between turns.",
 	],
 	"context.memory.surfaces.correct": [
 		"Correction tier",
-		"Rules, the default, warns after a repeated failure with no model call. Model also asks the memory model after two tool errors in a row or a loop-guard block. Rules by default as a policy choice: the model tier was measured costing calls without producing reminders.",
+		"Rules warns after a repeated failure with no model call. Model (default) also asks the memory model after two tool errors in a row or a loop-guard block.",
 	],
 	"context.memory.surfaces.bank": [
 		"Task bank tier",
-		"Rules, the default, records failures and operator statements in the task bank with no model call. Model also asks the memory model to maintain the bank every cadence of tool calls. Rules by default as a policy choice: the model tier's product was rarely read.",
+		"Rules records failures and operator statements in the task bank with no model call. Model (default) also asks the memory model to maintain the bank every cadence of tool calls once context is approaching a fold.",
 	],
 	"context.memory.sideShare": [
 		"Memory side share",

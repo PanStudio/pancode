@@ -70,8 +70,8 @@ settings:
         observe: 'off'
         delivery: 'off'
         lessons: 'off'
-        correct: rules
-        bank: rules
+        correct: model
+        bank: model
         history: 'off'
       cadenceToolCalls: 10
       trajectorySteps: 8

@@ -13,7 +13,6 @@ export type SideSurfaceRole = "memory" | "compaction" | "judge" | "triage" | "ti
 export const SURFACE_IDS = [
 	"memory.bank",
 	"memory.correct",
-	"memory.lesson",
 	"memory.retain",
 	"memory.history",
 	"memory.consolidate",
@@ -71,8 +70,7 @@ const fixedMain = (id: SurfaceId, role: AgentRole, consumer: string): SideSurfac
 export const SIDE_SURFACES: readonly SideSurface[] = [
 	side("memory.bank", "memory", "memory", "restoration after a committed context fold"),
 	side("memory.correct", "memory", "memory", "the session's next request, after a repeated failure"),
-	side("memory.lesson", "memory", "memory", "later sessions, from a live turn-end or idle lesson pass"),
-	side("memory.retain", "memory", "memory", "later sessions, from a completed task"),
+	side("memory.retain", "memory", "memory", "later sessions, from a completed task an evidence arm armed"),
 	side("memory.history", "memory", "memory", "later sessions, from earlier sessions of the repository"),
 	side("memory.consolidate", "memory", "memory", "the durable lesson store"),
 	side("memory.classify", "memory", "memory", "the scope and kind of an operator statement"),

@@ -188,11 +188,14 @@ export function wireBootMemory(input: BootMemoryInput) {
 			workspaceRoot: memoryWorkspaceRoot,
 		}),
 	);
+	const memoryEnabledNow = (): boolean =>
+		(cells.effectiveSettingsForDispatch?.() ?? cells.getCurrentSettings()).context.memory.enabled;
 	const memoryRouteAvailable = (): boolean =>
 		memoryRouteConfigured(effectiveSettings(() => cells.effectiveSettingsForDispatch?.() ?? config?.get()));
 	memoryGuardian = memoryOwner.startGuardian({
 		// A headless run exits after its turn, so there is no idle time to use.
-		enabled: () => options.headless === undefined && memoryRouteAvailable(),
+		// Attended sessions keep the guardian on whenever memory is enabled so model-free hygiene runs even without a memory route.
+		enabled: () => options.headless === undefined && memoryEnabledNow(),
 		isForegroundActive: () => isChatStreaming(),
 		// History review waits for a turn that bound a session (ACP and TUI alike); before it, a review bills none (C-20).
 		awaitFirstTurn: true,
@@ -209,8 +212,6 @@ export function wireBootMemory(input: BootMemoryInput) {
 		telemetry: historyReviews.telemetry,
 		onStateChange: guardianState.publish,
 	});
-	const memoryEnabledNow = (): boolean =>
-		(cells.effectiveSettingsForDispatch?.() ?? cells.getCurrentSettings()).context.memory.enabled;
 	const beforeTurnRecorded = (target: SessionContract): void => {
 		if (!memoryEnabledNow()) markMemoryOffRecording(target);
 	};

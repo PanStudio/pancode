@@ -916,9 +916,9 @@ describe("telemetry token sources", () => {
 			const producers: Array<[AgentRole, SurfaceId]> = [
 				["memory", "memory.bank"],
 				["memory", "memory.correct"],
-				["memory", "memory.lesson"],
 				["memory", "memory.retain"],
 				["memory", "memory.history"],
+				["memory", "memory.consolidate"],
 				["memory", "memory.classify"],
 				["compaction", "compaction.history"],
 				["compaction", "compaction.split"],

@@ -648,24 +648,22 @@ export interface MemorySurfaceSettings {
 	 */
 	delivery: MemoryDeliveryMode;
 	/**
-	 * Who writes cross-session notes. `agent`, the default, attaches `memory_note` to sessions that start with it, so
-	 * the main agent writes notes whose command or read the host binds as evidence; `rules` pairs a failed command
-	 * with the next success of the same program and subcommand that changed only its options and files that pair as
-	 * a note; `side` adds the side-model lesson pass and completion retention, armed only by such a pair and run at
-	 * most once per turn; `off` writes nothing. Rules capture runs under every mode but `off`. `agent` is a policy
-	 * choice, not a measured win: if the author comparison shows it no better than `rules`, `rules` becomes the default.
+	 * Who writes cross-session notes, cumulatively from `off` through `side`. `off` writes nothing; `rules` pairs a
+	 * failed command with the next success of the same program and subcommand that changed only its options and files
+	 * that pair as a note; `agent` adds `memory_note` to sessions that start with it, so the main agent writes notes
+	 * whose command or read the host binds as evidence; `side` (the default) keeps both and adds one idle lesson step
+	 * per armed completed task between turns.
 	 */
 	lessons: MemoryLessonsMode;
 	/**
-	 * In-session correction after repeated failures. `rules` (the default) keeps the repeated-failure annotation and
-	 * turn-end reminder and makes no model call; `model` adds the model step on `tool_error_streak` and `loop_signal`.
-	 * Rules by default as a policy choice: 111 lane model calls produced no reminder.
+	 * In-session correction after repeated failures. `rules` keeps the repeated-failure annotation and turn-end
+	 * reminder with no model call; `model` (the default) adds the model step on `tool_error_streak` and `loop_signal`.
 	 */
 	correct: "rules" | "model";
 	/**
-	 * Task-bank maintenance between folds. `rules` (the default) writes procedural entries from failures and knowledge
-	 * from operator statements; `model` adds the `interval` model step every `cadenceToolCalls` tools. Rules by default
-	 * as a policy choice: 818 lane model calls, a product read by restoration 11 times.
+	 * Task-bank maintenance between folds. `rules` writes procedural entries from failures and knowledge from operator
+	 * statements with no model call; `model` (the default) adds the `interval` model step every `cadenceToolCalls`
+	 * tools once the next automatic fold is near (or after a fold has already run).
 	 */
 	bank: "rules" | "model";
 	/**
@@ -680,8 +678,8 @@ export interface MemorySurfaceSettings {
 export const MEMORY_DELIVERY_MODES = ["off", "section", "decision", "broadcast"] as const;
 export type MemoryDeliveryMode = (typeof MEMORY_DELIVERY_MODES)[number];
 
-/** Note authorship modes in the order /settings offers them. */
-export const MEMORY_LESSONS_MODES = ["agent", "rules", "side", "off"] as const;
+/** Note authorship modes in cumulative order as /settings offers them. */
+export const MEMORY_LESSONS_MODES = ["off", "rules", "agent", "side"] as const;
 export type MemoryLessonsMode = (typeof MEMORY_LESSONS_MODES)[number];
 
 interface MemorySettings {
@@ -1027,9 +1025,9 @@ export const DEFAULT_SETTINGS = {
 			surfaces: {
 				observe: "off",
 				delivery: "decision",
-				lessons: "agent",
-				correct: "rules",
-				bank: "rules",
+				lessons: "side",
+				correct: "model",
+				bank: "model",
 				history: "off",
 			},
 			cadenceToolCalls: 10,
