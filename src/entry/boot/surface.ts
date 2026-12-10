@@ -206,6 +206,8 @@ export interface BootSurfaceInput {
 	terminalHost: TerminalHost;
 	termination: ReturnType<typeof getTerminationCoordinator>;
 	timer: StartupTimer;
+	/** Memory recall for the attach comms manager, read beside the turn. */
+	recallForComms: (query: string) => string | null;
 	toolBootstrap: ToolBootstrapHandle;
 	toolRegistry: ToolRegistry;
 	unsubscribeChatShutdown: () => void;

@@ -170,6 +170,10 @@ interface OutOfTurnRoundInput extends Omit<SideQuestionInput, "question"> {
 	cacheRetention?: "none";
 	/** Sampling temperature; absent leaves the provider's default. `/draft` spreads it across candidates. */
 	temperature?: number;
+	/** Tools declared to the round, never run here: a call comes back in `toolCalls`. Ignored with `livePrefix`. */
+	tools?: ReadonlyArray<{ name: string; description: string; parameters: object }>;
+	/** A declared tool's call began streaming; `text` is the answer's text before it, which is complete. */
+	onToolCallStart?: (text: string) => void;
 	/**
 	 * Optional host admission and accounting apply to each attempt, including a schema retry. Its time is the
 	 * attempt's admission stage; it sets `hold.waitedOn` when a ceiling or capacity held the request (#434).
@@ -190,8 +194,8 @@ export interface SideQuestionResult {
 	aborted: boolean;
 	/** The model the provider said answered, absent where the wire reports none. */
 	reportedModel?: string;
-	/** The answer carried a real tool call, which an out-of-turn round never runs. */
-	calledTool?: boolean;
+	/** The real tool calls the answer carried, which an out-of-turn round never runs. */
+	toolCalls?: ReadonlyArray<{ name: string; arguments: Record<string, unknown> }>;
 }
 
 /** Where an out-of-turn round was sent, and who the provider says answered it. */
@@ -297,7 +301,7 @@ export async function runSideQuestion(input: SideQuestionInput): Promise<SideQue
 /** An answer that is only a tool call: imitated markup in the text, or a real call with no prose beside it. */
 function reachedForTool(result: SideQuestionResult): boolean {
 	const prose = stripDeadToolCallMarkup(result.text);
-	return prose.length === 0 && (result.text.length > 0 || result.calledTool === true);
+	return prose.length === 0 && (result.text.length > 0 || result.toolCalls !== undefined);
 }
 
 function sumSideQuestionUsage(a: SideQuestionUsage | null, b: SideQuestionUsage | null): SideQuestionUsage | null {
@@ -429,7 +433,11 @@ async function runRound(
 	binding: SchemaBinding | null,
 	scope: CallScope,
 ): Promise<SideQuestionResult> {
-	scope.startAttempt(requestedThinking(input.thinkingLevel));
+	scope.startAttempt({
+		...requestedThinking(input.thinkingLevel),
+		// A round that declares its own tools is journaled as one, not as the tool-free round the others are.
+		...(input.tools !== undefined && !input.livePrefix ? { roundKind: "normal", toolChoice: "auto" } : {}),
+	});
 	const tracking = trackCallFetch();
 	let observed = false;
 	let terminalError: unknown;
@@ -479,6 +487,7 @@ async function runRound(
 			? live.context
 			: {
 					systemPrompt: input.systemPrompt,
+					...(input.tools !== undefined ? { tools: input.tools } : {}),
 					messages: [
 						// Pi 0.86 stores prompt/tool declarations in history. This tool-free
 						// round has its own prompt and must not inherit those declarations.
@@ -522,6 +531,10 @@ async function runRound(
 				if (shown.length > 0) input.onDelta?.(shown);
 				continue;
 			}
+			if (event.type === "toolcall_start") {
+				input.onToolCallStart?.(stripDeadToolCallMarkup(text));
+				continue;
+			}
 			if (event.type === "done") {
 				const facts = scope.settle(event.message);
 				const answer = textFromMessage(event.message).trim();
@@ -534,14 +547,18 @@ async function runRound(
 				});
 				const reported = responseModelIdObservationFromRecord(event.message as never);
 				const content = (event.message as { content?: unknown }).content;
-				const calledTool =
-					Array.isArray(content) && content.some((block) => (block as { type?: unknown })?.type === "toolCall");
+				const toolCalls = (Array.isArray(content) ? content : []).flatMap((block) => {
+					const call = block as { type?: unknown; name?: unknown; arguments?: unknown };
+					return call?.type === "toolCall" && typeof call.name === "string"
+						? [{ name: call.name, arguments: (call.arguments ?? {}) as Record<string, unknown> }]
+						: [];
+				});
 				return {
 					text: answer,
 					usage,
 					aborted: false,
 					...(reported.state === "reported" ? { reportedModel: reported.reportedModelId } : {}),
-					...(calledTool ? { calledTool } : {}),
+					...(toolCalls.length > 0 ? { toolCalls } : {}),
 				};
 			}
 			if (event.type === "error") {

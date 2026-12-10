@@ -421,6 +421,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
 		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
 		getLastTurnSummary: () => presentation.harnessFacts.settlements().lastTurn,
+		comms: { chat: deps.chat, ...(deps.recallForComms ? { recall: deps.recallForComms } : {}) },
 	});
 	deps.registerAttachPagePort?.(attachController.pagePort);
 

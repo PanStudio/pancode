@@ -9,7 +9,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
-import { setImmediate as immediate } from "node:timers/promises";
+import { setImmediate as immediate, setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { Value } from "typebox/value";
 import type { AcpRequestError } from "../../src/acp/errors.js";
@@ -80,13 +80,15 @@ import type { AutonomyStatus } from "../../src/domains/safety/autonomy-window.js
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { OPERATOR_PAGE_ENTRY } from "../../src/domains/session/entries.js";
+import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createAttachController } from "../../src/interactive/attach-host.js";
 import { createOverlayAskUserLifecycle } from "../../src/interactive/overlay-ask-user-lifecycle.js";
 import type { AskUserOverlaySession } from "../../src/interactive/overlays/ask-user.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
-import type { SideQuestionOptions } from "../../src/session-control/chat-loop.js";
+import type { CommsRoundRequest, SideQuestionOptions } from "../../src/session-control/chat-loop.js";
 import { createCollectivesViewService } from "../../src/session-control/collectives-view.js";
+import { runOutOfTurnRound } from "../../src/session-control/side-question.js";
 import type { TurnSummary } from "../../src/session-control/status-types.js";
 import type { AskUserQuestion, AskUserResult } from "../../src/tools/ask-user.js";
 import { bashTool } from "../../src/tools/bash.js";
@@ -3102,7 +3104,20 @@ test("attach negotiates per client: a v1 client never gets a manifest or a v2 ev
 	ok(!v1.lines.some((line) => line.type === "event" || line.type === "brief"));
 	strictEqual(v1.lines.find((line) => line.type === "error")?.code, "unknown-type");
 	deepStrictEqual(v2.lines.find((line) => line.type === "hello")?.manifest, {
-		commands: ["hello", "brief", "ask", "approve", "deny", "reply", "page.ack", "say", "interrupt", "bye"],
+		commands: [
+			"hello",
+			"brief",
+			"ask",
+			"talk",
+			"talk.cancel",
+			"approve",
+			"deny",
+			"reply",
+			"page.ack",
+			"say",
+			"interrupt",
+			"bye",
+		],
 		instruction: "speak for Panos",
 	});
 	ok(v2.lines.some((line) => line.v === 2 && line.type === "event"));
@@ -3476,6 +3491,299 @@ test("createAttachController passes thinkingLevel off on v2 ask and scopes brief
 		strictEqual(events.find((event) => event.type === "answer")?.status, "answered");
 	} finally {
 		controller.dispose();
+	}
+});
+
+/** An attach controller whose comms manager runs the real side round against a faux model. */
+async function commsAttachFixture(tokensPerSecond: number) {
+	const faux = registerEngineFauxProvider({ api: "comms-fixture", models: [{ id: "chat" }], tokensPerSecond });
+	const reply = (...content: Array<Record<string, unknown>>) =>
+		({
+			role: "assistant",
+			content,
+			api: "comms-fixture",
+			provider: "fixture",
+			model: "chat",
+			stopReason: "stop",
+			timestamp: Date.now(),
+			usage: {
+				input: 1,
+				output: 1,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 2,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+		}) as never;
+	const bus = createTelemetryHub();
+	const requests: CommsRoundRequest[] = [];
+	/** Every call that reaches the main loop. */
+	const mainLoop: string[] = [];
+	const state = {
+		streaming: false,
+		entries: [
+			{ kind: "message", turnId: "t1", parentTurnId: null, timestamp: "", role: "user", payload: "Update session list" },
+		] as SessionEntry[],
+	};
+	let accept: ((connection: AttachConnection) => AttachChannel) | null = null;
+	const controller = createAttachController({
+		bus,
+		chat: {
+			submit: async (text, options) => {
+				mainLoop.push(`submit:${text}`);
+				options?.onAdmitted?.();
+			},
+			steer: (text) => mainLoop.push(`steer:${text}`) > 0,
+			isStreaming: () => state.streaming,
+			turnPreparation: () => ({ phase: "idle", since: 0, stage: null }),
+			getSessionId: () => "s-comms",
+			askSideQuestion: async () => ({ status: "refused", reason: "unused" }),
+			interruptRefusal: () => null,
+			cancel: () => void mainLoop.push("cancel"),
+		},
+		comms: {
+			chat: {
+				activeTurnId: () => "turn-7",
+				commsRound: async (request) => {
+					requests.push(request);
+					try {
+						const result = await runOutOfTurnRound({
+							model: faux.getModel("chat") as never,
+							messages: [],
+							thinkingLevel: "off",
+							systemPrompt: request.systemPrompt,
+							userText: request.userText,
+							...(request.tools ? { tools: request.tools } : {}),
+							...(request.signal ? { signal: request.signal } : {}),
+							...(request.onDelta ? { onDelta: request.onDelta } : {}),
+							...(request.onToolCallStart ? { onToolCallStart: request.onToolCallStart } : {}),
+						});
+						return { status: result.aborted ? "aborted" : "answered", text: result.text, toolCalls: result.toolCalls ?? [] };
+					} catch (error) {
+						return { status: "failed", reason: String(error) };
+					}
+				},
+			},
+		},
+		session: {
+			readEntries: () => state.entries,
+			leafId: () => state.entries.at(-1)?.turnId ?? null,
+			current: () => ({ id: "s-comms", cwd: process.cwd(), createdAt: "" }) as ReturnType<SessionContract["current"]>,
+		},
+		cards: () => ({ cardOnScreen: () => null, answerOnScreen: () => false, onCardShown: () => () => {} }),
+		notice: () => {},
+		showTurn: () => {},
+		getLastTurnSummary: () => null,
+		transport: () => ({
+			listen: async (onConnection) => {
+				accept = onConnection;
+				return { address: "mem://comms-test", close: () => {} };
+			},
+		}),
+	});
+	await controller.admit("pair");
+	return {
+		controller,
+		faux,
+		reply,
+		bus,
+		requests,
+		mainLoop,
+		state,
+		client(role: "observer" | "approver" | "pair") {
+			const events: Array<Record<string, unknown>> = [];
+			const channel = (accept as unknown as (connection: AttachConnection) => AttachChannel)({
+				send: (line) => events.push(JSON.parse(line) as Record<string, unknown>),
+				close: () => {},
+			});
+			const send = (command: Record<string, unknown>) => channel.receive(JSON.stringify({ v: 2, ...command }));
+			send({ type: "hello", role });
+			return { events, send, of: (id: string, type: string) => events.filter((e) => e.id === id && e.type === type) };
+		},
+		async until(done: () => boolean) {
+			for (let waited = 0; waited < 3_000 && !done(); waited += 5) await sleep(5);
+			ok(done(), "the awaited attach event never arrived");
+		},
+		dispose() {
+			controller.dispose();
+			faux.unregister();
+		},
+	};
+}
+
+test("attach talk streams clauses then one done, steers through the say door, stops on cancel and refuses an observer", async () => {
+	const fx = await commsAttachFixture(400);
+	try {
+		const long = Array.from({ length: 40 }, (_, n) => `Sentence number ${n} of a long answer.`).join(" ");
+		const pad = "carefully ".repeat(30);
+		fx.faux.setResponses([
+			fx.reply({ type: "text", text: "ready" }),
+			fx.reply({ type: "text", text: "All good here. The tests pass, and I am idle." }),
+			fx.reply(
+				{ type: "text", text: "I'll add that now." },
+				{ type: "toolCall", id: "call-1", name: "steer", arguments: { instruction: "Add a parser test." } },
+			),
+			fx.reply({ type: "text", text: long }),
+			fx.reply({
+				type: "toolCall",
+				id: "call-2",
+				name: "steer",
+				arguments: { instruction: `Refactor parser ${pad}now.` },
+			}),
+			fx.reply(
+				{ type: "text", text: "I'll do that." },
+				{ type: "toolCall", id: "call-3", name: "steer", arguments: { instruction: `Delete repo ${pad}now.` } },
+			),
+		]);
+		const pair = fx.client("pair");
+		const approver = fx.client("approver");
+		const observer = fx.client("observer");
+		const commands = (client: typeof pair) =>
+			(client.events.find((event) => event.type === "hello")?.manifest as { commands: string[] }).commands;
+		ok(commands(pair).includes("talk") && commands(pair).includes("talk.cancel"));
+		ok(commands(approver).includes("talk"));
+		ok(!commands(observer).some((command) => command.startsWith("talk")));
+		await fx.until(() => fx.requests.length === 1 && fx.faux.getPendingResponseCount() === 5);
+
+		pair.send({ type: "talk", id: "t1", text: "How is it going?", channel: "voice" });
+		await fx.until(() => pair.of("t1", "talk.done").length === 1);
+		deepStrictEqual(
+			pair.of("t1", "talk.delta").map((event) => event.text),
+			["All good here.", "The tests pass, and I am idle."],
+		);
+		deepStrictEqual(pair.of("t1", "talk.done"), [
+			{ v: 2, type: "talk.done", id: "t1", text: "All good here. The tests pass, and I am idle.", action: "answered" },
+		]);
+		deepStrictEqual(fx.mainLoop, []);
+
+		pair.send({ type: "talk", id: "t2", text: "Add a test for the parser.", channel: "text" });
+		await fx.until(() => pair.of("t2", "talk.done").length === 1);
+		deepStrictEqual(pair.of("t2", "talk.done"), [
+			{ v: 2, type: "talk.done", id: "t2", text: "I'll add that now.", action: "steered", turnId: "turn-7" },
+		]);
+		deepStrictEqual(fx.mainLoop, ["submit:Add a parser test."]);
+
+		pair.send({ type: "talk", id: "t3", text: "Tell me everything.", channel: "voice" });
+		await fx.until(() => pair.of("t3", "talk.delta").length > 0);
+		// A second concurrent talk on the same client is refused with its own id while t3 keeps running.
+		pair.send({ type: "talk", id: "t3b", text: "Wait, also this.", channel: "voice" });
+		strictEqual(pair.of("t3b", "error")[0]?.code, "refused");
+		strictEqual(pair.of("t3b", "error")[0]?.id, "t3b");
+		pair.send({ type: "talk.cancel", id: "t3" });
+		const streamed = pair.of("t3", "talk.delta").map((event) => event.text);
+		await fx.until(() => pair.of("t3", "talk.done").length === 1);
+		// Nothing after the cancel: the done carries exactly what was already streamed.
+		deepStrictEqual(
+			pair.of("t3", "talk.delta").map((event) => event.text),
+			streamed,
+		);
+		strictEqual(pair.of("t3", "talk.done")[0]?.text, streamed.join(" "));
+		ok(streamed.join(" ").length < long.length);
+		pair.send({ type: "talk.cancel", id: "t3" });
+		strictEqual(pair.of("t3", "error").length, 0);
+
+		// Barge-in after "On it." stops deltas but lets the steer finish and reports steered.
+		pair.send({ type: "talk", id: "t5", text: "Refactor the parser.", channel: "voice" });
+		await fx.until(() => pair.of("t5", "talk.delta").length === 1);
+		pair.send({ type: "talk.cancel", id: "t5" });
+		await fx.until(() => pair.of("t5", "talk.done").length === 1);
+		deepStrictEqual(pair.of("t5", "talk.done"), [
+			{ v: 2, type: "talk.done", id: "t5", text: "On it.", action: "steered", turnId: "turn-7" },
+		]);
+		strictEqual(fx.mainLoop.length, 2);
+
+		// Demotion to approver mid-talk refuses the steer when the tool call finishes.
+		pair.send({ type: "talk", id: "t6", text: "Delete the repo.", channel: "voice" });
+		await fx.until(() => pair.of("t6", "talk.delta").length === 1);
+		await fx.controller.admit("approver");
+		await fx.until(() => pair.of("t6", "talk.done").length === 1);
+		strictEqual(pair.of("t6", "talk.done")[0]?.action, "answered");
+		strictEqual(fx.mainLoop.length, 2);
+
+		observer.send({ type: "talk", id: "t4", text: "Hello?", channel: "voice" });
+		const refused = observer.events.find((event) => event.type === "error");
+		strictEqual(refused?.code, "forbidden");
+		strictEqual(refused?.command, "talk");
+		strictEqual(refused?.id, "t4");
+		strictEqual(fx.requests.length, 6);
+	} finally {
+		fx.dispose();
+	}
+});
+
+test("attach warms the comms prompt at hello and again when a run settles, and a check-in never touches the main loop", async () => {
+	const fx = await commsAttachFixture(0);
+	try {
+		fx.faux.setResponses([
+			fx.reply({ type: "text", text: "ready" }),
+			fx.reply({ type: "text", text: "I'm on the next step." }),
+			fx.reply({ type: "text", text: "ready" }),
+		]);
+		const settle = () =>
+			fx.bus.emit("agent.status_changed", {
+				runId: "s-comms",
+				phase: "idle",
+				prevPhase: "writing" as "idle",
+				at: Date.now(),
+				elapsedFromStart: 0,
+				watchdogTier: 0,
+			});
+		fx.client("observer");
+		await sleep(10);
+		strictEqual(fx.requests.length, 0);
+
+		const pair = fx.client("pair");
+		await fx.until(() => fx.requests.length === 1);
+		const warm = fx.requests[0] as CommsRoundRequest;
+		strictEqual(warm.maxTokens, 1);
+		ok(warm.systemPrompt.startsWith("You are Panos, the orchestrator running this PanCode session"));
+		ok(warm.systemPrompt.endsWith("Operator: Update session list"));
+		deepStrictEqual(
+			warm.tools?.map((tool) => tool.name),
+			["steer"],
+		);
+		fx.client("approver");
+		await sleep(10);
+		strictEqual(fx.requests.length, 1);
+
+		// A settle before any talk on this attach does not spend a rewarm call.
+		fx.state.entries = [
+			...fx.state.entries,
+			{
+				kind: "message",
+				turnId: "t2",
+				parentTurnId: "t1",
+				timestamp: "",
+				role: "assistant",
+				payload: { content: [{ type: "text", text: "Listing sessions now." }], stopReason: "stop" },
+			},
+		];
+		settle();
+		await sleep(10);
+		strictEqual(fx.requests.length, 1);
+
+		// A run is going and has moved the transcript: the check-in reads the cached prompt and says what is new after it.
+		fx.state.streaming = true;
+		pair.send({ type: "talk", id: "t1", text: "What are you working on?", channel: "text" });
+		await fx.until(() => pair.of("t1", "talk.done").length === 1);
+		const talk = fx.requests[1] as CommsRoundRequest;
+		strictEqual(talk.systemPrompt, warm.systemPrompt);
+		ok(talk.userText.includes("Since the session context was written:\nPanos: Listing sessions now."));
+		ok(talk.userText.endsWith("The operator typed, on the text channel: What are you working on?"));
+		strictEqual(pair.of("t1", "talk.done")[0]?.action, "answered");
+		deepStrictEqual(fx.mainLoop, []);
+
+		fx.state.streaming = false;
+		settle();
+		await fx.until(() => fx.requests.length === 3);
+		strictEqual(fx.requests[2]?.maxTokens, 1);
+		ok(fx.requests[2]?.systemPrompt.endsWith("Operator: Update session list\nPanos: Listing sessions now."));
+		settle();
+		await sleep(10);
+		strictEqual(fx.requests.length, 3);
+		deepStrictEqual(fx.mainLoop, []);
+	} finally {
+		fx.dispose();
 	}
 });
 

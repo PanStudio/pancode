@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SandboxAvailability } from "../core/sandbox/types.js";
+import type { CommsRoundOutcome, CommsRoundRequest } from "../domains/attach/index.js";
 import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
 import { createConversationEggs } from "../domains/session/easter-eggs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
@@ -458,6 +459,8 @@ export type SideQuestionOutcome =
 	| { status: "refused"; reason: string }
 	| { status: "failed"; reason: string };
 
+export type { CommsRoundOutcome, CommsRoundRequest };
+
 /**
  * `first-output` and `retry-wait` are the two waits a pick can still move: a request out with nothing back, and no
  * request out between attempts. The rest keep the pick for the next turn. `elsewhere` is everything that is not a model
@@ -640,6 +643,14 @@ export interface ChatLoop {
 	 * while a turn is in flight rather than queued.
 	 */
 	askSideQuestion(question: string, options?: SideQuestionOptions): Promise<SideQuestionOutcome>;
+	/**
+	 * The attach comms manager's round: one streamed request on the `comms` side route, thinking off unless the route
+	 * names a level, carrying none of the session's history or tools. Like a side question it never becomes a turn and
+	 * never waits on one; `refused` is a role that is off or unrouted.
+	 */
+	commsRound(request: CommsRoundRequest): Promise<CommsRoundOutcome>;
+	/** The ledger id of the operator turn now running or being admitted; null between turns. */
+	activeTurnId(): string | null;
 	/**
 	 * `/draft`: run `count` candidate rounds for one request in parallel against
 	 * the session's active connection, each at its own temperature.
@@ -1275,6 +1286,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		autonomyStatus: () => deps.autonomy?.status?.() ?? null,
 		activeSkillSurface: () => skillSurfaceNames(state.activeSkillSurface),
 		activeEggs: eggs.active,
+		activeTurnId: () => state.activeUserTurnId,
 		eggsCommand: eggs.command,
 		discoverOperatorEgg: (text, ask) =>
 			deps.headless ? Promise.resolve(false) : eggs.discover(text, ask ?? deps.eggAsk),

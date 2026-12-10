@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { stripDeadToolCallMarkup } from "../../core/tool-call-markup.js";
+import { modelEndpointKey, resolveSideRoute, walkSideRouteChain } from "../../domains/providers/index.js";
 import { engineLiveTurnRequest } from "../../engine/agent.js";
 import type {
 	ChatLoop,
+	CommsRoundOutcome,
+	CommsRoundRequest,
 	DraftCandidate,
 	DraftOptions,
 	DraftOutcome,
@@ -20,6 +24,7 @@ import {
 import { runHandoffRound } from "../handoff-round.js";
 import { runOutOfTurnRound, type SideQuestionResult } from "../side-question.js";
 import type { ChatLoopScope } from "./scope.js";
+import { prepareSideTarget } from "./steering.js";
 
 /**
  * The out-of-turn rounds the operator runs beside the session: a side question, candidate drafts and a handoff
@@ -27,8 +32,16 @@ import type { ChatLoopScope } from "./scope.js";
  */
 export function createChatLoopSideRounds(
 	loop: ChatLoopScope,
-): Pick<ChatLoop, "askSideQuestion" | "draftCandidates" | "extractHandoff"> {
-	const { deps, prepareOutOfTurnRound, sideCallAdmission, sideCallJournal, sideQuestionRound, withEndpointSlot } = loop;
+): Pick<ChatLoop, "askSideQuestion" | "commsRound" | "draftCandidates" | "extractHandoff"> {
+	const {
+		deps,
+		prepareOutOfTurnRound,
+		sideCallAdmission,
+		sideCallJournal,
+		sideQuestionRound,
+		withEndpointKeySlot,
+		withEndpointSlot,
+	} = loop;
 	return {
 		async askSideQuestion(question: string, options: SideQuestionOptions = {}): Promise<SideQuestionOutcome> {
 			const text = question.trim();
@@ -80,6 +93,60 @@ export function createChatLoopSideRounds(
 						text: result.text,
 						route: { ...route, ...(result.reportedModel !== undefined ? { reportedModel: result.reportedModel } : {}) },
 					};
+		},
+
+		async commsRound(request: CommsRoundRequest): Promise<CommsRoundOutcome> {
+			const resolution = resolveSideRoute(deps.providers, deps.getSettings(), "comms");
+			if (resolution.status !== "routed")
+				return { status: "refused", reason: resolution.explanation[0] ?? "comms has no route" };
+			const origin = deps.session?.current() ?? null;
+			try {
+				const result = await walkSideRouteChain({
+					providers: deps.providers,
+					role: "comms",
+					resolution,
+					sessionId: origin?.id ?? null,
+					...(request.signal ? { signal: request.signal } : {}),
+					run: async (entry) => {
+						const resolved = await prepareSideTarget(deps.providers, "comms", entry, request.signal);
+						const destination = {
+							connectionId: resolved.connectionId,
+							runtimeId: resolved.runtimeId,
+							wireModelId: resolved.wireModelId,
+						};
+						return withEndpointKeySlot(modelEndpointKey(resolved.connection, resolved.wireModelId), (slot) =>
+							runOutOfTurnRound({
+								...sideCallJournal(resolved, "helper", origin),
+								purpose: "comms",
+								// Refused at the cost ceiling, never parked: a caller on the phone cannot raise it.
+								beforeRequest: sideCallAdmission(origin, slot, request.signal, false, resolved.connectionId),
+								// The prompt carries the session's recent transcript, so the send is judged as a turn's would be.
+								admitFlow: () => deps.admitFlow?.(destination) ?? null,
+								model: resolved.model,
+								messages: [],
+								systemPrompt: request.systemPrompt,
+								userText: request.userText,
+								thinkingLevel: resolved.thinkingLevel,
+								...(request.tools ? { tools: request.tools } : {}),
+								...(request.maxTokens !== undefined ? { maxTokens: request.maxTokens } : {}),
+								...(resolved.apiKey !== undefined ? { apiKey: resolved.apiKey } : {}),
+								...(resolved.refreshApiKey ? { refreshApiKey: resolved.refreshApiKey } : {}),
+								...(request.signal ? { signal: request.signal } : {}),
+								streamIdle: { ms: loop.retrySettings().streamStallMs, connectionId: resolved.connectionId },
+								...(request.onDelta ? { onDelta: request.onDelta } : {}),
+								...(request.onToolCallStart ? { onToolCallStart: request.onToolCallStart } : {}),
+							}),
+						);
+					},
+				});
+				return {
+					status: result.aborted ? "aborted" : "answered",
+					text: stripDeadToolCallMarkup(result.text),
+					toolCalls: result.toolCalls ?? [],
+				};
+			} catch (err) {
+				return { status: "failed", reason: err instanceof Error ? err.message : String(err) };
+			}
 		},
 
 		async draftCandidates(request: string, count: number, options: DraftOptions = {}): Promise<DraftOutcome> {

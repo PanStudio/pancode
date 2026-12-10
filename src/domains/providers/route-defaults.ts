@@ -358,6 +358,12 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 	if (side) set("side", targetOf(side), reasonFor("side", "fast", side));
 	else unrouted.push({ role: "side", reason: "no available chat-capable model in auto-eligible connections" });
 
+	// `comms` speaks as Panos, so it follows `main` until the operator routes it.
+	if (main !== null) {
+		routes.comms = { to: ["main"], off: false, hosts: [], order: "listed" };
+		reasons.comms = "follows main, the model the operator is talking to";
+	}
+
 	if (!side?.model.images) {
 		const vision = pick(
 			chatPool.filter((c) => c.model.images),

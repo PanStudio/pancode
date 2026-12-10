@@ -76,6 +76,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		terminalHost,
 		termination,
 		timer,
+		recallForComms,
 		toolBootstrap,
 		toolRegistry,
 		userTasks,
@@ -206,6 +207,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		supersedeDecision: (interviewId, key, correction) => decisionBoard.supersede(interviewId, key, correction),
 		userTasks,
 		userTasksInbox,
+		recallForComms,
 		getTaskMemoryStatus: () => {
 			const settings = getCurrentSettings();
 			const bank = memoryOwner.contract.taskSnapshot();

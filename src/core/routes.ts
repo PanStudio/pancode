@@ -94,6 +94,7 @@ export const SIDE_ROLES: ReadonlyArray<RoleSpec> = [
 	role("vision", "side", "fast", ["chat"], { images: true }),
 	role("decide", "side", "fast", ["decide", "chat"]),
 	role("embed", "side", "fast", ["embed"]),
+	role("comms", "side", "fast", ["chat"], { tools: true }),
 ];
 
 /** Names a route table gives a meaning to, so no agent or connection may take one as its id. */

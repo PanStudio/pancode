@@ -3,7 +3,16 @@
 import type { AgentRole } from "./telemetry/enums.js";
 
 /** Side role ids from `SIDE_ROLES` (`src/core/routes.ts`) that a surface may route through. */
-export type SideSurfaceRole = "memory" | "compaction" | "judge" | "triage" | "title" | "vision" | "decide" | "embed";
+export type SideSurfaceRole =
+	| "memory"
+	| "compaction"
+	| "judge"
+	| "triage"
+	| "title"
+	| "vision"
+	| "decide"
+	| "embed"
+	| "comms";
 
 /**
  * Every model call made beside the main agent names the surface that made it. The id rides `call.started` as
@@ -30,6 +39,7 @@ export const SURFACE_IDS = [
 	"btw",
 	"draft",
 	"handoff",
+	"comms",
 ] as const;
 export type SurfaceId = (typeof SURFACE_IDS)[number];
 export type MemorySurfaceId = Extract<SurfaceId, `memory.${string}`>;
@@ -90,4 +100,5 @@ export const SIDE_SURFACES: readonly SideSurface[] = [
 	fixedMain("btw", "btw", "the operator's side question"),
 	fixedMain("draft", "helper", "the operator's draft candidates"),
 	fixedMain("handoff", "handoff", "the handoff document"),
+	side("comms", "helper", "comms", "the operator's voice or phone conversation with Panos"),
 ];

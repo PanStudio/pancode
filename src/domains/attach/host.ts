@@ -37,6 +37,8 @@ import {
 	type AttachQuestionView,
 	type AttachRole,
 	type AttachStatus,
+	type AttachTalkChannel,
+	type AttachTalkOutcome,
 	attachBlock,
 	attachEventReaches,
 	attachRoleAllows,
@@ -87,7 +89,10 @@ export type AttachQuestionOutcome =
 	| { status: "resolved"; answers: ReadonlyArray<string> }
 	| { status: "stale" }
 	| { status: "refused"; detail: string };
-export type AttachSayOutcome = { status: "accepted"; via: string } | { status: "refused"; detail: string };
+/** `turnId` is the session turn that took the text: the one it started, or the running one it steered. */
+export type AttachSayOutcome =
+	| { status: "accepted"; via: string; turnId?: string }
+	| { status: "refused"; detail: string };
 
 /** The running session, as the hub needs it. */
 export interface AttachSessionPort {
@@ -111,6 +116,18 @@ export interface AttachSessionPort {
 	say(text: string, by: AttachActor): AttachSayOutcome | Promise<AttachSayOutcome>;
 	/** A side question answered beside the session, never a turn or a transcript entry; `signal` ends it. */
 	ask(question: string, by: AttachActor, signal: AbortSignal): Promise<AttachAnswer>;
+	/**
+	 * The comms manager's reply to the operator's words, beside the session. `delta` takes each completed clause;
+	 * once `signal` aborts it takes none and the outcome is what was streamed. A reply that fails rejects.
+	 */
+	talk?(
+		request: { text: string; channel: AttachTalkChannel },
+		by: AttachActor,
+		signal: AbortSignal,
+		delta: (text: string) => void,
+	): Promise<AttachTalkOutcome>;
+	/** A client that may talk said hello: have the comms manager's prompt cached before its first words. */
+	warmTalk?(): void;
 	/** The terminal's interrupt of the running turn, refused where the terminal refuses it. */
 	interrupt(by: AttachActor): AttachSayOutcome;
 	/** A short status written for the ear. */
@@ -145,6 +162,8 @@ export interface AttachHost {
 	/** Send a page to every v2 pair or approver client and queue it until its first ack or its expiry. */
 	page(request: AttachPageRequest): AttachPageReceipt;
 	presence(): AttachPresenceEntry[];
+	/** Whether a client that may `talk` is attached. */
+	canTalk(): boolean;
 	/** Drop every client with `reason`; the hub admits no one after this. */
 	close(reason: string): void;
 }
@@ -168,6 +187,8 @@ interface Client {
 	gone: boolean;
 	/** Ends the client's side question when it leaves. */
 	asking: AbortController | null;
+	/** The talk being answered; aborting it ends the reply as a `talk.cancel` does. */
+	talking: { id: string; abort: AbortController } | null;
 }
 
 /** How a host notice and a transcript row name an attached client: `attach c2 (apr)`. */
@@ -202,9 +223,19 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			drop(client, null);
 		}
 	};
-	const error = (client: Client, code: AttachErrorCode, message: string, command?: string): void => {
-		send(client, { type: "error", code, message, ...(command !== undefined ? { command } : {}) });
+	const error = (client: Client, code: AttachErrorCode, message: string, command?: string, id?: string): void => {
+		send(client, {
+			type: "error",
+			code,
+			message,
+			...(command !== undefined ? { command } : {}),
+			...(id !== undefined ? { id } : {}),
+		});
 	};
+	const canTalk = (): boolean =>
+		[...clients.values()].some(
+			(client) => client.role !== null && client.version >= 2 && attachRoleAllows(client.role, "talk"),
+		);
 	/** The unacked, unexpired pages: an expired page is never sent, replayed or acked. */
 	const livePages = (): AttachPage[] => {
 		pendingPages = pendingPages.filter((page) => page.expiresAt > now());
@@ -235,6 +266,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		if (reason !== null) send(client, { type: "bye", reason });
 		client.gone = true;
 		client.asking?.abort();
+		client.talking?.abort.abort();
 		clients.delete(client.id);
 		try {
 			client.connection.close();
@@ -246,8 +278,8 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			broadcastPresence();
 		}
 	}
-	const refuse = (client: Client, code: AttachErrorCode, message: string, command?: string): void => {
-		error(client, code, message, command);
+	const refuse = (client: Client, code: AttachErrorCode, message: string, command?: string, id?: string): void => {
+		error(client, code, message, command, id);
 		client.refusals += 1;
 		if (client.refusals >= REFUSAL_LIMIT) drop(client, "too many refused commands");
 	};
@@ -286,6 +318,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		const narrowed = role !== command.role ? ` (asked for ${command.role})` : "";
 		deps.notice("info", `${who(client)} joined as ${role}${narrowed}`);
 		broadcastPresence();
+		if (canTalk()) deps.session.warmTalk?.();
 	};
 
 	const answer = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "approve" | "deny" }>) => {
@@ -376,6 +409,51 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			);
 	};
 
+	const talk = (client: Client, command: Extract<AttachCommand, { type: "talk" }>): void => {
+		const { id } = command;
+		if (deps.session.talk === undefined) {
+			error(client, "refused", "this host has no comms manager; send say", "talk", id);
+			return;
+		}
+		if (client.talking !== null) {
+			if (client.talking.id === id) {
+				// No id on this error: the talk it names is still being answered and ends with its own event.
+				refuse(client, "refused", `talk ${id} is still being answered`, "talk");
+			} else {
+				refuse(client, "refused", "this client's talk is still being answered", "talk", id);
+			}
+			return;
+		}
+		const talking = { id, abort: new AbortController() };
+		client.talking = talking;
+		const actor: AttachActor = {
+			clientId: client.id,
+			// Read live at steer time so a demotion or drop while the reply streams cannot still steer.
+			get role(): AttachRole {
+				return client.gone || client.role === null ? "observer" : client.role;
+			},
+			...(client.label !== undefined ? { label: client.label } : {}),
+		};
+		deps.notice("info", `${who(client)} said on ${command.channel}: ${oneLine(command.text)}`);
+		const clear = (): void => {
+			if (client.talking === talking) client.talking = null;
+		};
+		deps.session
+			.talk({ text: command.text, channel: command.channel }, actor, talking.abort.signal, (text) =>
+				send(client, { type: "talk.delta", id, text }),
+			)
+			.then(
+				(outcome) => {
+					clear();
+					send(client, { type: "talk.done", id, ...outcome });
+				},
+				(thrown: unknown) => {
+					clear();
+					error(client, "internal", thrown instanceof Error ? thrown.message : String(thrown), "talk", id);
+				},
+			);
+	};
+
 	const ackPage = (pageId: string): void => {
 		const acked = livePages().find((page) => page.pageId === pageId);
 		// Several clients hold the same page, so an ack for one already settled is expected and gets no error.
@@ -396,15 +474,17 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			drop(client, null);
 			return;
 		}
+		// A talk refused here was never taken, so this error is its one terminal event and names it.
+		const talkId = command.type === "talk" ? command.id : undefined;
 		if (client.role === null) {
 			if (command.type === "hello") {
 				client.version = version;
 				hello(client, command);
-			} else refuse(client, "not-ready", "send hello first", command.type);
+			} else refuse(client, "not-ready", "send hello first", command.type, talkId);
 			return;
 		}
 		if (version !== client.version) {
-			refuse(client, "unsupported-version", `this client said hello at v${client.version}`, command.type);
+			refuse(client, "unsupported-version", `this client said hello at v${client.version}`, command.type, talkId);
 			return;
 		}
 		if (command.type === "hello") {
@@ -412,7 +492,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			return;
 		}
 		if (!attachRoleAllows(client.role, command.type)) {
-			refuse(client, "forbidden", `role ${client.role} cannot ${command.type}`, command.type);
+			refuse(client, "forbidden", `role ${client.role} cannot ${command.type}`, command.type, talkId);
 			const what =
 				command.type === "approve" || command.type === "deny"
 					? `${command.type} request ${command.requestId}`
@@ -445,6 +525,13 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			case "reply":
 				reply(client, actor, command);
 				return;
+			case "talk":
+				talk(client, command);
+				return;
+			case "talk.cancel":
+				// A finished or unknown id is ignored: the cancel raced the reply's own end.
+				if (client.talking?.id === command.id) client.talking.abort.abort();
+				return;
 			case "page.ack":
 				ackPage(command.pageId);
 				return;
@@ -466,7 +553,10 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			}
 			if (role === client.role) continue;
 			client.role = role;
-			if (!attachRoleAllows(role, "ask")) client.asking?.abort();
+			if (!attachRoleAllows(role, "ask")) {
+				client.asking?.abort();
+				client.talking?.abort.abort();
+			}
 			send(client, { type: "role", role, ...manifest(client, role) });
 			// A client raised into pair or approver is the "next such client" the queue waits for.
 			if (!receivedPages) replayPages(client);
@@ -488,6 +578,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				refusals: 0,
 				gone: false,
 				asking: null,
+				talking: null,
 			};
 			if (closed) {
 				client.gone = true;
@@ -539,6 +630,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			return { pageId: page.pageId, deliveredTo };
 		},
 		presence,
+		canTalk,
 		close(reason) {
 			if (closed) return;
 			closed = true;
