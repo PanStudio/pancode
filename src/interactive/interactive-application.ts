@@ -415,6 +415,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			(scope.appPresentation?.panelRouter.canSwitch() ?? overlays.getState() === "closed")
 		);
 	};
+	let agentNav: ReturnType<typeof createAgentNav> | null = null;
 	sidebarRail =
 		tui instanceof TuiAltScreen && isSidebarRailEligible(initialInterface?.mode ?? "regular")
 			? createSidebarRail({
@@ -427,6 +428,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					getTerminalColumns: () => terminal.columns,
 					getViewportRows: () => Math.max(1, terminal.rows ?? process.stdout.rows ?? 24),
 					requestRender: () => tui.requestRender(),
+					onExpandedChange: (expanded) => {
+						if (!expanded) agentNav?.pause();
+					},
 					onFocusChange: () => refreshPresentationFooter(),
 					folders: createFolderSource({
 						ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
@@ -494,7 +498,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				refresh: () => sidebarRail?.scheduleRefresh(true),
 			})
 		: null;
-	const agentNav = sidebarRail
+	agentNav = sidebarRail
 		? createAgentNav({
 				sessionId: () => deps.session?.current()?.id ?? null,
 				watching: () => sidebarRail?.isExpanded() === true,

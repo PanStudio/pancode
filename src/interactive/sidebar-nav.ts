@@ -248,7 +248,7 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 						memberUsage: deps.getCurrentUsage,
 					}
 				: {}),
-			...(deps.agents ? { agents: deps.agents.read() } : {}),
+			...(deps.agents ? { agents: deps.agents.read(refreshHistory) } : {}),
 			currentCwd: activeDir.dir,
 			currentSession,
 			settingsAvailable: deps.canOpenSettings(),

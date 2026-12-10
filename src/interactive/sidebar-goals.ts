@@ -6,6 +6,7 @@
  * are asynchronous, on demand, cached by goal identity and revision, and never run in render.
  */
 import { realpathSync } from "node:fs";
+import { hostname } from "node:os";
 import { gitExecFileAsync } from "../core/internal-git-run.js";
 import { shellJoin } from "../core/shell-quote.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -29,8 +30,8 @@ import type {
 	ThreadRun,
 } from "../domains/session/thread-contract.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { liveSessionView } from "../lib/heartbeat/heartbeat.js";
-import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
+import { listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
+import { liveSessionOwner, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { listPantermTabs, PANTERM_TAB_ENV } from "../lib/panterm/control.js";
 import { openThreadTab, pantermTabTitle, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
@@ -272,6 +273,9 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 		const currentId = current?.id ?? null;
 		const waiting = deps.waitingSessionId();
 		const runs = threadRuns(deps.rows());
+		const host = hostname();
+		// Read the live directory once per projection instead of probing each historical session on disk.
+		const liveViews = new Map(listLiveSessions().sessions.map((view) => [view.record.id, view] as const));
 		const entries: GoalEntry[] = [];
 		for (const [id, goalMembers] of groups) {
 			const merged = goalMembers.map((meta) => (meta.id === currentId && current ? { ...meta, ...current } : meta));
@@ -282,9 +286,21 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 			const waitingHere = new Set(waiting ? [waiting] : []);
 			let openIdle = false;
 			for (const meta of merged) {
-				if (meta.id === currentId || sessionLiveOwner(meta) === null) continue;
-				// Another process holds it: its heartbeat says whether it works, waits on its operator or sits idle.
-				const state = liveSessionView(meta.id)?.record.activity?.state;
+				if (meta.id === currentId) continue;
+				const view = liveViews.get(meta.id);
+				const otherView =
+					view !== undefined &&
+					!view.stale &&
+					ownerOnThisHost(view) !== "gone" &&
+					!(view.record.host === host && view.record.pid === process.pid)
+						? view
+						: null;
+				if (otherView === null) {
+					const owner = liveSessionOwner(meta);
+					if (owner === null || (owner.host === host && owner.pid === process.pid)) continue;
+				}
+				// Another process holds it: a fresh heartbeat says whether it works, waits on its operator or sits idle.
+				const state = otherView?.record.activity?.state;
 				if (state === "awaiting-answer" || state === "awaiting-approval") waitingHere.add(meta.id);
 				else if (state === "idle") openIdle = true;
 				else live.add(meta.id);

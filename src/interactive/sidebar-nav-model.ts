@@ -13,6 +13,7 @@ import type { AgentListing } from "../domains/agentives/index.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import type { MemberRef, Thread, ThreadLinks, ThreadRow, ThreadState } from "../domains/session/thread-contract.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { createRedactionTally, headForRedaction, redactSecretsText } from "../lib/secrets/redact.js";
 import {
 	completedRunFailure,
 	type DispatchBoardRow,
@@ -62,7 +63,7 @@ export type SidebarMenuAction =
 	| { kind: "goal-link"; member: MemberRef; link: SidebarGoalLink }
 	| { kind: "goal-unlink"; member: MemberRef; link: SidebarGoalLink }
 	/** An agent row's verb on `address` (`session:<id>` or `worker:<runId>`), which the row shows as `name`. */
-	| { kind: "agent"; op: SidebarAgentOp; address: string; name: string };
+	| { kind: "agent"; op: SidebarAgentOp; address: string; name: string; cwd?: string };
 
 export type SidebarAgentOp = "message" | "focus" | "open" | "close";
 
@@ -438,20 +439,30 @@ function agentMark(state: AgentListing["state"]): RailMark {
 	return state === "ended" ? "settled" : "live";
 }
 
+const AGENT_PREVIEW_MAX_CHARS = 80;
+
 /** Message, then the tab verbs; each `off` names why that entry is disabled. */
 function agentMenu(
 	address: string,
 	name: string,
+	cwd: string | undefined,
 	off: Partial<Record<SidebarAgentOp, string | undefined>>,
 ): SidebarMenuItem[] {
 	const item = (op: SidebarAgentOp, label: string) =>
-		menuItem(`agent-${op}`, label, { kind: "agent", op, address, name }, off[op]);
+		menuItem(`agent-${op}`, label, { kind: "agent", op, address, name, ...(cwd ? { cwd } : {}) }, off[op]);
 	return [
 		item("message", `Message${GLYPH.ellipsis}`),
 		item("focus", "Focus tab"),
 		item("open", "Open tab"),
 		item("close", "Close"),
 	];
+}
+
+function redactedPreview(preview: string | null | undefined): string {
+	if (!preview) return "";
+	return sanitizeCallTargetText(
+		redactSecretsText(headForRedaction(preview, AGENT_PREVIEW_MAX_CHARS), createRedactionTally()),
+	);
 }
 
 /**
@@ -465,27 +476,46 @@ function buildAgents(
 ): SidebarAgentItem[] {
 	if (input.agents === undefined) return [];
 	const tabs = input.agents.tabsUnavailable ?? undefined;
-	const metas = new Map((input.goals ?? []).flatMap(({ row }) => row.members.map((meta) => [meta.id, meta] as const)));
+	const members = new Map<string, { meta: SessionMeta; title: string }>();
+	for (const { row } of input.goals ?? []) {
+		const title = row.title !== "Untitled goal" ? sanitizeCallTargetText(row.title) : "";
+		for (const meta of row.members) {
+			const memberTitle = row.members.length === 1 || row.id === `t_${meta.id}` ? title : "";
+			members.set(meta.id, { meta, title: memberTitle });
+		}
+	}
 	const sessions = [...input.agents.listings]
 		.sort((a, b) => AGENT_ORDER[a.relation] - AGENT_ORDER[b.relation])
 		.map((listing): SidebarAgentItem => {
 			const id = listing.address.slice(listing.address.indexOf(":") + 1);
-			const meta = metas.get(id);
+			const member = members.get(id);
+			const reachable = listing.reachable && listing.relation !== "foreign";
 			const mark = agentMark(listing.state);
 			const ended = listing.state === "ended";
-			const cwd = listing.cwd ?? meta?.cwd ?? "";
+			const cwd = listing.cwd ?? member?.meta.cwd ?? "";
 			const word = ended ? "ended" : MARK_WORDS[mark];
 			const label =
-				sanitizeCallTargetText(listing.name ?? meta?.name ?? meta?.firstMessagePreview ?? "") || id.slice(0, 8);
+				sanitizeCallTargetText(listing.name ?? "") ||
+				sanitizeCallTargetText(member?.meta.name ?? "") ||
+				member?.title ||
+				redactedPreview(member?.meta.firstMessagePreview) ||
+				id.slice(0, 8);
+			const cwdOpt = cwd || undefined;
 			return {
 				address: listing.address,
-				reachable: listing.reachable,
+				reachable,
 				mark,
 				label,
 				subtitle: `${sanitizeCallTargetText(path.basename(cwd)) || "no folder"} ${GLYPH.sep} ${word}`,
-				primaryAction: { kind: "agent", op: ended ? "open" : "focus", address: listing.address, name: label },
-				menu: agentMenu(listing.address, label, {
-					message: listing.reachable ? undefined : "see only",
+				primaryAction: {
+					kind: "agent",
+					op: ended ? "open" : "focus",
+					address: listing.address,
+					name: label,
+					...(cwdOpt ? { cwd: cwdOpt } : {}),
+				},
+				menu: agentMenu(listing.address, label, cwdOpt, {
+					message: reachable ? undefined : "see only",
 					focus: tabs ?? (ended ? "ended" : undefined),
 					open: tabs,
 					close: listing.relation !== "child" ? "not owned" : (tabs ?? (ended ? "ended" : undefined)),
@@ -508,7 +538,7 @@ function buildAgents(
 				subtitle: item.subtitle,
 				// Its own verb, not the fleet row's inspect, so the two rows of one run never share a band or a stop.
 				primaryAction: { kind: "agent", op: "open", address, name: item.label },
-				menu: agentMenu(address, item.label, {
+				menu: agentMenu(address, item.label, undefined, {
 					message: row.status === "running" ? undefined : "not running",
 					focus: tabs,
 					open: tabs,

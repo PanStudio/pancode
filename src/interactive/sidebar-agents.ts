@@ -8,7 +8,9 @@
  * expanded, and the rail repaints only when it changed. Those beats also carry other processes' thread states to the
  * goal rows. Tab verbs go through {@link AgentTabs}, the terminal host's seam; without one they are off.
  */
-import { type AgentListing, type MailSendResult, mailHost } from "../domains/agentives/index.js";
+import type { AgentListing, MailHost, MailSendResult } from "../domains/agentives/index.js";
+import { mailHost } from "../domains/agentives/index.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { HEARTBEAT_INTERVAL_MS } from "../lib/heartbeat/heartbeat.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import { askOne } from "./sidebar-goals.js";
@@ -50,8 +52,10 @@ export interface AgentNavDeps {
 }
 
 export interface AgentNav {
-	read(): SidebarAgentsInput;
+	read(rescan?: boolean): SidebarAgentsInput;
 	run(action: Extract<SidebarMenuAction, { kind: "agent" }>): Promise<SidebarGoalActionResult>;
+	/** Stop polling and drop the cached listing while the rail is collapsed. */
+	pause(): void;
 	dispose(): void;
 }
 
@@ -65,24 +69,38 @@ function sendWords(name: string, result: MailSendResult): SidebarGoalActionResul
 		: `The message waits in the mailbox of ${name}; it has not answered yet.`;
 }
 
+function hasUnnamed(entries: readonly AgentListing[]): boolean {
+	return entries.some((entry) => entry.name === undefined);
+}
+
 export function createAgentNav(deps: AgentNavDeps): AgentNav {
 	let listed: AgentListing[] | null = null;
+	let listedSessionId: string | null = null;
+	let listedHost: MailHost | undefined;
 	let signature = "";
-	/** A session first listed may not have its first message on disk yet: the next beat re-lists members once more. */
+	/** A newly listed session may not have its first message on disk yet: the next beat re-lists members once more. */
 	let rescanNext = false;
+	/** True while a refresh scheduled by `beat()` is pending, so `read(true)` does not scan `live/` a second time. */
+	let fromBeat = false;
 	let timer: NodeJS.Timeout | undefined;
+	let disposed = false;
 
 	const roster = (entries: readonly AgentListing[]): string => entries.map((entry) => entry.address).join(" ");
 
-	const list = (): AgentListing[] => {
+	const currentHost = (): { id: string | null; host: MailHost | undefined } => {
 		const id = deps.sessionId();
-		return (id === null ? undefined : mailHost(id))?.list() ?? [];
+		return { id, host: id === null ? undefined : mailHost(id) };
 	};
 
-	const stop = (): void => {
+	const pause = (): void => {
 		clearInterval(timer);
 		timer = undefined;
 		listed = null;
+		listedSessionId = null;
+		listedHost = undefined;
+		signature = "";
+		rescanNext = false;
+		fromBeat = false;
 	};
 
 	/**
@@ -90,37 +108,59 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 	 * rail stops the beats and drops the listing.
 	 */
 	const beat = (): void => {
-		if (!deps.watching()) {
-			stop();
+		if (disposed || !deps.watching()) {
+			pause();
 			return;
 		}
-		const next = list();
+		const { id, host } = currentHost();
+		const next = host?.list() ?? [];
 		const nextSignature = JSON.stringify(next);
-		const joined = roster(next) !== roster(listed ?? []);
+		const joined = id !== listedSessionId || host !== listedHost || roster(next) !== roster(listed ?? []);
 		const rescan = joined || rescanNext;
-		rescanNext = joined;
+		rescanNext = joined && hasUnnamed(next);
+		listedSessionId = id;
+		listedHost = host;
 		if (!rescan && nextSignature === signature) return;
 		listed = next;
 		signature = nextSignature;
+		fromBeat = true;
 		deps.refresh(rescan);
+		// Clear after the scheduled refresh turn so a no-op refresh callback cannot suppress a later rescan.
+		setImmediate(() => {
+			fromBeat = false;
+		}).unref();
 	};
 
-	const read = (): SidebarAgentsInput => {
-		if (listed === null) {
-			listed = list();
-			signature = JSON.stringify(listed);
-			rescanNext = true;
+	const read = (rescan = false): SidebarAgentsInput => {
+		const tabsUnavailable = deps.tabs === null ? TABS_OFF : null;
+		if (disposed || !deps.watching()) {
+			pause();
+			return { listings: [], tabsUnavailable };
+		}
+		const beatTriggered = fromBeat;
+		fromBeat = false;
+		const { id, host } = currentHost();
+		const staleSource = listed === null || listedSessionId !== id || listedHost !== host;
+		if (staleSource || (rescan && !beatTriggered)) {
+			const prevRoster = listed === null ? null : roster(listed);
+			const next = host?.list() ?? [];
+			const changed = staleSource || prevRoster !== roster(next);
+			listed = next;
+			listedSessionId = id;
+			listedHost = host;
+			signature = JSON.stringify(next);
+			if (changed) rescanNext = hasUnnamed(next);
 		}
 		if (timer === undefined) {
 			timer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
 			timer.unref();
 		}
-		return { listings: listed, tabsUnavailable: deps.tabs === null ? TABS_OFF : null };
+		return { listings: listed ?? [], tabsUnavailable };
 	};
 
 	const message = async (address: string, name: string): Promise<SidebarGoalActionResult> => {
 		const answer = await askOne(deps.ask, "Message", `Message to ${name}`, [], true);
-		if (!answer?.text) return { status: "cancelled" };
+		if (disposed || !answer?.text) return { status: "cancelled" };
 		let outcome: SidebarGoalActionResult | string;
 		if (address.startsWith(WORKER)) {
 			try {
@@ -130,42 +170,71 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 				outcome = { status: "blocked", reason: `Could not message ${name}: ${errorText(error)}` };
 			}
 		} else {
-			const id = deps.sessionId();
-			const host = id === null ? undefined : mailHost(id);
+			const { host } = currentHost();
 			if (host === undefined) return { status: "unavailable", reason: "Agent mail is not running for this session." };
 			outcome = sendWords(name, await host.send({ to: address, text: answer.text }));
 		}
+		if (disposed) return { status: "cancelled" };
 		if (typeof outcome !== "string") return outcome;
 		deps.notify(outcome);
 		return { status: "done" };
 	};
 
+	const sessionListing = (address: string): AgentListing | undefined => {
+		const { id, host } = currentHost();
+		const current = listed !== null && listedSessionId === id && listedHost === host ? listed : (host?.list() ?? []);
+		return current.find((entry) => entry.address === address);
+	};
+
 	const run = async (action: Extract<SidebarMenuAction, { kind: "agent" }>): Promise<SidebarGoalActionResult> => {
-		const listing = listed?.find((entry) => entry.address === action.address);
+		if (disposed) return { status: "cancelled" };
+		const isWorker = action.address.startsWith(WORKER);
+		const listing = isWorker ? undefined : sessionListing(action.address);
 		// A label can be a whole first message; the prompt and the notice name the agent in a few words.
-		const name = `"${clipPlain(action.name, NAME_CELLS)}"`;
+		const name = `"${clipPlain(sanitizeCallTargetText(action.name), NAME_CELLS)}"`;
 		if (action.op === "message") {
-			// The listing is the admission the menu showed; the mail host refuses a foreign session again on send.
-			if (listing !== undefined && !listing.reachable)
-				return { status: "blocked", reason: `${name} is another operator session: see only.` };
+			if (!isWorker) {
+				// Fail closed on missing or foreign entries; the mail host enforces the same boundary on send.
+				if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
+				if (!listing.reachable || listing.relation === "foreign")
+					return { status: "blocked", reason: `${name} is another operator session: see only.` };
+			}
 			return message(action.address, name);
 		}
+		if (action.op === "close" && !isWorker) {
+			if (listing?.relation !== "child")
+				return { status: "blocked", reason: "Only a session this one created closes from here." };
+			if (listing.state === "ended") return { status: "blocked", reason: `${name} has already ended.` };
+		}
 		if (deps.tabs === null) return { status: "unavailable", reason: TABS_OFF_REASON };
-		if (action.op === "close" && listing !== undefined && listing.relation !== "child")
-			return { status: "blocked", reason: "Only a session this one created closes from here." };
+		if (!isWorker) {
+			if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
+			if (action.op === "focus" && listing.state === "ended")
+				return { status: "blocked", reason: `${name} has already ended.` };
+		}
+		const cwd = listing?.cwd ?? action.cwd;
 		const why = await deps.tabs[action.op]({
 			address: action.address,
 			name: action.name,
 			ended: listing?.state === "ended",
-			...(listing?.cwd !== undefined ? { cwd: listing.cwd } : {}),
+			...(cwd !== undefined ? { cwd } : {}),
 		});
+		if (disposed) return { status: "cancelled" };
 		if (why !== null) return { status: "blocked", reason: why };
 		listed = null;
 		deps.refresh(false);
 		return { status: "done" };
 	};
 
-	return { read, run, dispose: stop };
+	return {
+		read,
+		run,
+		pause,
+		dispose: () => {
+			disposed = true;
+			pause();
+		},
+	};
 }
 
 function errorText(error: unknown): string {

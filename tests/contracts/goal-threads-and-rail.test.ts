@@ -22,6 +22,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { pancodeStatePath } from "../../src/core/xdg.js";
+import type { AgentListing } from "../../src/domains/agentives/index.js";
 import { type EvidenceCommandRunner, readThreadEvidence } from "../../src/domains/dispatch/thread-evidence.js";
 import type { SessionMeta } from "../../src/domains/session/contract.js";
 import {
@@ -719,6 +720,182 @@ describe("sidebar-rail-goals", () => {
 				alt: false,
 			});
 			deepStrictEqual(rail.openMenu(), { kind: "run", id: longRun.runId });
+		} finally {
+			rail.dispose();
+		}
+	});
+
+	it("projects agent activity marks, ended children, foreign see-only menus, owned workers and open-idle goals", async () => {
+		const currentMeta = makeMeta("cur", { endedAt: null });
+		const endedMeta = makeMeta("child-ended", { cwd: "/workspace/notes", name: "Cleanup" });
+		const openIdleGoal = {
+			...makeGoalEntry("other-idle", { title: "Idle elsewhere", state: "Parked" }),
+			openIdle: true,
+		};
+		const parkedGoal = makeGoalEntry("plain-parked", { title: "Truly parked", state: "Parked" });
+		const endedGoal = makeGoalEntry("child-ended", {
+			title: "Cleanup",
+			state: "Parked",
+			members: [endedMeta],
+			folders: ["/workspace/notes"],
+		});
+		const listings: AgentListing[] = [
+			{
+				address: "session:child-ask",
+				relation: "child",
+				reachable: true,
+				name: "Needs pick",
+				cwd: "/workspace/notes",
+				state: "awaiting-answer",
+			},
+			{
+				address: "session:child-approve",
+				relation: "child",
+				reachable: true,
+				name: "Needs ok",
+				cwd: "/workspace/notes",
+				state: "awaiting-approval",
+			},
+			{
+				address: "session:child-work",
+				relation: "child",
+				reachable: true,
+				name: "Working child",
+				cwd: "/workspace/app",
+				state: "working",
+			},
+			{
+				address: "session:child-idle",
+				relation: "child",
+				reachable: true,
+				name: "Idle child",
+				cwd: "/workspace/app",
+				state: "idle",
+			},
+			{
+				address: "session:child-ended",
+				relation: "child",
+				reachable: true,
+				state: "ended",
+			},
+			{
+				address: "session:foreign-1",
+				relation: "foreign",
+				reachable: false,
+				name: "Other Panos",
+				cwd: "/workspace/homelab",
+				state: "idle",
+			},
+		];
+		const baseRun = (overrides: Partial<DispatchBoardRow>): DispatchBoardRow => ({
+			runId: "run-own",
+			sessionId: currentMeta.id,
+			agentId: "coder",
+			runtimeKind: "http",
+			runtimeId: "local",
+			connectionId: "conn-1",
+			wireModelId: "model-1",
+			status: "running",
+			startedAtMs: Date.now(),
+			elapsedMs: 1000,
+			usage: { kind: "unavailable" },
+			ttft: null,
+			lastContextTokens: null,
+			taskSummary: "Owned worker task",
+			...overrides,
+		});
+		const snap = buildSidebarNavSnapshot({
+			currentCwd: CWD,
+			currentSession: currentMeta,
+			settingsAvailable: true,
+			runSelectionAvailable: true,
+			rows: [
+				baseRun({ runId: "run-own", status: "running" }),
+				baseRun({ runId: "run-foreign", foreign: true }),
+				baseRun({ runId: "run-other-session", sessionId: "someone-else" }),
+			],
+			goals: [openIdleGoal, parkedGoal, endedGoal],
+			agents: { listings, tabsUnavailable: "not yet" },
+		});
+
+		const byAddr = new Map(snap.agents.map((agent) => [agent.address, agent]));
+		// 1. Activity states map to rail marks.
+		strictEqual(byAddr.get("session:child-ask")?.mark, "needs");
+		strictEqual(byAddr.get("session:child-approve")?.mark, "needs");
+		strictEqual(byAddr.get("session:child-work")?.mark, "live");
+		strictEqual(byAddr.get("session:child-idle")?.mark, "idle");
+
+		// 2. Ended child gets the settled (check) mark and recovers folder/name from goal membership.
+		const ended = byAddr.get("session:child-ended");
+		strictEqual(ended?.mark, "settled");
+		strictEqual(ended?.label, "Cleanup");
+		strictEqual(ended?.subtitle, "notes · ended");
+		deepStrictEqual(ended?.primaryAction, {
+			kind: "agent",
+			op: "open",
+			address: "session:child-ended",
+			name: "Cleanup",
+			cwd: "/workspace/notes",
+		});
+
+		// 3. Foreign session is see-only, non-closable ('not owned'), and placed after owned rows.
+		const foreign = byAddr.get("session:foreign-1");
+		strictEqual(foreign?.reachable, false);
+		strictEqual(snap.agents.at(-1)?.address, "session:foreign-1");
+		const foreignMsg = foreign?.menu.find((item) => item.id === "agent-message");
+		const foreignClose = foreign?.menu.find((item) => item.id === "agent-close");
+		deepStrictEqual([foreignMsg?.enabled, foreignMsg?.disabledReason], [false, "see only"]);
+		deepStrictEqual([foreignClose?.enabled, foreignClose?.disabledReason], [false, "not owned"]);
+
+		// 4. Owned live worker appears under agents with its own verb, distinct from fleet inspect-run.
+		const worker = byAddr.get("worker:run-own");
+		ok(worker !== undefined);
+		strictEqual(worker.reachable, true);
+		strictEqual(worker.primaryAction.kind, "agent");
+		strictEqual(worker.primaryAction.op, "open");
+		strictEqual(worker.menu.find((item) => item.id === "agent-message")?.enabled, true);
+		strictEqual(byAddr.get("worker:run-foreign"), undefined);
+		strictEqual(byAddr.get("worker:run-other-session"), undefined);
+
+		// 5. openIdle turns a Parked goal into idle without changing truly parked goals.
+		strictEqual(snap.goals.find((goal) => goal.row.id === openIdleGoal.row.id)?.mark, "idle");
+		strictEqual(snap.goals.find((goal) => goal.row.id === parkedGoal.row.id)?.mark, "parked");
+
+		// Rendered rail shows the agents section, marks, and foreign popup labels.
+		const rail = createSidebarRail({
+			initialExpanded: true,
+			getNav: () => makeNav(() => snap, []),
+			canInteract: () => true,
+			getTerminalColumns: () => 140,
+			getViewportRows: () => 36,
+			requestRender: () => {},
+		});
+		try {
+			await rail.refresh();
+			const lines = plain(rail.component.render(28));
+			ok(lines.some((line) => line.includes("agents")));
+			ok(lines.some((line) => line.includes("! Needs pick")));
+			ok(lines.some((line) => line.includes("✓ Cleanup")));
+			ok(lines.some((line) => line.includes("Idle elsewhere")));
+			ok(lines.some((line) => line.includes("repo · idle")));
+			const foreignY = lines.findIndex((line) => line.includes("Other Panos"));
+			ok(foreignY >= 0);
+			rail.component.handleMouse?.({
+				type: "press",
+				button: "right",
+				x: 4,
+				y: foreignY,
+				screenX: 4,
+				screenY: foreignY,
+				width: 28,
+				height: 36,
+				shift: false,
+				ctrl: false,
+				alt: false,
+			});
+			const popupLines = plain(rail.component.render(28));
+			ok(popupLines.some((line) => line.includes("Message… (see only)")));
+			ok(popupLines.some((line) => line.includes("Close (not owned)")));
 		} finally {
 			rail.dispose();
 		}
