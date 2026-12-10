@@ -24,7 +24,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionHookEvent } from "@pancode/sdk/extension";
-import { DEFAULT_WORKING_SET_SETTINGS } from "../../src/core/defaults.js";
+import { DEFAULT_SETTINGS, DEFAULT_WORKING_SET_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { ownerTelemetryContext } from "../../src/core/telemetry/context.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
@@ -134,6 +134,7 @@ import {
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createThrashOutcome } from "../../src/engine/worker-thrash-outcome.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { bootRoutePins } from "../../src/entry/boot/settings.js";
 import { buildExtensionPromptGate } from "../../src/entry/extension-runtime-hooks.js";
 import { createSessionSettingsView } from "../../src/entry/session-settings-view.js";
 import { liveRecordPath } from "../../src/lib/heartbeat/heartbeat.js";
@@ -3577,5 +3578,42 @@ describe("session route pins", () => {
 			for (const drain of drains) drain();
 			env.restore();
 		}
+	});
+
+	it("bootRoutePins leaves a side-only route set unpinned and pins sets that name main", () => {
+		const sets = { sideOnly: { memory: "c/m", judge: "c/j" }, withMain: { main: "c/m" } };
+		deepStrictEqual(bootRoutePins({ prompt: "x", routeSet: "sideOnly" }, sets), { route: false, thinking: false });
+		deepStrictEqual(bootRoutePins({ prompt: "x", routeSet: "withMain" }, sets), { route: true, thinking: false });
+		deepStrictEqual(bootRoutePins({ prompt: "x", routes: { main: "c/m" }, thinking: "high" }, sets), {
+			route: true,
+			thinking: true,
+		});
+	});
+
+	it("routedSessionInput reads the reset route view before session.created fires", () => {
+		const base = structuredClone(DEFAULT_SETTINGS);
+		base.connections = [
+			{ id: "conn-a", runtime: "litellm", url: "http://127.0.0.1:4000", defaultModel: "model-a" },
+			{ id: "conn-b", runtime: "litellm", url: "http://127.0.0.1:4001", defaultModel: "model-b" },
+		];
+		base.routes = { main: "conn-a/model-a:low" };
+		const sessionRouting = { routes: {} as Record<string, string>, scope: [] };
+		const view = createSessionSettingsView({
+			config: { get: () => base } as never,
+			providers: { list: () => [], getConnection: () => undefined } as never,
+			session: { current: () => ({ id: "sess-1" }), leafId: () => null } as never,
+			bus: createTelemetryHub(),
+			startupOverrides: new Map(),
+			sessionRouting,
+			selectModel: (() => undefined) as never,
+			clampThinkingLevel: ((level: string) => level) as never,
+		});
+		sessionRouting.routes.main = "conn-b/model-b:high";
+		view.bump();
+		const header = view.routedSessionInput();
+		strictEqual(header.connection, "conn-a");
+		strictEqual(header.model, "model-a");
+		strictEqual(header.thinkingLevel.level, "low");
+		strictEqual(sessionRouting.routes.main, "conn-b/model-b:high");
 	});
 });

@@ -1410,4 +1410,36 @@ describe("project settings save", () => {
 			home.restore();
 		}
 	});
+
+	it("a trusted project selecting a user route set with judge off cannot disable the safety judge", async () => {
+		const home = await isolatePancodeEnv("pancode-project-set-judge-off-");
+		try {
+			const workspace = join(home.dir, "workspace");
+			mkdirSync(join(workspace, ".pancode"), { recursive: true });
+			mkdirSync(dirname(settingsPath()), { recursive: true });
+			writeFileSync(
+				settingsPath(),
+				[
+					"connections:",
+					"  - { id: gw, runtime: litellm, url: http://192.0.2.1:4000, defaultModel: main-m }",
+					"routes:",
+					"  main: gw/main-m",
+					"  judge: gw/judge-m",
+					"routeSets:",
+					"  nojudge: { main: gw/set-m, judge: off }",
+					"",
+				].join("\n"),
+			);
+			writeFileSync(join(workspace, ".pancode", "settings.yaml"), "routes:\n  use: nojudge\n");
+			approveProjectSettings(workspace);
+			const layered = readLayeredSettings(workspace);
+			const judge = routeOf(layered.settings, "judge");
+			strictEqual(judge.status, "routed");
+			strictEqual(judge.targets[0]?.model, "judge-m");
+			strictEqual(routeOf(layered.settings, "main").targets[0]?.model, "set-m");
+			ok(layered.issues.some((issue) => issue.path === "routes.use.judge" && /cannot turn off/u.test(issue.message)));
+		} finally {
+			home.restore();
+		}
+	});
 });

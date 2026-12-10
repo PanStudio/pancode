@@ -2511,3 +2511,40 @@ it("a retry walks the re-measured chain and skips every target the request alrea
 	const tried = [{ connection: "A", model: "gpt-4o" }];
 	strictEqual(next("B", { connection: "B", model: "gpt-4o", lineage, routeTried: tried }), "C");
 });
+
+it("nextChainTarget fails over to the sole healthy fallback when the failed target goes unreachable", () => {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.connections = ["A", "B"].map((id) => ({ id, runtime: "openai", defaultModel: "gpt-4o" }));
+	const context = dispatchStubContext({ settings });
+	const baseProviders = context.getContract("providers") as ProvidersContract;
+	const providers: ProvidersContract = {
+		...baseProviders,
+		list: () =>
+			baseProviders
+				.list()
+				.map((entry) =>
+					entry.connection.id === "A"
+						? { ...entry, available: false, health: { ...entry.health, status: "down" as const } }
+						: entry,
+				),
+	};
+	const scope = {
+		agents: context.getContract("agents") as AgentsContract,
+		providers,
+		getEffectiveSettings: () => settings,
+		connectionCooldownReason: () => null,
+	};
+	const failover = nextChainTarget(
+		scope,
+		{ agentId: "scout", connectionId: "A", wireModelId: "gpt-4o", host: null },
+		{ agentId: "scout", executionRole: "explorer", task: "t", route: ["A/gpt-4o", "B/gpt-4o"] },
+	);
+	strictEqual(failover?.connection, "B");
+	strictEqual(failover?.model, "gpt-4o");
+	const exhausted = nextChainTarget(
+		scope,
+		{ agentId: "scout", connectionId: "B", wireModelId: "gpt-4o", host: null },
+		{ agentId: "scout", executionRole: "explorer", task: "t", route: ["B/gpt-4o"] },
+	);
+	strictEqual(exhausted, null);
+});

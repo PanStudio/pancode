@@ -17,7 +17,7 @@ import { createInstallPresenter } from "../../src/cli/install-presenter.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { initializePancodeHome } from "../../src/core/init.js";
-import { agentsRoute, mainRoute, registerRouteWriters } from "../../src/core/route-layers.js";
+import { agentsRoute, mainRoute, registerRouteWriters, setRoute } from "../../src/core/route-layers.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../../src/core/xdg.js";
 import { clearPluginSnapshots, listInstalledPlugins } from "../../src/domains/plugins/index.js";
@@ -1315,6 +1315,20 @@ test("configure_pancode refuses a headless session write of the judge route and 
 	const coder = await tool.run({ action: "apply", scope: "session", path: "routes.coder", value: "local/main-m" });
 	strictEqual(coder.kind, "ok", JSON.stringify(coder));
 	deepStrictEqual(written, ["coder"]);
+});
+
+test("configure_pancode and setRoute reject noncanonical route keys before approval and write", async (t) => {
+	await isolatePancodeEnvForTest(t, "pancode-configure-noncanonical-route-");
+	const written: string[] = [];
+	t.after(registerRouteWriters({ session: (key) => written.push(key) }));
+	const tool = createConfigurePancodeTool({ interactive: false, getAutonomy: () => "default" });
+
+	const cleared = await tool.run({ action: "apply", scope: "session", path: "routes. main", value: "" });
+	strictEqual(cleared.kind, "error", JSON.stringify(cleared));
+	const rolled = await tool.run({ action: "rollback", scope: "session", path: "routes. main" });
+	strictEqual(rolled.kind, "error", JSON.stringify(rolled));
+	assert.throws(() => setRoute("session", " main", null), /invalid route key/u);
+	deepStrictEqual(written, []);
 });
 
 test("configure_pancode asks the operator before a live judge or thread route and refuses an unknown connection", async (t) => {

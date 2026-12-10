@@ -2291,6 +2291,10 @@ describe("extension run service: routes and presets", () => {
 			bad.service.start({ ...go, delegate: true as unknown as false }),
 			runError("invalid", /delegate may only be false/u),
 		);
+		await rejects(
+			bad.service.start({ ...go, preset: "local" } as never),
+			runError("invalid", /unknown request field: preset/u),
+		);
 		equal(bad.calls.length, 0);
 
 		// Presets & Object.prototype fail-closed checks.

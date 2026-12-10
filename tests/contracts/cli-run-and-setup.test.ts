@@ -1185,3 +1185,25 @@ test("routes plan --apply keeps a routed main and its fallback chain", async (t)
 	ok(applied.length > 0 && !applied.includes("main"), result.stdout);
 	deepStrictEqual(readSettings().routes.main, ["a/m1", "b/m2"]);
 });
+
+test("routes plan --apply preserves an explicit routes.main off", async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-routes-plan-keeps-off-");
+	writeFileSync(
+		settingsPath(),
+		[
+			"connections:",
+			"  - { id: a, runtime: ollama, url: http://127.0.0.1:9, defaultModel: m1 }",
+			"routes:",
+			"  main: off",
+			"",
+		].join("\n"),
+	);
+	const result = await runSourceCli(["routes", "plan", "--apply", "--json"], {
+		cwd: env.dir,
+		env: { ...process.env, NO_COLOR: "1" },
+	});
+	strictEqual(result.code, 0, result.stderr);
+	const applied: string[] = JSON.parse(result.stdout).applied;
+	ok(!applied.includes("main"), result.stdout);
+	strictEqual(readSettings().routes.main, "off");
+});
