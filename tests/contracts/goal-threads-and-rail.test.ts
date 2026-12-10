@@ -838,14 +838,14 @@ describe("sidebar-rail-goals", () => {
 			cwd: "/workspace/notes",
 		});
 
-		// 3. Foreign session is see-only, non-closable ('not owned'), and placed after owned rows.
+		// 3. Foreign session is dimmed, placed after owned rows, and offers operator rail actions (tabs gated on PanTerm).
 		const foreign = byAddr.get("session:foreign-1");
 		strictEqual(foreign?.reachable, false);
 		strictEqual(snap.agents.at(-1)?.address, "session:foreign-1");
 		const foreignMsg = foreign?.menu.find((item) => item.id === "agent-message");
 		const foreignClose = foreign?.menu.find((item) => item.id === "agent-close");
-		deepStrictEqual([foreignMsg?.enabled, foreignMsg?.disabledReason], [false, "see only"]);
-		deepStrictEqual([foreignClose?.enabled, foreignClose?.disabledReason], [false, "not owned"]);
+		deepStrictEqual([foreignMsg?.enabled, foreignMsg?.disabledReason], [true, undefined]);
+		deepStrictEqual([foreignClose?.enabled, foreignClose?.disabledReason], [false, "not yet"]);
 
 		// 4. Owned live worker appears under agents with its own verb and inspect-run; other live runs stay unreachable.
 		const worker = byAddr.get("worker:run-own");
@@ -897,8 +897,8 @@ describe("sidebar-rail-goals", () => {
 				alt: false,
 			});
 			const popupLines = plain(rail.component.render(28));
-			ok(popupLines.some((line) => line.includes("Message… (see only)")));
-			ok(popupLines.some((line) => line.includes("Close (not owned)")));
+			ok(popupLines.some((line) => line.includes("Message…")));
+			ok(popupLines.some((line) => line.includes("Close (not yet)")));
 		} finally {
 			rail.dispose();
 		}
