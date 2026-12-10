@@ -7,6 +7,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { projectDispatchedRunOutcome } from "../../src/cli/modes/headless-dispatched-runs.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { appendUnrunPackageChecksNote } from "../../src/core/host-verification.js";
 import { mutationReportFailures, validateMutation } from "../../src/domains/agents/result-contract-builder-report.js";
 import type { ObservedRunEffects, ResultContract } from "../../src/domains/agents/result-contract-types.js";
 import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
@@ -916,6 +917,129 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 		const evidence = await inspectRunEvidence(stateDir, receipt.runId);
 		strictEqual(evidence.integrity.state, "verified");
 		deepStrictEqual(evidence.quality, { verdict: "fail", failedValidations: ["python3 extra.py"], baselines: [] });
+	});
+});
+
+describe("Contract B: optional mutation-report fields and host-observed handoff", () => {
+	const contract: ResultContract = { kind: "mutation-report" };
+	const filesystem = { readFile: () => "", pathExists: () => true };
+	const baseEffects: ObservedRunEffects = {
+		mutatedPaths: new Set(["/repo/a.ts"]),
+		failedMutationPaths: new Set(),
+		validationCommands: new Set(["npm test"]),
+		checkOutcomes: new Map([["npm test", true]]),
+		mutationObserved: true,
+	};
+	const thin = JSON.stringify({
+		summary: "Fixed a.ts",
+		completion: { state: "done", limitations: [], unverified: [] },
+	});
+
+	it("accepts omitted mutatedPaths and validations without falsely declaring green, preserves observed reds, and rejects malformed fields", () => {
+		const greenObserved = validateMutation(contract, {
+			contract,
+			output: thin,
+			cwd: "/repo",
+			networkAllowed: false,
+			filesystem,
+			observedRunEffects: baseEffects,
+		});
+		strictEqual(greenObserved.conformance, "pass");
+		strictEqual(greenObserved.quality, "unmeasured");
+
+		const redObserved = validateMutation(contract, {
+			contract,
+			output: thin,
+			cwd: "/repo",
+			networkAllowed: false,
+			filesystem,
+			observedRunEffects: { ...baseEffects, checkOutcomes: new Map([["npm test", false]]) },
+		});
+		strictEqual(redObserved.conformance, "pass");
+		strictEqual(redObserved.quality, "fail");
+
+		for (const bad of [
+			{ mutatedPaths: null, completion: { state: "done", limitations: [], unverified: [] } },
+			{ mutatedPaths: "a.ts", completion: { state: "done", limitations: [], unverified: [] } },
+			{ validations: null, completion: { state: "done", limitations: [], unverified: [] } },
+			{
+				validations: [{ name: "npm test", passed: false, evidence: "exit 1" }],
+				completion: { state: "done", limitations: [], unverified: [] },
+			},
+		]) {
+			const res = validateMutation(contract, {
+				contract,
+				output: JSON.stringify(bad),
+				cwd: "/repo",
+				networkAllowed: false,
+				filesystem,
+				observedRunEffects: baseEffects,
+			});
+			strictEqual(res.conformance, "fail");
+		}
+	});
+
+	it("appends bounded green, red, and unmeasured host facts for omitted fields while leaving complete replies unchanged", () => {
+		const complete = JSON.stringify({
+			mutatedPaths: ["a.ts"],
+			validations: [],
+			completion: { state: "done", limitations: [], unverified: [] },
+		});
+		const rc = { sourceId: "agent-result-contract:mutation-report:abc", conformance: "pass" };
+		strictEqual(
+			appendUnrunPackageChecksNote({
+				output: { state: "final", text: complete, truncated: false },
+				quality: { resultContract: rc, typedValidations: [] },
+				worktree: { changedPaths: ["a.ts"] },
+			}),
+			complete,
+		);
+
+		const greenHandoff = appendUnrunPackageChecksNote({
+			output: { state: "final", text: thin, truncated: false },
+			quality: {
+				resultContract: rc,
+				typedValidations: [{ sourceId: "verify:unit", validatorDigest: "0123456789abcdef", passed: true }],
+			},
+			worktree: { changedPaths: ["a.ts"] },
+			hostVerification: {
+				status: "verified",
+				checks: [
+					{ check: "unit", exitCode: 0, baseComparison: { status: "failed", exitCode: 1 } },
+					{ check: "lint", exitCode: 0, notRun: "nothing-changed" },
+				],
+			},
+		});
+		ok(greenHandoff.startsWith(`${thin}\n\n`));
+		match(greenHandoff, /\[host-observed changes \(worktree\): a\.ts\]/);
+		match(greenHandoff, /worker checks: verify:unit@0123456789ab=pass/);
+		match(
+			greenHandoff,
+			/host checks \(verified\): unit \(exit 0, base=failed exit 1\), lint \(not run: nothing-changed\)/,
+		);
+
+		const redHandoff = appendUnrunPackageChecksNote({
+			output: { state: "final", text: thin, truncated: false },
+			quality: {
+				resultContract: rc,
+				typedValidations: [{ sourceId: "verify:unit", validatorDigest: "fedcba9876543210", passed: false }],
+			},
+			checkoutChanges: { changedPaths: ["a.ts"], attribution: "observed-delta" },
+			hostVerification: {
+				status: "rejected",
+				checks: [{ check: "unit", exitCode: 1 }],
+			},
+		});
+		match(redHandoff, /\[host-observed changes \(checkout delta\): a\.ts\]/);
+		match(redHandoff, /worker checks: verify:unit@fedcba987654=fail/);
+		match(redHandoff, /host checks \(rejected\): unit \(exit 1\)/);
+
+		const unmeasuredHandoff = appendUnrunPackageChecksNote({
+			output: { state: "final", text: thin, truncated: false },
+			quality: { resultContract: rc, typedValidations: [] },
+		});
+		match(unmeasuredHandoff, /\[host-observed changes: not observed\]/);
+		match(unmeasuredHandoff, /\[host-observed checks: not observed \(unmeasured\)\]/);
 	});
 });
 
