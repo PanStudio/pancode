@@ -11,8 +11,8 @@ import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import {
 	formatRouteEntry,
-	mainRoute,
 	type RouteEntryValue,
+	routeOf,
 	routeWriteShadows,
 	setRoute,
 	type WritableRouteScope,
@@ -396,9 +396,9 @@ async function runPlan(args: ReadonlyArray<string>, cwd: string): Promise<number
 		});
 		const applied: string[] = [];
 		if (apply) {
-			// A routed main is the operator's own: rewriting it from its first target would drop its fallbacks and copy a
-			// narrower scope's main into this one.
-			if (plan.main !== null && mainRoute(env.settings) === null) {
+			// A routed or explicitly disabled main is the operator's own: rewriting it from an inferred target would drop
+			// fallbacks, overwrite `off`, or copy a narrower scope's main into this one.
+			if (plan.main !== null && routeOf(env.settings, "main").status === "unrouted") {
 				writeRouteAtScope(scope, "main", formatRouteTarget(plan.main), cwd);
 				applied.push("main");
 			}

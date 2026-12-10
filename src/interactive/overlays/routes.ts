@@ -5,8 +5,8 @@
 import type { PancodeSettings } from "../../core/config.js";
 import {
 	formatRouteEntry,
-	mainRoute,
 	routeLayersOf,
+	routeOf,
 	setRoute,
 	type WritableRouteScope,
 } from "../../core/route-layers.js";
@@ -338,8 +338,8 @@ class RoutesOverlayView implements Component {
 			...(agents.length > 0 ? { agents } : {}),
 		});
 		const entries: Array<{ role: string; text: string; value: Parameters<typeof setRoute>[2]; reason: string }> = [
-			// A routed main is the operator's own; saving its first target would drop its fallbacks.
-			...(plan.main && mainRoute(settings) === null
+			// A routed or explicitly disabled main is the operator's own; saving an inferred target would drop fallbacks or overwrite `off`.
+			...(plan.main && routeOf(settings, "main").status === "unrouted"
 				? [{ role: "main", text: formatRouteTarget(plan.main), value: formatRouteTarget(plan.main), reason: "main route" }]
 				: []),
 			...Object.entries(plan.table.routes).map(([role, entry]) => ({
