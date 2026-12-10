@@ -352,6 +352,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 	// judge before the first tool call.
 	const safetyJudge = createSafetyJudgeHost({
 		settings: () => cells.getCurrentSettings(),
+		providers,
 		complete: createSafetyJudgeCompletion({
 			providers,
 			settings: () => cells.getCurrentSettings(),

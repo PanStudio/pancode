@@ -19,7 +19,8 @@
  * still being prepared is stopped through its own signal; one a run carries is stopped through the loop's cancel, the
  * path Esc takes, so the running tool call dies with the turn. Once that run settles the model gets the deadline
  * notice as mail. A headless run takes the same cancel and, never starting a turn of its own, keeps only the cancel's
- * reason in its transcript. Detached worker batches outlive a turn cancel; the timeout receipt names them.
+ * reason in its transcript. Detached worker batches outlive a turn cancel; the timeout receipt names them. The other
+ * tasks the stopped turn carried stay open: each is handed to the model again once that turn has settled.
  */
 import { randomUUID } from "node:crypto";
 import { JobClockExpired } from "../core/job-types.js";
@@ -90,8 +91,36 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	let turnStop: AbortController | null = null;
 	/** Deadline notices for the model, held until the run their deadline cancelled has settled. */
 	let afterCancel: MailDelivery[] = [];
+	/** Tasks a deadline's stop caught in the same turn as the expired one: handed back when that turn ends, not failed. */
+	const spared = new Set<string>();
 	let turnInFlight = false;
 	let unsubscribe: (() => void) | null = null;
+
+	const taskIdOf = (task: string): string => task.slice(task.indexOf("\n") + 1);
+	const spareSiblings = (expired: string): void => {
+		const queued = new Set(
+			deps
+				.api()
+				.queueEntries()
+				.map((entry) => entry.id),
+		);
+		for (const task of inTurn) if (task !== expired) spared.add(task);
+		for (const [task, entry] of inRun) if (task !== expired && !queued.has(entry)) spared.add(task);
+	};
+	/** Settle a task whose turn ended, or hand a spared one back to the model as still open. */
+	const settle = (owner: MailHost | null, task: string, outcome: "done" | "failed", note: string): void => {
+		if (!spared.delete(task)) {
+			owner?.settled(task, outcome, note);
+			return;
+		}
+		pending.push({
+			id: randomUUID(),
+			text: `[PanCode mail host] Task ${taskIdOf(task)} is still open and still yours: PanCode stopped the turn working on it only because another task in that turn reached its deadline. Continue it and report its status.`,
+			origin: "PanCode mail host",
+			urgent: false,
+			task,
+		});
+	};
 
 	const interruptTask = async (task: string, notice: string): Promise<string> => {
 		const api = deps.api();
@@ -102,15 +131,17 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				return "it was still queued on the assignee and was withdrawn before it ran";
 			}
 		}
-		const taskId = task.slice(task.indexOf("\n") + 1);
+		const taskId = taskIdOf(task);
 		if (inTurn.has(task) && turnStop !== null) {
 			const streaming = deps.isStreaming();
+			spareSiblings(task);
 			// Aborting the machine turn's signal cancels through `loop.api.cancel` while preserving queued successors.
 			turnStop.abort(new JobClockExpired(`Task ${taskId} reached its deadline`));
 			if (!streaming) return "the assignee stopped the turn it was starting for it";
 		} else if ((entry === undefined && !inTurn.has(task)) || !deps.isStreaming()) {
 			return "no turn on the assignee was working on it";
 		} else {
+			spareSiblings(task);
 			api.cancel({
 				reason: `Task ${taskId} reached its deadline; PanCode stopped the turn working on it.`,
 				source: "job_clock",
@@ -146,7 +177,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			for (const [task, entry] of [...inRun]) {
 				if (stillQueued.has(entry)) continue;
 				inRun.delete(task);
-				host?.settled(task, outcome, note);
+				settle(host, task, outcome, note);
 			}
 			pending.push(...afterCancel);
 			afterCancel = [];
@@ -169,6 +200,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			host = null;
 			pending = [];
 			afterCancel = [];
+			spared.clear();
 			inRun.clear();
 			inTurn.clear();
 			sessionId = current;
@@ -238,6 +270,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				jobId: "mail",
 				executionId: randomUUID(),
 				text: batch.map((delivery) => delivery.text).join("\n\n"),
+				// The rendered mail quotes the sender's session name, which the titler would take for this session's.
+				titleText: batch.flatMap((delivery) => delivery.subject ?? []).join("\n"),
 				origin,
 				sessionId: owner,
 				signal: controller.signal,
@@ -261,14 +295,17 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 						result.status === "succeeded"
 							? "the turn that carried it ended without a status report"
 							: `the turn that carried it ${result.status}${result.reason === undefined ? "" : `: ${result.reason}`}`;
-					for (const task of tasks) current.settled(task, outcome, note.slice(0, 2000));
+					for (const task of tasks) settle(current, task, outcome, note.slice(0, 2000));
 				},
 				() => {
 					if (host === current) pending = [...batch, ...pending];
 				},
 			)
 			.finally(() => {
-				for (const task of tasks) inTurn.delete(task);
+				for (const task of tasks) {
+					inTurn.delete(task);
+					spared.delete(task);
+				}
 				if (turnStop === controller) turnStop = null;
 				turnInFlight = false;
 				setImmediate(pump);

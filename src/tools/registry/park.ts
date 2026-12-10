@@ -86,6 +86,7 @@ export function createRegistryPark(reg: RegistryScope) {
 			entry.resolve(
 				reg.guardOverrideForRejectedAttempt(entry.call, entry.decision, loopReason) ??
 					reg.parkDenial(
+						entry.decision,
 						parkAnsweredBlockedVerdict(entry.decision, entry.call.tool, loopReason ?? reason, entry.meta.gateReason),
 						reason,
 						options?.denied,

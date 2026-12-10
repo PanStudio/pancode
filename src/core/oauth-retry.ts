@@ -10,6 +10,11 @@ export function rememberOAuthCallFailure(error: unknown, failure: CallFailureRec
 	if (typeof error === "object" && error !== null && failure !== undefined) callFailures.set(error, failure);
 }
 
+/** The failure evidence the call that threw `error` recorded for it, when the call got as far as the engine. */
+export function rememberedCallFailure(error: unknown): CallFailureRecord | undefined {
+	return typeof error === "object" && error !== null ? callFailures.get(error) : undefined;
+}
+
 export interface SideCallAuth {
 	apiKey?: string;
 	/** Present only for a resolved stored OAuth credential (#427). */
@@ -25,7 +30,7 @@ export async function withOAuthRefresh<T>(
 		return await call(input.apiKey === undefined ? {} : { apiKey: input.apiKey });
 	} catch (error) {
 		const record = error as { status?: unknown } | null;
-		const failure = typeof error === "object" && error !== null ? callFailures.get(error) : undefined;
+		const failure = rememberedCallFailure(error);
 		if (
 			input.signal?.aborted ||
 			input.apiKey === undefined ||

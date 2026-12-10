@@ -7,11 +7,6 @@ export { ACP_MAX_JOBS } from "../../../../src/acp/runtime.js";
 // They are restated here; tests/contracts.test.ts holds each equal to its source.
 export const ACP_CONNECTION_MODEL_LIMIT = 64;
 
-export const MODEL_CONNECTION_PATHS: Readonly<Record<string, string>> = {
-	"chat.model": "chat.connection",
-	"fleet.default.model": "fleet.default.connection",
-};
-
 export const MAX_SERVED_ARTIFACT_IDS = 64;
 
 export const ASIDE_TEXT_MAX_CHARACTERS = 8000;

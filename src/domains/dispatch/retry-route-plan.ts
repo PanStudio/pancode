@@ -117,24 +117,15 @@ export function nextChainTarget(
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const routeFrom = head !== undefined ? `${head.scope}:${head.key}` : (req.routeFrom ?? `call:${req.agentId}`);
 	const excluded = new Set(options.excludedParts ?? []);
-	// Start strictly after the current target when it appears in the chain, so retries walk forward and never loop back.
-	const currentIndex = resolution.targets.findIndex((target) => {
-		const evalResult = evaluated.get(formatRouteTarget(target));
-		return (
-			evalResult !== undefined &&
-			evalResult.connection.id === run.connectionId &&
-			evalResult.wireModelId === run.wireModelId
-		);
-	});
-	const startIndex = currentIndex >= 0 ? currentIndex + 1 : 0;
-	for (let position = startIndex; position < resolution.targets.length; position += 1) {
-		const target = resolution.targets[position];
-		if (target === undefined) continue;
+	// The order is measured again on each retry, so position says nothing about what already ran: walk the whole chain
+	// and skip every target this request's attempts used.
+	const tried = [{ connection: run.connectionId, model: run.wireModelId }, ...(req.routeTried ?? [])];
+	for (const [position, target] of resolution.targets.entries()) {
 		const evalResult = evaluated.get(formatRouteTarget(target));
 		if (evalResult === undefined) continue;
 		const connectionId = evalResult.connection.id;
 		const wireModelId = evalResult.wireModelId;
-		if (connectionId === run.connectionId && wireModelId === run.wireModelId) continue;
+		if (tried.some((used) => used.connection === connectionId && used.model === wireModelId)) continue;
 		if (excluded.has("connection") && connectionId === run.connectionId) continue;
 		if (excluded.has("model") && wireModelId === run.wireModelId) continue;
 		const candidate: DispatchFailoverCandidate = {

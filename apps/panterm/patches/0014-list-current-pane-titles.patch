@@ -1,0 +1,64 @@
+From fa81fc330925f814c11b88d9be6a36872db4733b Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Thu, 10 Dec 2026 13:57:19 -0600
+Subject: [PATCH] panterm: list and events report a split pane's current title
+
+What PanCode gets:
+- A pane that is not its tab's current pane reports the title its
+  program last set. PanTerm renders a hidden pane's title lazily, when
+  the pane surfaces, so the control channel read a split peer's title as
+  it stood when the pane lost its tab's focus: list showed it stale and
+  no title event followed until the pane was focused. The control
+  channel now renders the stale panes before it reads them.
+
+How:
+- ContextManager::render_dirty_titles renders every pane marked
+  title_dirty and clears the mark; surfaces() calls it first. A pane
+  whose title did not change costs nothing, and the tab strip is
+  unaffected since it only ever shows a tab's current pane.
+---
+ frontends/rioterm/src/context/mod.rs     | 18 ++++++++++++++++++
+ frontends/rioterm/src/panterm_control.rs |  1 +
+ 2 files changed, 19 insertions(+)
+
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index d31f273..99b50de 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -1068,6 +1068,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         }
+     }
+ 
++    /// Render every pane whose title went stale while it was not its
++    /// tab's current pane. The control channel reports every pane, so
++    /// it calls this before it reads them: a split peer's title
++    /// otherwise stayed at its last displayed value until the pane was
++    /// focused. Only dirty panes pay the render.
++    pub fn render_dirty_titles(&mut self) {
++        let template = self.config.title.content.clone();
++        for grid in self.contexts.iter_mut() {
++            for item in grid.contexts_mut().values_mut() {
++                let context = item.context_mut();
++                if context.title_dirty {
++                    context.title_dirty = false;
++                    Self::refresh_item_title(&template, context, None);
++                }
++            }
++        }
++    }
++
+     /// Re-render tab titles from local state: a config reload can
+     /// change the template, and a resize changes `{{columns}}`/
+     /// `{{lines}}`. OSC title and OSC 7 changes arrive via
+diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
+index 68c7273..15d0a2a 100644
+--- a/frontends/rioterm/src/panterm_control.rs
++++ b/frontends/rioterm/src/panterm_control.rs
+@@ -691,6 +691,7 @@ fn surfaces(router: &mut Router<'_>, details: impl Fn(usize) -> bool) -> Vec<Rec
+     let mut out = Vec::new();
+     for route in router.routes.values_mut() {
+         let tabs = route.window.screen.ctx_mut();
++        tabs.render_dirty_titles();
+         let selected = tabs.current_index();
+         for index in 0..tabs.len() {
+             let title = tabs.displayed_title_for_tab(index);

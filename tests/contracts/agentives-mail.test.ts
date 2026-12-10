@@ -16,6 +16,7 @@ import {
 import { liveRecordPath, liveSessionsDir } from "../../src/lib/heartbeat/heartbeat.js";
 import type { Envelope } from "../../src/lib/mailbox/envelope.js";
 import { openMailbox, postEnvelope, sweepMailboxes } from "../../src/lib/mailbox/store.js";
+import { createMailDelivery } from "../../src/session-control/mail-delivery.js";
 
 const tempRoots: string[] = [];
 const openHosts: MailHost[] = [];
@@ -494,5 +495,99 @@ describe("agentives cross-session mail", () => {
 		assert.equal(interrupted.length, 1);
 		assert.match(interrupted[0] ?? "", /reached its deadline/u);
 		assert.match(mainIn.find((d) => d.text.includes("task: slow"))?.text ?? "", /cancelled the turn/u);
+	});
+	it("keeps a deadline-stopped turn's sibling task open and hands it back to the model", async () => {
+		// `run`: both tasks are queued into an operator's run. `turn`: a machine turn carries the sibling.
+		for (const scenario of ["run", "turn"] as const) {
+			const mainIn: string[] = [];
+			const receipts = (): string[] =>
+				mainIn.flatMap((text) => {
+					const match = /task: (\w+)\nstate: (\w+)/u.exec(text);
+					return match === null ? [] : [`${match[1]}=${match[2]}`];
+				});
+			const main = await openMailHost({
+				sessionId: `sess-sp-${scenario}-main`,
+				fresh: false,
+				deliver: (d) => mainIn.push(d.text),
+				wake: { pollMs: 50 },
+			});
+			openHosts.push(main);
+			const launch = await prepareSessionLaunch(main.sessionId);
+			process.env.PANCODE_MAIL_LAUNCH = launch.env.PANCODE_MAIL_LAUNCH;
+
+			let streaming = scenario === "run";
+			let listener: ((event: unknown) => void) | null = null;
+			let active: ((status: string) => void) | null = null;
+			const turns: Array<{ text: string; finish(status: string): void }> = [];
+			const endRun = (): void => {
+				streaming = false;
+				listener?.({
+					type: "agent_end",
+					messages: [{ role: "assistant", stopReason: "aborted", errorMessage: "cancelled" }],
+				});
+			};
+			const api = {
+				onEvent(cb: (event: unknown) => void) {
+					listener = cb;
+					return () => undefined;
+				},
+				queueEntries: () => [],
+				removeQueuedEntry: () => null,
+				cancel: () => (active ?? endRun)("cancelled"),
+				machineTurnAvailable: () => !streaming,
+				submitMachineTurn(request: { text: string; onStarting(): boolean }) {
+					request.onStarting();
+					streaming = true;
+					return new Promise((resolve) => {
+						const finish = (status: string): void => {
+							active = null;
+							if (streaming) endRun();
+							resolve({ status, turnId: "t" });
+						};
+						active = finish;
+						turns.push({ text: request.text, finish });
+					});
+				},
+			};
+			const child = `sess-sp-${scenario}-child`;
+			const created = new Date().toISOString();
+			let queued = 0;
+			const dispose = createMailDelivery({
+				sessionId: () => child,
+				sessionCreatedAt: () => created,
+				api: () => api as never,
+				isStreaming: () => streaming,
+				queueFollowUp: () => `q${queued++}`,
+				steer: () => null,
+				headless: false,
+				emitNotice: () => undefined,
+			});
+			try {
+				assert.equal(await launchedChild(main.sessionId, launch.token, 5000), `session:${child}`);
+				const assign = async (taskId: string, deadlineAt?: string): Promise<void> => {
+					const sent = await main.assign({
+						to: `session:${child}`,
+						taskId,
+						title: taskId,
+						note: "work",
+						...(deadlineAt !== undefined ? { deadlineAt } : {}),
+					});
+					assert.equal(sent.status, "accepted");
+				};
+				await assign("tB");
+				await waitFor(() => (scenario === "run" ? queued : turns.length) === 1);
+				await assign("tC", new Date(Date.now() + 400).toISOString());
+				const followUpIndex = scenario === "run" ? 0 : 1;
+				await waitFor(() => receipts().includes("tC=timeout") && turns.length > followUpIndex);
+				assert.deepEqual(receipts(), ["tC=timeout"]);
+				const followUp = turns[followUpIndex];
+				assert.match(followUp?.text ?? "", /Task tB is still open/u);
+				followUp?.finish("succeeded");
+				await waitFor(() => receipts().includes("tB=done"));
+				assert.deepEqual(receipts(), ["tC=timeout", "tB=done"]);
+			} finally {
+				dispose();
+			}
+		}
 	});
 });

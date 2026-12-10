@@ -293,6 +293,8 @@ export interface ChatSubmitOptions {
 	constraints?: TurnConstraints;
 	/** Presentation only; never part of the model message or persisted text. */
 	display?: { text: string; note?: string };
+	/** What the session titler reads in place of the turn's text; empty leaves the title alone. */
+	titleText?: string;
 	/**
 	 * Set when this turn was not typed by the operator: who sent it, in words.
 	 * Persisted on the user turn and carried through the queue, so the
@@ -770,7 +772,7 @@ export interface CreateChatLoopDeps {
 	 */
 	autonomy?: ChatAutonomyWindow;
 	providers: ProvidersContract;
-	/** Optional independent image model, the active preset's vision slot. */
+	/** Optional independent image model, the `vision` route. */
 	visionSidecar?: VisionSidecar;
 	/**
 	 * Whitelist of connection ids that the chat-loop is allowed to drive. The

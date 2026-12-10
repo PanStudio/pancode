@@ -180,7 +180,7 @@ function explicitToolCapability(
 	return typeof fromKnowledgeBase === "boolean" ? fromKnowledgeBase : null;
 }
 
-function connectionUsabilityProblem(status: ConnectionStatus | null | undefined): string | null {
+export function connectionUsabilityProblem(status: ConnectionStatus | null | undefined): string | null {
 	if (!status) return null;
 	if (!status.runtime) return runtimeNotRegistered(status.connection.runtime);
 	if (!isConnectionEligibleRuntime(status.runtime))

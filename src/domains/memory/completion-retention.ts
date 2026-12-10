@@ -447,6 +447,8 @@ export async function retainCompletedTask(input: {
 			),
 			writeOptions: { signal: input.signal, timeoutMs: 100, isCurrent: input.isCurrent },
 		});
+		// A lesson the operator forgot is refused on every pass, so it is settled here and never retried.
+		savedCandidates = lessons.filter((entry) => !proposed.forgotten.includes(entry.id));
 		const retained = [
 			...new Map(proposed.records.filter((record) => record.approved).map((record) => [record.id, record])).values(),
 		].map((record) => ({
@@ -477,7 +479,9 @@ export async function retainCompletedTask(input: {
 			reason: proposed.errors.length
 				? "store-error"
 				: lessons.length && !retained.length
-					? "evidence-gate-held"
+					? savedCandidates.length
+						? "evidence-gate-held"
+						: "forgotten-by-operator"
 					: result.droppedOperations
 						? "invalid-operations"
 						: extracted && !lessons.length

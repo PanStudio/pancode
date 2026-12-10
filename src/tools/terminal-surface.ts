@@ -295,6 +295,11 @@ async function resolveTerminalAdmission(
 	deps: TerminalToolDeps,
 ): Promise<TerminalAdmission> {
 	if (deps.host.surfaceUnavailable !== null) return { kind: "unavailable", reason: deps.host.surfaceUnavailable };
+	// A misnamed argument would otherwise be dropped and its default used: `folder` opened a session in the workspace.
+	const known = Object.keys(terminalToolSurface.parameters.properties);
+	const unknown = Object.keys(args).filter((key) => !known.includes(key));
+	if (unknown.length > 0)
+		return refused(`terminal takes no ${unknown.join(", ")}; its arguments are ${known.join(", ")}`);
 	const action = text(args, "action");
 	if (action === undefined || !(TERMINAL_ACTIONS as ReadonlyArray<string>).includes(action))
 		return refused(`action is one of ${TERMINAL_ACTIONS.join(", ")}`);

@@ -86,6 +86,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			// Policy reads the stamp above; the board still names who asked for the work.
 			rootRequestOrigin: run.req.rootRequestOrigin ?? requestOriginFor(run.req),
 			routeMove: { fromConnectionId: run.connectionId, fromModelId: run.wireModelId, reason: moveReason },
+			routeTried: [...(run.req.routeTried ?? []), { connection: run.connectionId, model: run.wireModelId }],
 			// A retry starts with no grants and runs no wider than this attempt.
 			...(run.permit !== undefined ? { inheritedPermitAllowance: { ...run.permit.allowance } } : {}),
 			lineage: {

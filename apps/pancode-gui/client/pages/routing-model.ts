@@ -30,6 +30,17 @@ export function initialRouteDraft(row: AcpRouteRow, hasWorkspace: boolean): Rout
 	};
 }
 
+/** False for an untouched draft: it holds the resolved route, and saving it would pin a default at the draft's scope. */
+export function routeDraftChanged(draft: RouteEditDraft, row: AcpRouteRow, hasWorkspace: boolean): boolean {
+	const initial = initialRouteDraft(row, hasWorkspace);
+	return (
+		draft.targetsText !== initial.targetsText ||
+		draft.hostsText !== initial.hostsText ||
+		draft.order !== initial.order ||
+		draft.scope !== initial.scope
+	);
+}
+
 export function buildRouteEntryFromDraft(draft: RouteEditDraft): AcpRouteEntryValue {
 	const targets = draft.targetsText
 		.split(",")

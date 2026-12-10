@@ -31,6 +31,7 @@ import {
 	releaseHostLedger,
 	workerPage,
 } from "../../src/domains/agentives/index.js";
+import type { AgentsContract } from "../../src/domains/agents/contract.js";
 import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import {
 	getDetachedBatch,
@@ -52,6 +53,8 @@ import {
 } from "../../src/domains/dispatch/nudges/dispatch-nudge.js";
 import { recoverAbandonedRuns } from "../../src/domains/dispatch/orphan-recovery.js";
 import { dispatchOwnership } from "../../src/domains/dispatch/ownership.js";
+import { nextChainTarget } from "../../src/domains/dispatch/retry-route-plan.js";
+import type { RouteObservation } from "../../src/domains/dispatch/route-policy.js";
 import { emitSettledDispatchEvent } from "../../src/domains/dispatch/run-finish.js";
 import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
@@ -753,7 +756,7 @@ describe("dispatch memory scope", () => {
 				cwd: host,
 				...(workerCwd !== undefined ? { workerCwd } : {}),
 				settings: DEFAULT_SETTINGS,
-				route: { agentId: "worker" },
+				route: { agentId: "worker", wants: "balanced" },
 			});
 		const local = build();
 		ok(local.includes("HOST-ONLY") && !local.includes("OTHER-ONLY"), local);
@@ -2466,4 +2469,45 @@ it("a measured route entry reorders which target runs once six labeled outcomes 
 	strictEqual(reordered.routeResolution?.target.model, "model-b");
 	match(reordered.routeResolution?.reasons[0] ?? "", /^q 0\.\d{2}, .*, 6 labels$/);
 	match(reordered.routeResolution?.reasons[1] ?? "", /^q 0\.00, below floor, 6 labels$/);
+});
+
+it("a retry walks the re-measured chain and skips every target the request already tried", () => {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.connections = ["A", "B", "C"].map((id) => ({ id, runtime: "openai", defaultModel: "gpt-4o" }));
+	const chain = ["A/gpt-4o", "B/gpt-4o", "C/gpt-4o"];
+	const context = dispatchStubContext({ settings });
+	const scope = {
+		agents: context.getContract("agents") as AgentsContract,
+		providers: context.getContract("providers") as ProvidersContract,
+		getEffectiveSettings: () => settings,
+		connectionCooldownReason: () => null,
+	};
+	const sample = (cost: number, failed = false): RouteObservation => ({
+		qualityLabel: failed ? "unmeasured" : "pass",
+		reliability: failed ? "failure" : "success",
+		firstPass: true,
+		completedCostUsd: cost,
+		completedEndToEndMs: 1000,
+		cacheRead: null,
+		queueWaitMs: null,
+	});
+	const passes = (cost: number) => Array.from({ length: 6 }, () => sample(cost));
+	const next = (running: string, req: Partial<DispatchRequest>, samplesFor?: typeof failing) =>
+		nextChainTarget(
+			{ ...scope, ...(samplesFor !== undefined ? { samplesFor } : {}) },
+			{ agentId: "scout", connectionId: running, wireModelId: "gpt-4o", host: null },
+			{ agentId: "scout", executionRole: "explorer", task: "t", ...req },
+			{ excludedParts: ["connection"] },
+		)?.connection;
+
+	// A led the chain at admission (cheapest); its failures since then move it last, behind where a forward-only walk looks.
+	const failing = (key: { connection: string }) =>
+		key.connection === "A" ? [...passes(0.01), ...Array.from({ length: 4 }, () => sample(0, true))] : passes(1);
+	settings.routes.scout = { to: chain, order: "measured" };
+	strictEqual(next("A", { routeFree: true }, failing), "B");
+
+	settings.routes.scout = chain;
+	const lineage = { parentRunId: "r1", rootRunId: "r0", attempt: 2, depth: 0 };
+	const tried = [{ connection: "A", model: "gpt-4o" }];
+	strictEqual(next("B", { connection: "B", model: "gpt-4o", lineage, routeTried: tried }), "C");
 });

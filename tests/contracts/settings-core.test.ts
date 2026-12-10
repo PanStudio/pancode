@@ -22,9 +22,10 @@ import { saveControl } from "../../src/cli/configure-controls.js";
 import { type PancodeSettings, readSettings, settingsPath, updateSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { installDiagnosticSink } from "../../src/core/diagnostics.js";
-import { mainRoute, routeOf } from "../../src/core/route-layers.js";
+import { mainRoute, routeOf, setRoute } from "../../src/core/route-layers.js";
 import { applyOverrides, getAtPath } from "../../src/core/session-routing.js";
 import { applyControlValue, orderAreaEntries, SETTING_CONTROLS } from "../../src/core/settings-controls.js";
+import { SettingsValidationError } from "../../src/core/settings-issues.js";
 import {
 	readLayeredSettings,
 	setThreadSettingsSource,
@@ -513,6 +514,14 @@ describe("settings controls", () => {
 		assert.ok(
 			deadHost.issues.some((issue) => issue.path === "fleet.default"),
 			"fleet.default must be rejected as an unknown key",
+		);
+	});
+
+	it("a retired routing key's validation error ends with the route plan after the doctor repair", () => {
+		const { issues } = validateSettings({ version: 2, systemOne: { use: "memory" } });
+		assert.match(
+			new SettingsValidationError(issues).message,
+			/doctor --fix --yes[^\n]*\nThen run `pancode routes plan --apply`[^\n]*$/u,
 		);
 	});
 
@@ -1139,6 +1148,30 @@ describe("project settings save", () => {
 			strictEqual(readFileSync(teamFile, "utf8"), teamBytes);
 			match(readFileSync(localFile, "utf8"), /terminalProgress: true/);
 			strictEqual(readLayeredSettings(workspace).settings.chat.retry.streamStallMs, 45000);
+		} finally {
+			home.restore();
+		}
+	});
+
+	it("a user route write naming a connection only the project declares is refused, and the local scope takes it", async () => {
+		const home = await isolatePancodeEnv("pancode-user-route-stands-alone-");
+		try {
+			const workspace = join(home.dir, "workspace");
+			const config = join(workspace, ".pancode");
+			mkdirSync(config, { recursive: true });
+			const lm = "{ id: lm, runtime: ollama, url: http://127.0.0.1:9, defaultModel: m1 }";
+			const userBytes = `connections:\n  - ${lm}\nroutes:\n  main: lm/m1\n`;
+			writeFileSync(settingsPath(), userBytes);
+			const localFile = join(config, "settings.local.yaml");
+			writeFileSync(
+				localFile,
+				`connections:\n  - ${lm}\n  - { id: projconn, runtime: ollama, url: http://127.0.0.1:11, defaultModel: pm }\n`,
+			);
+			approveProjectSettings(workspace);
+			throws(() => setRoute("user", "memory", "projconn/pm", { cwd: workspace }), /--scope local/);
+			strictEqual(readFileSync(settingsPath(), "utf8"), userBytes);
+			setRoute("project.local", "memory", "projconn/pm", { cwd: workspace });
+			match(readFileSync(localFile, "utf8"), /memory: projconn\/pm/);
 		} finally {
 			home.restore();
 		}

@@ -8,12 +8,14 @@ import { formatCount } from "../../../core/format-time.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import {
 	agentsRoute,
+	defaultModelLookup,
 	mainRoute,
 	overlayRouteLayer,
 	type RouteSettingsView,
 	routeLayersOf,
 	routeOf,
 	targetWithDefaultModel,
+	withJudgeTrust,
 } from "../../../core/route-layers.js";
 import {
 	agentRole,
@@ -702,7 +704,7 @@ export async function runDoctorModelChecks(
 		scope: "default",
 		table: plan.table,
 	});
-	const unusable = routeUnusableForInventory(plan.inventory);
+	const unusable = withJudgeTrust(settings.connections, routeUnusableForInventory(plan.inventory));
 	const explicitAgents = new Set<string>();
 	for (const layer of effectiveLayers) {
 		for (const table of [layer.table, ...(layer.set ? [layer.set.table] : [])]) {
@@ -721,7 +723,11 @@ export async function runDoctorModelChecks(
 	const activeResolved: Array<{ role: string; target: RouteTarget }> = [];
 	const routeRows: DoctorFinding[] = [];
 	for (const spec of roleSpecs) {
-		const resolution = resolveRoute(spec, { layers: effectiveLayers, unusable });
+		const resolution = resolveRoute(spec, {
+			layers: effectiveLayers,
+			unusable,
+			defaultModel: defaultModelLookup(settings),
+		});
 		const hasExplicitSkip = resolution.steps.some((step) => step.skipped !== null && step.scope !== "default");
 		const warn = (resolution.status === "unrouted" && !optionalUnrouted.has(spec.id)) || hasExplicitSkip;
 		routeRows.push({

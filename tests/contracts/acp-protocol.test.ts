@@ -61,6 +61,7 @@ import {
 import { parseAcpFlags } from "../../src/cli/acp.js";
 import { runSessionCommand } from "../../src/cli/session.js";
 import { parseAttachArgs } from "../../src/cli/session-attach.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { readDispatchScopeNotice } from "../../src/core/dispatch-scope-notice.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
@@ -72,6 +73,8 @@ import type { AttachChannel, AttachConnection, AttachTransport } from "../../src
 import { createAttachHost } from "../../src/domains/attach/host.js";
 import { attachQuestionView, parseAttachEvent } from "../../src/domains/attach/protocol.js";
 import type { StartupHint } from "../../src/domains/context/contract.js";
+import { withAcpDelegationRoute } from "../../src/domains/dispatch/acp-delegation-lifecycle.js";
+import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import type { AutonomyStatus } from "../../src/domains/safety/autonomy-window.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
@@ -92,6 +95,7 @@ import { bashTool } from "../../src/tools/bash.js";
 import { createPageOperatorTool } from "../../src/tools/page-operator.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { writeTool } from "../../src/tools/write.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
 import { isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
 
@@ -3959,4 +3963,22 @@ test("attach v2 page event delivers to pair/approver, skips observer/v1, replays
 	} finally {
 		controller.dispose();
 	}
+});
+
+it("an agent chain mixing ACP peers and native targets takes the first one that can run", () => {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.connections = [{ id: "A", runtime: "openai", defaultModel: "gpt-4o" }];
+	settings.integrations.externalAgents.entries = [{ id: "gem", command: "gemini", args: ["--acp"] }];
+	const providers = dispatchStubContext({ settings }).getContract("providers") as ProvidersContract;
+	const request: DispatchRequest = { agentId: "coder", executionRole: "builder", task: "t" };
+
+	settings.routes.coder = ["acp:missing", "A/gpt-4o"];
+	strictEqual(withAcpDelegationRoute(request, settings, providers, "balanced"), request);
+
+	settings.routes.coder = ["A/gpt-4o", "acp:gem"];
+	const [status] = providers.list();
+	ok(status !== undefined);
+	status.available = false;
+	status.reason = "endpoint down";
+	strictEqual(withAcpDelegationRoute(request, settings, providers, "balanced").delegationAgentId, "gem");
 });

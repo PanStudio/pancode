@@ -163,6 +163,15 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		loadingSessionId = null;
 		return true;
 	};
+	// Session route pins belong to the session they were made in. A later new session starts from the invocation's
+	// own route flags again; the first session keeps a pick made before it existed, and a fork keeps its parent's.
+	const bootRoutes = structuredClone(sessionRouting.routes);
+	let hadSession = session?.current() != null;
+	const dropPriorSessionRoutes = (): void => {
+		if (!hadSession) return;
+		sessionRouting.routes = structuredClone(bootRoutes);
+		bumpSessionState();
+	};
 	let sessionStateGeneration = 0;
 	let cachedSettingsBase: Readonly<PancodeSettings> | null = null;
 	let cachedSettingsGeneration = -1;
@@ -303,6 +312,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 				});
 			}),
 			bus.subscribe("session.reattached", ({ sessionId }) => {
+				hadSession = true;
 				if (syncConversationOverrides(sessionId)) bumpSessionState();
 				config?.reload?.();
 			}),
@@ -311,6 +321,8 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 				queueMicrotask(() => getCurrentSettings());
 			}),
 			bus.subscribe("session.created", () => {
+				if (!session?.current()?.parentSessionId) dropPriorSessionRoutes();
+				hadSession = true;
 				config?.reload?.();
 				bumpSessionState();
 			}),
@@ -545,6 +557,8 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		};
 	};
 	const createRoutedSession = (input?: { threadId?: string }): void => {
+		// Before the input is read, so the new session records the route it will actually run on.
+		dropPriorSessionRoutes();
 		session?.create({
 			...routedSessionInput(),
 			...(input?.threadId !== undefined ? { threadId: input.threadId } : {}),

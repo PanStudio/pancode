@@ -302,7 +302,7 @@ async function runEntry(
 	const dir = join(input.out, entryDirName(index, entry.label, repetition, input.repeat));
 	const project = join(dir, "project");
 	const home = join(dir, "home");
-	const preset = entry.preset ?? input.preset;
+	const routeSet = entry.routeSet ?? input.routeSet;
 	const result: CampaignEntryResult = {
 		schemaVersion: CAMPAIGN_SCHEMA_VERSION,
 		arm: input.arm,
@@ -312,7 +312,7 @@ async function runEntry(
 		connection: entry.connection,
 		model: entry.model,
 		thinking: entry.thinking,
-		...(preset !== undefined ? { preset } : {}),
+		...(routeSet !== undefined ? { routeSet } : {}),
 		status: "canceled",
 		exitCode: null,
 		startedAt: null,
@@ -341,7 +341,7 @@ async function runEntry(
 			prompt: input.prompt,
 			connection: entry.connection,
 			model: entry.model,
-			...(preset !== undefined ? { preset } : {}),
+			...(routeSet !== undefined ? { routeSet } : {}),
 			...(entry.thinking !== null ? { thinking: entry.thinking } : {}),
 			cwd: { path: project },
 			home,
@@ -458,7 +458,7 @@ export async function runCampaign(
 		autonomy: input.autonomy,
 		grader: input.grader,
 		arm: input.arm,
-		...(input.preset !== undefined ? { preset: input.preset } : {}),
+		...(input.routeSet !== undefined ? { routeSet: input.routeSet } : {}),
 		startedAt,
 		completedAt: new Date().toISOString(),
 		canceled: signal.aborted,

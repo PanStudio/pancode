@@ -43,6 +43,7 @@ import {
 	configurePancodeApplyRefusal,
 	findRestorableSettingsChange,
 	isEligibleSettingPath,
+	liveRouteNeedsApproval,
 	validateConnectionPatchFields,
 	validateRollbackEntry,
 } from "./configure-pancode.js";
@@ -145,6 +146,19 @@ function formatRouteVal(value: RouteEntryValue): string {
 	return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+/** Why the effective settings cannot take these live routes: an unknown connection, route set or agent. */
+function liveRouteProblem(
+	settings: Readonly<PancodeSettings>,
+	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
+): string | null {
+	const routes = Object.fromEntries(entries.flatMap(({ key, value }) => (value === null ? [] : [[key, value]])));
+	if (Object.keys(routes).length === 0) return null;
+	const issue = validateSettings({ ...JSON.parse(JSON.stringify(settings)), routes }).issues.find(
+		(candidate) => candidate.path === "routes" || candidate.path.startsWith("routes."),
+	);
+	return issue === undefined ? null : `${issue.path}: ${issue.message}`;
+}
+
 function runLiveRoute(
 	action: unknown,
 	scope: "session" | "thread",
@@ -152,6 +166,8 @@ function runLiveRoute(
 	args: Record<string, unknown>,
 	state: ConfigurePancodeState,
 	readOnly: boolean,
+	blocked: string | null,
+	readSaved: () => Readonly<PancodeSettings>,
 ): ToolResult {
 	if (readOnly && action !== "preview") {
 		return { kind: "error", message: `configure_pancode cannot modify ${scope} routes: this run is read-only.` };
@@ -198,15 +214,23 @@ function runLiveRoute(
 		entries.push({ path: req.path, key, value: parsedVal.value });
 	}
 	const label = paths.length === 1 ? (paths[0] as string) : `${paths.length} routes`;
+	try {
+		const problem = liveRouteProblem(readSaved(), entries);
+		if (problem !== null) return { kind: "error", message: problem };
+	} catch (error) {
+		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
+	}
+	// Nobody can answer the approval card here, so the routes it guards are only proposed.
+	const guarded = blocked === null ? [] : paths.filter((path) => liveRouteNeedsApproval(scope, path));
 
 	if (action === "preview") {
 		const summaryLines = entries.map(({ path, value }) =>
 			value === null ? `${path}: (clear at ${scope} scope)` : `${path}: ${formatRouteVal(value)} (${scope} scope)`,
 		);
 		const preview = boundPreviewLines(summaryLines, 20, "more route changes");
-		if (readOnly) {
+		if (blocked !== null && (readOnly || guarded.length > 0)) {
 			state.pending = null;
-			return { kind: "ok", output: `Proposed ${scope} route change (not applied: this run is read-only):\n${preview}` };
+			return { kind: "ok", output: `Proposed ${scope} route change (not applied: ${blocked}):\n${preview}` };
 		}
 		state.pending = {
 			id: randomUUID(),
@@ -228,6 +252,12 @@ function runLiveRoute(
 		};
 	}
 
+	if (guarded.length > 0) {
+		return {
+			kind: "error",
+			message: `configure_pancode cannot change ${guarded.join(", ")} at ${scope} scope: ${blocked}. The operator sets these with --route <role>=<target> when starting the run, or in the settings files.`,
+		};
+	}
 	try {
 		for (const { key, value } of entries) setRoute(scope, key, value, { cwd });
 	} catch (error) {
@@ -275,7 +305,7 @@ export function configurePancodeRunner(
 					? state.pending.scope
 					: parsedScope;
 			if (effectiveScope === "session" || effectiveScope === "thread") {
-				return runLiveRoute(args.action, effectiveScope, cwd, args, state, readOnly);
+				return runLiveRoute(args.action, effectiveScope, cwd, args, state, readOnly, refusal(readOnly), readSaved);
 			}
 			const blocked = refusal(readOnly);
 			if (args.action === "preview") return runPreview(effectiveScope, cwd, args, state, blocked, readSaved);

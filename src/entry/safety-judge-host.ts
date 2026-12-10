@@ -8,7 +8,7 @@
  * the providers or the ledger directly.
  */
 
-import { markColdRouteFailure } from "../core/call-failure.js";
+import { markColdRouteFailure, markRouteRefusal } from "../core/call-failure.js";
 import type { PancodeSettings } from "../core/config.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../core/tool-surface.js";
@@ -239,7 +239,8 @@ export function createSafetyJudgeCompletion(deps: {
 		if (wireModelId === null) throw markColdRouteFailure(new Error(`connection '${connectionId}' names no model to ask`));
 		assertSideTargetAvailable(deps.providers, connectionId, wireModelId);
 		const refusal = deps.flowRefusal({ connectionId: connection.id, runtimeId: connection.runtime, wireModelId });
-		if (refusal !== null) throw new Error(refusal);
+		// The flow policy judges this destination alone: the chain's next target may be one the session's context can reach.
+		if (refusal !== null) throw markRouteRefusal(new Error(refusal));
 		const endpointKey = modelEndpointKey(connection, wireModelId);
 		const release = endpointKey === null ? () => {} : registerForegroundStream(endpointKey);
 		const thinkingLevel = entry.target.thinkingLevel ?? request.thinkingLevel;
@@ -412,6 +413,8 @@ export function createSafetyJudgeScriptFlow(deps: {
 
 export function createSafetyJudgeHost(deps: {
 	settings: () => Readonly<PancodeSettings>;
+	/** With providers the config names the route the judge's calls take; without, the one settings alone read. */
+	providers?: Pick<ProvidersContract, "list" | "getConnection" | "getRuntime">;
 	complete: SafetyJudgeCompletion;
 	session: () => SessionContract | undefined;
 	safety: Pick<SafetyContract, "decisions"> | undefined;
@@ -423,7 +426,15 @@ export function createSafetyJudgeHost(deps: {
 	onEscalation?: (note: SafetyJudgeNote) => void;
 }): SafetyJudgeSeat & { escapeScopes: EscapeScopeLedger } {
 	const seat = createSafetyJudge({
-		config: () => resolveSafetyJudgeConfig(deps.settings()),
+		config: () => {
+			const settings = deps.settings();
+			if (deps.providers === undefined) return resolveSafetyJudgeConfig(settings);
+			const side = resolveSideRoute(deps.providers, settings, "judge", { announce: false });
+			return resolveSafetyJudgeConfig(settings, undefined, {
+				status: side.resolution.status,
+				target: side.targets[0]?.target ?? null,
+			});
+		},
 		complete: deps.complete,
 		...(deps.screen !== undefined ? { screen: deps.screen } : {}),
 		...(deps.admitScriptFlow !== undefined ? { admitScriptFlow: deps.admitScriptFlow } : {}),

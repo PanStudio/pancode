@@ -263,7 +263,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 	} {
 		const checkoutRoot = reads?.checkoutRoot;
 		const snapshot = reads?.snapshot ?? rt.core.routeObserver.snapshot();
-		req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass, {
+		req = withAcpDelegationRoute(req, settings, providers, agents.get(req.agentId)?.latencyClass, {
 			hostId: req.host ?? "local",
 			samplesFor: snapshot.samplesFor,
 		});

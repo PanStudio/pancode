@@ -249,28 +249,6 @@ export const FORGOTTEN_DECISION_OPS: ReadonlySet<MemoryDecision["op"]> = new Set
 	"evict",
 ]);
 
-export function undoneDecisionIds(decisions: ReadonlyArray<MemoryDecision>): Set<string> {
-	return new Set(decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])));
-}
-
-export function isDecisionRestorable(decision: MemoryDecision, undone: ReadonlySet<string>): boolean {
-	return (
-		FORGOTTEN_DECISION_OPS.has(decision.op) &&
-		decision.purged !== true &&
-		!undone.has(decision.id) &&
-		decision.items.some((item) => item.before !== undefined)
-	);
-}
-
-export function latestRestorableDecisionId(decisions: ReadonlyArray<MemoryDecision>): string | null {
-	const undone = undoneDecisionIds(decisions);
-	for (let index = decisions.length - 1; index >= 0; index -= 1) {
-		const decision = decisions[index];
-		if (decision !== undefined && isDecisionRestorable(decision, undone)) return decision.id;
-	}
-	return null;
-}
-
 export function memoryDecisionDetail(decision: MemoryDecision, undone: boolean): string[] {
 	const state = decision.purged
 		? "Purged; record content was erased and cannot be restored."

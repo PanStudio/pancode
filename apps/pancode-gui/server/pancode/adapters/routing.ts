@@ -1,13 +1,28 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Offline routing view fallback: resolved roles, active route set, and explanation lines from layered settings. */
+/**
+ * Offline routing view fallback: resolved roles, active route set, and explanation lines from layered settings. No
+ * runtime is attached, so the default layer and the usability test come from the route plan over the saved probe
+ * facts, the same plan the CLI's table reads. Agent rows need a loaded agents domain and stay out of this view.
+ */
+import { setDefaultRouteLayer } from "../../../../../src/core/route-layers.js";
 import { buildRouteTableSnapshot } from "../../../../../src/core/route-rows.js";
 import { readLayeredSettings } from "../../../../../src/core/settings-layers.js";
 import { createMeasuredRouteOrderer } from "../../../../../src/domains/dispatch/index.js";
+import { planRoutes, routeTableOptions } from "../../../../../src/domains/providers/index.js";
+import { getRuntimeRegistry } from "../../../../../src/domains/providers/registry.js";
+import { registerBuiltinRuntimes } from "../../../../../src/domains/providers/runtimes/builtins.js";
 import type { AcpRoutesGetResult } from "../../../contracts/wire.js";
 
 export function readRouting(cwd: string | null): AcpRoutesGetResult {
-	return buildRouteTableSnapshot(readLayeredSettings(cwd).settings, {
+	const { settings } = readLayeredSettings(cwd);
+	const registry = getRuntimeRegistry();
+	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
+	// Cleared first so the plan's own main never comes from the previous read's defaults.
+	setDefaultRouteLayer(null);
+	setDefaultRouteLayer(planRoutes({ settings }).table);
+	return buildRouteTableSnapshot(settings, {
+		...routeTableOptions({ settings }),
 		orderMeasured: createMeasuredRouteOrderer(),
 	});
 }

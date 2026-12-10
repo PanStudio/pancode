@@ -264,6 +264,34 @@ export function appendMemoryDecisionUnlocked(dataDir: string, draft: MemoryDecis
 }
 
 /** Read journaled memory decisions oldest-first; missing files yield `[]` and malformed lines are skipped. */
+/** Ids of the decisions an `undo` already reversed. */
+export function undoneDecisionIds(decisions: ReadonlyArray<MemoryDecision>): Set<string> {
+	return new Set(decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])));
+}
+
+/** Whether `undoForget` would take `decision`: an undoable op with before images, not purged, not undone yet. */
+export function isUndoableDecision(decision: MemoryDecision, undone: ReadonlySet<string>): boolean {
+	return (
+		UNDOABLE_OPS.has(decision.op) &&
+		decision.purged !== true &&
+		!undone.has(decision.id) &&
+		decision.items.some((item) => item.before !== undefined)
+	);
+}
+
+/**
+ * The decision an undo that names none reverses: the operator's own newest undoable one. Hygiene and the guardian
+ * write decisions between the operator's, and undoing one of those takes its id.
+ */
+export function latestOperatorUndoable(decisions: ReadonlyArray<MemoryDecision>): MemoryDecision | null {
+	const undone = undoneDecisionIds(decisions);
+	for (let index = decisions.length - 1; index >= 0; index -= 1) {
+		const decision = decisions[index];
+		if (decision?.by.actor === "operator" && isUndoableDecision(decision, undone)) return decision;
+	}
+	return null;
+}
+
 export function readMemoryDecisions(dataDir: string, filter?: MemoryDecisionFilter): MemoryDecision[] {
 	let text: string;
 	try {
@@ -491,9 +519,17 @@ export async function runMemoryHygiene(
 					for (const ref of record.supersedes) protectedByProposal.add(ref.id);
 				}
 			}
+			// A record an undo brought back stays for the undo window, or the next pass would remove it again.
+			const undoWindowStart = now.getTime() - MEMORY_BEFORE_RETENTION_DAYS * DAY_MS;
+			const restoredByUndo = new Set(
+				readMemoryDecisions(dataDir)
+					.filter((decision) => decision.op === "undo" && Date.parse(decision.at) >= undoWindowStart)
+					.flatMap((decision) => decision.items.map((item) => item.id)),
+			);
 			const expired: MemoryRecord[] = [];
 			const droppedNotes: MemoryRecord[] = [];
 			for (const record of records) {
+				if (restoredByUndo.has(record.id)) continue;
 				if (!record.approved && protectedByProposal.has(record.id)) continue;
 				if (isMemoryRecordExpired(record, now)) expired.push(record);
 				else if (isDroppableAutomaticNote(record)) droppedNotes.push(record);

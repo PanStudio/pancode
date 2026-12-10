@@ -232,7 +232,8 @@ const PANCODE_DATA_ENTRIES: Record<string, (path: string, label: string) => stri
 		firstRefused(
 			path,
 			label,
-			(name, kind) => kind === "file" && ["records.json", "regressions-cleared.jsonl"].includes(guardedName(name)),
+			(name, kind) =>
+				kind === "file" && ["records.json", "decisions.jsonl", "regressions-cleared.jsonl"].includes(guardedName(name)),
 		),
 	tools: versionedInstallTree,
 	components: versionedInstallTree,

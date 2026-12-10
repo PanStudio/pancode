@@ -270,7 +270,11 @@ export async function loadBootDomains(input: BootDomainsInput) {
 	);
 	timer.mark(`domains loaded (${result.loaded.length})`);
 
-	const dispatch = withDispatchMemory(result.getContract("dispatch"), () => cells.effectiveSettingsForDispatch?.());
+	const dispatch = withDispatchMemory(
+		result.getContract("dispatch"),
+		() => cells.effectiveSettingsForDispatch?.(),
+		(agentId) => result.getContract("agents")?.get(agentId)?.latencyClass ?? "balanced",
+	);
 	let unsubscribeDispatchShutdown: (() => void) | undefined;
 	if (dispatch) {
 		let dispatchDrain: Promise<void> | undefined;

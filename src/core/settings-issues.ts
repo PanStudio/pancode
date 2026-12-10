@@ -63,16 +63,17 @@ function formatSchemaIssue(issue: SettingsIssue, fallbackFile: string): string {
 	return `${location}${issue.path}: ${issue.message}`;
 }
 
+/** Keys the route table replaced. Their roles need a route once `doctor --fix` has removed them. */
+const RETIRED_ROUTING_KEY =
+	/^(chat\.(connection|model|thinkingLevel)|presets(\..+)?|fleet\.(default|adaptiveRouting|defaultHost)(\..+)?|systemOne\.use|context\.semantic\.(connection|model))$/u;
+
+/** The plan cannot load a document that still holds those keys, so it comes after the repair. */
+const ROUTE_PLAN_HINT = "Then run `pancode routes plan --apply` to route the roles those keys named.";
+
 function hasLegacyRoutingUnknownKey(issues: ReadonlyArray<SettingsIssue>): boolean {
 	return issues.some(
 		(issue) =>
-			(issue.unknownKey === true || issue.message.startsWith("unknown key")) &&
-			(issue.path === "chat.connection" ||
-				issue.path === "presets" ||
-				issue.path.startsWith("presets.") ||
-				issue.path === "chat.model" ||
-				issue.path === "chat.thinkingLevel" ||
-				issue.path === "fleet.default"),
+			(issue.unknownKey === true || issue.message.startsWith("unknown key")) && RETIRED_ROUTING_KEY.test(issue.path),
 	);
 }
 
@@ -94,7 +95,7 @@ export class SettingsValidationError extends Error {
 				? issues.map((issue) => `  ${formatSchemaIssue(issue, path)}`)
 				: issues.map((issue) => `  ${issue.message}`);
 		const headline = kind === "schema" ? "settings.yaml failed validation:" : "settings.yaml cannot be loaded:";
-		const planLine = hasLegacyRoutingUnknownKey(issues) ? "\nrun: pancode routes plan --apply" : "";
+		const planLine = hasLegacyRoutingUnknownKey(issues) ? `\n${ROUTE_PLAN_HINT}` : "";
 		super(
 			`${headline}\n${lines.join("\n")}\n\n` +
 				`${settingsRemedy(kind, path)}\n` +
@@ -163,7 +164,7 @@ export function formatSettingsIssues(issues: ReadonlyArray<SettingsIssue>): stri
 	const summary = foldToOneLine(
 		`${settingsFailureHeadline(kind)}: ${detail.replace(/\.$/u, "")}. ${remedy.charAt(0).toUpperCase()}${remedy.slice(1)}. Run \`pancode doctor --fix\` for safe repairs.`,
 	);
-	return hasLegacyRoutingUnknownKey(issues) ? `${summary}\nrun: pancode routes plan --apply` : summary;
+	return hasLegacyRoutingUnknownKey(issues) ? `${summary}\n${ROUTE_PLAN_HINT}` : summary;
 }
 
 /**

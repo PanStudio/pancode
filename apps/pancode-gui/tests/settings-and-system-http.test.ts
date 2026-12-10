@@ -552,7 +552,7 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 				assert.equal(routing.activeSet, "local");
 				assert.deepEqual(routing.routeSets, ["local"]);
 				assert.equal(routing.hasSessionRoute, false);
-				const agentsRow = routing.rows.find((row) => row.role === "agents");
+				const agentsRow = routing.rows.find((row) => row.role === "agents.balanced");
 				assert.equal(agentsRow?.target?.connection, "fixture-target");
 				assert.equal(agentsRow?.target?.thinkingLevel, "high");
 				assert.equal(agentsRow?.originText, "user: agents in set local");
@@ -584,7 +584,7 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 					const settings = await json(await h.request(`/api/settings?workspace=${workspace.id}`), SettingsReport);
 					if (action === "use") assert.deepEqual(op.result.settings, settings);
 					const routed = await json(await h.request(`${path}/routing`), Routing);
-					const routedAgents = routed.rows.find((row) => row.role === "agents");
+					const routedAgents = routed.rows.find((row) => row.role === "agents.balanced");
 					assert.equal(routedAgents?.target?.connection ?? null, action === "use" ? "fixture-target" : null);
 				}
 				assert.equal((await h.request(`/api/workspaces/unknown/connections`)).status, 404);

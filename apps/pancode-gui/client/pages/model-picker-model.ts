@@ -2,12 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ACP_CONNECTION_MODEL_LIMIT } from "../../contracts/runtime.js";
 
-export { ACP_CONNECTION_MODEL_LIMIT, MODEL_CONNECTION_PATHS } from "../../contracts/runtime.js";
-// The model picker's decisions: which ids a connection offers, how the saved value sits among them, and
-// which setting names the connection a model field belongs to. Pure, so node:test covers it.
-
-/** Not a model id anyone can save: an id is a non-empty string without a NUL byte. */
-export const OTHER_MODEL = "\u0000other";
+export { ACP_CONNECTION_MODEL_LIMIT } from "../../contracts/runtime.js";
+// The route picker's model decisions: a refused model's recovery choices, a cut catalog, and capability labels.
+// Pure, so node:test covers it.
 
 export interface ModelOption {
 	readonly value: string;
@@ -58,32 +55,6 @@ export function modelSelectionRefusal(problem: unknown): {
 /** A refusal's replacements belong only to the exact connection that refused the request. */
 export function modelRefusalChoices(refusal: ReturnType<typeof modelSelectionRefusal>, connection: string): string[] {
 	return refusal?.connectionId === connection ? refusal.availableModels : [];
-}
-
-/**
- * The select's options, in reading order: the connection's own default, the saved value when the connection
- * no longer lists it (so opening the form never rewrites it), the catalog sorted for scanning, and a
- * way to type an id the catalog does not show.
- */
-export function modelOptions(
-	models: readonly string[],
-	value: string,
-	defaultModel: string | null,
-	/** What the empty choice means where "the connection's default" is not the right words. */
-	emptyLabel?: string,
-): ModelOption[] {
-	const catalog = [...new Set(models)].sort((left, right) => left.localeCompare(right, "en-US"));
-	const options: ModelOption[] = [
-		{
-			value: "",
-			label: emptyLabel ?? (defaultModel ? `Use connection default · ${defaultModel}` : "Use connection default"),
-		},
-	];
-	if (value !== "" && !catalog.includes(value))
-		options.push({ value, label: `${value} · not in this connection's list` });
-	for (const model of catalog) options.push({ value: model, label: model });
-	options.push({ value: OTHER_MODEL, label: "Advanced: unverified model id…" });
-	return options;
 }
 
 /** True when the catalog is as long as the wire allows, so a model the operator wants may be cut. */

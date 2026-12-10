@@ -44,12 +44,15 @@ import type { DispatchIntent } from "./intent.js";
  * Read-shaped corroboration independent of the classifier's ordered scan.
  * A test filename or subject can win that scan even though the leading verb
  * asks for inspection. This check asks whether any read verb appeared, not
- * which task type won the routing heuristic.
+ * which task type won the routing heuristic. A task that says in words that
+ * it writes nothing counts too: "run hostname and cat README.md without
+ * editing any files" classified as docs and refused a scout.
  */
 const READ_SHAPED_PATTERNS: ReadonlyArray<RegExp> = [
 	/\b(review|audit|critique|inspect for)\b/i,
 	/\b(research|investigate|explore|survey|compare|find out)\b/i,
 	/\b(read|inspect|explain|understand|summarize|describe|walk through|map|locate|trace|find where|look at)\b/i,
+	/\bread-?only\b|\b(?:without|do not|don't)\s+(?:edit|modify|chang|writ)(?:e|ing)?\s+(?:any|anything|files?)\b/i,
 ];
 /**
  * What a verification recipe is for: running gates and reporting on them. The

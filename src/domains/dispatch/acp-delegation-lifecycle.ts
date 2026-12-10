@@ -17,10 +17,11 @@ import type { AgentsContract } from "../agents/contract.js";
 import type { AgentProjectContextTier } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
 import type { ContextContract } from "../context/contract.js";
+import type { ProvidersContract } from "../providers/index.js";
 import type { SafetyContract } from "../safety/contract.js";
 import { type DispatchAdmissionStage, requestOriginFor, resolveDelegationAdmissionStage } from "./admission-scope.js";
 import type { LedgerAssignment } from "./agent-ledger.js";
-import { dispatchRouteLayers, type MeasuredRouteContext } from "./connection-resolution.js";
+import { connectionUsabilityProblem, dispatchRouteLayers, type MeasuredRouteContext } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";
@@ -108,6 +109,7 @@ function acpPeerIdFromConnection(connectionId: string): string | null {
 function acpDelegationRoute(
 	req: DispatchRequest,
 	settings: EffectiveSettings,
+	providers: Pick<ProvidersContract, "list">,
 	wants: RoleWant = "balanced",
 	measured?: MeasuredRouteContext,
 ): (DelegationRoute & { nativeRouteDropped?: true }) | null {
@@ -117,21 +119,24 @@ function acpDelegationRoute(
 	const directPeer = entries.some((entry) => entry.id === req.agentId);
 	if (!directPeer && req.workerRuntime !== undefined) return null;
 	const layers = dispatchRouteLayers(req, settings);
-	const connectionIds = new Set(settings.connections.map((entry) => entry.id));
+	const statuses = new Map(providers.list().map((status) => [status.connection.id, status]));
 	let resolution = resolveRoute(agentRole(req.agentId, wants), {
 		layers,
 		unusable(target) {
 			const peerId = acpPeerIdFromConnection(target.connection);
 			if (peerId !== null) {
 				if (directPeer && peerId !== req.agentId) return `route targets '${peerId}', not '${req.agentId}'`;
-				return peerId && delegationAgentFor(settings, peerId) !== null
+				return peerId && delegationAgentFor(settings, peerId) !== undefined
 					? null
 					: `ACP delegation agent '${peerId}' not configured`;
 			}
 			if (directPeer) {
 				return target.connection === req.agentId ? null : `route targets '${target.connection}', not '${req.agentId}'`;
 			}
-			return connectionIds.has(target.connection) ? null : `connection '${target.connection}' not found`;
+			// A native target that cannot run must not head the chain, or a peer listed after it is never reached.
+			return settings.connections.some((entry) => entry.id === target.connection)
+				? connectionUsabilityProblem(statuses.get(target.connection))
+				: `connection '${target.connection}' not found`;
 		},
 	});
 	if (resolution.status === "routed" && resolution.order === "measured" && measured !== undefined) {
@@ -202,10 +207,11 @@ function acpDelegationRoute(
 export function withAcpDelegationRoute(
 	req: DispatchRequest,
 	settings: EffectiveSettings,
+	providers: Pick<ProvidersContract, "list">,
 	wants?: RoleWant,
 	measured?: MeasuredRouteContext,
 ): DispatchRequest {
-	const route = acpDelegationRoute(req, settings, wants, measured);
+	const route = acpDelegationRoute(req, settings, providers, wants, measured);
 	if (route === null) return req;
 	const { nativeRouteDropped, ...fields } = route;
 	if (nativeRouteDropped !== true) return { ...req, ...fields };

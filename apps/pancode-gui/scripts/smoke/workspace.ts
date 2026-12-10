@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import type { Locator, Route } from "playwright-core";
-import type { SettingsControls } from "../../contracts/settings-controls.js";
 import type { SmokeRun } from "./run.js";
 
 /** Opening a workspace, then the pages set against it: settings, the approval banner over its notice task, models and connections, usage, the hub, and system and interop. */
@@ -261,33 +260,6 @@ export async function workspaceSteps(run: SmokeRun) {
 	await step("models and connections", async () => {
 		// Adding a connection is the guided setup's job; it opens from Models and closes back there.
 		await navigate("Models");
-		const controlsPath = "**/api/settings/controls?*";
-		await page.route(controlsPath, async (route) => {
-			const response = await route.fetch();
-			const report = (await response.json()) as SettingsControls;
-			await route.fulfill({
-				json: {
-					...report,
-					controls: report.controls.map((control) =>
-						control.path === "chat.connection"
-							? { ...control, value: "fixture" }
-							: control.path === "chat.model"
-								? { ...control, access: "writable" }
-								: control,
-					),
-				},
-			});
-		});
-		await page.reload();
-		const catalogSelect = page.locator(".model-select select").first();
-		await catalogSelect.waitFor();
-		const modelId = await catalogSelect.getAttribute("id");
-		const modelField = page.locator(".model-select").filter({ has: page.locator(`[id="${modelId}"]`) });
-		await modelField.locator("select").selectOption({ label: "Advanced: unverified model id…" });
-		await modelField.getByRole("button", { name: "Choose from the list", exact: true }).click();
-		assert.equal(await modelField.locator("select").evaluate((element) => element === document.activeElement), true);
-		await page.unroute(controlsPath);
-		await page.reload();
 		await page
 			.locator("main")
 			.getByRole("link", { name: /^Add a connection/ })

@@ -1162,3 +1162,26 @@ test("run --agent coder --worktree carries the project flow policy into the work
 		`expected flow policy refusal in output, got exit=${result.code}, stdout=${result.stdout}, stderr=${result.stderr}`,
 	);
 });
+
+test("routes plan --apply keeps a routed main and its fallback chain", async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-routes-plan-keeps-main-");
+	writeFileSync(
+		settingsPath(),
+		[
+			"connections:",
+			"  - { id: a, runtime: ollama, url: http://127.0.0.1:9, defaultModel: m1 }",
+			"  - { id: b, runtime: ollama, url: http://127.0.0.1:10, defaultModel: m2 }",
+			"routes:",
+			"  main: [a/m1, b/m2]",
+			"",
+		].join("\n"),
+	);
+	const result = await runSourceCli(["routes", "plan", "--apply", "--json"], {
+		cwd: env.dir,
+		env: { ...process.env, NO_COLOR: "1" },
+	});
+	strictEqual(result.code, 0, result.stderr);
+	const applied: string[] = JSON.parse(result.stdout).applied;
+	ok(applied.length > 0 && !applied.includes("main"), result.stdout);
+	deepStrictEqual(readSettings().routes.main, ["a/m1", "b/m2"]);
+});

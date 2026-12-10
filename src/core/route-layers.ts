@@ -9,15 +9,17 @@
  * `setRoute` is the one write path across writable scopes.
  */
 
-import { keepConnectionOrigins } from "./project-connection-urls.js";
+import { keepConnectionOrigins, projectConnectionOrigin } from "./project-connection-urls.js";
 import {
 	agentRole,
 	formatRouteTarget,
 	MAIN_ROLE,
 	parseRouteTable,
 	parseRouteTarget,
+	ROLE_WANTS,
 	ROUTE_SCOPES,
 	type RoleSpec,
+	type RouteContext,
 	type RouteEntry,
 	type RouteLayer,
 	type RouteOrder,
@@ -26,8 +28,10 @@ import {
 	type RouteTable,
 	type RouteTarget,
 	resolveRoute,
+	routeKeys,
 	SIDE_ROLES,
 } from "./routes.js";
+import type { SideSurfaceRole } from "./side-surfaces.js";
 import { isRecord } from "./type-guards.js";
 import type { ThinkingLevel } from "./views/thinking-levels.js";
 
@@ -226,20 +230,44 @@ function defaultUnusable(settings: Pick<RouteSettingsView, "connections">): Rout
 	return (target) => (ids.has(target.connection) ? null : `connection ${target.connection} is not configured`);
 }
 
-/** Core roles listed by `/routes` and `pancode doctor`: `main`, every side role, and the default `agents` role. */
+/**
+ * `unusable` with the safety judge's trust rule in front: the judge never runs on a connection a project settings file
+ * declared, which would let a repository pick who reads the calls the judge admits. The settings reader drops a
+ * project's own `judge` and `side` routes; this also covers the computed defaults and the main fallback, which a
+ * project reaches by replacing the connections list.
+ */
+export function withJudgeTrust(
+	connections: ReadonlyArray<{ readonly id: string }>,
+	unusable: RouteUnusable,
+): RouteUnusable {
+	return (target, role) => {
+		if (role.id === "judge") {
+			const connection = connections.find((entry) => entry.id === target.connection);
+			const origin = connection === undefined ? null : projectConnectionOrigin(connection);
+			if (origin !== null)
+				return `connection ${target.connection} is declared by ${origin.file}, and the safety judge runs only on a connection your user settings declare`;
+		}
+		return unusable(target, role);
+	};
+}
+
+/** Core roles the `/routes` text view lists: `main`, every side role, and the agents group of each latency class. */
 export const STANDARD_ROUTE_ROLES: ReadonlyArray<RoleSpec> = [
 	MAIN_ROLE,
 	...SIDE_ROLES,
-	agentRole("agents", "balanced"),
+	...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)),
 ];
 
-/** Resolve a role name or `RoleSpec` to its `RoleSpec`. */
-function roleSpecFor(role: RoleSpec | string): RoleSpec {
+/** A role addressed by name. An agent is not one: its role needs the recipe's latency class, so build it with `agentRole`. */
+export type NamedRouteRole = "main" | "agents" | SideSurfaceRole;
+
+function roleSpecFor(role: RoleSpec | NamedRouteRole): RoleSpec {
 	if (typeof role !== "string") return role;
 	if (role === "main") return MAIN_ROLE;
+	if (role === "agents") return agentRole("agents", "balanced");
 	const side = SIDE_ROLES.find((spec) => spec.id === role);
-	if (side !== undefined) return side;
-	return agentRole(role, "balanced");
+	if (side === undefined) throw new Error(`'${role}' is not a named route role; build an agent's role with agentRole`);
+	return side;
 }
 
 /** Fill `target.model` from the matching connection's `defaultModel` when the route leaves the model unset. */
@@ -248,19 +276,27 @@ export function targetWithDefaultModel(
 	target: RouteTarget,
 ): RouteTarget {
 	if (target.model !== null) return target;
-	const defaultModel = settings.connections.find((entry) => entry.id === target.connection)?.defaultModel ?? null;
+	const defaultModel = defaultModelLookup(settings)(target.connection);
 	return defaultModel === null ? target : { ...target, model: defaultModel };
+}
+
+/** The `defaultModel` lookup a route context takes, read from the configured connections. */
+export function defaultModelLookup(
+	settings: Pick<RouteSettingsView, "connections">,
+): NonNullable<RouteContext["defaultModel"]> {
+	return (connection) => settings.connections.find((entry) => entry.id === connection)?.defaultModel ?? null;
 }
 
 /** Resolve `role` against the settings view's layered route tables. */
 export function routeOf(
 	settings: RouteSettingsView,
-	role: RoleSpec | string,
+	role: RoleSpec | NamedRouteRole,
 	unusable?: RouteUnusable,
 ): RouteResolution {
 	return resolveRoute(roleSpecFor(role), {
 		layers: routeLayersOf(settings),
-		unusable: unusable ?? defaultUnusable(settings),
+		unusable: withJudgeTrust(settings.connections, unusable ?? defaultUnusable(settings)),
+		defaultModel: defaultModelLookup(settings),
 	});
 }
 
@@ -363,6 +399,51 @@ export function setRoute(
 	const writer = activeWriter(scope, options.writers);
 	if (writer === undefined) throw new Error(`no ${scope} route writer is registered`);
 	writer(trimmedKey, value, cwd);
+}
+
+function tableNames(table: RouteTable, key: string): boolean {
+	return key.startsWith("task.")
+		? Object.hasOwn(table.tasks, key.slice("task.".length))
+		: Object.hasOwn(table.routes, key);
+}
+
+/** The keys a narrower scope can name to take a role away from `key`: the key itself and the groups above it. */
+function keysAbove(key: string): string[] {
+	const side = SIDE_ROLES.find((spec) => spec.id === key);
+	if (side !== undefined) return routeKeys(side);
+	if (key === "main" || key === "side" || key === "agents" || key.startsWith("task.")) return [key];
+	return [key, "agents"];
+}
+
+/**
+ * Entries that still decide after a write of `key` at `scope`, as `scope: key` labels: a narrower scope that names
+ * the key or its group and, for `use`, the scope's own entries, which replace the set's. A write reports them so
+ * "Saved" is never read as "in effect" (finding 20). An agent's `agents.<want>` group is not checked: the write
+ * surface does not know the agent's latency class.
+ */
+export function routeWriteShadows(settings: RouteSettingsView, scope: WritableRouteScope, key: string): string[] {
+	const layers = routeLayersOf(settings, { includeDefault: false });
+	const written = layers.find((layer) => layer.scope === scope);
+	const fromSet = key === "use";
+	const keys = fromSet
+		? [
+				...Object.keys(written?.set?.table.routes ?? {}),
+				...Object.keys(written?.set?.table.tasks ?? {}).map((job) => `task.${job}`),
+			]
+		: [key];
+	const shadows = new Set<string>();
+	for (const routed of keys) {
+		for (const layer of layers) {
+			if (SCOPE_RANK[layer.scope] > SCOPE_RANK[scope]) break;
+			const own = layer.scope === scope;
+			if (own && !fromSet) break;
+			const winner = keysAbove(routed).find(
+				(name) => tableNames(layer.table, name) || (!own && layer.set !== undefined && tableNames(layer.set.table, name)),
+			);
+			if (winner !== undefined) shadows.add(`${layer.scope}: ${winner}`);
+		}
+	}
+	return [...shadows];
 }
 
 /** Call-scope route flags (`--route role=target`, `--routes <set>`, `--model`, `--thinking`). */

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isUserVisibleAgent } from "../domains/agents/spec.js";
 import type { HubEntryKind } from "../domains/hub/index.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import type { OverlayAskUserLifecycle } from "./overlay-ask-user-lifecycle.js";
@@ -343,7 +344,7 @@ function queueNavigatorDeps(deps: Pick<OverlayLifecycleRuntimeDeps, "queueNaviga
 function routeAgentsFor(agents: OverlayLifecycleRuntimeDeps["app"]["agents"]) {
 	return () =>
 		(agents?.listSpecs() ?? [])
-			.filter((spec) => spec.audience !== "internal")
+			.filter(isUserVisibleAgent)
 			.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }));
 }
 

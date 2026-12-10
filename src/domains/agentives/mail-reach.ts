@@ -59,7 +59,8 @@ export function invertKin(kin: Kin): Kin {
 /**
  * The admission rule: why `from` may not do `op` to `to`, or null when it may. `target` is how `to` stands to `from`
  * (the sender's view of the receiver; a receiver passes `invertKin` of how the sender stands to it). When refused as
- * `unrelated`, `owner` (who created `to`) or `creator` (who created `from`) lets the reason name who to go through.
+ * `unrelated`, `owner` (who created `to`; null when the operator did) or `creator` (who created `from`) lets the reason
+ * name who to go through.
  */
 export function reachRefusal(
 	from: SessionAddress,
@@ -83,7 +84,9 @@ export function reachRefusal(
 				return `${to} is not in ${from}'s direct team (one hop only); instruct ${owner}, which owns ${to}`;
 			if (creator !== undefined && creator !== null && creator !== from && creator !== to)
 				return `${to} is not in ${from}'s direct team (one hop only); message your creator ${creator} instead`;
-			return `${to} is not in ${from}'s direct team (one hop only: a boss and its direct team); it is visible, not reachable`;
+			return `${to} is not in ${from}'s direct team (one hop only: a boss and its direct team); ${
+				owner === null ? `the operator started ${to} and acts on it from the rail` : "it is visible, not reachable"
+			}`;
 	}
 }
 
