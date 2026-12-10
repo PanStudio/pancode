@@ -268,6 +268,9 @@ importers:
       rollup:
         specifier: 4.63.6
         version: 4.63.6
+      transcribe-cpp:
+        specifier: 0.6.0
+        version: 0.6.0
       tree-sitter-wasms:
         specifier: 0.1.13
         version: 0.1.13
@@ -1310,6 +1313,33 @@ packages:
     peerDependenciesMeta:
       '@types/react':
         optional: true
+
+  '@transcribe-cpp/darwin-arm64-metal@0.6.0':
+    resolution: {integrity: sha512-T0hXEe/osxe6WVkWGEwyQbCvWy78rJrvEa+iKuvPldSvuWocBFb97kfs7BB+h888kSLovL+ElW/lKuC5UIm6Uw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@transcribe-cpp/darwin-x64-cpu@0.6.0':
+    resolution: {integrity: sha512-iv/oGJZbllafV7P9FI6q06WHlABl9Ut3B1q1+qGOLytaD6bQSdBqQTzxv0gDhsFxDh7PMh5+JL5pKPRH0tPM5w==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@transcribe-cpp/linux-arm64-cpu-vulkan@0.6.0':
+    resolution: {integrity: sha512-e5enhwuzJ9EdO9U/JrLCYunZ8cQm1065GCpI2g4LJ6zz7mSdTfSUegDpLlUX+ScKYUOtjNVT22boWkR8XOITdw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@transcribe-cpp/linux-x64-cpu-vulkan@0.6.0':
+    resolution: {integrity: sha512-e263U+LEvahKQS907B+/gKymIQf0Znl8VzkD2VpJlkzYCj1W6dIkzr7qZcoy/EmKgmEg2g0xqapTZ0OrudIbUA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0':
+    resolution: {integrity: sha512-G9em/adZI7z/vvYcU1253b3qe2QaXvbKC9qqJCrAtXMFAEtAY/PFRdA64jIkiMETWamQ69FDDjhf9bfb9fQ51g==}
+    cpu: [x64]
+    os: [win32]
 
   '@tsrs/darwin-arm64@0.24.0-ts7.1.0-beta':
     resolution: {integrity: sha512-GxGPRieCGIXevJgGlbne9pRqkfAN+VmBQvBHWWcF8rXLNX9yCxYo78/a7Auqjf723b4eFTlM5mgkclUit/Fu9w==}
@@ -2747,6 +2777,10 @@ packages:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
     engines: {node: '>=0.6'}
 
+  transcribe-cpp@0.6.0:
+    resolution: {integrity: sha512-tWm0W3i+Z6momq8xEV303TdD2tUCfg7OCeZBZ/C3X/8YmQVE7ncjYkwFtYNAuigrT7/uOQQp7NP5A76VKZn0HQ==}
+    engines: {node: '>=22'}
+
   tree-kill@1.2.2:
     resolution: {integrity: sha512-L0Orpi8qGpRG//Nd+H90vFB+3iHnue1zSSGmNOOCh1GLJ7rUKVwV2HvijphGQS2UmhUZewS9VgvxYIdgr+fG1A==}
     hasBin: true
@@ -3708,6 +3742,21 @@ snapshots:
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.3
+
+  '@transcribe-cpp/darwin-arm64-metal@0.6.0':
+    optional: true
+
+  '@transcribe-cpp/darwin-x64-cpu@0.6.0':
+    optional: true
+
+  '@transcribe-cpp/linux-arm64-cpu-vulkan@0.6.0':
+    optional: true
+
+  '@transcribe-cpp/linux-x64-cpu-vulkan@0.6.0':
+    optional: true
+
+  '@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0':
+    optional: true
 
   '@tsrs/darwin-arm64@0.24.0-ts7.1.0-beta':
     optional: true
@@ -5121,6 +5170,16 @@ snapshots:
       picomatch: 4.0.7
 
   toidentifier@1.0.1: {}
+
+  transcribe-cpp@0.6.0:
+    dependencies:
+      koffi: 3.3.8
+    optionalDependencies:
+      '@transcribe-cpp/darwin-arm64-metal': 0.6.0
+      '@transcribe-cpp/darwin-x64-cpu': 0.6.0
+      '@transcribe-cpp/linux-arm64-cpu-vulkan': 0.6.0
+      '@transcribe-cpp/linux-x64-cpu-vulkan': 0.6.0
+      '@transcribe-cpp/win32-x64-cpu-vulkan': 0.6.0
 
   tree-kill@1.2.2: {}
 

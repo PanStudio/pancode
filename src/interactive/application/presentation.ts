@@ -178,7 +178,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 		...(threadHeader ? { threadHeader: threadHeader.component, getThreadTitle: () => threadHeader.title() } : {}),
 		// Extension statuses reach the footer once, through the workspace surfaces' status facts, which
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
-		getShutdownArmed: () => scope.shutdownArmed,
+		// The same urgent slot carries a live microphone, which no tier or overlay may hide.
+		getShutdownArmed: () => scope.shutdownArmed || (scope.dictationStatus ?? false),
 		isAwaitingApproval: () => scope.overlayLifecycle?.getState() === "permission-confirm",
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
@@ -412,8 +413,13 @@ export function createAppPresentation(scope: ApplicationScope) {
 		chat: deps.chat,
 		...(deps.session ? { session: deps.session } : {}),
 		cards: () => scope.overlayLifecycle.permissionCards(),
+		questions: () => scope.overlayLifecycle.askUserQuestions(),
 		notice: (level, text) => appendNotice(level, text, busNoticeSink),
 		showTurn: (text, origin) => scope.showMachineTurn(text, origin),
+		dispatch: deps.dispatch,
+		...(deps.jobs ? { jobs: deps.jobs } : {}),
+		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
+		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
 	});
 
 	return {

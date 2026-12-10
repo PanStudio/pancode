@@ -79,10 +79,113 @@ export interface OverlayAskUserLifecycleDeps {
 	onRoundClosed?(roundId: number): void;
 }
 
+export interface AskUserOpenQuestion {
+	requestId: string;
+	questions: ReadonlyArray<{
+		question: string;
+		header?: string;
+		options?: ReadonlyArray<{ label: string; description?: string }>;
+		allowFreeText: boolean;
+		multiSelect?: boolean;
+	}>;
+}
+
+export interface AskUserClosedQuestion {
+	requestId: string;
+	status: "answered" | "cancelled" | "expired";
+	answeredBy?: string;
+}
+
+export type AskUserRemoteAnswerOutcome =
+	| { status: "resolved"; answers: ReadonlyArray<string> }
+	| { status: "stale" }
+	| { status: "refused"; detail: string };
+
+function notifyListeners<T>(listeners: ReadonlySet<(value: T) => void>, value: T): void {
+	for (const listener of listeners) {
+		try {
+			listener(value);
+		} catch {
+			// An observer of the interview never changes what happens to it.
+		}
+	}
+}
+
+function toOpenQuestion(requestId: string, questions: ReadonlyArray<AskUserQuestion>): AskUserOpenQuestion {
+	return {
+		requestId,
+		questions: questions.map((item) => {
+			const options = item.options?.length
+				? item.options.map((o) => ({
+						label: o.label,
+						...(o.description !== undefined ? { description: o.description } : {}),
+					}))
+				: undefined;
+			return {
+				question: item.question,
+				...(item.header !== undefined ? { header: item.header } : {}),
+				...(options !== undefined ? { options } : {}),
+				allowFreeText: options === undefined || item.fixedChoices !== true,
+				...(item.multi_select === true ? { multiSelect: true } : {}),
+			};
+		}),
+	};
+}
+
+function buildRemoteAnswers(
+	questions: ReadonlyArray<AskUserQuestion>,
+	answers: ReadonlyArray<{ options?: ReadonlyArray<string>; text?: string }>,
+): { ok: true; answers: AskUserAnswer[] } | { ok: false; detail: string } {
+	const fail = (detail: string) => ({ ok: false as const, detail });
+	if (answers.length !== questions.length)
+		return fail(`expected ${questions.length} answer${questions.length === 1 ? "" : "s"}, got ${answers.length}`);
+	const built: AskUserAnswer[] = [];
+	for (const [i, q] of questions.entries()) {
+		const entry = answers[i];
+		const label = `question ${i + 1}`;
+		const offered = (q.options ?? []).map((o) => o.label);
+		let labels: string[] | undefined;
+		if (entry?.options !== undefined) {
+			if (entry.options.length === 0) return fail(`${label}: options must be non-empty`);
+			if (offered.length === 0) return fail(`${label} has no offered options; send text`);
+			if (entry.options.length > 1 && q.multi_select !== true) return fail(`${label} accepts only one option`);
+			const missing = entry.options.find((o) => !offered.includes(o));
+			if (missing !== undefined) return fail(`${label}: ${JSON.stringify(missing)} is not among the offered options`);
+			if (new Set(entry.options).size !== entry.options.length) return fail(`${label} repeats an option`);
+			const picked = new Set(entry.options);
+			labels = offered.filter((o) => picked.delete(o));
+		}
+		const trimmed = entry?.text?.trim();
+		if (entry?.text !== undefined) {
+			if (!trimmed) return fail(`${label}: text must be non-empty`);
+			if (offered.length > 0 && q.fixedChoices === true)
+				return fail(`${label} does not allow free text; choose from its offered options`);
+		}
+		if (!labels?.length && !trimmed) return fail(`${label} needs options or text`);
+		built.push({
+			question: q.question,
+			answer: [...(labels ?? []), ...(trimmed ? [trimmed.replace(/\s*\n\s*/g, " ")] : [])].join("; "),
+			...(labels?.length ? { options: labels } : {}),
+			...(entry?.text !== undefined ? { value: entry.text } : {}),
+		});
+	}
+	return { ok: true, answers: built };
+}
+
 export interface OverlayAskUserLifecycle {
 	handler: AskUserHandler;
 	/** Harness-owned confirmations that must not become interview decisions. */
 	transientHandler: AskUserHandler;
+	/** The active model `ask_user` round waiting for an answer, or null. */
+	questionOnScreen(): AskUserOpenQuestion | null;
+	/** Answer the active model `ask_user` round all-or-nothing by id. First answer wins across TUI and attach. */
+	answerOnScreen(
+		requestId: string,
+		answers: ReadonlyArray<{ options?: ReadonlyArray<string>; text?: string }>,
+		by: { answeredBy: string },
+	): AskUserRemoteAnswerOutcome;
+	onQuestionOpened(listener: (view: AskUserOpenQuestion) => void): () => void;
+	onQuestionClosed(listener: (event: AskUserClosedQuestion) => void): () => void;
 	close(): void;
 	cancel(): void;
 	cancelPending(): boolean;
@@ -116,6 +219,21 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 	let noticedFor: HarnessHold | object | null = null;
 	let nextRoundId = 0;
 	let activeModelRoundId: number | null = null;
+	let activeQuestion: {
+		roundId: number;
+		requestId: string;
+		session: AskUserOverlaySession;
+		questions: ReadonlyArray<AskUserQuestion>;
+		view: AskUserOpenQuestion;
+	} | null = null;
+	const questionOpenedListeners = new Set<(view: AskUserOpenQuestion) => void>();
+	const questionClosedListeners = new Set<(event: AskUserClosedQuestion) => void>();
+	const closeActiveQuestion = (status: AskUserClosedQuestion["status"], answeredBy?: string): void => {
+		if (activeQuestion === null) return;
+		const requestId = activeQuestion.requestId;
+		activeQuestion = null;
+		notifyListeners(questionClosedListeners, { requestId, status, ...(answeredBy !== undefined ? { answeredBy } : {}) });
+	};
 	const openSession = deps.openAskUserOverlay ?? openAskUserOverlay;
 
 	const refresh = (): void => {
@@ -136,6 +254,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		const current = session;
 		session = null;
 		if (current) {
+			closeActiveQuestion("cancelled");
 			current.close();
 			if (deps.getOverlayHandle() === current) deps.setOverlayHandle(null);
 			deps.replaceInterruptedOverlay?.(current, null);
@@ -190,6 +309,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 			return;
 		}
 		cancelledForTurn = true;
+		closeActiveQuestion("cancelled", "operator");
 		session?.cancel();
 		closeSession();
 	};
@@ -352,18 +472,30 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 			activeModelRoundId = roundId;
 			deps.onRoundOpened?.(roundId, questions, "main");
 		}
+		const pending = activeSession.ask(
+			questions,
+			invokeOptions?.decisionPresentation,
+			Object.keys(round).length > 0 ? round : undefined,
+		);
+		// Only model-facing tool interviews surface to attached clients; local prompts and confirmations stay local.
+		if (recordAnswer && toolBacked && roundId !== null && questions.length > 0) {
+			const requestId = `q${roundId}`;
+			const view = toOpenQuestion(requestId, questions);
+			activeQuestion = { roundId, requestId, session: activeSession, questions, view };
+			notifyListeners(questionOpenedListeners, view);
+		}
 		let result: AskUserResult;
 		try {
-			result = await activeSession.ask(
-				questions,
-				invokeOptions?.decisionPresentation,
-				Object.keys(round).length > 0 ? round : undefined,
-			);
+			result = await pending;
 		} finally {
 			if (roundId !== null) {
 				if (activeModelRoundId === roundId) activeModelRoundId = null;
 				deps.onRoundClosed?.(roundId);
 			}
+		}
+		if (roundId !== null && activeQuestion?.roundId === roundId) {
+			const status = result.timedOut !== undefined ? "expired" : result.cancelled === true ? "cancelled" : "answered";
+			closeActiveQuestion(status, status !== "expired" && result.unavailable !== true ? "operator" : undefined);
 		}
 		if (result.timedOut !== undefined) {
 			const exposure = invokeOptions?.decisionPresentation?.tier === "outward" ? "outward" : "local";
@@ -390,10 +522,29 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 	const handler: AskUserHandler = (questions, invokeOptions) => ask(questions, invokeOptions, true);
 	const transientHandler: AskUserHandler = (questions, invokeOptions) => ask(questions, invokeOptions, false);
 
+	const answerOnScreen: OverlayAskUserLifecycle["answerOnScreen"] = (requestId, answers, by) => {
+		if (activeQuestion === null || activeQuestion.requestId !== requestId) return { status: "stale" };
+		const built = buildRemoteAnswers(activeQuestion.questions, answers);
+		if (!built.ok) return { status: "refused", detail: built.detail };
+		if (activeQuestion.session.answerRound?.(built.answers) !== true) return { status: "stale" };
+		closeActiveQuestion("answered", by.answeredBy);
+		return { status: "resolved", answers: built.answers.map((entry) => entry.answer) };
+	};
+
 	unregisterHandler = deps.registerHandler?.(handler) ?? null;
 	return {
 		handler,
 		transientHandler,
+		questionOnScreen: () => activeQuestion?.view ?? null,
+		answerOnScreen,
+		onQuestionOpened: (listener) => {
+			questionOpenedListeners.add(listener);
+			return () => questionOpenedListeners.delete(listener);
+		},
+		onQuestionClosed: (listener) => {
+			questionClosedListeners.add(listener);
+			return () => questionClosedListeners.delete(listener);
+		},
 		close,
 		cancel,
 		cancelPending: () => {
@@ -411,6 +562,9 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		},
 		dispose: () => {
 			clearDismissTimer();
+			closeActiveQuestion("cancelled");
+			questionOpenedListeners.clear();
+			questionClosedListeners.clear();
 			unregisterHandler?.();
 			unregisterHandler = null;
 			pendingCancel?.();

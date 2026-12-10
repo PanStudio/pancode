@@ -7,15 +7,21 @@
  * The client renders plain text, one event at a time, and needs no TUI. Lines
  * the person types are messages for the session (sent only by a pair client);
  * a line that starts with `:` is a client command: `:approve [id]`, `:deny
- * [id]`, `:quit`. With exactly one card open the id may be left out.
+ * [id]`, `:reply [id] <answer>`, `:brief`, `:ask <question>`, `:interrupt`,
+ * `:quit`. With exactly one card or question open the id may be left out. The
+ * host refuses what the role may not send.
  */
 
 import {
 	type AttachApprovalView,
 	type AttachBlock,
 	type AttachCommand,
+	type AttachQuestionAnswer,
+	type AttachQuestionItem,
+	type AttachQuestionView,
 	type AttachRole,
 	type AttachServerEvent,
+	attachRoleAllows,
 	looksLikeSlashCommand,
 } from "./protocol.js";
 
@@ -25,10 +31,12 @@ interface AttachClientView {
 	role: AttachRole | null;
 	/** Cards waiting for an answer, in the order the host opened them. */
 	approvals: Map<string, AttachApprovalView>;
+	/** Open `ask_user` rounds waiting for an answer, in the order the host opened them. */
+	questions: Map<string, AttachQuestionView>;
 }
 
 export function createAttachClientView(): AttachClientView {
-	return { clientId: null, sessionId: null, role: null, approvals: new Map() };
+	return { clientId: null, sessionId: null, role: null, approvals: new Map(), questions: new Map() };
 }
 
 /** Fold one event into the view. */
@@ -47,6 +55,12 @@ export function applyAttachEvent(view: AttachClientView, event: AttachServerEven
 			break;
 		case "approval.closed":
 			view.approvals.delete(event.requestId);
+			break;
+		case "question.open":
+			view.questions.set(event.request.requestId, event.request);
+			break;
+		case "question.closed":
+			view.questions.delete(event.requestId);
 			break;
 	}
 }
@@ -88,16 +102,30 @@ function approvalLines(request: AttachApprovalView): string[] {
 	];
 }
 
+function questionLines(request: AttachQuestionView): string[] {
+	const itemLines = (item: AttachQuestionItem, prefix: string): string[] => [
+		`${prefix}${item.header ? ` (${item.header})` : ""}${item.multiSelect ? " [multi-select]" : ""}: ${item.question}`,
+		...(item.options ?? []).map((o, i) => `  ${i + 1}. ${o.label}${o.description ? `: ${o.description}` : ""}`),
+		...(!item.allowFreeText ? ["  choose from the options above"] : []),
+	];
+	if (request.questions.length === 1 && request.questions[0] !== undefined)
+		return itemLines(request.questions[0], `? question ${request.requestId}`);
+	return [
+		`? question ${request.requestId} (${request.questions.length} questions)`,
+		...request.questions.flatMap((item, i) => itemLines(item, `  Q${i + 1}`)),
+	];
+}
+
 /** The lines one event prints. `view` is the state after the event was applied. */
 export function renderAttachEvent(event: AttachServerEvent, view: AttachClientView): string[] {
 	switch (event.type) {
 		case "hello": {
 			const hint =
 				event.role === "observer"
-					? "watching; :quit leaves"
+					? "watching; :brief for a status; :quit leaves"
 					: event.role === "approver"
-						? ":approve / :deny answer a card; :quit leaves"
-						: "type to message the session; :approve / :deny answer a card; :quit leaves";
+						? ":approve / :deny answer a card; :reply answers a question; :brief, :ask <question>; :quit leaves"
+						: "type to message the session; :approve / :deny answer a card; :reply answers a question; :brief, :ask, :interrupt; :quit leaves";
 			return [`attached to session ${event.sessionId ?? "(none yet)"} as ${event.clientId}, ${event.role}: ${hint}`];
 		}
 		case "role":
@@ -126,11 +154,32 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 			return [
 				`! approval ${event.requestId} ${event.status}${event.decidedBy !== undefined ? ` by ${event.decidedBy}` : ""}`,
 			];
+		case "question.open": {
+			const hint = event.request.questions.length > 1 ? "<answer 1> | <answer 2>" : "<choice or text>";
+			return [
+				...questionLines(event.request),
+				...(view.role !== null && attachRoleAllows(view.role, "reply")
+					? [`  answer with :reply ${event.request.requestId} ${hint}`]
+					: []),
+			];
+		}
+		case "question.closed":
+			return [`? question ${event.requestId} ${event.status}${event.answeredBy ? ` by ${event.answeredBy}` : ""}`];
 		case "ok":
 			return [
 				event.command === "say"
 					? `sent (${event.detail})`
 					: `${event.detail} ${event.requestId !== undefined ? `request ${event.requestId}` : ""}`.trim(),
+			];
+		case "answer":
+			return "text" in event
+				? [`answer${event.status === "aborted" ? " (stopped)" : ""}:`, ...indent(event.text)]
+				: [`ask ${event.status}: ${event.reason}`];
+		case "brief":
+			return [`brief: ${event.text}`];
+		case "event":
+			return [
+				`${event.kind}: ${String(event.payload.agentId ?? event.payload.jobId ?? "")} ${String(event.payload.outcome ?? event.payload.state ?? "")}`.trimEnd(),
 			];
 		case "error":
 			return [`error ${event.code}${event.command !== undefined ? ` (${event.command})` : ""}: ${event.message}`];
@@ -140,6 +189,50 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 }
 
 type AttachInput = { command: AttachCommand } | { quit: true } | { problem: string } | { nothing: true };
+
+function matchOption(token: string, item: AttachQuestionItem | undefined): string | null {
+	const options = item?.options;
+	if (!options?.length) return null;
+	const exact =
+		(/^[1-9]\d*$/u.test(token) ? options[Number(token) - 1] : undefined) ?? options.find((o) => o.label === token);
+	if (exact) return exact.label;
+	const folded = options.filter((o) => o.label.trim().toLowerCase() === token.toLowerCase());
+	return folded.length === 1 ? (folded[0]?.label ?? null) : null;
+}
+
+function toQuestionAnswer(part: string, item: AttachQuestionItem | undefined): AttachQuestionAnswer {
+	if (item?.multiSelect && item.options?.length) {
+		const matched = part
+			.split(",")
+			.map((t) => t.trim())
+			.filter(Boolean)
+			.map((t) => matchOption(t, item));
+		if (matched.length > 0 && matched.every((label): label is string => label !== null)) return { options: matched };
+	}
+	const single = matchOption(part, item);
+	return single !== null ? { options: [single] } : { text: part };
+}
+
+function replyCommand(body: string, view: AttachClientView): AttachInput {
+	if (view.role === null || !attachRoleAllows(view.role, "reply"))
+		return { problem: `${view.role ?? "a client not yet attached"} cannot reply` };
+	const [, first = "", rawTail = ""] = /^(\S+)(?:\s+([\s\S]*))?$/u.exec(body) ?? [];
+	const tail = rawTail.trim();
+	if (!first) return { problem: ":reply takes an answer (or <requestId> <answer>)" };
+	const explicit = view.questions.has(first) || (view.questions.size === 0 && tail.length > 0);
+	const requestId = explicit ? first : view.questions.size === 1 ? [...view.questions.keys()][0] : undefined;
+	if (requestId === undefined)
+		return {
+			problem:
+				view.questions.size === 0 ? "no question is open" : `${view.questions.size} questions are open; name one by id`,
+		};
+	const answerBody = explicit ? tail : body;
+	if (!answerBody) return { problem: ":reply takes an answer" };
+	const questions = view.questions.get(requestId)?.questions;
+	const parts = questions && questions.length > 1 ? answerBody.split("|").map((p) => p.trim()) : [answerBody];
+	if (parts.some((p) => !p)) return { problem: "every question in the round needs an answer" };
+	return { command: { type: "reply", requestId, answers: parts.map((p, i) => toQuestionAnswer(p, questions?.[i])) } };
+}
 
 /** What one typed line means for this client. Nothing a client may not send is turned into a command. */
 export function attachInputCommand(line: string, view: AttachClientView): AttachInput {
@@ -151,9 +244,27 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 		if (looksLikeSlashCommand(text)) return { problem: "slash commands stay with the host operator; send plain text" };
 		return { command: { type: "say", text } };
 	}
-	const [verb = "", id, ...rest] = text.slice(1).trim().split(/\s+/u);
+	const trimmed = text.slice(1).trim();
+	const [verb = "", id, ...rest] = trimmed.split(/\s+/u);
 	if (verb === "quit" || verb === "q") return { quit: true };
-	if (verb !== "approve" && verb !== "deny") return { problem: "client commands are :approve [id], :deny [id], :quit" };
+	if (verb === "brief" || verb === "interrupt") {
+		if (id !== undefined) return { problem: `:${verb} takes no arguments` };
+		if (view.role === null || !attachRoleAllows(view.role, verb))
+			return { problem: `${view.role ?? "a client not yet attached"} cannot ${verb}` };
+		return { command: { type: verb } };
+	}
+	if (verb === "ask") {
+		if (view.role === null || !attachRoleAllows(view.role, "ask"))
+			return { problem: `${view.role ?? "a client not yet attached"} cannot ask` };
+		const question = trimmed.slice(verb.length).trim();
+		return question.length > 0 ? { command: { type: "ask", question } } : { problem: ":ask takes a question" };
+	}
+	if (verb === "reply") return replyCommand(trimmed.slice(verb.length).trim(), view);
+	if (verb !== "approve" && verb !== "deny")
+		return {
+			problem:
+				"client commands are :approve [id], :deny [id], :reply [id] <answer>, :brief, :ask <question>, :interrupt, :quit",
+		};
 	if (rest.length > 0) return { problem: `:${verb} takes one request id` };
 	if (view.role !== "approver" && view.role !== "pair")
 		return { problem: `${view.role ?? "a client not yet attached"} cannot answer a card` };

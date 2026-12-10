@@ -38,6 +38,7 @@ export interface PancodeAppKeybindings {
 	"pancode.model.cycleBackward": true;
 	"pancode.editor.external": true;
 	"pancode.editor.clear": true;
+	"pancode.dictation.toggle": true;
 	"pancode.command.copy": true;
 	"pancode.message.interrupt": true;
 	"pancode.message.dequeue": true;
@@ -259,6 +260,15 @@ export const PANCODE_APP_KEYBINDINGS = {
 		defaultKeys: "ctrl+x",
 		label: "Clear draft",
 		description: "Clear the whole draft; undo (Ctrl+_) brings it back",
+		scope: "composer",
+		kind: "edit",
+		repeat: false,
+	},
+	"pancode.dictation.toggle": {
+		// Core, not an extension key: pi-tui reads legacy Ctrl+Space as NUL, and extensions bind only Alt+<letter>.
+		defaultKeys: "ctrl+space",
+		label: "Dictate",
+		description: "Dictate into the draft: tap to start and again to stop, or hold while speaking",
 		scope: "composer",
 		kind: "edit",
 		repeat: false,

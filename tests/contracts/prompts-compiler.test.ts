@@ -40,6 +40,11 @@ import {
 } from "../../src/domains/prompts/compiler.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
+import {
+	voiceRegisterForOrigin,
+	withVoiceRegister,
+	withVoiceRegisterForOrigin,
+} from "../../src/domains/prompts/index.js";
 import { guidanceForDocs, guidanceForSettings } from "../../src/domains/prompts/runtime-guidance.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
@@ -2404,5 +2409,22 @@ describe("prompt tier inputs", () => {
 			compiled.systemPrompt.includes("Routes: main user, side default, agents default, reviewer session."),
 			compiled.systemPrompt,
 		);
+	});
+});
+
+describe("voice register selection by origin", () => {
+	it("selects identity.voice-register only for panvoice attach origins and never double-frames", () => {
+		const body = voiceRegisterForOrigin("attach pair c1 (panvoice)");
+		ok(body.includes("Voice register (this reply only)") && body.includes("Want the details?"), body);
+		strictEqual(voiceRegisterForOrigin("attach approver c2 (panvoice)"), body);
+		for (const other of [undefined, "", "attach pair c1", "attach pair c1 (laptop)", "peer pane (panvoice)"]) {
+			strictEqual(voiceRegisterForOrigin(other), "", `unexpected selection for ${String(other)}`);
+			strictEqual(withVoiceRegisterForOrigin("status?", other), "status?", `unexpected framing for ${String(other)}`);
+		}
+		const framed = withVoiceRegisterForOrigin("status?", "attach pair c1 (panvoice)");
+		ok(framed.startsWith("<system-reminder>\n") && framed.endsWith("\n\nstatus?"), framed);
+		strictEqual(voiceRegisterForOrigin("attach pair c1 (panvoice)", framed), "");
+		strictEqual(withVoiceRegister(framed), framed, "withVoiceRegister must be idempotent");
+		strictEqual(withVoiceRegisterForOrigin(framed, "attach pair c1 (panvoice)"), framed);
 	});
 });
