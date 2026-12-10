@@ -39,7 +39,21 @@ const PHASE: Readonly<Record<string, string>> = {
 	compacting: "I'm compacting my context.",
 	cancelling: "I'm stopping.",
 };
+const PHASE_TIMED: Readonly<Record<string, string>> = {
+	idle: "I've been idle for",
+	ended: "I've been idle for",
+	tool_blocked: "I've been waiting on you for",
+};
+const LAST_TURN_VERB: Readonly<Record<string, string>> = {
+	error: "failed",
+	no_answer: "failed",
+	cancelled: "was cancelled",
+	aborted: "was cancelled",
+	generation_guard: "was cancelled",
+};
 const SPOKEN_MAX = 80;
+
+const unit = (n: number, name: string): string => `${n} ${name}${n === 1 ? "" : "s"}`;
 
 /** Strip markup, shorten paths to their last segment, and collapse whitespace. */
 function flattenSpoken(text: string): string {
@@ -56,65 +70,34 @@ function said(text: string): string {
 	return flat.length <= SPOKEN_MAX ? flat : `${flat.slice(0, SPOKEN_MAX - 1).trimEnd()}…`;
 }
 
-/** The first sentence of an assistant reply, cleaned through the same spoken form as `said()`. */
+/** First sentence of an assistant reply, cleaned through `said()`. */
 function firstSentence(text: string): string {
 	for (const paragraph of text.split(/\r?\n\s*\r?\n/u)) {
 		const flat = flattenSpoken(paragraph);
-		if (flat.length === 0) continue;
-		const match = /^(.+?[.!?])(?:\s|$)/u.exec(flat);
-		const sentence = match?.[1] ?? flat;
-		return sentence.length <= SPOKEN_MAX ? sentence : `${sentence.slice(0, SPOKEN_MAX - 1).trimEnd()}…`;
+		if (flat.length > 0) return said(/^(.+?[.!?])(?:\s|$)/u.exec(flat)?.[1] ?? flat);
 	}
 	return "";
 }
 
 function spokenDuration(ms: number | null | undefined): string | null {
-	if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return null;
-	const seconds = Math.floor(ms / 1_000);
-	if (seconds < 1) return "less than a second";
-	if (seconds < 60) return seconds === 1 ? "1 second" : `${seconds} seconds`;
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return minutes === 1 ? "1 minute" : `${minutes} minutes`;
-	const hours = Math.floor(minutes / 60);
-	const remMinutes = minutes % 60;
-	const hourPart = hours === 1 ? "1 hour" : `${hours} hours`;
-	return remMinutes === 0 ? hourPart : `${hourPart} and ${remMinutes === 1 ? "1 minute" : `${remMinutes} minutes`}`;
+	if (ms == null || !Number.isFinite(ms) || ms < 0) return null;
+	const secs = Math.floor(ms / 1_000);
+	if (secs < 1) return "less than a second";
+	if (secs < 60) return unit(secs, "second");
+	const mins = Math.floor(secs / 60);
+	if (mins < 60) return unit(mins, "minute");
+	const hours = unit(Math.floor(mins / 60), "hour");
+	return mins % 60 === 0 ? hours : `${hours} and ${unit(mins % 60, "minute")}`;
 }
 
 function phaseSentence(phase: string, durationMs: number | null | undefined): string {
+	const known = Object.hasOwn(PHASE, phase) ? PHASE[phase] : undefined;
 	const duration = spokenDuration(durationMs);
-	if (duration === null) return PHASE[phase] ?? "I'm working.";
-	switch (phase) {
-		case "idle":
-		case "ended":
-			return `I've been idle for ${duration}.`;
-		case "tool_blocked":
-			return `I've been waiting on you for ${duration}.`;
-		case "stuck":
-			return `I look stuck after running for ${duration}.`;
-		case "retrying":
-			return `I'm retrying a model request after running for ${duration}.`;
-		case "compacting":
-			return `I'm compacting my context after running for ${duration}.`;
-		case "cancelling":
-			return `I'm stopping after running for ${duration}.`;
-		default:
-			return `I've been working for ${duration}.`;
-	}
-}
-
-function lastTurnOutcome(stopReason: string): "finished" | "failed" | "cancelled" {
-	switch (stopReason) {
-		case "error":
-		case "no_answer":
-			return "failed";
-		case "cancelled":
-		case "aborted":
-		case "generation_guard":
-			return "cancelled";
-		default:
-			return "finished";
-	}
+	if (duration === null) return known ?? "I'm working.";
+	if (Object.hasOwn(PHASE_TIMED, phase)) return `${PHASE_TIMED[phase]} ${duration}.`;
+	return known !== undefined
+		? `${known.slice(0, -1)} after running for ${duration}.`
+		: `I've been working for ${duration}.`;
 }
 
 const count = (n: number, one: string, many: string): string => (n === 1 ? `One ${one}` : `${n} ${many}`);
@@ -134,13 +117,12 @@ export function composeAttachBrief(facts: AttachBriefFacts): string {
 				: `I have ${total} questions for you, starting with: ${said(firstQuestion.question)}`,
 		);
 	}
-	if (facts.lastTurn !== null && facts.lastTurn !== undefined) {
-		const outcome = lastTurnOutcome(facts.lastTurn.stopReason);
-		const tools = Math.max(0, Math.floor(facts.lastTurn.toolCount));
-		const verb = outcome === "cancelled" ? "was cancelled" : outcome;
-		const toolPhrase =
-			tools === 0 ? "with no tool calls" : tools === 1 ? "after 1 tool call" : `after ${tools} tool calls`;
-		lines.push(`The last turn ${verb} ${toolPhrase}.`);
+	if (facts.lastTurn != null) {
+		const verb = Object.hasOwn(LAST_TURN_VERB, facts.lastTurn.stopReason)
+			? LAST_TURN_VERB[facts.lastTurn.stopReason]
+			: "finished";
+		const tools = Number.isFinite(facts.lastTurn.toolCount) ? Math.max(0, Math.floor(facts.lastTurn.toolCount)) : 0;
+		lines.push(`The last turn ${verb} ${tools === 0 ? "with no tool calls" : `after ${unit(tools, "tool call")}`}.`);
 		const reply = facts.lastTurn.lastResponse ? firstSentence(facts.lastTurn.lastResponse) : "";
 		if (reply.length > 0) lines.push(`Last reply: ${reply}${/[.!?…]$/u.test(reply) ? "" : "."}`);
 	}

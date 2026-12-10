@@ -420,7 +420,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
 		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
-		getLastTurnSummary: () => presentation.harnessFacts.snapshot().activity.lastTurn,
+		getLastTurnSummary: () => presentation.harnessFacts.settlements().lastTurn,
 	});
 
 	return {

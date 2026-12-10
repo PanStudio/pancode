@@ -3310,9 +3310,10 @@ test("attach v2 forwards ask_user rounds with hello replay, validation refusals,
 
 test("composeAttachBrief formats duration, last turn outcome, tool count, and cleaned first sentence", () => {
 	const base = { plan: null, operatorTasks: [], workers: [], jobs: [], approval: null };
+	const brief = (overrides: Omit<Parameters<typeof composeAttachBrief>[0], keyof typeof base>) =>
+		composeAttachBrief({ ...base, ...overrides });
 	strictEqual(
-		composeAttachBrief({
-			...base,
+		brief({
 			phase: "idle",
 			phaseDurationMs: 125_000,
 			lastTurn: {
@@ -3324,34 +3325,19 @@ test("composeAttachBrief formats duration, last turn outcome, tool count, and cl
 		"I've been idle for 2 minutes. The last turn finished after 3 tool calls. Last reply: I updated session.ts to expose attachAvailable.",
 	);
 	strictEqual(
-		composeAttachBrief({
-			...base,
+		brief({
 			phase: "thinking",
 			phaseDurationMs: 18_000,
-			lastTurn: {
-				stopReason: "stop",
-				toolCount: 1,
-				lastResponse: `**Done** with ${"a".repeat(90)}`,
-			},
+			lastTurn: { stopReason: "stop", toolCount: 1, lastResponse: `**Done** with ${"a".repeat(90)}` },
 		}),
 		`I've been working for 18 seconds. The last turn finished after 1 tool call. Last reply: Done with ${"a".repeat(69)}…`,
 	);
 	strictEqual(
-		composeAttachBrief({
-			...base,
-			phase: "idle",
-			phaseDurationMs: 400,
-			lastTurn: { stopReason: "error", toolCount: 0, lastResponse: null },
-		}),
+		brief({ phase: "idle", phaseDurationMs: 400, lastTurn: { stopReason: "error", toolCount: 0, lastResponse: null } }),
 		"I've been idle for less than a second. The last turn failed with no tool calls.",
 	);
 	strictEqual(
-		composeAttachBrief({
-			...base,
-			phase: "idle",
-			phaseDurationMs: 60_000,
-			lastTurn: { stopReason: "aborted", toolCount: 2 },
-		}),
+		brief({ phase: "idle", phaseDurationMs: 60_000, lastTurn: { stopReason: "aborted", toolCount: 2 } }),
 		"I've been idle for 1 minute. The last turn was cancelled after 2 tool calls.",
 	);
 });
@@ -3359,6 +3345,7 @@ test("composeAttachBrief formats duration, last turn outcome, tool count, and cl
 test("createAttachController passes thinkingLevel off on v2 ask and scopes brief reply to the last completed turn", async () => {
 	const bus = createTelemetryHub();
 	const clock = 1_700_000_000_000;
+	const isoAgo = (ms: number) => new Date(clock - ms).toISOString();
 	let streaming = false;
 	let lastSummary: Pick<TurnSummary, "stopReason" | "toolCount"> | null = null;
 	let entries: SessionEntry[] = [];
@@ -3389,11 +3376,7 @@ test("createAttachController passes thinkingLevel off on v2 ask and scopes brief
 			readEntries: () => entries,
 			leafId: () => entries.at(-1)?.turnId ?? null,
 			current: () =>
-				({
-					id: "s-ctrl",
-					cwd: process.cwd(),
-					createdAt: new Date(clock - 600_000).toISOString(),
-				}) as ReturnType<SessionContract["current"]>,
+				({ id: "s-ctrl", cwd: process.cwd(), createdAt: isoAgo(600_000) }) as ReturnType<SessionContract["current"]>,
 		},
 		cards: () => ({ cardOnScreen: () => null, answerOnScreen: () => false, onCardShown: () => () => {} }),
 		notice: () => {},
@@ -3402,6 +3385,15 @@ test("createAttachController passes thinkingLevel off on v2 ask and scopes brief
 		now: () => clock,
 		transport,
 	});
+	const emitStatus = (phase: string, prevPhase: string, agoMs: number, elapsedFromStart: number) =>
+		bus.emit("agent.status_changed", {
+			runId: "s-ctrl",
+			phase: phase as "idle",
+			prevPhase: prevPhase as "idle",
+			at: clock - agoMs,
+			elapsedFromStart,
+			watchdogTier: 0,
+		});
 	try {
 		await controller.admit("pair");
 		ok(acceptConnection !== null);
@@ -3424,7 +3416,7 @@ test("createAttachController passes thinkingLevel off on v2 ask and scopes brief
 				kind: "message",
 				turnId: "t1",
 				parentTurnId: null,
-				timestamp: new Date(clock - 140_000).toISOString(),
+				timestamp: isoAgo(140_000),
 				role: "user",
 				payload: "Update session list",
 			},
@@ -3432,37 +3424,22 @@ test("createAttachController passes thinkingLevel off on v2 ask and scopes brief
 				kind: "message",
 				turnId: "t2",
 				parentTurnId: "t1",
-				timestamp: new Date(clock - 125_000).toISOString(),
+				timestamp: isoAgo(125_000),
 				role: "assistant",
 				payload: { content: [{ type: "text", text: "Updated `src/cli/session.ts`. Done." }], stopReason: "stop" },
 			},
 		];
-		bus.emit("agent.status_changed", {
-			runId: "s-ctrl",
-			phase: "thinking",
-			prevPhase: "idle",
-			at: clock - 140_000,
-			elapsedFromStart: 0,
-			watchdogTier: 0,
-		});
-		bus.emit("agent.status_changed", {
-			runId: "s-ctrl",
-			phase: "ended",
-			prevPhase: "thinking",
-			at: clock - 125_000,
-			elapsedFromStart: 15_000,
-			watchdogTier: 0,
-		});
-		// Settling from ended to idle 5s later must keep the turn-end idle start time.
-		bus.emit("agent.status_changed", {
-			runId: "s-ctrl",
-			phase: "idle",
-			prevPhase: "ended",
-			at: clock - 120_000,
-			elapsedFromStart: 0,
-			watchdogTier: 0,
-		});
 		lastSummary = { stopReason: "stop", toolCount: 2 };
+		// Before any status change (e.g. right after /resume), idle duration falls back to the leaf timestamp.
+		strictEqual(
+			askBrief(),
+			"I've been idle for 2 minutes. The last turn finished after 2 tool calls. Last reply: Updated session.ts.",
+		);
+
+		emitStatus("thinking", "idle", 140_000, 0);
+		emitStatus("ended", "thinking", 125_000, 15_000);
+		// Settling from ended to idle 5s later must keep the turn-end idle start time.
+		emitStatus("idle", "ended", 120_000, 0);
 		strictEqual(
 			askBrief(),
 			"I've been idle for 2 minutes. The last turn finished after 2 tool calls. Last reply: Updated session.ts.",
@@ -3471,37 +3448,16 @@ test("createAttachController passes thinkingLevel off on v2 ask and scopes brief
 		streaming = true;
 		entries = [
 			...entries,
-			{
-				kind: "message",
-				turnId: "t3",
-				parentTurnId: "t2",
-				timestamp: new Date(clock - 14_000).toISOString(),
-				role: "user",
-				payload: "Next step",
-			},
+			{ kind: "message", turnId: "t3", parentTurnId: "t2", timestamp: isoAgo(14_000), role: "user", payload: "Next step" },
 		];
-		bus.emit("agent.status_changed", {
-			runId: "s-ctrl",
-			phase: "writing",
-			prevPhase: "idle",
-			at: clock - 4_000,
-			elapsedFromStart: 10_000,
-			watchdogTier: 0,
-		});
+		emitStatus("writing", "idle", 4_000, 10_000);
 		strictEqual(
 			askBrief(),
 			"I've been working for 14 seconds. The last turn finished after 2 tool calls. Last reply: Updated session.ts.",
 		);
 
 		streaming = false;
-		bus.emit("agent.status_changed", {
-			runId: "s-ctrl",
-			phase: "ended",
-			prevPhase: "writing",
-			at: clock - 9_000,
-			elapsedFromStart: 5_000,
-			watchdogTier: 0,
-		});
+		emitStatus("ended", "writing", 9_000, 5_000);
 		lastSummary = { stopReason: "error", toolCount: 1 };
 		const failedBrief = askBrief();
 		strictEqual(failedBrief, "I've been idle for 9 seconds. The last turn failed after 1 tool call.");
@@ -3522,22 +3478,25 @@ test("session list --json and session inspect --json agree on attachAvailable wi
 	const liveDir = path.join(pancodeStateDir(), "live");
 	mkdirSync(liveDir, { recursive: true });
 	const nowIso = new Date().toISOString();
-	const record = (id: string) => ({
-		schema: 1,
-		id,
-		cwd: process.cwd(),
-		cwdHash: "deadbeef",
-		host: hostname(),
-		pid: process.pid,
-		birth: null,
-		startedAt: nowIso,
-		at: nowIso,
-		surface: "tui",
-		version: "0.9.9-rc.1",
-		user: "tester",
-	});
-	writeFileSync(path.join(liveDir, "sess-open.json"), JSON.stringify(record("sess-open")));
-	writeFileSync(path.join(liveDir, "sess-closed.json"), JSON.stringify(record("sess-closed")));
+	for (const id of ["sess-open", "sess-closed"]) {
+		writeFileSync(
+			path.join(liveDir, `${id}.json`),
+			JSON.stringify({
+				schema: 1,
+				id,
+				cwd: process.cwd(),
+				cwdHash: "deadbeef",
+				host: hostname(),
+				pid: process.pid,
+				birth: null,
+				startedAt: nowIso,
+				at: nowIso,
+				surface: "tui",
+				version: "0.9.9-rc.1",
+				user: "tester",
+			}),
+		);
+	}
 	writeFileSync(path.join(liveDir, "sess-open.attach.sock"), "");
 	const capture = async (args: ReadonlyArray<string>): Promise<Record<string, unknown>> => {
 		const chunks: string[] = [];
@@ -3547,8 +3506,7 @@ test("session list --json and session inspect --json agree on attachAvailable wi
 			return true;
 		}) as typeof process.stdout.write;
 		try {
-			const code = await runSessionCommand(args);
-			strictEqual(code, 0);
+			strictEqual(await runSessionCommand(args), 0);
 		} finally {
 			process.stdout.write = originalWrite;
 		}
@@ -3559,22 +3517,18 @@ test("session list --json and session inspect --json agree on attachAvailable wi
 			sessions: Array<{ id: string; attachAvailable: boolean } & Record<string, unknown>>;
 		};
 		const byId = new Map(listed.sessions.map((entry) => [entry.id, entry]));
-		const openRow = byId.get("sess-open");
-		const closedRow = byId.get("sess-closed");
-		ok(openRow !== undefined && closedRow !== undefined);
-		strictEqual(openRow.attachAvailable, true);
-		strictEqual(closedRow.attachAvailable, false);
-		strictEqual("ceiling" in openRow, false);
-		strictEqual("attachCeiling" in openRow, false);
-
-		const inspectedOpen = (await capture(["inspect", "sess-open", "--json"])) as {
-			session: { attachAvailable: boolean };
-		};
-		const inspectedClosed = (await capture(["inspect", "sess-closed", "--json"])) as {
-			session: { attachAvailable: boolean };
-		};
-		strictEqual(inspectedOpen.session.attachAvailable, openRow.attachAvailable);
-		strictEqual(inspectedClosed.session.attachAvailable, closedRow.attachAvailable);
+		for (const [id, expected] of [
+			["sess-open", true],
+			["sess-closed", false],
+		] as const) {
+			const row = byId.get(id);
+			ok(row !== undefined);
+			strictEqual(row.attachAvailable, expected);
+			strictEqual("ceiling" in row, false);
+			strictEqual("attachCeiling" in row, false);
+			const inspected = (await capture(["inspect", id, "--json"])) as { session: { attachAvailable: boolean } };
+			strictEqual(inspected.session.attachAvailable, row.attachAvailable);
+		}
 	} finally {
 		isolated.restore();
 	}
