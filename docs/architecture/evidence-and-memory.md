@@ -355,17 +355,20 @@ pancode memory propose --from-claim <claim-id-prefix>
 pancode memory promote --from-handoff <path> [--entry <id>...] --scope <scope> [scope options]
 pancode memory approve <memoryId>
 pancode memory reject <memoryId>
-pancode memory prune --stale
-pancode memory consolidate [--json]
+pancode memory forget <id...> [--purge] [--after <duration>] [--into "<text>"] [--reason <text>] [--json]
+pancode memory undo [<decisionId>] [--json]
+pancode memory log [--json]
+pancode memory consolidate [--distill] [--json]
 ```
 
-Memory records live in:
+Memory records and lifecycle decisions live in:
 
 ```text
 <dataDir>/memory/records.json
+<dataDir>/memory/decisions.jsonl
 ```
 
-The store is a JSON object `{ "version": 2, "records": [...] }` (`MEMORY_VERSION`), capped at `500` records and sorted by scope, key, creation time, and id for stable writes. A write that would pass the cap first evicts unpromoted notes, those that cite no `command:` or `source:` evidence before the others and then the one observed longest ago first; approved and operator-rejected records are never evicted, and the write fails with `memory store limit reached (500); run pancode memory prune --stale` only when too few proposals can go. The store is written with mode 0600. A store whose envelope fails validation, or that holds any version other than 2, makes every memory command and the prompt reader fail with `memory store invalid`, listing each issue path. A store a newer version wrote fails with `memory store version <n> is newer than this build supports (2)`. `pancode doctor` names a version 2 store that holds records or envelope fields this build does not read as a `memory store` warning, and `pancode doctor --fix` rewrites it, keeping the records this build reads and dropping the rest; a store of another version or an unparseable one is never touched. A single invalid record is skipped instead: the rest of the store keeps working, one notice per process names the count, and the next store write drops the record.
+The store is a JSON object `{ "version": 2, "records": [...] }` (`MEMORY_VERSION`), capped at `500` records and sorted by scope, key, creation time, and id for stable writes. A write that would pass the cap first evicts unpromoted notes, those that cite no `command:` or `source:` evidence before the others and then the one observed longest ago first; approved and operator-rejected records are never evicted, and the write fails with `memory store limit reached (500); run pancode memory consolidate` only when too few proposals can go. The store is written with mode 0600. A store whose envelope fails validation, or that holds any version other than 2, makes every memory command and the prompt reader fail with `memory store invalid`, listing each issue path. A store a newer version wrote fails with `memory store version <n> is newer than this build supports (2)`. `pancode doctor` names a version 2 store that holds records or envelope fields this build does not read as a `memory store` warning, and `pancode doctor --fix` rewrites it, keeping the records this build reads and dropping the rest; a store of another version or an unparseable one is never touched. A single invalid record is skipped instead: the rest of the store keeps working, one notice per process names the count, and the next store write drops the record.
 
 | Command | Behavior |
 | --- | --- |
@@ -374,8 +377,10 @@ The store is a JSON object `{ "version": 2, "records": [...] }` (`MEMORY_VERSION
 | `promote` | Builds unapproved records from a version 2 handoff snapshot. |
 | `approve <id>` | Sets `approved`, stamps `lastVerifiedAt` with the current time and clears `rejectedAt`. It stamps `approval.by: operator` and clears regressions. Approving an approved record refreshes `lastVerifiedAt`. |
 | `reject <id>` | Clears `approved` and stamps `rejectedAt`. |
-| `prune --stale` | Deletes stale records and prints the count; see [Retention and pruning](#retention-and-pruning). |
-| `consolidate` | One pass over the records the current checkout would use, with no model call ([consolidate.ts](../../src/domains/memory/consolidate.ts)). Records of one claim identity merge into one, the other wordings kept as revisions. A lesson of this repository that fails the delivery check is demoted to a note with a regression, or reported as withheld when an operator approved it. A note the automatic tier wrote with no `command:` or `source:` evidence, no observation and no delivery is dropped. Operator-approved and operator-rejected records and other repositories' records are left as they are. See [Consolidate the store](../guide/proactive-memory.md#consolidate-the-store). |
+| `forget <id...>` | Runs the forget primitive ([forget.ts](../../src/domains/memory/forget.ts)): removes (`mode: "drop"`), schedules expiry (`--after <duration>`, `mode: "expire"`), or distills (`--into "<text>"`, `mode: "consolidate"`) one or more records and appends an entry to `decisions.jsonl`. Default drops keep a `before` snapshot for 30 days (`MEMORY_BEFORE_RETENTION_DAYS`) and record a tombstone (up to `MEMORY_TOMBSTONES_MAX = 2,000`) so the forgotten lesson is not re-proposed; `--purge` erases immediately with no `before` snapshot and no undo. |
+| `undo [<decisionId>]` | Reverses an undoable decision (`drop`, `expire`, `merge`, `distill`, or `reject`) within its 30-day `before` window across processes, or reverses the operator's newest undoable decision when no id is passed. Hygiene leaves an undone record alone during its undo window. |
+| `log` | Prints the append-only `decisions.jsonl` journal (`MEMORY_DECISIONS_VERSION = 1`: `drop`, `expire`, `merge`, `distill`, `undo`, `lift`, `approve`, `reject`, `demote`, `evict`, `invalid`). |
+| `consolidate` | Runs the model-free hygiene pass (`runMemoryHygiene`, [consolidate.ts](../../src/domains/memory/consolidate.ts)) over records the current checkout uses: merges equal-claim records through `forgetMemory` with optimistic revision checks (`expect`), demotes dead or failing lessons, expires stale undecided notes (`MEMORY_NOTE_EXPIRE_DAYS = 30`) and guardian lessons (`MEMORY_GUARDIAN_LESSON_EXPIRE_DAYS = 180`), and drops evidence-free automatic notes. With `--distill`, clusters undecided notes model-free and files operator-confirmed distillation proposals ([distill.ts](../../src/domains/memory/distill.ts)). Operator decisions and other repositories' records are left alone. See [Consolidate the store](../guide/proactive-memory.md#consolidate-the-store). |
 
 Usage errors exit 2 with the usage text on stderr; every other failure exits 1.
 
@@ -416,16 +421,17 @@ stateDiagram-v2
     approved --> rejected: reject <id>
     approved --> proposed: contradiction after guardian approval
     rejected --> approved: approve <id>
-    proposed --> pruned: prune --stale after 30 days
-    rejected --> pruned: prune --stale after 30 days
-    approved --> pruned: prune --stale after 180 days since lastVerifiedAt/createdAt
+    proposed --> forgotten: forget / expiry (30d)
+    rejected --> forgotten: forget / expiry (30d)
+    approved --> forgotten: forget / guardian expiry (180d)
+    forgotten --> approved: undo within 30 days (unless --purge)
 ```
 
-Records must cite at least one evidence ID to be considered for prompt injection. Rejected records remain in the store until stale pruning so the same bad lesson is not immediately re-proposed from the same evidence.
+Records must cite at least one evidence ID to be considered for prompt injection. Rejected records remain in the store until expired or forgotten, and tombstones in `decisions.jsonl` keep forgotten lessons from being re-proposed from the same evidence.
 
-### Retention and pruning
+### Expiry, forgetting, and idle upkeep
 
-`memory prune --stale` and `memory consolidate` are the only deletion paths apart from the eviction of unpromoted notes at the 500-record cap. A record is stale when the time since `lastVerifiedAt` (or `createdAt` when it was never verified) exceeds 30 days for an unapproved record, proposed or rejected, or 180 days for an approved record. A record whose reference timestamp does not parse is stale. Re-approving a record restarts its clock. Nothing else prunes automatically and nothing decays a record's confidence; prompt priority is the reference timestamp, newest first.
+`memory forget`, `memory consolidate`, and the idle guardian's upkeep pass govern record lifetime alongside unpromoted-note eviction at the 500-record cap. Undecided notes expire after 30 days (`MEMORY_NOTE_EXPIRE_DAYS`) and guardian-approved lessons after 180 days (`MEMORY_GUARDIAN_LESSON_EXPIRE_DAYS`) since `lastVerifiedAt` (or `createdAt` when never verified); an explicit `forget --after <duration>` sets a custom expiry timestamp. Re-approving a record restarts its clock, and an undone record stays protected from hygiene expiry during its undo window.
 
 Task-bank promotion is a reviewed export from transient execution memory. The
 `/memory` overlay offers repo and global proposal actions only on selected
@@ -435,7 +441,13 @@ action acknowledges the broader applicability. A successful overlay action write
 unapproved record and names the separate `memory approve` command required to
 make it eligible for injection.
 
-A model-tier reminder the host found inside an admitted request can propose its cited reusable entries as repository-scoped records. Plain one-line repeated-failure records are not reusable lessons; retained knowledge can also pass the evidence gate. Those cite `session:<sessionId>`, plus a `command:` identity for a simple command quoted whole in the entry and a `source:` identity for a quoted source; a record promoted from the overlay or a handoff cites `session-<sessionId>`. See [Where what the tier writes ends up](../guide/proactive-memory.md#where-what-the-tier-writes-ends-up). The model tier runs on the active chat route unless the active preset's `memory` slot names a dedicated route, so these reminders and proposals need no extra configuration. `context.memory.enabled: false` stops them.
+A model-tier reminder the host found inside an admitted request can propose its cited reusable entries as repository-scoped records. Plain one-line repeated-failure records are not reusable lessons; retained knowledge can also pass the evidence gate. Those cite `session:<sessionId>`, plus a `command:` identity for a simple command quoted whole in the entry and a `source:` identity for a quoted source; a record promoted from the overlay or a handoff cites `session-<sessionId>`. See [Where what the tier writes ends up](../guide/proactive-memory.md#where-what-the-tier-writes-ends-up). The model tier resolves role `memory` through the scoped route table (`routes.memory`, then `routes.side`, falling back through its chain via `runPolicyWithFallback` and stopping loudly rather than taking `main`'s slot when no target remains; `context.memory.enabled: false` stops it). Scoped tool evidence is derived on demand ([observation-evidence.ts](../../src/domains/memory/observation-evidence.ts)).
+
+Idle upkeep runs through the guardian ([guardian.ts](../../src/domains/memory/guardian.ts), [runtime.ts](../../src/domains/memory/runtime.ts)) once live work settles:
+
+- **One lesson step** ([completion-retention.ts](../../src/domains/memory/completion-retention.ts)): Armed by an evidence arm since the last settled review on retention's durable marker path, retiring kept lessons contradicted by live work and settling a lesson refused by a forget tombstone so it stops retrying. A headless exit, park, or disposal writes the pending marker with no model call for the next attended process of that workspace.
+- **Unified history miner** ([history-miner.ts](../../src/domains/memory/history-miner.ts)): Mines session history with zero slot contention against live turns and passes an unanswered slice after six attempts.
+- **Hygiene and distillation** ([consolidate.ts](../../src/domains/memory/consolidate.ts), [distill.ts](../../src/domains/memory/distill.ts)): Runs `runMemoryHygiene` (age, expiry, equal-claim merges through `forgetMemory`, dead-lesson demotion) and clusters undecided notes model-free into operator-confirmed distillation proposals.
 
 The CLI consumes a version 2 `pancode-task-memory` handoff snapshot of at most
 1,000,000 bytes. Omitting `--entry` proposes every knowledge and procedural
@@ -659,8 +671,8 @@ Operator notes are not a memory store. They are a block at the end of a compacti
 3. Propose memory from the evidence, or promote selected public task memory from `/memory` or a redacted handoff.
 4. Review the proposed lesson, source provenance, redaction facts, and exact scope.
 5. Approve only if it is durable and useful under that scope.
-6. Reject incorrect or overbroad records.
-7. Prune stale records periodically.
+6. Reject incorrect or overbroad records, or forget them with `pancode memory forget`.
+7. Run `pancode memory consolidate` periodically to merge duplicate claims and expire stale records.
 
 Memory is meant to reduce repeated mistakes, not to become an unreviewed second instruction system.
 
