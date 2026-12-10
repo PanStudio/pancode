@@ -51,16 +51,12 @@ class SettingUsageError extends Error {}
 /** The scope's file does not set the path: exit 1. */
 class SettingNotFoundError extends Error {}
 
-/** Routing has its own commands, which validate connections and clear stale model overrides together (review H20). */
+/** Connections and fleet hosts have their own commands; `routes.*` is validated like any other setting key. */
 function routingPointer(path: string): string | null {
 	if (path === "connections" || path.startsWith("connections."))
 		return "connections are created and edited with pancode configure";
-	if (path === "routes" || path.startsWith("routes.") || path === "routeSets" || path.startsWith("routeSets."))
-		return "routing is set with /routes, pancode connections use, or pancode configure";
 	if (path === "fleet.hosts" || path.startsWith("fleet.hosts."))
 		return "hosts are added with pancode fleet hosts setup and removed with pancode fleet hosts remove";
-	if (path === "fleet" || path.startsWith("fleet."))
-		return "fleet routing is set with pancode connections use --fleet-connection, /routes, or pancode configure";
 	return null;
 }
 

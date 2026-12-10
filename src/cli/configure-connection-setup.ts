@@ -22,8 +22,6 @@ import {
 	buildProviderSupportEntry,
 	configuredConnectionsForRuntime,
 	describeRuntimeModels,
-	isFleetDefaultEligibleRuntime,
-	isOrchestratorEligibleRuntime,
 	listProviderSupportEntries,
 	type ProviderSupportEntry,
 	recordConnectionCheck,
@@ -65,9 +63,6 @@ import {
 	resolveSupportedWireModels,
 	runtimeProbe,
 	runtimesForCategory,
-	setBackgroundPointer,
-	setOrchestratorPointer,
-	setWorkerDefaultPointer,
 	validateContextWindowOverride,
 	validateResolvedModel,
 	type WireModelInventory,
@@ -285,14 +280,6 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	if (!validateResolvedModel(runtime, seed, model, args.force, inventory)) return 2;
 	if (!validateContextWindowOverride(runtime, model, args.contextWindow, args.force)) return 2;
 	const descriptor = buildConnection(model || undefined);
-	const setOrchestrator = args.setOrchestrator || args.orchestratorModel !== undefined;
-	const setBackground = args.setBackground || args.backgroundModel !== undefined;
-	if ((setOrchestrator || setBackground) && !isOrchestratorEligibleRuntime(runtime)) {
-		printError(
-			`cannot use connection '${descriptor.id}' as a chat or background connection because runtime '${runtime.id}' is not an HTTP/native runtime`,
-		);
-		return 1;
-	}
 	try {
 		assertOrchestratorReplacementEligible(settings, descriptor);
 	} catch (error) {
@@ -338,15 +325,8 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			return 1;
 		printPlaintextCredentialWarning();
 	}
-	const setWorkerDefault = args.setWorkerDefault || args.workerModel !== undefined;
 	const applyConfiguration = (connection: PancodeSettings): void => {
 		applyConnection(connection, descriptor);
-		if (setOrchestrator)
-			setOrchestratorPointer(connection, descriptor, args.orchestratorModel ?? descriptor.defaultModel ?? null);
-		if (setBackground)
-			setBackgroundPointer(connection, descriptor, args.backgroundModel ?? descriptor.defaultModel ?? null);
-		if (setWorkerDefault)
-			setWorkerDefaultPointer(connection, descriptor, args.workerModel ?? descriptor.defaultModel ?? null);
 	};
 	// Apply to the local snapshot for the summary below, then persist the same
 	// mutation against the freshest on-disk state under the settings lock so a
@@ -818,54 +798,6 @@ export async function runConnectionSetupInteractive(
 		}
 	}
 
-	const setOrchestrator = !isOrchestratorEligibleRuntime(runtime)
-		? false
-		: defaults.setOrchestrator
-			? true
-			: await askYesNo(rl, "use as orchestrator (chat) connection?", !mainRoute(settings));
-	const setWorkerDefault = !isFleetDefaultEligibleRuntime(runtime)
-		? false
-		: defaults.setWorkerDefault
-			? true
-			: await askYesNo(rl, "use as fleet default?", !agentsRoute(settings).target);
-	const setBackground = !isOrchestratorEligibleRuntime(runtime)
-		? false
-		: defaults.setBackground
-			? true
-			: await askYesNo(rl, "use as background memory connection?", false);
-	const orchestratorModel = setOrchestrator
-		? (defaults.orchestratorModel ??
-			(await askModelChoice(
-				rl,
-				"Orchestrator model",
-				wireModels,
-				mainRoute(settings)?.connection === connectionId ? (mainRoute(settings)?.model ?? model) : model,
-			)))
-		: undefined;
-	if (orchestratorModel === null) return 0;
-	const workerModel = setWorkerDefault
-		? (defaults.workerModel ??
-			(await askModelChoice(
-				rl,
-				"Fleet model",
-				wireModels,
-				agentsRoute(settings).target?.connection === connectionId ? (agentsRoute(settings).target?.model ?? model) : model,
-			)))
-		: undefined;
-	if (workerModel === null) return 0;
-	const backgroundModel = setBackground
-		? (defaults.backgroundModel ??
-			(await askModelChoice(
-				rl,
-				"Background memory model",
-				wireModels,
-				routeOf(settings, "memory").targets[0]?.connection === connectionId
-					? (routeOf(settings, "memory").targets[0]?.model ?? model)
-					: model,
-			)))
-		: undefined;
-	if (backgroundModel === null) return 0;
-
 	if (apiKeyLiteral && apiKeyRef) {
 		auth.setApiKey(apiKeyRef, apiKeyLiteral);
 		// As in the non-interactive path: the settings write is still ahead of us,
@@ -879,15 +811,12 @@ export async function runConnectionSetupInteractive(
 
 	const applyWizardChoice = (connection: PancodeSettings): void => {
 		applyConnection(connection, descriptor);
-		if (setOrchestrator) setOrchestratorPointer(connection, descriptor, orchestratorModel);
-		if (setBackground) setBackgroundPointer(connection, descriptor, backgroundModel);
-		if (setWorkerDefault) setWorkerDefaultPointer(connection, descriptor, workerModel);
 	};
 	applyWizardChoice(settings);
 	updateSettings(applyWizardChoice);
 
 	printSummary(settings, descriptor, probe);
-	printOk(`connection ${connectionId} saved`);
+	printOk(`connection ${connectionId} saved; assign roles with \`pancode routes set <role> <target>\` or \`pancode routes plan --apply\``);
 	await runInteropReview({ rl });
 	return 0;
 }

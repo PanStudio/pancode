@@ -96,6 +96,7 @@ Sessions and fleet runs:
 Setup:
   pancode configure            guided setup for connections, models and settings
   pancode connections          list configured connections, health, auth, and capabilities
+  pancode routes               inspect, edit, explain, and plan model-role routes
   pancode models [<search>]    list models for configured connections
   pancode auth <verb>          list, check, sign in to or sign out of connections and runtimes
   pancode config inspect [--json]  inspect effective customization and provenance
@@ -433,6 +434,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	["config", async (subArgs) => (await import("./config.js")).runConfigCommand(subArgs)],
 	["configure", async (subArgs) => (await import("./configure.js")).runConfigureCommand(subArgs)],
 	["connections", async (subArgs) => (await import("./connections.js")).runConnectionsCommand(subArgs)],
+	["routes", async (subArgs) => (await import("./routes.js")).runRoutesCommand(subArgs)],
 	["models", async (subArgs) => (await import("./models.js")).runModelsCommand(subArgs)],
 	["agents", async (subArgs) => (await import("./agents.js")).runAgentsCommand(subArgs)],
 	["evidence", async (subArgs) => (await import("./evidence.js")).runEvidenceCommand(subArgs)],
