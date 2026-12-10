@@ -21,6 +21,8 @@ import {
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { clockLocal, formatElapsed, stampLocal } from "./format-time.js";
 import {
+	FORGOTTEN_DECISION_OPS,
+	isDecisionRestorable,
 	memoryBankEntries,
 	memoryDecisionDetail,
 	memoryDeliveryWithheld,
@@ -31,6 +33,7 @@ import {
 	memoryReviewState,
 	memoryTaskDetail,
 	memoryViewSignature,
+	undoneDecisionIds,
 } from "./memory-view-model.js";
 import { type GrowableBody, showPancodeOverlayFrame } from "./overlay-frame.js";
 import { confirmOnceRail } from "./overlays/confirm-once.js";
@@ -42,20 +45,9 @@ import { skinEpoch } from "./theme/tokens.js";
 const REFRESH_MS = 1_000;
 const EMPTY_RECALL_USE: Readonly<Record<string, RecallUseEntry>> = Object.freeze({});
 const EMPTY_DECISIONS: ReadonlyArray<MemoryDecision> = Object.freeze([]);
-const FORGOTTEN_DECISION_OPS = new Set<MemoryDecision["op"]>(["drop", "expire", "merge", "distill", "reject", "evict"]);
 
 function firstLine(content: string): string {
 	return content.replace(/\s+/gu, " ").trim();
-}
-
-function undoneDecisionIds(decisions: ReadonlyArray<MemoryDecision>): Set<string> {
-	return new Set(decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])));
-}
-
-function isDecisionRestorable(decision: MemoryDecision, undone: ReadonlySet<string>): boolean {
-	if (!FORGOTTEN_DECISION_OPS.has(decision.op)) return false;
-	if (decision.purged === true || undone.has(decision.id)) return false;
-	return decision.items.some((item) => item.before !== undefined);
 }
 
 function lessonItems(
@@ -587,9 +579,16 @@ class MemoryOverlayView implements Component, GrowableBody {
 			action,
 			() => onReview(record, action),
 			(result) => {
-				if (action === "approve") return `${isProposal ? "applied" : "approved"} ${record.id}`;
+				if (action === "approve") return { token: "success", text: `${isProposal ? "applied" : "approved"} ${record.id}` };
 				const outcome = result as ForgetOutcome;
-				return outcome.decisionId ? `rejected ${record.id} ${GLYPH.sep} press u to undo` : `rejected ${record.id}`;
+				if (outcome.dropped.length === 0) {
+					const why = outcome.refused.map((refusal) => `${refusal.id}: ${refusal.why}`).join("; ");
+					return { token: "warning", text: why ? `reject refused: ${why}` : `${record.id} was not found` };
+				}
+				return {
+					token: "success",
+					text: outcome.decisionId ? `rejected ${record.id} ${GLYPH.sep} press u to undo` : `rejected ${record.id}`,
+				};
 			},
 			onChange,
 		);
@@ -614,9 +613,12 @@ class MemoryOverlayView implements Component, GrowableBody {
 			(outcome) => {
 				if (outcome.dropped.length === 0) {
 					const why = outcome.refused.map((refusal) => `${refusal.id}: ${refusal.why}`).join("; ");
-					return why ? `forget refused: ${why}` : `${record.id} was not found`;
+					return { token: "warning", text: why ? `forget refused: ${why}` : `${record.id} was not found` };
 				}
-				return outcome.decisionId ? `forgot ${record.id} ${GLYPH.sep} press u to undo` : `forgot ${record.id}`;
+				return {
+					token: "success",
+					text: outcome.decisionId ? `forgot ${record.id} ${GLYPH.sep} press u to undo` : `forgot ${record.id}`,
+				};
 			},
 			onChange,
 		);
@@ -641,9 +643,9 @@ class MemoryOverlayView implements Component, GrowableBody {
 				const count = (outcome.restored?.length ?? 0) + (outcome.updated?.length ?? 0);
 				if (count === 0) {
 					const why = outcome.refused.map((refusal) => `${refusal.id}: ${refusal.why}`).join("; ");
-					return why ? `undo refused: ${why}` : "nothing to undo";
+					return { token: "warning", text: why ? `undo refused: ${why}` : "nothing to undo" };
 				}
-				return `restored ${count} record${count === 1 ? "" : "s"}`;
+				return { token: "success", text: `restored ${count} record${count === 1 ? "" : "s"}` };
 			},
 			onChange,
 		);
@@ -691,7 +693,10 @@ class MemoryOverlayView implements Component, GrowableBody {
 				const approval = this.handlers.onReview
 					? "review it in the Review tab, then press a to approve"
 					: `review, then run pancode memory approve ${result.record.id}`;
-				return `${result.created ? "proposed" : "found existing"} ${result.record.id}; ${approval}`;
+				return {
+					token: "success",
+					text: `${result.created ? "proposed" : "found existing"} ${result.record.id}; ${approval}`,
+				};
 			},
 			onChange,
 		);
@@ -701,7 +706,7 @@ class MemoryOverlayView implements Component, GrowableBody {
 		activityText: () => string,
 		failureLabel: string,
 		run: () => Promise<T>,
-		successText: (result: T) => string,
+		resultMessage: (result: T) => { token: "success" | "warning"; text: string },
 		onChange: () => void,
 	): void {
 		this.promotionInFlight = true;
@@ -710,7 +715,7 @@ class MemoryOverlayView implements Component, GrowableBody {
 		onChange();
 		void run()
 			.then((result) => {
-				this.promotionMessage = { token: "success", text: successText(result) };
+				this.promotionMessage = resultMessage(result);
 			})
 			.catch((error: unknown) => {
 				this.promotionMessage = {

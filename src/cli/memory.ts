@@ -567,26 +567,21 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 		}
 		if (parsed.command === "consolidate") {
 			const result = await consolidateMemory(dataDir, { cwd: process.cwd() });
-			if (parsed.json) {
-				if (parsed.distill) {
-					const waiting = (await loadMemoryStore(dataDir)).records.filter(
+			const waiting = parsed.distill
+				? (await loadMemoryStore(dataDir)).records.filter(
 						(record) => !record.approved && (record.supersedes?.length ?? 0) > 0,
-					);
-					process.stdout.write(
-						`${JSON.stringify({ ...result, distillRequested: true, waitingProposals: waiting.length })}\n`,
-					);
-				} else {
-					process.stdout.write(`${JSON.stringify(result)}\n`);
-				}
+					).length
+				: 0;
+			if (parsed.json) {
+				process.stdout.write(
+					`${JSON.stringify(parsed.distill ? { ...result, distillRequested: true, waitingProposals: waiting } : result)}\n`,
+				);
 			} else {
 				renderConsolidation(result);
 				if (parsed.distill) {
-					const waiting = (await loadMemoryStore(dataDir)).records.filter(
-						(record) => !record.approved && (record.supersedes?.length ?? 0) > 0,
-					);
 					printNote(
-						waiting.length > 0
-							? `${waiting.length} distillation proposal${waiting.length === 1 ? "" : "s"} waiting for review; run pancode memory list or open /memory`
+						waiting > 0
+							? `${waiting} distillation proposal${waiting === 1 ? "" : "s"} waiting for review; run pancode memory list or open /memory`
 							: "distillation proposals are generated when the background memory route runs at idle",
 					);
 				}
@@ -880,16 +875,17 @@ async function runMemoryForget(dataDir: string, parsed: ParsedMemoryArgs): Promi
 		defaultReason = "operator distilled records";
 	}
 
+	const ids = [...new Set(parsed.memoryIds)];
 	const { records } = await loadMemoryStore(dataDir);
 	const byId = new Map(records.map((record) => [record.id, record]));
 	const expect: Record<string, string> = {};
-	for (const id of parsed.memoryIds) {
+	for (const id of ids) {
 		const found = byId.get(id);
 		if (found !== undefined) expect[id] = memoryRevision(found);
 	}
 
 	const outcome = await forgetMemory(dataDir, {
-		ids: parsed.memoryIds,
+		ids,
 		mode,
 		by: { actor: "operator", sessionId: null, surface: "cli" },
 		reason: parsed.reason ?? defaultReason,

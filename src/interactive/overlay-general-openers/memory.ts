@@ -8,30 +8,16 @@ import {
 	checkoutWithholding,
 	forgetMemory,
 	loadMemoryRecords,
-	loadMemoryRecordsSync,
 	proposeTaskBankPromotion,
 	readMemoryDecisions,
 	readRecallUseLedger,
 	undoForget,
 } from "../../domains/memory/index.js";
 import { memoryRevision } from "../../domains/memory/promotion.js";
+import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
 import { openMemoryOverlay } from "../memory-overlay.js";
+import { latestRestorableDecisionId } from "../memory-view-model.js";
 import type { OverlayGeneralOpenersDeps } from "./types.js";
-
-const UNDOABLE_OPS = new Set<MemoryDecision["op"]>(["drop", "expire", "merge", "distill", "reject", "evict"]);
-
-function latestUndoableDecisionId(decisions: ReadonlyArray<MemoryDecision>): string | null {
-	const undone = new Set(
-		decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])),
-	);
-	for (let index = decisions.length - 1; index >= 0; index -= 1) {
-		const decision = decisions[index];
-		if (decision !== undefined && UNDOABLE_OPS.has(decision.op) && !undone.has(decision.id)) {
-			return decision.id;
-		}
-	}
-	return null;
-}
 
 export function createMemoryOpener(
 	deps: Pick<
@@ -59,7 +45,7 @@ export function createMemoryOpener(
 		let recordsReadAt = performance.now();
 		let recordsRefreshing = false;
 		try {
-			records = loadMemoryRecordsSync(deps.dataDir);
+			records = [...readMemoryStoreSnapshot(deps.dataDir).records];
 			decisions = readMemoryDecisions(deps.dataDir);
 		} catch (error) {
 			deps.notify(
@@ -182,7 +168,7 @@ export function createMemoryOpener(
 					return outcome;
 				},
 				onUndo: async (decisionId) => {
-					const targetId = decisionId ?? latestUndoableDecisionId(readMemoryDecisions(deps.dataDir));
+					const targetId = decisionId ?? latestRestorableDecisionId(readMemoryDecisions(deps.dataDir));
 					if (targetId === null) {
 						return { decisionId: null, dropped: [], refused: [{ id: "undo", why: "no undoable memory decision" }] };
 					}

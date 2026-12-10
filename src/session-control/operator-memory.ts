@@ -23,7 +23,6 @@ import {
 	detectOperatorMemoryIntent,
 	type ForgetOutcome,
 	forgetMemory,
-	loadMemoryRecordsSync,
 	type MemoryDecision,
 	type MemoryDecisionBy,
 	type MemoryRecord,
@@ -43,6 +42,7 @@ import {
 	undoForget as undoForgetDecision,
 } from "../domains/memory/index.js";
 import { memoryRevision } from "../domains/memory/promotion.js";
+import { readMemoryStoreSnapshot } from "../domains/memory/store.js";
 import type { TaskMemoryModelClient } from "../domains/memory/task-memory-policy.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import { foldOperatorNotes, OPERATOR_NOTE_ENTRY, type OperatorNoteEntryData } from "../domains/session/entries.js";
@@ -168,7 +168,7 @@ const DURATION_UNITS_MS: Record<string, number> = {
 const UNDOABLE_DECISION_OPS = new Set<MemoryDecision["op"]>(["drop", "expire", "merge", "distill", "reject", "evict"]);
 
 /** Parse a D8 duration flag value such as `7d`, `24h`, `2w`, or `30m` into milliseconds, or null if invalid. */
-export function parseOperatorDurationMs(raw: string): number | null {
+function parseOperatorDurationMs(raw: string): number | null {
 	const match = /^\s*(\d+)\s*([mhdw])\s*$/iu.exec(raw);
 	if (match === null) return null;
 	const amount = Number.parseInt(match[1] ?? "", 10);
@@ -224,8 +224,15 @@ function latestUndoableDecision(decisions: ReadonlyArray<MemoryDecision>): Memor
 	);
 	for (let index = decisions.length - 1; index >= 0; index -= 1) {
 		const decision = decisions[index];
-		if (decision === undefined) continue;
-		if (UNDOABLE_DECISION_OPS.has(decision.op) && !undone.has(decision.id)) return decision;
+		if (
+			decision !== undefined &&
+			UNDOABLE_DECISION_OPS.has(decision.op) &&
+			decision.purged !== true &&
+			!undone.has(decision.id) &&
+			decision.items.some((item) => item.before !== undefined)
+		) {
+			return decision;
+		}
 	}
 	return null;
 }
@@ -245,7 +252,7 @@ function collectForgetCandidates(
 	for (const entry of store.bankEntries?.() ?? []) {
 		candidates.push({ kind: "bank", id: entry.id, label: `task bank (${entry.kind})`, text: entry.content, entry });
 	}
-	for (const record of loadMemoryRecordsSync(store.dataDir())) {
+	for (const record of readMemoryStoreSnapshot(store.dataDir()).records) {
 		candidates.push({
 			kind: "record",
 			id: record.id,
@@ -397,6 +404,81 @@ async function runUndoDurableDecision(
 	};
 }
 
+async function placeDurableRecord(
+	store: OperatorMemoryStorePort,
+	text: string,
+	kind: OperatorStatedKind,
+	scope: DurableOperatorScope,
+	sessionId: string | null,
+	by: MemoryDecisionBy,
+	expiresAt?: string,
+	forDuration?: string,
+): Promise<Extract<Placement, { scope: DurableOperatorScope }>> {
+	const write = await rememberOperatorStatement(store.dataDir(), {
+		text,
+		kind,
+		scope,
+		cwd: store.cwd(),
+		sessionId,
+	});
+	const revision = memoryRevision(write.record);
+	if (expiresAt !== undefined) {
+		const outcome = await forgetMemory(store.dataDir(), {
+			ids: [write.record.id],
+			mode: "expire",
+			by,
+			reason: `operator set expiry${forDuration ? ` (--for ${forDuration})` : ""}`,
+			expiresAt,
+			expect: { [write.record.id]: revision },
+		});
+		if (outcome.refused.length > 0) {
+			throw new Error(`could not set expiry: ${formatRefusalList(outcome)}`);
+		}
+	}
+	return { scope, recordId: write.record.id, revision, previous: write.previous };
+}
+
+async function unplaceDurableRecord(
+	store: OperatorMemoryStorePort,
+	placement: Extract<Placement, { scope: DurableOperatorScope }>,
+	sessionId: string | null,
+	by: MemoryDecisionBy,
+	reason: string,
+): Promise<void> {
+	if (placement.previous === null) {
+		const outcome = await forgetMemory(store.dataDir(), {
+			ids: [placement.recordId],
+			mode: "drop",
+			by,
+			reason,
+			expect: { [placement.recordId]: placement.revision },
+		});
+		if (outcome.refused.length > 0 && outcome.dropped.length === 0) {
+			throw new Error(formatRefusalList(outcome));
+		}
+		return;
+	}
+	const previous = placement.previous;
+	const previousScope: DurableOperatorScope = previous.scope === "global" ? "global" : "project";
+	const restored = await rememberOperatorStatement(store.dataDir(), {
+		text: previous.lesson,
+		kind: previous.provenance?.statedKind ?? "fact",
+		scope: previousScope,
+		cwd: previous.repository?.key ?? store.cwd(),
+		sessionId: previous.provenance?.sourceSessionId ?? sessionId,
+	});
+	if (previous.expiresAt !== undefined) {
+		await forgetMemory(store.dataDir(), {
+			ids: [restored.record.id],
+			mode: "expire",
+			by,
+			reason: "restore previous expiry",
+			expiresAt: previous.expiresAt,
+			expect: { [restored.record.id]: memoryRevision(restored.record) },
+		});
+	}
+}
+
 export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	const captures: Capture[] = [];
 	/** Pins taken before any session existed; written to the session the first turn creates. */
@@ -463,31 +545,10 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		scope: OperatorMemoryScope,
 		expiresAt?: string,
 		forDuration?: string,
-	): Promise<Placement> => {
-		if (scope === "session") return pin(text, kind);
-		const write = await rememberOperatorStatement(store.dataDir(), {
-			text,
-			kind,
-			scope,
-			cwd: store.cwd(),
-			sessionId: sessionId(),
-		});
-		const revision = memoryRevision(write.record);
-		if (expiresAt !== undefined) {
-			const outcome = await forgetMemory(store.dataDir(), {
-				ids: [write.record.id],
-				mode: "expire",
-				by: decisionBy(),
-				reason: `operator set expiry${forDuration ? ` (--for ${forDuration})` : ""}`,
-				expiresAt,
-				expect: { [write.record.id]: revision },
-			});
-			if (outcome.refused.length > 0) {
-				throw new Error(`could not set expiry: ${formatRefusalList(outcome)}`);
-			}
-		}
-		return { scope, recordId: write.record.id, revision, previous: write.previous };
-	};
+	): Promise<Placement> =>
+		scope === "session"
+			? pin(text, kind)
+			: placeDurableRecord(store, text, kind, scope, sessionId(), decisionBy(), expiresAt, forDuration);
 
 	/** Take back what one placement did: unpin or restore the replaced pin, drop or restore the record. */
 	const unplace = async (store: OperatorMemoryStorePort, placement: Placement, reason: string): Promise<void> => {
@@ -503,38 +564,34 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				});
 			return;
 		}
-		if (placement.previous === null) {
-			const outcome = await forgetMemory(store.dataDir(), {
-				ids: [placement.recordId],
-				mode: "drop",
-				by: decisionBy(),
-				reason,
-				expect: { [placement.recordId]: placement.revision },
-			});
-			if (outcome.refused.length > 0 && outcome.dropped.length === 0) {
-				throw new Error(formatRefusalList(outcome));
-			}
-			return;
+		await unplaceDurableRecord(store, placement, sessionId(), decisionBy(), reason);
+	};
+
+	/**
+	 * Move a remembered statement to `toScope` without writing a spurious drop tombstone when both scopes are durable
+	 * (`project` <-> `global`), and without losing a session pin if a durable write fails.
+	 */
+	const movePlacement = async (
+		store: OperatorMemoryStorePort,
+		from: Placement,
+		text: string,
+		kind: OperatorStatedKind,
+		toScope: OperatorMemoryScope,
+		reason: string,
+		expiresAt?: string,
+		forDuration?: string,
+	): Promise<Placement> => {
+		if (from.scope !== "session" && toScope !== "session") {
+			const moved = await place(store, text, kind, toScope, expiresAt, forDuration);
+			return moved.scope === "session" ? moved : { ...moved, previous: from.previous };
 		}
-		const previous = placement.previous;
-		const previousScope: DurableOperatorScope = previous.scope === "global" ? "global" : "project";
-		const restored = await rememberOperatorStatement(store.dataDir(), {
-			text: previous.lesson,
-			kind: previous.provenance?.statedKind ?? "fact",
-			scope: previousScope,
-			cwd: previous.repository?.key ?? store.cwd(),
-			sessionId: previous.provenance?.sourceSessionId ?? sessionId(),
-		});
-		if (previous.expiresAt !== undefined) {
-			await forgetMemory(store.dataDir(), {
-				ids: [restored.record.id],
-				mode: "expire",
-				by: decisionBy(),
-				reason: "restore previous expiry",
-				expiresAt: previous.expiresAt,
-				expect: { [restored.record.id]: memoryRevision(restored.record) },
-			});
+		if (from.scope === "session") {
+			const moved = await place(store, text, kind, toScope, expiresAt, forDuration);
+			await unplace(store, from, reason);
+			return moved;
 		}
+		await unplace(store, from, reason);
+		return place(store, text, kind, toScope, expiresAt, forDuration);
 	};
 
 	const keep = (capture: Capture): void => {
@@ -588,11 +645,17 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				// A record carrying --for expiry stays durable; never demote it to a session pin.
 				if (capture.expiresAt !== undefined && scope === "session") return;
 				if (scope === placement.scope && verdict.kind === capture.kind) return;
-				await unplace(store, placement, "reclassify operator statement");
+				capture.placement = await movePlacement(
+					store,
+					placement,
+					capture.text,
+					verdict.kind,
+					scope,
+					"reclassify operator statement",
+					capture.expiresAt,
+					capture.forDuration,
+				);
 				capture.kind = verdict.kind;
-				// Restoring the first placement put back any record it replaced, so this write finds that record
-				// again and its predecessor stays what undo restores.
-				capture.placement = await place(store, capture.text, capture.kind, scope, capture.expiresAt, capture.forDuration);
 				// A kind-only refinement leaves the scope the operator was already told;
 				// announcing it again printed the same "Remembered for this project" twice.
 				if (scope !== placement.scope)
@@ -667,7 +730,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		const capture: Capture = {
 			id: `cap-${randomBytes(4).toString("hex")}`,
 			text: candidate.text,
-			kind: "fact",
+			kind: candidate.kind === "record" ? (candidate.record.provenance?.statedKind ?? "fact") : "fact",
 			explicitScope: true,
 			sessionId: sessionId(),
 			undone: false,
@@ -876,8 +939,16 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 					chip: chip(capture, "remembered"),
 				};
 			try {
-				await unplace(store, from, `operator moved scope to ${scope}`);
-				capture.placement = await place(store, capture.text, capture.kind, scope, capture.expiresAt, capture.forDuration);
+				capture.placement = await movePlacement(
+					store,
+					from,
+					capture.text,
+					capture.kind,
+					scope,
+					`operator moved scope to ${scope}`,
+					capture.expiresAt,
+					capture.forDuration,
+				);
 			} catch (error) {
 				return failed(error);
 			}
