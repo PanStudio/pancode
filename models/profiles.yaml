@@ -168,22 +168,29 @@ models:
         - https://docs.litellm.ai/docs/providers/openai_compatible
   - id: qwen4-35b-a3b
     match:
+      exactIds:
+        - Qwen/Qwen4-35B-A3B
       familyPrefixes:
         - qwen4-35b-a3b
     claims:
+      modelMaxContext: 1048576
       capabilities:
         chat: true
         tools: true
         toolCallFormat: qwen
         reasoning: true
         thinkingFormat: qwen-chat-template
+        vision: true
+        audio: false
+        embeddings: false
+        rerank: false
+        fim: false
     behavior:
       thinking:
         mechanism: effort-levels
         effortByLevel:
           "off": none
           low: low
-          medium: high
           high: high
           xhigh: xhigh
         chatTemplateKwargs:
@@ -192,16 +199,15 @@ models:
             values:
               "off": "off"
               low: low
-              medium: high
               high: high
               xhigh: xhigh
             lmstudio: unsupported
-        guidance: The served template accepts reasoning_effort low, high and xhigh, top level or in
-          chat_template_kwargs, and rejects medium and max, so medium runs as high and max as xhigh; with no effort it
-          defaults to high. Off sends top-level effort none with enable_thinking:false and effort off in
-          chat_template_kwargs; a top-level off is refused, as is enable_thinking:true with off or false with any other
-          effort. preserve_thinking defaults to true. Tools use
-          <tool_call><function=...><parameter=...> XML and <tool_response> replies.
+        guidance: The upstream template natively accepts reasoning_effort off, low, high and xhigh, and defaults to
+          high when omitted; minimal resolves to low, medium to high, and max to xhigh. Off sends top-level effort
+          none with enable_thinking:false and effort off in chat_template_kwargs, pre-closing an empty think block for
+          zero reasoning tokens; a top-level off is refused, as is enable_thinking:true with off or false with any
+          other effort. preserve_thinking defaults to true. Tools use <tool_call><function=...><parameter=...> XML and
+          <tool_response> replies.
     recommendations:
       sampling:
         thinking:
@@ -219,11 +225,14 @@ models:
           presencePenalty: 1.5
           repeatPenalty: 1
     provenance:
-      source: served-chat-template
-      retrieved: 2026-12-05
-      notes: Levels, conflicts and defaults come from the chat template of the served checkpoint and its serving
-        runtime's help; sampling follows the model card thinking and non-thinking profiles. Neither published a
-        context maximum or output allowance this entry could cite, so both are left to the runtime.
+      source: upstream-model-card
+      url: https://huggingface.co/Qwen/Qwen4-35B-A3B
+      retrieved: 2026-12-10
+      generationConfig: https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/generation_config.json
+      chatTemplate: https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/tokenizer-compat/chat_template.jinja
+      notes: Native context is 1048576; the serving runtime's loaded window always governs. Levels, conflicts and
+        defaults come from the checkpoint chat template and verified serving behaviour; sampling follows the card
+        thinking and non-thinking profiles, and output budget is left to the runtime.
   - id: gemma4-26b-a4b
     match:
       exactIds:

@@ -9,6 +9,7 @@ import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import {
+	applyModelCapabilityPatch,
 	assertSideTargetAvailable,
 	connectionImplementsDecide,
 	modelEndpointKey,
@@ -90,6 +91,7 @@ export async function prepareSideTarget(
 	role: string,
 	entry: ResolvedSideTarget,
 	signal?: AbortSignal,
+	forcedThinkingLevel?: ThinkingLevel,
 ): Promise<SideRoundModel> {
 	const connectionId = entry.target.connection;
 	const wireModelId = entry.model;
@@ -120,7 +122,15 @@ export async function prepareSideTarget(
 		LOCAL_SIDE_QUESTION_API_KEY,
 		signal,
 	);
-	const levelled = resolve(entry.target.thinkingLevel ?? "off");
+	const levelled = resolve(forcedThinkingLevel ?? entry.target.thinkingLevel ?? "off");
+	const refined = refineRuntimeConnectionWithModelHints(
+		levelled.ok ? levelled.connection : route,
+		model,
+		providers.knowledgeBase,
+	);
+	// Patch live probe capabilities (such as thinkingControlRuntime and allowedOpenAIParams) onto the synthesized model
+	// so side calls translate forced thinking levels identically to the main loop.
+	applyModelCapabilityPatch(model, refined.capabilities);
 	return {
 		model,
 		connection: route.connection,
@@ -131,9 +141,7 @@ export async function prepareSideTarget(
 		rates: resolveEffectivePricing(route.connection, route.runtime, route.wireModelId).rates,
 		apiKey: sideAuth.apiKey,
 		...sideAuth,
-		thinkingLevel: levelled.ok
-			? refineRuntimeConnectionWithModelHints(levelled.connection, model, providers.knowledgeBase).effectiveThinkingLevel
-			: "off",
+		thinkingLevel: levelled.ok ? refined.effectiveThinkingLevel : "off",
 		routeOrigin: entry.origin,
 	};
 }
