@@ -95,8 +95,6 @@ interface MemoryRuntimeInfrastructure {
 	client: {
 		getModelClient(): TaskMemoryModelClient | null;
 		getTitleModelClient?(): TaskMemoryModelClient | null;
-		/** Optional test/caller fallback after a client error; production routes walk their chain in `getModelClient`. */
-		getFallbackModelClient?(): TaskMemoryModelClient | null;
 		getModelMaxTokens(max: number): number;
 		backgroundEndpointBusy(): boolean;
 	};
@@ -648,7 +646,6 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const { historySource, workspaceRoot, telemetry, onHistoryLessons, client, settings, ...guardianDeps } = deps;
 		const sharedClient: HistoryMinerClient = client ?? {
 			getModelClient: () => this.#infrastructure?.client.getModelClient() ?? null,
-			getFallbackModelClient: () => this.#infrastructure?.client.getFallbackModelClient?.() ?? null,
 			getModelMaxTokens: (configured) => this.#infrastructure?.client.getModelMaxTokens(configured) ?? configured,
 			backgroundEndpointBusy: () => this.#infrastructure?.client.backgroundEndpointBusy() ?? false,
 		};
@@ -1073,7 +1070,6 @@ export class MemoryRuntime implements MemoryObservationCommands {
 				// The current session's bank belongs to the current session; an orphan writes nowhere it can be read.
 				bank: orphan ? new TaskMemoryBank() : this.bank,
 				client,
-				fallback: () => (infra.client.backgroundEndpointBusy() ? null : (infra.client.getFallbackModelClient?.() ?? null)),
 				maxTokens: Math.min(
 					infra.settings().maxOutputTokens,
 					infra.client.getModelMaxTokens(infra.settings().maxOutputTokens),

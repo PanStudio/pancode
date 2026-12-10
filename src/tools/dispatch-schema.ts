@@ -90,12 +90,12 @@ export function coordinatorDispatchParameters() {
 	return Type.Object({
 		host: Type.Optional(HostTargetSchema),
 		route: Type.Optional(RouteTargetSchema),
-		list: Type.Optional(Type.Boolean({ description: "List worker recipes and their tools." })),
+		list: Type.Optional(Type.Boolean({ description: "List worker recipes and tools." })),
 		agent: Type.Optional(Type.String({ description: "Recipe id from list." })),
 		task: Type.Optional(
 			Type.String({
 				description:
-					"One self-contained assignment with outcome and constraints, never the operator's words; omit with list, tasks, or playbook. A checker runs task lines `check: <command>`.",
+					"Self-contained assignment (outcome & constraints), not operator text; omit with list/tasks/playbook. Checker runs `check: <cmd>` lines.",
 			}),
 		),
 		intent: Type.Optional(intent),
@@ -103,7 +103,7 @@ export function coordinatorDispatchParameters() {
 		// `context` stays off too, but a model cannot ask for a field it never saw, so a fork worker ran isolated (FL-5).
 		// The tool description leaves briefing to this line, and detach to its own sentence, to stay in the byte budget.
 		briefing: Type.Optional(
-			Type.String({ description: "Parent evidence; history (context fork or splice): gateway describe dispatch." }),
+			Type.String({ description: "Parent evidence; fork/splice history: gateway describe dispatch." }),
 		),
 		// A plain string: this schema is checked before the canonical one, so an
 		// enum here would refuse the compete and council modes describe teaches.
@@ -111,14 +111,12 @@ export function coordinatorDispatchParameters() {
 		mode: Type.Optional(
 			Type.String({
 				description:
-					"parallel: independent tasks; sequential: ordered tasks; pipeline: tasks consuming the previous result. compete, council, review, select, envelope and team: gateway describe dispatch.",
+					"parallel|sequential|pipeline; compete, council, review, select, envelope, team: gateway describe dispatch.",
 			}),
 		),
 		// false is accepted as omitted: a model told "expected true" spent a round on it (bt-23).
 		worktree: Type.Optional(Type.Boolean()),
-		apply: Type.Optional(
-			StringEnum(["merge", "preserve"], { description: "With worktree: merge (default) or keep the branch." }),
-		),
+		apply: Type.Optional(StringEnum(["merge", "preserve"], { description: "worktree: merge (default) or preserve." })),
 		detach: Type.Optional(Type.Boolean()),
 		// Last for the same reason: a batch stays reachable after any option a model opens with.
 		tasks: Type.Optional(

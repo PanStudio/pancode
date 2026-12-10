@@ -18,7 +18,7 @@ import type { TaskMemoryBank, TaskMemoryEntry } from "./task-bank.js";
 import { TASK_MEMORY_CONTENT_MAX_CHARS } from "./task-bank.js";
 import { proposeInjectedTaskMemory } from "./task-bank-promotion.js";
 import type { TaskMemoryEnvelope, TaskMemoryModelClient, TaskMemoryStepUsage } from "./task-memory-policy.js";
-import { runPolicyWithFallback, runTaskMemoryPolicy } from "./task-memory-policy.js";
+import { runTaskMemoryPolicy } from "./task-memory-policy.js";
 
 export interface RetentionStatus {
 	readonly phase: "idle" | "extracting" | "abstained" | "pending" | "retained" | "gated" | "skipped" | "exhausted";
@@ -130,9 +130,9 @@ export function queueRetention(stateDir: string, scope: MemoryCommitScope, sourc
 }
 
 /**
- * The lesson step over one completed task (`lessons: side`): one pass through the routed client, a fallback route
- * after a route error, and the evidence gate. Bounded by the policy's own deadline and the 100 ms store and marker
- * lock waits; `signal` withdraws it.
+ * The lesson step over one completed task (`lessons: side`): one pass through the routed client (which walks its own
+ * route chain) and the evidence gate. Bounded by the policy's own deadline and the 100 ms store and marker lock waits;
+ * `signal` withdraws it.
  */
 export async function retainCompletedTask(input: {
 	stateDir: string;
@@ -142,8 +142,6 @@ export async function retainCompletedTask(input: {
 	source: CompletedLessonSource;
 	bank: TaskMemoryBank;
 	client: TaskMemoryModelClient;
-	/** The route a route error falls back to once; null keeps the first attempt's result. */
-	fallback?: () => TaskMemoryModelClient | null;
 	maxTokens: number;
 	timeoutMs: number;
 	signal: AbortSignal;
@@ -346,8 +344,7 @@ export async function retainCompletedTask(input: {
 			});
 		const result = savedCandidates.length
 			? { decision: "silent" as const, reason: "suppressed" as const, bankOperations: 0, droppedOperations: 0 }
-			: (await runPolicyWithFallback(input.client, run, () => (input.isCurrent() ? (input.fallback?.() ?? null) : null)))
-					.result;
+			: await run(input.client);
 		decision = result.decision;
 		// Recipes the task's own receipts prove; computed after the model pass so a
 		// lesson the model wrote for the same command keeps the model's wording.

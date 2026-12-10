@@ -1506,7 +1506,7 @@ describe("provider transport", () => {
 				);
 				strictEqual(unlisted.code, 1);
 				ok(
-					unlisted.output.includes("connection 'gem' does not list model 'gemini-2.5-pro' for chat (probe inventory)"),
+					unlisted.output.includes("connection 'gem' does not list model 'gemini-2.5-pro' (probe inventory)"),
 					unlisted.output,
 				);
 				strictEqual(

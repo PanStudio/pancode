@@ -16,11 +16,9 @@ export function createContextToolSurface(
 	return {
 		name: ToolNames.Context,
 		description:
-			"Environment context. scope=workspace: git/project snapshot; settings: effective settings, resolved routes and inventory without credentials; plan: computed default route plan with reasons and proposals; review: harness-computed findings on routes, connections and orphans with fixes; keys: effective keymap including overrides; budget: live request budget; skills: list or load skills; recall: evicted result by ref or path." +
-			(usable
-				? " semantic: opt-in bounded source search by meaning (query required); inspect originals before claims."
-				: "") +
-			" Repo code/wiki: code_nav.",
+			"Environment context. scope=workspace: git/project snapshot; settings: settings, routes and inventory; plan: default route plan; review: route/connection findings and fixes; keys: keymap; budget: request budget; skills: list/load; recall: evicted result." +
+			(usable ? " semantic: source search by meaning (query required); inspect originals." : "") +
+			" Code/wiki: code_nav.",
 		parameters: Type.Object({
 			scope: StringEnum(
 				["workspace", "settings", "plan", "review", "keys", "skills", "recall", "budget", ...(usable ? ["semantic"] : [])],
@@ -31,17 +29,16 @@ export function createContextToolSurface(
 			query: Type.Optional(
 				Type.String({
 					description:
-						"settings: path/section/terms; keys: action/key filter; recall (no ref): path/tool/ref terms; skills: narrow the list." +
-						(usable ? " semantic: required search text (max 2000 characters)." : ""),
+						"settings: path/terms; keys: action/key; recall: path/tool/ref; skills: filter." +
+						(usable ? " semantic: search text (<=2000 chars)." : ""),
 				}),
 			),
-			name: Type.Optional(Type.String({ description: "skills: the skill to load." })),
-			release: Type.Optional(Type.String({ description: "skills: a skill you chose to load, to release when done." })),
+			name: Type.Optional(Type.String({ description: "skills: skill to load." })),
+			release: Type.Optional(Type.String({ description: "skills: loaded skill to release." })),
 			limit: Type.Optional(
 				Type.Number({
 					description:
-						"settings/recall: page size (max 12); skills: rows (max 200)." +
-						(usable ? " semantic: candidates (1-20, default 5)." : ""),
+						"settings/recall: page (<=12); skills: rows (<=200)." + (usable ? " semantic: 1-20 (default 5)." : ""),
 				}),
 			),
 			...(usable
@@ -50,28 +47,20 @@ export function createContextToolSurface(
 							Type.Array(StringEnum([...SEMANTIC_SOURCE_KINDS]), {
 								minItems: 1,
 								maxItems: 6,
-								description: "semantic: source kinds to include.",
+								description: "semantic: source kinds.",
 							}),
 						),
-						run_id: Type.Optional(Type.String({ maxLength: 256, description: "semantic: restrict to this run." })),
-						media_type: Type.Optional(Type.String({ maxLength: 256, description: "semantic: restrict to this MIME type." })),
-						after: Type.Optional(
-							Type.String({ maxLength: 32, description: "semantic: earliest source date or ISO timestamp (UTC)." }),
-						),
-						before: Type.Optional(
-							Type.String({ maxLength: 32, description: "semantic: latest source date or ISO timestamp (UTC)." }),
-						),
+						run_id: Type.Optional(Type.String({ maxLength: 256, description: "semantic: restrict to run." })),
+						media_type: Type.Optional(Type.String({ maxLength: 256, description: "semantic: restrict to MIME type." })),
+						after: Type.Optional(Type.String({ maxLength: 32, description: "semantic: earliest date/ISO timestamp (UTC)." })),
+						before: Type.Optional(Type.String({ maxLength: 32, description: "semantic: latest date/ISO timestamp (UTC)." })),
 					}
 				: {}),
-			ref: Type.Optional(Type.String({ description: "recall: result ref; omit to discover." })),
-			path: Type.Optional(Type.String({ description: "recall: newest evicted read of this file." })),
-			offset: Type.Optional(
-				Type.Number({ description: "settings, recall or skills: 0-based offset; follow nextOffset." }),
-			),
-			include_tree: Type.Optional(Type.Boolean({ description: "skills: list the skill's files." })),
-			file: Type.Optional(
-				Type.String({ description: "skills: one file of a loaded MCP skill, by its path in the skill." }),
-			),
+			ref: Type.Optional(Type.String({ description: "recall: result ref." })),
+			path: Type.Optional(Type.String({ description: "recall: newest evicted file read." })),
+			offset: Type.Optional(Type.Number({ description: "0-based offset; follow nextOffset." })),
+			include_tree: Type.Optional(Type.Boolean({ description: "skills: list files." })),
+			file: Type.Optional(Type.String({ description: "skills: MCP skill file path." })),
 		}),
 		baseActionClass: "read",
 		executionMode: "parallel",

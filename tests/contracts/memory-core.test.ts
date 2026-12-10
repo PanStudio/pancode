@@ -2097,7 +2097,6 @@ describe("memory history pacing", () => {
 							};
 						},
 					}),
-					getFallbackModelClient: () => null,
 					getModelMaxTokens: (configured) => configured,
 					backgroundEndpointBusy: () => false,
 				},
@@ -2299,7 +2298,6 @@ describe("memory history pacing", () => {
 			const client = routing.getModelClient();
 			ok(client);
 			await rejects(client.complete(request()), /model_not_resident/);
-			strictEqual(routing.getFallbackModelClient(), null);
 			strictEqual(routing.getModelClient(), null);
 			deepStrictEqual(sent, [SLOT]);
 			const stoppedNotices = notices.filter((n) => n.kind === "route-stopped");
@@ -2820,7 +2818,6 @@ describe("memory tiers (M3)", () => {
 					};
 				},
 			}),
-			getFallbackModelClient: () => null,
 			getModelMaxTokens: (max: number) => max,
 			backgroundEndpointBusy: () => false,
 		};

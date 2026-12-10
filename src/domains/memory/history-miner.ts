@@ -56,7 +56,7 @@ import { provenRecipes, recipeAlreadyClaimed } from "./recipes.js";
 import { readMemoryStoreSnapshot } from "./store.js";
 import { TaskMemoryBank, type TaskMemoryEntry } from "./task-bank.js";
 import type { TaskMemoryModelClient, TaskMemoryPolicyResult } from "./task-memory-policy.js";
-import { runPolicyWithFallback, runTaskMemoryPolicy } from "./task-memory-policy.js";
+import { runTaskMemoryPolicy } from "./task-memory-policy.js";
 import type { MemoryClaim, MemoryRecord, MemoryRepositoryIdentity } from "./types.js";
 import { collapseWhitespace } from "./util.js";
 
@@ -116,7 +116,6 @@ export interface MemoryGuardianHistoryTask {
 
 export interface HistoryMinerClient {
 	getModelClient(): TaskMemoryModelClient | null;
-	getFallbackModelClient?(): TaskMemoryModelClient | null;
 	getModelMaxTokens(configuredMaxTokens: number): number;
 	backgroundEndpointBusy(): boolean;
 }
@@ -589,11 +588,7 @@ async function runModelStage(
 		return result;
 	};
 
-	const { result } = await runPolicyWithFallback(client, runAttempt, () =>
-		isCurrent() && deps.sideRoleBusy?.() !== true && !deps.client.backgroundEndpointBusy()
-			? (deps.client.getFallbackModelClient?.() ?? null)
-			: null,
-	);
+	const result = await runAttempt(client);
 	if (preemptSignal.aborted || result.reason === "endpoint_busy" || result.reason === "endpoint_preempted") {
 		return { status: "outcome", outcome: "yielded" };
 	}

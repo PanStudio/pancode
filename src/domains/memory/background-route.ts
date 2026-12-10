@@ -910,8 +910,6 @@ export function createBackgroundMemoryRouting(
 				return null;
 			}
 		},
-		/** Fallback walking runs inside the chain-walking client returned by `getModelClient`. */
-		getFallbackModelClient: (): TaskMemoryModelClient | null => null,
 		getModelMaxTokens: (configured: number): number => route?.modelMaxTokens(configured) ?? configured,
 		backgroundEndpointBusy: (): boolean => {
 			if (route?.endpointKey == null || snapshot === undefined) return false;

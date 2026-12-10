@@ -636,30 +636,6 @@ export async function runTaskMemoryPolicy(
 	}
 }
 
-/** Reasons a step may run once more on the fallback route: the route refused, never a timeout, cancellation or answer. */
-const FALLBACK_REASONS: ReadonlySet<TaskMemoryPolicyReason> = new Set(["client_error", "information_flow_blocked"]);
-
-/**
- * One policy step on `primary`, run once more on the client `fallback` returns when the first attempt's route refused
- * it. `fallback` sees that first result and returns null to keep it (no time left, the scope moved, the endpoint
- * busy). The one fallback rule every memory step shares; the result names the client that answered.
- */
-export async function runPolicyWithFallback(
-	primary: TaskMemoryModelClient,
-	run: (client: TaskMemoryModelClient) => Promise<TaskMemoryPolicyResult>,
-	fallback?: (first: TaskMemoryPolicyResult) => TaskMemoryModelClient | null,
-): Promise<{ result: TaskMemoryPolicyResult; client: TaskMemoryModelClient }> {
-	const result = await run(primary);
-	if (!FALLBACK_REASONS.has(result.reason) || fallback === undefined) return { result, client: primary };
-	let next: TaskMemoryModelClient | null = null;
-	try {
-		next = fallback(result);
-	} catch {
-		// An unreadable route or capacity fails closed and keeps the first attempt's result.
-	}
-	return next === null ? { result, client: primary } : { result: await run(next), client: next };
-}
-
 /** The four verbs the maintenance prompt documents. A lesson is not one of them. */
 const MAINTENANCE_OPERATIONS: ReadonlySet<TaskMemoryOperation["op"]> = new Set([
 	"update_status",
