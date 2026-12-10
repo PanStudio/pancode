@@ -25,8 +25,15 @@ import { isRecord } from "../../core/type-guards.js";
 export const ATTACH_PROTOCOL_VERSION = 2;
 /** Every version this host speaks; the newest is {@link ATTACH_PROTOCOL_VERSION}. */
 export type AttachProtocolVersion = 1 | 2;
-const V2_COMMANDS: ReadonlySet<string> = new Set(["ask", "interrupt", "brief", "reply"]);
-const V2_EVENTS: ReadonlySet<string> = new Set(["answer", "brief", "event", "question.open", "question.closed"]);
+const V2_COMMANDS: ReadonlySet<string> = new Set(["ask", "interrupt", "brief", "reply", "page.ack"]);
+const V2_EVENTS: ReadonlySet<string> = new Set([
+	"answer",
+	"brief",
+	"event",
+	"question.open",
+	"question.closed",
+	"page",
+]);
 
 /**
  * The client label PanVoice attaches with. Its `say` turns are answered in
@@ -55,8 +62,21 @@ const ATTACH_SAY_MAX_BYTES = 8_192;
 const ATTACH_BLOCK_TEXT_MAX = 2_000;
 const REQUEST_ID = /^[A-Za-z0-9_.:-]{1,128}$/u;
 
+export const ATTACH_PAGE_URGENCIES = ["low", "normal", "high"] as const;
+export type AttachPageUrgency = (typeof ATTACH_PAGE_URGENCIES)[number];
+/** Spoken body limit for a page event, enforced on both the tool and the wire. */
+export const ATTACH_PAGE_TEXT_MAX = 200;
+/** Default lifetime of a page event (1 hour). */
+export const ATTACH_PAGE_TTL_MS = 60 * 60 * 1_000;
+/** Maximum unacked pages retained per session for replay after hello. */
+export const ATTACH_PAGE_QUEUE_MAX = 10;
+
 function isAttachRole(value: unknown): value is AttachRole {
 	return typeof value === "string" && (ATTACH_ROLES as readonly string[]).includes(value);
+}
+
+function isAttachPageUrgency(value: unknown): value is AttachPageUrgency {
+	return typeof value === "string" && (ATTACH_PAGE_URGENCIES as readonly string[]).includes(value);
 }
 
 /** The role a client holds: the lower of what it asked for and the host's ceiling; null when the host admits none. */
@@ -76,6 +96,7 @@ export function attachRoleAllows(role: AttachRole, command: AttachCommandType): 
 		case "deny":
 		case "reply":
 		case "ask":
+		case "page.ack":
 			return ROLE_RANK[role] >= ROLE_RANK.approver;
 		case "say":
 		case "interrupt":
@@ -90,6 +111,7 @@ const COMMAND_ORDER: ReadonlyArray<AttachCommandType> = [
 	"approve",
 	"deny",
 	"reply",
+	"page.ack",
 	"say",
 	"interrupt",
 	"bye",
@@ -154,6 +176,16 @@ export interface AttachQuestionAnswer {
 	text?: string;
 }
 
+/** One spoken push alert from Panos to the operator, delivered to v2 approver and pair clients. */
+export interface AttachPage {
+	pageId: string;
+	text: string;
+	urgency: AttachPageUrgency;
+	ts: number;
+	expiresAt: number;
+	runId?: string;
+}
+
 export interface AttachStatus {
 	/** The agent status machine's phase (`idle`, `streaming`, `tool_blocked`, ...). */
 	phase: string;
@@ -200,7 +232,7 @@ export type AttachErrorCode =
  * An event without its version; the host stamps each client's own `v` on the
  * way out. `replay` and `block` carry the transcript; the rest are state.
  * v2 only: `manifest` on hello and role, `question.open`, `question.closed`,
- * `answer`, `brief` and `event`.
+ * `page`, `answer`, `brief` and `event`.
  */
 export type AttachEventBody =
 	| { type: "hello"; clientId: string; sessionId: string | null; role: AttachRole; manifest?: AttachManifest }
@@ -213,6 +245,7 @@ export type AttachEventBody =
 	| { type: "approval.closed"; requestId: string; status: "granted" | "denied" | "expired"; decidedBy?: string }
 	| { type: "question.open"; request: AttachQuestionView }
 	| { type: "question.closed"; requestId: string; status: "answered" | "cancelled" | "expired"; answeredBy?: string }
+	| ({ type: "page" } & AttachPage)
 	| ({ type: "answer" } & AttachAnswer)
 	| { type: "brief"; text: string }
 	/** `payload` is the one `_pancode/event` carries for that kind. */
@@ -238,7 +271,8 @@ export function attachEventReaches(type: AttachEventBody["type"], version: Attac
 /**
  * Commands a client sends. Nothing else is accepted. v2 adds `ask` (a side
  * question that never enters the transcript; approver and pair), `reply`
- * (answers an open `ask_user` question; approver and pair), `interrupt` (the
+ * (answers an open `ask_user` question; approver and pair), `page.ack`
+ * (acknowledges a pending `page`; approver and pair), `interrupt` (the
  * terminal's interrupt, refused where it refuses; pair) and `brief` (a short
  * spoken status; every role).
  */
@@ -247,6 +281,7 @@ export type AttachCommand =
 	| { type: "approve"; requestId: string }
 	| { type: "deny"; requestId: string }
 	| { type: "reply"; requestId: string; answers: ReadonlyArray<AttachQuestionAnswer> }
+	| { type: "page.ack"; pageId: string }
 	| { type: "say"; text: string }
 	| { type: "ask"; question: string }
 	| { type: "interrupt" }
@@ -361,6 +396,12 @@ function parseCommand(
 			}
 			return { ok: true, value: { type: "reply", requestId: value.requestId, answers } };
 		}
+		case "page.ack": {
+			if (!onlyKeys(value, ["pageId"])) return malformed("unknown field");
+			if (typeof value.pageId !== "string" || !REQUEST_ID.test(value.pageId))
+				return malformed("pageId names one pending page");
+			return { ok: true, value: { type: "page.ack", pageId: value.pageId } };
+		}
 		case "say": {
 			if (!onlyKeys(value, ["text"])) return malformed("unknown field");
 			if (typeof value.text !== "string" || !validSayText(value.text))
@@ -381,7 +422,10 @@ function parseCommand(
 			if (!onlyKeys(value, [])) return malformed("unknown field");
 			return { ok: true, value: { type: value.type } };
 		default:
-			return fail("unknown-type", "commands are hello, approve, deny, reply, say, ask, interrupt, brief and bye");
+			return fail(
+				"unknown-type",
+				"commands are hello, approve, deny, reply, page.ack, say, ask, interrupt, brief and bye",
+			);
 	}
 }
 
@@ -477,6 +521,7 @@ const SERVER_TYPES: ReadonlySet<string> = new Set([
 	"approval.closed",
 	"question.open",
 	"question.closed",
+	"page",
 	"answer",
 	"brief",
 	"event",
@@ -542,6 +587,23 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 				typeof value.requestId !== "string" ||
 				(value.status !== "answered" && value.status !== "cancelled" && value.status !== "expired") ||
 				(value.answeredBy !== undefined && typeof value.answeredBy !== "string")
+			)
+				return null;
+			break;
+		case "page":
+			if (
+				value.v !== 2 ||
+				typeof value.pageId !== "string" ||
+				!REQUEST_ID.test(value.pageId) ||
+				typeof value.text !== "string" ||
+				value.text.trim().length === 0 ||
+				value.text.length > ATTACH_PAGE_TEXT_MAX ||
+				!isAttachPageUrgency(value.urgency) ||
+				typeof value.ts !== "number" ||
+				!Number.isFinite(value.ts) ||
+				typeof value.expiresAt !== "number" ||
+				!Number.isFinite(value.expiresAt) ||
+				(value.runId !== undefined && (typeof value.runId !== "string" || value.runId.length === 0))
 			)
 				return null;
 			break;

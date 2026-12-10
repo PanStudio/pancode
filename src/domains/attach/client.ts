@@ -165,6 +165,8 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 		}
 		case "question.closed":
 			return [`? question ${event.requestId} ${event.status}${event.answeredBy ? ` by ${event.answeredBy}` : ""}`];
+		case "page":
+			return [`! page ${event.pageId} (${event.urgency}): ${event.text}`];
 		case "ok":
 			return [
 				event.command === "say"
