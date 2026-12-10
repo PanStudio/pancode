@@ -1,16 +1,10 @@
 ---
 name: sample-kit-method
 description: Reviews named functions against their stated contracts and reports every check with an honest status. Test fixture skill.
-version: 0.1.0
 license: LicenseRef-PanCode-1.0
-triggers:
-  - sample kit review
-pancode:
-  agents:
-    - main
-    - sample-kit-reviewer
-    - sample-kit-modeled-reviewer
-    - sample-kit-mechanized-reviewer
+metadata:
+  pancode-triggers: "sample kit review"
+  pancode-agents: "main sample-kit-reviewer sample-kit-modeled-reviewer sample-kit-mechanized-reviewer"
 ---
 
 # Contract review
