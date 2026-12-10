@@ -3,8 +3,10 @@
 import {
 	describeTaskMemoryActivity,
 	eligibleMemoryRecords,
+	type ForgetOutcome,
 	formatTaskMemorySpend,
 	type MemoryAgentIdentity,
+	type MemoryDecision,
 	type MemoryPromptSelection,
 	type MemoryProposalResult,
 	type MemoryRecord,
@@ -20,9 +22,12 @@ import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { clockLocal, formatElapsed, stampLocal } from "./format-time.js";
 import {
 	memoryBankEntries,
+	memoryDecisionDetail,
 	memoryDeliveryWithheld,
 	memoryLessonDetail,
+	memoryProposalSummary,
 	memoryReach,
+	memoryRecordExpired,
 	memoryReviewState,
 	memoryTaskDetail,
 	memoryViewSignature,
@@ -36,9 +41,21 @@ import { skinEpoch } from "./theme/tokens.js";
 
 const REFRESH_MS = 1_000;
 const EMPTY_RECALL_USE: Readonly<Record<string, RecallUseEntry>> = Object.freeze({});
+const EMPTY_DECISIONS: ReadonlyArray<MemoryDecision> = Object.freeze([]);
+const FORGOTTEN_DECISION_OPS = new Set<MemoryDecision["op"]>(["drop", "expire", "merge", "distill", "reject", "evict"]);
 
 function firstLine(content: string): string {
 	return content.replace(/\s+/gu, " ").trim();
+}
+
+function undoneDecisionIds(decisions: ReadonlyArray<MemoryDecision>): Set<string> {
+	return new Set(decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])));
+}
+
+function isDecisionRestorable(decision: MemoryDecision, undone: ReadonlySet<string>): boolean {
+	if (!FORGOTTEN_DECISION_OPS.has(decision.op)) return false;
+	if (decision.purged === true || undone.has(decision.id)) return false;
+	return decision.items.some((item) => item.before !== undefined);
 }
 
 function lessonItems(
@@ -55,6 +72,7 @@ function lessonItems(
 		const reach = memoryReach(record, eligible.has(record.id));
 		const refusal = reach === "prompt" ? deliveryRefusal(record) : null;
 		const withheld = reach === "prompt" && memoryDeliveryWithheld(record, selection, refusal) !== null;
+		const proposal = memoryProposalSummary(record);
 		return {
 			id: `lesson:${record.id}`,
 			label: firstLine(record.lesson),
@@ -69,15 +87,17 @@ function lessonItems(
 						]
 							.map((part) => theme.fg("annotation", part))
 							.join(dotSep(theme))
-					: record.rejectedAt
-						? "rejected"
-						: record.regressions?.length
-							? "contradicted"
-							: !record.approved
-								? "pending"
-								: record.scope === "agent"
-									? "workers"
-									: "excluded",
+					: proposal !== null
+						? proposal
+						: memoryRecordExpired(record)
+							? "expired"
+							: record.regressions?.length
+								? "contradicted"
+								: !record.approved
+									? "pending"
+									: record.scope === "agent"
+										? "workers"
+										: "excluded",
 			),
 			group,
 			detail: () =>
@@ -87,6 +107,35 @@ function lessonItems(
 				}),
 		};
 	});
+}
+
+function forgottenItems(decisions: ReadonlyArray<MemoryDecision>): ListOverlayItem[] {
+	const theme = pancodeTheme();
+	const undone = undoneDecisionIds(decisions);
+	return [...decisions]
+		.reverse()
+		.filter((decision) => FORGOTTEN_DECISION_OPS.has(decision.op))
+		.map((decision) => {
+			const firstBefore = decision.items.find((item) => item.before !== undefined)?.before;
+			const label =
+				firstBefore !== undefined && decision.items.length === 1
+					? firstLine(firstBefore.lesson)
+					: `${decision.op} ${decision.items.length} record${decision.items.length === 1 ? "" : "s"} (${decision.items.map((item) => item.id).join(", ")})`;
+			const status = decision.purged
+				? "purged"
+				: undone.has(decision.id)
+					? "restored"
+					: isDecisionRestorable(decision, undone)
+						? "undoable"
+						: "tombstone";
+			return {
+				id: `decision:${decision.id}`,
+				label,
+				meta: [decision.op, rowClock(decision.at), status].map((part) => theme.fg("annotation", part)).join(dotSep(theme)),
+				group: "Decisions journal",
+				detail: () => memoryDecisionDetail(decision, undone.has(decision.id)),
+			};
+		});
 }
 
 function bankItems(entries: ReadonlyArray<TaskMemoryEntry>): ListOverlayItem[] {
@@ -153,10 +202,14 @@ interface MemoryOverlayActions {
 	activeAgent?: () => MemoryAgentIdentity | null;
 	/** Per-record recall and use, from the recall ledger the observer writes as each turn settles. */
 	recallUse?: () => Readonly<Record<string, RecallUseEntry>>;
+	/** Journaled memory decisions, for the Forgotten view and undo. */
+	getDecisions?: () => ReadonlyArray<MemoryDecision>;
 	/** Why this checkout's delivery check withholds a lesson from the prompt and reminders, or null when it passes. */
 	deliveryRefusal?: (record: MemoryRecord) => string | null;
 	onPromote?: (entry: TaskMemoryEntry, scope: "repo" | "global") => Promise<MemoryProposalResult>;
-	onReview?: (record: MemoryRecord, action: MemoryReviewAction) => Promise<MemoryRecord>;
+	onReview?: (record: MemoryRecord, action: MemoryReviewAction) => Promise<MemoryRecord | ForgetOutcome>;
+	onForget?: (record: MemoryRecord) => Promise<ForgetOutcome>;
+	onUndo?: (decisionId?: string) => Promise<ForgetOutcome>;
 	getTerminalRows?: () => number;
 }
 
@@ -174,7 +227,13 @@ class MemoryOverlayView implements Component, GrowableBody {
 	private armedReject: string | null = null;
 	private promotionMessage: { token: "activity" | "warning" | "success" | "error"; text: string } | null = null;
 	private promotionInFlight = false;
-	private rows: Record<string, ListOverlayItem[]> = { lessons: [], task: [], review: [], diagnostics: [] };
+	private rows: Record<string, ListOverlayItem[]> = {
+		lessons: [],
+		task: [],
+		review: [],
+		forgotten: [],
+		diagnostics: [],
+	};
 	private currentRepository: MemoryRepositoryIdentity | null = null;
 	private recallUseMemo: { ref: Readonly<Record<string, RecallUseEntry>>; key: string } | null = null;
 
@@ -190,6 +249,7 @@ class MemoryOverlayView implements Component, GrowableBody {
 		private readonly handlers: MemoryOverlayActions = {},
 	) {
 		const actions: Record<string, (item: ListOverlayItem) => void> = {};
+		const globalActions: Record<string, () => void> = {};
 		if (handlers.onPromote) {
 			actions.p = (item) => this.promote(item, "repo", onChange);
 			actions.g = (item) => this.promote(item, "global", onChange);
@@ -208,6 +268,15 @@ class MemoryOverlayView implements Component, GrowableBody {
 				this.review(item, "reject", onChange);
 			};
 		}
+		if (handlers.onForget) {
+			actions.f = (item) => this.forget(item, onChange);
+		}
+		if (handlers.onUndo) {
+			actions.r = (item) => this.restoreDecision(item, onChange);
+			// Global so `u` still undoes the last decision even when the active tab just became empty.
+			globalActions.u = () => this.undo(onChange);
+		}
+		const hasAnyAction = Object.keys(actions).length > 0 || Object.keys(globalActions).length > 0;
 		this.list = new ListOverlayView(
 			{
 				title: "Memory",
@@ -219,10 +288,13 @@ class MemoryOverlayView implements Component, GrowableBody {
 					{ id: "lessons", label: "Lessons", items: () => this.rows.lessons ?? [] },
 					{ id: "task", label: "This task", items: () => this.rows.task ?? [] },
 					{ id: "review", label: "Review", items: () => this.rows.review ?? [] },
+					{ id: "forgotten", label: "Forgotten", items: () => this.rows.forgotten ?? [] },
 					{ id: "diagnostics", label: "Diagnostics", items: () => this.rows.diagnostics ?? [] },
 				],
 				emptyMessage: () => this.emptyMessage(),
-				...(Object.keys(actions).length > 0 ? { hints: (item) => this.hintsFor(item), actions } : {}),
+				...(hasAnyAction ? { hints: (item) => this.hintsFor(item) } : {}),
+				...(Object.keys(actions).length > 0 ? { actions } : {}),
+				...(Object.keys(globalActions).length > 0 ? { globalActions } : {}),
 				onClose,
 			},
 			onChange,
@@ -306,7 +378,9 @@ class MemoryOverlayView implements Component, GrowableBody {
 			case "task":
 				return "Nothing recorded for the current task yet. PanCode keeps task notes here as it works; they stay in this session.";
 			case "review":
-				return "Nothing waits for review. Lessons PanCode proposes, and ones it set aside, appear here.";
+				return "Nothing waits for review. Lessons and distillations PanCode proposes, and ones it set aside, appear here.";
+			case "forgotten":
+				return "No forgotten or retired memory decisions recorded yet.";
 			case "diagnostics":
 				return "No memory diagnostics captured.";
 			default:
@@ -319,6 +393,7 @@ class MemoryOverlayView implements Component, GrowableBody {
 	private sync(): TaskMemoryOperatorStatus {
 		const status = this.getStatus();
 		const records = this.getRecords();
+		const decisions = this.handlers.getDecisions?.() ?? EMPTY_DECISIONS;
 		const activeRepository = this.handlers.activeRepository?.() ?? null;
 		const activeRuntime = this.handlers.activeRuntime?.() ?? null;
 		const activeAgent = this.handlers.activeAgent?.() ?? null;
@@ -333,11 +408,11 @@ class MemoryOverlayView implements Component, GrowableBody {
 			this.recallUseMemo = { ref: recallUse, key: recallKey };
 		}
 		const refusal = this.handlers.deliveryRefusal ?? (() => null);
-		const signature = `${skinEpoch()}|${memoryViewSignature(status, records, eligibility)}|${recallKey}`;
+		const signature = `${skinEpoch()}|${memoryViewSignature(status, records, eligibility, decisions)}|${recallKey}`;
 		if (signature !== this.signature) {
 			this.signature = signature;
 			this.currentRepository = activeRepository;
-			const eligible = eligibleMemoryRecords(records, eligibility).filter((record) => record.rejectedAt === undefined);
+			const eligible = eligibleMemoryRecords(records, eligibility);
 			const ids = new Set(eligible.map((record) => record.id));
 			const review = records.filter((record) => !ids.has(record.id));
 			this.rows = {
@@ -360,6 +435,7 @@ class MemoryOverlayView implements Component, GrowableBody {
 					recallUse,
 					refusal,
 				),
+				forgotten: forgottenItems(decisions),
 				diagnostics: this.diagnosticItems(status),
 			};
 			this.list.refreshTabs();
@@ -424,14 +500,11 @@ class MemoryOverlayView implements Component, GrowableBody {
 							`Notes for compaction: ${observations.enabled ? "on" : "off"}${observations.lastReason ? ` ${GLYPH.sep} ${observations.lastReason}` : ""}`,
 							[
 								"## Continuity preparation",
-								"Prepared observations help the existing compactor. They are separate from reusable lessons.",
-								`Unobserved units: ${observations.unobserved}`,
-								`Ready batches: ${observations.ready}`,
+								"Deterministic observations help the existing compactor. They are separate from reusable lessons.",
 								`Offered batches: ${observations.offered}`,
 								`Consumed batches: ${observations.consumed}`,
 								`Source tokens: ${observations.sourceTokens}`,
 								`Note tokens: ${observations.noteTokens}`,
-								`Reflection: ${observations.reflection}`,
 								`Last reason: ${observations.lastReason ?? "none"}`,
 								`Last committed checkpoint: ${observations.lastCommit ?? "none"}`,
 							],
@@ -455,22 +528,41 @@ class MemoryOverlayView implements Component, GrowableBody {
 		];
 	}
 
+	private hasUndoableDecision(): boolean {
+		const decisions = this.handlers.getDecisions?.() ?? EMPTY_DECISIONS;
+		const undone = undoneDecisionIds(decisions);
+		return decisions.some((decision) => isDecisionRestorable(decision, undone));
+	}
+
 	/** Only the keys the selected row answers to, so a lesson row never advertises promotion. */
 	private hintsFor(item: ListOverlayItem | undefined): ReadonlyArray<{ key: string; verb: string }> {
-		if (item === undefined) return [];
-		if (this.selectedBankEntry(item) !== null && this.handlers.onPromote) {
-			return [
-				{ key: "p", verb: "propose repo" },
-				{ key: "g", verb: "propose global" },
-			];
+		const canUndoLast = this.handlers.onUndo !== undefined && this.hasUndoableDecision();
+		const undoHint = canUndoLast ? [{ key: "u", verb: "undo" }] : [];
+		if (item === undefined) return undoHint;
+		const decision = this.selectedDecision(item);
+		if (decision !== null) {
+			const undone = undoneDecisionIds(this.handlers.getDecisions?.() ?? EMPTY_DECISIONS);
+			return this.handlers.onUndo && isDecisionRestorable(decision, undone)
+				? [{ key: "r", verb: "restore" }, ...undoHint]
+				: undoHint;
 		}
-		const record = this.handlers.onReview ? this.selectedRecord(item) : null;
-		if (record === null) return [];
+		if (this.selectedBankEntry(item) !== null && this.handlers.onPromote) {
+			return [{ key: "p", verb: "propose repo" }, { key: "g", verb: "propose global" }, ...undoHint];
+		}
+		const record = this.selectedRecord(item);
+		if (record === null) return undoHint;
 		if (this.armedReject === record.id) return confirmOnceRail("x", "reject", record.id);
 		const state = memoryReviewState(record);
+		const isProposal = memoryProposalSummary(record) !== null;
 		return [
-			...(state === "approved" ? [] : [{ key: "a", verb: "approve" }]),
-			...(state === "rejected" ? [] : [{ key: "x", verb: "reject" }]),
+			...(this.handlers.onReview && state !== "approved"
+				? [
+						{ key: "a", verb: isProposal ? "apply" : "approve" },
+						{ key: "x", verb: "reject" },
+					]
+				: []),
+			...(this.handlers.onForget ? [{ key: "f", verb: "forget" }] : []),
+			...undoHint,
 		];
 	}
 
@@ -480,25 +572,87 @@ class MemoryOverlayView implements Component, GrowableBody {
 		this.pendingGlobalEntryId = null;
 		const record = this.selectedRecord(item);
 		const state = record === null ? null : memoryReviewState(record);
-		if (record === null || state === (action === "approve" ? "approved" : "rejected")) {
+		if (record === null || (action === "approve" && state === "approved")) {
 			this.promotionMessage = {
 				token: "warning",
-				text:
-					record === null
-						? "select a durable memory record"
-						: `${record.id} is already ${action === "approve" ? "approved" : "rejected"}`,
+				text: record === null ? "select a durable memory record" : `${record.id} is already approved`,
 			};
 			this.invalidate();
 			onChange();
 			return;
 		}
+		const isProposal = memoryProposalSummary(record) !== null;
 		this.runMemoryAction(
-			() => `${action === "approve" ? "approving" : "rejecting"} ${record.id}`,
+			() => `${action === "approve" ? (isProposal ? "applying" : "approving") : "rejecting"} ${record.id}`,
 			action,
 			() => onReview(record, action),
-			(updated) => `${action === "approve" ? "approved" : "rejected"} ${updated.id}`,
+			(result) => {
+				if (action === "approve") return `${isProposal ? "applied" : "approved"} ${record.id}`;
+				const outcome = result as ForgetOutcome;
+				return outcome.decisionId ? `rejected ${record.id} ${GLYPH.sep} press u to undo` : `rejected ${record.id}`;
+			},
 			onChange,
 		);
+	}
+
+	private forget(item: ListOverlayItem, onChange: () => void): void {
+		const onForget = this.handlers.onForget;
+		if (onForget === undefined || this.promotionInFlight) return;
+		this.pendingGlobalEntryId = null;
+		this.armedReject = null;
+		const record = this.selectedRecord(item);
+		if (record === null) {
+			this.promotionMessage = { token: "warning", text: "select a durable memory record to forget" };
+			this.invalidate();
+			onChange();
+			return;
+		}
+		this.runMemoryAction(
+			() => `forgetting ${record.id}`,
+			"forget",
+			() => onForget(record),
+			(outcome) => {
+				if (outcome.dropped.length === 0) {
+					const why = outcome.refused.map((refusal) => `${refusal.id}: ${refusal.why}`).join("; ");
+					return why ? `forget refused: ${why}` : `${record.id} was not found`;
+				}
+				return outcome.decisionId ? `forgot ${record.id} ${GLYPH.sep} press u to undo` : `forgot ${record.id}`;
+			},
+			onChange,
+		);
+	}
+
+	private restoreDecision(item: ListOverlayItem, onChange: () => void): void {
+		const decision = this.selectedDecision(item);
+		if (decision === null) return;
+		this.undo(onChange, decision.id);
+	}
+
+	private undo(onChange: () => void, targetId?: string): void {
+		const onUndo = this.handlers.onUndo;
+		if (onUndo === undefined || this.promotionInFlight) return;
+		this.pendingGlobalEntryId = null;
+		this.armedReject = null;
+		this.runMemoryAction(
+			() => (targetId ? `restoring ${targetId}` : "undoing last memory decision"),
+			"undo",
+			() => onUndo(targetId),
+			(outcome) => {
+				const count = (outcome.restored?.length ?? 0) + (outcome.updated?.length ?? 0);
+				if (count === 0) {
+					const why = outcome.refused.map((refusal) => `${refusal.id}: ${refusal.why}`).join("; ");
+					return why ? `undo refused: ${why}` : "nothing to undo";
+				}
+				return `restored ${count} record${count === 1 ? "" : "s"}`;
+			},
+			onChange,
+		);
+	}
+
+	private selectedDecision(item: ListOverlayItem | undefined): MemoryDecision | null {
+		if (item === undefined || !item.id.startsWith("decision:")) return null;
+		const decisionId = item.id.slice("decision:".length);
+		return (this.handlers.getDecisions?.() ?? EMPTY_DECISIONS).find((decision) => decision.id === decisionId) ?? null;
 	}
 
 	private selectedRecord(item: ListOverlayItem): MemoryRecord | null {
@@ -598,6 +752,9 @@ export function openMemoryOverlay(
 			...(options.activeAgent ? { activeAgent: options.activeAgent } : {}),
 			...(options.onPromote ? { onPromote: options.onPromote } : {}),
 			...(options.onReview ? { onReview: options.onReview } : {}),
+			...(options.onForget ? { onForget: options.onForget } : {}),
+			...(options.onUndo ? { onUndo: options.onUndo } : {}),
+			...(options.getDecisions ? { getDecisions: options.getDecisions } : {}),
 			...(options.recallUse ? { recallUse: options.recallUse } : {}),
 			...(options.deliveryRefusal ? { deliveryRefusal: options.deliveryRefusal } : {}),
 			getTerminalRows: () => tui.terminal?.rows ?? 24,

@@ -5,8 +5,9 @@ import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
 import { captureAdmits } from "../../core/telemetry/capture.js";
 import { registerResearchTraceSink } from "../../core/telemetry/research-trace.js";
-import { pancodeStateDir } from "../../core/xdg.js";
+import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { describeUpgradeNotice, takeSettingsRepairNote, takeUpgradeNotice } from "../../domains/install/index.js";
+import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
 import type { MiddlewareDomain } from "../../domains/middleware/extension.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import { type FlowRestrictionSet, resolveModelDestination } from "../../domains/safety/index.js";
@@ -33,6 +34,24 @@ interface BootSessionInput {
 	result: LoadResult<DomainContractMap>;
 	telemetryDomain: TelemetryDomain;
 	cells: BootSessionCells;
+}
+
+/** D10: one-line attended session-start notice when distillation proposals wait for review. */
+export function pendingDistillationNotice(dataDir: string = pancodeDataDir()): string | null {
+	try {
+		const nowMs = Date.now();
+		const count = readMemoryStoreSnapshot(dataDir).records.filter((record) => {
+			if (record.approved || (record.supersedes?.length ?? 0) === 0) return false;
+			if (record.expiresAt === undefined) return true;
+			const parsed = Date.parse(record.expiresAt);
+			return !Number.isFinite(parsed) || parsed > nowMs;
+		}).length;
+		if (count === 0) return null;
+		return `Memory: ${count} distillation${count === 1 ? "" : "s"} to review, /memory`;
+	} catch {
+		// An unreadable store never blocks attended session start.
+		return null;
+	}
 }
 
 /**

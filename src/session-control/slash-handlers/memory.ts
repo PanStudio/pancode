@@ -60,21 +60,34 @@ export const MEMORY_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		description: "Remember a fact, preference, rule or command; undo or change the scope of the last one",
 		group: "Model and context",
 		kinds: ["remember"],
-		args: { positionals: [{ name: "text", required: true, rest: true }] },
+		args: {
+			flags: [{ name: "--for", takesValue: true, valueName: "duration" }],
+			positionals: [{ name: "text", required: true, rest: true }],
+			parseFlagsBeforeRest: true,
+		},
 		fromArgs(parsed) {
 			const rest = parsed.rest?.trim() ?? "";
+			const rawFor = parsed.flags.get("--for");
+			const forDuration = typeof rawFor === "string" ? rawFor : undefined;
 			if (parsed.error || rest.length === 0) return usageError("remember", parsed.error);
 			const [head = "", ...tail] = rest.split(/\s+/u);
-			if (head === "undo" && tail.length <= 1)
+			if (head === "undo" && tail.length <= 1) {
+				if (forDuration !== undefined) return usageError("remember", "--for cannot be used with undo");
 				return { kind: "remember", action: "undo", ...(tail[0] ? { captureId: tail[0] } : {}) };
+			}
 			const scope = (["session", "project", "global"] as const).find((value) => value === tail[0]);
-			if (head === "scope" && scope !== undefined && tail.length <= 2)
+			if (head === "scope" && scope !== undefined && tail.length <= 2) {
+				if (forDuration !== undefined) return usageError("remember", "--for cannot be used with scope");
 				return { kind: "remember", action: "scope", scope, ...(tail[1] ? { captureId: tail[1] } : {}) };
+			}
 			if (head === "scope" && tail.length <= 2)
 				return usageError("remember", "scope takes session, project or global, then an optional capture id");
-			if (head === "forget" && tail.length > 0)
-				return { kind: "remember", action: "forget", text: rest.slice("forget".length).trim() };
-			return { kind: "remember", action: "remember", text: rest };
+			return {
+				kind: "remember",
+				action: "remember",
+				text: rest,
+				...(forDuration !== undefined ? { forDuration } : {}),
+			};
 		},
 		handle(command, ctx) {
 			if (command.kind !== "remember") return;
@@ -89,12 +102,73 @@ export const MEMORY_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						? await memory.undo(command.captureId)
 						: command.action === "scope" && command.scope !== undefined
 							? await memory.rescope(command.scope, command.captureId)
-							: command.action === "forget"
-								? await memory.forget(command.text ?? "")
-								: await memory.remember(command.text ?? "");
+							: await memory.remember(
+									command.text ?? "",
+									command.forDuration !== undefined ? { forDuration: command.forDuration } : undefined,
+								);
 				ctx.notice(report.level === "warning" ? "warn" : report.level, report.text);
 			})().catch((error: unknown) => {
 				ctx.notice("error", `remember failed: ${error instanceof Error ? error.message : String(error)}`);
+			});
+			ctx.holdReplyFor?.(work);
+		},
+	},
+	{
+		name: "forget",
+		rank: 2,
+		acp: { readOnlyRefuses: true },
+		description: "Forget a remembered fact, note, lesson, or bank entry; undo a recent forget",
+		group: "Model and context",
+		kinds: ["forget"],
+		subcommandDescriptions: { undo: "Undo the last forget or a named decision id" },
+		args: {
+			flags: [{ name: "--purge" }],
+			positionals: [{ name: "target", required: true, rest: true }],
+			parseFlagsBeforeRest: true,
+			subcommands: {
+				undo: {
+					positionals: [{ name: "decisionId", required: false }],
+				},
+			},
+		},
+		fromArgs(parsed) {
+			if (parsed.error) return usageError("forget", parsed.error, parsed.subcommand);
+			if (parsed.subcommand === "undo") {
+				if (parsed.positionals.length > 1) {
+					return usageError("forget", `Unexpected argument: ${parsed.positionals[1]}`, "undo");
+				}
+				const decisionId = parsed.positionals[0];
+				return { kind: "forget", action: "undo", ...(decisionId ? { decisionId } : {}) };
+			}
+			let purge = parsed.flags.get("--purge") === true;
+			let target = parsed.rest?.trim() ?? "";
+			if (!purge && /\s+--purge$/u.test(target)) {
+				purge = true;
+				target = target.replace(/\s+--purge$/u, "").trim();
+			}
+			if (target.length === 0) return usageError("forget", "Missing target to forget");
+			return {
+				kind: "forget",
+				action: "forget",
+				target,
+				...(purge ? { purge: true } : {}),
+			};
+		},
+		handle(command, ctx) {
+			if (command.kind !== "forget") return;
+			const memory = ctx.operatorMemory;
+			if (!memory) {
+				ctx.notice("error", "forget is not wired: no chat session is bound to this process");
+				return;
+			}
+			const work = (async () => {
+				const report =
+					command.action === "undo"
+						? await memory.undoForget(command.decisionId)
+						: await memory.forget(command.target ?? "", command.purge === true ? { purge: true } : undefined);
+				ctx.notice(report.level === "warning" ? "warn" : report.level, report.text);
+			})().catch((error: unknown) => {
+				ctx.notice("error", `forget failed: ${error instanceof Error ? error.message : String(error)}`);
 			});
 			ctx.holdReplyFor?.(work);
 		},

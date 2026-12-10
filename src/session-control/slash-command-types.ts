@@ -191,13 +191,22 @@ type SlashCommandVariant =
 	| { kind: "tasks-remove"; id: string }
 	| { kind: "memory" }
 	| { kind: "memory-seed" }
-	/** `/remember <text>`, `/remember undo|scope|forget ...`: operator-stated memory and its chip actions. */
+	/** `/remember [--for <duration>] <text>`, `/remember undo|scope ...`: operator-stated memory and its chip actions. */
 	| {
 			kind: "remember";
-			action: "remember" | "undo" | "scope" | "forget";
+			action: "remember" | "undo" | "scope";
 			text?: string;
+			forDuration?: string;
 			scope?: OperatorMemoryScope;
 			captureId?: string;
+	  }
+	/** `/forget <text | #n | id> [--purge]` and `/forget undo [decisionId]`. */
+	| {
+			kind: "forget";
+			action: "forget" | "undo";
+			target?: string;
+			purge?: boolean;
+			decisionId?: string;
 	  }
 	| { kind: "view"; filter?: string }
 	| { kind: "view-verify"; runId: string }
