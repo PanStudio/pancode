@@ -32,7 +32,7 @@ Done when every lane has a written brief, a disjoint path set and a recorded bas
 
 Cut a dedicated branch and worktree from the recorded SHA under a writable root (in a sandboxed session, under `$TMPDIR` or a gitignored folder): `git worktree add <worktree-path> -b <lane-branch> <base-sha>`.
 
-In PanCode inside PanTerm, launch a peer session in its own tab with `terminal` (through `gateway(op="call", capability="terminal", args=...)` in coordinator sessions, or direct where attached): `action="open", kind="panos", name="<lane>", cwd="<worktree-path>"`. Pass `task` (up to 4000 chars) only for a plain first task; when the task needs a deadline, `dependsOn`, `role` or `acceptance`, omit `task` here and assign it in Step 3 using the returned `session:<id>` (or read it from `agents` `action="list"` if check-in exceeds 10 s). Never split the lead's tab, type into a neighbor's pane or close a surface you did not open. When `terminal` reports `unavailable` (headless, ACP or outside PanCode), run the lane in an isolated tmux window or sequentially in its worktree without typing into an assumed active pane.
+In PanCode inside PanTerm, launch a peer session in its own tab with the direct `terminal` tool: `action="open", kind="panos", name="<lane>", cwd="<worktree-path>"`. Pass `task` (up to 4000 chars) only for a plain first task; when the task needs a deadline, `dependsOn`, `role` or `acceptance`, omit `task` here and assign it in Step 3 using the returned `session:<id>` (or read it from `agents` `action="list"` if check-in exceeds 10 s). Never split the lead's tab, type into a neighbor's pane or close a surface you did not open. When `terminal` reports `unavailable` (headless, ACP or outside PanCode), run the lane in an isolated tmux window or sequentially in its worktree without typing into an assumed active pane.
 
 Done when the worktree exists on `<lane-branch>` at `<base-sha>` and the peer session is running there (in PanCode, listed as your direct child in `agents` `action="list"`).
 
@@ -75,6 +75,6 @@ Done when the target branch carries the verified merge commit and the tab, workt
 
 At every real fork (scope, design, policy, risk, conflict or unapproved destructive/test edit), stop and interview the operator: explain the topic and its impact, list concrete options, and put your recommendation first. In PanCode, use `ask_user`; outside PanCode, ask a plain question in the same shape. With no operator available (headless or unattended), state the fork, pick the recommended option, mark it `assumed`, log it and continue.
 
-Log every decision taken alone: in PanCode, call `decide` (`gateway(op="call", capability="decide", args={key, value, alternatives, rationale})`, or direct where attached); outside PanCode, record it in the lane handoff log.
+Log every decision taken alone: in PanCode, call the direct `decide` tool with `key`, `value`, `alternatives` and `rationale`; outside PanCode, record it in the lane handoff log.
 
 Done when every fork has an operator answer or an explicit logged assumption, and the handoff names each remaining lane's `session:<id>`, open task ids and unresolved holds.

@@ -324,7 +324,7 @@
 			"name": "team-lead",
 			"source": "./hub/packs/skills/workflow/team-lead",
 			"description": "Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review.",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"category": "workflow",
 			"license": "LicenseRef-PanCode-1.0"
 		},

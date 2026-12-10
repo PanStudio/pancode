@@ -1411,9 +1411,9 @@ entries:
       - lead a multi-lane effort
       - coordinate peer sessions in worktrees
       - orchestrate implement and review lanes
-    version: 0.1.0
+    version: 0.1.1
     sourceUrl: packs/skills/workflow/team-lead
-    sha256: d344fd369787252f67945966c829d4c982076c23dfc12ce7430fcfc54e95c7b8
+    sha256: 7c53941efe6d8083f652f4acb2e6880fb44fa1fb0431296c78ae2dc818e029ab
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

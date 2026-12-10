@@ -160,5 +160,5 @@ skills:
     sha256: 9f314e937a4e38c75b2be2c56d87d15d2c0b3d1d615611be3bcd748a9d68ed0d
   - name: team-lead
     path: workflow/team-lead
-    version: 0.1.0
-    sha256: 914e488f5b10b10b16a4c3378f743719ff13a2c7e119cba72b9788fbf0a8fcb8
+    version: 0.1.1
+    sha256: 0f1963164291d7f3b8ceb34a308b68b2318c043e3477468cbc18ae5668cf7b6d

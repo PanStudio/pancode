@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "ed59cff52e1497518cbe3595211b7f54650d820666668a618a58a06132c6cc6b",
+		"sha256": "1d5e74bba3aada744b253cd70096edf789b1845e1afc41c55691a750d8717e97",
 		"rows": 54,
 		"revoked": 0
 	},
@@ -760,7 +760,7 @@
 			"kind": "skill",
 			"name": "team-lead",
 			"publisher": "pancode",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"description": "Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review.",
 			"category": "workflow",
 			"tier": "core",
@@ -768,7 +768,7 @@
 			"source": {
 				"path": "hub/packs/skills/workflow/team-lead"
 			},
-			"sha256": "d344fd369787252f67945966c829d4c982076c23dfc12ce7430fcfc54e95c7b8",
+			"sha256": "7c53941efe6d8083f652f4acb2e6880fb44fa1fb0431296c78ae2dc818e029ab",
 			"install": "pancode hub install skill:team-lead"
 		},
 		{

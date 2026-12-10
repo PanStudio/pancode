@@ -344,10 +344,13 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 	}
 	// Placement is presentation, not authority. Apply it to this registry only:
 	// worker registries still attach the execution tools their recipes admit.
+	// A run or ACP host draws into no PanTerm and answers every terminal op
+	// unavailable, so there the terminal schema stays behind the gateway.
+	const terminalUnreachable = typeof deps.terminal?.surfaceUnavailable === "string";
 	for (const spec of registry.listAll()) {
 		registry.register({
 			...spec,
-			placement: coordinatorToolPlacement(spec.name),
+			placement: terminalUnreachable && spec.name === ToolNames.Terminal ? "gateway" : coordinatorToolPlacement(spec.name),
 			...(spec.name === ToolNames.Dispatch
 				? { modelParameters: coordinatorDispatchParameters(), modelArguments: COORDINATOR_DISPATCH_ARGUMENTS }
 				: {}),
