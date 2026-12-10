@@ -126,7 +126,7 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
 export async function borrowHeadlessRoute(
 	connectionId: string | undefined,
 	model: string | undefined,
-	preset?: string,
+	routeSet?: string,
 	preloadedLayered?: LayeredSettings,
 ): Promise<{ settings: PancodeSettings; notice: string } | number | null> {
 	let settings: PancodeSettings;
@@ -134,7 +134,7 @@ export async function borrowHeadlessRoute(
 	try {
 		const layered = preloadedLayered ?? readStrictLayeredSettings(process.cwd());
 		// The routes the run will take: the call-scope route set (`--routes`) over the saved layers.
-		settings = applyCallRoutes(layered.settings, preset !== undefined ? { routeSet: preset } : undefined);
+		settings = applyCallRoutes(layered.settings, routeSet !== undefined ? { routeSet } : undefined);
 		// `connections` replaces wholesale across layers, so a project origin means every saved connection is the project's.
 		projectConnections = settingsSourceFor(layered.sources, "connections").startsWith("project");
 	} catch {
@@ -155,7 +155,7 @@ export async function borrowHeadlessRoute(
 		// The memory refusal is the whole answer; booting on would add the generic no-connection line after it.
 		if (found.reservedForMemory !== undefined && model === undefined) {
 			writeRunDiagnostic(
-				`pancode run: the only usable saved connection, ${found.reservedForMemory}, is reserved for memory (the active preset's memory slot); add a chat connection or pass --connection <id>\n`,
+				`pancode run: the only usable saved connection, ${found.reservedForMemory}, is reserved for memory (the memory route names it); add a chat connection or pass --route main=<connection>\n`,
 			);
 			return 2;
 		}
@@ -163,7 +163,7 @@ export async function borrowHeadlessRoute(
 	}
 	if (found.kind === "several") {
 		const list = found.routes.map((route) => `${route.connection.id} from ${route.source}`).join(", ");
-		writeRunDiagnostic(`pancode run: several routes are usable (${list}); choose one with --connection <id>\n`);
+		writeRunDiagnostic(`pancode run: several routes are usable (${list}); choose one with --route main=<connection>\n`);
 		return 2;
 	}
 	if (found.kind === "needs-model") {

@@ -5,15 +5,17 @@ import { readPancodeVersionLabel } from "../../core/build-info.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/defaults.js";
 import { mainRoute, setRoute } from "../../core/route-layers.js";
-import { buildRouteTableSnapshot, routeProbeSnapshot } from "../../core/route-rows.js";
+import { buildRouteTableSnapshot } from "../../core/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { routingChangeNotices } from "../../core/session-routing.js";
 import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
+import { isUserVisibleAgent } from "../../domains/agents/spec.js";
 import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
+import { routeTableOptions } from "../../domains/providers/index.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
 import { probeWorkspaceAsync, WORKSPACE_PROBE_REUSE_MS } from "../../domains/session/workspace/index.js";
@@ -53,13 +55,12 @@ function createAcpRoutesControl(input: {
 	dispatch: BootSurfaceInput["dispatch"];
 }) {
 	const snapshot = () => {
+		const settings = input.getCurrentSettings();
 		const agents = (input.agents?.listSpecs() ?? [])
-			.filter((spec) => spec.audience !== "internal")
-			.map((spec) => ({ id: spec.id, wants: spec.latencyClass }));
-		const probes = routeProbeSnapshot(input.providers.list(), input.dispatch?.routeBreakers?.());
-		return buildRouteTableSnapshot(input.getCurrentSettings(), {
-			agents,
-			probes,
+			.filter(isUserVisibleAgent)
+			.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }));
+		return buildRouteTableSnapshot(settings, {
+			...routeTableOptions({ settings, statuses: input.providers.list(), agents }, input.dispatch?.routeBreakers?.()),
 			orderMeasured: createMeasuredRouteOrderer(),
 		});
 	};

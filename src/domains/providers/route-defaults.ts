@@ -16,6 +16,7 @@ import {
 	type SetRouteOptions,
 	setRoute,
 } from "../../core/route-layers.js";
+import { type RouteProbeSnapshot, routeProbeSnapshot } from "../../core/route-rows.js";
 import {
 	formatRouteTarget,
 	type RoleSpec,
@@ -552,6 +553,21 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
 			if (role.images && !model.images) return `model ${model.id} does not support image input`;
 		}
 		return null;
+	};
+}
+
+/**
+ * Row options for the route table an operator surface shows. CLI, TUI, ACP and GUI all take them from here, so each
+ * tests a target against the same inventory and reads the same probe states (finding 21).
+ */
+export function routeTableOptions(
+	options: Pick<PlanRoutesOptions, "settings" | "statuses" | "agents">,
+	breakers?: Parameters<typeof routeProbeSnapshot>[1],
+): { agents?: ReadonlyArray<RouteInventoryAgent>; probes?: RouteProbeSnapshot; unusable: RouteUnusable } {
+	return {
+		...(options.agents !== undefined ? { agents: options.agents } : {}),
+		...(options.statuses !== undefined ? { probes: routeProbeSnapshot(options.statuses, breakers) } : {}),
+		unusable: routeUnusableForInventory(buildRouteInventory(options)),
 	};
 }
 

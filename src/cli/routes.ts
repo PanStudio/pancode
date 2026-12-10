@@ -13,6 +13,7 @@ import {
 	formatRouteEntry,
 	mainRoute,
 	type RouteEntryValue,
+	routeWriteShadows,
 	setRoute,
 	type WritableRouteScope,
 } from "../core/route-layers.js";
@@ -24,10 +25,7 @@ import {
 	formatRowOrigin,
 	formatRowTarget,
 	inferPlanMain,
-	type RouteAgentDescriptor,
-	type RouteProbeSnapshot,
 	type RouteRow,
-	routeProbeSnapshot,
 } from "../core/route-rows.js";
 import { formatRouteTarget, parseRouteTable } from "../core/routes.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
@@ -57,7 +55,7 @@ import {
 	type RouteInventoryAgent,
 	type RoutePlan,
 	type RouteStatusSnapshot,
-	routeUnusableForInventory,
+	routeTableOptions,
 } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -172,9 +170,7 @@ const writeRouteAtScope = (scope: WritableRouteScope, key: string, value: RouteE
 
 interface LoadedRouteEnv {
 	settings: ReturnType<typeof readStrictLayeredSettings>["settings"];
-	agents: RouteAgentDescriptor[];
-	inventoryAgents: RouteInventoryAgent[];
-	probes: RouteProbeSnapshot;
+	agents: RouteInventoryAgent[];
 	statuses: ReadonlyArray<RouteStatusSnapshot>;
 }
 
@@ -198,9 +194,7 @@ async function withRouteEnv(
 		const statuses = loaded.getContract("providers")?.list() ?? [];
 		return run({
 			settings: readStrictLayeredSettings(cwd).settings,
-			agents: visible.map((s) => ({ id: s.id, wants: s.latencyClass })),
-			inventoryAgents: visible.map((s) => ({ id: s.id, wants: s.latencyClass, capabilityClass: s.capabilityClass })),
-			probes: routeProbeSnapshot(statuses),
+			agents: visible.map((s) => ({ id: s.id, wants: s.latencyClass, capabilityClass: s.capabilityClass })),
 			statuses,
 		});
 	} catch (error) {
@@ -367,8 +361,13 @@ function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<st
 
 	try {
 		writeRouteAtScope(scope, key, value, cwd);
-		if (json) writeJson(process.stdout, jsonDocument(payload));
-		else process.stdout.write(`${summary}\n`);
+		const shadows = value === null ? [] : routeWriteShadows(readStrictLayeredSettings(cwd).settings, scope, key);
+		if (json)
+			writeJson(process.stdout, jsonDocument({ ...payload, ...(shadows.length > 0 ? { shadowedBy: shadows } : {}) }));
+		else
+			process.stdout.write(
+				shadows.length > 0 ? `${summary}\nOverridden here by ${shadows.join(", ")}.\n` : `${summary}\n`,
+			);
 		return EXIT_CODES.success;
 	} catch (error) {
 		return fail(path, "usage", describeError(error), json, EXIT_CODES.notStarted);
@@ -393,7 +392,7 @@ async function runPlan(args: ReadonlyArray<string>, cwd: string): Promise<number
 			}),
 			statuses: env.statuses,
 			runtimeFor: (id) => registry.get(id),
-			agents: env.inventoryAgents,
+			agents: env.agents,
 		});
 		const applied: string[] = [];
 		if (apply) {
@@ -463,30 +462,14 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 	const whyRole = parsed.flags.why;
 	return withRouteEnv(cwd, ["routes"], json, (env) => {
 		const orderMeasured = createMeasuredRouteOrderer();
-		const registry = getRuntimeRegistry();
-		const plan = planRoutes({
-			settings: env.settings,
-			statuses: env.statuses,
-			runtimeFor: (id) => registry.get(id),
-			agents: env.inventoryAgents,
-		});
-		const unusable = routeUnusableForInventory(plan.inventory);
+		const options = { ...routeTableOptions(env), orderMeasured };
 		if (whyRole !== undefined) {
-			const row = buildRouteRow(env.settings, findRoleSpec(whyRole, env.agents), {
-				probes: env.probes,
-				unusable,
-				orderMeasured,
-			});
+			const row = buildRouteRow(env.settings, findRoleSpec(whyRole, env.agents), options);
 			if (json) writeJson(process.stdout, jsonDocument({ row, explanation: row.explanation }));
 			else process.stdout.write(`${row.explanation.join("\n")}\n`);
 			return EXIT_CODES.success;
 		}
-		const snapshot = buildRouteTableSnapshot(env.settings, {
-			agents: env.agents,
-			probes: env.probes,
-			unusable,
-			orderMeasured,
-		});
+		const snapshot = buildRouteTableSnapshot(env.settings, options);
 		if (json) writeJson(process.stdout, jsonDocument(snapshot));
 		else process.stdout.write(formatTable(snapshot.rows, snapshot.activeSet));
 		return EXIT_CODES.success;

@@ -18,15 +18,19 @@ import {
 	formatRowTarget,
 	hasSessionOnlyRoute,
 	inferPlanMain,
-	type RouteAgentDescriptor,
 	type RouteProbeState,
 	type RouteRow,
-	routeProbeSnapshot,
 } from "../../core/route-rows.js";
 import { formatRouteTarget, type RouteScope } from "../../core/routes.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
-import { isOrchestratorEligibleRuntime, type ProvidersContract, planRoutes } from "../../domains/providers/index.js";
+import {
+	isOrchestratorEligibleRuntime,
+	type ProvidersContract,
+	planRoutes,
+	type RouteInventoryAgent,
+	routeTableOptions,
+} from "../../domains/providers/index.js";
 import { getRuntimeRegistry } from "../../domains/providers/registry.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { getKeybindings, matchesKey, truncateToWidth, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -38,7 +42,7 @@ import { chip, emptyState, GLYPH, pancodeTheme, positionRow, tableRows } from ".
 export interface OpenRoutesOverlayDeps {
 	getSettings: () => Readonly<PancodeSettings>;
 	providers: ProvidersContract;
-	agents?: () => ReadonlyArray<RouteAgentDescriptor & { readonly capabilityClass?: string }>;
+	agents?: () => ReadonlyArray<RouteInventoryAgent>;
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
 	onPickModel: (row: RouteRow) => void;
 	onChanged: (level: "info" | "success" | "warning" | "error", text: string) => void;
@@ -113,6 +117,7 @@ class RoutesOverlayView implements Component {
 	private showWhy = false;
 	private subMenu: SubMenu | null = null;
 	private bodyRows = 12;
+	private rowOptions: ReturnType<typeof routeTableOptions> = { unusable: () => null };
 
 	constructor(
 		private readonly deps: OpenRoutesOverlayDeps,
@@ -126,13 +131,13 @@ class RoutesOverlayView implements Component {
 	}
 
 	reload(preferredRole?: string): void {
+		const settings = this.deps.getSettings();
 		const agents = this.deps.agents?.();
-		const probes = routeProbeSnapshot(this.deps.providers.list(), this.deps.getRouteBreakers?.());
-		this.rows = buildRouteRows(this.deps.getSettings(), {
-			...(agents !== undefined ? { agents } : {}),
-			probes,
-			orderMeasured: createMeasuredRouteOrderer(),
-		});
+		this.rowOptions = routeTableOptions(
+			{ settings, statuses: this.deps.providers.list(), ...(agents !== undefined ? { agents } : {}) },
+			this.deps.getRouteBreakers?.(),
+		);
+		this.rows = buildRouteRows(settings, { ...this.rowOptions, orderMeasured: createMeasuredRouteOrderer() });
 		if (preferredRole) {
 			const idx = this.rows.findIndex((row) => row.role === preferredRole);
 			if (idx >= 0) this.selectedIndex = idx;
@@ -175,9 +180,7 @@ class RoutesOverlayView implements Component {
 		const summary = [
 			chip(theme, `${this.rows.length} roles`, "muted"),
 			...(activeSet ? [chip(theme, `set: ${activeSet}`, "accent")] : []),
-			...(hasSessionOnlyRoute(settings, { ...(this.deps.agents ? { agents: this.deps.agents() } : {}) })
-				? [chip(theme, "session overrides active", "accent")]
-				: []),
+			...(hasSessionOnlyRoute(settings, this.rowOptions) ? [chip(theme, "session overrides active", "accent")] : []),
 		].join(" ");
 		if (this.rows.length === 0) return [summary, "", ...emptyState(theme, "No routes configured.", width)];
 
@@ -323,11 +326,7 @@ class RoutesOverlayView implements Component {
 		const settings = this.deps.getSettings();
 		const registry = getRuntimeRegistry();
 		const statuses = this.deps.providers.list();
-		const agents = (this.deps.agents?.() ?? []).map((s) => ({
-			id: s.id,
-			wants: s.wants,
-			capabilityClass: s.capabilityClass ?? "read-only",
-		}));
+		const agents = this.deps.agents?.() ?? [];
 		const plan = planRoutes({
 			settings,
 			main: inferPlanMain(settings, statuses, (id) => {

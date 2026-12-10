@@ -27,6 +27,7 @@ import {
 	type RouteTable,
 	type RouteTarget,
 	resolveRoute,
+	routeKeys,
 	SIDE_ROLES,
 } from "./routes.js";
 import type { SideSurfaceRole } from "./side-surfaces.js";
@@ -397,6 +398,51 @@ export function setRoute(
 	const writer = activeWriter(scope, options.writers);
 	if (writer === undefined) throw new Error(`no ${scope} route writer is registered`);
 	writer(trimmedKey, value, cwd);
+}
+
+function tableNames(table: RouteTable, key: string): boolean {
+	return key.startsWith("task.")
+		? Object.hasOwn(table.tasks, key.slice("task.".length))
+		: Object.hasOwn(table.routes, key);
+}
+
+/** The keys a narrower scope can name to take a role away from `key`: the key itself and the groups above it. */
+function keysAbove(key: string): string[] {
+	const side = SIDE_ROLES.find((spec) => spec.id === key);
+	if (side !== undefined) return routeKeys(side);
+	if (key === "main" || key === "side" || key === "agents" || key.startsWith("task.")) return [key];
+	return [key, "agents"];
+}
+
+/**
+ * Entries that still decide after a write of `key` at `scope`, as `scope: key` labels: a narrower scope that names
+ * the key or its group and, for `use`, the scope's own entries, which replace the set's. A write reports them so
+ * "Saved" is never read as "in effect" (finding 20). An agent's `agents.<want>` group is not checked: the write
+ * surface does not know the agent's latency class.
+ */
+export function routeWriteShadows(settings: RouteSettingsView, scope: WritableRouteScope, key: string): string[] {
+	const layers = routeLayersOf(settings, { includeDefault: false });
+	const written = layers.find((layer) => layer.scope === scope);
+	const fromSet = key === "use";
+	const keys = fromSet
+		? [
+				...Object.keys(written?.set?.table.routes ?? {}),
+				...Object.keys(written?.set?.table.tasks ?? {}).map((job) => `task.${job}`),
+			]
+		: [key];
+	const shadows = new Set<string>();
+	for (const routed of keys) {
+		for (const layer of layers) {
+			if (SCOPE_RANK[layer.scope] > SCOPE_RANK[scope]) break;
+			const own = layer.scope === scope;
+			if (own && !fromSet) break;
+			const winner = keysAbove(routed).find(
+				(name) => tableNames(layer.table, name) || (!own && layer.set !== undefined && tableNames(layer.set.table, name)),
+			);
+			if (winner !== undefined) shadows.add(`${layer.scope}: ${winner}`);
+		}
+	}
+	return [...shadows];
 }
 
 /** Call-scope route flags (`--route role=target`, `--routes <set>`, `--model`, `--thinking`). */

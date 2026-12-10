@@ -206,7 +206,7 @@ export function routeProbeSnapshot(
 		readonly connection: { readonly id: string };
 		readonly available: boolean;
 		readonly health: { readonly status: string };
-		readonly discoveredModelStates?: Readonly<Record<string, { readonly state?: string }>> | null;
+		readonly discoveredModelStates?: Readonly<Record<string, { readonly state?: string }>> | null | undefined;
 	}>,
 	breakers?: ReadonlyArray<RouteProbeBreaker>,
 ): RouteProbeSnapshot {
