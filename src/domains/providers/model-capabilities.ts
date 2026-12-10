@@ -200,8 +200,10 @@ export function resolveModelCapabilities(
 	const answered = probe?.reasoning !== undefined || override?.reasoning !== undefined;
 
 	if (!status.runtime) {
+		const base =
+			status.capabilities ?? mergeCapabilities(EMPTY_CAPABILITIES, hintCapabilities(kbHit?.entry), probe, override);
 		return applyImageTransportResolution(
-			applyReasoningResolution(status.capabilities, kbHit, detectedReasoning, answered),
+			applyReasoningResolution(base, kbHit, detectedReasoning, answered),
 			status.connection.runtime,
 		);
 	}
@@ -211,7 +213,10 @@ export function resolveModelCapabilities(
 	);
 	const hasModernProbeFields = status.probeCapabilities !== undefined || status.probeModelCapabilities !== undefined;
 	if (!hasModernProbeFields) {
-		if (!modelId || modelId === normalizedModelId(status.connection.defaultModel)) {
+		if (
+			status.capabilities !== undefined &&
+			(!modelId || modelId === normalizedModelId(status.connection.defaultModel))
+		) {
 			return applyImageTransportResolution(
 				applyReasoningResolution(status.capabilities, kbHit, detectedReasoning, answered),
 				status.runtime.id,

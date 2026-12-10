@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "04c095959906dea97ac79ac3f1bb777fd8bf885c98f4fef4fd1f59232a61efc9",
+		"sha256": "b84adc2df7d16dc695a7f523fb013f2ade964d135d20f95e1cb83dd2f3efdce6",
 		"rows": 54,
 		"revoked": 0
 	},
@@ -25,7 +25,7 @@
 			"kind": "extension",
 			"name": "campaign",
 			"publisher": "pancode",
-			"version": "0.1.9",
+			"version": "0.1.10",
 			"description": "Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens.",
 			"category": null,
 			"tier": "core",
@@ -33,7 +33,7 @@
 			"source": {
 				"path": "hub/packs/extensions/campaign"
 			},
-			"sha256": "91e9b175b9d3e5cdc512898f137714bd0647a4defa50ecfbdb3a5e380ed80232",
+			"sha256": "fa567eb7c92a2e21849414a105a0a7e12743832ad17e45f5594cc3a81475bfa1",
 			"install": "pancode hub install extension:campaign"
 		},
 		{

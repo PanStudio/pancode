@@ -181,7 +181,7 @@ export async function runGatewayFind(
 		}
 		const registryEntries: GatewayCapabilityEntry[] = ctx.registry
 			.listAll()
-			.filter((spec) => surfaceSpecPlacement(spec, allowed) === "gateway")
+			.filter((spec) => surfaceSpecPlacement(spec, allowed) === "gateway" && spec.available?.() !== false)
 			// Scoping asks the source who owns a name rather than testing the
 			// `mcp_<id>__` prefix. Server ids may contain `__`, so with
 			// declarations `a` and `a__b` the prefix test hands `a__b`'s

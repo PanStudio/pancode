@@ -18,7 +18,7 @@
 
 import type { FundingResolution } from "../../core/funding-config.js";
 import { isLocalFundedRoute, isSubscriptionFundedRoute } from "../../core/funding-config.js";
-import type { MemorySurfaceId } from "../../core/side-surfaces.js";
+import type { BackgroundSurfaceId } from "../../core/side-surfaces.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import type { EffectivePricing } from "../providers/catalog.js";
@@ -209,7 +209,7 @@ export const SIDE_SHARE_FREE_CALLS = 3;
  * Memory calls the operator asked for in that turn: the classifier after an explicit "remember" and the explicit
  * consolidation pass. Everything automatic is governed, so the governor can refuse a call that would have helped.
  */
-export const SIDE_SHARE_EXEMPT: ReadonlySet<MemorySurfaceId> = new Set(["memory.classify"]);
+export const SIDE_SHARE_EXEMPT: ReadonlySet<BackgroundSurfaceId> = new Set(["memory.classify", "title"]);
 
 /**
  * True when the governor refuses: past the free calls, and over the share on tokens or, when reported, premium units.
@@ -225,7 +225,7 @@ function sideShareRefuses(facts: SideShareFacts): boolean {
 
 /** An admitted memory call this process holds until the journal shows it settled. */
 export interface SideShareHeld {
-	purpose: MemorySurfaceId;
+	purpose: BackgroundSurfaceId;
 	/** The request's own output budget, charged while it is held. */
 	maxTokens: number;
 	/** The journaled call it is; null for one no journal records. */
@@ -271,7 +271,7 @@ export function foldSideShare(
 		}
 		premium.side += units ?? 0;
 		// A memory call without a purpose is automatic; only a named operator purpose is exempt.
-		const automatic = data.purpose === undefined || !SIDE_SHARE_EXEMPT.has(data.purpose as MemorySurfaceId);
+		const automatic = data.purpose === undefined || !SIDE_SHARE_EXEMPT.has(data.purpose as BackgroundSurfaceId);
 		const call = memoryCalls.get(data.callId) ?? { automatic, output: null };
 		if (output !== null) call.output = (call.output ?? 0) + output;
 		memoryCalls.set(data.callId, call);

@@ -37,8 +37,11 @@ const CACHE_REUSE_IDLE_NOTICE_MS = 5 * 60 * 1000;
 
 function collectBuiltinPromptCapabilities(toolRegistry: TurnContextScope["deps"]["toolRegistry"]) {
 	const builtinTools =
-		toolRegistry?.listAll().filter((spec) => isBuiltinToolName(spec.name) && spec.metadata?.startupPrompt !== false) ??
-		[];
+		toolRegistry
+			?.listAll()
+			.filter(
+				(spec) => isBuiltinToolName(spec.name) && spec.metadata?.startupPrompt !== false && spec.available?.() !== false,
+			) ?? [];
 	const toolDiscoveryHints = builtinTools
 		.flatMap((spec) => {
 			const hint = spec.metadata?.discoveryHint;

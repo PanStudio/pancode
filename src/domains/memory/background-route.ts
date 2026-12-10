@@ -20,7 +20,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { keepRouteLayers, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
-import type { MemorySurfaceId } from "../../core/side-surfaces.js";
+import type { BackgroundSurfaceId } from "../../core/side-surfaces.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
@@ -79,13 +79,17 @@ import {
  * The surfaces whose request is checked against the route's context window before it is sent: the ones that named a
  * purpose before every memory request had to, kept as they were so attribution changes no admission.
  */
-const WINDOW_CHECKED_PURPOSES: ReadonlySet<MemorySurfaceId> = new Set(["memory.retain", "memory.classify"]);
+const WINDOW_CHECKED_PURPOSES: ReadonlySet<BackgroundSurfaceId> = new Set([
+	"memory.retain",
+	"memory.classify",
+	"title",
+]);
 
 /**
  * Background memory surfaces that run over internal trajectories or notes with no new operator prompt
  * and opt out of Copilot PRU billing on fresh non-continued steps. Every other purpose stays billable.
  */
-const NON_BILLABLE_COPILOT_PURPOSES: ReadonlySet<MemorySurfaceId> = new Set(["memory.history"]);
+const NON_BILLABLE_COPILOT_PURPOSES: ReadonlySet<BackgroundSurfaceId> = new Set(["memory.history"]);
 
 /**
  * The background memory role, resolved to the endpoint it would call.
@@ -152,14 +156,14 @@ interface SideShareGovernor {
 	/** What the governor reads for a call of `purpose`: that journal plus the calls this process holds for its session. */
 	facts(
 		journal: SideShareJournal,
-		purpose: MemorySurfaceId,
+		purpose: BackgroundSurfaceId,
 		memory: Readonly<PancodeSettings["context"]["memory"]>,
 	): SideShareFacts;
 	/**
 	 * Hold an admitted call's output budget, taken in the step that admitted it. Releasing it keeps a session-journaled
 	 * call counted until that journal shows the call settled, so a call is never between held and recorded.
 	 */
-	hold(purpose: MemorySurfaceId, maxTokens: number, attempt: SideShareAttempt | undefined): () => void;
+	hold(purpose: BackgroundSurfaceId, maxTokens: number, attempt: SideShareAttempt | undefined): () => void;
 }
 
 /** Request budgets of the calls this process made, so a settlement without usage is charged its own budget. */
@@ -658,7 +662,7 @@ function prepareBackgroundMemoryRoute(
 					request.signal.throwIfAborted();
 					const refusal =
 						admitModelFlow?.({ connectionId, runtimeId: refined.runtimeId, wireModelId: refined.wireModelId }) ?? null;
-					if (refusal !== null) throw new TaskMemoryInformationFlowBlockedError(refusal);
+					if (refusal !== null) throw markRouteRefusal(new TaskMemoryInformationFlowBlockedError(refusal));
 					// Preparation yielded after the middleware's first check. The wrapper
 					// rechecks occupancy and registers the preemptible hold in one
 					// synchronous step, so no local request can take the last slot between.
@@ -853,7 +857,7 @@ export function createBackgroundCallJournal(
 	const journal = (
 		connectionId: string,
 		modelId: string,
-		purpose: MemorySurfaceId,
+		purpose: BackgroundSurfaceId,
 		route?: CallRouteOrigin,
 	): CallJournalOptions | undefined => {
 		const origin = currentOrigin();
@@ -865,7 +869,7 @@ export function createBackgroundCallJournal(
 		return {
 			origin: origin ?? null,
 			acquire,
-			role: "memory",
+			role: purpose === "title" ? "helper" : "memory",
 			purpose,
 			...(route !== undefined ? { route } : {}),
 			connectionId,
@@ -883,7 +887,7 @@ export function createBackgroundCallJournal(
 type BackgroundCallJournal = ((
 	connectionId: string,
 	modelId: string,
-	purpose: MemorySurfaceId,
+	purpose: BackgroundSurfaceId,
 	route?: CallRouteOrigin,
 ) => CallJournalOptions | undefined) & { readonly sideShare?: SideShareGovernor };
 

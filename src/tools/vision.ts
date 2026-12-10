@@ -25,6 +25,7 @@ export function createVisionTool(
 		}),
 		baseActionClass: "read",
 		executionMode: "parallel",
+		available: () => sidecar.configured(),
 		async run(args, options): Promise<ToolResult> {
 			const path = typeof args.path === "string" ? args.path.trim() : "";
 			const question = typeof args.question === "string" ? args.question.trim() : "";

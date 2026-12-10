@@ -21,7 +21,12 @@ import type { ProvidersContract } from "../providers/index.js";
 import type { SafetyContract } from "../safety/contract.js";
 import { type DispatchAdmissionStage, requestOriginFor, resolveDelegationAdmissionStage } from "./admission-scope.js";
 import type { LedgerAssignment } from "./agent-ledger.js";
-import { connectionUsabilityProblem, dispatchRouteLayers, type MeasuredRouteContext } from "./connection-resolution.js";
+import {
+	connectionUsabilityProblem,
+	dispatchRouteLayers,
+	type MeasuredRouteContext,
+	nativeTargetUsabilityProblem,
+} from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";
@@ -111,7 +116,7 @@ function acpPeerIdFromConnection(connectionId: string): string | null {
 function acpDelegationRoute(
 	req: DispatchRequest,
 	settings: EffectiveSettings,
-	providers: Pick<ProvidersContract, "list">,
+	providers: ProvidersContract,
 	wants: RoleWant = "balanced",
 	measured?: MeasuredRouteContext,
 ): (DelegationRoute & { nativeRouteDropped?: true }) | null {
@@ -122,6 +127,7 @@ function acpDelegationRoute(
 	if (!directPeer && req.workerRuntime !== undefined) return null;
 	const layers = dispatchRouteLayers(req, settings);
 	const statuses = new Map(providers.list().map((status) => [status.connection.id, status]));
+	const applyRequestOverrides = req.route === undefined && req.connection === undefined;
 	let resolution = resolveRoute(agentRole(req.agentId, wants), {
 		layers,
 		unusable(target) {
@@ -135,10 +141,13 @@ function acpDelegationRoute(
 			if (directPeer) {
 				return target.connection === req.agentId ? null : `route targets '${target.connection}', not '${req.agentId}'`;
 			}
+			if (isAntigravityConnection(settings, target.connection)) {
+				return connectionUsabilityProblem(statuses.get(target.connection));
+			}
 			// A native target that cannot run must not head the chain, or a peer listed after it is never reached.
-			return settings.connections.some((entry) => entry.id === target.connection)
-				? connectionUsabilityProblem(statuses.get(target.connection))
-				: `connection '${target.connection}' not found`;
+			return nativeTargetUsabilityProblem(target, req, providers, {
+				applyRequestModelOverrides: applyRequestOverrides,
+			});
 		},
 	});
 	if (resolution.status === "routed" && resolution.order === "measured" && measured !== undefined) {
@@ -175,7 +184,6 @@ function acpDelegationRoute(
 	const routeSkipped = resolution.steps
 		.filter((step) => step.skipped !== null)
 		.map((step) => ({ target: step.target, reason: step.skipped as string }));
-	const applyRequestOverrides = req.route === undefined && req.connection === undefined;
 	const model =
 		(applyRequestOverrides ? req.model : undefined) ??
 		first.model ??
@@ -209,7 +217,7 @@ function acpDelegationRoute(
 export function withAcpDelegationRoute(
 	req: DispatchRequest,
 	settings: EffectiveSettings,
-	providers: Pick<ProvidersContract, "list">,
+	providers: ProvidersContract,
 	wants?: RoleWant,
 	measured?: MeasuredRouteContext,
 ): DispatchRequest {

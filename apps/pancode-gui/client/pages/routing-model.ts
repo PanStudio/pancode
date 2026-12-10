@@ -30,15 +30,43 @@ export function initialRouteDraft(row: AcpRouteRow, hasWorkspace: boolean): Rout
 	};
 }
 
+export function routeDraftsEqual(a: RouteEditDraft, b: RouteEditDraft): boolean {
+	return (
+		a.targetsText === b.targetsText &&
+		a.hostsText === b.hostsText &&
+		a.order === b.order &&
+		a.scope === b.scope
+	);
+}
+
 /** False for an untouched draft: it holds the resolved route, and saving it would pin a default at the draft's scope. */
 export function routeDraftChanged(draft: RouteEditDraft, row: AcpRouteRow, hasWorkspace: boolean): boolean {
-	const initial = initialRouteDraft(row, hasWorkspace);
-	return (
-		draft.targetsText !== initial.targetsText ||
-		draft.hostsText !== initial.hostsText ||
-		draft.order !== initial.order ||
-		draft.scope !== initial.scope
-	);
+	return !routeDraftsEqual(draft, initialRouteDraft(row, hasWorkspace));
+}
+
+export type RouteEditSubmitAction =
+	| { readonly kind: "close" }
+	| { readonly kind: "conflict"; readonly latest: RouteEditDraft }
+	| { readonly kind: "save"; readonly payload: AcpRoutesSetParams };
+
+/**
+ * Decide how saving an open route editor behaves when the live row may have refreshed since opening.
+ * An untouched draft closes without writing, so a stale opening draft never overwrites a newer row.
+ * An edited draft whose underlying row changed raises a conflict until the operator reloads or confirms overwrite.
+ */
+export function resolveRouteDraftSubmit(
+	draft: RouteEditDraft,
+	opening: RouteEditDraft,
+	currentRow: AcpRouteRow,
+	hasWorkspace: boolean,
+	acknowledgedLatest: RouteEditDraft | null = null,
+): RouteEditSubmitAction {
+	if (routeDraftsEqual(draft, opening)) return { kind: "close" };
+	const latest = initialRouteDraft(currentRow, hasWorkspace);
+	if (!routeDraftsEqual(opening, latest) && (acknowledgedLatest === null || !routeDraftsEqual(acknowledgedLatest, latest))) {
+		return { kind: "conflict", latest };
+	}
+	return { kind: "save", payload: routeSetPayload(draft) };
 }
 
 export function buildRouteEntryFromDraft(draft: RouteEditDraft): AcpRouteEntryValue {

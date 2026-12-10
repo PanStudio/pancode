@@ -343,6 +343,17 @@ function evaluateNativeTarget(
 	};
 }
 
+/** Same native-target usability check `resolveDispatchRoute` runs, for the ACP delegation pre-check. */
+export function nativeTargetUsabilityProblem(
+	target: RouteTarget,
+	req: Pick<DispatchRequest, "model" | "thinkingLevel" | "workerRuntime" | "requiredCapabilities">,
+	providers: ProvidersContract,
+	options: { applyRequestModelOverrides?: boolean } = {},
+): string | null {
+	const result = evaluateNativeTarget(target, req, providers, options);
+	return result.ok ? null : result.reason;
+}
+
 /**
  * Resolve the full `RouteResolution` for a dispatch request's agent role (including its ordered usable `targets`,
  * ordered `hosts`, and skipped steps). Used both by native admission and by retry/failover chain walking.

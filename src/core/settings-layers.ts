@@ -55,6 +55,7 @@ import {
 	keepRouteLayers,
 	type RouteEntryValue,
 	registerRouteWriters,
+	validateRouteWriteEntry,
 } from "./route-layers.js";
 import { parseRouteTable, type RouteLayer } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
@@ -2106,24 +2107,30 @@ export function layeredSandboxMode(cwd: string | null): SandboxMode {
 	}
 }
 
-function mutateRawRoutes(
+function mutateRawRoutesBatch(
 	blob: Record<string, unknown>,
-	key: string,
-	value: RouteEntryValue | null,
+	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
 ): Record<string, unknown> {
 	const next: Record<string, unknown> = structuredClone(blob);
 	const routes: Record<string, unknown> = isRecord(next.routes) ? { ...next.routes } : {};
-	if (value === null) delete routes[key];
-	else routes[key] = value;
+	for (const { key, value } of entries) {
+		if (value === null) delete routes[key];
+		else routes[key] = value;
+	}
 	if (Object.keys(routes).length === 0) delete next.routes;
 	else next.routes = routes;
 	return next;
 }
 
-function writeUserRoute(key: string, value: RouteEntryValue | null, cwd: string | null): void {
+/** Atomically validate and commit a batch of user-scope route entries under one settings file lock. */
+export function writeUserRoutes(
+	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
+	cwd: string | null,
+): void {
+	const normalized = entries.map(({ key, value }) => ({ key, value: validateRouteWriteEntry(key, value) }));
 	updateSavedSettingsDocument((saved) => {
 		const userBlob = isRecord(saved) ? saved : {};
-		const nextSaved = mutateRawRoutes(userBlob, key, value);
+		const nextSaved = mutateRawRoutesBatch(userBlob, normalized);
 		const projectIdIssue = userStoreProjectIdIssue(nextSaved);
 		if (projectIdIssue !== null) throw new SettingsValidationError([projectIdIssue]);
 		assertUserDocumentStandsAlone(nextSaved, cwd);
@@ -2131,7 +2138,16 @@ function writeUserRoute(key: string, value: RouteEntryValue | null, cwd: string 
 	});
 }
 
-function writeProjectLocalRoute(key: string, value: RouteEntryValue | null, cwd: string): void {
+function writeUserRoute(key: string, value: RouteEntryValue | null, cwd: string | null): void {
+	writeUserRoutes([{ key, value }], cwd);
+}
+
+/** Atomically validate and commit a batch of project-local route entries under one file lock. */
+export function writeProjectLocalRoutes(
+	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
+	cwd: string,
+): void {
+	const normalized = entries.map(({ key, value }) => ({ key, value: validateRouteWriteEntry(key, value) }));
 	const root = pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml");
 	const localFile = join(root, ".pancode", "settings.local.yaml");
 	const configDir = join(root, ".pancode");
@@ -2160,7 +2176,7 @@ function writeProjectLocalRoute(key: string, value: RouteEntryValue | null, cwd:
 		if (localIssues.length > 0 || (local.blob === undefined && beforeSurface.files[1]?.text !== null)) {
 			throw new Error("project local settings cannot be parsed for saving");
 		}
-		const saved = mutateRawRoutes(local.blob ?? {}, key, value);
+		const saved = mutateRawRoutesBatch(local.blob ?? {}, normalized);
 		const userIssues: SettingsLayerIssue[] = [];
 		const user = readRawLayer("user", settingsPath(), userIssues);
 		const judgeIssues: SettingsLayerIssue[] = [];
@@ -2201,6 +2217,10 @@ function writeProjectLocalRoute(key: string, value: RouteEntryValue | null, cwd:
 		}
 		recordProjectSurfaceTrust(cwd, "settings", afterSurface.contentHash);
 	});
+}
+
+function writeProjectLocalRoute(key: string, value: RouteEntryValue | null, cwd: string): void {
+	writeProjectLocalRoutes([{ key, value }], cwd);
 }
 
 registerRouteWriters({

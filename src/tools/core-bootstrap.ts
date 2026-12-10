@@ -559,9 +559,17 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 			scope: "core",
 		},
 	);
+	const visionSidecar = deps.visionSidecar;
 	registry.register(
-		deps.visionSidecar && gateway.metadata
-			? { ...gateway, metadata: { ...gateway.metadata, promptHint: gatewayPromptHint(true) } }
+		visionSidecar && gateway.metadata
+			? {
+					...gateway,
+					metadata: Object.defineProperty({ ...gateway.metadata }, "promptHint", {
+						enumerable: true,
+						configurable: true,
+						get: () => gatewayPromptHint(visionSidecar.configured()),
+					}),
+				}
 			: gateway,
 	);
 	// The coordination board exists only inside a dispatch: a worker process
