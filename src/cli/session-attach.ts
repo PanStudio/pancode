@@ -48,7 +48,8 @@ interface AttachArgs {
 	version: AttachProtocolVersion;
 }
 
-function parseArgs(args: ReadonlyArray<string>): AttachArgs | string {
+/** The command line, or the problem with it. */
+export function parseAttachArgs(args: ReadonlyArray<string>): AttachArgs | string {
 	let id: string | undefined;
 	let role: AttachRole = "observer";
 	let label: string | undefined;
@@ -83,7 +84,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 		process.stdout.write(USAGE);
 		return 0;
 	}
-	const parsed = parseArgs(args);
+	const parsed = parseAttachArgs(args);
 	if (typeof parsed === "string") {
 		process.stderr.write(`pancode session attach: ${parsed}\n${USAGE}`);
 		return 2;
