@@ -28,7 +28,7 @@
  * | `open, cwd, title, tag, program, args...`            | `tab, pane`       | Focused window; empty program runs `[shell]`. Tag marks tab and pane. |
  * | `split, target, dir, ratio, cwd, tag, program, args...` | `pane`         | `target` pane, tab (its active pane) or empty (focused pane); `dir` `right`/`down`; `ratio` the new pane's share, empty is 0.5, clamped to 0.1..0.9. |
  * | `close, id`                                          | (none)            | A tab closes with its panes; a window's last tab is refused. |
- * | `focus, id`                                          | (none)            | Selects the tab (and the pane) and raises the window. |
+ * | `focus, id`                                          | (none)            | Selects the tab (and the pane); raises the window unless it is hidden (tray, `--hidden`). |
  * | `title, id, text`                                    | (none)            | Tabs only; empty text restores the automatic title. |
  * | `resize, id, ratio`                                  | (none)            | Panes only: the pane's share of its split, 0.1..0.9. |
  * | `send, id, text`                                     | (none)            | Writes text as typed to the pane (a tab: its active pane). |

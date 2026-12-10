@@ -1,4 +1,4 @@
-From 800c5ddaa96556ba536d33a983ff3366f8fce41f Mon Sep 17 00:00:00 2001
+From 9d07b1259f7f2c5c8d87d6b64b7a528bebbf0327 Mon Sep 17 00:00:00 2001
 From: PanTerm Builder <panterm@pancode.dev>
 Date: Wed, 9 Dec 2026 19:00:00 -0600
 Subject: [PATCH] panterm: control v2 with panes, splits, tags, events and a
@@ -23,7 +23,9 @@ What PanCode gets:
   events                                        -> ok, then event frames
   open replaces 0010's new so a tagged request fails cleanly against an
   older PanTerm instead of running the tag. close refuses a window's last
-  tab; title names tabs and resize names panes.
+  tab; title names tabs and resize names panes. focus raises a window only
+  while it is visible: a PanTerm closed to the tray or started --hidden
+  stays hidden, so no request shows it unasked.
 - events keeps its connection and streams opened (with a record), closed,
   exited (pane, code), focus and title. The event loop diffs what each
   subscriber last heard after every batch and request, and reports a
@@ -40,10 +42,10 @@ What PanCode gets:
  frontends/rioterm/src/layout/mod.rs           |   1 +
  frontends/rioterm/src/layout/panterm_share.rs |  71 ++
  frontends/rioterm/src/main.rs                 |  13 +-
- frontends/rioterm/src/panterm_control.rs      | 691 +++++++++++++++---
+ frontends/rioterm/src/panterm_control.rs      | 696 +++++++++++++++---
  frontends/rioterm/src/panterm_policy.rs       |  30 +-
  rio-window/src/platform_impl/macos/menu.rs    |  27 +
- 8 files changed, 756 insertions(+), 108 deletions(-)
+ 8 files changed, 761 insertions(+), 108 deletions(-)
  create mode 100644 frontends/rioterm/src/layout/panterm_share.rs
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
@@ -299,10 +301,10 @@ index 437e12a..21dad65 100644
  
      // Load command line options.
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
-index 10859f4..913197f 100644
+index 10859f4..32c81b4 100644
 --- a/frontends/rioterm/src/panterm_control.rs
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -1,39 +1,93 @@
+@@ -1,39 +1,94 @@
  //! Local control channel: the PanTerm instance that owns `--config-dir` listens on
  //! `<config-dir>/control.sock` (a 0600 unix socket) or `\\.\pipe\PanTerm.Control.<hash>` (a local
 -//! named pipe whose DACL grants only the current user), and drives its own tabs. Each tab's child
@@ -337,7 +339,8 @@ index 10859f4..913197f 100644
 +//!   a tab's active pane, or the focused one when empty) `right` or `down`, the new pane taking
 +//!   `ratio` (0.1..0.9, empty is half). `ok`, pane.
 +//! - `close`, `id`: close a pane or a whole tab; a window's last tab is refused.
-+//! - `focus`, `id`: select the tab (and pane) and raise its window.
++//! - `focus`, `id`: select the tab (and pane) and raise its window; a hidden window (closed to the
++//!   tray, or started `--hidden`) stays hidden, so no request ever shows PanTerm unasked.
 +//! - `title`, `id`, `text`: name a tab; empty restores the automatic title.
 +//! - `resize`, `id`, `ratio`: set a pane's share of its split.
 +//! - `send`, `id`, `text`: write `text` to the pane (a tab's active pane) as typed (`\r` is Enter).
@@ -413,7 +416,7 @@ index 10859f4..913197f 100644
  fn encode(fields: &[String]) -> Vec<u8> {
      let mut out = Vec::new();
      for field in fields {
-@@ -70,13 +124,55 @@ fn error(message: impl Into<String>) -> Vec<String> {
+@@ -70,13 +125,55 @@ fn error(message: impl Into<String>) -> Vec<String> {
      vec!["error".into(), message.into()]
  }
  
@@ -474,7 +477,7 @@ index 10859f4..913197f 100644
  }
  
  /// Run a request on the event loop, which owns the tabs, and wait for its reply.
-@@ -95,6 +191,7 @@ fn ask_event_loop(proxy: &EventLoopProxy<EventPayload>, request: Vec<String>) ->
+@@ -95,6 +192,7 @@ fn ask_event_loop(proxy: &EventLoopProxy<EventPayload>, request: Vec<String>) ->
  pub fn start(proxy: EventLoopProxy<EventPayload>) {
      std::env::remove_var(CONTROL_ENV);
      std::env::remove_var(TAB_ENV);
@@ -482,7 +485,7 @@ index 10859f4..913197f 100644
      let dispatch = move |request| ask_event_loop(&proxy, request);
      match imp::listen(&rio_backend::config::config_dir_path(), dispatch) {
          Ok(channel) => {
-@@ -104,8 +201,10 @@ pub fn start(proxy: EventLoopProxy<EventPayload>) {
+@@ -104,8 +202,10 @@ pub fn start(proxy: EventLoopProxy<EventPayload>) {
              std::env::set_var(
                  "WSLENV",
                  match std::env::var("WSLENV") {
@@ -495,7 +498,7 @@ index 10859f4..913197f 100644
                  },
              );
              let _ = CHANNEL.set(channel);
-@@ -135,6 +234,46 @@ pub fn client(fields: &[String]) -> i32 {
+@@ -135,6 +235,46 @@ pub fn client(fields: &[String]) -> i32 {
      }
  }
  
@@ -542,7 +545,7 @@ index 10859f4..913197f 100644
  /// Remove the socket on exit (`Application::exiting`, which ends the process); a named pipe goes
  /// with the process.
  pub fn remove() {
-@@ -361,112 +500,490 @@ pub fn reveal(route: &mut Route<'_>) {
+@@ -361,112 +501,494 @@ pub fn reveal(route: &mut Route<'_>) {
      route.request_redraw();
  }
  
@@ -646,10 +649,11 @@ index 10859f4..913197f 100644
 +                });
 +            }
 +        }
-+    }
+     }
 +    out
-+}
-+
+ }
+ 
+-fn find_tab<'r, 'a>(
 +fn record_fields(record: Record, meta: &BTreeMap<usize, Meta>) -> Vec<String> {
 +    let known = meta.get(&record.id);
 +    let cwd = match known {
@@ -776,10 +780,9 @@ index 10859f4..913197f 100644
 +                cwd: cwd.into(),
 +            },
 +        );
-     }
- }
- 
--fn find_tab<'r, 'a>(
++    }
++}
++
 +/// The window, tab index and (for a pane) grid node of surface `id`.
 +fn find<'r, 'a>(
      router: &'r mut Router<'a>,
@@ -991,10 +994,17 @@ index 10859f4..913197f 100644
 +                )?;
 +            }
 +            screen.mark_dirty();
-+            route.request_redraw();
+             route.request_redraw();
+-            Ok(vec![id.to_string()])
 +            remember(router, &[pane], tag, cwd);
 +            Ok(vec![pane.to_string()])
-+        }
+         }
+-        ("send", [tab, text]) => {
+-            let (route, index) = find_tab(router, tab)?;
+-            route.window.screen.ctx_mut().contexts_mut()[index]
+-                .current()
+-                .messenger
+-                .send_write(text.clone().into_bytes());
 +        ("close", [id]) => {
 +            let (route, index, node) = find(router, id)?;
 +            let screen = &mut route.window.screen;
@@ -1027,20 +1037,17 @@ index 10859f4..913197f 100644
 +            let count = screen.context_manager.len();
 +            screen.resize_top_or_bottom_line(count);
 +            screen.mark_dirty();
-             route.request_redraw();
--            Ok(vec![id.to_string()])
++            route.request_redraw();
 +            Ok(Vec::new())
-         }
--        ("send", [tab, text]) => {
--            let (route, index) = find_tab(router, tab)?;
--            route.window.screen.ctx_mut().contexts_mut()[index]
--                .current()
--                .messenger
--                .send_write(text.clone().into_bytes());
++        }
 +        ("focus", [id]) => {
 +            let (route, index, node) = find(router, id)?;
 +            select(&mut route.window.screen, index, node);
-+            reveal(route);
++            if route.window.winit_window.is_visible().unwrap_or(true) {
++                reveal(route);
++            } else {
++                route.request_redraw();
++            }
              Ok(Vec::new())
          }
 -        ("focus", [tab]) => {
