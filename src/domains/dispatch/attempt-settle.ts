@@ -10,17 +10,8 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { RunResult } from "./types.js";
 
 export async function startAttemptSettlement(rt: DispatchRuntime, attempt: FinalizingAttempt) {
-	const {
-		activeRun,
-		closeRunJournal,
-		envelope,
-		eventPump,
-		finalPromise,
-		finalizing,
-		launch,
-		req,
-		runningRowPersisted,
-	} = attempt;
+	const { activeRun, closeRunJournal, envelope, eventPump, finalPromise, finalizing, launch, req, runningRowPersisted } =
+		attempt;
 
 	(async (): Promise<RunResult> => {
 		try {

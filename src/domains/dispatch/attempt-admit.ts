@@ -34,11 +34,7 @@ import type { FleetChangeReturn } from "./fleet-change-return.js";
 import { assertFleetProjectAuthority, verifyFleetProject } from "./fleet-project-verification.js";
 import type { BatchVerificationGate } from "./host-verification.js";
 import { routeAroundCoolingConnection } from "./retry-route-plan.js";
-import {
-	parseRouteOriginString,
-	type RouteResolutionSummary,
-	routeResolutionSummary,
-} from "./route-decision.js";
+import { parseRouteOriginString, type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
 import { assertPlannedHostIdentity, assertResponseSchemaEnforceable } from "./runtime-enforceability.js";
 import { newRunId } from "./state.js";
 import type { RunPhaseMarks, SafetyBlockedAttempt } from "./types.js";

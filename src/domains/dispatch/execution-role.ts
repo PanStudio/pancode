@@ -300,23 +300,6 @@ export interface RouteCorrelationFacts {
 	hostId: string;
 }
 
-/** Project a trusted run envelope into the bounded gate-correlation identity. */
-export function routeCorrelationFactsForRun(run: {
-	agentId: string;
-	connectionId: string;
-	wireModelId: string;
-	runtimeId: string;
-	host?: { id: string } | null;
-}): RouteCorrelationFacts {
-	return {
-		agentId: run.agentId,
-		connectionId: run.connectionId,
-		wireModelId: run.wireModelId,
-		runtimeId: run.runtimeId,
-		hostId: run.host?.id ?? "local",
-	};
-}
-
 export interface GateRouteCorrelation {
 	agent: boolean;
 	connection: boolean;

@@ -282,7 +282,8 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			);
 			const delegationRecipe = agents.get(req.agentId);
 			const delegationHost = previewHost({ ...req, host: "local" }).host;
-			const delegationModel = withoutDelegationStandInModel(req, lifecycle.agentConfig.id).model ?? lifecycle.agentConfig.id;
+			const delegationModel =
+				withoutDelegationStandInModel(req, lifecycle.agentConfig.id).model ?? lifecycle.agentConfig.id;
 			const resolution: DispatchPlanTaskResolution = {
 				agentId: req.agentId,
 				specFingerprint:

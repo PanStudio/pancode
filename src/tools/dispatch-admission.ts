@@ -366,8 +366,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			singleRoutePin ||
 			singleHostPin ||
 			(request.route === undefined && (request.connection !== undefined || request.model !== undefined));
-		const approvedCandidates =
-			pinned || request.failover !== "approved" ? [] : (request.allowedCandidates ?? []);
+		const approvedCandidates = pinned || request.failover !== "approved" ? [] : (request.allowedCandidates ?? []);
 		const failover: DispatchFailoverMode = pinned || approvedCandidates.length === 0 ? "none" : "approved";
 		const task: ResolvedPlanTask = {
 			agent: resolution.agentId,

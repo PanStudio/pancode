@@ -17,11 +17,7 @@ import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js"
 import { visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "../theme/index.js";
 import { type EditableSettingId, type SettingsCenterItem, SHIPPED_ESCALATION } from "./settings-center-model.js";
-import {
-	DELEGATION_ADD_PREFIX,
-	DELEGATION_REMOVE_PREFIX,
-	parseScopedModelSelection,
-} from "./settings-editors.js";
+import { DELEGATION_ADD_PREFIX, DELEGATION_REMOVE_PREFIX, parseScopedModelSelection } from "./settings-editors.js";
 import { formatSettingsValue } from "./settings-presentation.js";
 
 export function formatThreshold(value: number, fallback = "0.8"): string {
