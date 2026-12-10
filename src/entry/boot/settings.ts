@@ -28,6 +28,21 @@ interface BootSettingsInput {
 	yoloRefusal: string | null;
 }
 
+/** Whether a startup route request pins the main route or thinking level over a resumed session's own. */
+export function bootRoutePins(
+	routeRequest: BootOptions["headless"] | BootOptions["route"],
+	routeSets: Readonly<PancodeSettings["routeSets"]>,
+): { route: boolean; thinking: boolean } {
+	return {
+		route:
+			routeRequest?.routes?.main !== undefined ||
+			routeRequest?.model !== undefined ||
+			// A set that names no `main` leaves the resumed session's own main route in place.
+			(routeRequest?.routeSet !== undefined && Object.hasOwn(routeSets[routeRequest.routeSet] ?? {}, "main")),
+		thinking: routeRequest?.thinking !== undefined,
+	};
+}
+
 /**
  * Stage P9: the seeded session routing, the startup autonomy and a held yolo, the startup overrides, and the session
  * settings view every later stage reads settings through.
@@ -127,15 +142,7 @@ export function buildBootSettings(input: BootSettingsInput) {
 		bus,
 		startupOverrides,
 		sessionRouting,
-		routePins: {
-			route:
-				routeRequest?.routes?.main !== undefined ||
-				routeRequest?.model !== undefined ||
-				// A set that names no `main` leaves the resumed session's own main route in place.
-				(routeRequest?.routeSet !== undefined &&
-					Object.hasOwn(effectiveSettings(config).routeSets[routeRequest.routeSet] ?? {}, "main")),
-			thinking: routeRequest?.thinking !== undefined,
-		},
+		routePins: bootRoutePins(routeRequest, effectiveSettings(config).routeSets),
 		selectModel,
 		clampThinkingLevel,
 	});

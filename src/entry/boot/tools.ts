@@ -73,6 +73,7 @@ import { admitHandoffSeedFlow, type createFlowLedger } from "../flow-ledger.js";
 import { createJobHost } from "../job-host.js";
 import type { createSessionSettingsView } from "../session-settings-view.js";
 import { createSessionFleetRuns } from "./fleet-runs.js";
+import { bootRoutePins } from "./settings.js";
 
 type SessionSettingsView = ReturnType<typeof createSessionSettingsView>;
 
@@ -516,15 +517,11 @@ export function registerBootTools(input: BootToolsInput) {
 		if (platformWarnings.length > 0) process.stderr.write(formatPlatformKeybindingNotice(platformWarnings));
 	}
 	// A headless `--session`/`--continue` resumed before the route was seeded;
-	// restore it now, letting an explicit --connection/--model/--thinking win.
+	// restore it now, letting an explicit --route main/--routes (with main)/--model/--thinking win.
 	if (resumedSessionAtBoot) {
-		const notice = restoreResumedRoute({
-			route:
-				options.headless?.routes?.main !== undefined ||
-				options.headless?.routeSet !== undefined ||
-				options.headless?.model !== undefined,
-			thinking: options.headless?.thinking !== undefined,
-		});
+		const notice = restoreResumedRoute(
+			bootRoutePins(options.headless ?? options.route, effectiveSettings(config).routeSets),
+		);
 		if (notice !== null) {
 			if (interactive) initialNotices.push(notice);
 			else bootStderr(`PanCode: ${notice}\n`);
