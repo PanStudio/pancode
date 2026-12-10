@@ -6,7 +6,7 @@ import { evaluateSkillToolSurface } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { turnAllowsTool } from "../../core/turn-constraints.js";
-import { SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
+import { SESSION_CODE_CONSENT_RULE_ID, TERMINAL_SURFACE_RULE_ID } from "../../core/views/approval-words.js";
 import type { AutonomyExposure, AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { autonomyAskRejection, DEFAULT_AUTONOMY_LEVEL, mapAutonomy } from "../../lib/autonomy/autonomy.js";
 import { resolveVerifyCall } from "../../tools/verify/resolve.js";
@@ -33,6 +33,7 @@ import {
 } from "./hook-drift.js";
 import type { OperatorDefaultScope, OperatorYoloScope } from "./policy-engine.js";
 import { isSettingsConfirmationRule } from "./routing-settings.js";
+import { asksToLeaveSandbox } from "./sandbox-escape.js";
 import type { WorkerGitAllowance } from "./worker-permit.js";
 
 /**
@@ -327,6 +328,8 @@ function withCwd(call: ClassifierCall, cwd: string | undefined): ClassifierCall 
  * spawn confines writes with, which every verify check's command runs under.
  */
 function readOnlyEffect(call: ClassifierCall, decision: SafetyDecision, workerConfined: boolean): boolean {
+	// Only listing surfaces is read-only; opening a peer Panos or mutating tabs escapes a read-only run.
+	if (call.tool === ToolNames.Terminal && call.args?.action !== "list") return false;
 	const actionClass = decision.classification.actionClass;
 	if (actionClass === "read") return true;
 	if (actionClass === "git_destructive") return false;
@@ -535,7 +538,12 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			isAsk(candidate) &&
 			isSettingsConfirmationRule(candidate.confirmationRuleId ?? candidate.policy?.ruleId ?? candidate.match?.ruleId),
 	);
-	const rawNetAsk = settingsAsk ?? allDecisions.find(isAsk);
+	// Never let a judgeable ask on the capability wrapper shadow an operator-only sandbox escape or startup-path ask on an effect.
+	const operatorNetAsk = allDecisions.find(
+		(candidate): candidate is Extract<SafetyDecision, { kind: "ask" }> =>
+			isAsk(candidate) && (asksToLeaveSandbox(candidate) || candidate.policy?.ruleId === STARTUP_PATH_RULE_ID),
+	);
+	const rawNetAsk = settingsAsk ?? operatorNetAsk ?? allDecisions.find(isAsk);
 	const call = input.capability ?? input.effects[0] ?? { tool: "unknown" };
 	const containedWorkerCd =
 		principal === "worker" &&
@@ -624,8 +632,9 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	// Under true yolo the net already held only the floor, operator-authored
 	// rules and the run's ceilings, and the hard limits above held the rest, so
 	// no ordinary confirmation rail, Git allowance or autonomy mapping asks (#407).
-	// Operator-only settings confirmations still reach Step 3 and ask the operator.
-	if (operatorYolo !== undefined && !settingsConfirmation) {
+	// Operator-only settings and terminal-surface confirmations still reach Step 3 and ask the operator.
+	const operatorOnlyConfirmation = settingsConfirmation || input.confirmationRuleId === TERMINAL_SURFACE_RULE_ID;
+	if (operatorYolo !== undefined && !operatorOnlyConfirmation) {
 		return { kind: "allow", decision: primary, authorized: false };
 	}
 
@@ -649,6 +658,21 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	// Step 3: confirmation obligations raised by the net or by the tool itself.
 	if (netAsk !== undefined) {
 		if (authorized) return { kind: "allow", decision, authorized: true };
+		// Never let a judgeable net ask shadow the operator-only terminal-surface rail or drop its detail.
+		if (input.confirmationRuleId === TERMINAL_SURFACE_RULE_ID) {
+			const detail = input.confirmationText?.detail;
+			const combined: Extract<SafetyDecision, { kind: "ask" }> = {
+				...netAsk,
+				confirmationRuleId: TERMINAL_SURFACE_RULE_ID,
+				rejection: {
+					...netAsk.rejection,
+					...(detail !== undefined ? { detail } : {}),
+				},
+			};
+			return askDisposition("safety-net", "operator", combined, combined, level, {
+				readOutsideWorkspace: readOutside,
+			});
+		}
 		return askDisposition("safety-net", "operator", netAsk, netAsk, level, { readOutsideWorkspace: readOutside });
 	}
 	if (input.confirmationRuleId !== undefined && !authorized) {

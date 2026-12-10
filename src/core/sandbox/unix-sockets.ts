@@ -132,7 +132,7 @@ function walkSockets(root: string, maxDepth: number, uid: number, state: SocketW
  * runs commands outside the sandbox, so they are found wherever they live.
  */
 function paneHostSockets(env: NodeJS.ProcessEnv): string[] {
-	return [env.HERDR_SOCKET_PATH, env.TMUX?.split(",")[0]]
+	return [env.HERDR_SOCKET_PATH, env.PANTERM_CONTROL, env.TMUX?.split(",")[0]]
 		.map((entry) => entry?.trim() ?? "")
 		.filter((entry) => path.isAbsolute(entry));
 }

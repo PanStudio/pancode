@@ -865,6 +865,18 @@ async function runBootRuntime(
 		},
 	});
 
+	// A child Panos launched with `PANCODE_MAIL_LAUNCH` needs its own session before the chat loop starts so
+	// `createMailDelivery` opens its mail host, claims the launch and delivers its first task without waiting for typing.
+	if (
+		interactive &&
+		!resumeState.resumedSessionAtBoot &&
+		sessionStart.session !== undefined &&
+		sessionStart.session.current() === null &&
+		(process.env.PANCODE_MAIL_LAUNCH?.trim() ?? "").length > 0
+	) {
+		settings.createRoutedSession();
+	}
+
 	// The last boundary before the application. Once the chat loop starts, its producers' notices reach only the
 	// built application, so the loop and the application are built in the same turn.
 	await bootPhaseBoundary?.();

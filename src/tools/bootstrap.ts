@@ -14,6 +14,7 @@ import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js
 import { DEFAULT_KILL_GRACE_MS, DEFAULT_TEARDOWN_BOUND_MS, type McpElicitationHost } from "../domains/mcp/index.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import type { TerminalHost } from "../session-control/terminal-host.js";
 import { agentsToolSurface } from "./agents-surface.js";
 import type { BrowserTool } from "./browser/index.js";
 import { browserToolSurface } from "./browser/surface.js";
@@ -43,6 +44,7 @@ import type { ReportToolDeps } from "./report.js";
 import { reportToolSurface } from "./report-surface.js";
 import { createSelfCompactTool, type RequestSelfCompact } from "./self-compact.js";
 import { steerToolSurface } from "./steer-surface.js";
+import { createTerminalAdmissionHooks, terminalToolSurface } from "./terminal-surface.js";
 import type { ToolSpec } from "./tool-spec.js";
 
 interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities"> {
@@ -96,6 +98,11 @@ interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities
 	mcpElicitation?: "ask_user" | McpElicitationHost;
 	/** The agent's PanCode report tool. Orchestrator-only: workers never draft or offer a report. */
 	report?: ReportToolDeps;
+	/**
+	 * The terminal this main session draws into. Every main session registers the tool, so its schema set does not
+	 * vary by surface; only an attended TUI in PanTerm binds it, and anywhere else each action reports unavailable.
+	 */
+	terminal?: TerminalHost;
 }
 
 export interface ToolBootstrapHandle {
@@ -298,6 +305,17 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 				{ path: "src/tools/report.ts", scope: "core" },
 			),
 		});
+	}
+	if (deps.terminal) {
+		const terminal = { host: deps.terminal, workspace: () => deps.session?.current()?.cwd ?? cwd };
+		registry.register(
+			builtin(
+				lazyTool({ ...terminalToolSurface, ...createTerminalAdmissionHooks(terminal) }, async () =>
+					(await import("./terminal.js")).createTerminalTool(terminal),
+				),
+				{ path: "src/tools/terminal.ts", scope: "core" },
+			),
+		);
 	}
 	registry.register(builtin(createFleetTransferTool(), { path: "src/tools/fleet-transfer.ts", scope: "core" }));
 	// The browser is the main agent's alone; its session workers end with the session (below).

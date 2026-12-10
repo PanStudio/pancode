@@ -33,6 +33,27 @@ function pathKindIn(cwd: string): (path: string) => PathKind {
 	};
 }
 
+/** The bash call a `terminal` open-command or send projects to, so consequence, exposure and reach match bash. */
+function terminalShellCall(call: ClassifierCall): ClassifierCall | null {
+	if (call.tool !== ToolNames.Terminal || call.args === undefined) return null;
+	if (call.args.action === "open" && call.args.kind === "command" && typeof call.args.command === "string") {
+		return {
+			tool: ToolNames.Bash,
+			args: {
+				command: call.args.command,
+				...(typeof call.args.cwd === "string" && call.args.cwd.length > 0 ? { cwd: call.args.cwd } : {}),
+				unsandboxed: true,
+			},
+		};
+	}
+	if (call.args.action === "send" && typeof call.args.text === "string") {
+		const command = call.args.text.replace(/[\r\n]+$/u, "");
+		if (command.length === 0) return null;
+		return { tool: ToolNames.Bash, args: { command, unsandboxed: true } };
+	}
+	return null;
+}
+
 /**
  * The consequence sentences for a bash ask the main agent made, read from the
  * full command and checked against the filesystem it will run in. Card text
@@ -41,14 +62,16 @@ function pathKindIn(cwd: string): (path: string) => PathKind {
  * it here so they describe one command the same way.
  */
 export function describeMainCallConsequences(call: ClassifierCall): string[] {
-	const cwd = typeof call.args?.cwd === "string" && call.args.cwd.length > 0 ? call.args.cwd : process.cwd();
-	const described = describeBashCallConsequences(call.tool, call.args, {
+	const effective = terminalShellCall(call) ?? call;
+	const cwd =
+		typeof effective.args?.cwd === "string" && effective.args.cwd.length > 0 ? effective.args.cwd : process.cwd();
+	const described = describeBashCallConsequences(effective.tool, effective.args, {
 		pathKind: pathKindIn(resolve(process.cwd(), cwd)),
 		home: homedir,
 	});
 	if (described.length > 0) return described;
 	// A step the sandbox refuses as outward says why, so a card titled outward names what reaches out.
-	const outward = shellOutwardReason(call);
+	const outward = shellOutwardReason(effective);
 	return outward === null ? [] : [outward];
 }
 
@@ -83,8 +106,9 @@ export function projectScriptConsequences(
 	call: ClassifierCall,
 	admitPath?: (paths: ReadonlyArray<string>) => string | null,
 ): string[] {
-	if (call.tool !== ToolNames.Bash && call.tool !== ToolNames.RunScript) return [];
-	const command = call.args?.command;
+	const effective = terminalShellCall(call) ?? call;
+	if (effective.tool !== ToolNames.Bash && effective.tool !== ToolNames.RunScript) return [];
+	const command = effective.args?.command;
 	if (typeof command !== "string") return [];
 	const names: string[] = [];
 	for (const step of shellCommandSteps(command)) {
@@ -97,7 +121,8 @@ export function projectScriptConsequences(
 		if (name !== undefined && !names.includes(name)) names.push(name);
 	}
 	if (names.length === 0) return [];
-	const cwd = typeof call.args?.cwd === "string" && call.args.cwd.length > 0 ? call.args.cwd : process.cwd();
+	const cwd =
+		typeof effective.args?.cwd === "string" && effective.args.cwd.length > 0 ? effective.args.cwd : process.cwd();
 	const manifestPath = resolve(process.cwd(), cwd, "package.json");
 	if (admitPath !== undefined) {
 		const canonical = canonicalizePath(manifestPath);
@@ -181,11 +206,13 @@ export function scriptFilesRun(
 	/** Returns a refusal reason when information-flow policy bars sending this script's content to the judge route. */
 	admitPath?: (paths: ReadonlyArray<string>) => string | null,
 ): ScriptFileRun[] {
-	const cwd = resolve(process.cwd(), typeof call.args?.cwd === "string" ? call.args.cwd : ".");
+	const effective = terminalShellCall(call) ?? call;
+	const cwd = resolve(process.cwd(), typeof effective.args?.cwd === "string" ? effective.args.cwd : ".");
 	const spelled: string[] = [];
-	if (call.tool === ToolNames.RunScript && typeof call.args?.script === "string") spelled.push(call.args.script);
-	else if (call.tool === ToolNames.Bash && typeof call.args?.command === "string") {
-		for (const step of shellCommandSteps(call.args.command)) {
+	if (effective.tool === ToolNames.RunScript && typeof effective.args?.script === "string")
+		spelled.push(effective.args.script);
+	else if (effective.tool === ToolNames.Bash && typeof effective.args?.command === "string") {
+		for (const step of shellCommandSteps(effective.args.command)) {
 			const operand = stepScriptOperand(step);
 			if (operand !== undefined) spelled.push(operand);
 		}
@@ -237,8 +264,9 @@ export function credentialedCallKind(consequence: ReadonlyArray<string> | undefi
 }
 
 function shellOutwardReason(call: ClassifierCall): string | null {
-	if (call.tool !== ToolNames.Bash && call.tool !== ToolNames.RunScript) return null;
-	const command = call.args?.command;
+	const effective = terminalShellCall(call) ?? call;
+	if (effective.tool !== ToolNames.Bash && effective.tool !== ToolNames.RunScript) return null;
+	const command = effective.args?.command;
 	return typeof command === "string" ? outwardShellReason(command) : null;
 }
 
@@ -396,12 +424,13 @@ export function mainCallReach(
 	workspace: string = process.cwd(),
 ): MainCallReach {
 	if (decision.policy?.readScope === "outside-workspace" || asksToLeaveSandbox(decision)) return "outside-workspace";
+	const effective = terminalShellCall(call) ?? call;
 	const memo = createPathWalkMemo();
 	const root = canonicalizePath(workspace, memo) ?? resolve(workspace);
-	const shell = call.tool === ToolNames.Bash || call.tool === ToolNames.RunScript;
-	const cwdArg = call.args?.cwd;
+	const shell = effective.tool === ToolNames.Bash || effective.tool === ToolNames.RunScript;
+	const cwdArg = effective.args?.cwd;
 	const callCwd = resolve(workspace, shell && typeof cwdArg === "string" && cwdArg.length > 0 ? cwdArg : ".");
-	const found = callReachProbes(call, workspace, callCwd);
+	const found = callReachProbes(effective, workspace, callCwd);
 	let unseen = found.unseen;
 	const cwdProbe: ReachProbe[] = shell ? [{ raw: callCwd, base: workspace, shellWord: false }] : [];
 	for (const probe of [...cwdProbe, ...found.probes]) {

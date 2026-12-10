@@ -500,6 +500,17 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			followUpHint: "Use monitor(mode=status) to confirm the run state after steering.",
 		},
 	},
+	[ToolNames.Terminal]: {
+		objective: "Open, list, focus, retitle, resize, close and type into PanTerm tabs and panes by name.",
+		uiLabel: "Terminal",
+		resultSizePolicy: {
+			kind: "exact",
+			maxBytes: 8_192,
+			followUpHint: 'Call terminal with action="list" to re-read the surfaces.',
+		},
+		promptHint:
+			'To open PanCode or Panos in a folder, call terminal(action="open", kind="panos", cwd=<folder>) and pass task only when one was given; it arrives as mail, never as typed keys. Use terminal, never bash, for PanTerm tabs and panes.',
+	},
 	[ToolNames.Limitation]: {
 		objective: "Record a needed check that could not run here, and why.",
 		uiLabel: "Limitation",
