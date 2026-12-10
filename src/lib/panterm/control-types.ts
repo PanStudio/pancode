@@ -20,15 +20,15 @@
  *   Windows `pid` is empty and `cwd` is the directory the pane was opened in, when PanTerm was told one.
  * - `exit` (panes only): empty while the child runs, its exit code once it exited and the pane is held open.
  *   A Unix signal is reported as 128 + the signal number, an unknown status as -1.
- * - `tag`: the opaque string the creator passed to `new` or `split`, else empty.
+ * - `tag`: the opaque string the creator passed to `open` or `split`, else empty.
  *
  * | Request                                              | Reply values      | Notes                                           |
  * | ---------------------------------------------------- | ----------------- | ----------------------------------------------- |
  * | `list`                                               | records...        | Per window, each tab then its panes in view order. |
- * | `new, cwd, title, tag, program, args...`             | `tab, pane`       | Focused window; empty program runs `[shell]`. Tag marks tab and pane. |
+ * | `open, cwd, title, tag, program, args...`            | `tab, pane`       | Focused window; empty program runs `[shell]`. Tag marks tab and pane. |
  * | `split, target, dir, ratio, cwd, tag, program, args...` | `pane`         | `target` pane, tab (its active pane) or empty (focused pane); `dir` `right`/`down`; `ratio` the new pane's share, empty is 0.5, clamped to 0.1..0.9. |
  * | `close, id`                                          | (none)            | A tab closes with its panes; a window's last tab is refused. |
- * | `focus, id`                                          | (none)            | Selects the tab (and the pane) and raises the window. |
+ * | `focus, id`                                          | (none)            | Selects the tab (and the pane); raises the window unless it is hidden (tray, `--hidden`). |
  * | `title, id, text`                                    | (none)            | Tabs only; empty text restores the automatic title. |
  * | `resize, id, ratio`                                  | (none)            | Panes only: the pane's share of its split, 0.1..0.9. |
  * | `send, id, text`                                     | (none)            | Writes text as typed to the pane (a tab: its active pane). |
@@ -38,7 +38,9 @@
  * became focused); `title, kind, id, title`.
  *
  * Errors carry PanTerm's message: an unknown id (`no surface <id>`), a malformed field, the last-tab refusal, a
- * pane that is not split, a surface that did not start, an unknown request.
+ * pane that is not split, a surface that did not start, an unknown request. A PanTerm older than v2 (0010 alone)
+ * answers `open`, `split`, `close`, `title`, `resize` and `events` as unknown and lists three fields per tab; the
+ * client reports both as `outdated` rather than misreading them.
  *
  * WSL cannot open a Windows named pipe, so PanCode keeps one `panterm.exe --control-relay` open. Its stdin and
  * stdout carry the same frames with a leading sequence field: the client writes `seq, request...`; for every
@@ -109,6 +111,7 @@ export type PantermEvent =
  * - `not-executable`: WSL sees panterm.exe without exec bits (`pancode doctor --fix` repairs it).
  * - `noexec`: the drive holding panterm.exe is mounted noexec.
  * - `refused`: PanTerm answered `error` (unknown id, bad field, last tab).
+ * - `outdated`: the running PanTerm predates control v2; restarting PanTerm loads the installed one.
  * - `failed`: anything else (malformed frame, relay died, spawn error).
  */
 export type PantermControlErrorKind =
@@ -119,6 +122,7 @@ export type PantermControlErrorKind =
 	| "not-executable"
 	| "noexec"
 	| "refused"
+	| "outdated"
 	| "failed";
 
 export interface PantermControlFailure {

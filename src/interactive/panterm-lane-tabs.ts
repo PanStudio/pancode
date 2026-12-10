@@ -19,13 +19,13 @@ import {
 	focusPantermTab,
 	isPantermControlAvailable,
 	listPantermTabs,
-	type OpenPantermTabInput,
 	openPantermTab,
 	PANTERM_LANE_FLAG,
 	PANTERM_PARENT_TAB_FLAG,
 	PANTERM_TAB_ENV,
 	type PantermTabInfo,
 } from "../lib/panterm/control.js";
+import type { PantermOpenTabRequest } from "../lib/panterm/control-types.js";
 import { pantermTabLaunch, pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import { type AgentTraitLookup, isContextOperationRun } from "../session-control/worker-stream.js";
 
@@ -45,7 +45,7 @@ export interface PantermLaneTabsDeps {
 	entryScript?: string;
 	maxTabs?: number;
 	openTab?: (
-		input: OpenPantermTabInput,
+		input: PantermOpenTabRequest,
 	) => Promise<{ readonly ok: true; readonly tabId: string } | { readonly ok: false; readonly error: string }>;
 	focusTab?: (tabId: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
 	listTabs?: () => Promise<PantermTabInfo[] | null>;
@@ -123,7 +123,7 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 	const execPath = deps.execPath ?? process.execPath;
 	const entryScript = deps.entryScript ?? process.argv[1];
 	const getCwd = deps.getCwd ?? (() => process.cwd());
-	const openTab = deps.openTab ?? ((input: OpenPantermTabInput) => openPantermTab(input, { env, platform }));
+	const openTab = deps.openTab ?? ((input: PantermOpenTabRequest) => openPantermTab(input, { env, platform }));
 	const focusTab = deps.focusTab ?? ((tabId: string) => focusPantermTab(tabId, { env, platform }));
 	const listTabs = deps.listTabs ?? (() => listPantermTabs({ env, platform }));
 
