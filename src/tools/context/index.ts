@@ -5,10 +5,12 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import type { CatalogRanker, PrecomputedRanking } from "../../core/precomputed-rank.js";
-import { settingsAwareness } from "../../core/settings-awareness.js";
+import { type SettingsAwarenessAgent, settingsAwareness } from "../../core/settings-awareness.js";
 import { SKILL_SUGGESTION_ANCHOR, type SkillLoadRefusal, type SkillRefusalKind } from "../../core/skill-activation.js";
 import type { ContextRecalledPayload } from "../../core/telemetry/live-events.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { type AgentListing, mailHost } from "../../domains/agentives/index.js";
+import type { AgentSpec } from "../../domains/agents/spec.js";
 import type { BudgetProvider } from "../../domains/context/budget/inspection.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import type { WorkerRecall } from "../../domains/context/worker/recall.js";
@@ -21,7 +23,7 @@ import {
 	resolveRecall,
 	resolveRecallByPath,
 } from "../../domains/context/working-set/recall.js";
-import type { BudgetEconomicsPort } from "../../domains/dispatch/contract.js";
+import type { BudgetEconomicsPort, RouteBreakerView } from "../../domains/dispatch/contract.js";
 import {
 	buildSkillCatalogView,
 	checkSkillDrift,
@@ -37,8 +39,11 @@ import {
 	type SkillCatalogRowKind,
 	skillVerification,
 } from "../../domains/hub/index.js";
+import type { DoctorFinding } from "../../domains/install/doctor.js";
 import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
 import { guidanceForSettings } from "../../domains/prompts/runtime-guidance.js";
+import { type RoutePlan, routeUnusableForInventory } from "../../domains/providers/index.js";
+import type { UsageSnapshot } from "../../domains/quota/types.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
 import type { SessionEntryInput } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
@@ -54,6 +59,7 @@ import type { ToolInvokeOptions } from "../registry/contract.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import { truncateHead } from "../truncate.js";
 import { listDocsCorpus, searchDocs } from "./docs-engine.js";
+import { buildHarnessReview, buildRoutePlanView, type KeymapView, projectRouteInventory } from "./harness-review.js";
 import {
 	type ContextMcpSkillDeps,
 	contextSkillLoadInput,
@@ -107,6 +113,20 @@ interface ContextToolDeps {
 	getBudgetEconomics?: BudgetEconomicsPort;
 	/** Live session view, including overrides. Omit when no authoritative settings snapshot exists. */
 	getSettings?: () => Readonly<PancodeSettings>;
+	/** Read-only default route plan (R4's `planRoutes()`) and inventory for settings, plan and review scopes. */
+	getRoutePlan?: () => RoutePlan | null;
+	/** Discovered agent specs for role routing projection and review. */
+	getAgentSpecs?: () => ReadonlyArray<AgentSpec>;
+	/** Effective keymap (registry plus operator overrides) projected by the host without importing interactive UI. */
+	getKeymap?: () => KeymapView | null;
+	/** In-process circuit breakers for route cooling findings in `scope="review"`. */
+	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
+	/** Non-blocking cached quota snapshots for quota findings in `scope="review"`. */
+	getQuotaSnapshots?: () => ReadonlyArray<UsageSnapshot>;
+	/** Passive doctor connection and route findings for `scope="review"`. */
+	getDoctorFindings?: () => Promise<ReadonlyArray<DoctorFinding>>;
+	/** Live agent tree listings for orphan detection in `scope="review"`. */
+	getAgentListings?: (sessionId?: string) => ReadonlyArray<AgentListing>;
 	/** Run-scoped evidence port; never reads or appends the parent session. */
 	workerRecall?: WorkerRecall;
 	getCwd?: () => string;
@@ -1101,6 +1121,147 @@ async function runBudgetScope(
 	});
 }
 
+function agentRolesFromDeps(deps: ContextToolDeps): SettingsAwarenessAgent[] | undefined {
+	const specs = deps.getAgentSpecs?.();
+	if (!specs || specs.length === 0) return undefined;
+	return specs.map((spec) => ({ id: spec.id, wants: spec.latencyClass }));
+}
+
+async function resolvePlanForContext(deps: ContextToolDeps, settings: Readonly<PancodeSettings>): Promise<RoutePlan> {
+	const existing = deps.getRoutePlan?.();
+	if (existing) return existing;
+	const { planRoutes } = await import("../../domains/providers/index.js");
+	const specs = deps.getAgentSpecs?.();
+	return planRoutes({
+		settings,
+		...(specs
+			? {
+					agents: specs.map((spec) => ({
+						id: spec.id,
+						wants: spec.latencyClass,
+						capabilityClass: spec.capabilityClass,
+					})),
+				}
+			: {}),
+	});
+}
+
+async function runPlanScope(
+	deps: ContextToolDeps,
+	getSettings: () => Readonly<PancodeSettings>,
+	reservation: ObservationReservation,
+	options?: ToolInvokeOptions,
+): Promise<ToolResult> {
+	const plan = await resolvePlanForContext(deps, getSettings());
+	const view = buildRoutePlanView(plan);
+	return finalizeObservation({
+		tool: ToolNames.Context,
+		unit: "entries",
+		format: "json",
+		output: JSON.stringify(view, null, 2),
+		shownCount: Object.keys(view.defaults).length,
+		totalCount: Object.keys(view.defaults).length,
+		truncated: false,
+		reservation,
+		...(options ? { options } : {}),
+	});
+}
+
+async function runReviewScope(
+	deps: ContextToolDeps,
+	getSettings: () => Readonly<PancodeSettings>,
+	reservation: ObservationReservation,
+	options?: ToolInvokeOptions,
+): Promise<ToolResult> {
+	const settings = getSettings();
+	const plan = await resolvePlanForContext(deps, settings);
+	const agents = agentRolesFromDeps(deps);
+	const routeBreakers = deps.getRouteBreakers?.() ?? [];
+	const quotaSnapshots = deps.getQuotaSnapshots
+		? deps.getQuotaSnapshots()
+		: await import("../../domains/quota/service.js").then((mod) => mod.createQuotaService().peek()).catch(() => []);
+	const doctorFindings = deps.getDoctorFindings
+		? await deps.getDoctorFindings().catch(() => [])
+		: await import("../../domains/install/doctor/connections.js")
+				.then((mod) => mod.runDoctorModelChecks({ fix: false }))
+				.catch(() => []);
+	const sessionId = options?.sessionId;
+	const agentListings =
+		deps.getAgentListings?.(sessionId) ?? (sessionId !== undefined ? (mailHost(sessionId)?.list() ?? []) : []);
+	const review = buildHarnessReview({
+		settings,
+		plan,
+		...(agents ? { agents } : {}),
+		routeBreakers,
+		quotaSnapshots,
+		doctorFindings,
+		agentListings,
+	});
+	return finalizeObservation({
+		tool: ToolNames.Context,
+		unit: "entries",
+		format: "json",
+		output: JSON.stringify(
+			{
+				...review,
+				note: "Harness-computed findings only; report these findings and their fixes without inventing additional issues.",
+			},
+			null,
+			2,
+		),
+		shownCount: review.findings.length,
+		totalCount: review.findings.length,
+		truncated: false,
+		reservation,
+		...(options ? { options } : {}),
+	});
+}
+
+function runKeysScope(
+	deps: ContextToolDeps,
+	query: string,
+	reservation: ObservationReservation,
+	options?: ToolInvokeOptions,
+): ToolResult {
+	const keymap = deps.getKeymap?.();
+	if (!keymap) {
+		return {
+			kind: "error",
+			message:
+				"context: the effective keymap is unavailable in this run. Ask the operator to open /help or ? to inspect keys; never quote bindings from memory.",
+		};
+	}
+	const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+	const matched =
+		terms.length === 0
+			? keymap.keys
+			: keymap.keys.filter((row) => {
+					const text = `${row.id} ${row.label} ${row.keys} ${row.description} ${row.command ?? ""}`.toLowerCase();
+					return terms.every((term) => text.includes(term));
+				});
+	const payload = {
+		leader: keymap.leader,
+		hostHint: keymap.hostHint,
+		overrideCount: keymap.overrideCount,
+		keys: matched,
+		totalKeys: keymap.keys.length,
+		conflicts: keymap.conflicts,
+		invalidBindings: keymap.invalidBindings,
+		platformWarnings: keymap.platformWarnings,
+	};
+	return finalizeObservation({
+		tool: ToolNames.Context,
+		unit: "entries",
+		format: "json",
+		output: JSON.stringify(payload, null, 2),
+		shownCount: matched.length,
+		totalCount: keymap.keys.length,
+		truncated: false,
+		reservation,
+		...(options ? { options } : {}),
+	});
+}
+
 export function createContextTool(
 	deps: ContextToolDeps = {},
 	surface = createContextToolSurface(deps.getSettings?.().context.semantic),
@@ -1149,6 +1310,9 @@ export function createContextTool(
 			if (
 				scope !== "workspace" &&
 				scope !== "settings" &&
+				scope !== "plan" &&
+				scope !== "review" &&
+				scope !== "keys" &&
 				scope !== "skills" &&
 				scope !== "recall" &&
 				scope !== "budget" &&
@@ -1156,7 +1320,7 @@ export function createContextTool(
 			) {
 				return {
 					kind: "error",
-					message: `context: scope must be workspace, settings, skills, recall, budget, or semantic; got '${scope}'`,
+					message: `context: scope must be workspace, settings, plan, review, keys, skills, recall, budget, or semantic; got '${scope}'`,
 				};
 			}
 			if (scope === "budget" && Object.keys(args).some((key) => key !== "scope")) {
@@ -1167,13 +1331,15 @@ export function createContextTool(
 			const getSettings = deps.getSettings;
 			const offset = args.offset === undefined ? 0 : args.offset;
 			const limit = args.limit === undefined ? 12 : args.limit;
-			if (scope === "settings") {
+			if (scope === "settings" || scope === "plan" || scope === "review") {
 				if (!getSettings)
 					return {
 						kind: "error",
 						message:
 							"An authoritative live settings snapshot is unavailable in this run. Ask the user to open /settings or run pancode config inspect; do not infer current limits from defaults.",
 					};
+			}
+			if (scope === "settings") {
 				if (
 					typeof offset !== "number" ||
 					!Number.isSafeInteger(offset) ||
@@ -1208,7 +1374,18 @@ export function createContextTool(
 				return runSemanticScope(deps.semantic, args, cwdFromDeps(deps), reservation, options);
 			}
 			if (scope === "settings" && getSettings && typeof offset === "number" && typeof limit === "number") {
-				const snapshot = settingsAwareness(getSettings(), typeof args.query === "string" ? args.query : "", offset, limit);
+				const settings = getSettings();
+				const plan = deps.getRoutePlan?.() ?? null;
+				const agents = agentRolesFromDeps(deps);
+				const snapshot = settingsAwareness(settings, typeof args.query === "string" ? args.query : "", offset, limit, {
+					...(agents ? { agents } : {}),
+					...(plan
+						? {
+								inventory: projectRouteInventory(plan.inventory),
+								unusable: routeUnusableForInventory(plan.inventory),
+							}
+						: {}),
+				});
 				return finalizeObservation({
 					tool: ToolNames.Context,
 					unit: "entries",
@@ -1221,6 +1398,10 @@ export function createContextTool(
 					...(options ? { options } : {}),
 				});
 			}
+			if (scope === "plan" && getSettings) return runPlanScope(deps, getSettings, reservation, options);
+			if (scope === "review" && getSettings) return runReviewScope(deps, getSettings, reservation, options);
+			if (scope === "keys")
+				return runKeysScope(deps, typeof args.query === "string" ? args.query : "", reservation, options);
 			if (scope === "budget") return runBudgetScope(deps, reservation, options);
 			// Both scopes read the skill catalog and installed packages several
 			// times; one discovery pass verifies each plugin tree once for all of it.

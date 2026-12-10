@@ -8,21 +8,34 @@ import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
-import { isFleetRoutingPath, PANCODE_SETTINGS_RULE_ID, ROUTING_PIN_HINT } from "../domains/safety/routing-settings.js";
+import {
+	isFleetRoutingPath,
+	PANCODE_SETTINGS_RULE_ID,
+	PROJECT_SETTINGS_CONFIRM_RULE_ID,
+	ROUTING_PIN_HINT,
+} from "../domains/safety/routing-settings.js";
 import { StringEnum } from "../engine/ai.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { lazyTool, type ToolSurface } from "./lazy-tool.js";
 import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
 
+export const CONFIGURE_PANCODE_SCOPES = ["session", "thread", "project", "user"] as const;
+export type ConfigurePancodeScope = (typeof CONFIGURE_PANCODE_SCOPES)[number];
+
 export interface ConfigurePancodeDeps {
 	/** An operator is attached who can answer the approval card. False for headless runs. */
 	interactive: boolean;
 	getAutonomy?: () => AutonomyLevel;
+	getCwd?: () => string;
+	/** Effective live session settings (including session overrides). */
+	getSettings?: () => Readonly<PancodeSettings>;
 	/** Live saved effective settings (config.get()); absent outside a session. */
 	getSavedSettings?: () => Readonly<PancodeSettings>;
 	/** Persist through the config domain (config.update), checking project-layer precedence and updating the live snapshot. */
 	updateSavedSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
+	/** Persist a project-local settings mutation (`.pancode/settings.local.yaml`). */
+	updateProjectSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
 }
 
 export type ConfigurePancodeChange =
@@ -31,6 +44,8 @@ export type ConfigurePancodeChange =
 
 interface ConfigurePancodeProposal {
 	id: string;
+	scope: ConfigurePancodeScope;
+	cwd: string;
 	path: string;
 	paths: string[];
 	changes: ConfigurePancodeChange[];
@@ -45,6 +60,8 @@ interface ConfigurePancodeProposal {
 /** One restorable entry read from `settings-changes.jsonl`. */
 export interface SettingsChangeLogEntry {
 	id: string;
+	scope: "project" | "user";
+	cwd?: string;
 	path: string;
 	paths: string[];
 	before: Record<string, unknown>;
@@ -260,7 +277,9 @@ export function findRestorableSettingsChange(changeId?: string): SettingsChangeL
 		const path = typeof record.path === "string" ? record.path : (Object.keys(before)[0] ?? absentBefore[0] ?? "");
 		const rawPaths = nonEmptyStrings(record.paths);
 		const paths = rawPaths.length > 0 ? rawPaths : path ? [path] : [...Object.keys(before), ...absentBefore];
-		return { id, path, paths, before, absentBefore, rolledBack };
+		const scope: "project" | "user" = record.scope === "project" ? "project" : "user";
+		const cwd = typeof record.cwd === "string" && record.cwd.length > 0 ? record.cwd : undefined;
+		return { id, scope, ...(cwd !== undefined ? { cwd } : {}), path, paths, before, absentBefore, rolledBack };
 	}
 	return null;
 }
@@ -309,10 +328,11 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 	const surface: ToolSurface = {
 		name: ToolNames.ConfigurePancode,
 		description:
-			"Propose one change or an atomic batch of changes to PanCode's saved user settings, apply the exact proposal after the operator approves its diff, or roll back a logged change to its recorded before snapshot. action=preview with path and value (or changes=[{path, value}, ...]) returns the diff; action=apply with that proposalId shows one operator approval card; action=rollback (with optional changeId, defaulting to the latest logged change) shows an approval card and restores the before snapshot from settings-changes.jsonl. Paths: routes, routes.*, routeSets, chat model picker, fleet.rosters, fleet.concurrency, fleet.limits.*, fleet.retry.*, context.compaction.*, interface display settings, and connections.<id> whose value is a JSON object with runtime, url, defaultModel, wireModels, modelRouter, capabilities and auth.apiKeyEnvVar (the NAME of an environment variable) or auth.oauthProfile. Never pass API keys or secrets; credentials are stored by the operator with pancode auth login. Headless and read-only runs can only preview: hand the operator the diff and steps it returns. Autonomy, confinement, sandbox, trust and credentials are changed only by the operator. For a one-off run, pin dispatch's connection and model instead of saving routing.",
+			'Edit PanCode routes and settings. scope (default user): session or thread applies live for routes.<key> without touching files (clear with value="" or action=rollback); project writes .pancode/settings.local.yaml for routes.<key>, routes, or routeSets with preview, apply approval card and rollback; user writes settings.yaml with preview, apply approval card and rollback. action=preview with path and value (or changes=[{path, value}, ...]) returns the diff; action=apply applies the proposalId (or applies directly for session/thread); action=rollback restores a logged change (or clears a session/thread route). Paths: routes, routes.*, routeSets, fleet.rosters, fleet.concurrency, fleet.limits.*, fleet.retry.*, context.compaction.*, interface display settings, and connections.<id> (JSON with runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar NAME or auth.oauthProfile; never pass secrets). Headless/read-only runs preview persistent edits only. Never edit routes for a one-off dispatch: pass route on dispatch instead.',
 		placement: "gateway",
 		parameters: Type.Object({
 			action: StringEnum(["preview", "apply", "rollback"]),
+			scope: Type.Optional(StringEnum([...CONFIGURE_PANCODE_SCOPES])),
 			path: Type.Optional(Type.String()),
 			value: Type.Optional(Type.String()),
 			changes: Type.Optional(
@@ -329,6 +349,8 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 		baseActionClass: "write",
 		executionMode: "sequential",
 		confirmationFor(args): ToolConfirmation | undefined {
+			const requestedScope = typeof args.scope === "string" ? args.scope : undefined;
+			if (requestedScope === "session" || requestedScope === "thread") return undefined;
 			if (
 				configurePancodeApplyRefusal({ autonomy: deps.getAutonomy?.(), interactive: deps.interactive, readOnly: false }) !==
 				null
@@ -336,13 +358,22 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 				return undefined;
 			if (args.action === "apply") {
 				if (!state.pending || args.proposalId !== state.pending.id) return undefined;
+				if (state.pending.scope === "session" || state.pending.scope === "thread") return undefined;
 				const routing = state.pending.paths.some(isFleetRoutingPath);
+				const isProject = state.pending.scope === "project";
+				const targetFile = isProject
+					? "your project settings (.pancode/settings.local.yaml)"
+					: "your user settings (settings.yaml)";
 				const heading =
 					state.pending.changes.length > 1
-						? `configure_pancode saves ${state.pending.changes.length} changes to your user settings (settings.yaml):`
-						: "configure_pancode saves this change to your user settings (settings.yaml):";
+						? `configure_pancode saves ${state.pending.changes.length} changes to ${targetFile}:`
+						: `configure_pancode saves this change to ${targetFile}:`;
 				return {
-					ruleId: routing ? "fleet-routing-settings" : PANCODE_SETTINGS_RULE_ID,
+					ruleId: routing
+						? "fleet-routing-settings"
+						: isProject
+							? PROJECT_SETTINGS_CONFIRM_RULE_ID
+							: PANCODE_SETTINGS_RULE_ID,
 					detail: `${heading}\n${state.pending.preview}`,
 					hints: routing ? [ROUTING_PIN_HINT] : [],
 				};
@@ -359,9 +390,17 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 				}
 				state.pendingRollback = explicitId === undefined ? { args, id: entry.id } : null;
 				const routing = entry.paths.some(isFleetRoutingPath);
+				const isProject = entry.scope === "project";
+				const targetFile = isProject
+					? "your project settings (.pancode/settings.local.yaml)"
+					: "your user settings (settings.yaml)";
 				return {
-					ruleId: routing ? "fleet-routing-settings" : PANCODE_SETTINGS_RULE_ID,
-					detail: `configure_pancode rolls back ${entry.path} in your user settings (settings.yaml):\n${formatRollbackCardPreview(entry)}`,
+					ruleId: routing
+						? "fleet-routing-settings"
+						: isProject
+							? PROJECT_SETTINGS_CONFIRM_RULE_ID
+							: PANCODE_SETTINGS_RULE_ID,
+					detail: `configure_pancode rolls back ${entry.path} in ${targetFile}:\n${formatRollbackCardPreview(entry)}`,
 					hints: routing ? [ROUTING_PIN_HINT] : [],
 				};
 			}

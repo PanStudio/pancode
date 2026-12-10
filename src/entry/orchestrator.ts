@@ -19,6 +19,8 @@ import type { PancodeSettings } from "../core/config.js";
 import { startIdleHeapTrim } from "../core/idle-heap-trim.js";
 import { mainRoute } from "../core/route-layers.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
+import { detectTerminalKeyHost } from "../core/terminal-keys.js";
+import { PANCODE_APP_KEYBINDINGS, type PancodeKeybinding } from "../domains/config/keybindings.js";
 import { prepareBackgroundMemoryModel } from "../domains/memory/background-route.js";
 import {
 	type CompactionFlowAdmission,
@@ -59,9 +61,11 @@ import { cwdHash, openSession, readSessionTailTurns, sessionCurrentPath, session
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import {
 	actionKeyLabel,
+	createKeybindingManagerForTesting,
 	detectPlatformKeybindingWarnings,
 	detectTerminalKeySupport,
 	formatInvalidKeybindingNotice,
+	formatKeyLabel,
 	formatPlatformKeybindingNotice,
 	validateKeybindings,
 } from "../interactive/keybinding-manager.js";
@@ -87,6 +91,7 @@ import {
 } from "../session-control/slash-commands.js";
 import { createTurnOutcomeCollector } from "../session-control/turn-outcome-collector.js";
 import { runWatchdogReview } from "../session-control/watchdog-run.js";
+import type { KeymapView } from "../tools/context/harness-review.js";
 import { runAcpSurface } from "./boot/acp-surface.js";
 import { runHeadlessSurface } from "./boot/headless-surface.js";
 import { runInteractiveSurface } from "./boot/interactive-surface.js";
@@ -322,6 +327,47 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		runHostDispatch,
 		subscribeLoopGuardStop,
 	};
+	const projectKeymap = (settings: Readonly<PancodeSettings>): KeymapView => {
+		const manager = createKeybindingManagerForTesting(
+			settings.interface.keybindings ?? {},
+			process.env,
+			detectTerminalKeyHost(process.env),
+		);
+		const leaderKey = manager.getKeys("pancode.leader")[0];
+		return {
+			leader: leaderKey ? formatKeyLabel(leaderKey) : "(unbound)",
+			hostHint: manager.hostHint(),
+			overrideCount: manager.overrideCount(),
+			keys: manager.hotkeyEntries().map((row) => {
+				const appDescriptor = Object.hasOwn(PANCODE_APP_KEYBINDINGS, row.id)
+					? PANCODE_APP_KEYBINDINGS[row.id as PancodeKeybinding]
+					: undefined;
+				const disabled = manager.isDisabled(row.id);
+				return {
+					id: row.id,
+					label: manager.getLabel(row.id),
+					keys: disabled ? "(unbound)" : manager.fullActionLabel(row.id),
+					directKeys: manager.getKeys(row.id).map((k) => formatKeyLabel(k)),
+					actionLabel: manager.actionLabel(row.id),
+					description: row.description,
+					...(appDescriptor && "command" in appDescriptor && appDescriptor.command !== undefined
+						? { command: appDescriptor.command }
+						: {}),
+					source: row.source,
+					disabled,
+				};
+			}),
+			conflicts: manager.getConflicts().map((c) => ({ key: String(c.key), keybindings: [...c.keybindings] })),
+			invalidBindings: manager.invalidBindings().map((inv) => ({ id: inv.id, keys: [...inv.keys] })),
+			platformWarnings: manager.platformWarnings().map((w) => ({
+				id: w.id,
+				keys: [...w.keys],
+				terminal: w.terminal,
+				reason: w.reason,
+				source: w.source,
+			})),
+		};
+	};
 	const pipelineSeams: BootPipelineSeams = {
 		actionKeyLabel,
 		bindAcpHandoff,
@@ -352,6 +398,7 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		INTERACTIVE_SAME_CALL_BLOCK_LIMIT,
 		loadInteractiveIndex: seams.loadInteractiveIndex,
 		printJsonSessionHeader,
+		projectKeymap,
 		readFlowSessionEntries,
 		readOrchTurnToolCallBudget,
 		readRecentSessionEntriesForContract,
