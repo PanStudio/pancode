@@ -33,6 +33,7 @@
  */
 
 import { PANCODE_MIN_CONTEXT_WINDOW, PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../../../core/context-floor.js";
+import { canonicalEndpointUrl } from "../../../../core/endpoint-key.js";
 import { BOOLEAN_CAPABILITY_KEYS } from "../../../../core/runtime-vocabulary.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import { probeJson } from "../../probe/http.js";
@@ -534,6 +535,18 @@ const litellmRuntime: RuntimeDescriptor = {
 		if (live.latencyMs !== undefined) result.latencyMs = live.latencyMs;
 		const modelStates = await upstreamModelStates(connection, catalog.lmStudio, ctx);
 		if (Object.keys(modelStates).length > 0) result.modelStates = modelStates;
+		const modelEndpoints: Record<string, string> = {};
+		for (const [alias, deployments] of Object.entries(catalog.deployments)) {
+			const bases = [
+				...new Set(
+					deployments
+						.map((deployment) => (deployment.apiBase ? canonicalEndpointUrl(deployment.apiBase) : null))
+						.filter((endpoint): endpoint is string => endpoint !== null),
+				),
+			];
+			if (bases.length === 1 && bases[0] !== undefined) modelEndpoints[alias] = bases[0];
+		}
+		if (Object.keys(modelEndpoints).length > 0) result.modelEndpoints = modelEndpoints;
 		if (Object.keys(catalog.modelCapabilities).length > 0) {
 			result.modelCapabilities = catalog.modelCapabilities;
 			const selected = connection.defaultModel?.trim();

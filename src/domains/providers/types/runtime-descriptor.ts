@@ -118,6 +118,8 @@ export interface ProbeResult {
 	discoveredCapabilities?: Partial<CapabilityFlags>;
 	/** Probe-only capabilities keyed by wire model id when a runtime can list model metadata. */
 	modelCapabilities?: Record<string, Partial<CapabilityFlags>>;
+	/** Canonical upstream endpoint identity per wire model id, for proxies like LiteLLM that front multiple servers. */
+	modelEndpoints?: Record<string, string>;
 	/** Each listed model's window on every context tier, for a runtime whose window depends on the connection's tier. */
 	modelContextWindows?: CopilotModelContextWindows;
 	/**

@@ -108,6 +108,28 @@ export {
 	resolveModelReference,
 } from "./resolver.js";
 export {
+	type DefaultRoutesResult,
+	defaultRoutes,
+	findSingleModelSwapWarnings,
+	isRouteProposalDeclined,
+	parseModelParameterHintB,
+	pendingMeteredProposals,
+	ROLE_WANT_TO_MODEL_TIER,
+	type RouteInventory,
+	type RouteInventoryAgent,
+	type RouteInventoryConnection,
+	type RouteInventoryModel,
+	type RouteModelLineage,
+	type RouteModelResidency,
+	type RoutePricingKind,
+	type RouteProposal,
+	readDeclinedRouteProposals,
+	recordDeclinedRouteProposal,
+	routeProposalDeclinesPath,
+	type SingleModelSwapWarning,
+	type UnroutedRole,
+} from "./route-defaults.js";
+export {
 	buildRouteReasoningCapabilityRecord,
 	type CanonicalReasoningIntent,
 	needsReasoningAnswerHeadroom,
