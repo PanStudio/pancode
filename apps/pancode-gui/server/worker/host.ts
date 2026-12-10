@@ -29,7 +29,7 @@ const QUEUE_WAIT_MS = 30_000;
 const BACKGROUND_YIELD_MS = 2_000;
 
 /** `ready` once the entry has evaluated and listens; only a ready lane is handed a call. */
-type Lane = { worker: Worker; active: string | undefined; ready: boolean };
+type Lane = { worker: Worker; active: string | undefined; ready: boolean; coldSpawn: boolean };
 type Pending = {
 	call: Call;
 	budgetMs: number;
@@ -39,6 +39,8 @@ type Pending = {
 	lane: Lane | undefined;
 	/** Yields to every other call and never warms a lane of its own, until it has waited `BACKGROUND_YIELD_MS`. */
 	background: boolean;
+	/** Foreground call queued before any lane was ready; reserved for co-booting lanes until they listen. */
+	arrivedCold: boolean;
 	expired: boolean;
 	resolve: (result: Methods[Method]["result"]) => void;
 	reject: (error: unknown) => void;
@@ -63,7 +65,7 @@ export class WorkerHost {
 		this.limit = kind === "reads" ? Math.max(1, settings.readLanes ?? READ_LANES) : 1;
 		// Nobody need ask; a host that closes or loses its lanes before one listens must not report that unhandled.
 		this.firstReady.catch(() => {});
-		this.spawn();
+		this.spawn(true);
 	}
 	/**
 	 * Settles when the first lane has evaluated its entry and listens, and rejects
@@ -108,6 +110,7 @@ export class WorkerHost {
 				timer: this.arm(id, Math.max(budgetMs, QUEUE_WAIT_MS)),
 				lane: undefined,
 				background: options.background ?? false,
+				arrivedCold: !(options.background ?? false) && !this.lanes.some((lane) => lane.ready),
 				expired: false,
 				resolve: (result) => resolve(result as Methods[M]["result"]),
 				reject,
@@ -153,13 +156,14 @@ export class WorkerHost {
 			Math.max(1, ms),
 		);
 	}
-	private spawn(): Lane {
+	private spawn(coldSpawn: boolean): Lane {
 		const worker = startDomainWorker(this.kind, this.settings, this.env, this.compiledDirectory);
-		const lane: Lane = { worker, active: undefined, ready: false };
+		const lane: Lane = { worker, active: undefined, ready: false, coldSpawn };
 		this.lanes.push(lane);
 		worker.on("message", (reply: Reply | Ready) => {
 			if ("ready" in reply) {
 				lane.ready = true;
+				lane.coldSpawn = false;
 				this.settleReady();
 				this.dispatch();
 				return;
@@ -221,12 +225,23 @@ export class WorkerHost {
 	 */
 	private dispatch() {
 		if (this.closed) return;
+		const hasReadyLane = this.lanes.some((lane) => lane.ready);
+		const coldBooting = this.lanes.filter((lane) => lane.coldSpawn && !lane.ready).length;
+		const waiting = this.waiting();
+		let coldWaiting = waiting.filter((pending) => pending.arrivedCold).length;
 		let foreground = 0,
 			background = 0;
-		for (const pending of this.waiting()) {
-			const lane = this.lanes.find((candidate) => candidate.ready && !candidate.active);
-			if (lane) this.start(lane, pending);
-			else if (pending.background) background++;
+		for (const pending of waiting) {
+			// When concurrent foreground calls trigger sibling cold boots before any lane listens,
+			// hold one cold-arriving call per still-booting sibling lane so an earlier lane does not
+			// drain the batch before the pool finishes warming. Once any lane is ready, new arrivals
+			// never wait for a cold lane while a warm lane is idle.
+			const heldForColdBoot = pending.arrivedCold && coldWaiting <= coldBooting;
+			const lane = heldForColdBoot ? undefined : this.lanes.find((candidate) => candidate.ready && !candidate.active);
+			if (lane) {
+				if (pending.arrivedCold) coldWaiting--;
+				this.start(lane, pending);
+			} else if (pending.background) background++;
 			else foreground++;
 		}
 		// A booting lane, or one a background call is borrowing, takes a waiting call without another thread.
@@ -234,7 +249,7 @@ export class WorkerHost {
 			(lane) => !lane.ready || (lane.active && this.pending.get(lane.active)?.background),
 		).length;
 		while (this.lanes.length < this.limit && (foreground > coming || (background > 0 && this.lanes.length === 0))) {
-			this.spawn();
+			this.spawn(!hasReadyLane);
 			coming++;
 		}
 	}
