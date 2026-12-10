@@ -3,7 +3,6 @@
 
 import type { AcpDelegationRunHandle } from "../../acp/adapter.js";
 import { claudeAuthEnvironment, withClaudeCredential } from "../../core/claude-environment.js";
-import { readPancodeVersion } from "../../core/package-root.js";
 import { emitApproval } from "../../core/telemetry/approvals.js";
 import { isRecord } from "../../core/type-guards.js";
 import { isBuiltinClaudeAcp, resolveClaudeLaunchCredential } from "../providers/auth/index.js";
@@ -77,7 +76,6 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 			cwd: lifecycle.cwd,
 			safety,
 			...(req.readOnly === true ? { readOnly: true } : {}),
-			clientVersion: readPancodeVersion(),
 			now,
 			monotonicNow,
 			askPeerQuestion,

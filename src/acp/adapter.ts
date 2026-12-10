@@ -10,6 +10,7 @@ import {
 	DEFAULT_DELEGATION_TURN_TIMEOUT_MS,
 	type DelegationAgentConfig,
 } from "../core/defaults.js";
+import { readPancodeVersion } from "../core/package-root.js";
 import { processBirthToken } from "../core/process-identity.js";
 import type { WorkerTelemetryContext } from "../core/telemetry/context.js";
 import { withTelemetryContext } from "../core/telemetry/context.js";
@@ -92,7 +93,6 @@ export interface AcpDelegationRunInput {
 	 */
 	allowedTools?: ReadonlyArray<string>;
 	signal?: AbortSignal;
-	clientVersion?: string;
 	/** Testable SIGTERM grace used by hard termination. */
 	terminationGraceMs?: number;
 	/** Testable post-SIGKILL exit-observation bound. */
@@ -736,7 +736,7 @@ async function awaitAcpSteerPrompts(
  */
 export async function listAcpPeerModels(
 	agent: DelegationAgentConfig,
-	options: { cwd: string; signal?: AbortSignal; clientVersion?: string },
+	options: { cwd: string; signal?: AbortSignal },
 ): Promise<{ models: string[]; current: string | null }> {
 	options.signal?.throwIfAborted();
 	const connectTimeoutMs = agent.connectTimeoutMs ?? DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS;
@@ -760,7 +760,7 @@ export async function listAcpPeerModels(
 			{
 				protocolVersion: 1,
 				clientCapabilities: agy?.clientCapabilities ?? FULL_USAGE_CAPABILITIES,
-				clientInfo: { name: "pancode", title: "PanCode", version: options.clientVersion ?? "0.0.0-dev" },
+				clientInfo: { name: "pancode", title: "PanCode", version: readPancodeVersion() },
 			},
 			connectTimeoutMs,
 		);
@@ -1059,7 +1059,7 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 					clientInfo: {
 						name: "pancode",
 						title: "PanCode",
-						version: input.clientVersion ?? "0.0.0-dev",
+						version: readPancodeVersion(),
 					},
 				},
 				connectTimeoutMs,
