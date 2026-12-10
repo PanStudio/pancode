@@ -72,7 +72,6 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 				assert.equal(byPath.get("fleet.concurrency")?.timing, "restartRequired");
 				assert.equal(byPath.get("safety.review.enabled")?.timing, "hotReload");
 				assert.match(byPath.get("safety.review.enabled")?.note ?? "", /ACP runs never fire/);
-				assert.deepEqual(byPath.get("chat.connection")?.suggestions, ["fixture-target"]);
 				assert.ok(Object.keys(byPath.get("safety.autonomy")?.valueHelp ?? {}).includes("yolo"));
 
 				// Autonomy comes from the operator layer, while project overrides still block user writes to their own controls.
@@ -102,39 +101,20 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 				assert.equal((await unscoped({ path: "fleet.concurrency", value: "3" })).status, 200);
 				assert.match(await readFile(join(h.home.path, "config/settings.yaml"), "utf8"), /concurrency: 3/);
 
-				const thinking = byPath.get("chat.thinkingLevel");
-				assert.equal(thinking?.value, "high");
-				assert.equal(thinking?.access, "writable");
-				assert.equal(thinking?.timing, "nextTurn");
-				const written = await json(await patch({ path: "chat.thinkingLevel", value: "low" }), SettingWritten);
-				assert.deepEqual(written.changed, [{ path: "chat.thinkingLevel", value: "low" }]);
-				assert.equal(written.timing, "nextTurn");
+				const prewarm = byPath.get("chat.prewarm");
+				assert.equal(prewarm?.value, "false");
+				assert.equal(prewarm?.access, "writable");
+				const written = await json(await patch({ path: "chat.prewarm", value: "true" }), SettingWritten);
+				assert.deepEqual(written.changed, [{ path: "chat.prewarm", value: "true" }]);
 				// The seeded user file is JSON, and the writer keeps the quoting of a key it rewrites in place.
-				assert.match(await readFile(join(h.home.path, "config/settings.yaml"), "utf8"), /"thinkingLevel": "low"/);
+				assert.match(await readFile(join(h.home.path, "config/settings.yaml"), "utf8"), /"prewarm": true/);
 				const reread = await json(await h.request(base), SettingsControls);
-				assert.equal(reread.controls.find((control) => control.path === "chat.thinkingLevel")?.value, "low");
+				assert.equal(reread.controls.find((control) => control.path === "chat.prewarm")?.value, "true");
 
 				// Engine validation, not a copy of it.
-				const badChoice = await patch({ path: "chat.thinkingLevel", value: "extreme" });
+				const badChoice = await patch({ path: "safety.autonomy", value: "extreme" });
 				assert.equal(badChoice.status, 422);
-				const badConnection = await patch({ path: "chat.connection", value: "no-such-connection" });
-				assert.equal(badConnection.status, 422);
-				assert.match(JSON.stringify(await badConnection.json()), /existing connection/);
 				assert.equal((await patch({ path: "chat.retry.maxRetries", value: "many" })).status, 422);
-
-				// A connection change clears the model override, and the response says so.
-				const connection = await json(
-					await patch({ path: "fleet.default.connection", value: "fixture-target" }),
-					SettingWritten,
-				);
-				assert.equal(connection.changed[0]?.path, "fleet.default.connection");
-				const model = await json(await patch({ path: "fleet.default.model", value: "fixture-model" }), SettingWritten);
-				assert.deepEqual(model.changed, [{ path: "fleet.default.model", value: "fixture-model" }]);
-				const cleared = await json(await patch({ path: "fleet.default.connection", value: "" }), SettingWritten);
-				assert.deepEqual(cleared.changed.map((row) => row.path).sort(), [
-					"fleet.default.connection",
-					"fleet.default.model",
-				]);
 
 				// The app's own turn limit applies on write, bounded by the engine to 1..16.
 				assert.equal(byPath.get("interface.guiTurnCapacity")?.value, "4");
@@ -293,10 +273,10 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 				const report = await json(response, SettingsReport);
 				const rows = new Map(report.rows.map((row) => [row.key, row]));
 				assert.deepEqual(report.issues, []);
-				assert.equal(rows.get("chat.thinkingLevel")?.source, "user");
-				assert.equal(rows.get("chat.thinkingLevel")?.value, "high");
-				assert.equal(rows.get("chat.model")?.source, "project.local");
-				assert.equal(rows.get("chat.model")?.value, "fixture-local-model");
+				assert.equal(rows.get("chat.prewarm")?.source, "user");
+				assert.equal(rows.get("chat.prewarm")?.value, false);
+				assert.equal(rows.get("routes.main")?.source, "project.local");
+				assert.equal(rows.get("routes.main")?.value, "fixture-target/fixture-local-model");
 				assert.equal(rows.get("fleet.concurrency")?.source, "project");
 				assert.equal(rows.get("fleet.concurrency")?.value, 2);
 				// Project files cannot set autonomy since 20ffa1dd5, so the operator's own layers decide it.
