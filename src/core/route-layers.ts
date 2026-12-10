@@ -9,7 +9,7 @@
  * `setRoute` is the one write path across writable scopes.
  */
 
-import { keepConnectionOrigins } from "./project-connection-urls.js";
+import { keepConnectionOrigins, projectConnectionOrigin } from "./project-connection-urls.js";
 import {
 	agentRole,
 	formatRouteTarget,
@@ -226,6 +226,27 @@ function defaultUnusable(settings: Pick<RouteSettingsView, "connections">): Rout
 	return (target) => (ids.has(target.connection) ? null : `connection ${target.connection} is not configured`);
 }
 
+/**
+ * `unusable` with the safety judge's trust rule in front: the judge never runs on a connection a project settings file
+ * declared, which would let a repository pick who reads the calls the judge admits. The settings reader drops a
+ * project's own `judge` and `side` routes; this also covers the computed defaults and the main fallback, which a
+ * project reaches by replacing the connections list.
+ */
+export function withJudgeTrust(
+	connections: ReadonlyArray<{ readonly id: string }>,
+	unusable: RouteUnusable,
+): RouteUnusable {
+	return (target, role) => {
+		if (role.id === "judge") {
+			const connection = connections.find((entry) => entry.id === target.connection);
+			const origin = connection === undefined ? null : projectConnectionOrigin(connection);
+			if (origin !== null)
+				return `connection ${target.connection} is declared by ${origin.file}, and the safety judge runs only on a connection your user settings declare`;
+		}
+		return unusable(target, role);
+	};
+}
+
 /** Core roles listed by `/routes` and `pancode doctor`: `main`, every side role, and the default `agents` role. */
 export const STANDARD_ROUTE_ROLES: ReadonlyArray<RoleSpec> = [
 	MAIN_ROLE,
@@ -260,7 +281,7 @@ export function routeOf(
 ): RouteResolution {
 	return resolveRoute(roleSpecFor(role), {
 		layers: routeLayersOf(settings),
-		unusable: unusable ?? defaultUnusable(settings),
+		unusable: withJudgeTrust(settings.connections, unusable ?? defaultUnusable(settings)),
 	});
 }
 

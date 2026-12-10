@@ -14,6 +14,7 @@ import {
 	routeLayersOf,
 	routeOf,
 	targetWithDefaultModel,
+	withJudgeTrust,
 } from "../../../core/route-layers.js";
 import {
 	agentRole,
@@ -702,7 +703,7 @@ export async function runDoctorModelChecks(
 		scope: "default",
 		table: plan.table,
 	});
-	const unusable = routeUnusableForInventory(plan.inventory);
+	const unusable = withJudgeTrust(settings.connections, routeUnusableForInventory(plan.inventory));
 	const explicitAgents = new Set<string>();
 	for (const layer of effectiveLayers) {
 		for (const table of [layer.table, ...(layer.set ? [layer.set.table] : [])]) {

@@ -311,6 +311,25 @@ export function configurePancodeApplyRefusal(context: {
 }
 
 /**
+ * A live route write the operator must approve. A thread route outlives the turn; at session scope `main`, `side` and
+ * `judge` move the model that answers the operator or the one that reviews the agent's own calls, and `use` can carry
+ * all three.
+ */
+export function liveRouteNeedsApproval(scope: "session" | "thread", path: string): boolean {
+	return scope === "thread" || ["routes.main", "routes.side", "routes.judge", "routes.use"].includes(path);
+}
+
+/** The `{ path, value }` requests a live route call names directly: `path` and `value`, or `changes`. */
+function liveRouteRequests(args: Record<string, unknown>): Array<{ path: string; value: string }> {
+	const entries = [args, ...(Array.isArray(args.changes) ? args.changes : [])];
+	return entries.flatMap((entry) =>
+		isRecord(entry) && typeof entry.path === "string" && entry.path.trim() !== ""
+			? [{ path: entry.path.trim(), value: typeof entry.value === "string" ? entry.value.trim() : "" }]
+			: [],
+	);
+}
+
+/**
  * PanCode's guided self-configuration. The model previews one change or an
  * atomic batch of changes to the user's saved settings; the operator approves
  * the exact diff on the registry's confirmation card, which journals the
@@ -326,7 +345,7 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 	const surface: ToolSurface = {
 		name: ToolNames.ConfigurePancode,
 		description:
-			'Edit PanCode routes and settings. scope (default user): session or thread applies live for routes.<key> without touching files (clear with value="" or action=rollback); project writes .pancode/settings.local.yaml for routes.<key>, routes, or routeSets with preview, apply approval card and rollback; user writes settings.yaml with preview, apply approval card and rollback. action=preview with path and value (or changes=[{path, value}, ...]) returns the diff; action=apply applies the proposalId (or applies directly for session/thread); action=rollback restores a logged change (or clears a session/thread route). Paths: routes, routes.*, routeSets, fleet.rosters, fleet.concurrency, fleet.limits.*, fleet.retry.*, context.compaction.*, interface display settings, and connections.<id> (JSON with runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar NAME or auth.oauthProfile; never pass secrets). Headless/read-only runs preview persistent edits only. Never edit routes for a one-off dispatch: pass route on dispatch instead.',
+			'Edit PanCode routes and settings. scope (default user): session or thread applies live for routes.<key> without touching files (clear with value="" or action=rollback), and a thread route or a session main, side, judge or use route needs an operator approval card; project writes .pancode/settings.local.yaml for routes.<key>, routes, or routeSets with preview, apply approval card and rollback; user writes settings.yaml with preview, apply approval card and rollback. action=preview with path and value (or changes=[{path, value}, ...]) returns the diff; action=apply applies the proposalId (or applies directly for session/thread); action=rollback restores a logged change (or clears a session/thread route). Paths: routes, routes.*, routeSets, fleet.rosters, fleet.concurrency, fleet.limits.*, fleet.retry.*, context.compaction.*, interface display settings, and connections.<id> (JSON with runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar NAME or auth.oauthProfile; never pass secrets). Headless/read-only runs only preview persistent edits and those approved live routes. Never edit routes for a one-off dispatch: pass route on dispatch instead.',
 		placement: "gateway",
 		parameters: Type.Object({
 			action: StringEnum(["preview", "apply", "rollback"]),
@@ -347,13 +366,14 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 		baseActionClass: "write",
 		executionMode: "sequential",
 		confirmationFor(args): ToolConfirmation | undefined {
-			const requestedScope = typeof args.scope === "string" ? args.scope : undefined;
-			if (requestedScope === "session" || requestedScope === "thread") return undefined;
 			if (
 				configurePancodeApplyRefusal({ autonomy: deps.getAutonomy?.(), interactive: deps.interactive, readOnly: false }) !==
 				null
 			)
 				return undefined;
+			const proposal =
+				args.action === "apply" && state.pending !== null && args.proposalId === state.pending.id ? state.pending : null;
+			const liveScope = typeof args.scope === "string" ? args.scope : proposal?.scope;
 			const cardFor = (scope: ConfigurePancodeScope, paths: ReadonlyArray<string>, detail: string): ToolConfirmation => {
 				const routing = paths.some(isFleetRoutingPath);
 				return {
@@ -368,9 +388,25 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 			};
 			const fileLabel = (scope: ConfigurePancodeScope): string =>
 				scope === "project" ? "your project settings (.pancode/settings.local.yaml)" : "your user settings (settings.yaml)";
+			if (liveScope === "session" || liveScope === "thread") {
+				if (args.action !== "apply" && args.action !== "rollback") return undefined;
+				const requests =
+					proposal !== null
+						? proposal.changes.flatMap((change) => (change.kind === "control" ? [change] : []))
+						: liveRouteRequests(args);
+				const paths = requests.map((request) => request.path);
+				if (!paths.some((path) => liveRouteNeedsApproval(liveScope, path))) return undefined;
+				const lines = requests.map(({ path, value }) =>
+					args.action === "rollback" || value === "" ? `${path}: (clear)` : `${path}: ${value}`,
+				);
+				return cardFor(
+					liveScope,
+					paths,
+					`configure_pancode changes live ${liveScope} routes (settings files untouched):\n${boundPreviewLines(lines, 20, "more route changes")}`,
+				);
+			}
 			if (args.action === "apply") {
 				if (!state.pending || args.proposalId !== state.pending.id) return undefined;
-				if (state.pending.scope === "session" || state.pending.scope === "thread") return undefined;
 				const targetFile = fileLabel(state.pending.scope);
 				const heading =
 					state.pending.changes.length > 1

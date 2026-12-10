@@ -9,7 +9,13 @@ import { readSettings } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
-import { formatRouteEntry, type RouteEntryValue, setRoute, type WritableRouteScope } from "../core/route-layers.js";
+import {
+	formatRouteEntry,
+	mainRoute,
+	type RouteEntryValue,
+	setRoute,
+	type WritableRouteScope,
+} from "../core/route-layers.js";
 import {
 	buildRouteRow,
 	buildRouteTableSnapshot,
@@ -391,7 +397,9 @@ async function runPlan(args: ReadonlyArray<string>, cwd: string): Promise<number
 		});
 		const applied: string[] = [];
 		if (apply) {
-			if (plan.main !== null) {
+			// A routed main is the operator's own: rewriting it from its first target would drop its fallbacks and copy a
+			// narrower scope's main into this one.
+			if (plan.main !== null && mainRoute(env.settings) === null) {
 				writeRouteAtScope(scope, "main", formatRouteTarget(plan.main), cwd);
 				applied.push("main");
 			}

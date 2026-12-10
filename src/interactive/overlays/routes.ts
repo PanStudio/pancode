@@ -3,7 +3,13 @@
 /** Interactive `/routes` overlay built on `RouteRow` (`src/core/route-rows.ts`) and theme `tableRows` / `windowRows`. */
 
 import type { PancodeSettings } from "../../core/config.js";
-import { formatRouteEntry, routeLayersOf, setRoute, type WritableRouteScope } from "../../core/route-layers.js";
+import {
+	formatRouteEntry,
+	mainRoute,
+	routeLayersOf,
+	setRoute,
+	type WritableRouteScope,
+} from "../../core/route-layers.js";
 import {
 	activeRouteSet,
 	buildRouteRows,
@@ -333,7 +339,8 @@ class RoutesOverlayView implements Component {
 			...(agents.length > 0 ? { agents } : {}),
 		});
 		const entries: Array<{ role: string; text: string; value: Parameters<typeof setRoute>[2]; reason: string }> = [
-			...(plan.main
+			// A routed main is the operator's own; saving its first target would drop its fallbacks.
+			...(plan.main && mainRoute(settings) === null
 				? [{ role: "main", text: formatRouteTarget(plan.main), value: formatRouteTarget(plan.main), reason: "main route" }]
 				: []),
 			...Object.entries(plan.table.routes).map(([role, entry]) => ({

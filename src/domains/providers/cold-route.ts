@@ -20,6 +20,7 @@ import {
 	type RouteUnusable,
 	routeOf,
 	targetWithDefaultModel,
+	withJudgeTrust,
 } from "../../core/route-layers.js";
 import {
 	explainRoute,
@@ -225,7 +226,7 @@ export function resolveSideRoute(
 	options: { announce?: boolean; bus?: Pick<TelemetryHub, "emit"> | null } = {},
 ): SideRouteResolution {
 	const spec = sideRoleSpec(role);
-	const unusable = sideRouteUnusable(providers, settings);
+	const unusable = withJudgeTrust(settings.connections, sideRouteUnusable(providers, settings));
 	let resolution = routeOf(settings, spec, unusable);
 	// A waited-on role (`fallsBackToMain`: judge, compaction) falls back to `main` when no secondary target is routed
 	// (single-model setups or layers with no defaults), unless explicitly turned `off`.

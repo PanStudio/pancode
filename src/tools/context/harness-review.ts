@@ -10,6 +10,7 @@ import {
 	type RouteEntryValue,
 	routeLayersOf,
 	targetWithDefaultModel,
+	withJudgeTrust,
 } from "../../core/route-layers.js";
 import {
 	formatRouteTarget,
@@ -166,7 +167,7 @@ export function buildHarnessReview(input: HarnessReviewInput): {
 	summary: { total: number; errors: number; warnings: number; info: number };
 } {
 	const { settings, plan } = input;
-	const unusable = routeUnusableForInventory(plan.inventory);
+	const unusable = withJudgeTrust(settings.connections, routeUnusableForInventory(plan.inventory));
 	const userLayers = routeLayersOf(settings, { includeDefault: false });
 	const planLayer = { scope: "default" as const, table: plan.table };
 	const effectiveLayers = overlayRouteLayer(userLayers, planLayer);
