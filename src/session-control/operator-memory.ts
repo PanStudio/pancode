@@ -38,7 +38,6 @@ import {
 	operatorStatementMatch,
 	readMemoryDecisions,
 	rememberOperatorStatement,
-	restoreOperatorStatement,
 	slashRememberIntent,
 	type TaskMemoryEntry,
 	undoForget as undoForgetDecision,
@@ -156,9 +155,9 @@ const SCOPE_WORDS: Record<OperatorMemoryScope, string> = {
 };
 
 const MAX_CAPTURES = 32;
-const MAX_LISTED_CANDIDATES = 10;
+const MAX_LISTED_CANDIDATES = 8;
 /** Minimum fuzzy score lead required to forget automatically when multiple candidates match below containment. */
-const CLEAR_FUZZY_LEAD = 0.25;
+const CLEAR_FUZZY_LEAD = 0.2;
 const MAX_EXPIRY_DAYS = 3650;
 const DURATION_UNITS_MS: Record<string, number> = {
 	m: 60_000,
@@ -517,7 +516,25 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			}
 			return;
 		}
-		await restoreOperatorStatement(store.dataDir(), placement.recordId, placement.previous);
+		const previous = placement.previous;
+		const previousScope: DurableOperatorScope = previous.scope === "global" ? "global" : "project";
+		const restored = await rememberOperatorStatement(store.dataDir(), {
+			text: previous.lesson,
+			kind: previous.provenance?.statedKind ?? "fact",
+			scope: previousScope,
+			cwd: previous.repository?.key ?? store.cwd(),
+			sessionId: previous.provenance?.sourceSessionId ?? sessionId(),
+		});
+		if (previous.expiresAt !== undefined) {
+			await forgetMemory(store.dataDir(), {
+				ids: [restored.record.id],
+				mode: "expire",
+				by: decisionBy(),
+				reason: "restore previous expiry",
+				expiresAt: previous.expiresAt,
+				expect: { [restored.record.id]: memoryRevision(restored.record) },
+			});
+		}
 	};
 
 	const keep = (capture: Capture): void => {
