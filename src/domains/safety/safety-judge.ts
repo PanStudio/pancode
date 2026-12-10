@@ -388,6 +388,8 @@ interface SafetyJudgeDeps {
 	record?: (input: SafetyJudgementInput) => void;
 	note?: (note: SafetyJudgeNote) => void;
 	timeoutMs?: number;
+	/** Time added when the latest probe did not see the judge model loaded; absent adds none. */
+	loadAllowanceMs?: (connectionId: string, model: string | null) => number;
 	/** Monotonic milliseconds. */
 	now?: () => number;
 }
@@ -540,7 +542,8 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 				});
 
 				const controller = new AbortController();
-				const timeoutMs = deps.timeoutMs ?? SAFETY_JUDGE_TIMEOUT_MS;
+				const timeoutMs =
+					(deps.timeoutMs ?? SAFETY_JUDGE_TIMEOUT_MS) + (deps.loadAllowanceMs?.(connectionId, config.model) ?? 0);
 				let timedOut = false;
 				const timer = setTimeout(() => {
 					timedOut = true;

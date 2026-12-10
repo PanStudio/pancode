@@ -249,6 +249,17 @@ type AdmitBackgroundModelFlow = (destination: {
 	wireModelId: string;
 }) => string | null;
 
+function stopsMemoryOnCold(
+	providers: Pick<ProvidersContract, "list">,
+	connectionId: string,
+	modelId: string,
+	error: unknown,
+): boolean {
+	return (
+		isColdRouteFailure(error) && coldRouteDecision({ providers, role: "memory", connectionId, modelId, error }) === "stop"
+	);
+}
+
 export function createBackgroundMemoryModelClient(
 	providers: ProvidersContract,
 	settings: Readonly<PancodeSettings>,
@@ -272,18 +283,23 @@ export function createBackgroundMemoryModelClient(
 	const thinkingLevel = memoryRoute.thinkingLevel ?? "off";
 	if (memoryRoute.source === "chat") {
 		if (fallbackOnly) return null;
-		return prepareBackgroundMemoryRoute(
-			providers,
-			configuredConnection,
-			configuredModel,
-			timeoutMs,
-			bus,
-			"chat-default",
-			settings.connections,
-			admitModelFlow,
-			budget,
-			thinkingLevel,
-		);
+		try {
+			return prepareBackgroundMemoryRoute(
+				providers,
+				configuredConnection,
+				configuredModel,
+				timeoutMs,
+				bus,
+				"chat-default",
+				settings.connections,
+				admitModelFlow,
+				budget,
+				thinkingLevel,
+			);
+		} catch (error) {
+			if (stopsMemoryOnCold(providers, configuredConnection, configuredModel, error)) return null;
+			throw error;
+		}
 	}
 	const chatConnection = settings.chat.connection?.trim();
 	const chatModel = settings.chat.model?.trim();
@@ -306,17 +322,7 @@ export function createBackgroundMemoryModelClient(
 			);
 		} catch (error) {
 			// A slot memory stopped on after a failed load stays stopped; memory never moves to the chat route (cold-route.ts).
-			if (
-				isColdRouteFailure(error) &&
-				coldRouteDecision({
-					providers,
-					role: "memory",
-					connectionId: configuredConnection,
-					modelId: configuredModel,
-					error,
-				}) === "stop"
-			)
-				return null;
+			if (stopsMemoryOnCold(providers, configuredConnection, configuredModel, error)) return null;
 			fallbackReason = `configured route unavailable: ${memoryRouteFailureCause(error)}`;
 		}
 	} else fallbackReason = "configured route client error";
@@ -996,14 +1002,7 @@ export function createBackgroundMemoryRouting(
 				}
 				return observeClient(dedicated.client);
 			} catch (error) {
-				if (isColdRouteFailure(error))
-					coldRouteDecision({
-						providers,
-						role: "memory",
-						connectionId: configuredConnection,
-						modelId: configuredModel,
-						error,
-					});
+				stopsMemoryOnCold(providers, configuredConnection, configuredModel, error);
 				return null;
 			}
 		},

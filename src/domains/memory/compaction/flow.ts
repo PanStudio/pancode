@@ -30,6 +30,7 @@ import {
 	endpointCapacityFor,
 	LOCAL_API_KEY_FALLBACK,
 	modelEndpointKey,
+	modelLoadAllowanceMs,
 	prepareBackgroundModelMetadata,
 	refineRuntimeConnectionWithModelHints,
 	refuseStoppedSlot,
@@ -464,10 +465,14 @@ export async function runCompactionFlow(
 					onCall: () => {
 						attemptCalls += 1;
 					},
-					// The main turn's stall rule, on the summarizer's own route (CLI-P9).
+					// The main turn's stall rule, on the summarizer's own route (CLI-P9), plus load time if the probe saw the
+					// model unloaded.
 					summaryStall: {
 						streamMs: settings.chat.retry.streamStallMs,
-						firstTokenMs: firstTokenStallLimitMs(settings.chat.retry, route.runtimeTier),
+						firstTokenMs: (() => {
+							const base = firstTokenStallLimitMs(settings.chat.retry, route.runtimeTier);
+							return base === null ? null : base + modelLoadAllowanceMs(providers, route.connectionId, route.wireModelId);
+						})(),
 					},
 					model: route.model,
 					...(systemPrompt !== undefined ? { systemPrompt } : {}),

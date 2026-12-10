@@ -72,7 +72,13 @@ export function modelLoadAllowanceMs(
 
 /** The refusal's first line; a gateway's text can carry credentials or terminal controls. */
 function coldCause(error: unknown): string {
-	const text = redactSecretString(error instanceof Error ? error.message : String(error)).split("\n", 1)[0] ?? "";
+	const raw =
+		error instanceof Error
+			? error.message
+			: typeof error === "object" && error !== null && "errorMessage" in error
+				? String(error.errorMessage)
+				: String(error);
+	const text = redactSecretString(raw).split("\n", 1)[0] ?? "";
 	return text.replace(/\p{Cc}/gu, "?").slice(0, 240) || "model not resident";
 }
 

@@ -406,6 +406,8 @@ export function createSafetyJudgeHost(deps: {
 	safety: Pick<SafetyContract, "decisions"> | undefined;
 	screen?: SafetyJudgeScreen;
 	admitScriptFlow?: SafetyJudgeScriptFlow;
+	/** Time added when the latest probe did not see the judge model loaded. */
+	loadAllowanceMs?: (connectionId: string, model: string | null) => number;
 	/** Either escalation threshold was reached; contained yolo ends its run on it (ob-yolo D4). */
 	onEscalation?: (note: SafetyJudgeNote) => void;
 }): SafetyJudgeSeat & { escapeScopes: EscapeScopeLedger } {
@@ -414,6 +416,7 @@ export function createSafetyJudgeHost(deps: {
 		complete: deps.complete,
 		...(deps.screen !== undefined ? { screen: deps.screen } : {}),
 		...(deps.admitScriptFlow !== undefined ? { admitScriptFlow: deps.admitScriptFlow } : {}),
+		...(deps.loadAllowanceMs !== undefined ? { loadAllowanceMs: deps.loadAllowanceMs } : {}),
 		session: () => deps.session()?.current()?.id ?? null,
 		operatorMessages: ({ turnId }) => {
 			const session = deps.session();

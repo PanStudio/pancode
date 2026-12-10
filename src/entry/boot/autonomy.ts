@@ -35,6 +35,7 @@ import {
 } from "../../domains/middleware/index.js";
 import type { PromptsContract } from "../../domains/prompts/contract.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
+import { modelLoadAllowanceMs } from "../../domains/providers/index.js";
 import type { OneShotPort } from "../../domains/providers/one-shot.js";
 import {
 	type AutonomyHalt,
@@ -365,6 +366,10 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 			providers,
 			flow: flowLedger,
 		}),
+		loadAllowanceMs: (connectionId, model) => {
+			const wireModelId = model ?? providers.getConnection(connectionId)?.defaultModel ?? null;
+			return wireModelId === null ? 0 : modelLoadAllowanceMs(providers, connectionId, wireModelId);
+		},
 		session: () => session,
 		safety,
 		// Past either threshold every later review would refuse in silence, so contained yolo ends the run (D4).

@@ -177,11 +177,13 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		const level = slot.thinkingLevel ?? "off";
 		const runtime = state.runtime;
 		if (!runtime) return null;
-		if (slot.source === "slot" && slot.model !== null) {
+		const targetConnection = slot.source === "slot" ? slot.connection : runtime.connectionId;
+		const targetModel = slot.source === "slot" ? slot.model : runtime.wireModelId;
+		if (targetModel !== null) {
 			try {
-				refuseStoppedSlot(deps.providers, slot.connection, slot.model);
+				refuseStoppedSlot(deps.providers, targetConnection, targetModel);
 			} catch (error) {
-				if (stopsOnColdSlot(slot.connection, slot.model, error)) return null;
+				if (stopsOnColdSlot(targetConnection, targetModel, error)) return null;
 				throw error;
 			}
 		}
@@ -282,12 +284,11 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		if (!state.runtime) return;
 		const triage = deps.getSettings().chat.steering.triage;
 		const slot = sideRoute(deps.getSettings(), "triage");
-		// A slot model the gateway may load for this round gets that time on top of the round's own budget.
+		const targetConnection = slot.source === "slot" ? slot.connection : state.runtime.connectionId;
+		const targetModel = slot.source === "slot" ? slot.model : state.runtime.wireModelId;
+		// A model the gateway may load for this round gets that time on top of the round's own budget.
 		const timeoutMs =
-			triage.timeoutMs +
-			(slot.source === "slot" && slot.model !== null
-				? modelLoadAllowanceMs(deps.providers, slot.connection, slot.model)
-				: 0);
+			triage.timeoutMs + (targetModel !== null ? modelLoadAllowanceMs(deps.providers, targetConnection, targetModel) : 0);
 		const controller = new AbortController();
 		const deadline = setTimeout(() => controller.abort(timeoutAbortReason("steering triage", timeoutMs)), timeoutMs);
 		deadline.unref?.();

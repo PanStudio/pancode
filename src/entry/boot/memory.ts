@@ -306,6 +306,9 @@ export function wireBootMemory(input: BootMemoryInput) {
 			memoryOwner.settingsChanged();
 			guardedMemory.wake("settings");
 		}),
+		bus.subscribe("runtime.notice_raised", (payload) => {
+			if (payload.kind === "route-resumed") guardedMemory.wake("settings");
+		}),
 	];
 	const disposeMemoryLifecycle = bindTaskMemoryLifecycle(bus, memoryOwner, {
 		save: (sessionId) => {
