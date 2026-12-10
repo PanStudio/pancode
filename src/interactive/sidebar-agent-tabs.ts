@@ -3,11 +3,12 @@
 /**
  * Binds the rail's agent tab verbs (`AgentTabs`) to L2's {@link TerminalHost}: focusing a live session's or worker's
  * PanTerm tab/pane, opening (resuming an ended child via `launchPancode`, focusing a live tab or opening an observer
- * / worker-view tab), and closing only PanTerm surfaces this session owns.
+ * / worker-view tab), and closing a PanTerm surface (confirming before closing a tab this session did not open).
  */
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { hostname } from "node:os";
 import { attachSocketPath } from "../domains/attach/socket.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { liveSessionView } from "../lib/heartbeat/heartbeat.js";
 import { listPantermSurfaces } from "../lib/panterm/control.js";
 import type { PantermSurface } from "../lib/panterm/control-types.js";
@@ -15,12 +16,16 @@ import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import type { TerminalHost } from "../session-control/terminal-host.js";
 import type { TerminalEntry, TerminalSnapshot } from "../tools/terminal-registry.js";
 import type { AgentTabs, AgentTabTarget } from "./sidebar-agents.js";
+import { clipPlain } from "./sidebar-popup.js";
 
 const WORKER_PREFIX = "worker:";
 const SESSION_PREFIX = "session:";
+const CONFIRM_NAME_CELLS = 40;
 
 export interface AgentTabsDeps {
 	defaultCwd(): string;
+	/** Operator confirmation before closing a tab this session did not open (or holding foreign panes). */
+	confirm?: (question: string, yes: string) => Promise<boolean>;
 }
 
 function canonicalDir(dir: string | undefined): string | null {
@@ -327,12 +332,25 @@ export function createAgentTabs(host: TerminalHost, deps: AgentTabsDeps): AgentT
 		},
 
 		async close(agent) {
-			const matched = await find(agent, true);
+			const isSession = agent.address.startsWith(SESSION_PREFIX);
+			const matched = await find(agent, !isSession);
 			if ("reason" in matched) return matched.reason;
 			const { entry } = matched;
-			if (!entry.owned || entry.self) return "Only a PanTerm tab opened by this session closes from here.";
-			if (entry.kind === "tab" && entry.hasForeignPanes) {
-				return "That tab holds another pane this session did not open; close it from PanTerm.";
+			if (entry.self) return "This PanCode's own tab does not close from here.";
+			if (!isSession && !entry.owned) return "Only a PanTerm tab opened by this session closes from here.";
+			const foreignTab = !entry.owned;
+			const mixedTab = entry.kind === "tab" && entry.hasForeignPanes && (!foreignTab || entry.paneId === null);
+			if (foreignTab || mixedTab) {
+				if (deps.confirm === undefined) {
+					return foreignTab
+						? "Only a PanTerm tab opened by this session closes from here."
+						: "That tab holds another pane this session did not open; close it from PanTerm.";
+				}
+				const label = clipPlain(sanitizeCallTargetText(agent.name), CONFIRM_NAME_CELLS);
+				const question = mixedTab
+					? `Close "${label}"? That tab also holds another pane this session did not open.`
+					: `Close "${label}"? This session did not open its PanTerm tab.`;
+				if (!(await deps.confirm(question, "Close tab"))) return null;
 			}
 			const closed = await host.close(entry);
 			if (!closed.ok) return closed.error;

@@ -36,7 +36,7 @@ import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./sess
 import { createSessionTranscript } from "./session-transcript.js";
 import { createAgentTabs } from "./sidebar-agent-tabs.js";
 import { createAgentNav } from "./sidebar-agents.js";
-import { createGoalNav } from "./sidebar-goals.js";
+import { askOne, createGoalNav } from "./sidebar-goals.js";
 import { createSidebarNavController, sidebarThreadUsage } from "./sidebar-nav.js";
 import { rowNeedsInput } from "./sidebar-nav-model.js";
 import { createSidebarRail, isSidebarRailEligible, type SidebarRail } from "./sidebar-rail.js";
@@ -510,7 +510,18 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				notify: (text) => notify("info", text, "sidebar:agents"),
 				tabs:
 					deps.terminalHost && deps.terminalHost.surfaceUnavailable === null && isPantermControlAvailable()
-						? createAgentTabs(deps.terminalHost, { defaultCwd: () => deps.session?.current()?.cwd ?? process.cwd() })
+						? createAgentTabs(deps.terminalHost, {
+								defaultCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
+								confirm: async (question, yes) =>
+									(
+										await askOne(
+											(questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+											"Close tab",
+											question,
+											[yes, "Cancel"],
+										)
+									)?.option === yes,
+							})
 						: null,
 			})
 		: null;
