@@ -747,7 +747,7 @@ entries:
       - work a PanCode lane brief
     version: 0.8.4
     sourceUrl: packs/skills/meta/pancode-dev
-    sha256: 2314466cb54cef4c5e9e231531f9b6bf2335b50ad77729ae3f96255b99d00bc0
+    sha256: 590148d1cdcdf32fe00fc8ec5c7570b27a9d1bb0cc7687c726ce4d708f894780
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1413,7 +1413,7 @@ entries:
       - orchestrate implement and review lanes
     version: 0.1.0
     sourceUrl: packs/skills/workflow/team-lead
-    sha256: c9d952c407c2af3de60cb6f5b6ed039bff7c6d17242a758eda883f7685942d88
+    sha256: d344fd369787252f67945966c829d4c982076c23dfc12ce7430fcfc54e95c7b8
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

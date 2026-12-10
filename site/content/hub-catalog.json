@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "b6ca6172f7b9117c1df01970dbd48a527c0a288499f1e6d98c95ec124f244f64",
+		"sha256": "ed59cff52e1497518cbe3595211b7f54650d820666668a618a58a06132c6cc6b",
 		"rows": 54,
 		"revoked": 0
 	},
@@ -558,7 +558,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-dev"
 			},
-			"sha256": "2314466cb54cef4c5e9e231531f9b6bf2335b50ad77729ae3f96255b99d00bc0",
+			"sha256": "590148d1cdcdf32fe00fc8ec5c7570b27a9d1bb0cc7687c726ce4d708f894780",
 			"install": "pancode hub install skill:pancode-dev"
 		},
 		{
@@ -768,7 +768,7 @@
 			"source": {
 				"path": "hub/packs/skills/workflow/team-lead"
 			},
-			"sha256": "c9d952c407c2af3de60cb6f5b6ed039bff7c6d17242a758eda883f7685942d88",
+			"sha256": "d344fd369787252f67945966c829d4c982076c23dfc12ce7430fcfc54e95c7b8",
 			"install": "pancode hub install skill:team-lead"
 		},
 		{

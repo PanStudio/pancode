@@ -37,7 +37,7 @@ git worktree remove "$TRIAL_DIR"
 Compute the merged tree cleanly in the object store, create the merge commit with both exact parents (target first, lane second) so lane commits and authorship survive intact, and advance the target branch strictly by fast-forward:
 
 ```sh
-TREE="$(git merge-tree --write-tree "$TARGET_SHA" "$LANE_SHA")"
+TREE="$(git merge-tree --write-tree "$TARGET_SHA" "$LANE_SHA")" || exit 1
 ```
 
 Stop immediately if `git merge-tree` exits non-zero (conflict). Otherwise commit the tree:
@@ -46,13 +46,14 @@ Stop immediately if `git merge-tree` exits non-zero (conflict). Otherwise commit
 MERGE_SHA="$(git commit-tree "$TREE" -p "$TARGET_SHA" -p "$LANE_SHA" -m "Merge <lane-branch> into $TARGET_BRANCH")"
 ```
 
-Confirm the target branch still sits at `$TARGET_SHA`:
+Confirm `$TARGET_BRANCH` is checked out here and still sits at `$TARGET_SHA`:
 
 ```sh
+test "$(git rev-parse --abbrev-ref HEAD)" = "$TARGET_BRANCH"
 test "$(git rev-parse "$TARGET_BRANCH")" = "$TARGET_SHA"
 ```
 
-If the target moved while you ran the trial, do not force or reset it; re-run Steps 1 through 3 against the new target head. When it still matches, advance by fast-forward in the target checkout (or via `git update-ref` if the target is not checked out):
+If the target moved while you ran the trial, do not force or reset it; re-run Steps 1 through 3 against the new target head. When it still matches, advance by fast-forward in the target checkout (or use `git update-ref "refs/heads/$TARGET_BRANCH" "$MERGE_SHA" "$TARGET_SHA"` if `$TARGET_BRANCH` is not checked out):
 
 ```sh
 git merge --ff-only "$MERGE_SHA"
