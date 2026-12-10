@@ -1,21 +1,8 @@
 ---
 name: customer-analytics
 description: "Cohort retention, top-customer share and RFM (cohort_table.py, pareto_rfm.py) for repeat and best customers, counting customers and orders, not lines. Not for k-means clusters; use modelling."
-triggers:
-  - cohort retention table
-  - new vs returning customers
-  - repeat customers
-  - customer retention
-  - top customers
-  - best customers
-  - customer revenue concentration
-  - profit pareto 80 20
-  - rfm customer segmentation
-  - recency frequency monetary
-  - cohort
-  - pareto
-  - rfm
-  - champions
+metadata:
+  pancode-triggers: "cohort retention table; new vs returning customers; repeat customers; customer retention; top customers; best customers; customer revenue concentration; profit pareto 80 20; rfm customer segmentation; recency frequency monetary; cohort; pareto; rfm; champions"
 ---
 
 # Customer analytics: cohorts, Pareto and RFM

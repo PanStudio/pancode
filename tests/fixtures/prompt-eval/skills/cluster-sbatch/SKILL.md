@@ -1,12 +1,9 @@
 ---
 name: cluster-sbatch
 description: "Writes Slurm batch scripts (sbatch files) for this site's cluster: the account, module and launch lines every job here must carry. Use before writing or editing any job script."
-triggers:
-  - write a slurm batch script
-  - write an sbatch script
-  - job script for the cluster
-version: 0.1.0
 license: Apache-2.0
+metadata:
+  pancode-triggers: "write a slurm batch script; write an sbatch script; job script for the cluster"
 ---
 
 # Batch scripts for this cluster

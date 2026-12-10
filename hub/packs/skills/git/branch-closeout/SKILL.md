@@ -1,31 +1,16 @@
 ---
 name: branch-closeout
 description: Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use worktree-merge.
-triggers:
-  - close out this branch
-  - clean up merged branch
-  - remove merged worktree
-  - closeout branch
-  - branch-closeout
-version: 0.1.3
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, gh CLI >=2.0.0 (optional for remote PR verification), POSIX-compatible shell
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - git
-  - bash
-  - tasks
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/branch-closeout
-  audit: pass
-  model-size: any
-  agents:
-    - main
-    - git-master
+allowed-tools: read grep ls git bash tasks ask_user
+metadata:
+  pancode-triggers: "close out this branch; clean up merged branch; remove merged worktree; closeout branch; branch-closeout"
+  pancode-model-size: "any"
+  pancode-agents: "main git-master"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/branch-closeout"
+  pancode-audit: "pass"
 ---
 
 # Branch Closeout

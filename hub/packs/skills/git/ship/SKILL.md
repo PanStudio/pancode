@@ -1,33 +1,16 @@
 ---
 name: ship
 description: "Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue."
-triggers:
-  - ship this
-  - commit this
-  - commit and open the PR
-  - push and open a pull request
-  - get this up for review
-version: 0.5.5
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, gh CLI >=2.0.0 (required for pr mode), POSIX-compatible shell
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - git
-  - bash
-  - verify
-  - tasks
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/ship
-  audit: pass
-  model-size: any
-  agents:
-    - main
-    - coder
-    - git-master
+allowed-tools: read grep ls git bash verify tasks ask_user
+metadata:
+  pancode-triggers: "ship this; commit this; commit and open the PR; push and open a pull request; get this up for review"
+  pancode-model-size: "any"
+  pancode-agents: "main coder git-master"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/ship"
+  pancode-audit: "pass"
 ---
 
 # Ship

@@ -1,25 +1,14 @@
 ---
 name: skill-authoring
 description: Writes, reviews, or prunes a SKILL.md, judging whether its description, body, and length earn their cost. Not for packaging a workflow that just happened; use workflow-capture.
-triggers:
-  - write a SKILL.md
-  - create a new skill
-  - improve this skill
-  - why isn't this skill firing
-  - prune a skill body
-version: 0.4.4
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - write
-  - edit
-  - bash
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/skill-authoring
-  audit: pass
-  model-size: large
+allowed-tools: read grep write edit bash
+metadata:
+  pancode-triggers: "write a SKILL.md; create a new skill; improve this skill; why isn't this skill firing; prune a skill body"
+  pancode-model-size: "large"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/skill-authoring"
+  pancode-audit: "pass"
 ---
 
 # Skill Authoring

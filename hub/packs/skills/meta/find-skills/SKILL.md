@@ -1,25 +1,14 @@
 ---
 name: find-skills
 description: Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring.
-triggers:
-  - find a skill
-  - is there a skill for this
-  - install a skill
-  - add an agent skill
-  - search the skills marketplace
-version: 0.3.5
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - bash
-  - web_fetch
-  - read
-  - ls
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/find-skills
-  audit: pass
-  model-size: any
+allowed-tools: bash web_fetch read ls ask_user
+metadata:
+  pancode-triggers: "find a skill; is there a skill for this; install a skill; add an agent skill; search the skills marketplace"
+  pancode-model-size: "any"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/find-skills"
+  pancode-audit: "pass"
 ---
 
 # Find Skills

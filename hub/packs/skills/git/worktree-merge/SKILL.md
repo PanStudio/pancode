@@ -1,30 +1,16 @@
 ---
 name: worktree-merge
 description: Integrates finished worktree branches through one throwaway integration branch, testing after each merge and running the full suite before the main line moves, with exact rollback on failure. Not for creating worktrees; use worktree-create. Not for closeout; use branch-closeout.
-triggers:
-  - merge my worktrees
-  - integrate these worktree branches
-  - combine parallel branches
-  - land finished worktrees
-version: 0.6.3
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, POSIX-compatible shell
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - git
-  - bash
-  - tasks
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/worktree-merge
-  audit: pass
-  model-size: any
-  agents:
-    - main
-    - git-master
+allowed-tools: read grep ls git bash tasks ask_user
+metadata:
+  pancode-triggers: "merge my worktrees; integrate these worktree branches; combine parallel branches; land finished worktrees"
+  pancode-model-size: "any"
+  pancode-agents: "main git-master"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/worktree-merge"
+  pancode-audit: "pass"
 ---
 
 # Worktree Merge

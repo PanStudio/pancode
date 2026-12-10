@@ -1,35 +1,14 @@
 ---
 name: report-writing
 description: "Structures and rewrites reports, briefs, memos, visual summaries, and slide decks around one reader, upfront stakes and thesis, claim-evidence-implication paragraphs, finding titles, and guided-to-open visuals. Adds document craft on top of Panos's fixed Voice. Not for gathering or vetting primary evidence; use deep-research. Not for typed architecture contracts; use tech-spec. Not for a product requirements interview; use prd."
-triggers:
-  - write a report from these findings
-  - draft an executive brief or memo
-  - structure these slides and figure titles
-  - rewrite and tighten this draft
-  - turn this analysis into a visual report
-version: 0.1.0
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - code_nav
-  - git
-  - data
-  - write
-  - edit
-  - artifact
-  - verify
-  - gateway
-  - context
-  - limitation
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/report-writing
-  audit: pass
-  model-size: any
+allowed-tools: read grep find ls code_nav git data write edit artifact verify gateway context limitation ask_user
+metadata:
+  pancode-triggers: "write a report from these findings; draft an executive brief or memo; structure these slides and figure titles; rewrite and tighten this draft; turn this analysis into a visual report"
+  pancode-model-size: "any"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/report-writing"
+  pancode-audit: "pass"
 ---
 
 # Report Writing

@@ -1,30 +1,14 @@
 ---
 name: scientific-modernization
 description: Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle, settling compatibility and upstream stewardship before calling it complete. Not for an isolated benchmark; use experiment-protocol. Not for diagnosing wrong results; use scientific-debugging. Not for open decision research outside a software migration; use deep-research.
-triggers:
-  - modernize this scientific code
-  - rewrite this scientific software in Rust
-  - port this solver to GPU
-  - migrate the scientific build system
-  - create a maintained fork
-  - preserve scientific parity
-version: 0.4.7
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - write
-  - grep
-  - ls
-  - find
-  - git
-  - context
-  - code_nav
-  - bash
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/scientific-modernization
-  audit: pass
-  model-size: large
+allowed-tools: read write grep ls find git context code_nav bash
+metadata:
+  pancode-triggers: "modernize this scientific code; rewrite this scientific software in Rust; port this solver to GPU; migrate the scientific build system; create a maintained fork; preserve scientific parity"
+  pancode-model-size: "large"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/scientific-modernization"
+  pancode-audit: "pass"
 ---
 
 # Scientific Modernization

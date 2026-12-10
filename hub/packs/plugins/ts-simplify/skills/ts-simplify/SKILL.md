@@ -1,13 +1,8 @@
 ---
 name: ts-simplify
 description: "Behavior-preserving simplification of TypeScript and JavaScript: deletes dead code, single-use abstractions, duplicate helpers, needless indirection and impossible-state branches while features, public behavior, exact types and speed stay unchanged, one checked step at a time. Use to simplify, clean up or de-duplicate TypeScript, or to tidy a branch before review. Not for bug hunting or redesign."
-triggers:
-  - simplify this TypeScript
-  - clean up this module
-  - remove dead code
-  - de-duplicate helpers
-  - tidy the branch before review
-  - this file got too complicated
+metadata:
+  pancode-triggers: "simplify this TypeScript; clean up this module; remove dead code; de-duplicate helpers; tidy the branch before review; this file got too complicated"
 ---
 
 # TypeScript simplification

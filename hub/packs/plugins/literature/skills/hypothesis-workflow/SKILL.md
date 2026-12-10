@@ -1,12 +1,8 @@
 ---
 name: hypothesis-workflow
 description: "Turns a research question into ranked, testable hypotheses with cited grounding and the smallest experiment for each, then stops for the operator's choice. Intake through ask_user, literature through the researcher agent and citation-check, independent council proposals, a testability ranking recorded with decide as advice, a hazard checkpoint, and the operator's own choice through an operator_only ask_user question. Headless runs end with the ranked options. Never chooses the question or the hypothesis."
-triggers:
-  - generate hypotheses for this research question
-  - propose testable hypotheses
-  - rank hypotheses by testability
-  - design the smallest experiment for each hypothesis
-  - hypothesis workflow
+metadata:
+  pancode-triggers: "generate hypotheses for this research question; propose testable hypotheses; rank hypotheses by testability; design the smallest experiment for each hypothesis; hypothesis workflow"
 ---
 
 # Hypothesis workflow

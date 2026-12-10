@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /**
- * PanTerm's Threads/Fleet side rail (Sidebar C).
+ * PanTerm's Threads/Fleet/Agents side rail (Sidebar C).
  *
- * Renders the operator's threads, their member sessions and Fleet runs beside the transcript from the navigation
- * snapshot alone; rendering never opens a store. Each thread or run is two rows: a still one-cell mark and the bold
+ * Renders the operator's threads, their member sessions, Fleet runs and the agents this session reaches (then every
+ * other session on the machine, dimmed) beside the transcript from the navigation snapshot alone; rendering never
+ * opens a store. Each thread or run is two rows: a still one-cell mark and the bold
  * title, then a quiet subtitle. Starts collapsed unless the caller says otherwise, and expand/collapse works through
  * the `»` and `«` controls and the `pancode.sidebar.toggle` keyboard action. Focused (keys spec row F), Up and Down
  * walk the same targets a click reaches, Enter runs the click's action and Esc backs out one layer. A right press on
@@ -33,6 +34,7 @@ import {
 	type SidebarMenuAction,
 	type SidebarMenuItem,
 	type SidebarNavSnapshot,
+	type SidebarRunItem,
 } from "./sidebar-nav-model.js";
 import { clipPlain, railBand, railPopup } from "./sidebar-popup.js";
 import { GLYPH, padAnsi, pancodeTheme, RAIL_GLYPH, RAIL_MARKS } from "./theme/index.js";
@@ -67,7 +69,7 @@ export function isSidebarRailEligible(
 }
 
 export type SidebarRailMenuTarget =
-	| { readonly kind: "run" | "goal" | "member"; readonly id: string }
+	| { readonly kind: "run" | "goal" | "member" | "agent"; readonly id: string }
 	| { readonly kind: "rail" };
 
 type TurnState = "waiting" | "live" | "idle";
@@ -389,7 +391,7 @@ function renderFoldersRail(
 	return { lines: lines.slice(0, frame.height), hits };
 }
 
-/** The THREADS view: threads, then the fleet, the rail menu's popup when open, and the footer. */
+/** The THREADS view: threads, the fleet, then the agents, the rail menu's popup when open, and the footer. */
 function renderExpandedRail(
 	frame: RailFrame & { readonly loading: boolean; readonly withFolders: boolean; readonly turn: TurnState },
 ): { lines: string[]; hits: RailHitTarget[] } {
@@ -407,10 +409,12 @@ function renderExpandedRail(
 	const railRows = railMenuRows(frame);
 	const bodyLimit = Math.max(headerRows, footerStart - railRows);
 	const runs = snapshot?.runs ?? [];
-	// The fleet keeps room for its heading and a few runs however many threads there are.
-	const fleetRows =
-		runs.length > 0 ? Math.min(2 + runs.length * 2, Math.max(4, Math.floor((bodyLimit - headerRows) / 2))) : 0;
-	const goalLimit = Math.min(bodyLimit, Math.max(headerRows + 2, bodyLimit - fleetRows));
+	const agents = snapshot?.agents ?? [];
+	// The fleet and the agents each keep room for their heading and a few rows however many threads there are.
+	const share = Math.floor((bodyLimit - headerRows) / (runs.length > 0 && agents.length > 0 ? 3 : 2));
+	const reserve = (count: number): number => (count > 0 ? Math.min(2 + count * 2, Math.max(4, share)) : 0);
+	const fleetLimit = bodyLimit - reserve(agents.length);
+	const goalLimit = Math.min(bodyLimit, Math.max(headerRows + 2, fleetLimit - reserve(runs.length)));
 	const push = (limit: number, content: string, banded: boolean, ...rowHits: readonly RowHit[]): boolean => {
 		if (lines.length >= limit) return false;
 		for (const hit of rowHits) hits.push({ ...hit, y: lines.length });
@@ -491,28 +495,60 @@ function renderExpandedRail(
 		return true;
 	}
 
-	// Fleet: worker runs only, never process tabs; the count is the live runs, amber while one waits on the operator.
-	if (runs.length > 0 && lines.length + 4 <= bodyLimit) {
-		push(bodyLimit, "", false);
-		const live = (snapshot?.needsInputCount ?? 0) + (snapshot?.runningCount ?? 0);
-		const count = live > 0 ? `${theme.fg(snapshot?.needsInputCount ? "warning" : "annotation", String(live))} ` : "";
-		push(bodyLimit, withRight(theme.style("sectionHeading", "fleet", { bold: true }), count, innerWidth), false);
+	/** A blank row, then `word` with the live count flush right, amber while one of them waits on the operator. */
+	const heading = (limit: number, word: string, live: number, waiting: boolean): void => {
+		push(limit, "", false);
+		const count = live > 0 ? `${theme.fg(waiting ? "warning" : "annotation", String(live))} ` : "";
+		push(limit, withRight(theme.style("sectionHeading", word, { bold: true }), count, innerWidth), false);
+	};
+	/** A fleet or agent row pair, then its popup while open; false once it no longer fits. */
+	const itemRows = (
+		limit: number,
+		target: SidebarRailMenuTarget,
+		mark: string,
+		title: string,
+		item: Pick<SidebarRunItem, "subtitle" | "primaryAction" | "menu">,
+	): boolean => {
+		const action = item.primaryAction;
+		const placed = pair(
+			limit,
+			mark,
+			title,
+			item.subtitle,
+			on(action),
+			{ kind: "action", ...whole, action },
+			{ kind: "row-context", ...whole, target },
+		);
+		if (placed && sameMenuTarget(openMenu, target))
+			renderPopupRows(item.menu, innerWidth, border, band, headerRows, bodyLimit, lines, hits);
+		return placed;
+	};
+
+	// Fleet: worker runs only, never process tabs; the count is the live runs.
+	if (runs.length > 0 && lines.length + 4 <= fleetLimit) {
+		const waiting = snapshot?.needsInputCount ?? 0;
+		heading(fleetLimit, "fleet", waiting + (snapshot?.runningCount ?? 0), waiting > 0);
 		for (const run of runs) {
-			const target: SidebarRailMenuTarget = { kind: "run", id: run.runId };
 			const { glyph, tone } = RAIL_MARKS[run.mark];
 			const labelTone = run.needsInput ? "warning" : run.live ? "body" : "secondaryDescription";
-			const placed = pair(
-				bodyLimit,
-				theme.fg(tone, glyph),
-				theme.style(labelTone, clipPlain(run.label, textWidth), { bold: true }),
-				run.subtitle,
-				on(run.primaryAction),
-				{ kind: "action", ...whole, action: run.primaryAction },
-				{ kind: "row-context", ...whole, target },
-			);
-			if (!placed) break;
-			if (sameMenuTarget(openMenu, target))
-				renderPopupRows(run.menu, innerWidth, border, band, headerRows, bodyLimit, lines, hits);
+			const title = theme.style(labelTone, clipPlain(run.label, textWidth), { bold: true });
+			if (!itemRows(fleetLimit, { kind: "run", id: run.runId }, theme.fg(tone, glyph), title, run)) break;
+		}
+	}
+
+	// Agents: the creator, the sessions this one created and its live workers, then every other session dimmed.
+	if (agents.length > 0 && lines.length + 4 <= bodyLimit) {
+		const owned = agents.filter((agent) => agent.reachable);
+		const waiting = owned.filter((agent) => agent.mark === "needs").length;
+		heading(bodyLimit, "agents", waiting + owned.filter((agent) => agent.mark === "live").length, waiting > 0);
+		for (const agent of agents) {
+			const { glyph, tone } = RAIL_MARKS[agent.mark];
+			const label = clipPlain(agent.label, textWidth);
+			const title = agent.reachable
+				? theme.style(agent.mark === "settled" ? "secondaryDescription" : "body", label, { bold: true })
+				: theme.fg("annotation", label);
+			const mark = theme.fg(agent.reachable ? tone : "annotation", glyph);
+			if (!itemRows(bodyLimit, { kind: "agent", id: agent.address }, mark, title, agent)) break;
 		}
 	}
 
@@ -565,7 +601,8 @@ const RAIL_LOCAL_ACTIONS: ReadonlySet<SidebarMenuAction["kind"]> = new Set([
 	"goal-section",
 ]);
 
-const ENTER_WORDS: Record<SidebarMenuAction["kind"], string> = {
+/** Enter's word per action; an agent row's is its verb. */
+const ENTER_WORDS: Record<Exclude<SidebarMenuAction["kind"], "agent">, string> = {
 	"inspect-run": "inspect",
 	"resume-thread": "resume",
 	"open-settings": "open",
@@ -600,7 +637,9 @@ function threadsHint(
 						: hit.kind === "action"
 							? hit.menu === true
 								? "choose"
-								: ENTER_WORDS[hit.action.kind]
+								: hit.action.kind === "agent"
+									? hit.action.op
+									: ENTER_WORDS[hit.action.kind]
 							: null;
 	const extra: string[] = [];
 	if (openMenu === null && contextTargetFor(stop) !== null) {
@@ -702,6 +741,7 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 function menuTargetPresent(snap: SidebarNavSnapshot, target: SidebarRailMenuTarget): boolean {
 	if (target.kind === "rail") return true;
 	if (target.kind === "run") return snap.runs.some((run) => run.runId === target.id);
+	if (target.kind === "agent") return snap.agents.some((agent) => agent.address === target.id);
 	return snap.goals.some((goal) =>
 		target.kind === "goal" ? goal.row.id === target.id : goal.members.some((member) => member.sessionId === target.id),
 	);
@@ -796,6 +836,92 @@ function pointerLeftRail(data: string, width: number): boolean {
 	return lastColumn !== null && lastColumn > width;
 }
 
+interface RailCacheEntry {
+	key: string;
+	lines: string[];
+	hits: RailHitTarget[];
+	width: number;
+	height: number;
+}
+
+interface RailRenderInput {
+	readonly width: number;
+	readonly expanded: boolean;
+	readonly terminalColumns: number | undefined;
+	readonly viewportRows: number;
+	readonly revision: number;
+	readonly openMenu: SidebarRailMenuTarget | null;
+	readonly view: SidebarRailView;
+	readonly focused: boolean;
+	readonly loading: boolean;
+	readonly narrowCollapsed: boolean;
+	readonly hasSnapshot: boolean;
+	readonly cached: RailCacheEntry | null;
+	attentionCount(): number;
+	turnState(): TurnState;
+	band(): string | null;
+	keyedStops(): boolean;
+	resolveSelection(): boolean;
+	draw(width: number, height: number, turn: TurnState, shown: string | null): { lines: string[]; hits: RailHitTarget[] };
+	onHide(): void;
+	onNarrowCollapse(): void;
+	onClearNarrow(): void;
+	onNeedsRefresh(): void;
+	onDropFocus(): void;
+	onCloseMenu(): void;
+}
+
+/** Render one rail frame, reusing the cached output when layout, snapshot, focus and band all agree. */
+function renderRailFrame(input: RailRenderInput): {
+	lines: string[];
+	hits: RailHitTarget[];
+	width: number;
+	height: number;
+	cached: RailCacheEntry | null;
+} {
+	const targetWidth = resolveRailWidth(input.width, input.expanded, input.terminalColumns);
+	if (targetWidth <= 0) {
+		input.onHide();
+		if (input.focused) input.onDropFocus();
+		return { lines: [], hits: [], width: 0, height: 0, cached: input.cached };
+	}
+	const effectiveExpanded = input.expanded && targetWidth >= EXPANDED_RAIL_MIN_WIDTH;
+	if (!effectiveExpanded) {
+		if (input.openMenu !== null) input.onCloseMenu();
+		input.onNarrowCollapse();
+		if (input.focused) input.onDropFocus();
+	} else {
+		const needsRefresh = (!input.hasSnapshot || input.narrowCollapsed) && !input.loading;
+		input.onClearNarrow();
+		if (needsRefresh) input.onNeedsRefresh();
+	}
+	const height = Math.max(1, Math.floor(input.viewportRows));
+	const attentionCount = !effectiveExpanded ? Math.max(0, Math.floor(input.attentionCount())) : 0;
+	const turn = effectiveExpanded ? input.turnState() : "idle";
+	const frameKey = (shown: string | null) =>
+		`${targetWidth}|${height}|${effectiveExpanded ? 1 : 0}|${input.revision}|${skinEpoch()}|${attentionCount}|${menuTargetKey(input.openMenu)}|${input.view}|${input.focused ? 1 : 0}|${turn}|${shown}`;
+	let shown = effectiveExpanded ? input.band() : null;
+	if (input.cached !== null && input.cached.key === frameKey(shown)) {
+		return {
+			lines: input.cached.lines,
+			hits: input.cached.hits,
+			width: input.cached.width,
+			height: input.cached.height,
+			cached: input.cached,
+		};
+	}
+	let rendered = effectiveExpanded
+		? input.draw(targetWidth, height, turn, shown)
+		: renderCollapsedRail(targetWidth, height, attentionCount);
+	// The selection is kept against this frame's stops; when that moves the band, the frame is drawn once more.
+	if (effectiveExpanded && input.keyedStops() && input.resolveSelection() && input.band() !== shown) {
+		shown = input.band();
+		rendered = input.draw(targetWidth, height, turn, shown);
+	}
+	const nextCache: RailCacheEntry = { key: frameKey(shown), ...rendered, width: targetWidth, height };
+	return { lines: rendered.lines, hits: rendered.hits, width: targetWidth, height, cached: nextCache };
+}
+
 /**
  * Create the managed-window Threads/Fleet side rail controller and MouseRegion component.
  * Defaults to collapsed (`false`) unless the caller explicitly passes `initialExpanded`.
@@ -816,6 +942,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	let menuReturnKey: string | null = null;
 	let loading = false;
 	let disposed = false;
+	/** True while the user wants the rail expanded but the viewport is too narrow to show it. */
+	let narrowCollapsed = false;
 	let refreshSeq = 0;
 	let revision = 0;
 	let pendingRefresh: NodeJS.Immediate | undefined;
@@ -823,7 +951,16 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	let hitTargets: RailHitTarget[] = [];
 	let renderedWidth = 0;
 	let renderedHeight = 0;
-	let cached: { key: string; lines: string[]; hits: RailHitTarget[]; width: number; height: number } | null = null;
+	let cached: RailCacheEntry | null = null;
+
+	/** The layout stops drawing the rail below this width without rendering it again (`layout.ts`). */
+	const drawable = (): boolean => {
+		const cols = options.getTerminalColumns?.();
+		return !disposed && (cols === undefined || cols >= MIN_SIDEBAR_RAIL_TERMINAL_WIDTH);
+	};
+
+	/** True when the terminal has enough columns to show an expanded rail without clipping the main column. */
+	const canExpand = (): boolean => drawable() && canExpandAtWidth(options.getTerminalColumns?.());
 
 	const bump = (): void => {
 		revision += 1;
@@ -926,29 +1063,39 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	};
 
 	const scheduleRefresh = (history = false): void => {
-		if (!expanded || disposed) return;
+		if (!expanded || !canExpand() || disposed) return;
 		historyDirty ||= history;
 		if (pendingRefresh) return;
 		pendingRefresh = setImmediate(() => {
 			pendingRefresh = undefined;
-			if (!expanded || disposed) return;
+			if (!expanded || !canExpand() || disposed) return;
 			const readHistory = historyDirty;
 			historyDirty = false;
 			void refresh(readHistory);
 		});
 	};
 
+	const cancelPending = (): void => {
+		clearImmediate(pendingRefresh);
+		pendingRefresh = undefined;
+	};
+
 	const setExpanded = (next: boolean): void => {
 		if (disposed || expanded === next) return;
 		expanded = next;
+		narrowCollapsed = false;
 		setMenu(null);
 		hoverKey = null;
 		folders?.view.hover(null);
 		if (!next) setFocused(false);
 		bump();
-		options.onExpandedChange?.(expanded);
-		if (expanded) scheduleRefresh(true);
-		else refreshSeq++;
+		const active = expanded && canExpand();
+		options.onExpandedChange?.(active);
+		if (active) scheduleRefresh(true);
+		else {
+			cancelPending();
+			refreshSeq++;
+		}
 		options.requestRender();
 	};
 
@@ -1021,7 +1168,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		}
 	};
 
-	if (expanded) scheduleRefresh(true);
+	if (expanded && canExpand()) scheduleRefresh(true);
 
 	const stops = (): FocusStop[] => focusStops(hitTargets, openMenuTarget !== null);
 
@@ -1066,15 +1213,6 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		else if (hit.kind === "menu-trigger") openMenuFrom(hit.target, stop.key);
 		else if (hit.kind === "action") void triggerAction(hit.action);
 	};
-
-	/** The layout stops drawing the rail below this width without rendering it again (`layout.ts`). */
-	const drawable = (): boolean => {
-		const cols = options.getTerminalColumns?.();
-		return !disposed && (cols === undefined || cols >= MIN_SIDEBAR_RAIL_TERMINAL_WIDTH);
-	};
-
-	/** True when the terminal has enough columns to show an expanded rail without clipping the main column. */
-	const canExpand = (): boolean => drawable() && canExpandAtWidth(options.getTerminalColumns?.());
 
 	const canFocus = (): boolean =>
 		canExpand() && (options.canToggleFromLeader ?? options.canInteract)() && renderedWidth > 0;
@@ -1152,50 +1290,52 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			: renderExpandedRail({ ...frame, loading, withFolders: options.folders !== undefined, turn });
 	};
 
+	const noteNarrowCollapse = (): void => {
+		if (!expanded || narrowCollapsed) return;
+		narrowCollapsed = true;
+		cancelPending();
+		options.onExpandedChange?.(false);
+	};
+
 	const inner: Component = {
 		render(width: number): string[] {
-			const targetWidth = resolveRailWidth(width, expanded, options.getTerminalColumns?.());
-			if (targetWidth <= 0) {
-				hitTargets = [];
-				renderedWidth = 0;
-				renderedHeight = 0;
-				// A rail the layout no longer draws cannot hold the keyboard; the composer gets it back, no key sent.
-				if (focused) queueMicrotask(() => setFocused(false));
-				return [];
-			}
-			const effectiveExpanded = expanded && targetWidth >= EXPANDED_RAIL_MIN_WIDTH;
-			if (!effectiveExpanded) {
-				if (openMenuTarget !== null) setMenu(null);
-				if (focused) queueMicrotask(() => setFocused(false));
-			} else if (currentSnapshot === null && !loading) {
-				scheduleRefresh(true);
-			}
-			const height = Math.max(1, Math.floor(options.getViewportRows?.() ?? 24));
-			const attentionCount = !effectiveExpanded ? Math.max(0, Math.floor(options.getAttentionCount?.() ?? 0)) : 0;
-			const turn = effectiveExpanded ? (options.turnState?.() ?? "idle") : "idle";
-			const key = (shown: string | null) =>
-				`${targetWidth}|${height}|${effectiveExpanded ? 1 : 0}|${revision}|${skinEpoch()}|${attentionCount}|${menuTargetKey(openMenuTarget)}|${view}|${focused ? 1 : 0}|${turn}|${shown}`;
-			if (cached !== null && cached.key === key(effectiveExpanded ? band() : null)) {
-				hitTargets = cached.hits;
-				renderedWidth = cached.width;
-				renderedHeight = cached.height;
-				return cached.lines;
-			}
-			let shown = effectiveExpanded ? band() : null;
-			let rendered = effectiveExpanded
-				? draw(targetWidth, height, turn, shown)
-				: renderCollapsedRail(targetWidth, height, attentionCount);
-			hitTargets = rendered.hits;
-			// The selection is kept against this frame's stops; when that moves the band, the frame is drawn once more.
-			if (effectiveExpanded && keyedStops() && resolveSelection() && band() !== shown) {
-				shown = band();
-				rendered = draw(targetWidth, height, turn, shown);
-				hitTargets = rendered.hits;
-			}
-			renderedWidth = targetWidth;
-			renderedHeight = height;
-			cached = { key: key(shown), ...rendered, width: targetWidth, height };
-			return rendered.lines;
+			const result = renderRailFrame({
+				width,
+				expanded,
+				terminalColumns: options.getTerminalColumns?.(),
+				viewportRows: options.getViewportRows?.() ?? 24,
+				revision,
+				openMenu: openMenuTarget,
+				view,
+				focused,
+				loading,
+				narrowCollapsed,
+				hasSnapshot: currentSnapshot !== null,
+				cached,
+				attentionCount: () => options.getAttentionCount?.() ?? 0,
+				turnState: () => options.turnState?.() ?? "idle",
+				band,
+				keyedStops,
+				resolveSelection,
+				draw: (w, h, t, shown) => {
+					const rendered = draw(w, h, t, shown);
+					hitTargets = rendered.hits;
+					return rendered;
+				},
+				onHide: noteNarrowCollapse,
+				onNarrowCollapse: noteNarrowCollapse,
+				onClearNarrow: () => {
+					narrowCollapsed = false;
+				},
+				onNeedsRefresh: () => scheduleRefresh(true),
+				onDropFocus: () => queueMicrotask(() => setFocused(false)),
+				onCloseMenu: () => setMenu(null),
+			});
+			hitTargets = result.hits;
+			renderedWidth = result.width;
+			renderedHeight = result.height;
+			cached = result.cached;
+			return result.lines;
 		},
 		invalidate(): void {
 			cached = null;
@@ -1245,7 +1385,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 
 	return {
 		component,
-		isExpanded: () => expanded,
+		isExpanded: () => expanded && canExpand(),
 		setExpanded,
 		toggle,
 		renderedWidth: () => (drawable() ? renderedWidth : 0),

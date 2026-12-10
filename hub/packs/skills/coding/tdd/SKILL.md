@@ -1,29 +1,15 @@
 ---
 name: tdd
 description: Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time. Not for designing benchmark criteria; use experiment-protocol.
-triggers:
-  - test-driven development
-  - write the test first
-  - red green
-  - build this test-first
-  - reproduce the bug with a test
-version: 0.4.3
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - bash
-  - write
-  - edit
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/tdd
-  audit: pass
-  model-size: any
-  agents:
-    - main
-    - coder
+allowed-tools: read grep ls bash write edit
+metadata:
+  pancode-triggers: "test-driven development; write the test first; red green; build this test-first; reproduce the bug with a test"
+  pancode-model-size: "any"
+  pancode-agents: "main coder"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/tdd"
+  pancode-audit: "pass"
 ---
 
 # Test-Driven Development

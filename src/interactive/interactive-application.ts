@@ -6,6 +6,7 @@ import { getTerminationCoordinator } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { TuiAltScreen } from "../engine/tui.js";
 import { updateSessionLiveActivity } from "../lib/heartbeat/heartbeat.js";
+import { isPantermControlAvailable } from "../lib/panterm/control.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../session-control/worker-run-results.js";
 import { createAppEditor } from "./application/editor.js";
@@ -33,6 +34,8 @@ import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
+import { createAgentTabs } from "./sidebar-agent-tabs.js";
+import { createAgentNav } from "./sidebar-agents.js";
 import { createGoalNav } from "./sidebar-goals.js";
 import { createSidebarNavController, sidebarThreadUsage } from "./sidebar-nav.js";
 import { rowNeedsInput } from "./sidebar-nav-model.js";
@@ -414,6 +417,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			(scope.appPresentation?.panelRouter.canSwitch() ?? overlays.getState() === "closed")
 		);
 	};
+	let agentNav: ReturnType<typeof createAgentNav> | null = null;
 	sidebarRail =
 		tui instanceof TuiAltScreen && isSidebarRailEligible(initialInterface?.mode ?? "regular")
 			? createSidebarRail({
@@ -426,6 +430,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					getTerminalColumns: () => terminal.columns,
 					getViewportRows: () => Math.max(1, terminal.rows ?? process.stdout.rows ?? 24),
 					requestRender: () => tui.requestRender(),
+					onExpandedChange: (expanded) => {
+						if (!expanded) agentNav?.pause();
+					},
 					onFocusChange: () => refreshPresentationFooter(),
 					folders: createFolderSource({
 						ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
@@ -493,6 +500,20 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				refresh: () => sidebarRail?.scheduleRefresh(true),
 			})
 		: null;
+	agentNav = sidebarRail
+		? createAgentNav({
+				sessionId: () => deps.session?.current()?.id ?? null,
+				watching: () => sidebarRail?.isExpanded() === true,
+				refresh: (rescan) => sidebarRail?.scheduleRefresh(rescan),
+				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+				steer: (runId, text) => deps.dispatch.steer(runId, text),
+				notify: (text) => notify("info", text, "sidebar:agents"),
+				tabs:
+					deps.terminalHost && deps.terminalHost.surfaceUnavailable === null && isPantermControlAvailable()
+						? createAgentTabs(deps.terminalHost, { defaultCwd: () => deps.session?.current()?.cwd ?? process.cwd() })
+						: null,
+			})
+		: null;
 	const sidebarNav = createSidebarNavController({
 		getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
 		getRows: () => appPresentation.dispatchBoardStore.allLiveRows(),
@@ -500,6 +521,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getCurrentUsage: (id) => sidebarThreadUsage(deps.telemetry.read?.live() ?? null, id),
 		workspaceActionBlocker: leaveBlocker,
 		...(goalNav ? { goals: goalNav } : {}),
+		...(agentNav ? { agents: agentNav } : {}),
 		openThread: (id) => scope.overlayLifecycle.openResumeOverlayState(id),
 		getSelectedRunId: () => appPresentation.dispatchBoard.selectedRow()?.runId ?? null,
 		getOverlayState: () => scope.overlayLifecycle.getState(),
@@ -565,6 +587,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		return await scope.applicationController.run;
 	} finally {
 		sidebarRail?.dispose();
+		agentNav?.dispose();
 		goalNav?.dispose();
 		contextBoard?.dispose();
 		workspaceFacts.dispose();

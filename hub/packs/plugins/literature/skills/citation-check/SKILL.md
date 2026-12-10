@@ -1,12 +1,8 @@
 ---
 name: citation-check
 description: "Extracts BibTeX entries, DOIs and arXiv IDs from a bibliography or draft offline with run_script, verifies each through the PanCite MCP server (following PanCite's own bibliography-audit skill and methodology resource when trusted, with a web_fetch fallback), and prints a verdict report. Never edits the bibliography."
-triggers:
-  - check the citations
-  - verify the bibliography
-  - doi to bibtex
-  - are these citations real
-  - fake or hallucinated references
+metadata:
+  pancode-triggers: "check the citations; verify the bibliography; doi to bibtex; are these citations real; fake or hallucinated references"
 ---
 
 # Citation check

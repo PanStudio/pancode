@@ -1,12 +1,8 @@
 ---
 name: hpc-parallel-io
 description: "Writes or reviews parallel HDF5 and MPI-IO code so many ranks share one file correctly and collectively, and checks the result with Darshan counters. Not for serial file reading; not for choosing the science stored in the file."
-triggers:
-  - parallel hdf5
-  - mpi-io collective writes
-  - many ranks writing one shared file
-  - tune lustre striping
-  - slow mpi checkpoint writes
+metadata:
+  pancode-triggers: "parallel hdf5; mpi-io collective writes; many ranks writing one shared file; tune lustre striping; slow mpi checkpoint writes"
 ---
 
 # Parallel HDF5 and MPI-IO

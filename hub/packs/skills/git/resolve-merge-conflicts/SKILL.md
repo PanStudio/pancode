@@ -1,35 +1,16 @@
 ---
 name: resolve-merge-conflicts
 description: Resolves a merge, rebase, or cherry-pick stopped on conflicts by reconstructing both sides' intent, validating with the project's own checks, and completing the operation. Not for integrating many branches; use worktree-merge.
-triggers:
-  - merge conflict
-  - fix these conflicts
-  - finish the merge
-  - finish the rebase
-  - resolve conflict markers
-version: 0.4.3
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, POSIX-compatible shell
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - git
-  - bash
-  - edit
-  - write
-  - verify
-  - tasks
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/resolve-merge-conflicts
-  audit: pass
-  model-size: any
-  agents:
-    - main
-    - coder
-    - git-master
+allowed-tools: read grep ls git bash edit write verify tasks ask_user
+metadata:
+  pancode-triggers: "merge conflict; fix these conflicts; finish the merge; finish the rebase; resolve conflict markers"
+  pancode-model-size: "any"
+  pancode-agents: "main coder git-master"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/resolve-merge-conflicts"
+  pancode-audit: "pass"
 ---
 
 # Resolve Merge Conflicts

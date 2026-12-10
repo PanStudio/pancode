@@ -1,32 +1,15 @@
 ---
 name: design-council
 description: Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly.
-triggers:
-  - convene a design council
-  - debate this design
-  - get multiple expert perspectives
-  - weigh the architecture options
-  - what would experts say
-version: 0.6.7
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - dispatch
-  - read
-  - grep
-  - find
-  - ls
-  - context
-  - code_nav
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/design-council
-  audit: pass
-  model-size: large
-  agents:
-    - scout
-    - researcher
-    - provenance
+allowed-tools: dispatch read grep find ls context code_nav ask_user
+metadata:
+  pancode-triggers: "convene a design council; debate this design; get multiple expert perspectives; weigh the architecture options; what would experts say"
+  pancode-model-size: "large"
+  pancode-agents: "scout researcher provenance"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/design-council"
+  pancode-audit: "pass"
 ---
 
 # Design Council

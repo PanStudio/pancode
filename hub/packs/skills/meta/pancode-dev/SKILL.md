@@ -1,19 +1,14 @@
 ---
 name: pancode-dev
 description: Change PanCode in its own checkout, from finding the owning seam to handing a reviewable commit back to the lead. For proving the change, use pancode-test.
-triggers:
-  - fix a bug in PanCode itself
-  - change the PanCode turn loop
-  - update a PanHub pack
-  - work a PanCode lane brief
-version: 0.8.3
 license: LicenseRef-PanCode-1.0
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-dev
-  audit: pass
-  model-size: any
-  verified-at: "2026-12-05"
+metadata:
+  pancode-triggers: "fix a bug in PanCode itself; change the PanCode turn loop; update a PanHub pack; work a PanCode lane brief"
+  pancode-model-size: "any"
+  pancode-verified-at: "2026-12-05"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-dev"
+  pancode-audit: "pass"
 ---
 
 # Change PanCode in its own checkout

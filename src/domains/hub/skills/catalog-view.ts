@@ -199,11 +199,7 @@ function sessionSkills(skills: ReadonlyArray<Skill>): Skill[] {
 
 /** The text a query is matched against, per row kind. */
 function haystackForSkill(skill: Skill): string {
-	const triggers = skill.metadata.triggers;
-	const triggerText = Array.isArray(triggers)
-		? triggers.filter((entry): entry is string => typeof entry === "string").join(" ")
-		: "";
-	return `${skill.name.replace(/-/g, " ")} ${skill.description} ${triggerText}`;
+	return `${skill.name.replace(/-/g, " ")} ${skill.description} ${(skill.triggers ?? []).join(" ")}`;
 }
 
 /** An MCP skill names the server that serves it and whether this version is approved; its text is the server's. */

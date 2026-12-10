@@ -1,33 +1,15 @@
 ---
 name: arxiv-literature
 description: Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey. Not for decision-driven research across non-arXiv sources, competing explanations, and switching values; use deep-research. Not for drafting a narrative report or slide deck from findings; use report-writing.
-triggers:
-  - search arXiv
-  - summarize an arXiv paper
-  - compare these papers
-  - find recent research papers
-  - build a literature survey
-  - bibtex for this arxiv paper
-version: 0.6.6
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - web_fetch
-  - gateway
-  - mcp_pancite__get-citation
-  - mcp_pancite__batch-citations
-  - mcp_pancite__verify-citation
-  - dispatch
-  - read
-  - grep
-  - find
-  - ls
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/arxiv-literature
-  audit: pass
-  model-size: any
-  agents:
-    - researcher
+allowed-tools: web_fetch gateway mcp_pancite__get-citation mcp_pancite__batch-citations mcp_pancite__verify-citation dispatch read grep find ls
+metadata:
+  pancode-triggers: "search arXiv; summarize an arXiv paper; compare these papers; find recent research papers; build a literature survey; bibtex for this arxiv paper"
+  pancode-model-size: "any"
+  pancode-agents: "researcher"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/arxiv-literature"
+  pancode-audit: "pass"
 ---
 
 # ArXiv Literature

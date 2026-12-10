@@ -1,31 +1,15 @@
 ---
 name: sprint-plan
 description: Slices an existing plan, PRD, or milestone into an executable sprint of dependency-ordered vertical slices sized for one agent run each, with done-when verification per slice; never fabricates a plan. Not for deciding the approach; use architecture.
-triggers:
-  - plan an executable sprint
-  - slice this plan
-  - make this plan executable
-  - turn this milestone into a sprint
-  - write dependency-ordered vertical slices
-version: 0.4.5
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - find
-  - git
-  - context
-  - code_nav
-  - write
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/sprint-plan
-  audit: pass
-  model-size: any
-  agents:
-    - architect
+allowed-tools: read grep ls find git context code_nav write ask_user
+metadata:
+  pancode-triggers: "plan an executable sprint; slice this plan; make this plan executable; turn this milestone into a sprint; write dependency-ordered vertical slices"
+  pancode-model-size: "any"
+  pancode-agents: "architect"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/sprint-plan"
+  pancode-audit: "pass"
 ---
 
 # Sprint Plan

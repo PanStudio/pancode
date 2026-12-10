@@ -1,32 +1,15 @@
 ---
 name: architecture
 description: "Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product intent; use product-intent. Not a typed implementation handoff; use tech-spec."
-triggers:
-  - how should we build this
-  - pick the stack
-  - architecture for this feature
-  - decide the engineering approach
-  - compare architecture options
-version: 0.4.6
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - git
-  - context
-  - code_nav
-  - web_fetch
-  - write
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/architecture
-  audit: pass
-  model-size: large
-  agents:
-    - main
+allowed-tools: read grep find ls git context code_nav web_fetch write ask_user
+metadata:
+  pancode-triggers: "how should we build this; pick the stack; architecture for this feature; decide the engineering approach; compare architecture options"
+  pancode-model-size: "large"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/architecture"
+  pancode-audit: "pass"
 ---
 
 # Architecture
