@@ -1532,7 +1532,11 @@ function buildPerOriginRouteLayers(
 	prepared: PreparedLayers,
 	threadRoutes: unknown,
 	routeSets: Readonly<Record<string, unknown>>,
+	issues: SettingsLayerIssue[],
+	projectDeclaresConnections: boolean,
 ): RouteLayer[] {
+	const declared = (id: string): boolean =>
+		Array.isArray(user.blob?.connections) && user.blob.connections.some((entry) => isRecord(entry) && entry.id === id);
 	const entries: Array<readonly ["thread" | "project.local" | "project" | "user", unknown]> = [
 		["thread", threadRoutes],
 		["project.local", prepared.local.blob?.routes],
@@ -1542,7 +1546,28 @@ function buildPerOriginRouteLayers(
 	const layers: RouteLayer[] = [];
 	for (const [scope, rawRoutes] of entries) {
 		if (!isRecord(rawRoutes)) continue;
-		const layer = buildRouteLayer(scope, rawRoutes, routeSets);
+		let effectiveRouteSets = routeSets;
+		if (scope === "project" || scope === "project.local") {
+			const parsed = parseRouteTable(rawRoutes);
+			const setName = parsed.use;
+			if (setName !== null && Object.hasOwn(routeSets, setName)) {
+				const rawSet = routeSets[setName];
+				if (isRecord(rawSet)) {
+					const layerMainUndeclared =
+						parsed.table.routes.main?.to.some((target) => target !== "main" && !declared(target.connection)) === true;
+					const cleanedSet = stripProjectJudgeTable(
+						rawSet,
+						"routes.use",
+						scope,
+						issues,
+						declared,
+						projectDeclaresConnections || layerMainUndeclared,
+					);
+					if (cleanedSet !== null) effectiveRouteSets = { ...routeSets, [setName]: cleanedSet };
+				}
+			}
+		}
+		const layer = buildRouteLayer(scope, rawRoutes, effectiveRouteSets);
 		if (
 			Object.keys(layer.table.routes).length > 0 ||
 			Object.keys(layer.table.tasks).length > 0 ||
@@ -1634,7 +1659,14 @@ function validateLayerStack(
 			recordSources(effective, settingPathSegments(path), "built-in", sources);
 		}
 	}
-	const routeLayers = buildPerOriginRouteLayers(user, prepared, threadRoutes, validation.settings.routeSets);
+	const routeLayers = buildPerOriginRouteLayers(
+		user,
+		prepared,
+		threadRoutes,
+		validation.settings.routeSets,
+		issues,
+		sources.connections === "project" || sources.connections === "project.local",
+	);
 	attachRouteLayers(validation.settings, routeLayers);
 	return { settings: validation.settings, sources, routeLayers };
 }
