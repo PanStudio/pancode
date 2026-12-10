@@ -104,6 +104,11 @@ export interface InteractiveInputRuntimeDeps {
 			canFocus(side: "left" | "right"): boolean;
 			focus(side: "left" | "right"): boolean;
 		};
+		/** The thread header above the transcript, absent without a session; `focus` blurs any focused rail first. */
+		headerFocus?: {
+			canFocus(): boolean;
+			focus(): boolean;
+		};
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
 		/** Jump to an internal panel (Chat | Agents | Tasks | Board | Views); the open panel's own key returns to Chat. */
@@ -450,6 +455,7 @@ function buildKeyActionDeps(
 			? { toggleSidebar: () => deps.actions.toggleSidebar?.(fromLeader ? { fromLeader: true } : undefined) ?? false }
 			: {}),
 		toggleContextBoard: deps.actions.toggleContextBoard,
+		...(deps.actions.headerFocus ? { focusHeader: () => deps.actions.headerFocus?.focus() ?? false } : {}),
 		openDecisions: deps.overlay.openDecisionsOverlayState,
 		backgroundDispatch: deps.actions.backgroundActiveDispatch,
 		openModelSelector: deps.overlay.openModelOverlayState,
@@ -542,13 +548,15 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		(id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar !== undefined);
 	const canSwitchPanel = (): boolean => deps.actions.canSwitchPanel?.() === true;
 	const targets = (): ReadonlyArray<LeaderTarget> => {
-		// Viewport actions work only in the fullscreen layout, and the side rail toggle only when mounted.
+		// Viewport actions work only in the fullscreen layout, the side rail toggle only when mounted, and the header
+		// focus only where a session draws the header.
 		const all = deps.keybindings
 			.leaderTargets()
 			.filter(
 				({ id }) =>
 					(deps.tui instanceof TuiAltScreen || !id?.startsWith("tui.altScreen.")) &&
-					(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined),
+					(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
+					(id !== "pancode.header.focus" || deps.actions.headerFocus !== undefined),
 			);
 		const filtered = search()
 			? all.filter(({ id }) => id === "tui.editor.undo" || id === "tui.altScreen.search" || surfaceAction(id))
@@ -577,7 +585,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 							deps.overlay.getState() === "closed" &&
 							deps.actions.hasApprovalCommand?.() === false
 						? { disabledReason: "No approval command yet" }
-						: {}),
+						: entry.id === "pancode.header.focus" && deps.actions.headerFocus?.canFocus() !== true
+							? { disabledReason: "No thread header on screen" }
+							: {}),
 			};
 		});
 		if (deps.overlay.getState() === "permission-confirm") {
@@ -637,7 +647,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		? createQuickHelp(
 				deps.tui,
 				deps.keybindings,
-				(id) => id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar === undefined,
+				(id) =>
+					(id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar === undefined) ||
+					(id === "pancode.header.focus" && deps.actions.headerFocus === undefined),
 			)
 		: undefined;
 	const menu = deps.tui

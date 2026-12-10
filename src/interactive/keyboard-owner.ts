@@ -35,6 +35,8 @@ export interface AutonomyRaise {
 /** What the footer says while a rail holds the keyboard: its name, what Enter does on the selected row, and Esc's step. */
 export interface RailFocusHint {
 	owner: string;
+	/** The arrows that move the selection; Up and Down when absent. */
+	moves?: string;
 	/** Null when the selected row has no destination. */
 	enter: string | null;
 	/** True when Esc backs out of an open row menu rather than returning to the composer. */
@@ -44,8 +46,9 @@ export interface RailFocusHint {
 }
 
 /**
- * A rail beside the transcript that can hold the keyboard (keys spec rows E and F). Visibility stays the rail's own
- * toggle; focus is this seam, owned by the application controller, and never held by a rail that cannot render.
+ * A rail beside the transcript, or the thread header above it, that can hold the keyboard (keys spec rows E and F).
+ * Visibility stays the rail's own toggle; focus is this seam, owned by the application controller, and never held by
+ * a rail that cannot render.
  */
 export interface RailFocusOwner {
 	isFocused(): boolean;
@@ -54,7 +57,7 @@ export interface RailFocusOwner {
 	/** Show the rail if it is hidden, then take the keyboard; false when it cannot render here. */
 	focus(): boolean;
 	blur(): void;
-	/** Up, Down, Enter and Esc while focused; false for any other key. */
+	/** Its arrows, Enter and Esc while focused; false for any other key. */
 	handleFocusKey(data: string): boolean;
 	focusHint(): RailFocusHint;
 }

@@ -792,6 +792,7 @@ Three rules cover every key:
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
 | `Alt+H` | `h` | Expand or collapse the Projects/Fleet side rail, mounted in fullscreen mode inside PanTerm | |
 | `Alt+K` | `k` | Show or hide the context board beside the fullscreen transcript | `/context board` |
+| — | `e` | Focus the thread header: `←`/`→` move between the state, goal, config chip, folder chips, `+ attach` and sessions, `Enter` does what a click does, `Esc` returns to the composer | |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
 | `Alt+1` | `1` | Switch to the Chat panel | |
 | `Alt+2 / Alt+W` | `2 / w` | Switch to the Workers panel: `2` is its strip position, `W` names it | `/fleet` |
@@ -809,7 +810,7 @@ Three rules cover every key:
 
 The panel keys work in any terminal, and the open panel's own key returns to Chat: `Alt+2` opens the Agents panel and a second `Alt+2` closes it.
 
-`Alt+H` and `Alt+K` only show and hide their rails; the draft keeps the keyboard. To use a rail, choose **Focus left rail** or **Focus context board** in the `Ctrl+G` menu (unlettered rows, listed only where the rail can show), or press `←` on an empty composer for the left rail. A focused rail answers `↑`/`↓`, `Enter` and `Esc`, and the footer names it with what those keys do. On the left rail, `Enter` does what a click on the row does, and on a row's `…` it opens the row's menu. On the context board, `Enter` on **Inspect context** opens the read-only `/context` view and runs nothing. `Esc` closes an open row menu, then returns to the composer with the rail still shown; `Ctrl+C` does the same. Hiding a focused rail, or a resize that leaves no room for it, returns the keyboard to the composer.
+`Alt+H` and `Alt+K` only show and hide their rails; the draft keeps the keyboard. To use a rail, choose **Focus left rail** or **Focus context board** in the `Ctrl+G` menu (unlettered rows, listed only where the rail can show), or press `←` on an empty composer for the left rail. A focused rail answers `↑`/`↓`, `Enter` and `Esc`, and the footer names it with what those keys do. On the left rail, `Enter` does what a click on the row does, and on a row's `…` it opens the row's menu. On the context board, `Enter` on **Inspect context** opens the read-only `/context` view and runs nothing. `Esc` closes an open row menu, then returns to the composer with the rail still shown; `Ctrl+C` does the same. Hiding a focused rail, or a resize that leaves no room for it, returns the keyboard to the composer. `Ctrl+G e` focuses the thread header the same way, with `←`/`→` in place of `↑`/`↓`; the selected item sits on the selection band.
 
 The menu also carries the transcript entries: `z` undoes the focused editable field, `r` toggles transcript search, `p`/`n` page the transcript up and down, and Home/End jump to its bounds; previous/next prompt are reachable with arrows and Enter. The menu names its seven viewport actions in PanCode's own words: Search transcript, Page up, Page down, Top, Bottom, Previous prompt and Next prompt. Letters `b` and `j` are reserved for an active extension workspace.
 
