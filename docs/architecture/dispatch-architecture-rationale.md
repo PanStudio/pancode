@@ -17,8 +17,7 @@ worker execution, and run settlement. These responsibilities share the contracts
 
 Pure reducers and helpers can remain separate files within the domain while
 using the same plan, identity, and lease contracts. Route history is a fold over
-settled runs keyed by the executed route, and run settlement records the routing
-decision actually used for the attempt.
+settled runs keyed by `(role, connection, model, thinkingLevel, host)`, and run settlement records the `routeResolution` summary actually used for the attempt.
 
 ## Imports and dependency direction
 

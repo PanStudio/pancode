@@ -209,7 +209,7 @@ only malformed or absolute prose-path inference can refuse it.
 | Contract | Version | Carries intent | Migration policy |
 | :--- | :--- | :--- | :--- |
 | **`DispatchIntent`** | `2` | It *is* the intent | **Refused, never migrated.** Any other version fails admission with `intent_version_unsupported`. A stored declaration is restated on a fresh call. |
-| **`RunResult`** | In memory only | `intent`, the normalized declaration admitted before worker execution | Not persisted. The run's `run.settled` (version `2`) carries the `routingIntent`, not the dispatch intent. |
+| **`RunResult`** | In memory only | `intent`, the normalized declaration admitted before worker execution | Not persisted. The run's `run.settled` (version `3`) carries `routeResolution` and `routingIntent`, not the dispatch intent. |
 | **`ResolvedDispatchPlanArtifact`** | `3` | `intent` and `resolvedVerification` per task | **Refused, never migrated.** `resolvedDispatchPlanFromArgs` returns `null` for any version but 3, and a task whose `intent` fails `isDispatchIntent` invalidates the whole artifact. The call falls back to unresolved admission rather than executing a half-understood plan. |
 | **Dispatch plan approval text and hash** | Rendered, hashed | `intent_sha256` for a declared task; the full inferred scope table for a task without declared intent | Not persisted across versions. The hash binds the exact rendering an operator approved. |
 | **Worker Spec** | `11` without extension hooks; `12` with hooks | **No.** Carries the *resolved* `writeRoots`, not the declaration | Worker reads v11 and v12; v11 cannot carry hooks. Unsupported versions are refused. A worker receives an enforced boundary, never a statement of intent it could reinterpret. |
