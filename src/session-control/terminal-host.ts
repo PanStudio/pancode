@@ -233,8 +233,9 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			},
 			(ended) => {
 				stopEvents = null;
-				// A stream PanTerm refused (outdated, not running) stays off; `list` alone keeps the registry right.
-				if (ended !== null) eventsBroken = true;
+				// A stream PanTerm refused or that is gone stays off; a transient drop reconnects on the next snapshot.
+				if (ended !== null && (ended.kind === "unavailable" || ended.kind === "refused" || ended.kind === "not-running"))
+					eventsBroken = true;
 			},
 		);
 	};
@@ -246,7 +247,10 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (!listed.ok) return listed;
 		registry.reconcile(listed.surfaces);
 		watch(bound.client);
-		return { ok: true, snapshot: registry.snapshot(options.sessionId(), bound.binding.self.paneId) };
+		return {
+			ok: true,
+			snapshot: registry.snapshot(options.sessionId(), bound.binding.self.paneId, bound.binding.self.tabId),
+		};
 	};
 
 	const programFor = async (
@@ -274,7 +278,14 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 					);
 				note = "this build carries no cross-session mail, so the new session does not know who opened it";
 			} else {
-				const mail = plan.task !== undefined ? await taskMail(plan.task, sessionId) : undefined;
+				let mail: { first: LaunchFirst; taskId: string } | undefined;
+				if (plan.task !== undefined) {
+					try {
+						mail = await taskMail(plan.task, sessionId);
+					} catch (error) {
+						return failure("refused", error instanceof Error ? error.message : String(error));
+					}
+				}
 				const staged = await binding.stageLaunch(sessionId, mail?.first);
 				if (!staged.ok) return failure("failed", `the session launch could not be staged: ${staged.error}`);
 				env = staged.launch.env;
@@ -308,8 +319,8 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (!bound.ok) return bound;
 		const { binding, client } = bound;
 		const sessionId = options.sessionId();
-		if (sessionId === null)
-			return failure("refused", "this PanCode has no session yet, so nothing it opened could be owned");
+		if (sessionId === null || sessionId.length === 0 || sessionId.includes("/"))
+			return failure("refused", "this PanCode has no addressable session yet, so nothing it opened could be owned");
 		const nameProblem = terminalNameProblem(plan.name);
 		if (nameProblem !== null) return failure("refused", nameProblem);
 		const target = plan.where === "tab" ? undefined : (plan.nearId ?? binding.self.paneId ?? undefined);
@@ -324,10 +335,12 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			program: program.program,
 			args: program.args,
 		};
+		let openedId: string;
 		if (plan.where === "tab") {
 			const opened = await client.open({ ...launch, title: program.title });
 			if (!opened.ok) return opened;
-			registry.markOpened(opened.tabId, opened.paneId);
+			registry.markOpened(plan.kind, opened.tabId, opened.paneId);
+			openedId = opened.tabId;
 		} else {
 			const split = await client.split({
 				...launch,
@@ -336,13 +349,14 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}),
 			});
 			if (!split.ok) return split;
-			registry.markOpened(split.paneId);
+			registry.markOpened(plan.kind, split.paneId);
+			openedId = split.paneId;
 		}
 		// PanTerm selects what it opens; the operator's keyboard stays with this PanCode, as worker lane tabs do.
 		const home = binding.self.paneId ?? binding.self.tabId;
 		if (home !== null) await client.focus(home);
 		const refreshed = await snapshot();
-		const entry = refreshed.ok ? refreshed.snapshot.find(plan.name) : undefined;
+		const entry = refreshed.ok ? refreshed.snapshot.entries.find((item) => item.id === openedId) : undefined;
 		if (entry === undefined)
 			return failure("failed", `'${plan.name}' opened but PanTerm no longer lists it; its program may have exited`);
 		return {
@@ -398,13 +412,23 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			const closedTabs = new Set<string>();
 			const closed: string[] = [];
 			const failed: Array<{ name: string; error: string }> = [];
-			// Tabs first: a tab takes its panes with it, so an owned pane inside one needs no call of its own.
+			// Tabs first: a tab takes its panes with it, unless it also holds a pane this session did not open.
 			for (const entry of [
 				...owned.filter((item) => item.kind === "tab"),
 				...owned.filter((item) => item.kind === "pane"),
 			]) {
 				if (entry.kind === "pane" && closedTabs.has(entry.tabId)) {
 					closed.push(entry.name);
+					continue;
+				}
+				if (entry.kind === "tab" && entry.hasForeignPanes) {
+					// Never close an operator's pane inside an owned tab; close only the owned pane when one is absorbed.
+					if (entry.paneId === null) continue;
+					const result = await act((client) => client.close(entry.paneId as string));
+					if (result.ok) {
+						registry.forget(entry.paneId);
+						closed.push(entry.name);
+					} else failed.push({ name: entry.name, error: result.error });
 					continue;
 				}
 				const result = await close(entry);

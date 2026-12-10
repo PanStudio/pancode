@@ -73,9 +73,11 @@ export interface TerminalEntry {
 	readonly tabName: string | null;
 	readonly owned: boolean;
 	readonly self: boolean;
+	/** True for a tab that holds `self` or any pane this session did not open. */
+	readonly hasForeignPanes: boolean;
 	/** What this session opened it as, read from its tag; null when this session does not own it. */
 	readonly launch: TerminalKind | null;
-	/** This process opened it, so `launch` is its own record rather than a tag read back from PanTerm. */
+	/** This process opened it as `launch`, so the kind is its own record rather than a tag read back from PanTerm. */
 	readonly openedHere: boolean;
 	/** The session a foreign PanCode surface's tag names. */
 	readonly ownerSession: string | null;
@@ -97,19 +99,20 @@ export interface TerminalSnapshot {
 export class TerminalRegistry {
 	private readonly surfaces = new Map<string, PantermSurface>();
 	private readonly foreignNames = new Map<string, string>();
-	private readonly opened = new Set<string>();
+	/** Exact surface ids this process opened, mapped to the kind it launched them as. */
+	private readonly opened = new Map<string, TerminalKind>();
 	private nextForeign = 1;
 
 	/** Replace the cached surfaces with a full `list` answer. */
 	reconcile(listed: ReadonlyArray<PantermSurface>): void {
 		this.surfaces.clear();
 		for (const surface of listed) this.surfaces.set(surface.id, surface);
-		for (const id of this.opened) if (!this.surfaces.has(id)) this.opened.delete(id);
+		for (const id of this.opened.keys()) if (!this.surfaces.has(id)) this.opened.delete(id);
 	}
 
-	/** Record ids this process opened, so their launch kind is its own. */
-	markOpened(...ids: string[]): void {
-		for (const id of ids) this.opened.add(id);
+	/** Record ids this process opened and their launch kind, so tags read back never relax policy on their own. */
+	markOpened(kind: TerminalKind, ...ids: string[]): void {
+		for (const id of ids) this.opened.set(id, kind);
 	}
 
 	forget(id: string): void {
@@ -148,18 +151,36 @@ export class TerminalRegistry {
 		}
 	}
 
-	snapshot(sessionId: string | null, selfPaneId: string | null): TerminalSnapshot {
+	snapshot(sessionId: string | null, selfPaneId: string | null, selfTabId: string | null = null): TerminalSnapshot {
 		const entries: TerminalEntry[] = [];
 		const used = new Set<string>([TERMINAL_SELF]);
 		const all = [...this.surfaces.values()];
+		// Names belonging to surfaces this process opened are reserved against externally tagged duplicates earlier in list order.
+		const verifiedNames = new Set<string>();
+		for (const surface of all) {
+			const tag = parseTerminalTag(surface.tag);
+			if (tag !== null && tag.session === sessionId && this.opened.get(surface.id) === tag.kind)
+				verifiedNames.add(tag.name.toLowerCase());
+		}
 		const panesOf = (tabId: string) => all.filter((surface) => surface.kind === "pane" && surface.tabId === tabId);
 		const ownedName = (surface: PantermSurface): { kind: TerminalKind; name: string } | null => {
 			const tag = parseTerminalTag(surface.tag);
-			return tag !== null && tag.session === sessionId && !used.has(tag.name.toLowerCase()) ? tag : null;
+			if (tag === null || tag.session !== sessionId) return null;
+			const lower = tag.name.toLowerCase();
+			if (used.has(lower)) return null;
+			if (verifiedNames.has(lower) && this.opened.get(surface.id) !== tag.kind) return null;
+			return tag;
 		};
 		const entry = (
 			surface: PantermSurface,
-			fields: { name: string; owned: { kind: TerminalKind } | null; pane: PantermSurface | null; tabName: string | null },
+			fields: {
+				name: string;
+				owned: { kind: TerminalKind } | null;
+				pane: PantermSurface | null;
+				tabName: string | null;
+				self: boolean;
+				hasForeignPanes: boolean;
+			},
 		): TerminalEntry => {
 			const tag = parseTerminalTag(surface.tag);
 			const exited = fields.pane?.exited ?? surface.exited;
@@ -172,9 +193,13 @@ export class TerminalRegistry {
 				paneId: fields.pane?.id ?? null,
 				tabName: fields.tabName,
 				owned: fields.owned !== null,
-				self: surface.id === selfPaneId,
+				self: fields.self,
+				hasForeignPanes: fields.hasForeignPanes,
 				launch: fields.owned?.kind ?? null,
-				openedHere: fields.owned !== null && this.opened.has(surface.id),
+				openedHere:
+					fields.owned !== null &&
+					this.opened.get(surface.id) === fields.owned.kind &&
+					(fields.pane === null || this.opened.get(fields.pane.id) === fields.owned.kind),
 				ownerSession: tag !== null && tag.session !== sessionId ? tag.session : null,
 				title: surface.title,
 				cwd: fields.pane?.cwd || surface.cwd,
@@ -187,24 +212,36 @@ export class TerminalRegistry {
 			const panes = panesOf(tab.id);
 			let tabName: string | null = null;
 			const covered = new Set<string>();
+			const isSelfTab = tab.id === selfTabId || panes.some((pane) => pane.id === selfPaneId);
+			const effectiveSelfPaneId =
+				isSelfTab && selfPaneId === null && panes.length === 1 ? (panes[0]?.id ?? null) : selfPaneId;
 			// This PanCode's own tab is reached through `self`; nothing else may close or retitle it by name.
-			if (!panes.some((pane) => pane.id === selfPaneId)) {
+			if (!isSelfTab) {
 				const owned = ownedName(tab);
+				const sameTag = owned !== null ? panes.filter((pane) => pane.tag === tab.tag) : [];
 				const own =
 					owned !== null
-						? panes.filter((pane) => pane.tag === tab.tag)
+						? sameTag.length === 1
+							? sameTag
+							: []
 						: panes.length === 1 && parseTerminalTag(panes[0]?.tag)?.session !== sessionId
 							? panes
 							: [];
 				for (const pane of own) covered.add(pane.id);
+				const hasForeignPanes = panes.some(
+					(pane) => pane.id === effectiveSelfPaneId || parseTerminalTag(pane.tag)?.session !== sessionId,
+				);
 				tabName = owned?.name ?? this.foreignName(tab.id);
-				entries.push(entry(tab, { name: tabName, owned, pane: own[0] ?? null, tabName: null }));
+				entries.push(
+					entry(tab, { name: tabName, owned, pane: own[0] ?? null, tabName: null, self: false, hasForeignPanes }),
+				);
 			}
 			for (const pane of panes) {
 				if (covered.has(pane.id)) continue;
-				const owned = pane.id === selfPaneId ? null : ownedName(pane);
-				const name = pane.id === selfPaneId ? TERMINAL_SELF : (owned?.name ?? this.foreignName(pane.id));
-				entries.push(entry(pane, { name, owned, pane, tabName }));
+				const isSelf = pane.id === effectiveSelfPaneId;
+				const owned = isSelf ? null : ownedName(pane);
+				const name = isSelf ? TERMINAL_SELF : (owned?.name ?? this.foreignName(pane.id));
+				entries.push(entry(pane, { name, owned, pane, tabName, self: isSelf, hasForeignPanes: false }));
 			}
 		}
 		const byName = new Map(entries.map((item) => [item.name.toLowerCase(), item]));

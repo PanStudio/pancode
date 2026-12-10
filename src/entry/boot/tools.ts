@@ -522,6 +522,7 @@ export function registerBootTools(input: BootToolsInput) {
 		jobHost,
 		memoryReader,
 		seedCurrentTaskMemoryFromHandoff,
+		terminalHost,
 		toolBootstrap,
 		visionSidecar,
 		toolState: {

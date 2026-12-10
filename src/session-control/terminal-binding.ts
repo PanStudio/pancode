@@ -9,6 +9,8 @@
  * own lanes; until then `client` and `stageLaunch` stay null and the host answers `unavailable` or opens a Panos
  * without a creator link.
  */
+import { userInfo } from "node:os";
+import { join } from "node:path";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { isPantermControlAvailable, PANTERM_TAB_ENV } from "../lib/panterm/control.js";
 import { pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
@@ -30,20 +32,44 @@ const HOME_VARIABLES = [
 	"XDG_STATE_HOME",
 	"XDG_CACHE_HOME",
 ];
+/** Isolation variables a scratch or relocated PanCode home sets and a child PanCode must inherit. */
+const ISOLATION_VARIABLES = ["PANCODE_INTEROP_HOME", "PANCODE_AUTO_UPDATE", "TMPDIR"];
+
+function homeRelocated(env: NodeJS.ProcessEnv): boolean {
+	if (HOME_VARIABLES.some((key) => (env[key]?.trim() ?? "").length > 0)) return true;
+	const envHome = env.HOME?.trim();
+	if (!envHome) return false;
+	try {
+		return envHome !== userInfo().homedir;
+	} catch {
+		return false;
+	}
+}
 
 /**
  * PanTerm starts a tab with its own environment, so a child shares this session's PanCode home (its staged launch,
- * mailbox and credentials) only when a home this process took from its environment is handed over explicitly.
+ * mailbox, credentials and scratch isolation) only when a home this process took from its environment is handed over.
  */
 function homeEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-	if (!HOME_VARIABLES.some((key) => (env[key]?.trim() ?? "").length > 0)) return {};
-	const dirs = resolvePancodeDirs();
-	return {
-		PANCODE_CONFIG_DIR: dirs.config,
-		PANCODE_DATA_DIR: dirs.data,
-		PANCODE_STATE_DIR: dirs.state,
-		PANCODE_CACHE_DIR: dirs.cache,
-	};
+	const out: Record<string, string> = {};
+	if (homeRelocated(env)) {
+		const dirs = env === process.env ? resolvePancodeDirs() : null;
+		const pancodeHome = env.PANCODE_HOME?.trim();
+		const config =
+			env.PANCODE_CONFIG_DIR?.trim() || (pancodeHome ? join(pancodeHome, "config") : undefined) || dirs?.config;
+		const data = env.PANCODE_DATA_DIR?.trim() || (pancodeHome ? join(pancodeHome, "data") : undefined) || dirs?.data;
+		const state = env.PANCODE_STATE_DIR?.trim() || (pancodeHome ? join(pancodeHome, "state") : undefined) || dirs?.state;
+		const cache = env.PANCODE_CACHE_DIR?.trim() || (pancodeHome ? join(pancodeHome, "cache") : undefined) || dirs?.cache;
+		if (config) out.PANCODE_CONFIG_DIR = config;
+		if (data) out.PANCODE_DATA_DIR = data;
+		if (state) out.PANCODE_STATE_DIR = state;
+		if (cache) out.PANCODE_CACHE_DIR = cache;
+	}
+	for (const key of ISOLATION_VARIABLES) {
+		const value = env[key]?.trim();
+		if (value && value.length > 0) out[key] = value;
+	}
+	return out;
 }
 
 function idFrom(env: NodeJS.ProcessEnv, key: string): string | null {

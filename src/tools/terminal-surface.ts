@@ -79,6 +79,8 @@ export function admittedTerminalCall(args: Record<string, unknown>): TerminalAdm
 
 /** The longest keys an asked send types, all of them shown on the card. */
 const ASKED_SEND_MAX = 200;
+/** Longest tab title accepted by `action=title`. */
+const TITLE_MAX = 120;
 const RATIO_MIN = 0.1;
 const RATIO_MAX = 0.9;
 /** A run, ledger, fleet root or session id handed to a PanCode view: never an option. */
@@ -136,25 +138,37 @@ function planTarget(
 		return refused(`self is this PanCode's own pane: only focus and resize reach it`);
 	const asks = (clause: string): string[] =>
 		entry.owned || entry.self ? [] : [`${clause} ${subject}, ${notOwned(entry)}`];
-	if (action === "focus" || action === "close") return { kind: "target", action, entry, asks: asks(action) };
+	if (action === "focus") return { kind: "target", action, entry, asks: asks(action) };
+	if (action === "close") {
+		const closeAsks = asks(action);
+		if (closeAsks.length === 0 && entry.kind === "tab" && entry.hasForeignPanes)
+			closeAsks.push(`close ${subject}, which also holds surfaces this session did not open`);
+		return { kind: "target", action, entry, asks: closeAsks };
+	}
 	if (action === "title") {
 		if (typeof args.text !== "string") return refused("action=title needs text (empty restores the automatic title)");
+		if (args.text.includes("\0")) return refused("title cannot contain a NUL byte");
 		if (entry.kind !== "tab") return refused(`${entry.name} is a pane; only a tab has a title`);
-		return { kind: "target", action, entry, asks: asks("retitle"), text: args.text };
+		const clean = sanitizeCallTargetText(args.text);
+		if (clean.length > TITLE_MAX) return refused(`title is at most ${TITLE_MAX} characters`);
+		return { kind: "target", action, entry, asks: asks("retitle"), text: clean };
 	}
 	if (action === "resize") {
 		const ratio = ratioOf(args);
 		if (ratio === undefined) return refused(`action=resize needs ratio, from ${RATIO_MIN} to ${RATIO_MAX}`);
 		if (typeof ratio === "string") return refused(ratio);
+		if (entry.paneId === null) return refused(`'${entry.name}' is a tab of several panes; name one of its panes`);
 		return { kind: "target", action, entry, asks: asks("resize"), ratio };
 	}
 	const typed = typeof args.text === "string" ? args.text : "";
 	if (typed.length === 0) return refused("action=send needs text, the keys to type");
+	if (typed.includes("\0")) return refused("send text cannot contain a NUL byte");
+	if (entry.paneId === null) return refused(`'${entry.name}' is a tab of several panes; name one of its panes`);
+	// Only a read-only PanCode view that this process opened itself accepts keys without asking.
 	if (entry.owned && entry.openedHere && entry.launch !== null && TERMINAL_VIEW_KINDS.has(entry.launch))
 		return { kind: "target", action, entry, asks: [], text: typed };
-	const asked = (entry.owned && entry.launch === "panos") || !entry.owned;
-	// The operator approves exactly the keys the card shows, so an asked send is never longer than the card.
-	if (asked && typed.length > ASKED_SEND_MAX)
+	// Every other send requires operator approval on the card, which must show every key verbatim.
+	if (typed.length > ASKED_SEND_MAX)
 		return refused(`keys the operator approves are at most ${ASKED_SEND_MAX} characters; send them in parts`);
 	// Keys typed into a live PanCode session could answer its approval card, and work goes to it by mail.
 	if (entry.owned && entry.launch === "panos")
@@ -174,7 +188,17 @@ function planTarget(
 			asks: [`type ${JSON.stringify(typed)} into ${subject}, ${notOwned(entry)}`],
 			text: typed,
 		};
-	return { kind: "target", action, entry, asks: [], text: typed, shell: typedShell(entry, typed, workspace) };
+	// An owned command pane, or any surface whose tag this process did not open itself (resumed or externally tagged),
+	// always asks the operator on terminal-surface and still runs through the bash safety net so hard blocks hold.
+	const who = entry.openedHere ? subject : `${subject}, which this process did not open`;
+	return {
+		kind: "target",
+		action,
+		entry,
+		asks: [`type ${JSON.stringify(typed)} into ${who}`],
+		text: typed,
+		shell: typedShell(entry, typed, workspace),
+	};
 }
 
 async function directoryProblem(path: string): Promise<string | null> {
@@ -237,6 +261,7 @@ async function planOpen(
 	const placed = { kind: "open" as const, near: near ?? null, asks };
 	if (kind === "panos") {
 		const task = text(args, "task");
+		if (task?.includes("\0")) return refused("task cannot contain a NUL byte");
 		if (task !== undefined && task.length > TERMINAL_TASK_MAX)
 			return refused(`task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
 		return { ...placed, plan: { ...plan, ...(task !== undefined ? { task } : {}) } };
@@ -244,6 +269,7 @@ async function planOpen(
 	if (kind === "command") {
 		const command = text(args, "command");
 		if (command === undefined) return refused("kind=command needs command");
+		if (command.includes("\0")) return refused("command cannot contain a NUL byte");
 		// The command's card is the unsandboxed-bash one; a second, operator-only reason would not show on it.
 		if (asks.length > 0)
 			return refused(
@@ -268,10 +294,10 @@ async function resolveTerminalAdmission(
 	args: Record<string, unknown>,
 	deps: TerminalToolDeps,
 ): Promise<TerminalAdmission> {
+	if (deps.host.surfaceUnavailable !== null) return { kind: "unavailable", reason: deps.host.surfaceUnavailable };
 	const action = text(args, "action");
 	if (action === undefined || !(TERMINAL_ACTIONS as ReadonlyArray<string>).includes(action))
 		return refused(`action is one of ${TERMINAL_ACTIONS.join(", ")}`);
-	if (deps.host.surfaceUnavailable !== null) return { kind: "unavailable", reason: deps.host.surfaceUnavailable };
 	if (action === "list") return { kind: "list" };
 	const listed = await deps.host.snapshot();
 	if (!listed.ok)
@@ -393,7 +419,7 @@ export const terminalToolSurface = {
 			if (args.action === "open" && args.kind === "command" && typeof args.command === "string")
 				return shellCall({
 					command: args.command,
-					cwd: typeof args.cwd === "string" ? args.cwd : process.cwd(),
+					cwd: typeof args.cwd === "string" && args.cwd.trim().length > 0 ? args.cwd.trim() : process.cwd(),
 					...(unsandboxedReason(args) !== null ? { reason: unsandboxedReason(args) as string } : {}),
 				});
 			if (args.action === "send" && typeof args.text === "string")

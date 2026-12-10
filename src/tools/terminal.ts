@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import type { TerminalFailure } from "../session-control/terminal-host.js";
 import { TERMINAL_OWNED_CAP, type TerminalEntry, type TerminalSnapshot } from "./terminal-registry.js";
 import {
@@ -36,7 +37,8 @@ function entryLine(entry: TerminalEntry): string {
 		...(entry.exited !== undefined ? [`exited ${entry.exited.code}`] : []),
 		...(entry.focused ? ["focused"] : []),
 	];
-	const cwd = entry.cwd.length > 0 ? ` in ${entry.cwd}` : "";
+	const cleanCwd = entry.cwd.length > 0 ? sanitizeCallTargetText(entry.cwd) : "";
+	const cwd = cleanCwd.length > 0 ? ` in ${cleanCwd}` : "";
 	return `${describeTerminalEntry(entry)} (${facts.join(", ")})${cwd}`;
 }
 

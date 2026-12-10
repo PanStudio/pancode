@@ -201,13 +201,14 @@ export const TOOL_SUBJECTS = {
 		const runs = words(args.run_ids).length;
 		return run !== null ? `run ${run}` : batch !== null ? `batch ${batch}` : runs > 0 ? countNoun(runs, "run") : "runs";
 	},
-	// A send names the keys it types, so a card's target row (Alt+V) shows every one the operator approves.
+	// A send names the keys it types, and a named command tab still names its command.
 	terminal: (args) =>
 		joinDefined(
 			"terminal",
 			argText(args, "action"),
 			argText(args, "kind"),
-			argText(args, "name") ?? argText(args, "command"),
+			argText(args, "name"),
+			argText(args, "command"),
 			args.action === "send" && typeof args.text === "string" ? JSON.stringify(args.text) : null,
 		),
 	steer: (args) => {

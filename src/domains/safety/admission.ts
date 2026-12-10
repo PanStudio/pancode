@@ -327,6 +327,8 @@ function withCwd(call: ClassifierCall, cwd: string | undefined): ClassifierCall 
  * spawn confines writes with, which every verify check's command runs under.
  */
 function readOnlyEffect(call: ClassifierCall, decision: SafetyDecision, workerConfined: boolean): boolean {
+	// Only listing surfaces is read-only; opening a peer Panos or mutating tabs escapes a read-only run.
+	if (call.tool === ToolNames.Terminal && call.args?.action !== "list") return false;
 	const actionClass = decision.classification.actionClass;
 	if (actionClass === "read") return true;
 	if (actionClass === "git_destructive") return false;
@@ -650,6 +652,21 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	// Step 3: confirmation obligations raised by the net or by the tool itself.
 	if (netAsk !== undefined) {
 		if (authorized) return { kind: "allow", decision, authorized: true };
+		// Never let a judgeable net ask shadow the operator-only terminal-surface rail or drop its detail.
+		if (input.confirmationRuleId === TERMINAL_SURFACE_RULE_ID) {
+			const detail = input.confirmationText?.detail;
+			const combined: Extract<SafetyDecision, { kind: "ask" }> = {
+				...netAsk,
+				confirmationRuleId: TERMINAL_SURFACE_RULE_ID,
+				rejection: {
+					...netAsk.rejection,
+					...(detail !== undefined ? { detail } : {}),
+				},
+			};
+			return askDisposition("safety-net", "operator", combined, combined, level, {
+				readOutsideWorkspace: readOutside,
+			});
+		}
 		return askDisposition("safety-net", "operator", netAsk, netAsk, level, { readOutsideWorkspace: readOutside });
 	}
 	if (input.confirmationRuleId !== undefined && !authorized) {

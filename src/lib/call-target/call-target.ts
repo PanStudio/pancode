@@ -213,6 +213,7 @@ const CALL_ACTION_VOCABULARY: Readonly<Record<string, { verb: string; field: str
 	monitor: { verb: "monitoring", field: "run_id" },
 	steer: { verb: "steering", field: "run_id" },
 	tasks: { verb: "tasks", field: "action" },
+	terminal: { verb: "terminal", field: "action" },
 	dispatch: { verb: "dispatching", field: "agent" },
 	limitation: { verb: "recording", field: "scope" },
 	// ACP tool kinds. A peer names its own argument fields, so these rely on
@@ -285,6 +286,8 @@ const CALL_TARGET_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
 	steer: ["run_id", "action"],
 	tasks: ["action", "id"],
 	ledger: ["action", "kind", "path", "line", "target", "passed", "since"],
+	// Commands and typed keys stay allowlisted so the approval card renders every character the operator approves.
+	terminal: ["action", "kind", "name", "command", "text", "where", "near", "cwd", "ratio", "run", "session"],
 	web_read: ["url", "timeout_ms", "max_bytes", "format"],
 	web_fetch: ["url", "method", "timeout_ms", "max_bytes", "format"],
 	run_script: ["interpreter", "script", "url", "args", "interpreter_args", "cwd", "timeout_ms", "inputs", "outputs"],
