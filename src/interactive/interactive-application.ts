@@ -33,6 +33,7 @@ import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
+import { createAgentNav } from "./sidebar-agents.js";
 import { createGoalNav } from "./sidebar-goals.js";
 import { createSidebarNavController, sidebarThreadUsage } from "./sidebar-nav.js";
 import { rowNeedsInput } from "./sidebar-nav-model.js";
@@ -493,6 +494,18 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				refresh: () => sidebarRail?.scheduleRefresh(true),
 			})
 		: null;
+	const agentNav = sidebarRail
+		? createAgentNav({
+				sessionId: () => deps.session?.current()?.id ?? null,
+				watching: () => sidebarRail?.isExpanded() === true,
+				refresh: (rescan) => sidebarRail?.scheduleRefresh(rescan),
+				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+				steer: (runId, text) => deps.dispatch.steer(runId, text),
+				notify: (text) => notify("info", text, "sidebar:agents"),
+				// The terminal host binds here once it lands (L2); until then the tab entries say why they are off.
+				tabs: null,
+			})
+		: null;
 	const sidebarNav = createSidebarNavController({
 		getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
 		getRows: () => appPresentation.dispatchBoardStore.allLiveRows(),
@@ -500,6 +513,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getCurrentUsage: (id) => sidebarThreadUsage(deps.telemetry.read?.live() ?? null, id),
 		workspaceActionBlocker: leaveBlocker,
 		...(goalNav ? { goals: goalNav } : {}),
+		...(agentNav ? { agents: agentNav } : {}),
 		openThread: (id) => scope.overlayLifecycle.openResumeOverlayState(id),
 		getSelectedRunId: () => appPresentation.dispatchBoard.selectedRow()?.runId ?? null,
 		getOverlayState: () => scope.overlayLifecycle.getState(),
@@ -565,6 +579,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		return await scope.applicationController.run;
 	} finally {
 		sidebarRail?.dispose();
+		agentNav?.dispose();
 		goalNav?.dispose();
 		contextBoard?.dispose();
 		workspaceFacts.dispose();

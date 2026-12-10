@@ -29,6 +29,7 @@ import type {
 	ThreadRun,
 } from "../domains/session/thread-contract.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { liveSessionView } from "../lib/heartbeat/heartbeat.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { listPantermTabs, PANTERM_TAB_ENV } from "../lib/panterm/control.js";
 import { openThreadTab, pantermTabTitle, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
@@ -63,6 +64,8 @@ export interface GoalEntry {
 	row: ThreadRow;
 	thread: Thread;
 	links?: ThreadLinks;
+	/** A member is open in another process and idle there. */
+	openIdle?: true;
 }
 
 export interface GoalNav {
@@ -275,17 +278,25 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 			const [first] = merged;
 			const thread = first ? header(id, first, fresh) : null;
 			if (!first || !thread) continue;
-			const live = new Set(
-				merged.filter((meta) => meta.id !== currentId && sessionLiveOwner(meta) !== null).map((meta) => meta.id),
-			);
+			const live = new Set<string>();
+			const waitingHere = new Set(waiting ? [waiting] : []);
+			let openIdle = false;
+			for (const meta of merged) {
+				if (meta.id === currentId || sessionLiveOwner(meta) === null) continue;
+				// Another process holds it: its heartbeat says whether it works, waits on its operator or sits idle.
+				const state = liveSessionView(meta.id)?.record.activity?.state;
+				if (state === "awaiting-answer" || state === "awaiting-approval") waitingHere.add(meta.id);
+				else if (state === "idle") openIdle = true;
+				else live.add(meta.id);
+			}
 			const row = projectThread(thread, merged, {
 				currentId,
 				live,
-				waiting: new Set(waiting ? [waiting] : []),
+				waiting: waitingHere,
 				runs,
 				evidence: evidenceFor(thread, merged),
 			});
-			entries.push({ row, thread, ...(thread.links ? { links: thread.links } : {}) });
+			entries.push({ row, thread, ...(thread.links ? { links: thread.links } : {}), ...(openIdle ? { openIdle } : {}) });
 		}
 		return entries;
 	};

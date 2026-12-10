@@ -13,6 +13,7 @@ import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
+import type { AgentNav } from "./sidebar-agents.js";
 import type { GoalNav } from "./sidebar-goals.js";
 import { buildSidebarNavSnapshot, type SidebarMenuAction, type SidebarNavSnapshot } from "./sidebar-nav-model.js";
 
@@ -44,7 +45,7 @@ export type SidebarActionResult =
 	| { kind: "run"; outcome: SidebarInspectRunResult }
 	| { kind: "workspace"; outcome: { status: "opened" } | { status: "blocked"; reason: string } }
 	| { kind: "settings"; outcome: SidebarSettingsActionResult }
-	| { kind: "goal"; outcome: SidebarGoalActionResult };
+	| { kind: "goal" | "agent"; outcome: SidebarGoalActionResult };
 
 /** A goal action's result: `done` re-reads the rail; `blocked` and `unavailable` carry the reason to show. */
 export type SidebarGoalActionResult =
@@ -53,7 +54,10 @@ export type SidebarGoalActionResult =
 	| { status: "blocked"; reason: string }
 	| { status: "unavailable"; reason: string };
 
-export type SidebarGoalAction = Exclude<SidebarMenuAction, { kind: "inspect-run" | "resume-thread" | "open-settings" }>;
+export type SidebarGoalAction = Exclude<
+	SidebarMenuAction,
+	{ kind: "inspect-run" | "resume-thread" | "open-settings" | "agent" }
+>;
 
 export interface SidebarNavControllerDeps {
 	getCwd: () => string;
@@ -95,6 +99,8 @@ export interface SidebarNavControllerDeps {
 	canOpenSettings: () => boolean;
 	/** Goal navigation and mutations; absent where goals are unavailable. */
 	goals?: Pick<GoalNav, "read" | "scope" | "expanded" | "shownSections" | "run">;
+	/** The agents section and its verbs; absent where the rail has none. */
+	agents?: Pick<AgentNav, "read" | "run">;
 	requestRender?: () => void;
 	runLimit?: number;
 }
@@ -242,6 +248,7 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 						memberUsage: deps.getCurrentUsage,
 					}
 				: {}),
+			...(deps.agents ? { agents: deps.agents.read() } : {}),
 			currentCwd: activeDir.dir,
 			currentSession,
 			settingsAvailable: deps.canOpenSettings(),
@@ -266,6 +273,14 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 				return { kind: "run", outcome: inspectRun(action.runId) };
 			case "open-settings":
 				return { kind: "settings", outcome: openSettings(action.area) };
+			case "agent": {
+				const blocked = action.op === "message" ? modalInputBlocker("messaging an agent") : null;
+				if (blocked !== null) return { kind: "agent", outcome: { status: "blocked", reason: blocked } };
+				if (deps.agents === undefined) {
+					return { kind: "agent", outcome: { status: "unavailable", reason: "Agents are unavailable here." } };
+				}
+				return { kind: "agent", outcome: await deps.agents.run(action) };
+			}
 			default: {
 				const blocked = modalInputBlocker("changing goals");
 				if (blocked !== null) return { kind: "goal", outcome: { status: "blocked", reason: blocked } };
