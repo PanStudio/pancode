@@ -43,7 +43,6 @@ import { editSettings } from "./configure-editor.js";
 import { runInteropReview } from "./configure-interop.js";
 import { canRunOnboarding, runOnboardingWizard } from "./configure-onboarding.js";
 import { ConfigureNavigation, type ConfigurePrompts } from "./configure-prompts.js";
-import { assignConnection } from "./configure-routing.js";
 import { shortenPath } from "./install-presenter.js";
 
 /**
@@ -400,8 +399,10 @@ const CONTENT_PARTS = {
 			{
 				label: "Choose the chat model",
 				controlPath: "chat.connection",
-				hint: "select a connection, then a model PanCode can list for it",
-				run: async (io) => assignConnection(io, "chat"),
+				hint: "use `pancode routes set main <connection/model>` or `/routes`",
+				run: async (io) => {
+					io.warn("Manage model routes with `pancode routes` or `/routes`.");
+				},
 			},
 		],
 	},
@@ -427,8 +428,10 @@ const CONTENT_PARTS = {
 			{
 				label: "Choose the default fleet model",
 				controlPath: "fleet.default.connection",
-				hint: "select a connection, then a model PanCode can list for it",
-				run: async (io) => assignConnection(io, "fleet"),
+				hint: "use `pancode routes set agents <connection/model>` or `/routes`",
+				run: async (io) => {
+					io.warn("Manage agent routes with `pancode routes` or `/routes`.");
+				},
 			},
 		],
 	},
@@ -452,8 +455,10 @@ const CONTENT_PARTS = {
 		actions: [
 			{
 				label: "Choose the proactive-memory model",
-				hint: "writes the active preset's memory slot; unset, memory uses the chat route",
-				run: async (io) => assignConnection(io, "memory"),
+				hint: "use `pancode routes set memory <connection/model>` or `/routes`",
+				run: async (io) => {
+					io.warn("Manage memory routes with `pancode routes` or `/routes`.");
+				},
 			},
 		],
 	},

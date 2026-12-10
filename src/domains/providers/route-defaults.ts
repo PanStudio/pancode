@@ -13,7 +13,15 @@ import { join } from "node:path";
 import { type FundingDefinitions, isLocalFundedRoute, isSubscriptionFundedRoute } from "../../core/funding-config.js";
 import { defaultModelTier, type ModelTier } from "../../core/model-tier.js";
 import {
+	mainRoute,
+	type RouteSettingsView,
+	type RouteUnusable,
+	type SetRouteOptions,
+	setRoute,
+} from "../../core/route-layers.js";
+import {
 	formatRouteTarget,
+	type RoleSpec,
 	type RoleVerb,
 	type RoleWant,
 	type RouteEntry,
@@ -422,20 +430,20 @@ function compareCandidatesForWant(a: Candidate, b: Candidate, want: RoleWant, ma
 	const aTier = tierDistance(want, a.model.tier);
 	const bTier = tierDistance(want, b.model.tier);
 
-	// Local main endpoints prioritize moving secondary load off main's endpoint first; hosted main prioritizes tier match
+	// Local main endpoints (or two single-model endpoints) prioritize moving secondary load off main's endpoint and using
+	// an already-loaded model (avoiding cold loads and swaps) before tier distance; hosted main prioritizes tier match
 	// first (so deep/balanced never drops to a small local 8B) and breaks ties off main's endpoint.
-	if (main.isLocal) {
+	const aLoaded = a.model.residency === "loaded" ? 0 : 1;
+	const bLoaded = b.model.residency === "loaded" ? 0 : 1;
+	if (main.isLocal || (a.model.singleModelEndpoint && b.model.singleModelEndpoint)) {
 		if (aMainEp !== bMainEp) return aMainEp - bMainEp;
+		if (aLoaded !== bLoaded) return aLoaded - bLoaded;
 		if (aTier !== bTier) return aTier - bTier;
 	} else {
 		if (aTier !== bTier) return aTier - bTier;
 		if (aMainEp !== bMainEp) return aMainEp - bMainEp;
+		if (aLoaded !== bLoaded) return aLoaded - bLoaded;
 	}
-
-	// Rule d: prefer a model that is already loaded so no swap is needed.
-	const aLoaded = a.model.residency === "loaded" ? 0 : 1;
-	const bLoaded = b.model.residency === "loaded" ? 0 : 1;
-	if (aLoaded !== bLoaded) return aLoaded - bLoaded;
 
 	// Newer release within the same subscription line/tier.
 	if (a.subRank !== null && b.subRank !== null && a.subRank !== b.subRank) return b.subRank - a.subRank;
@@ -1024,9 +1032,11 @@ export function buildRouteInventory(input: BuildRouteInventoryInput): RouteInven
 					? caps.chat !== false && offeredAsChatModel(modelId, caps)
 					: connVerbs.includes("chat") && offeredAsChatModel(modelId);
 			if (supportsChat && connVerbs.includes("chat")) verbs.push("chat");
-			if (caps?.decisions === true || (connVerbs.includes("decide") && caps?.chat === false)) verbs.push("decide");
-			else if (connVerbs.includes("decide") && !verbs.includes("decide")) verbs.push("decide");
-			if (caps?.embeddings === true || (connVerbs.includes("embed") && !supportsChat)) verbs.push("embed");
+			// Rule g: a model only advertises `decide` or `embed` when its connection's runtime implements that verb.
+			if (connVerbs.includes("decide")) verbs.push("decide");
+			if (connVerbs.includes("embed") && (caps?.embeddings === true || !supportsChat)) {
+				verbs.push("embed");
+			}
 
 			const modelEndpoint =
 				status?.discoveredModelEndpoints?.[modelId] ?? snapshot?.modelEndpoints?.[modelId] ?? baseEndpoint;
@@ -1099,4 +1109,146 @@ export function buildRouteInventory(input: BuildRouteInventoryInput): RouteInven
 		connections,
 		...(input.agents !== undefined ? { agents: input.agents } : {}),
 	};
+}
+
+/**
+ * Build a `RouteUnusable` predicate from a `RouteInventory` so `resolveRoute`/`routeOf` enforces connection
+ * availability, runtime verbs, tools, image input and chat/agent eligibility consistently across doctor, Panos and TUI.
+ */
+export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusable {
+	const byId = new Map<string, RouteInventoryConnection>();
+	for (const conn of inventory.connections) byId.set(conn.id, conn);
+	return (target: RouteTarget, role: RoleSpec): string | null => {
+		const conn = byId.get(target.connection);
+		if (conn === undefined) return `connection ${target.connection} is not configured`;
+		if (!conn.available) return `connection ${target.connection} is unavailable`;
+		if (role.verbs.length > 0 && !role.verbs.some((verb) => conn.verbs.includes(verb))) {
+			return `connection ${target.connection} (${conn.runtimeId}) does not implement ${role.verbs.join(" or ")}`;
+		}
+		if (role.group === "side" && role.verbs.every((verb) => verb === "chat") && !conn.chatEligible) {
+			return `connection ${target.connection} cannot serve side role ${role.id}`;
+		}
+		if (role.group === "agents" && !conn.agentEligible) {
+			return `connection ${target.connection} cannot serve agent ${role.id}`;
+		}
+		if (target.model !== null) {
+			const model = conn.models.find((entry) => entry.id === target.model);
+			if (model !== undefined) {
+				if (role.verbs.length > 0 && !role.verbs.some((verb) => model.verbs.includes(verb))) {
+					return `model ${model.id} does not support ${role.verbs.join(" or ")}`;
+				}
+				if (role.tools && !model.tools) return `model ${model.id} does not support tools`;
+				if (role.images && !model.images) return `model ${model.id} does not support image input`;
+			}
+		}
+		return null;
+	};
+}
+
+export interface PlanRoutesOptions {
+	/** Effective settings view (connections, routes, routeSets, optional funding and model tier overrides). */
+	readonly settings: RouteSettingsView & {
+		readonly connections: ReadonlyArray<ConnectionDescriptor>;
+		readonly funding?: Readonly<FundingDefinitions>;
+		readonly models?: Readonly<Record<string, { readonly tier?: ModelTier }>>;
+	};
+	/** Explicit main route override; defaults to `mainRoute(settings)`. */
+	readonly main?: RouteTarget | null;
+	/** Live/cached provider statuses when running inside a booted session. */
+	readonly statuses?: ReadonlyArray<ConnectionStatus>;
+	/** Runtime lookup; defaults to the global runtime registry. */
+	readonly runtimeFor?: (runtimeId: string) => RuntimeDescriptor | null;
+	/** Known agents; defaults to shipped verification builtins when omitted. */
+	readonly agents?: ReadonlyArray<RouteInventoryAgent>;
+	/** Override auth availability check (for tests). */
+	readonly authAvailable?: (connection: ConnectionDescriptor, runtime: RuntimeDescriptor) => boolean;
+	/** Override cache directory (for tests). */
+	readonly cacheDir?: string;
+	/** Override state directory for checking declined metered proposals (for tests). */
+	readonly stateDir?: string;
+}
+
+export interface RoutePlan extends DefaultRoutesResult {
+	readonly main: RouteTarget | null;
+	readonly inventory: RouteInventory;
+	/** Metered proposals that the operator has not previously declined. */
+	readonly pendingProposals: ReadonlyArray<RouteProposal>;
+}
+
+/**
+ * Compute the complete route plan from settings, connection model cache and last probes:
+ * the defaults table with reasons, metered proposals (and un-declined pending subset), unrouted roles with why,
+ * and the underlying `RouteInventory`.
+ */
+export function planRoutes(options: PlanRoutesOptions): RoutePlan {
+	const inventory = buildRouteInventory({
+		connections: options.settings.connections,
+		...(options.statuses !== undefined ? { statuses: options.statuses } : {}),
+		...(options.runtimeFor !== undefined ? { runtimeFor: options.runtimeFor } : {}),
+		...(options.settings.funding !== undefined ? { fundingDefinitions: options.settings.funding } : {}),
+		...(options.settings.models !== undefined ? { modelTierOverrides: options.settings.models } : {}),
+		...(options.agents !== undefined ? { agents: options.agents } : {}),
+		...(options.authAvailable !== undefined ? { authAvailable: options.authAvailable } : {}),
+		...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
+	});
+	const resolvedMain = options.main !== undefined ? options.main : mainRoute(options.settings);
+	const result = defaultRoutes(inventory, resolvedMain);
+	const pendingProposals = pendingMeteredProposals(result.proposals, options.stateDir);
+	return {
+		...result,
+		main: resolvedMain,
+		inventory,
+		pendingProposals,
+	};
+}
+
+export interface MeteredProposalPromptOptions {
+	/** True for interactive attended surfaces; headless skips asking and applies nothing. */
+	readonly attended: boolean;
+	/** Ask the operator yes/no for one metered `(role, target)` proposal. */
+	readonly confirm?: (proposal: RouteProposal) => Promise<boolean>;
+	/** Options forwarded to `setRoute("user", ...)` on approval. */
+	readonly setRouteOptions?: SetRouteOptions;
+	/** Override state dir for reading/recording declined proposals (for tests). */
+	readonly stateDir?: string;
+}
+
+export interface MeteredProposalOutcome {
+	readonly applied: ReadonlyArray<RouteProposal>;
+	readonly declined: ReadonlyArray<RouteProposal>;
+	readonly skipped: ReadonlyArray<RouteProposal>;
+}
+
+/**
+ * Step 3 coordinator for metered cross-provider proposals.
+ * Attended surfaces ask once per `(role, target)`: yes writes the entry to user `routes` through `setRoute`;
+ * no is persisted in `route-proposal-declines.json` under the state root. Headless never asks and never applies.
+ */
+export async function resolveMeteredProposals(
+	proposals: ReadonlyArray<RouteProposal>,
+	options: MeteredProposalPromptOptions,
+): Promise<MeteredProposalOutcome> {
+	if (!options.attended || !options.confirm) {
+		return { applied: [], declined: [], skipped: [...proposals] };
+	}
+	const pending = pendingMeteredProposals(proposals, options.stateDir);
+	const pendingSet = new Set(pending);
+	const skipped = proposals.filter((proposal) => !pendingSet.has(proposal));
+	const applied: RouteProposal[] = [];
+	const declined: RouteProposal[] = [];
+	for (const proposal of pending) {
+		const accepted = await options.confirm(proposal);
+		if (accepted) {
+			setRoute("user", proposal.role, entryFor(proposal.target), options.setRouteOptions);
+			applied.push(proposal);
+		} else {
+			recordDeclinedRouteProposal(
+				proposal.role,
+				proposal.target,
+				options.stateDir !== undefined ? { stateDir: options.stateDir } : {},
+			);
+			declined.push(proposal);
+		}
+	}
+	return { applied, declined, skipped };
 }

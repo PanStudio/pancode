@@ -7,6 +7,23 @@ import { delegationAgentFor } from "../../../core/delegation-agents.js";
 import { formatCount } from "../../../core/format-time.js";
 import { PRESET_SLOTS, presetRoute, sideRoute } from "../../../core/presets.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
+import {
+	overlayRouteLayer,
+	type RouteSettingsView,
+	routeLayersOf,
+	targetWithDefaultModel,
+} from "../../../core/route-layers.js";
+import {
+	agentRole,
+	explainRoute,
+	MAIN_ROLE,
+	RESERVED_ROUTE_NAMES,
+	ROLE_WANTS,
+	type RoleSpec,
+	type RouteTarget,
+	resolveRoute,
+	SIDE_ROLES,
+} from "../../../core/routes.js";
 import { acpFleetDefaultRefusal } from "../../../core/runtime-vocabulary.js";
 import { getAtPath } from "../../../core/session-routing.js";
 import type { SettingsScalarRepair } from "../../../core/settings-issues.js";
@@ -356,10 +373,12 @@ export async function runDoctorModelChecks(
 		{ registerBuiltinRuntimes },
 		{ loadPluginRuntimes },
 		{
-			formatPresetRoleRow,
+			EMPTY_CAPABILITIES,
+			findSingleModelSwapWarnings,
 			listKnownModelsForRuntime,
-			presetRoleRows,
+			planRoutes,
 			readConnectionModelSnapshot,
+			routeUnusableForInventory,
 			runtimeEnforcement,
 			runtimeListsModelsLive,
 		},
@@ -634,26 +653,100 @@ export async function runDoctorModelChecks(
 		}
 	}
 	const compWin = compactionWindowFinding(settings, snapshots, observations);
-	// The table `/preset` prints, from what this sweep's probes saw.
-	const roleRows =
-		settings.presets.use === null
-			? []
-			: presetRoleRows(settings, (id) => ({ discoveredModelStates: observations.get(id)?.probe.modelStates ?? null }));
-	const roles: DoctorFinding[] =
-		roleRows.length === 0
-			? []
-			: [
-					{
-						ok: true,
-						...(roleRows.some((row) => row.fallback !== null) ? { level: "warn" as const } : {}),
-						name: `preset ${settings.presets.use}`,
-						detail: roleRows.map(formatPresetRoleRow).join("; "),
-					},
-				];
+	// Build lightweight statuses from this sweep's passive probes and cached snapshots so route rows and swap
+	// warnings reflect real upstream endpoints and loaded residency without triggering another probe.
+	const doctorStatuses = settings.connections.map((connection) => {
+		const runtime = registry.get(connection.runtime);
+		const obs = observations.get(connection.id);
+		const snap = snapshots.get(connection.id);
+		const authStatus =
+			runtime !== null && connectionRequiresAuth(connection, runtime)
+				? auth.statusForConnection(resolveAuthConnection(connection, runtime), { includeFallback: false })
+				: { available: runtime !== null, source: "not-required" as const };
+		const probeOk = obs?.probe.ok ?? null;
+		const models =
+			obs?.probe.ok && obs.advertised.length > 0 ? obs.advertised : (snap?.models ?? connection.wireModels ?? []);
+		const endpoints = obs?.probe.modelEndpoints ?? snap?.modelEndpoints ?? null;
+		return {
+			connection,
+			runtime,
+			available: authStatus.available && probeOk !== false,
+			reason: obs?.probe.error ?? (authStatus.available ? "ok" : "missing auth"),
+			health: {
+				status: (probeOk === true ? "healthy" : probeOk === false ? "down" : "unknown") as "healthy" | "down" | "unknown",
+				lastCheckAt: null,
+				lastError: obs?.probe.error ?? null,
+				latencyMs: obs?.probe.latencyMs ?? null,
+			},
+			capabilities: { ...EMPTY_CAPABILITIES, ...(runtime?.defaultCapabilities ?? {}), ...(connection.capabilities ?? {}) },
+			probeCapabilities: obs?.probe.discoveredCapabilities ?? null,
+			probeModelCapabilities: obs?.probe.modelCapabilities ?? snap?.modelCapabilities ?? null,
+			...(endpoints !== null ? { discoveredModelEndpoints: endpoints } : {}),
+			discoveredModels: models,
+			discoveredModelsSource: (obs?.probe.ok ? "probe" : snap ? "cache" : "none") as "probe" | "cache" | "none",
+			discoveredModelStates: obs?.probe.modelStates ?? null,
+		};
+	});
+	const plan = planRoutes({
+		settings: settings as RouteSettingsView & PancodeSettings,
+		statuses: doctorStatuses,
+		runtimeFor: (id) => registry.get(id),
+	});
+	const effectiveLayers = overlayRouteLayer(routeLayersOf(settings, { includeDefault: false }), {
+		scope: "default",
+		table: plan.table,
+	});
+	const unusable = routeUnusableForInventory(plan.inventory);
+	const explicitAgents = new Set<string>();
+	for (const layer of effectiveLayers) {
+		for (const key of Object.keys(layer.table.routes)) {
+			if (!RESERVED_ROUTE_NAMES.has(key)) explicitAgents.add(key);
+		}
+		if (layer.set !== undefined) {
+			for (const key of Object.keys(layer.set.table.routes)) {
+				if (!RESERVED_ROUTE_NAMES.has(key)) explicitAgents.add(key);
+			}
+		}
+	}
+	const roleSpecs: RoleSpec[] = [
+		MAIN_ROLE,
+		...SIDE_ROLES,
+		...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)),
+		...[...explicitAgents].sort().map((id) => agentRole(id, "balanced")),
+	];
+	const optionalUnrouted = new Set(["decide", "embed", "vision"]);
+	const activeResolved: Array<{ role: string; target: RouteTarget }> = [];
+	const routeRows: DoctorFinding[] = [];
+	for (const spec of roleSpecs) {
+		const resolution = resolveRoute(spec, { layers: effectiveLayers, unusable });
+		const hasExplicitSkip = resolution.steps.some((step) => step.skipped !== null && step.scope !== "default");
+		const warn = (resolution.status === "unrouted" && !optionalUnrouted.has(spec.id)) || hasExplicitSkip;
+		routeRows.push({
+			ok: true,
+			level: warn ? "warn" : "info",
+			name: `route ${spec.id}`,
+			detail: explainRoute(resolution)
+				.map((line) => line.trim())
+				.join("; "),
+		});
+		if (resolution.status === "routed" && resolution.targets[0] !== undefined) {
+			activeResolved.push({
+				role: spec.id,
+				target: targetWithDefaultModel(settings, resolution.targets[0]),
+			});
+		}
+	}
+	const swapWarnings: DoctorFinding[] = findSingleModelSwapWarnings(activeResolved, plan.inventory).map((warning) => ({
+		ok: true,
+		level: "warn",
+		name: "route swap",
+		detail: warning.message,
+	}));
 	return [
 		...findings,
 		...(compWin ? [compWin] : []),
-		...roles,
+		...routeRows,
+		...swapWarnings,
 		...(await systemOneFindings(registry, findings, observations)),
 	];
 }

@@ -6,6 +6,7 @@ import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { runtimeModelInfo } from "../../core/model-tier.js";
 import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
+import { setDefaultRouteLayer } from "../../core/route-layers.js";
 import { presetLeaves } from "../../core/session-routing.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { ensurePiAiRegistered } from "../../engine/ai.js";
@@ -36,6 +37,7 @@ import { loadPluginRuntimes } from "./plugins.js";
 import { probeToolCall } from "./probe/tool-call.js";
 import { createProfileKnowledgeBase } from "./profile-knowledge.js";
 import { getRuntimeRegistry } from "./registry.js";
+import { planRoutes as computeRoutePlan, type RoutePlan } from "./route-defaults.js";
 import { runtimeNotRegistered } from "./runtime-not-registered.js";
 import { resolveRuntimeConnection } from "./runtime-resolution.js";
 import { registerBuiltinRuntimes } from "./runtimes/builtins.js";
@@ -181,6 +183,7 @@ interface ProbeMerge {
 	discoveredModelCreatedAt?: Readonly<Record<string, string>>;
 	discoveredModelsSource: "probe" | "cache" | "runtime" | "none";
 	discoveredModelStates: NonNullable<ConnectionStatus["discoveredModelStates"]> | null;
+	discoveredModelEndpoints: NonNullable<ConnectionStatus["discoveredModelEndpoints"]> | null;
 	probeCapabilities: NonNullable<ConnectionStatus["probeCapabilities"]> | null;
 	probeModelCapabilities: NonNullable<ConnectionStatus["probeModelCapabilities"]> | null;
 	probeModelContextWindows?: NonNullable<ConnectionStatus["probeModelContextWindows"]> | null;
@@ -207,6 +210,7 @@ function mergeProbeResult(
 	cachedModelCreatedAt?: Readonly<Record<string, string>>,
 	cachedModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>>,
 	cachedModelContextWindows?: Readonly<CopilotModelContextWindows>,
+	cachedModelEndpoints?: Readonly<Record<string, string>>,
 ): ProbeMerge {
 	const probeSucceeded = probe?.ok ?? false;
 	const preserveCatalog = previous !== undefined && sameProbeIdentity(previous.connection, connection);
@@ -222,6 +226,11 @@ function mergeProbeResult(
 		probe?.modelCapabilities ??
 		(preservePrevious ? previous.probeModelCapabilities : null) ??
 		(catalogProbe === null && cachedModelCapabilities ? { ...cachedModelCapabilities } : null) ??
+		null;
+	const discoveredModelEndpoints =
+		probe?.modelEndpoints ??
+		(preservePrevious ? previous.discoveredModelEndpoints : null) ??
+		(catalogProbe === null && cachedModelEndpoints ? { ...cachedModelEndpoints } : null) ??
 		null;
 	const probeModelContextWindows =
 		probe?.modelContextWindows ??
@@ -305,6 +314,7 @@ function mergeProbeResult(
 		discoveredModelLabels,
 		discoveredModelsSource: discoveredModelsSource(catalogProbe, preserveCatalog, previous, cachedModels, desc),
 		discoveredModelStates,
+		discoveredModelEndpoints,
 		probeCapabilities,
 		probeModelCapabilities,
 		...(probeModelContextWindows !== null ? { probeModelContextWindows } : {}),
@@ -504,6 +514,7 @@ function buildConnectionStatus(
 		cachedSnapshot?.modelCreatedAt,
 		desc.listsModelCapabilities ? cachedSnapshot?.modelCapabilities : undefined,
 		desc.listsModelCapabilities ? cachedSnapshot?.modelContextWindows : undefined,
+		cachedSnapshot?.modelEndpoints,
 	);
 	const { capabilities, contextWindowProvenance } = capabilitiesFor(desc, connection, merge, kb);
 	const healthProbe = probe?.modelsSource === "cache" ? null : probe;
@@ -540,6 +551,7 @@ function buildConnectionStatus(
 		contextWindowProvenance,
 		probeCapabilities: merge.probeCapabilities,
 		probeModelCapabilities: merge.probeModelCapabilities,
+		...(merge.discoveredModelEndpoints ? { discoveredModelEndpoints: merge.discoveredModelEndpoints } : {}),
 		...(merge.probeModelContextWindows ? { probeModelContextWindows: merge.probeModelContextWindows } : {}),
 		probeModelId: merge.probeModelId,
 		discoveredModels: merge.discoveredModels,
@@ -687,6 +699,25 @@ export function createProvidersBundle(
 	>();
 	const unsubscribeConfigListeners: Array<() => void> = [];
 	let stopped = false;
+	let sessionRoutePlan: RoutePlan | null = null;
+	let plannedConnectionKey: string | null = null;
+
+	function connectionSetKey(settings: Readonly<PancodeSettings>): string {
+		return JSON.stringify(settings.connections.map((entry) => entry.id).sort());
+	}
+
+	function computeAndInjectDefaultRoutes(): RoutePlan {
+		const settings = options.getSettings?.() ?? readConfig();
+		const plan = computeRoutePlan({
+			settings,
+			statuses: Array.from(statuses.values()),
+			runtimeFor: (id) => registry.get(id),
+		});
+		sessionRoutePlan = plan;
+		plannedConnectionKey = connectionSetKey(settings);
+		setDefaultRouteLayer(plan.table);
+		return plan;
+	}
 
 	function readConfig(): Readonly<PancodeSettings> {
 		return effectiveSettings(context.getContract("config"));
@@ -1002,12 +1033,17 @@ export function createProvidersBundle(
 			setGlobalDefaultMaxOutputTokens(settings.chat.maxOutputTokens);
 			await loadPluginRuntimes(registry, settings);
 			await probeAll();
+			computeAndInjectDefaultRoutes();
 			const config = context.getContract("config");
 			if (config) {
 				for (const kind of ["hotReload", "nextTurn", "restartRequired"] as const) {
 					unsubscribeConfigListeners.push(
 						config.onChange(kind, () => {
-							void probeAll();
+							void probeAll().then(() => {
+								if (stopped) return;
+								const currentKey = connectionSetKey(options.getSettings?.() ?? readConfig());
+								if (currentKey !== plannedConnectionKey) computeAndInjectDefaultRoutes();
+							});
 						}),
 					);
 				}
@@ -1015,6 +1051,9 @@ export function createProvidersBundle(
 		},
 		async stop() {
 			stopped = true;
+			sessionRoutePlan = null;
+			plannedConnectionKey = null;
+			setDefaultRouteLayer(null);
 			probesInFlight.clear();
 			for (const unsubscribe of unsubscribeConfigListeners.splice(0)) unsubscribe();
 		},
@@ -1062,6 +1101,12 @@ export function createProvidersBundle(
 				requireTools: false,
 			});
 			return resolved.ok ? runtimeModelInfo(resolved.connection) : null;
+		},
+		planRoutes(planOptions) {
+			if (planOptions?.recompute === true || sessionRoutePlan === null) {
+				return computeAndInjectDefaultRoutes();
+			}
+			return sessionRoutePlan;
 		},
 	};
 
