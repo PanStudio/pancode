@@ -45,7 +45,7 @@ export function splitOpenAISystem(payload: unknown, prefix: PinnedPromptPrefix, 
 	}
 	if (isRecord(payload.prompt_cache_options) && payload.prompt_cache_options.mode === "explicit") return payload;
 	if (breakpoints(payload.input) >= MAX_EXPLICIT_BREAKPOINTS) return payload;
-	// Pi 1.8.0 emits leading `additional_tools` (role: "developer", type: "additional_tools") ahead of the prompt item.
+	// Pi 1.9.0 emits leading `additional_tools` (role: "developer", type: "additional_tools") ahead of the prompt item.
 	let index = -1;
 	for (let i = 0; i < payload.input.length; i += 1) {
 		const item = payload.input[i];

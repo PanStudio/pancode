@@ -409,7 +409,7 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 		multiFamily: true,
 		eligibility: "fleet-workers",
 		eligibilityNote:
-			"Antigravity runs its own agent loop over agy acp under PanCode's approvals, so it serves workspace-edit fleet workers; Panos chat, memory, compaction, shadow, read-only, verification and architect roles stay on another connection.",
+			"Antigravity runs its own agent loop over agy acp under PanCode's approvals, so it serves workspace-edit and read-only fleet workers, read-only shadow recipes included; Panos chat, memory, compaction, verification and architect roles stay on another connection.",
 		cliModelDiscovery: {
 			binary: "agy",
 			nonInteractiveCommand: "agy models",
@@ -495,7 +495,7 @@ export function subscriptionVendorForRuntime(runtimeId: string): SubscriptionVen
 	return Object.hasOwn(RUNTIME_TO_VENDOR, key) ? (RUNTIME_TO_VENDOR[key] ?? null) : null;
 }
 
-/** True for a vendor that runs its own agent and serves only workspace-edit workers (Antigravity). */
+/** True for a vendor that runs its own agent and serves only fleet workers (Antigravity). */
 export function servesFleetWorkersOnly(vendor: SubscriptionVendor): boolean {
 	return SUBSCRIPTION_MODEL_INDEX[vendor].eligibility === "fleet-workers";
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { antigravityLoginCommand } from "../core/antigravity-profile.js";
 import type { DelegationToolGovernance } from "../core/defaults.js";
 import { isRecord } from "../core/type-guards.js";
 import { type AntigravitySidebandSignal, readAntigravitySideband } from "./antigravity-sideband.js";
@@ -36,7 +37,6 @@ const RAW_TOOL_KEYS = [
 	"url",
 	"pattern",
 ];
-const PROFILE_FLAGS = new Set(["--gemini-dir", "--gemini_dir", "--app-data-dir", "--app_data_dir"]);
 /** agy's own JSON-RPC code and text for a session request made before sign-in (probed on 1.5.13 and 1.5.19). */
 const AUTH_REQUIRED_CODE = -32000;
 const AUTH_REQUIRED_TEXT = /\bauthentication required\b/iu;
@@ -114,6 +114,11 @@ export interface AntigravityShims {
 	defaultMode(sessionId: string, session: unknown): AntigravityModeReset | null;
 	/** Throws when a `session/set_config_option` answer still shows a mode other than `default`. */
 	confirmMode(response: unknown): void;
+	/**
+	 * The refusal for a `session/update` that reports agy in a mode other than `default` (a `current_mode_update`, or a
+	 * `config_option_update` carrying the mode option), or null. A mode agy does not name counts as another mode.
+	 */
+	modeDrift(update: unknown): string | null;
 	/**
 	 * One result for a turn that took steer prompts, from its responses in the order they settled: the last one,
 	 * except that a stop reason other than `end_turn` (or a missing one) is never hidden by a later `end_turn`, and
@@ -275,19 +280,6 @@ function agyToolRequest(params: unknown): unknown {
 	return { ...params, toolCall: normalized };
 }
 
-/** The profile flags of the launch, as given or in `--flag=value` form, with `~` already expanded by the launcher. */
-function profileArgs(args: ReadonlyArray<string>): string[] {
-	const out: string[] = [];
-	for (let index = 0; index < args.length; index++) {
-		const arg = args[index] ?? "";
-		const flag = arg.split("=", 1)[0] ?? "";
-		if (!PROFILE_FLAGS.has(flag)) continue;
-		if (arg.includes("=")) out.push(arg);
-		else if (index + 1 < args.length) out.push(arg, args[++index] ?? "");
-	}
-	return out;
-}
-
 /** `agy.security.warning` from an option's `_meta`, as a flat key or a nested path. */
 function securityWarning(options: ReadonlyArray<unknown>): string | undefined {
 	for (const option of options) {
@@ -328,8 +320,7 @@ export function createAntigravityShims(input: {
 		string,
 		{ cursor: number | null; nonResumable?: { reason: "INVALID_THINKING_SIGNATURE" } }
 	>();
-	const profile = profileArgs(input.launchArgs);
-	const loginCommand = [input.command, "acp", ...profile, "--login"].map(shellWord).join(" ");
+	const loginCommand = antigravityLoginCommand(input.command, input.launchArgs);
 	return {
 		clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
 		transportHooks: {
@@ -397,6 +388,20 @@ export function createAntigravityShims(input: {
 				throw new Error(
 					`Antigravity kept mode '${bounded(option.current, 64)}' after PanCode selected '${DEFAULT_MODE}', so PanCode cannot mediate its tool calls`,
 				);
+		},
+		modeDrift(update) {
+			if (!isRecord(update)) return null;
+			let mode: string | null;
+			if (update.sessionUpdate === "current_mode_update") {
+				mode = typeof update.currentModeId === "string" ? update.currentModeId : null;
+			} else if (update.sessionUpdate === "config_option_update") {
+				const option = modeOption(update.configOptions);
+				if (option === null) return null;
+				mode = option.current;
+			} else return null;
+			if (mode === DEFAULT_MODE) return null;
+			const now = mode === null ? "a mode it did not name" : `mode '${bounded(mode, 64)}'`;
+			return `Antigravity left mode '${DEFAULT_MODE}' for ${now} during a read-only run, so PanCode stopped it: only in '${DEFAULT_MODE}' does agy ask before each write and command`;
 		},
 		settleTurn(responses) {
 			// A null or otherwise non-object JSON-RPC result is an answer without a stop reason, not a crash.

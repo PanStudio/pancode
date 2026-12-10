@@ -150,8 +150,8 @@
 		"eval:prompts:selftest": "python3 -B scripts/evals/prompt-eval/selftest.py"
 	},
 	"dependencies": {
-		"@earendil-works/pi-ai": "1.8.0",
-		"@earendil-works/pi-tui": "1.8.0",
+		"@earendil-works/pi-ai": "1.9.0",
+		"@earendil-works/pi-tui": "1.9.0",
 		"@silvia-odwyer/photon-node": "0.3.4",
 		"grok-mermaid": "0.2.3",
 		"minimatch": "11.0.10",

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, it, test } from "node:test";
 import { setImmediate as immediate, setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { Value } from "typebox/value";
+import { startAcpDelegationRun } from "../../src/acp/adapter.js";
 import type { AcpRequestError } from "../../src/acp/errors.js";
 import { AcpProcessError, AcpProtocolError, AcpTimeoutError } from "../../src/acp/errors.js";
 import { AcpEventMapper } from "../../src/acp/event-mapper.js";
@@ -2401,6 +2402,66 @@ describe("acp transport", () => {
 			assert.equal(boundAcpSessionUpdate(chunk), chunk);
 		} finally {
 			home.cleanup();
+		}
+	});
+
+	it("names the sign-in command when agy's sign-in ends at session/prompt, and stops a read-only run when agy leaves default mode", async () => {
+		const root = mkdtempSync(path.join(tmpdir(), "pancode-acp-agy-"));
+		try {
+			const agy = path.join(root, "agy");
+			// A stand-in agy, signed in through session/new. At the prompt its sign-in is gone, or with LEAVE_MODE it
+			// reports another mode and would answer a second later.
+			writeFileSync(
+				agy,
+				`#!${process.execPath}
+const send = (body) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...body }) + "\\n");
+const answers = {
+	initialize: { protocolVersion: 1, agentInfo: { name: "agy", version: "1.5.19" }, agentCapabilities: {}, authMethods: [] },
+	"session/new": { sessionId: "s1", modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] } },
+};
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+	const { id, method } = JSON.parse(line);
+	if (id === undefined) return;
+	if (method !== "session/prompt") return send({ id, result: answers[method] ?? {} });
+	if (!process.env.LEAVE_MODE) return send({ id, error: { code: -32000, message: "Authentication required" } });
+	const update = { sessionUpdate: "current_mode_update", currentModeId: "accept-edits" };
+	send({ method: "session/update", params: { sessionId: "s1", update } });
+	setTimeout(() => send({ id, result: { stopReason: "end_turn" } }), 1000);
+});
+`,
+				{ mode: 0o755 },
+			);
+			const geminiDir = path.join(root, "gem");
+			const settle = async (extra: { readOnly?: true; env?: Record<string, string> }) => {
+				const run = startAcpDelegationRun({
+					agent: {
+						id: "antigravity",
+						command: agy,
+						args: ["acp", "--gemini-dir", geminiDir, "--app-data-dir", "app"],
+						...(extra.env ? { env: extra.env } : {}),
+					},
+					task: "say hi",
+					cwd: root,
+					safety: createWorkerSafety({ cwd: root }),
+					...(extra.readOnly ? { readOnly: true } : {}),
+				});
+				void (async () => {
+					for await (const _ of run.events);
+				})();
+				return run.promise;
+			};
+			const signedOut = await settle({});
+			deepStrictEqual(
+				[signedOut.stopReason, signedOut.failureCode, signedOut.authRequired],
+				["error", "acp_auth_required", { loginCommand: `${agy} acp --gemini-dir ${geminiDir} --app-data-dir app --login` }],
+			);
+			const drifted = await settle({ readOnly: true, env: { LEAVE_MODE: "1" } });
+			deepStrictEqual([drifted.stopReason, drifted.failureCode], ["error", undefined]);
+			assert.match(drifted.failureMessage ?? "", /left mode 'default' for mode 'accept-edits' during a read-only run/u);
+			// The same mode change leaves a run that may write alone.
+			strictEqual((await settle({ env: { LEAVE_MODE: "1" } })).stopReason, "end_turn");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 });

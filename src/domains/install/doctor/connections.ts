@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../../core/antigravity-profile.js";
+import { antigravitySignIn, assertOwnerBoundAntigravity, isAntigravityAcp } from "../../../core/antigravity-profile.js";
 import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
 import { delegationAgentFor } from "../../../core/delegation-agents.js";
@@ -214,12 +214,18 @@ async function acpAgentConnectionFinding(
 			`integrations.externalAgents entry '${connection.id}' does not run \`agy acp\`, so this connection cannot launch Antigravity`,
 		);
 	const binary = findExecutableOnPath(agent.command);
-	if (binary === null) return failed("Antigravity CLI (agy) is not on PATH; install it, then sign in once with `agy`");
 	try {
 		assertOwnerBoundAntigravity(agent, process.cwd());
 	} catch (error) {
 		return failed(error instanceof Error ? error.message : String(error));
 	}
+	const signIn = antigravitySignIn(agent, process.cwd());
+	if (binary === null)
+		return failed(`Antigravity CLI (agy) is not on PATH; install it, then sign in once with: ${signIn.loginCommand}`);
+	// Absent is not a failure: an entry's own env can carry a credential, and agy may hold a sign-in outside the file.
+	const signedIn = signIn.present
+		? "sign-in file present"
+		: `no sign-in file in this profile (if a run answers Authentication required, run: ${signIn.loginCommand})`;
 	if (agentsRoute(settings).target?.connection === connection.id) return failed(acpFleetDefaultRefusal(connection.id));
 	const models =
 		snapshot !== null && snapshot.models.length > 0
@@ -229,7 +235,7 @@ async function acpAgentConnectionFinding(
 		ok: true,
 		level: "info",
 		name,
-		detail: `agy at ${binary}, profile owned by this user; ${models}; serves workspace-edit workers through preset slots, while Panos chat, memory, compaction, shadow, read-only, verification and architect roles stay native. Passive check: agy was not launched.`,
+		detail: `agy at ${binary}, profile owned by this user, ${signedIn}; ${models}; serves workspace-edit and read-only workers through preset slots, read-only shadow recipes included, while Panos chat, memory, compaction, verification and architect roles stay native. Passive check: agy was not launched.`,
 	};
 }
 

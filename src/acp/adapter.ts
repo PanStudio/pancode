@@ -10,6 +10,7 @@ import {
 	DEFAULT_DELEGATION_TURN_TIMEOUT_MS,
 	type DelegationAgentConfig,
 } from "../core/defaults.js";
+import { readPancodeVersion } from "../core/package-root.js";
 import { processBirthToken } from "../core/process-identity.js";
 import type { WorkerTelemetryContext } from "../core/telemetry/context.js";
 import { withTelemetryContext } from "../core/telemetry/context.js";
@@ -92,7 +93,6 @@ export interface AcpDelegationRunInput {
 	 */
 	allowedTools?: ReadonlyArray<string>;
 	signal?: AbortSignal;
-	clientVersion?: string;
 	/** Testable SIGTERM grace used by hard termination. */
 	terminationGraceMs?: number;
 	/** Testable post-SIGKILL exit-observation bound. */
@@ -211,6 +211,20 @@ function delegationFailureCode(err: unknown, authFailed: boolean): AcpDelegation
 		return err.code;
 	if (err instanceof AcpProcessError) return "acp_transport_error";
 	return undefined;
+}
+
+/**
+ * The peer's foreground state after a session update: what a `state_update` reports, or `previous` for any other
+ * update. ACP v2 reports it, with a complete snapshot of background work when it reports any; v1 peers never send
+ * it. Idle with no background listed is the peer saying its work is done.
+ */
+function peerStateAfter(
+	update: Record<string, unknown> | null,
+	previous: { busy: boolean; idle: boolean },
+): { busy: boolean; idle: boolean } {
+	if (update?.sessionUpdate !== "state_update") return previous;
+	const backgroundWork = Array.isArray(update.background) && update.background.length > 0;
+	return { busy: update.state !== "idle" || backgroundWork, idle: update.state === "idle" && !backgroundWork };
 }
 
 function sessionIdFrom(value: unknown): string | null {
@@ -449,7 +463,6 @@ function launchAcpTransport(
 /** The earlier session reopened the way the peer allows, its answer held to the pinned upstream v1 schema. */
 async function reopenAcpSession(
 	transport: ReturnType<typeof createStdioTransport>,
-	agy: AntigravityShims | null,
 	initialized: AcpInitializeResponse | null,
 	earlier: string,
 	cwd: string,
@@ -471,8 +484,6 @@ async function reopenAcpSession(
 	let answer: unknown;
 	try {
 		answer = await transport.request<unknown>(method, { sessionId: earlier, cwd, mcpServers: [] }, connectTimeoutMs);
-	} catch (error) {
-		throw agy?.authFailure(error) ?? error;
 	} finally {
 		callbacks.setReplaying(false);
 	}
@@ -736,7 +747,7 @@ async function awaitAcpSteerPrompts(
  */
 export async function listAcpPeerModels(
 	agent: DelegationAgentConfig,
-	options: { cwd: string; signal?: AbortSignal; clientVersion?: string },
+	options: { cwd: string; signal?: AbortSignal },
 ): Promise<{ models: string[]; current: string | null }> {
 	options.signal?.throwIfAborted();
 	const connectTimeoutMs = agent.connectTimeoutMs ?? DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS;
@@ -760,7 +771,7 @@ export async function listAcpPeerModels(
 			{
 				protocolVersion: 1,
 				clientCapabilities: agy?.clientCapabilities ?? FULL_USAGE_CAPABILITIES,
-				clientInfo: { name: "pancode", title: "PanCode", version: options.clientVersion ?? "0.0.0-dev" },
+				clientInfo: { name: "pancode", title: "PanCode", version: readPancodeVersion() },
 			},
 			connectTimeoutMs,
 		);
@@ -827,6 +838,8 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 	let forceTermination: Promise<AcpForceTerminationResult> | null = null;
 	let unregisterAbortSignal = (): void => {};
 	let authFailure: string | null = null;
+	// A read-only run holds only while agy stays in the mode where it asks; set when agy reports another one.
+	let modeFailure: string | null = null;
 	const beginForceTermination = (): Promise<AcpForceTerminationResult> => {
 		forceTermination ??= transport.forceTerminate();
 		return forceTermination;
@@ -922,15 +935,12 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 			}
 			sessionUpdates += 1;
 			const update = isRecord(params) && isRecord(params.update) ? params.update : null;
-			// ACP v2 reports foreground state, with a complete snapshot of background work when it reports any; v1 peers
-			// never send it. Idle with no background listed is the peer saying its work is done.
-			if (update?.sessionUpdate === "state_update") {
-				const backgroundWork = Array.isArray(update.background) && update.background.length > 0;
-				peerState = {
-					busy: update.state !== "idle" || backgroundWork,
-					idle: update.state === "idle" && !backgroundWork,
-				};
+			if (input.readOnly === true && modeFailure === null) {
+				modeFailure = agy?.modeDrift(update) ?? null;
+				// Killed at once, not cancelled: a cancel leaves agy time to run a write it no longer asks about.
+				if (modeFailure !== null) void beginForceTermination();
 			}
+			peerState = peerStateAfter(update, peerState);
 			for (const event of mapper.mapUpdate(params)) emit(event);
 			wakeOnUpdate();
 		}),
@@ -1059,7 +1069,7 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 					clientInfo: {
 						name: "pancode",
 						title: "PanCode",
-						version: input.clientVersion ?? "0.0.0-dev",
+						version: readPancodeVersion(),
 					},
 				},
 				connectTimeoutMs,
@@ -1076,10 +1086,8 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 			};
 			const session =
 				input.reopen === undefined
-					? await transport.request<unknown>("session/new", sessionNew.params, connectTimeoutMs).catch((error: unknown) => {
-							throw agy?.authFailure(error) ?? error;
-						})
-					: await reopenAcpSession(transport, agy, initialized, input.reopen.sessionId, input.cwd, connectTimeoutMs, {
+					? await transport.request<unknown>("session/new", sessionNew.params, connectTimeoutMs)
+					: await reopenAcpSession(transport, initialized, input.reopen.sessionId, input.cwd, connectTimeoutMs, {
 							onMethodChosen: (nextOpened, nextSessionId) => {
 								opened = nextOpened;
 								sessionId = nextSessionId;
@@ -1169,7 +1177,7 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 			} else {
 				recordUsage(promptResponse?.usage ?? promptResponse?.tokenUsage, "run", "complete", selectedModelId);
 			}
-			const peerFailure = authFailure ?? mapper.reportedFailure();
+			const peerFailure = modeFailure ?? authFailure ?? mapper.reportedFailure();
 			const store = agyStoreFailure(agy, sideband, peerFailure === null ? promptResponse?.stopReason : undefined);
 			const reportedFailure =
 				peerFailure ??
@@ -1211,17 +1219,20 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 					toolCallsDenied: toolSnapshot.toolCallsDenied,
 				},
 			};
-		} catch (err) {
+		} catch (caught) {
+			// agy answers "Authentication required" to any request once its sign-in ends, a turn's prompt included.
+			const err = agy?.authFailure(caught) ?? caught;
 			promptInFlight = false;
 			// A pick made during the termination grace belongs to a dead run: answer parked questions cancelled first.
 			releaseParkedQuestions();
 			const termination = await beginForceTermination();
-			const baseMessage = `ACP delegation failed: ${authFailure ?? errorMessage(err)}`;
+			const baseMessage = `ACP delegation failed: ${modeFailure ?? authFailure ?? errorMessage(err)}`;
 			const message = termination.exited
 				? baseMessage
 				: `${baseMessage}; ACP ${termination.scope} exit was not observed within the force-termination bound`;
 			for (const event of errorEvents(message)) emit(event);
-			const failureCode = aborted ? undefined : delegationFailureCode(err, authFailure !== null);
+			// A mode refusal is PanCode's own stop, not a transport fault of the connection.
+			const failureCode = aborted || modeFailure !== null ? undefined : delegationFailureCode(err, authFailure !== null);
 			const toolSnapshot = mediator.snapshot();
 			return {
 				messages: [],

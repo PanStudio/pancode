@@ -16,7 +16,7 @@ export function colorDepth(env: NodeJS.ProcessEnv = process.env): ColorDepth {
 	const colorTerm = (env.COLORTERM ?? "").toLowerCase();
 	const term = (env.TERM ?? "").toLowerCase();
 	// GNU screen drops 24-bit color unless its own `truecolor` option is on, which an inherited COLORTERM cannot
-	// tell, so under screen only a `-direct` TERM counts (the rule pi-tui 1.8.0 applies). tmux often sets a screen
+	// tell, so under screen only a `-direct` TERM counts (the rule pi-tui 1.9.0 applies). tmux often sets a screen
 	// TERM and does pass truecolor through, so its hint stands.
 	if (term.startsWith("screen") && !env.TMUX) {
 		if (term.endsWith("-direct")) return "truecolor";

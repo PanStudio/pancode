@@ -2,7 +2,7 @@
 	"schemaVersion": 1,
 	"packages": {
 		"@earendil-works/pi-ai": {
-			"version": "1.8.0",
+			"version": "1.9.0",
 			"entryPoints": {
 				".": {
 					"declaration": "dist/index.d.ts",
@@ -17,7 +17,7 @@
 						"Api": "222af379c25b72fbf3c5618c52a6faa4001f1a2a284c5c3eeb119e7a566a7dd9",
 						"ApiKeyAuth": "6440e5e9ba8ba543ce43e9cad4046a8cee1a72caf735262792821b3707defd36",
 						"ApiKeyCredential": "1be07c89621aa7dbd1e8098de79e39308349e34a347c00e114c8759a0630aa0a",
-						"ApiOptionsMap": "bf2a17096c3740fd60a8a5e4fecd5f72c8645dc0e5f48906cf5da29fdf7bc592",
+						"ApiOptionsMap": "31794ee08ac585acd3fa75010f3490154be141505c19821be73484aef9076ea5",
 						"ApiStreamOptions": "e66b6571338d30bc7491a8278e8a02cb9bdc8fce3ccd6d954932e35277b02b20",
 						"appendAssistantMessageDiagnostic": "99400592fca1eecdbbc7fa37aeee2c8b3134a1bc08ba4353e2bd41ac1391eb20",
 						"AssistantImages": "eca857e488047ad29bc59b2fe2ebf93db454431fb0df50e7c506a19deb441fcc",
@@ -35,7 +35,7 @@
 						"AuthResult": "20fd083a6952e94ecbac9d6cf111a10a5e6175a880f3681da5e53457131453aa",
 						"AuthType": "4fa475c0fd309525b2234dc5ca87842ca444a378c885cc38647b12c3a518cbd1",
 						"AzureOpenAIResponsesOptions": "54fa89bb352053f10a925585cebf98dfe60d67ff478d4ada3fbf25fe5fe9c0a5",
-						"BaseModel": "3b060074c0f1002549c2bd10b6d9106e25b4549ab8d566e04c51ff2b05ede250",
+						"BaseModel": "69af63ab578220d8bdfc038833b3307168c9aa1c8accdb217087b2a048863838",
 						"BedrockCompat": "dc86c73f46ee4b19f132406c31da73249d0920a8d284dcb8f826ea2cd231e086",
 						"BedrockOptions": "2b8a52f25dcadb9c6e61713c10104f819c38befec6c91751fb1e45ae14fb396f",
 						"BedrockThinkingDisplay": "f601a34a697f49e809cc2fc49ff9b862eaf709839c3d95e7231ed9ac0c90677a",
@@ -97,7 +97,7 @@
 						"extractDiagnosticError": "4bae550d4bf55f3fb2f0276de1272a404f6f634d925e9ba631a405fe1259a265",
 						"fauxAssistantMessage": "b778e9f61407cfcb70a0b453bdea5a099b4b8b184c3108c0325c3cd5019abd4f",
 						"FauxContentBlock": "ebe7b3525211f99d8582e2b7d49a7e3f2403d2a3b5b1dfac4333ea57ca18e9f4",
-						"FauxModelDefinition": "4a377ec947505e3a4b113341432c62f727739cd82247c1cfb1c6724b955385c4",
+						"FauxModelDefinition": "9e7d619dba30ca642ffd3587ac0997a6fabee2e60ec353227bd3d42fafc978c3",
 						"fauxProvider": "caa5c44f6d6877f8b2709368748204be66e3baa9d6ab5fdc8752958be68d1f04",
 						"FauxProviderHandle": "c0df8a1ff072d116ae773123959380945b3c0d1343740eec08cef5407ee19ba6",
 						"FauxProviderRegistration": "e422c365a789017e35fead9b87bc8dbb431ecf02c712064b41e246362ec4bd99",
@@ -129,6 +129,7 @@
 						"getToolStateChanges": "6d23ba834e3bbbf395532483d129beabb06ddbfb0b1c7cbb0c3186e8527b3b81",
 						"GoogleApiThinkingLevel": "a6bf982e7e18050ca1055a7eb5e12fd894427e140ffb8f09d481e222f9f19a2f",
 						"GoogleCompat": "9550a63d5834632ab8b6bb635019d81df75cd3fbd5e25f6893454112d67f3442",
+						"GoogleInteractionsOptions": "419f49ace27bb5ab62528bacb083f3cea06c661ea2142dc130b0df8d3d7de960",
 						"GoogleOptions": "edcd10b6cff52382c16c864a774f8c7533bd348e707fa420694d83942680f90e",
 						"GoogleVertexOptions": "f64aca75ac6dde0d2be5bfb133934488e1b1d69ad0b82e42818be0d0be0fcb54",
 						"GrammarFormat": "86477f920c5daecf5ffea2a2b4f0f489be3d295f7e3de5a4c3129ea6b29ed93b",
@@ -157,13 +158,13 @@
 						"JsonPath": "80bf621d193a347c4c41ea02421ed597a1936c2a6ff6dbc6eec09eb5df4a0c5b",
 						"JsonRepresentation": "e4220ee32669730efb843a7bc7361baddf4c558c0eb5c080e9b55736f2a8b0c2",
 						"JsonValue": "edd31d4e820d892166015342103ccb9f17e8b8c1c84b3409c7216f637b11e6f0",
-						"KnownApi": "ff1355bad6f962dc6428a68258e20069e89530f718d449bc44eae47645914c05",
+						"KnownApi": "c644a6c2f2b57916dc266ebeb5912c5730a430a44544ded20376b6048b2c9101",
 						"KnownClassifierApi": "638c1cbe5c24a639462e53d4cd412368fa21462ee22d9ca20fddf6e599e5f05d",
 						"KnownImageApi": "a2b84a9d571961a4b1dc4ea01aed9aa0028951b511f7c45bb91e6870db2ac23a",
-						"KnownProvider": "2fb8ed6445545fde52493585ea188d949199d88c65d180200417ee7ef3f52e68",
+						"KnownProvider": "7fdd4d2a2c0a25f39c39cae78f35538c551d9c04ec115600faf606923e222922",
 						"lazyApi": "fe2f2789f902e1916f66c9d5256ab7c1c091e960abab5d764fd58f348f743273",
 						"LazyApiCapabilities": "a8e18d5b9973ddacf0b5bc4460c824234893d108da9c4f074957f8074f5238d3",
-						"lazyOAuth": "f77062a2e38bfbdb11bf2838bbda7686aa6ce8b16e140b4aade7bd15c85f8d5c",
+						"lazyOAuth": "ba677d55b68b36c702d3ecb958dae6cc0c8ad739bc919daa4b3e604bb5eb7266",
 						"lazyStream": "4cc2c267b76c35e9006cae7c6a4ac8abc9d1ec3232c5512a434fbbc5a68d83be",
 						"LazyStreamObserver": "9cadc47434c7f165b38dbd8979e05173da76b8b8c975d58b0e780e9ac339e3f7",
 						"LoginOptions": "3e9787f59ff672dc85ef9fb5ae4b1ad0b34c689ca4dae32bfdc7731b2d04b40c",
@@ -205,7 +206,7 @@
 						"NestedToolCallRecord": "e3c19a4d809fbfe2acbd465faf4c02537cde67630c23d83776610e2bed8e3db8",
 						"NestedToolCalls": "e5cb292bb18460d9981ac7448945cd8425a448090a346dcdfabd6bc4a87f9c3b",
 						"normalizeContext": "16c6556a5c69b91573c9ae09edb79c4e0bc6af4d1d2bd5837e56efc775e51e88",
-						"OAuthAuth": "75946bcbb81447cff03a050451fc9b4ee6368747129a6f46b21e2c7019285f55",
+						"OAuthAuth": "2a77b935ea7bb03ad86616df4460f83e44f5aef67af4e07fde330d5d890bca4d",
 						"OAuthAuthInfo": "a09f8b5d2ef74fdb98246af3e2a8fd963ff3d49985f84d8a8b13f510ed864a14",
 						"OAuthCredential": "199a28816894719eef2d3cfa1909cd57a4f3940275ca24e724833ff16e288deb",
 						"OAuthCredentials": "a298587cb191e2c788cce8787e21f6d7b2aedb60da35dc8df339c4e8e45c2677",
@@ -224,7 +225,7 @@
 						"parseJsonWithRepair": "3859ef41e7d411212d89bafefb5ad040ae63cf24c5396538b1245eb298d202d4",
 						"parseStreamingJson": "5cd6b04d1f39ef3630dd666b2c72da49cb9e547a98e320249fdc3161563fb038",
 						"parseToolCallArguments": "b6add41c8d4c8aa8cdfb6550a3ff50e72b7e182822aa7f9d9292c8d91bcbd90b",
-						"PI_AI_VERSION": "d415bc6fa0639848fea74135b04dc11e745becb764ca3b3c178127fb68537cea",
+						"PI_AI_VERSION": "26854b282423250ffae7608ca3556be4f3a368571f5d660258ebe166f8054f8e",
 						"PI_ATTRIBUTION": "97b684f2145f8abe3ca9c8776bd8d5c379ed91e7e1f2aa439c0b9187678c04ab",
 						"PiDecisionOptions": "7b7c9386cc0782dafc483adc5a30f1c98d895a9493be8cb559df40ae0a0da7b2",
 						"PiDecisionRequest": "7d2cdaa3910795573b79f15411ab4bc3b0e23d854c77669d676b5b509fcc324a",
@@ -416,7 +417,7 @@
 						"createFauxCore": "0f43c36730bba4b75eb756457749a17fbc0d3d630bf3fe07bc750142391a2bb9",
 						"fauxAssistantMessage": "b778e9f61407cfcb70a0b453bdea5a099b4b8b184c3108c0325c3cd5019abd4f",
 						"FauxContentBlock": "ebe7b3525211f99d8582e2b7d49a7e3f2403d2a3b5b1dfac4333ea57ca18e9f4",
-						"FauxModelDefinition": "4a377ec947505e3a4b113341432c62f727739cd82247c1cfb1c6724b955385c4",
+						"FauxModelDefinition": "9e7d619dba30ca642ffd3587ac0997a6fabee2e60ec353227bd3d42fafc978c3",
 						"fauxProvider": "caa5c44f6d6877f8b2709368748204be66e3baa9d6ab5fdc8752958be68d1f04",
 						"FauxProviderHandle": "c0df8a1ff072d116ae773123959380945b3c0d1343740eec08cef5407ee19ba6",
 						"FauxProviderRegistration": "e422c365a789017e35fead9b87bc8dbb431ecf02c712064b41e246362ec4bd99",
@@ -495,7 +496,7 @@
 			}
 		},
 		"@earendil-works/pi-tui": {
-			"version": "1.8.0",
+			"version": "1.9.0",
 			"entryPoints": {
 				".": {
 					"declaration": "dist/index.d.ts",
@@ -537,7 +538,7 @@
 						"formatProgramResume": "b74fff74989d456df8efa6ec77d1141913cb01182c602114a635b97357a33db7",
 						"formatProgramResumeClear": "82dcabe1100e3959d3d1d9f09bfe87e2a876f450bbc3dc36f0855715403a8973",
 						"formatProgramStatus": "5ae8a3cf5432edf67bfe597bf18300217f3153be8fa8384846c2d114062dd7f5",
-						"fuzzyFilter": "1a78d0dc2b2406090bb70bd50bd441412c9ae91c6c252bee32f5ccbf081f4ad5",
+						"fuzzyFilter": "96ad20a029a94b51833480feae31c12bccd9848d43e6e01441f54c1f68c6e55b",
 						"fuzzyMatch": "b54f2fb848b6d8a864137fed36849231bfe5fa16ad54b038b53f9a941f7b448a",
 						"FuzzyMatch": "606fcc80191f84e7c93fd9d4a85247a85f28eebc59231ed86d948bfabf662fed",
 						"getCapabilities": "70533a05a640932430c13cb65c14199bc7d575e58bcfced1bac63bf078d603fd",
@@ -586,7 +587,7 @@
 						"Markdown": "895cd14e3a23b5f2edab9288562fe7b0697f6a036afbe0505b98b155729b5896",
 						"MarkdownOptions": "02b117266a934d42aa5291911c0d42b09e1fd5f7ed07e2bdfd433b9c6156d157",
 						"MarkdownTheme": "b8ad2935f1f349d655c52d3b5466dd9b009685851337d430094a25c527d9163a",
-						"Marked": "04dc30c6b356d60def8fa32f08e78d43ddcc3fa9b7c3dabef98be16f46aa3354",
+						"Marked": "a3b73edba4702c8b7dc60e6c20f414ceb5c93eef73cbb5d277d712068270c257",
 						"matchesKey": "9d8f9863dc76fe4ae9bd7553368062c7498729314a9745c93aed6f236e824c2d",
 						"mixColors": "762fc3831be11974ed9139f2039d005f3e9b5ea12bff22fdf2316727a8bf7d8d",
 						"MouseRegion": "a3bdb1c4ccd51a539cfa3b881948e1464efad219217111acb30f32383c2d2c47",
@@ -662,7 +663,7 @@
 						"TextAttributes": "cb7511d1992dbe64696341bcb5a5b7b6aae473508f9ad0f6635ff45693a6125c",
 						"TextStyle": "4ee056edcec60b7045edc0e0475b74772d83ef51176374207bf357530749646c",
 						"Token": "68f9a98868155e76b5144b20b06983b45b675c12aa6e20a860abd5a7729b2341",
-						"Tokens": "c395a842c89256c54b7c09619d92b77e726caa4f3940e735ba29439cbb873148",
+						"Tokens": "e4f4f5741248df8c286338d9e069b9c460bcf43845c9a5fae73fc8153901351c",
 						"TruncatedText": "b1461f7fca0686d9b490230804ebb8a08594c4177e4bf5ecef851cc63d3972ce",
 						"truncateToWidth": "6f3d41ce186e453a785b02a66f4305a013c8f9bc4e0d58d7f8a29001998352f4",
 						"TUI": "6ad575be3ec3bae4a8a0e7d42d298bc509c29ad40c979d404b228f9ec38113a9",
@@ -741,6 +742,12 @@
 						"wordWrapLine": "9e6d425492ce406ff01c1ec73c98aaafd2a1dd5302074f9868453faf68bbd86a"
 					}
 				},
+				"./dist/components/h-stack.js": {
+					"declaration": "dist/components/h-stack.d.ts",
+					"exports": {
+						"HStack": "cda64f9a34926f12d888a7d2623a9f16fef485e782c4d56738bd44f1e94a4801"
+					}
+				},
 				"./dist/components/image.js": {
 					"declaration": "dist/components/image.d.ts",
 					"exports": {
@@ -755,7 +762,7 @@
 					"declaration": "dist/components/input.d.ts",
 					"exports": {
 						"Input": "f1e10289811ad3a3892289224918153575414aa9643a17e799ba5ca277583a3c",
-						"InputOptions": "ecc69a246fc489eb5c87be169c201f71f6934a8242a6508cf4688dad6d27455a"
+						"InputOptions": "948b9585165ae1178432a465e6492178bf3e7935eecba21e695fa872a00320ce"
 					}
 				},
 				"./dist/components/markdown.js": {
@@ -765,6 +772,13 @@
 						"Markdown": "895cd14e3a23b5f2edab9288562fe7b0697f6a036afbe0505b98b155729b5896",
 						"MarkdownOptions": "02b117266a934d42aa5291911c0d42b09e1fd5f7ed07e2bdfd433b9c6156d157",
 						"MarkdownTheme": "b8ad2935f1f349d655c52d3b5466dd9b009685851337d430094a25c527d9163a"
+					}
+				},
+				"./dist/components/mouse-region.js": {
+					"declaration": "dist/components/mouse-region.d.ts",
+					"exports": {
+						"MouseRegion": "a3bdb1c4ccd51a539cfa3b881948e1464efad219217111acb30f32383c2d2c47",
+						"MouseRegionHandler": "3e4d18fa6c63ed37ef0224a8ed6919bb0468c691065457b93f3e2a830ab2d8d0"
 					}
 				},
 				"./dist/components/scroll-view.js": {
@@ -805,7 +819,7 @@
 				"./dist/fuzzy.js": {
 					"declaration": "dist/fuzzy.d.ts",
 					"exports": {
-						"fuzzyFilter": "1a78d0dc2b2406090bb70bd50bd441412c9ae91c6c252bee32f5ccbf081f4ad5",
+						"fuzzyFilter": "96ad20a029a94b51833480feae31c12bccd9848d43e6e01441f54c1f68c6e55b",
 						"fuzzyMatch": "b54f2fb848b6d8a864137fed36849231bfe5fa16ad54b038b53f9a941f7b448a",
 						"FuzzyMatch": "606fcc80191f84e7c93fd9d4a85247a85f28eebc59231ed86d948bfabf662fed"
 					}

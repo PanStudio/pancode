@@ -79,6 +79,8 @@ interface AcpDelegationLifecycleStage {
 	/** ACP delegation bypasses the worker prompt compiler entirely, so this is always false. */
 	operatorProfileApplied: boolean;
 	autonomy: AutonomyLevel;
+	/** The run may change no user file: the request or its recipe says so, and the mediator denies every write and command. */
+	readOnly: boolean;
 }
 
 interface AcpDelegationLifecycleScope {
@@ -235,14 +237,8 @@ export function resolveAcpDelegationLifecycle(
 		);
 	}
 	const spec = req.agentId ? agents.getSpec(req.agentId) : null;
-	if (req.agentId) {
-		if (spec && (spec.audience === "shadow" || spec.audience === "internal")) {
-			throw new Error(`dispatch: shadow or internal agent '${req.agentId}' cannot run on external ACP agent '${agentId}'`);
-		}
-		// A summary allowance on a recipe with no summary field fails here,
-		// before the external agent is started.
-		dispatchResultContract(req, spec);
-	}
+	// A summary allowance on a recipe with no summary field fails here, before the external agent is started.
+	if (req.agentId) dispatchResultContract(req, spec);
 	assertWorkerContextRequest(req, false);
 	if (req.storeTags !== undefined && req.storeTags.length > 0) {
 		throw new Error(
@@ -258,9 +254,14 @@ export function resolveAcpDelegationLifecycle(
 		);
 	}
 	const antigravity = isAntigravityAcp(configured);
-	// agy serves recipes that edit the workspace. Verification needs PanCode's verify receipts, artifact-write its artifact
-	// tool and orchestration its dispatch tools, none of which reach agy's own loop. Read-only is refused below for
-	// every peer.
+	// A shadow or internal recipe is PanCode's own helper and stays off external agents, except a read-only shadow
+	// recipe on agy, which the read-only gate below admits only where PanCode denies agy's writes and commands.
+	const readOnlyShadow = spec?.audience === "shadow" && spec.capabilityClass === "read-only";
+	if ((spec?.audience === "shadow" || spec?.audience === "internal") && !(antigravity && readOnlyShadow)) {
+		throw new Error(`dispatch: shadow or internal agent '${req.agentId}' cannot run on external ACP agent '${agentId}'`);
+	}
+	// agy serves recipes that edit the workspace or only read it. Verification needs PanCode's verify receipts,
+	// artifact-write its artifact tool and orchestration its dispatch tools, none of which reach agy's own loop.
 	if (
 		antigravity &&
 		req.agentId !== agentId &&
@@ -269,16 +270,22 @@ export function resolveAcpDelegationLifecycle(
 		spec.capabilityClass !== "read-only"
 	) {
 		throw new Error(
-			`dispatch: '${req.agentId}' is a ${spec.capabilityClass} recipe and cannot run on Antigravity '${agentId}', which serves workspace-edit recipes only: agy runs its own tools, so the PanCode tools a ${spec.capabilityClass} run relies on never reach it; pin '${req.agentId}' to a native preset slot`,
+			`dispatch: '${req.agentId}' is a ${spec.capabilityClass} recipe and cannot run on Antigravity '${agentId}', which serves workspace-edit and read-only recipes only: agy runs its own tools, so the PanCode tools a ${spec.capabilityClass} run relies on never reach it; pin '${req.agentId}' to a native preset slot`,
 		);
 	}
 	if (antigravity) assertOwnerBoundAntigravity(configured, req.cwd ?? process.cwd());
 	const toolGovernance = configured.toolGovernance ?? "pancode-policy";
-	// A peer asks only about the calls it chooses to, under every governance,
-	// so no ACP peer can keep a read-only run from changing user files.
-	if (req.readOnly === true || spec?.capabilityClass === "read-only") {
+	const readOnly = req.readOnly === true || spec?.capabilityClass === "read-only";
+	// A peer asks only about the calls it chooses to, so read-only work goes to the one peer seen to ask before every
+	// write and command: agy in its default mode (ten turns on agy 1.5.19: file write, edit, delete, shell command,
+	// script, write outside the project, background command, subagent write, git commit, git status). The mediator
+	// denies each of those under readOnly. agy's reads and its subagent start run unasked. agent-managed leaves agy in
+	// its own mode and approves what it asks, so nothing is enforced there.
+	if (readOnly && !(antigravity && toolGovernance !== "agent-managed")) {
 		throw new Error(
-			`dispatch: ACP delegation agent '${agentId}' cannot run read-only work: a peer's permission requests cover only the calls it chooses to ask about, so PanCode cannot keep it from changing user files; choose a native, claude-sdk or codex-cli connection`,
+			antigravity
+				? `dispatch: Antigravity '${agentId}' cannot run read-only work under toolGovernance='agent-managed': agy approves its own calls there, so PanCode cannot deny its writes and commands; choose pancode-policy or deny-all governance`
+				: `dispatch: ACP delegation agent '${agentId}' cannot run read-only work: a peer's permission requests cover only the calls it chooses to ask about, so PanCode cannot keep it from changing user files; choose a native, claude-sdk, codex-cli or Antigravity connection`,
 		);
 	}
 	// Operator decision Q6: agent-managed governance approves every call the
@@ -329,6 +336,7 @@ export function resolveAcpDelegationLifecycle(
 		cwd,
 		projectContextTier: tier,
 		autonomy,
+		...(readOnly ? { readOnly: true } : {}),
 		projectPrompt,
 		...(peerHandbook !== undefined ? { peerHandbook } : {}),
 		projectReadTools: null,
@@ -369,5 +377,6 @@ export function resolveAcpDelegationLifecycle(
 		rulesApplied: [],
 		operatorProfileApplied: false,
 		autonomy,
+		readOnly,
 	};
 }

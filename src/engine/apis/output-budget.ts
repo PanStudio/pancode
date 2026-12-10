@@ -41,7 +41,7 @@ const CONTEXT_BUDGET_SAFETY_TOKENS =
 
 /**
  * The most Pi's clamp sends once a request is near full. Pi keeps a margin of 15% of the input while that still
- * leaves its minimum output, and past that point sends at most that minimum (32,768 in Pi 1.5.2..1.8.0), whatever the
+ * leaves its minimum output, and past that point sends at most that minimum (32,768 in Pi 1.5.2..1.9.0), whatever the
  * window. Probe: Pi's clamp on a 1M window at an input of 900K, where the ratio room is negative and the fixed room
  * is not, so the result is that minimum and a Pi change moves it. A usable-output floor above it would admit a
  * request that the wire then refuses (o1 R04: gpt-6-luna's 272K window put the floor at 34,000).

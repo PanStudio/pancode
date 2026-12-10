@@ -344,16 +344,21 @@ model picker lists it live (one `agy` launch, which unpacks about 1 GB, with no
 prompt sent) and caches it for 24 hours. `pancode doctor` reports the cached
 list and the profile check without starting `agy`.
 
-The connection serves fleet workers whose recipes edit the workspace: `coder`,
-`tester`, `documenter`, `wiki-writer`, `wiki-repair`, `git-master` and authored
-recipes of class `workspace-edit`. Route them through a preset: set a worker slot
+The connection serves fleet workers whose recipes edit the workspace or only
+read it: `coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair`,
+`git-master`, the read-only shadow recipes `scout`, `beta-scout`, `oracle`,
+`researcher`, `provenance` and `world-knowledge`, and authored recipes of class
+`workspace-edit` or `read-only`. A read-only run needs `pancode-policy` or
+`deny-all` governance: `agy` stays in its default mode, where it asks before
+each write and command, PanCode denies every one, and the run is stopped at once
+if `agy` reports another mode. Route them through a preset: set a worker slot
 of the active preset to the Antigravity connection and pin those agents to that
 slot in the preset's `agents` map. The role map in `pancode configure` leaves
 this connection's role unassigned and says so, rather than move agents onto it. Panos chat,
-memory and compaction need PanCode's own loop, and shadow, read-only,
-verification and artifact-write recipes need guarantees or tools that never
-reach `agy`'s loop, so each is refused before `agy` starts with a message naming
-a native route. The connection cannot be the fleet default, which would take
+memory and compaction need PanCode's own loop, and verification, artifact-write
+and internal recipes, and shadow recipes that write, need guarantees or tools
+that never reach `agy`'s loop, so each is refused before `agy` starts with a
+message naming a native route. The connection cannot be the fleet default, which would take
 every unrouted agent, because `agy` runs on this machine under its owner's
 sign-in. An agent that the `antigravity` entry's `roles` lists while the active
 preset pins it to a slot is refused naming both bindings. `/run antigravity <task>` needs the

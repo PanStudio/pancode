@@ -159,6 +159,18 @@ function refusedEngineStream(model: Model<Api>, message: string): AssistantMessa
 	return stream;
 }
 
+/**
+ * PanCode's identity on a request, and no `fetch` on Pi's Bedrock adapter. The AWS SDK sends through its own request
+ * handler, so Pi 1.9.0 ends a Bedrock stream that carries a custom fetch (1.8.0 ignored it), and PanCode's call
+ * tracking wraps fetch on every call. A runtime plugin's Bedrock model reaches that adapter through the compat bridge.
+ */
+function dispatchOptions<T extends StreamOptions | SimpleStreamOptions>(model: Model<Api>, options: T | undefined): T {
+	const identified = withPancodeIdentity(options);
+	if (model.api !== "bedrock-converse-stream" || identified.fetch === undefined) return identified;
+	const { fetch: _unusable, ...rest } = identified;
+	return rest as T;
+}
+
 function dispatchEngineStream(
 	model: Model<Api>,
 	context: Context,
@@ -168,7 +180,7 @@ function dispatchEngineStream(
 	registerEngineBuiltins();
 	const budget = withResponsesOutputBudget(model, context, requested);
 	if (budget.refusal !== null) return refusedEngineStream(model, budget.refusal);
-	const options = withPancodeIdentity(budget.options);
+	const options = dispatchOptions(model, budget.options);
 	if (compatUniverse) return compatUniverse.stream(model, context, options);
 	return resolved(model.api).stream(model, normalizeContext(context), withEnvApiKey(model, options));
 }
@@ -182,7 +194,7 @@ function dispatchEngineStreamSimple(
 	registerEngineBuiltins();
 	const budget = withResponsesOutputBudget(model, context, requested);
 	if (budget.refusal !== null) return refusedEngineStream(model, budget.refusal);
-	const options = withPancodeIdentity(budget.options);
+	const options = dispatchOptions(model, budget.options);
 	if (compatUniverse) return compatUniverse.streamSimple(model, context, options);
 	return resolved(model.api).streamSimple(model, normalizeContext(context), withEnvApiKey(model, options));
 }
