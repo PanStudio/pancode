@@ -1228,7 +1228,9 @@ When executing tasks headlessly using `pancode run`, interactive permission prom
 ## 8. What the npm Package Ships
 
 The published package, `@panstudio/pancode`, is also the package inside every
-bundle. It carries PanCode's own TypeScript source and code map so
+bundle. Its model and terminal engine builds on `@earendil-works/pi-ai` and
+`@earendil-works/pi-tui` `1.9.0` ([Pi library boundary](../architecture/pi-boundary.md)).
+It also carries PanCode's own TypeScript source and code map so
 that it can answer questions about itself, but in compressed form:
 
 - **Packed source.** Every `.ts` file under `src/`, except the extension scaffold
