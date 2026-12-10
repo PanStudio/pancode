@@ -725,7 +725,7 @@ describe("settings export", () => {
 				},
 			],
 			funding: { lab: { scheme: "declared", payer: "sponsor" } },
-			routes: { main: "gw/corp-private-model:high", use: "fast" },
+			routes: { main: "gw/corp-private-model:high", embed: "gw/embed-v1", decide: "gw", use: "fast" },
 			routeSets: {
 				fast: { agents: { to: "gw/corp-private-model:low", host: "gpu1" }, coder: "gw/corp-private-model:low" },
 			},
@@ -761,15 +761,13 @@ describe("settings export", () => {
 				memory: { enabled: true },
 				semantic: {
 					enabled: false,
-					connection: "gw",
-					model: "embed-v1",
 					assetIdentity: "sha256:asset-stamp-999",
 					projectorIdentity: "projector-v3",
 					canaryFingerprint: "canary-fp-777",
 					inboxes: [{ id: "docs", root: "/home/alice/docs", scope: "global", project: null }],
 				},
 			},
-			systemOne: { use: "gw", engines: { local: { kind: "llm", connection: "gw" } } },
+			systemOne: { engines: { local: { kind: "llm", connection: "gw" } } },
 			safety: {
 				sandbox: "required",
 				scratchRoots: ["/var/tmp/alice-scratch"],
