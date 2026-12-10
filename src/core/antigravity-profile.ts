@@ -9,6 +9,7 @@ import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { DelegationAgentConfig } from "./defaults.js";
+import { shellJoin } from "./shell-quote.js";
 
 const PATH_FLAGS = new Set(["--gemini-dir", "--gemini_dir", "--app-data-dir", "--app_data_dir"]);
 const GEMINI_DIR_FLAGS = new Set(["--gemini-dir", "--gemini_dir"]);
@@ -112,6 +113,9 @@ function entryHome(agent: DelegationAgentConfig): string | undefined {
 	return reference === null ? value : process.env[reference[1] ?? ""];
 }
 
+/** The file agy writes when a Google sign-in completes, in the profile's app-data dir. */
+const SIGN_IN_FILE = "antigravity-oauth-token";
+
 /** Sign-in files agy keeps in `<gemini-dir>` and in its app-data dir; only their metadata is ever read. */
 const GEMINI_DIR_AUTH_MARKERS = [
 	"oauth_creds.json",
@@ -120,7 +124,7 @@ const GEMINI_DIR_AUTH_MARKERS = [
 	"mcp_oauth_tokens.json",
 ];
 const PROFILE_AUTH_MARKERS = [
-	"antigravity-oauth-token",
+	SIGN_IN_FILE,
 	"oauth_creds.json",
 	"google_accounts.json",
 	"auth.json",
@@ -129,6 +133,34 @@ const PROFILE_AUTH_MARKERS = [
 	"user_settings.pb",
 	"mcp_oauth_tokens.json",
 ];
+
+/**
+ * The command that signs a launch's profile in, for the operator to run once in a terminal: the launch's own profile
+ * flags (`~` already expanded by `antigravityProfile`), then `--login`.
+ */
+export function antigravityLoginCommand(command: string, launchArgs: ReadonlyArray<string>): string {
+	const profile: string[] = [];
+	for (let index = 0; index < launchArgs.length; index++) {
+		const arg = launchArgs[index] ?? "";
+		if (!PATH_FLAGS.has(arg.split("=", 1)[0] ?? "")) continue;
+		if (arg.includes("=")) profile.push(arg);
+		else if (index + 1 < launchArgs.length) profile.push(arg, launchArgs[++index] ?? "");
+	}
+	return shellJoin([command, "acp", ...profile, "--login"]);
+}
+
+/** A launch's sign-in as doctor reports it without starting agy: whether its file is there, and the command that makes it. */
+export function antigravitySignIn(
+	agent: DelegationAgentConfig,
+	cwd: string,
+): { present: boolean; loginCommand: string } {
+	const launchCwd = agent.cwd === undefined ? cwd : path.resolve(cwd, agent.cwd);
+	const { args, profileDir } = antigravityProfile(agent, entryHome(agent), launchCwd);
+	return {
+		present: statSync(path.join(profileDir, SIGN_IN_FILE), { throwIfNoEntry: false })?.isFile() === true,
+		loginCommand: antigravityLoginCommand(agent.command, args),
+	};
+}
 
 const POOLED = "an Antigravity login serves only the person it belongs to (Antigravity terms section 6(c))";
 
