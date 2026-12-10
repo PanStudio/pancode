@@ -76,6 +76,8 @@ export interface InteractiveInputRuntimeDeps {
 	extraLeaderTargets?: () => ReadonlyArray<{ key: string; label: string; run: () => void }>;
 	/** A global key an installed extension holds; true when it took the press. */
 	extensionKey?: (data: string) => boolean;
+	/** A key release (kitty protocol only). */
+	keyReleased?: (data: string) => void;
 	actions: {
 		suspendProcess?(): void;
 		canExit(): boolean;
@@ -119,6 +121,8 @@ export interface InteractiveInputRuntimeDeps {
 		hasApprovalCommand?(): boolean;
 		/** Copy the latest structured approval command to the system clipboard (write-only). */
 		copyCommand?(): void;
+		/** Start or stop dictation into the draft. */
+		dictate?(): void;
 	};
 	overlay: {
 		getState(): OverlayState;
@@ -484,6 +488,7 @@ function buildKeyActionDeps(
 		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
 		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
 		...(deps.actions.copyCommand ? { copyCommand: deps.actions.copyCommand } : {}),
+		...(deps.actions.dictate ? { dictate: deps.actions.dictate } : {}),
 		clearDraft: () => {
 			if (deps.editor.getText().length === 0) return false;
 			// The editor's setText keeps an undo snapshot, pasted blocks included, so undo restores the draft whole.
@@ -739,6 +744,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 	const removeReload = deps.keybindings.onReload?.(() => leaderKeys.reset());
 	controller = createApplicationController({
 		...(deps.extensionKey ? { extensionKey: deps.extensionKey } : {}),
+		...(deps.keyReleased ? { keyReleased: deps.keyReleased } : {}),
 		canSwitchPanel,
 		allowOverlayPointer: chromePointer.allowOverlay,
 		routeComposerKey: (data) => {

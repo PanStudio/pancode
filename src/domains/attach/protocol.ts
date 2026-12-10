@@ -130,13 +130,8 @@ export interface AttachQuestionOption {
 	description?: string;
 }
 
-/**
- * One open `ask_user` question as it may leave the host process: a stable
- * request id, the question text, offered options (when any) and whether free
- * text is allowed.
- */
-export interface AttachQuestionView {
-	requestId: string;
+/** One question inside an open `ask_user` round. */
+export interface AttachQuestionItem {
 	question: string;
 	header?: string;
 	options?: ReadonlyArray<AttachQuestionOption>;
@@ -144,9 +139,18 @@ export interface AttachQuestionView {
 	multiSelect?: boolean;
 }
 
-/** Answer payload carried by a v2 `reply` command; at least one field is present. */
-export interface AttachQuestionReply {
-	choice?: string;
+/**
+ * An open `ask_user` round as it may leave the host process: one stable request
+ * id and the questions the round asks.
+ */
+export interface AttachQuestionView {
+	requestId: string;
+	questions: ReadonlyArray<AttachQuestionItem>;
+}
+
+/** One question's answer inside a v2 `reply` command; maps 1:1 onto AskUserAnswer.options and value. */
+export interface AttachQuestionAnswer {
+	options?: ReadonlyArray<string>;
 	text?: string;
 }
 
@@ -242,7 +246,7 @@ export type AttachCommand =
 	| { type: "hello"; role: AttachRole; label?: string }
 	| { type: "approve"; requestId: string }
 	| { type: "deny"; requestId: string }
-	| ({ type: "reply"; requestId: string } & AttachQuestionReply)
+	| { type: "reply"; requestId: string; answers: ReadonlyArray<AttachQuestionAnswer> }
 	| { type: "say"; text: string }
 	| { type: "ask"; question: string }
 	| { type: "interrupt" }
@@ -323,23 +327,39 @@ function parseCommand(
 			return { ok: true, value: { type: value.type, requestId: value.requestId } };
 		}
 		case "reply": {
-			if (!onlyKeys(value, ["requestId", "choice", "text"])) return malformed("unknown field");
+			if (!onlyKeys(value, ["requestId", "answers"])) return malformed("unknown field");
 			if (typeof value.requestId !== "string" || !REQUEST_ID.test(value.requestId))
-				return malformed("requestId names one pending question");
-			if (value.choice !== undefined && (typeof value.choice !== "string" || !validSayText(value.choice)))
-				return malformed(`choice is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
-			if (value.text !== undefined && (typeof value.text !== "string" || !validSayText(value.text)))
-				return malformed(`text is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
-			if (value.choice === undefined && value.text === undefined) return malformed("reply needs choice or text");
-			return {
-				ok: true,
-				value: {
-					type: "reply",
-					requestId: value.requestId,
-					...(value.choice !== undefined ? { choice: value.choice } : {}),
-					...(value.text !== undefined ? { text: value.text } : {}),
-				},
-			};
+				return malformed("requestId names one pending question round");
+			if (!Array.isArray(value.answers) || value.answers.length === 0 || value.answers.length > 16)
+				return malformed("answers is a non-empty array");
+			const answers: AttachQuestionAnswer[] = [];
+			for (const entry of value.answers) {
+				if (!isRecord(entry)) return malformed("each answer is an object");
+				if (!Object.keys(entry).every((key) => key === "options" || key === "text"))
+					return malformed("unknown answer field");
+				let options: string[] | undefined;
+				if (entry.options !== undefined) {
+					if (
+						!Array.isArray(entry.options) ||
+						entry.options.length === 0 ||
+						!entry.options.every((label) => typeof label === "string" && validSayText(label))
+					)
+						return malformed(`options is a non-empty array of plain text labels of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
+					options = entry.options;
+				}
+				let text: string | undefined;
+				if (entry.text !== undefined) {
+					if (typeof entry.text !== "string" || !validSayText(entry.text))
+						return malformed(`text is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
+					text = entry.text;
+				}
+				if (options === undefined && text === undefined) return malformed("each answer needs options or text");
+				answers.push({
+					...(options !== undefined ? { options } : {}),
+					...(text !== undefined ? { text } : {}),
+				});
+			}
+			return { ok: true, value: { type: "reply", requestId: value.requestId, answers } };
 		}
 		case "say": {
 			if (!onlyKeys(value, ["text"])) return malformed("unknown field");
@@ -357,11 +377,9 @@ function parseCommand(
 		}
 		case "interrupt":
 		case "brief":
-			if (!onlyKeys(value, [])) return malformed("unknown field");
-			return { ok: true, value: { type: value.type } };
 		case "bye":
 			if (!onlyKeys(value, [])) return malformed("unknown field");
-			return { ok: true, value: { type: "bye" } };
+			return { ok: true, value: { type: value.type } };
 		default:
 			return fail("unknown-type", "commands are hello, approve, deny, reply, say, ask, interrupt, brief and bye");
 	}
@@ -476,13 +494,48 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			if (
 				!isRecord(value.request) ||
 				typeof value.request.requestId !== "string" ||
-				typeof value.request.question !== "string" ||
-				typeof value.request.allowFreeText !== "boolean"
+				!Array.isArray(value.request.questions) ||
+				value.request.questions.length === 0 ||
+				!value.request.questions.every(
+					(item) =>
+						isRecord(item) &&
+						typeof item.question === "string" &&
+						typeof item.allowFreeText === "boolean" &&
+						(item.header === undefined || typeof item.header === "string") &&
+						(item.multiSelect === undefined || typeof item.multiSelect === "boolean") &&
+						(item.options === undefined ||
+							(Array.isArray(item.options) &&
+								item.options.every(
+									(option) =>
+										isRecord(option) &&
+										typeof option.label === "string" &&
+										(option.description === undefined || typeof option.description === "string"),
+								))),
+				)
 			)
 				return null;
 			break;
 		case "question.closed":
-			if (typeof value.requestId !== "string") return null;
+			if (
+				typeof value.requestId !== "string" ||
+				(value.status !== "answered" && value.status !== "cancelled" && value.status !== "expired") ||
+				(value.answeredBy !== undefined && typeof value.answeredBy !== "string")
+			)
+				return null;
+			break;
+		case "brief":
+			if (typeof value.text !== "string") return null;
+			break;
+		case "answer":
+			if (
+				value.status === "answered" || value.status === "aborted"
+					? typeof value.text !== "string"
+					: (value.status !== "refused" && value.status !== "failed") || typeof value.reason !== "string"
+			)
+				return null;
+			break;
+		case "event":
+			if (typeof value.kind !== "string" || !isRecord(value.payload)) return null;
 			break;
 	}
 	return value as unknown as AttachServerEvent;

@@ -72,6 +72,8 @@ export interface ApplicationScope {
 	 * APPLICATION_DOUBLE_TAP_MS (3 s) window. Owned here for the same reason as the leader flag above.
 	 */
 	shutdownArmed: string | false;
+	/** The live microphone line while dictation records or transcribes, else null. */
+	dictationStatus?: string | null;
 	updateTimer: ReturnType<typeof setTimeout> | undefined;
 	updateMonitor: ReturnType<typeof import("../update-monitor.js").startUpdateMonitor> | undefined;
 	upgradeFlow: ReturnType<typeof import("../interactive-upgrade.js").createInteractiveUpgradeFlow> | undefined;

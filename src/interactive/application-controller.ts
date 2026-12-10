@@ -23,6 +23,7 @@ export const CLOSED_ACTION_ORDER = [
 	"pancode.notifications.dismiss",
 	"pancode.editor.external",
 	"pancode.editor.clear",
+	"pancode.dictation.toggle",
 	"pancode.command.copy",
 	"pancode.message.interrupt",
 	"pancode.message.dequeue",
@@ -37,6 +38,8 @@ export const CLOSED_ACTION_ORDER = [
 export const SURFACE_ACTION_ORDER = [
 	"pancode.suspend",
 	"pancode.output.cycle",
+	// A live microphone must stop from wherever the keyboard is.
+	"pancode.dictation.toggle",
 ] as const satisfies ReadonlyArray<PancodeKeybinding>;
 
 /** Direct panel switches: work from Chat and from any mounted internal panel, never over blocking modals. */
@@ -132,6 +135,8 @@ export interface ApplicationControllerDeps {
 	routeComposerKey?: (data: string) => boolean;
 	/** A global key an installed extension holds; true when it took the press. */
 	extensionKey?: (data: string) => boolean;
+	/** A key release (kitty protocol only); dictation's hold ends on it. */
+	keyReleased?: (data: string) => void;
 	hasQueuedMessages?: () => boolean;
 	explainProtectedExit?: () => void;
 	/** An Esc was absorbed because it followed one that closed a surface; the run is still going. */
@@ -470,7 +475,10 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		return result;
 	};
 	const routeInput = (data: string): ApplicationInputResult => {
-		if (isKeyRelease(data)) return { consume: true };
+		if (isKeyRelease(data)) {
+			deps.keyReleased?.(data);
+			return { consume: true };
+		}
 		// Pointer and focus reports are not keys: they must not disarm the exit,
 		// close a glance or reach a key owner. Both go on to pi-tui's viewport
 		// handler, which also drives the search box's buttons and a selection

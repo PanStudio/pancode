@@ -17,6 +17,7 @@ import {
 	type AttachCommand,
 	type AttachRole,
 	type AttachServerEvent,
+	attachRoleAllows,
 	looksLikeSlashCommand,
 } from "./protocol.js";
 
@@ -128,7 +129,9 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 				`! approval ${event.requestId} ${event.status}${event.decidedBy !== undefined ? ` by ${event.decidedBy}` : ""}`,
 			];
 		case "question.open":
-			return [`? question ${event.request.requestId}: ${event.request.question}`];
+			return [
+				`? question ${event.request.requestId}: ${event.request.questions.map((item) => item.question).join(" | ")}`,
+			];
 		case "question.closed":
 			return [
 				`? question ${event.requestId} ${event.status}${event.answeredBy !== undefined ? ` by ${event.answeredBy}` : ""}`,
@@ -170,8 +173,15 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	}
 	const [verb = "", id, ...rest] = text.slice(1).trim().split(/\s+/u);
 	if (verb === "quit" || verb === "q") return { quit: true };
-	if (verb === "brief" || verb === "interrupt") return { command: { type: verb } };
+	if (verb === "brief" || verb === "interrupt") {
+		if (id !== undefined) return { problem: `:${verb} takes no arguments` };
+		if (view.role === null || !attachRoleAllows(view.role, verb))
+			return { problem: `${view.role ?? "a client not yet attached"} cannot ${verb}` };
+		return { command: { type: verb } };
+	}
 	if (verb === "ask") {
+		if (view.role === null || !attachRoleAllows(view.role, "ask"))
+			return { problem: `${view.role ?? "a client not yet attached"} cannot ask` };
 		const question = text.slice(1).trim().slice(verb.length).trim();
 		return question.length > 0 ? { command: { type: "ask", question } } : { problem: ":ask takes a question" };
 	}

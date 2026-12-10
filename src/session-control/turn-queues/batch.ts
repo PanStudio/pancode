@@ -8,6 +8,7 @@
 
 import type { FramedEntryInput, QueuedMemberView } from "../../core/views/steering-format.js";
 import { renderOperatorFrame, steeringTriageTag } from "../../core/views/steering-format.js";
+import { withVoiceRegisterForOrigin } from "../../domains/prompts/index.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type {
 	InFlightBatch,
@@ -211,13 +212,13 @@ export function buildOperatorBatch(
 	};
 }
 
-/** A peer or template entry delivered alone and unframed, exactly as it was submitted. */
+/** A peer or template entry delivered alone and unframed, framed in voice register when its origin selects it. */
 export function peerBatch(entry: OwnedQueuedMessage, kind: QueuedMessageKind, batchId: string): InFlightBatch {
 	return {
 		batchId,
 		kind,
 		peer: true,
-		renderedText: entry.text,
+		renderedText: withVoiceRegisterForOrigin(entry.text, entry.origin),
 		displayText: entry.display?.text ?? entry.text,
 		members: [],
 		entries: [entry],
