@@ -393,7 +393,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				if (open !== null && open.host.presence().length > 0) refresh();
 			}, REFRESH_MS);
 			timer.unref?.();
-			const currentQuestion = deps.questions?.().questionOnScreen() ?? null;
+			const questionsPort = deps.questions?.();
+			const currentQuestion = questionsPort?.questionOnScreen() ?? null;
 			if (currentQuestion !== null) openQuestions.add(currentQuestion.requestId);
 			const unsubscribeCards = deps.cards().onCardShown((view) => {
 				if (open === null) return;
@@ -401,13 +402,13 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				open.host.publish({ type: "approval.open", request: attachApprovalView(view) });
 			});
 			const offQuestionOpened =
-				deps.questions?.().onQuestionOpened((view) => {
+				questionsPort?.onQuestionOpened((view) => {
 					if (open === null) return;
 					openQuestions.add(view.requestId);
 					open.host.publish({ type: "question.open", request: attachQuestionView(view) });
 				}) ?? (() => undefined);
 			const offQuestionClosed =
-				deps.questions?.().onQuestionClosed((event) => {
+				questionsPort?.onQuestionClosed((event) => {
 					if (open === null || !openQuestions.delete(event.requestId)) return;
 					open.host.publish({
 						type: "question.closed",

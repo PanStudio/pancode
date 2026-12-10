@@ -445,26 +445,16 @@ export function attachApprovalView(view: {
 }
 
 /** One open `ask_user` round reduced to the fields that may leave the host process. */
-export function attachQuestionView(view: {
-	requestId: string;
-	questions: ReadonlyArray<{
-		question: string;
-		header?: string;
-		options?: ReadonlyArray<{ label: string; description?: string }>;
-		allowFreeText: boolean;
-		multiSelect?: boolean;
-	}>;
-}): AttachQuestionView {
+export function attachQuestionView(view: AttachQuestionView): AttachQuestionView {
 	return {
 		requestId: view.requestId,
 		questions: view.questions.map((item) => {
-			const options =
-				item.options !== undefined && item.options.length > 0
-					? item.options.map((option) => ({
-							label: option.label,
-							...(option.description !== undefined ? { description: clip(option.description) } : {}),
-						}))
-					: undefined;
+			const options = item.options?.length
+				? item.options.map((o) => ({
+						label: o.label,
+						...(o.description !== undefined ? { description: clip(o.description) } : {}),
+					}))
+				: undefined;
 			return {
 				question: clip(item.question),
 				...(item.header !== undefined ? { header: clip(item.header) } : {}),

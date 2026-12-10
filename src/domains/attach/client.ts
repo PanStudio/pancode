@@ -102,25 +102,17 @@ function approvalLines(request: AttachApprovalView): string[] {
 	];
 }
 
-function questionItemLines(item: AttachQuestionItem, prefix: string): string[] {
-	const header = item.header !== undefined ? ` (${item.header})` : "";
-	const multi = item.multiSelect === true ? " [multi-select]" : "";
-	return [
-		`${prefix}${header}${multi}: ${item.question}`,
-		...(item.options ?? []).map(
-			(option, index) =>
-				`  ${index + 1}. ${option.label}${option.description !== undefined ? `: ${option.description}` : ""}`,
-		),
+function questionLines(request: AttachQuestionView): string[] {
+	const itemLines = (item: AttachQuestionItem, prefix: string): string[] => [
+		`${prefix}${item.header ? ` (${item.header})` : ""}${item.multiSelect ? " [multi-select]" : ""}: ${item.question}`,
+		...(item.options ?? []).map((o, i) => `  ${i + 1}. ${o.label}${o.description ? `: ${o.description}` : ""}`),
 		...(!item.allowFreeText ? ["  choose from the options above"] : []),
 	];
-}
-
-function questionLines(request: AttachQuestionView): string[] {
 	if (request.questions.length === 1 && request.questions[0] !== undefined)
-		return questionItemLines(request.questions[0], `? question ${request.requestId}`);
+		return itemLines(request.questions[0], `? question ${request.requestId}`);
 	return [
 		`? question ${request.requestId} (${request.questions.length} questions)`,
-		...request.questions.flatMap((item, index) => questionItemLines(item, `  Q${index + 1}`)),
+		...request.questions.flatMap((item, i) => itemLines(item, `  Q${i + 1}`)),
 	];
 }
 
@@ -162,21 +154,17 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 			return [
 				`! approval ${event.requestId} ${event.status}${event.decidedBy !== undefined ? ` by ${event.decidedBy}` : ""}`,
 			];
-		case "question.open":
+		case "question.open": {
+			const hint = event.request.questions.length > 1 ? "<answer 1> | <answer 2>" : "<choice or text>";
 			return [
 				...questionLines(event.request),
 				...(view.role !== null && attachRoleAllows(view.role, "reply")
-					? [
-							event.request.questions.length > 1
-								? `  answer with :reply ${event.request.requestId} <answer 1> | <answer 2>`
-								: `  answer with :reply ${event.request.requestId} <choice or text>`,
-						]
+					? [`  answer with :reply ${event.request.requestId} ${hint}`]
 					: []),
 			];
+		}
 		case "question.closed":
-			return [
-				`? question ${event.requestId} ${event.status}${event.answeredBy !== undefined ? ` by ${event.answeredBy}` : ""}`,
-			];
+			return [`? question ${event.requestId} ${event.status}${event.answeredBy ? ` by ${event.answeredBy}` : ""}`];
 		case "ok":
 			return [
 				event.command === "say"
@@ -203,28 +191,23 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 type AttachInput = { command: AttachCommand } | { quit: true } | { problem: string } | { nothing: true };
 
 function matchOption(token: string, item: AttachQuestionItem | undefined): string | null {
-	const options = item?.options ?? [];
-	if (options.length === 0) return null;
-	const numbered = /^[1-9]\d*$/u.test(token) ? Number(token) : Number.NaN;
-	const byNumber = Number.isInteger(numbered) ? options[numbered - 1] : undefined;
-	if (byNumber !== undefined) return byNumber.label;
-	const exact = options.find((option) => option.label === token);
-	if (exact !== undefined) return exact.label;
-	const needle = token.toLowerCase();
-	const folded = options.filter((option) => option.label.trim().toLowerCase() === needle);
-	return folded.length === 1 && folded[0] !== undefined ? folded[0].label : null;
+	const options = item?.options;
+	if (!options?.length) return null;
+	const exact =
+		(/^[1-9]\d*$/u.test(token) ? options[Number(token) - 1] : undefined) ?? options.find((o) => o.label === token);
+	if (exact) return exact.label;
+	const folded = options.filter((o) => o.label.trim().toLowerCase() === token.toLowerCase());
+	return folded.length === 1 ? (folded[0]?.label ?? null) : null;
 }
 
 function toQuestionAnswer(part: string, item: AttachQuestionItem | undefined): AttachQuestionAnswer {
-	if (item?.multiSelect === true && (item.options?.length ?? 0) > 0) {
-		const tokens = part
+	if (item?.multiSelect && item.options?.length) {
+		const matched = part
 			.split(",")
-			.map((token) => token.trim())
-			.filter((token) => token.length > 0);
-		if (tokens.length > 0) {
-			const matched = tokens.map((token) => matchOption(token, item));
-			if (matched.every((label): label is string => label !== null)) return { options: matched };
-		}
+			.map((t) => t.trim())
+			.filter(Boolean)
+			.map((t) => matchOption(t, item));
+		if (matched.length > 0 && matched.every((label): label is string => label !== null)) return { options: matched };
 	}
 	const single = matchOption(part, item);
 	return single !== null ? { options: [single] } : { text: part };
@@ -233,39 +216,22 @@ function toQuestionAnswer(part: string, item: AttachQuestionItem | undefined): A
 function replyCommand(body: string, view: AttachClientView): AttachInput {
 	if (view.role === null || !attachRoleAllows(view.role, "reply"))
 		return { problem: `${view.role ?? "a client not yet attached"} cannot reply` };
-	if (body.length === 0) return { problem: ":reply takes an answer (or <requestId> <answer>)" };
-	const firstMatch = /^(\S+)(?:\s+([\s\S]*))?$/u.exec(body);
-	const first = firstMatch?.[1] ?? "";
-	const tail = (firstMatch?.[2] ?? "").trim();
-	let requestId: string;
-	let answerBody: string;
-	if (view.questions.has(first)) {
-		requestId = first;
-		answerBody = tail;
-	} else if (view.questions.size === 1) {
-		const single = [...view.questions.keys()][0];
-		if (single === undefined) return { problem: "no question is open" };
-		requestId = single;
-		answerBody = body;
-	} else if (view.questions.size === 0) {
-		if (tail.length === 0) return { problem: "no question is open" };
-		requestId = first;
-		answerBody = tail;
-	} else {
-		return { problem: `${view.questions.size} questions are open; name one by id` };
-	}
-	if (answerBody.length === 0) return { problem: ":reply takes an answer" };
+	const [, first = "", rawTail = ""] = /^(\S+)(?:\s+([\s\S]*))?$/u.exec(body) ?? [];
+	const tail = rawTail.trim();
+	if (!first) return { problem: ":reply takes an answer (or <requestId> <answer>)" };
+	const explicit = view.questions.has(first) || (view.questions.size === 0 && tail.length > 0);
+	const requestId = explicit ? first : view.questions.size === 1 ? [...view.questions.keys()][0] : undefined;
+	if (requestId === undefined)
+		return {
+			problem:
+				view.questions.size === 0 ? "no question is open" : `${view.questions.size} questions are open; name one by id`,
+		};
+	const answerBody = explicit ? tail : body;
+	if (!answerBody) return { problem: ":reply takes an answer" };
 	const questions = view.questions.get(requestId)?.questions;
-	const parts =
-		questions !== undefined && questions.length > 1 ? answerBody.split("|").map((part) => part.trim()) : [answerBody];
-	if (parts.some((part) => part.length === 0)) return { problem: "every question in the round needs an answer" };
-	return {
-		command: {
-			type: "reply",
-			requestId,
-			answers: parts.map((part, index) => toQuestionAnswer(part, questions?.[index])),
-		},
-	};
+	const parts = questions && questions.length > 1 ? answerBody.split("|").map((p) => p.trim()) : [answerBody];
+	if (parts.some((p) => !p)) return { problem: "every question in the round needs an answer" };
+	return { command: { type: "reply", requestId, answers: parts.map((p, i) => toQuestionAnswer(p, questions?.[i])) } };
 }
 
 /** What one typed line means for this client. Nothing a client may not send is turned into a command. */
