@@ -274,6 +274,7 @@ export function createBackgroundMemoryModelClient(
 			bus,
 			settings.connections,
 			entry.origin,
+			role,
 			admitModelFlow,
 			budget,
 			entry.target.thinkingLevel ?? "off",
@@ -508,6 +509,7 @@ function prepareBackgroundMemoryRoute(
 	bus: Pick<TelemetryHub, "emit"> | null,
 	connections: ReadonlyArray<ConnectionDescriptor>,
 	origin: CallRouteOrigin,
+	role: "memory" | "title",
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	budget?: BackgroundBudgetInputs,
 	thinkingLevel: ThinkingLevel = "off",
@@ -585,7 +587,9 @@ function prepareBackgroundMemoryRoute(
 						endpoint: {
 							occupied: endpointKey === null ? 0 : modelStreamUsage(endpointCapacityUsage(), endpointKey),
 							admissionLimit:
-								endpointKey === null ? Number.POSITIVE_INFINITY : memoryAdmissionLimitFor(providers, endpointKey, connections),
+								endpointKey === null || role === "title"
+									? Number.POSITIVE_INFINITY
+									: memoryAdmissionLimitFor(providers, endpointKey, connections),
 							prefillTokensPerSecond: throughput?.prefillTokensPerSecond ?? null,
 							generationTokensPerSecond: throughput?.generationTokensPerSecond ?? null,
 						},
@@ -632,8 +636,12 @@ function prepareBackgroundMemoryRoute(
 							bus,
 							endpointKey,
 							connectionId,
-							admissionLimit,
-							admit: () => endpointKey === null || modelStreamUsage(endpointCapacityUsage(), endpointKey) < admissionLimit,
+							...(role === "title"
+								? { foreground: true }
+								: {
+										admissionLimit,
+										admit: () => endpointKey === null || modelStreamUsage(endpointCapacityUsage(), endpointKey) < admissionLimit,
+									}),
 						},
 						async (request: TaskMemoryModelRequest) => {
 							const startedAt = performance.now();
@@ -897,12 +905,6 @@ export function createBackgroundMemoryRouting(
 					announceFallback,
 				);
 				if (titleRoute === null) return null;
-				if (
-					titleRoute.endpointKey !== null &&
-					backgroundMemoryEndpointBusy(providers, titleRoute.endpointKey, titleSnapshot.connections)
-				) {
-					return null;
-				}
 				return titleRoute.client;
 			} catch {
 				return null;
