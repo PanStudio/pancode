@@ -7,7 +7,7 @@ import { killLiveCommandGroups } from "../../core/bash-exec.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { hostFramedTexts } from "../../core/reminder-framing.js";
 import { mainRoute, routeLayersOf, routeOf } from "../../core/route-layers.js";
-import type { RoleSpec } from "../../core/routes.js";
+import { type RoleSpec, SIDE_ROLES } from "../../core/routes.js";
 import {
 	SAFE_EXEC_DEFAULT_KILL_GRACE_MS,
 	SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS,
@@ -164,15 +164,7 @@ interface BootChatInput {
 	cells: BootChatCells;
 }
 
-const SIDE_GROUP_SPEC: RoleSpec = {
-	id: "side",
-	group: "side",
-	wants: "fast",
-	verbs: ["chat"],
-	tools: false,
-	images: false,
-	fallsBackToMain: false,
-};
+const SIDE_GROUP_SPEC: RoleSpec = { ...(SIDE_ROLES[0] as RoleSpec), id: "side" };
 
 function routeSourcesFor(settings: Readonly<PancodeSettings>): Record<string, string> {
 	const scopeOf = (role: Parameters<typeof routeOf>[1]): string => {

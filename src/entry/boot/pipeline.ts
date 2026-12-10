@@ -779,7 +779,6 @@ async function runBootRuntime(
 		memoryWorkspaceRoot: memory.memoryWorkspaceRoot,
 		options,
 		persistSavedMutation: settings.persistSavedMutation,
-		persistProjectMutation: settings.persistProjectMutation,
 		projectKeymap: seams.projectKeymap,
 		providers,
 		reportSession: registry.reportSession,

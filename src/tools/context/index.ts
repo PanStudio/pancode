@@ -9,7 +9,7 @@ import { type SettingsAwarenessAgent, settingsAwareness } from "../../core/setti
 import { SKILL_SUGGESTION_ANCHOR, type SkillLoadRefusal, type SkillRefusalKind } from "../../core/skill-activation.js";
 import type { ContextRecalledPayload } from "../../core/telemetry/live-events.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { type AgentListing, mailHost } from "../../domains/agentives/index.js";
+import { mailHost } from "../../domains/agentives/index.js";
 import type { AgentSpec } from "../../domains/agents/spec.js";
 import type { BudgetProvider } from "../../domains/context/budget/inspection.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
@@ -39,11 +39,9 @@ import {
 	type SkillCatalogRowKind,
 	skillVerification,
 } from "../../domains/hub/index.js";
-import type { DoctorFinding } from "../../domains/install/doctor.js";
 import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
 import { guidanceForSettings } from "../../domains/prompts/runtime-guidance.js";
 import { type RoutePlan, routeUnusableForInventory } from "../../domains/providers/index.js";
-import type { UsageSnapshot } from "../../domains/quota/types.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
 import type { SessionEntryInput } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
@@ -121,12 +119,6 @@ interface ContextToolDeps {
 	getKeymap?: () => KeymapView | null;
 	/** In-process circuit breakers for route cooling findings in `scope="review"`. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
-	/** Non-blocking cached quota snapshots for quota findings in `scope="review"`. */
-	getQuotaSnapshots?: () => ReadonlyArray<UsageSnapshot>;
-	/** Passive doctor connection and route findings for `scope="review"`. */
-	getDoctorFindings?: () => Promise<ReadonlyArray<DoctorFinding>>;
-	/** Live agent tree listings for orphan detection in `scope="review"`. */
-	getAgentListings?: (sessionId?: string) => ReadonlyArray<AgentListing>;
 	/** Run-scoped evidence port; never reads or appends the parent session. */
 	workerRecall?: WorkerRecall;
 	getCwd?: () => string;
@@ -1121,10 +1113,41 @@ async function runBudgetScope(
 	});
 }
 
+const CONTEXT_SCOPES = [
+	"workspace",
+	"settings",
+	"plan",
+	"review",
+	"keys",
+	"skills",
+	"recall",
+	"budget",
+	"semantic",
+] as const;
+
 function agentRolesFromDeps(deps: ContextToolDeps): SettingsAwarenessAgent[] | undefined {
 	const specs = deps.getAgentSpecs?.();
-	if (!specs || specs.length === 0) return undefined;
-	return specs.map((spec) => ({ id: spec.id, wants: spec.latencyClass }));
+	return specs?.length ? specs.map((spec) => ({ id: spec.id, wants: spec.latencyClass })) : undefined;
+}
+
+function jsonScopeResult(
+	payload: unknown,
+	shownCount: number,
+	totalCount: number,
+	reservation: ObservationReservation,
+	options?: ToolInvokeOptions,
+): ToolResult {
+	return finalizeObservation({
+		tool: ToolNames.Context,
+		unit: "entries",
+		format: "json",
+		output: JSON.stringify(payload, null, 2),
+		shownCount,
+		totalCount,
+		truncated: false,
+		reservation,
+		...(options ? { options } : {}),
+	});
 }
 
 async function resolvePlanForContext(deps: ContextToolDeps, settings: Readonly<PancodeSettings>): Promise<RoutePlan> {
@@ -1135,13 +1158,7 @@ async function resolvePlanForContext(deps: ContextToolDeps, settings: Readonly<P
 	return planRoutes({
 		settings,
 		...(specs
-			? {
-					agents: specs.map((spec) => ({
-						id: spec.id,
-						wants: spec.latencyClass,
-						capabilityClass: spec.capabilityClass,
-					})),
-				}
+			? { agents: specs.map((s) => ({ id: s.id, wants: s.latencyClass, capabilityClass: s.capabilityClass })) }
 			: {}),
 	});
 }
@@ -1152,27 +1169,19 @@ async function runPlanScope(
 	reservation: ObservationReservation,
 	options?: ToolInvokeOptions,
 ): Promise<ToolResult> {
-	const plan = await resolvePlanForContext(deps, getSettings());
-	const view = buildRoutePlanView(plan);
-	return finalizeObservation({
-		tool: ToolNames.Context,
-		unit: "entries",
-		format: "json",
-		output: JSON.stringify(
-			{
-				...view,
-				guidance:
-					'Read-only computed defaults from planRoutes(). To apply a route, call configure_pancode with path="routes.<key>" and the scope matching the operator\'s words (session for now, thread for this goal, project for this repo, user for always; ask if unclear). Never edit routes for a one-off dispatch: pass route on dispatch instead.',
-			},
-			null,
-			2,
-		),
-		shownCount: Object.keys(view.defaults).length,
-		totalCount: Object.keys(view.defaults).length,
-		truncated: false,
+	const view = buildRoutePlanView(await resolvePlanForContext(deps, getSettings()));
+	const count = Object.keys(view.defaults).length;
+	return jsonScopeResult(
+		{
+			...view,
+			guidance:
+				'Read-only computed defaults from planRoutes(). To apply a route, call configure_pancode with path="routes.<key>" and the scope matching the operator\'s words (session for now, thread for this goal, project for this repo, user for always; ask if unclear). Never edit routes for a one-off dispatch: pass route on dispatch instead.',
+		},
+		count,
+		count,
 		reservation,
-		...(options ? { options } : {}),
-	});
+		options,
+	);
 }
 
 async function runReviewScope(
@@ -1182,48 +1191,34 @@ async function runReviewScope(
 	options?: ToolInvokeOptions,
 ): Promise<ToolResult> {
 	const settings = getSettings();
-	const plan = await resolvePlanForContext(deps, settings);
+	const [plan, quotaSnapshots, doctorFindings] = await Promise.all([
+		resolvePlanForContext(deps, settings),
+		import("../../domains/quota/service.js").then((mod) => mod.createQuotaService().peek()).catch(() => []),
+		import("../../domains/install/doctor/connections.js")
+			.then((mod) => mod.runDoctorModelChecks({ fix: false }))
+			.catch(() => []),
+	]);
 	const agents = agentRolesFromDeps(deps);
-	const routeBreakers = deps.getRouteBreakers?.() ?? [];
-	const quotaSnapshots = deps.getQuotaSnapshots
-		? deps.getQuotaSnapshots()
-		: await import("../../domains/quota/service.js").then((mod) => mod.createQuotaService().peek()).catch(() => []);
-	const doctorFindings = deps.getDoctorFindings
-		? await deps.getDoctorFindings().catch(() => [])
-		: await import("../../domains/install/doctor/connections.js")
-				.then((mod) => mod.runDoctorModelChecks({ fix: false }))
-				.catch(() => []);
-	const sessionId = options?.sessionId;
-	const agentListings =
-		deps.getAgentListings?.(sessionId) ?? (sessionId !== undefined ? (mailHost(sessionId)?.list() ?? []) : []);
 	const review = buildHarnessReview({
 		settings,
 		plan,
 		...(agents ? { agents } : {}),
-		routeBreakers,
+		routeBreakers: deps.getRouteBreakers?.() ?? [],
 		quotaSnapshots,
 		doctorFindings,
-		agentListings,
+		agentListings: options?.sessionId !== undefined ? (mailHost(options.sessionId)?.list() ?? []) : [],
 	});
-	return finalizeObservation({
-		tool: ToolNames.Context,
-		unit: "entries",
-		format: "json",
-		output: JSON.stringify(
-			{
-				...review,
-				guidance:
-					"Report only these harness-computed findings with their fixes; never invent issues. Apply route fixes through configure_pancode at the scope matching the operator's words (ask if unclear). For team mail (agents list), stay one hop: mail only your own direct team and your boss, instruct the child that owns a grandchild, relay admission refusal reasons verbatim, and point out orphaned sessions to the operator without taking authority. For PanTerm tabs (terminal list), open/focus/title/resize/close only your own team's surfaces; other tabs belong to the operator from the rail.",
-			},
-			null,
-			2,
-		),
-		shownCount: review.findings.length,
-		totalCount: review.findings.length,
-		truncated: false,
+	return jsonScopeResult(
+		{
+			...review,
+			guidance:
+				"Report only these harness-computed findings with their fixes; never invent issues. Apply route fixes through configure_pancode at the scope matching the operator's words (ask if unclear). For team mail (agents list), stay one hop: mail only your own direct team and your boss, instruct the child that owns a grandchild, relay admission refusal reasons verbatim, and point out orphaned sessions to the operator without taking authority. For PanTerm tabs (terminal list), open/focus/title/resize/close only your own team's surfaces; other tabs belong to the operator from the rail.",
+		},
+		review.findings.length,
+		review.findings.length,
 		reservation,
-		...(options ? { options } : {}),
-	});
+		options,
+	);
 }
 
 function runKeysScope(
@@ -1248,29 +1243,19 @@ function runKeysScope(
 					const text = `${row.id} ${row.label} ${row.keys} ${row.description} ${row.command ?? ""}`.toLowerCase();
 					return terms.every((term) => text.includes(term));
 				});
-	const payload = {
-		leader: keymap.leader,
-		hostHint: keymap.hostHint,
-		overrideCount: keymap.overrideCount,
-		keys: matched,
-		totalKeys: keymap.keys.length,
-		conflicts: keymap.conflicts,
-		invalidBindings: keymap.invalidBindings,
-		platformWarnings: keymap.platformWarnings,
-		guidance:
-			'Report effective bindings strictly from this read (never from memory). Note when source is "user" (operator override) or disabled is true, include leader and hostHint when relevant, and surface any conflict or warning affecting the action. When the operator just ran an action by hand and a shortcut exists here, show that key.',
-	};
-	return finalizeObservation({
-		tool: ToolNames.Context,
-		unit: "entries",
-		format: "json",
-		output: JSON.stringify(payload, null, 2),
-		shownCount: matched.length,
-		totalCount: keymap.keys.length,
-		truncated: false,
+	return jsonScopeResult(
+		{
+			...keymap,
+			keys: matched,
+			totalKeys: keymap.keys.length,
+			guidance:
+				'Report effective bindings strictly from this read (never from memory). Note when source is "user" (operator override) or disabled is true, include leader and hostHint when relevant, and surface any conflict or warning affecting the action. When the operator just ran an action by hand and a shortcut exists here, show that key.',
+		},
+		matched.length,
+		keymap.keys.length,
 		reservation,
-		...(options ? { options } : {}),
-	});
+		options,
+	);
 }
 
 export function createContextTool(
@@ -1318,20 +1303,10 @@ export function createContextTool(
 					output: `Released model-activated workflow ${name}. Other skills, host limits and existing job ceilings are unchanged.`,
 				};
 			}
-			if (
-				scope !== "workspace" &&
-				scope !== "settings" &&
-				scope !== "plan" &&
-				scope !== "review" &&
-				scope !== "keys" &&
-				scope !== "skills" &&
-				scope !== "recall" &&
-				scope !== "budget" &&
-				scope !== "semantic"
-			) {
+			if (!(CONTEXT_SCOPES as readonly string[]).includes(scope)) {
 				return {
 					kind: "error",
-					message: `context: scope must be workspace, settings, plan, review, keys, skills, recall, budget, or semantic; got '${scope}'`,
+					message: `context: scope must be ${CONTEXT_SCOPES.slice(0, -1).join(", ")}, or ${CONTEXT_SCOPES.at(-1)}; got '${scope}'`,
 				};
 			}
 			if (scope === "budget" && Object.keys(args).some((key) => key !== "scope")) {

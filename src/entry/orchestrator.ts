@@ -328,44 +328,34 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		subscribeLoopGuardStop,
 	};
 	const projectKeymap = (settings: Readonly<PancodeSettings>): KeymapView => {
-		const manager = createKeybindingManagerForTesting(
+		const m = createKeybindingManagerForTesting(
 			settings.interface.keybindings ?? {},
 			process.env,
 			detectTerminalKeyHost(process.env),
 		);
-		const leaderKey = manager.getKeys("pancode.leader")[0];
+		const leader = m.getKeys("pancode.leader")[0];
 		return {
-			leader: leaderKey ? formatKeyLabel(leaderKey) : "(unbound)",
-			hostHint: manager.hostHint(),
-			overrideCount: manager.overrideCount(),
-			keys: manager.hotkeyEntries().map((row) => {
-				const appDescriptor = Object.hasOwn(PANCODE_APP_KEYBINDINGS, row.id)
-					? PANCODE_APP_KEYBINDINGS[row.id as PancodeKeybinding]
+			leader: leader ? formatKeyLabel(leader) : "(unbound)",
+			hostHint: m.hostHint(),
+			overrideCount: m.overrideCount(),
+			keys: m.hotkeyEntries().map(({ id, description, source }) => {
+				const app = Object.hasOwn(PANCODE_APP_KEYBINDINGS, id)
+					? PANCODE_APP_KEYBINDINGS[id as PancodeKeybinding]
 					: undefined;
-				const disabled = manager.isDisabled(row.id);
+				const disabled = m.isDisabled(id);
 				return {
-					id: row.id,
-					label: manager.getLabel(row.id),
-					keys: disabled ? "(unbound)" : manager.fullActionLabel(row.id),
-					directKeys: manager.getKeys(row.id).map((k) => formatKeyLabel(k)),
-					actionLabel: manager.actionLabel(row.id),
-					description: row.description,
-					...(appDescriptor && "command" in appDescriptor && appDescriptor.command !== undefined
-						? { command: appDescriptor.command }
-						: {}),
-					source: row.source,
+					id,
+					label: m.getLabel(id),
+					keys: disabled ? "(unbound)" : m.fullActionLabel(id),
+					description,
+					...(app && "command" in app && app.command !== undefined ? { command: app.command } : {}),
+					source,
 					disabled,
 				};
 			}),
-			conflicts: manager.getConflicts().map((c) => ({ key: String(c.key), keybindings: [...c.keybindings] })),
-			invalidBindings: manager.invalidBindings().map((inv) => ({ id: inv.id, keys: [...inv.keys] })),
-			platformWarnings: manager.platformWarnings().map((w) => ({
-				id: w.id,
-				keys: [...w.keys],
-				terminal: w.terminal,
-				reason: w.reason,
-				source: w.source,
-			})),
+			conflicts: m.getConflicts().map((c) => ({ key: String(c.key), keybindings: c.keybindings })),
+			invalidBindings: m.invalidBindings(),
+			platformWarnings: m.platformWarnings(),
 		};
 	};
 	const pipelineSeams: BootPipelineSeams = {

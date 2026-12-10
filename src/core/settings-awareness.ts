@@ -14,6 +14,7 @@ import {
 	type RoleWant,
 	type RouteOrigin,
 	type RouteResolution,
+	type RouteTable,
 	SIDE_ROLES,
 } from "./routes.js";
 import { getAtPath } from "./session-routing.js";
@@ -27,17 +28,6 @@ export interface SettingsAwarenessAgent {
 	readonly wants: RoleWant;
 }
 
-/** One model in R4's inventory as projected for `context(scope="settings")`. */
-export interface SettingsInventoryModel {
-	readonly id: string;
-	readonly tier: ModelTier;
-	readonly residency: "loaded" | "unloaded" | "unknown";
-	readonly verbs: ReadonlyArray<RoleVerb>;
-	readonly tools: boolean;
-	readonly images: boolean;
-	readonly singleModelEndpoint: boolean;
-}
-
 /** One connection in R4's inventory as projected for `context(scope="settings")`. */
 export interface SettingsInventoryConnection {
 	readonly id: string;
@@ -45,30 +35,21 @@ export interface SettingsInventoryConnection {
 	readonly pricing: "flat-rate" | "metered";
 	readonly available: boolean;
 	readonly verbs: ReadonlyArray<RoleVerb>;
-	readonly models: ReadonlyArray<SettingsInventoryModel>;
+	readonly models: ReadonlyArray<{
+		readonly id: string;
+		readonly tier: ModelTier;
+		readonly residency: "loaded" | "unloaded" | "unknown";
+		readonly verbs: ReadonlyArray<RoleVerb>;
+		readonly tools: boolean;
+		readonly images: boolean;
+		readonly singleModelEndpoint: boolean;
+	}>;
 }
 
 export interface SettingsAwarenessOptions {
 	readonly agents?: ReadonlyArray<SettingsAwarenessAgent>;
 	readonly inventory?: ReadonlyArray<SettingsInventoryConnection>;
 	readonly unusable?: RouteUnusable;
-}
-
-export interface RoleRouteProjection {
-	readonly status: RouteResolution["status"];
-	readonly target: string | null;
-	readonly origin: RouteOrigin | null;
-	readonly fallbacks: ReadonlyArray<string>;
-	readonly hosts: ReadonlyArray<string>;
-	readonly placedBy?: RouteOrigin;
-	readonly order?: "measured";
-	readonly skipped: ReadonlyArray<{
-		readonly scope: RouteOrigin["scope"];
-		readonly key: string;
-		readonly set?: string;
-		readonly target: string;
-		readonly reason: string;
-	}>;
 }
 
 export const AUTONOMY_HELP = {
@@ -102,16 +83,19 @@ const SAFE_STRING_VALUES = new Set(["fleet.concurrency"]);
 export function routeRoleSpecsFor(
 	settings: Readonly<PancodeSettings>,
 	agents?: ReadonlyArray<SettingsAwarenessAgent>,
+	extraTable?: RouteTable,
 ): RoleSpec[] {
 	const agentWants = new Map<string, RoleWant>();
 	for (const agent of agents ?? []) {
 		if (!RESERVED_ROUTE_NAMES.has(agent.id)) agentWants.set(agent.id, agent.wants);
 	}
-	for (const layer of routeLayersOf(settings)) {
-		for (const table of [layer.table, ...(layer.set ? [layer.set.table] : [])]) {
-			for (const key of Object.keys(table.routes)) {
-				if (!RESERVED_ROUTE_NAMES.has(key) && !agentWants.has(key)) agentWants.set(key, "balanced");
-			}
+	const tables = [
+		...routeLayersOf(settings).flatMap((layer) => (layer.set ? [layer.table, layer.set.table] : [layer.table])),
+		...(extraTable ? [extraTable] : []),
+	];
+	for (const table of tables) {
+		for (const key of Object.keys(table.routes)) {
+			if (!RESERVED_ROUTE_NAMES.has(key) && !agentWants.has(key)) agentWants.set(key, "balanced");
 		}
 	}
 	return [
@@ -122,32 +106,30 @@ export function routeRoleSpecsFor(
 	];
 }
 
-function projectResolution(settings: Readonly<PancodeSettings>, resolution: RouteResolution): RoleRouteProjection {
+function projectResolution(settings: Readonly<PancodeSettings>, resolution: RouteResolution) {
+	const fmt = (entry: RouteResolution["targets"][number]) => formatRouteTarget(targetWithDefaultModel(settings, entry));
 	const [first, ...rest] = resolution.targets;
-	const target = first ? formatRouteTarget(targetWithDefaultModel(settings, first)) : null;
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const origin: RouteOrigin | null = head
 		? { scope: head.scope, key: head.key, ...(head.set !== undefined ? { set: head.set } : {}) }
 		: null;
-	const fallbacks = rest.map((entry) => formatRouteTarget(targetWithDefaultModel(settings, entry)));
-	const skipped = resolution.steps
-		.filter((step): step is typeof step & { skipped: string } => step.skipped !== null)
-		.map((step) => ({
-			scope: step.scope,
-			key: step.key,
-			...(step.set !== undefined ? { set: step.set } : {}),
-			target: step.target,
-			reason: step.skipped,
-		}));
 	return {
 		status: resolution.status,
-		target,
+		target: first ? fmt(first) : null,
 		origin,
-		fallbacks,
+		fallbacks: rest.map(fmt),
 		hosts: [...resolution.hosts],
 		...(resolution.placedBy !== null ? { placedBy: resolution.placedBy } : {}),
 		...(resolution.order === "measured" ? { order: "measured" as const } : {}),
-		skipped,
+		skipped: resolution.steps
+			.filter((step): step is typeof step & { skipped: string } => step.skipped !== null)
+			.map(({ scope, key, set, target, skipped: reason }) => ({
+				scope,
+				key,
+				...(set !== undefined ? { set } : {}),
+				target,
+				reason,
+			})),
 	};
 }
 
@@ -192,10 +174,12 @@ export function settingsAwareness(
 		};
 	});
 
-	const roles: Record<string, RoleRouteProjection> = {};
-	for (const spec of routeRoleSpecsFor(settings, options.agents)) {
-		roles[spec.id] = projectResolution(settings, routeOf(settings, spec, options.unusable));
-	}
+	const roles = Object.fromEntries(
+		routeRoleSpecsFor(settings, options.agents).map((spec) => [
+			spec.id,
+			projectResolution(settings, routeOf(settings, spec, options.unusable)),
+		]),
+	);
 
 	const inventory =
 		options.inventory ??

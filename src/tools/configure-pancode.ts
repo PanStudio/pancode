@@ -28,8 +28,6 @@ export interface ConfigurePancodeDeps {
 	interactive: boolean;
 	getAutonomy?: () => AutonomyLevel;
 	getCwd?: () => string;
-	/** Effective live session settings (including session overrides). */
-	getSettings?: () => Readonly<PancodeSettings>;
 	/** Live saved effective settings (config.get()); absent outside a session. */
 	getSavedSettings?: () => Readonly<PancodeSettings>;
 	/** Persist through the config domain (config.update), checking project-layer precedence and updating the live snapshot. */
@@ -356,27 +354,29 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 				null
 			)
 				return undefined;
+			const cardFor = (scope: ConfigurePancodeScope, paths: ReadonlyArray<string>, detail: string): ToolConfirmation => {
+				const routing = paths.some(isFleetRoutingPath);
+				return {
+					ruleId: routing
+						? "fleet-routing-settings"
+						: scope === "project"
+							? PROJECT_SETTINGS_CONFIRM_RULE_ID
+							: PANCODE_SETTINGS_RULE_ID,
+					detail,
+					hints: routing ? [ROUTING_PIN_HINT] : [],
+				};
+			};
+			const fileLabel = (scope: ConfigurePancodeScope): string =>
+				scope === "project" ? "your project settings (.pancode/settings.local.yaml)" : "your user settings (settings.yaml)";
 			if (args.action === "apply") {
 				if (!state.pending || args.proposalId !== state.pending.id) return undefined;
 				if (state.pending.scope === "session" || state.pending.scope === "thread") return undefined;
-				const routing = state.pending.paths.some(isFleetRoutingPath);
-				const isProject = state.pending.scope === "project";
-				const targetFile = isProject
-					? "your project settings (.pancode/settings.local.yaml)"
-					: "your user settings (settings.yaml)";
+				const targetFile = fileLabel(state.pending.scope);
 				const heading =
 					state.pending.changes.length > 1
 						? `configure_pancode saves ${state.pending.changes.length} changes to ${targetFile}:`
 						: `configure_pancode saves this change to ${targetFile}:`;
-				return {
-					ruleId: routing
-						? "fleet-routing-settings"
-						: isProject
-							? PROJECT_SETTINGS_CONFIRM_RULE_ID
-							: PANCODE_SETTINGS_RULE_ID,
-					detail: `${heading}\n${state.pending.preview}`,
-					hints: routing ? [ROUTING_PIN_HINT] : [],
-				};
+				return cardFor(state.pending.scope, state.pending.paths, `${heading}\n${state.pending.preview}`);
 			}
 			if (args.action === "rollback") {
 				const explicitId =
@@ -389,20 +389,11 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 					return undefined;
 				}
 				state.pendingRollback = explicitId === undefined ? { args, id: entry.id } : null;
-				const routing = entry.paths.some(isFleetRoutingPath);
-				const isProject = entry.scope === "project";
-				const targetFile = isProject
-					? "your project settings (.pancode/settings.local.yaml)"
-					: "your user settings (settings.yaml)";
-				return {
-					ruleId: routing
-						? "fleet-routing-settings"
-						: isProject
-							? PROJECT_SETTINGS_CONFIRM_RULE_ID
-							: PANCODE_SETTINGS_RULE_ID,
-					detail: `configure_pancode rolls back ${entry.path} in ${targetFile}:\n${formatRollbackCardPreview(entry)}`,
-					hints: routing ? [ROUTING_PIN_HINT] : [],
-				};
+				return cardFor(
+					entry.scope,
+					entry.paths,
+					`configure_pancode rolls back ${entry.path} in ${fileLabel(entry.scope)}:\n${formatRollbackCardPreview(entry)}`,
+				);
 			}
 			return undefined;
 		},

@@ -6,16 +6,13 @@ import { semanticUsable } from "../core/config.js";
 import type { CatalogRanker } from "../core/precomputed-rank.js";
 import type { ContextRecalledPayload } from "../core/telemetry/live-events.js";
 import { ToolNames } from "../core/tool-names.js";
-import type { AgentListing } from "../domains/agentives/index.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
 import type { BudgetProvider } from "../domains/context/budget/inspection.js";
 import type { WorkerRecall } from "../domains/context/worker/recall.js";
 import type { ReadRecallPort } from "../domains/context/working-set/reread.js";
 import type { BudgetEconomicsPort, RouteBreakerView } from "../domains/dispatch/contract.js";
 import type { LoadSkillsInput } from "../domains/hub/index.js";
-import type { DoctorFinding } from "../domains/install/doctor.js";
 import type { RoutePlan } from "../domains/providers/index.js";
-import type { UsageSnapshot } from "../domains/quota/types.js";
 import type { SessionContract, SessionMeta } from "../domains/session/contract.js";
 import type { DecisionBoardStore } from "../domains/session/decision-board.js";
 import type { SessionEntry } from "../domains/session/entries.js";
@@ -145,12 +142,6 @@ export interface CoreToolBootstrapDeps {
 	getAgentSpecs?: () => ReadonlyArray<AgentSpec>;
 	/** In-process circuit breakers for route cooling findings in context(scope="review"). */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
-	/** Non-blocking cached quota snapshots for context(scope="review"). */
-	getQuotaSnapshots?: () => ReadonlyArray<UsageSnapshot>;
-	/** Passive doctor connection and route findings for context(scope="review"). */
-	getDoctorFindings?: () => Promise<ReadonlyArray<DoctorFinding>>;
-	/** Live agent tree listings for orphan detection in context(scope="review"). */
-	getAgentListings?: (sessionId?: string) => ReadonlyArray<AgentListing>;
 	workerRecall?: WorkerRecall;
 	/** A worker's run-scoped workspace probe for context(scope=workspace); absent in session registries. */
 	workerWorkspace?: () => WorkspaceSnapshot;
@@ -389,9 +380,6 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		...(deps.getKeymap ? { getKeymap: deps.getKeymap } : {}),
 		...(deps.getAgentSpecs ? { getAgentSpecs: deps.getAgentSpecs } : {}),
 		...(deps.getRouteBreakers ? { getRouteBreakers: deps.getRouteBreakers } : {}),
-		...(deps.getQuotaSnapshots ? { getQuotaSnapshots: deps.getQuotaSnapshots } : {}),
-		...(deps.getDoctorFindings ? { getDoctorFindings: deps.getDoctorFindings } : {}),
-		...(deps.getAgentListings ? { getAgentListings: deps.getAgentListings } : {}),
 		...(deps.workerRecall ? { workerRecall: deps.workerRecall } : {}),
 		...(deps.workerWorkspace ? { workerWorkspace: deps.workerWorkspace } : {}),
 		getCwd,
@@ -419,7 +407,6 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 					interactive,
 					getCwd,
 					...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
-					...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 					...(deps.getSavedSettings ? { getSavedSettings: deps.getSavedSettings } : {}),
 					...(deps.updateSavedSettings ? { updateSavedSettings: deps.updateSavedSettings } : {}),
 					...(deps.updateProjectSettings ? { updateProjectSettings: deps.updateProjectSettings } : {}),
