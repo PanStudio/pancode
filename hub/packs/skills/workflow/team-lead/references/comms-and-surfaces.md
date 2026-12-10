@@ -16,7 +16,7 @@ Every session has at most one direct creator (`boss`) and zero or more direct ch
 
 ## `terminal` tool
 
-Reached through `gateway(op="call", capability="terminal", args=...)` in coordinator sessions (or direct where attached). Available only in an attended PanCode TUI inside PanTerm; headless `pancode run` and ACP return `unavailable` with a reason. Owned surfaces are capped at 8 open at once before another `open` asks the operator.
+A direct tool in an attended PanCode TUI, where it works only inside PanTerm; headless `pancode run` and ACP reach it through `gateway(op="call", capability="terminal", args=...)` and get `unavailable` with a reason. Owned surfaces are capped at 8 open at once before another `open` asks the operator.
 
 - `action="list"`: lists every surface by name (`self` for this pane, chosen names for owned surfaces, `ext-<n>` for others).
 - `action="open", kind="panos", name="<lane>", cwd="<dir>", where?="tab"|"right"|"down", near?, ratio?, task?`: opens a peer PanCode session sharing this PanCode home. `where` defaults to `"tab"` (which rejects `near` and `ratio`); `name` is 1 to 40 chars of `[A-Za-z0-9._-]` starting with a letter or digit, never `self`, `all` or `ext-<n>`. The host stages `PANCODE_MAIL_LAUNCH` so the child joins your direct team (`createdBy`), waits up to 10 seconds for check-in and returns `session` (`session:<id>`); if check-in takes longer, read `session:<id>` from `agents` `action="list"` instead of re-opening. Optional `task` (max 4000 chars) sends a plain first `task.assign` mail without deadline or dependencies; omit `task` and use `agents` `action="assign"` whenever you need `timeoutSeconds`, `deadlineAt`, `dependsOn`, `role` or `acceptance`.

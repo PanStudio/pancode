@@ -65,8 +65,16 @@ export const COORDINATOR_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.MemoryNote,
 ]);
 
-export function coordinatorToolPlacement(name: string): ToolPlacement {
-	return COORDINATOR_DIRECT_TOOLS.has(name) ? "direct" : "gateway";
+/**
+ * Attached as well where the coordinator draws the terminal UI, so a lead
+ * opens peer tabs and records its own choices without a gateway round-trip.
+ * A headless run and an ACP session reach no terminal and keep both behind
+ * the gateway, so their requests carry the same schemas as before.
+ */
+const TUI_COORDINATOR_DIRECT_TOOLS: ReadonlySet<string> = new Set([ToolNames.Terminal, ToolNames.Decide]);
+
+export function coordinatorToolPlacement(name: string, tui: boolean): ToolPlacement {
+	return COORDINATOR_DIRECT_TOOLS.has(name) || (tui && TUI_COORDINATOR_DIRECT_TOOLS.has(name)) ? "direct" : "gateway";
 }
 
 /**
