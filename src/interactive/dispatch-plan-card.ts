@@ -19,7 +19,7 @@ import {
 } from "./dispatch-row-model.js";
 import type { FleetPlanRunView } from "./fleet-plan-runs.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
-import { dotSep, formatConnectionLabel, functionText, GLYPH, pancodeTheme } from "./theme/index.js";
+import { dotSep, formatConnectionLabel, GLYPH, pancodeTheme, verbText } from "./theme/index.js";
 
 /** `2/2 steps`, then the first step that failed. Unsettled steps are not counted as anything yet. */
 /** Why a plan ended without its steps settling, without the runner's own prefix. */
@@ -182,7 +182,7 @@ export function renderFleetPlanCard(plan: FleetPlanRunView, width: number, style
 	const warned = passed && planWarnedStepCount(plan) > 0;
 	const tone = warned ? "warning" : passed ? "success" : cancelled ? "toolMetadata" : "error";
 	const glyph = warned ? GLYPH.warn : passed ? GLYPH.ok : cancelled ? GLYPH.cancelled : GLYPH.error;
-	const head = `${functionText(theme, "dispatch", GLYPH.workerHuman)} ${theme.fg("workerIdentity", `plan ${plan.name}`)}${dotSep(theme)}${theme.fg(tone, `${glyph} ${planProgressText(plan, false, false)}`)}`;
+	const head = `${verbText(theme, "dispatch", GLYPH.workerHuman)} ${theme.fg("workerIdentity", `plan ${plan.name}`)}${dotSep(theme)}${theme.fg(tone, `${glyph} ${planProgressText(plan, false, false)}`)}`;
 	const room = Math.max(1, width - 4);
 	const why = planFailureWords(plan);
 	const steps = planStepLines(theme, plan, room);

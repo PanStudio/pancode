@@ -39,19 +39,12 @@ import {
 	type WorkerRunResultSummary,
 	workerAskedByModel,
 } from "../../session-control/worker-stream.js";
+import { builtinToolClass } from "../../tools/presentation.js";
 import { cardRail, cardRows } from "../card.js";
 import { councilLabelText } from "../council-grid.js";
 import type { RouteFirstOutput } from "../footer/silence-note.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
-import {
-	fitUnits,
-	functionText,
-	GLYPH,
-	joinFacts,
-	pancodeTheme,
-	type SemanticRole,
-	toolFunction,
-} from "../theme/index.js";
+import { fitUnits, GLYPH, joinFacts, pancodeTheme, type SemanticRole, toolCategory, verbText } from "../theme/index.js";
 import type { TranscriptDetailPolicy } from "../transcript-detail.js";
 import { transcriptDetail } from "../transcript-detail.js";
 import {
@@ -182,8 +175,11 @@ export interface WorkerEntryRenderOptions {
  * own helper work.
  */
 function originGlyph(entry: WorkerEntryState): string {
-	if (entry.helper) return functionText(theme, "shadowDispatch", GLYPH.subProcess);
-	return functionText(theme, "dispatch", workerAskedByModel(entry) ? GLYPH.workerAgent : GLYPH.workerHuman);
+	return verbText(
+		theme,
+		"dispatch",
+		entry.helper ? GLYPH.subProcess : workerAskedByModel(entry) ? GLYPH.workerAgent : GLYPH.workerHuman,
+	);
 }
 
 /**
@@ -208,7 +204,7 @@ function councilHeader(entry: WorkerEntryState, width: number, hint: string | nu
 	return fitUnits(
 		theme,
 		`${originGlyph(entry)} `,
-		[functionText(theme, "dispatch", "council"), meta(`round ${round}`), ...(hint === null ? [] : [meta(hint)])],
+		[verbText(theme, "dispatch", "council"), meta(`round ${round}`), ...(hint === null ? [] : [meta(hint)])],
 		width,
 	);
 }
@@ -403,7 +399,7 @@ function toolLine(entry: WorkerEntryState, width: number): string | null {
 		fitUnits(
 			theme,
 			`${theme.fg("toolGlyph", GLYPH.phaseTool)} `,
-			entry.tools.map((tool) => functionText(theme, toolFunction(tool), tool)),
+			entry.tools.map((tool) => verbText(theme, toolCategory(tool, builtinToolClass(tool)), tool)),
 			contentWidth,
 		),
 	)}`;
@@ -510,7 +506,11 @@ function cancelLines(entry: WorkerEntryState, width: number): string[] {
 /** A finished call as `verb object` in the past tense, or its tool name when the runtime sent no descriptor. */
 function finishedAction(action: WorkerAction): string {
 	const parts = workerActionParts(action, "finished");
-	const verb = functionText(theme, toolFunction(action.tool), sanitizeCallTargetText(parts.verb));
+	const verb = verbText(
+		theme,
+		toolCategory(action.tool, builtinToolClass(action.tool)),
+		sanitizeCallTargetText(parts.verb),
+	);
 	const actionText =
 		parts.object.length === 0 ? verb : `${verb}${theme.fg("toolTarget", ` ${sanitizeCallTargetText(parts.object)}`)}`;
 	const fault = finishedActionFault(action);
