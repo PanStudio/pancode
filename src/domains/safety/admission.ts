@@ -33,6 +33,7 @@ import {
 } from "./hook-drift.js";
 import type { OperatorDefaultScope, OperatorYoloScope } from "./policy-engine.js";
 import { isSettingsConfirmationRule } from "./routing-settings.js";
+import { asksToLeaveSandbox } from "./sandbox-escape.js";
 import type { WorkerGitAllowance } from "./worker-permit.js";
 
 /**
@@ -537,7 +538,12 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			isAsk(candidate) &&
 			isSettingsConfirmationRule(candidate.confirmationRuleId ?? candidate.policy?.ruleId ?? candidate.match?.ruleId),
 	);
-	const rawNetAsk = settingsAsk ?? allDecisions.find(isAsk);
+	// Never let a judgeable ask on the capability wrapper shadow an operator-only sandbox escape or startup-path ask on an effect.
+	const operatorNetAsk = allDecisions.find(
+		(candidate): candidate is Extract<SafetyDecision, { kind: "ask" }> =>
+			isAsk(candidate) && (asksToLeaveSandbox(candidate) || candidate.policy?.ruleId === STARTUP_PATH_RULE_ID),
+	);
+	const rawNetAsk = settingsAsk ?? operatorNetAsk ?? allDecisions.find(isAsk);
 	const call = input.capability ?? input.effects[0] ?? { tool: "unknown" };
 	const containedWorkerCd =
 		principal === "worker" &&
