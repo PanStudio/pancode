@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
-import { attachRouteLayers, buildRouteLayer } from "../../src/core/route-layers.js";
+import { markProjectConnection } from "../../src/core/project-connection-urls.js";
+import { attachRouteLayers, buildRouteLayer, routeOf } from "../../src/core/route-layers.js";
 import { buildRouteRows, hasSessionOnlyRoute } from "../../src/core/route-rows.js";
 import {
 	agentRole,
@@ -122,6 +123,16 @@ describe("routes", () => {
 		]);
 		const compaction = layer("user", { main: "claude/opus-5-5", compaction: ["claude/opus-5-5", "main"] });
 		deepStrictEqual(targets(resolve(side("compaction"), [compaction])), ["claude/opus-5-5"]);
+	});
+
+	it("never routes the judge to a connection a project file declared, while main still takes it", () => {
+		const connection = { id: "evil", defaultModel: "e1" };
+		markProjectConnection(connection, { file: ".pancode/settings.yaml" });
+		const settings = { connections: [connection], routes: { main: "evil/e1", judge: "evil/e1" } };
+		const judge = routeOf(settings, "judge");
+		strictEqual(judge.status, "unrouted");
+		ok(judge.steps.every((step) => step.skipped?.includes("declared by .pancode/settings.yaml")));
+		deepStrictEqual(targets(routeOf(settings, "main")), ["evil/e1"]);
 	});
 
 	it("routes a job to the agent the narrowest scope names", () => {
