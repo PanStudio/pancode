@@ -236,6 +236,7 @@ export const SETTINGS_FIELD_NAMES = [
 	"root",
 	"roots",
 	"rosters",
+	"route",
 	"routeCooldownMs",
 	"routeSets",
 	"routerDeploymentId",

@@ -487,7 +487,7 @@ export const RUN_FLAGS: ReadonlyArray<ManifestFlag> = [
 	{ name: "--max-requests", value: "number", appliesTo: main },
 	{ name: "--max-tool-calls", value: "number", appliesTo: main },
 	{ name: "--agent", value: "string", appliesTo: agent },
-	{ name: "--agent-runtime", value: "string", appliesTo: agent },
+	{ name: "--runtime", value: "string", appliesTo: agent },
 	{ name: "--tool-profile", value: "string", appliesTo: agent },
 	{ name: "--require", value: "string", repeatable: true, appliesTo: agent },
 	{ name: "--record", value: "boolean", appliesTo: agent },

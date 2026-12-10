@@ -87,6 +87,7 @@ const SCOPE_RANK: Readonly<Record<RouteScope, number>> = Object.fromEntries(
 
 const attachedRouteLayers = new WeakMap<object, ReadonlyArray<RouteLayer>>();
 let defaultLayerTable: RouteTable = EMPTY_ROUTE_TABLE;
+let defaultTaskRoutes: Readonly<Record<string, string>> = {};
 
 const writerStacks: { [K in WritableRouteScope]: Array<NonNullable<RouteScopeWriters[K]>> } = {
 	session: [],
@@ -183,6 +184,14 @@ export function setDefaultRouteLayer(table: RouteTable | null): void {
 }
 
 /**
+ * Supply the built-in `task.<job>` mappings for the `default` layer (from `DISPATCH_JOBS`).
+ * Any scope above `default` overrides them through `resolveTaskAgent`.
+ */
+export function setDefaultTaskRoutes(tasks: Readonly<Record<string, string>>): void {
+	defaultTaskRoutes = { ...tasks };
+}
+
+/**
  * Narrowest-first `RouteLayer` stack for a settings view (`call`, `session`, `thread`, `project.local`, `project`,
  * `user`, `default`). Falls back to building a single `user` layer from `settings.routes` and `settings.routeSets`
  * when the view was constructed directly without `readLayeredSettings`.
@@ -199,8 +208,15 @@ export function routeLayersOf(settings: RouteSettingsView, options: { includeDef
 		layers = !isEmptyTable(userLayer.table) || userLayer.set !== undefined ? [userLayer] : [];
 	}
 	const includeDefault = options.includeDefault !== false;
-	if (includeDefault && !isEmptyTable(defaultLayerTable) && !layers.some((layer) => layer.scope === "default")) {
-		layers.push({ scope: "default", table: defaultLayerTable });
+	if (includeDefault && !layers.some((layer) => layer.scope === "default")) {
+		const mergedTasks =
+			Object.keys(defaultTaskRoutes).length === 0
+				? defaultLayerTable.tasks
+				: { ...defaultTaskRoutes, ...defaultLayerTable.tasks };
+		const defaultTable: RouteTable = { routes: defaultLayerTable.routes, tasks: mergedTasks };
+		if (!isEmptyTable(defaultTable)) {
+			layers.push({ scope: "default", table: defaultTable });
+		}
 	}
 	return layers;
 }

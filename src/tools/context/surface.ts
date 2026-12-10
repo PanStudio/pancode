@@ -16,19 +16,22 @@ export function createContextToolSurface(
 	return {
 		name: ToolNames.Context,
 		description:
-			"Environment context. scope=workspace: git/project snapshot; settings: effective settings, autonomy and limits without credentials; budget: the live request budget; skills: list ready and installable skills or load one by name; recall: an evicted/summarized result by ref or path, or a list by query." +
+			"Environment context. scope=workspace: git/project snapshot; settings: effective settings, resolved routes and inventory without credentials; plan: computed default route plan with reasons and proposals; review: harness-computed findings on routes, connections and orphans with fixes; keys: effective keymap including overrides; budget: live request budget; skills: list or load skills; recall: evicted result by ref or path." +
 			(usable
-				? " semantic: opt-in bounded source search by meaning (query required); inspect returned originals before claims."
+				? " semantic: opt-in bounded source search by meaning (query required); inspect originals before claims."
 				: "") +
-			" Repository code/wiki: code_nav (mode=wiki).",
+			" Repo code/wiki: code_nav.",
 		parameters: Type.Object({
-			scope: StringEnum(["workspace", "settings", "skills", "recall", "budget", ...(usable ? ["semantic"] : [])], {
-				description: "Context source.",
-			}),
+			scope: StringEnum(
+				["workspace", "settings", "plan", "review", "keys", "skills", "recall", "budget", ...(usable ? ["semantic"] : [])],
+				{
+					description: "Context source.",
+				},
+			),
 			query: Type.Optional(
 				Type.String({
 					description:
-						"settings: path/section/terms; recall (no ref): path/tool/ref terms; skills: narrow the list." +
+						"settings: path/section/terms; keys: action/key filter; recall (no ref): path/tool/ref terms; skills: narrow the list." +
 						(usable ? " semantic: required search text (max 2000 characters)." : ""),
 				}),
 			),

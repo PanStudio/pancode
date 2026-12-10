@@ -6,7 +6,8 @@ import { modelBootstrapGenerate, resolveBootstrapRoute } from "../../cli/bootstr
 import { killLiveCommandGroups } from "../../core/bash-exec.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { hostFramedTexts } from "../../core/reminder-framing.js";
-import { mainRoute, routeOf } from "../../core/route-layers.js";
+import { mainRoute, routeLayersOf, routeOf } from "../../core/route-layers.js";
+import { type RoleSpec, SIDE_ROLES } from "../../core/routes.js";
 import {
 	SAFE_EXEC_DEFAULT_KILL_GRACE_MS,
 	SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS,
@@ -163,6 +164,33 @@ interface BootChatInput {
 	cells: BootChatCells;
 }
 
+const SIDE_GROUP_SPEC: RoleSpec = { ...(SIDE_ROLES[0] as RoleSpec), id: "side" };
+
+function routeSourcesFor(settings: Readonly<PancodeSettings>): Record<string, string> {
+	const scopeOf = (role: Parameters<typeof routeOf>[1]): string => {
+		const res = routeOf(settings, role);
+		if (res.status === "off") return "off";
+		const head = res.steps.find((step) => step.skipped === null);
+		return head?.scope ?? "unrouted";
+	};
+	const sources: Record<string, string> = {
+		main: scopeOf("main"),
+		side: scopeOf(SIDE_GROUP_SPEC),
+		agents: scopeOf("agents"),
+	};
+	const sessionLayer = routeLayersOf(settings, { includeDefault: false }).find((layer) => layer.scope === "session");
+	if (sessionLayer) {
+		if (sessionLayer.set !== undefined) sources.use = "session";
+		for (const key of Object.keys(sessionLayer.table.routes).sort()) {
+			if (!Object.hasOwn(sources, key)) sources[key] = "session";
+		}
+		for (const job of Object.keys(sessionLayer.table.tasks).sort()) {
+			sources[`task.${job}`] = "session";
+		}
+	}
+	return sources;
+}
+
 /**
  * Stage P12: the chat loop over everything wired before it, its settlement and shutdown, the resumed transcript
  * replay, and the run helpers the surfaces share (context init, run IO capture, the session extension host).
@@ -248,21 +276,7 @@ export function startBootChat(input: BootChatInput) {
 		pinnedContext: () => runtimeHooks.pinned(),
 		...(options.headless === undefined
 			? {
-					getRouteSources: () => {
-						const settings = getCurrentSettings();
-						const scopeOf = (role: string): string => {
-							const res = routeOf(settings, role);
-							if (res.status === "off") return "off";
-							const head = res.steps.find((step) => step.skipped === null);
-							return head?.scope ?? "unrouted";
-						};
-						return {
-							main: scopeOf("main"),
-							memory: scopeOf("memory"),
-							compaction: scopeOf("compaction"),
-							agents: scopeOf("agents"),
-						};
-					},
+					getRouteSources: () => routeSourcesFor(getCurrentSettings()),
 				}
 			: {}),
 		interactiveGuidance: !options.headless && !options.acp,

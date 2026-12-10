@@ -77,6 +77,7 @@ import type { createTurnOutcomeCollector } from "../../session-control/turn-outc
 import type { runWatchdogReview } from "../../session-control/watchdog-run.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
+import type { KeymapView } from "../../tools/context/harness-review.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
 import { startToolOffloadSweep } from "../../tools/result-shaping.js";
 import type { BootOptions } from "../boot-options.js";
@@ -134,6 +135,7 @@ export interface BootPipelineSeams {
 		meta: SessionMeta | null,
 		settings: Readonly<PancodeSettings>,
 	) => RunJsonMainSessionFrame | null;
+	projectKeymap: (settings: Readonly<PancodeSettings>) => KeymapView;
 	readFlowSessionEntries: (sessionId: string) => ReadonlyArray<unknown>;
 	readOrchTurnToolCallBudget: typeof readOrchTurnToolCallBudget;
 	readRecentSessionEntriesForContract: {
@@ -777,6 +779,7 @@ async function runBootRuntime(
 		memoryWorkspaceRoot: memory.memoryWorkspaceRoot,
 		options,
 		persistSavedMutation: settings.persistSavedMutation,
+		projectKeymap: seams.projectKeymap,
 		providers,
 		reportSession: registry.reportSession,
 		resolveAdmissionAutonomy: autonomy.resolveAdmissionAutonomy,

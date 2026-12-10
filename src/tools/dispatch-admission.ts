@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
+import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
 import { isReadOnlyShadow } from "../domains/agents/index.js";
 import { isReadOnlyExplorer } from "../domains/agents/spec.js";
 import type {
@@ -170,6 +171,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			isReadOnlyShadow: (id) => isReadOnlyShadow(deps.getAgentSpecs().find((spec) => spec.id === id)),
 			resolveFacts: roleFacts,
 			hasAgent: (id) => deps.getAgentSpecs().some((spec) => spec.id === id),
+			...(deps.getRouteLayers ? { routeLayers: deps.getRouteLayers() } : {}),
 			auto: {
 				approvedAuthorities: ["read-only", "verification", "artifact-write", "workspace-edit"],
 				authorityBasis: deps.getAutonomy?.() === "yolo" ? "yolo-policy" : "operator-plan-approval",
@@ -358,7 +360,13 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		if (request.resolvedVerification?.length && resolution.runtimeId === "claude-code") {
 			throw new Error("verification_unsupported_runtime: claude-code subprocess dispatch cannot run host verification");
 		}
-		const pinned = request.host !== undefined || request.connection !== undefined || request.model !== undefined;
+		const singleRoutePin =
+			typeof request.route === "string" || (Array.isArray(request.route) && request.route.length === 1);
+		const singleHostPin = request.hosts !== undefined ? request.hosts.length === 1 : request.host !== undefined;
+		const pinned =
+			singleRoutePin ||
+			singleHostPin ||
+			(request.route === undefined && (request.connection !== undefined || request.model !== undefined));
 		const approvedCandidates =
 			pinned || request.failover !== "approved"
 				? []
@@ -382,6 +390,10 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 				: {}),
 			connection: resolution.connectionId,
 			model: resolution.wireModelId,
+			...(typeof resolution.thinkingLevel === "string" &&
+			(THINKING_LEVELS as ReadonlyArray<string>).includes(resolution.thinkingLevel)
+				? { thinkingLevel: resolution.thinkingLevel as ThinkingLevel }
+				: {}),
 			host: resolution.host.id,
 			hostKind: resolution.host.kind,
 			...(resolution.host.host !== undefined ? { sshHost: resolution.host.host } : {}),
@@ -392,6 +404,10 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			...(resolution.limits !== undefined ? { limits: resolution.limits } : {}),
 			...(resolution.writes !== undefined ? { writes: resolution.writes } : {}),
 			...(resolution.route !== undefined ? { route: resolution.route } : {}),
+			...(resolution.routeFrom !== undefined ? { routeFrom: resolution.routeFrom } : {}),
+			...(resolution.routeSkipped !== undefined && resolution.routeSkipped.length > 0
+				? { routeSkipped: resolution.routeSkipped.map((entry) => ({ ...entry })) }
+				: {}),
 			...(resolution.withheld !== undefined ? { withheld: [...resolution.withheld] } : {}),
 			...(resolution.forecasts !== undefined ? { forecasts: candidateForecastLines(resolution.forecasts) } : {}),
 			agentSelection: request.agentSelection === undefined ? null : structuredClone(request.agentSelection),

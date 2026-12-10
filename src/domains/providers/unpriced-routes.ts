@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
 import { agentsRoute, mainRoute, routeLayersOf, routeOf } from "../../core/route-layers.js";
-import { SIDE_ROLES } from "../../core/routes.js";
+import { parseRouteTable, SIDE_ROLES } from "../../core/routes.js";
 import { resolveEffectivePricing } from "./catalog.js";
 import type { ProvidersContract } from "./contract.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -53,7 +53,14 @@ export function unpricedRunRoutes(
 				}
 			}
 		}
-		routes.push(...Object.values(settings.fleet.rosters).flatMap((roster) => roster.members));
+		for (const roster of Object.values(settings.fleet.rosters)) {
+			for (const member of roster.members) {
+				const entry = parseRouteTable({ seat: member.route }).table.routes.seat;
+				for (const target of entry?.to ?? []) {
+					if (target !== "main") routes.push(target);
+				}
+			}
+		}
 	}
 	if (reach === "all") routes.push(...settings.connections.map((connection) => ({ connection: connection.id })));
 	const compaction = routeOf(settings, "compaction").targets[0];

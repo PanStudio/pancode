@@ -14,7 +14,7 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { decideRetry, type RetryDecision } from "./failure-classification.js";
 import { resolveJointRoute } from "./joint-route-resolver.js";
 import * as recovery from "./recovery-candidates.js";
-import { eligibleAlternateRoute } from "./retry-route-plan.js";
+import { nextChainTarget } from "./retry-route-plan.js";
 import { assertApprovedRecoveryCapability } from "./route-approval.js";
 import { newRunId } from "./state.js";
 import type { RunOutcome, RunResult } from "./types.js";
@@ -204,53 +204,65 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					retryReq.model = plannedRoute.model;
 					if (otherModelFallThrough) {
 						nextRoute = (refused) => {
-							const next = eligibleAlternateRoute(
+							const next = nextChainTarget(
 								{ agents, getEffectiveSettings, providers, connectionCooldownReason },
 								run,
 								retryReq,
-								undefined,
-								notRefused(refused),
-								true,
+								{ excludedParts: ["model"], allowed: notRefused(refused) },
 							);
-							return next === null ? null : { connection: next.connection, model: next.model };
+							return next === null
+								? null
+								: {
+										connection: next.connection,
+										model: next.model,
+										...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
+									};
 						};
 					}
 				}
-				// Automatic placement re-selects only the failed route component.
+				// Automatic placement walks `hosts` skipping failed hosts in `reroutes`.
 				if (excludesHost) {
 					delete retryReq.host;
 					delete retryReq.plannedHost;
 				}
-				if (plannedRoute === undefined && decision.excludedRouteParts.includes("connection")) {
-					const alternate = eligibleAlternateRoute(
+				const excludesConnection = decision.excludedRouteParts.includes("connection");
+				const excludesModel = decision.excludedRouteParts.includes("model");
+				if (plannedRoute === undefined && (excludesConnection || excludesModel)) {
+					const excludedParts = decision.excludedRouteParts.filter(
+						(part): part is "connection" | "model" => part === "connection" || part === "model",
+					);
+					const alternate = nextChainTarget(
 						{ agents, getEffectiveSettings, providers, connectionCooldownReason },
 						run,
 						retryReq,
-						undefined,
-						undefined,
+						{ excludedParts },
 					);
 					if (alternate !== null) {
 						retryReq.connection = alternate.connection;
 						retryReq.model = alternate.model;
+						if (alternate.thinkingLevel !== undefined) retryReq.thinkingLevel = alternate.thinkingLevel;
+						retryReq.routeFrom = alternate.routeFrom;
 						nextRoute = (refused) => {
-							const next = eligibleAlternateRoute(
+							const next = nextChainTarget(
 								{ agents, getEffectiveSettings, providers, connectionCooldownReason },
 								run,
 								retryReq,
-								undefined,
-								notRefused(refused),
+								{ excludedParts, allowed: notRefused(refused) },
 							);
-							return next === null ? null : { connection: next.connection, model: next.model };
+							return next === null
+								? null
+								: {
+										connection: next.connection,
+										model: next.model,
+										...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
+									};
 						};
 					} else {
-						// No other route can serve the request, so placement picks again.
-						// That is usually the failed route itself, which the chain may
-						// retry after backoff because the breaker guards new work only.
-						delete retryReq.connection;
+						// One target (or an exhausted chain) means no failover: keep the run's current route.
+						retryReq.connection = run.connectionId;
+						retryReq.model = run.wireModelId;
 					}
 				}
-				// A planned route already moved off the failed model; placement would be free to pick it again.
-				if (plannedRoute === undefined && decision.excludedRouteParts.includes("model")) delete retryReq.model;
 				if (decision.excludedRouteParts.includes("runtime")) delete retryReq.workerRuntime;
 			}
 			const handle = await dispatchRetryAcrossAlternates(run, retryReq, nextRoute, moveReason);
@@ -366,6 +378,8 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				if (next === null) throw new RetryRoutesRefusedError(`no other route would take the retry: ${skipped}`);
 				retryReq.connection = next.connection;
 				retryReq.model = next.model;
+				if (next.thinkingLevel !== undefined) retryReq.thinkingLevel = next.thinkingLevel;
+				else delete retryReq.thinkingLevel;
 				if (next.agentId !== undefined) retryReq.agentId = next.agentId;
 				if (next.host !== undefined) retryReq.host = next.host;
 				retryReq.runIdHint = newRunId();

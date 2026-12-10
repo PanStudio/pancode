@@ -4,13 +4,12 @@
 /** Pure model-argument parsing; every returned DispatchRequest has a concrete agent id. */
 
 import { isSameOrDescendant } from "../core/path-containment.js";
-import { splitThinkingSuffix } from "../core/routes.js";
+import { parseRouteTable, type RouteLayer } from "../core/routes.js";
 import { cloneDispatchBudgetRequest } from "../core/run-budget-envelope.js";
 import { validateTagName } from "../core/store-paths.js";
 import { isRecord } from "../core/type-guards.js";
-import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
 import { forbidsFileWrites } from "../core/write-prohibition.js";
-import { dispatchJobRecipe, dispatchJobWrites } from "../domains/agents/dispatch-jobs.js";
+import { dispatchJobWrites, resolveDispatchJobRecipe } from "../domains/agents/dispatch-jobs.js";
 import { parseResultSummaryMaxBytes } from "../domains/agents/result-contract-allowance.js";
 import type { AgentAutomationAuthority, AgentSpec } from "../domains/agents/spec.js";
 import { parseWorkerContextPolicy } from "../domains/context/worker/contract.js";
@@ -107,7 +106,12 @@ function declaresNoWrites(args: Record<string, unknown>): boolean {
  * recipe set can never produce a dispatch against an agent id that does not
  * resolve.
  */
-function jobBaselineAgentId(task: string, args: Record<string, unknown>, hasAgent?: (id: string) => boolean): string {
+function jobBaselineAgentId(
+	task: string,
+	args: Record<string, unknown>,
+	hasAgent?: (id: string) => boolean,
+	routeLayers?: ReadonlyArray<RouteLayer>,
+): string {
 	const classified = classifyAgentTask(task).job;
 	const job = declaresWrites(args)
 		? dispatchJobWrites(classified)
@@ -116,14 +120,57 @@ function jobBaselineAgentId(task: string, args: Record<string, unknown>, hasAgen
 		: declaresNoWrites(args) && dispatchJobWrites(classified)
 			? "inspect"
 			: classified;
-	const mapped = dispatchJobRecipe(job);
+	const mapped = resolveDispatchJobRecipe(job, routeLayers);
 	if (hasAgent === undefined) return mapped;
 	if (hasAgent(mapped)) return mapped;
 	if (hasAgent(JOB_BASELINE_FALLBACK_AGENT_ID)) return JOB_BASELINE_FALLBACK_AGENT_ID;
 	return mapped;
 }
 const PERSONA_MAX_CHARS = 8_000;
-const VALID_THINKING = new Set<ThinkingLevel>(THINKING_LEVELS);
+
+/** Parse a call-level `route` argument (one target string or a list of targets) with the contract grammar. */
+export function parseDispatchRouteArg(
+	value: unknown,
+): { ok: true; value: string | string[] | undefined } | { ok: false; message: string } {
+	if (value === undefined) return { ok: true, value: undefined };
+	const unwrapped = typeof value === "string" && value.trim().startsWith("[") ? parseJsonStringArg(value) : value;
+	if (typeof unwrapped === "string") {
+		const trimmed = unwrapped.trim();
+		if (!trimmed) return { ok: false, message: "route must be a non-empty target or list of targets" };
+		const parsed = parseRouteTable({ seat: trimmed });
+		if (parsed.issues.length > 0) return { ok: false, message: `route: ${parsed.issues[0]?.message ?? "invalid route"}` };
+		return { ok: true, value: trimmed };
+	}
+	if (Array.isArray(unwrapped) && unwrapped.length > 0 && unwrapped.every((item) => typeof item === "string")) {
+		const list = (unwrapped as string[]).map((item) => item.trim());
+		const parsed = parseRouteTable({ seat: list });
+		if (parsed.issues.length > 0) return { ok: false, message: `route: ${parsed.issues[0]?.message ?? "invalid route"}` };
+		return { ok: true, value: list };
+	}
+	return { ok: false, message: "route must be a target string or a non-empty list of target strings" };
+}
+
+/** Parse a call-level `host` argument (one host id or an ordered list of host ids). */
+export function parseDispatchHostArg(
+	value: unknown,
+): { ok: true; host?: string; hosts?: string[] } | { ok: false; message: string } {
+	if (value === undefined) return { ok: true };
+	const unwrapped = typeof value === "string" && value.trim().startsWith("[") ? parseJsonStringArg(value) : value;
+	if (typeof unwrapped === "string") {
+		const trimmed = unwrapped.trim();
+		if (!trimmed) return { ok: false, message: "host must be a non-empty fleet host id or list of host ids" };
+		return { ok: true, host: trimmed, hosts: [trimmed] };
+	}
+	if (
+		Array.isArray(unwrapped) &&
+		unwrapped.length > 0 &&
+		unwrapped.every((item) => typeof item === "string" && item.trim().length > 0)
+	) {
+		const hosts = (unwrapped as string[]).map((item) => item.trim());
+		return { ok: true, ...(hosts.length === 1 ? { host: hosts[0] as string } : {}), hosts };
+	}
+	return { ok: false, message: "host must be a non-empty fleet host id or list of host ids" };
+}
 
 interface DispatchArgumentParserOptions {
 	/** Host workspace used for repository-relative intent and Scout admission (#433). */
@@ -133,6 +180,8 @@ interface DispatchArgumentParserOptions {
 	resolveFacts?: AgentRoleFactsResolver;
 	/** Installed recipe ids, so an `auto` baseline never names an agent this install lacks. */
 	hasAgent?: (id: string) => boolean;
+	/** Layered route tables for `task.<job>` resolution. */
+	routeLayers?: ReadonlyArray<RouteLayer>;
 	auto: {
 		approvedAuthorities: ReadonlyArray<AgentAutomationAuthority>;
 		authorityBasis: "operator-plan-approval" | "yolo-policy";
@@ -231,7 +280,9 @@ function dispatchRequestFromArgs(
 	const requestedAgent = stringArg(args, "agent") ?? (args.mode === "council" ? COUNCIL_DEFAULT_AGENT_ID : undefined);
 	const auto = requestedAgent === "auto";
 	const agentId =
-		auto || requestedAgent === undefined ? jobBaselineAgentId(task, args, options.hasAgent) : requestedAgent;
+		auto || requestedAgent === undefined
+			? jobBaselineAgentId(task, args, options.hasAgent, options.routeLayers)
+			: requestedAgent;
 	// The role is resolved once the request is whole, its write scope included (DESIGN 4.2).
 	const request: Omit<DispatchRequest, "executionRole"> = {
 		agentId,
@@ -267,29 +318,41 @@ function dispatchRequestFromArgs(
 		}
 		if (briefing.length > 0) request.briefing = briefing;
 	}
-	const connection = stringArg(args, "connection");
-	if (connection) request.connection = connection;
-	const rawModel = stringArg(args, "model");
-	const splitModel = rawModel ? splitThinkingSuffix(rawModel) : undefined;
-	const model = splitModel?.base;
-	if (model) request.model = model;
+	const routeArg = parseDispatchRouteArg(args.route);
+	if (!routeArg.ok) return routeArg;
+	if (routeArg.value !== undefined) request.route = routeArg.value;
 	const continueRun = stringArg(args, "continue_run");
 	if (continueRun) request.continueRunId = continueRun;
-	const host = stringArg(args, "host");
-	if (host) request.host = host;
+	const hostArg = parseDispatchHostArg(args.host);
+	if (!hostArg.ok) return hostArg;
+	if (hostArg.host !== undefined) request.host = hostArg.host;
+	if (hostArg.hosts !== undefined) request.hosts = hostArg.hosts;
 	// Admission stamps the resolved tuple later, so this is the one place an unpinned request is visible.
-	if (!connection && !model && !host) request.routeFree = true;
+	if (routeArg.value === undefined && hostArg.hosts === undefined) request.routeFree = true;
 	if (args.failover !== undefined || args.allowed_candidates !== undefined || args.allowedCandidates !== undefined) {
 		return { ok: false, message: "use routing.failover; model-authored candidate envelopes are not accepted" };
 	}
+	const singleRouteTarget =
+		typeof routeArg.value === "string"
+			? routeArg.value
+			: Array.isArray(routeArg.value) && routeArg.value.length === 1
+				? routeArg.value[0]
+				: undefined;
+	const multiRoute = Array.isArray(routeArg.value) && routeArg.value.length > 1;
+	const multiHost = hostArg.hosts !== undefined && hostArg.hosts.length > 1;
+	const singleRoutePin = singleRouteTarget !== undefined;
+	const singleHostPin = hostArg.hosts !== undefined && hostArg.hosts.length === 1;
 	const routing = parseRoutingIntent(args.routing, {
-		...(connection ? { connection: connection } : {}),
-		...(model ? { model } : {}),
-		...(host ? { host } : {}),
+		...(singleRouteTarget !== undefined ? { connection: singleRouteTarget } : {}),
+		...(singleHostPin && hostArg.host !== undefined ? { host: hostArg.host } : {}),
 	});
 	if (!routing.ok) return { ok: false, message: routing.errors.join("; ") };
 	request.routingIntent = routing.intent;
-	request.failover = routing.intent.failover;
+	if (isRecord(args.routing) && args.routing.failover !== undefined) {
+		request.failover = routing.intent.failover;
+	} else if ((singleRoutePin || singleHostPin) && !multiRoute && !multiHost) {
+		request.failover = "none";
+	}
 	request.requiredCapabilities = routing.intent.requiredCapabilities;
 	let cwd = stringArg(args, "cwd");
 	if (cwd) request.cwd = cwd;
@@ -435,21 +498,6 @@ function dispatchRequestFromArgs(
 		}
 		request.toolProfile = toolProfile;
 	}
-	const thinkingLevel = stringArg(args, "thinking_level");
-	if (thinkingLevel) {
-		if (!VALID_THINKING.has(thinkingLevel as ThinkingLevel)) {
-			return { ok: false, message: "thinking_level must be one of off|minimal|low|medium|high|xhigh|max" };
-		}
-		if (splitModel?.thinkingLevel !== undefined && splitModel.thinkingLevel !== thinkingLevel) {
-			return {
-				ok: false,
-				message: `model '${rawModel}' names thinking level '${splitModel.thinkingLevel}', which conflicts with thinking_level '${thinkingLevel}'`,
-			};
-		}
-		request.thinkingLevel = thinkingLevel as ThinkingLevel;
-	} else if (splitModel?.thinkingLevel !== undefined) {
-		request.thinkingLevel = splitModel.thinkingLevel;
-	}
 	if (args.budget !== undefined) {
 		try {
 			request.budget = cloneDispatchBudgetRequest(args.budget);
@@ -520,7 +568,9 @@ export function dispatchRequestsFromArgs(
 			const rawAgent = stringArg(itemArgs, "agent");
 			const rawTask = stringArg(itemArgs, "task") ?? "";
 			const resolvedAgent =
-				rawAgent === undefined || rawAgent === "auto" ? jobBaselineAgentId(rawTask, itemArgs, options.hasAgent) : rawAgent;
+				rawAgent === undefined || rawAgent === "auto"
+					? jobBaselineAgentId(rawTask, itemArgs, options.hasAgent, options.routeLayers)
+					: rawAgent;
 			const capabilityClass = options.resolveFacts?.(resolvedAgent)?.capabilityClass;
 			if (capabilityClass === "read-only") {
 				if (!explicitWorktree) Reflect.deleteProperty(itemArgs, "worktree");

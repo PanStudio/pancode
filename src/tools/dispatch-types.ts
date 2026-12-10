@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { RouteLayer } from "../core/routes.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentAutomationAuthority, AgentSpec } from "../domains/agents/spec.js";
 import type { WorkerContextSnapshot } from "../domains/context/worker/contract.js";
@@ -27,9 +28,7 @@ export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | 
 
 interface DispatchCouncilMember {
 	label: string;
-	connection?: string;
-	model?: string;
-	thinking?: string;
+	route?: string | ReadonlyArray<string>;
 	color?: string;
 	/** Agent recipe id this member runs as; absent seats the council's agent. */
 	agent?: string;
@@ -50,9 +49,9 @@ export interface DispatchCouncilSettings {
 export interface DispatchReviewSettings {
 	reviewer?: string;
 	maxCycles: number;
+	route?: string | ReadonlyArray<string>;
 	host?: string;
-	model?: string;
-	connection?: string;
+	hosts?: ReadonlyArray<string>;
 	/** Immutable per-cycle builder/reviewer pins expanded by plan admission. */
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
 }
@@ -62,10 +61,14 @@ export interface DispatchCompeteSettings {
 	/** Members per compete candidate team (1..4); omitted means 1 (single-worker candidate). */
 	team?: number;
 	/** Per-candidate route pins in candidate order, when the call named one per candidate. */
-	candidateRoutes?: ReadonlyArray<{ connection?: string; model?: string }>;
+	candidateRoutes?: ReadonlyArray<{
+		route?: string | ReadonlyArray<string>;
+		host?: string;
+		hosts?: ReadonlyArray<string>;
+	}>;
 	/** Host-measured scalar selection rule; exact ties fall back to the judge. */
 	select?: DispatchSelectRule;
-	judge?: { agent?: string; model?: string; connection?: string; host?: string };
+	judge?: { agent?: string; route?: string | ReadonlyArray<string>; host?: string; hosts?: ReadonlyArray<string> };
 	/** Immutable per-candidate and judge pins expanded by plan admission. */
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
 }
@@ -214,6 +217,8 @@ export interface DispatchToolDeps {
 	getSandboxIsolation?: () => "enforced" | "unenforced";
 	getCostCeilingUsd?: () => number;
 	getWorkerRosters?: () => Readonly<Record<string, { members: ReadonlyArray<DispatchCouncilMember> }>>;
+	/** Layered route tables for `task.<job>` resolution when agent is omitted or `auto`. */
+	getRouteLayers?: () => ReadonlyArray<RouteLayer>;
 	/** Which optional schema blocks this session advertises; absent means every block. */
 	getSchemaComposition?: () => DispatchSchemaComposition;
 	/**

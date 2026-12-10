@@ -738,8 +738,8 @@ describe("settings export", () => {
 				rosters: {
 					council: {
 						members: [
-							{ label: "alpha", connection: "gw", model: "corp-private-model" },
-							{ label: "beta", connection: "gw", model: "corp-private-model" },
+							{ label: "alpha", route: "gw/corp-private-model" },
+							{ label: "beta", route: "gw/corp-private-model" },
 						],
 					},
 				},

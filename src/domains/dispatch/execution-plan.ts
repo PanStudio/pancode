@@ -60,9 +60,8 @@ export interface ExecutionPlanAgentStep {
 	 * contract declares no boundary at all and is therefore not enforced.
 	 */
 	writes?: ReadonlyArray<string>;
-	/** Exact per-step route defaults from a version 5 playbook. */
-	connection?: string;
-	slot?: string;
+	/** Per-step route override from a playbook (`target` or fallback list). */
+	route?: string | ReadonlyArray<string>;
 	/** Resolved inference scheduler bound used when waves are packed. */
 	endpoint?: { key: string; limit: number; foregroundHeld?: number };
 	/** Version 5 gate authoring and baseline execution facts. */
@@ -456,8 +455,7 @@ export function spliceExecutionPlan(
 		task: string;
 		dependencies: ReadonlyArray<string>;
 		writes: ReadonlyArray<string>;
-		connection?: string;
-		slot?: string;
+		route?: string | ReadonlyArray<string>;
 		requestedAuthority: AgentAutomationAuthority;
 		approvedAuthority: AgentAutomationAuthority | null;
 		expectedResultContract: ResultContract["kind"];
@@ -482,8 +480,7 @@ export function spliceExecutionPlan(
 		dependencies: [parentId, ...task.dependencies],
 		task: task.task,
 		writes: [...task.writes],
-		...(task.connection !== undefined ? { connection: task.connection } : {}),
-		...(task.slot !== undefined ? { slot: task.slot } : {}),
+		...(task.route !== undefined ? { route: Array.isArray(task.route) ? [...task.route] : task.route } : {}),
 		planParentId: parentId,
 	}));
 	// A step that depends on the plan step builds on what the plan produced:
@@ -520,8 +517,7 @@ export interface ExecutionPlanGraphEdit {
 		requestedAuthority?: AgentAutomationAuthority;
 		approvedAuthority?: AgentAutomationAuthority | null;
 		expectedResultContract?: ResultContract["kind"];
-		connection?: string;
-		slot?: string;
+		route?: string | ReadonlyArray<string>;
 	}>;
 	rewire?: ReadonlyArray<{ id: string; dependencies: ReadonlyArray<string> }>;
 	cancel?: ReadonlyArray<string>;
@@ -570,8 +566,7 @@ export function applyGraphEditToExecutionPlan(
 			...(change.requestedAuthority === undefined ? {} : { requestedAuthority: change.requestedAuthority }),
 			...(change.approvedAuthority === undefined ? {} : { approvedAuthority: change.approvedAuthority }),
 			...(change.expectedResultContract === undefined ? {} : { expectedResultContract: change.expectedResultContract }),
-			...(change.connection === undefined ? {} : { connection: change.connection }),
-			...(change.slot === undefined ? {} : { slot: change.slot }),
+			...(change.route === undefined ? {} : { route: Array.isArray(change.route) ? [...change.route] : change.route }),
 		});
 	}
 	for (const change of edit.rewire ?? []) {

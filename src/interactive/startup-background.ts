@@ -4,7 +4,7 @@ import { publishPancodeCompileCache } from "../core/compile-cache.js";
 import type { PancodeSettings } from "../core/config.js";
 import { canonicalEndpointUrl } from "../core/endpoint-key.js";
 import { agentsRoute, mainRoute, routeLayersOf } from "../core/route-layers.js";
-import { SIDE_ROLES } from "../core/routes.js";
+import { parseRouteTable, SIDE_ROLES } from "../core/routes.js";
 import { endpointCapacityUsage } from "../domains/dispatch/index.js";
 import { observeCacheDeployment } from "../domains/providers/cache-deployment.js";
 import { type EffectivePricing, resolveEffectivePricing } from "../domains/providers/catalog.js";
@@ -107,7 +107,14 @@ export async function prepareWorkerConnections(input: StartupPreparation): Promi
 			}
 		}
 	}
-	routes.push(...Object.values(settings.fleet.rosters).flatMap((roster) => roster.members));
+	for (const roster of Object.values(settings.fleet.rosters)) {
+		for (const member of roster.members) {
+			const entry = parseRouteTable({ seat: member.route }).table.routes.seat;
+			for (const target of entry?.to ?? []) {
+				if (target !== "main") routes.push(target);
+			}
+		}
+	}
 	const mainConnId = mainRoute(settings)?.connection ?? null;
 	const mainConnection = mainConnId ? providers.getConnection(mainConnId) : null;
 	const mainEndpoints = new Set([

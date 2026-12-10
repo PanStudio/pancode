@@ -8,6 +8,7 @@ import { resolvePackageRoot } from "../../core/package-root.js";
 import { detectPancodeRepo } from "../../core/pancode-repo.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
+import { RESERVED_ROUTE_NAMES } from "../../core/routes.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import type { LoadSkillsInput, SkillList } from "../hub/skills/loader.js";
 import { mcpSkillReferenceServer } from "../mcp/skills.js";
@@ -222,6 +223,10 @@ function mergeRecipes(
 	}
 	for (const group of sources) {
 		for (const recipe of group) {
+			if (RESERVED_ROUTE_NAMES.has(recipe.id)) {
+				ignored(recipe, "reserved-route-name");
+				continue;
+			}
 			if (recipe.source !== "builtin" && RESERVED_CUSTOM_AGENT_IDS.has(recipe.id)) {
 				ignored(recipe, "reserved-agent-id");
 				continue;

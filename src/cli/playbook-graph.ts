@@ -39,8 +39,7 @@ function graphRoute(step: ExecutionPlanStep, resolveRoute: PlaybookGraphRouteRes
 			agentId: step.agentId,
 			task: step.task,
 			scope: step.scope,
-			...(step.connection !== undefined ? { connection: step.connection } : {}),
-			...(step.slot !== undefined ? { slot: step.slot } : {}),
+			...(step.route !== undefined ? { route: step.route } : {}),
 		});
 		if (route === null) return { unresolved: "no dispatch route preview in this process" };
 		return { connectionId: route.connectionId, model: route.wireModelId, hostId: route.hostId };
@@ -73,8 +72,7 @@ function projectedStep(
 		...(step.kind === "agent" && step.plan !== undefined
 			? { plan: { roster: [...step.plan.roster], maxTasks: step.plan.maxTasks, proposals: step.plan.proposals } }
 			: {}),
-		...(step.kind === "agent" && step.connection !== undefined ? { connection: step.connection } : {}),
-		...(step.kind === "agent" && step.slot !== undefined ? { slot: step.slot } : {}),
+		...(step.kind === "agent" && step.route !== undefined ? { stepRoute: step.route } : {}),
 		...(step.kind === "agent" && step.expect === "red" ? { expect: "red" } : {}),
 		...(route !== null ? { route } : {}),
 		scope: executionPlanStepScope(plan, step.scope),

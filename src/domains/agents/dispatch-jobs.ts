@@ -9,6 +9,9 @@
  * the ruled six do not name on their own recipe.
  */
 
+import { setDefaultTaskRoutes } from "../../core/route-layers.js";
+import { type RouteLayer, resolveTaskAgent } from "../../core/routes.js";
+
 export type DispatchJob =
 	| "inspect"
 	| "review"
@@ -43,6 +46,13 @@ const DISPATCH_JOBS: ReadonlyArray<DispatchJobRow> = [
 	{ job: "run-records", label: "run records", recipe: "provenance", writes: false },
 ];
 
+/** Default-layer `tasks` map derived from `DISPATCH_JOBS`. */
+export const DEFAULT_TASK_ROUTES: Readonly<Record<string, string>> = Object.freeze(
+	Object.fromEntries(DISPATCH_JOBS.map((row) => [row.job, row.recipe])),
+);
+
+setDefaultTaskRoutes(DEFAULT_TASK_ROUTES);
+
 function jobRow(job: DispatchJob): DispatchJobRow {
 	const row = DISPATCH_JOBS.find((entry) => entry.job === job);
 	if (row === undefined) throw new Error(`dispatch job table has no row for '${job}'`);
@@ -51,6 +61,14 @@ function jobRow(job: DispatchJob): DispatchJobRow {
 
 export function dispatchJobRecipe(job: DispatchJob): string {
 	return jobRow(job).recipe;
+}
+
+/** Resolve the agent for `job` through `layers` (`task.<job>`), falling back to the built-in default layer. */
+export function resolveDispatchJobRecipe(job: DispatchJob, layers?: ReadonlyArray<RouteLayer>): string {
+	const effectiveLayers: ReadonlyArray<RouteLayer> = layers?.some((layer) => layer.scope === "default")
+		? layers
+		: [...(layers ?? []), { scope: "default", table: { routes: {}, tasks: DEFAULT_TASK_ROUTES } }];
+	return resolveTaskAgent(job, effectiveLayers)?.agent ?? dispatchJobRecipe(job);
 }
 
 export function dispatchJobWrites(job: DispatchJob): boolean {

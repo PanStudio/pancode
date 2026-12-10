@@ -77,8 +77,7 @@ export interface FleetRunPreviewStep {
 	writes: ReadonlyArray<string> | undefined;
 	/** Loop membership for a node a bounded loop unrolled to. */
 	loop?: { loopId: string; role: "check" | "repair"; attempt: number };
-	connection?: string;
-	slot?: string;
+	stepRoute?: string | ReadonlyArray<string>;
 	gate?: { path: string; commandId: string } | { gateId: string; path: string };
 	plan?: { roster: ReadonlyArray<string>; maxTasks: number; proposals: boolean };
 	/** Test-first red-step expectation (K8): host-observed failing checks are this step's deliverable. */
@@ -150,8 +149,7 @@ export interface FleetRunPreviewInput {
 		scope: "readonly" | "workspace";
 		/** The scope the step's run declares, so the route is resolved for the request the run sends. */
 		intent?: DispatchIntent;
-		connection?: string;
-		slot?: string;
+		route?: string | ReadonlyArray<string>;
 		ledger?: DispatchRequest["ledger"];
 	}) => FleetRunPreviewRoute | null;
 	/** Scope the caller declares for every step, such as a `dispatch(playbook=..., intent=...)` call's; a resume keeps its run's. */
@@ -276,8 +274,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 					scope: step.scope,
 					...fleetStepIntent(step.writes, intent),
 					...(ledger !== undefined ? { ledger } : {}),
-					...(step.connection !== undefined ? { connection: step.connection } : {}),
-					...(step.slot !== undefined ? { slot: step.slot } : {}),
+					...(step.route !== undefined ? { route: step.route } : {}),
 				});
 				if (route !== null) routes.set(step.id, route);
 			} catch (error) {
@@ -401,8 +398,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 					...base,
 					kind: "agent" as const,
 					agentId: step.agentId,
-					...(step.connection !== undefined ? { connection: step.connection } : {}),
-					...(step.slot !== undefined ? { slot: step.slot } : {}),
+					...(step.route !== undefined ? { stepRoute: step.route } : {}),
 					...(step.plan !== undefined ? { plan: { ...step.plan, roster: [...step.plan.roster] } } : {}),
 					...(step.expect !== undefined ? { expect: step.expect } : {}),
 					...(route !== null ? { route } : {}),
@@ -479,8 +475,7 @@ export function fleetRouteResolver(
 				...(step.ledger !== undefined ? { ledger: step.ledger } : {}),
 				...(turnConstraints !== undefined ? { turnConstraints } : {}),
 				...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-				...(step.connection !== undefined ? { connection: step.connection } : {}),
-				...(step.slot !== undefined ? { slot: step.slot } : {}),
+				...(step.route !== undefined ? { route: step.route } : {}),
 			},
 			roleFacts,
 		);
