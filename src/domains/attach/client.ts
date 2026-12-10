@@ -17,6 +17,7 @@ import {
 	type AttachCommand,
 	type AttachRole,
 	type AttachServerEvent,
+	attachRoleAllows,
 	looksLikeSlashCommand,
 } from "./protocol.js";
 
@@ -164,8 +165,15 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	}
 	const [verb = "", id, ...rest] = text.slice(1).trim().split(/\s+/u);
 	if (verb === "quit" || verb === "q") return { quit: true };
-	if (verb === "brief" || verb === "interrupt") return { command: { type: verb } };
+	if (verb === "brief" || verb === "interrupt") {
+		if (id !== undefined) return { problem: `:${verb} takes no arguments` };
+		if (view.role === null || !attachRoleAllows(view.role, verb))
+			return { problem: `${view.role ?? "a client not yet attached"} cannot ${verb}` };
+		return { command: { type: verb } };
+	}
 	if (verb === "ask") {
+		if (view.role === null || !attachRoleAllows(view.role, "ask"))
+			return { problem: `${view.role ?? "a client not yet attached"} cannot ask` };
 		const question = text.slice(1).trim().slice(verb.length).trim();
 		return question.length > 0 ? { command: { type: "ask", question } } : { problem: ":ask takes a question" };
 	}

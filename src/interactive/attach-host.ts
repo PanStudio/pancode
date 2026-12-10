@@ -296,92 +296,106 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	);
 	/** The session the socket last served; the ceiling follows the terminal to the next one. */
 	let left: string | null = null;
+	const follow = (target?: string): void => {
+		const id = target ?? sessionId();
+		if (ceiling === null || open !== null || opening || disposed || id === null || id === left) return;
+		left = null;
+		void openFor(ceiling, id).then((outcome) => deps.notice(outcome.level === "error" ? "warn" : "info", outcome.text));
+	};
 	const sessionLeft = (): void => {
-		if (open === null) return;
-		left = open.sessionId;
-		stop("the host moved to another session; attach to that one");
+		if (open !== null) {
+			left = open.sessionId;
+			stop("the host moved to another session; attach to that one");
+		}
 		follow();
 	};
-	const follow = (): void => {
-		const id = sessionId();
-		if (ceiling === null || open !== null || opening || disposed || id === null || id === left) return;
-		void controller
-			.admit(ceiling)
-			.then((outcome) => deps.notice(outcome.level === "error" ? "warn" : "info", outcome.text));
-	};
 	unsubscribers.push(deps.bus.subscribe("session.parked", sessionLeft));
-	unsubscribers.push(deps.bus.subscribe("session.reattached", sessionLeft));
+	unsubscribers.push(
+		deps.bus.subscribe("session.reattached", ({ sessionId: nextId }) => {
+			if (open !== null && open.sessionId !== nextId) {
+				stop("the host moved to another session; attach to that one");
+			}
+			// Reattaching names the new active session explicitly, including returning to one left earlier.
+			left = null;
+			follow(nextId);
+		}),
+	);
 	const unsubscribeReset = deps.chat.onSessionReset?.(sessionLeft);
 	if (unsubscribeReset) unsubscribers.push(unsubscribeReset);
 
 	const command = (id: string, role: AttachRole): string =>
 		`pancode session attach ${id}${role === "observer" ? "" : ` --role ${role}`}`;
 
-	const controller: AttachController = {
+	async function openFor(role: AttachRole, id: string): Promise<{ level: "info" | "warn" | "error"; text: string }> {
+		if (opening) return { level: "warn", text: "attach is still opening; run /attach again in a moment" };
+		ceiling = role;
+		if (open !== null) {
+			for (const listener of consentListeners) listener();
+			return {
+				level: "info",
+				text: `attach now admits up to ${role}; ${open.host.presence().length} attached. Join with: ${command(id, role)}`,
+			};
+		}
+		opening = true;
+		const host = createAttachHost({
+			session: port,
+			consent: {
+				ceiling: () => ceiling,
+				subscribe: (listener) => {
+					consentListeners.add(listener);
+					return () => consentListeners.delete(listener);
+				},
+			},
+			notice: deps.notice,
+		});
+		try {
+			const transport = (deps.transport ?? createUnixSocketTransport)(id);
+			const listener = await transport.listen((connection) => host.connect(connection));
+			if (disposed || ceiling === null) {
+				host.close("the host stopped admitting attach clients");
+				listener.close();
+				return { level: "info", text: "attach off" };
+			}
+			sent = readBlocks().length;
+			const timer = setInterval(() => {
+				if (open !== null && open.host.presence().length > 0) refresh();
+			}, REFRESH_MS);
+			timer.unref?.();
+			const unsubscribeCards = deps.cards().onCardShown((view) => {
+				if (open === null) return;
+				openCards.add(view.requestId);
+				open.host.publish({ type: "approval.open", request: attachApprovalView(view) });
+			});
+			open = { sessionId: id, host, address: listener.address, close: listener.close, timer, unsubscribeCards };
+			return {
+				level: role === "observer" ? "info" : "warn",
+				text: `attach open, up to ${role}, at ${listener.address}. Join from another terminal on this host or over ssh: ${command(id, role)}. /attach off closes it`,
+			};
+		} catch (error) {
+			host.close("the host could not open attach");
+			ceiling = null;
+			return {
+				level: "error",
+				text: `attach could not open: ${error instanceof Error ? error.message : String(error)}`,
+			};
+		} finally {
+			opening = false;
+		}
+	}
+
+	return {
 		async admit(role) {
 			if (disposed) return { level: "error", text: "attach is unavailable while the terminal shuts down" };
 			if (role === null) {
 				ceiling = null;
+				left = null;
 				if (open === null) return { level: "info", text: "attach is already off" };
 				stop("the host stopped admitting attach clients");
 				return { level: "info", text: "attach off: the socket is closed and every client was dropped" };
 			}
 			const id = sessionId();
 			if (id === null) return { level: "warn", text: "no session yet: send a first message, then run /attach" };
-			if (opening) return { level: "warn", text: "attach is still opening; run /attach again in a moment" };
-			ceiling = role;
-			if (open !== null) {
-				for (const listener of consentListeners) listener();
-				return {
-					level: "info",
-					text: `attach now admits up to ${role}; ${open.host.presence().length} attached. Join with: ${command(id, role)}`,
-				};
-			}
-			opening = true;
-			const host = createAttachHost({
-				session: port,
-				consent: {
-					ceiling: () => ceiling,
-					subscribe: (listener) => {
-						consentListeners.add(listener);
-						return () => consentListeners.delete(listener);
-					},
-				},
-				notice: deps.notice,
-			});
-			try {
-				const transport = (deps.transport ?? createUnixSocketTransport)(id);
-				const listener = await transport.listen((connection) => host.connect(connection));
-				if (disposed || ceiling === null) {
-					host.close("the host stopped admitting attach clients");
-					listener.close();
-					return { level: "info", text: "attach off" };
-				}
-				sent = readBlocks().length;
-				const timer = setInterval(() => {
-					if (open !== null && open.host.presence().length > 0) refresh();
-				}, REFRESH_MS);
-				timer.unref?.();
-				const unsubscribeCards = deps.cards().onCardShown((view) => {
-					if (open === null) return;
-					openCards.add(view.requestId);
-					open.host.publish({ type: "approval.open", request: attachApprovalView(view) });
-				});
-				open = { sessionId: id, host, address: listener.address, close: listener.close, timer, unsubscribeCards };
-				return {
-					level: role === "observer" ? "info" : "warn",
-					text: `attach open, up to ${role}, at ${listener.address}. Join from another terminal on this host or over ssh: ${command(id, role)}. /attach off closes it`,
-				};
-			} catch (error) {
-				host.close("the host could not open attach");
-				ceiling = null;
-				return {
-					level: "error",
-					text: `attach could not open: ${error instanceof Error ? error.message : String(error)}`,
-				};
-			} finally {
-				opening = false;
-			}
+			return openFor(role, id);
 		},
 		status() {
 			if (ceiling !== null && open === null)
@@ -405,5 +419,4 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			consentListeners.clear();
 		},
 	};
-	return controller;
 }

@@ -382,6 +382,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			}
 			if (role === client.role) continue;
 			client.role = role;
+			if (!attachRoleAllows(role, "ask")) client.asking?.abort();
 			send(client, { type: "role", role, ...manifest(client, role) });
 			deps.notice("info", `${who(client)} is now ${role}`);
 		}

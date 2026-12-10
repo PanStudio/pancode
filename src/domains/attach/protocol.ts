@@ -306,11 +306,9 @@ function parseCommand(
 		}
 		case "interrupt":
 		case "brief":
-			if (!onlyKeys(value, [])) return malformed("unknown field");
-			return { ok: true, value: { type: value.type } };
 		case "bye":
 			if (!onlyKeys(value, [])) return malformed("unknown field");
-			return { ok: true, value: { type: "bye" } };
+			return { ok: true, value: { type: value.type } };
 		default:
 			return fail("unknown-type", "commands are hello, approve, deny, say, ask, interrupt, brief and bye");
 	}
@@ -418,6 +416,20 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			break;
 		case "approval.closed":
 			if (typeof value.requestId !== "string") return null;
+			break;
+		case "brief":
+			if (typeof value.text !== "string") return null;
+			break;
+		case "answer":
+			if (
+				value.status === "answered" || value.status === "aborted"
+					? typeof value.text !== "string"
+					: (value.status !== "refused" && value.status !== "failed") || typeof value.reason !== "string"
+			)
+				return null;
+			break;
+		case "event":
+			if (typeof value.kind !== "string" || !isRecord(value.payload)) return null;
 			break;
 	}
 	return value as unknown as AttachServerEvent;
