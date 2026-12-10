@@ -1,0 +1,18 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "panos-operates",
+	"version": "0.1.0",
+	"description": "Panos operates its own harness: four on-demand skills (routing, team, tabs, keys) that explain live harness state, review setup findings, teach TUI keys and apply scoped route changes strictly from live tool reads.",
+	"license": "LicenseRef-PanCode-1.0",
+	"author": { "name": "PanCode" },
+	"repository": "https://github.com/PanStudio/pancode",
+	"extensions": {
+		"dev.pancode": {
+			"manifestVersion": 1,
+			"resources": {
+				"skills": "skills"
+			}
+		}
+	},
+	"keywords": ["routing", "harness", "team", "tabs", "keys", "keybindings", "panos"]
+}
