@@ -111,6 +111,8 @@ function headlessDispatchRuns(
 
 /** How every line this run writes to stderr starts. */
 const RUN_STDERR_PREFIX = "pancode run: ";
+/** Drain allowance for sealing an interrupted run (usage lookup, locked ledger write, stdout flush). */
+const SEAL_SHUTDOWN_MS = 5_000;
 
 function createInitialHeadlessResult(): HeadlessMainAgentResult {
 	return {
@@ -306,9 +308,12 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	// Registered after the composition root's chat drain hook, which disposes
 	// the loop and awaits settlement, so the stats folded below are final by
 	// the time this runs. Queued frames reach stdout before the seal.
-	termination.onDrain(async () => {
-		if (verifyRun === null) await sealInterruptedRun();
-	});
+	termination.onDrain(
+		async () => {
+			if (verifyRun === null) await sealInterruptedRun();
+		},
+		{ timeoutMs: SEAL_SHUTDOWN_MS },
+	);
 
 	if (mode === "json" && options.routeNotice) {
 		writeMainFrame({ type: "notice", level: "info", surface: "transcript", text: options.routeNotice });
@@ -531,12 +536,15 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 					termination.onDrain(hook, drainOptions);
 					// That drain has stopped the check in flight, so the frame lists the checks that finished, before
 					// run_end (CLI-P8). A drain past its budget leaves the frame out rather than the run_end.
-					termination.onDrain(async () => {
-						const stopped = new Promise<null>((resolve) => setImmediate(() => resolve(null)));
-						const finished = await Promise.race([(verifyRun ?? stopped).catch(() => null), stopped]);
-						writeVerifyFrame(finished);
-						await sealInterruptedRun(finished);
-					});
+					termination.onDrain(
+						async () => {
+							const stopped = new Promise<null>((resolve) => setImmediate(() => resolve(null)));
+							const finished = await Promise.race([(verifyRun ?? stopped).catch(() => null), stopped]);
+							writeVerifyFrame(finished);
+							await sealInterruptedRun(finished);
+						},
+						{ timeoutMs: SEAL_SHUTDOWN_MS },
+					);
 				},
 				...(onForceExit !== undefined ? { onForceExit } : {}),
 			},
