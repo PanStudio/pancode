@@ -33,6 +33,7 @@ export const SURFACE_IDS = [
 	"judge",
 	"judge.screen",
 	"triage",
+	"title",
 	"prewarm",
 	"keepalive",
 	"vision",
@@ -43,6 +44,8 @@ export const SURFACE_IDS = [
 ] as const;
 export type SurfaceId = (typeof SURFACE_IDS)[number];
 export type MemorySurfaceId = Extract<SurfaceId, `memory.${string}`>;
+/** Side surfaces routed through the background memory/title model client. */
+export type BackgroundSurfaceId = MemorySurfaceId | "title";
 
 export interface SideSurface {
 	id: SurfaceId;
@@ -94,6 +97,7 @@ export const SIDE_SURFACES: readonly SideSurface[] = [
 	side("judge", "safety-judge", "judge", "the admission of the call that would have parked"),
 	side("judge.screen", "system-one", "decide", "the safety judge's review of the same call"),
 	side("triage", "helper", "triage", "the operator's queued steering messages"),
+	side("title", "helper", "title", "the session's live title in the tab and footer"),
 	fixedMain("prewarm", "prewarm", "the first request on the warmed route"),
 	fixedMain("keepalive", "keepalive", "the cache read of the session's next request"),
 	side("vision", "helper", "vision", "the main request that carries the image description"),

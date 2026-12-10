@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import type { CallFailureRecord } from "../../core/call-failure.js";
-import type { MemorySurfaceId } from "../../core/side-surfaces.js";
+import type { BackgroundSurfaceId, MemorySurfaceId } from "../../core/side-surfaces.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import type { CallMessageObserver } from "../../core/telemetry/producer.js";
 import type { CallUsage, Pricing } from "../../core/telemetry/schemas.js";
@@ -86,8 +86,8 @@ export interface TaskMemoryCallReference {
 export interface TaskMemoryModelRequest {
 	onCall?: (reference: TaskMemoryCallReference) => void;
 	callTelemetry?: CallMessageObserver;
-	/** The memory surface asking; it is journaled on the call and names the call in every fold (memory design 4.1). */
-	purpose: MemorySurfaceId;
+	/** The side surface asking; it is journaled on the call and names the call in every fold (memory design 4.1). */
+	purpose: BackgroundSurfaceId;
 	systemPrompt: string;
 	userPrompt: MemoryRouteText;
 	maxTokens: number;
