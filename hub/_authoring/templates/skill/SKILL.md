@@ -1,20 +1,13 @@
 ---
 name: citation-check
 description: Verify citation keys, DOIs, and bibliography entries against source files in research software. Load when checking academic references, BibTeX formatting, or paper citations.
-version: 1.0.0
 license: Apache-2.0
-pancode:
-  registry-id: citation-check
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/_authoring/templates/skill
-triggers:
-  - citation check
-  - verify citations
-  - check bibliography
-  - validate doi
-allowed-tools:
-  - read
-  - grep
-  - find
+allowed-tools: read grep find
+metadata:
+  pancode-triggers: "citation check; verify citations; check bibliography; validate doi"
+  pancode-model-size: "any"
+  pancode-registry-id: "citation-check"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/_authoring/templates/skill"
 ---
 
 # Citation Check

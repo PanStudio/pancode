@@ -1,21 +1,12 @@
 ---
 name: dataset-curation
 description: Inspects, curates and validates a scientific dataset's files and metadata against the curation guide and FAIR data standards. Use when preparing a dataset for sharing or reviewing its schema and metadata.
-version: 1.0.0
 license: Apache-2.0
-pancode:
-  registry-id: dataset-curation
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/_authoring/templates/plugin
-triggers:
-  - curate dataset
-  - fair data check
-  - validate dataset schema
-  - dataset curation
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
+allowed-tools: read grep find ls
+metadata:
+  pancode-triggers: "curate dataset; fair data check; validate dataset schema; dataset curation"
+  pancode-registry-id: "dataset-curation"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/_authoring/templates/plugin"
 ---
 
 # Dataset Curation Skill
