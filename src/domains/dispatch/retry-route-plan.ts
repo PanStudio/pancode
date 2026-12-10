@@ -83,7 +83,7 @@ function resolveConnectionIdentity(
 /**
  * Walk `resolution.targets` (the ordered target chain for `req`'s agent) and return the next usable target that does
  * not share any excluded part (`connection`, `model`), is not cooling down, and satisfies optional context-window or
- * envelope filters. Returns null when the chain has only one target or no remaining target qualifies.
+ * envelope filters. Returns null when no remaining target qualifies.
  */
 export function nextChainTarget(
 	{
@@ -112,8 +112,7 @@ export function nextChainTarget(
 		ignoreSinglePin,
 		...(samplesFor !== undefined ? { measured: { hostId: host, samplesFor } } : {}),
 	});
-	// One target means no failover.
-	if (resolution.status !== "routed" || resolution.targets.length <= 1) return null;
+	if (resolution.status !== "routed" || resolution.targets.length === 0) return null;
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const routeFrom = head !== undefined ? `${head.scope}:${head.key}` : (req.routeFrom ?? `call:${req.agentId}`);
 	const excluded = new Set(options.excludedParts ?? []);
