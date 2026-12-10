@@ -551,14 +551,11 @@ export async function prepareSubmittedTurn(
 	// ensureSessionPrompt below has compared the live inputs (#423).
 	// Pinned extension blocks and the scope's argument shapes are read
 	// then too, after any compaction, and go only when the context lacks them.
-	const voiceRegister = voiceRegisterForOrigin(options.origin);
-	const needsVoiceRegister =
-		voiceRegister.length > 0 &&
-		!hostFramedTexts([{ role: "user", content: text }]).some((block) => block.includes(neutralizeFraming(voiceRegister)));
+	const voiceRegister = voiceRegisterForOrigin(options.origin, text);
 	const reminderProjection = middleware.takePendingReminderProjection(() =>
 		[
 			turnScope,
-			...(needsVoiceRegister ? [voiceRegister] : []),
+			...(voiceRegister.length > 0 ? [voiceRegister] : []),
 			...hostSkills.map((load) => load.body),
 			scopeShapesDelta(scopeShapes, hostFramedTexts(agentRuntime.agent.state.messages)),
 			context.sessionPromptDelta(),

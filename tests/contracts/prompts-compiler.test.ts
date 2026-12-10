@@ -2400,6 +2400,7 @@ describe("voice register selection by origin", () => {
 		}
 		const framed = withVoiceRegisterForOrigin("status?", "attach pair c1 (panvoice)");
 		ok(framed.startsWith("<system-reminder>\n") && framed.endsWith("\n\nstatus?"), framed);
+		strictEqual(voiceRegisterForOrigin("attach pair c1 (panvoice)", framed), "");
 		strictEqual(withVoiceRegister(framed), framed, "withVoiceRegister must be idempotent");
 		strictEqual(withVoiceRegisterForOrigin(framed, "attach pair c1 (panvoice)"), framed);
 	});
