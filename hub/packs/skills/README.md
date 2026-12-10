@@ -52,12 +52,13 @@ launches), it discovers `pancode-dev` and `pancode-test` from
 discover the rest of the catalog. Source roots must remain inside the checkout;
 an unrelated nested Git repository does not inherit them.
 
-The session prompt recommends `pancode-dev` for source changes and
-`pancode-test` for validation. At `default` and `yolo`, the model can load
-ready skills through `context(scope="skills", name="...")`. A read-only run
-cannot load a skill. This is automatic discovery
-and task-aware guidance, not automatic body injection or a guarantee of a model's
-tool choice. `--no-skills`, hidden skills, and task/tool restrictions still apply.
+On a main session's first turn in this checkout, PanCode automatically activates
+the ready `pancode-dev` and `pancode-test` skills through normal admission
+unless skills are disabled (`--no-skills`) or the turn is read-only, `answer`,
+or `proposal`. Built-in editing recipes inside this checkout also bind them. At
+`default` and `yolo`, the model can load other ready skills through
+`context(scope="skills", name="...")`. Hidden skills and task or tool
+restrictions still apply.
 
 An installed package owns its name even when disabled, damaged, or pending
 reload; source discovery does not bypass it. Native local overrides keep their
@@ -85,8 +86,8 @@ installed the skill.
 | `git/` | Tickets, issue fixes, code review, merge conflicts, shipping, worktrees and branch closeout |
 | `meta/` | Skill authoring and workflow capture, extension authoring, skill discovery, PanCode development, credentials and Herdr from a contained session |
 | `planning/` | Product requirements, architecture, technical specs, backlog and codebase maps |
-| `research/` | Literature, experiments, scientific debugging and modernization |
-| `workflow/` | Interviews, sprint planning and design review |
+| `research/` | Literature, deep research, report writing, experiments, scientific debugging and modernization |
+| `workflow/` | Interviews, sprint planning, design review and team-lead orchestration |
 
 Each complete package contains `plugin.json`, `SKILL.md`, and any supporting
 files. Standalone skill manifests set
