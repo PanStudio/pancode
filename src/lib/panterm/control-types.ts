@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * PanTerm control channel v2 (`apps/panterm/patches/0010-control.patch` and `0012-control-v2.patch`): the wire
+ * contract and the types the client (`control.ts`) speaks.
+ *
+ * Framing: each frame is a little-endian u32 byte length, then UTF-8 fields that each end in NUL; at most 1 MiB.
+ * A connection carries one request and one reply, except `events`, which keeps its connection open. A reply is
+ * `ok` and its values, or `error` and a message.
+ *
+ * Surfaces: tabs and the panes inside them. Every id is a decimal string, unique across tabs and panes for the
+ * life of the PanTerm process and never reused. A pane's child sees `PANTERM_TAB` (its tab id), `PANTERM_PANE`
+ * (its pane id) and `PANTERM_CONTROL` (the socket path or pipe name).
+ *
+ * A surface record is nine fields: `kind, id, tab, focused, title, cwd, pid, exit, tag`.
+ * - `kind` is `tab` or `pane`; `tab` is the tab id (a tab names itself).
+ * - `focused` is `1`/`0`: the selected tab of its window, or the active pane of its tab.
+ * - `title`: the tab's displayed title, or the pane's own terminal title (may be empty).
+ * - `cwd`, `pid` (panes only, else empty): the foreground process's directory and the child's pid on Unix; on
+ *   Windows `pid` is empty and `cwd` is the directory the pane was opened in, when PanTerm was told one.
+ * - `exit` (panes only): empty while the child runs, its exit code once it exited and the pane is held open.
+ *   A Unix signal is reported as 128 + the signal number, an unknown status as -1.
+ * - `tag`: the opaque string the creator passed to `new` or `split`, else empty.
+ *
+ * | Request                                              | Reply values      | Notes                                           |
+ * | ---------------------------------------------------- | ----------------- | ----------------------------------------------- |
+ * | `list`                                               | records...        | Per window, each tab then its panes in view order. |
+ * | `new, cwd, title, tag, program, args...`             | `tab, pane`       | Focused window; empty program runs `[shell]`. Tag marks tab and pane. |
+ * | `split, target, dir, ratio, cwd, tag, program, args...` | `pane`         | `target` pane, tab (its active pane) or empty (focused pane); `dir` `right`/`down`; `ratio` the new pane's share, empty is 0.5, clamped to 0.1..0.9. |
+ * | `close, id`                                          | (none)            | A tab closes with its panes; a window's last tab is refused. |
+ * | `focus, id`                                          | (none)            | Selects the tab (and the pane) and raises the window. |
+ * | `title, id, text`                                    | (none)            | Tabs only; empty text restores the automatic title. |
+ * | `resize, id, ratio`                                  | (none)            | Panes only: the pane's share of its split, 0.1..0.9. |
+ * | `send, id, text`                                     | (none)            | Writes text as typed to the pane (a tab: its active pane). |
+ * | `events`                                             | (none), then frames | One frame per event until the client disconnects. |
+ *
+ * Event frames: `opened` + a record; `closed, kind, id, tab`; `exited, pane, code`; `focus, kind, id` (a surface
+ * became focused); `title, kind, id, title`.
+ *
+ * Errors carry PanTerm's message: an unknown id (`no surface <id>`), a malformed field, the last-tab refusal, a
+ * pane that is not split, a surface that did not start, an unknown request.
+ *
+ * WSL cannot open a Windows named pipe, so PanCode keeps one `panterm.exe --control-relay` open. Its stdin and
+ * stdout carry the same frames with a leading sequence field: the client writes `seq, request...`; for every
+ * frame PanTerm sends back the relay writes `seq, reply...`, `seq, unreachable, message` when the pipe cannot be
+ * opened, and `seq` alone when that request's connection ends. The relay exits when its stdin closes.
+ *
+ * Client (`control.ts`), each never throwing and answering {@link PantermControlResult}: `listPantermSurfaces`,
+ * `openPantermTab`, `splitPantermPane`, `closePantermSurface`, `focusPantermTab`, `titlePantermTab`,
+ * `resizePantermPane`, `sendPantermText`, `subscribePantermEvents`.
+ */
+
+export type PantermSurfaceKind = "tab" | "pane";
+
+export type PantermSplitDirection = "right" | "down";
+
+export interface PantermSurface {
+	readonly id: string;
+	readonly kind: PantermSurfaceKind;
+	/** The containing tab's id; a tab's own id for a tab. */
+	readonly tabId: string;
+	readonly title: string;
+	/** Empty for a tab or when PanTerm cannot tell. */
+	readonly cwd: string;
+	/** The pane child's pid on Unix; null for a tab and on Windows. */
+	readonly pid: number | null;
+	/** A tab: selected in its window. A pane: the active pane of its tab. */
+	readonly focused: boolean;
+	/** Set once a pane's child exited and PanTerm holds the pane open. */
+	readonly exited?: { readonly code: number };
+	/** The creator's opaque tag (the creating session id), when one was given. */
+	readonly tag?: string;
+}
+
+export interface PantermLaunch {
+	/** Working directory; empty or absent uses PanTerm's default. */
+	readonly cwd?: string;
+	readonly tag?: string;
+	/** Absent or empty runs the configured `[shell]` (PanCode). */
+	readonly program?: string;
+	readonly args?: ReadonlyArray<string>;
+}
+
+export interface PantermOpenTabRequest extends PantermLaunch {
+	readonly title?: string;
+}
+
+export interface PantermSplitRequest extends PantermLaunch {
+	/** Pane or tab id to split; empty or absent splits the focused window's active pane. */
+	readonly target?: string;
+	readonly direction: PantermSplitDirection;
+	/** The new pane's share of the split space; absent is 0.5, PanTerm clamps to 0.1..0.9. */
+	readonly ratio?: number;
+}
+
+export type PantermEvent =
+	| { readonly type: "opened"; readonly surface: PantermSurface }
+	| { readonly type: "closed"; readonly kind: PantermSurfaceKind; readonly id: string; readonly tabId: string }
+	| { readonly type: "exited"; readonly id: string; readonly code: number }
+	| { readonly type: "focus"; readonly kind: PantermSurfaceKind; readonly id: string }
+	| { readonly type: "title"; readonly kind: PantermSurfaceKind; readonly id: string; readonly title: string };
+
+/**
+ * Why a control call failed:
+ * - `unavailable`: this process does not draw into PanTerm (no `PANTERM_CONTROL`, or inside herdr).
+ * - `not-running`: the channel is gone, so the PanTerm that published it exited.
+ * - `timeout`: no reply in time.
+ * - `not-found`: WSL found no panterm.exe to relay through.
+ * - `not-executable`: WSL sees panterm.exe without exec bits (`pancode doctor --fix` repairs it).
+ * - `noexec`: the drive holding panterm.exe is mounted noexec.
+ * - `refused`: PanTerm answered `error` (unknown id, bad field, last tab).
+ * - `failed`: anything else (malformed frame, relay died, spawn error).
+ */
+export type PantermControlErrorKind =
+	| "unavailable"
+	| "not-running"
+	| "timeout"
+	| "not-found"
+	| "not-executable"
+	| "noexec"
+	| "refused"
+	| "failed";
+
+export interface PantermControlFailure {
+	readonly ok: false;
+	readonly kind: PantermControlErrorKind;
+	readonly error: string;
+}
+
+export type PantermControlResult<T extends object = object> = ({ readonly ok: true } & T) | PantermControlFailure;
