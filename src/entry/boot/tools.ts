@@ -31,8 +31,7 @@ import {
 	type TaskMemoryHandoffSnapshot,
 	taskMemoryHandoffSeedOffer,
 } from "../../domains/memory/index.js";
-import { createMemoryPromptReader } from "../../domains/memory/prompt-cache.js";
-import { createTurnMemorySnapshot } from "../../domains/memory/state-file.js";
+import { createMemoryPromptReader, type MemoryPromptReader } from "../../domains/memory/prompt-cache.js";
 import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
 import type { TaskMemoryBank } from "../../domains/memory/task-bank.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
@@ -209,14 +208,29 @@ export function registerBootTools(input: BootToolsInput) {
 	} = input;
 	const { cells } = input;
 	let lastMemoryPromptRuntimeId: string | undefined;
-	const turnMemorySnapshot = createTurnMemorySnapshot();
-	const memoryReader = createMemoryPromptReader({
+	// Share one stat-cached store snapshot across the readers of a single prepared turn.
+	let memoryTurnId: string | null = null;
+	let turnSnapshot: { dataDir: string; snapshot: ReturnType<typeof readMemoryStoreSnapshot> } | null = null;
+	const readTurnMemorySnapshot = (dataDir: string) => {
+		if (memoryTurnId !== null && turnSnapshot?.dataDir === dataDir) return turnSnapshot.snapshot;
+		const snapshot = readMemoryStoreSnapshot(dataDir);
+		if (memoryTurnId !== null) turnSnapshot = { dataDir, snapshot };
+		return snapshot;
+	};
+	const baseMemoryReader = createMemoryPromptReader({
 		getDataDir: pancodeDataDir,
-		readStore: (dataDir) => turnMemorySnapshot.read(dataDir),
+		readStore: readTurnMemorySnapshot,
 		onSelection: (selection) => memoryOwner.recordPromptSelection(selection),
 		relevanceGate: { demoted: () => memoryOwner.delivery.demoted() },
 		delivery: memoryOwner.delivery,
 	});
+	const memoryReader: MemoryPromptReader = (request) => {
+		if (request.turnId !== memoryTurnId) {
+			memoryTurnId = request.turnId;
+			turnSnapshot = null;
+		}
+		return baseMemoryReader(request);
+	};
 	// The turn's own words, for a listing asked for without a query and for triage.
 	let operatorTask = "";
 	// The session's lexical capability gate orders a listing the model asked for. It never shortens one.
@@ -524,10 +538,10 @@ export function registerBootTools(input: BootToolsInput) {
 		getTaskMemorySeedOffer,
 		jobHost,
 		memoryReader,
+		readTurnMemorySnapshot,
 		seedCurrentTaskMemoryFromHandoff,
 		terminalHost,
 		toolBootstrap,
-		turnMemorySnapshot,
 		visionSidecar,
 		toolState: {
 			get lastMemoryPromptRuntimeId() {

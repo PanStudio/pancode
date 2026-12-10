@@ -3,28 +3,25 @@
 /**
  * Unified delivery and recall-use ledger in the state root (`delivery-ledger-v1.json`).
  *
- * One versioned state file holds both:
- * - `recallUse`: per-record recall/use/exposed counts that demote memory carried unused (`recall-use.ts`),
- * - `unsettled`: per-lesson sessions reminded of a lesson since its last verdict (DESIGN 4.4).
- *
- * Merging both ledgers into one stat-cached file cuts turn reads to one per turn and shares one
- * lock and writer. Recall-use writes from `turn_end` are detached off the critical path, overlaid
- * for immediate in-process visibility, and drained at shutdown via `whenMemoryDeliveryLedgerSettled`.
+ * Holds both `recallUse` (counts that demote memory carried unused) and `unsettled` (sessions
+ * reminded of a lesson since its last verdict, DESIGN 4.4) behind one stat-cached file and lock.
+ * Recall-use writes from `turn_end` are detached off the critical path, overlaid in memory until
+ * committed, and drained at shutdown via `whenMemoryDeliveryLedgerSettled`.
  */
 
-import { existsSync } from "node:fs";
+import { type BigIntStats, existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { withStateFileLock } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { MemoryGateOutcome } from "./guardian-gate.js";
-import { createVersionedStateFile, type StampedStateRead } from "./state-file.js";
 
 /** Delivering sessions in a row with no verdict that return a lesson to the note layer. */
 export const MEMORY_UNSETTLED_SESSIONS_MAX = 3;
-/** Records each section of the ledger keeps; the oldest entries fall off first. */
 const LEDGER_MAX_RECORDS = 1_000;
+const LEDGER_MAX_BYTES = 4n * 1024n * 1024n;
 const RECALL_USE_LOCK_TIMEOUT_MS = 500;
 const UNSETTLED_LEDGER_LOCK_TIMEOUT_MS = 2_000;
-/** Cap on queued detached turns per state file if disk writes repeatedly fail. */
 const PENDING_RECALL_USE_TURNS_MAX = 256;
 
 export interface RecallUseEntry {
@@ -37,10 +34,7 @@ export interface RecallUseEntry {
 	exposed?: number;
 }
 
-/**
- * One turn: every recalled id, those used, those exposed, and those the turn could not score.
- * Exposed and unscored ids leave the unused run as it was.
- */
+/** One turn: every recalled id, those used, those exposed, and those the turn could not score. */
 export interface RecallUseTurn {
 	recalled: ReadonlyArray<string>;
 	used: ReadonlyArray<string>;
@@ -49,10 +43,8 @@ export interface RecallUseTurn {
 	at: string;
 }
 
-export interface UnsettledEntry {
-	/** The claim revision the deliveries were of. */
+interface UnsettledEntry {
 	revision: string;
-	/** Delivering sessions, oldest first. */
 	sessions: string[];
 }
 
@@ -61,67 +53,101 @@ export interface UnsettledLedger {
 	records: Record<string, UnsettledEntry>;
 }
 
-export interface MemoryDeliveryLedgerFile {
+interface MemoryDeliveryLedgerFile {
 	version: 1;
 	recallUse: Record<string, RecallUseEntry>;
 	unsettled: Record<string, UnsettledEntry>;
 }
 
-function emptyDeliveryLedger(): MemoryDeliveryLedgerFile {
-	return { version: 1, recallUse: {}, unsettled: {} };
-}
+const emptyLedger = (): MemoryDeliveryLedgerFile => ({ version: 1, recallUse: {}, unsettled: {} });
+const ledgerPath = (stateDir: string): string => resolve(join(stateDir, "memory", "delivery-ledger-v1.json"));
 
-function isRecallUseEntry(value: unknown): value is RecallUseEntry {
-	if (!isRecord(value)) return false;
+function isRecallUseEntry(v: unknown): v is RecallUseEntry {
 	return (
-		Number.isInteger(value.recalled) &&
-		Number.isInteger(value.used) &&
-		Number.isInteger(value.consecutiveUnused) &&
-		typeof value.lastRecalledAt === "string" &&
-		(value.lastUsedAt === undefined || typeof value.lastUsedAt === "string") &&
-		(value.exposed === undefined || Number.isInteger(value.exposed))
+		isRecord(v) &&
+		Number.isInteger(v.recalled) &&
+		Number.isInteger(v.used) &&
+		Number.isInteger(v.consecutiveUnused) &&
+		typeof v.lastRecalledAt === "string" &&
+		(v.lastUsedAt === undefined || typeof v.lastUsedAt === "string") &&
+		(v.exposed === undefined || Number.isInteger(v.exposed))
 	);
 }
 
-function parseRecallUseMap(raw: unknown): Record<string, RecallUseEntry> {
-	if (!isRecord(raw)) return {};
-	const records: Record<string, RecallUseEntry> = {};
-	for (const [id, entry] of Object.entries(raw)) {
-		if (isRecallUseEntry(entry)) records[id] = entry;
-	}
-	return records;
-}
-
-function parseUnsettledMap(raw: unknown): Record<string, UnsettledEntry> {
+function parseUnsettled(raw: unknown): Record<string, UnsettledEntry> {
 	if (!isRecord(raw)) return {};
 	const records: Record<string, UnsettledEntry> = {};
-	for (const [id, entry] of Object.entries(raw)) {
+	for (const [id, v] of Object.entries(raw)) {
 		if (
-			isRecord(entry) &&
-			typeof entry.revision === "string" &&
-			Array.isArray(entry.sessions) &&
-			entry.sessions.every((session) => typeof session === "string")
+			isRecord(v) &&
+			typeof v.revision === "string" &&
+			Array.isArray(v.sessions) &&
+			v.sessions.every((session) => typeof session === "string")
 		) {
-			records[id] = { revision: entry.revision, sessions: [...entry.sessions] };
+			records[id] = { revision: v.revision, sessions: [...v.sessions] };
 		}
 	}
 	return records;
 }
 
-const deliveryLedgerFile = createVersionedStateFile<MemoryDeliveryLedgerFile>({
-	version: 1,
-	empty: emptyDeliveryLedger,
-	parse: (raw) => ({
-		version: 1,
-		recallUse: parseRecallUseMap(raw.recallUse),
-		unsettled: parseUnsettledMap(raw.unsettled),
-	}),
-	lockTimeoutMs: UNSETTLED_LEDGER_LOCK_TIMEOUT_MS,
-	lockNote: "memory delivery ledger",
-});
+function parseLedger(path: string, knownSize?: bigint): MemoryDeliveryLedgerFile {
+	try {
+		if ((knownSize ?? statSync(path, { bigint: true }).size) > LEDGER_MAX_BYTES) return emptyLedger();
+		const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+		if (!isRecord(raw) || raw.version !== 1) return emptyLedger();
+		const recallUse: Record<string, RecallUseEntry> = isRecord(raw.recallUse)
+			? Object.fromEntries(
+					Object.entries(raw.recallUse).filter((entry): entry is [string, RecallUseEntry] => isRecallUseEntry(entry[1])),
+				)
+			: {};
+		return { version: 1, recallUse, unsettled: parseUnsettled(raw.unsettled) };
+	} catch {
+		// Missing, truncated or unreadable advisory ledger falls back to empty.
+		return emptyLedger();
+	}
+}
 
-export function memoryDeliveryLedgerPath(stateDir: string): string {
-	return join(stateDir, "memory", "delivery-ledger-v1.json");
+function fileStat(path: string): BigIntStats | null {
+	try {
+		return statSync(path, { bigint: true });
+	} catch {
+		return null;
+	}
+}
+
+const statStamp = (info: BigIntStats | null): string =>
+	info === null ? "missing" : `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+
+let cachedLedger: { path: string; stamp: string; value: MemoryDeliveryLedgerFile } | null = null;
+
+function readDiskLedger(path: string): { path: string; stamp: string; value: MemoryDeliveryLedgerFile } {
+	const info = fileStat(path);
+	const stamp = statStamp(info);
+	if (cachedLedger?.path === path && cachedLedger.stamp === stamp) return cachedLedger;
+	const value = info === null ? emptyLedger() : parseLedger(path, info.size);
+	cachedLedger = { path, stamp, value };
+	return cachedLedger;
+}
+
+async function updateLedger(
+	path: string,
+	fold: (current: MemoryDeliveryLedgerFile) => MemoryDeliveryLedgerFile | null,
+	timeoutMs: number,
+	note: string,
+	onCommitted?: () => void,
+): Promise<void> {
+	await withStateFileLock(
+		path,
+		() => {
+			const next = fold(parseLedger(path));
+			if (next !== null) {
+				safeResourceWrite(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+				cachedLedger = { path, stamp: statStamp(fileStat(path)), value: next };
+			}
+			onCommitted?.();
+		},
+		{ timeoutMs, note },
+	);
 }
 
 /** Fold one turn into a recall-use map; returns a new map and leaves the input untouched. */
@@ -160,20 +186,9 @@ export function foldRecallUseRecords(
 	return records;
 }
 
-interface PendingRecallUseQueue {
-	readonly turns: RecallUseTurn[];
-	anchorDir: string;
-	generation: number;
-	flushing: boolean;
-	cachedOverlay?: {
-		readonly baseStamp: string;
-		readonly generation: number;
-		readonly read: StampedStateRead<MemoryDeliveryLedgerFile>;
-	};
-}
-
-const pendingRecallUse = new Map<string, PendingRecallUseQueue>();
+const pendingRecallUse = new Map<string, { turns: RecallUseTurn[]; anchorDir: string }>();
 const inFlightWrites = new Set<Promise<unknown>>();
+let pendingSeq = 0;
 
 function trackWrite<T>(write: Promise<T>): Promise<T> {
 	const settled = write.finally(() => {
@@ -185,69 +200,52 @@ function trackWrite<T>(write: Promise<T>): Promise<T> {
 
 function existingAncestor(dir: string): string {
 	let current = resolve(dir);
-	while (!existsSync(current)) {
-		const parent = dirname(current);
-		if (parent === current) break;
-		current = parent;
-	}
+	while (!existsSync(current) && dirname(current) !== current) current = dirname(current);
 	return current;
 }
 
-async function flushPendingRecallUse(path: string, queue: PendingRecallUseQueue): Promise<void> {
+async function flushRecallUse(path: string, queue: { turns: RecallUseTurn[]; anchorDir: string }): Promise<void> {
 	try {
-		while (queue.turns.length > 0) {
-			if (!existsSync(queue.anchorDir)) {
-				queue.turns.length = 0;
-				return;
-			}
+		while (queue.turns.length > 0 && existsSync(queue.anchorDir)) {
 			const batch = queue.turns.slice();
-			try {
-				await deliveryLedgerFile.update(
-					path,
-					(current) => {
-						let recallUse = current.recallUse;
-						for (const turn of batch) recallUse = foldRecallUseRecords(recallUse, turn);
-						return { ...current, recallUse };
-					},
-					{ timeoutMs: RECALL_USE_LOCK_TIMEOUT_MS, note: "memory recall-use" },
-				);
-				queue.turns.splice(0, batch.length);
-				queue.generation += 1;
-			} catch {
-				// Counts are advisory: drop the failed batch so contention or a removed dir never leaks or stalls.
-				queue.turns.splice(0, batch.length);
-				queue.generation += 1;
-				return;
-			}
+			await updateLedger(
+				path,
+				(current) => ({ ...current, recallUse: batch.reduce(foldRecallUseRecords, current.recallUse) }),
+				RECALL_USE_LOCK_TIMEOUT_MS,
+				"memory recall-use",
+				() => {
+					// Splice inside the lock right after the write so readers never double-count the batch.
+					queue.turns.splice(0, batch.length);
+					pendingSeq += 1;
+				},
+			);
 		}
+	} catch {
+		// Counts are advisory: drop pending turns so contention or a removed dir never leaks or stalls.
 	} finally {
-		queue.flushing = false;
-		if (queue.turns.length === 0) pendingRecallUse.delete(path);
+		if (queue.turns.length > 0) pendingSeq += 1;
+		queue.turns.length = 0;
+		pendingRecallUse.delete(path);
 	}
 }
 
-/**
- * Enqueue a turn's recall-use update off the turn-end critical path. In-process readers immediately
- * see the folded counts; the locked async write runs on the next microtask and is drained at shutdown.
- */
+/** Enqueue a recall-use turn off `turn_end`; overlaid immediately for in-process reads and drained at shutdown. */
 export function enqueueRecallUse(stateDir: string, turn: RecallUseTurn): void {
 	if (turn.recalled.length === 0) return;
-	const path = resolve(memoryDeliveryLedgerPath(stateDir));
+	const path = ledgerPath(stateDir);
 	let queue = pendingRecallUse.get(path);
+	const start = queue === undefined;
 	if (queue === undefined) {
-		queue = { turns: [], anchorDir: existingAncestor(stateDir), generation: 0, flushing: false };
+		queue = { turns: [], anchorDir: existingAncestor(stateDir) };
 		pendingRecallUse.set(path, queue);
 	} else {
 		queue.anchorDir = existingAncestor(stateDir);
 	}
-	if (queue.turns.length >= PENDING_RECALL_USE_TURNS_MAX) queue.turns.shift();
-	queue.turns.push(turn);
-	queue.generation += 1;
-	if (!queue.flushing) {
-		queue.flushing = true;
-		const scheduled = Promise.resolve().then(() => flushPendingRecallUse(path, queue));
-		void trackWrite(scheduled);
+	if (queue.turns.length < PENDING_RECALL_USE_TURNS_MAX) {
+		queue.turns.push(turn);
+		pendingSeq += 1;
 	}
+	if (start) void trackWrite(Promise.resolve().then(() => flushRecallUse(path, queue)));
 }
 
 /** Wait for all detached recall-use and delivery-ledger writes started so far to settle. */
@@ -255,26 +253,25 @@ export async function whenMemoryDeliveryLedgerSettled(): Promise<void> {
 	while (inFlightWrites.size > 0) await Promise.allSettled([...inFlightWrites]);
 }
 
-/**
- * The unified ledger on disk, stat-cached so recall-use and delivery-gate reads share one read
- * per turn. Unflushed in-process recall-use turns are folded on top for read-your-own-writes.
- */
-export function readMemoryDeliveryLedger(stateDir: string): StampedStateRead<MemoryDeliveryLedgerFile> {
-	const path = resolve(memoryDeliveryLedgerPath(stateDir));
-	const base = deliveryLedgerFile.readStamped(path);
+/** Stat-cached unified ledger, with any unflushed in-process recall-use turns folded on top. */
+export function readMemoryDeliveryLedger(stateDir: string): {
+	path: string;
+	stamp: string;
+	value: MemoryDeliveryLedgerFile;
+} {
+	const path = ledgerPath(stateDir);
+	const base = readDiskLedger(path);
 	const queue = pendingRecallUse.get(path);
 	if (queue === undefined || queue.turns.length === 0) return base;
-	if (queue.cachedOverlay?.baseStamp === base.stamp && queue.cachedOverlay.generation === queue.generation) {
-		return queue.cachedOverlay.read;
-	}
-	let recallUse = base.value.recallUse;
-	for (const turn of queue.turns) recallUse = foldRecallUseRecords(recallUse, turn);
-	const overlaid: StampedStateRead<MemoryDeliveryLedgerFile> = {
-		stamp: `${base.stamp}:pending:${queue.generation}`,
-		value: { version: 1, recallUse, unsettled: base.value.unsettled },
+	return {
+		path,
+		stamp: `${base.stamp}:p${pendingSeq}`,
+		value: {
+			version: 1,
+			recallUse: queue.turns.reduce(foldRecallUseRecords, base.value.recallUse),
+			unsettled: base.value.unsettled,
+		},
 	};
-	queue.cachedOverlay = { baseStamp: base.stamp, generation: queue.generation, read: overlaid };
-	return overlaid;
 }
 
 /** The unsettled-session view of the unified ledger; missing or unreadable files read as empty. */
@@ -288,42 +285,33 @@ export function unsettledSessions(ledger: UnsettledLedger, id: string, revision:
 	return entry?.revision === revision ? entry.sessions : [];
 }
 
-/** Fold recorded observations into the unsettled map; returns null when nothing changed. */
-function foldUnsettledRecords(
-	priorRecords: Readonly<Record<string, UnsettledEntry>>,
-	observed: MemoryGateOutcome["observed"],
-): Record<string, UnsettledEntry> | null {
-	const records: Record<string, UnsettledEntry> = { ...priorRecords };
-	for (const item of observed) {
-		if (item.operator || item.kind !== "delivered") {
-			delete records[item.memoryId];
-			continue;
-		}
-		const prior = records[item.memoryId];
-		const sessions = (prior?.revision === item.revision ? prior.sessions : []).filter((id) => id !== item.sessionId);
-		delete records[item.memoryId];
-		records[item.memoryId] = {
-			revision: item.revision,
-			sessions: [...sessions, item.sessionId].slice(-(MEMORY_UNSETTLED_SESSIONS_MAX + 1)),
-		};
-	}
-	const ids = Object.keys(records);
-	for (const id of ids.slice(0, Math.max(0, ids.length - LEDGER_MAX_RECORDS))) delete records[id];
-	return JSON.stringify(records) === JSON.stringify(priorRecords) ? null : records;
-}
-
 /** Record observations under the unified ledger's lock; nothing is written when none of them changes it. */
 export async function recordUnsettled(stateDir: string, observed: MemoryGateOutcome["observed"]): Promise<void> {
 	if (observed.length === 0) return;
-	const path = memoryDeliveryLedgerPath(stateDir);
 	await trackWrite(
-		deliveryLedgerFile.update(
-			path,
+		updateLedger(
+			ledgerPath(stateDir),
 			(current) => {
-				const unsettled = foldUnsettledRecords(current.unsettled, observed);
-				return unsettled === null ? null : { ...current, unsettled };
+				const records: Record<string, UnsettledEntry> = { ...current.unsettled };
+				for (const item of observed) {
+					if (item.operator || item.kind !== "delivered") {
+						delete records[item.memoryId];
+						continue;
+					}
+					const prior = records[item.memoryId];
+					const sessions = (prior?.revision === item.revision ? prior.sessions : []).filter((id) => id !== item.sessionId);
+					delete records[item.memoryId];
+					records[item.memoryId] = {
+						revision: item.revision,
+						sessions: [...sessions, item.sessionId].slice(-(MEMORY_UNSETTLED_SESSIONS_MAX + 1)),
+					};
+				}
+				const ids = Object.keys(records);
+				for (const id of ids.slice(0, Math.max(0, ids.length - LEDGER_MAX_RECORDS))) delete records[id];
+				return JSON.stringify(records) === JSON.stringify(current.unsettled) ? null : { ...current, unsettled: records };
 			},
-			{ timeoutMs: UNSETTLED_LEDGER_LOCK_TIMEOUT_MS, note: "memory delivery ledger" },
+			UNSETTLED_LEDGER_LOCK_TIMEOUT_MS,
+			"memory delivery ledger",
 		),
 	);
 }

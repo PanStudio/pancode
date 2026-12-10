@@ -63,10 +63,7 @@ export function createMemoryRecallTool(deps: MemoryRecallDeps): ToolSpec {
 				} catch {
 					/* Diagnostics never change recall results. */
 				}
-				const sections = hits.length > 0 ? [renderMemoryRecall(hits)] : [];
-				// Additional explicit recall sources (such as session observations) append here with any remaining budget.
-				const output = sections.length > 0 ? sections.join("\n") : renderMemoryRecall(hits);
-				return { kind: "ok", output, details: { hits } };
+				return { kind: "ok", output: renderMemoryRecall(hits), details: { hits } };
 			} catch (err) {
 				return { kind: "error", message: `memory_recall: ${err instanceof Error ? err.message : String(err)}` };
 			}

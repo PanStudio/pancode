@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { resolve } from "node:path";
 import { ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareHookRegistration } from "../middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../middleware/types.js";
@@ -14,13 +13,11 @@ import {
 import {
 	enqueueRecallUse,
 	foldRecallUseRecords,
-	memoryDeliveryLedgerPath,
 	type RecallUseEntry,
 	type RecallUseTurn,
 	readMemoryDeliveryLedger,
 } from "./delivery-ledger.js";
 import { lessonCommands, lessonSubject, repositoryRelativePath } from "./lesson-evidence.js";
-import { memoryRecordsById } from "./state-file.js";
 import { readMemoryStoreSnapshot } from "./store.js";
 import type { MemoryRecord } from "./types.js";
 
@@ -105,8 +102,7 @@ let demotedRead: { path: string; stamp: string; ids: ReadonlySet<string> } | nul
  * rebuilt only when the unified ledger's file stamp or pending turn queue changes.
  */
 export function readDemotedMemoryIds(stateDir: string): ReadonlySet<string> {
-	const path = resolve(memoryDeliveryLedgerPath(stateDir));
-	const { stamp, value } = readMemoryDeliveryLedger(stateDir);
+	const { path, stamp, value } = readMemoryDeliveryLedger(stateDir);
 	if (demotedRead?.path !== path || demotedRead.stamp !== stamp) {
 		demotedRead = { path, stamp, ids: demotedMemoryIds({ version: 1, records: value.recallUse }) };
 	}
@@ -211,7 +207,7 @@ export function createMemoryRecallUseRegistration(deps: MemoryRecallUseDeps): Mi
 			const stop = input.metadata?.stopReason;
 			if (recalled.length === 0 || !deps.enabled() || stop === "aborted" || stop === "error") return NO_EFFECTS;
 			try {
-				const records = memoryRecordsById(readMemoryStoreSnapshot(deps.dataDir()).records);
+				const records = new Map(readMemoryStoreSnapshot(deps.dataDir()).records.map((record) => [record.id, record]));
 				const checkout = root();
 				const signals = new Map(
 					recalled.map((id) => {
