@@ -59,6 +59,7 @@ import {
 	modelOptions,
 	OTHER_MODEL,
 } from "../client/pages/model-picker-model.js";
+import { initialRouteDraft, routeDraftChanged } from "../client/pages/routing-model.js";
 import {
 	emptyMeaning,
 	groupControls,
@@ -584,6 +585,15 @@ describe("model-options", () => {
 		assert.equal(modelAfterConnectionChange("gpt-6-astra", ["mercury-2.5"]), "");
 		assert.equal(modelAfterConnectionChange("gpt-6-astra", null), "", "an unread catalog cannot vouch for the model");
 		assert.equal(modelAfterConnectionChange("", ["mercury-2.5"]), "");
+	});
+});
+
+describe("routing-model", () => {
+	test("an untouched route draft is unchanged, and a scope change makes it a write", () => {
+		const row = { role: "judge", status: "routed", targetText: "local/small", fallbacks: [], hosts: [], order: "listed" };
+		const draft = initialRouteDraft(row as never, true);
+		assert.equal(routeDraftChanged(draft, row as never, true), false);
+		assert.equal(routeDraftChanged({ ...draft, scope: "project.local" }, row as never, true), true);
 	});
 });
 

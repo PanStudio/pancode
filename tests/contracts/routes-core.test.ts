@@ -3,7 +3,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
 import { markProjectConnection } from "../../src/core/project-connection-urls.js";
-import { attachRouteLayers, buildRouteLayer, routeOf } from "../../src/core/route-layers.js";
+import { attachRouteLayers, buildRouteLayer, routeOf, routeWriteShadows } from "../../src/core/route-layers.js";
 import { buildRouteRows, hasSessionOnlyRoute } from "../../src/core/route-rows.js";
 import {
 	agentRole,
@@ -190,6 +190,17 @@ describe("routes", () => {
 		strictEqual(parseRouteTable({ use: " cloud " }).use, "cloud");
 		// A role named like an Object.prototype member still resolves through its group.
 		deepStrictEqual(targets(resolve(agentRole("constructor", "fast"), [layer("user", USER)])), ["claude/sonnet-5-5"]);
+	});
+
+	it("names the entries that still decide after a route write", () => {
+		const routeSets = { alt: { main: "codex/gpt-5.5" } };
+		const settings = { connections: [], routes: { main: "litellm/mini/qwen4", use: "alt" }, routeSets };
+		attachRouteLayers(settings, [
+			buildRouteLayer("user", settings.routes, routeSets),
+			buildRouteLayer("project.local", { main: "claude/opus" }, routeSets),
+		]);
+		deepStrictEqual(routeWriteShadows(settings, "user", "main"), ["project.local: main"]);
+		deepStrictEqual(routeWriteShadows(settings, "user", "use"), ["project.local: main", "user: main"]);
 	});
 
 	it("projects RouteRows in role order with origins, probe states, and session-only detection", () => {

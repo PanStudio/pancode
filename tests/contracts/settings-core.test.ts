@@ -25,6 +25,7 @@ import { installDiagnosticSink } from "../../src/core/diagnostics.js";
 import { mainRoute, routeOf, setRoute } from "../../src/core/route-layers.js";
 import { applyOverrides, getAtPath } from "../../src/core/session-routing.js";
 import { applyControlValue, orderAreaEntries, SETTING_CONTROLS } from "../../src/core/settings-controls.js";
+import { SettingsValidationError } from "../../src/core/settings-issues.js";
 import {
 	readLayeredSettings,
 	setThreadSettingsSource,
@@ -513,6 +514,14 @@ describe("settings controls", () => {
 		assert.ok(
 			deadHost.issues.some((issue) => issue.path === "fleet.default"),
 			"fleet.default must be rejected as an unknown key",
+		);
+	});
+
+	it("a retired routing key's validation error ends with the route plan after the doctor repair", () => {
+		const { issues } = validateSettings({ version: 2, systemOne: { use: "memory" } });
+		assert.match(
+			new SettingsValidationError(issues).message,
+			/doctor --fix --yes[^\n]*\nThen run `pancode routes plan --apply`[^\n]*$/u,
 		);
 	});
 

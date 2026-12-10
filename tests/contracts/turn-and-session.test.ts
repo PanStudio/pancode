@@ -135,6 +135,7 @@ import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createThrashOutcome } from "../../src/engine/worker-thrash-outcome.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { buildExtensionPromptGate } from "../../src/entry/extension-runtime-hooks.js";
+import { createSessionSettingsView } from "../../src/entry/session-settings-view.js";
 import { liveRecordPath } from "../../src/lib/heartbeat/heartbeat.js";
 import { SessionLiveError } from "../../src/lib/heartbeat/live-owner.js";
 import type { TurnOutcomeRecord } from "../../src/lib/turn-control/index.js";
@@ -3539,5 +3540,42 @@ describe("prior-session-hint", () => {
 			})),
 		);
 		strictEqual(latestPriorSession(cwd, "current", now)?.id, "older-readable");
+	});
+});
+
+describe("session route pins", () => {
+	it("stay through the first session and a fork, and end when a new session starts", async () => {
+		const env = await isolatePancodeEnv("pancode-session-pins-");
+		const drains: Array<() => void> = [];
+		try {
+			const bus = createTelemetryHub();
+			let current: { id: string; parentSessionId?: string } | null = null;
+			const open = (next: { id: string; parentSessionId?: string }): void => {
+				current = next;
+				bus.emit("session.created", { sessionId: next.id, cwdHash: "", at: 0 });
+			};
+			const sessionRouting = { routes: {} as Record<string, string>, scope: [] };
+			const view = createSessionSettingsView({
+				config: undefined,
+				providers: {} as never,
+				session: { current: () => current, create: () => open({ id: `s${drains.length}-new` }) } as never,
+				bus,
+				startupOverrides: new Map(),
+				sessionRouting,
+				selectModel: (() => undefined) as never,
+				clampThinkingLevel: (() => undefined) as never,
+			});
+			view.start((hook) => drains.push(hook));
+			sessionRouting.routes.judge = "local/small";
+			view.createRoutedSession();
+			strictEqual(sessionRouting.routes.judge, "local/small", "a pick made before the first session survives it");
+			open({ id: "fork", parentSessionId: "s-new" });
+			strictEqual(sessionRouting.routes.judge, "local/small", "a fork keeps its parent's pins");
+			view.createRoutedSession();
+			deepStrictEqual(sessionRouting.routes, {}, "a new session starts from the invocation's own routes");
+		} finally {
+			for (const drain of drains) drain();
+			env.restore();
+		}
 	});
 });
