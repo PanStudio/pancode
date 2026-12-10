@@ -27,103 +27,83 @@ pancode:
 
 # Context Prime
 
-Reconstruct the state a previous session left behind, in one bounded pass,
-before taking any non-trivial action. A fresh agent has the code but not the
-*intent*; this rebuilds the intent.
+Rebuild the state a previous session left behind, in one bounded pass, before
+any non-trivial action. A fresh agent has the code but not the intent; this
+recovers the intent. It is the read side of `context-handoff`, and it is not
+`/resume`, which restores a transcript.
 
-This is the read-side bookend of `context-handoff`. It consumes what `context-handoff` wrote.
-It is not `/resume`, which restores an engine session's transcript; this
-reconstructs orientation a transcript alone doesn't carry.
-
-## When to use
-
-- The first substantive request of a new session.
-- Resuming a project after time away, or picking up another agent's work.
-- The user says "catch me up", "where were we", "prime", "get up to speed".
-
-Skip it for a one-line question in a repo you already have full context on.
-
-## Arguments
+Use it on the first substantive request of a new session, when resuming after
+time away or picking up another agent's work, or on "catch me up", "where
+were we", "get up to speed". Skip it for a one-line question in a repository
+you already know.
 
 ```text
 /skill context-prime [<focus hint>]
 ```
 
-- With a focus hint: treat it as a candidate for the orientation's `Next`
-  line, not as ground truth. Confirm or contradict it against the handoff
-  and git state, the same as any other suggested focus.
-- Without one: orient from the handoff, constitution, and git state alone.
-
-The six steps below are the plan; do not open a task list for them. `tasks`
-sits outside this skill's tool surface and any call to it is refused.
+A focus hint is a candidate for the orientation's `Next` line, confirmed or
+contradicted by the evidence like any other suggestion. The steps are the
+plan; do not open a task board.
 
 ## Procedure
 
-Work top to bottom; stop early once you have enough to state where things stand.
+Work top to bottom and stop as soon as you can say where things stand.
 
-1. **Constitution.** Read exactly one: the first of `PANCODE.md`,
-   `AGENTS.md`, `CLAUDE.md`, `README.md` that exists, in that order. Note
-   hard invariants and workflow rules, then stop. Do not also open the
-   others "for completeness"; a fallback file is read only when every
-   name ahead of it is absent.
+1. **Constitution.** Read exactly one: the first that exists of `PANCODE.md`,
+   `AGENTS.md`, `CLAUDE.md`, `README.md`. Note hard invariants and workflow
+   rules, then stop; a fallback is read only when every file before it is
+   absent. In PanCode, `PANCODE.md` is preloaded into the prompt, so read the
+   file only for a rule the prompt does not carry.
+2. **Last handoff.** Read the newest `.pancode/handoffs/handoff-*.md`, else
+   `NEXT-SESSION.md` at the repository root: focus, work in progress,
+   blockers, suggested skills.
+3. **Live work.** In PanCode, ask the harness instead of guessing:
+   - `tasks` with `action="list"` and `scope="thread"`: this session's goal.
+   - `code_nav` with `mode="project"`: orientation, git and operator tasks
+     (recorded status is not verification).
+   - `monitor` with `mode="list"`: dispatched runs, including detached work
+     nobody collected.
+   - `gateway(op="call", capability="agents", args={action:"status"})`: tasks
+     this session assigned or holds, with their latest receipts.
+   - `gateway(op="call", capability="memory_recall", args={query:"<focus>"})`:
+     lessons and notes earlier sessions kept for this repository. A recalled
+     note is a lead, not a fact.
 
-2. **Last handoff.** Read the newest `.pancode/handoffs/handoff-*.md`; if none,
-   fall back to `NEXT-SESSION.md` at the repo root. This is the previous
-   session's brief: focus, work-in-progress, blockers, suggested skills.
+   Elsewhere, skip this step.
+4. **Git state.** `context(scope="workspace")` carries a snapshot; fill gaps
+   with the `git` tool (`op="status"`, `op="log"` with `limit: 10`), or
+   `git status -sb` and `git log --oneline -10` outside PanCode. Reconcile with
+   the handoff and flag drift: work committed since it was written, work
+   reverted, a work-in-progress item now finished, a "done" claim the code
+   does not back.
+5. **Skills.** List ready skills with `context(scope="skills")` and note the
+   ones the handoff suggested. Do not scan the filesystem for them.
+6. **Orient and confirm.** Write the orientation below, ending on the focus to
+   confirm. With an operator present (in PanCode, `ask_user`), offer the
+   handoff's focus as the first option. With none, state the focus as the
+   `Next` line and stop. When the handoff, the thread goal and git disagree,
+   surface the conflict instead of picking silently.
 
-3. **Git state.** `context(scope="workspace")` already carries a git
-   snapshot; read it first. Fill any gap with the `git` tool directly:
-   `op="status"` for branch and dirty files, `op="log"` (`limit: 10`) for
-   recent commits. `bash` is not in this skill's tool surface. There is no
-   shell fallback; "run `git status` yourself" is never the move here.
-   Reconcile against the handoff's "work in progress": flag anything that
-   drifted: work committed since the handoff, work reverted, a WIP item
-   that is now finished, or a "completed" claim the code plainly doesn't
-   back up.
-
-4. **Active signals.** Check `.pancode/state.json` and codewiki freshness if
-   present. Treat stale summaries as hints, never as authority over source.
-   A v1 or missing `.pancode/codewiki.json` may rebuild on demand through
-   codewiki tools, but source files remain authoritative.
-
-5. **Skills.** List installed skills with `context(scope="skills")` and note
-   any the handoff suggested for the next step; do not scan the filesystem
-   for them.
-
-6. **Orient and confirm.** Produce the short orientation (template below)
-   ending with the focus to confirm. `ask_user` is only registered in an
-   interactive session with an operator present; call it there, offering
-   the handoff's suggested focus as the first option. **A headless run without an `--answers` file has
-   no operator: `ask_user` is not registered, so any call is refused as an
-   unregistered tool rather than answered.** If it is not among your available tools, do not
-   attempt it and do not keep re-reading files hoping for more certainty
-   first. State the focus as the orientation's `Next` line, in plain
-   text, and stop; that written statement is the confirmation for this
-   run. If the handoff and git state disagree, surface the conflict rather
-   than picking silently.
-
-## Orientation template
+## Orientation
 
 ```markdown
-## Session orientation — [YYYY-MM-DD]
+## Session orientation, [YYYY-MM-DD]
 
-- **Project**: [name] · branch `[branch]` · [N] uncommitted file(s)
-- **Last session focus**: [from handoff, or "no handoff found"]
-- **State**: [1–2 lines: what's done, what's mid-flight]
+- **Project**: [name], branch `[branch]`, [N] uncommitted file(s)
+- **Goal**: [thread goal, or the handoff's focus, or "none recorded"]
+- **Last session**: [from the handoff, or "no handoff found"]
+- **State**: [1 or 2 lines: done, mid-flight, uncollected runs, held tasks]
 - **Next**: [the focus to confirm]
-- **Blockers / open questions**: [if any]
-- **Suggested skills**: [from handoff, or omit]
+- **Blockers and open questions**: [if any]
+- **Suggested skills**: [from the handoff, or omit]
 ```
 
 ## Boundaries
 
-- Bounded by design: summarize and reference by path; do not dump file trees or
-  copy long documents into context. Read only what the steps above name: the
-  one constitution file that wins the fallback order, the newest handoff, git
-  and context state, `.pancode/state.json`/codewiki freshness. A source
-  file, script, or doc none of those steps named stays unread; curiosity
-  reads work against the read-only design as surely as an edit would.
-- Read-only. context-prime orients; it does not start editing. The user confirms
-  the focus first.
-- Degrade gracefully: missing `PANCODE.md` → next constitution file; missing PanCode
-  tools → plain `git`; no handoff → say so and orient from git + constitution.
+- Bounded: summarize and point at paths; never dump a file tree or copy a
+  long document into context. Read only what the steps name. A source file,
+  script or doc none of them named stays unread.
+- Read-only: orient, do not start editing. The user confirms the focus first.
+- Degrade: no `PANCODE.md` means the next constitution file; no PanCode
+  tools means plain `git`; no handoff means say so and orient from git and
+  the constitution.

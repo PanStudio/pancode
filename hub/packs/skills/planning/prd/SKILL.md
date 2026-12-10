@@ -29,98 +29,97 @@ pancode:
 
 # PRD
 
-Guide the user from a raw idea to a locked product spec and executable
-milestone prompts. The discipline is the phase gate: each phase produces a
-small locked artifact that the next phase builds on. No phase reopens without
-the user saying so. Markdown only, no external templates, repo-aware.
-
-## Arguments
+Take an idea to a product document a team can challenge before building and
+judge after shipping. The problem comes first, stated as a falsifiable bet;
+the build plan comes only if the operator wants to build now. Each phase locks
+a small decision the next one builds on, and no phase reopens unless the user
+says so.
 
 ```text
-/skill prd <brain dump or idea, in a few sentences>
+/skill prd <idea, problem or brain dump; paths to evidence to read first>
 ```
 
-- The text is the raw brain dump that starts phase 1. An existing intent
-  doc, PRD, or evidence file named or pathed in the request is material to
-  read first (see "Read the repo before asking" below), not more arguments.
-- Nothing is required beyond some text; a blank invocation gets phase 1's
-  own prompt (let the user describe the idea raw) rather than an invented
-  idea.
+## Choose the depth
 
-There is no operator in a headless run without an `--answers` file: `ask_user` is not registered, so
-any call is refused as an unregistered tool rather than answered, and
-stalling a gate to wait for it never resolves.
-When a gate goes unanswered, do not skip the phase and do not go quiet: run
-it as a monologue instead: state the phase's question, your
-recommendation (grounded in the repo and any evidence read, or the most
-defensible product default when nothing grounds it), and the reasoning,
-adopt the recommendation, mark it `assumed — confirm`, and move to the next
-phase. All nine phases still run, end to end, in one turn. The phase list
-below is the plan to execute, not an outline to abbreviate because no one
-answered the first gate. Never invent evidence or a fact to back an
-assumption; anything genuinely unknown stays an open item, marked as such,
-not a plausible guess.
+- **Intent**: phases 0 to 5. The problem, its evidence, the users, a
+  falsifiable hypothesis and the thinnest test of it, with zero engineering
+  decisions. Pick it for a greenfield idea, a "why are we building this", or
+  when the stack is not this team's call yet.
+- **Build**: all phases. Intent plus features, stack, data model and
+  dependency-ordered milestone prompts a coding agent can run cold.
 
-The nine phases below are the plan; do not open a task list for them.
-`tasks` sits outside this skill's tool surface and any call to it is
-refused. `bash` is also outside this skill's tool surface. Verify what you
-wrote with `grep`, `read`, and `find`, never `bash`.
+Ask which depth when the request does not say; default to build when the
+repository already has code this product extends.
 
 ## Interview mechanics
 
-- Use the `ask_user` tool for every confirmation and choice, with your
-  recommendation as the first option: post the question, stop, wait for the
-  answer. See Arguments above for what a gate that goes unanswered means and
-  how to carry every phase through anyway.
-- **Read the repo before asking.** Stack, conventions, existing entities, and
-  integrations are facts; discover them and *confirm*, never ask cold. An
-  entity or module that already exists gets reused and marked as such, never
-  re-specced as new work.
-- Keep each phase to one or two exchanges. Synthesize, propose, lock, move on.
+- Read before asking. Named evidence (interviews, tickets, analytics,
+  competitor notes) and repository facts (manifests, lock files, existing
+  entities) are discovered and confirmed, never asked cold. An entity that
+  already exists is reused and marked as such.
+- One gate per phase: post the question with your recommendation as the first
+  option (in PanCode, one `ask_user` round), then stop and wait. Thin answers
+  get reflected back and dug into. Never answer your own question.
+- When the user says "just write it", ask only the two or three
+  highest-leverage questions and mark everything else `TBD: needs validation`.
+- No operator (a headless run; in PanCode, no `ask_user`): run each phase as a
+  monologue (the question, your grounded recommendation, why), adopt it, mark
+  it `assumed`, and continue through every phase of the chosen depth.
+- Never invent a requirement or evidence. Unknowns ship as
+  `TBD: needs validation`. The phases are the plan; do not open a task board.
 
-## The phases (in order, each locks before the next)
+## Phases
 
-1. **Brain dump.** Let the user describe the idea raw. Do not structure yet;
-   capture it.
-2. **Core purpose.** Synthesize a 1–3 sentence mission statement. Confirm.
-3. **Top-level features.** Propose 4–8 in-scope features derived from the
-   dump. Confirm the set.
-4. **Out of scope.** Propose explicit v1 cuts: what this deliberately does
-   not do. This list prevents scope creep later; make it real.
-5. **Stack and foundation.** Detect the stack from the repo (manifests, lock
-   files, configs); confirm it and inventory what foundation already exists.
-6. **Integrations and credentials.** Map external services and the API
-   keys/credentials each requires. Note which exist versus which the user
-   must provision.
-7. **Data model.** Entities, fields, and relationships in plain language.
-   Reuse existing repo entities where they fit.
-8. **Per-feature scoping.** For each locked feature: granular in/out
-   boundaries. This is where v1 honesty lives.
-9. **Milestones.** Propose a dependency-ordered milestone sequence, each with
-   a one-line scope. Confirm.
+0. **Evidence.** Read what the request names; if nothing, ask whether any
+   exists.
+1. **Brain dump.** Capture the idea raw. Blank invocation: "What do you want
+   to build? A few sentences."
+2. **Problem.** Who has it (a role, not "users"), the observable pain, how
+   they cope today, why now, and the switch test: does this beat their cope
+   enough that they leave it? No switch case means no product yet; say so.
+3. **Users.** One-sentence vision, primary user (role, context, trigger), the
+   job to be done ("When [situation], I want [motivation], so I can
+   [outcome]"), explicit non-users, constraints.
+4. **Hypothesis.** Co-write the bet. No hypothesis ships without its WRONG
+   line, a real counter-signal, not the RIGHT line negated:
 
-## Output artifacts (phase 10: write files)
+   ```text
+   We believe [change] will cause [users] to [do Y], resulting in [outcome].
+   RIGHT if [leading signal] within [timeframe].
+   WRONG if [counter-signal, or a guardrail moves].
+   ```
 
-- **`PRD.md`** at the repo root: purpose, features, out-of-scope, stack,
-  integrations, data model, per-feature scope, milestone overview. Markdown
-  only. Never write it anywhere else or under another name; a nested
-  `docs/PRD.md`, a slugged filename, or a report-style name are all wrong.
-- **`milestones/N-<slug>/prompt.md`** for each milestone: a self-contained
-  prompt that a coding agent can execute cold: context, scope, constraints
-  from the PRD, and done-when criteria. A reader must not need the PRD open
-  to act on it.
+5. **MVP and doors.** The thinnest end-to-end line that proves the hypothesis
+   right or wrong, not "the product, smaller". Mark each major call a two-way
+   door (reversible, just build) or a one-way door (flag for a spike in
+   `architecture`). Intent depth writes the document here.
+6. **Features and cuts.** 4 to 8 in-scope features from the dump, and real v1
+   cuts. An empty or generic cut list ("no mobile app") is not a cut list.
+7. **Stack and foundation.** Detect from the repository and confirm; list
+   what foundation already exists.
+8. **Integrations and credentials.** External services and the keys each
+   needs; which exist and which the user must provision.
+9. **Data model.** Entities, fields and relationships in plain language,
+   reusing existing ones.
+10. **Per-feature scope.** Granular in and out for each feature.
+11. **Milestones.** Dependency-ordered, one line of scope each.
 
-Offer the natural next step: run `sprint-plan` on a milestone prompt to slice it
-into a sprint.
+## Write
 
-## Red flags (you are doing it wrong)
+- `PRD.md` at the repository root; a user-supplied path wins, and a second
+  product in the same repository gets `docs/<kebab-slug>.prd.md` instead of
+  overwriting the first. Sections are in references/prd-sections.md.
+- Build depth also writes `milestones/N-<slug>/prompt.md` per milestone: a
+  self-contained prompt with context, scope, constraints from the PRD and
+  done-when criteria. A reader must not need the PRD open to act on it.
 
-- Asking about the stack when package.json answers it.
-- A phase "locked" without the user confirming it, and, in a headless run,
-  a phase left unconfirmed instead of run as the assumed-confirm monologue.
-- Out-of-scope list that is empty or generic ("no mobile app").
-- Milestone prompts that say "see PRD for details".
-- An existing entity or module re-specced as new work instead of reused.
-- Reaching for `bash` to grep or verify what was written: `bash` is not in
-  this skill's tool surface and the call is refused. Use `grep`/`read`/`find`.
-- Opening a task list for the nine phases; `tasks` is refused.
+## Done when
+
+The file exists and passes: an evidence-grounded problem, a hypothesis with
+separate RIGHT and WRONG lines, outcome-shaped metrics, explicit non-goals,
+and every unknown marked. Intent depth has no stack, library or framework
+name anywhere. Build depth has milestone prompts that stand alone. The summary
+leads with the thesis and hypothesis, counts evidenced and assumed claims,
+and offers the next step: `architecture` for the open engineering calls, or
+`sprint-plan` on a milestone prompt. Before that summary, check the document
+against references/red-flags.md.

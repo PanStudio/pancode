@@ -35,11 +35,11 @@ pancode:
 # Report Writing
 
 Turn settled findings, notes or a rough draft into a report, memo, visual
-summary or slide deck. Hold the document to the rules of the Voice section in
-your system prompt, with the document's reader in place of the operator. This
-skill adds only what a document needs beyond a reply. Where the project has its
-own document conventions, they hold. Your replies in chat keep the Voice
-unchanged.
+summary or slide deck. In PanCode, hold the document to the Voice section of
+your system prompt, with the document's reader in place of the operator;
+elsewhere, to plain, direct prose. This skill adds only what a document needs
+beyond a reply. Where the project has its own document conventions, they hold.
+Your replies in chat keep their usual voice.
 
 ## Arguments and limits
 
@@ -47,15 +47,11 @@ unchanged.
 /skill report-writing <findings, draft path, or audience and format>
 ```
 
-There is no operator in a headless run without an `--answers` file: `ask_user`
-is not registered, so calling it returns an unregistered-tool error. When the
-audience, format or length is unstated, record the sharpest defensible choice
-as an explicit assumption and complete all five phases.
-
-The phases are the plan; skip opening a task list. `bash`, `web_read` and
-`web_fetch` sit outside this skill's surface and are refused. Return the text
-in the reply; write a file with `write` or `edit`, or a terminal document with
-`artifact`, only when the user asks for one or names a path.
+With no operator (a headless run; in PanCode, no `ask_user`), record the
+sharpest defensible audience, format and length as an explicit assumption and
+complete all five phases. The phases are the plan; do not open a task board.
+Return the text in the reply; write a file, or in PanCode an `artifact` with
+`kind="report"`, only when the user asks for one or names a path.
 
 ## Phase 1: Reader, stakes and thesis
 

@@ -42,13 +42,10 @@ immediately; only paper cards reach the user.
 /skill arxiv-literature <request>
 ```
 
-The request is free text: a paper URL/ID, a topic, or two or more IDs to
-compare. There is no operator in a headless run without an `--answers` file: `ask_user` is not registered, so
-any call is refused as an unregistered tool rather than answered. If the request is ambiguous (no
-clear topic, an ID that doesn't resolve), state your best reading and
-proceed; never stall waiting for clarification. `tasks` sits outside this
-skill's tool surface and is refused; the steps below are the whole plan, do
-not open a task list for them.
+The request is free text: a paper URL or ID, a topic, or two or more IDs to
+compare. When it is ambiguous (no clear topic, an ID that does not resolve),
+state your best reading and proceed; never stall waiting for clarification.
+The steps are the whole plan; do not open a task board.
 
 ## Step 1: Classify the request
 

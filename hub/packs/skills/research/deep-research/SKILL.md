@@ -47,15 +47,12 @@ flip the conclusion. Run the eight phases in order.
 /skill deep-research <question, decision, or source paths and URLs>
 ```
 
-There is no operator in a headless run without an `--answers` file: `ask_user`
-is not registered, so calling it returns an unregistered-tool error. When the
-decision, audience or criteria are unstated, record the sharpest defensible
-reading as an explicit assumption and complete all eight phases.
-
-The phases are the plan; skip opening a task list. `bash`, `write`, `edit` and
-`artifact` sit outside this skill's surface and are refused. Return findings in
-the reply; if the user wants a report or deck, finish here and name
-`report-writing` for the operator or a new turn to activate.
+With no operator (a headless run; in PanCode, no `ask_user`), record the
+sharpest defensible reading of an unstated decision, audience or criterion as
+an explicit assumption and complete all eight phases. The phases are the plan;
+do not open a task board. This skill reads and reasons but never writes:
+return findings in the reply, and for a report or deck name `report-writing`
+for a new turn.
 
 PanCode has no web search: `web_read` is `web_fetch` restricted to GET on an
 exact URL. This skill reaches workspace files (`read`, `grep`, `find`, `ls`,

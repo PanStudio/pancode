@@ -32,103 +32,92 @@ pancode:
 
 # Ship
 
-Move finished, verified work out safely. This skill enforces strict mode separation: local commits, contributor fork PRs, maintainer-local integration handoffs, and post-merge closeouts.
-
-See [remote and branch policy](references/remote-and-branch-policy.md) for remote detection and publication rules, and [PR template](assets/pr-template.md) for standard pull request layout.
-
-## Arguments
-
-Arguments are passed in the user invocation message. Interpret them structurally from the prompt:
+Move finished, verified work out safely, one mode at a time: a local commit,
+a contributor fork PR, or a closeout after merge. Remote detection and
+publication rules are in references/remote-and-branch-policy.md; the default
+PR body is assets/pr-template.md.
 
 ```text
-/skill:ship commit|pr|closeout [--base branch] [--fork remote] [--issue number] [paths...]
+/skill ship commit [--issue N] [paths...]
+/skill ship pr [--base <branch>] [--fork <remote>] [--issue N]
+/skill ship closeout [--base <branch>]
 ```
 
-### Examples
-- `/skill:ship commit src/cli/run.ts tests/run.test.ts`
-- `/skill:ship pr --base main --fork fork --issue 105`
-- `/skill:ship commit --issue 42`
-- `/skill:ship closeout --base main`
+- `commit` stages and records one atomic conventional commit. It never pushes
+  and never opens a PR. Without paths, show the candidate list and confirm it.
+- `pr` pushes the topic branch to the contributor's fork and opens a PR
+  against the canonical base.
+- `closeout` cleans up after a verified merge through `branch-closeout`.
+- `--base` defaults to the project's integration branch or the detected
+  default branch; `--fork` is detected from remote URLs and is never assumed
+  to be `origin`; `--issue` adds `fixes #N` or `refs #N`.
 
-### Positional Arguments
-- `mode`: The operational mode. Must be one of:
-  - `commit`: Review and stage changes, then create one atomic conventional commit. Never pushes; never opens a PR.
-  - `pr`: Validate clean tree, push topic branch to contributor fork remote, and open a pull request against canonical base.
-  - `closeout`: Clean up local worktrees and branches after a PR is verified merged; delegates to `branch-closeout`.
-- `paths...`: Optional explicit file paths to stage for `commit`. If omitted, inspects working tree status and prompts user before staging.
+Reject unknown options. Validate ref names and paths before any git command,
+and pass free text through a file (`--body-file`), never interpolated into a
+shell string.
 
-### Options
-- `--base <branch>`: Target base branch on the canonical remote (e.g. `main`, `master`).
-  - Default: detected default branch from `gh repo view` or remote tracking.
-  - Validation: Must be a valid git ref name (`git check-ref-format --branch <branch>`).
-- `--fork <remote>`: Remote name pointing to the contributor's personal fork.
-  - Default: detected fork remote from Git URLs.
-  - Refusal Guard: Never assumed to be `origin`. If the chosen fork remote points to the canonical repository in a canonical-main-only project, topic pushes are strictly refused.
-- `--issue <number>`: Issue number or identifier to reference in commit footer (`fixes #N`) and PR description.
+## 1. Project conventions win
 
-### Unknown Arguments and Validation
-- Reject unknown options with an error. Validate ref names and file paths before executing git commands. Never interpolate unvalidated user strings into raw shell commands.
+Read the project's instructions (`PANCODE.md`, `AGENTS.md`, `CONTRIBUTING.md`,
+`CLAUDE.md`) for commit format, PR template and branch policy; a declared
+policy overrides every default here.
 
-## Step 1 — Project Conventions Win
+## 2. Commit
 
-Inspect project instructions (`PANCODE.md`, `AGENTS.md`, `CONTRIBUTING.md`, `CLAUDE.md`) for commit formats, PR templates, and branching policy. Detected repository policy overrides default assumptions.
+1. Review the whole tree: in PanCode, the `git` tool with `op="status"` and
+   `op="diff"`; elsewhere `git status --porcelain` and `git diff HEAD`.
+2. Leave out secret-shaped files (`.env*`, keys, credentials), build output
+   and unrelated changes. Stage explicit paths only, never `git add -A`.
+3. One conventional commit, `<type>(<scope>): <imperative summary>`, with the
+   issue footer when `--issue` is set. In PanCode, the `git` tool's
+   `op="commit"` records it. Never hand-write attribution trailers.
+4. A failing hook or signature: report the exact error and stop. Use
+   `--no-verify` only on the user's explicit instruction.
+5. In `commit` mode, report the new commit's stat and stop.
 
-## Step 2 — Commit Mode (`commit`)
+## 3. Gate publication
 
-Review the entire working tree before staging:
-1. Run `git status --porcelain` and `git diff HEAD`.
-2. Exclude secret-shaped files (`.env*`, credentials, keys), generated build outputs, and unrelated files.
-3. Stage explicit paths only (using `paths...` or prompted list). Never run `git add -A` blindly.
-4. Compose one atomic conventional commit:
-   `<type>(<scope>): <imperative summary>`
-   Include `fixes #N` or `refs #N` footer when `--issue <number>` is provided.
-5. If hooks or commit signing fail, report the exact error and halt. Use `--no-verify` only upon explicit user instruction.
-6. If the selected mode is `commit`, report `git log -1 --stat` and finish here.
+For `pr`, classify the remotes (references/remote-and-branch-policy.md) and
+stop on any of these:
 
-## Step 3 — Classify Remotes and Gate Publication
+- On the base branch itself: work must be on a topic branch.
+- Uncommitted changes remain.
+- Canonical-main-only repository: a maintainer clone keeps topic branches
+  local and hands off for local integration (`worktree-merge`); a contributor
+  pushes to the fork only.
+- An open PR already exists: print its URL. A merged one: suggest
+  `closeout`.
 
-For `pr` mode, classify remotes per [remote and branch policy](references/remote-and-branch-policy.md):
-1. Resolve canonical repository via `gh repo view` and match against `git remote -v`.
-2. Resolve `--fork <remote>`.
-3. Evaluate publication gates:
-   - **On base branch directly**: STOP. Work must be on a topic branch.
-   - **Uncommitted changes remain**: STOP. Stash or commit before pushing.
-   - **Canonical remote is main-only**:
-     - Maintainer clones keeping branches local: Report commit complete and ready for local integration (e.g. fast-forward or `worktree-merge`). Refuse to push topic branch to canonical remote.
-     - Contributor clones: Require push to fork remote `<fork>`, never canonical.
-   - **Open PR exists**: STOP and print the existing PR URL.
-   - **Merged PR exists**: Report merged status; suggest `closeout` mode.
+## 4. Push and open the PR
 
-## Step 4 — Contributor Fork Push and PR (`pr`)
+A push and a PR cannot be taken back. Confirm the exact remote, branch, title
+and body first; in PanCode, ask with `ask_user` and `exposure: "outward"`,
+which holds the action for the operator.
 
-1. Push topic branch to the verified fork remote using an explicit refspec:
-   ```bash
-   git push -u <fork> refs/heads/<topic>:refs/heads/<topic>
-   ```
-2. Open the pull request against the canonical repository:
-   ```bash
-   gh pr create --repo <canonical-owner/repo> --base <base> --head <fork-owner>:<topic> --title "..." --body-file "$pr_body_file"
-   ```
-3. Use repository `.github/PULL_REQUEST_TEMPLATE.md` or [standard PR template](assets/pr-template.md). Detail Summary, Changes, Validation commands actually run, and Linked Issues.
-4. End the body with PanCode's credit line when the branch's commits carry it. List their identities with `git log --format='%an <%ae>%n%(trailers:key=Assisted-by,key=Co-authored-by,valueonly)' <base>..HEAD`; if one names PanCode, add one blank line and `Assisted-by: ` followed by that identity, copied exactly, as the last line. If no commit names PanCode (attribution is off, or the work is the human's), add no credit line.
-5. Report PR URL, number, and review instructions.
+1. Push with an explicit refspec:
+   `git push -u <fork> refs/heads/<topic>:refs/heads/<topic>`.
+2. Open the PR against the canonical repository:
+   `gh pr create --repo <owner/repo> --base <base> --head <fork-owner>:<topic> --title "..." --body-file <file>`.
+3. Use the repository's PR template, else assets/pr-template.md: summary,
+   changes, the validation commands actually run with their results, and
+   linked issues.
+4. When the branch's commits carry PanCode's credit, end the body with it.
+   List identities with
+   `git log --format='%an <%ae>%n%(trailers:key=Assisted-by,key=Co-authored-by,valueonly)' <base>..HEAD`;
+   if one names PanCode, add a blank line and `Assisted-by: ` with that
+   identity copied exactly as the last line. Otherwise add none.
+5. Report the PR URL and number.
 
-## Step 5 — Closeout Mode (`closeout`)
+## 5. Closeout
 
-When invoked as `ship closeout` (or when user requests cleanup of merged work):
-1. Ensure the user explicitly requested closeout.
-2. Delegate to `/skill:branch-closeout` or execute the closeout protocol:
-   - Verify merge/squash landing evidence on canonical base branch.
-   - Inspect worktree for uncommitted or untracked changes.
-   - Remove worktree with `git worktree remove` (never `rm -rf`).
-   - Safely delete local branch (`git branch -d`).
-   - Audit remaining worktrees, local branches, stashes, and remote heads.
+Only on the user's explicit request, after the merge is verified on the
+canonical base: run `branch-closeout`.
 
-## Red Flags
+## Red flags
 
-- Blurring commit and PR phases: running `git push` or `gh pr create` when user only asked to commit.
-- Assuming a remote named `origin` is a fork or canonical without checking its URL.
-- Pushing a topic branch to a canonical-main-only repository.
-- Staging files with `git add -A` without inspecting untracked files.
-- Claiming validation checks passed when they were never run.
-- Automatically deleting branches or worktrees without verifying merge evidence.
+- `git push` or `gh pr create` when the user asked only for a commit.
+- Treating `origin` as the fork or as canonical without checking its URL.
+- A topic branch pushed to a canonical-main-only repository.
+- `git add -A` without inspecting untracked files.
+- Validation claimed that never ran.
+- Branches or worktrees deleted without merge evidence.

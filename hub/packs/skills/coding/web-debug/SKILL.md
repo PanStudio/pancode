@@ -33,9 +33,20 @@ pancode:
 # Web Debug
 
 Find and fix front-end defects by looking at the running page, not by guessing
-from source. The driver is `scripts/web-check.mjs` (relative to this skill's
-base_dir; Node 22 or later, nothing to install). It prints one JSON object and
-exits non-zero when the page failed to load or a step threw.
+from source.
+
+In PanCode's main session, drive the page with the `browser` tool: it keeps
+one headless session across calls. `op="serve"` starts the dev server inside
+that session and waits for its URL, `op="open"` loads a page and returns new
+console errors and failed requests, `op="run"` runs Playwright steps,
+`op="look"` returns the accessibility tree (with a screenshot when layout is
+the question), and `op="close"` stops pages and servers. Fix, reopen, repeat.
+
+Everywhere else (a dispatched worker, another agent), and for an acceptance
+check worth keeping in the repository, use the driver
+`scripts/web-check.mjs` (relative to this skill's directory; Node 22 or later,
+nothing to install). It prints one JSON object and exits non-zero when the
+page failed to load or a step threw.
 
 ## Loop
 

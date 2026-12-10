@@ -36,44 +36,28 @@ pancode:
 
 Resolve conflicts stopped during a merge, rebase, or cherry-pick from intent, not from picking whichever side makes markers disappear. The job ends with the operation completed and the project's validation checks green.
 
-See [conflict matrix](references/conflict-matrix.md) for operation detection, the rebase ours/theirs reversal, and resolution patterns across conflict types (content, modify/delete, rename, binary, submodule, and lockfiles).
-
-## Arguments
-
-Arguments are passed in the user invocation message. Interpret them structurally from the prompt:
+Operation detection, the rebase ours and theirs reversal, and patterns for every conflict type (content, modify and delete, rename, binary, submodule, lock files) are in references/conflict-matrix.md.
 
 ```text
-/skill:resolve-merge-conflicts [--checks auto|command] [--continue|--no-continue]
+/skill resolve-merge-conflicts [--checks auto|<command>] [--continue|--no-continue]
 ```
 
-### Examples
-- `/skill:resolve-merge-conflicts`
-- `/skill:resolve-merge-conflicts --checks "npm test"`
-- `/skill:resolve-merge-conflicts --no-continue`
+- `--checks auto` (default) runs the project's own checks: in PanCode the
+  declared ones `verify({})` lists, elsewhere those detected from CI
+  workflows, a Makefile or manifests. A command runs that instead.
+- `--continue` (default) finishes the operation after validation;
+  `--no-continue` leaves the resolution staged and stops.
 
-### Options
-- `--checks <auto|command>`: Validation checks execution mode.
-  - `auto` (default): Detects and runs test, typecheck, and lint commands from the repository (CI workflows, Makefile, package manifests).
-  - `<command>`: Custom shell command to run for verification (e.g. `npm test`, `cargo check`).
-- `--continue|--no-continue`: Whether to complete the in-flight operation after resolution and validation.
-  - `--continue` (default): Runs the operation's continue command (`git merge --continue`, `git rebase --continue`, or `git cherry-pick --continue`).
-  - `--no-continue`: Leaves resolved files staged in the index and stops without executing the continue command.
+Reject unknown options. Run git commands one at a time, without `$(...)`,
+and write no task board or artifact file.
 
-### Unknown Arguments and Safe Execution
-- Unknown flags must be rejected with an error. Never interpolate untrusted user text into shell execution without proper quoting.
+## 1. Map the state and operation
 
-## Step 1 — Map the State and Operation
-
-> [!IMPORTANT]
-> Execute steps directly; do not declare task boards or write artifact files. Run discrete git commands sequentially; never nest commands inside `$(...)` command substitutions or subshells.
-
-Identify the in-flight operation per [conflict matrix](references/conflict-matrix.md):
+Identify the in-flight operation (references/conflict-matrix.md):
 - **Merge**: `.git/MERGE_HEAD` exists. `HEAD` is ours (target branch), `MERGE_HEAD` is theirs (incoming branch).
-- **Rebase**: `.git/rebase-merge` or `.git/rebase-apply` exists.
-  > [!WARNING]
-  > In `git rebase`, `--ours` and `--theirs` are **reversed**!
-  > - `HEAD` ("ours") is the upstream branch being rebased onto.
-  > - `REBASE_HEAD` ("theirs") is your branch commit being replayed.
+- **Rebase**: `.git/rebase-merge` or `.git/rebase-apply` exists. Ours and
+  theirs are reversed: `HEAD` ("ours") is the upstream being rebased onto, and
+  `REBASE_HEAD` ("theirs") is your commit being replayed.
 - **Cherry-pick**: `.git/CHERRY_PICK_HEAD` exists. `HEAD` is target branch, `CHERRY_PICK_HEAD` is commit being cherry-picked.
 
 Query all unmerged paths:
@@ -81,7 +65,7 @@ Query all unmerged paths:
 git diff --name-only --diff-filter=U
 ```
 
-## Step 2 — Reconstruct Both Intents
+## 2. Reconstruct both intents
 
 For each conflicting file, determine why each side modified the code:
 - Check commit logs:
@@ -94,7 +78,7 @@ For each conflicting file, determine why each side modified the code:
   ```
 - Read commit messages and linked issue references. A resolution without understanding both intents is an ungrounded guess.
 
-## Step 3 — Resolve Each Conflict by Type
+## 3. Resolve each conflict by type
 
 Handle each file according to its conflict class:
 - **Content conflict markers**: Preserve both changes if compatible (e.g. non-overlapping functions or independent parameters). If incompatible, select the change aligned with the operation goal, or prompt the user via `ask_user`. Verify no markers remain:
@@ -110,14 +94,14 @@ Handle each file according to its conflict class:
 
 Stage resolved files: `git add <files>`.
 
-## Step 4 — Validate
+## 4. Validate
 
 Run the validation suite determined by `--checks`:
 - If `auto`: execute detected typecheck, tests, and linter.
 - If `<command>`: execute the specified validation command.
 - If any check fails, fix regressions caused by the resolution before proceeding.
 
-## Step 5 — Complete Operation or Multi-Stop Loop
+## 5. Complete the operation, or loop
 
 If `--no-continue` was specified:
 - Report that all conflicts are resolved and files are staged; stop here.
@@ -130,7 +114,7 @@ If `--continue` is active (default):
 - **Multi-stop rebases**: If git stops on a subsequent commit conflict, loop back to Step 1 and repeat until the rebase completes.
 - **Operation Abort**: If the user decides the operation is invalid or if unresolvable contradictions occur, run the operation-specific abort command (`git merge --abort`, `git rebase --abort`, or `git cherry-pick --abort`) and verify the tree returns to clean pre-operation state.
 
-## Step 6 — Report
+## 6. Report
 
 Summarize:
 - Completed operation type (merge, rebase, cherry-pick)
@@ -138,7 +122,7 @@ Summarize:
 - Validation checks run and real outputs
 - Current branch status and clean working tree verification
 
-## Red Flags
+## Red flags
 
 - Taking `--ours` or `--theirs` wholesale without reading both sides.
 - Inverting intent during a rebase by misunderstanding reversed ours/theirs semantics.

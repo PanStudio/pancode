@@ -46,7 +46,7 @@ gate that ends a headless run. Always pass rules through a file, never
 through `--inline-rules`, because `$VAR` metavariables inside shell quotes
 produce quoting errors that look exactly like non-matches.
 
-## Step 0 — Check the binary
+## Step 0. Check the binary
 
 ```bash
 ast-grep --version
@@ -60,14 +60,14 @@ The operator can install ast-grep separately before rerunning this skill.
 For binary details, read references/binary-check.md. Use the verified binary
 name in every later command.
 
-## Step 1 — Pin down the question
+## Step 1. Pin down the question
 
 Before writing any rule, write in your reply: the target language; the
 structure to match; what must be included and excluded. If the request is
 ambiguous on any of these, ask one clarifying question. When running
 headlessly, state your reading of the ambiguity and proceed.
 
-## Step 2 — Write a minimal example
+## Step 2. Write a minimal example
 
 Create a scratch directory inside the workspace and write the smallest
 code snippet that MUST match and, when exclusions matter, one that must
@@ -84,7 +84,7 @@ nothing more. Never write under `/tmp`, not even by shell redirection; a
 write outside the workspace needs an approval a headless run cannot give,
 and the call is refused.
 
-## Step 3 — Write the rule, simplest first
+## Step 3. Write the rule, simplest first
 
 Write `.pancode/scratch/ast-grep/rule.yml` with the `write` tool.
 Escalate only when the simpler form fails:
@@ -107,7 +107,7 @@ Full syntax (atomic, relational, composite rules, metavariables, `constraints`,
 `utils`): read `references/rule_reference.md` when the rule needs more than
 the three forms above.
 
-## Step 4 — Test against the example
+## Step 4. Test against the example
 
 ```bash
 ast-grep scan --rule .pancode/scratch/ast-grep/rule.yml .pancode/scratch/ast-grep
@@ -117,7 +117,7 @@ The rule must match the positive example and miss the negative one before
 you scan anything real. When it passes, go to Step 5. When it does not, read
 references/debugging.md and work its order, then test again.
 
-## Step 5 — Scan the codebase
+## Step 5. Scan the codebase
 
 When the rule is a simple one-node pattern, read references/rule-examples.md.
 

@@ -31,23 +31,23 @@ Run a rigorous, repo-aware interview that turns a vague plan into explicit
 decisions. The point is not to interrogate for sport; it is to surface hidden
 branches before anyone writes code.
 
-## Arguments
+```text
+/skill plan-interview <the plan, idea or design; or a path to it>
+```
 
-When it is unclear what the subject is, or whether a named file, doc, or repo
-path is a separate argument, read references/arguments.md.
+When it is unclear what the subject is, or whether a named file or path is
+part of it, read references/arguments.md.
 
-In a headless run without an `--answers` file, `ask_user` is not registered and nobody will reply: read
-references/headless-steps.md before Phase 0 and work every phase through Step 5's
-decision log in this turn. Never end a turn on an open question.
-
-The phase map below is the plan; do not open a task list for it. `tasks` and
-`bash` sit outside this skill's tool surface and are refused: inspect with `read`,
-locate with `find` or `ls`, and check repo state with the `git` tool.
+With no operator (a headless run; in PanCode, no `ask_user`), read
+references/headless-steps.md before Phase 0 and work every phase through the
+decision log in this turn. Never end a turn on an open question. The phase map
+is the plan; do not open a task board. Inspect with `read`, locate with
+`find` or `ls`, and check repository state with the `git` tool.
 
 ## Operating Contract
 
-- In a live session, use `ask_user` for the interview and actually wait for
-  the user's answer between rounds.
+- With an operator, interview through `ask_user` (or a plain question outside
+  PanCode) and wait for the answer between rounds.
 - For every interview round, call `ask_user` with `mode: "single_question"` and
   exactly one question.
 - On the first ask for a normal plan-interview run, set `max_rounds` to a bounded
@@ -75,7 +75,7 @@ or "fill" when the decision is genuinely missing.
 
 ## Workflow
 
-### Step 1 - Scan
+### Step 1. Scan
 
 Read what the user already gave you. If the task references files, plans, code,
 tests, or project conventions, inspect them before asking. Prefer
@@ -93,7 +93,7 @@ Never spend the user's attention on facts that the repo answers. If you found
 the answer in code, summarize it briefly and ask only whether it should remain
 true.
 
-### Step 2 - Choose Review Or Fill
+### Step 2. Choose Review Or Fill
 
 For each phase:
 
@@ -106,7 +106,7 @@ For each phase:
 Always resolve root decisions before leaves, in the Question Priority order:
 when several questions are possible, read references/question-guide.md.
 
-### Step 3 - Ask One Question
+### Step 3. Ask One Question
 
 Each `ask_user` round has one stable `header` and one concrete question, with no
 multi-part wording hidden inside it. When a draft question might be multi-part, read references/question-guide.md.
@@ -114,9 +114,8 @@ multi-part wording hidden inside it. When a draft question might be multi-part, 
 If an answer is vague, ask a follow-up on the same branch. Do not jump to a new
 branch while the current one is still unresolved.
 
-When a headless run reaches Step 3 or Step 4, read references/headless-steps.md.
 
-### Step 4 - Respect Stop Signals
+### Step 4. Respect Stop Signals
 
 This step applies to a live session with a real operator. Stop immediately
 when the user says "stop", "enough", "later", "done", "next time", or cancels
@@ -128,7 +127,7 @@ If you have enough decisions to be useful, call `ask_user` with
 Then provide the decision log. If the stop happened before enough context,
 state the partial decisions and the next unresolved root question.
 
-### Step 5 - Complete
+### Step 5. Complete
 
 In a live session, close with `ask_user` `action: "complete"` and a compact
 `decisions` array before final prose. In a headless run, skip straight to the

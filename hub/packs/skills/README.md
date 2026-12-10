@@ -81,12 +81,12 @@ installed the skill.
 | Directory | Subject |
 | --- | --- |
 | `coding/` | Implementation, structural search, prototyping and tests |
-| `context/` | Repository orientation and task handoff |
+| `context/` | Repository orientation, task handoff and codebase tutoring |
 | `git/` | Tickets, issue fixes, merge conflicts, shipping, worktrees and branch closeout |
-| `meta/` | Skill and extension authoring, skill discovery, PanCode development, credentials and Herdr from a contained session |
-| `planning/` | Product intent, architecture, requirements, technical specs, backlog and codebase maps |
+| `meta/` | Skill authoring and workflow capture, extension authoring, skill discovery, PanCode development, credentials and Herdr from a contained session |
+| `planning/` | Product requirements, architecture, technical specs, backlog and codebase maps |
 | `research/` | Literature, experiments, scientific debugging and modernization |
-| `workflow/` | Interviews, sprint planning, design review and workflow capture |
+| `workflow/` | Interviews, sprint planning and design review |
 
 Each complete package contains `plugin.json`, `SKILL.md`, and any supporting
 files. Standalone skill manifests set

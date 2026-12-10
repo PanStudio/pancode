@@ -33,32 +33,20 @@ verifies behavior through a public interface and reads like a
 specification: "user can checkout with valid cart" names a capability. The
 implementation can change entirely; the test should not.
 
-## Arguments
-
-Arguments are passed in the user invocation message or via `/skill tdd`:
-
 ```text
-/skill tdd [--runner command] [--file path] [--test-file path] <task description>
+/skill tdd [--runner <command>] [--file <path>] [--test-file <path>] <feature or bug>
 ```
 
-### Examples
-- `/skill tdd implement parseDuration in parse-duration.js`
-- `/skill tdd --runner "node --test" reproduce and fix token expiration bug`
-- `/skill tdd --test-file tests/cart.test.ts checkout cart calculation`
+- `--runner`: the test command (`node --test`, `npm test`, `pytest`,
+  `cargo test`); detected from the project when omitted.
+- `--file` and `--test-file`: the implementation and test files to create or
+  update.
+- The remaining text is the feature or the bug. When it names the seam, that
+  is the seam; do not ask again.
 
-### Options
-- `--runner <command>`: The test runner command to execute (e.g., `node --test`, `npm test`, `pytest`, `cargo test`). If omitted, inspects `package.json`, project configuration, or existing test files.
-- `--file <path>`: The target implementation source file to create or update.
-- `--test-file <path>`: The target test file to create or update.
+The two steps are the plan; do not open a task board.
 
-### Remaining text
-- Everything after the options is the feature specification or bug
-  description. If it names the seam already, that is the seam; do not ask
-  again.
-
-The two steps below are the plan; do not open a task list for them.
-
-## Step 1 — Agree the seams
+## Step 1. Agree the seams
 
 A seam is the public boundary you test at, observing behavior without
 reaching inside (e.g. exported functions, class methods, or CLI interfaces). Before writing any test:
@@ -68,15 +56,18 @@ reaching inside (e.g. exported functions, class methods, or CLI interfaces). Bef
    - Target function or module name
    - Input arguments and expected return types
    - Edge case and error behaviors
-3. **Headless / Autonomous Fallback**: If running headlessly or if seams are specified in the prompt or clearly evident from module exports, state the agreed seam explicitly in your response (e.g. `Seam agreed: parseDuration(str) -> number | null`) and proceed immediately to Step 2 without waiting for an interactive prompt. When interacting with an operator, confirm the proposed seam before writing code.
+3. With an operator, confirm the proposed seam before writing code. With
+   none, or when the request or the module's exports make the seam plain,
+   state it (`Seam agreed: parseDuration(str) -> number | null`) and go to
+   Step 2.
 
 No test is written at an unconfirmed or unstated seam. Agreeing seams up front keeps the effort focused on critical public paths rather than internal details.
 
-## Step 2 — The loop (Strict Vertical Slices)
+## Step 2. The loop, one vertical slice at a time
 
 Execute one vertical slice per cycle: exactly one test behavior → minimal implementation → verify.
 
-### Cycle Rules:
+### Cycle rules
 1. **Red**:
    - Write or append **EXACTLY ONE** test case (`test(...)` or `it(...)`) for the thinnest unverified slice of behavior.
    - Double-check expected literal values and arithmetic beforehand to avoid tautological or mathematically flawed assertions.
@@ -91,19 +82,19 @@ Execute one vertical slice per cycle: exactly one test behavior → minimal impl
    - Move to the next slice of behavior (e.g. next format, edge case, or invalid input), adding one test case at a time.
    - Keep all previously written tests passing (no regressions).
 
-### Shell Execution Constraints:
-- Never use command substitution `$(...)` or backticks `` ` `` in `bash` commands; execute commands in discrete, direct steps.
-- Avoid complex nested shell pipelines (e.g. `cmd 2>&1 | head -40; echo EXIT: ${PIPESTATUS[0]}`). Run the test runner directly:
-  ```bash
-  node --test <test-file>
-  ```
-  or
-  ```bash
-  npm test
-  ```
-- If the test command cannot execute at all (runner missing, syntax error in test setup, execution blocked), STOP and report the exact failure. Never fabricate test output or assume a test passed without running it.
+### Running tests
 
-### Batching and Git Rules:
+- Run the one test file directly, one plain command per shell call
+  (`node --test <test-file>`, `pytest <file>`). No `$(...)`, backticks or
+  pipelines around it; in PanCode they can need approval, which ends a
+  headless run.
+- For the full suite at the end, in PanCode prefer the declared check:
+  `verify({})` lists the ids, `verify({check:"test"})` runs one, and its
+  receipt is the evidence.
+- When the runner cannot execute at all (missing, broken setup, blocked),
+  stop and report the exact failure. Never assume a test passed.
+
+### Batching and git
 - **No Horizontal Slicing**: Do NOT write a large batch of tests (e.g. 5–10 test cases) upfront before writing any implementation. Writing multiple tests at once breaks the red-green feedback loop and creates compound debugging failures on smaller models.
 - **No In-Loop Commits**: Do not run `git commit` or `git add` between cycles. TDD is complete when the suite passes green; repository shipping is handled separately by `ship`.
 
@@ -128,4 +119,3 @@ Every agreed seam has its behaviors covered by tests that were each observed red
 - A test passing green on its initial run without an observed red failure.
 - Changing test assertions to match incorrect code outputs instead of fixing the code.
 - Staging or committing git changes during the TDD loop.
-- Using bash command substitutions `$(...)` that trigger approval modals.

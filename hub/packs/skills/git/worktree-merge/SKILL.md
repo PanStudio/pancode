@@ -29,116 +29,81 @@ pancode:
 
 # Worktree Merge
 
-Integrate finished branches through a disposable integration branch. The target branch moves only after every branch integrates cleanly and the project's full validation suite passes; nothing reaches the main line broken.
-
-See [merge strategies](references/merge-strategies.md) for strategy mechanics (`merge`, `squash`, `ff`), rollback details, and protected base guards.
-
-## Arguments
-
-Arguments are passed in the user invocation message. Interpret them structurally from the prompt:
+Integrate finished branches through a disposable integration branch. The
+target moves only after every branch merged cleanly and the full validation
+gate passed; nothing reaches the main line broken. Strategy mechanics,
+rollback and base guards are in references/merge-strategies.md.
 
 ```text
-/skill:worktree-merge [--into branch] [--strategy merge|squash|ff] [--cleanup ask|keep] <branch...>
+/skill worktree-merge [--into <branch>] [--strategy merge|squash|ff] [--cleanup ask|keep] <branch...>
 ```
 
-### Examples
-- `/skill:worktree-merge feat-a feat-b`
-- `/skill:worktree-merge --into main --strategy squash feat/payments feat/invoicing`
-- `/skill:worktree-merge --strategy ff --cleanup keep feat/docs-update`
+- Branches are required and merge in the order given; ask for them, never
+  guess. Each must resolve with `git rev-parse --verify`.
+- `--into` defaults to the current branch and must be a local branch.
+- `--strategy`: `merge` (default, `git merge --no-ff`), `squash` (one
+  conventional commit per branch) or `ff` (`git merge --ff-only`, fails on a
+  diverged branch).
+- `--cleanup ask` (default) asks before removing worktrees or branches;
+  `keep` leaves them.
 
-### Positional Arguments
-- `<branch...>`: Two or more branch names to integrate in order (or at least one when integrating into a distinct target branch).
-  - Required. If fewer than the necessary branches are specified, prompt the user for the branch list; never guess.
-  - Validation: Verify each ref exists via `git rev-parse --verify <branch>`.
+Reject unknown options. Run git commands one at a time, without `$(...)`.
 
-### Options
-- `--into <branch>`: Target base branch receiving the merges.
-  - Default: the current branch at invocation time (`<original>`).
-  - Validation: Must be a verified local branch.
-- `--strategy <merge|squash|ff>`: Git integration strategy.
-  - `merge` (default): Uses `git merge --no-ff <branch>` to preserve commit topology.
-  - `squash`: Uses `git merge --squash <branch>`, followed by an atomic conventional commit.
-  - `ff`: Uses `git merge --ff-only <branch>`. Fails if the branch has diverged.
-- `--cleanup <ask|keep>`: Post-integration scaffolding cleanup policy.
-  - `ask` (default): Prompt the user via `ask_user` before removing worktrees or deleting branches.
-  - `keep`: Retain all source worktrees and branches after integration.
+## 1. Preconditions
 
-### Unknown Arguments and Ref Validation
-- Unknown flags must be rejected with an error. Validate all branch names before creating integration branches. Never interpolate unvalidated user input into shell strings without safe quoting.
+1. Run from the repository root, not from inside a worktree.
+2. The target has no uncommitted changes; if it does, stop.
+3. Base guard: in a canonical-main-only repository (the project's
+   instructions say so), maintainer integration stays local and nothing is
+   pushed to the canonical remote.
+4. Every branch resolves; a missing one stops the run before anything is
+   created.
 
-## Step 1 — Preconditions and Base Guards
+## 2. Detect the checks once
 
-1. Verify working directory is the repository root (fail if currently inside a worktree directory).
-2. Record current branch as `<into>` (or use `--into <branch>`).
-3. Verify no uncommitted changes exist on `<into>`. If dirty, STOP: commit or stash first.
-4. **Base Guard**: Check if `<into>` is a protected or canonical default branch. In canonical-main-only repositories (a policy that project instructions such as `CONTRIBUTING.md` declare), maintainer integration is strictly local; never push integration or topic branches to the canonical remote.
-5. Verify every branch in `<branch...>` with `git rev-parse --verify <branch>`. Any missing branch aborts the run before anything is created.
+A fast check to run after each merge and the full gate for the end. In
+PanCode, `verify({})` lists the declared checks and `verify({check:"<id>"})`
+runs one; elsewhere, read CI workflows, Makefile targets and manifest scripts.
 
-## Step 2 — Detect Validation Commands Once
+## 3. Integrate on a disposable branch
 
-Detect the project's test and validation suite per repository manifests and CI workflows (`.github/workflows/*`, Makefile, npm scripts):
-- **Fast test command**: run immediately after each branch merge to localize failures.
-- **Full validation suite**: run after all branches have merged (unit tests, typecheck, lint).
+1. `git checkout -b integration-<first-branch> <into>`.
+2. For each branch, apply the strategy. A conflict stops the run: name the
+   branch and files and hand over to `resolve-merge-conflicts`; never resolve
+   automatically here.
+3. Run the fast check after each merge. A failure stops the run: roll back
+   with `git checkout <into>` and `git branch -D integration-<first-branch>`,
+   and report the breaking branch and its failure. The target is untouched.
 
-## Step 3 — Stand Up Disposable Integration Branch
+## 4. Gate and land
 
-Create a disposable integration branch off `<into>`:
-```bash
-git checkout -b integration-<first-branch> <into>
-```
-All integration and intermediate test runs occur exclusively on this branch.
+1. Run the full gate on the integration branch. A failure rolls back as above.
+2. Land: `git checkout <into>`, then `git merge --no-ff
+   integration-<first-branch>` (or `--ff-only` after `squash` or `ff`), and
+   delete the integration branch.
+3. When other sessions commit to the same target (parallel lanes), land
+   without touching the shared index: build the merge with
+   `git merge-tree --write-tree <into> <integration>`, record it with
+   `git commit-tree <tree> -p <into> -p <integration>`, and advance with
+   `git merge --ff-only <commit>` only while the target still equals the head
+   you recorded; if it moved, integrate again.
 
-## Step 4 — Merge Each Branch in Order
+## 5. Clean up
 
-For each branch in `<branch...>`:
-1. Apply the specified `--strategy`:
-   - **`merge`**: `git merge --no-ff <branch>`
-   - **`squash`**: `git merge --squash <branch> && git commit -m "feat: squash <branch>"`
-   - **`ff`**: `git merge --ff-only <branch>`
-2. **Conflict**: STOP immediately. Name conflicting branch and files, report manual resolution steps, and do not attempt automatic resolution.
-3. **Run fast test command**:
-   - If tests fail: STOP immediately. Localize the failure to this branch and execute exact rollback:
-     ```bash
-     git checkout <into> && git branch -D integration-<first-branch>
-     ```
-   - Report the breaking branch, test failures, and that `<into>` remains untouched.
+With `--cleanup ask`, ask before removing anything, then run
+`branch-closeout`: prove each branch landed, remove its worktree with
+`git worktree remove` (never `rm -rf`), delete it with `git branch -d`, and
+audit what survives. With `keep`, touch nothing.
 
-## Step 5 — Full Gate, Land, and Rollback Safety
+## 6. Report
 
-1. Once all branches are merged, run the full validation suite (tests, typecheck, lint).
-2. If any check fails: report failures and execute rollback as in Step 4.
-3. If all checks pass:
-   - Land integration branch into `<into>`:
-     ```bash
-     git checkout <into>
-     git merge --no-ff integration-<first-branch>
-     ```
-   - Delete the disposable integration branch: `git branch -d integration-<first-branch>`.
+Strategy, each branch's fast-check result, the full gate, the merge commit on
+the target, and the cleanup status with the refs that remain.
 
-## Step 6 — Cleanup Scaffolding
+## Red flags
 
-If `--cleanup ask` is active, prompt the user via `ask_user` whether to clean up the merged branches and worktrees:
-- On approval, delegate to or execute `branch-closeout`:
-  - Locate registered worktree paths via `git worktree list --porcelain`.
-  - Inspect tracked and untracked worktree state.
-  - Remove worktrees with `git worktree remove` (never `rm -rf`).
-  - Delete local source branches with `git branch -d`.
-  - Audit and report surviving worktrees, local branches, and remote heads.
-- If `--cleanup keep` is active, leave worktrees and branches intact.
-
-## Step 7 — Report
-
-Deliver a comprehensive completion report:
-- Strategy used (`merge`, `squash`, or `ff`)
-- Per-branch fast test outcomes
-- Full gate results
-- Merge commit SHA on `<into>`
-- Cleanup status and inventory of remaining local refs
-
-## Red Flags
-
-- Merging directly into `<into>` without a disposable integration branch.
-- Auto-resolving conflicts without user intervention.
-- Skipping the fast test between merges, losing failure localization.
-- Deleting worktrees or branches when `--cleanup keep` was passed or without confirmation.
-- Pushing integration or topic branches to a canonical-main-only remote.
+- Merging straight into the target without a disposable branch.
+- Conflicts resolved without the user.
+- The fast check skipped between merges, losing which branch broke it.
+- Worktrees or branches deleted under `keep` or without confirmation.
+- Integration or topic branches pushed to a canonical-main-only remote.

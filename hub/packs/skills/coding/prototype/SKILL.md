@@ -52,7 +52,7 @@ Examples:
 
 The three steps below are the plan; do not open a task list for them.
 
-## Step 1 — Pick the branch
+## Step 1. Pick the branch
 
 From the question, the surrounding code, or the `--branch` flag:
 
@@ -74,7 +74,7 @@ Read the subject code once, then write down in your reply, before any
 code: the question, the branch, and the three to five cases the prototype
 must exercise. That list is the acceptance bar for Step 2.
 
-## Step 2 — Build under the prototype rules
+## Step 2. Build under the prototype rules
 
 1. **Throwaway from day one, marked as such.** Place it next to the code
    it prototypes for, named so a casual reader sees it is not production
@@ -99,7 +99,7 @@ Shell rules: run one command per `bash` call, plain and direct. Never use
 `$(...)` or backticks; they trigger an approval gate that ends a headless
 run.
 
-## Step 3 — Capture and discard
+## Step 3. Capture and discard
 
 Do these in order. Do not stop after building; a prototype without a
 recorded verdict answered nothing.
