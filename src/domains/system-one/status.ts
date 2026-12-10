@@ -7,8 +7,7 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
-import type { ChoiceResolution } from "./selection.js";
-import { effectiveSystemOne, resolveChoice, routeNames } from "./selection.js";
+import { type ResolvedDecideEngine, resolveDecideRoutes } from "./selection.js";
 
 export interface RuntimeLookup {
 	get(id: string): { readonly id: string; readonly decide?: unknown } | null;
@@ -25,7 +24,7 @@ interface StatusInput {
 }
 
 interface SystemOneStatus {
-	/** The named routes as the operator wrote them, or null when none is chosen. */
+	/** The resolved targets as written, or null when off/unrouted. */
 	readonly use: string | null;
 	readonly scope: string;
 	readonly headline: string;
@@ -35,52 +34,56 @@ interface SystemOneStatus {
 export const SYSTEM_ONE_REACH =
 	"A route that declares real probabilities also reads web and MCP results when the safety judge reviews a call, and a route answers steering triage when chat.steering.triage is on. On a hosted route, that text and consult's evidence leave the machine";
 
-function costNote(resolution: ChoiceResolution): string | null {
-	if (resolution.kind !== "engine" || resolution.engine.kind !== "llm") return null;
-	const where = `${resolution.engine.connection}/${resolution.engine.model ?? "connection default"}`;
-	return `${resolution.name} adds separate completions on ${where}. Requests pass paid-request admission and count against the session's cost ceiling.`;
+function costNote(resolved: ResolvedDecideEngine): string | null {
+	if (resolved.engine.kind !== "llm") return null;
+	const where = `${resolved.engine.connection}/${resolved.engine.model ?? "connection default"}`;
+	return `${resolved.name} adds separate completions on ${where}. Requests pass paid-request admission and count against the session's cost ceiling.`;
 }
 
 /** The destination one route reaches, or why it cannot be used. */
-function routeReading(input: StatusInput, resolved: ChoiceResolution): { active: string } | { problem: string } {
-	if (resolved.kind === "unavailable") return { problem: resolved.problem };
-	if (resolved.kind !== "engine") return { problem: "it is not a route" };
+function routeReading(input: StatusInput, resolved: ResolvedDecideEngine): { active: string } | { problem: string } {
 	const refusal = input.refusedEngines?.get(resolved.name);
 	if (refusal !== undefined) return { problem: refusal };
-	const effective = effectiveSystemOne(input.settings, [resolved.name]);
-	const connection = effective.connections.find((entry) => entry.id === resolved.engine.connection);
-	const runtimeId = connection?.runtime ?? "";
+	const runtimeId = resolved.connection.runtime;
 	const required = findBuiltinRuntimeBootMetadata(runtimeId)?.credentialsEnvVar;
 	if (required !== undefined && input.hasCredential?.(runtimeId, required) === false) {
 		return { problem: `${required} is not set` };
 	}
-	const destination = `${resolved.engine.connection}/${resolved.engine.model ?? connection?.defaultModel ?? "connection default"}`;
+	const destination = `${resolved.engine.connection}/${resolved.engine.model ?? resolved.connection.defaultModel ?? "connection default"}`;
 	return { active: `${resolved.name} → ${destination}` };
 }
 
 export function describeStatus(input: StatusInput): SystemOneStatus {
-	const { use } = input.settings.systemOne;
-	const scope = input.settingsOrigin ?? "settings";
-	const shown = use === null || use === undefined ? null : typeof use === "string" ? use : use.join(", ");
-	const names = routeNames(use);
-	if (names.length === 0) return { use: shown, scope, headline: shown === null ? "off: no engine is chosen" : "off" };
-	const resolutions = names.map((name) => resolveChoice(input.settings, name));
-	const readings = resolutions.map((resolved) => routeReading(input, resolved));
+	const providers =
+		input.runtimes !== undefined ? { getRuntime: (id: string) => (input.runtimes?.get(id) ?? null) as never } : undefined;
+	const { resolution, engines } = resolveDecideRoutes(input.settings, providers, "decide", { announce: false });
+	const firstOrigin = engines[0]?.origin;
+	const scope =
+		input.settingsOrigin ??
+		(firstOrigin
+			? `${firstOrigin.scope}: ${firstOrigin.key}${firstOrigin.set !== undefined ? ` in set ${firstOrigin.set}` : ""}`
+			: "routes.decide");
+	if (resolution.status === "off") return { use: "off", scope, headline: "off" };
+	if (resolution.status === "unrouted" || engines.length === 0) {
+		return { use: null, scope, headline: resolution.explanation[0] ?? "off: no engine is routed" };
+	}
+	const shown = engines.map((entry) => entry.name).join(", ");
+	const readings = engines.map((resolved) => routeReading(input, resolved));
 	const active = readings.flatMap((reading) => ("active" in reading ? [reading.active] : []));
 	const problems = readings.flatMap((reading, index) =>
-		"problem" in reading ? [names.length > 1 ? `${names[index]}: ${reading.problem}` : reading.problem] : [],
+		"problem" in reading ? [engines.length > 1 ? `${engines[index]?.name}: ${reading.problem}` : reading.problem] : [],
 	);
 	const unusable = problems.join("; ");
 	const headline =
 		active.length === 0
 			? `unavailable: ${unusable}; nothing is sent`
 			: `active: the consult tool is bound to ${active.join(", then ")}${unusable.length > 0 ? `; unavailable: ${unusable}` : ""}`;
-	const costs = resolutions.flatMap((resolved) => costNote(resolved) ?? []);
+	const costs = engines.flatMap((resolved) => costNote(resolved) ?? []);
 	const reach = active.length === 0 ? [] : [SYSTEM_ONE_REACH];
 	return { use: shown, scope, headline: [headline, ...reach, ...costs].join(". ") };
 }
 
 /** The lines the `/usage` Health tab and `pancode systemone status` print. */
 export function formatStatus(status: SystemOneStatus): string[] {
-	return [`system one (experimental): ${status.headline}`, `choice: ${status.use ?? "unset"} (${status.scope})`];
+	return [`system one (experimental): ${status.headline}`, `route: ${status.use ?? "unset"} (${status.scope})`];
 }

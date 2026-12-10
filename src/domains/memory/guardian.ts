@@ -101,7 +101,7 @@ const HISTORY_BURST_CALLS = 8;
 
 export interface MemoryGuardianClient {
 	getModelClient(): TaskMemoryModelClient | null;
-	getDedicatedModelClient?(): TaskMemoryModelClient | null;
+	getTitleModelClient?(): TaskMemoryModelClient | null;
 	getFallbackModelClient(): TaskMemoryModelClient | null;
 	getModelMaxTokens(configuredMaxTokens: number): number;
 	backgroundEndpointBusy(): boolean;
@@ -455,22 +455,7 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 				attempt.ended - attempt.started,
 				taskMemoryBankDelta(attempt.before, bank.snapshot()),
 			);
-		let attempt = await run(client);
-		if (
-			(attempt.result.reason === "client_error" || attempt.result.reason === "information_flow_blocked") &&
-			isCurrent()
-		) {
-			let fallback: TaskMemoryModelClient | null = null;
-			try {
-				fallback = deps.client.getFallbackModelClient();
-			} catch {
-				fallback = null;
-			}
-			if (fallback !== null && !deps.client.backgroundEndpointBusy()) {
-				recordAttempt(attempt);
-				attempt = await run(fallback);
-			}
-		}
+		const attempt = await run(client);
 		const { result } = attempt;
 		const early = ((): MemoryStepLaunchOutcome | null => {
 			if (!isCurrent()) return "none";

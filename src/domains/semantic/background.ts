@@ -18,9 +18,7 @@ export function createSemanticBackgroundRefresh(getSettings: () => Readonly<Panc
 
 	const enabledSettings = (): Readonly<PancodeSettings> | undefined => {
 		const settings = getSettings();
-		return settings && semanticUsable(settings.context.semantic) && settings.context.semantic.background
-			? settings
-			: undefined;
+		return settings && semanticUsable(settings) && settings.context.semantic.background ? settings : undefined;
 	};
 	const start = (): void => {
 		if (stopped || active || !pendingRoot) return;

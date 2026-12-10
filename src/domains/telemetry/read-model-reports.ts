@@ -310,6 +310,7 @@ export function callRow(view: View, scope: "own" | "lineage" | "run", owner: str
 			requestedModel: connection.requestedModel,
 			reportedModel: textFact(connection.reportedModel),
 		},
+		...(attempt.started.route !== undefined ? { route: attempt.started.route } : {}),
 		roundKind: attempt.started.roundKind,
 		toolChoice: typeof toolChoice === "string" ? toolChoice : `tool:${toolChoice.name}`,
 		disposition: settled?.disposition ?? "incomplete",

@@ -1178,7 +1178,7 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 				maxTokens: 256,
 				signal: new AbortController().signal,
 			});
-		ok(await eventually(() => (fake().sessions.at(-1)?.prompts.length ?? -1) === 0));
+		ok(await eventually(() => fake().sessions.some((s) => s.prompts.length === 0)));
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		deepStrictEqual(
 			(fake().rpcSends ?? []).slice(rpcBefore).map((e) => [e.prompt, e.billable]),

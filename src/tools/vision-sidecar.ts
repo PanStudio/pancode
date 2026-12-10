@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Image perception on a separately configured llama.cpp connection. */
 
+import { markColdRouteFailure } from "../core/call-failure.js";
 import type { PancodeSettings } from "../core/config.js";
-import { routeOf } from "../core/route-layers.js";
 import { pricingBasisFields } from "../core/telemetry/pricing.js";
 import { connectionRequiresAuth } from "../domains/providers/auth/index.js";
+import { resolveSideRoute, walkSideRouteChain } from "../domains/providers/cold-route.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
 import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
@@ -257,85 +258,109 @@ export function createVisionSidecar(input: {
 	telemetry?: Pick<TelemetryContract, "acquireTelemetrySession"> | undefined;
 	session?: Pick<SessionContract, "current"> | undefined;
 }): VisionSidecar {
-	const profile = () => routeOf(input.getSettings(), "vision").targets[0] ?? null;
+	const firstTarget = () =>
+		resolveSideRoute(input.providers, input.getSettings(), "vision", { announce: false }).targets[0] ?? null;
 	return {
-		configured: () => Boolean(profile()?.connection),
+		configured: () => Boolean(firstTarget()?.target.connection),
 		label: () => {
-			const selected = profile();
-			if (!selected?.connection) return null;
-			return selected.model ?? input.providers.getConnection(selected.connection)?.defaultModel ?? selected.connection;
+			const selected = firstTarget();
+			if (!selected?.target.connection) return null;
+			return (
+				selected.model ??
+				input.providers.getConnection(selected.target.connection)?.defaultModel ??
+				selected.target.connection
+			);
 		},
 		async analyze(images, question, signal) {
-			const selected = profile();
-			if (!selected?.connection) throw new Error("no vision route is configured");
-			// Only the interactive app warms worker connections, after its first paint. A headless run
-			// would otherwise resolve the sidecar from runtime defaults, which carry no image input.
-			const status = input.providers.list().find((entry) => entry.connection.id === selected.connection);
-			if (status && status.health.lastCheckAt === null) {
-				try {
-					await input.providers.probeConnection(selected.connection, {
-						reasoning: false,
-						tools: false,
-						...(signal ? { signal } : {}),
+			const resolution = resolveSideRoute(input.providers, input.getSettings(), "vision");
+			if (resolution.status !== "routed" || resolution.targets.length === 0) {
+				throw new Error(resolution.explanation[0] ?? "no vision route is configured");
+			}
+			return walkSideRouteChain({
+				providers: input.providers,
+				role: "vision",
+				resolution,
+				sessionId: input.session?.current()?.id ?? null,
+				...(signal ? { signal } : {}),
+				run: async (entry) => {
+					const connectionId = entry.target.connection;
+					// Only the interactive app warms worker connections, after its first paint. A headless run
+					// would otherwise resolve the sidecar from runtime defaults, which carry no image input.
+					const status = input.providers.list().find((candidate) => candidate.connection.id === connectionId);
+					if (status && status.health.lastCheckAt === null) {
+						try {
+							await input.providers.probeConnection(connectionId, {
+								reasoning: false,
+								tools: false,
+								...(signal ? { signal } : {}),
+							});
+						} catch {
+							// An unreachable sidecar surfaces through the resolution error below.
+						}
+					}
+					const resolved = resolveRuntimeConnection(input.providers, {
+						connectionId,
+						wireModelId: entry.model,
+						requestedThinkingLevel: "off",
+						requiredCapabilities: ["vision"],
+						requireTools: false,
+						requireStreaming: false,
+						requireOutputBudget: false,
 					});
-				} catch {
-					// An unreachable sidecar surfaces through the resolution error below.
-				}
-			}
-			const resolved = resolveRuntimeConnection(input.providers, {
-				connectionId: selected.connection,
-				wireModelId: selected.model,
-				requestedThinkingLevel: "off",
-				requiredCapabilities: ["vision"],
-				requireTools: false,
-				requireStreaming: false,
-				requireOutputBudget: false,
-			});
-			if (!resolved.ok) {
-				throw new Error(
-					resolved.diagnostics.find((entry) => entry.severity === "error")?.message ?? "vision connection cannot resolve",
-				);
-			}
-			const route = resolved.connection;
-			if (route.runtimeId !== "llamacpp") throw new Error("vision sidecar currently requires a llama.cpp connection");
-			if (!route.capabilityDecisions.vision) throw new Error("vision connection does not advertise image input");
-			if (!route.connection.url) throw new Error("vision connection has no URL");
-			const credential = connectionRequiresAuth(route.connection, route.runtime)
-				? await input.providers.auth.resolveForConnection(route.connection, route.runtime, signal ? { signal } : undefined)
-				: null;
-			if (credential?.refused)
-				throw new Error(credential.detail ?? `credential refused for connection '${route.connectionId}'`);
-			const binding: VisionBinding = {
-				connectionId: route.connectionId,
-				model: route.wireModelId,
-				url: route.connection.url,
-				...(credential?.apiKey ? { apiKey: credential.apiKey } : {}),
-			};
-			const acquire = input.telemetry?.acquireTelemetrySession;
-			const call = await openCallScope(
-				acquire && {
-					origin: input.session?.current() ?? null,
-					acquire,
-					role: "helper",
-					purpose: "vision",
-					connectionId: route.connectionId,
-					runtimeId: route.runtimeId,
-					...pricingBasisFields(route),
+					if (!resolved.ok) {
+						throw markColdRouteFailure(
+							new Error(
+								resolved.diagnostics.find((diag) => diag.severity === "error")?.message ?? "vision connection cannot resolve",
+							),
+						);
+					}
+					const route = resolved.connection;
+					if (route.runtimeId !== "llamacpp") throw new Error("vision sidecar currently requires a llama.cpp connection");
+					if (!route.capabilityDecisions.vision) throw new Error("vision connection does not advertise image input");
+					if (!route.connection.url) throw new Error("vision connection has no URL");
+					const credential = connectionRequiresAuth(route.connection, route.runtime)
+						? await input.providers.auth.resolveForConnection(
+								route.connection,
+								route.runtime,
+								signal ? { signal } : undefined,
+							)
+						: null;
+					if (credential?.refused)
+						throw new Error(credential.detail ?? `credential refused for connection '${route.connectionId}'`);
+					const binding: VisionBinding = {
+						connectionId: route.connectionId,
+						model: route.wireModelId,
+						url: route.connection.url,
+						...(credential?.apiKey ? { apiKey: credential.apiKey } : {}),
+					};
+					const acquire = input.telemetry?.acquireTelemetrySession;
+					const call = await openCallScope(
+						acquire && {
+							origin: input.session?.current() ?? null,
+							acquire,
+							role: "helper",
+							purpose: "vision",
+							route: entry.origin,
+							connectionId: route.connectionId,
+							runtimeId: route.runtimeId,
+							...pricingBasisFields(route),
+						},
+						{ api: route.runtime.apiFamily, id: route.wireModelId },
+					);
+					const endpoint = modelEndpointKey(route.connection, route.wireModelId);
+					const release = endpoint ? registerForegroundStream(endpoint) : () => {};
+					try {
+						return await analyzeVision(binding, images, question, {
+							...(signal ? { signal } : {}),
+							...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+							call,
+						});
+					} finally {
+						release();
+						await call.close();
+					}
 				},
-				{ api: route.runtime.apiFamily, id: route.wireModelId },
-			);
-			const endpoint = modelEndpointKey(route.connection, route.wireModelId);
-			const release = endpoint ? registerForegroundStream(endpoint) : () => {};
-			try {
-				return await analyzeVision(binding, images, question, {
-					...(signal ? { signal } : {}),
-					...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
-					call,
-				});
-			} finally {
-				release();
-				await call.close();
-			}
+			});
 		},
 	};
 }

@@ -74,7 +74,6 @@ export const SETTINGS_SECTION_DESCRIPTIONS = Object.fromEntries(
  */
 export type EntrySettingId =
 	| `setting.${string}`
-	| "systemOne.use"
 	| `connections.${string}`
 	| `fleet.hosts.${string}`
 	| `fleet.endpoints.${string}`;

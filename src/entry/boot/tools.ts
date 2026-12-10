@@ -62,6 +62,7 @@ import type { ChatLoop } from "../../session-control/chat-loop.js";
 import { createTerminalHost } from "../../session-control/index.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
 import { registerAllTools } from "../../tools/bootstrap.js";
+import type { KeymapView } from "../../tools/context/harness-review.js";
 import type { DispatchBackgroundRegistry } from "../../tools/dispatch-background.js";
 import { dispatchSchemaCompositionFor } from "../../tools/dispatch-schema.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
@@ -120,6 +121,7 @@ interface BootToolsInput {
 	memoryWorkspaceRoot: () => string;
 	options: BootOptions;
 	persistSavedMutation: SessionSettingsView["persistSavedMutation"];
+	projectKeymap: (settings: Readonly<PancodeSettings>) => KeymapView;
 	providers: ProvidersContract;
 	reportSession: {
 		stateDir: string;
@@ -182,6 +184,7 @@ export function registerBootTools(input: BootToolsInput) {
 		memoryWorkspaceRoot,
 		options,
 		persistSavedMutation,
+		projectKeymap,
 		providers,
 		reportSession,
 		resolveAdmissionAutonomy,
@@ -342,11 +345,22 @@ export function registerBootTools(input: BootToolsInput) {
 		},
 		...memoryOwner.noteTool(),
 		getSettings: () => getCurrentSettings(),
+		getRoutePlan: () => providers.planRoutes?.() ?? null,
+		getKeymap: () => projectKeymap(getCurrentSettings()),
+		getRouteBreakers: () => dispatch.routeBreakers?.() ?? [],
 		...(config ? { getSavedSettings: () => config.get() } : {}),
 		...(config?.update
 			? {
 					updateSavedSettings: (mutate) => {
 						persistSavedMutation(mutate, "settings-ui");
+						return config.get();
+					},
+				}
+			: {}),
+		...(config?.updateProject
+			? {
+					updateProjectSettings: (mutate) => {
+						config.updateProject?.(mutate, "settings-ui");
 						return config.get();
 					},
 				}

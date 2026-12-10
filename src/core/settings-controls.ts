@@ -49,12 +49,8 @@ export function settingInactiveNote(
 	settings: Readonly<PancodeSettings>,
 	facts: SettingsRuntimeFacts,
 ): string | null {
-	if (
-		path === "context.semantic.enabled" &&
-		settings.context.semantic.enabled &&
-		!semanticUsable(settings.context.semantic)
-	)
-		return "Inactive until connection, model and assetIdentity are pinned with pancode semantic configure.";
+	if (path === "context.semantic.enabled" && settings.context.semantic.enabled && !semanticUsable(settings))
+		return "Inactive until routes.embed and context.semantic.assetIdentity are pinned with pancode semantic configure.";
 	if (path === "chat.prewarm" && settings.chat.prewarm) {
 		const mainConnection = mainRoute(settings)?.connection ?? null;
 		const connection = settings.connections.find((entry) => entry.id === mainConnection);
@@ -105,8 +101,6 @@ const MENU_ROWS = new Set([
 	"context.memory.sideShare",
 	"context.memory.surfaces.history",
 	"context.semantic.enabled",
-	"context.semantic.connection",
-	"context.semantic.model",
 	"context.semantic.background",
 	"safety.limits.workerResponseTimeoutMs",
 	"safety.limits.autonomousToolCalls",
@@ -130,7 +124,6 @@ const MENU_ROWS = new Set([
 	"telemetry.mode",
 	"report.offers",
 	"prompts.profile",
-	"systemOne.use",
 ]);
 
 /** Hand-written rows that left the menu; their leaves stay valid in the file. */

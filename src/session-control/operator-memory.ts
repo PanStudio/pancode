@@ -47,8 +47,8 @@ export interface OperatorMemoryStorePort {
 	cwd(): string;
 	/** The background memory route, or null when none is configured or its endpoint is busy. */
 	modelClient(): TaskMemoryModelClient | null;
-	/** Dedicated non-chat memory route only; returns null if unset, resolved to chat, or unavailable. */
-	dedicatedModelClient?(): TaskMemoryModelClient | null;
+	/** Route for role `title` (`routes.title`), or null when off, unrouted, or busy. */
+	titleModelClient?(): TaskMemoryModelClient | null;
 }
 
 /** The chip a surface shows for one capture: TUI as a transcript line, ACP as `_meta["pancode/memory"]`. */

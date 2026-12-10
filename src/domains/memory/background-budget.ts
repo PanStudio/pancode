@@ -209,7 +209,7 @@ export const SIDE_SHARE_FREE_CALLS = 3;
  * Memory calls the operator asked for in that turn: the classifier after an explicit "remember" and the explicit
  * consolidation pass. Everything automatic is governed, so the governor can refuse a call that would have helped.
  */
-export const SIDE_SHARE_EXEMPT: ReadonlySet<MemorySurfaceId> = new Set(["memory.classify", "memory.consolidate"]);
+export const SIDE_SHARE_EXEMPT: ReadonlySet<MemorySurfaceId> = new Set(["memory.classify"]);
 
 /**
  * True when the governor refuses: past the free calls, and over the share on tokens or, when reported, premium units.

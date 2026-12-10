@@ -7,6 +7,7 @@
 
 import type { Static, TSchema } from "typebox";
 import { Type } from "typebox";
+import { ROUTE_SCOPES } from "../routes.js";
 import { SURFACE_IDS } from "../side-surfaces.js";
 import { THINKING_LEVELS } from "../views/thinking-levels.js";
 import { CACHE_VERDICTS } from "../views/usage-words.js";
@@ -142,6 +143,17 @@ export const connection = Type.Object(
 	},
 	closed,
 );
+export const CallRouteOriginSchema = Type.Object(
+	{
+		scope: vocabulary(ROUTE_SCOPES),
+		key: ExistingId,
+		set: Type.Optional(ExistingId),
+		/** 0-based position in the resolved `targets` chain (`0` = primary target, `1+` = fallback). */
+		index: count,
+	},
+	closed,
+);
+export type CallRouteOrigin = Static<typeof CallRouteOriginSchema>;
 const call = {
 	// The compiled prompt and attached tool surface; wire transformations are separate facts (#434).
 	objects: Type.Optional(
@@ -157,6 +169,8 @@ const call = {
 	attemptId: AttemptIdSchema,
 	attempt: count,
 	connection,
+	/** Where this call's route came from (`resolveRoute` step origin and position in `targets`). */
+	route: Type.Optional(CallRouteOriginSchema),
 	roundKind: RoundKind,
 	/** The side surface that made the call (`SIDE_SURFACES`); absent on a main, worker or coordinator call. */
 	purpose: Type.Optional(vocabulary(SURFACE_IDS)),

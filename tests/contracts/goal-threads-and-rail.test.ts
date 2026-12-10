@@ -340,7 +340,7 @@ describe("goal-thread-projection", () => {
 	function titler(sessionId: string) {
 		let resolve: (text: string) => void = () => {};
 		const store = {
-			dedicatedModelClient: () => ({
+			titleModelClient: () => ({
 				complete: () => new Promise<{ text: string }>((r) => (resolve = (text) => r({ text }))),
 			}),
 		} as unknown as OperatorMemoryStorePort;

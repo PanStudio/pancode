@@ -7,7 +7,7 @@ import type { AgentRole } from "../../core/telemetry/enums.js";
 import { pricingBasisFields } from "../../core/telemetry/pricing.js";
 import type { TelemetryCall } from "../../core/telemetry/producer.js";
 import { beginCall, processTelemetryContext } from "../../core/telemetry/producer.js";
-import type { CallSettled, CallStarted } from "../../core/telemetry/schemas.js";
+import type { CallRouteOrigin, CallSettled, CallStarted } from "../../core/telemetry/schemas.js";
 import type { EffectivePricing } from "../providers/catalog.js";
 import { callSettlementFromMessage, reportedModelFromMessage, sideCallShutdownCause } from "./call-facts.js";
 import type { TelemetryContract } from "./contract.js";
@@ -16,11 +16,15 @@ import type { TelemetrySessionOrigin } from "./session-journals.js";
 export interface CallJournalOptions {
 	/** Null for a call no session owns, such as a startup warm: it is the process's own call (#434). */
 	origin: TelemetrySessionOrigin | null;
-	acquire: NonNullable<TelemetryContract["acquireTelemetrySession"]>;
+	acquire?: NonNullable<TelemetryContract["acquireTelemetrySession"]>;
 	/** The side agent making the call, named by the session it serves or, with no session, by the process (#434). */
 	role: AgentRole;
+	/** Optional explicit agent id (for example a System One engine name); defaults to the session or process id. */
+	agentId?: string;
 	/** The side surface the call is for, journaled on its `call.started` (memory design 4.1). */
 	purpose?: SurfaceId;
+	/** Where this call's route came from (`resolveRoute` step origin and position in `targets`). */
+	route?: CallRouteOrigin;
 	/** The turn the call serves, journaled on its context so accounting charges it there. */
 	turnId?: string;
 	connectionId: string;
@@ -39,14 +43,25 @@ export interface AdmissionHold {
 
 /** One logical helper call retains its originating writer across schema and auth retries (#434). */
 export async function openCallScope(options: CallJournalOptions | undefined, model: { api: string; id: string }) {
-	const acquired = options?.origin
-		? await options.acquire(options.origin, { role: options.role, id: options.origin.id }, options.turnId)
-		: undefined;
+	const acquired =
+		options?.origin && options.acquire
+			? await options.acquire(
+					options.origin,
+					{ role: options.role, id: options.agentId ?? options.origin.id },
+					options.turnId,
+				)
+			: undefined;
 	// A session writer that failed to open owns no call; its journal records the gap (#434). A call with no session is
 	// the process journal's.
-	const lease = acquired?.journaled ? acquired : undefined;
 	const processContext = options?.origin === null ? processTelemetryContext() : undefined;
-	const owner = options && processContext ? asSideAgent(processContext, options.role) : lease?.context;
+	const owner =
+		options && processContext
+			? options.agentId !== undefined
+				? { ...processContext, agent: { role: options.role, id: options.agentId } }
+				: asSideAgent(processContext, options.role)
+			: acquired?.journaled
+				? acquired.context
+				: undefined;
 	let call: TelemetryCall | undefined;
 	let settledIdentity: { callId: string; attemptId: string } | undefined;
 	const settled = (facts: CallSettled | undefined): CallSettled | undefined => {
@@ -78,6 +93,7 @@ export async function openCallScope(options: CallJournalOptions | undefined, mod
 								requestedModel: model.id,
 								reportedModel: { kind: "unknown", reason: "not-observed" },
 							},
+							...(options.route !== undefined ? { route: options.route } : {}),
 							roundKind: "tools-removed",
 							...(options.purpose !== undefined ? { purpose: options.purpose } : {}),
 							toolChoice: "none",

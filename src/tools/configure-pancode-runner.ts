@@ -6,11 +6,19 @@ import { join } from "node:path";
 import { createTwoFilesPatch } from "diff";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { settingsValuesEqual } from "../core/config.js";
+import { pancodeProjectRoot } from "../core/project-root.js";
+import { type RouteEntryValue, setRoute } from "../core/route-layers.js";
+import { parseRouteTable } from "../core/routes.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { getAtPath, isRoutingPath, setAtPath } from "../core/session-routing.js";
 import { settingsChangeKind } from "../core/settings-change-kind.js";
 import { applyControlValue, formatControlValue, routeKeyOf, settingControl } from "../core/settings-controls.js";
-import { readStrictLayeredSettings, updateLayeredSettings } from "../core/settings-layers.js";
+import { parseSettingsText, readSettingsText } from "../core/settings-document.js";
+import {
+	readStrictLayeredSettings,
+	updateLayeredSettings,
+	updateProjectLocalSettings,
+} from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { pancodeStateDir } from "../core/xdg.js";
@@ -22,11 +30,13 @@ import { isFleetRoutingPath, ROUTING_PIN_HINT } from "../domains/safety/routing-
 import type {
 	ConfigurePancodeChange,
 	ConfigurePancodeDeps,
+	ConfigurePancodeScope,
 	ConfigurePancodeState,
 	SettingsChangeLogEntry,
 } from "./configure-pancode.js";
 import {
 	boundPreviewLines,
+	CONFIGURE_PANCODE_SCOPES,
 	CONNECTION_AUTH_FIELDS,
 	CONNECTION_FIELDS,
 	CONNECTION_PATH,
@@ -52,6 +62,186 @@ interface RawChangeRequest {
 	value: string;
 }
 
+function parseScope(args: Record<string, unknown>): ConfigurePancodeScope | { error: string } {
+	if (args.scope === undefined) return "user";
+	if (typeof args.scope !== "string" || !(CONFIGURE_PANCODE_SCOPES as readonly string[]).includes(args.scope)) {
+		return { error: `scope must be one of ${CONFIGURE_PANCODE_SCOPES.join(", ")}` };
+	}
+	return args.scope as ConfigurePancodeScope;
+}
+
+function validatePathsForScope(scope: ConfigurePancodeScope, paths: ReadonlyArray<string>): string | null {
+	if (scope === "session" || scope === "thread") {
+		const bad = paths.find((p) => routeKeyOf(p) === null);
+		return bad !== undefined
+			? `scope "${scope}" only accepts routes.<key> paths (for example routes.reviewer or routes.use); use scope "project" or "user" for ${bad}`
+			: null;
+	}
+	if (scope === "project") {
+		const bad = paths.find((p) => routeKeyOf(p) === null && p !== "routes" && p !== "routeSets");
+		return bad !== undefined
+			? `scope "project" only accepts routes, routes.<key>, or routeSets; use scope "user" for ${bad}`
+			: null;
+	}
+	return null;
+}
+
+function parseRouteWriteValue(key: string, raw: string): { value: RouteEntryValue | null } | { error: string } {
+	const trimmed = raw.trim();
+	if (trimmed === "") return { value: null };
+	let value: unknown = trimmed;
+	if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+		try {
+			value = JSON.parse(trimmed);
+		} catch (error) {
+			return { error: `invalid JSON for routes.${key}: ${error instanceof Error ? error.message : String(error)}` };
+		}
+	}
+	const issue = parseRouteTable({ [key]: value }).issues[0];
+	return issue ? { error: issue.message } : { value: value as RouteEntryValue };
+}
+
+function readScopeBase(
+	scope: "project" | "user",
+	cwd: string,
+	readSaved: () => Readonly<PancodeSettings>,
+): Readonly<PancodeSettings> {
+	const saved = readSaved();
+	if (scope === "user") return saved;
+	const base = structuredClone(saved) as PancodeSettings;
+	base.routes = {};
+	base.routeSets = {};
+	const localFile = join(
+		pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml"),
+		".pancode",
+		"settings.local.yaml",
+	);
+	const read = readSettingsText(localFile);
+	if (read.kind === "ok") {
+		const parsed = parseSettingsText(localFile, read.text);
+		if (parsed.kind === "parsed" && isRecord(parsed.document)) {
+			if (isRecord(parsed.document.routes))
+				base.routes = structuredClone(parsed.document.routes) as PancodeSettings["routes"];
+			if (isRecord(parsed.document.routeSets))
+				base.routeSets = structuredClone(parsed.document.routeSets) as PancodeSettings["routeSets"];
+		}
+	}
+	return base;
+}
+
+function clearShadowingSessionRoutes(paths: ReadonlyArray<string>, cwd: string): void {
+	for (const path of paths) {
+		const key = routeKeyOf(path);
+		if (key === null) continue;
+		try {
+			setRoute("session", key, null, { cwd });
+		} catch {
+			// Outside a running session there is no session route layer to clear.
+		}
+	}
+}
+
+function formatRouteVal(value: RouteEntryValue): string {
+	return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function runLiveRoute(
+	action: unknown,
+	scope: "session" | "thread",
+	cwd: string,
+	args: Record<string, unknown>,
+	state: ConfigurePancodeState,
+	readOnly: boolean,
+): ToolResult {
+	if (readOnly && action !== "preview") {
+		return { kind: "error", message: `configure_pancode cannot modify ${scope} routes: this run is read-only.` };
+	}
+	let requests: RawChangeRequest[];
+	if (action === "rollback") {
+		const rawPaths = [
+			...(typeof args.path === "string" && args.path.trim() ? [args.path.trim()] : []),
+			...(Array.isArray(args.changes)
+				? args.changes.flatMap((c) => (isRecord(c) && typeof c.path === "string" && c.path.trim() ? [c.path.trim()] : []))
+				: []),
+		];
+		if (rawPaths.length === 0)
+			return { kind: "error", message: `clearing a ${scope} route requires path="routes.<key>"` };
+		requests = rawPaths.map((path) => ({ path, value: "" }));
+	} else if (action === "apply" && typeof args.proposalId === "string" && state.pending?.id === args.proposalId) {
+		if (state.pending.scope !== scope) {
+			return {
+				kind: "error",
+				message: `proposal ${args.proposalId} was previewed for scope "${state.pending.scope}", not "${scope}"`,
+			};
+		}
+		const proposal = state.pending;
+		state.pending = null;
+		if (Date.now() > proposal.expiresAt)
+			return { kind: "error", message: "route proposal expired; preview or apply again" };
+		requests = proposal.changes
+			.filter((c): c is Extract<ConfigurePancodeChange, { kind: "control" }> => c.kind === "control")
+			.map(({ path, value }) => ({ path, value }));
+	} else {
+		const parsed = parsePreviewRequests(args);
+		if ("error" in parsed) return { kind: "error", message: parsed.error };
+		requests = parsed.requests;
+	}
+
+	const paths = requests.map((r) => r.path);
+	const scopeErr = validatePathsForScope(scope, paths);
+	if (scopeErr !== null) return { kind: "error", message: scopeErr };
+	const entries: Array<{ path: string; key: string; value: RouteEntryValue | null }> = [];
+	for (const req of requests) {
+		const key = routeKeyOf(req.path) as string;
+		const parsedVal = parseRouteWriteValue(key, req.value);
+		if ("error" in parsedVal) return { kind: "error", message: parsedVal.error };
+		entries.push({ path: req.path, key, value: parsedVal.value });
+	}
+	const label = paths.length === 1 ? (paths[0] as string) : `${paths.length} routes`;
+
+	if (action === "preview") {
+		const summaryLines = entries.map(({ path, value }) =>
+			value === null ? `${path}: (clear at ${scope} scope)` : `${path}: ${formatRouteVal(value)} (${scope} scope)`,
+		);
+		const preview = boundPreviewLines(summaryLines, 20, "more route changes");
+		if (readOnly) {
+			state.pending = null;
+			return { kind: "ok", output: `Proposed ${scope} route change (not applied: this run is read-only):\n${preview}` };
+		}
+		state.pending = {
+			id: randomUUID(),
+			scope,
+			cwd,
+			path: label,
+			paths,
+			changes: requests.map(({ path, value }) => ({ kind: "control", path, value })),
+			beforeKey: "",
+			beforeSnapshot: {},
+			absentBefore: [],
+			summaryLines,
+			preview,
+			expiresAt: Date.now() + 10 * 60_000,
+		};
+		return {
+			kind: "ok",
+			output: `Live ${scope} route change (settings files untouched):\n${preview}\n\nCall configure_pancode(action="apply", scope="${scope}", proposalId="${state.pending.id}") or apply directly with scope="${scope}", path and value.`,
+		};
+	}
+
+	try {
+		for (const { key, value } of entries) setRoute(scope, key, value, { cwd });
+	} catch (error) {
+		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
+	}
+	const output =
+		action === "rollback"
+			? `Cleared ${paths.join(", ")} at ${scope} scope (live; settings files untouched).`
+			: `Applied at ${scope} scope (live; settings files untouched): ${entries
+					.map(({ path, value }) => (value === null ? `${path} cleared` : `${path} = ${formatRouteVal(value)}`))
+					.join(", ")}. Clear by setting value="" or calling action="rollback" with scope="${scope}" and the same path.`;
+	return { kind: "ok", output, details: { scope, path: label, paths } };
+}
+
 export function configurePancodeRunner(
 	surface: ToolSurface,
 	deps: ConfigurePancodeDeps,
@@ -59,10 +249,13 @@ export function configurePancodeRunner(
 ): ToolSpec {
 	const refusal = (readOnly: boolean): string | null =>
 		configurePancodeApplyRefusal({ autonomy: deps.getAutonomy?.(), interactive: deps.interactive, readOnly });
+	const getCwd = (): string => deps.getCwd?.() ?? process.cwd();
 	const readSaved = (): Readonly<PancodeSettings> =>
-		deps.getSavedSettings?.() ?? readStrictLayeredSettings(process.cwd()).settings;
+		deps.getSavedSettings?.() ?? readStrictLayeredSettings(getCwd()).settings;
 	const writeSaved = (mutate: SettingsMutator): Readonly<PancodeSettings> =>
-		deps.updateSavedSettings ? deps.updateSavedSettings(mutate) : updateLayeredSettings(process.cwd(), mutate);
+		deps.updateSavedSettings ? deps.updateSavedSettings(mutate) : updateLayeredSettings(getCwd(), mutate);
+	const writeProject = (cwd: string, mutate: SettingsMutator): Readonly<PancodeSettings> =>
+		deps.updateProjectSettings ? deps.updateProjectSettings(mutate) : updateProjectLocalSettings(cwd, mutate);
 	return {
 		...surface,
 		async run(args, options) {
@@ -70,14 +263,26 @@ export function configurePancodeRunner(
 			if (path === "safety.autonomy" || state.pending?.paths.includes("safety.autonomy") === true) {
 				return { kind: "error", message: AUTONOMY_REFUSAL };
 			}
-			const blocked = refusal(options?.turnConstraints?.readOnly === true);
-			if (args.action === "preview") {
-				return runPreview(args, state, blocked, readSaved);
+			const parsedScope = parseScope(args);
+			if (typeof parsedScope !== "string") return { kind: "error", message: parsedScope.error };
+			const cwd = getCwd();
+			const readOnly = options?.turnConstraints?.readOnly === true;
+			const effectiveScope: ConfigurePancodeScope =
+				args.action === "apply" &&
+				args.scope === undefined &&
+				state.pending !== null &&
+				state.pending.id === args.proposalId
+					? state.pending.scope
+					: parsedScope;
+			if (effectiveScope === "session" || effectiveScope === "thread") {
+				return runLiveRoute(args.action, effectiveScope, cwd, args, state, readOnly);
 			}
+			const blocked = refusal(readOnly);
+			if (args.action === "preview") return runPreview(effectiveScope, cwd, args, state, blocked, readSaved);
 			if (args.action === "rollback") {
-				return runRollback(args, state, blocked, options?.sessionId, readSaved, writeSaved);
+				return runRollback(args, state, blocked, options?.sessionId, cwd, readSaved, writeSaved, writeProject);
 			}
-			return runApply(args, state, blocked, options?.sessionId, readSaved, writeSaved);
+			return runApply(args, state, blocked, options?.sessionId, readSaved, writeSaved, writeProject);
 		},
 	};
 }
@@ -127,6 +332,8 @@ function parsePreviewRequests(
 }
 
 function runPreview(
+	scope: "project" | "user",
+	cwd: string,
 	args: Record<string, unknown>,
 	state: ConfigurePancodeState,
 	blocked: string | null,
@@ -134,8 +341,13 @@ function runPreview(
 ): ToolResult {
 	const parsed = parsePreviewRequests(args);
 	if ("error" in parsed) return { kind: "error", message: parsed.error };
+	const scopeErr = validatePathsForScope(
+		scope,
+		parsed.requests.map((r) => r.path),
+	);
+	if (scopeErr !== null) return { kind: "error", message: scopeErr };
 	try {
-		const saved = readSaved();
+		const saved = readScopeBase(scope, cwd, readSaved);
 		const candidate = structuredClone(saved) as PancodeSettings;
 		const builtChanges: ConfigurePancodeChange[] = [];
 		for (const request of parsed.requests) {
@@ -161,7 +373,7 @@ function runPreview(
 			const label = paths.length === 1 ? (paths[0] ?? "setting") : "the requested settings";
 			return {
 				kind: "ok",
-				output: `${label} already ${paths.length === 1 ? "has" : "have"} the requested value${paths.length === 1 ? "" : "s"}; nothing to apply.`,
+				output: `${label} already ${paths.length === 1 ? "has" : "have"} the requested value${paths.length === 1 ? "" : "s"} at ${scope} scope; nothing to apply.`,
 			};
 		}
 		const beforeKey = snapshotKey(saved, effectiveChanges);
@@ -169,14 +381,22 @@ function runPreview(
 		const diffEntries = effectiveChanges.map((c) =>
 			c.kind === "connection" ? ({ kind: "connection", id: c.id } as const) : ({ kind: "control", path: c.path } as const),
 		);
-		const { lines: summaryLines, unifiedDiff } = diffSettingsChanges(saved, candidate, diffEntries, "before", "after");
+		const fileName = scope === "project" ? ".pancode/settings.local.yaml" : "settings.yaml";
+		const { lines: summaryLines, unifiedDiff } = diffSettingsChanges(
+			saved,
+			candidate,
+			diffEntries,
+			"before",
+			"after",
+			fileName,
+		);
 		const preview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");
 		const routing = paths.some(isFleetRoutingPath) ? ` ${ROUTING_PIN_HINT}` : "";
 		if (blocked !== null) {
 			state.pending = null;
 			return {
 				kind: "ok",
-				output: `Proposed saved settings change (not applied: ${blocked}):\n${preview}\n\n${operatorSteps(effectiveChanges)}\nShow the operator this diff and these steps; do not try to apply it another way.${routing}${renderGuidance(guidanceForSettings())}`,
+				output: `Proposed ${scope} settings change (${fileName}, not applied: ${blocked}):\n${preview}\n\n${operatorSteps(effectiveChanges)}\nShow the operator this diff and these steps; do not try to apply it another way.${routing}${renderGuidance(guidanceForSettings())}`,
 			};
 		}
 		const { beforeSnapshot, absentBefore } = captureBeforeSnapshot(saved, candidate, effectiveChanges);
@@ -186,6 +406,8 @@ function runPreview(
 				: `${paths.length} settings (${paths.slice(0, 3).join(", ")}${paths.length > 3 ? ", ..." : ""})`;
 		state.pending = {
 			id: randomUUID(),
+			scope,
+			cwd,
 			path: label,
 			paths,
 			changes: effectiveChanges,
@@ -198,7 +420,7 @@ function runPreview(
 		};
 		return {
 			kind: "ok",
-			output: `Proposed saved settings change:\n${preview}\n\nCall configure_pancode(action="apply", proposalId="${state.pending.id}") to show the operator the approval card. This proposal expires in 10 minutes.${routing}${renderGuidance(guidanceForSettings())}`,
+			output: `Proposed ${scope} settings change (${fileName}):\n${preview}\n\nCall configure_pancode(action="apply", scope="${scope}", proposalId="${state.pending.id}") to show the operator the approval card. This proposal expires in 10 minutes.${routing}${renderGuidance(guidanceForSettings())}`,
 		};
 	} catch (error) {
 		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
@@ -212,6 +434,7 @@ async function runApply(
 	sessionId: string | undefined,
 	readSaved: () => Readonly<PancodeSettings>,
 	writeSaved: (mutate: SettingsMutator) => Readonly<PancodeSettings>,
+	writeProject: (cwd: string, mutate: SettingsMutator) => Readonly<PancodeSettings>,
 ): Promise<ToolResult> {
 	if (blocked !== null) {
 		state.pending = null;
@@ -233,19 +456,40 @@ async function runApply(
 	if (Date.now() > proposal.expiresAt) {
 		return { kind: "error", message: "settings proposal expired; preview it again" };
 	}
+	const targetScope: "project" | "user" = proposal.scope === "project" ? "project" : "user";
 	try {
-		if (snapshotKey(readSaved(), proposal.changes) !== proposal.beforeKey) {
+		if (snapshotKey(readScopeBase(targetScope, proposal.cwd, readSaved), proposal.changes) !== proposal.beforeKey) {
 			return { kind: "error", message: "saved setting changed since preview; preview it again" };
 		}
-		writeSaved((current) => {
-			if (snapshotKey(current, proposal.changes) !== proposal.beforeKey) {
-				throw new Error("saved setting changed during approval; preview it again");
+		const allRouteKeys = proposal.changes.every((c) => c.kind === "control" && routeKeyOf(c.path) !== null);
+		if (allRouteKeys) {
+			const routeScope = targetScope === "project" ? "project.local" : "user";
+			for (const change of proposal.changes) {
+				if (change.kind !== "control") continue;
+				const key = routeKeyOf(change.path) as string;
+				const parsedVal = parseRouteWriteValue(key, change.value);
+				if ("error" in parsedVal) throw new Error(parsedVal.error);
+				setRoute(routeScope, key, parsedVal.value, { cwd: proposal.cwd });
 			}
-			for (const change of proposal.changes) applyChange(current, change);
-			return current;
-		});
+		} else if (targetScope === "project") {
+			writeProject(proposal.cwd, (current) => {
+				for (const change of proposal.changes) applyChange(current, change);
+				return current;
+			});
+		} else {
+			writeSaved((current) => {
+				if (snapshotKey(current, proposal.changes) !== proposal.beforeKey) {
+					throw new Error("saved setting changed during approval; preview it again");
+				}
+				for (const change of proposal.changes) applyChange(current, change);
+				return current;
+			});
+		}
+		clearShadowingSessionRoutes(proposal.paths, proposal.cwd);
 		await appendSettingsChangeLog(proposal.id, {
 			...(sessionId !== undefined ? { sessionId } : {}),
+			scope: targetScope,
+			...(targetScope === "project" ? { cwd: proposal.cwd } : {}),
 			path: proposal.path,
 			paths: proposal.paths,
 			changes: proposal.summaryLines,
@@ -253,15 +497,16 @@ async function runApply(
 			...(proposal.absentBefore.length > 0 ? { absentBefore: proposal.absentBefore } : {}),
 		});
 		const effect = settingEffectMessage(proposal.paths);
+		const fileLabel = targetScope === "project" ? " in .pancode/settings.local.yaml" : "";
 		const summary =
 			proposal.paths.length === 1
-				? `Saved ${proposal.path}. ${effect}`
-				: `Saved ${proposal.paths.length} settings (${proposal.paths.join(", ")}). ${effect}`;
+				? `Saved ${proposal.path}${fileLabel}. ${effect}`
+				: `Saved ${proposal.paths.length} settings (${proposal.paths.join(", ")})${fileLabel}. ${effect}`;
 		return {
 			kind: "ok",
 			output: summary,
 			// The apply call carries only the proposal id; the transcript row names the setting from this.
-			details: { path: proposal.path, paths: proposal.paths, changeId: proposal.id },
+			details: { scope: targetScope, path: proposal.path, paths: proposal.paths, changeId: proposal.id },
 		};
 	} catch (error) {
 		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
@@ -337,8 +582,10 @@ async function runRollback(
 	state: ConfigurePancodeState,
 	blocked: string | null,
 	sessionId: string | undefined,
+	defaultCwd: string,
 	readSaved: () => Readonly<PancodeSettings>,
 	writeSaved: (mutate: SettingsMutator) => Readonly<PancodeSettings>,
+	writeProject: (cwd: string, mutate: SettingsMutator) => Readonly<PancodeSettings>,
 ): Promise<ToolResult> {
 	const pinnedId = state.pendingRollback?.args === args ? state.pendingRollback.id : undefined;
 	state.pendingRollback = null;
@@ -368,13 +615,15 @@ async function runRollback(
 	);
 	if (eligibilityError !== null) return { kind: "error", message: eligibilityError };
 	try {
-		const details = { path: entry.path, paths: entry.paths, changeId: entry.id };
+		const targetScope: "project" | "user" = entry.scope === "project" ? "project" : "user";
+		const entryCwd = entry.cwd ?? defaultCwd;
+		const details = { scope: targetScope, path: entry.path, paths: entry.paths, changeId: entry.id };
 		const noop = (): ToolResult => ({
 			kind: "ok",
 			output: `Saved settings already match the before snapshot of ${entry.id}; nothing to restore.`,
 			details,
 		});
-		const beforeRollback = readSaved();
+		const beforeRollback = readScopeBase(targetScope, entryCwd, readSaved);
 		const touchedConnectionIds = new Set<string>();
 		const touchedControls = new Set<string>();
 		for (const key of [...Object.keys(entry.before), ...entry.absentBefore]) {
@@ -386,26 +635,47 @@ async function runRollback(
 		const previewCandidate = structuredClone(beforeRollback) as PancodeSettings;
 		applyRollbackSnapshot(previewCandidate, entry, touchedControls, touchedConnectionIds);
 		if (settingsValuesEqual(beforeRollback, previewCandidate)) return noop();
-		const afterRollback = writeSaved((current) => {
-			applyRollbackSnapshot(current, entry, touchedControls, touchedConnectionIds);
-			return current;
-		});
+		let afterRollback: Readonly<PancodeSettings>;
+		if (targetScope === "project") {
+			const allRouteKeys = touchedConnectionIds.size === 0 && [...touchedControls].every((p) => routeKeyOf(p) !== null);
+			if (allRouteKeys) {
+				for (const path of touchedControls) {
+					const val = entry.absentBefore.includes(path) ? null : (structuredClone(entry.before[path]) as RouteEntryValue);
+					setRoute("project.local", routeKeyOf(path) as string, val, { cwd: entryCwd });
+				}
+			} else {
+				writeProject(entryCwd, (current) => {
+					applyRollbackSnapshot(current, entry, touchedControls, touchedConnectionIds);
+					return current;
+				});
+			}
+			afterRollback = readScopeBase("project", entryCwd, readSaved);
+		} else {
+			afterRollback = writeSaved((current) => {
+				applyRollbackSnapshot(current, entry, touchedControls, touchedConnectionIds);
+				return current;
+			});
+		}
 		const restoredEntries = [
 			...[...touchedControls].map((path) => ({ kind: "control", path }) as const),
 			...[...touchedConnectionIds].map((id) => ({ kind: "connection", id }) as const),
 		];
 		const restoredPaths = [...touchedControls, ...[...touchedConnectionIds].map((id) => `connections.${id}`)];
+		const fileName = targetScope === "project" ? ".pancode/settings.local.yaml" : "settings.yaml";
 		const { lines: restoredLines, unifiedDiff: diff } = diffSettingsChanges(
 			beforeRollback,
 			afterRollback,
 			restoredEntries,
 			"before-rollback",
 			"restored",
+			fileName,
 		);
 		if (restoredLines.length === 0) return noop();
 		await appendSettingsChangeLog(randomUUID(), {
 			action: "rollback",
 			rolledBackId: entry.id,
+			scope: targetScope,
+			...(targetScope === "project" ? { cwd: entryCwd } : {}),
 			...(sessionId !== undefined ? { sessionId } : {}),
 			path: entry.path,
 			paths: entry.paths,
@@ -638,7 +908,7 @@ function settingEffectMessage(paths: ReadonlyArray<string>): string {
 			: "Exit and start a new PanCode session to apply all saved settings.";
 	}
 	if (paths.some(isRoutingPath)) {
-		return "This session keeps its current routing. Exit and start a new PanCode session to use the saved routing.";
+		return "Applies live in this session (for any role not overridden at a narrower scope) and persists for future sessions.";
 	}
 	if (paths.some((p) => p.startsWith("connections."))) {
 		return single
@@ -710,6 +980,7 @@ function diffSettingsChanges(
 	entries: ReadonlyArray<{ kind: "control"; path: string } | { kind: "connection"; id: string }>,
 	oldHeader: string,
 	newHeader: string,
+	fileName = "settings.yaml",
 ): { lines: string[]; unifiedDiff: string } {
 	const lines: string[] = [];
 	const beforeDoc: Record<string, unknown> = {};
@@ -733,17 +1004,9 @@ function diffSettingsChanges(
 	}
 	const render = (doc: Record<string, unknown>) =>
 		Object.keys(doc).length > 0 ? renderYamlPreservingLayout(null, doc) : "";
-	const patch = createTwoFilesPatch(
-		"settings.yaml",
-		"settings.yaml",
-		render(beforeDoc),
-		render(afterDoc),
-		oldHeader,
-		newHeader,
-		{
-			context: 3,
-		},
-	);
+	const patch = createTwoFilesPatch(fileName, fileName, render(beforeDoc), render(afterDoc), oldHeader, newHeader, {
+		context: 3,
+	});
 	return { lines, unifiedDiff: boundPreviewLines(patch.trimEnd().split("\n"), 40, "more diff lines", true) };
 }
 

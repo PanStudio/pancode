@@ -565,7 +565,9 @@ describe("telemetry token sources", () => {
 			throw new Error("fixture journal unavailable");
 		});
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		Object.assign(settings.chat, { connection: connection.id, model: "chat", thinkingLevel: "off", prewarm: false });
+		settings.connections = [connection];
+		settings.routes.main = `${connection.id}/chat:off`;
+		settings.chat.prewarm = false;
 		const loop = createChatLoop({
 			getSettings: () => settings,
 			providers,
@@ -1001,7 +1003,8 @@ describe("telemetry token sources", () => {
 				settings: () =>
 					({
 						...DEFAULT_SETTINGS,
-						chat: { ...DEFAULT_SETTINGS.chat, connection: "judge-target", model: "m" },
+						connections: [{ id: "judge-target", runtime: "fixture", defaultModel: "m" }],
+						routes: { main: "judge-target/m" },
 					}) as PancodeSettings,
 				complete: async (req) => {
 					(await admit("safety-judge")({ connectionId: req.connectionId, model: req.model ?? "m", signal }))(null);

@@ -172,9 +172,11 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			builtin(
 				createConfigurePancodeTool({
 					interactive: false,
+					getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
 					...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
 					...(deps.getSavedSettings ? { getSavedSettings: deps.getSavedSettings } : {}),
 					...(deps.updateSavedSettings ? { updateSavedSettings: deps.updateSavedSettings } : {}),
+					...(deps.updateProjectSettings ? { updateProjectSettings: deps.updateProjectSettings } : {}),
 				}),
 				{ path: "src/tools/configure-pancode.ts", scope: "core" },
 			),

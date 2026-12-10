@@ -8,11 +8,12 @@ import {
 	turnContinuationDelayMs,
 } from "../../core/job-types.js";
 import type { SideCallAuth } from "../../core/oauth-retry.js";
-import { mainRoute } from "../../core/route-layers.js";
+import { mainRoute, routeOf } from "../../core/route-layers.js";
 import { mainAgent, ownerTelemetryContext, telemetryContext } from "../../core/telemetry/context.js";
 import type { FailureCause, TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { pricesCalls, pricingBasisFields } from "../../core/telemetry/pricing.js";
+import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import { turnTemplateName } from "../../core/turn-constraints.js";
 import type { TurnOrigin, TurnToolCall } from "../../core/turn-origin.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
@@ -109,6 +110,7 @@ function createSideCallAdmission(deps: CreateChatLoopDeps) {
 		signal?: AbortSignal,
 		// An automatic round (triage) is refused at the ceiling; only an operator's own request parks for a raise.
 		waitForRaise = deps.headless !== true,
+		connectionId?: string,
 	) =>
 		async (hold: AdmissionHold): Promise<void> => {
 			// Checked whatever the route's pricing: an unpriced route projects nothing, but the session's settled
@@ -116,6 +118,7 @@ function createSideCallAdmission(deps: CreateChatLoopDeps) {
 			const telemetry = telemetryContext();
 			await deps.scheduling?.admitPaidRequest?.({
 				waitForRaise,
+				...(connectionId !== undefined ? { connectionId } : {}),
 				getCeilingUsd: () => deps.getSettings().safety.limits.sessionCostUsd,
 				onBlocked: () => {
 					hold.waitedOn = "budget";
@@ -130,6 +133,12 @@ function createSideCallAdmission(deps: CreateChatLoopDeps) {
 		};
 }
 
+function mainRouteOrigin(deps: CreateChatLoopDeps): CallRouteOrigin | undefined {
+	const step = routeOf(deps.getSettings(), "main").steps.find((entry) => entry.skipped === null);
+	if (!step) return undefined;
+	return { scope: step.scope, key: step.key, ...(step.set !== undefined ? { set: step.set } : {}), index: 0 };
+}
+
 function createSideCallJournal(deps: CreateChatLoopDeps) {
 	return (
 		runtime:
@@ -140,6 +149,7 @@ function createSideCallJournal(deps: CreateChatLoopDeps) {
 					pricedBy: AgentRuntime["runtimeResolution"]["pricedBy"];
 					freeRule?: AgentRuntime["runtimeResolution"]["freeRule"];
 					rates?: EffectivePricing["rates"];
+					routeOrigin?: CallRouteOrigin;
 			  },
 		role: CallJournalOptions["role"],
 		origin: ReturnType<SessionContract["current"]>,
@@ -154,12 +164,14 @@ function createSideCallJournal(deps: CreateChatLoopDeps) {
 						runtime.runtimeResolution.wireModelId,
 					).rates
 				: runtime.rates;
+		const route = "runtimeResolution" in runtime ? mainRouteOrigin(deps) : runtime.routeOrigin;
 		return acquire
 			? {
 					telemetry: {
 						origin,
 						acquire,
 						role,
+						...(route !== undefined ? { route } : {}),
 						connectionId: runtime.connectionId,
 						runtimeId: runtime.runtimeId,
 						...pricingBasisFields("runtimeResolution" in runtime ? runtime.runtimeResolution : runtime),
@@ -715,7 +727,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 			return budget === undefined || !sessionCeilingReached(budget.currentUsd + usd, budget.ceilingUsd);
 		},
 		withEndpointSlot,
-		callJournal: (runtime) => sideCallJournal(runtime, "prewarm", deps.session?.current() ?? null).telemetry,
+		callJournal: (runtime) => sideCallJournal(runtime, "keepalive", deps.session?.current() ?? null).telemetry,
 		record: createKeepaliveRecord(deps, state),
 	});
 	// The prompt this process will send is known now: the session prompt compiles

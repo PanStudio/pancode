@@ -306,24 +306,9 @@ export function validateEgress(issues: Issues, rawValue: unknown, settings: Panc
 }
 
 export function validateSystemOne(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
-	const raw = expectMap(issues, "systemOne", rawValue, ["use", "engines"]);
+	const raw = expectMap(issues, "systemOne", rawValue, ["engines"]);
 	if (!raw) return;
 	const next = settings.systemOne;
-	if ("use" in raw) {
-		if (raw.use === null) next.use = null;
-		else if (Array.isArray(raw.use)) {
-			const names = raw.use.filter((name): name is string => typeof name === "string" && name.trim().length > 0);
-			if (names.length !== raw.use.length) {
-				issues.add("systemOne.use", "expected a list of route names, each an engine, a connection, jev, memory or main");
-			} else next.use = names;
-		} else {
-			const use = expectString(issues, "systemOne.use", raw.use);
-			if (use !== undefined) {
-				if (use.trim().length === 0) issues.add("systemOne.use", "expected a route name, a list of them, or off");
-				else next.use = use;
-			}
-		}
-	}
 	if ("engines" in raw) {
 		const rawEngines = expectMap(issues, "systemOne.engines", raw.engines);
 		if (rawEngines) {

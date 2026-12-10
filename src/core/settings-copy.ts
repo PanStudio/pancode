@@ -445,8 +445,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Semantic search",
 		"Make the optional project search index available to PanCode after pinning a qualified embedding route.",
 	],
-	"context.semantic.connection": ["Embedding connection", "Connection id of the qualified embedding route."],
-	"context.semantic.model": ["Embedding model", "Exact model id served by the embedding connection."],
 	"context.semantic.assetIdentity": ["Embedding asset identity", "GGUF SHA-256 or a visible unverified operator label."],
 	"context.semantic.projectorIdentity": [
 		"Embedding projector identity",
@@ -740,10 +738,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	"chat.replyLanguage": [
 		"Reply language",
 		"Choose the language for replies, or let PanCode match the language you write in. Code, commands and file names stay unchanged.",
-	],
-	"systemOne.use": [
-		"Decision engine",
-		"Experimental opt-in. Off until chosen. Names what answers the consult tool, the judge screen and steering triage, one route or an ordered list: jev, memory, main, a declared engine or a connection. Applies on the next start. A hosted route receives web and MCP result text at judge time.",
 	],
 	"fleet.retry.breakerThreshold": [
 		"Failures before cooldown",

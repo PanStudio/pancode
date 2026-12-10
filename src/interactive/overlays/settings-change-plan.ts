@@ -16,12 +16,7 @@ import { delegationEntryForKind, interopAgentKind } from "../../domains/interop/
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "../theme/index.js";
-import {
-	type EditableSettingId,
-	type SettingsCenterItem,
-	SHIPPED_ESCALATION,
-	SITE_OFF_CHOICE,
-} from "./settings-center-model.js";
+import { type EditableSettingId, type SettingsCenterItem, SHIPPED_ESCALATION } from "./settings-center-model.js";
 import {
 	DELEGATION_ADD_PREFIX,
 	DELEGATION_REMOVE_PREFIX,
@@ -192,10 +187,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 
 /** Per-entry rows route to the same mutations the `pancode connections` CLI applies. */
 function applyEntrySettingChange(settings: PancodeSettings, id: string, value: string): boolean {
-	if (id === "systemOne.use") {
-		settings.systemOne.use = value === SITE_OFF_CHOICE || value === "" ? null : value;
-		return true;
-	}
 	if (id.startsWith("connections.")) {
 		const connectionId = id.slice("connections.".length);
 		if (value === "use") useConnectionInSettings(settings, connectionId);

@@ -17,7 +17,7 @@ import { createInstallPresenter } from "../../src/cli/install-presenter.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { initializePancodeHome } from "../../src/core/init.js";
-import { agentsRoute, mainRoute } from "../../src/core/route-layers.js";
+import { agentsRoute, mainRoute, registerRouteWriters } from "../../src/core/route-layers.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../../src/core/xdg.js";
 import { clearPluginSnapshots, listInstalledPlugins } from "../../src/domains/plugins/index.js";
@@ -574,7 +574,7 @@ test("configure_pancode previews an exact change, applies it once and logs the s
 	match(preview.kind === "ok" ? preview.output : "", /fleet\.concurrency: auto → 4/);
 	match(
 		preview.kind === "ok" ? preview.output : "",
-		/\n\nGuidance:\n[\s\S]*its path is the whole `presets` map[\s\S]*effect\ntiming/,
+		/\n\nGuidance:\n[\s\S]*routes\.<key>[\s\S]*apply live in the running session/,
 	);
 	strictEqual(readSettings().fleet.concurrency, "auto");
 	const proposalId = proposalOf(preview);
@@ -1233,4 +1233,65 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(readSettings().fleet.concurrency, 2);
 	strictEqual(readSettings().chat.prewarm, false);
 	ok(h.asks() >= 5);
+});
+
+test("configure_pancode applies session routes live without touching files, and previews/applies/rolls back project routes in .pancode/settings.local.yaml", async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-configure-scoped-routes-");
+	const repo = join(env.dir, "repo");
+	mkdirSync(repo, { recursive: true });
+	updateSettings((settings) => {
+		settings.connections = [{ id: "local", runtime: "litellm", url: "http://127.0.0.1:4000", defaultModel: "main-m" }];
+		settings.routes = { main: "local/main-m" };
+		return settings;
+	});
+	const sessionRoutes: Record<string, unknown> = {};
+	const unregister = registerRouteWriters({
+		session: (key, value) => {
+			if (value === null) delete sessionRoutes[key];
+			else sessionRoutes[key] = value;
+		},
+	});
+	t.after(unregister);
+	const tool = createConfigurePancodeTool({ ...attended, getCwd: () => repo });
+	const localFile = join(repo, ".pancode", "settings.local.yaml");
+
+	const live = await tool.run({
+		action: "apply",
+		scope: "session",
+		path: "routes.reviewer",
+		value: "local/sec-m",
+	});
+	strictEqual(live.kind, "ok", JSON.stringify(live));
+	strictEqual(sessionRoutes.reviewer, "local/sec-m");
+	strictEqual(existsSync(localFile), false, "session scope must not write project settings");
+	strictEqual(readSettings().routes.reviewer, undefined, "session scope must not write user settings");
+	strictEqual(
+		tool.confirmationFor?.({ action: "apply", scope: "session", path: "routes.reviewer", value: "local/sec-m" }),
+		undefined,
+	);
+
+	const cleared = await tool.run({ action: "rollback", scope: "session", path: "routes.reviewer" });
+	strictEqual(cleared.kind, "ok", JSON.stringify(cleared));
+	strictEqual(sessionRoutes.reviewer, undefined);
+
+	const preview = await tool.run({
+		action: "preview",
+		scope: "project",
+		path: "routes.reviewer",
+		value: "local/sec-m",
+	});
+	strictEqual(preview.kind, "ok", JSON.stringify(preview));
+	const pid = proposalOf(preview);
+	const card = tool.confirmationFor?.({ action: "apply", scope: "project", proposalId: pid });
+	strictEqual(card?.ruleId, "fleet-routing-settings");
+	match(card?.detail ?? "", /\.pancode\/settings\.local\.yaml/);
+
+	const applied = await tool.run({ action: "apply", scope: "project", proposalId: pid });
+	strictEqual(applied.kind, "ok", JSON.stringify(applied));
+	ok(existsSync(localFile), "project scope writes .pancode/settings.local.yaml");
+	match(readFileSync(localFile, "utf8"), /reviewer:\s*local\/sec-m/);
+
+	const rolledBack = await tool.run({ action: "rollback" });
+	strictEqual(rolledBack.kind, "ok", JSON.stringify(rolledBack));
+	ok(!readFileSync(localFile, "utf8").includes("local/sec-m"), "rollback removes the project route");
 });
