@@ -198,6 +198,22 @@ function toolConstraintRunArgs(
 	return args;
 }
 
+const RUN_REQUEST_KEYS: ReadonlySet<string> = new Set([
+	"prompt",
+	"connection",
+	"model",
+	"routeSet",
+	"thinking",
+	"cwd",
+	"autonomy",
+	"readOnly",
+	"delegate",
+	"answers",
+	"timeoutSeconds",
+	"maxCostUsd",
+	"home",
+]);
+
 function routeWord(field: string, value: unknown): string {
 	if (typeof value !== "string" || !ROUTE_WORD.test(value))
 		throw new ExtensionRunError("invalid", `runs.start: ${field} must be a route word`);
@@ -205,7 +221,14 @@ function routeWord(field: string, value: unknown): string {
 }
 
 function clampRequest(request: ExtensionRunRequest, ceilings: ExtensionRunCeilings) {
-	if (typeof request !== "object" || request === null) throw new ExtensionRunError("invalid", "runs.start: request");
+	if (typeof request !== "object" || request === null || Array.isArray(request))
+		throw new ExtensionRunError("invalid", "runs.start: request");
+	const unknownFields = Object.keys(request).filter((key) => !RUN_REQUEST_KEYS.has(key));
+	if (unknownFields.length > 0)
+		throw new ExtensionRunError(
+			"invalid",
+			`runs.start: unknown request field${unknownFields.length === 1 ? "" : "s"}: ${unknownFields.join(", ")}`,
+		);
 	if (typeof request.prompt !== "string" || request.prompt.trim().length === 0)
 		throw new ExtensionRunError("invalid", "runs.start: prompt must be non-empty text");
 	if (Buffer.byteLength(request.prompt) > MAX_PROMPT_BYTES)
