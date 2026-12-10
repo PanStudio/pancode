@@ -156,6 +156,7 @@ const COMMAND_REQUIREMENTS: Record<string, ReadonlyArray<keyof AcpCommandHost>> 
 	tasks: ["userTasks", "submitTurn"],
 	memory: ["seedTaskMemory"],
 	remember: ["operatorMemory"],
+	forget: ["operatorMemory"],
 	export: ["exportTranscript"],
 	loop: ["jobs"],
 	report: ["reportHost"],
