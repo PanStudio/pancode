@@ -115,6 +115,11 @@ export interface AntigravityShims {
 	/** Throws when a `session/set_config_option` answer still shows a mode other than `default`. */
 	confirmMode(response: unknown): void;
 	/**
+	 * The refusal for a `session/update` that reports agy in a mode other than `default` (a `current_mode_update`, or a
+	 * `config_option_update` carrying the mode option), or null. A mode agy does not name counts as another mode.
+	 */
+	modeDrift(update: unknown): string | null;
+	/**
 	 * One result for a turn that took steer prompts, from its responses in the order they settled: the last one,
 	 * except that a stop reason other than `end_turn` (or a missing one) is never hidden by a later `end_turn`, and
 	 * usage is the sum of every response's counts.
@@ -383,6 +388,20 @@ export function createAntigravityShims(input: {
 				throw new Error(
 					`Antigravity kept mode '${bounded(option.current, 64)}' after PanCode selected '${DEFAULT_MODE}', so PanCode cannot mediate its tool calls`,
 				);
+		},
+		modeDrift(update) {
+			if (!isRecord(update)) return null;
+			let mode: string | null;
+			if (update.sessionUpdate === "current_mode_update") {
+				mode = typeof update.currentModeId === "string" ? update.currentModeId : null;
+			} else if (update.sessionUpdate === "config_option_update") {
+				const option = modeOption(update.configOptions);
+				if (option === null) return null;
+				mode = option.current;
+			} else return null;
+			if (mode === DEFAULT_MODE) return null;
+			const now = mode === null ? "a mode it did not name" : `mode '${bounded(mode, 64)}'`;
+			return `Antigravity left mode '${DEFAULT_MODE}' for ${now} during a read-only run, so PanCode stopped it: only in '${DEFAULT_MODE}' does agy ask before each write and command`;
 		},
 		settleTurn(responses) {
 			// A null or otherwise non-object JSON-RPC result is an answer without a stop reason, not a crash.
