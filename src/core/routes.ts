@@ -339,7 +339,8 @@ export function resolveRoute(spec: RoleSpec, context: RouteContext): RouteResolu
 		if (spec.fallsBackToMain && main !== null && !targets.some((taken) => sameTarget(taken, main))) {
 			const skipped = context.unusable(main, spec);
 			steps.push({ ...origin, target: "main", skipped, implicit: true });
-			if (skipped === null) targets.push(main);
+			// The role named no thinking level, so it keeps its own instead of taking main's. A written `main` follows main.
+			if (skipped === null) targets.push({ ...main, thinkingLevel: null });
 		}
 		return resolved("routed", targets, spec.group === "agents" ? entry.order : "listed");
 	}

@@ -110,10 +110,10 @@ describe("routes", () => {
 	it("adds the main route last only for a role the main turn waits on", () => {
 		const layers = [layer("user", USER)];
 		const judge = resolve(side("judge"), layers);
-		deepStrictEqual(targets(judge), ["litellm/dynamo/nemotron", "litellm/mini/qwen4:medium"]);
+		deepStrictEqual(targets(judge), ["litellm/dynamo/nemotron", "litellm/mini/qwen4"]);
 		deepStrictEqual(explainRoute(judge), [
 			"judge -> litellm/dynamo/nemotron [user: side]",
-			"  then litellm/mini/qwen4:medium (the main turn waits on this role)",
+			"  then litellm/mini/qwen4 (the main turn waits on this role)",
 		]);
 		deepStrictEqual(targets(resolve(side("memory"), layers)), ["litellm/dynamo/nemotron"]);
 		// A written `main` expands to the main route, and the same model is never listed twice.
