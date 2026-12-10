@@ -3552,7 +3552,7 @@ async function commsAttachFixture(tokensPerSecond: number) {
 							...(request.tools ? { tools: request.tools } : {}),
 							...(request.signal ? { signal: request.signal } : {}),
 							...(request.onDelta ? { onDelta: request.onDelta } : {}),
-							...(request.onTextEnd ? { onTextEnd: request.onTextEnd } : {}),
+							...(request.onToolCallStart ? { onToolCallStart: request.onToolCallStart } : {}),
 						});
 						return { status: result.aborted ? "aborted" : "answered", text: result.text, toolCalls: result.toolCalls ?? [] };
 					} catch (error) {
@@ -3666,6 +3666,7 @@ test("attach talk streams clauses then one done, steers through the say door, st
 		const refused = observer.events.find((event) => event.type === "error");
 		strictEqual(refused?.code, "forbidden");
 		strictEqual(refused?.command, "talk");
+		strictEqual(refused?.id, "t4");
 		strictEqual(fx.requests.length, 4);
 	} finally {
 		fx.dispose();

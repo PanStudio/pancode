@@ -133,7 +133,7 @@ export function createChatLoopSideRounds(
 								...(request.signal ? { signal: request.signal } : {}),
 								streamIdle: { ms: loop.retrySettings().streamStallMs, connectionId: resolved.connectionId },
 								...(request.onDelta ? { onDelta: request.onDelta } : {}),
-								...(request.onTextEnd ? { onTextEnd: request.onTextEnd } : {}),
+								...(request.onToolCallStart ? { onToolCallStart: request.onToolCallStart } : {}),
 							}),
 						);
 					},

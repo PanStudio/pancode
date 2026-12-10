@@ -278,8 +278,8 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			broadcastPresence();
 		}
 	}
-	const refuse = (client: Client, code: AttachErrorCode, message: string, command?: string): void => {
-		error(client, code, message, command);
+	const refuse = (client: Client, code: AttachErrorCode, message: string, command?: string, id?: string): void => {
+		error(client, code, message, command, id);
 		client.refusals += 1;
 		if (client.refusals >= REFUSAL_LIMIT) drop(client, "too many refused commands");
 	};
@@ -459,15 +459,17 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			drop(client, null);
 			return;
 		}
+		// A talk refused here was never taken, so this error is its one terminal event and names it.
+		const talkId = command.type === "talk" ? command.id : undefined;
 		if (client.role === null) {
 			if (command.type === "hello") {
 				client.version = version;
 				hello(client, command);
-			} else refuse(client, "not-ready", "send hello first", command.type);
+			} else refuse(client, "not-ready", "send hello first", command.type, talkId);
 			return;
 		}
 		if (version !== client.version) {
-			refuse(client, "unsupported-version", `this client said hello at v${client.version}`, command.type);
+			refuse(client, "unsupported-version", `this client said hello at v${client.version}`, command.type, talkId);
 			return;
 		}
 		if (command.type === "hello") {
@@ -475,7 +477,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			return;
 		}
 		if (!attachRoleAllows(client.role, command.type)) {
-			refuse(client, "forbidden", `role ${client.role} cannot ${command.type}`, command.type);
+			refuse(client, "forbidden", `role ${client.role} cannot ${command.type}`, command.type, talkId);
 			const what =
 				command.type === "approve" || command.type === "deny"
 					? `${command.type} request ${command.requestId}`

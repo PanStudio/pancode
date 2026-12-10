@@ -172,8 +172,8 @@ interface OutOfTurnRoundInput extends Omit<SideQuestionInput, "question"> {
 	temperature?: number;
 	/** Tools declared to the round, never run here: a call comes back in `toolCalls`. Ignored with `livePrefix`. */
 	tools?: ReadonlyArray<{ name: string; description: string; parameters: object }>;
-	/** The answer's text is complete, though a tool call may still be streaming after it. */
-	onTextEnd?: (text: string) => void;
+	/** A declared tool's call began streaming; `text` is the answer's text before it, which is complete. */
+	onToolCallStart?: (text: string) => void;
 	/**
 	 * Optional host admission and accounting apply to each attempt, including a schema retry. Its time is the
 	 * attempt's admission stage; it sets `hold.waitedOn` when a ceiling or capacity held the request (#434).
@@ -433,7 +433,11 @@ async function runRound(
 	binding: SchemaBinding | null,
 	scope: CallScope,
 ): Promise<SideQuestionResult> {
-	scope.startAttempt(requestedThinking(input.thinkingLevel));
+	scope.startAttempt({
+		...requestedThinking(input.thinkingLevel),
+		// A round that declares its own tools is journaled as one, not as the tool-free round the others are.
+		...(input.tools !== undefined && !input.livePrefix ? { roundKind: "normal", toolChoice: "auto" } : {}),
+	});
 	const tracking = trackCallFetch();
 	let observed = false;
 	let terminalError: unknown;
@@ -527,8 +531,8 @@ async function runRound(
 				if (shown.length > 0) input.onDelta?.(shown);
 				continue;
 			}
-			if (event.type === "text_end") {
-				input.onTextEnd?.(textFromMessage(event.partial));
+			if (event.type === "toolcall_start") {
+				input.onToolCallStart?.(text);
 				continue;
 			}
 			if (event.type === "done") {

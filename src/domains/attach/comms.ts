@@ -29,8 +29,8 @@ const RULES = [
 	"You are this session's communications manager. The session keeps working while you talk, and you see the session context below instead of the repository.",
 	"Answer check-ins, status, recent history and thinking-out-loud conversation yourself, from that context and from each message's notes.",
 	'When the operator asks for work, or for something only the repository or a tool can answer, first say one short sentence telling them you are on it, such as "I\'ll add that now.", then call the steer tool with the instruction. Say nothing about the tool or how the work is passed on, and never say work is done that the context does not show.',
-	"An open approval card or question round is the operator's to decide. You may say that it is open and what it asks; you never approve, deny or answer it, and you never steer to get around it.",
-	"Each message names its channel. On voice your words are spoken aloud. On text they are read on a phone screen: stay short, and a name, a path or a command may appear when it helps.",
+	"An open approval card or question round is the operator's to decide. You may say that it is open and what it asks; you never approve, deny or answer it, and you never offer to pass an answer along. While one is open the session takes no new work, so do not call steer: say that it waits on their answer.",
+	"Each message names its channel. On voice your words are spoken aloud, so call a file or a function by what it holds or does, never by its file name or extension. On text they are read on a phone screen: stay short, and a name, a path or a command may appear when it helps.",
 ].join("\n");
 
 const STEER_TOOL = {
@@ -99,8 +99,9 @@ function systemPrompt(pack: string): string {
 }
 
 /**
- * Cuts a reply into the clauses a voice client speaks as they complete: at a sentence end, or at a comma, semicolon
- * or colon once the clause is long enough. `push` takes the whole reply so far; `finish` emits what is left.
+ * Cuts a reply into the clauses a voice client speaks as they complete: at a sentence end or a spaced dash, or at a
+ * comma, semicolon or colon once the clause is long enough. `push` takes the whole reply so far; `finish` emits what
+ * is left.
  */
 function clauseSplitter(emit: (clause: string) => void) {
 	let consumed = 0;
@@ -112,7 +113,7 @@ function clauseSplitter(emit: (clause: string) => void) {
 	const push = (reply: string): void => {
 		// The finished reply arrives trimmed, so offsets are counted from its first word throughout.
 		const text = reply.trimStart();
-		const boundary = /(?:([.!?…]+["')\]]*)|[,;:])\s+/gu;
+		const boundary = /(?:([.!?…]+["')\]]*|\s[—–])|[,;:])\s+/gu;
 		boundary.lastIndex = consumed;
 		for (let match = boundary.exec(text); match !== null; match = boundary.exec(text)) {
 			const end = match.index + match[0].trimEnd().length;
@@ -137,7 +138,7 @@ interface CommsRoundRequest {
 	maxTokens?: number;
 	signal?: AbortSignal;
 	onDelta?: (partialText: string) => void;
-	onTextEnd?: (text: string) => void;
+	onToolCallStart?: (text: string) => void;
 }
 
 type CommsRoundOutcome =
@@ -220,7 +221,7 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 			// A compaction or a branch move shortens the transcript; what it holds now is all new to the pack.
 			const since = transcriptTail(blocks.length >= pack.blocks ? blocks.slice(pack.blocks) : blocks, SINCE_MAX_CHARS);
 			const recall = deps.recall?.(request.text) ?? null;
-			const latest = blocks.findLast((block) => block.kind === "request");
+			const latest = blocks.filter((block) => block.kind === "request").at(-1);
 			const turn = [
 				`Session now: ${deps.brief()}`,
 				// The status says working or idle; this says on what, which a check-in during a run is asking about.
@@ -235,6 +236,11 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 					: `The operator typed, on the text channel: ${request.text}`,
 			].join("\n\n");
 			const clauses = clauseSplitter(say);
+			/** The words before a steer call, or an acknowledgement when the model went straight to the call. */
+			const announce = (text: string): void => {
+				clauses.finish(text);
+				if (emitted.length === 0) say("On it.");
+			};
 			const outcome = await deps.round({
 				systemPrompt: systemPrompt(pack.text),
 				userText: request.channel === "voice" ? withVoiceRegister(turn) : turn,
@@ -242,22 +248,27 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 				maxTokens: REPLY_MAX_TOKENS,
 				signal,
 				onDelta: clauses.push,
-				// Spoken before the steer call finishes streaming: "I'll add that now" should not wait on its arguments.
-				onTextEnd: clauses.finish,
+				// The operator hears that the work is taken while the call's instruction is still streaming.
+				onToolCallStart: announce,
 			});
 			let turnId: string | undefined;
 			let instruction = "";
 			if (!signal.aborted) {
 				if ("reason" in outcome) throw new Error(outcome.reason);
-				clauses.finish(outcome.text);
-				const asked = outcome.toolCalls.find((entry) => entry.name === STEER_TOOL.name)?.arguments.instruction;
-				instruction = typeof asked === "string" ? asked.trim() : "";
-			}
-			if (instruction.length > 0 && !signal.aborted) {
-				if (emitted.length === 0) say("On it.");
-				const handed = await deps.steer(instruction, by, request.channel);
-				if (handed.status === "accepted") turnId = handed.turnId;
-				else say(`I couldn't pass that on: ${flat(handed.detail, 200)}.`);
+				const steer = outcome.toolCalls.find((entry) => entry.name === STEER_TOOL.name);
+				if (steer === undefined) clauses.finish(outcome.text);
+				else {
+					announce(outcome.text);
+					const asked = steer.arguments.instruction;
+					instruction = typeof asked === "string" ? asked.trim() : "";
+					// What was announced is either handed over or taken back, never left standing.
+					const handed: AttachSayOutcome =
+						instruction.length > 0
+							? await deps.steer(instruction, by, request.channel)
+							: { status: "refused", detail: "the instruction came out empty" };
+					if (handed.status === "accepted") turnId = handed.turnId;
+					else say(`I couldn't pass that on: ${flat(handed.detail, 200)}.`);
+				}
 			}
 			const text = emitted.join(" ");
 			call.push(

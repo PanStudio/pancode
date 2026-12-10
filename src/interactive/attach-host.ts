@@ -220,7 +220,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		if (deps.cards().cardOnScreen() !== null)
 			return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
 		if ((deps.questions?.().questionOnScreen() ?? null) !== null)
-			return { status: "refused", detail: "a question is open on the host; answer it with reply first" };
+			return { status: "refused", detail: "a question is open on the host; it is answered first" };
 		if (lastPhase === "tool_blocked")
 			return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
 		const sent = voice ? withVoiceRegister(text) : text;
@@ -425,7 +425,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			open.host.publish({ type: "status", status: { phase: lastPhase } });
 			if (lastPhase !== "idle" && lastPhase !== "ended") return;
 			// The run settled: the comms prompt is rebuilt from the transcript it left, if it moved, while nothing competes.
-			if (open.host.canTalk()) comms?.warm();
+			// A turn being admitted passes through idle too, and its first request is not what the warm should race.
+			if (open.host.canTalk() && (lastPhase === "ended" || !running())) comms?.warm();
 			// A run that ended took its parked calls with it; a card or question it left behind is gone.
 			const onScreen = deps.cards().cardOnScreen()?.requestId;
 			for (const requestId of [...openCards]) {

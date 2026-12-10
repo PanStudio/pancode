@@ -466,8 +466,8 @@ export interface CommsRoundRequest {
 	signal?: AbortSignal;
 	/** The reply so far, as the provider streams it. */
 	onDelta?: (partialText: string) => void;
-	/** The reply's text is complete, though a tool call may still be streaming after it. */
-	onTextEnd?: (text: string) => void;
+	/** A tool call began streaming; `text` is the reply's text before it, which is complete. */
+	onToolCallStart?: (text: string) => void;
 }
 
 export type CommsRoundOutcome =
