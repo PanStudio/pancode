@@ -71,6 +71,8 @@ export interface MailDelivery {
 	urgent: boolean;
 	/** The held task this delivery starts, `assigner\ntaskId`. */
 	task?: string;
+	/** A host notice about the running work; it never starts a turn of its own. */
+	whileRunning?: boolean;
 }
 
 export interface MailHost extends AgentCommsOps {
@@ -184,7 +186,8 @@ function heldView(task: HeldTask, me: SessionAddress): MailTaskView {
 /**
  * Stage a launch before starting a child PanCode (a Panos tab, a headless run): pass `env` to the child. The child
  * claims it at boot and records this session as its creator; this session records the child when it sees the claim.
- * `first` is the child's first mail from this session, such as its first task.
+ * `first` is the child's first mail from this session, such as its first task. Call it in the process that runs the
+ * creator session, whose mail host is open.
  */
 export async function prepareSessionLaunch(creatorSessionId: string, first?: LaunchFirst): Promise<SessionLaunch> {
 	const createdBy = sessionAddress(creatorSessionId);
@@ -199,14 +202,10 @@ export async function prepareSessionLaunch(creatorSessionId: string, first?: Lau
 	};
 	if (staged !== undefined && !parseEnvelope({ ...staged, v: 1, from: createdBy, to: createdBy }).ok)
 		throw new Error("the launch's first mail is not a valid envelope");
-	const line: MailRecord = { kind: "launch", token, ...(staged === undefined ? {} : { first: staged }) };
+	// Only the process that runs the creator's session writes its ledger; another would fence that writer.
 	const host = hosts.get(creatorSessionId);
-	if (host !== undefined) await host.noteLaunch(line);
-	else {
-		const ledger = await hostLedger(normalizeLedgerId(creatorSessionId));
-		ledger.recordMail(line);
-		await ledger.flush();
-	}
+	if (host === undefined) throw new Error(`agent mail is not running for session ${creatorSessionId} in this process`);
+	await host.noteLaunch({ kind: "launch", token, ...(staged === undefined ? {} : { first: staged }) });
 	stageLaunch(record);
 	return { token, env: { PANCODE_MAIL_LAUNCH: token } };
 }
@@ -294,7 +293,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 				reason: `${to} is not in this session's ownership graph (it did not create this session and this session did not create it); it is visible, not reachable`,
 			};
 		}
-		const envelope = { v: 1, id: randomUUID(), from: me, createdAt: new Date().toISOString(), ...draft };
+		const envelope = { ...draft, v: 1, id: randomUUID(), from: me, createdAt: new Date().toISOString() };
 		const parsed = parseEnvelope(envelope);
 		if (!parsed.ok) return { status: "refused", id: null, to, reason: parsed.reason };
 		const problem = await serial(async () => {
@@ -382,6 +381,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 						text: `[PanCode mail host] Task ${current.taskId} from ${current.assigner} reached its deadline (${deadline}). Its assigner was sent a timeout receipt; stop working on it.`,
 						origin: "PanCode mail host",
 						urgent: true,
+						whileRunning: true,
 					});
 			});
 		}, wait);

@@ -105,7 +105,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 
 	const pump = (): void => {
 		const current = host;
-		if (disposed || current === null || turnInFlight) return;
+		if (disposed || current === null) return;
 		pending = pending.filter((delivery) => delivery.task === undefined || current.taskOpen(delivery.task));
 		if (pending.length === 0) return;
 		if (deps.isStreaming()) {
@@ -121,7 +121,9 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			});
 			return;
 		}
-		if (deps.headless) return;
+		// A notice about running work has nothing to say once the work stopped.
+		pending = pending.filter((delivery) => delivery.whileRunning !== true);
+		if (deps.headless || turnInFlight || pending.length === 0) return;
 		const api = deps.api();
 		if (api.submitMachineTurn === undefined || api.machineTurnAvailable?.() !== true) return;
 		const batch = pending;
