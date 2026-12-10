@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "9bb91f63260fbfcdd096fb4767d7a89bf31c6f975fa56556ef0d9c214c454078",
-		"rows": 53,
+		"sha256": "ed59cff52e1497518cbe3595211b7f54650d820666668a618a58a06132c6cc6b",
+		"rows": 54,
 		"revoked": 0
 	},
 	"rows": [
@@ -558,7 +558,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-dev"
 			},
-			"sha256": "a740f9f403cb928cc04bfd7931cc7b3050db6b51561964590149110bd6117c4f",
+			"sha256": "590148d1cdcdf32fe00fc8ec5c7570b27a9d1bb0cc7687c726ce4d708f894780",
 			"install": "pancode hub install skill:pancode-dev"
 		},
 		{
@@ -755,6 +755,21 @@
 			},
 			"sha256": "e7654a1c6bada556f6773db23e4dd3741293b197d2c60b4a1f6f7c6d202ec84d",
 			"install": "pancode hub install skill:tdd"
+		},
+		{
+			"kind": "skill",
+			"name": "team-lead",
+			"publisher": "pancode",
+			"version": "0.1.0",
+			"description": "Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review.",
+			"category": "workflow",
+			"tier": "core",
+			"licence": "LicenseRef-PanCode-1.0",
+			"source": {
+				"path": "hub/packs/skills/workflow/team-lead"
+			},
+			"sha256": "d344fd369787252f67945966c829d4c982076c23dfc12ce7430fcfc54e95c7b8",
+			"install": "pancode hub install skill:team-lead"
 		},
 		{
 			"kind": "skill",

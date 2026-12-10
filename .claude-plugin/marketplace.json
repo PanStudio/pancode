@@ -321,6 +321,14 @@
 			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
+			"name": "team-lead",
+			"source": "./hub/packs/skills/workflow/team-lead",
+			"description": "Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review.",
+			"version": "0.1.0",
+			"category": "workflow",
+			"license": "LicenseRef-PanCode-1.0"
+		},
+		{
 			"name": "tech-spec",
 			"source": "./hub/packs/skills/planning/tech-spec",
 			"description": "Writes a typed call-stack architecture handoff: code-shaped contracts plus execution flows, implementation-ready for another engineer. User-invoked only. Not for weighing approaches or deciding the design; use architecture first.",

@@ -747,7 +747,7 @@ entries:
       - work a PanCode lane brief
     version: 0.8.4
     sourceUrl: packs/skills/meta/pancode-dev
-    sha256: a740f9f403cb928cc04bfd7931cc7b3050db6b51561964590149110bd6117c4f
+    sha256: 590148d1cdcdf32fe00fc8ec5c7570b27a9d1bb0cc7687c726ce4d708f894780
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1396,6 +1396,29 @@ entries:
     provides:
       - kind: skill
         name: tdd
+  - kind: skill
+    publisher: pancode
+    name: team-lead
+    description: "Runs parallel work lanes in any repository: writes lane briefs,
+      starts isolated worktrees and peer sessions, coordinates over one-hop
+      agent mail, pairs implementation with fresh review, verifies diffs and
+      lands cleanly by fast-forward. Not for slicing a plan into tasks; use
+      sprint-plan. Not for reviewing one diff without lanes; use code-review."
+    category: workflow
+    audit: pass
+    triggers:
+      - run parallel lanes
+      - lead a multi-lane effort
+      - coordinate peer sessions in worktrees
+      - orchestrate implement and review lanes
+    version: 0.1.0
+    sourceUrl: packs/skills/workflow/team-lead
+    sha256: d344fd369787252f67945966c829d4c982076c23dfc12ce7430fcfc54e95c7b8
+    license: LicenseRef-PanCode-1.0
+    tier: core
+    provides:
+      - kind: skill
+        name: team-lead
   - kind: skill
     publisher: pancode
     name: tech-spec
