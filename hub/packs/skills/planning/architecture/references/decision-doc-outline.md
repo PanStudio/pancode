@@ -1,7 +1,7 @@
 # Decision Doc Outline
 
 ```markdown
-# Architecture — <intent name>
+# Architecture: <intent name>
 
 ## Problem & goals        (one paragraph, the lens for every decision)
 ## Approaches considered  (the 2-3 directions with trade-offs)

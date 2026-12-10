@@ -1,30 +1,14 @@
 ---
 name: experiment-protocol
 description: "Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging. Not for open source-based decision research without a new measurement; use deep-research. Not for writing up completed findings into a report or deck; use report-writing."
-triggers:
-  - benchmark these implementations
-  - pre-register a performance experiment
-  - run a parameter sweep
-  - define numerical tolerances
-  - reproduce these results
-  - compare solver accuracy
-version: 0.3.6
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - write
-  - grep
-  - ls
-  - find
-  - git
-  - context
-  - code_nav
-  - bash
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/experiment-protocol
-  audit: pass
-  model-size: any
+allowed-tools: read write grep ls find git context code_nav bash run_script
+metadata:
+  pancode-triggers: "benchmark these implementations; pre-register a performance experiment; run a parameter sweep; define numerical tolerances; reproduce these results; compare solver accuracy"
+  pancode-model-size: "any"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/experiment-protocol"
+  pancode-audit: "pass"
 ---
 
 # Experiment Protocol
@@ -39,24 +23,17 @@ scientific-debugging. For open research across sources and trade-offs without
 a new measurement, use deep-research; to turn settled findings into a report
 or slide deck, use report-writing.
 
-## Arguments
-
 ```text
 /skill experiment-protocol <what to benchmark, compare, or sweep>
 ```
 
-There is no operator in a headless run without an `--answers` file: `ask_user` is not registered, so
-any call is refused as an unregistered tool rather than answered. If a threshold, tolerance, or environment detail is unstated,
-pick the most defensible default, record it as an explicit assumption in the
-pre-registration, and proceed; never stall Phase 0 waiting for confirmation.
-
-The phases below are the plan; do not open a task list for them. `tasks`
-sits outside this skill's tool surface and any call to it is refused.
-
-Shell rules for every `bash` call: one command per call, plain and direct.
-Never use `$(...)` or backticks; they trigger an approval gate that ends a
-headless run. Capture checksums and environment facts with direct calls
-(`sha256sum data/mesh.h5`), never command substitution.
+With no operator (a headless run; in PanCode, no `ask_user`), an unstated
+threshold, tolerance or environment detail gets the most defensible default,
+recorded as an assumption in the pre-registration; never stall Phase 0. The
+phases are the plan; do not open a task board. Keep each shell call one plain
+command: `$(...)` and backticks can need approval, which ends a headless run,
+so capture checksums and environment facts with direct calls
+(`sha256sum data/mesh.h5`).
 
 ## Phase 0: Pre-register
 
@@ -89,8 +66,11 @@ The pre-registration must contain:
 ## Phase 1: Baseline
 
 Capture current behavior under the pinned environment before changing
-anything. Store raw outputs and timings as artifacts; never edit them. A
-speedup claim without a baseline captured under the same pin is a guess.
+anything. Store raw outputs and timings as artifacts; never edit them. In
+PanCode, run each measurement script with `run_script`: it streams both
+outputs to `.pancode/runs/<runId>/` and records the script hash, argv,
+inputs and outputs, which is the provenance this phase needs. A speedup claim
+without a baseline captured under the same pin is a guess.
 
 ## Phase 2: Experiment
 
@@ -110,10 +90,14 @@ their own pre-registration if pursued.
 ## Phase 4: Iterate
 
 Keep a dead-ends ledger in the contract's `notes` or beside it: one line per
-rejected approach with the reason it was rejected. Read it before proposing
-the next approach; re-proposing a ledger entry wastes a run. Stop when one of
-the pre-registered stop conditions holds: target met, budget exhausted, or all
-candidate strategies rejected.
+rejected approach with the reason it was rejected. In PanCode, when the metric
+is one number a declared check prints, the `research` extension runs this loop
+for you (`pancode research start --check <id> --metric <name> --direction
+min|max --max-iterations <N>`): interleaved trials against the best so far, a
+bootstrap interval that must exclude zero, and kept changes on their own
+branch. Read it before proposing the next approach; re-proposing a ledger entry
+wastes a run. Stop when one of the pre-registered stop conditions holds: target
+met, budget exhausted, or all candidate strategies rejected.
 
 ## Worked Example
 

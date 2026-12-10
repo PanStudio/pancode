@@ -1,11 +1,8 @@
 ---
 name: hpc-darshan
 description: "Characterizes an application's I/O from a Darshan log through the hpc plugin's MCP server (darshan-parser as the fallback): reads volumes, access sizes, sequentiality and collective use, and names the bottleneck the counters support. Not for instrumenting a build or for tuning without a log."
-triggers:
-  - analyze a darshan log
-  - darshan counters for this run
-  - i/o bottleneck from a darshan log
-  - characterize the application's i/o
+metadata:
+  pancode-triggers: "analyze a darshan log; darshan counters for this run; i/o bottleneck from a darshan log; characterize the application's i/o"
 ---
 
 # Darshan I/O analysis

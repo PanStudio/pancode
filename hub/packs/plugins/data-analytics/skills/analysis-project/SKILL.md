@@ -1,21 +1,8 @@
 ---
 name: analysis-project
 description: "Start a pinned uv analysis project or check one is ready (check_workspace.py), then lay out its notebook and prompt appendix. Read-only check; syncs only with the user's go. Not for the analysis itself; use pandas-descriptive."
-triggers:
-  - start an analysis project
-  - new analysis project
-  - set up a data analysis project
-  - create a python analytics project
-  - scaffold an analysis folder
-  - check this workspace
-  - is this folder ready
-  - is my environment ready
-  - uv not found
-  - project notebook
-  - analysis notebook
-  - reproducible notebook
-  - prompt appendix
-  - export my prompts
+metadata:
+  pancode-triggers: "start an analysis project; new analysis project; set up a data analysis project; create a python analytics project; scaffold an analysis folder; check this workspace; is this folder ready; is my environment ready; uv not found; project notebook; analysis notebook; reproducible notebook; prompt appendix; export my prompts"
 ---
 
 # Start an analysis project and its notebook

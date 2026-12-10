@@ -1,126 +1,104 @@
 ---
 name: file-ticket
 description: "Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue."
-triggers:
-  - file a ticket
-  - open an issue for this
-  - log this bug
-  - ticket this behavior
-  - create a tracker issue
-version: 0.3.5
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, gh CLI >=2.0.0 (authenticated for issue operations), POSIX-compatible shell
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - git
-  - bash
-  - tasks
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/file-ticket
-  audit: pass
-  model-size: any
-  agents:
-    - main
+allowed-tools: read grep ls git bash tasks ask_user code_nav report
+metadata:
+  pancode-triggers: "file a ticket; open an issue for this; log this bug; ticket this behavior; create a tracker issue"
+  pancode-model-size: "any"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/file-ticket"
+  pancode-audit: "pass"
 ---
 
 # File Ticket
 
-Turn one observed behavior into one well-formed tracker issue, then stop. The ticket is the deliverable; the fix belongs to a later skill in the pipeline (`fix-issue` picks it up from here).
-
-See [issue discovery](references/issue-discovery.md) for template, label, and milestone discovery details, and [issue template](assets/issue-template.md) for the default body layout.
-
-## Arguments
-
-Arguments are passed in the user invocation message. Interpret them structurally from the prompt:
+Turn one observed behavior into one well-formed tracker issue, then stop. The
+ticket is the deliverable; the fix belongs to `fix-issue`. Template, label and
+milestone discovery is in references/issue-discovery.md; the default body is
+assets/issue-template.md.
 
 ```text
-/skill:file-ticket [--repo owner/repo] [--type type] [--milestone name] <observation>
+/skill file-ticket [--repo owner/repo] [--type bug|enhancement|documentation|question] [--milestone name] <observation>
 ```
 
-### Examples
-- `/skill:file-ticket settings overlay crashes when terminal is narrower than 40 columns`
-- `/skill:file-ticket --type bug --milestone v1.2 "memory leak in worker pool"`
-- `/skill:file-ticket --repo owner/custom-repo --type enhancement add dark mode support`
+- The observation is required unless the session just established it; if
+  missing, ask for the observed behavior.
+- `--repo` defaults to the detected canonical repository and must match
+  `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`.
+- `--type` is inferred from the observation or confirmed; never guess between
+  bug and enhancement.
+- `--milestone` must match an open milestone.
 
-### Positional Arguments
-- `<observation>`: Free-text description of the observed defect, symptom, or enhancement.
-  - Required if not already established in recent session conversation.
-  - If omitted, prompt the user for the observed behavior.
+Reject unknown options. Write every body to a file and pass `--body-file`;
+never put user text inside a quoted shell string.
 
-### Options
-- `--repo <owner/repo>`: Target GitHub repository.
-  - Default: detected canonical repository (`gh repo view --json nameWithOwner -q .nameWithOwner` or Git remote tracking).
-  - Validation: Must match `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`.
-- `--type <type>`: Issue category.
-  - Allowed: `bug`, `enhancement`, `documentation`, `question` (or repository-defined issue types).
-  - Default: inferred from `<observation>` or confirmed with user via `ask_user`.
-- `--milestone <name>`: Open milestone to attach to the ticket.
-  - Default: none (or repository triage default).
-  - Validation: Must match an open milestone returned by the GitHub API.
+## 1. Capture
 
-### Unknown Arguments and Safe Quoting
-- Unknown options must be rejected with an error; do not pass unknown flags to `gh`.
-- Never interpolate raw user strings into double-quoted shell command strings. Write the issue body to a temporary file and pass `--body-file "$tmpfile"` to prevent command substitution or backtick evaluation.
+Before anything scrolls away, record:
 
-## Step 1 — Capture
+- **Type**: bug, enhancement, documentation or question.
+- **Observed and expected**: what happened, in the reporter's words, and what
+  should have.
+- **Reproduction**: only steps actually performed; a repro you did not run is
+  written "unverified".
+- **Evidence**: `file:line` when the location is known or one short search
+  finds it (in PanCode, `code_nav` with `mode="symbol"` first). Stop
+  searching after a few minutes.
 
-From the session that surfaced the behavior, record before anything scrolls away:
-- **Type**: bug, enhancement, documentation, or question. Uncertain -> ask via `ask_user`; never guess between bug and enhancement.
-- **Observed vs expected**: what actually happened, in the reporter's words, and what should have happened.
-- **Reproduction**: the exact commands, slash commands, or session steps that showed the behavior. Only steps actually performed; a repro you did not run is written as "unverified".
-- **Evidence**: when the code location is already known or findable in one short grep pass, cite it as `file:line`. Stop after at most a few minutes of searching.
+Done when every bullet is filled or marked unknown.
 
-Complete when every bullet above is either filled or explicitly marked unknown.
+## 2. Repository and dedup
 
-## Step 2 — Resolve Repository and Dedup
+When the repository is `PanStudio/pancode` and the session is PanCode, stop
+here and draft a PanCode report instead: the `report` capability through
+`gateway` with `action="draft"` (`gateway(op="describe")` gives its fields).
+The operator reviews and sends it; never run `pancode report send` (the
+`report` tool never sends anything).
 
-When the repository is `PanStudio/pancode` and the session is PanCode, stop and use the `report` capability instead. Report sharing is turned off in this build, so never pass `--share`; a diagnostic bundle stays on the operator's machine.
+1. Resolve `--repo`, or detect it with `gh repo view`.
+2. Search existing issues:
+   `gh issue list --repo <owner/repo> --search "<key terms>" --state all --limit 20`.
+   A failing `gh` (not authenticated, no network) is reported exactly, and the
+   run stops rather than filing blind.
+3. Open duplicate: do not file. Draft a comment with the new evidence and
+   repro, confirm it (step 4), post it with
+   `gh issue comment <id> --repo <owner/repo> --body-file <file>`, report
+   that issue's URL and end.
+4. Closed duplicate: file a new issue that links it.
 
-1. Determine `--repo <owner/repo>` (provided flag or detected via `gh repo view`).
-2. Search for existing issues:
-   ```bash
-   gh issue list --repo <owner/repo> --search "<key terms>" --state all --limit 20
-   ```
-   Requires an authenticated `gh` CLI; if the command fails, report the exact failure and stop rather than filing blind.
-3. **Open duplicate found**:
-   - Do NOT file a new issue.
-   - Compose a comment with the new evidence and repro details.
-   - **Mandatory confirmation**: Present the target issue URL and the exact comment text to the user via `ask_user`. Execute `gh issue comment <id> --repo <owner/repo> --body-file "$tmpfile"` ONLY after the user confirms.
-   - Report that issue's URL as the outcome and end.
-4. **Closed duplicate found**:
-   - Continue to file a new issue and link the closed issue in the body's Links section.
+## 3. Compose
 
-## Step 3 — Discover Taxonomy and Compose
+1. Discover templates, labels and open milestones
+   (references/issue-discovery.md).
+2. Title: a conventional tag and a specific imperative summary (`fix: ...`,
+   `feat: ...`, `docs: ...`), never a bare noun.
+3. Body: problem (observed and expected), reproduction, evidence, acceptance
+   criteria as a checkable list, links. The repository's template wins over
+   the default.
+4. Labels: one type label plus existing area or component labels. Propose a
+   missing label in the confirmation; never create one silently.
 
-1. Discover repository issue templates, labels, and open milestones per [issue discovery](references/issue-discovery.md).
-2. Format the ticket:
-   - **Title**: conventional tag plus a specific imperative summary (`fix: ...`, `feat: ...`, `docs: ...`). Never a bare noun.
-   - **Body**: Problem (observed vs expected), Reproduce, Evidence (`file:line` pointers and session excerpts), Acceptance criteria as a verifiable checklist, and Links. Use [the standard template](assets/issue-template.md) when no repository template matches.
-   - **Labels**: one type label (`bug`, `enhancement`, etc.) plus applicable discovered area/component labels (`area:*`). Propose new labels to the user rather than creating them silently.
-   - **Milestone**: apply `--milestone` if specified and valid; otherwise leave unassigned.
+## 4. Confirm every outward action
 
-## Step 4 — Confirm Every Outward Action
+Show the repository, title, labels, milestone and the complete body, and get
+explicit approval. Creating or commenting on an issue cannot be taken back;
+in PanCode, ask with `ask_user` and `exposure: "outward"`, which holds the
+action for the operator. Nothing is created before the answer.
 
-Show the full title, repository, labels, milestone, and complete body.
-Obtain explicit approval via `ask_user`. Issue creation is an outward-facing change; nothing is created before the user explicitly confirms.
+## 5. Create and hand off
 
-## Step 5 — Create and Hand Off
+`gh issue create --repo <owner/repo> --title "..." --body-file <file> --label "..." [--milestone "..."]`,
+exactly once. Verify with `gh issue view`, report the number and URL, and
+name the next step: `fix-issue`.
 
-Write the body to a file and execute:
-```bash
-gh issue create --repo <owner/repo> --title "..." --body-file "$tmpfile" --label "..." [--milestone "..."]
-```
-Run creation exactly once, verify with `gh issue view`, report the issue number and URL, and name the next pipeline step: `fix-issue`.
+## Red flags
 
-## Red Flags
-
-- Filing without the Step 2 dedup search.
-- Posting a comment on an existing duplicate without explicit user confirmation.
-- Sliding into fixing the bug instead of filing it.
-- Passing raw user text in `gh issue create --body "..."` instead of using `--body-file`.
-- Creating repository labels or milestones nobody approved.
-- Batch-filing multiple tickets; that is `backlog`'s job.
+- Filing without the dedup search.
+- Commenting on a duplicate without confirmation.
+- Sliding into fixing the bug.
+- `--body "..."` with raw user text instead of `--body-file`.
+- Labels or milestones created that nobody approved.
+- Several tickets in one run; that is `backlog`'s job.

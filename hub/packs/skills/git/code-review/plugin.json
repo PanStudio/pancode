@@ -1,0 +1,23 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "code-review",
+	"version": "0.1.0",
+	"description": "Reviews a change (the working tree, a branch, a commit range or a PR) against its acceptance criteria, the project's documented standards and plain correctness, and reports only findings that cite code and evidence, with a pass or fail verdict. Read-only. Not for fixing what it finds; use fix-issue. Not for weighing a design before code exists; use design-council.",
+	"license": "LicenseRef-PanCode-1.0",
+	"extensions": {
+		"dev.pancode": {
+			"manifestVersion": 1,
+			"kind": "skill",
+			"resources": {
+				"skills": "."
+			},
+			"components": [
+				{
+					"kind": "skill",
+					"id": "code-review",
+					"path": "SKILL.md"
+				}
+			]
+		}
+	}
+}

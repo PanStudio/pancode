@@ -39,6 +39,7 @@ import type {
 	SlashCommandContext,
 	TaskMemorySeedCommandResult,
 } from "../session-control/slash-command-types.js";
+import type { TerminalHost } from "../session-control/terminal-host.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
@@ -64,6 +65,8 @@ export interface InteractiveDeps {
 	telemetry: TelemetryContract;
 	/** The owning composition's right to point the run projection at this terminal's live readers. */
 	telemetryRunReaders?: TelemetryRunReaderBinder;
+	/** PanTerm terminal host port for rail agent tab controls; absent outside interactive boot. */
+	terminalHost?: TerminalHost;
 	chat: ChatLoop;
 	/** Fired once after the first real TUI render transaction issued all of its terminal writes. */
 	onFirstFrameCommit?: (frameId: number) => void;

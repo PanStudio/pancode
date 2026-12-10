@@ -1,32 +1,15 @@
 ---
 name: architecture
-description: "Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product intent; use product-intent. Not a typed implementation handoff; use tech-spec."
-triggers:
-  - how should we build this
-  - pick the stack
-  - architecture for this feature
-  - decide the engineering approach
-  - compare architecture options
-version: 0.4.6
+description: "Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product requirements; use prd. Not a typed implementation handoff; use tech-spec."
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - git
-  - context
-  - code_nav
-  - web_fetch
-  - write
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/architecture
-  audit: pass
-  model-size: large
-  agents:
-    - main
+allowed-tools: read grep find ls git context code_nav web_fetch write ask_user decide
+metadata:
+  pancode-triggers: "how should we build this; pick the stack; architecture for this feature; decide the engineering approach; compare architecture options"
+  pancode-model-size: "large"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/architecture"
+  pancode-audit: "pass"
 ---
 
 # Architecture
@@ -48,50 +31,29 @@ stack they know beats a "better" one they don't), leanness (decide only
 what is needed to move), and reversibility (spend deliberation on the
 expensive calls only).
 
-## Arguments
-
 ```text
 /skill architecture <the intent: a PRD path, a brief, or a few sentences>
 ```
 
-- The text is what to decide the engineering approach for. A PRD path,
-  brief, or reference doc named or pathed in the request is Step 0's
-  grounding to read first, not more arguments.
-- Nothing is required beyond some text; a blank invocation falls straight
-  to Step 0's own question (what are we building, and is there a written
-  intent to read?) rather than inventing a project to architect.
+A PRD, brief or reference doc named in the request is Step 0's grounding to
+read first. A blank invocation goes straight to Step 0's question.
 
-There is no operator in a headless run without an `--answers` file: `ask_user` is not registered, so
-any call is refused as an unregistered tool rather than answered, every
-time; calling it again will not produce a different result. From wherever
-the first refusal lands (Step 0's "ask whether reference docs
-exist", Step 1's greenfield/brownfield call, or any decision in Step 2),
-switch immediately to the treatment already described above (state the
-options, the recommendation, the reasoning, adopt it, mark it `assumed —
-confirm`) and keep running every remaining step through Step 3 in the same
-turn. Never stop at the first unanswered gate and never go silent; a
-one-shot document produced without ever attempting the loop is also wrong
-in the other direction. Always investigate and state the loop out loud
-first, degrading only once a gate actually goes unanswered. Never invent a
-fact, evidence, or a codebase detail to back an assumption; anything
-genuinely uncertain becomes an open question or a spike, never a plausible
-guess.
+With no operator (a headless run; in PanCode, no `ask_user`), still
+investigate and run the loop out loud: at each gate state the options, your
+recommendation and why, adopt it, mark it `assumed`, and carry on through Step
+3. Never invent a fact or codebase detail to back an assumption; real
+uncertainty becomes an open question or a spike. The steps are the plan; do
+not open a task board. Explore with `read`, `grep`, `find`, `ls`, `git` and
+`code_nav`, not the shell.
 
-The steps below (Step 0 through Step 3) are the plan; do not open a task
-list for them. `tasks` sits outside this skill's tool surface and any call
-to it is refused. `bash` is also outside this skill's tool surface;
-investigate with `read`, `grep`, `find`, `git`, and `code_nav` instead;
-reaching for `bash` to explore or verify is refused.
-
-## Step 0 — Ground
+## Step 0. Ground
 
 Read the intent (PRD path, brief, or the user's words). Read any reference
 docs passed alongside; if none were passed, ask whether any exist, since the
 context needed is usually already written down. To see what exists in the
-repo before reading it, use the `find` tool (e.g. pattern `**/*`) or `ls`,
-never `bash find`/`bash ls`; `bash` is refused outright (see Arguments).
+repository before reading it, use `find` or `ls`.
 
-## Step 1 — Greenfield or brownfield
+## Step 1. Greenfield or brownfield
 
 Infer from the input and workspace; genuinely unclear → ask. It changes the
 exploration:
@@ -102,10 +64,13 @@ exploration:
   plugs in, what it reuses, what it must not break. High-level read, not a
   file audit.
 
-## Step 2 — Explore, decision by decision
+## Step 2. Explore, decision by decision
 
-For each area, surface options, recommend with reasoning, ask, record the
-user's call. Skip what does not apply and say that you skipped it:
+For each area, surface options, recommend with reasoning, ask, and record the
+decision (in PanCode, record your own trade-off calls with `decide`, or pass
+`operator_words` verbatim when relaying a choice the user stated in chat, so
+later commits and receipts can cite it).
+Skip what does not apply and say that you skipped it:
 
 - **Approaches**: 2-3 genuinely different directions with trade-offs.
 - **Stack & libraries**: what and why (fit, maturity, familiarity), with
@@ -119,7 +84,7 @@ user's call. Skip what does not apply and say that you skipped it:
   When writing one, read references/spike-format.md.
   Reversible cheap calls: just decide and move on.
 
-## Step 3 — Write the decision doc
+## Step 3. Write the decision doc
 
 Only after the calls are made. There are exactly three valid locations, in
 order of default preference. Pick one, never a fourth:

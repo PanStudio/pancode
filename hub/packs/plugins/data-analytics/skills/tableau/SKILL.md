@@ -1,20 +1,8 @@
 ---
 name: tableau
 description: "Match Tableau in pandas (read_tableau_export.py, check_direction.py): exports, LODs, table calculations, Across vs Down, each difference traced. Not for base grain; use grain-check."
-triggers:
-  - translate tableau calculation to pandas
-  - fixed lod in pandas
-  - lod
-  - table calculation
-  - quick table calculation
-  - running total and percent of total in pandas
-  - table across
-  - table down
-  - compute using
-  - reconcile with tableau
-  - compare tableau and pandas
-  - tableau numbers do not match
-  - tableau export
+metadata:
+  pancode-triggers: "translate tableau calculation to pandas; fixed lod in pandas; lod; table calculation; quick table calculation; running total and percent of total in pandas; table across; table down; compute using; reconcile with tableau; compare tableau and pandas; tableau numbers do not match; tableau export"
 ---
 
 # Tableau calculations and reconciliation in pandas

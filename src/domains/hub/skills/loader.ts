@@ -39,6 +39,13 @@ import { installedSkillNames } from "./availability.js";
 import { normalizedSkillHash } from "./content-hash.js";
 import { getMarketplaceSkills } from "./marketplace.js";
 import { type McpServedSkill, type McpSkillSourceInput, servedMcpSkills } from "./mcp-source.js";
+import {
+	metadataField,
+	metadataWords,
+	skillDisablesModelInvocation,
+	skillMetadata,
+	skillTriggers,
+} from "./skill-metadata.js";
 
 const MAX_NAME_LENGTH = 64;
 const MAX_DESCRIPTION_LENGTH = 1024;
@@ -60,15 +67,6 @@ const MAX_SKILL_BYTES = 1024 * 1024;
  * is silently cut in half at runtime has no other way to find out.
  */
 const SKILL_ACTIVATION_BODY_CAP_BYTES = 50 * 1024;
-
-/** Frontmatter keys with first-class meaning; everything else lands in metadata. */
-const CORE_FRONTMATTER_KEYS = new Set([
-	"name",
-	"description",
-	"disable-model-invocation",
-	"allowed-tools",
-	"disallowed-tools",
-]);
 
 /**
  * Semantic origin of a skill root. Distinct from {@link ResourceScope}, which
@@ -109,7 +107,7 @@ export interface SkillMcpOrigin {
 	frontmatter: Record<string, unknown>;
 }
 
-/** Optional install provenance, captured from frontmatter when present. */
+/** Optional install provenance, captured from `pancode-` metadata when present. */
 export interface SkillProvenance {
 	installUrl?: string;
 	registryId?: string;
@@ -156,10 +154,12 @@ export interface Skill {
 	 * narrow its surface but never grant tools the host would not allow.
 	 */
 	allowedTools?: ReadonlyArray<string>;
-	/** Tools the skill workflow declares it must not use (`disallowed-tools`). */
+	/** Tools the skill workflow declares it must not use (`metadata.pancode-disallowed-tools`). */
 	disallowedTools?: ReadonlyArray<string>;
-	/** Optional frontmatter fields beyond name/description/disable-model-invocation. */
-	metadata: Record<string, unknown>;
+	/** The frontmatter's `metadata` map; PanCode's own fields are its `pancode-` keys. */
+	metadata: Record<string, string>;
+	/** Phrases from `metadata.pancode-triggers` the operator's words are matched against; absent when none. */
+	triggers?: string[];
 	/** Per-skill diagnostics (also aggregated into the list). */
 	diagnostics: ResourceDiagnostic[];
 	/** Install provenance when the frontmatter records it. */
@@ -446,17 +446,13 @@ function splitSkillFrontmatter(
 	return split;
 }
 
-function booleanField(frontmatter: Record<string, unknown>, key: string): boolean {
-	return frontmatter[key] === true;
-}
-
 /**
  * Parse a frontmatter tool list. Two spellings are the same declaration and
- * both appear in the roots PanCode discovers: a YAML sequence, which every skill
- * PanCode ships uses, and one comma-separated scalar, which is what the
- * compatibility roots under `.claude` and `.agents` carry. Reading only the
- * sequence dropped the scalar form silently, so a skill that asked to be
- * confined to four tools ran with the whole surface and no word about it.
+ * both appear in the roots PanCode discovers: one space- or comma-separated
+ * scalar, which the Agent Skills specification and every skill PanCode ships
+ * use, and a YAML sequence, which Claude Code skills may carry. Reading only
+ * one form dropped the other silently, so a skill that asked to be confined to
+ * four tools ran with the whole surface and no word about it.
  */
 function rawToolListField(frontmatter: Record<string, unknown>, key: string): string[] | undefined {
 	const raw = frontmatter[key];
@@ -672,38 +668,18 @@ function validateDescription(description: string | null): string[] {
 	return [];
 }
 
-function extractMetadata(frontmatter: Record<string, unknown>): Record<string, unknown> {
-	const metadata: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(frontmatter)) {
-		if (CORE_FRONTMATTER_KEYS.has(key)) continue;
-		metadata[key] = value;
-	}
-	return metadata;
-}
-
-function extractProvenance(frontmatter: Record<string, unknown>): SkillProvenance | undefined {
-	// Provenance lives nested under the reserved `pancode:` block.
-	const pancodeRaw = frontmatter.pancode;
-	if (pancodeRaw === null || typeof pancodeRaw !== "object" || Array.isArray(pancodeRaw)) return undefined;
-	const pancode = pancodeRaw as Record<string, unknown>;
-	const field = (...keys: string[]): string | null => {
-		for (const key of keys) {
-			const nested = stringField(pancode, key);
-			if (nested !== null) return nested;
-		}
-		return null;
-	};
-	const installUrl = field("source-url", "sourceUrl", "install-url");
-	const registryId = field("registry-id", "registryId");
-	const registryUrl = field("registry-url", "registryUrl");
-	const installedAt = field("installed-at", "installedAt");
-	const updatedAt = field("updated-at", "updatedAt");
-	const installedHash = field("installed-hash", "installedHash");
+function extractProvenance(metadata: Readonly<Record<string, string>>): SkillProvenance | undefined {
+	const field = (key: string): string | undefined => metadataField(metadata, `pancode-${key}`);
+	const installUrl = field("source-url");
+	const registryId = field("registry-id");
+	const registryUrl = field("registry-url");
+	const installedAt = field("installed-at");
+	const updatedAt = field("updated-at");
+	const installedHash = field("installed-hash");
 	const auditRaw = field("audit");
 	const audit =
 		auditRaw === "pass" || auditRaw === "warn" || auditRaw === "fail" || auditRaw === "unknown" ? auditRaw : undefined;
-	const installedByRaw = field("installed-by", "installedBy");
-	const installedBy = installedByRaw === "worker" ? installedByRaw : undefined;
+	const installedBy = field("installed-by") === "worker" ? "worker" : undefined;
 	if (
 		!installUrl &&
 		!registryId &&
@@ -918,11 +894,13 @@ function loadSkillFile(
 		...(root.origin ? { source: root.origin } : {}),
 		...(root.owner ? { owner: root.owner } : {}),
 	};
-	const provenance = extractProvenance(parsed.frontmatter);
+	const metadata = skillMetadata(parsed.frontmatter);
+	const triggers = skillTriggers(metadata);
+	const provenance = extractProvenance(metadata);
 	const allowedTools = root.foreign
 		? importedToolSurface(parsed.frontmatter, `skill ${name}`, filePath, diagnostics)
 		: declaredToolSurface(parsed.frontmatter, "allowed-tools", filePath, diagnostics);
-	const disallowedTools = declaredToolSurface(parsed.frontmatter, "disallowed-tools", filePath, diagnostics);
+	const disallowedTools = declaredToolSurface(metadata, "pancode-disallowed-tools", filePath, diagnostics);
 	let content: string;
 	try {
 		content = resolvePackReferences(parsed.body.trim(), root);
@@ -937,7 +915,7 @@ function loadSkillFile(
 		baseDir,
 		content,
 		sourceInfo,
-		disableModelInvocation: booleanField(parsed.frontmatter, "disable-model-invocation"),
+		disableModelInvocation: skillDisablesModelInvocation(parsed.frontmatter),
 		...(allowedTools ? { allowedTools } : {}),
 		...(disallowedTools ? { disallowedTools } : {}),
 		source: root.source ?? "pancode",
@@ -947,7 +925,8 @@ function loadSkillFile(
 		pathSubject,
 		trusted: root.trusted ?? true,
 		precedence: root.precedence ?? defaultPrecedenceForScope(scope),
-		metadata: extractMetadata(parsed.frontmatter),
+		metadata,
+		...(triggers.length > 0 ? { triggers } : {}),
 		diagnostics,
 		...(provenance ? { provenance } : {}),
 	};
@@ -1194,15 +1173,13 @@ function resolveSkillCollisions(candidates: ReadonlyArray<SkillCandidate>): {
 	return { winners, diagnostics };
 }
 
-/** Warn on typed `requires: [skill:name, ...]` entries that resolve to no loaded skill. */
+/** Warn on `pancode-requires` `skill:<name>` entries that resolve to no loaded skill. */
 function requiresDiagnostics(winners: ReadonlyArray<Skill>): ResourceDiagnostic[] {
 	const names = new Set(winners.map((skill) => skill.name));
 	const out: ResourceDiagnostic[] = [];
 	for (const skill of winners) {
-		const requires = skill.metadata.requires;
-		if (!Array.isArray(requires)) continue;
-		for (const entry of requires) {
-			if (typeof entry !== "string" || !entry.startsWith("skill:")) continue;
+		for (const entry of metadataWords(skill.metadata, "pancode-requires")) {
+			if (!entry.startsWith("skill:")) continue;
 			const dep = entry.slice("skill:".length).trim();
 			if (dep.length === 0 || names.has(dep)) continue;
 			out.push({
@@ -1260,7 +1237,7 @@ export function mcpSkillToolSurface(
 ): { allowedTools?: ToolName[]; disallowedTools?: ToolName[]; diagnostics: ResourceDiagnostic[] } {
 	const diagnostics: ResourceDiagnostic[] = [];
 	const allowedTools = importedToolSurface(frontmatter, `skill ${name}`, uri, diagnostics);
-	const disallowedTools = declaredToolSurface(frontmatter, "disallowed-tools", uri, diagnostics);
+	const disallowedTools = declaredToolSurface(skillMetadata(frontmatter), "pancode-disallowed-tools", uri, diagnostics);
 	return {
 		...(allowedTools ? { allowedTools } : {}),
 		...(disallowedTools ? { disallowedTools } : {}),
@@ -1313,6 +1290,8 @@ function mcpSkills(
 		const scope: ResourceScope =
 			entry.serverScope === "user" ? "user" : entry.serverScope === "project" ? "project" : "package";
 		const approval = entry.approval;
+		const metadata = skillMetadata(recorded.frontmatter);
+		const triggers = skillTriggers(metadata);
 		return {
 			name,
 			description: recorded.description,
@@ -1320,7 +1299,7 @@ function mcpSkills(
 			baseDir: recorded.uri.slice(0, -"/SKILL.md".length),
 			content: "",
 			sourceInfo: { path: recorded.uri, scope, source: `mcp:${entry.serverId}` },
-			disableModelInvocation: booleanField(recorded.frontmatter, "disable-model-invocation"),
+			disableModelInvocation: skillDisablesModelInvocation(recorded.frontmatter),
 			// A skill's tool surface binds only once the operator approved this exact manifest.
 			...(allowedTools && approval.status === "approved" ? { allowedTools } : {}),
 			...(disallowedTools ? { disallowedTools } : {}),
@@ -1331,7 +1310,8 @@ function mcpSkills(
 			pathSubject: recorded.skillPath,
 			trusted: true,
 			precedence: defaultPrecedenceForScope(scope),
-			metadata: extractMetadata(recorded.frontmatter),
+			metadata,
+			...(triggers.length > 0 ? { triggers } : {}),
 			diagnostics: skillDiagnostics,
 			mcp: {
 				serverId: entry.serverId,

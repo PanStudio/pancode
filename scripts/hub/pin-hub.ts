@@ -297,7 +297,7 @@ for (const row of localEntries) {
 	const previous = released?.rows.get(`${row.kind}:${row.name}`);
 	if (previous && previous.version === row.version && previous.sha256 !== row.sha256)
 		versionErrors.push(
-			`${row.kind}:${row.name} changed since ${released?.tag} but still declares ${row.version}; bump the version in its manifest and SKILL.md`,
+			`${row.kind}:${row.name} changed since ${released?.tag} but still declares ${row.version}; bump the version in its manifest`,
 		);
 }
 if (versionErrors.length > 0) {

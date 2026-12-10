@@ -1,0 +1,23 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "socratic-tutor",
+	"version": "0.1.0",
+	"description": "Tutors a person through this codebase to working mastery by questions, one per turn: builds a subskill map from the repository's areas, places the learner with a short diagnostic, checks exercises by running real code in a scratch directory, and raises a level only on two independent checks including one unprompted recall. Interactive only: it needs a live learner, so never start it headless. Not for a one-off explanation; answer it. Not for a written repository overview; use map-codebase.",
+	"license": "LicenseRef-PanCode-1.0",
+	"extensions": {
+		"dev.pancode": {
+			"manifestVersion": 1,
+			"kind": "skill",
+			"resources": {
+				"skills": "."
+			},
+			"components": [
+				{
+					"kind": "skill",
+					"id": "socratic-tutor",
+					"path": "SKILL.md"
+				}
+			]
+		}
+	}
+}

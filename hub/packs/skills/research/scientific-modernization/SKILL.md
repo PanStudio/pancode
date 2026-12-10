@@ -1,30 +1,14 @@
 ---
 name: scientific-modernization
 description: Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle, settling compatibility and upstream stewardship before calling it complete. Not for an isolated benchmark; use experiment-protocol. Not for diagnosing wrong results; use scientific-debugging. Not for open decision research outside a software migration; use deep-research.
-triggers:
-  - modernize this scientific code
-  - rewrite this scientific software in Rust
-  - port this solver to GPU
-  - migrate the scientific build system
-  - create a maintained fork
-  - preserve scientific parity
-version: 0.4.7
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - write
-  - grep
-  - ls
-  - find
-  - git
-  - context
-  - code_nav
-  - bash
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/scientific-modernization
-  audit: pass
-  model-size: large
+allowed-tools: read write grep ls find git context code_nav bash
+metadata:
+  pancode-triggers: "modernize this scientific code; rewrite this scientific software in Rust; port this solver to GPU; migrate the scientific build system; create a maintained fork; preserve scientific parity"
+  pancode-model-size: "large"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/scientific-modernization"
+  pancode-audit: "pass"
 ---
 
 # Scientific Modernization
@@ -34,30 +18,19 @@ translation. Faster code, a clean build, and passing self-authored unit tests
 do not establish scientific equivalence. Work the stages below in order; each
 has an explicit exit condition.
 
-## Arguments
-
 ```text
 /skill scientific-modernization <what to modernize, port, rewrite, or replace, and why>
 ```
 
-There is no operator in a headless run without an `--answers` file: `ask_user` is not registered, so
-any call is refused as an unregistered tool rather than answered. Stage 1's "the user has seen them" exit condition means,
-headlessly: state the four bullets in your reply and proceed, never stall
-waiting for acknowledgment. Every other stage gate below works the same way:
-state the decision and its reasoning, then continue.
+With no operator, every stage gate works the same way: state the decision and
+its reasoning in the reply and continue; Stage 1's "the user has seen them"
+means the four bullets are in your reply. The stages are the plan; do not open
+a task board. Keep each shell call one plain command: `$(...)` and backticks
+can need approval, which ends a headless run.
 
-The six stages are the plan; do not open a task list for them. `tasks` sits
-outside this skill's tool surface and any call to it is refused.
-
-Shell rules for every `bash` call: one command per call, plain and direct.
-Never use `$(...)` or backticks; they trigger an approval gate that ends a
-headless run.
-
-This is a long, multi-stage process on a small model or a time-boxed run. If
-you are approaching your tool-call or time budget before reaching Stage 6,
-stop at the current stage, state exactly which stage you reached and why you
-stopped, and report the work as an incomplete prototype; never fabricate
-completion of stages you did not actually reach.
+Near your tool or time budget before Stage 6, stop at the current stage, say
+which stage you reached and why you stopped, and report an incomplete
+prototype. Never claim a stage you did not reach.
 
 ## Stage 1: Decide whether this work should exist
 

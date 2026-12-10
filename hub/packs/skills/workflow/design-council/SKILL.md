@@ -1,32 +1,15 @@
 ---
 name: design-council
 description: Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly.
-triggers:
-  - convene a design council
-  - debate this design
-  - get multiple expert perspectives
-  - weigh the architecture options
-  - what would experts say
-version: 0.6.7
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - dispatch
-  - read
-  - grep
-  - find
-  - ls
-  - context
-  - code_nav
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/design-council
-  audit: pass
-  model-size: large
-  agents:
-    - scout
-    - researcher
-    - provenance
+allowed-tools: dispatch read grep find ls context code_nav ask_user
+metadata:
+  pancode-triggers: "convene a design council; debate this design; get multiple expert perspectives; weigh the architecture options; what would experts say"
+  pancode-model-size: "large"
+  pancode-agents: "scout researcher provenance oracle"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/design-council"
+  pancode-audit: "pass"
 ---
 
 # Design Council
@@ -35,48 +18,29 @@ Run a bounded multi-perspective debate on a real design decision. The council
 surfaces the crux of a disagreement before code commits to one side. It is not
 a ritual: if experts would agree, do not convene it.
 
-## Arguments
+```text
+/skill design-council <the decision, its options, and paths to read>
+```
 
-**Headless is the enforced default, not a suggestion.** `ask_user` is not
-registered in a headless run without an `--answers` file, so the single question Step 1 asks is refused as
-an unregistered tool rather than answered. Treat that refusal (or skip the
-call and reason from this paragraph directly; one is not more valid than the
-other) as the fixed answer **quick mode: exactly three perspectives, exactly
-one round (Positions) plus synthesis.** Do not compose four or five
-perspectives headlessly and do not run a Responses or Convergence round
-headlessly, no matter how contested the topic looks. This is the one rule the
-skill's own prior smoke history says a model will not reliably self-infer from
-prose alone, so treat the number 3 and the number 1 as hard, not as defaults
-to raise if the topic seems to deserve more.
+**No operator means quick mode, exactly.** In a headless run (in PanCode, no
+`ask_user`), Step 1's question gets no answer: run three perspectives and one
+round (Positions) plus synthesis. Not four or five perspectives, no Responses
+or Convergence round, however contested the topic looks. Earlier runs show a
+model will not infer this from prose, so treat 3 and 1 as hard.
 
-**Dispatch call shape.** Compose the round's perspectives, then make exactly
-one `dispatch` call with all of them in `tasks` and `mode="parallel"`. If
-that call comes back admission-denied for endpoint or connection capacity, retry
-the identical `tasks` batch in one dispatch call with `mode="sequential"`
-instead; the tool runs them one after another itself. Never split a round
-into several separate one-task `dispatch` calls made one at a time waiting on
-each result before deciding the next. Do not call `dispatch(list:true)` to
-probe capacity first.
+**One dispatch per round.** Put all of a round's perspectives in one
+`dispatch` call with `tasks` and `mode="parallel"`. If admission denies it for
+endpoint or connection capacity, retry the same batch once with
+`mode="sequential"`. Never split a round into one-task calls, and never probe
+capacity with `dispatch(list:true)` first. Declare scope as
+`intent: {read_roots: [...], relevant_paths: [...]}` with repository-relative
+paths; an absolute path in task or briefing text is refused. The call's own
+result carries every worker's answer, so do not re-read receipts from disk.
 
-Declare `intent: {read_roots: [...], relevant_paths: [...]}` with paths
-relative to the repo root on every dispatch call instead of pasting an
-absolute path into `task`/`briefing` prose (a config value, a mount point).
-An absolute path token in briefing/task text with no declared `intent` is
-rejected as `legacy_scope_path_absolute`.
+The steps are the plan; do not open a task board. This skill never writes:
+the synthesis is the reply.
 
-A dispatch call's own synchronous result already carries every worker's
-output. Do not follow it with a `bash`/`read` pass over the receipt file on
-disk to re-read what you already have. The steps below are the plan; do not
-open a `tasks` list for them. This skill's tool surface is exactly
-`dispatch`, `read`, `grep`, `find`, `ls`, `context`, `code_nav`, and
-`ask_user` (`context` and `ask_user` are always available regardless).
-`tasks` and `bash` both sit outside it and any call to either is refused.
-Locate files with `find`/`ls`, not `bash find`/`bash ls`; inspect a receipt
-with `read`, not `bash cat`. This skill never writes: `write` and `artifact`
-are not on its surface, so the synthesis in Step 4 is chat output, never a
-file.
-
-## Step 0 — Check the question is contested
+## Step 0. Check the question is contested
 
 Before composing anyone, ask: would credible experts actually disagree on the
 answer? If every perspective you can imagine picks the same option and differs
@@ -84,13 +48,13 @@ only in caveats, stop here and do not dispatch anything. Say the council is not
 needed, give the consensus answer with the caveats attached, and end. Do not
 dispatch a round "just to confirm" a consensus call you already reached.
 
-## Step 1 — Compose perspectives
+## Step 1. Compose perspectives
 
 Derive perspectives from the topic itself, never from a generic role menu.
 On a genuinely contested topic, call `ask_user` once with `mode:
 "single_question"` asking whether this should be a quick pass (three
 perspectives, one round) or the full debate (up to five perspectives, up to
-three rounds). See Arguments for what a headless run does with that call.
+three rounds). With no operator, the answer is quick mode (above).
 In a live session where the user answers, honor the requested depth. Compose
 three perspectives by default; go to four or five only in that live full-
 debate case, and only when the decision genuinely has that many independent
@@ -102,7 +66,7 @@ Each perspective gets:
 - the expertise it argues from;
 - the specific thing it must attack in the other positions.
 
-## Step 2 — Dispatch each perspective as a read-only worker
+## Step 2. Dispatch each perspective as a read-only worker
 
 The recipe fixes capability; your task prompt supplies the persona. Pick per
 perspective from the read-only recipes in the live catalog:
@@ -110,15 +74,22 @@ perspective from the read-only recipes in the live catalog:
 - `scout`: stance grounded in this repository's code.
 - `researcher`: stance leaning on external docs, standards, or papers.
 - `provenance`: stance arguing from runtime evidence and receipts.
+- `oracle`: the strongest challenge to the leading option, held against
+  earlier decisions. It runs on the larger `critical` model slot while the
+  others run on the cheaper `harness` slot, so give it the stance that needs
+  the most judgment.
 
-See Arguments for the exact call shape (one batched `tasks` call, the
-`mode="sequential"` capacity fallback, `intent` for scope, no literal shell
-syntax). Rounds are sequential; a round's own perspectives are the one
+These stances are personas on one model route each. When the operator wants
+different models answering the same question instead, PanCode's own
+`dispatch` with `mode="council"` and a configured roster does that.
+
+Make the call as above (one batched `tasks` call, the `mode="sequential"`
+capacity fallback, `intent` for scope, no literal shell syntax). Rounds are sequential; a round's own perspectives are the one
 dispatch call. Each task prompt carries the persona block, the decision
 context, and the full transcript so far. Workers never edit files; the
 debate is analysis only.
 
-## Step 3 — Run the rounds
+## Step 3. Run the rounds
 
 1. **Positions.** Each perspective states its position, its strongest
    argument, and what evidence would change its mind.
@@ -133,7 +104,7 @@ plus synthesis. No responses round, no convergence round.
 
 In full-debate mode, after round 1, read references/early-termination.md.
 
-## Step 4 — Synthesize
+## Step 4. Synthesize
 
 After the last round, you (the orchestrator) write the synthesis. When writing
 it, read references/synthesis-format.md for its shape.

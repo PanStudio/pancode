@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Resolve the target path for a handoff document and ensure its directory exists.
-# Writes nothing but the directory; prints the path for the caller to write to.
+# Print the target path for a handoff document: <repo-root>/.pancode/handoffs/handoff-<date>[-<slug>].md.
+# Writes nothing. PanCode seeds task memory only from that directory, so the path is fixed.
 #
 #   new-handoff.sh [slug]
-#
-# Honors PANCODE_HANDOFF_DIR; defaults to <repo-root>/.pancode/handoffs.
-# The default .gitignore policy ignores this machine-local context directory.
 set -euo pipefail
 
 slug="${1:-}"
@@ -13,9 +10,7 @@ date_str="$(date +%F)"
 
 # Prefer the git repo root; fall back to the current directory.
 if root="$(git rev-parse --show-toplevel 2>/dev/null)"; then :; else root="$PWD"; fi
-
-dir="${PANCODE_HANDOFF_DIR:-$root/.pancode/handoffs}"
-mkdir -p "$dir"
+dir="$root/.pancode/handoffs"
 
 if [ -n "$slug" ]; then
 	# Normalize the slug: lowercase, non-alphanumerics to hyphens, trim.

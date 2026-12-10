@@ -27,6 +27,7 @@ import {
 	checkSettingsInventory,
 	checkStateRootInventory,
 } from "../hygiene/docs-and-inventories.js";
+import { checkHubSpec } from "../hygiene/hub-spec.js";
 import { checkPackaging } from "../hygiene/packaging.js";
 import {
 	checkCiScripts,
@@ -44,6 +45,7 @@ import {
 const checks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["boundaries", checkBoundaries],
 	["hub-pin", checkHubPin],
+	["hub-spec", checkHubSpec],
 	["third-party-notices", checkThirdPartyNotices],
 	["license-headers", checkLicenseHeaders],
 	["runtime-registration", checkRuntimeRegistration],

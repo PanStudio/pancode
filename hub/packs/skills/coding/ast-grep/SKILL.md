@@ -1,28 +1,15 @@
 ---
 name: ast-grep
 description: "Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find."
-triggers:
-  - structural code search
-  - ast-grep rule
-  - find calls with this argument shape
-  - find code inside a function
-  - grep returns too much noise
-version: 0.3.5
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - bash
-  - read
-  - write
-  - edit
-  - grep
-  - ls
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/ast-grep
-  audit: pass
-  model-size: any
-  agents:
-    - main
+allowed-tools: bash read write edit grep ls
+metadata:
+  pancode-triggers: "structural code search; ast-grep rule; find calls with this argument shape; find code inside a function; grep returns too much noise"
+  pancode-model-size: "any"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/ast-grep"
+  pancode-audit: "pass"
 ---
 
 # ast-grep Structural Search
@@ -46,7 +33,7 @@ gate that ends a headless run. Always pass rules through a file, never
 through `--inline-rules`, because `$VAR` metavariables inside shell quotes
 produce quoting errors that look exactly like non-matches.
 
-## Step 0 — Check the binary
+## Step 0. Check the binary
 
 ```bash
 ast-grep --version
@@ -60,33 +47,27 @@ The operator can install ast-grep separately before rerunning this skill.
 For binary details, read references/binary-check.md. Use the verified binary
 name in every later command.
 
-## Step 1 — Pin down the question
+## Step 1. Pin down the question
 
 Before writing any rule, write in your reply: the target language; the
 structure to match; what must be included and excluded. If the request is
 ambiguous on any of these, ask one clarifying question. When running
 headlessly, state your reading of the ambiguity and proceed.
 
-## Step 2 — Write a minimal example
+## Step 2. Write a minimal example
 
-Create a scratch directory inside the workspace and write the smallest
-code snippet that MUST match and, when exclusions matter, one that must
-NOT match:
+Run `mktemp -d` as its own `bash` call and use the printed absolute path,
+`<scratch>` below, literally in every later call. In PanCode it lands under
+`$TMPDIR`, a scratch root that contained commands and the `write` tool use
+without asking; a contained shell keeps the project's `.pancode/` read-only,
+so never put fixtures there. Write the smallest snippet that MUST match to
+`<scratch>/positive.<ext>` and, when exclusions matter, one that must NOT
+match to `<scratch>/negative.<ext>`, with the `write` tool. That pair is the
+rule's whole test fixture.
 
-```bash
-mkdir -p .pancode/scratch/ast-grep
-```
+## Step 3. Write the rule, simplest first
 
-Then write `.pancode/scratch/ast-grep/positive.<ext>` and
-`.pancode/scratch/ast-grep/negative.<ext>` with the `write` tool. These
-are the rule's test fixture: one file that must match, one that must not,
-nothing more. Never write under `/tmp`, not even by shell redirection; a
-write outside the workspace needs an approval a headless run cannot give,
-and the call is refused.
-
-## Step 3 — Write the rule, simplest first
-
-Write `.pancode/scratch/ast-grep/rule.yml` with the `write` tool.
+Write `<scratch>/rule.yml` with the `write` tool.
 Escalate only when the simpler form fails:
 
 1. `pattern` alone for direct shapes: `console.log($ARG)`.
@@ -107,29 +88,28 @@ Full syntax (atomic, relational, composite rules, metavariables, `constraints`,
 `utils`): read `references/rule_reference.md` when the rule needs more than
 the three forms above.
 
-## Step 4 — Test against the example
+## Step 4. Test against the example
 
 ```bash
-ast-grep scan --rule .pancode/scratch/ast-grep/rule.yml .pancode/scratch/ast-grep
+ast-grep scan --rule <scratch>/rule.yml <scratch>
 ```
 
 The rule must match the positive example and miss the negative one before
 you scan anything real. When it passes, go to Step 5. When it does not, read
 references/debugging.md and work its order, then test again.
 
-## Step 5 — Scan the codebase
+## Step 5. Scan the codebase
 
 When the rule is a simple one-node pattern, read references/rule-examples.md.
 
 Rule-based scans:
 
 ```bash
-ast-grep scan --rule .pancode/scratch/ast-grep/rule.yml src
+ast-grep scan --rule <scratch>/rule.yml src
 ```
 
-Scan the requested path, not `.`, so your own fixture under
-`.pancode/scratch` does not show up as a match; if it does, drop those
-lines from the report. Add `--json` only when the output feeds further
+Scan the requested path. The fixture lives outside the workspace, so it
+never shows up as a match. Add `--json` only when the output feeds further
 processing.
 
 Before reporting, read references/red-flags.md and check the run against it.
@@ -140,8 +120,8 @@ called out. Delete the scratch files last, naming each file. `rm -r` and
 `rm -f` are hard-blocked by the safety net, so:
 
 ```bash
-rm .pancode/scratch/ast-grep/positive.js .pancode/scratch/ast-grep/negative.js .pancode/scratch/ast-grep/rule.yml
+rm <scratch>/positive.js <scratch>/negative.js <scratch>/rule.yml
 ```
 ```bash
-rmdir .pancode/scratch/ast-grep
+rmdir <scratch>
 ```

@@ -1,15 +1,15 @@
-# Handoff Template
+# Handoff template
 
 ```markdown
 # Handoff [YYYY-MM-DD]: [focus]
 
 ## Context
-- **Project**: [name / repo] · branch `[branch]`
+- **Project**: [name or repo], branch `[branch]`
 - **Session focus**: [what this session worked on]
-- **Next session focus**: [user hint, or "TBD"]
+- **Next session focus**: [the focus, or "TBD"]
 
 ## Goals
-- [Overall objective]
+- [Overall objective; in PanCode, the thread goal]
 
 ## Work completed
 - [Done]: [path or commit]
@@ -17,13 +17,16 @@
 ## Work in progress
 - [WIP]: pick up at [file:line or task]
 
-## Decisions & rationale
+## To collect
+- [run id, task id or session id]: [what it is, its last known state]
+
+## Decisions and rationale
 - [Decision]: because [reason]
 
-## Blockers & open questions
+## Blockers and open questions
 - [Needs human input]
 
-## Errors & gotchas
+## Errors and gotchas
 - [Notable failure and what was tried]
 
 ## Suggested skills
@@ -33,3 +36,5 @@
 ## References
 - [path or URL]: [one line]
 ```
+
+Omit "To collect" when nothing is in flight.

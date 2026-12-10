@@ -1,29 +1,14 @@
 ---
 name: scientific-debugging
 description: Diagnoses stalled or cross-system failures and wrong, NaN, nondeterministic, or unexpectedly slow scientific results through falsifiable hypotheses across distinct fault classes, with evidence-cited verdicts before any fix. Not for designing benchmarks or pre-registered experiments; use experiment-protocol. Not for open decision research without a failing result; use deep-research. Not for writing a postmortem or report from settled findings; use report-writing.
-triggers:
-  - wrong scientific results
-  - nondeterministic HPC code
-  - unexplained performance regression
-  - diagnose NaNs
-  - debug with falsifiable hypotheses
-  - scientific root cause
-version: 0.3.6
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - find
-  - git
-  - context
-  - code_nav
-  - bash
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/scientific-debugging
-  audit: pass
-  model-size: any
+allowed-tools: read grep ls find git context code_nav bash write edit dispatch
+metadata:
+  pancode-triggers: "wrong scientific results; nondeterministic HPC code; unexplained performance regression; diagnose NaNs; debug with falsifiable hypotheses; scientific root cause"
+  pancode-model-size: "any"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/scientific-debugging"
+  pancode-audit: "pass"
 ---
 
 # Scientific Debugging
@@ -36,28 +21,15 @@ Anti-trigger: fix typos, missing imports, or self-explanatory errors directly.
 The loop below is for failures that survived the first obvious fix. Use
 deep-research when nothing failed, and report-writing for the postmortem.
 
-## Arguments
-
 ```text
 /skill scientific-debugging <failure description>
 ```
 
-Everything after the skill name is the failure report: the observed wrong
-behavior and whatever has already been tried. There is no operator in a
-headless run without an `--answers` file: `ask_user` is not registered, so any call is refused as an
-unregistered tool rather than answered. If the goal,
-a fault-class split, or a ranking call is ambiguous, state your best reading
-in Step 1 or Step 3 and proceed; never stall a step waiting for confirmation.
-
-The Loop below is the plan; do not open a task list for it. `tasks` sits
-outside this skill's tool surface and any call to it is refused.
-
-Shell rules for every `bash` call: one command per call, plain and direct.
-Never use `$(...)` or backticks; they trigger an approval gate that ends a
-headless run. This skill has no `write`/`edit` tool. The structured-
-investigation file in the Tiers section below is written with a `bash`
-heredoc (`cat > file <<'EOF' ... EOF`), never through an edit tool that
-isn't in this skill's surface.
+The text is the failure report: the observed wrong behavior and what has been
+tried. With no operator, state your best reading of an ambiguous goal,
+fault-class split or ranking in Step 1 or Step 3 and proceed. The loop is the
+plan; do not open a task board. Keep each shell call one plain command:
+`$(...)` and backticks can need approval, which ends a headless run.
 
 ## The Loop
 
@@ -71,7 +43,10 @@ isn't in this skill's surface.
 3. **Rank.** Order by test cost times prior likelihood. Run the cheapest
    decisive test first, not the most interesting one.
 4. **Test.** One variable per test. Preserve the raw failing output somewhere
-   untouched before you change anything.
+   untouched before you change anything. In PanCode, independent tests can run
+   at once: one `dispatch` with `mode="parallel"`, a read-only `debugger` task
+   per hypothesis whose falsification command sits on its own
+   `check: <command>` line, which the debugger runs as a gate and reports.
 5. **Verdict.** Record CONFIRMED, REFUTED, or INCONCLUSIVE per hypothesis, each
    citing the command and output that decided it. A verdict without a citable
    observation is a guess.
@@ -100,11 +75,10 @@ time-boxed at fifteen minutes of investigation. If the box expires without a
 CONFIRMED verdict, escalate. Say that you are escalating; do not silently keep
 poking.
 
-**Structured investigation**: write an investigation file (for example
-`INVESTIGATION.md` or `.pancode/investigation-<slug>.md` via bash heredoc since
-this skill does not edit code) containing the goal, baseline measurements of
-the failing behavior, and one experiment per hypothesis with its verdict
-condition committed *before* the experiment runs. Update verdicts as evidence
+**Structured investigation**: write an investigation file
+(`INVESTIGATION.md`, or a path the user names) containing the goal, baseline
+measurements of the failing behavior, and one experiment per hypothesis with
+its verdict condition committed *before* the experiment runs. Update verdicts as evidence
 arrives. The file is the state; the conversation is commentary.
 
 ## Evidence Rule

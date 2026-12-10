@@ -5,11 +5,12 @@
  *
  * `hub/packs/skills/registry.yaml` (regenerated with `pnpm run hub:skill:pin`) pins the
  * provenance-stripped sha256 of every marketplace skill's SKILL.md. At
- * activation time, a skill carrying marketplace provenance (`registry-id`
- * frontmatter) is compared against the pinned entry on the same normalized
- * hash, so install-lifecycle stamps (`installed-at`, `installed-hash`, ...)
- * never read as drift while any content or registry-identity edit does. A
- * mismatch means the installed content drifted from its audited form. Drift
+ * activation time, a skill carrying marketplace provenance
+ * (`metadata.pancode-registry-id`) is compared against the pinned entry on the
+ * same normalized hash, so install-lifecycle stamps (`pancode-installed-at`,
+ * `pancode-installed-hash`, ...) never read as drift while any content or
+ * registry-identity edit does. A mismatch means the installed content drifted
+ * from its audited form. Drift
  * never blocks; skills still pass through the normal tool safety gates. No
  * network, no remote registry, no signing; this is hash comparison against a
  * local manifest.
@@ -90,7 +91,7 @@ interface SkillDriftReport {
  * Two independent authorities, tried in that order because they answer
  * different questions. The pinned manifest says what the audited catalog
  * entry's content is, so it wins wherever it has an entry. The skill's own
- * `installed-hash` frontmatter says what this machine wrote at install time,
+ * `pancode-installed-hash` metadata says what this machine wrote at install time,
  * which is the only evidence available for a skill installed straight from a
  * URL, and it catches the case the manifest cannot see at all: content edited
  * on disk after installation.

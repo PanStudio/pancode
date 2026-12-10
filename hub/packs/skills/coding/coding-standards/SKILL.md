@@ -1,32 +1,16 @@
 ---
 name: coding-standards
 description: Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards.
-triggers:
-  - TypeScript coding standards
-  - errors as values
-  - parse don't validate
-  - illegal states unrepresentable
-  - functional core imperative shell
-version: 0.4.5
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - code_nav
-  - bash
-  - write
-  - edit
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/coding-standards
-  audit: pass
-  model-size: any
-  provisional: true
-  agents:
-    - main
-    - coder
+allowed-tools: read grep find ls code_nav bash write edit
+metadata:
+  pancode-triggers: "TypeScript coding standards; errors as values; parse don't validate; illegal states unrepresentable; functional core imperative shell"
+  pancode-model-size: "any"
+  pancode-agents: "main coder"
+  pancode-provisional: "true"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/coding-standards"
+  pancode-audit: "pass"
 ---
 
 # Coding Standards (TypeScript, correct-by-construction)
@@ -70,10 +54,10 @@ union, so it never narrows the tools the task in flight needs.
    backticks in the command.
 4. If you want runtime evidence beyond the typecheck, prefer a single
    `node -e` (or the project's runtime) call. If you must write a smoke
-   script, put it under `.pancode/scratch/` and remove it with plain
-   `rm <file>`; `rm -f`, `rm -r`, `find -delete`, and moving files to
-   `/tmp` are all refused by the safety net in a headless run, and every
-   refused attempt is a wasted turn.
+   script, put it in a directory from `mktemp -d` (in PanCode, a scratch
+   root; a contained shell keeps `.pancode/` read-only) and remove it with
+   plain `rm <file>`; `rm -f`, `rm -r` and `find -delete` are refused by the
+   safety net in a headless run, and every refused attempt is a wasted turn.
 5. Finish with a short audit of the diff against the checklist: each rule
    either satisfied, or deliberately not, with the reason. `git status`
    must show only the files the task asked for.

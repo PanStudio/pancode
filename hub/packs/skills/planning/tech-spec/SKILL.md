@@ -1,35 +1,18 @@
 ---
 name: tech-spec
 description: "Writes a typed call-stack architecture handoff: code-shaped contracts plus execution flows, implementation-ready for another engineer. User-invoked only. Not for weighing approaches or deciding the design; use architecture first."
-triggers:
-  - write a tech spec
-  - typed call-stack handoff
-  - code-shaped contracts
-  - implementation-ready technical specification
-  - specify execution flows
-version: 0.3.6
 license: LicenseRef-PanCode-1.0
 disable-model-invocation: true
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - git
-  - context
-  - code_nav
-  - write
-  - ask_user
-requires:
-  - skill:tdd
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/tech-spec
-  audit: pass
-  model-size: large
-  provisional: true
-  agents:
-    - main
+allowed-tools: read grep find ls git context code_nav write ask_user
+metadata:
+  pancode-triggers: "write a tech spec; typed call-stack handoff; code-shaped contracts; implementation-ready technical specification; specify execution flows"
+  pancode-requires: "skill:tdd"
+  pancode-model-size: "large"
+  pancode-agents: "main"
+  pancode-provisional: "true"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/tech-spec"
+  pancode-audit: "pass"
 ---
 
 # Tech Spec
@@ -39,45 +22,24 @@ TypeScript pseudocode plus end-to-end execution flows. Prose explains why;
 types and call stacks define what changes. Design only: never implement,
 and save a file only when the user asks; otherwise return the spec inline.
 
-## Arguments
-
 ```text
 /skill tech-spec <the change, in a few sentences, or a path to read first>
 ```
 
-- The text is the design problem: what's changing and why. A doc or file
-  path named in the request (a PRD, an architecture decision, a module) is
-  context to read, not more arguments; see "Load local context" below.
-- Nothing is required beyond some text; a blank invocation falls straight
-  to Path B's first question rather than inventing a change to spec.
-- **Output defaults to inline.** Write a file only when the request says
-  so explicitly: "save it", "write it to `<path>`", "put it in `docs/`".
-  Absent that, the finished spec is the reply itself: no file, in this run
-  or a prior one in the same session, gets created for it. This holds
-  regardless of which path below runs or how long the spec is; length is
-  never itself a reason to write a file.
-- Disabled for model self-invocation and requires the `tdd` skill be
-  installed to reference in the TDD Test Plan section; both are frontmatter
-  facts, not something to explain to the user unless asked.
+- A doc or file named in the request (a PRD, a decision doc, a module) is
+  context to read. A blank invocation goes straight to Path B's first
+  question.
+- **Inline by default.** Write a file only when the request says so ("save
+  it", "write it to `<path>`", "put it in `docs/`"). Otherwise the spec is the
+  reply, however long.
+- The TDD plan follows the `tdd` skill's slices.
 
-There is no operator in a headless run without an `--answers` file: `ask_user` is not registered, so
-any call is refused as an unregistered tool rather than answered, and a
-second try will not resolve differently. In Path B (below), that means: state the
-question, your recommendation grounded in the codebase and any docs read
-(or the most defensible engineering default when nothing grounds it), and
-the reasoning; adopt the recommendation; mark it `assumed — confirm`; move
-to the next question. Run every question this way, end to end, not just
-the first. The interview is the plan to execute, not an outline to
-abbreviate because no one answered the opening question. Never invent a
-fact or a codebase detail to back an assumption; anything genuinely
-unknown becomes an Open Question in the spec, not a plausible guess. This
-degrades the interview only; it never licenses writing a file that
-wasn't asked for.
-
-The steps below are the plan; do not open a task list for them. `tasks`
-sits outside this skill's tool surface and any call to it is refused.
-`bash` is also outside this skill's tool surface. Verify what you wrote
-with `grep`, `read`, and `find`, never `bash`.
+With no operator (a headless run; in PanCode, no `ask_user`), Path B runs every
+question as a monologue: the question, your recommendation grounded in the
+code and docs read, why, adopted and marked `assumed`. Unknowns become Open
+Questions in the spec, never plausible guesses, and no file is written that
+was not asked for. The steps are the plan; do not open a task board, and check
+what you wrote with `grep`, `read` and `find`.
 
 ## Choose the path
 
@@ -88,8 +50,7 @@ with `grep`, `read`, and `find`, never `bash`.
   with a recommended answer per question (the plan-interview posture); anything
   answerable by exploring the codebase is explored, not asked. When context
   suffices, run Path A. Never invent requirements to skip the interview.
-  See Arguments above for how a headless run carries every question
-  through instead of stalling on the first one.
+  With no operator, every question runs as the monologue described above.
 
 ## Path A
 

@@ -1,39 +1,15 @@
 ---
 name: deep-research
 description: "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for benchmarks or measurements; use experiment-protocol. Not for diagnosing a failing result; use scientific-debugging. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing."
-triggers:
-  - run deep research on
-  - investigate this question thoroughly
-  - evaluate these sources and tradeoffs
-  - test alternative explanations for
-  - find the switching value for this decision
-version: 0.1.0
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - code_nav
-  - git
-  - data
-  - web_read
-  - web_fetch
-  - gateway
-  - context
-  - decide
-  - limitation
-  - dispatch
-  - monitor
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/deep-research
-  audit: pass
-  model-size: large
-  agents:
-    - researcher
-    - oracle
+allowed-tools: read grep find ls code_nav git data web_read web_fetch gateway context decide limitation dispatch monitor ask_user
+metadata:
+  pancode-triggers: "run deep research on; investigate this question thoroughly; evaluate these sources and tradeoffs; test alternative explanations for; find the switching value for this decision"
+  pancode-model-size: "large"
+  pancode-agents: "researcher oracle"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/deep-research"
+  pancode-audit: "pass"
 ---
 
 # Deep Research
@@ -47,15 +23,12 @@ flip the conclusion. Run the eight phases in order.
 /skill deep-research <question, decision, or source paths and URLs>
 ```
 
-There is no operator in a headless run without an `--answers` file: `ask_user`
-is not registered, so calling it returns an unregistered-tool error. When the
-decision, audience or criteria are unstated, record the sharpest defensible
-reading as an explicit assumption and complete all eight phases.
-
-The phases are the plan; skip opening a task list. `bash`, `write`, `edit` and
-`artifact` sit outside this skill's surface and are refused. Return findings in
-the reply; if the user wants a report or deck, finish here and name
-`report-writing` for the operator or a new turn to activate.
+With no operator (a headless run; in PanCode, no `ask_user`), record the
+sharpest defensible reading of an unstated decision, audience or criterion as
+an explicit assumption and complete all eight phases. The phases are the plan;
+do not open a task board. This skill reads and reasons but never writes:
+return findings in the reply, and for a report or deck name `report-writing`
+for a new turn.
 
 PanCode has no web search: `web_read` is `web_fetch` restricted to GET on an
 exact URL. This skill reaches workspace files (`read`, `grep`, `find`, `ls`,

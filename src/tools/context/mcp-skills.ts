@@ -21,6 +21,8 @@ import {
 	mcpSkillToolSurface,
 	type Skill,
 	type SkillMcpOrigin,
+	skillDisablesModelInvocation,
+	skillMetadata,
 } from "../../domains/hub/index.js";
 import type { McpAttestedSkill } from "../../domains/mcp/skill-catalog.js";
 import {
@@ -364,7 +366,8 @@ export function createMcpSkillActivation(deps: ContextMcpSkillDeps, cwd: () => s
 					);
 				}
 			}
-			const liveDisableModelInvocation = entry.frontmatter["disable-model-invocation"] === true;
+			const liveMetadata = skillMetadata(entry.frontmatter);
+			const liveDisableModelInvocation = skillDisablesModelInvocation(entry.frontmatter);
 			if (input.activation === "model" && liveDisableModelInvocation) {
 				return refusal(
 					`context: skill ${name} disables model invocation; only the operator can load it. Do not retry this load.`,
@@ -402,7 +405,6 @@ export function createMcpSkillActivation(deps: ContextMcpSkillDeps, cwd: () => s
 			sessionHeld.set(name, { serverId: origin.serverId, entry });
 			held.set(sessionKey, sessionHeld);
 
-			const liveMetadata = extractLiveMetadata(entry.frontmatter);
 			const surface = mcpSkillToolSurface(entry.frontmatter, name, entry.uri);
 			const treeResult = input.includeTree ? await manifestTree(transport, entry, signal) : null;
 			const tree = treeResult?.rows ?? null;
@@ -591,23 +593,6 @@ export function createMcpSkillActivation(deps: ContextMcpSkillDeps, cwd: () => s
 			});
 		},
 	};
-}
-
-const CORE_FRONTMATTER_KEYS = new Set([
-	"name",
-	"description",
-	"disable-model-invocation",
-	"allowed-tools",
-	"disallowed-tools",
-]);
-
-function extractLiveMetadata(frontmatter: Record<string, unknown>): Record<string, unknown> {
-	const metadata: Record<string, unknown> = {};
-	for (const [field, value] of Object.entries(frontmatter)) {
-		if (CORE_FRONTMATTER_KEYS.has(field)) continue;
-		metadata[field] = value;
-	}
-	return metadata;
 }
 
 /**

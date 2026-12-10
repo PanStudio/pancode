@@ -1,45 +1,24 @@
 ---
 name: report-writing
 description: "Structures and rewrites reports, briefs, memos, visual summaries, and slide decks around one reader, upfront stakes and thesis, claim-evidence-implication paragraphs, finding titles, and guided-to-open visuals. Adds document craft on top of Panos's fixed Voice. Not for gathering or vetting primary evidence; use deep-research. Not for typed architecture contracts; use tech-spec. Not for a product requirements interview; use prd."
-triggers:
-  - write a report from these findings
-  - draft an executive brief or memo
-  - structure these slides and figure titles
-  - rewrite and tighten this draft
-  - turn this analysis into a visual report
-version: 0.1.0
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - code_nav
-  - git
-  - data
-  - write
-  - edit
-  - artifact
-  - verify
-  - gateway
-  - context
-  - limitation
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/report-writing
-  audit: pass
-  model-size: any
+allowed-tools: read grep find ls code_nav git data write edit artifact verify gateway context limitation ask_user
+metadata:
+  pancode-triggers: "write a report from these findings; draft an executive brief or memo; structure these slides and figure titles; rewrite and tighten this draft; turn this analysis into a visual report"
+  pancode-model-size: "any"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/report-writing"
+  pancode-audit: "pass"
 ---
 
 # Report Writing
 
 Turn settled findings, notes or a rough draft into a report, memo, visual
-summary or slide deck. Hold the document to the rules of the Voice section in
-your system prompt, with the document's reader in place of the operator. This
-skill adds only what a document needs beyond a reply. Where the project has its
-own document conventions, they hold. Your replies in chat keep the Voice
-unchanged.
+summary or slide deck. In PanCode, hold the document to the Voice section of
+your system prompt, with the document's reader in place of the operator;
+elsewhere, to plain, direct prose. This skill adds only what a document needs
+beyond a reply. Where the project has its own document conventions, they hold.
+Your replies in chat keep their usual voice.
 
 ## Arguments and limits
 
@@ -47,15 +26,11 @@ unchanged.
 /skill report-writing <findings, draft path, or audience and format>
 ```
 
-There is no operator in a headless run without an `--answers` file: `ask_user`
-is not registered, so calling it returns an unregistered-tool error. When the
-audience, format or length is unstated, record the sharpest defensible choice
-as an explicit assumption and complete all five phases.
-
-The phases are the plan; skip opening a task list. `bash`, `web_read` and
-`web_fetch` sit outside this skill's surface and are refused. Return the text
-in the reply; write a file with `write` or `edit`, or a terminal document with
-`artifact`, only when the user asks for one or names a path.
+With no operator (a headless run; in PanCode, no `ask_user`), record the
+sharpest defensible audience, format and length as an explicit assumption and
+complete all five phases. The phases are the plan; do not open a task board.
+Return the text in the reply; write a file, or in PanCode an `artifact` with
+`kind="report"`, only when the user asks for one or names a path.
 
 ## Phase 1: Reader, stakes and thesis
 

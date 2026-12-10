@@ -1,30 +1,15 @@
 ---
 name: prototype
 description: "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for pre-registered performance experiments; use experiment-protocol. Not for production implementation."
-triggers:
-  - throwaway prototype
-  - mock up this UI
-  - prototype this state model
-  - sanity-check this logic
-  - what should this UI look like
-version: 0.4.4
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - git
-  - bash
-  - write
-  - edit
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/prototype
-  audit: pass
-  model-size: any
-  agents:
-    - main
+allowed-tools: read grep find ls git bash write edit
+metadata:
+  pancode-triggers: "throwaway prototype; mock up this UI; prototype this state model; sanity-check this logic; what should this UI look like"
+  pancode-model-size: "any"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/prototype"
+  pancode-audit: "pass"
 ---
 
 # Prototype
@@ -52,7 +37,7 @@ Examples:
 
 The three steps below are the plan; do not open a task list for them.
 
-## Step 1 — Pick the branch
+## Step 1. Pick the branch
 
 From the question, the surrounding code, or the `--branch` flag:
 
@@ -74,7 +59,7 @@ Read the subject code once, then write down in your reply, before any
 code: the question, the branch, and the three to five cases the prototype
 must exercise. That list is the acceptance bar for Step 2.
 
-## Step 2 — Build under the prototype rules
+## Step 2. Build under the prototype rules
 
 1. **Throwaway from day one, marked as such.** Place it next to the code
    it prototypes for, named so a casual reader sees it is not production
@@ -83,7 +68,7 @@ must exercise. That list is the acceptance bar for Step 2.
 2. **Trivial to run.** One command in the project's own task runner, or
    one double-clickable HTML file. No setup thinking required.
 3. **No persistence.** State lives in memory. If the question is itself
-   about a database, use a scratch DB or file named "PROTOTYPE — wipe me".
+   about a database, use a scratch DB or file named "PROTOTYPE, wipe me".
 4. **Skip the polish.** No tests, no error handling beyond runnable, no
    abstractions. Speed of learning is the only quality bar.
 5. **Surface the state.** After every action (logic) or variant switch
@@ -99,7 +84,7 @@ Shell rules: run one command per `bash` call, plain and direct. Never use
 `$(...)` or backticks; they trigger an approval gate that ends a headless
 run.
 
-## Step 3 — Capture and discard
+## Step 3. Capture and discard
 
 Do these in order. Do not stop after building; a prototype without a
 recorded verdict answered nothing.

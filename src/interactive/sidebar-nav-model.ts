@@ -3,15 +3,17 @@
 /**
  * Layout-independent Sidebar C data model and contextual menu specifications.
  *
- * Projects goals, fleet runs, and the Settings destination into one neutral snapshot. Makes no
+ * Projects goals, fleet runs, agents, and the Settings destination into one neutral snapshot. Makes no
  * assumption about persistent rail versus on-demand drawer presentation: every surface (rail, drawer, keyboard, or menu)
  * reads the same items and dispatches the same {@link SidebarMenuAction} values.
  */
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
+import type { AgentListing } from "../domains/agentives/index.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import type { MemberRef, Thread, ThreadLinks, ThreadRow, ThreadState } from "../domains/session/thread-contract.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { createRedactionTally, headForRedaction, redactSecretsText } from "../lib/secrets/redact.js";
 import {
 	completedRunFailure,
 	type DispatchBoardRow,
@@ -59,7 +61,11 @@ export type SidebarMenuAction =
 	/** Start a fresh session in this goal. */
 	| { kind: "goal-continue"; member: MemberRef }
 	| { kind: "goal-link"; member: MemberRef; link: SidebarGoalLink }
-	| { kind: "goal-unlink"; member: MemberRef; link: SidebarGoalLink };
+	| { kind: "goal-unlink"; member: MemberRef; link: SidebarGoalLink }
+	/** An agent row's verb on `address` (`session:<id>` or `worker:<runId>`), which the row shows as `name`. */
+	| { kind: "agent"; op: SidebarAgentOp; address: string; name: string; cwd?: string };
+
+export type SidebarAgentOp = "message" | "focus" | "open" | "close";
 
 /** One PanCode-owned menu entry attached to a run row or the app rail. */
 export interface SidebarMenuItem {
@@ -120,6 +126,19 @@ export interface SidebarGoalItem {
 	menu: readonly SidebarMenuItem[];
 }
 
+/** One agent row: a session this one is related to, a worker it dispatched, or another session on this machine. */
+export interface SidebarAgentItem {
+	address: string;
+	/** False for another session on this machine: listed dimmed, see only. */
+	reachable: boolean;
+	mark: RailMark;
+	label: string;
+	/** `folder · state` for a session, `role · state` for a worker. */
+	subtitle: string;
+	primaryAction: SidebarMenuAction;
+	menu: readonly SidebarMenuItem[];
+}
+
 export interface SidebarNavSnapshot {
 	currentCwd: string;
 	/** Pinned current goal, then Needs you, Active, Parked; then Settled and Archived when their section is shown. */
@@ -127,8 +146,16 @@ export interface SidebarNavSnapshot {
 	runs: ReadonlyArray<SidebarRunItem>;
 	needsInputCount: number;
 	runningCount: number;
+	/** Creator, the sessions this one created, its live workers, then every other session on this machine. */
+	agents: readonly SidebarAgentItem[];
 	/** The rail menu: the folder filter, the Settled and Archived sections, then Settings. */
 	appActions: ReadonlyArray<SidebarMenuItem>;
+}
+
+/** What the agents section is built from: the mail host's listing, and why tab entries are off (null once bound). */
+export interface SidebarAgentsInput {
+	listings: readonly AgentListing[];
+	tabsUnavailable: string | null;
 }
 
 export interface SidebarNavSnapshotInput {
@@ -143,8 +170,12 @@ export interface SidebarNavSnapshotInput {
 	currentSession?: SessionMeta | null;
 	/** Optional extra run ids awaiting operator input. */
 	needsInputRunIds?: ReadonlySet<string>;
-	/** Projected goals, unfiltered, with each goal's header and links. */
-	goals?: ReadonlyArray<{ row: ThreadRow; thread?: Thread; links?: ThreadLinks }>;
+	/**
+	 * Projected goals, unfiltered, with each goal's header and links. `openIdle`: a member is open in another process
+	 * and idle there by its heartbeat, so a goal with nothing else going reads idle rather than parked.
+	 */
+	goals?: ReadonlyArray<{ row: ThreadRow; thread?: Thread; links?: ThreadLinks; openIdle?: boolean }>;
+	agents?: SidebarAgentsInput;
 	goalScope?: SidebarGoalScope;
 	expandedGoals?: ReadonlySet<string>;
 	shownSections?: ReadonlySet<SidebarGoalSectionId>;
@@ -338,6 +369,7 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 		row: ThreadRow;
 		links: ThreadLinks | undefined;
 		section: SidebarGoalSectionId | undefined;
+		openIdle: boolean;
 	}> = [];
 	for (const entry of visible) {
 		const section = goalSectionOf(entry.row);
@@ -345,7 +377,12 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 			counts[section] += 1;
 			if (!entry.row.current && !shown.has(section)) continue;
 		}
-		classified.push({ row: entry.row, links: entry.links ?? entry.thread?.links, section });
+		classified.push({
+			row: entry.row,
+			links: entry.links ?? entry.thread?.links,
+			section,
+			openIdle: entry.openIdle === true,
+		});
 	}
 	const goals = classified
 		.sort(
@@ -354,11 +391,11 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 				(a.section ? GOAL_SECTION_ORDER[a.section] : 0) - (b.section ? GOAL_SECTION_ORDER[b.section] : 0) ||
 				GOAL_STATE_ORDER[a.row.state] - GOAL_STATE_ORDER[b.row.state],
 		)
-		.map(({ row, links }): SidebarGoalItem => {
+		.map(({ row, links, openIdle }): SidebarGoalItem => {
 			const expanded = input.expandedGoals?.has(row.id) === true;
 			return {
 				row,
-				mark: goalMark(row),
+				mark: openIdle && row.state === "Parked" ? "idle" : goalMark(row),
 				label: sanitizeCallTargetText(row.title) || "Untitled goal",
 				folder: sanitizeCallTargetText(row.folders[0] ? path.basename(row.folders[0]) : "") || "no folder",
 				branch: sanitizeCallTargetText(links?.local?.branch ?? "") || null,
@@ -385,6 +422,131 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 		);
 	}
 	return { goals, railMenu };
+}
+
+const AGENT_ORDER: Readonly<Record<AgentListing["relation"], number>> = {
+	creator: 0,
+	child: 1,
+	team: 2,
+	worker: 3,
+	foreign: 4,
+};
+
+/** A session's mark from its heartbeat's activity; one that publishes none, such as a headless run, is working. */
+function agentMark(state: AgentListing["state"]): RailMark {
+	if (state === "awaiting-answer" || state === "awaiting-approval") return "needs";
+	if (state === "idle") return "idle";
+	return state === "ended" ? "settled" : "live";
+}
+
+const AGENT_PREVIEW_MAX_CHARS = 80;
+
+/** Message, then the tab verbs; each `off` names why that entry is disabled. */
+function agentMenu(
+	address: string,
+	name: string,
+	cwd: string | undefined,
+	off: Partial<Record<SidebarAgentOp, string | undefined>>,
+): SidebarMenuItem[] {
+	const item = (op: SidebarAgentOp, label: string) =>
+		menuItem(`agent-${op}`, label, { kind: "agent", op, address, name, ...(cwd ? { cwd } : {}) }, off[op]);
+	return [
+		item("message", `Message${GLYPH.ellipsis}`),
+		item("focus", "Focus tab"),
+		item("open", "Open tab"),
+		item("close", "Close"),
+	];
+}
+
+function redactedPreview(preview: string | null | undefined): string {
+	if (!preview) return "";
+	return sanitizeCallTargetText(
+		redactSecretsText(headForRedaction(preview, AGENT_PREVIEW_MAX_CHARS), createRedactionTally()),
+	);
+}
+
+/**
+ * The agents section: this session's creator and the sessions it created, the workers it dispatched that are still
+ * going, then every other session on this machine (see only). An ended session's name and folder come from its
+ * goal membership, since its heartbeat is gone.
+ */
+function buildAgents(
+	input: SidebarNavSnapshotInput,
+	runs: ReadonlyArray<{ item: SidebarRunItem; row: DispatchBoardRow }>,
+): SidebarAgentItem[] {
+	if (input.agents === undefined) return [];
+	const tabs = input.agents.tabsUnavailable ?? undefined;
+	const members = new Map<string, { meta: SessionMeta; title: string }>();
+	for (const { row } of input.goals ?? []) {
+		const title = row.title !== "Untitled goal" ? sanitizeCallTargetText(row.title) : "";
+		for (const meta of row.members) {
+			const memberTitle = row.members.length === 1 || row.id === `t_${meta.id}` ? title : "";
+			members.set(meta.id, { meta, title: memberTitle });
+		}
+	}
+	const sessions = [...input.agents.listings]
+		.sort((a, b) => AGENT_ORDER[a.relation] - AGENT_ORDER[b.relation])
+		.map((listing): SidebarAgentItem => {
+			const id = listing.address.slice(listing.address.indexOf(":") + 1);
+			const member = members.get(id);
+			const reachable = listing.reachable && listing.relation !== "foreign";
+			const mark = agentMark(listing.state);
+			const ended = listing.state === "ended";
+			const cwd = listing.cwd ?? member?.meta.cwd ?? "";
+			const word = ended ? "ended" : MARK_WORDS[mark];
+			const label =
+				sanitizeCallTargetText(listing.name ?? "") ||
+				sanitizeCallTargetText(member?.meta.name ?? "") ||
+				member?.title ||
+				redactedPreview(member?.meta.firstMessagePreview) ||
+				id.slice(0, 8);
+			const cwdOpt = cwd || undefined;
+			return {
+				address: listing.address,
+				reachable,
+				mark,
+				label,
+				subtitle: `${sanitizeCallTargetText(path.basename(cwd)) || "no folder"} ${GLYPH.sep} ${word}`,
+				primaryAction: {
+					kind: "agent",
+					op: ended ? "open" : "focus",
+					address: listing.address,
+					name: label,
+					...(cwdOpt ? { cwd: cwdOpt } : {}),
+				},
+				menu: agentMenu(listing.address, label, cwdOpt, {
+					message: reachable ? undefined : "see only",
+					focus: tabs ?? (ended ? "ended" : undefined),
+					open: tabs,
+					close: listing.relation !== "child" ? "not owned" : (tabs ?? (ended ? "ended" : undefined)),
+				}),
+			};
+		});
+	const currentId = input.currentSession?.id;
+	const workers = runs
+		.filter(
+			({ item, row }) =>
+				item.live && currentId !== undefined && row.sessionId === currentId && row.foreign !== true && !row.plan,
+		)
+		.map(({ item, row }): SidebarAgentItem => {
+			const address = `worker:${item.runId}`;
+			return {
+				address,
+				reachable: true,
+				mark: item.mark,
+				label: item.label,
+				subtitle: item.subtitle,
+				// Its own verb, not the fleet row's inspect, so the two rows of one run never share a band or a stop.
+				primaryAction: { kind: "agent", op: "open", address, name: item.label },
+				menu: agentMenu(address, item.label, undefined, {
+					message: row.status === "running" ? undefined : "not running",
+					focus: tabs,
+					open: tabs,
+					close: tabs,
+				}),
+			};
+		});
+	return [...sessions.filter((agent) => agent.reachable), ...workers, ...sessions.filter((agent) => !agent.reachable)];
 }
 
 /** Build a pure, layout-independent Projects/Fleet/Settings snapshot for Sidebar C surfaces. */
@@ -422,7 +584,7 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 				},
 			],
 		};
-		return { item, index };
+		return { item, index, row };
 	});
 
 	classifiedRuns.sort((a, b) => RUN_GROUP_ORDER[a.item.group] - RUN_GROUP_ORDER[b.item.group] || a.index - b.index);
@@ -435,6 +597,7 @@ export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): Sidebar
 		runs,
 		needsInputCount,
 		runningCount,
+		agents: buildAgents(input, classifiedRuns),
 		appActions: [
 			...railMenu,
 			menuItem(

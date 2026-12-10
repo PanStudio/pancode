@@ -71,6 +71,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		taskMemoryTier,
 		telemetry,
 		telemetryRunReaders,
+		terminalHost,
 		termination,
 		timer,
 		toolBootstrap,
@@ -143,6 +144,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		systemOneControl,
 		telemetry,
 		...(telemetryRunReaders ? { telemetryRunReaders } : {}),
+		terminalHost,
 		chat,
 		...(options.sessionFile === undefined ? {} : { sessionFile: options.sessionFile }),
 		...(options.terminalLease

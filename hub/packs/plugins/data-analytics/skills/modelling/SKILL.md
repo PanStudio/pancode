@@ -1,34 +1,8 @@
 ---
 name: modelling
 description: "Forecast sales (ets_holdout.py), predict outcomes or cluster customers, each judged against a simple baseline on held-out data with leakage checks. Not for RFM, Pareto or cohort tables; use customer-analytics."
-triggers:
-  - predict profit
-  - regression model
-  - classification model
-  - loss-making lines
-  - train test split
-  - beat the baseline
-  - confusion matrix
-  - data leakage
-  - model accuracy
-  - precision and recall
-  - customer segmentation
-  - cluster customers
-  - segment customers into groups
-  - group similar customers
-  - clustering
-  - kmeans
-  - k-means
-  - elbow method
-  - silhouette score
-  - time series forecast
-  - monthly sales forecast
-  - forecast sales
-  - holt winters ets forecast
-  - seasonal decomposition and moving average
-  - ets
-  - holdout
-  - seasonal naive
+metadata:
+  pancode-triggers: "predict profit; regression model; classification model; loss-making lines; train test split; beat the baseline; confusion matrix; data leakage; model accuracy; precision and recall; customer segmentation; cluster customers; segment customers into groups; group similar customers; clustering; kmeans; k-means; elbow method; silhouette score; time series forecast; monthly sales forecast; forecast sales; holt winters ets forecast; seasonal decomposition and moving average; ets; holdout; seasonal naive"
 ---
 
 # Modelling: prediction, clustering and forecasting

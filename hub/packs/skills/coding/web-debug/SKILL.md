@@ -1,41 +1,34 @@
 ---
 name: web-debug
 description: "Debugs a web front end in a headless browser: starts the dev server and a page check in one command, reads console errors, uncaught exceptions and failed requests as JSON, runs Playwright step files, and takes screenshots only for layout. Not for fetching documentation pages; use web_fetch."
-triggers:
-  - page throws on load
-  - console error in the browser
-  - failing request in the web app
-  - layout broken at mobile width
-  - check the page in a browser
-  - playwright step file
-  - screenshot the web app
-version: 0.1.1
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - bash
-  - run_script
-  - read
-  - write
-  - edit
-  - grep
-  - find
-  - ls
-  - vision
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/web-debug
-  audit: pass
-  model-size: any
-  agents:
-    - main
+allowed-tools: bash run_script read write edit grep find ls vision browser
+metadata:
+  pancode-triggers: "page throws on load; console error in the browser; failing request in the web app; layout broken at mobile width; check the page in a browser; playwright step file; screenshot the web app"
+  pancode-model-size: "any"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/web-debug"
+  pancode-audit: "pass"
 ---
 
 # Web Debug
 
 Find and fix front-end defects by looking at the running page, not by guessing
-from source. The driver is `scripts/web-check.mjs` (relative to this skill's
-base_dir; Node 22 or later, nothing to install). It prints one JSON object and
-exits non-zero when the page failed to load or a step threw.
+from source.
+
+In PanCode's main session, drive the page with the `browser` tool: it keeps
+one headless session across calls. `op="serve"` starts the dev server inside
+that session and waits for its URL, `op="open"` loads a page and returns new
+console errors and failed requests, `op="run"` runs Playwright steps,
+`op="look"` returns the accessibility tree (with a screenshot when layout is
+the question), and `op="close"` stops pages and servers. Fix, reopen, repeat.
+
+Everywhere else (a dispatched worker, another agent), and for an acceptance
+check worth keeping in the repository, use the driver
+`scripts/web-check.mjs` (relative to this skill's directory; Node 22 or later,
+nothing to install). It prints one JSON object and exits non-zero when the
+page failed to load or a step threw.
 
 ## Loop
 
@@ -93,8 +86,10 @@ text of a region.
 
 Take one only when layout, rendering or visual state is the question; the
 JSON answers errors and requests. `--shot` captures the page after load and
-`shot(name)` inside a step; files land in `.web-check/` (it ignores itself)
-or `--out <dir>`. For layout work check both `--viewport 1440x900,390x844`.
+`shot(name)` inside a step; files land in `$PANCODE_BOARD_FACTS/web-check` in
+PanCode's main session, in a temporary directory under `$TMPDIR` elsewhere, or
+in `--out <dir>` (never at the project root), and `shots` in the JSON reports
+each exact path. For layout work check both `--viewport 1440x900,390x844`.
 Read each PNG with `read` before claiming anything about it: a screenshot you
 did not read is not evidence. On a route without image input, describe it
 with the `vision` tool instead.
