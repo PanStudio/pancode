@@ -604,6 +604,11 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		promptHint:
 			'Do not ask about something the operator already stated. Ask one question per round in interviews, up to four related questions otherwise, then action="complete" with the decisions before final prose.',
 	},
+	[ToolNames.PageOperator]: {
+		objective: "Send a short spoken push alert to the operator over an attached phone or voice client.",
+		uiLabel: "Page",
+		resultSizePolicy: { kind: "exact", maxBytes: 1_024 },
+	},
 	[ToolNames.ConfigurePancode]: {
 		objective:
 			"Preview one PanCode settings or connection change and apply it only after the operator approves the diff.",

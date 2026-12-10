@@ -422,6 +422,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
 		getLastTurnSummary: () => presentation.harnessFacts.settlements().lastTurn,
 	});
+	deps.registerAttachPagePort?.(attachController.pagePort);
 
 	return {
 		projectTrust,

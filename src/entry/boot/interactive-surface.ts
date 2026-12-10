@@ -15,6 +15,7 @@ import { createShareArchiver } from "../../domains/share/index.js";
 import { watchUserTasksInbox } from "../../domains/user-tasks/watch.js";
 import type { BootInteractivity } from "../../interactive/terminal-lease.js";
 import type { RunIo } from "../../session-control/slash-command-types.js";
+import { bindPageOperatorTool } from "../../tools/page-operator.js";
 import type { BootResult } from "../orchestrator.js";
 import { pendingDistillationNotice } from "./session-start.js";
 import type { BootSurfaceInput, BootSurfaceSeams } from "./surface.js";
@@ -265,6 +266,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 				if (cells.askUserHandler === handler) cells.askUserHandler = null;
 			};
 		},
+		registerAttachPagePort: (port) => bindPageOperatorTool(toolRegistry, port),
 		registerJobNoticeSink: (sink) =>
 			jobHost.bindNoticeSink({
 				canDeliver: (owner) => sink.canDeliver() && session?.current()?.id === owner.sessionId,

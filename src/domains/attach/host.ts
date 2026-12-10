@@ -21,6 +21,8 @@
  */
 
 import {
+	ATTACH_PAGE_QUEUE_MAX,
+	ATTACH_PAGE_TTL_MS,
 	type AttachAnswer,
 	type AttachApprovalView,
 	type AttachBlock,
@@ -28,6 +30,7 @@ import {
 	type AttachErrorCode,
 	type AttachEventBody,
 	type AttachLiveEvent,
+	type AttachPage,
 	type AttachPresenceEntry,
 	type AttachProtocolVersion,
 	type AttachQuestionAnswer,
@@ -114,6 +117,16 @@ export interface AttachSessionPort {
 	brief(): string;
 	/** How a voice front-agent speaks for Panos in this session (the v2 manifest's instruction). */
 	instruction(): string;
+	/** The first ack of a queued page; later acks of it never reach here. */
+	onPageAcked?(page: AttachPage): void;
+}
+
+export type AttachPageRequest = Pick<AttachPage, "text" | "urgency" | "runId">;
+
+export interface AttachPageReceipt {
+	pageId: string;
+	/** Clients that got the page live; at 0 it only waits in the queue for the next pair or approver. */
+	deliveredTo: number;
 }
 
 interface AttachHostDeps {
@@ -122,11 +135,15 @@ interface AttachHostDeps {
 	/** Put one line in front of the host operator. */
 	notice(level: "info" | "warn", text: string): void;
 	newClientId?: () => string;
+	/** Epoch ms for page timestamps and expiry, which travel to another process. */
+	now?: () => number;
 }
 
 export interface AttachHost {
 	connect(connection: AttachConnection): AttachChannel;
 	publish(event: AttachLiveEvent): void;
+	/** Send a page to every v2 pair or approver client and queue it until its first ack or its expiry. */
+	page(request: AttachPageRequest): AttachPageReceipt;
 	presence(): AttachPresenceEntry[];
 	/** Drop every client with `reason`; the hub admits no one after this. */
 	close(reason: string): void;
@@ -169,8 +186,12 @@ function oneLine(text: string): string {
 
 export function createAttachHost(deps: AttachHostDeps): AttachHost {
 	let sequence = 0;
+	let pageSequence = 0;
 	const newClientId = deps.newClientId ?? ((): string => `c${++sequence}`);
+	const now = deps.now ?? Date.now;
 	const clients = new Map<string, Client>();
+	/** Unacked pages, oldest first. In memory only: attach does not outlive this process either. */
+	let pendingPages: AttachPage[] = [];
 	let closed = false;
 
 	const send = (client: Client, event: AttachEventBody): void => {
@@ -183,6 +204,16 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 	};
 	const error = (client: Client, code: AttachErrorCode, message: string, command?: string): void => {
 		send(client, { type: "error", code, message, ...(command !== undefined ? { command } : {}) });
+	};
+	/** The unacked, unexpired pages: an expired page is never sent, replayed or acked. */
+	const livePages = (): AttachPage[] => {
+		pendingPages = pendingPages.filter((page) => page.expiresAt > now());
+		return pendingPages;
+	};
+	const receivesPages = (client: Client): boolean =>
+		!client.gone && client.version >= 2 && client.role !== null && attachRoleAllows(client.role, "page.ack");
+	const replayPages = (client: Client): void => {
+		if (receivesPages(client)) for (const page of livePages()) send(client, { type: "page", ...page });
 	};
 	const manifest = (client: Client, role: AttachRole) =>
 		client.version >= 2
@@ -242,6 +273,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			role,
 			...manifest(client, role),
 		});
+		replayPages(client);
 		const tail = transcript.slice(-REPLAY_TAIL);
 		send(client, {
 			type: "replay",
@@ -344,6 +376,14 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			);
 	};
 
+	const ackPage = (pageId: string): void => {
+		const acked = livePages().find((page) => page.pageId === pageId);
+		// Several clients hold the same page, so an ack for one already settled is expected and gets no error.
+		if (acked === undefined) return;
+		pendingPages = pendingPages.filter((page) => page !== acked);
+		deps.session.onPageAcked?.(acked);
+	};
+
 	const receive = (client: Client, line: string): void => {
 		if (client.gone) return;
 		const parsed = parseAttachCommand(line);
@@ -405,6 +445,9 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			case "reply":
 				reply(client, actor, command);
 				return;
+			case "page.ack":
+				ackPage(command.pageId);
+				return;
 			case "approve":
 			case "deny":
 				answer(client, actor, command);
@@ -415,6 +458,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 	const reconsider = (): void => {
 		for (const client of [...clients.values()]) {
 			if (client.role === null || client.asked === null) continue;
+			const receivedPages = receivesPages(client);
 			const role = effectiveAttachRole(client.asked, deps.consent.ceiling(client.id));
 			if (role === null) {
 				drop(client, "the host stopped admitting attach clients");
@@ -424,6 +468,8 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			client.role = role;
 			if (!attachRoleAllows(role, "ask")) client.asking?.abort();
 			send(client, { type: "role", role, ...manifest(client, role) });
+			// A client raised into pair or approver is the "next such client" the queue waits for.
+			if (!receivedPages) replayPages(client);
 			deps.notice("info", `${who(client)} is now ${role}`);
 		}
 		broadcastPresence();
@@ -468,6 +514,29 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			if (closed) return;
 			const sent: AttachEventBody = event.type === "block" ? { ...event, block: attachBlock(event.block) } : event;
 			for (const client of clients.values()) if (client.role !== null) send(client, sent);
+		},
+		page(request) {
+			const ts = now();
+			// Keys in the order PanVoice's spec writes them, so a wire log reads like the spec.
+			const page: AttachPage = {
+				// The timestamp keeps ids apart across hosts: a client that remembers the pages it handled must not
+				// take the first page after `/attach off` and on, or after a restart, for one it already has.
+				pageId: `pg${ts.toString(36)}-${++pageSequence}`,
+				text: request.text,
+				urgency: request.urgency,
+				ts,
+				expiresAt: ts + ATTACH_PAGE_TTL_MS,
+				...(request.runId !== undefined ? { runId: request.runId } : {}),
+			};
+			pendingPages = [...livePages(), page].slice(-ATTACH_PAGE_QUEUE_MAX);
+			let deliveredTo = 0;
+			// A failed send drops its client, so walk a copy and count only the ones still here.
+			for (const client of [...clients.values()]) {
+				if (!receivesPages(client)) continue;
+				send(client, { type: "page", ...page });
+				if (!client.gone) deliveredTo += 1;
+			}
+			return { pageId: page.pageId, deliveredTo };
 		},
 		presence,
 		close(reason) {

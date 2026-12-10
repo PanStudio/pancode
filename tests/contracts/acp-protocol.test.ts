@@ -70,12 +70,13 @@ import { hostLedger, onHostLedgerAppend, releaseHostLedger } from "../../src/dom
 import { composeAttachBrief } from "../../src/domains/attach/brief.js";
 import type { AttachChannel, AttachConnection, AttachTransport } from "../../src/domains/attach/host.js";
 import { createAttachHost } from "../../src/domains/attach/host.js";
-import { attachQuestionView } from "../../src/domains/attach/protocol.js";
+import { attachQuestionView, parseAttachEvent } from "../../src/domains/attach/protocol.js";
 import type { StartupHint } from "../../src/domains/context/contract.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import type { AutonomyStatus } from "../../src/domains/safety/autonomy-window.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
+import { OPERATOR_PAGE_ENTRY } from "../../src/domains/session/entries.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createAttachController } from "../../src/interactive/attach-host.js";
 import { createOverlayAskUserLifecycle } from "../../src/interactive/overlay-ask-user-lifecycle.js";
@@ -86,6 +87,7 @@ import { createCollectivesViewService } from "../../src/session-control/collecti
 import type { TurnSummary } from "../../src/session-control/status-types.js";
 import type { AskUserQuestion, AskUserResult } from "../../src/tools/ask-user.js";
 import { bashTool } from "../../src/tools/bash.js";
+import { createPageOperatorTool } from "../../src/tools/page-operator.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { writeTool } from "../../src/tools/write.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
@@ -3531,5 +3533,161 @@ test("session list --json and session inspect --json agree on attachAvailable wi
 		}
 	} finally {
 		isolated.restore();
+	}
+});
+
+test("attach v2 page event delivers to pair/approver, skips observer/v1, replays after hello, removes on first ack, ignores later acks, drops expired pages, and gates page_operator", async () => {
+	let clock = 1_700_000_000_000;
+	let acceptConnection: ((connection: AttachConnection) => AttachChannel) | null = null;
+	const appended: Array<{ customType?: string; display?: boolean; data?: unknown }> = [];
+	const notices: string[] = [];
+	const bus = createTelemetryHub();
+	const controller = createAttachController({
+		bus,
+		chat: {
+			submit: async () => {},
+			steer: () => false,
+			isStreaming: () => false,
+			turnPreparation: () => ({ phase: "idle", since: 0 }),
+			getSessionId: () => "s-page",
+			askSideQuestion: async () => ({ status: "answered", text: "ok", truncated: false }),
+			interruptRefusal: () => null,
+			cancel: () => {},
+		},
+		session: {
+			readEntries: () => [],
+			leafId: () => "t-leaf",
+			current: () =>
+				({
+					id: "s-page",
+					cwd: process.cwd(),
+					createdAt: new Date(clock).toISOString(),
+					lastActivityAt: new Date(clock).toISOString(),
+				}) as ReturnType<SessionContract["current"]>,
+			appendEntry: (entry) => {
+				if (entry.kind === "custom") appended.push(entry);
+				return { ...entry, turnId: "t-note", timestamp: new Date(clock).toISOString() } as SessionEntry;
+			},
+		},
+		cards: () => ({
+			cardOnScreen: () => null,
+			answerOnScreen: () => false,
+			onCardShown: () => () => {},
+		}),
+		notice: (_level, text) => notices.push(text),
+		showTurn: () => {},
+		getLastTurnSummary: () => null,
+		now: () => clock,
+		transport: (): AttachTransport => ({
+			listen: async (accept) => {
+				acceptConnection = accept;
+				return { address: "mem://s-page", close: () => {} };
+			},
+		}),
+	});
+	const connect = (hello: Record<string, unknown>) => {
+		ok(acceptConnection !== null);
+		const lines: Array<Record<string, unknown>> = [];
+		const channel = (acceptConnection as (connection: AttachConnection) => AttachChannel)({
+			send: (line) => lines.push(JSON.parse(line) as Record<string, unknown>),
+			close: () => {},
+		});
+		channel.receive(JSON.stringify(hello));
+		return {
+			lines,
+			send: (command: Record<string, unknown>) => channel.receive(JSON.stringify(command)),
+			disconnect: () => channel.disconnected(),
+		};
+	};
+	try {
+		// Gate: closed and observer ceilings must not allow paging.
+		strictEqual(controller.pagePort.canPage(), false);
+		await controller.admit("observer");
+		strictEqual(controller.pagePort.canPage(), false);
+		await controller.admit("pair");
+		strictEqual(controller.pagePort.canPage(), true);
+
+		const pair = connect({ v: 2, type: "hello", role: "pair", label: "panvoice" });
+		const observer = connect({ v: 2, type: "hello", role: "observer" });
+		const v1 = connect({ v: 1, type: "hello", role: "pair" });
+
+		const pairManifest = pair.lines.find((line) => line.type === "hello")?.manifest as { commands: string[] } | undefined;
+		const observerManifest = observer.lines.find((line) => line.type === "hello")?.manifest as
+			| { commands: string[] }
+			| undefined;
+		ok(pairManifest?.commands.includes("page.ack"));
+		ok(!observerManifest?.commands.includes("page.ack"));
+
+		const tool = createPageOperatorTool(controller.pagePort);
+		// Over-200-char text is refused with the limit, never truncated.
+		const tooLong = await tool.run({ text: "x".repeat(201), urgency: "normal" }, { turnId: "run-1" });
+		strictEqual(tooLong.kind, "error");
+		ok(tooLong.message.includes("200"));
+
+		// First page in run-1 reaches pair live, skips observer and v1.
+		const first = await tool.run({ text: "Build is green, ready for review.", urgency: "normal" }, { turnId: "run-1" });
+		strictEqual(first.kind, "ok");
+		ok(first.output.includes("delivered live"));
+
+		const pageEvent = pair.lines.find((line) => line.type === "page");
+		ok(pageEvent !== undefined);
+		strictEqual(pageEvent.v, 2);
+		const pageId = `pg${clock.toString(36)}-1`;
+		strictEqual(pageEvent.pageId, pageId);
+		strictEqual(pageEvent.text, "Build is green, ready for review.");
+		strictEqual(pageEvent.urgency, "normal");
+		strictEqual(pageEvent.ts, clock);
+		strictEqual(pageEvent.expiresAt, clock + 3_600_000);
+		strictEqual(pageEvent.runId, "run-1");
+		ok(parseAttachEvent(JSON.stringify(pageEvent)) !== null);
+		strictEqual(parseAttachEvent(JSON.stringify({ v: 2, type: "page.ack", pageId })), null);
+		strictEqual(parseAttachEvent(JSON.stringify({ ...pageEvent, v: 1 })), null);
+
+		ok(!observer.lines.some((line) => line.type === "page"));
+		ok(!v1.lines.some((line) => line.type === "page"));
+
+		// Second page in the same run is refused.
+		const secondSameRun = await tool.run({ text: "One more thing", urgency: "low" }, { turnId: "run-1" });
+		strictEqual(secondSameRun.kind, "error");
+		ok(secondSameRun.message.includes("already paged this run"));
+
+		// Late joiner (pair or approver) receives unacked page right after hello; observer does not.
+		const lateApprover = connect({ v: 2, type: "hello", role: "approver" });
+		strictEqual(lateApprover.lines[0]?.type, "hello");
+		strictEqual(lateApprover.lines[1]?.type, "page");
+		strictEqual(lateApprover.lines[1]?.pageId, pageId);
+
+		// Observer cannot ack.
+		observer.send({ v: 2, type: "page.ack", pageId });
+		strictEqual(observer.lines.at(-1)?.code, "forbidden");
+
+		// First ack removes the page and records one ledger note; second ack is ignored without an error.
+		pair.send({ v: 2, type: "page.ack", pageId });
+		strictEqual(appended.length, 1);
+		strictEqual(appended[0]?.customType, OPERATOR_PAGE_ENTRY);
+		deepStrictEqual(appended[0]?.data, { text: "Paged the operator: Build is green, ready for review." });
+		ok(notices.includes("Paged the operator: Build is green, ready for review."));
+
+		const beforeSecondAck = lateApprover.lines.length;
+		lateApprover.send({ v: 2, type: "page.ack", pageId });
+		strictEqual(lateApprover.lines.length, beforeSecondAck);
+		strictEqual(appended.length, 1);
+
+		const afterAckJoiner = connect({ v: 2, type: "hello", role: "pair" });
+		ok(!afterAckJoiner.lines.some((line) => line.type === "page"));
+
+		// Queued when no pair/approver clients are connected, and expired pages are never replayed.
+		pair.disconnect();
+		lateApprover.disconnect();
+		afterAckJoiner.disconnect();
+		const queued = await tool.run({ text: "Waiting on approval.", urgency: "high" }, { turnId: "run-2" });
+		strictEqual(queued.kind, "ok");
+		ok(queued.output.includes("queued"));
+
+		clock += 3_600_000;
+		const afterExpiryJoiner = connect({ v: 2, type: "hello", role: "pair" });
+		ok(!afterExpiryJoiner.lines.some((line) => line.type === "page"));
+	} finally {
+		controller.dispose();
 	}
 });

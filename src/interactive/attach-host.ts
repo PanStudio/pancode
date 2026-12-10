@@ -43,12 +43,19 @@ import type { DispatchCompletedPayload, DispatchFailedPayload } from "../core/te
 import { type AttachBriefLastTurn, composeAttachBrief } from "../domains/attach/brief.js";
 import type { AttachHost, AttachOperations, AttachSessionPort, AttachTransport } from "../domains/attach/host.js";
 import { attachActorName, createAttachHost } from "../domains/attach/host.js";
+import type { AttachPagePort } from "../domains/attach/index.js";
 import type { AttachBlock, AttachRole } from "../domains/attach/protocol.js";
-import { attachApprovalView, attachQuestionView, attachRegister } from "../domains/attach/protocol.js";
+import {
+	attachApprovalView,
+	attachQuestionView,
+	attachRegister,
+	attachRoleAllows,
+} from "../domains/attach/protocol.js";
 import { createUnixSocketTransport } from "../domains/attach/socket.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { withVoiceRegister } from "../domains/prompts/index.js";
 import type { SessionContract } from "../domains/session/contract.js";
+import { OPERATOR_PAGE_ENTRY } from "../domains/session/entries.js";
 import type { TaskBoardSnapshot } from "../domains/session/task-board.js";
 import { transcriptBlocks } from "../domains/session/transcript-export.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
@@ -75,7 +82,7 @@ export interface AttachControllerDeps {
 		| "interruptRefusal"
 		| "cancel"
 	>;
-	session?: Pick<SessionContract, "readEntries" | "leafId" | "current">;
+	session?: Pick<SessionContract, "readEntries" | "leafId" | "current"> & Partial<Pick<SessionContract, "appendEntry">>;
 	/** The approval card seam; read at each use, since the overlay controller is built after this. */
 	cards(): Pick<OverlayPermissionLifecycle, "cardOnScreen" | "answerOnScreen" | "onCardShown">;
 	/** The open `ask_user` interview seam; read at each use, like `cards`. */
@@ -99,6 +106,8 @@ export interface AttachControllerDeps {
 }
 
 export interface AttachController extends AttachOperations {
+	/** What `page_operator` pages through; it can page only while attach is open up to pair or approver. */
+	readonly pagePort: AttachPagePort;
 	dispose(): void;
 }
 
@@ -145,6 +154,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	const now = deps.now ?? Date.now;
 	let ceiling: AttachRole | null = null;
 	const consentListeners = new Set<() => void>();
+	let pagingChanged = (): void => {};
 	let open: Open | null = null;
 	let opening = false;
 	let disposed = false;
@@ -310,12 +320,30 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			});
 		},
 		instruction: () => VOICE_INSTRUCTION,
+		onPageAcked: (page) => {
+			const text = `Paged the operator: ${page.text}`;
+			deps.notice("info", text);
+			// The notice is the live row; the entry is the same row after /resume, and never model context.
+			try {
+				if (!deps.session?.current()) return;
+				deps.session.appendEntry?.({
+					kind: "custom",
+					customType: OPERATOR_PAGE_ENTRY,
+					parentTurnId: deps.session.leafId() ?? null,
+					display: true,
+					data: { text },
+				});
+			} catch {
+				// Best effort; the live notice already rendered.
+			}
+		},
 	};
 
 	const stop = (reason: string): void => {
 		const current = open;
 		if (current === null) return;
 		open = null;
+		pagingChanged();
 		clearInterval(current.timer);
 		current.unsubscribeCards();
 		current.unsubscribeQuestions();
@@ -425,6 +453,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		ceiling = role;
 		if (open !== null) {
 			for (const listener of consentListeners) listener();
+			pagingChanged();
 			return {
 				level: "info",
 				text: `attach now admits up to ${role}; ${open.host.presence().length} attached. Join with: ${command(id, role)}`,
@@ -441,6 +470,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				},
 			},
 			notice: deps.notice,
+			now,
 		});
 		try {
 			const transport = (deps.transport ?? createUnixSocketTransport)(id);
@@ -492,6 +522,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				unsubscribeCards,
 				unsubscribeQuestions,
 			};
+			pagingChanged();
 			return {
 				level: role === "observer" ? "info" : "warn",
 				text: `attach open, up to ${role}, at ${listener.address}. Join from another terminal on this host or over ssh: ${command(id, role)}. /attach off closes it`,
@@ -508,7 +539,16 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		}
 	}
 
+	const pagePort: AttachPagePort = {
+		canPage: () => open !== null && ceiling !== null && attachRoleAllows(ceiling, "page.ack"),
+		page: (request) => (pagePort.canPage() ? (open?.host.page(request) ?? null) : null),
+		watch: (listener) => {
+			pagingChanged = listener;
+		},
+	};
+
 	return {
+		pagePort,
 		async admit(role) {
 			if (disposed) return { level: "error", text: "attach is unavailable while the terminal shuts down" };
 			if (role === null) {

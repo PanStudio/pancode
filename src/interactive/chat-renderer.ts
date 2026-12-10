@@ -36,7 +36,7 @@ import type {
 	ThinkingLevelChangeEntry,
 	WorkerRunEntry,
 } from "../domains/session/entries.js";
-import { BUDGET_BLOCK_ENTRY } from "../domains/session/entries.js";
+import { BUDGET_BLOCK_ENTRY, OPERATOR_PAGE_ENTRY } from "../domains/session/entries.js";
 import {
 	HANDOFF_NOTE_CUSTOM_TYPE,
 	HANDOFF_SEED_CUSTOM_TYPE,
@@ -614,6 +614,10 @@ function renderCustomEntry(
 	}
 	const command = entry.customType === OPERATOR_COMMAND_ENTRY ? operatorCommandText(entry.data) : null;
 	if (command !== null) return renderOperatorCommandRows(command, width);
+	if (entry.customType === OPERATOR_PAGE_ENTRY) {
+		const text = payloadObject(entry.data)?.text;
+		return typeof text === "string" ? renderNoticeRow(text, "info", width) : [];
+	}
 	if (entry.customType === HANDOFF_SEED_CUSTOM_TYPE && isHandoffSeedData(entry.data)) {
 		return renderNoticeRow(`[handoff] carried from session ${entry.data.fromSessionId}`, "info", width);
 	}

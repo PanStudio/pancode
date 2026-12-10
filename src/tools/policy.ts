@@ -111,6 +111,8 @@ export const TOOL_PLANES: Readonly<Record<BuiltinToolName, PlaneExpectation>> = 
 	[ToolNames.WebRead]: { plane: "retrieve", actionClass: "read", executionMode: "parallel" },
 	[ToolNames.WebFetch]: { plane: "retrieve", actionClass: "read", executionMode: "parallel" },
 	[ToolNames.AskUser]: { plane: "interact", actionClass: "read", executionMode: "sequential" },
+	// page_operator sends one short spoken push alert through this TUI session's open attach host; never touches workspace files.
+	[ToolNames.PageOperator]: { plane: "interact", actionClass: "read", executionMode: "sequential" },
 	[ToolNames.ConfigurePancode]: { plane: "interact", actionClass: "write", executionMode: "sequential" },
 	// restart_session only records a restart the operator approved; the interactive host runs it at turn end.
 	[ToolNames.RestartSession]: { plane: "interact", actionClass: "write", executionMode: "sequential" },
@@ -186,6 +188,8 @@ const FLEET_TRANSFER_BOUND_TOOLS = new Set<ToolName>([ToolNames.FleetTransfer]);
 const AGENTS_BOUND_TOOLS = new Set<ToolName>([ToolNames.Agents]);
 /** Registered only in PanCode's own checkout, so no host can require it; workers still exclude it as interactive. */
 const SELF_REPO_BOUND_TOOLS = new Set<ToolName>([ToolNames.RestartSession]);
+/** Registered only while a TUI session has an attach host open with ceiling pair or approver. */
+const ATTACH_PAGE_BOUND_TOOLS = new Set<ToolName>([ToolNames.PageOperator]);
 
 /**
  * Builtin tools a native worker registry never registers on any host: the
@@ -212,15 +216,16 @@ export function isWorkerSurfaceExcludedTool(name: ToolName): boolean {
 		BROWSER_BOUND_TOOLS.has(name) ||
 		FLEET_TRANSFER_BOUND_TOOLS.has(name) ||
 		AGENTS_BOUND_TOOLS.has(name) ||
+		ATTACH_PAGE_BOUND_TOOLS.has(name) ||
 		DETAIL_BOUND_TOOLS.has(name)
 	);
 }
 /**
  * Builtin tools a headless `pancode run` host never registers: the interactive plane exists only when an
- * `--answers` file stands in for the operator.
+ * `--answers` file stands in for the operator, and `page_operator` exists only with a live TUI attach host.
  */
 export function isHeadlessHostExcludedTool(name: ToolName, answers: boolean): boolean {
-	return !answers && INTERACTIVE_BOUND_TOOLS.has(name);
+	return ATTACH_PAGE_BOUND_TOOLS.has(name) || (!answers && INTERACTIVE_BOUND_TOOLS.has(name));
 }
 /** The RETRIEVE plane, omitted wholesale by a hermetic run (tools/network-policy.ts). */
 const NETWORK_BOUND_TOOLS = new Set<ToolName>([ToolNames.WebRead, ToolNames.WebFetch]);
@@ -313,6 +318,7 @@ export function validateBuiltinToolPolicy(
 		if (FLEET_TRANSFER_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (AGENTS_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (SELF_REPO_BOUND_TOOLS.has(tool)) required.delete(tool);
+		if (ATTACH_PAGE_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (DETAIL_BOUND_TOOLS.has(tool)) required.delete(tool);
 	}
 	for (const tool of required) {
