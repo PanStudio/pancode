@@ -111,10 +111,9 @@ async function matchSessionEntry(
 	snapshot: TerminalSnapshot,
 	sessionId: string,
 	agent: AgentTabTarget,
-	ownedOnly: boolean,
 	rememberedId: string | undefined,
 ): Promise<MatchResult> {
-	const candidates = snapshot.entries.filter((entry) => !entry.self && (!ownedOnly || entry.owned));
+	const candidates = snapshot.entries.filter((entry) => !entry.self);
 	if (rememberedId !== undefined) {
 		const remembered = candidates.find((entry) => entry.id === rememberedId);
 		if (remembered !== undefined) return { entry: remembered };
@@ -140,11 +139,7 @@ async function matchSessionEntry(
 					return pid !== null && pid !== undefined && ancestors.has(pid);
 				});
 				if (byAncestor !== undefined) return { entry: byAncestor };
-				return {
-					reason: ownedOnly
-						? `No PanTerm tab owned by this session was found for "${agent.name}".`
-						: `No PanTerm tab found for "${agent.name}".`,
-				};
+				return { reason: `No PanTerm tab found for "${agent.name}".` };
 			}
 			// Windows PanTerm reports no pid. The session's own pane names its tab once that pane reports the session's
 			// folder (OSC 7): an id alone may belong to another PanTerm, or to this one before it restarted.
@@ -162,9 +157,7 @@ async function matchSessionEntry(
 	}
 
 	// Fallback when no pid or pane names the tab: require a unique match so we never act on the wrong tab.
-	const liveCandidates = candidates.filter(
-		(entry) => entry.exited === undefined && (!ownedOnly || entry.launch === "panos"),
-	);
+	const liveCandidates = candidates.filter((entry) => entry.exited === undefined);
 	const wantedTitle = pantermTabTitle(agent.name);
 	const wantedCwd = canonicalDir(agent.cwd ?? live?.record.cwd);
 	const byTitle = liveCandidates.filter((entry) => pantermTabTitle(entry.title) === wantedTitle);
@@ -189,21 +182,16 @@ async function matchSessionEntry(
 		if (byCwd !== null && "ambiguous" in byCwd) return { reason: byCwd.ambiguous };
 	}
 
-	return {
-		reason: ownedOnly
-			? `No PanTerm tab owned by this session was found for "${agent.name}".`
-			: `No PanTerm tab found for "${agent.name}".`,
-	};
+	return { reason: `No PanTerm tab found for "${agent.name}".` };
 }
 
 function matchWorkerEntry(
 	snapshot: TerminalSnapshot,
 	runId: string,
 	agent: AgentTabTarget,
-	ownedOnly: boolean,
 	rememberedId: string | undefined,
 ): MatchResult {
-	const candidates = snapshot.entries.filter((entry) => !entry.self && (!ownedOnly || entry.owned));
+	const candidates = snapshot.entries.filter((entry) => !entry.self);
 	if (rememberedId !== undefined) {
 		const remembered = candidates.find((entry) => entry.id === rememberedId);
 		if (remembered !== undefined) return { entry: remembered };
@@ -222,43 +210,28 @@ function matchWorkerEntry(
 
 	const wantedTitle = pantermTabTitle(agent.name);
 	const byTitle = uniqueMatch(
-		candidates.filter(
-			(entry) =>
-				entry.exited === undefined &&
-				(!ownedOnly || entry.launch === "worker-view") &&
-				pantermTabTitle(entry.title) === wantedTitle,
-		),
+		candidates.filter((entry) => entry.exited === undefined && pantermTabTitle(entry.title) === wantedTitle),
 		agent.name,
 	);
 	if (byTitle !== null && "found" in byTitle) return { entry: byTitle.found };
 	if (byTitle !== null && "ambiguous" in byTitle) return { reason: byTitle.ambiguous };
 
-	return {
-		reason: ownedOnly
-			? `No PanTerm tab owned by this session is open for worker "${agent.name}".`
-			: `No PanTerm tab is open for worker "${agent.name}"; choose Open tab.`,
-	};
+	return { reason: `No PanTerm tab is open for worker "${agent.name}"; choose Open tab.` };
 }
 
 /** Build the rail's {@link AgentTabs} seam over L2's {@link TerminalHost}. */
 export function createAgentTabs(host: TerminalHost, deps: AgentTabsDeps): AgentTabs {
 	const openedByAddress = new Map<string, string>();
 
-	const find = async (agent: AgentTabTarget, ownedOnly: boolean): Promise<MatchResult> => {
+	const find = async (agent: AgentTabTarget): Promise<MatchResult> => {
 		const listed = await host.snapshot();
 		if (!listed.ok) return { reason: listed.error };
 		const rememberedId = openedByAddress.get(agent.address);
 		if (agent.address.startsWith(WORKER_PREFIX)) {
-			return matchWorkerEntry(listed.snapshot, agent.address.slice(WORKER_PREFIX.length), agent, ownedOnly, rememberedId);
+			return matchWorkerEntry(listed.snapshot, agent.address.slice(WORKER_PREFIX.length), agent, rememberedId);
 		}
 		if (agent.address.startsWith(SESSION_PREFIX)) {
-			return matchSessionEntry(
-				listed.snapshot,
-				agent.address.slice(SESSION_PREFIX.length),
-				agent,
-				ownedOnly,
-				rememberedId,
-			);
+			return matchSessionEntry(listed.snapshot, agent.address.slice(SESSION_PREFIX.length), agent, rememberedId);
 		}
 		return { reason: `Unsupported agent address: ${agent.address}` };
 	};
@@ -270,14 +243,14 @@ export function createAgentTabs(host: TerminalHost, deps: AgentTabsDeps): AgentT
 
 	return {
 		async focus(agent) {
-			const matched = await find(agent, false);
+			const matched = await find(agent);
 			if ("reason" in matched) return matched.reason;
 			return await focusEntry(matched.entry);
 		},
 
 		async open(agent) {
 			if (agent.address.startsWith(WORKER_PREFIX)) {
-				const existing = await find(agent, false);
+				const existing = await find(agent);
 				if ("entry" in existing) return await focusEntry(existing.entry);
 				const listed = await host.snapshot();
 				if (!listed.ok) return listed.error;
@@ -310,7 +283,7 @@ export function createAgentTabs(host: TerminalHost, deps: AgentTabsDeps): AgentT
 				return await focusEntry(opened.entry);
 			}
 
-			const existing = await find(agent, false);
+			const existing = await find(agent);
 			if ("entry" in existing) return await focusEntry(existing.entry);
 
 			if (!attachSocketReady(sessionId)) {
@@ -332,12 +305,10 @@ export function createAgentTabs(host: TerminalHost, deps: AgentTabsDeps): AgentT
 		},
 
 		async close(agent) {
-			const isSession = agent.address.startsWith(SESSION_PREFIX);
-			const matched = await find(agent, !isSession);
+			const matched = await find(agent);
 			if ("reason" in matched) return matched.reason;
 			const { entry } = matched;
 			if (entry.self) return "This PanCode's own tab does not close from here.";
-			if (!isSession && !entry.owned) return "Only a PanTerm tab opened by this session closes from here.";
 			const foreignTab = !entry.owned;
 			const mixedTab = entry.kind === "tab" && entry.hasForeignPanes && (!foreignTab || entry.paneId === null);
 			if (foreignTab || mixedTab) {
