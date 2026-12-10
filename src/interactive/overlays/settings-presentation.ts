@@ -126,7 +126,6 @@ export function formatSettingsValue(path: string, value: string): string {
 				return count === 0 ? "Default keys" : `${count} custom ${count === 1 ? "key" : "keys"}`;
 			if (path === "integrations.externalAgents.entries")
 				return count === 0 ? "No external agents" : `${count} external agents`;
-			if (path === "fleet.adaptiveRouting.agentRoles") return count === 0 ? "No active routes" : `${count} active routes`;
 			if (path === "chat.modelPicker.favorites") return count === 0 ? "No favorites" : `${count} favorites`;
 			return `${count} ${count === 1 ? "entry" : "entries"}`;
 		} catch {

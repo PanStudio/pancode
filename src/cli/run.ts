@@ -1029,7 +1029,7 @@ async function runDispatch(
 	if (parsed.worktree) Object.assign(dispatchReq, { worktree: true as const, apply: "preserve" as const });
 	// The one worker run's spend bound, checked at route admission against the route's conservative estimate.
 	if (parsed.maxCostUsd !== undefined)
-		dispatchReq.routingIntent = { ...defaultRoutingIntent(dispatchReq), maxCostUsd: parsed.maxCostUsd };
+		dispatchReq.routingIntent = { ...defaultRoutingIntent(), maxCostUsd: parsed.maxCostUsd };
 	try {
 		if (resolvedSettings.integrations.hub?.trustProjectImports) {
 			dispatchReq.trustProjectCompatRoots = true;

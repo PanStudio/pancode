@@ -154,7 +154,7 @@ export function entryKey(entry: RunTimelineEntry): string {
 		case "run":
 			return `run:${entry.event}:${entry.at}`;
 		case "route":
-			return `route:${entry.decisionHash}:${entry.at}`;
+			return `route:${entry.role}:${entry.target.connection}/${entry.target.model ?? ""}@${entry.target.host}:${entry.at}`;
 	}
 }
 
@@ -233,12 +233,14 @@ export function entryLabel(entry: RunTimelineEntry): { kind: string; title: stri
 				title: `Run ${entry.event}${entry.terminalReason ? `: ${entry.terminalReason.replaceAll("_", " ")}` : ""}`,
 				tone: entry.terminalReason === "completed" ? "success" : entry.terminalReason ? "fail" : "neutral",
 			};
-		case "route":
+		case "route": {
+			const target = `${entry.target.connection}${entry.target.model ? `/${entry.target.model}` : ""}@${entry.target.host}`;
 			return {
 				kind: "Route decision",
-				title: `Route ${entry.mode}: ${entry.executed.agentId} on ${entry.executed.connectionId}/${entry.executed.modelId}${entry.differs ? " (policy differs)" : ""}`,
-				tone: entry.executedAdmissible ? "neutral" : "fail",
+				title: `Route (${entry.order}): ${entry.role} -> ${target}`,
+				tone: "neutral",
 			};
+		}
 	}
 }
 

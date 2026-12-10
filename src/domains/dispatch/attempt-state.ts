@@ -33,7 +33,7 @@ import type { FleetChangeImport, FleetChangeReturn } from "./fleet-change-return
 import type { GradeVerdict } from "./grading.js";
 import type { BatchVerificationGate } from "./host-verification.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
-import type { RouteObservationHandle } from "./route-observer.js";
+import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RunTelemetryJournal } from "./run-telemetry.js";
 import type { InFlightCall } from "./tool-stats.js";
 import type {
@@ -65,8 +65,7 @@ export interface NativeAttemptState {
 	checkoutRoot: CheckoutRootLookup;
 	/** FIFO admission ticket reserved synchronously when `dispatchRequest` started (265c). */
 	admissionTicket: AdmissionOrderTicket | undefined;
-	activeRouteObservation: RouteObservationHandle | null;
-	routeObservation: RouteObservationHandle;
+	routeResolution: RouteResolutionSummary;
 	remoteReturn: FleetChangeReturn | undefined;
 	remoteImport: FleetChangeImport | undefined;
 	specAutonomySettings: EffectiveSettings | undefined;

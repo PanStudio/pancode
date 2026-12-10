@@ -252,6 +252,8 @@ export interface RouteResolution {
 	/** The route first, then its fallbacks in the order to try them. */
 	targets: ReadonlyArray<RouteTarget>;
 	order: RouteOrder;
+	/** Per-target ordering reasons when `order === "measured"`, aligned with `targets`. */
+	reasons?: ReadonlyArray<string>;
 	hosts: ReadonlyArray<string>;
 	/** Where `hosts` came from; null when no entry places the role. */
 	placedBy: RouteOrigin | null;
@@ -329,7 +331,7 @@ export function resolveRoute(spec: RoleSpec, context: RouteContext): RouteResolu
 			steps.push({ ...origin, target: "main", skipped, implicit: true });
 			if (skipped === null) targets.push(main);
 		}
-		return resolved("routed", targets, entry.order);
+		return resolved("routed", targets, spec.group === "agents" ? entry.order : "listed");
 	}
 	return resolved("unrouted");
 }
@@ -378,7 +380,13 @@ export function explainRoute(resolution: RouteResolution): string[] {
 		const last = index === fallbacks.length - 1;
 		lines.push(`  then ${formatRouteTarget(target)}${waited && last ? " (the main turn waits on this role)" : ""}`);
 	});
-	if (resolution.order === "measured") lines.push("  order follows run history");
+	if (resolution.order === "measured") {
+		lines.push("  order follows run history");
+		for (const [index, reason] of (resolution.reasons ?? []).entries()) {
+			const target = resolution.targets[index];
+			lines.push(target !== undefined ? `    ${formatRouteTarget(target)}: ${reason}` : `    ${reason}`);
+		}
+	}
 	if (resolution.placedBy !== null)
 		lines.push(`  host ${resolution.hosts.join(", then ")} [${originText(resolution.placedBy)}]`);
 	return [...lines, ...skippedLines(resolution)];

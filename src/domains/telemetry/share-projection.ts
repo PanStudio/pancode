@@ -79,13 +79,12 @@ const CONNECTION = {
 	requestedModel: "model-id",
 	reportedModel: { ...keep("kind", "source", "method", "reason"), value: "model-id" },
 } as const satisfies FieldProjection;
-const ROUTE_TUPLE = {
-	executionRole: "keep",
-	agentId: "name",
-	runtimeId: "runtime",
-	hostId: "host",
-	connectionId: "model-id",
-	modelId: "model-id",
+const ROUTE_RESOLUTION = {
+	role: "name",
+	target: { connection: "model-id", model: "model-id", thinkingLevel: "token", host: "host" },
+	origin: { scope: "keep", key: "token", set: "name" },
+	...keep("position", "order"),
+	reasons: "withhold",
 } as const satisfies FieldProjection;
 const MEMORY_ROUTE = { connectionId: "model-id", modelId: "model-id" } as const satisfies FieldProjection;
 /** A fact keeps its kind and provenance; its value is projected as `value` says. */
@@ -207,21 +206,9 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		host: { id: "host", kind: "keep", host: "host", attestedHost: "host", hostMismatch: "keep" },
 		reroutes: { attempt: "keep", fromHost: "host", toHost: "host", reason: "withhold" },
 		route: { runtimeKind: "keep", runtimeId: "runtime", connectionId: "model-id", wireModelId: "model-id" },
-		routeDecision: {
-			...keep("mode", "durationMs", "constraintsValid"),
-			decisionHash: "id",
-			executed: {
-				...ROUTE_TUPLE,
-				specFingerprint: "id",
-				thinkingLevel: "token",
-				toolSignature: "id",
-				promptCompositionHash: "id",
-				endpointIdentityHash: "id",
-				settingsFingerprint: "id",
-			},
-		},
+		routeResolution: ROUTE_RESOLUTION,
 		routingIntent: {
-			...keep("posture", "maxCostUsd", "deadlineMs", "minimumQuality", "locality", "failover"),
+			...keep("maxCostUsd", "deadlineMs"),
 			requiredCapabilities: "token",
 		},
 		tools: { ...keep("calls", "ok", "errors", "blocked", "asked", "withheld"), tool: "tool" },
@@ -311,16 +298,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		wireModelId: "model-id",
 	},
 	"run.started": { ...keep("pid", "attempt"), assignmentId: "id" },
-	"route.decided": {
-		...keep("mode", "posture", "decisionDurationMs", "confidence", "reasons", "verdict"),
-		policyVersion: "token",
-		decisionHash: "id",
-		recommendedAgentId: "name",
-		selected: ROUTE_TUPLE,
-		executed: ROUTE_TUPLE,
-		fallbacks: ROUTE_TUPLE,
-		candidates: { ...keep("rejection", "score", "dominated", "samples", "ready"), route: ROUTE_TUPLE },
-	},
+	"route.decided": ROUTE_RESOLUTION,
 	"gate.decided": {
 		...keep("topology", "cycle", "outcome", "independent", "digest"),
 		decisionId: "id",

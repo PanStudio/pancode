@@ -10,10 +10,8 @@
 export const SETTINGS_FIELD_NAMES = [
 	"accessKeyId",
 	"activeWatts",
-	"adaptiveRouting",
 	"agent",
 	"agentId",
-	"agentRoles",
 	"agents",
 	"allow",
 	"allowUnsandboxed",

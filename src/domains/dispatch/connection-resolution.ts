@@ -46,6 +46,15 @@ import {
 } from "../providers/index.js";
 import { runtimeNotRegistered } from "../providers/runtime-not-registered.js";
 import type { DispatchRequest } from "./contract.js";
+import type { RouteSampleKey } from "./durable-quality-sources.js";
+import { orderTargets } from "./route-order.js";
+import type { RouteObservation } from "./route-policy.js";
+
+/** Measured ordering context supplied by admission, preview, and retry chain walks. */
+export interface MeasuredRouteContext {
+	hostId: string;
+	samplesFor: (key: RouteSampleKey) => ReadonlyArray<RouteObservation>;
+}
 
 export interface ResolvedConnection {
 	connection: ConnectionDescriptor;
@@ -354,13 +363,13 @@ export function resolveDispatchRoute(
 	wants: RoleWant,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
 	providers: ProvidersContract,
-	options: { ignoreSinglePin?: boolean } = {},
+	options: { ignoreSinglePin?: boolean; measured?: MeasuredRouteContext } = {},
 ): { resolution: RouteResolution; evaluated: Map<string, TargetEvaluation> } {
 	const role = agentRole(req.agentId, wants);
 	const layers = dispatchRouteLayers(req, settings, options);
 	const evaluated = new Map<string, TargetEvaluation>();
 	const applyRequestModelOverrides = !options.ignoreSinglePin && req.route === undefined && req.connection === undefined;
-	const resolution = resolveRoute(role, {
+	const rawResolution = resolveRoute(role, {
 		layers,
 		unusable(target) {
 			const key = formatRouteTarget(target);
@@ -370,7 +379,24 @@ export function resolveDispatchRoute(
 			return null;
 		},
 	});
-	return { resolution, evaluated };
+	if (rawResolution.status === "routed" && rawResolution.order === "measured" && options.measured !== undefined) {
+		const { hostId, samplesFor } = options.measured;
+		const ordered = orderTargets(rawResolution.targets, (target) => {
+			const evalResult = evaluated.get(formatRouteTarget(target));
+			return samplesFor({
+				role: req.agentId,
+				connection: evalResult?.connection.id ?? target.connection,
+				model: evalResult?.wireModelId ?? target.model,
+				thinkingLevel: evalResult?.thinkingLevel ?? target.thinkingLevel ?? "off",
+				host: hostId,
+			});
+		});
+		return {
+			resolution: { ...rawResolution, targets: ordered.targets, reasons: ordered.reasons },
+			evaluated,
+		};
+	}
+	return { resolution: rawResolution, evaluated };
 }
 
 export function resolveDispatchConnection(
@@ -378,8 +404,9 @@ export function resolveDispatchConnection(
 	recipe: AgentRecipe,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
 	providers: ProvidersContract,
+	options: { measured?: MeasuredRouteContext } = {},
 ): ResolvedConnection {
-	const { resolution, evaluated } = resolveDispatchRoute(req, recipe.latencyClass, settings, providers);
+	const { resolution, evaluated } = resolveDispatchRoute(req, recipe.latencyClass, settings, providers, options);
 	const [first] = resolution.targets;
 	if (resolution.status !== "routed" || first === undefined) {
 		throw new Error(`dispatch: ${explainRoute(resolution).join("\n")}`);

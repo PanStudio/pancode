@@ -16,7 +16,7 @@ import { DISPATCH_DRAIN_GRACE_MS } from "./drain-allowance.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
 import { recordRunTimingBestEffort } from "./phase-timing.js";
-import type { RouteDecisionV1 } from "./route-decision.js";
+import type { RouteResolutionSummary } from "./route-decision.js";
 import { type RunCallUsage, unobservedRunUsageFacts } from "./run-call-usage.js";
 import type { RunRegistry } from "./state.js";
 import type { DispatchRequestOrigin, RunHostIdentity, RunPhaseMarks, RunResultDraft } from "./types.js";
@@ -92,8 +92,8 @@ export function runSettlementReceiptFields(
 	};
 }
 
-export function sealRouteDecision(draft: RunResultDraft, decision: RouteDecisionV1): RunResultDraft {
-	return { ...draft, routeDecision: decision };
+export function sealRouteResolution(draft: RunResultDraft, resolution: RouteResolutionSummary): RunResultDraft {
+	return { ...draft, routeResolution: resolution };
 }
 export const UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD = 1;
 

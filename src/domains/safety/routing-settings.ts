@@ -7,7 +7,7 @@ import { MCP_SKILL_APPROVAL_RULE_ID } from "../../core/views/approval-words.js";
  * worker on a named model once rewrote its fleet routing
  * in yolo with nobody asked; a one-off belongs on the dispatch call instead.
  */
-const FLEET_ROUTING_KEYS: ReadonlyArray<string> = ["routeSets", "fleet.rosters", "fleet.adaptiveRouting"];
+const FLEET_ROUTING_KEYS: ReadonlyArray<string> = ["routeSets", "fleet.rosters"];
 
 export function isFleetRoutingPath(path: string): boolean {
 	if (path === "routes" || (path.startsWith("routes.") && path !== "routes.main")) return true;

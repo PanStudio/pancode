@@ -37,8 +37,10 @@ export { sessionOperatorMetrics } from "./read-model-usage.js";
 export { whyStopped } from "./read-model-why-stopped.js";
 export type { RetentionPruners } from "./retention.js";
 export type {
-	RouteHistoryEntry,
 	RouteHistoryFold,
+	RouteHistoryKey,
+	RouteResolutionHistoryEntry,
+	SettledRouteResolution,
 	SettledRunFacts,
 } from "./route-history.js";
 export { createRouteHistoryFold, routeSettledLabel } from "./route-history.js";

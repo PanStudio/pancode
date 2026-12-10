@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
-import { ACTIVE_ROUTING_POSTURES, ACTIVE_ROUTING_ROLES, WORKER_PERMISSION_MODES } from "../../core/defaults.js";
+import { WORKER_PERMISSION_MODES } from "../../core/defaults.js";
 import { getAtPath } from "../../core/session-routing.js";
 /** buildSettingItems: every row the settings center lists, with the routes and System 1 rows. */
 import {
@@ -25,7 +25,6 @@ import { formatThreshold } from "./settings-change-plan.js";
 import { connectionRows, fleetEndpointRows, fleetHostRows } from "./settings-connection-rows.js";
 import {
 	delegationAgentsAffordance,
-	editEnumListSubmenu,
 	editTextSubmenu,
 	scopedModelsSubmenu,
 	selectListSubmenu,
@@ -51,9 +50,7 @@ export function buildSettingItems(
 	const resilienceCooldownMs = settings.fleet.retry.routeCooldownMs ?? SHIPPED_RESILIENCE_COOLDOWN_MS;
 	const safetyLimits = settings.safety.limits;
 	const fleetLimits = settings.fleet.limits;
-	const routing = settings.fleet.adaptiveRouting;
 	const hub = settings.integrations.hub;
-	const activeAgentRoles = routing.agentRoles;
 	const favorites = settings.chat.modelPicker?.favorites ?? [];
 	const agents = settings.integrations.externalAgents?.entries ?? [];
 	const keybindingCount = Object.keys(settings.interface.keybindings ?? {}).length;
@@ -110,23 +107,6 @@ export function buildSettingItems(
 		settingItem("fleet.retry.routeCooldownMs", String(resilienceCooldownMs), {
 			affordance: "free text",
 		}),
-		settingItem("fleet.adaptiveRouting.roles", routing.roles.length > 0 ? routing.roles.join(", ") : "(none)", {
-			submenu: editEnumListSubmenu("Edit active routing roles", ACTIVE_ROUTING_ROLES),
-			affordance: `free text from ${ACTIVE_ROUTING_ROLES.join(", ")}`,
-			editValue: routing.roles.join(", "),
-		}),
-		settingItem("fleet.adaptiveRouting.postures", routing.postures.length > 0 ? routing.postures.join(", ") : "(none)", {
-			submenu: editEnumListSubmenu("Edit active routing postures", ACTIVE_ROUTING_POSTURES),
-			affordance: `free text from ${ACTIVE_ROUTING_POSTURES.join(", ")}`,
-			editValue: routing.postures.join(", "),
-		}),
-		settingItem(
-			"fleet.adaptiveRouting.agentRoles",
-			activeAgentRoles.length > 0
-				? activeAgentRoles.map((pair) => `${pair.agentId}/${pair.executionRole}`).join(", ")
-				: "(none)",
-			{},
-		),
 		...fleetHostRows(
 			options?.getFleetHosts?.() ?? [],
 			options?.onFleetSettingsChanged
@@ -418,7 +398,7 @@ function finalizeSettingItems(
 		if (
 			control?.kind === "number" ||
 			item.configPath === "fleet.concurrency" ||
-			["chat.modelPicker.favorites", "interface.keybindings", "fleet.adaptiveRouting.agentRoles"].includes(item.id)
+			["chat.modelPicker.favorites", "interface.keybindings"].includes(item.id)
 		) {
 			if (control) {
 				const replacement = commonControlItem(control, live, item.values);

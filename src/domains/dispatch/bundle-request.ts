@@ -49,10 +49,13 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		try {
 			const recipe = agents.get(req.agentId);
 			if (!recipe) return false;
-			const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => previewHost(req).host);
+			const placement = previewHost(req);
+			const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
 			if (pathScope.writeBoundaries.length === 0) return false;
 			const settings = getEffectiveSettings();
-			const connection = resolveDispatchConnection(req, recipe, settings, providers);
+			const connection = resolveDispatchConnection(req, recipe, settings, providers, {
+				measured: { hostId: placement.host.id, samplesFor: rt.core.routeObserver.snapshot().samplesFor },
+			});
 			return placedInWorktree(
 				writeModeInput({
 					req,
@@ -61,7 +64,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 					pathScope,
 					connection,
 					settings,
-					placement: previewHost(req),
+					placement,
 					checkoutRoot,
 				}),
 			);
@@ -171,7 +174,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 					"dispatch: this run is read-only, so it cannot run host verification checks; dispatch without intent.verification",
 				);
 			// Validate before creating worktrees or acquiring writer/capacity leases.
-			rt.preview.previewFixed(req, undefined, checkoutRoot);
+			rt.preview.previewFixed(req, undefined, rt.route.routeReads(checkoutRoot));
 		}
 		// The role is resolved from the request as admitted, a turn's read-only narrowing included, by the rule the
 		// envelope applies, so the journal, the route tuple and the receipt carry the envelope's role (DESIGN 4.2). A

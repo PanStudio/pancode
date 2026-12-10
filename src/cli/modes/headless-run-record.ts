@@ -266,13 +266,9 @@ export async function recordHeadlessMainAgentRun(input: {
 		verification: hostVerification === null ? verification : verificationWithHostVerdict(verification, hostVerification),
 		...(hostVerification === null ? {} : { hostVerification }),
 		routingIntent: {
-			posture: "manual",
 			maxCostUsd: null,
 			deadlineMs: null,
-			minimumQuality: null,
 			requiredCapabilities: [],
-			locality: "any",
-			failover: "none",
 		},
 		quality: createRunResultQuality({ runtimeEnforceable: false, enforcementPassed: null, typedValidations }),
 		startedAt: input.startedAt,

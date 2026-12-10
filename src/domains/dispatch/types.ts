@@ -42,7 +42,7 @@ import type { AgentAudience } from "../agents/spec.js";
 import type { RuntimeConnectionSnapshot, RuntimeEnforcement } from "../providers/index.js";
 import type { ExecutionRole, GateTopologyRole } from "./execution-role.js";
 import type { DispatchIntent } from "./intent.js";
-import type { RouteDecisionV1 } from "./route-decision.js";
+import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RoutingIntent } from "./routing-intent.js";
 import type { DispatchFailoverMode } from "./validation.js";
 
@@ -878,7 +878,7 @@ export interface RunResultUpstreamResponse {
 	/**
 	 * What the provider said about its own response model. `not-observed` means
 	 * PanCode captured no report for the call; it never means the requested model
-	 * served it, and the route on `routeDecision` is configuration, not this.
+	 * served it, and the route on `routeResolution` is configuration, not this.
 	 */
 	responseModelIdObservation: ResponseModelIdObservation;
 	differingResponseModelId: string | null;
@@ -1228,13 +1228,10 @@ export interface RunResult {
 	/** Read-only recipe admitted against a mutating task; absent when the pairing was sound. */
 	capabilityMismatch?: RunCapabilityMismatch;
 	/**
-	 * Sealed route decision: the candidates, their estimates, the hard filters
-	 * that rejected some of them, and the tuple selected by the routing policy.
-	 * Absent only when the route observer is disabled, which is a test-bundle
-	 * option; every production dispatch seals one, which is what lets route
-	 * regret be recomputed offline from receipts alone.
+	 * The resolved route summary this run executed under (role, target, origin, position, order, reasons). Sealed onto
+	 * `run.settled.routeResolution` and folded by route history for measured ordering.
 	 */
-	routeDecision?: RouteDecisionV1;
+	routeResolution?: RouteResolutionSummary;
 	/**
 	 * Logical call ids this run's accounting folded, sorted. Absent when no call
 	 * telemetry reached the host, which is unknown rather than zero calls (#434).

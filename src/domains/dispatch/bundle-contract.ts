@@ -53,7 +53,6 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		primeRouteQuota: rt.quota.primeRouteQuota,
 		derivedGrants: (req) => rt.preview.previewFixedStages(req, getEffectiveSettings()).grants,
 		planAgentSelection: rt.route.planAgentSelection,
-		routeCandidates: rt.route.routeCandidates,
 		collectives: createLiveCollectiveRegistry(),
 		reservations: {
 			prepare: rt.capacity.prepareReservation,

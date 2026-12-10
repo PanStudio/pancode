@@ -487,18 +487,12 @@ export function runTimeline(runId: string, source: JournalSource, options: ReadO
 				entries.push({
 					kind: "route",
 					at,
-					mode: record.data.mode,
-					posture: record.data.posture,
-					decisionHash: record.data.decisionHash,
-					executed: {
-						agentId: record.data.executed.agentId,
-						connectionId: record.data.executed.connectionId,
-						modelId: record.data.executed.modelId,
-						runtimeId: record.data.executed.runtimeId,
-						hostId: record.data.executed.hostId,
-					},
-					differs: record.data.verdict.differs,
-					executedAdmissible: record.data.verdict.executedAdmissible,
+					role: record.data.role,
+					target: { ...record.data.target },
+					origin: record.data.origin === null ? null : { ...record.data.origin },
+					position: record.data.position,
+					order: record.data.order,
+					reasons: [...record.data.reasons],
 				});
 				break;
 		}

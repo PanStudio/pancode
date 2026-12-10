@@ -14,7 +14,7 @@ import { mergeFlowRestrictions } from "../safety/information-flow.js";
 import { endAttemptSeat } from "./attempt-ledger.js";
 import type { FinalizingAttempt, LandedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { runSettlementReceiptFields, sealRouteDecision } from "./bundle-support.js";
+import { runSettlementReceiptFields, sealRouteResolution } from "./bundle-support.js";
 import { changedCheckoutPaths, scopeCheckoutChangedPaths } from "./checkout-changes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import {
@@ -249,7 +249,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 	const receipt = await settleRunResult(
 		runRegistryRef,
 		envelope.id,
-		sealRouteDecision(receiptDraft, attempt.routeObservation.decision),
+		sealRouteResolution(receiptDraft, attempt.routeResolution),
 		ledgerPatch,
 		attempt.runJournal,
 		{

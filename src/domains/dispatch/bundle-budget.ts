@@ -197,6 +197,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 	 */
 	function sessionForecasts(settings: EffectiveSettings): string[] {
 		const roleFacts = agentRoleFactsResolver((id) => agents.getSpec(id));
+		const reads = rt.route.routeReads();
 		const runs: RouteCandidateForecast[] = [];
 		const alternatives: RouteCandidateForecast[] = [];
 		for (const spec of agents.listSpecs()) {
@@ -205,7 +206,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 			const req = withRunRole({ agentId: spec.id, task: "forecast preview" }, roleFacts);
 			let forecasts: ReturnType<typeof rt.route.previewForecasts>;
 			try {
-				forecasts = rt.route.previewForecasts(req, rt.preview.previewFixed(req, settings), settings);
+				forecasts = rt.route.previewForecasts(req, rt.preview.previewFixed(req, settings, reads), settings, reads);
 			} catch {
 				continue;
 			}

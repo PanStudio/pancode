@@ -3,10 +3,9 @@
 /**
  * Durable route-quality sources, read incrementally.
  *
- * Dispatch admission asks the route observer for a readiness window on every dispatch, and the window needs this
- * host's route history, every settled run and every gate decision artifact. Runs come from the telemetry domain's
- * route history fold, which re-reads only scopes whose files moved; gate artifacts are stat-checked here the same way
- * (#434).
+ * Measured route ordering and plan-card forecasts read this host's route history: every settled run and every gate
+ * decision artifact. Runs come from the telemetry domain's route history fold, which re-reads only scopes whose files
+ * moved; gate artifacts are stat-checked here the same way (#434).
  *
  * A file's identity is its inode, size, mtime and ctime. Gate artifacts are written by tmp-and-rename, so every rewrite lands
  * on a new inode even inside one mtime tick. An unchanged run or artifact keeps returning the same object, which is
@@ -17,7 +16,7 @@
 import type { Stats } from "node:fs";
 import { join } from "node:path";
 import { listStateDirectorySync, readStateFileSync, statStatePathSync } from "../../core/state-boundary.js";
-import type { RouteHistoryEntry, RouteHistoryFold, SettledRunFacts } from "../telemetry/index.js";
+import type { RouteHistoryFold, SettledRunFacts } from "../telemetry/index.js";
 import { createRouteHistoryFold } from "../telemetry/index.js";
 import { type GateDecisionArtifact, gateDecisionsDirectory, verifyGateDecisionArtifact } from "./gate-decisions.js";
 import type { RouteObservation } from "./route-policy.js";
@@ -35,10 +34,8 @@ export interface DurableRunSource extends RouteQualityRun {
 }
 
 export interface DurableQualitySources {
-	/** Settled runs carrying the new route resolution record, keyed by `(role, connection, model, thinkingLevel, host)`. */
+	/** Settled runs carrying the route resolution record, keyed by `(role, connection, model, thinkingLevel, host)`. */
 	resolutions: ReadonlyArray<RouteResolutionHistoryEntry>;
-	/** Legacy history list; always empty until Phase B removes old route-observer callers. */
-	history: ReadonlyArray<RouteHistoryEntry>;
 	/** Verified runs only, by digest. */
 	runs: ReadonlyArray<DurableRunSource>;
 	gates: ReadonlyArray<GateDecisionArtifact>;
@@ -103,7 +100,7 @@ interface GateEntry {
 	artifact: GateDecisionArtifact | null;
 }
 
-function matchesSampleKey(entry: RouteSampleKey, target: RouteSampleKey): boolean {
+export function matchesRouteSampleKey(entry: RouteSampleKey, target: RouteSampleKey): boolean {
 	return (
 		entry.role === target.role &&
 		entry.connection === target.connection &&
@@ -244,7 +241,7 @@ export function createDurableQualitySourceCache(
 			const source = sourceOf(run);
 			if (source !== null) runs.push(source);
 		}
-		last = { resolutions: history.resolutions, history: history.entries, runs, gates: gateRead.artifacts, version };
+		last = { resolutions: history.resolutions, runs, gates: gateRead.artifacts, version };
 		return last;
 	};
 
@@ -269,7 +266,7 @@ export function createDurableQualitySourceCache(
 			const current = snapshot ?? read();
 			const observations: RouteObservation[] = [];
 			for (const entry of current.resolutions) {
-				if (!matchesSampleKey(entry.key, key)) continue;
+				if (!matchesRouteSampleKey(entry.key, key)) continue;
 				observations.push(routeObservationFromResolution(entry, qualityOf(entry, current)));
 			}
 			return observations;

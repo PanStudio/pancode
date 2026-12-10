@@ -25,9 +25,6 @@ export const SETTINGS_LABELS_BY_ID = {
 	"fleet.retry.maxRetries": "Fleet retries",
 	"fleet.staggerSharedPrefix": "Stagger shared-prefix workers",
 	"fleet.retry.routeCooldownMs": "Wait after a route fails",
-	"fleet.adaptiveRouting.roles": "Roles using automatic routing",
-	"fleet.adaptiveRouting.postures": "Automatic routing priorities",
-	"fleet.adaptiveRouting.agentRoles": "Agents using automatic routing",
 	"interface.home": "Home screen",
 	"fleet.history.journal": "Run event journal",
 	"chat.modelPicker.cycleSet": "Models in quick switch",
@@ -112,9 +109,6 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 		"On by default; workers that share a prompt prefix start after the leader streams (at most 15 s), so they reuse its cache.",
 	"fleet.retry.routeCooldownMs":
 		"How long a failing connection, runtime, and model route is skipped before it is tried again.",
-	"fleet.adaptiveRouting.roles": "Types of worker allowed to use an automatically selected model.",
-	"fleet.adaptiveRouting.postures": "Priorities that automatic model selection may use for workers.",
-	"fleet.adaptiveRouting.agentRoles": "Specific agents allowed to use automatic model selection.",
 	"interface.home":
 		"Show the home screen (recent projects, sessions to resume, start actions) when a new window opens or when PanCode starts in a home or system folder.",
 	"fleet.history.journal": "Save worker activity so you can inspect finished runs later.",
@@ -257,12 +251,6 @@ export const SETTINGS_HELP_BY_ID: Partial<Record<string, string>> = {
 		"Deny the tool lets the worker continue without it. Stop the worker ends the run.",
 	"fleet.retry.routeCooldownMs":
 		"After repeated failures, PanCode waits before trying the same connection and model again. A successful run clears the wait. Choose 0 to disable it.",
-	"fleet.adaptiveRouting.roles":
-		"Automatic model selection only takes effect when both the worker role and its priority are enabled. Otherwise PanCode records its suggestion without using it. Choose explorer, seat, checker, reviewer, or judge.",
-	"fleet.adaptiveRouting.postures":
-		"Choose which priorities may select a model automatically: quality, balanced, speed, or lower cost. Manually chosen models stay fixed.",
-	"fleet.adaptiveRouting.agentRoles":
-		"Each entry names one agent and worker role. Edit these pairs in the settings file. The agent name auto is reserved.",
 	"chat.prewarm":
 		"For a supported local connection, prepare the next prompt when a session starts, resumes, or finishes summarizing. It does not run during an active turn.",
 	"integrations.externalAgents.defaults.toolGovernance":

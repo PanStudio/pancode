@@ -9,7 +9,7 @@ import type { spawnAcpPeer } from "./acp-attempt-spawn.js";
 import type { AttemptLedgerSeat } from "./attempt-ledger.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
-import type { RouteDecisionV1 } from "./route-decision.js";
+import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RunTelemetryJournal } from "./run-telemetry.js";
 import type { RunEnvelope, RunLineage, RunOutcomeCode, RunPhaseMarks, RunResult } from "./types.js";
 
@@ -23,7 +23,7 @@ export interface AcpDelegationState {
 	/** This delegation's seat on its collective; the peer joins with a delegated capability row. */
 	ledgerSeat: AttemptLedgerSeat | null;
 	timing: RunPhaseMarks;
-	routeDecision: RouteDecisionV1;
+	routeResolution: RouteResolutionSummary;
 	observer: DispatchAdmissionObserver | undefined;
 	hostRun: DispatchPreparationOptions["hostRun"] | undefined;
 	runJournal: RunTelemetryJournal | undefined;

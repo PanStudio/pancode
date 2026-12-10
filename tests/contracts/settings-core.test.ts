@@ -1035,8 +1035,6 @@ describe("settings export", () => {
 			}),
 			everyday: DEFAULT_SETTINGS,
 			fleet: fromDefaults({
-				"fleet.adaptiveRouting.roles": ["explorer", "seat", "checker", "reviewer", "judge"],
-				"fleet.adaptiveRouting.postures": ["quality", "balanced", "latency", "economy"],
 				"fleet.worktrees.root": "auto",
 				"interface.desktopNotifications": true,
 				"interface.guiTurnCapacity": 8,

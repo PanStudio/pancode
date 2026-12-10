@@ -7,15 +7,9 @@ import { requirePricedRefusal } from "../../core/run-overrides.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import type { WorkerGrantBinding } from "../../lib/worker-wire/spec-contract.js";
 import { isHoareResultContract } from "../agents/result-contract-types.js";
-import { normalizeAgentSpec } from "../agents/spec.js";
 import { persistWorkerContextSeed } from "../context/worker/store.js";
 import { mainGrantsUnavailable, withoutExecuteAutonomy } from "../safety/worker-permit.js";
 import { withAcpDelegationRoute } from "./acp-delegation-lifecycle.js";
-import {
-	approvedRouteObservation,
-	consumeActiveRouteApproval,
-	routeValidationProjection,
-} from "./active-route-planner.js";
 import {
 	EXTERNAL_READ_APPROVAL_REQUIRED,
 	externalReadShapeAdmissible,
@@ -35,21 +29,151 @@ import {
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import { judgeRoutedPermit, operatorAdmissionAutonomy } from "./envelope-stage.js";
-import { dispatchResultContract, withAttemptRole } from "./execution-role.js";
+import { dispatchResultContract } from "./execution-role.js";
 import type { FleetChangeReturn } from "./fleet-change-return.js";
 import { assertFleetProjectAuthority, verifyFleetProject } from "./fleet-project-verification.js";
 import type { BatchVerificationGate } from "./host-verification.js";
-import { deriveEnvelopePhaseDurations } from "./phase-timing.js";
 import { routeAroundCoolingConnection } from "./retry-route-plan.js";
-import { type RouteRoleInput, toRouteCandidate } from "./route-decision.js";
-import type { RouteObservationHandle } from "./route-observer.js";
-import { reduceRouteQuality, routeQualityRun } from "./route-quality.js";
+import { parseRouteOriginString, type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
 import { assertPlannedHostIdentity, assertResponseSchemaEnforceable } from "./runtime-enforceability.js";
 import { newRunId } from "./state.js";
-import type { RunPhaseMarks, RunResult, SafetyBlockedAttempt } from "./types.js";
-import { validateJobSpec } from "./validation.js";
+import type { RunPhaseMarks, SafetyBlockedAttempt } from "./types.js";
+import { type JobSpec, validateJobSpec } from "./validation.js";
 import type { RunTokenMeter } from "./worker-event-fold.js";
 import { protectedArtifactStateForRequest } from "./worker-spec.js";
+
+/**
+ * Strip host-owned fields before validating a dispatch request as a model-authored `JobSpec`, then restore them onto
+ * the validated spec. Kept beside its callers in admission and preview.
+ */
+export function routeValidationProjection(
+	request: DispatchRequest,
+	allowUnenvelopedApproval = false,
+): { jobSpec: JobSpec; restore(validated: JobSpec): DispatchRequest } {
+	const {
+		externalReadRoot,
+		extraReadRoots,
+		externalReadApproval,
+		extraReadRootApprovals,
+		record,
+		// Generated-context sampling and its synthesis deadline are host-owned, outside model-authored job arguments.
+		sampling,
+		synthesisAt,
+		// The batch's answer budget is fixed by the dispatch tool, never by model arguments (M3).
+		answerBudgetBytes,
+		turnConstraints,
+		contextSeed,
+		systemPrompt,
+		reservation,
+		agentSelection,
+		routeResolution,
+		assignmentDeadlineAt,
+		// The run's wall clock is stamped by dispatch beside its deadline (M8), never model-authored.
+		runWallMs,
+		// Orchestrator-minted, never model-authored: the ledger reference, the
+		// host-side seat and a retry's held attempt are stripped before
+		// validation like the reservation.
+		ledger,
+		seat,
+		heldAttempt,
+		// Presentation-only parentage stamped by the calling tool, on the same
+		// terms: a model must not be able to author it.
+		parentToolCallId,
+		// Sealed from the parent decision board by the dispatch tool; a model
+		// must not be able to author which decisions a receipt claims.
+		decisionRefs,
+		// Stamped by the dispatch domain from the process owner; a model must
+		// not be able to file a run under another session.
+		ownerSessionId,
+		ownerSessionCwdHash,
+		ownerThreadRoots,
+		resolvedVerification,
+		submissionSelect,
+		resultContractOverride,
+		expect,
+		resultSummary,
+		taskWorktree,
+		taskWorktreeBase,
+		candidateWorktree,
+		fleetWorktree,
+		runIdHint,
+		taskWorktreeDestination,
+		// Host-owned permit narrowing and a retry's inherited cap; a model
+		// must not be able to author either.
+		permitNarrowing,
+		inheritedPermitAllowance,
+		// Stamped by the dispatch tool from its own topology (Phase D); a model
+		// must not be able to claim its caller can yield for a live grant.
+		mainGrantRoute,
+		// Set by the argument parser from the caller's own pins; a model must
+		// not be able to free a sealed route.
+		routeFree,
+		...raw
+	} = request;
+	const awaitingEnvelope =
+		allowUnenvelopedApproval && raw.failover === "approved" && raw.allowedCandidates === undefined;
+	return {
+		jobSpec: awaitingEnvelope ? { ...raw, failover: "none" } : raw,
+		restore: (validated) => ({
+			...request,
+			...validated,
+			...(externalReadRoot !== undefined ? { externalReadRoot } : {}),
+			...(extraReadRoots !== undefined ? { extraReadRoots } : {}),
+			...(externalReadApproval !== undefined ? { externalReadApproval } : {}),
+			...(extraReadRootApprovals !== undefined ? { extraReadRootApprovals } : {}),
+			...(record !== undefined ? { record } : {}),
+			...(sampling !== undefined ? { sampling } : {}),
+			...(synthesisAt !== undefined ? { synthesisAt } : {}),
+			...(answerBudgetBytes !== undefined ? { answerBudgetBytes } : {}),
+			...(turnConstraints !== undefined ? { turnConstraints } : {}),
+			...(contextSeed !== undefined ? { contextSeed } : {}),
+			...(systemPrompt !== undefined ? { systemPrompt } : {}),
+			...(reservation !== undefined ? { reservation } : {}),
+			...(agentSelection !== undefined ? { agentSelection } : {}),
+			...(routeResolution !== undefined ? { routeResolution } : {}),
+			...(assignmentDeadlineAt !== undefined ? { assignmentDeadlineAt } : {}),
+			...(runWallMs !== undefined ? { runWallMs } : {}),
+			...(ledger !== undefined ? { ledger } : {}),
+			...(seat !== undefined ? { seat } : {}),
+			...(heldAttempt !== undefined ? { heldAttempt } : {}),
+			...(parentToolCallId !== undefined ? { parentToolCallId } : {}),
+			...(decisionRefs !== undefined ? { decisionRefs } : {}),
+			...(ownerSessionId !== undefined ? { ownerSessionId } : {}),
+			...(ownerSessionCwdHash !== undefined ? { ownerSessionCwdHash } : {}),
+			...(ownerThreadRoots !== undefined ? { ownerThreadRoots: [...ownerThreadRoots] } : {}),
+			...(resolvedVerification !== undefined
+				? { resolvedVerification: resolvedVerification.map((check) => ({ ...check, argv: [...check.argv] })) }
+				: {}),
+			...(submissionSelect !== undefined
+				? {
+						submissionSelect: {
+							...submissionSelect,
+							resolved: {
+								...submissionSelect.resolved,
+								command: [...submissionSelect.resolved.command],
+								tags: [...submissionSelect.resolved.tags],
+								source: { ...submissionSelect.resolved.source },
+							},
+						},
+					}
+				: {}),
+			...(resultContractOverride !== undefined ? { resultContractOverride } : {}),
+			...(expect !== undefined ? { expect } : {}),
+			...(resultSummary !== undefined ? { resultSummary: { ...resultSummary } } : {}),
+			...(taskWorktree !== undefined ? { taskWorktree } : {}),
+			...(taskWorktreeBase !== undefined ? { taskWorktreeBase } : {}),
+			...(candidateWorktree !== undefined ? { candidateWorktree: { ...candidateWorktree } } : {}),
+			...(fleetWorktree !== undefined ? { fleetWorktree: { ...fleetWorktree } } : {}),
+			...(runIdHint !== undefined ? { runIdHint } : {}),
+			...(taskWorktreeDestination !== undefined ? { taskWorktreeDestination } : {}),
+			...(permitNarrowing !== undefined ? { permitNarrowing: { ...permitNarrowing } } : {}),
+			...(inheritedPermitAllowance !== undefined ? { inheritedPermitAllowance: { ...inheritedPermitAllowance } } : {}),
+			...(mainGrantRoute !== undefined ? { mainGrantRoute: { ...mainGrantRoute } } : {}),
+			...(routeFree !== undefined ? { routeFree } : {}),
+			...(awaitingEnvelope ? { failover: "approved" as const } : {}),
+		}),
+	};
+}
 
 /** Attempts in a collective that reached spawn; any `noRun` failed before spawn and does not consume a run. */
 export function collectiveRunsUsed(
@@ -74,13 +198,16 @@ export function openAttemptAdmission(
 	preparation?: DispatchPreparationOptions,
 	settlement?: BatchVerificationGate,
 ) {
-	const { agents, getEffectiveSettings, getProtectedArtifactState, now, routeObserver } = rt.core;
+	const { agents, getEffectiveSettings, getProtectedArtifactState, now } = rt.core;
 
 	const hostRun = preparation?.hostRun;
 	const requestedAt = new Date(now()).toISOString();
 	const timing: RunPhaseMarks = { requestedAt };
 	const settings = getEffectiveSettings();
-	req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass);
+	req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass, {
+		hostId: req.host ?? "local",
+		samplesFor: rt.core.routeObserver.snapshot().samplesFor,
+	});
 
 	const validation = routeValidationProjection(req);
 	const validated = validateJobSpec(validation.jobSpec);
@@ -114,50 +241,8 @@ export function openAttemptAdmission(
 	// capacity. The board can then render the assignment as queued and the
 	// same id becomes the ledger row once its slot opens.
 	if (req.runIdHint === undefined) req = { ...req, runIdHint: newRunId() };
-	let activeRouteObservation: RouteObservationHandle | null = null;
-	if (req.delegationAgentId === undefined) {
-		const recipe = agents.get(req.agentId);
-		const activation = consumeActiveRouteApproval({
-			request: req,
-			settings: settings?.fleet.adaptiveRouting,
-			capabilityClass: recipe === null ? null : normalizeAgentSpec(recipe).capabilityClass,
-			failover: rt.retry.failoverModeFor(req),
-			requestedAt,
-			observe: (request, decision) => routeObserver.observe(rt.route.routeObservationInput(request, decision)),
-		});
-		if (activation !== null) {
-			req = activation.request;
-			activeRouteObservation = activation.observation;
-		}
-	}
 	const protectedArtifactState = protectedArtifactStateForRequest(getProtectedArtifactState(), req);
 
-	const attachRouteObservation = <T extends { finalPromise: Promise<RunResult> }>(handle: T): T => {
-		const observation = attempt.routeObservation;
-		handle.finalPromise
-			.then((receipt) => {
-				const envelope = rt.runs.ledger?.get(receipt.runId);
-				const phases = envelope ? deriveEnvelopePhaseDurations(envelope) : undefined;
-				if (envelope === null || envelope === undefined) return;
-				const outcome = receipt.outcome ?? (receipt.exitCode === 0 ? "succeeded" : "failed");
-				const run = routeQualityRun(receipt);
-				const quality = reduceRouteQuality({ subject: run, runs: [run] });
-				routeObserver.recordOutcome(observation.id, {
-					route: observation.decision.executedRoute,
-					outcome,
-					qualityLabel: quality.label,
-					firstPass: outcome === "succeeded" && (receipt.lineage?.attempt ?? 0) === 0,
-					attempt: receipt.lineage?.attempt ?? 0,
-					costUsd: factKnownValue(receipt.spendSums.usd),
-					endToEndMs: phases?.totalEndToEndMs ?? 0,
-					receipt,
-					quality,
-					phaseTiming: phases,
-				});
-			})
-			.catch(() => {});
-		return handle;
-	};
 	if (req.continueRunId !== undefined && !req.delegationAgentId)
 		throw new Error(
 			`dispatch: continue_run continues an ACP delegation's peer session; '${req.agentId}' is not an ACP agent`,
@@ -167,8 +252,7 @@ export function openAttemptAdmission(
 	attempt.observer = observer;
 	attempt.preparation = preparation;
 	attempt.settlement = settlement;
-	attempt.activeRouteObservation = activeRouteObservation;
-	return { hostRun, requestedAt, timing, settings, protectedArtifactState, attachRouteObservation };
+	return { hostRun, requestedAt, timing, settings, protectedArtifactState };
 }
 
 /** Equal fixed token share per collective member and tokens already spent by `member`'s prior attempts. */
@@ -192,28 +276,32 @@ export function collectiveMemberTokenBudget(
 }
 
 export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAttempt) {
-	const {
-		attachRouteObservation,
-		hostRun,
-		observer,
-		preparation,
-		probeClaims,
-		protectedArtifactState,
-		req,
-		settings,
-		settlement,
-		timing,
-	} = attempt;
+	const { hostRun, observer, preparation, probeClaims, protectedArtifactState, req, settings, settlement, timing } =
+		attempt;
 
 	if (req.delegationAgentId) {
 		rt.preview.assertAcpDelegationAdmissible(req, req.delegationAgentId, protectedArtifactState);
 		await rt.capacity.rebindReservationSlot(req, "local", null, UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD, settings);
-		attempt.routeObservation = rt.route.observeShadowRoute(req, undefined, settings);
+		const routeResolution: RouteResolutionSummary = req.routeResolution ?? {
+			role: req.agentId,
+			target: {
+				connection: `delegation:${req.delegationAgentId}`,
+				model: req.model ?? req.delegationAgentId,
+				thinkingLevel: req.thinkingLevel ?? null,
+				host: "local",
+			},
+			origin: parseRouteOriginString(req.routeFrom),
+			position: 0,
+			order: "listed",
+			reasons: [],
+		};
+		attempt.routeResolution = routeResolution;
+		rt.route.recordRouteResolution(req, routeResolution);
 		const delegated = await rt.acp.dispatchAcpDelegation(
 			req,
 			settings,
 			timing,
-			attempt.routeObservation.decision,
+			routeResolution,
 			probeClaims,
 			observer,
 			hostRun,
@@ -224,7 +312,7 @@ export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAtte
 		// the barrier. It still edits the checkout, so the barrier has to wait
 		// for it; dispatch() releases it when its finalPromise settles.
 		settlement?.live(delegated.runId);
-		return attachRouteObservation({ ...delegated, effectiveRequest: req });
+		return { ...delegated, effectiveRequest: req };
 	}
 }
 
@@ -244,8 +332,8 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	} = rt.core;
 	const { options } = rt;
 	let req = attempt.req;
-	const { activeRouteObservation, checkoutRoot, preparation, probeClaims, requestedAt, settings, timing } = attempt;
-	// The cooling reroute and the shadow observation rank on one history read.
+	const { checkoutRoot, preparation, probeClaims, requestedAt, settings, timing } = attempt;
+	// Cooling reroute and measured ordering share one route-history snapshot.
 	const reads = rt.route.routeReads(checkoutRoot);
 
 	const seat = attempt.ledgerSeat;
@@ -282,23 +370,25 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		}
 	}
 
-	req =
-		routeAroundCoolingConnection(
-			{
-				agents,
-				cooldownKey,
-				failoverModeFor: rt.retry.failoverModeFor,
-				providers,
-				routeCandidates: (request) => rt.route.routeCandidates(request, reads),
-				connectionBreaker,
-				connectionCooldownReason,
-			},
-			req,
-			settings,
-		) ?? req;
+	const initialPlacement = previewHost(req);
+	const coolingRerouted = routeAroundCoolingConnection(
+		{
+			agents,
+			cooldownKey,
+			failoverModeFor: rt.retry.failoverModeFor,
+			providers,
+			connectionBreaker,
+			connectionCooldownReason,
+			samplesFor: reads.snapshot.samplesFor,
+		},
+		req,
+		settings,
+		initialPlacement.host.id,
+	);
+	if (coolingRerouted !== null) req = coolingRerouted;
 	const metadataDeadlineAt =
 		req.assignmentDeadlineAt ?? Date.parse(requestedAt) + (req.routingIntent?.deadlineMs ?? 60_000);
-	const admittedPlacement = previewHost(req);
+	const admittedPlacement = coolingRerouted !== null ? previewHost(req) : initialPlacement;
 	const lifecycle = await rt.lifecycle.resolveLifecycle(
 		req,
 		settings,
@@ -306,6 +396,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		metadataDeadlineAt,
 		preparation?.signal,
 		checkoutRoot,
+		reads,
 	);
 	preparation?.signal?.throwIfAborted();
 	assertResponseSchemaEnforceable(
@@ -395,16 +486,28 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		req = { ...req, reroutes: [...placement.reroutes] };
 	}
 	const placed = placement?.host ?? { id: "local", kind: "local" };
-	attempt.routeObservation = approvedRouteObservation({
-		request: req,
-		active: activeRouteObservation,
-		actual: () => {
-			const role: RouteRoleInput = { executionRole: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0) };
-			if (req.systemPrompt !== undefined) role.personaPrompt = req.systemPrompt;
-			return toRouteCandidate({ ...rt.preview.previewFixed(req, settings, checkoutRoot), hostId: placed.id }, role);
-		},
-		shadow: () => rt.route.observeShadowRoute(req, placed, settings, reads),
-	});
+	const routeResolution: RouteResolutionSummary =
+		req.routeResolution !== undefined
+			? {
+					...req.routeResolution,
+					target: {
+						...req.routeResolution.target,
+						connection: lifecycle.connection.connection.id,
+						model: lifecycle.connection.wireModelId,
+						thinkingLevel: lifecycle.connection.thinkingLevel,
+						host: placed.id,
+					},
+				}
+			: routeResolutionSummary({
+					role: req.agentId,
+					resolution: lifecycle.connection.resolution,
+					connection: lifecycle.connection.connection.id,
+					model: lifecycle.connection.wireModelId,
+					thinkingLevel: lifecycle.connection.thinkingLevel,
+					host: placed.id,
+				});
+	attempt.routeResolution = routeResolution;
+	rt.route.recordRouteResolution(req, routeResolution);
 
 	if (req.contextSeed) persistWorkerContextSeed(req.contextSeed);
 	const queuedIdentity =

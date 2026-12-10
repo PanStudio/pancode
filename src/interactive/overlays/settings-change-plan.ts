@@ -3,8 +3,6 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import { removeConnectionFromSettings, useConnectionInSettings } from "../../core/config.js";
-import type { ActiveRoutingPosture, ActiveRoutingRole } from "../../core/defaults.js";
-import { ACTIVE_ROUTING_POSTURES, ACTIVE_ROUTING_ROLES } from "../../core/defaults.js";
 import { MAX_FRAME_RATE, MIN_FRAME_RATE } from "../../core/frame-clock.js";
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
 import { settingsChangeKind } from "../../core/settings-change-kind.js";
@@ -19,12 +17,7 @@ import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js"
 import { visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "../theme/index.js";
 import { type EditableSettingId, type SettingsCenterItem, SHIPPED_ESCALATION } from "./settings-center-model.js";
-import {
-	DELEGATION_ADD_PREFIX,
-	DELEGATION_REMOVE_PREFIX,
-	parseEnumListSetting,
-	parseScopedModelSelection,
-} from "./settings-editors.js";
+import { DELEGATION_ADD_PREFIX, DELEGATION_REMOVE_PREFIX, parseScopedModelSelection } from "./settings-editors.js";
 import { formatSettingsValue } from "./settings-presentation.js";
 
 export function formatThreshold(value: number, fallback = "0.8"): string {
@@ -55,7 +48,7 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		id.startsWith("setting.") ||
 		settingControl(settingsPathForRow(id))?.kind === "number" ||
 		id === "fleet.concurrency" ||
-		["chat.modelPicker.favorites", "interface.keybindings", "fleet.adaptiveRouting.agentRoles"].includes(id)
+		["chat.modelPicker.favorites", "interface.keybindings"].includes(id)
 	) {
 		applyControlValue(settings, settingsPathForRow(id), value, settingsRuntimeFacts());
 		return;
@@ -159,16 +152,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 				...(settings.fleet.permissions.escalation ?? SHIPPED_ESCALATION),
 				fallback: value,
 			};
-			return;
-		}
-		case "fleet.adaptiveRouting.roles": {
-			const outcome = parseEnumListSetting(value, ACTIVE_ROUTING_ROLES);
-			if ("values" in outcome) settings.fleet.adaptiveRouting.roles = outcome.values as ActiveRoutingRole[];
-			return;
-		}
-		case "fleet.adaptiveRouting.postures": {
-			const outcome = parseEnumListSetting(value, ACTIVE_ROUTING_POSTURES);
-			if ("values" in outcome) settings.fleet.adaptiveRouting.postures = outcome.values as ActiveRoutingPosture[];
 			return;
 		}
 		case "chat.prewarm":

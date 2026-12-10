@@ -132,7 +132,7 @@ export async function sealCouncilSynthesis(
 					toolCalls: 0,
 					toolStats: [],
 					verification: { state: "unverified", basis: "no-validation-tool" },
-					routingIntent: defaultRoutingIntent({}),
+					routingIntent: defaultRoutingIntent(),
 					quality: createRunResultQuality({ runtimeEnforceable: false, enforcementPassed: null, resultContract: null }),
 					reproducibility: collectReproducibility(input.template.reproducibility?.cwd ?? process.cwd(), null),
 					sessionId: input.template.sessionId,
