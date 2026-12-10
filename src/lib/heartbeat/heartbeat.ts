@@ -87,6 +87,8 @@ export interface LiveSessionRecord {
 	model?: string;
 	connection?: string;
 	activity?: LiveSessionActivity;
+	/** The PanTerm pane a TUI session draws into (its `PANTERM_PANE`), which names its tab where PanTerm lists no pid. */
+	pantermPane?: string;
 }
 
 export interface SessionRequester {
@@ -280,6 +282,7 @@ function isLiveRecord(value: unknown): value is LiveSessionRecord {
 		(record.name === undefined || typeof record.name === "string") &&
 		(record.model === undefined || typeof record.model === "string") &&
 		(record.connection === undefined || typeof record.connection === "string") &&
+		(record.pantermPane === undefined || typeof record.pantermPane === "string") &&
 		(record.activity === undefined || isLiveActivity(record.activity))
 	);
 }
@@ -499,6 +502,7 @@ export function startSessionHeartbeat(input: {
 	const { meta, writer } = input;
 	const owner: PancodeSessionOwner = meta.owner ?? { pid: process.pid, host: hostname(), birth: processBirthToken() };
 	const startedAt = new Date().toISOString();
+	const pantermPane = surface === "tui" ? /^\d+$/u.exec(process.env.PANTERM_PANE?.trim() ?? "")?.[0] : undefined;
 	const base = {
 		schema: 1 as const,
 		id: meta.id,
@@ -511,6 +515,7 @@ export function startSessionHeartbeat(input: {
 		surface,
 		version: readPancodeVersion(),
 		user: currentUser(),
+		...(pantermPane !== undefined ? { pantermPane } : {}),
 	};
 	let stopped = false;
 	let ending = false;

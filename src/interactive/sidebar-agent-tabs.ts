@@ -8,7 +8,7 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { hostname } from "node:os";
 import { attachSocketPath } from "../domains/attach/socket.js";
-import { type LiveSessionRecord, liveSessionView } from "../lib/heartbeat/heartbeat.js";
+import { liveSessionView } from "../lib/heartbeat/heartbeat.js";
 import { listPantermSurfaces } from "../lib/panterm/control.js";
 import type { PantermSurface } from "../lib/panterm/control-types.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
@@ -33,12 +33,6 @@ function canonicalDir(dir: string | undefined): string | null {
 	}
 	// Windows PanTerm reports an OSC 7 folder as `C:/Users/...`; Windows paths compare without case or slash style.
 	return process.platform === "win32" ? real.replaceAll("/", "\\").toLowerCase() : real;
-}
-
-/** The PanTerm pane a live session's TUI draws into, as its heartbeat publishes its `PANTERM_PANE`. */
-function livePane(record: LiveSessionRecord): string | null {
-	const pane = (record as LiveSessionRecord & { pantermPane?: unknown }).pantermPane;
-	return typeof pane === "string" && /^\d+$/u.test(pane) ? pane : null;
 }
 
 /** `pid` and its ancestors on Linux (for matching a session started inside a tab's shell). */
@@ -143,10 +137,10 @@ async function matchSessionEntry(
 			}
 			// Windows PanTerm reports no pid. The session's own pane names its tab once that pane reports the session's
 			// folder (OSC 7): an id alone may belong to another PanTerm, or to this one before it restarted.
-			const pane = livePane(live.record);
+			const pane = live.record.pantermPane;
 			const folder = canonicalDir(live.record.cwd);
 			const byPane =
-				pane === null
+				pane === undefined
 					? undefined
 					: candidates.find((entry) => entry.paneId === pane && canonicalDir(paneById.get(pane)?.cwd) === folder);
 			if (byPane !== undefined) return { entry: byPane };
