@@ -5,6 +5,7 @@ import { HEADLESS_PERMISSION_DENIED_MARKER } from "../../core/headless-permissio
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
+import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { type DenialLayer, repeatedDenialReason, type ToolDenial } from "../../domains/safety/denial.js";
 import { hashToolCall } from "../../domains/safety/loop-detector.js";
 import { UNATTENDED_ALLOWED_BY } from "../../domains/safety/unattended.js";
@@ -64,6 +65,7 @@ export function createRegistryDenials(reg: RegistryScope) {
 	 * limit never answered the question, so the identical call stays askable.
 	 */
 	const parkDenial = (
+		asked: SafetyDecision,
 		verdict: Extract<RegistryVerdict, { kind: "blocked" }>,
 		reason: string,
 		denied = false,
@@ -73,6 +75,7 @@ export function createRegistryDenials(reg: RegistryScope) {
 		const contained = reason === CONTAINED_YOLO_REASON;
 		const timedOut = (denied && unattended) || contained;
 		if (!denied && !headless && !contained) return verdict;
+		const rule = asked.kind === "ask" ? asked.confirmationRuleId : undefined;
 		const refused = withDenial(
 			verdict,
 			"operator_approval",
@@ -84,6 +87,8 @@ export function createRegistryDenials(reg: RegistryScope) {
 						? UNATTENDED_ALLOWED_BY
 						: "the operator must approve it; ask what to do instead of repeating it.",
 			verdict.decision.policy?.ruleId,
+			// A rule raised this ask, so the call's action class (read, for a terminal close) is not why it was asked.
+			rule === undefined ? undefined : `rule ${rule} asks the operator before this call`,
 		);
 		if ((headless || timedOut) && refused.denial !== undefined) unattendedDenials.add(refused.denial);
 		return refused;

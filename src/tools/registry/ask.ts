@@ -160,6 +160,7 @@ export function createRegistryAsk(reg: RegistryScope) {
 			const refused =
 				reg.guardOverrideForRejectedAttempt(admissionCall, outcome.decision, loopReason) ??
 				reg.parkDenial(
+					outcome.decision,
 					parkAnsweredBlockedVerdict(
 						outcome.decision,
 						admissionCall.tool,
@@ -186,6 +187,7 @@ export function createRegistryAsk(reg: RegistryScope) {
 			return (
 				reg.guardOverrideForRejectedAttempt(admissionCall, outcome.decision, loopReason) ??
 				reg.parkDenial(
+					outcome.decision,
 					parkAnsweredBlockedVerdict(outcome.decision, admissionCall.tool, loopReason ?? NO_PARK_LISTENER_REASON),
 					NO_PARK_LISTENER_REASON,
 				)
