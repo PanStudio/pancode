@@ -14,8 +14,8 @@ runs every step, and `compete` has candidates build one task for a judge. Parall
 Never edit a pending or finished worker's files. Other repos: use that repo as cwd (one per task) to load its rules.
 
 Write each task as the work (outcome, constraints); copy exact operator assignments verbatim. Put verified facts in
-briefing and suspicions as questions, never findings. Pin a requested connection/model on dispatch (`connection`,
-`model`), not settings. An undeclared `intent.verification` check id is refused naming the declared ids; no
+briefing and suspicions as questions, never findings. Pin a one-off target on the dispatch call, not in routing
+settings. An undeclared `intent.verification` check id is refused naming the declared ids; no
 prior `verify()` listing is needed.
 
 Failed runs give leads, not proof: verify the key spots; never resend reworded. Report refused dispatches and why

@@ -5,10 +5,12 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import type { CatalogRanker, PrecomputedRanking } from "../../core/precomputed-rank.js";
-import { settingsAwareness } from "../../core/settings-awareness.js";
+import { type SettingsAwarenessAgent, settingsAwareness } from "../../core/settings-awareness.js";
 import { SKILL_SUGGESTION_ANCHOR, type SkillLoadRefusal, type SkillRefusalKind } from "../../core/skill-activation.js";
 import type { ContextRecalledPayload } from "../../core/telemetry/live-events.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { mailHost } from "../../domains/agentives/index.js";
+import type { AgentSpec } from "../../domains/agents/spec.js";
 import type { BudgetProvider } from "../../domains/context/budget/inspection.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import type { WorkerRecall } from "../../domains/context/worker/recall.js";
@@ -21,7 +23,7 @@ import {
 	resolveRecall,
 	resolveRecallByPath,
 } from "../../domains/context/working-set/recall.js";
-import type { BudgetEconomicsPort } from "../../domains/dispatch/contract.js";
+import type { BudgetEconomicsPort, RouteBreakerView } from "../../domains/dispatch/contract.js";
 import {
 	buildSkillCatalogView,
 	checkSkillDrift,
@@ -39,6 +41,7 @@ import {
 } from "../../domains/hub/index.js";
 import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
 import { guidanceForSettings } from "../../domains/prompts/runtime-guidance.js";
+import { type RoutePlan, routeUnusableForInventory } from "../../domains/providers/index.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
 import type { SessionEntryInput } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
@@ -54,6 +57,7 @@ import type { ToolInvokeOptions } from "../registry/contract.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import { truncateHead } from "../truncate.js";
 import { listDocsCorpus, searchDocs } from "./docs-engine.js";
+import { buildHarnessReview, buildRoutePlanView, type KeymapView, projectRouteInventory } from "./harness-review.js";
 import {
 	type ContextMcpSkillDeps,
 	contextSkillLoadInput,
@@ -107,6 +111,14 @@ interface ContextToolDeps {
 	getBudgetEconomics?: BudgetEconomicsPort;
 	/** Live session view, including overrides. Omit when no authoritative settings snapshot exists. */
 	getSettings?: () => Readonly<PancodeSettings>;
+	/** Read-only default route plan (R4's `planRoutes()`) and inventory for settings, plan and review scopes. */
+	getRoutePlan?: () => RoutePlan | null;
+	/** Discovered agent specs for role routing projection and review. */
+	getAgentSpecs?: () => ReadonlyArray<AgentSpec>;
+	/** Effective keymap (registry plus operator overrides) projected by the host without importing interactive UI. */
+	getKeymap?: () => KeymapView | null;
+	/** In-process circuit breakers for route cooling findings in `scope="review"`. */
+	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
 	/** Run-scoped evidence port; never reads or appends the parent session. */
 	workerRecall?: WorkerRecall;
 	getCwd?: () => string;
@@ -1101,6 +1113,151 @@ async function runBudgetScope(
 	});
 }
 
+const CONTEXT_SCOPES = [
+	"workspace",
+	"settings",
+	"plan",
+	"review",
+	"keys",
+	"skills",
+	"recall",
+	"budget",
+	"semantic",
+] as const;
+
+function agentRolesFromDeps(deps: ContextToolDeps): SettingsAwarenessAgent[] | undefined {
+	const specs = deps.getAgentSpecs?.();
+	return specs?.length ? specs.map((spec) => ({ id: spec.id, wants: spec.latencyClass })) : undefined;
+}
+
+function jsonScopeResult(
+	payload: unknown,
+	shownCount: number,
+	totalCount: number,
+	reservation: ObservationReservation,
+	options?: ToolInvokeOptions,
+): ToolResult {
+	return finalizeObservation({
+		tool: ToolNames.Context,
+		unit: "entries",
+		format: "json",
+		output: JSON.stringify(payload, null, 2),
+		shownCount,
+		totalCount,
+		truncated: false,
+		reservation,
+		...(options ? { options } : {}),
+	});
+}
+
+async function resolvePlanForContext(deps: ContextToolDeps, settings: Readonly<PancodeSettings>): Promise<RoutePlan> {
+	const existing = deps.getRoutePlan?.();
+	if (existing) return existing;
+	const { planRoutes } = await import("../../domains/providers/index.js");
+	const specs = deps.getAgentSpecs?.();
+	return planRoutes({
+		settings,
+		...(specs
+			? { agents: specs.map((s) => ({ id: s.id, wants: s.latencyClass, capabilityClass: s.capabilityClass })) }
+			: {}),
+	});
+}
+
+async function runPlanScope(
+	deps: ContextToolDeps,
+	getSettings: () => Readonly<PancodeSettings>,
+	reservation: ObservationReservation,
+	options?: ToolInvokeOptions,
+): Promise<ToolResult> {
+	const view = buildRoutePlanView(await resolvePlanForContext(deps, getSettings()));
+	const count = Object.keys(view.defaults).length;
+	return jsonScopeResult(
+		{
+			...view,
+			guidance:
+				'Read-only computed defaults from planRoutes(). To apply a route, call configure_pancode with path="routes.<key>" and the scope matching the operator\'s words (session for now, thread for this goal, project for this repo, user for always; ask if unclear). Never edit routes for a one-off dispatch: pass route on dispatch instead.',
+		},
+		count,
+		count,
+		reservation,
+		options,
+	);
+}
+
+async function runReviewScope(
+	deps: ContextToolDeps,
+	getSettings: () => Readonly<PancodeSettings>,
+	reservation: ObservationReservation,
+	options?: ToolInvokeOptions,
+): Promise<ToolResult> {
+	const settings = getSettings();
+	const [plan, quotaSnapshots, doctorFindings] = await Promise.all([
+		resolvePlanForContext(deps, settings),
+		import("../../domains/quota/service.js").then((mod) => mod.createQuotaService().peek()).catch(() => []),
+		import("../../domains/install/doctor/connections.js")
+			.then((mod) => mod.runDoctorModelChecks({ fix: false }))
+			.catch(() => []),
+	]);
+	const agents = agentRolesFromDeps(deps);
+	const review = buildHarnessReview({
+		settings,
+		plan,
+		...(agents ? { agents } : {}),
+		routeBreakers: deps.getRouteBreakers?.() ?? [],
+		quotaSnapshots,
+		doctorFindings,
+		agentListings: options?.sessionId !== undefined ? (mailHost(options.sessionId)?.list() ?? []) : [],
+	});
+	return jsonScopeResult(
+		{
+			...review,
+			guidance:
+				"Report only these harness-computed findings with their fixes; never invent issues. Apply route fixes through configure_pancode at the scope matching the operator's words (ask if unclear). For team mail (agents list), stay one hop: mail only your own direct team and your boss, instruct the child that owns a grandchild, relay admission refusal reasons verbatim, and point out orphaned sessions to the operator without taking authority. For PanTerm tabs (terminal list), open/focus/title/resize/close only your own team's surfaces; other tabs belong to the operator from the rail.",
+		},
+		review.findings.length,
+		review.findings.length,
+		reservation,
+		options,
+	);
+}
+
+function runKeysScope(
+	deps: ContextToolDeps,
+	query: string,
+	reservation: ObservationReservation,
+	options?: ToolInvokeOptions,
+): ToolResult {
+	const keymap = deps.getKeymap?.();
+	if (!keymap) {
+		return {
+			kind: "error",
+			message:
+				"context: the effective keymap is unavailable in this run. Ask the operator to open /help or ? to inspect keys; never quote bindings from memory.",
+		};
+	}
+	const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+	const matched =
+		terms.length === 0
+			? keymap.keys
+			: keymap.keys.filter((row) => {
+					const text = `${row.id} ${row.label} ${row.keys} ${row.description} ${row.command ?? ""}`.toLowerCase();
+					return terms.every((term) => text.includes(term));
+				});
+	return jsonScopeResult(
+		{
+			...keymap,
+			keys: matched,
+			totalKeys: keymap.keys.length,
+			guidance:
+				'Report effective bindings strictly from this read (never from memory). Note when source is "user" (operator override) or disabled is true, include leader and hostHint when relevant, and surface any conflict or warning affecting the action. When the operator just ran an action by hand and a shortcut exists here, show that key.',
+		},
+		matched.length,
+		keymap.keys.length,
+		reservation,
+		options,
+	);
+}
+
 export function createContextTool(
 	deps: ContextToolDeps = {},
 	surface = createContextToolSurface(deps.getSettings?.().context.semantic),
@@ -1146,17 +1303,10 @@ export function createContextTool(
 					output: `Released model-activated workflow ${name}. Other skills, host limits and existing job ceilings are unchanged.`,
 				};
 			}
-			if (
-				scope !== "workspace" &&
-				scope !== "settings" &&
-				scope !== "skills" &&
-				scope !== "recall" &&
-				scope !== "budget" &&
-				scope !== "semantic"
-			) {
+			if (!(CONTEXT_SCOPES as readonly string[]).includes(scope)) {
 				return {
 					kind: "error",
-					message: `context: scope must be workspace, settings, skills, recall, budget, or semantic; got '${scope}'`,
+					message: `context: scope must be ${CONTEXT_SCOPES.slice(0, -1).join(", ")}, or ${CONTEXT_SCOPES.at(-1)}; got '${scope}'`,
 				};
 			}
 			if (scope === "budget" && Object.keys(args).some((key) => key !== "scope")) {
@@ -1167,13 +1317,15 @@ export function createContextTool(
 			const getSettings = deps.getSettings;
 			const offset = args.offset === undefined ? 0 : args.offset;
 			const limit = args.limit === undefined ? 12 : args.limit;
-			if (scope === "settings") {
+			if (scope === "settings" || scope === "plan" || scope === "review") {
 				if (!getSettings)
 					return {
 						kind: "error",
 						message:
 							"An authoritative live settings snapshot is unavailable in this run. Ask the user to open /settings or run pancode config inspect; do not infer current limits from defaults.",
 					};
+			}
+			if (scope === "settings") {
 				if (
 					typeof offset !== "number" ||
 					!Number.isSafeInteger(offset) ||
@@ -1208,7 +1360,18 @@ export function createContextTool(
 				return runSemanticScope(deps.semantic, args, cwdFromDeps(deps), reservation, options);
 			}
 			if (scope === "settings" && getSettings && typeof offset === "number" && typeof limit === "number") {
-				const snapshot = settingsAwareness(getSettings(), typeof args.query === "string" ? args.query : "", offset, limit);
+				const settings = getSettings();
+				const plan = deps.getRoutePlan?.() ?? null;
+				const agents = agentRolesFromDeps(deps);
+				const snapshot = settingsAwareness(settings, typeof args.query === "string" ? args.query : "", offset, limit, {
+					...(agents ? { agents } : {}),
+					...(plan
+						? {
+								inventory: projectRouteInventory(plan.inventory),
+								unusable: routeUnusableForInventory(plan.inventory),
+							}
+						: {}),
+				});
 				return finalizeObservation({
 					tool: ToolNames.Context,
 					unit: "entries",
@@ -1221,6 +1384,10 @@ export function createContextTool(
 					...(options ? { options } : {}),
 				});
 			}
+			if (scope === "plan" && getSettings) return runPlanScope(deps, getSettings, reservation, options);
+			if (scope === "review" && getSettings) return runReviewScope(deps, getSettings, reservation, options);
+			if (scope === "keys")
+				return runKeysScope(deps, typeof args.query === "string" ? args.query : "", reservation, options);
 			if (scope === "budget") return runBudgetScope(deps, reservation, options);
 			// Both scopes read the skill catalog and installed packages several
 			// times; one discovery pass verifies each plugin tree once for all of it.
