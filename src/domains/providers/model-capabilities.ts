@@ -213,7 +213,10 @@ export function resolveModelCapabilities(
 	);
 	const hasModernProbeFields = status.probeCapabilities !== undefined || status.probeModelCapabilities !== undefined;
 	if (!hasModernProbeFields) {
-		if (status.capabilities !== undefined && (!modelId || modelId === normalizedModelId(status.connection.defaultModel))) {
+		if (
+			status.capabilities !== undefined &&
+			(!modelId || modelId === normalizedModelId(status.connection.defaultModel))
+		) {
 			return applyImageTransportResolution(
 				applyReasoningResolution(status.capabilities, kbHit, detectedReasoning, answered),
 				status.runtime.id,

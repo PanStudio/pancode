@@ -40,8 +40,7 @@ function collectBuiltinPromptCapabilities(toolRegistry: TurnContextScope["deps"]
 		toolRegistry
 			?.listAll()
 			.filter(
-				(spec) =>
-					isBuiltinToolName(spec.name) && spec.metadata?.startupPrompt !== false && spec.available?.() !== false,
+				(spec) => isBuiltinToolName(spec.name) && spec.metadata?.startupPrompt !== false && spec.available?.() !== false,
 			) ?? [];
 	const toolDiscoveryHints = builtinTools
 		.flatMap((spec) => {

@@ -79,7 +79,11 @@ import {
  * The surfaces whose request is checked against the route's context window before it is sent: the ones that named a
  * purpose before every memory request had to, kept as they were so attribution changes no admission.
  */
-const WINDOW_CHECKED_PURPOSES: ReadonlySet<BackgroundSurfaceId> = new Set(["memory.retain", "memory.classify", "title"]);
+const WINDOW_CHECKED_PURPOSES: ReadonlySet<BackgroundSurfaceId> = new Set([
+	"memory.retain",
+	"memory.classify",
+	"title",
+]);
 
 /**
  * Background memory surfaces that run over internal trajectories or notes with no new operator prompt
