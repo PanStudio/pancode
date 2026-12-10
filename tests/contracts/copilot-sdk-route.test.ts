@@ -409,7 +409,7 @@ class FakeSession {
 			return;
 		}
 		if (prompt.includes("op:metrics-fail-once")) this.metricsFailOnce = true;
-		if (prompt.includes("op:slow-metrics")) this.metricsDelayOnce = 80;
+		if (prompt.includes("op:slow-metrics")) this.metricsDelayOnce = 200;
 		if (prompt.includes("op:call-in-lock")) {
 			// A worker whose one budgeted call locks it into synthesis, and a model that calls again in the locked round.
 			const name = [...this.tools.keys()][0];
@@ -700,7 +700,7 @@ before(async () => {
 	);
 	writeFileSync(join(dir, "index.js"), FAKE_SDK);
 	registerPancodeApiProviders();
-	setToolUseSettleMsForTesting(25);
+	setToolUseSettleMsForTesting(60);
 });
 
 after(async () => {
@@ -3331,7 +3331,7 @@ test("a createSession that never answers releases the runtime hold as soon as th
 });
 
 test("billing boundaries are per quantity, and a gap is attributed to no call", async (t) => {
-	setSettleMetricsMsForTesting(30);
+	setSettleMetricsMsForTesting(60);
 	t.after(() => setSettleMetricsMsForTesting());
 	const key = "billing-session";
 	const messages: Context["messages"] = [];
@@ -3350,7 +3350,7 @@ test("billing boundaries are per quantity, and a gap is attributed to no call", 
 	deepStrictEqual((await turn("d"))?.premiumRequests, measured(1));
 	strictEqual((await turn("op:slow-metrics e"))?.premiumRequests.kind, "unknown");
 	strictEqual((await turn("f"))?.premiumRequests.kind, "unknown");
-	await new Promise((resolve) => setTimeout(resolve, 100));
+	await new Promise((resolve) => setTimeout(resolve, 300));
 	// The late answer for e arrived after f's reading; it must not have moved f's boundary.
 	deepStrictEqual((await turn("g"))?.premiumRequests, measured(1));
 	disposeCopilotConversations(key);
@@ -3462,7 +3462,7 @@ test("session state containment is physical: no symlink leads a write or a clean
 
 test("the first step of a fresh conversation is measured from a boundary read before the first send", async (t) => {
 	setToolUseSettleMsForTesting();
-	t.after(() => setToolUseSettleMsForTesting(25));
+	t.after(() => setToolUseSettleMsForTesting(60));
 	// The 2 s tool-use deadline runs on a mocked clock that is never advanced to it, so the step can only
 	// complete because its usage and its tool request both arrived (usage first, as on the live runtime).
 	mock.timers.enable({ apis: ["setTimeout"] });

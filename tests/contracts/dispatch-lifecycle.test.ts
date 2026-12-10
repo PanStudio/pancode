@@ -2353,6 +2353,7 @@ it("a retry after a session switch keeps the owning session's goal roots; a requ
 	const readable: string[][] = [];
 	// The stub worker settles without a report; keep the connection from cooling between the three dispatches.
 	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.retry.maxRetries = 0;
 	settings.fleet.retry.breakerThreshold = 100;
 	const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
 		getSessionId: () => current,

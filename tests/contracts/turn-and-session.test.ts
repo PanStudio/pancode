@@ -17,14 +17,14 @@ import fs, {
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { hostname } from "node:os";
-import path, { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionHookEvent } from "@pancode/sdk/extension";
-import { DEFAULT_SETTINGS, DEFAULT_WORKING_SET_SETTINGS } from "../../src/core/defaults.js";
+import { DEFAULT_WORKING_SET_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { ownerTelemetryContext } from "../../src/core/telemetry/context.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
@@ -79,7 +79,6 @@ import {
 	recordToolExecutionEffects,
 	sessionChangesTree,
 } from "../../src/domains/safety/run-effects.js";
-import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
 import { isSessionEntry, type SessionEntry } from "../../src/domains/session/entries.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
 import { latestPriorSession } from "../../src/domains/session/history.js";
@@ -140,11 +139,7 @@ import { liveRecordPath } from "../../src/lib/heartbeat/heartbeat.js";
 import { SessionLiveError } from "../../src/lib/heartbeat/live-owner.js";
 import type { TurnOutcomeRecord } from "../../src/lib/turn-control/index.js";
 import { classifyTurnEnding } from "../../src/session-control/chat-loop/messages.js";
-import {
-	type CreateChatLoopDeps,
-	createChatLoop,
-	type PromptSubmitInput,
-} from "../../src/session-control/chat-loop.js";
+import type { CreateChatLoopDeps, PromptSubmitInput } from "../../src/session-control/chat-loop.js";
 import { subscribeLoopGuardStop } from "../../src/session-control/loop-guard-interrupt.js";
 import { createTurnOutcomeCollector } from "../../src/session-control/turn-outcome-collector.js";
 import { createTurnRecovery, type TurnRecoveryDeps } from "../../src/session-control/turn-recovery.js";
@@ -158,11 +153,77 @@ import { FINISH_REPLY_REQUEST, finishTool, type SealedCompletion } from "../../s
 import { createRegistry } from "../../src/tools/registry.js";
 import { checkTurnStateOwnership } from "../boundaries/check-boundaries.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
-import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { loopSafety } from "../harness/loop-guard.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { createMemorySessionStub, createSessionLoopFixture } from "../harness/session-loop-fixture.js";
 import { writeSettledRun } from "../harness/settled-run.js";
+
+type CreateAgentFn = NonNullable<CreateChatLoopDeps["createAgent"]>;
+type CreateAgentOpts = Parameters<CreateAgentFn>[0];
+type ScriptedState = Partial<NonNullable<NonNullable<CreateAgentOpts>["initialState"]>> & { messages: AgentMessage[] };
+
+const textMsg = (text: string, extra?: Record<string, unknown>): AgentMessage =>
+	({
+		role: "assistant",
+		content: [{ type: "text", text }],
+		stopReason: "stop",
+		timestamp: Date.now(),
+		...extra,
+	}) as AgentMessage;
+
+const userMsg = (text: string): AgentMessage =>
+	({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }) as AgentMessage;
+
+const newJournals = () =>
+	createSessionJournals(pancodeStateDir(), () => {
+		throw new Error("fixture journal unavailable");
+	});
+
+const readJson = (filePath: string): Record<string, unknown> =>
+	JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;
+
+const writeJsonl = (filePath: string, rows: ReadonlyArray<unknown>): void =>
+	writeFileSync(filePath, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
+
+function scriptedAgent(
+	onPrompt: (
+		ctx: {
+			options: CreateAgentOpts;
+			state: ScriptedState;
+			emit: (event: AgentEvent | Record<string, unknown>) => Promise<unknown>;
+			push: (message: AgentMessage) => Promise<void>;
+			agent: { finishTurn?: (turn: { message: AgentMessage; toolResults: AgentMessage[] }) => Promise<unknown> };
+		},
+		input?: unknown,
+	) => Promise<void>,
+	extra?: { init?: (options: CreateAgentOpts) => void; agentProps?: Record<string, unknown> },
+): CreateAgentFn {
+	return ((options: CreateAgentOpts) => {
+		extra?.init?.(options);
+		let listener: (event: AgentEvent) => unknown = () => {};
+		const state: ScriptedState = { ...options?.initialState, messages: [] };
+		const emit = async (event: AgentEvent | Record<string, unknown>) => listener(event as AgentEvent);
+		const push = async (message: AgentMessage) => {
+			state.messages.push(message);
+			await emit({ type: "message_end", message });
+		};
+		const agent = {
+			state,
+			subscribe: (next: typeof listener) => {
+				listener = next;
+				return () => {};
+			},
+			abort() {},
+			clearAllQueues() {},
+			...extra?.agentProps,
+			prompt: (input?: unknown) => onPrompt({ options, state, emit, push, agent }, input),
+		} as {
+			finishTurn?: (turn: { message: AgentMessage; toolResults: AgentMessage[] }) => Promise<unknown>;
+		} & Record<string, unknown>;
+		return { requestCorrelationId: () => undefined, agent };
+	}) as unknown as CreateAgentFn;
+}
 
 describe("turn-outcome-settlement", () => {
 	for (const continuation of [false, true])
@@ -173,43 +234,6 @@ describe("turn-outcome-settlement", () => {
 			async () => {
 				const scratch = await isolatePancodeEnv("pancode-turn-outcome-");
 				const block = `[Collected]\n${"result".repeat(2000)}\nlast run's pointer`;
-				const settings = structuredClone(DEFAULT_SETTINGS);
-				settings.chat.prewarm = false;
-				const context = dispatchStubContext({ settings });
-				const connection = settings.connections[0];
-				ok(connection);
-				settings.chat.connection = connection.id;
-				settings.chat.model = connection.defaultModel ?? "gpt-4o";
-				const entries: SessionEntry[] = [];
-				let leaf: string | null = null;
-				const session = {
-					current: () => ({ id: "outcome-session", cwd: scratch.dir, cwdHash: "outcome-repo" }),
-					pendingCreate: () => null,
-					tree: () => ({ leafId: leaf }),
-					leafId: () => leaf,
-					append(turn: TurnInput) {
-						const id = continuation ? (turn.id ?? `turn-${entries.length + 1}`) : `turn-${entries.length + 1}`;
-						leaf = id;
-						entries.push({
-							kind: "message",
-							turnId: id,
-							parentTurnId: turn.parentId,
-							timestamp: new Date().toISOString(),
-							role: turn.kind,
-							payload: turn.payload,
-						} as SessionEntry);
-						return { id };
-					},
-					appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
-						const row = {
-							...entry,
-							turnId: `entry-${entries.length + 1}`,
-							timestamp: new Date().toISOString(),
-						} as SessionEntry;
-						entries.push(row);
-						return row;
-					},
-				} as unknown as SessionContract;
 				const collector = createTurnOutcomeCollector();
 				const middleware = createMiddlewareBundle({
 					registrations: [
@@ -225,71 +249,69 @@ describe("turn-outcome-settlement", () => {
 						},
 					],
 				}).contract;
-				const journals = createSessionJournals(pancodeStateDir(), () => {
-					throw new Error("fixture journal unavailable");
+				const journals = newJournals();
+				const entries: SessionEntry[] = [];
+				const memory = createMemorySessionStub({
+					id: "outcome-session",
+					cwd: scratch.dir,
+					cwdHash: "outcome-repo",
+					entries,
 				});
-				const loop = createChatLoop({
-					getSettings: () => settings,
-					providers: context.getContract("providers") as ProvidersContract,
-					knownConnections: () => new Set([connection.id]),
-					session,
-					readSessionEntries: () => entries,
-					middleware,
-					turnOutcomeCollector: collector,
-					...(continuation
-						? {
-								turnControl: {
-									async run() {
-										return { block, runIds: ["run-finished"] };
-									},
-								} as NonNullable<CreateChatLoopDeps["turnControl"]>,
-							}
-						: {}),
-					telemetry: {
-						acquireTelemetrySession: journals.acquire,
-					} as unknown as TelemetryContract,
-					createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
-						// The generic dispatch stub omits the API; a journal target needs the scripted protocol (#434).
-						Object.assign(options?.initialState?.model ?? {}, { api: "openai-responses" });
-						let listener: (event: AgentEvent) => unknown = () => {};
-						const state = { ...options?.initialState, messages: [] as AgentMessage[] };
-						return {
-							requestCorrelationId: () => undefined,
-							agent: {
-								state,
-								subscribe: (next: typeof listener) => {
-									listener = next;
-									return () => {};
-								},
-								abort() {},
-								async prompt(text: string) {
-									if (continuation) ok(text.includes(block), "the agent receives the entire collected block");
-									await listener({ type: "agent_start" });
-									await listener({ type: "turn_start" });
-									const message = {
-										role: "assistant",
-										content: [{ type: "text", text: "Which approach?" }],
-										stopReason: "stop",
-										timestamp: Date.now(),
-										usage: {
-											input: 7,
-											output: 5,
-											cacheRead: 0,
-											cacheWrite: 0,
-											totalTokens: 12,
-											cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-										},
-									} as AgentMessage;
-									state.messages.push(message);
-									await listener({ type: "message_end", message });
-									await listener({ type: "agent_end", messages: [message] });
-								},
+				let storedCount = 0;
+				let reservedUserId: string | undefined;
+				const session: typeof memory.session = continuation
+					? memory.session
+					: {
+							...memory.session,
+							// Non-continuation ignores reserved turn.id so the test proves outcome/parent links use the stored id.
+							append(turn) {
+								if (turn.kind === "user") reservedUserId = turn.id;
+								return memory.session.append({ ...turn, id: `stored-${++storedCount}` });
 							},
 						};
-					}) as unknown as NonNullable<CreateChatLoopDeps["createAgent"]>,
+				const fx = createSessionLoopFixture({
+					session: { entries },
+					deps: {
+						session,
+						middleware,
+						turnOutcomeCollector: collector,
+						...(continuation
+							? {
+									turnControl: {
+										async run() {
+											return { block, runIds: ["run-finished"] };
+										},
+									} as NonNullable<CreateChatLoopDeps["turnControl"]>,
+								}
+							: {}),
+						telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
+						createAgent: scriptedAgent(
+							async ({ emit, push }, text) => {
+								if (continuation) ok(String(text).includes(block), "the agent receives the entire collected block");
+								await emit({ type: "agent_start" });
+								await emit({ type: "turn_start" });
+								const message = textMsg("Which approach?", {
+									usage: {
+										input: 7,
+										output: 5,
+										cacheRead: 0,
+										cacheWrite: 0,
+										totalTokens: 12,
+										cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+									},
+								});
+								await push(message);
+								await emit({ type: "agent_end", messages: [message] });
+							},
+							{
+								// The generic dispatch stub omits the API; a journal target needs the scripted protocol (#434).
+								init: (options) => Object.assign(options?.initialState?.model ?? {}, { api: "openai-responses" }),
+							},
+						),
+					},
 				});
 				try {
-					await loop.submit("Summarize the fixture", { requestContinuation: continuation });
+					await fx.loop.submit("Summarize the fixture", { requestContinuation: continuation });
 					const journal = await readCallJournal(telemetrySessionDirectory(pancodeStateDir(), "outcome-session"));
 					const calls = journal.records.filter(({ record }) => record.k === "call.settled");
 					strictEqual(calls.length, 1, JSON.stringify(journal));
@@ -297,26 +319,28 @@ describe("turn-outcome-settlement", () => {
 					ok(call?.k === "call.settled");
 					strictEqual(call.data.disposition, "settled");
 					deepStrictEqual(call.data.usage?.input, { kind: "measured", value: 7, source: "provider" });
-					const assistant = entries.find((entry) => entry.kind === "message" && entry.role === "assistant");
+					const assistant = fx.entries.find((entry) => entry.kind === "message" && entry.role === "assistant");
 					ok(assistant?.kind === "message");
 					strictEqual((assistant.payload as { callId: string }).callId, call.data.callId);
 					if (continuation) {
-						const user = entries.find((entry) => entry.kind === "message" && entry.role === "user");
+						const user = fx.entries.find((entry) => entry.kind === "message" && entry.role === "user");
 						ok(user?.kind === "message");
 						ok(JSON.stringify(user.payload).includes("[Collected]"));
 						strictEqual((user.payload as { operatorText: string }).operatorText, "Summarize the fixture");
 					}
-					const rows = entries.filter((entry) => entry.kind === "custom" && entry.customType === "turnOutcome");
+					const rows = fx.entries.filter((entry) => entry.kind === "custom" && entry.customType === "turnOutcome");
 					strictEqual(rows.length, 1);
 					const row = rows[0];
 					ok(row?.kind === "custom");
 					const outcome = row.data as TurnOutcomeRecord;
-					strictEqual(
-						outcome.turnId,
-						continuation ? entries.find((entry) => entry.kind === "message" && entry.role === "user")?.turnId : "turn-1",
-					);
+					const userEntry = fx.entries.find((entry) => entry.kind === "message" && entry.role === "user");
+					ok(userEntry?.kind === "message");
+					if (!continuation) {
+						ok(reservedUserId !== undefined && reservedUserId !== "stored-1");
+					}
+					strictEqual(outcome.turnId, continuation ? userEntry.turnId : "stored-1");
 					strictEqual(outcome.turnIndex, 0);
-					strictEqual(row.parentTurnId, "turn-2");
+					strictEqual(row.parentTurnId, continuation ? assistant.turnId : "stored-2");
 					strictEqual(row.display, false);
 					strictEqual(outcome.coordinator.toolCalls, 0);
 					const { coordinator } = outcome.tokens;
@@ -328,8 +352,7 @@ describe("turn-outcome-settlement", () => {
 					strictEqual(outcome.completion.decision, "ok");
 					strictEqual(outcome.conversation.clarificationStreak, 1);
 				} finally {
-					loop.dispose();
-					await loop.whenSettled();
+					await fx.dispose();
 					// The writer stays open between calls; the next iteration reuses this session id (#434).
 					await journals.closeAll();
 					scratch.restore();
@@ -339,182 +362,108 @@ describe("turn-outcome-settlement", () => {
 
 	it("the worker honesty rail exempts detached collection but still warns on ordinary turns", async () => {
 		const scratch = await isolatePancodeEnv("pancode-collection-rail-");
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.chat.prewarm = false;
-		const context = dispatchStubContext({ settings });
-		const connection = settings.connections[0];
-		ok(connection);
-		settings.chat.connection = connection.id;
-		settings.chat.model = connection.defaultModel ?? "gpt-4o";
 		let source: "injected" | "monitor" | "pending" | "ordinary" = "injected";
 		const warnings: string[] = [];
-		const loop = createChatLoop({
-			getSettings: () => settings,
-			providers: context.getContract("providers") as ProvidersContract,
-			knownConnections: () => new Set([connection.id]),
-			middleware: createMiddlewareBundle({ registrations: [createUnbackedWorkerClaimRegistration()] }).contract,
-			turnControl: {
-				async run() {
-					const block = source === "injected" ? "[Collected]\nThe scout found the fixture." : null;
-					return { block, runIds: block === null ? [] : ["scout"] };
-				},
-			},
-			createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
-				let listener: (event: AgentEvent) => unknown = () => {};
-				const state = { ...options?.initialState, messages: [] as AgentMessage[] };
-				return {
-					requestCorrelationId: () => undefined,
-					agent: {
-						state,
-						subscribe: (next: typeof listener) => {
-							listener = next;
-							return () => {};
-						},
-						abort() {},
-						async prompt() {
-							state.tools = [{ name: "dispatch" }] as NonNullable<typeof state.tools>;
-							await listener({ type: "agent_start" });
-							await listener({ type: "turn_start" });
-							if (source === "monitor" || source === "pending") {
-								const args = { op: "call", capability: "monitor", args: { mode: "collect", batch_id: "fixture" } };
-								await listener({ type: "tool_execution_start", toolName: "gateway", toolCallId: "collect", args });
-								await listener({
-									type: "tool_execution_end",
-									toolName: "gateway",
-									toolCallId: "collect",
-									isError: false,
-									result: {
-										content: [],
-										details: {
-											capability: "monitor",
-											mode: "collect",
-											batchId: "fixture",
-											complete: source === "monitor",
-											collected: source === "monitor",
-										},
-									},
-								});
-							}
-							const message = {
-								role: "assistant",
-								content: [{ type: "text", text: "The scout found the fixture." }],
-								stopReason: "stop",
-								timestamp: Date.now(),
-							} as AgentMessage;
-							state.messages.push(message);
-							await listener({ type: "message_end", message });
-							await listener({ type: "agent_end", messages: [message] });
-						},
+		const fx = createSessionLoopFixture({
+			deps: {
+				middleware: createMiddlewareBundle({ registrations: [createUnbackedWorkerClaimRegistration()] }).contract,
+				turnControl: {
+					async run() {
+						const block = source === "injected" ? "[Collected]\nThe scout found the fixture." : null;
+						return { block, runIds: block === null ? [] : ["scout"] };
 					},
-				};
-			}) as unknown as NonNullable<CreateChatLoopDeps["createAgent"]>,
+				},
+				createAgent: scriptedAgent(async ({ state, emit, push }) => {
+					state.tools = [{ name: "dispatch" }] as NonNullable<typeof state.tools>;
+					await emit({ type: "agent_start" });
+					await emit({ type: "turn_start" });
+					if (source === "monitor" || source === "pending") {
+						const args = { op: "call", capability: "monitor", args: { mode: "collect", batch_id: "fixture" } };
+						await emit({ type: "tool_execution_start", toolName: "gateway", toolCallId: "collect", args });
+						await emit({
+							type: "tool_execution_end",
+							toolName: "gateway",
+							toolCallId: "collect",
+							isError: false,
+							result: {
+								content: [],
+								details: {
+									capability: "monitor",
+									mode: "collect",
+									batchId: "fixture",
+									complete: source === "monitor",
+									collected: source === "monitor",
+								},
+							},
+						});
+					}
+					const message = textMsg("The scout found the fixture.");
+					await push(message);
+					await emit({ type: "agent_end", messages: [message] });
+				}),
+			},
 		});
-		loop.onEvent((event) => {
+		fx.loop.onEvent((event) => {
 			if (event.type === "notice" && event.text.includes("No dispatch ran this turn")) warnings.push(event.text);
 		});
 		try {
 			for (const mode of ["injected", "monitor", "pending", "ordinary"] as const) {
 				source = mode;
 				warnings.length = 0;
-				await loop.submit("Summarize the fixture.");
+				await fx.loop.submit("Summarize the fixture.");
 				strictEqual(warnings.length, mode === "pending" || mode === "ordinary" ? 1 : 0, mode);
 			}
 		} finally {
-			loop.dispose();
-			await loop.whenSettled();
+			await fx.dispose();
 			scratch.restore();
 		}
 	});
 
-	interface CancelledRun {
-		entries: SessionEntry[];
-		reservedId: string;
-	}
-
 	/** Cancels a turn during turn control, before admission, with the Scout's run settling `sealAfterMs` later. */
-	async function cancelBeforeAdmission(sealAfterMs: number, check: (run: CancelledRun) => Promise<void>): Promise<void> {
+	async function cancelBeforeAdmission(
+		sealAfterMs: number,
+		check: (run: { entries: SessionEntry[]; reservedId: string }) => Promise<void>,
+	): Promise<void> {
 		const scratch = await isolatePancodeEnv("pancode-turn-outcome-cancel-");
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.chat.prewarm = false;
-		const context = dispatchStubContext({ settings });
-		const connection = settings.connections[0];
-		ok(connection);
-		settings.chat.connection = connection.id;
-		settings.chat.model = connection.defaultModel ?? "gpt-4o";
-		const entries: SessionEntry[] = [];
-		const session = {
-			current: () => ({ id: "outcome-session", cwd: scratch.dir, cwdHash: "outcome-repo" }),
-			pendingCreate: () => null,
-			tree: () => ({ leafId: null }),
-			leafId: () => null,
-			appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
-				const row = {
-					...entry,
-					turnId: `entry-${entries.length + 1}`,
-					timestamp: new Date().toISOString(),
-				} as SessionEntry;
-				entries.push(row);
-				return row;
-			},
-		} as unknown as SessionContract;
 		let started: () => void = () => {};
 		const runStarted = new Promise<void>((resolve) => {
 			started = resolve;
 		});
 		let reservedId = "";
-		const loop = createChatLoop({
-			outcomeDispatch: { getRun: () => ({ id: "scout-1" }) as unknown as ReturnType<DispatchContract["getRun"]> },
-			getSettings: () => settings,
-			providers: context.getContract("providers") as ProvidersContract,
-			knownConnections: () => new Set([connection.id]),
-			session,
-			readSessionEntries: () => entries,
-			turnControl: {
-				async run(input: { userTurnId: string; signal: AbortSignal }) {
-					reservedId = input.userTurnId;
-					started();
-					await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
-					return { block: null, runIds: ["scout-1"] };
-				},
-			} as unknown as NonNullable<CreateChatLoopDeps["turnControl"]>,
-			createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
-				requestCorrelationId: () => undefined,
-				agent: {
-					state: { ...options?.initialState, messages: [] as AgentMessage[] },
-					subscribe: () => () => {},
-					abort() {},
-					clearAllQueues() {},
-					async prompt() {
-						throw new Error("a turn cancelled before admission must not reach the model");
+		const fx = createSessionLoopFixture({
+			session: { id: "outcome-session", cwd: scratch.dir, cwdHash: "outcome-repo" },
+			deps: {
+				outcomeDispatch: { getRun: () => ({ id: "scout-1" }) as unknown as ReturnType<DispatchContract["getRun"]> },
+				turnControl: {
+					async run(input: { userTurnId: string; signal: AbortSignal }) {
+						reservedId = input.userTurnId;
+						started();
+						await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
+						return { block: null, runIds: ["scout-1"] };
 					},
-				},
-			})) as unknown as NonNullable<CreateChatLoopDeps["createAgent"]>,
+				} as unknown as NonNullable<CreateChatLoopDeps["turnControl"]>,
+				createAgent: scriptedAgent(async () => {
+					throw new Error("a turn cancelled before admission must not reach the model");
+				}),
+			},
 		});
 		let settlement = Promise.resolve();
 		try {
-			const submitted = loop.submit("Give me a tour of this codebase.");
+			const submitted = fx.loop.submit("Give me a tour of this codebase.");
 			await runStarted;
-			loop.cancel();
-			const measured = (value: number) => ({ kind: "measured" as const, value, source: "provider" as const });
-			settlement = new Promise<void>((resolve) => setTimeout(resolve, sealAfterMs)).then(() =>
+			fx.loop.cancel();
+			const m = (value: number) => ({ kind: "measured" as const, value, source: "provider" as const });
+			settlement = sleep(sealAfterMs).then(() =>
 				writeSettledRun(pancodeStateDir(), fixtureReceiptDraft(fixtureEnvelope("scout-1")), {
-					usage: {
-						input: measured(40),
-						output: measured(2),
-						cacheRead: measured(0),
-						cacheWrite: measured(0),
-						cacheWrite1h: measured(0),
-						reasoning: measured(0),
-					},
-					totalTokens: measured(42),
-					apiCalls: measured(1),
-					pricing: { usd: measured(0), pricedBy: "none" },
+					usage: { input: m(40), output: m(2), cacheRead: m(0), cacheWrite: m(0), cacheWrite1h: m(0), reasoning: m(0) },
+					totalTokens: m(42),
+					apiCalls: m(1),
+					pricing: { usd: m(0), pricedBy: "none" },
 				}),
 			);
-			await Promise.all([settlement, submitted.then(() => check({ entries, reservedId }))]);
+			await Promise.all([settlement, submitted.then(() => check({ entries: fx.entries, reservedId }))]);
 		} finally {
-			loop.dispose();
-			await loop.whenSettled();
+			await fx.dispose();
 			// The settled record is readable before its seal finishes; keep the fixture home until the writer closes (#434).
 			await settlement.finally(() => scratch.restore());
 		}
@@ -551,9 +500,7 @@ describe("turn-outcome-settlement", () => {
 			// The Scout had not sealed when the outcome was written, so its tokens are an unknown contribution.
 			strictEqual((outcome.data as TurnOutcomeRecord).tokens.workers.total.unknownCount, 1);
 			const amended = () => entries.find((entry) => entry.kind === "custom" && entry.customType === "turnOutcomeTokens");
-			for (let waited = 0; amended() === undefined && waited < 5000; waited += 50) {
-				await new Promise<void>((resolve) => setTimeout(resolve, 50));
-			}
+			for (let waited = 0; amended() === undefined && waited < 5000; waited += 50) await sleep(50);
 			const amend = amended();
 			ok(amend?.kind === "custom");
 			strictEqual(amend.parentTurnId, outcome.parentTurnId);
@@ -565,28 +512,28 @@ describe("turn-outcome-settlement", () => {
 	});
 
 	it("continuation state has one owner: a nudge per prompt, carried or resubmitted once, and no outside writes", () => {
-		const continuation = new ContinuationState();
-		strictEqual(continuation.request(), true);
-		strictEqual(continuation.request(), false, "the prompt's one nudge is spent");
-		continuation.carryIntoRun();
-		strictEqual(continuation.requested, false);
-		strictEqual(continuation.takeInRun(), true);
-		strictEqual(continuation.takeInRun(), false);
-		continuation.beginPrompt({ requestContinuation: true, yoloContinuation: false });
-		strictEqual(continuation.nudgeSpent, true, "a continuation prompt keeps the cap");
-		strictEqual(continuation.request("verification"), true, "the verification nudge has its own cap");
-		strictEqual(continuation.request("verification"), false);
-		strictEqual(continuation.takeRequest(), true);
-		continuation.beginPrompt({ requestContinuation: false, yoloContinuation: false });
-		strictEqual(continuation.verificationNudgeSpent, false, "an operator prompt resets the verification nudge");
-		strictEqual(continuation.request(), true);
-		continuation.dropRequest();
-		strictEqual(continuation.takeRequest(), false, "a stranded resubmit superseded the request");
-		continuation.recordStop({ cause: "retries_exhausted", reason: "provider retries ran out" });
-		strictEqual(continuation.countYoloContinuation(), 1);
-		continuation.beginPrompt({ requestContinuation: false, yoloContinuation: true });
-		strictEqual(continuation.stop, null);
-		strictEqual(continuation.yoloContinuations, 1, "a yolo continuation keeps its count");
+		const c = new ContinuationState();
+		strictEqual(c.request(), true);
+		strictEqual(c.request(), false, "the prompt's one nudge is spent");
+		c.carryIntoRun();
+		strictEqual(c.requested, false);
+		strictEqual(c.takeInRun(), true);
+		strictEqual(c.takeInRun(), false);
+		c.beginPrompt({ requestContinuation: true, yoloContinuation: false });
+		strictEqual(c.nudgeSpent, true, "a continuation prompt keeps the cap");
+		strictEqual(c.request("verification"), true, "the verification nudge has its own cap");
+		strictEqual(c.request("verification"), false);
+		strictEqual(c.takeRequest(), true);
+		c.beginPrompt({ requestContinuation: false, yoloContinuation: false });
+		strictEqual(c.verificationNudgeSpent, false, "an operator prompt resets the verification nudge");
+		strictEqual(c.request(), true);
+		c.dropRequest();
+		strictEqual(c.takeRequest(), false, "a stranded resubmit superseded the request");
+		c.recordStop({ cause: "retries_exhausted", reason: "provider retries ran out" });
+		strictEqual(c.countYoloContinuation(), 1);
+		c.beginPrompt({ requestContinuation: false, yoloContinuation: true });
+		strictEqual(c.stop, null);
+		strictEqual(c.yoloContinuations, 1, "a yolo continuation keeps its count");
 
 		// Type-level only, never called: tsc rejects each write the module views and the owner forbid.
 		const _forbiddenWrites = (view: TurnQueuesState) => {
@@ -599,11 +546,8 @@ describe("turn-outcome-settlement", () => {
 		};
 		void _forbiddenWrites;
 
-		const module = "src/session-control/turn-queues.ts";
-		deepStrictEqual(
-			checkTurnStateOwnership(module, "state.continuation.takeRequest();\nif (state.streaming) run();\n"),
-			[],
-		);
+		const mod = "src/session-control/turn-queues.ts";
+		deepStrictEqual(checkTurnStateOwnership(mod, "state.continuation.takeRequest();\nif (state.streaming) run();\n"), []);
 		for (const source of [
 			"state.pendingRequestContinuation = false;",
 			"state.turnStop = null;",
@@ -611,7 +555,7 @@ describe("turn-outcome-settlement", () => {
 			"(state as any).continuation = other;",
 			'import type { ChatTurnState } from "./turn-state.js";',
 		])
-			ok(checkTurnStateOwnership(module, source)[0]?.startsWith("rule16:"), source);
+			ok(checkTurnStateOwnership(mod, source)[0]?.startsWith("rule16:"), source);
 		deepStrictEqual(checkTurnStateOwnership("src/acp/server.ts", "active.continuation = null;"), []);
 		deepStrictEqual(checkTurnStateOwnership("src/session-control/turn-state.ts", "state.turnStop = null;"), []);
 	});
@@ -641,7 +585,8 @@ describe("turn-outcome-settlement", () => {
 			() => new Set(),
 		);
 		try {
-			for (const area of ["alpha", "beta", "gamma"]) {
+			const areas = ["alpha", "beta", "gamma"];
+			for (const area of areas) {
 				mkdirSync(join(scratch.dir, area));
 				writeFileSync(join(scratch.dir, area, "notes.md"), "notes\n");
 			}
@@ -663,9 +608,7 @@ describe("turn-outcome-settlement", () => {
 				],
 			}).contract;
 			const hook = (input: MiddlewareHookInput) => middleware.runHook({ sessionId, ...input });
-			const areas = ["alpha", "beta", "gamma"];
 			let calls = 0;
-			/** One model round: its calls, then the request that carries their results; returns that request's id. */
 			const round = (
 				tools: ReadonlyArray<{ name: string; args?: Record<string, unknown>; details?: Record<string, unknown> }>,
 				turnId = "u1",
@@ -691,14 +634,12 @@ describe("turn-outcome-settlement", () => {
 			};
 			const reads = (count: number) => Array.from({ length: count }, () => ({ name: "read" }));
 			const firingOf = (ruleId: string, nth = 0) => fired.filter((row) => row.ruleId === ruleId)[nth]?.firingId ?? "";
-			// turn_start names its user turn in metadata only, as turn-middleware sends it.
 			hook({
 				hook: "turn_start",
 				metadata: { userTurnId: "u1", turnOrigin: "operator", activeToolNames: "read,edit,tasks,ask_user,dispatch" },
 			});
-			// Ten reads across three areas draw the scout note; the dispatch the model starts after it acts on it.
 			let surveyCarried = "";
-			for (let index = 0; index < 4; index += 1) surveyCarried = round(reads(3));
+			for (let i = 0; i < 4; i += 1) surveyCarried = round(reads(3));
 			round([
 				{
 					name: "dispatch",
@@ -706,23 +647,16 @@ describe("turn-outcome-settlement", () => {
 					details: { mode: "parallel", runs: [{ runId: "run-1", agentId: "scout" }] },
 				},
 			]);
-			// The dispatch reset the streak. Twenty-five reads draw the first note; the edit after it acts on it.
-			for (let index = 0; index < 5; index += 1) round(reads(5));
+			for (let i = 0; i < 5; i += 1) round(reads(5));
 			round([{ name: "edit", args: { path: join(scratch.dir, "alpha", "notes.md") } }]);
-			// The streak starts again: its first note sees four single-read rounds, which draw the serial-round note. One
-			// more single read leaves that open; the next round of two reads acts on it. Ten reads after the ladder note
-			// with no decision leave it ignored, at the tenth and not before.
-			for (let index = 0; index < 4; index += 1) round(reads(5));
+			for (let i = 0; i < 4; i += 1) round(reads(5));
 			const ladderCarried = round(reads(5));
-			for (let index = 0; index < 5; index += 1) round(reads(1));
+			for (let i = 0; i < 5; i += 1) round(reads(1));
 			round(reads(2));
 			round(reads(2));
 			strictEqual(settled.get(firingOf("nudge.read-streak", 1)), undefined, "nine reads after the note");
 			round(reads(1));
 			strictEqual(settled.get(firingOf("nudge.read-streak", 1))?.outcome, "ignored", "ten reads after the note");
-			// Read forty draws the second note. Writes outside the workspace or in a scratch root are not the edit it asks
-			// for; the in-run continuation of the same user turn leaves the note open and the turn's measure running, and
-			// the turn's end leaves the note moot.
 			const lastCarried = round(reads(5));
 			round([{ name: "write", args: { path: join(dirname(scratch.dir), "x4-outside.txt"), content: "x" } }]);
 			round([{ name: "write", args: { path: join(scratchRoot, "x4-scratch.txt"), content: "x" } }]);
@@ -730,7 +664,7 @@ describe("turn-outcome-settlement", () => {
 			strictEqual(settled.get(firingOf("nudge.read-streak", 3)), undefined, "open across the continuation");
 			hook({ hook: "turn_end", turnId: "a1", metadata: { userTurnId: "u1" } });
 
-			const outcome = (firingId: string) => settled.get(firingId);
+			const outcome = (id: string) => settled.get(id);
 			deepStrictEqual(outcome(firingOf("nudge.scout-survey")), {
 				surface: "nudge.scout-survey",
 				outcome: "acted",
@@ -759,14 +693,13 @@ describe("turn-outcome-settlement", () => {
 			strictEqual(fired.filter((row) => row.ruleId === "nudge.read-streak").length, 4);
 			strictEqual(settled.size, 5, "every exploration firing settles once");
 			deepStrictEqual(collector.take("u1").exploration, { maxReadStreak: 40, serialRounds: 5, notes: 4 });
-			// A message handed to the run mid-turn files its own user turn: the streak and the turn's measure restart there.
+
 			hook({ hook: "turn_start", metadata: { userTurnId: "u5", turnOrigin: "operator" } });
 			round(reads(5), "u5");
 			round(reads(5), "u5");
 			round(reads(3), "u6");
 			deepStrictEqual(collector.take("u5", "u6").exploration, { maxReadStreak: 3, serialRounds: 0, notes: 0 });
-			// A continuation before any tool call knows its user turn from turn_start alone: a firing its first request
-			// carried stays open across it and settles when the turn ends.
+
 			hook({ hook: "turn_start", metadata: { userTurnId: "u7", turnOrigin: "operator" } });
 			const opening = nextFiringId();
 			hub.emit(
@@ -788,7 +721,6 @@ describe("turn-outcome-settlement", () => {
 			hook({ hook: "turn_end", turnId: "a7", metadata: { userTurnId: "u7" } });
 			strictEqual(settled.get(opening)?.outcome, "ignored");
 
-			// A worker settles its one thrash note itself, under its run: ten reads after the request that carried it.
 			const run = { sessionId: "x4-parent", runId: "run-x4", agent: { role: "worker" as const, id: "run-x4" } };
 			const workerSettled: unknown[] = [];
 			stops.push(
@@ -801,18 +733,17 @@ describe("turn-outcome-settlement", () => {
 			const thrash = createThrashOutcome({ context: run });
 			const thrashFiring = thrash.fire();
 			const thrashCarried = newCallId();
-			const event = (value: object) => thrash.observe(value as AgentEvent);
-			event({
+			const emitThrash = (value: object) => thrash.observe(value as AgentEvent);
+			emitThrash({
 				type: "message_end",
 				message: { role: "assistant", callId: thrashCarried, content: [], stopReason: "toolUse" },
 			});
-			for (let index = 0; index < 10; index += 1) {
-				event({ type: "tool_execution_start", toolCallId: `w-${index}`, toolName: "read", args: { path: "a.ts" } });
-				event({ type: "tool_execution_end", toolCallId: `w-${index}`, toolName: "read", isError: false });
+			for (let i = 0; i < 10; i += 1) {
+				emitThrash({ type: "tool_execution_start", toolCallId: `w-${i}`, toolName: "read", args: { path: "a.ts" } });
+				emitThrash({ type: "tool_execution_end", toolCallId: `w-${i}`, toolName: "read", isError: false });
 			}
 			thrash.end([]);
-			// A request never sent carried the note to no model; a write outside the workspace answers nothing; the edit
-			// after it settles the note under its own id, events in the worker's order (effects, then observe).
+
 			const answered = createThrashOutcome({ context: run });
 			const effects = createRunEffectsRecorder(scratch.dir, {
 				onWorkspaceChange: (toolCallId) => answered.changed(toolCallId),
@@ -823,12 +754,12 @@ describe("turn-outcome-settlement", () => {
 				recordToolExecutionEffects(effects, value);
 				answered.observe(value as unknown as AgentEvent);
 			};
-			const message = (callId: string, usage: Record<string, unknown>) => ({
+			const usageMsg = (callId: string, callInvoked: boolean) => ({
 				type: "message_end",
-				message: { role: "assistant", callId, content: [], stopReason: "toolUse", usage },
+				message: { role: "assistant", callId, content: [], stopReason: "toolUse", usage: { callInvoked } },
 			});
-			workerEvent(message(newCallId(), { callInvoked: false }));
-			workerEvent(message(answeredCarried, { callInvoked: true }));
+			workerEvent(usageMsg(newCallId(), false));
+			workerEvent(usageMsg(answeredCarried, true));
 			const workerCall = (toolCallId: string, toolName: string, args: Record<string, unknown>) => {
 				workerEvent({ type: "tool_execution_start", toolCallId, toolName, args });
 				workerEvent({ type: "tool_execution_end", toolCallId, toolName, isError: false, result: { content: [] } });
@@ -894,107 +825,107 @@ describe("turn-recovery-lifecycle", () => {
 		return { promise, resolve };
 	}
 
+	const stubRuntime = (
+		runtimeId: string,
+		extra: Record<string, unknown> = {},
+		agentExtra: Record<string, unknown> = {},
+	): AgentRuntime =>
+		({
+			runtimeId,
+			runtimeResolution: { contextWindowDetails: { effectiveContextWindow: 131072 } },
+			...extra,
+			agent: { state: { messages: [] }, async continue() {}, async prompt() {}, ...agentExtra },
+		}) as unknown as AgentRuntime;
+
+	const stubRecovery = (overrides: Partial<TurnRecoveryDeps> = {}) =>
+		createTurnRecovery({
+			state: createTurnState(),
+			persistence: { appendRetryStatus() {}, wasPersisted: () => true } as unknown as TurnRecoveryDeps["persistence"],
+			context: { runAutoCompact: async () => true } as unknown as TurnRecoveryDeps["context"],
+			retrySettings: () => DEFAULT_RETRY_SETTINGS,
+			markPersistedUserEcho: async (_text, prompt) => prompt(),
+			emitRetryStatus() {},
+			emitFailureMessage() {},
+			emitNotice() {},
+			...overrides,
+		});
+
 	test("recovery matrix preserves route, output, cancellation and loading policy", async (t) => {
-		const cases: Array<{
-			name: string;
-			input: RecoveryFailureInput;
-			kind: RecoveryFailureKind;
-			delay?: number;
-			maxDelayMs?: number;
-			output?: AgentMessage[];
-			stopDuringWait?: boolean;
-		}> = [
-			{
-				name: "cancelled loading request",
-				input: { runtimeId: "openai", message: "Model is unloaded.", cancelled: true },
-				kind: "cancelled",
-			},
-			{
-				name: "LiteLLM pre-output connection",
-				input: { runtimeId: "litellm", message: "Connection error." },
-				kind: "connection",
-				delay: 2000,
-			},
-			{
-				name: "Stop during connection wait",
-				input: { runtimeId: "litellm", message: "Connection error." },
-				kind: "connection",
-				delay: 2000,
-				stopDuringWait: true,
-			},
-			{
-				name: "LiteLLM HTTP 503",
-				input: { runtimeId: "litellm", message: "503 Service Unavailable", status: 503 },
-				kind: "terminal-provider",
-			},
-			{
-				name: "LiteLLM HTTP 429",
-				input: { runtimeId: "litellm", message: "429 rate limit", status: 429 },
-				kind: "terminal-provider",
-			},
-			...[
-				{ type: "text", text: "partial response" },
-				{ type: "thinking", thinking: "partial reasoning" },
-				{ type: "toolCall", id: "call", name: "read", arguments: {} },
-			].map((block) => ({
-				name: `LiteLLM connection after ${block.type}`,
-				input: { runtimeId: "litellm", message: "Connection error." },
-				kind: "terminal-provider" as const,
-				output: [{ role: "assistant", content: [block] }] as AgentMessage[],
-			})),
-			{
-				name: "LiteLLM connection after tool result",
-				input: { runtimeId: "litellm", message: "Connection error." },
-				kind: "terminal-provider",
-				output: [{ role: "toolResult", content: [] }] as unknown as AgentMessage[],
-			},
-			{
-				name: "local loading floor",
-				input: { runtimeId: "lmstudio", message: "Model is unloaded." },
-				kind: "model-loading",
-				delay: 15000,
-			},
-			{
-				name: "loading honors operator cap",
-				input: { runtimeId: "ollama", message: "model is loading" },
-				kind: "model-loading",
-				delay: 5000,
-				maxDelayMs: 5000,
-			},
-			{
-				name: "overflow uses compact recovery",
-				input: { runtimeId: "litellm", message: "maximum context length exceeded" },
-				kind: "context-overflow",
-			},
+		type RowOpts = { delay?: number; maxDelayMs?: number; output?: AgentMessage[]; stopDuringWait?: boolean };
+		const cases: Array<[string, RecoveryFailureInput, RecoveryFailureKind, RowOpts?]> = [
+			["cancelled loading request", { runtimeId: "openai", message: "Model is unloaded.", cancelled: true }, "cancelled"],
+			[
+				"LiteLLM pre-output connection",
+				{ runtimeId: "litellm", message: "Connection error." },
+				"connection",
+				{ delay: 2000 },
+			],
+			[
+				"Stop during connection wait",
+				{ runtimeId: "litellm", message: "Connection error." },
+				"connection",
+				{ delay: 2000, stopDuringWait: true },
+			],
+			["LiteLLM HTTP 503", { runtimeId: "litellm", message: "503 Service Unavailable", status: 503 }, "terminal-provider"],
+			["LiteLLM HTTP 429", { runtimeId: "litellm", message: "429 rate limit", status: 429 }, "terminal-provider"],
+			...(
+				[
+					{ type: "text", text: "partial response" },
+					{ type: "thinking", thinking: "partial reasoning" },
+					{ type: "toolCall", id: "call", name: "read", arguments: {} },
+				] as const
+			).map((block): [string, RecoveryFailureInput, RecoveryFailureKind, RowOpts] => [
+				`LiteLLM connection after ${block.type}`,
+				{ runtimeId: "litellm", message: "Connection error." },
+				"terminal-provider",
+				{ output: [{ role: "assistant", content: [block] }] as AgentMessage[] },
+			]),
+			[
+				"LiteLLM connection after tool result",
+				{ runtimeId: "litellm", message: "Connection error." },
+				"terminal-provider",
+				{ output: [{ role: "toolResult", content: [] }] as unknown as AgentMessage[] },
+			],
+			["local loading floor", { runtimeId: "lmstudio", message: "Model is unloaded." }, "model-loading", { delay: 15000 }],
+			[
+				"loading honors operator cap",
+				{ runtimeId: "ollama", message: "model is loading" },
+				"model-loading",
+				{ delay: 5000, maxDelayMs: 5000 },
+			],
+			[
+				"overflow uses compact recovery",
+				{ runtimeId: "litellm", message: "maximum context length exceeded" },
+				"context-overflow",
+			],
 		];
-		for (const row of cases)
-			await t.test(row.name, async (c) => {
+		for (const [name, input, kind, opts = {}] of cases)
+			await t.test(name, async (c) => {
 				let now = 0;
 				c.mock.timers.enable({ apis: ["setTimeout"] });
 				c.mock.method(performance, "now", () => now);
 				const signal = new AbortController();
-				if (row.input.cancelled) signal.abort();
-				const cause = new Error(row.input.message);
+				if (input.cancelled) signal.abort();
+				const cause = new Error(input.message);
 				const failure = classifyRecoveryFailure({
-					...row.input,
+					...input,
 					cause,
-					hasAttemptOutput: recoveryAttemptHasOutput(row.output ?? []),
+					hasAttemptOutput: recoveryAttemptHasOutput(opts.output ?? []),
 				});
-				strictEqual(failure.kind, row.kind);
+				strictEqual(failure.kind, kind);
 				strictEqual(failure.cause, cause);
-				strictEqual(failure.status, row.input.status);
-				strictEqual(isRetryableRecoveryFailure(failure), row.delay !== undefined);
-				const settings = { ...DEFAULT_RETRY_SETTINGS, maxRetries: 1, maxDelayMs: row.maxDelayMs ?? 60000 };
-				if (row.delay !== undefined) strictEqual(recoveryRetryDelayMs(1, settings, failure), row.delay);
+				strictEqual(failure.status, input.status);
+				strictEqual(isRetryableRecoveryFailure(failure), opts.delay !== undefined);
+				const settings = { ...DEFAULT_RETRY_SETTINGS, maxRetries: 1, maxDelayMs: opts.maxDelayMs ?? 60000 };
+				if (opts.delay !== undefined) strictEqual(recoveryRetryDelayMs(1, settings, failure), opts.delay);
 				let continues = 0,
 					prompts = 0,
 					compactions = 0;
 				const statuses: string[] = [];
-				const runtime = {
-					runtimeId: row.input.runtimeId,
-					runtimeResolution: { contextWindowDetails: { effectiveContextWindow: 131072 } },
-					agent: {
-						state: { messages: [] },
+				const runtime = stubRuntime(
+					input.runtimeId,
+					{},
+					{
 						async continue() {
 							continues++;
 						},
@@ -1002,12 +933,10 @@ describe("turn-recovery-lifecycle", () => {
 							prompts++;
 						},
 					},
-				} as unknown as AgentRuntime;
-				const recovery = createTurnRecovery({
-					state: createTurnState(),
+				);
+				const recovery = stubRecovery({
 					turnSignal: () => signal.signal,
 					turnIdentity: () => signal,
-					persistence: { appendRetryStatus() {}, wasPersisted: () => true } as unknown as TurnRecoveryDeps["persistence"],
 					context: {
 						async runAutoCompact() {
 							compactions++;
@@ -1015,30 +944,25 @@ describe("turn-recovery-lifecycle", () => {
 						},
 					} as unknown as TurnRecoveryDeps["context"],
 					retrySettings: () => settings,
-					markPersistedUserEcho: async (_text, prompt) => prompt(),
-					emitRetryStatus: (status) => {
-						statuses.push(status.phase);
-					},
-					emitFailureMessage() {},
-					emitNotice() {},
+					emitRetryStatus: (status) => statuses.push(status.phase),
 				});
 				try {
 					const pending = recovery.runTransientRetryChain(
 						runtime,
 						"request",
-						{ stopReason: "error", errorMessage: row.input.message },
-						row.output,
+						{ stopReason: "error", errorMessage: input.message },
+						opts.output,
 					);
-					if (row.stopDuringWait) signal.abort();
-					if (row.delay !== undefined) {
-						now = row.delay;
-						c.mock.timers.tick(row.delay);
+					if (opts.stopDuringWait) signal.abort();
+					if (opts.delay !== undefined) {
+						now = opts.delay;
+						c.mock.timers.tick(opts.delay);
 					}
 					await pending;
-					strictEqual(continues, row.delay !== undefined && !row.stopDuringWait ? 1 : 0);
-					if (row.stopDuringWait) strictEqual(statuses.filter((phase) => phase === "cancelled").length, 1);
-					if (row.kind === "context-overflow") {
-						await recovery.runCompactAndRetry(runtime, "request", new ContextOverflowError(row.input.message, cause));
+					strictEqual(continues, opts.delay !== undefined && !opts.stopDuringWait ? 1 : 0);
+					if (opts.stopDuringWait) strictEqual(statuses.filter((phase) => phase === "cancelled").length, 1);
+					if (kind === "context-overflow") {
+						await recovery.runCompactAndRetry(runtime, "request", new ContextOverflowError(input.message, cause));
 						deepStrictEqual([compactions, prompts], [1, 1]);
 					} else deepStrictEqual([compactions, prompts], [0, 0]);
 					strictEqual(getEventListeners(signal.signal, "abort").length, 0);
@@ -1067,21 +991,10 @@ describe("turn-recovery-lifecycle", () => {
 
 	test("the overflow notice says PanCode refused when its own guard stopped the request before sending", async () => {
 		const notices: string[] = [];
-		const runtime = {
-			runtimeId: "litellm",
+		const runtime = stubRuntime("litellm", {
 			runtimeResolution: { contextWindowDetails: { effectiveContextWindow: 28000 } },
-			agent: { state: { messages: [] }, async continue() {}, async prompt() {} },
-		} as unknown as AgentRuntime;
-		const recovery = createTurnRecovery({
-			state: createTurnState(),
-			persistence: { appendRetryStatus() {}, wasPersisted: () => true } as unknown as TurnRecoveryDeps["persistence"],
-			context: { runAutoCompact: async () => true } as unknown as TurnRecoveryDeps["context"],
-			retrySettings: () => DEFAULT_RETRY_SETTINGS,
-			markPersistedUserEcho: async (_text, prompt) => prompt(),
-			emitRetryStatus() {},
-			emitFailureMessage() {},
-			emitNotice: (text) => notices.push(text),
 		});
+		const recovery = stubRecovery({ emitNotice: (text) => notices.push(text) });
 		const local = `${LOCAL_CONTEXT_OVERFLOW_PREFIX}: the request would leave 1 output tokens of a 28000-token window (estimated input 27999), below the usable minimum of 3500.`;
 		await recovery.runCompactAndRetry(runtime, "request", new ContextOverflowError(local, new Error(local)));
 		await recovery.runCompactAndRetry(runtime, "request", new ContextOverflowError("maximum context length exceeded"));
@@ -1092,7 +1005,6 @@ describe("turn-recovery-lifecycle", () => {
 
 	test("an OAuth rejection refreshes the sent token once, then retries or ends with the login remedy (#427)", async (t) => {
 		const rejection = "Your authentication token has expired. Please try refreshing it.";
-		// Either a recorded 401 or the body text alone reads as auth, and auth never joins the transient chain.
 		for (const status of [401, undefined]) {
 			const failure = classifyRecoveryFailure({ runtimeId: "openai-codex", message: rejection, status });
 			strictEqual(failure.kind, "auth");
@@ -1100,54 +1012,48 @@ describe("turn-recovery-lifecycle", () => {
 		}
 		for (const refreshed of [true, false])
 			await t.test(refreshed ? "refresh succeeds" : "refresh fails", async () => {
-				const errorMessage = (message: unknown): string | undefined =>
-					(message as { errorMessage?: string } | undefined)?.errorMessage;
-				const model = { api: "openai-codex-responses", provider: "openai-codex", id: "gpt-6-luna" };
+				const errOf = (m: unknown) => (m as { errorMessage?: string } | undefined)?.errorMessage;
 				const failed = {
 					role: "assistant",
 					content: [],
 					stopReason: "error",
 					errorMessage: rejection,
 				} as unknown as AgentMessage;
-				const state = { messages: [failed] as AgentMessage[], model };
+				const state = {
+					messages: [failed] as AgentMessage[],
+					model: { api: "openai-codex-responses", provider: "openai-codex", id: "gpt-6-luna" },
+				};
 				const rejectedKeys: Array<string | undefined> = [];
 				const statuses: Array<{ phase: string; errorMessage?: string }> = [];
 				let continues = 0;
-				const runtime = {
-					runtimeId: "openai-codex",
-					lastProviderStatus: 401,
-					lastAuthResolution: { providerId: "openai-codex", source: "stored-oauth", apiKey: "stale" },
-					runtimeResolution: { connection: { id: "codex" }, runtime: { id: "openai-codex" } },
-					agent: {
+				const runtime = stubRuntime(
+					"openai-codex",
+					{
+						lastProviderStatus: 401,
+						lastAuthResolution: { providerId: "openai-codex", source: "stored-oauth", apiKey: "stale" },
+						runtimeResolution: { connection: { id: "codex" }, runtime: { id: "openai-codex" } },
+					},
+					{
 						state,
 						async continue() {
 							continues++;
-							state.messages.push({
-								role: "assistant",
-								content: [{ type: "text", text: "ok" }],
-								stopReason: "stop",
-							} as AgentMessage);
+							state.messages.push(textMsg("ok"));
 						},
 					},
-				} as unknown as AgentRuntime;
-				const recovery = createTurnRecovery({
+				);
+				const recovery = stubRecovery({
 					auth: {
-						resolveForConnection: async (_target: unknown, _runtime: unknown, options?: { rejectedApiKey?: string }) => {
-							rejectedKeys.push(options?.rejectedApiKey);
+						resolveForConnection: async (_t: unknown, _r: unknown, opts?: { rejectedApiKey?: string }) => {
+							rejectedKeys.push(opts?.rejectedApiKey);
 							return refreshed
 								? { providerId: "openai-codex", available: true, source: "stored-oauth", apiKey: "fresh" }
 								: { providerId: "openai-codex", available: false, source: "stored-oauth", detail: "refresh rejected" };
 						},
 					} as unknown as NonNullable<TurnRecoveryDeps["auth"]>,
-					state: createTurnState(),
-					persistence: { appendRetryStatus() {}, wasPersisted: () => true } as unknown as TurnRecoveryDeps["persistence"],
 					context: {} as TurnRecoveryDeps["context"],
 					retrySettings: () => ({ ...DEFAULT_RETRY_SETTINGS, enabled: false }),
-					markPersistedUserEcho: async (_text, prompt) => prompt(),
-					emitRetryStatus: (status) =>
-						statuses.push({ phase: status.phase, ...(status.errorMessage ? { errorMessage: status.errorMessage } : {}) }),
-					emitFailureMessage() {},
-					emitNotice() {},
+					emitRetryStatus: (s) =>
+						statuses.push({ phase: s.phase, ...(s.errorMessage ? { errorMessage: s.errorMessage } : {}) }),
 				});
 				const handled = await recovery.runTransientRetryChain(
 					runtime,
@@ -1159,16 +1065,16 @@ describe("turn-recovery-lifecycle", () => {
 				deepStrictEqual(rejectedKeys, ["stale"], "exactly one forced refresh of the token that was sent");
 				strictEqual(continues, refreshed ? 1 : 0);
 				deepStrictEqual(
-					statuses.map((status) => status.phase),
+					statuses.map((s) => s.phase),
 					["retrying", refreshed ? "recovered" : "exhausted"],
 				);
 				ok(statuses[0]?.errorMessage?.includes("connection 'codex'"), statuses[0]?.errorMessage);
 				const tail = state.messages.at(-1);
 				if (refreshed) {
-					strictEqual(errorMessage(tail), undefined, "the rejected round was pruned before the retry");
+					strictEqual(errOf(tail), undefined, "the rejected round was pruned before the retry");
 					strictEqual(state.messages.length, 1);
 				} else {
-					const remedy = errorMessage(tail);
+					const remedy = errOf(tail);
 					ok(remedy?.includes("connection 'codex'") && remedy.includes("pancode auth login openai-codex"), remedy);
 					strictEqual(statuses[1]?.errorMessage, remedy);
 					ok(!remedy?.includes("refresh rejected"), "provider refresh diagnostics stay out of the remedy");
@@ -1188,14 +1094,9 @@ describe("turn-recovery-lifecycle", () => {
 			content: [{ type: "toolCall", id: "call", name: "read", arguments: {} }],
 			stopReason: "toolUse",
 		} as unknown as AgentMessage;
-		const done = { role: "assistant", content: [{ type: "text", text: "done" }], stopReason: "stop" } as AgentMessage;
+		const done = textMsg("done");
 		type Listener = (event: { type: string; message?: AgentMessage }) => unknown;
-		type Round = (turn: {
-			emit(message: AgentMessage): Promise<void>;
-			abort(): void;
-			phases(): string[];
-		}) => Promise<void>;
-		/** One retry chain whose continue() plays one round per call; the rest of a turn runs on inside its continue. */
+		type Round = (turn: { emit(m: AgentMessage): Promise<void>; abort(): void; phases(): string[] }) => Promise<void>;
 		const chain = async (...rounds: Round[]) => {
 			const state = { messages: [failed] as AgentMessage[] };
 			const listeners = new Set<Listener>();
@@ -1204,19 +1105,19 @@ describe("turn-recovery-lifecycle", () => {
 			const turn = {
 				async emit(message: AgentMessage) {
 					state.messages.push(message);
-					for (const listener of listeners) await listener({ type: "message_end", message });
+					for (const l of listeners) await l({ type: "message_end", message });
 				},
 				abort: () => controller.abort(),
 				phases: () => statuses.map(([phase]) => phase),
 			};
-			const runtime = {
-				runtimeId: "litellm",
-				runtimeResolution: { connection: { id: "gw" }, runtime: { id: "litellm" } },
-				agent: {
+			const runtime = stubRuntime(
+				"litellm",
+				{ runtimeResolution: { connection: { id: "gw" }, runtime: { id: "litellm" } } },
+				{
 					state,
-					subscribe(listener: Listener) {
-						listeners.add(listener);
-						return () => listeners.delete(listener);
+					subscribe: (l: Listener) => {
+						listeners.add(l);
+						return () => listeners.delete(l);
 					},
 					async continue() {
 						const round = rounds.shift();
@@ -1224,19 +1125,14 @@ describe("turn-recovery-lifecycle", () => {
 						await round(turn);
 					},
 				},
-			} as unknown as AgentRuntime;
-			const recovery = createTurnRecovery({
-				state: createTurnState(),
-				persistence: { appendRetryStatus() {}, wasPersisted: () => true } as unknown as TurnRecoveryDeps["persistence"],
+			);
+			const recovery = stubRecovery({
 				context: {} as TurnRecoveryDeps["context"],
 				retrySettings: () => ({ ...DEFAULT_RETRY_SETTINGS, baseDelayMs: 1, maxDelayMs: 1 }),
 				turnSignal: () => controller.signal,
-				markPersistedUserEcho: async (_text, prompt) => prompt(),
-				emitRetryStatus: (status) => {
-					if (status.phase !== "waiting") statuses.push([status.phase, status.attempt]);
+				emitRetryStatus: (s) => {
+					if (s.phase !== "waiting") statuses.push([s.phase, s.attempt]);
 				},
-				emitFailureMessage() {},
-				emitNotice() {},
 			});
 			const handled = await recovery.runTransientRetryChain(
 				runtime,
@@ -1246,6 +1142,7 @@ describe("turn-recovery-lifecycle", () => {
 			);
 			return { handled, statuses, phases: turn.phases(), listeners: listeners.size, messages: state.messages };
 		};
+
 		let atAnswer: string[] = [];
 		const answeredThenDone = await chain(async (turn) => {
 			await turn.emit(answered);
@@ -1260,7 +1157,7 @@ describe("turn-recovery-lifecycle", () => {
 			"a second answer records nothing more",
 		);
 		strictEqual(answeredThenDone.listeners, 0);
-		// A later drop inside the same continue starts its own ladder at its first rung.
+
 		const freshLadder = await chain(
 			async (turn) => {
 				await turn.emit(answered);
@@ -1277,13 +1174,12 @@ describe("turn-recovery-lifecycle", () => {
 			["recovered", 1],
 		]);
 		strictEqual(freshLadder.listeners, 0);
-		// The second continue saw the call the dropped round asked for answered as possibly partly run, under one notice.
 		const [asked, result, notice, ...rest] = freshLadder.messages;
 		strictEqual(asked, answered);
 		ok(result?.role === "toolResult" && result.toolCallId === "call" && result.isError);
 		ok(notice?.role === "user" && JSON.stringify(notice.content).includes("may have partly run"));
 		deepStrictEqual(rest, [done]);
-		// A later failure that may not retry entered no ladder, so nothing is exhausted.
+
 		const laterRefusal = await chain(async (turn) => {
 			await turn.emit(answered);
 			throw Object.assign(new Error("Bad request."), { status: 400 });
@@ -1291,7 +1187,7 @@ describe("turn-recovery-lifecycle", () => {
 		strictEqual(laterRefusal.handled, true);
 		deepStrictEqual(laterRefusal.phases, ["scheduled", "retrying", "recovered"]);
 		strictEqual(laterRefusal.listeners, 0);
-		// An answer that lands after Esc, /new or /resume belongs to no live turn.
+
 		const lateAnswer = await chain(async (turn) => {
 			turn.abort();
 			await turn.emit(answered);
@@ -1306,72 +1202,66 @@ describe("turn-recovery-lifecycle", () => {
 			for (const navigate of [false, true]) {
 				await t.test(`${phase}: Stop${navigate ? " then new session" : " alone"}`, async () => {
 					const scratch = await isolatePancodeEnv("pancode-recovery-lifecycle-");
-					const settings = structuredClone(DEFAULT_SETTINGS);
-					settings.chat.prewarm = false;
-					settings.chat.thinkingLevel = "off";
-					settings.context.workingSet.enabled = false;
-					const context = dispatchStubContext({ settings });
-					const connection = settings.connections[0];
-					ok(connection);
-					settings.chat.connection = connection.id;
-					settings.chat.model = connection.defaultModel ?? "gpt-4o";
 					process.env.PANCODE_FORCE_COMPACT = phase === "compaction" ? "1" : "0";
-					const session = createSessionBundle(context).contract;
-					session.create({ cwd: scratch.dir, connection: connection.id, model: settings.chat.model });
+					const bus = createTelemetryHub();
+					const session = createSessionBundle({ bus, getContract: () => undefined }).contract;
 					const entered = deferred<void>();
 					const prepared = deferred<CompiledSessionPrompt>();
 					const compacted = deferred<CompactResult>();
 					let compactionSignal: AbortSignal | undefined;
 					let modelCalls = 0;
 					let publishedReductions = 0;
-					context.bus.subscribe("context.pruned", () => {
+					bus.subscribe("context.pruned", () => {
 						publishedReductions++;
 					});
-					const loop = createChatLoop({
-						getSettings: () => settings,
-						providers: context.getContract("providers") as ProvidersContract,
-						knownConnections: () => new Set([connection.id]),
-						session,
-						bus: context.bus,
-						readSessionEntries: () => session.readEntries(),
-						createAgent: (options) =>
-							createEngineAgent({
-								...options,
-								streamFn: () => {
-									modelCalls++;
-									throw new Error("unexpected model call");
-								},
-							}),
-						...(phase === "prepare"
-							? {
-									prompts: {
-										inputEpoch: () => "fixture",
-										compileSessionPrompt: () => {
-											entered.resolve();
-											return prepared.promise;
-										},
-									} as unknown as PromptsContract,
-								}
-							: {
-									autoCompact: async (_instructions, _trigger, budget) => {
-										compactionSignal = budget?.signal;
-										entered.resolve();
-										const result = await compacted.promise;
-										// The production flow checks the signal before it saves, so it never hands back an unsaved summary.
-										budget?.signal?.throwIfAborted();
-										return result;
+					const fx = createSessionLoopFixture({
+						configureSettings: (s) => {
+							s.chat.thinkingLevel = "off";
+							s.context.workingSet.enabled = false;
+						},
+						deps: {
+							session,
+							bus,
+							createAgent: (options) =>
+								createEngineAgent({
+									...options,
+									streamFn: () => {
+										modelCalls++;
+										throw new Error("unexpected model call");
 									},
 								}),
+							...(phase === "prepare"
+								? {
+										prompts: {
+											inputEpoch: () => "fixture",
+											compileSessionPrompt: () => {
+												entered.resolve();
+												return prepared.promise;
+											},
+										} as unknown as PromptsContract,
+									}
+								: {
+										autoCompact: async (_instructions, _trigger, budget) => {
+											compactionSignal = budget?.signal;
+											entered.resolve();
+											const result = await compacted.promise;
+											budget?.signal?.throwIfAborted();
+											return result;
+										},
+									}),
+						},
 					});
+					const model = fx.settings.chat.model ?? "gpt-4o";
+					session.create({ cwd: scratch.dir, connection: fx.connection.id, model });
 					try {
-						const submitting = loop.submit("deferred synthetic request");
+						const submitting = fx.loop.submit("deferred synthetic request");
 						await entered.promise;
 						strictEqual(modelCalls, 0);
-						loop.cancel();
+						fx.loop.cancel();
 						if (phase === "compaction") strictEqual(compactionSignal?.aborted, true);
 						if (navigate) {
-							session.create({ cwd: scratch.dir, connection: connection.id, model: settings.chat.model });
-							loop.resetForSession(null);
+							session.create({ cwd: scratch.dir, connection: fx.connection.id, model });
+							fx.loop.resetForSession(null);
 						}
 						const currentId = session.current()?.id;
 						const before = JSON.stringify(session.readEntries());
@@ -1402,9 +1292,9 @@ describe("turn-recovery-lifecycle", () => {
 						);
 						if (navigate) strictEqual(JSON.stringify(session.readEntries()), before);
 					} finally {
-						loop.dispose();
+						await fx.dispose();
 						await session.close();
-						context.bus.clear();
+						bus.clear();
 						scratch.restore();
 					}
 				});
@@ -1433,62 +1323,14 @@ describe("turn-scope-shell-note", () => {
 describe("continuation-last-tool-call", () => {
 	const SECRET = "sk-ant-api03-continuationfixture0123456789abcdefghijklmnop";
 
-	/**
-	 * A yolo turn the tool budget stopped after a failed bash call, through the real chat loop and turn runtime. With
-	 * `declared`, the same turn also calls `finish` alone while a required tool is still pending, and the fixture records
-	 * the turn runtime's finishTurn decision. With `handover`, an operator message is queued when that declared turn
-	 * finishes and carries the run into a second, undeclared turn that ends with a required tool still pending. With `bare`,
-	 * the yolo continuation that follows offers the turn runtime's beforeToolCall finish calls with no reply text, before
-	 * and after an operator message is handed into it, and the last one runs and declares. With `rounds`, two yolo
-	 * continuations of that prompt each run a tool and end undeclared; the first crosses the budget again.
-	 */
 	async function stoppedTurn(
 		dir: string,
 		mode: "undeclared" | "declared" | "handover" | "bare" | "rounds" | "narrated" | "continued",
 	) {
 		const declared = mode === "declared" || mode === "handover";
 		const headless = mode === "rounds" || mode === "narrated" || mode === "continued";
-		const journals = createSessionJournals(pancodeStateDir(), () => {
-			throw new Error("fixture journal unavailable");
-		});
+		const journals = newJournals();
 		let queued = false;
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.chat.prewarm = false;
-		const context = dispatchStubContext({ settings });
-		const connection = settings.connections[0];
-		ok(connection);
-		settings.chat.connection = connection.id;
-		settings.chat.model = connection.defaultModel ?? "gpt-4o";
-		const entries: SessionEntry[] = [];
-		let leaf: string | null = null;
-		const session = {
-			current: () => ({ id: "continuation-session", cwd: dir, cwdHash: "continuation-repo" }),
-			tree: () => ({ leafId: leaf }),
-			pendingCreate: () => null,
-			leafId: () => leaf,
-			append(turn: TurnInput) {
-				const id = turn.id ?? `turn-${entries.length + 1}`;
-				leaf = id;
-				entries.push({
-					kind: "message",
-					turnId: id,
-					parentTurnId: turn.parentId,
-					timestamp: new Date().toISOString(),
-					role: turn.kind,
-					payload: turn.payload,
-				} as SessionEntry);
-				return { id };
-			},
-			appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
-				const row = {
-					...entry,
-					turnId: `entry-${entries.length + 1}`,
-					timestamp: new Date().toISOString(),
-				} as SessionEntry;
-				entries.push(row);
-				return row;
-			},
-		} as unknown as SessionContract;
 		const submitted: PromptSubmitInput[] = [];
 		const decisions: unknown[] = [];
 		const gates: string[] = [];
@@ -1496,102 +1338,78 @@ describe("continuation-last-tool-call", () => {
 		const toolRegistry = createRegistry({ safety: createWorkerSafety() });
 		toolRegistry.register(finishTool);
 		let prompts = 0;
-		const loop = createChatLoop({
-			middlewareToolChoice: toolChoice,
-			toolRegistry,
-			// FX-41's shared finish round needs a chain nobody watches; an operator's chain in a session is attended (CLI-P46).
-			...(headless ? { headless: true } : {}),
-			telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
-			getSettings: () => settings,
-			getAutonomy: () => "yolo",
-			providers: context.getContract("providers") as ProvidersContract,
-			knownConnections: () => new Set([connection.id]),
-			session,
-			bus: context.bus,
-			readSessionEntries: () => entries,
-			promptSubmit: async (input) => {
-				submitted.push(input);
-				return { kind: "pass", text: input.text };
-			},
-			createAgent: ((agentOptions: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
-				let listener: (event: AgentEvent) => unknown = () => {};
-				const state = { ...agentOptions?.initialState, messages: [] as AgentMessage[] };
-				// Execute a bare finish call through the real beforeToolCall + finish.run seam and emit its tool events.
-				const gate = async (call: { type: "toolCall"; id: string; name: string; arguments: unknown }) => {
-					const assistantMessage = {
-						role: "assistant",
-						content: [{ type: "thinking", thinking: "done" }, call],
-						stopReason: "toolUse",
-						timestamp: Date.now(),
-					} as unknown as AgentMessage;
-					state.messages.push(assistantMessage);
-					const beforeToolCall = (
-						agentOptions as unknown as {
-							beforeToolCall?: (context: {
-								assistantMessage: unknown;
-								toolCall: unknown;
-							}) => Promise<{ reason?: string } | undefined>;
-						}
-					).beforeToolCall;
-					const blocked = await beforeToolCall?.({ assistantMessage, toolCall: call });
-					if (blocked?.reason) {
-						gates.push(blocked.reason);
-						return;
-					}
-					const tool = state.tools?.find((candidate) => candidate.name === call.name);
-					if (!tool) {
-						gates.push("ran");
-						return;
-					}
-					await listener({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: call.arguments });
-					const result = await tool.execute(call.id, call.arguments as Record<string, unknown>);
-					const isError = (result as { isError?: boolean }).isError === true;
-					await listener({
-						type: "tool_execution_end",
-						toolCallId: call.id,
-						toolName: call.name,
-						result,
-						isError,
-					} as unknown as AgentEvent);
-					await push({
-						...result,
-						role: "toolResult",
-						toolName: call.name,
-						toolCallId: call.id,
-						isError,
-						timestamp: Date.now(),
-					} as AgentMessage);
-					const text = result.content.find((block) => block.type === "text")?.text ?? "";
-					gates.push(text);
-				};
-				const push = async (message: AgentMessage) => {
-					state.messages.push(message);
-					await listener({ type: "message_end", message } as AgentEvent);
-				};
-				const agent = {
-					state,
-					subscribe: (next: typeof listener) => {
-						listener = next;
-						return () => {};
-					},
-					abort() {},
-					clearAllQueues() {},
-					hasQueuedMessages: () => queued,
-					async continue() {
-						throw new Error("the fixture never retries");
-					},
-					async prompt(input?: unknown) {
+		const fx = createSessionLoopFixture({
+			session: { id: "continuation-session", cwd: dir, cwdHash: "continuation-repo" },
+			deps: {
+				middlewareToolChoice: toolChoice,
+				toolRegistry,
+				...(headless ? { headless: true } : {}),
+				telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
+				getAutonomy: () => "yolo",
+				promptSubmit: async (input) => {
+					submitted.push(input);
+					return { kind: "pass", text: input.text };
+				},
+				createAgent: scriptedAgent(
+					async ({ options, state, emit, push, agent }, input) => {
+						const emitBudget = () =>
+							fx.bus.emit("safety.tool_budget_exceeded", {
+								tool: "bash",
+								callsThisTurn: 60,
+								softBudget: 60,
+								hardCeiling: 75,
+								interrupted: false,
+								at: Date.now(),
+							});
+						const gate = async (call: { type: "toolCall"; id: string; name: string; arguments: unknown }) => {
+							const assistantMessage = {
+								role: "assistant",
+								content: [{ type: "thinking", thinking: "done" }, call],
+								stopReason: "toolUse",
+								timestamp: Date.now(),
+							} as unknown as AgentMessage;
+							state.messages.push(assistantMessage);
+							const beforeToolCall = (
+								options as unknown as {
+									beforeToolCall?: (ctx: {
+										assistantMessage: unknown;
+										toolCall: unknown;
+									}) => Promise<{ reason?: string } | undefined>;
+								}
+							)?.beforeToolCall;
+							const blocked = await beforeToolCall?.({ assistantMessage, toolCall: call });
+							if (blocked?.reason) {
+								gates.push(blocked.reason);
+								return;
+							}
+							const tool = state.tools?.find((candidate) => candidate.name === call.name);
+							if (!tool) {
+								gates.push("ran");
+								return;
+							}
+							await emit({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: call.arguments });
+							const result = await tool.execute(call.id, call.arguments as Record<string, unknown>);
+							const isError = (result as { isError?: boolean }).isError === true;
+							await emit({ type: "tool_execution_end", toolCallId: call.id, toolName: call.name, result, isError });
+							await push({
+								...result,
+								role: "toolResult",
+								toolName: call.name,
+								toolCallId: call.id,
+								isError,
+								timestamp: Date.now(),
+							} as AgentMessage);
+							gates.push(result.content.find((block) => block.type === "text")?.text ?? "");
+						};
+
 						prompts++;
-						await listener({ type: "agent_start" });
-						await listener({ type: "turn_start" });
+						await emit({ type: "agent_start" });
+						await emit({ type: "turn_start" });
 						if (prompts === 2 && mode === "continued") {
-							// Pi settles the submitted continuation prompt as a user message before the first round.
-							const text = typeof input === "string" ? input : "";
-							await push({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() } as AgentMessage);
+							await push(userMsg(typeof input === "string" ? input : ""));
 							await gate({ type: "toolCall", id: "call-c", name: "finish", arguments: { state: "done" } });
 						}
 						if (prompts === 1) {
-							// The stopped turn's last call: a failed bash run whose args carry a secret and a long string.
 							await push({
 								role: "assistant",
 								content: [
@@ -1613,16 +1431,8 @@ describe("continuation-last-tool-call", () => {
 								isError: true,
 								timestamp: Date.now(),
 							} as unknown as AgentMessage);
-							context.bus.emit("safety.tool_budget_exceeded", {
-								tool: "bash",
-								callsThisTurn: 60,
-								softBudget: 60,
-								hardCeiling: 75,
-								interrupted: false,
-								at: Date.now(),
-							});
+							emitBudget();
 							if (mode === "narrated") {
-								// Narration beside a work call is never the headless answer, so it is no reply (CLI-P49).
 								await push({
 									role: "assistant",
 									content: [
@@ -1634,16 +1444,9 @@ describe("continuation-last-tool-call", () => {
 								} as unknown as AgentMessage);
 								await gate({ type: "toolCall", id: "call-n", name: "finish", arguments: { state: "done" } });
 							}
-							if (mode === "continued")
-								await push({
-									role: "assistant",
-									content: [{ type: "text", text: "The CI run is still red." }],
-									stopReason: "stop",
-									timestamp: Date.now(),
-								} as unknown as AgentMessage);
+							if (mode === "continued") await push(textMsg("The CI run is still red."));
 						}
 						if (prompts === 1 && declared) {
-							// A middleware required verify; the provider fell back to auto and the model called finish alone.
 							toolChoice.apply([{ kind: "require_tool", toolName: "verify" }]);
 							const message = {
 								role: "assistant",
@@ -1655,114 +1458,73 @@ describe("continuation-last-tool-call", () => {
 							await push(message);
 							const completion = { state: "partly_done", limitations: [], unverified: [] };
 							const result = { content: [{ type: "text", text: "declared" }], details: { completion }, terminate: true };
-							await listener({ type: "tool_execution_start", toolCallId: "call-f", toolName: "finish", args: completion });
-							await listener({
-								type: "tool_execution_end",
-								toolCallId: "call-f",
-								toolName: "finish",
-								result,
-								isError: false,
-							} as unknown as AgentEvent);
+							await emit({ type: "tool_execution_start", toolCallId: "call-f", toolName: "finish", args: completion });
+							await emit({ type: "tool_execution_end", toolCallId: "call-f", toolName: "finish", result, isError: false });
 							queued = mode === "handover";
 							decisions.push(await agent.finishTurn?.({ message, toolResults: [] }));
 							if (mode === "handover") {
-								// The engine carries the run on with the queued message: a new turn that declares nothing.
 								queued = false;
-								await listener({ type: "turn_start" });
-								await push({
-									role: "user",
-									content: [{ type: "text", text: "also update the notes" }],
-									timestamp: Date.now(),
-								} as AgentMessage);
+								await emit({ type: "turn_start" });
+								await push(userMsg("also update the notes"));
 								toolChoice.apply([{ kind: "require_tool", toolName: "verify" }]);
-								const next = {
-									role: "assistant",
-									content: [{ type: "text", text: "Updated." }],
-									stopReason: "stop",
-									toolRounds: [{ kind: "required", toolName: "verify", choice: "auto" }],
-									timestamp: Date.now(),
-								} as unknown as AgentMessage;
+								const next = textMsg("Updated.", { toolRounds: [{ kind: "required", toolName: "verify", choice: "auto" }] });
 								await push(next);
 								decisions.push(await agent.finishTurn?.({ message: next, toolResults: [] }));
-								await listener({ type: "agent_end", messages: [next] });
+								await emit({ type: "agent_end", messages: [next] });
 								return;
 							}
-							await listener({ type: "agent_end", messages: [message] });
+							await emit({ type: "agent_end", messages: [message] });
 							return;
 						}
 						if (prompts === 2 && mode === "bare") {
-							const text = typeof input === "string" ? input : "";
-							await push({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() } as AgentMessage);
+							await push(userMsg(typeof input === "string" ? input : ""));
 							const finish = { type: "toolCall" as const, id: "call-b", name: "finish", arguments: { state: "done" } };
-							// Bare finish records its declaration and asks for the reply, an ordinary row (never protocolRetry).
 							await gate({ ...finish, id: "call-r" });
-							// An operator message handed into the run starts a new user turn; a bare finish there asks again.
-							await push({
-								role: "user",
-								content: [{ type: "text", text: "what changed?" }],
-								timestamp: Date.now(),
-							} as AgentMessage);
+							await push(userMsg("what changed?"));
 							await gate({ ...finish, id: "call-g" });
 							await gate(finish);
-							// #316: the reply that follows ends the turn on the declaration already recorded.
-							const reply = {
-								role: "assistant",
-								content: [{ type: "text", text: "Nothing changed: CI is green." }],
-								stopReason: "stop",
-								timestamp: Date.now(),
-							} as AgentMessage;
+							const reply = textMsg("Nothing changed: CI is green.");
 							await push(reply);
 							decisions.push(await agent.finishTurn?.({ message: reply, toolResults: [] }));
-							await listener({ type: "agent_end", messages: state.messages });
+							await emit({ type: "agent_end", messages: state.messages });
 							return;
 						}
 						if (mode === "rounds" && (prompts === 2 || prompts === 3)) {
-							// An unattended continuation that did work and ended without declaring: the finish round's case.
 							(state as { tools?: Array<{ name: string }> }).tools = [{ name: "finish" }];
-							const args = { command: "true" };
-							await listener({ type: "tool_execution_start", toolCallId: `call-${prompts}`, toolName: "bash", args });
-							await listener({
+							await emit({
+								type: "tool_execution_start",
+								toolCallId: `call-${prompts}`,
+								toolName: "bash",
+								args: { command: "true" },
+							});
+							await emit({
 								type: "tool_execution_end",
 								toolCallId: `call-${prompts}`,
 								toolName: "bash",
 								result: { content: [{ type: "text", text: "ok" }] },
 								isError: false,
-							} as unknown as AgentEvent);
-							const reply = {
-								role: "assistant",
-								content: [{ type: "text", text: "Still going." }],
-								stopReason: "stop",
-								timestamp: Date.now(),
-							} as AgentMessage;
+							});
+							const reply = textMsg("Still going.");
 							await push(reply);
 							decisions.push(await agent.finishTurn?.({ message: reply, toolResults: [] }));
-							if (prompts === 2)
-								context.bus.emit("safety.tool_budget_exceeded", {
-									tool: "bash",
-									callsThisTurn: 60,
-									softBudget: 60,
-									hardCeiling: 75,
-									interrupted: false,
-									at: Date.now(),
-								});
-							await listener({ type: "agent_end", messages: [reply] });
+							if (prompts === 2) emitBudget();
+							await emit({ type: "agent_end", messages: [reply] });
 							return;
 						}
-						const message = {
-							role: "assistant",
-							content: [{ type: "text", text: "fixture reply" }],
-							stopReason: "stop",
-							timestamp: Date.now(),
-						} as AgentMessage;
+						const message = textMsg("fixture reply");
 						await push(message);
-						await listener({ type: "agent_end", messages: [message] });
+						await emit({ type: "agent_end", messages: [message] });
 					},
-				} as {
-					state: typeof state;
-					finishTurn?: (turn: { message: AgentMessage; toolResults: AgentMessage[] }) => Promise<unknown>;
-				} & Record<string, unknown>;
-				return { requestCorrelationId: () => undefined, agent };
-			}) as unknown as NonNullable<CreateChatLoopDeps["createAgent"]>,
+					{
+						agentProps: {
+							hasQueuedMessages: () => queued,
+							async continue() {
+								throw new Error("the fixture never retries");
+							},
+						},
+					},
+				),
+			},
 		});
 		let sealed: SealedCompletion | null = null;
 		const turns: Array<{ bareFinishRefusals?: number }> = [];
@@ -1770,16 +1532,15 @@ describe("continuation-last-tool-call", () => {
 			turns.push(payload as { bareFinishRefusals?: number });
 		});
 		try {
-			await loop.submit("poll CI until green");
-			await loop.whenSettled();
-			sealed = loop.lastTurnCompletion?.() ?? null;
+			await fx.loop.submit("poll CI until green");
+			await fx.loop.whenSettled();
+			sealed = fx.loop.lastTurnCompletion?.() ?? null;
 		} finally {
-			loop.dispose();
-			await loop.whenSettled();
+			await fx.dispose();
 			unsubscribe();
 			await journals.flush();
 		}
-		return { submitted, decisions, entries, gates, sealed, turns };
+		return { submitted, decisions, entries: fx.entries, gates, sealed, turns };
 	}
 
 	test("a continuation's prompt_submit names the last tool call; an operator prompt does not", async (t) => {
@@ -1801,9 +1562,8 @@ describe("continuation-last-tool-call", () => {
 		ok(command.startsWith("curl -H"), command);
 		strictEqual(call.args?.note, `${"n".repeat(400)}… (900 chars)`);
 
-		// The extension prompt gate passes the call on; its arguments cross only under tool-args.
-		const source = path.join(scratch.dir, "source");
-		const workspace = path.join(scratch.dir, "workspace");
+		const source = join(scratch.dir, "source");
+		const workspace = join(scratch.dir, "workspace");
 		mkdirSync(source);
 		mkdirSync(workspace);
 		const events: ExtensionHookEvent[] = [];
@@ -1819,10 +1579,10 @@ describe("continuation-last-tool-call", () => {
 			["desk", []],
 			["ledger", ["tool-args"]],
 		] as const) {
-			const dir = path.join(source, id);
+			const dir = join(source, id);
 			mkdirSync(dir);
 			writeFileSync(
-				path.join(dir, "pancode-extension.json"),
+				join(dir, "pancode-extension.json"),
 				JSON.stringify({
 					id,
 					name: id,
@@ -1836,7 +1596,7 @@ describe("continuation-last-tool-call", () => {
 					},
 				}),
 			);
-			writeFileSync(path.join(dir, "extension.mjs"), "export default () => {};\n");
+			writeFileSync(join(dir, "extension.mjs"), "export default () => {};\n");
 			ok(installExtension(dir, { cwd: workspace, scope: "user" }).extension?.loadable);
 		}
 		const gate = buildExtensionPromptGate(listInstalledExtensions(readServedPlugins, workspace, { all: true }), bridge, {
@@ -1866,22 +1626,18 @@ describe("continuation-last-tool-call", () => {
 		const scratch = await isolatePancodeEnv("pancode-continuation-declared-");
 		t.after(() => scratch.restore());
 		const { submitted, decisions } = await stoppedTurn(scratch.dir, "declared");
-		// The pending require_tool asked for no further request, and the tool budget it crossed resubmitted nothing.
 		deepStrictEqual(decisions, [undefined]);
 		strictEqual(submitted.length, 1);
 		strictEqual(submitted[0]?.origin.origin, "operator");
 
-		// A queued operator message carries the run past the declared turn: that turn still settles (its terminal row is
-		// written before the handed-over message), and the declaration does not outlive it, so the undeclared next turn
-		// still takes its required-tool round.
 		const handover = await stoppedTurn(scratch.dir, "handover");
 		deepStrictEqual(handover.decisions, [undefined, { action: "continue" }]);
-		const rowOf = (match: (payload: Record<string, unknown>) => boolean) =>
+		const rowOf = (pred: (payload: Record<string, unknown>) => boolean) =>
 			handover.entries.findIndex(
-				(entry) => entry.kind === "message" && match((entry as { payload: Record<string, unknown> }).payload ?? {}),
+				(entry) => entry.kind === "message" && pred((entry as { payload: Record<string, unknown> }).payload ?? {}),
 			);
-		const terminal = rowOf((payload) => payload.terminalToolResult === true && payload.toolCallId === "call-f");
-		const followUp = rowOf((payload) => payload.text === "also update the notes");
+		const terminal = rowOf((p) => p.terminalToolResult === true && p.toolCallId === "call-f");
+		const followUp = rowOf((p) => p.text === "also update the notes");
 		ok(terminal >= 0 && followUp > terminal, `terminal row ${terminal}, follow-up row ${followUp}`);
 	});
 
@@ -1892,18 +1648,15 @@ describe("continuation-last-tool-call", () => {
 		strictEqual(submitted[1]?.origin.origin, "continuation");
 		const asked = `completion declared: done\n${FINISH_REPLY_REQUEST}\n`;
 		deepStrictEqual(gates, [asked, asked, asked]);
-		// CLI-P50: every bare finish journals on the turn.settled of the run that made them, keyed like the run's calls.
 		deepStrictEqual(
 			turns.map((turn) => turn.bareFinishRefusals ?? 0),
 			[0, 3],
 			JSON.stringify(turns),
 		);
-		// The first call was not wasted: the turn is declared, and the reply after it asks for no further round.
 		strictEqual(sealed?.declared, true);
 		strictEqual(sealed?.claimed, "done");
 		deepStrictEqual(decisions, [undefined]);
 		strictEqual(submitted.length, 2);
-		// Bare finishes are ordinary rows, never hidden as protocolRetry.
 		const retries = entries.flatMap((entry) => {
 			const payload = (entry as { payload?: { toolCallId?: string; protocolRetry?: boolean } }).payload;
 			return entry.kind === "message" && entry.role === "tool_result" && payload?.protocolRetry === true
@@ -1922,40 +1675,7 @@ describe("continuation-last-tool-call", () => {
 				tokensPerSecond: 0,
 			});
 			try {
-				const journals = createSessionJournals(pancodeStateDir(), () => {
-					throw new Error("fixture journal unavailable");
-				});
-				const entries: SessionEntry[] = [];
-				let leaf: string | null = null;
-				const session = {
-					current: () => ({ id: `bare-finish-${headless ? "h" : "a"}`, cwd: scratch.dir, cwdHash: "bare-finish-repo" }),
-					tree: () => ({ leafId: leaf }),
-					pendingCreate: () => null,
-					leafId: () => leaf,
-					append(turn: TurnInput) {
-						const id = turn.id ?? `turn-${entries.length + 1}`;
-						leaf = id;
-						entries.push({
-							kind: "message",
-							turnId: id,
-							parentTurnId: turn.parentId,
-							timestamp: new Date().toISOString(),
-							role: turn.kind,
-							payload: turn.payload,
-						} as SessionEntry);
-						return { id };
-					},
-					appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
-						const row = {
-							...entry,
-							turnId: `entry-${entries.length + 1}`,
-							timestamp: new Date().toISOString(),
-						} as SessionEntry;
-						entries.push(row);
-						return row;
-					},
-				} as unknown as SessionContract;
-
+				const journals = newJournals();
 				let requests = 0;
 				const finish = (index: number) => ({
 					type: "toolCall" as const,
@@ -1966,7 +1686,6 @@ describe("continuation-last-tool-call", () => {
 				faux.setResponses(
 					Array.from({ length: 20 }, () => () => fauxAssistantMessage(finish(++requests), { stopReason: "toolUse" })),
 				);
-
 				const capabilities = { chat: true, tools: true, reasoning: false, contextWindow: 131072, maxTokens: 8192 };
 				const runtime = {
 					id: "fixture",
@@ -2001,12 +1720,6 @@ describe("continuation-last-tool-call", () => {
 					getRuntime: () => runtime,
 					getDetectedReasoning: () => false,
 				} as unknown as ProvidersContract;
-				const settings = structuredClone(DEFAULT_SETTINGS);
-				settings.chat.connection = connection.id;
-				settings.chat.model = "chat";
-				settings.chat.thinkingLevel = "off";
-				settings.chat.prewarm = false;
-
 				const bus = createTelemetryHub();
 				const guard = createLoopGuardRegistration({
 					safety: loopSafety(),
@@ -2019,60 +1732,56 @@ describe("continuation-last-tool-call", () => {
 				const toolRegistry = createRegistry({ safety: createWorkerSafety(), middleware });
 				toolRegistry.register(finishTool);
 
-				const settledTurns: Array<{
-					bareFinishRefusals?: number;
-					noAnswer?: string;
-					terminal?: { cause?: string };
-				}> = [];
+				const settledTurns: Array<{ bareFinishRefusals?: number; noAnswer?: string; terminal?: { cause?: string } }> = [];
 				const unsub = telemetryHub().subscribe("turn.settled", (payload: unknown) => {
 					settledTurns.push(payload as { bareFinishRefusals?: number; noAnswer?: string; terminal?: { cause?: string } });
 				});
 				let finalMessages: AgentMessage[] = [];
-				const loop = createChatLoop({
-					...(headless ? { headless: true } : {}),
-					getSettings: () => settings,
-					providers,
-					knownConnections: () => new Set([connection.id]),
-					session,
-					bus,
-					readSessionEntries: () => entries,
-					toolRegistry,
-					middleware,
-					telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
-					createAgent: (options) => createEngineAgent(options),
-					prompts: {
-						inputEpoch: () => 0,
-						compileSessionPrompt: async () => ({
-							systemPrompt: "fixture prompt",
-							systemPromptHash: "fixture",
-							tokenEstimate: 1,
-							sections: [],
-							fragmentManifest: [],
-						}),
-					} as unknown as PromptsContract,
+				const fx = createSessionLoopFixture({
+					configureSettings: (s) => {
+						s.chat.connection = connection.id;
+						s.chat.model = "chat";
+						s.chat.thinkingLevel = "off";
+					},
+					session: { id: `bare-finish-${headless ? "h" : "a"}`, cwd: scratch.dir, cwdHash: "bare-finish-repo" },
+					deps: {
+						...(headless ? { headless: true } : {}),
+						providers,
+						knownConnections: () => new Set([connection.id]),
+						bus,
+						toolRegistry,
+						middleware,
+						telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
+						createAgent: (options) => createEngineAgent(options),
+						prompts: {
+							inputEpoch: () => 0,
+							compileSessionPrompt: async () => ({
+								systemPrompt: "fixture prompt",
+								systemPromptHash: "fixture",
+								tokenEstimate: 1,
+								sections: [],
+								fragmentManifest: [],
+							}),
+						} as unknown as PromptsContract,
+					},
 				});
-				const unsubStop = subscribeLoopGuardStop(bus, loop);
-				loop.onEvent((event) => {
+				const unsubStop = subscribeLoopGuardStop(bus, fx.loop);
+				fx.loop.onEvent((event) => {
 					if (event.type === "agent_end") finalMessages = [...event.messages];
 				});
 				try {
-					await loop.submit("finish without replying");
-					await loop.whenSettled();
-					// Exact repeat-detector bound: 2 bare finishes that ask for the reply + 2 repeat blocks (entering synthesis
-					// lockout) + 2 lockout denials + 1 backstop stop = 7 requests, never the 60-call budget.
+					await fx.loop.submit("finish without replying");
+					await fx.loop.whenSettled();
 					strictEqual(requests, 7, `headless=${headless}: expected 7 requests, got ${requests}`);
-					// #316: the backstop cancelled the run before any reply, so no pending claim is sealed.
-					strictEqual(loop.lastTurnCompletion?.()?.declared, false, `headless=${headless}`);
+					strictEqual(fx.loop.lastTurnCompletion?.()?.declared, false, `headless=${headless}`);
 					strictEqual(settledTurns.at(-1)?.bareFinishRefusals, 2, `headless=${headless}: ${JSON.stringify(settledTurns)}`);
 					strictEqual(settledTurns.at(-1)?.terminal?.cause, "loop_guard", `headless=${headless}`);
-					// The last model response before the backstop abort classifies as finish_without_reply.
 					deepStrictEqual(
 						classifyTurnEnding(finalMessages.slice(0, -1)),
 						{ kind: "no_answer", cause: "finish_without_reply", toolsRan: 0 },
 						`headless=${headless}`,
 					);
-					// Bare finishes are visible rows, never marked protocolRetry.
-					const retries = entries.filter(
+					const retries = fx.entries.filter(
 						(entry) =>
 							entry.kind === "message" &&
 							entry.role === "tool_result" &&
@@ -2080,8 +1789,6 @@ describe("continuation-last-tool-call", () => {
 					);
 					deepStrictEqual(retries, [], `headless=${headless}`);
 
-					// A fresh turn cannot inherit the cancelled declaration. A fresh finish seals the same claim
-					// in one request beside a reply, or two with the reply following the tool result.
 					const reply = { type: "text" as const, text: "The checks are still outstanding." };
 					for (const [responses, claimed] of [
 						[[fauxAssistantMessage(reply)], null],
@@ -2095,15 +1802,14 @@ describe("continuation-last-tool-call", () => {
 								return response;
 							}),
 						);
-						await loop.submit("Report status.");
-						await loop.whenSettled();
+						await fx.loop.submit("Report status.");
+						await fx.loop.whenSettled();
 						strictEqual(requests, responses.length);
-						strictEqual(loop.lastTurnCompletion?.()?.claimed, claimed);
+						strictEqual(fx.loop.lastTurnCompletion?.()?.claimed, claimed);
 					}
 				} finally {
 					unsubStop();
-					loop.dispose();
-					await loop.whenSettled();
+					await fx.dispose();
 					unsub();
 					await journals.flush();
 				}
@@ -2118,10 +1824,8 @@ describe("continuation-last-tool-call", () => {
 	test("a headless turn has replied only when its answer has a reply, read through the turn runtime (CLI-P49)", async (t) => {
 		const scratch = await isolatePancodeEnv("pancode-continuation-headless-reply-");
 		t.after(() => scratch.restore());
-		// Narration beside a read is no reply, so the bare finish after it asks for one.
 		const asked = [`completion declared: done\n${FINISH_REPLY_REQUEST}\n`];
 		deepStrictEqual((await stoppedTurn(scratch.dir, "narrated")).gates, asked);
-		// A continuation's prompt starts the turn the answer is read from, so the reply before it no longer counts.
 		const continued = await stoppedTurn(scratch.dir, "continued");
 		strictEqual(continued.submitted[1]?.origin.origin, "continuation");
 		deepStrictEqual(continued.gates, asked);
@@ -2135,8 +1839,6 @@ describe("continuation-last-tool-call", () => {
 			submitted.map((input) => input.origin.origin),
 			["operator", "continuation", "continuation"],
 		);
-		// The first continuation of a headless prompt that did work and ended undeclared takes the one finish round; the
-		// next continuation of the same prompt does not take another.
 		deepStrictEqual(decisions, [{ action: "continue" }, undefined]);
 
 		const caps = new ContinuationState();
@@ -2152,32 +1854,20 @@ describe("continuation-last-tool-call", () => {
 });
 
 describe("contracts/assistant-text-tool-order", () => {
-	/**
-	 * The openai-compatible adapter keeps a text block open while a tool call
-	 * streams and closes it only at the end of the message. The sentinel stripper
-	 * and the prose filter each hold a tail of the text, which then reached the
-	 * transcript after the tool rows: "I'll look at the project firs", the tool
-	 * rows, then a stray "t." bubble.
-	 */
-
 	const MODEL_ID = "fake-model";
+	const sse = (frames: unknown[]) =>
+		new Response(`${frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("")}data: [DONE]\n\n`, {
+			headers: { "content-type": "text/event-stream" },
+		});
+	const frame = (delta: Record<string, unknown>, finish: string | null = null) => ({
+		id: "chatcmpl-order",
+		object: "chat.completion.chunk",
+		created: 1,
+		model: MODEL_ID,
+		choices: [{ index: 0, delta, finish_reason: finish }],
+	});
 
-	function sse(frames: unknown[]): Response {
-		const body = `${frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join("")}data: [DONE]\n\n`;
-		return new Response(body, { headers: { "content-type": "text/event-stream" } });
-	}
-
-	function frame(delta: Record<string, unknown>, finish: string | null = null): unknown {
-		return {
-			id: "chatcmpl-order",
-			object: "chat.completion.chunk",
-			created: 1,
-			model: MODEL_ID,
-			choices: [{ index: 0, delta, finish_reason: finish }],
-		};
-	}
-
-	async function streamEvents(words: string[]): Promise<Array<{ type: string; delta?: string }>> {
+	it("releases every held character of the text before the tool call starts", async () => {
 		const model = {
 			id: MODEL_ID,
 			name: MODEL_ID,
@@ -2192,7 +1882,7 @@ describe("contracts/assistant-text-tool-order", () => {
 			compat: { maxTokensField: "max_tokens", supportsUsageInStreaming: true },
 		} satisfies Parameters<typeof openAICompletionsApiProvider.stream>[0];
 		const frames = [
-			...words.map((content) => frame({ content })),
+			...["I'll look at the ", "project first."].map((content) => frame({ content })),
 			frame({
 				tool_calls: [{ index: 0, id: "call-1", type: "function", function: { name: "read", arguments: '{"path":"a"}' } }],
 			}),
@@ -2208,38 +1898,77 @@ describe("contracts/assistant-text-tool-order", () => {
 			if (event.type === "error") throw new Error(event.error.errorMessage ?? "stream error");
 			events.push(event.type === "text_delta" ? { type: event.type, delta: event.delta } : { type: event.type });
 		}
-		return events;
-	}
-
-	it("releases every held character of the text before the tool call starts", async () => {
-		const events = await streamEvents(["I'll look at the ", "project first."]);
 		const toolStart = events.findIndex((event) => event.type === "toolcall_start");
 		strictEqual(toolStart > 0, true);
-		const before = events
-			.slice(0, toolStart)
-			.filter((event) => event.type === "text_delta")
-			.map((event) => event.delta)
-			.join("");
-		strictEqual(before, "I'll look at the project first.");
+		strictEqual(
+			events
+				.slice(0, toolStart)
+				.filter((e) => e.type === "text_delta")
+				.map((e) => e.delta)
+				.join(""),
+			"I'll look at the project first.",
+		);
 		deepStrictEqual(
-			events.slice(toolStart).filter((event) => event.type === "text_delta" && event.delta !== ""),
+			events.slice(toolStart).filter((e) => e.type === "text_delta" && e.delta !== ""),
 			[],
 		);
 	});
 });
 
 describe("session durability boundary", () => {
-	function sessionBundle() {
-		return createSessionBundle({ bus: createTelemetryHub(), getContract: () => undefined });
-	}
-
+	const sessionBundle = () => createSessionBundle({ bus: createTelemetryHub(), getContract: () => undefined });
 	let scratch: IsolatedPancodeEnv;
 
 	beforeEach(async () => {
 		scratch = await isolatePancodeEnv("pancode-session-contract-");
 	});
-
 	afterEach(() => scratch.restore());
+
+	async function withRenamePatch<T>(
+		patch: (orig: typeof fsPromises.rename) => typeof fsPromises.rename,
+		run: () => Promise<T>,
+	): Promise<T> {
+		const orig = fsPromises.rename;
+		fsPromises.rename = patch(orig);
+		syncBuiltinESMExports();
+		try {
+			return await run();
+		} finally {
+			fsPromises.rename = orig;
+			syncBuiltinESMExports();
+		}
+	}
+
+	async function openRunWithJournal(
+		task: string,
+		update: (run: { id: string; startedAt: string }) => Record<string, unknown>,
+		beforeOpen?: (
+			journal: Awaited<ReturnType<typeof openRunTelemetry>>,
+			run: { id: string; startedAt: string },
+		) => Promise<void>,
+	) {
+		const ledger = openRunRegistry({ maxRuns: 10 });
+		const run = ledger.create({
+			agentId: "coder",
+			executionRole: "builder",
+			task,
+			connectionId: "local",
+			wireModelId: "model",
+			runtimeId: "openai",
+			runtimeKind: "http",
+			sessionId: null,
+			cwd: scratch.dir,
+		});
+		ledger.update(run.id, update(run));
+		await ledger.persist();
+		const directory = join(telemetryRunsDirectory(pancodeStateDir()), run.id);
+		const context = { sessionId: null, runId: run.id, agent: { role: "worker" as const, id: run.id } };
+		const journal = await openRunTelemetry(context, directory);
+		if (beforeOpen) await beforeOpen(journal, run);
+		journal.feed({ kind: "open", runId: run.id, agentId: "coder" }, 1_000_000);
+		await journal.close();
+		return { run, directory, context };
+	}
 
 	it("makes atomic appends immediately visible and recovers a torn tail on reopen", () => {
 		const { meta, writer } = createSession({ cwd: scratch.dir });
@@ -2250,12 +1979,10 @@ describe("session durability boundary", () => {
 			kind: "user",
 			payload: { text: "before crash" },
 		});
-		const path = sessionPaths(meta).current;
-		strictEqual(readSessionFileEntries(path).length, 2);
-		writeFileSync(path, `${readFileSync(path, "utf8")}{"kind":"mess`, "utf8");
-
-		const resumed = resumeSession(meta.id);
-		resumed.writer.append({
+		const p = sessionPaths(meta).current;
+		strictEqual(readSessionFileEntries(p).length, 2);
+		writeFileSync(p, `${readFileSync(p, "utf8")}{"kind":"mess`, "utf8");
+		resumeSession(meta.id).writer.append({
 			id: "t2",
 			parentId: "t1",
 			at: "2026-06-11T00:00:01.000Z",
@@ -2263,7 +1990,7 @@ describe("session durability boundary", () => {
 			payload: { text: "after crash" },
 		});
 		const warnings: string[] = [];
-		const entries = readSessionFileEntries(path, { onWarning: (warning) => warnings.push(warning.message) });
+		const entries = readSessionFileEntries(p, { onWarning: (w) => warnings.push(w.message) });
 		strictEqual(warnings.length, 1);
 		strictEqual((entries[1] as { turnId?: string }).turnId, "t1");
 		strictEqual((entries[2] as { turnId?: string }).turnId, "t2");
@@ -2271,22 +1998,16 @@ describe("session durability boundary", () => {
 
 	it("writes canonical session provenance", async () => {
 		const { meta, writer } = createSession({ cwd: scratch.dir });
-		const metaPath = sessionPaths(meta).meta;
 		await writer.close();
-		const canonical = JSON.parse(readFileSync(metaPath, "utf8")) as Record<string, unknown>;
-		strictEqual(typeof canonical.pancodeVersion, "string");
+		strictEqual(typeof readJson(sessionPaths(meta).meta).pancodeVersion, "string");
 	});
 
 	it("persists initial metaExtras in the first meta.json write without overriding engine fields", async () => {
 		const { meta, writer } = createSession({
 			cwd: scratch.dir,
-			metaExtras: {
-				id: "forged-id",
-				sessionFormatVersion: 0,
-				workspace: { cwd: scratch.dir, git: null },
-			},
+			metaExtras: { id: "forged-id", sessionFormatVersion: 0, workspace: { cwd: scratch.dir, git: null } },
 		});
-		const persisted = JSON.parse(readFileSync(sessionPaths(meta).meta, "utf8")) as Record<string, unknown>;
+		const persisted = readJson(sessionPaths(meta).meta);
 		strictEqual(persisted.id, meta.id);
 		ok(persisted.id !== "forged-id");
 		strictEqual(persisted.sessionFormatVersion, meta.sessionFormatVersion);
@@ -2299,74 +2020,53 @@ describe("session durability boundary", () => {
 		const meta = bundle.contract.create({ cwd: scratch.dir });
 		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "hello" } });
 		await bundle.extension.stop?.();
-		const paths = sessionPaths(meta);
-		const persisted = JSON.parse(readFileSync(paths.meta, "utf8")) as Record<string, unknown>;
+		const persisted = readJson(sessionPaths(meta).meta);
 		strictEqual(typeof persisted.endedAt, "string");
 		strictEqual(typeof persisted.lastCheckpointAt, "string");
 		strictEqual(persisted.lastCheckpointReason, "shutdown");
 		strictEqual(meta.endedAt, persisted.endedAt);
 		strictEqual(meta.lastCheckpointAt, persisted.lastCheckpointAt);
 		strictEqual(meta.lastCheckpointReason, "shutdown");
-		const tree = openSession(meta.id).tree();
-		strictEqual(tree.length, 1);
+		strictEqual(openSession(meta.id).tree().length, 1);
 	});
 
 	it("createAsync seals the prior session before publishing the successor, serializes concurrent calls, guards switching/forking, and folds thinkingLevel", async () => {
 		const bundle = sessionBundle();
+		const opts = { cwd: scratch.dir, connection: "copilot", model: "gemini-4-neon" };
 		const first = await bundle.contract.createAsync({
-			cwd: scratch.dir,
-			connection: "copilot",
-			model: "gemini-4-neon",
+			...opts,
 			thinkingLevel: { level: "high", effectiveLevel: "medium" },
 		});
 		const firstTurn = bundle.contract.append({ parentId: null, kind: "user", payload: { text: "first turn" } });
-
-		// Prove ordering on the second session's first meta.json publish only (never overwritten by the third).
-		const origRename = fsPromises.rename;
 		let firstEndedBeforeSecondMeta: boolean | null = null;
-		fsPromises.rename = async (oldPath, newPath) => {
-			const dst = String(newPath);
-			if (firstEndedBeforeSecondMeta === null && dst.endsWith("/meta.json") && !dst.includes(first.id)) {
-				const priorMeta = JSON.parse(readFileSync(sessionPaths(first).meta, "utf8")) as Record<string, unknown>;
-				firstEndedBeforeSecondMeta = typeof priorMeta.endedAt === "string";
-			}
-			return origRename(oldPath, newPath);
-		};
-		syncBuiltinESMExports();
-		let second: Awaited<ReturnType<typeof bundle.contract.createAsync>>;
-		let third: Awaited<ReturnType<typeof bundle.contract.createAsync>>;
-		try {
-			const p2 = bundle.contract.createAsync({
-				cwd: scratch.dir,
-				connection: "copilot",
-				model: "gemini-4-neon",
-				thinkingLevel: { level: "low", effectiveLevel: "low" },
-			});
-			const p3 = bundle.contract.createAsync({
-				cwd: scratch.dir,
-				connection: "copilot",
-				model: "gemini-4-neon",
-				thinkingLevel: { level: "low", effectiveLevel: "low" },
-			});
-			// No sync lifecycle switch may mint or open another session while createAsync is in flight.
-			throws(() => bundle.contract.create({ cwd: scratch.dir }), /already being created/u);
-			throws(() => bundle.contract.resume(first.id), /already being created/u);
-			throws(() => bundle.contract.switchBranch(first.id), /already being created/u);
-			throws(() => bundle.contract.fork(firstTurn.id), /already being created/u);
-			throws(() => bundle.contract.forkFrom(first.id), /already being created/u);
-			[second, third] = await Promise.all([p2, p3]);
-		} finally {
-			fsPromises.rename = origRename;
-			syncBuiltinESMExports();
-		}
-		strictEqual(firstEndedBeforeSecondMeta, true);
-		strictEqual(
-			typeof (JSON.parse(readFileSync(sessionPaths(second).meta, "utf8")) as Record<string, unknown>).endedAt,
-			"string",
+		const [second, third] = await withRenamePatch(
+			(orig) => async (oldPath, newPath) => {
+				const dst = String(newPath);
+				if (firstEndedBeforeSecondMeta === null && dst.endsWith("/meta.json") && !dst.includes(first.id))
+					firstEndedBeforeSecondMeta = typeof readJson(sessionPaths(first).meta).endedAt === "string";
+				return orig(oldPath, newPath);
+			},
+			async () => {
+				const low = { ...opts, thinkingLevel: { level: "low" as const, effectiveLevel: "low" as const } };
+				const p2 = bundle.contract.createAsync(low);
+				const p3 = bundle.contract.createAsync(low);
+				for (const fn of [
+					() => bundle.contract.create({ cwd: scratch.dir }),
+					() => bundle.contract.resume(first.id),
+					() => bundle.contract.switchBranch(first.id),
+					() => bundle.contract.fork(firstTurn.id),
+					() => bundle.contract.forkFrom(first.id),
+				])
+					throws(fn, /already being created/u);
+				return Promise.all([p2, p3]);
+			},
 		);
+		strictEqual(firstEndedBeforeSecondMeta, true);
+		strictEqual(typeof readJson(sessionPaths(second).meta).endedAt, "string");
 		strictEqual(bundle.contract.current()?.id, third.id);
-		const firstEntries = readSessionFileEntries(sessionPaths(first).current) as Array<Record<string, unknown>>;
-		const firstThinking = firstEntries.find((entry) => entry.kind === "thinkingLevelChange");
+		const firstThinking = (readSessionFileEntries(sessionPaths(first).current) as Array<Record<string, unknown>>).find(
+			(entry) => entry.kind === "thinkingLevelChange",
+		);
 		strictEqual(firstThinking?.thinkingLevel, "medium");
 		strictEqual(firstThinking?.requestedThinkingLevel, "high");
 		strictEqual(firstThinking?.configurationInitial, true);
@@ -2377,11 +2077,9 @@ describe("session durability boundary", () => {
 		const bundle = sessionBundle();
 		const x = bundle.contract.create({ cwd: scratch.dir });
 		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "turn x" } });
-		// Sync create() starts X's async background close without awaiting it.
 		bundle.contract.create({ cwd: scratch.dir });
-		// Stamp a foreign live owner on X's meta.json so resume(X.id) throws SessionLiveError while X is still closing.
 		const xMetaPath = sessionPaths(x).meta;
-		const foreignMeta = JSON.parse(readFileSync(xMetaPath, "utf8")) as Record<string, unknown>;
+		const foreignMeta = readJson(xMetaPath);
 		foreignMeta.owner = { host: hostname(), pid: process.ppid, birth: null };
 		writeFileSync(xMetaPath, JSON.stringify(foreignMeta, null, 2));
 		throws(
@@ -2389,8 +2087,7 @@ describe("session durability boundary", () => {
 			(error: unknown) => error instanceof SessionLiveError && error.slug === "session_live",
 		);
 		await bundle.extension.stop?.();
-		const xMeta = JSON.parse(readFileSync(xMetaPath, "utf8")) as Record<string, unknown>;
-		strictEqual(typeof xMeta.endedAt, "string");
+		strictEqual(typeof readJson(xMetaPath).endedAt, "string");
 	});
 
 	it("a parked writer cannot delete a session reopened in another bundle of the same process", async () => {
@@ -2405,7 +2102,7 @@ describe("session durability boundary", () => {
 		other.resume(parent.id);
 		throws(() => session.deleteSession(parent.id), /may still be open/);
 		await session.close();
-		strictEqual(JSON.parse(readFileSync(paths.meta, "utf8")).endedAt, null);
+		strictEqual(readJson(paths.meta).endedAt, null);
 		ok(existsSync(liveRecordPath(parent.id)));
 		other.append({ parentId: turn.id, kind: "assistant", payload: {} });
 		await other.close();
@@ -2422,13 +2119,12 @@ describe("session durability boundary", () => {
 			const turn = session.append({ parentId: null, kind: "user", payload: {} });
 			session.fork(turn.id);
 			const owner = { host: hostname(), pid: process.ppid, birth: null };
-			const path = evidence === "stamp" ? meta : live;
-			const original = JSON.parse(readFileSync(path, "utf8"));
-			const claimed = JSON.stringify({ ...original, ...(evidence === "stamp" ? { owner } : owner) });
-			writeFileSync(path, claimed);
+			const p = evidence === "stamp" ? meta : live;
+			const claimed = JSON.stringify({ ...readJson(p), ...(evidence === "stamp" ? { owner } : owner) });
+			writeFileSync(p, claimed);
 			throws(() => session.deleteSession(parent.id), /may still be open/);
 			await session.close();
-			strictEqual(readFileSync(path, "utf8"), claimed);
+			strictEqual(readFileSync(p, "utf8"), claimed);
 			ok(existsSync(meta));
 		}
 	});
@@ -2439,22 +2135,19 @@ describe("session durability boundary", () => {
 		const paths = sessionPaths(parent);
 		const turn = session.append({ parentId: null, kind: "user", payload: {} });
 		const refused: string[] = [];
-		const rename = fsPromises.rename;
-		fsPromises.rename = async (from, to) => {
-			if (to === paths.meta) {
-				throws(() => session.deleteSession(parent.id, { keepFiles: true }), /may still be open/);
-				refused.push(to);
-			}
-			await rename(from, to);
-		};
-		syncBuiltinESMExports();
-		try {
-			session.fork(turn.id);
-			await session.close();
-		} finally {
-			fsPromises.rename = rename;
-			syncBuiltinESMExports();
-		}
+		await withRenamePatch(
+			(orig) => async (from, to) => {
+				if (to === paths.meta) {
+					throws(() => session.deleteSession(parent.id, { keepFiles: true }), /may still be open/);
+					refused.push(to);
+				}
+				await orig(from, to);
+			},
+			async () => {
+				session.fork(turn.id);
+				await session.close();
+			},
+		);
 		deepStrictEqual(refused, [paths.meta]);
 		session.deleteSession(parent.id, { keepFiles: true });
 		strictEqual(existsSync(paths.meta), false);
@@ -2468,7 +2161,7 @@ describe("session durability boundary", () => {
 		const paths = sessionPaths(parent);
 		const turn = session.append({ parentId: null, kind: "user", payload: {} });
 		const checkpoint = session.checkpoint("before fork");
-		await Promise.resolve(); // prepareCheckpoint has captured the metadata but not published it.
+		await Promise.resolve();
 		session.fork(turn.id);
 		session.deleteSession(parent.id);
 		await checkpoint;
@@ -2492,8 +2185,8 @@ describe("session durability boundary", () => {
 			turnId: "turn-1",
 		});
 		const record = JSON.parse(readFileSync(handle.path, "utf8")) as typeof handle.record;
-		const payload = (contract: string) => ({
-			contract,
+		const payload = {
+			contract: "pancode.protectedArtifact.pending",
 			version: record.version,
 			id: record.id,
 			sessionId: record.sessionId,
@@ -2505,18 +2198,10 @@ describe("session durability boundary", () => {
 				validationCommand: record.artifact.validationCommand,
 				validationExitCode: record.artifact.validationExitCode,
 			},
-			context: {
-				parentTurnId: record.context.parentTurnId,
-				toolName: record.context.toolName,
-			},
+			context: { parentTurnId: record.context.parentTurnId, toolName: record.context.toolName },
 			createdAt: record.createdAt,
-		});
-		const digest = (contract: string): string =>
-			createHash("sha256")
-				.update(JSON.stringify(payload(contract)), "utf8")
-				.digest("hex");
-		strictEqual(record.integrity.digest, digest("pancode.protectedArtifact.pending"));
-
+		};
+		strictEqual(record.integrity.digest, createHash("sha256").update(JSON.stringify(payload), "utf8").digest("hex"));
 		let appended = 0;
 		const reconciled = reconcilePendingProtectedArtifacts({
 			current: () => ({ id: record.sessionId }),
@@ -2539,15 +2224,9 @@ describe("session durability boundary", () => {
 		first.meta.pinnedLeafTurnId = a1.id;
 		persistSessionMeta(first);
 		await first.writer.close();
-
 		const reopened = resumeSessionState(first.meta.id).state;
 		strictEqual(reopened.meta.pinnedLeafTurnId, a1.id);
-		const alternate = appendTurn(reopened, {
-			id: "u3",
-			parentId: a1.id,
-			kind: "user",
-			payload: { text: "alternate" },
-		});
+		const alternate = appendTurn(reopened, { id: "u3", parentId: a1.id, kind: "user", payload: { text: "alternate" } });
 		strictEqual(alternate.parentId, a1.id);
 		await reopened.writer.close();
 	});
@@ -2557,34 +2236,24 @@ describe("session durability boundary", () => {
 		const u1 = appendTurn(first, { id: "u1", parentId: null, kind: "user", payload: { text: "before kill" } });
 		const paths = sessionPaths(first.meta);
 		const livePath = liveRecordPath(first.meta.id);
-		const priorLive = JSON.parse(readFileSync(livePath, "utf8")) as Record<string, unknown>;
+		const priorLive = readJson(livePath);
 		await first.writer.close();
-
 		const deadOwner = { host: hostname(), pid: 999_999_999, birth: null };
-		const persistedMeta = JSON.parse(readFileSync(paths.meta, "utf8")) as Record<string, unknown>;
-		writeFileSync(paths.meta, JSON.stringify({ ...persistedMeta, endedAt: null, owner: deadOwner }, null, 2));
+		writeFileSync(paths.meta, JSON.stringify({ ...readJson(paths.meta), endedAt: null, owner: deadOwner }, null, 2));
 		writeFileSync(livePath, `${JSON.stringify({ ...priorLive, ...deadOwner })}\n`);
-
 		const reopened = resumeSessionState(first.meta.id).state;
 		try {
 			strictEqual(reopened.writer.fenced, false);
-			const resumedLive = JSON.parse(readFileSync(livePath, "utf8")) as {
-				host?: string;
-				pid?: number;
-				birth?: string | null;
-			};
+			const resumedLive = readJson(livePath);
 			strictEqual(resumedLive.host, hostname());
 			strictEqual(resumedLive.pid, process.pid);
 			strictEqual(resumedLive.birth, reopened.meta.owner?.birth ?? null);
-
 			appendTurn(reopened, { id: "u2", parentId: u1.id, kind: "user", payload: { text: "after resume" } });
-			const entries = readSessionFileEntries(paths.current);
-			strictEqual((entries.at(-1) as { turnId?: string }).turnId, "u2");
+			strictEqual((readSessionFileEntries(paths.current).at(-1) as { turnId?: string }).turnId, "u2");
 		} finally {
 			await reopened.writer.close();
 		}
-		const closedMeta = JSON.parse(readFileSync(paths.meta, "utf8")) as Record<string, unknown>;
-		strictEqual(typeof closedMeta.endedAt, "string");
+		strictEqual(typeof readJson(paths.meta).endedAt, "string");
 		strictEqual(existsSync(livePath), false);
 	});
 
@@ -2601,9 +2270,8 @@ describe("session durability boundary", () => {
 			}).id;
 			readCurrentEntries(state);
 		}
-		const path = sessionPaths(state.meta).current;
-		ok(statSync(path).size > 250_000);
-		// Every ArrayBuffer reachable from the index: a byte copy of the ledger would pin at least its size.
+		const p = sessionPaths(state.meta).current;
+		ok(statSync(p).size > 250_000);
 		const buffers = new Set<ArrayBufferLike>();
 		const seen = new Set<object>();
 		const stack: unknown[] = [state.entriesIndex];
@@ -2619,13 +2287,10 @@ describe("session durability boundary", () => {
 			[...buffers].reduce((sum, buffer) => sum + buffer.byteLength, 0),
 			0,
 		);
-
-		// External growth that keeps the prefix folds only the new line.
 		const line = (turnId: string, text: string) =>
 			`${JSON.stringify({ kind: "message", turnId, parentTurnId: parentId, timestamp: "2026-06-11T00:00:00.000Z", role: "user", payload: { text } })}\n`;
 		const before = readCurrentEntries(state);
-		appendFileSync(path, line("external", "appended"));
-		// Our next append lands after the peer's line, so the index must not advance over it in memory.
+		appendFileSync(p, line("external", "appended"));
 		appendTurn(state, { id: "own", parentId: "external", kind: "user", payload: { text: "own" } });
 		const appended = readCurrentEntries(state);
 		deepStrictEqual(
@@ -2633,8 +2298,7 @@ describe("session durability boundary", () => {
 			["external", "own"],
 		);
 		strictEqual(appended[0], before[0]);
-		// Same inode, grown, first entry rewritten: the index must reparse instead of trusting the old prefix.
-		writeFileSync(path, `${readFileSync(path, "utf8").replace("turn 0 ", "TURN 0 ")}${line("grown", "after edit")}`);
+		writeFileSync(p, `${readFileSync(p, "utf8").replace("turn 0 ", "TURN 0 ")}${line("grown", "after edit")}`);
 		const rewritten = readCurrentEntries(state);
 		strictEqual(rewritten.length, appended.length + 1);
 		ok(JSON.stringify(rewritten[0]).includes("TURN 0 "));
@@ -2647,53 +2311,29 @@ describe("session durability boundary", () => {
 		const broken = startSession({ cwd: scratch.dir });
 		await broken.writer.close();
 		const brokenMeta = sessionPaths(broken.meta).meta;
-		const document = JSON.parse(readFileSync(brokenMeta, "utf8")) as Record<string, unknown>;
-		document.sessionFormatVersion = 2;
-		writeFileSync(brokenMeta, JSON.stringify(document));
-
+		writeFileSync(brokenMeta, JSON.stringify({ ...readJson(brokenMeta), sessionFormatVersion: 2 }));
 		throws(() => resumeSessionState(broken.meta.id), /unsupported format version/u);
-		appendTurn(current, {
-			id: "still-current",
-			parentId: "current",
-			kind: "user",
-			payload: { text: "still writable" },
-		});
-		const entries = readSessionFileEntries(sessionPaths(current.meta).current);
-		strictEqual((entries.at(-1) as { turnId?: string }).turnId, "still-current");
+		appendTurn(current, { id: "still-current", parentId: "current", kind: "user", payload: { text: "still writable" } });
+		strictEqual(
+			(readSessionFileEntries(sessionPaths(current.meta).current).at(-1) as { turnId?: string }).turnId,
+			"still-current",
+		);
 		strictEqual(current.meta.endedAt, null);
 		await current.writer.close();
 	});
 
 	it("closes an abandoned run deterministically during restart recovery", async () => {
-		const ledger = openRunRegistry({ maxRuns: 10 });
-		const run = ledger.create({
-			agentId: "coder",
-			executionRole: "builder",
-			task: "interrupted work",
-			connectionId: "local",
-			wireModelId: "model",
-			runtimeId: "openai",
-			runtimeKind: "http",
-			sessionId: null,
-			cwd: scratch.dir,
-		});
-		ledger.update(run.id, { status: "running", pid: 999_999, heartbeatAt: run.startedAt });
-		await ledger.persist();
-		const directory = join(telemetryRunsDirectory(pancodeStateDir()), run.id);
-		const journal = await openRunTelemetry(
-			{ sessionId: null, runId: run.id, agent: { role: "worker", id: run.id } },
-			directory,
-		);
-		journal.feed({ kind: "open", runId: run.id, agentId: "coder" }, 1_000_000);
-		await journal.close();
-
+		const { run, directory } = await openRunWithJournal("interrupted work", (r) => ({
+			status: "running",
+			pid: 999_999,
+			heartbeatAt: r.startedAt,
+		}));
 		const reopened = openRunRegistry({ maxRuns: 10 });
 		const recovered = recoverAbandonedRuns(reopened);
 		strictEqual(recovered.abandoned, 1);
 		strictEqual(reopened.get(run.id)?.status, "dead");
 		strictEqual(reopened.get(run.id)?.outcome, "stalled");
 		ok(reopened.get(run.id)?.endedAt !== null);
-		// The run's journal gets the settlement its dead host never wrote, so no reader waits on it.
 		const [unsettled] = recovered.unsettled;
 		strictEqual(unsettled?.runId, run.id);
 		if (unsettled) await settleOrphanedRunJournal(directory, unsettled.settlement);
@@ -2703,30 +2343,12 @@ describe("session durability boundary", () => {
 	});
 
 	it("gives a terminal run whose run.settled never landed the correcting record its row states, heard once on disk", async () => {
-		const ledger = openRunRegistry({ maxRuns: 10 });
-		const run = ledger.create({
-			agentId: "coder",
-			executionRole: "builder",
-			task: "finalization failed",
-			connectionId: "local",
-			wireModelId: "model",
-			runtimeId: "openai",
-			runtimeKind: "http",
-			sessionId: null,
-			cwd: scratch.dir,
-		});
-		ledger.update(run.id, { status: "failed", outcome: "failed", endedAt: new Date().toISOString() });
-		await ledger.persist();
-		const directory = join(telemetryRunsDirectory(pancodeStateDir()), run.id);
-		const journal = await openRunTelemetry(
-			{ sessionId: null, runId: run.id, agent: { role: "worker", id: run.id } },
-			directory,
-		);
-		journal.feed({ kind: "open", runId: run.id, agentId: "coder" }, 1_000_000);
-		await journal.close();
-
-		const recovered = recoverAbandonedRuns(openRunRegistry({ maxRuns: 10 }), { journalUnsealed: () => true });
-		const [unsealed] = recovered.unsealed;
+		const { run, directory } = await openRunWithJournal("finalization failed", () => ({
+			status: "failed",
+			outcome: "failed",
+			endedAt: new Date().toISOString(),
+		}));
+		const [unsealed] = recoverAbandonedRuns(openRunRegistry({ maxRuns: 10 }), { journalUnsealed: () => true }).unsealed;
 		strictEqual(unsealed?.runId, run.id);
 		ok(unsealed?.settlement);
 		const heard: Array<{ runId: unknown; outcome: unknown; onDisk: boolean }> = [];
@@ -2749,64 +2371,59 @@ describe("session durability boundary", () => {
 	});
 
 	it("closes an abandoned run at its journal's call fold, a call it never settled unknown (FL-24)", async () => {
-		const ledger = openRunRegistry({ maxRuns: 10 });
-		const run = ledger.create({
-			agentId: "coder",
-			executionRole: "builder",
-			task: "interrupted work",
-			connectionId: "local",
-			wireModelId: "model",
-			runtimeId: "openai",
-			runtimeKind: "http",
-			sessionId: null,
-			cwd: scratch.dir,
-		});
-		ledger.update(run.id, { status: "running", pid: 999_999, heartbeatAt: run.startedAt });
-		await ledger.persist();
-		const directory = join(telemetryRunsDirectory(pancodeStateDir()), run.id);
-		const context = { sessionId: null, runId: run.id, agent: { role: "worker" as const, id: run.id } };
-		const journal = await openRunTelemetry(context, directory);
-		const frame = <K extends "call.started" | "call.settled">(
-			kind: K,
-			data: Parameters<typeof makeTelemetryRecord<K>>[1],
-			ids: { callId: string; attemptId: string },
-			mono: number,
-		) => ({
-			type: "pancode_telemetry",
-			record: {
-				...makeTelemetryRecord(kind, data, { ...context, ...ids }, { t: new Date().toISOString(), mono }),
-				origin: { host: "local-worker", pid: 42, birthToken: "fixture", monoEpochWallMs: 0 },
-			},
-		});
-		const call = (ids: { callId: string; attemptId: string }) => ({
-			...ids,
-			...{ attempt: 0, roundKind: "normal" as const, toolChoice: "auto" as const },
-			connection: {
-				...{ connectionId: "local", runtimeId: "openai", api: "openai", requestedModel: "model" },
-				reportedModel: { kind: "unknown" as const, reason: "not-observed" as const },
-			},
-		});
-		const message = {
-			role: "assistant",
-			stopReason: "toolUse",
-			content: [],
-			usage: { input: 1000, output: 100, totalTokens: 1100, cost: { total: 0.01 } },
-		};
 		const settledIds = { callId: newCallId(), attemptId: newAttemptId() };
 		const openIds = { callId: newCallId(), attemptId: newAttemptId() };
-		ok(journal.worker(frame("call.started", call(settledIds), settledIds, 1)));
-		const settledData = {
-			...call(settledIds),
-			stages: { settle: 1 },
-			...callSettlementFromMessage(message, "connection-rates"),
-		};
-		ok(journal.worker(frame("call.settled", settledData, settledIds, 2)));
-		ok(journal.worker(frame("call.started", call(openIds), openIds, 3)));
-		// The host last saw the worker after the row's heartbeat, so that display row bounds the run's end.
-		while (Date.now() <= Date.parse(run.startedAt)) await sleep(1);
-		journal.feed({ kind: "open", runId: run.id, agentId: "coder" }, 1_000_000);
-		await journal.close();
-
+		const { run, directory } = await openRunWithJournal(
+			"interrupted work",
+			(r) => ({ status: "running", pid: 999_999, heartbeatAt: r.startedAt }),
+			async (journal, r) => {
+				const context = { sessionId: null, runId: r.id, agent: { role: "worker" as const, id: r.id } };
+				const frame = <K extends "call.started" | "call.settled">(
+					kind: K,
+					data: Parameters<typeof makeTelemetryRecord<K>>[1],
+					ids: { callId: string; attemptId: string },
+					mono: number,
+				) => ({
+					type: "pancode_telemetry",
+					record: {
+						...makeTelemetryRecord(kind, data, { ...context, ...ids }, { t: new Date().toISOString(), mono }),
+						origin: { host: "local-worker", pid: 42, birthToken: "fixture", monoEpochWallMs: 0 },
+					},
+				});
+				const call = (ids: { callId: string; attemptId: string }) => ({
+					...ids,
+					attempt: 0,
+					roundKind: "normal" as const,
+					toolChoice: "auto" as const,
+					connection: {
+						connectionId: "local",
+						runtimeId: "openai",
+						api: "openai",
+						requestedModel: "model",
+						reportedModel: { kind: "unknown" as const, reason: "not-observed" as const },
+					},
+				});
+				const message = {
+					role: "assistant",
+					stopReason: "toolUse",
+					content: [],
+					usage: { input: 1000, output: 100, totalTokens: 1100, cost: { total: 0.01 } },
+				};
+				ok(journal.worker(frame("call.started", call(settledIds), settledIds, 1)));
+				ok(
+					journal.worker(
+						frame(
+							"call.settled",
+							{ ...call(settledIds), stages: { settle: 1 }, ...callSettlementFromMessage(message, "connection-rates") },
+							settledIds,
+							2,
+						),
+					),
+				);
+				ok(journal.worker(frame("call.started", call(openIds), openIds, 3)));
+				while (Date.now() <= Date.parse(r.startedAt)) await sleep(1);
+			},
+		);
 		const reopened = openRunRegistry({ maxRuns: 10 });
 		const recovered = recoverAbandonedRuns(reopened);
 		strictEqual(recovered.abandoned, 1);
@@ -2815,11 +2432,9 @@ describe("session durability boundary", () => {
 		ok(row?.endedAt && unsettled);
 		ok(Date.parse(row.endedAt) > Date.parse(run.startedAt), "the end is the journal's last display row");
 		const { usage, totalTokens, apiCalls, pricing, callIds, endedAt } = unsettled.settlement.facts;
-		// The row closes at the spend run.settled records, and both name every call the journal saw.
 		deepStrictEqual(row.spend, { usage, totalTokens, apiCalls, pricing });
 		strictEqual(endedAt, row.endedAt);
 		deepStrictEqual(callIds, [settledIds.callId, openIds.callId].sort());
-		// The settled call's $0.01 stays counted; the one it never settled leaves the sum partial, never zero.
 		const usd = row.spendSums.usd;
 		ok(
 			Math.abs(usd.measured + usd.estimated - 0.01) < 1e-9,
@@ -2838,26 +2453,19 @@ describe("session durability boundary", () => {
 
 		const burstDir = join(scratch.dir, "burst");
 		const paths = Array.from({ length: 100 }, (_, i) => join(burstDir, `f-${i}.jsonl`));
-		for (const [i, path] of paths.entries()) {
-			deferAppend(path, `row-${i}\n`, { mkdirMode: 0o700 });
-		}
-		// Wait for natural setImmediate draining without flushing handles closed yet.
+		for (const [i, p] of paths.entries()) deferAppend(p, `row-${i}\n`, { mkdirMode: 0o700 });
 		const deadline = Date.now() + 5_000;
-		while (Date.now() < deadline && !paths.every((p) => existsSync(p) && readFileSync(p, "utf8").endsWith("\n"))) {
+		while (Date.now() < deadline && !paths.every((p) => existsSync(p) && readFileSync(p, "utf8").endsWith("\n")))
 			await sleep(10);
-		}
-		for (const [i, path] of paths.entries()) strictEqual(readFileSync(path, "utf8"), `row-${i}\n`);
+		for (const [i, p] of paths.entries()) strictEqual(readFileSync(p, "utf8"), `row-${i}\n`);
 		const afterBurst = fdCount();
-		if (baseline !== null && afterBurst !== null) {
+		if (baseline !== null && afterBurst !== null)
 			ok(afterBurst - baseline <= 68, `open FD delta ${afterBurst - baseline} exceeded 64-handle cap`);
-		}
 		await flushDeferredWrites();
 		const afterFlush = fdCount();
-		if (baseline !== null && afterFlush !== null) {
+		if (baseline !== null && afterFlush !== null)
 			ok(afterFlush - baseline <= 4, `open FD delta ${afterFlush - baseline} leaked handles after flush`);
-		}
 
-		// flushDeferredWrite must land lines queued while an earlier batch for the same path is in flight.
 		const midFlush = join(scratch.dir, "mid-flush.jsonl");
 		deferAppend(midFlush, "first\n");
 		const flushing = flushDeferredWrite(midFlush);
@@ -2865,13 +2473,10 @@ describe("session durability boundary", () => {
 		await flushing;
 		strictEqual(readFileSync(midFlush, "utf8"), "first\nsecond\n");
 
-		// dropDeferredWrite while a write is in flight must close the handle once the write completes so a recreated path is written.
 		const rotated = join(scratch.dir, "rotated.jsonl");
 		deferAppend(rotated, "v1\n");
 		const waitV1 = Date.now() + 2_000;
-		while (Date.now() < waitV1 && (!existsSync(rotated) || readFileSync(rotated, "utf8") !== "v1\n")) {
-			await sleep(5);
-		}
+		while (Date.now() < waitV1 && (!existsSync(rotated) || readFileSync(rotated, "utf8") !== "v1\n")) await sleep(5);
 		deferAppend(rotated, "v2\n");
 		const inFlightFlush = flushDeferredWrite(rotated);
 		dropDeferredWrite(rotated);
@@ -2881,7 +2486,6 @@ describe("session durability boundary", () => {
 		await flushDeferredWrite(rotated);
 		strictEqual(readFileSync(rotated, "utf8"), "v3\n");
 
-		// A symlinked directory listed in plainDirectories must be rejected asynchronously without creating the target file.
 		const realDir = join(scratch.dir, "real-dir");
 		const linkDir = join(scratch.dir, "link-dir");
 		mkdirSync(realDir);
@@ -2901,14 +2505,12 @@ describe("session durability boundary", () => {
 
 	it("starts a resumed run feed append on a new line when the file ended mid-line", async () => {
 		const runId = "run-torn-tail";
-		const path = runFeedPath(runId);
-		mkdirSync(dirname(path), { recursive: true });
+		const p = runFeedPath(runId);
+		mkdirSync(dirname(p), { recursive: true });
 		const openRow = JSON.stringify({ v: 1, seq: 1, at: "2026-06-11T00:00:00.000Z", kind: "open", runId, agentId: "a" });
-		writeFileSync(path, `${openRow}\n{"v":1,"seq":2,"kind":"eve`, "utf8");
-
+		writeFileSync(p, `${openRow}\n{"v":1,"seq":2,"kind":"eve`, "utf8");
 		appendRunFeed(runId, { kind: "event", type: "pancode_tool_start", tool: "read", callId: "c1" });
 		await flushRunFeed(runId);
-
 		const read = readRunFeed(runId);
 		strictEqual(read.lines.length, 2);
 		strictEqual(read.lines[0]?.kind, "open");
@@ -2919,28 +2521,17 @@ describe("session durability boundary", () => {
 	it("replaces a 150k-entry session without throwing a spread RangeError", async () => {
 		const { meta, writer } = createSession({ cwd: scratch.dir });
 		const count = 150_000;
-		const entries: Array<{
-			kind: string;
-			turnId: string;
-			parentTurnId: string | null;
-			timestamp: string;
-			role: string;
-			payload: null;
-		}> = new Array(count);
-		for (let i = 0; i < count; i += 1) {
-			entries[i] = {
-				kind: "message",
-				turnId: `t${i}`,
-				parentTurnId: i === 0 ? null : `t${i - 1}`,
-				timestamp: "2026-06-11T00:00:00.000Z",
-				role: "user",
-				payload: null,
-			};
-		}
+		const entries = Array.from({ length: count }, (_, i) => ({
+			kind: "message",
+			turnId: `t${i}`,
+			parentTurnId: i === 0 ? null : `t${i - 1}`,
+			timestamp: "2026-06-11T00:00:00.000Z",
+			role: "user",
+			payload: null,
+		}));
 		writer.replaceEntries(entries);
 		await writer.close();
-		const tree = openSession(meta.id).tree();
-		strictEqual(tree.length, count);
+		strictEqual(openSession(meta.id).tree().length, count);
 	});
 });
 
@@ -2962,20 +2553,20 @@ describe("session-integrity", () => {
 		role: "user",
 		payload: { text },
 	});
+	const integritySession = (events?: unknown[]) =>
+		createSessionBundle({ bus: { emit: (...args: unknown[]) => events?.push(args) } } as unknown as DomainContext)
+			.contract;
 
-	// Track descriptors from fixture creation onward, including the append fd
-	// already held when fault injection starts. Closing removes reused fd numbers.
 	const descriptorPaths = new Map<number, string>();
 	const syncedPaths: Array<string | undefined> = [];
 	let onAsyncSync: ((path: string) => void) | null = null;
 	function trackFixtureDescriptors(): () => void {
-		const open = fs.openSync;
-		const close = fs.closeSync;
-		const fsync = fs.fsyncSync;
+		const { openSync: open, closeSync: close, fsyncSync: fsync } = fs;
 		const openAsync = fsPromises.open;
-		fs.openSync = (path, flags, mode) => {
-			const fd = open(path, flags, mode);
-			descriptorPaths.set(fd, resolve(path instanceof URL ? fileURLToPath(path) : path.toString()));
+		const toPath = (p: fs.PathLike) => resolve(p instanceof URL ? fileURLToPath(p) : p.toString());
+		fs.openSync = (p, flags, mode) => {
+			const fd = open(p, flags, mode);
+			descriptorPaths.set(fd, toPath(p));
 			return fd;
 		};
 		fs.closeSync = (fd) => {
@@ -2986,9 +2577,9 @@ describe("session-integrity", () => {
 			fsync(fd);
 			syncedPaths.push(descriptorPaths.get(fd));
 		};
-		fsPromises.open = async (path, flags, mode) => {
-			const handle = await openAsync(path, flags, mode);
-			const resolved = resolve(path instanceof URL ? fileURLToPath(path) : path.toString());
+		fsPromises.open = async (p, flags, mode) => {
+			const handle = await openAsync(p, flags, mode);
+			const resolved = toPath(p);
 			const sync = handle.sync.bind(handle);
 			handle.sync = async () => {
 				onAsyncSync?.(resolved);
@@ -2999,9 +2590,7 @@ describe("session-integrity", () => {
 		};
 		syncBuiltinESMExports();
 		return () => {
-			fs.openSync = open;
-			fs.closeSync = close;
-			fs.fsyncSync = fsync;
+			Object.assign(fs, { openSync: open, closeSync: close, fsyncSync: fsync });
 			fsPromises.open = openAsync;
 			onAsyncSync = null;
 			descriptorPaths.clear();
@@ -3010,9 +2599,8 @@ describe("session-integrity", () => {
 		};
 	}
 
-	// Patch only the intended fd and always restore the live ESM bindings.
 	function withWriteFault(
-		path: string | RegExp,
+		targetPath: string | RegExp,
 		mode: "short" | "zero" | "throw",
 		run: () => void,
 		prefixBytes = 1,
@@ -3021,7 +2609,10 @@ describe("session-integrity", () => {
 		let calls = 0;
 		fs.writeSync = ((fd: number, data: Uint8Array | string, offset?: number, length?: number) => {
 			const target = descriptorPaths.get(fd);
-			if (target === undefined || (typeof path === "string" ? target !== resolve(path) : !path.test(target)))
+			if (
+				target === undefined ||
+				(typeof targetPath === "string" ? target !== resolve(targetPath) : !targetPath.test(target))
+			)
 				return Reflect.apply(original, fs, [fd, data, offset, length]);
 			calls += 1;
 			if (mode === "zero" && calls > 1) return 0;
@@ -3110,6 +2701,47 @@ describe("session-integrity", () => {
 			}
 		});
 
+		async function assertRefusedTransition(
+			transition: "resume" | "switchBranch",
+			errorRe: RegExp,
+			prepare: (paths: ReturnType<typeof sessionPaths>, candidateId: string) => string[],
+			opts: { seedCandidate?: boolean; expectCurrentMissing?: boolean } = {},
+		): Promise<void> {
+			const events: unknown[] = [];
+			const current = integritySession(events);
+			const old = current.create({ cwd: scratch.dir });
+			events.length = 0;
+			current.append(turn("old"));
+			const candidate = createSession({ cwd: scratch.dir });
+			if (opts.seedCandidate !== false) candidate.writer.append(turn("candidate"));
+			await candidate.writer.close();
+			const oldPaths = sessionPaths(old);
+			const candPaths = sessionPaths(candidate.meta);
+			const preserved = [...prepare(candPaths, candidate.meta.id), oldPaths.meta, oldPaths.current];
+			const before = preserved.map((p) => fs.readFileSync(p));
+			try {
+				throws(() => current[transition](candidate.meta.id), errorRe);
+				if (opts.expectCurrentMissing) strictEqual(existsSync(candPaths.current), false);
+				deepStrictEqual(
+					preserved.map((p) => fs.readFileSync(p)),
+					before,
+				);
+				strictEqual(current.current()?.id, old.id);
+				strictEqual(current.current()?.endedAt, null);
+				deepStrictEqual(events, []);
+				current.append(turn("continued", "old"));
+				deepStrictEqual(
+					openSession(old.id)
+						.tree()
+						.map((node) => node.id),
+					["old", "continued"],
+				);
+				current.tree();
+			} finally {
+				await current.close();
+			}
+		}
+
 		it("counts reread copies as one recall lineage on the active branch", () => {
 			const entries = rereadLedger();
 			const current = foldWorkingSet(entries);
@@ -3154,17 +2786,11 @@ describe("session-integrity", () => {
 		});
 
 		it("preserves recorded recall evidence through loading and replay", async () => {
-			const path = resolve(scratch.dir, "recalls.jsonl");
-			fs.writeFileSync(
-				path,
-				`${rereadLedger()
-					.map((record) => JSON.stringify(record))
-					.join("\n")}\n`,
-			);
-			const loaded = await loadPancodeTraces([path], { filter: false });
-			const trace = loaded.traces[0];
+			const p = resolve(scratch.dir, "recalls.jsonl");
+			writeJsonl(p, rereadLedger());
+			const trace = (await loadPancodeTraces([p], { filter: false })).traces[0];
 			ok(trace);
-			strictEqual(trace.entries.filter((record) => record.kind === "contextRecall").length, 2);
+			strictEqual(trace.entries.filter((r) => r.kind === "contextRecall").length, 2);
 			let observed = 0;
 			replayTrace(
 				trace,
@@ -3189,39 +2815,71 @@ describe("session-integrity", () => {
 		for (const transition of ["resume", "switchBranch"] as const) {
 			for (const invalid of [{ garbled: true }, { ...entry("bad"), role: "invalid" }, null]) {
 				it(`${transition} refuses schema-invalid JSON without changing either owner or bytes: ${JSON.stringify(invalid)}`, async () => {
-					const events: unknown[] = [];
-					const current = createSessionBundle({
-						bus: { emit: (...args: unknown[]) => events.push(args) },
-					} as unknown as DomainContext).contract;
-					const old = current.create({ cwd: scratch.dir });
-					// Opening the old session publishes session.opened; only the failed transition must publish nothing.
-					events.length = 0;
-					current.append(turn("old"));
-					const bad = createSession({ cwd: scratch.dir });
-					bad.writer.append(turn("candidate"));
-					await bad.writer.close();
-					const oldPaths = sessionPaths(old);
-					const badPaths = sessionPaths(bad.meta);
-					fs.appendFileSync(badPaths.current, `${JSON.stringify(invalid)}\n`);
-					const paths = [oldPaths.current, oldPaths.meta, badPaths.current, badPaths.meta];
-					const before = paths.map((path) => fs.readFileSync(path, "utf8"));
-					try {
-						throws(() => current[transition](bad.meta.id), /unreadable entry/u);
-						strictEqual(current.current()?.id, old.id);
-						strictEqual(current.current()?.endedAt, null);
-						deepStrictEqual(
-							paths.map((path) => fs.readFileSync(path, "utf8")),
-							before,
-						);
-						deepStrictEqual(events, []);
-						current.append(turn("continued", "old"));
-						strictEqual((openSession(old.id).turns().at(-1) as { turnId: string }).turnId, "continued");
-						current.tree();
-					} finally {
-						await current.close();
-					}
+					await assertRefusedTransition(transition, /unreadable entry/u, (p) => {
+						appendFileSync(p.current, `${JSON.stringify(invalid)}\n`);
+						return [p.current, p.meta];
+					});
 				});
 			}
+			for (const version of [CURRENT_SESSION_FORMAT_VERSION - 1, CURRENT_SESSION_FORMAT_VERSION + 1]) {
+				it(`${transition} refuses version ${version} before publishing recovery files`, async () => {
+					await assertRefusedTransition(
+						transition,
+						/unsupported format version|newer PanCode/u,
+						(p, id) => {
+							writeFileSync(p.meta, JSON.stringify({ ...readSessionMeta(id), sessionFormatVersion: version }));
+							fs.renameSync(p.current, `${p.current}.tmp`);
+							return [p.meta, `${p.current}.tmp`];
+						},
+						{ expectCurrentMissing: true },
+					);
+				});
+			}
+			it(`${transition} refuses a ledger without a session header and keeps both lifecycle states`, async () => {
+				await assertRefusedTransition(
+					transition,
+					/no session header/u,
+					(p, id) => {
+						ok(readSessionMeta(id).endedAt);
+						writeJsonl(p.current, [entry("candidate")]);
+						return [p.meta, p.current];
+					},
+					{ seedCandidate: false },
+				);
+			});
+			it(`${transition} reopens in one metadata publication`, async () => {
+				const current = integritySession();
+				const old = current.create({ cwd: scratch.dir });
+				const candidate = createSession({ cwd: scratch.dir });
+				await candidate.writer.close();
+				const paths = sessionPaths(candidate.meta);
+				const before = fs.readFileSync(paths.meta);
+				const rename = fs.renameSync;
+				let publications = 0;
+				let refuse = true;
+				fs.renameSync = (from, to) => {
+					if (resolve(to.toString()) !== resolve(paths.meta)) return rename(from, to);
+					publications += 1;
+					if (refuse) throw new Error("injected metadata publication failure");
+					return rename(from, to);
+				};
+				syncBuiltinESMExports();
+				try {
+					throws(() => current[transition](candidate.meta.id), /injected metadata publication failure/u);
+					deepStrictEqual(fs.readFileSync(paths.meta), before);
+					strictEqual(current.current()?.id, old.id);
+					refuse = false;
+					publications = 0;
+					current[transition](candidate.meta.id);
+					strictEqual(publications, 1);
+					strictEqual(readSessionMeta(candidate.meta.id).endedAt, null);
+					strictEqual(readSessionMeta(candidate.meta.id).sessionFormatVersion, CURRENT_SESSION_FORMAT_VERSION);
+				} finally {
+					fs.renameSync = rename;
+					syncBuiltinESMExports();
+					await current.close();
+				}
+			});
 		}
 
 		for (const version of [
@@ -3230,24 +2888,21 @@ describe("session-integrity", () => {
 			CURRENT_SESSION_FORMAT_VERSION + 1,
 		]) {
 			it(`admits only the current format version and recovers a torn tail: version ${version}`, async () => {
-				const current = createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
+				const current = integritySession();
 				const old = current.create({ cwd: scratch.dir });
 				current.append(turn("old"));
 				const candidate = createSession({ cwd: scratch.dir });
 				candidate.writer.append(turn("candidate"));
 				await candidate.writer.close();
 				const paths = sessionPaths(candidate.meta);
-				fs.writeFileSync(
-					paths.meta,
-					JSON.stringify({ ...readSessionMeta(candidate.meta.id), sessionFormatVersion: version }),
-				);
-				fs.appendFileSync(paths.current, '{"interrupted":');
+				writeFileSync(paths.meta, JSON.stringify({ ...readSessionMeta(candidate.meta.id), sessionFormatVersion: version }));
+				appendFileSync(paths.current, '{"interrupted":');
 				try {
 					if (version !== CURRENT_SESSION_FORMAT_VERSION) {
-						const before = fs.readFileSync(paths.meta, "utf8");
+						const before = readFileSync(paths.meta, "utf8");
 						throws(() => current.resume(candidate.meta.id), /unsupported format version|newer PanCode/u);
 						strictEqual(current.current()?.id, old.id);
-						strictEqual(fs.readFileSync(paths.meta, "utf8"), before);
+						strictEqual(readFileSync(paths.meta, "utf8"), before);
 						current.append(turn("continued", "old"));
 					} else {
 						current.switchBranch(candidate.meta.id);
@@ -3256,7 +2911,7 @@ describe("session-integrity", () => {
 						deepStrictEqual(
 							openSession(candidate.meta.id)
 								.turns()
-								.map((value) => (value as { turnId: string }).turnId),
+								.map((v) => (v as { turnId: string }).turnId),
 							["candidate", "continued"],
 						);
 						current.tree();
@@ -3268,7 +2923,7 @@ describe("session-integrity", () => {
 		}
 
 		it("reads the skill_retired and refused_prompt_bound evictions in a current ledger", async () => {
-			const current = createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
+			const current = integritySession();
 			current.create({ cwd: scratch.dir });
 			const candidate = createSession({ cwd: scratch.dir });
 			const paths = sessionPaths(candidate.meta);
@@ -3294,7 +2949,7 @@ describe("session-integrity", () => {
 				strictEqual(current.current()?.sessionFormatVersion, CURRENT_SESSION_FORMAT_VERSION);
 				const read = readSessionFileEntries(paths.current).filter(isSessionEntry);
 				deepStrictEqual(
-					read.flatMap((value) => (value.kind === "contextEviction" ? value.evicted.map((one) => one.reason) : [])),
+					read.flatMap((v) => (v.kind === "contextEviction" ? v.evicted.map((one) => one.reason) : [])),
 					["skill_retired", "refused_prompt_bound"],
 				);
 			} finally {
@@ -3321,7 +2976,7 @@ describe("session-integrity", () => {
 						});
 						if (mode !== "short") {
 							deepStrictEqual(fs.readFileSync(paths.current), before);
-							if (operation === "replace") strictEqual(fs.existsSync(`${paths.current}.tmp`), false);
+							if (operation === "replace") strictEqual(existsSync(`${paths.current}.tmp`), false);
 						}
 						const expected =
 							mode === "short" ? (operation === "replace" ? ["attempt"] : ["original", "attempt"]) : ["original"];
@@ -3329,18 +2984,20 @@ describe("session-integrity", () => {
 						expected.push("continued");
 						await live.writer.close();
 						const warnings: unknown[] = [];
-						const records = readSessionFileEntries(paths.current, { onWarning: (warning) => warnings.push(warning) }).slice(
-							1,
-						) as Array<{ turnId: string; payload: { text: string } }>;
+						const records = readSessionFileEntries(paths.current, { onWarning: (w) => warnings.push(w) }).slice(1) as Array<{
+							turnId: string;
+							payload: { text: string };
+						}>;
 						deepStrictEqual(warnings, []);
 						deepStrictEqual(
-							records.map((record) => record.turnId),
+							records.map((r) => r.turnId),
 							expected,
 						);
-						ok(records.every((record) => record.payload.text === text));
-						const tree = openSession(live.meta.id).tree();
+						ok(records.every((r) => r.payload.text === text));
 						deepStrictEqual(
-							tree.map((node) => node.id),
+							openSession(live.meta.id)
+								.tree()
+								.map((n) => n.id),
 							expected,
 						);
 					} finally {
@@ -3381,17 +3038,18 @@ describe("session-integrity", () => {
 				live.writer.append(turn("continued", "original"));
 				await live.writer.close();
 				const warnings: unknown[] = [];
-				const records = readSessionFileEntries(paths.current, { onWarning: (warning) => warnings.push(warning) }).slice(
-					1,
-				) as Array<{ turnId: string }>;
+				const records = readSessionFileEntries(paths.current, { onWarning: (w) => warnings.push(w) }).slice(1) as Array<{
+					turnId: string;
+				}>;
 				strictEqual(warnings.length, 1);
 				deepStrictEqual(
-					records.map((record) => record.turnId),
+					records.map((r) => r.turnId),
 					["original", "continued"],
 				);
-				const tree = openSession(live.meta.id).tree();
 				deepStrictEqual(
-					tree.map((node) => node.id),
+					openSession(live.meta.id)
+						.tree()
+						.map((n) => n.id),
 					["original", "continued"],
 				);
 			} finally {
@@ -3403,18 +3061,15 @@ describe("session-integrity", () => {
 			withWriteFault(/[\\/]current\.jsonl\.tmp$/u, "zero", () => {
 				throws(() => createSession({ cwd: scratch.dir }), /no progress/u);
 			});
-			const files = fs.readdirSync(scratch.dir, { recursive: true }) as string[];
-			// The ledger is written first, so a failed one publishes no record for /resume to refuse.
+			const files = readdirSync(scratch.dir, { recursive: true }) as string[];
 			strictEqual(
-				files.some(
-					(path) => path.endsWith("meta.json") || path.endsWith("current.jsonl.tmp") || path.endsWith("current.jsonl"),
-				),
+				files.some((p) => p.endsWith("meta.json") || p.endsWith("current.jsonl.tmp") || p.endsWith("current.jsonl")),
 				false,
 			);
 		});
 
 		it("resumes a persisted branch pin and appends from that selected leaf", async () => {
-			const current = createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
+			const current = integritySession();
 			const branch = current.create({ cwd: scratch.dir });
 			current.append(turn("root"));
 			current.append(turn("tip", "root"));
@@ -3424,10 +3079,10 @@ describe("session-integrity", () => {
 				current.resume(branch.id);
 				current.append(turn("alternate", "root"));
 				await current.close();
-				const reader = openSession(branch.id);
-				strictEqual(reader.tree().at(-1)?.parentId, "root");
+				const tree = openSession(branch.id).tree();
+				strictEqual(tree.at(-1)?.parentId, "root");
 				deepStrictEqual(
-					reader.tree().map((node) => node.id),
+					tree.map((n) => n.id),
 					["root", "tip", "alternate"],
 				);
 			} finally {
@@ -3436,30 +3091,30 @@ describe("session-integrity", () => {
 		});
 
 		it("shares one frozen active path per ledger snapshot and leaf, extended on append and rebuilt on a branch switch", async () => {
-			const current = createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
+			const current = integritySession();
 			const meta = current.create({ cwd: scratch.dir });
 			const ids = (rows: ReadonlyArray<SessionEntry>) => rows.map((row) => row.turnId);
-			const path = () => activePath(current.readEntries(), current.leafId(meta.id) ?? undefined);
+			const active = () => activePath(current.readEntries(), current.leafId(meta.id) ?? undefined);
 			try {
 				current.append(turn("root"));
 				current.append(turn("a", "root"));
 				current.append(turn("b", "a"));
-				const linear = path();
+				const linear = active();
 				ok(Object.isFrozen(linear));
-				strictEqual(path(), linear, "an unchanged snapshot and leaf return the same array");
+				strictEqual(active(), linear, "an unchanged snapshot and leaf return the same array");
 				strictEqual(linear, current.readEntries(), "a linear session is its own active path");
 				current.switchTurn("a");
-				deepStrictEqual(ids(path()), ["root", "a"], "navigation re-selects without an append");
+				deepStrictEqual(ids(active()), ["root", "a"], "navigation re-selects without an append");
 				current.append(turn("c", "a"));
 				current.append(turn("d", "c"));
-				const branched = path();
+				const branched = active();
 				ok(Object.isFrozen(branched));
 				deepStrictEqual(ids(branched), ["root", "a", "c", "d"]);
 				current.append(turn("e", "d"));
-				deepStrictEqual(ids(path()), ["root", "a", "c", "d", "e"]);
-				deepStrictEqual(path(), filterEntriesToActivePath(current.readEntries(), "e"));
+				deepStrictEqual(ids(active()), ["root", "a", "c", "d", "e"]);
+				deepStrictEqual(active(), filterEntriesToActivePath(current.readEntries(), "e"));
 				current.switchTurn("b");
-				deepStrictEqual(ids(path()), ["root", "a", "b"]);
+				deepStrictEqual(ids(active()), ["root", "a", "b"]);
 			} finally {
 				await current.close();
 			}
@@ -3489,13 +3144,14 @@ describe("session-integrity", () => {
 				deepStrictEqual(
 					openSession(live.meta.id)
 						.tree()
-						.map((node) => node.id),
+						.map((n) => n.id),
 					["original", "continued"],
 				);
 			} finally {
 				await live.writer.close();
 			}
 		});
+
 		it("retains the debounced flush after a failed append without a later successful append", async (context) => {
 			context.mock.timers.enable({ apis: ["setTimeout"] });
 			const live = createSession({ cwd: scratch.dir });
@@ -3506,17 +3162,14 @@ describe("session-integrity", () => {
 				withWriteFault(
 					paths.current,
 					"throw",
-					() => {
-						throws(() => live.writer.append(turn("failed", "accepted")), /injected write failure/u);
-					},
+					() => throws(() => live.writer.append(turn("failed", "accepted")), /injected write failure/u),
 					3,
 				);
 				syncedPaths.length = 0;
 				context.mock.timers.tick(500);
 				const deadline = Date.now() + 2000;
-				while (syncedPaths.length === 0 && Date.now() < deadline) {
+				while (syncedPaths.length === 0 && Date.now() < deadline)
 					await new Promise<void>((resolveTick) => setImmediate(resolveTick));
-				}
 				deepStrictEqual(syncedPaths, [paths.current]);
 				deepStrictEqual(fs.readFileSync(paths.current), before);
 			} finally {
@@ -3534,9 +3187,7 @@ describe("session-integrity", () => {
 					withWriteFault(
 						paths.current,
 						"throw",
-						() => {
-							throws(() => live.writer.append(turn("failed", "accepted")), /injected write failure/u);
-						},
+						() => throws(() => live.writer.append(turn("failed", "accepted")), /injected write failure/u),
 						3,
 					);
 					deepStrictEqual(fs.readFileSync(paths.current), before);
@@ -3566,14 +3217,13 @@ describe("session-integrity", () => {
 							syncBuiltinESMExports();
 						}
 						const completion = live.writer[boundary]();
-						// Async close finishes fsync/meta off the event loop; sync boundaries finish before settling.
 						if (boundary === "close") await completion;
 						ok(syncedPaths.includes(paths.current));
 						if (boundary === "close") {
 							deepStrictEqual(
 								openSession(live.meta.id)
 									.tree()
-									.map((node) => node.id),
+									.map((n) => n.id),
 								["accepted"],
 							);
 							ok(readSessionMeta(live.meta.id).endedAt);
@@ -3644,130 +3294,16 @@ describe("session-integrity", () => {
 					live.writer.append(turn("continued", "accepted"));
 					await live.writer.close();
 					const warnings: unknown[] = [];
-					const records = readSessionFileEntries(paths.current, { onWarning: (warning) => warnings.push(warning) }).slice(
-						1,
-					) as Array<{ turnId: string }>;
+					const records = readSessionFileEntries(paths.current, { onWarning: (w) => warnings.push(w) }).slice(1) as Array<{
+						turnId: string;
+					}>;
 					deepStrictEqual(
-						records.map((record) => record.turnId),
+						records.map((r) => r.turnId),
 						["accepted", "continued"],
 					);
 					strictEqual(warnings.length, rollbackFails ? 1 : 0);
 				} finally {
 					await live.writer.close();
-				}
-			});
-		}
-
-		for (const transition of ["resume", "switchBranch"] as const) {
-			for (const version of [CURRENT_SESSION_FORMAT_VERSION - 1, CURRENT_SESSION_FORMAT_VERSION + 1]) {
-				it(`${transition} refuses version ${version} before publishing recovery files`, async () => {
-					const events: unknown[] = [];
-					const current = createSessionBundle({
-						bus: { emit: (...args: unknown[]) => events.push(args) },
-					} as unknown as DomainContext).contract;
-					const old = current.create({ cwd: scratch.dir });
-					// Opening the old session publishes session.opened; only the failed transition must publish nothing.
-					events.length = 0;
-					current.append(turn("old"));
-					const candidate = createSession({ cwd: scratch.dir });
-					candidate.writer.append(turn("candidate"));
-					await candidate.writer.close();
-					const paths = sessionPaths(candidate.meta);
-					fs.writeFileSync(
-						paths.meta,
-						JSON.stringify({ ...readSessionMeta(candidate.meta.id), sessionFormatVersion: version }),
-					);
-					fs.renameSync(paths.current, `${paths.current}.tmp`);
-					const preservedPaths = [paths.meta, `${paths.current}.tmp`, sessionPaths(old).meta, sessionPaths(old).current];
-					const before = preservedPaths.map((path) => fs.readFileSync(path));
-					try {
-						throws(() => current[transition](candidate.meta.id), /unsupported format version|newer PanCode/u);
-						strictEqual(fs.existsSync(paths.current), false);
-						deepStrictEqual(
-							preservedPaths.map((path) => fs.readFileSync(path)),
-							before,
-						);
-						strictEqual(current.current()?.id, old.id);
-						deepStrictEqual(events, []);
-						current.append(turn("continued", "old"));
-						deepStrictEqual(
-							openSession(old.id)
-								.tree()
-								.map((node) => node.id),
-							["old", "continued"],
-						);
-					} finally {
-						await current.close();
-					}
-				});
-			}
-			it(`${transition} reopens in one metadata publication`, async () => {
-				const current = createSessionBundle({ bus: { emit: () => {} } } as unknown as DomainContext).contract;
-				const old = current.create({ cwd: scratch.dir });
-				const candidate = createSession({ cwd: scratch.dir });
-				await candidate.writer.close();
-				const paths = sessionPaths(candidate.meta);
-				const before = fs.readFileSync(paths.meta);
-				const rename = fs.renameSync;
-				let publications = 0;
-				let refuse = true;
-				fs.renameSync = (from, to) => {
-					if (resolve(to.toString()) !== resolve(paths.meta)) return rename(from, to);
-					publications += 1;
-					if (refuse) throw new Error("injected metadata publication failure");
-					return rename(from, to);
-				};
-				syncBuiltinESMExports();
-				try {
-					throws(() => current[transition](candidate.meta.id), /injected metadata publication failure/u);
-					deepStrictEqual(fs.readFileSync(paths.meta), before);
-					strictEqual(current.current()?.id, old.id);
-					refuse = false;
-					publications = 0;
-					current[transition](candidate.meta.id);
-					strictEqual(publications, 1);
-					strictEqual(readSessionMeta(candidate.meta.id).endedAt, null);
-					strictEqual(readSessionMeta(candidate.meta.id).sessionFormatVersion, CURRENT_SESSION_FORMAT_VERSION);
-				} finally {
-					fs.renameSync = rename;
-					syncBuiltinESMExports();
-					await current.close();
-				}
-			});
-			it(`${transition} refuses a ledger without a session header and keeps both lifecycle states`, async () => {
-				const events: unknown[] = [];
-				const current = createSessionBundle({
-					bus: { emit: (...args: unknown[]) => events.push(args) },
-				} as unknown as DomainContext).contract;
-				const old = current.create({ cwd: scratch.dir });
-				// Opening the old session publishes session.opened; only the failed transition must publish nothing.
-				events.length = 0;
-				current.append(turn("old"));
-				const candidate = createSession({ cwd: scratch.dir });
-				await candidate.writer.close();
-				const paths = sessionPaths(candidate.meta);
-				fs.writeFileSync(paths.current, `${JSON.stringify(entry("candidate"))}\n`);
-				const preservedPaths = [paths.meta, paths.current, sessionPaths(old).meta, sessionPaths(old).current];
-				const before = preservedPaths.map((path) => fs.readFileSync(path));
-				ok(readSessionMeta(candidate.meta.id).endedAt);
-				try {
-					throws(() => current[transition](candidate.meta.id), /no session header/u);
-					deepStrictEqual(
-						preservedPaths.map((path) => fs.readFileSync(path)),
-						before,
-					);
-					strictEqual(current.current()?.id, old.id);
-					strictEqual(current.current()?.endedAt, null);
-					deepStrictEqual(events, []);
-					current.append(turn("continued", "old"));
-					deepStrictEqual(
-						openSession(old.id)
-							.tree()
-							.map((node) => node.id),
-						["old", "continued"],
-					);
-				} finally {
-					await current.close();
 				}
 			});
 		}
@@ -3785,9 +3321,9 @@ describe("session-integrity", () => {
 				bundle.contract.create({ cwd: scratch.dir });
 				bus.emit("run.scope_notice_raised", { code: "write_roots_overlap", level: "warning", message });
 				bus.emit("run.scope_notice_raised", { code: "not_a_notice", level: "warning", message } as never);
-				const notices = bundle.contract
-					.readEntries()
-					.filter((entry) => entry.kind === "custom" && entry.customType === "pancode.scope-notice");
+				const readNotices = () =>
+					bundle.contract.readEntries().filter((e) => e.kind === "custom" && e.customType === "pancode.scope-notice");
+				const notices = readNotices();
 				strictEqual(notices.length, 1);
 				deepStrictEqual((notices[0] as { data?: unknown }).data, {
 					code: "write_roots_overlap",
@@ -3795,14 +3331,11 @@ describe("session-integrity", () => {
 					message,
 				});
 				strictEqual(notices[0]?.parentTurnId, null);
-				// A notice raised after a turn hangs off that turn, so /fork and /tree keep it on its branch.
-				const turn = bundle.contract.append({ id: "turn-1", parentId: null, kind: "user", payload: { text: "go" } });
+				const t = bundle.contract.append({ id: "turn-1", parentId: null, kind: "user", payload: { text: "go" } });
 				bus.emit("run.scope_notice_raised", { code: "write_roots_overlap", level: "warning", message });
-				const later = bundle.contract
-					.readEntries()
-					.filter((entry) => entry.kind === "custom" && entry.customType === "pancode.scope-notice");
+				const later = readNotices();
 				strictEqual(later.length, 2);
-				strictEqual(later[1]?.parentTurnId, turn.id);
+				strictEqual(later[1]?.parentTurnId, t.id);
 			} finally {
 				await bundle.extension.stop?.();
 				scratch.restore();
@@ -3812,199 +3345,200 @@ describe("session-integrity", () => {
 });
 
 describe("prior-session-hint", () => {
-	function sessionMetaJson(
-		id: string,
+	let env: IsolatedPancodeEnv;
+	beforeEach(async () => {
+		env = await isolatePancodeEnv("pancode-prior-session-");
+	});
+	afterEach(() => env.restore());
+
+	function writePrior(
 		cwd: string,
+		id: string,
 		createdAt: string,
 		endedAt: string | null,
-		extra: Record<string, unknown> = {},
-	): string {
-		return JSON.stringify({
-			id,
-			cwd,
-			cwdHash: cwdHash(cwd),
-			createdAt,
-			endedAt,
-			pancodeVersion: "0.9.2",
-			sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
-			...extra,
-		});
+		rows: ReadonlyArray<Record<string, unknown>>,
+		extraMeta: Record<string, unknown> = {},
+	): void {
+		const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd), id);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "meta.json"),
+			JSON.stringify({
+				id,
+				cwd,
+				cwdHash: cwdHash(cwd),
+				createdAt,
+				endedAt,
+				pancodeVersion: "0.9.2",
+				sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+				...extraMeta,
+			}),
+		);
+		writeJsonl(dirJoin(dir, "current.jsonl"), [
+			{ type: "session", version: CURRENT_SESSION_FORMAT_VERSION, id, timestamp: createdAt, cwd },
+			...rows,
+		]);
 	}
+	const dirJoin = join;
 
-	function sessionHeader(id: string, cwd: string, timestamp: string) {
-		return { type: "session", version: CURRENT_SESSION_FORMAT_VERSION, id, timestamp, cwd };
-	}
-
-	it("selects a recent closed session with two operator turns, excluding fork ancestors", async () => {
-		const env = await isolatePancodeEnv("pancode-prior-session-");
-		try {
-			const cwd = join(env.dir, "project");
-			const root = join(pancodeStateDir(), "sessions", cwdHash(cwd));
-			const now = Date.now();
-			const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
-			const write = (id: string, parent: string | null, minutesAgo: number, count: number) => {
-				const dir = join(root, id);
-				mkdirSync(dir, { recursive: true });
-				writeFileSync(
-					join(dir, "meta.json"),
-					sessionMetaJson(id, cwd, at(30), id === "current" ? null : at(minutesAgo), { parentSessionId: parent }),
-				);
-				const entries = [
-					sessionHeader(id, cwd, at(30)),
-					...Array.from({ length: count }, (_, index) => ({
-						kind: "message",
-						turnId: `${id}-${index}`,
-						parentTurnId: null,
-						timestamp: at(30 - index),
-						role: "user",
-						payload: { text: `task ${id}` },
-					})),
-				];
-				writeFileSync(join(dir, "current.jsonl"), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
-			};
-			write("grandparent", null, 3, 2);
-			write("parent", "grandparent", 4, 2);
-			write("independent", null, 5, 2);
-			write("one-turn", null, 1, 1);
-			write("current", "parent", 0, 0);
-			write("future-closed", null, -5, 2);
-			strictEqual(
-				latestPriorSession(cwd, "", now)?.id,
-				"grandparent",
-				"a closed session is eligible without a ten-minute wait",
+	it("selects a recent closed session with two operator turns, excluding fork ancestors", () => {
+		const cwd = join(env.dir, "project");
+		const now = Date.now();
+		const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+		for (const [id, parent, minutesAgo, count] of [
+			["grandparent", null, 3, 2],
+			["parent", "grandparent", 4, 2],
+			["independent", null, 5, 2],
+			["one-turn", null, 1, 1],
+			["current", "parent", 0, 0],
+			["future-closed", null, -5, 2],
+		] as const) {
+			writePrior(
+				cwd,
+				id,
+				at(30),
+				id === "current" ? null : at(minutesAgo),
+				Array.from({ length: count }, (_, i) => ({
+					kind: "message",
+					turnId: `${id}-${i}`,
+					parentTurnId: null,
+					timestamp: at(30 - i),
+					role: "user",
+					payload: { text: `task ${id}` },
+				})),
+				{ parentSessionId: parent },
 			);
-			strictEqual(latestPriorSession(cwd, "current", now)?.id, "independent", "neither fork ancestor is prior");
-			strictEqual(
-				latestPriorSession(cwd, "", now, 1)?.id,
-				"one-turn",
-				"the TUI's last here counts a one-question session",
-			);
-			const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
-			match(facts, new RegExp(at(1).replaceAll(".", "\\.")));
-			match(
-				sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n"),
-				/Answer "last time" from this record; git log is not session history/,
-			);
-		} finally {
-			env.restore();
 		}
+		strictEqual(
+			latestPriorSession(cwd, "", now)?.id,
+			"grandparent",
+			"a closed session is eligible without a ten-minute wait",
+		);
+		strictEqual(latestPriorSession(cwd, "current", now)?.id, "independent", "neither fork ancestor is prior");
+		strictEqual(latestPriorSession(cwd, "", now, 1)?.id, "one-turn", "the TUI's last here counts a one-question session");
+		const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
+		match(facts, new RegExp(at(1).replaceAll(".", "\\.")));
+		match(facts, /Answer "last time" from this record; git log is not session history/);
 	});
 
-	it("redacts secret-shaped text the prior-session line quotes from another session's first prompt", async () => {
-		const env = await isolatePancodeEnv("pancode-prior-session-secret-");
-		try {
-			const cwd = join(env.dir, "project");
-			const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd), "earlier");
-			mkdirSync(dir, { recursive: true });
-			const now = Date.now();
-			const at = new Date(now - 60_000).toISOString();
-			writeFileSync(join(dir, "meta.json"), sessionMetaJson("earlier", cwd, at, at));
-			// Built from parts so secret scanners do not read the AWS documentation example key as a leak.
-			const awsKey = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
-			const turns = [
-				sessionHeader("earlier", cwd, at),
-				...[0, 1].map((index) => ({
+	// Built from parts so secret scanners do not read the AWS documentation example key as a leak.
+	const awsKey = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+	for (const [label, id, buildRows, expectMatch, expectOmit] of [
+		[
+			"redacts secret-shaped text the prior-session line quotes from another session's first prompt",
+			"earlier",
+			(at: string) =>
+				[0, 1].map((i) => ({
 					kind: "message",
-					turnId: `t${index}`,
+					turnId: `t${i}`,
 					parentTurnId: null,
 					timestamp: at,
 					role: "user",
 					payload: { text: `use ${awsKey}, MY_API_KEY=hunter2value, --token tokenvalue1 PASSWD=abc123` },
 				})),
-			];
-			writeFileSync(join(dir, "current.jsonl"), `${turns.map((turn) => JSON.stringify(turn)).join("\n")}\n`);
-			const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
-			match(facts, /Last recorded session here/);
-			doesNotMatch(facts, new RegExp(`${awsKey}|hunter2value|tokenvalue1|abc123`));
-		} finally {
-			env.restore();
-		}
-	});
-
-	it("a session recorded with memory off offers its id and time, never its words", async () => {
-		const env = await isolatePancodeEnv("pancode-prior-session-off-");
-		try {
-			const cwd = join(env.dir, "project");
-			const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd), "unrecorded");
-			mkdirSync(dir, { recursive: true });
-			const now = Date.now();
-			const at = new Date(now - 60_000).toISOString();
-			writeFileSync(join(dir, "meta.json"), sessionMetaJson("unrecorded", cwd, at, at));
-			const base = { parentTurnId: null, timestamp: at };
-			const entries = [
-				sessionHeader("unrecorded", cwd, at),
-				{ ...base, kind: "custom", turnId: "m1", customType: "pancode_memory_off", data: {} },
-				{ ...base, kind: "message", turnId: "u1", role: "user", payload: { text: "first prompt words" } },
-				{ ...base, kind: "message", turnId: "u2", role: "user", payload: { text: "second prompt" } },
-			];
-			writeFileSync(join(dir, "current.jsonl"), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
-			const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
-			match(facts, /Last recorded session here, [^:]+:\d+:[^:]+: unrecorded\./);
-			doesNotMatch(facts, /first prompt words/);
-		} finally {
-			env.restore();
-		}
-	});
-
-	it("a session holding an information-flow restriction offers its id and time, never its words", async () => {
-		const env = await isolatePancodeEnv("pancode-prior-session-flow-");
-		try {
-			const cwd = join(env.dir, "project");
-			const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd), "labeled");
-			mkdirSync(dir, { recursive: true });
-			const now = Date.now();
-			const at = new Date(now - 60_000).toISOString();
-			writeFileSync(join(dir, "meta.json"), sessionMetaJson("labeled", cwd, at, at));
-			const base = { parentTurnId: null, timestamp: at };
-			const entries = [
-				sessionHeader("labeled", cwd, at),
-				{ ...base, kind: "message", turnId: "u1", role: "user", payload: { text: "first prompt words" } },
-				{ ...base, kind: "custom", turnId: "f1", customType: "pancode_flow_restrictions", data: { set: {} } },
-				{ ...base, kind: "sessionInfo", turnId: "n1", name: "name after the read" },
-				{ ...base, kind: "message", turnId: "u2", role: "user", payload: { text: "second prompt" } },
-			];
-			writeFileSync(join(dir, "current.jsonl"), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
-			const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
-			match(facts, /Last recorded session here, [^:]+:\d+:[^:]+: labeled\./);
-			doesNotMatch(facts, /first prompt words|name after the read/);
-		} finally {
-			env.restore();
-		}
-	});
-
-	it("skips a newer unreadable session and still finds the previous readable session", async () => {
-		const env = await isolatePancodeEnv("pancode-prior-session-unreadable-");
-		try {
-			const cwd = join(env.dir, "project");
-			const root = join(pancodeStateDir(), "sessions", cwdHash(cwd));
-			const now = Date.now();
-			const newer = new Date(now - 60_000).toISOString();
-			const older = new Date(now - 120_000).toISOString();
-			const badDir = join(root, "newer-unreadable");
-			const goodDir = join(root, "older-readable");
-			mkdirSync(badDir, { recursive: true });
-			mkdirSync(goodDir, { recursive: true });
-			writeFileSync(join(badDir, "meta.json"), sessionMetaJson("newer-unreadable", cwd, newer, newer));
-			writeFileSync(
-				join(badDir, "current.jsonl"),
-				`${JSON.stringify(sessionHeader("newer-unreadable", cwd, newer))}\n${JSON.stringify({ kind: "modelChange", turnId: "m1", parentTurnId: null, timestamp: newer, provider: "p", modelId: "m", target: "old" })}\n`,
-			);
-			writeFileSync(join(goodDir, "meta.json"), sessionMetaJson("older-readable", cwd, older, older));
-			const goodTurns = [
-				sessionHeader("older-readable", cwd, older),
-				...[0, 1].map((index) => ({
-					kind: "message",
-					turnId: `g-${index}`,
+			/Last recorded session here/,
+			new RegExp(`${awsKey}|hunter2value|tokenvalue1|abc123`),
+		],
+		[
+			"a session recorded with memory off offers its id and time, never its words",
+			"unrecorded",
+			(at: string) => [
+				{ parentTurnId: null, timestamp: at, kind: "custom", turnId: "m1", customType: "pancode_memory_off", data: {} },
+				{
 					parentTurnId: null,
-					timestamp: older,
+					timestamp: at,
+					kind: "message",
+					turnId: "u1",
 					role: "user",
-					payload: { text: `readable prompt ${index}` },
-				})),
-			];
-			writeFileSync(join(goodDir, "current.jsonl"), `${goodTurns.map((turn) => JSON.stringify(turn)).join("\n")}\n`);
-			strictEqual(latestPriorSession(cwd, "current", now)?.id, "older-readable");
-		} finally {
-			env.restore();
-		}
+					payload: { text: "first prompt words" },
+				},
+				{
+					parentTurnId: null,
+					timestamp: at,
+					kind: "message",
+					turnId: "u2",
+					role: "user",
+					payload: { text: "second prompt" },
+				},
+			],
+			/Last recorded session here, [^:]+:\d+:[^:]+: unrecorded\./,
+			/first prompt words/,
+		],
+		[
+			"a session holding an information-flow restriction offers its id and time, never its words",
+			"labeled",
+			(at: string) => [
+				{
+					parentTurnId: null,
+					timestamp: at,
+					kind: "message",
+					turnId: "u1",
+					role: "user",
+					payload: { text: "first prompt words" },
+				},
+				{
+					parentTurnId: null,
+					timestamp: at,
+					kind: "custom",
+					turnId: "f1",
+					customType: "pancode_flow_restrictions",
+					data: { set: {} },
+				},
+				{ parentTurnId: null, timestamp: at, kind: "sessionInfo", turnId: "n1", name: "name after the read" },
+				{
+					parentTurnId: null,
+					timestamp: at,
+					kind: "message",
+					turnId: "u2",
+					role: "user",
+					payload: { text: "second prompt" },
+				},
+			],
+			/Last recorded session here, [^:]+:\d+:[^:]+: labeled\./,
+			/first prompt words|name after the read/,
+		],
+	] as const) {
+		it(label, () => {
+			const cwd = join(env.dir, "project");
+			const now = Date.now();
+			const at = new Date(now - 60_000).toISOString();
+			writePrior(cwd, id, at, at, buildRows(at));
+			const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
+			match(facts, expectMatch);
+			doesNotMatch(facts, expectOmit);
+		});
+	}
+
+	it("skips a newer unreadable session and still finds the previous readable session", () => {
+		const cwd = join(env.dir, "project");
+		const now = Date.now();
+		const newer = new Date(now - 60_000).toISOString();
+		const older = new Date(now - 120_000).toISOString();
+		writePrior(cwd, "newer-unreadable", newer, newer, [
+			{
+				kind: "modelChange",
+				turnId: "m1",
+				parentTurnId: null,
+				timestamp: newer,
+				provider: "p",
+				modelId: "m",
+				target: "old",
+			},
+		]);
+		writePrior(
+			cwd,
+			"older-readable",
+			older,
+			older,
+			[0, 1].map((i) => ({
+				kind: "message",
+				turnId: `g-${i}`,
+				parentTurnId: null,
+				timestamp: older,
+				role: "user",
+				payload: { text: `readable prompt ${i}` },
+			})),
+		);
+		strictEqual(latestPriorSession(cwd, "current", now)?.id, "older-readable");
 	});
 });
