@@ -449,7 +449,6 @@ function launchAcpTransport(
 /** The earlier session reopened the way the peer allows, its answer held to the pinned upstream v1 schema. */
 async function reopenAcpSession(
 	transport: ReturnType<typeof createStdioTransport>,
-	agy: AntigravityShims | null,
 	initialized: AcpInitializeResponse | null,
 	earlier: string,
 	cwd: string,
@@ -471,8 +470,6 @@ async function reopenAcpSession(
 	let answer: unknown;
 	try {
 		answer = await transport.request<unknown>(method, { sessionId: earlier, cwd, mcpServers: [] }, connectTimeoutMs);
-	} catch (error) {
-		throw agy?.authFailure(error) ?? error;
 	} finally {
 		callbacks.setReplaying(false);
 	}
@@ -1076,10 +1073,8 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 			};
 			const session =
 				input.reopen === undefined
-					? await transport.request<unknown>("session/new", sessionNew.params, connectTimeoutMs).catch((error: unknown) => {
-							throw agy?.authFailure(error) ?? error;
-						})
-					: await reopenAcpSession(transport, agy, initialized, input.reopen.sessionId, input.cwd, connectTimeoutMs, {
+					? await transport.request<unknown>("session/new", sessionNew.params, connectTimeoutMs)
+					: await reopenAcpSession(transport, initialized, input.reopen.sessionId, input.cwd, connectTimeoutMs, {
 							onMethodChosen: (nextOpened, nextSessionId) => {
 								opened = nextOpened;
 								sessionId = nextSessionId;
@@ -1211,7 +1206,9 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 					toolCallsDenied: toolSnapshot.toolCallsDenied,
 				},
 			};
-		} catch (err) {
+		} catch (caught) {
+			// agy answers "Authentication required" to any request once its sign-in ends, a turn's prompt included.
+			const err = agy?.authFailure(caught) ?? caught;
 			promptInFlight = false;
 			// A pick made during the termination grace belongs to a dead run: answer parked questions cancelled first.
 			releaseParkedQuestions();
