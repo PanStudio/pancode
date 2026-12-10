@@ -11,11 +11,7 @@ import type { AgentsContract } from "../agents/contract.js";
 import type { ProvidersContract, ThinkingLevel } from "../providers/index.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { ConnectionBreaker } from "./connection-breaker.js";
-import {
-	capabilityInfoForModel,
-	resolveDispatchConnection,
-	resolveDispatchRoute,
-} from "./connection-resolution.js";
+import { capabilityInfoForModel, resolveDispatchConnection, resolveDispatchRoute } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { failureClassWords, type RetryDecision, type RoutePart } from "./failure-classification.js";
@@ -102,7 +98,11 @@ export function nextChainTarget(
 	// Start strictly after the current target when it appears in the chain, so retries walk forward and never loop back.
 	const currentIndex = resolution.targets.findIndex((target) => {
 		const evalResult = evaluated.get(formatRouteTarget(target));
-		return evalResult !== undefined && evalResult.connection.id === run.connectionId && evalResult.wireModelId === run.wireModelId;
+		return (
+			evalResult !== undefined &&
+			evalResult.connection.id === run.connectionId &&
+			evalResult.wireModelId === run.wireModelId
+		);
 	});
 	const remainingTargets = currentIndex >= 0 ? resolution.targets.slice(currentIndex + 1) : resolution.targets;
 	for (const target of remainingTargets) {
@@ -275,12 +275,9 @@ export function planObligationRetry(
 			? { routes, otherModelFallThrough: true }
 			: unmet(`the approved failover envelope has no model other than ${run.wireModelId}, which left it unmet`);
 	}
-	const next = nextChainTarget(
-		{ agents, getEffectiveSettings, providers, connectionCooldownReason },
-		run,
-		run.req,
-		{ excludedParts: ["model"] },
-	);
+	const next = nextChainTarget({ agents, getEffectiveSettings, providers, connectionCooldownReason }, run, run.req, {
+		excludedParts: ["model"],
+	});
 	return next !== null
 		? {
 				routes: [{ agentId: next.agentId, connection: next.connection, model: next.model, host }],
@@ -354,12 +351,9 @@ export function planOverflowRetry(
 			settlementDetail: `context overflow not retried because no eligible route has a context window larger than ${failedWindow} on ${failedRoute}`,
 		};
 	}
-	const next = nextChainTarget(
-		{ agents, getEffectiveSettings, providers, connectionCooldownReason },
-		run,
-		run.req,
-		{ minContextWindow: failedWindow },
-	);
+	const next = nextChainTarget({ agents, getEffectiveSettings, providers, connectionCooldownReason }, run, run.req, {
+		minContextWindow: failedWindow,
+	});
 	if (next === null) {
 		return {
 			settlementDetail: `context overflow not retried because no eligible route has a context window larger than ${failedWindow} on ${failedRoute}`,

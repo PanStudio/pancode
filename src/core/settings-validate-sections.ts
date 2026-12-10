@@ -12,12 +12,7 @@ import {
 	validateStoreRoots,
 } from "@pancode/store/paths";
 import type { PancodeSettings } from "./config.js";
-import {
-	PROFILE_IDS,
-	STORE_BACKEND_KINDS,
-	type StoreS3Setting,
-	type StoreSharedSetting,
-} from "./defaults.js";
+import { PROFILE_IDS, STORE_BACKEND_KINDS, type StoreS3Setting, type StoreSharedSetting } from "./defaults.js";
 import { MODEL_TIERS } from "./model-tier.js";
 import { formatRouteEntry, type RouteSetRaw, type RouteSetsRaw, type RouteTableRaw } from "./route-layers.js";
 import { parseRouteTable, RESERVED_ROUTE_NAMES, ROLE_WANTS, SIDE_ROLES } from "./routes.js";

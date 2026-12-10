@@ -118,7 +118,7 @@ Flags:
   --answers <file.yaml>     answer the questions only the author may answer (extension interviews, operator_only
                             ask_user questions) from this file; an unanswered one ends the run with exit 5 (see below)
   --agent <recipe-id>       dispatch a fleet agent instead of the main agent
-  --agent-runtime <id>      pick the first configured connection using this runtime
+  --runtime <id>            require a configured connection using this runtime
   --tool-profile <name>     restrict dispatched-agent tools: minimal-local|science-local|full-agent
   --require <capability>    capability the dispatch connection must advertise (repeatable)
   --worktree                run the --agent worker in a PanCode-created task worktree, kept on its branch for review

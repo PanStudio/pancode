@@ -536,7 +536,9 @@ export function formatDispatchOutput(
 			skippedParts.push(`${skip.target}(${skip.reason})`);
 		}
 		if (receipt.routeMove !== undefined) {
-			skippedParts.push(`${receipt.routeMove.fromConnectionId}/${receipt.routeMove.fromModelId}(${receipt.routeMove.reason})`);
+			skippedParts.push(
+				`${receipt.routeMove.fromConnectionId}/${receipt.routeMove.fromModelId}(${receipt.routeMove.reason})`,
+			);
 		}
 		const routeSkippedSuffix = skippedParts.length > 0 ? ` skipped=${JSON.stringify(skippedParts.join("; "))}` : "";
 		if (helperLines !== null) {

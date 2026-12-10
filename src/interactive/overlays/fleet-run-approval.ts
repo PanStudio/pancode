@@ -116,11 +116,9 @@ function stepFacts(step: FleetRunPreviewStep, plan: Pick<ExecutionPlan, "isolati
 			: formatConnectionLabel(step.route.connectionId, step.route.wireModelId, { abbreviate: false });
 	const host = step.route === undefined ? "" : `${sep()}host ${step.route.hostId}`;
 	const declaredRoute =
-		step.connection !== undefined
-			? `${sep()}connection ${step.connection}`
-			: step.slot !== undefined
-				? `${sep()}slot ${step.slot}`
-				: "";
+		step.stepRoute !== undefined
+			? `${sep()}route ${typeof step.stepRoute === "string" ? step.stepRoute : step.stepRoute.join(", ")}`
+			: "";
 	const gate =
 		step.gate !== undefined
 			? `${sep()}gate path ${step.gate.path}${sep()}run ${"commandId" in step.gate ? step.gate.commandId : "?"}${sep()}baseline ${"commandId" in step.gate ? step.gate.commandId : "?"}`

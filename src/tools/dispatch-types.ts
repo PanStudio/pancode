@@ -61,7 +61,11 @@ export interface DispatchCompeteSettings {
 	/** Members per compete candidate team (1..4); omitted means 1 (single-worker candidate). */
 	team?: number;
 	/** Per-candidate route pins in candidate order, when the call named one per candidate. */
-	candidateRoutes?: ReadonlyArray<{ route?: string | ReadonlyArray<string>; host?: string; hosts?: ReadonlyArray<string> }>;
+	candidateRoutes?: ReadonlyArray<{
+		route?: string | ReadonlyArray<string>;
+		host?: string;
+		hosts?: ReadonlyArray<string>;
+	}>;
 	/** Host-measured scalar selection rule; exact ties fall back to the judge. */
 	select?: DispatchSelectRule;
 	judge?: { agent?: string; route?: string | ReadonlyArray<string>; host?: string; hosts?: ReadonlyArray<string> };

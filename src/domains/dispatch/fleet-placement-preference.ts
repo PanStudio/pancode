@@ -5,20 +5,12 @@
  * An in-process fallback map keeps tests without a registered session route writer working.
  */
 
-import {
-	formatRouteEntry,
-	type RouteSettingsView,
-	routeLayersOf,
-	setRoute,
-} from "../../core/route-layers.js";
+import { formatRouteEntry, type RouteSettingsView, routeLayersOf, setRoute } from "../../core/route-layers.js";
 
 const fallbackChoices = new Map<string, string>();
 export const FLEET_PLACEMENT_HEADER = "Fleet host";
 
-export function sessionFleetHost(
-	sessionId: string | null | undefined,
-	settings?: RouteSettingsView,
-): string | null {
+export function sessionFleetHost(sessionId: string | null | undefined, settings?: RouteSettingsView): string | null {
 	if (settings !== undefined) {
 		const sessionLayer = routeLayersOf(settings, { includeDefault: false }).find((layer) => layer.scope === "session");
 		const host = sessionLayer?.table.routes.agents?.hosts[0];
@@ -27,20 +19,12 @@ export function sessionFleetHost(
 	return sessionId ? (fallbackChoices.get(sessionId) ?? null) : null;
 }
 
-export function rememberSessionFleetHost(
-	sessionId: string,
-	hostId: string,
-	settings?: RouteSettingsView,
-): void {
+export function rememberSessionFleetHost(sessionId: string, hostId: string, settings?: RouteSettingsView): void {
 	try {
 		const existing = settings
-			? routeLayersOf(settings, { includeDefault: false }).find((layer) => layer.scope === "session")?.table.routes
-					.agents
+			? routeLayersOf(settings, { includeDefault: false }).find((layer) => layer.scope === "session")?.table.routes.agents
 			: undefined;
-		const nextEntry =
-			existing !== undefined
-				? formatRouteEntry({ ...existing, hosts: [hostId] })
-				: { host: hostId };
+		const nextEntry = existing !== undefined ? formatRouteEntry({ ...existing, hosts: [hostId] }) : { host: hostId };
 		setRoute("session", "agents", nextEntry);
 		fallbackChoices.delete(sessionId);
 		return;

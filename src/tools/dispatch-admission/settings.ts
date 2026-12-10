@@ -224,7 +224,11 @@ export function competeSettingsFromArgs(
 		if (args.candidates.length < COMPETE_MIN_CANDIDATES || args.candidates.length > COMPETE_MAX_CANDIDATES) {
 			return { ok: false, message: candidatesMessage };
 		}
-		const parsedCandidates: Array<{ route?: string | ReadonlyArray<string>; host?: string; hosts?: ReadonlyArray<string> }> = [];
+		const parsedCandidates: Array<{
+			route?: string | ReadonlyArray<string>;
+			host?: string;
+			hosts?: ReadonlyArray<string>;
+		}> = [];
 		for (const entry of args.candidates) {
 			if (typeof entry === "string") {
 				const parsedRoute = parseDispatchRouteArg(entry);

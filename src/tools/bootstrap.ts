@@ -239,6 +239,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 		// rather than only the ones the model dispatched through this tool, so a
 		// second sink here would transcribe a tool-path run twice.
 		const dispatchRunEvents = createDispatchRunEventRegistry({ journal: null });
+		const getSettings = deps.getSettings;
 		const dispatchToolDeps = {
 			dispatch,
 			getWorkspaceRoot: () => deps.session?.current()?.cwd,
@@ -253,7 +254,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			...(deps.getSandboxIsolation ? { getSandboxIsolation: deps.getSandboxIsolation } : {}),
 			...(deps.getCostCeilingUsd ? { getCostCeilingUsd: deps.getCostCeilingUsd } : {}),
 			...(deps.getWorkerRosters ? { getWorkerRosters: deps.getWorkerRosters } : {}),
-			...(deps.getSettings ? { getRouteLayers: () => routeLayersOf(deps.getSettings!()) } : {}),
+			...(getSettings ? { getRouteLayers: () => routeLayersOf(getSettings()) } : {}),
 			...(deps.getDispatchSchemaComposition ? { getSchemaComposition: deps.getDispatchSchemaComposition } : {}),
 			...(deps.dispatchBackground ? { background: deps.dispatchBackground } : {}),
 			...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),

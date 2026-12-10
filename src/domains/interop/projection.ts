@@ -271,7 +271,8 @@ export function projectSkill(input: {
 }
 
 const FAST_MODEL_HINT = /(?:haiku|mini|flash|nano|fast|small|lite|instant|spark|(?<![0-9])[1-9]b\b)/iu;
-const DEEP_MODEL_HINT = /(?:opus|(?<![a-z])pro(?![a-z])|\bo[134]\b|\br1\b|reason|think|(?<![a-z])max(?![a-z])|ultra|deep|large|heavy|(?:70|72|120|405|671)b\b)/iu;
+const DEEP_MODEL_HINT =
+	/(?:opus|(?<![a-z])pro(?![a-z])|\bo[134]\b|\br1\b|reason|think|(?<![a-z])max(?![a-z])|ultra|deep|large|heavy|(?:70|72|120|405|671)b\b)/iu;
 
 /** Map a foreign agent's `model:` hint onto PanCode's latencyClass (`fast`, `balanced`, `deep`). */
 function latencyClassFromModelHint(value: unknown): "fast" | "balanced" | "deep" {

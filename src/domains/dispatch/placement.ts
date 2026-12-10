@@ -75,7 +75,7 @@ function completedReroutes(
  *    scopes (session, thread, project.local, project, user, default),
  * 3. Plus legacy in-memory session fallback when no session route writer was registered.
  */
-export function resolveDispatchHosts(
+function resolveDispatchHosts(
 	req: Pick<DispatchRequest, "agentId" | "host" | "hosts" | "ownerSessionId">,
 	settings: Readonly<PancodeSettings> | undefined,
 	sessionId: string | null | undefined,
@@ -86,10 +86,7 @@ export function resolveDispatchHosts(
 		return req.hosts.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
 	}
 	if (settings) {
-		const layers = dispatchRouteLayers(
-			{ agentId: req.agentId },
-			settings,
-		);
+		const layers = dispatchRouteLayers({ agentId: req.agentId }, settings);
 		const resolution = resolveRoute(agentRole(req.agentId, wants), {
 			layers,
 			unusable: () => null,

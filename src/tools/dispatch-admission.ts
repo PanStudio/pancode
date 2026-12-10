@@ -361,8 +361,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		}
 		const singleRoutePin =
 			typeof request.route === "string" || (Array.isArray(request.route) && request.route.length === 1);
-		const singleHostPin =
-			request.hosts !== undefined ? request.hosts.length === 1 : request.host !== undefined;
+		const singleHostPin = request.hosts !== undefined ? request.hosts.length === 1 : request.host !== undefined;
 		const pinned =
 			singleRoutePin ||
 			singleHostPin ||

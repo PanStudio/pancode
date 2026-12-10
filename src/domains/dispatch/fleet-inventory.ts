@@ -45,7 +45,10 @@ export function renderFleetObservations(
 	const hosts = settings?.fleet.hosts ?? [];
 	if (hosts.length === 0) return "";
 	const records = readFleetPreflightRecords();
-	const rows = ["# Worker fleet observations", `Placement: session=${sessionFleetHost(sessionId, settings) ?? "unset"}.`];
+	const rows = [
+		"# Worker fleet observations",
+		`Placement: session=${sessionFleetHost(sessionId, settings) ?? "unset"}.`,
+	];
 	for (const host of hosts.slice(0, 8)) {
 		const record = records.find((item) => item.hostId === host.id && item.projectRoot === cwd);
 		const verdict = fleetPreflightVerdict(host, cwd, records);

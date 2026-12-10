@@ -65,10 +65,9 @@ export function dispatchJobRecipe(job: DispatchJob): string {
 
 /** Resolve the agent for `job` through `layers` (`task.<job>`), falling back to the built-in default layer. */
 export function resolveDispatchJobRecipe(job: DispatchJob, layers?: ReadonlyArray<RouteLayer>): string {
-	const effectiveLayers: ReadonlyArray<RouteLayer> =
-		layers !== undefined && layers.some((layer) => layer.scope === "default")
-			? layers
-			: [...(layers ?? []), { scope: "default", table: { routes: {}, tasks: DEFAULT_TASK_ROUTES } }];
+	const effectiveLayers: ReadonlyArray<RouteLayer> = layers?.some((layer) => layer.scope === "default")
+		? layers
+		: [...(layers ?? []), { scope: "default", table: { routes: {}, tasks: DEFAULT_TASK_ROUTES } }];
 	return resolveTaskAgent(job, effectiveLayers)?.agent ?? dispatchJobRecipe(job);
 }
 

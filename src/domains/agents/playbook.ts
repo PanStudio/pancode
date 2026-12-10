@@ -23,6 +23,7 @@ import { resolvePackageRoot } from "../../core/package-root.js";
 import { parsePackagedYaml } from "../../core/packaged-yaml.js";
 import { normalizePathBoundary, PATH_BOUNDARY_MAX_ENTRIES } from "../../core/path-boundary.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
+import { parseRouteTable } from "../../core/routes.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { parseFrontmatter } from "./frontmatter.js";
 import {
@@ -71,8 +72,7 @@ export interface PlaybookAgentStep {
 	scope: PlaybookStepScope;
 	dependencies: ReadonlyArray<string>;
 	writes?: ReadonlyArray<string>;
-	connection?: string;
-	slot?: string;
+	route?: string | ReadonlyArray<string>;
 	/**
 	 * A test-first step: it writes a test that must fail, and hands it to a step that depends on it. The grade
 	 * passes the failure the host observed on its final tree, and the step fails if the host observed none.
@@ -88,8 +88,7 @@ export interface PlaybookGateStep {
 	run: string;
 	scope: "workspace";
 	dependencies: ReadonlyArray<string>;
-	connection?: string;
-	slot?: string;
+	route?: string | ReadonlyArray<string>;
 }
 
 export interface PlaybookPlanStep {
@@ -102,8 +101,7 @@ export interface PlaybookPlanStep {
 	scope: PlaybookStepScope;
 	dependencies: ReadonlyArray<string>;
 	writes?: ReadonlyArray<string>;
-	connection?: string;
-	slot?: string;
+	route?: string | ReadonlyArray<string>;
 }
 
 /**
@@ -142,8 +140,7 @@ type PlaybookLoopCheck =
 			agent: string;
 			scope: PlaybookStepScope;
 			writes?: ReadonlyArray<string>;
-			connection?: string;
-			slot?: string;
+			route?: string | ReadonlyArray<string>;
 			/** What this check judges beyond the request; it never sees the playbook body. */
 			instructions?: string;
 	  }
@@ -158,8 +155,7 @@ interface PlaybookLoopRepair {
 	agent: string;
 	scope: PlaybookStepScope;
 	writes?: ReadonlyArray<string>;
-	connection?: string;
-	slot?: string;
+	route?: string | ReadonlyArray<string>;
 }
 
 /**
@@ -241,8 +237,9 @@ function writesSchema() {
 
 function routeSchema() {
 	return {
-		connection: Type.Optional(Type.String({ minLength: 1 })),
-		slot: Type.Optional(Type.String({ minLength: 1 })),
+		route: Type.Optional(
+			Type.Union([Type.String({ minLength: 1 }), Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })]),
+		),
 	};
 }
 
@@ -406,8 +403,7 @@ type RawStep = {
 		gate?: string;
 		scope: PlaybookStepScope;
 		writes?: string[];
-		connection?: string;
-		slot?: string;
+		route?: string | string[];
 		instructions?: string;
 	};
 	repair?: {
@@ -415,11 +411,9 @@ type RawStep = {
 		agent: string;
 		scope: PlaybookStepScope;
 		writes?: string[];
-		connection?: string;
-		slot?: string;
+		route?: string | string[];
 	};
-	connection?: string;
-	slot?: string;
+	route?: string | string[];
 	path?: string;
 	run?: string;
 	roster?: string[];
@@ -434,10 +428,10 @@ function normalizedWrites(writes: string[] | undefined): { writes?: ReadonlyArra
 }
 
 function normalizeStep(step: RawStep): PlaybookStep {
-	const route = (value: { connection?: string; slot?: string }): { connection?: string; slot?: string } => ({
-		...(value.connection !== undefined ? { connection: value.connection } : {}),
-		...(value.slot !== undefined ? { slot: value.slot } : {}),
-	});
+	const route = (value: { route?: string | string[] }): { route?: string | ReadonlyArray<string> } =>
+		value.route === undefined
+			? {}
+			: { route: Array.isArray(value.route) ? value.route.map((item) => item.trim()) : value.route.trim() };
 	if (step.kind === "gate") {
 		return {
 			kind: "gate",
@@ -872,9 +866,13 @@ function validateWorktreeScope(playbook: Pick<Playbook, "steps" | "path">): void
 }
 
 function validateStepDeclarations(playbook: Playbook): void {
-	const route = (id: string, value: { connection?: string; slot?: string }): void => {
-		if (value.connection !== undefined && value.slot !== undefined) {
-			throw new Error(`playbook ${playbook.path}: step '${id}' may declare connection or slot, never both`);
+	const route = (id: string, value: { route?: string | ReadonlyArray<string> }): void => {
+		if (value.route === undefined) return;
+		const parsed = parseRouteTable({ seat: value.route });
+		if (parsed.issues.length > 0) {
+			throw new Error(
+				`playbook ${playbook.path}: step '${id}' has invalid route: ${parsed.issues[0]?.message ?? "invalid route"}`,
+			);
 		}
 	};
 	for (const step of playbook.steps) {

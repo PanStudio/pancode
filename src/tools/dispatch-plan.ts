@@ -237,7 +237,9 @@ export interface ResolvedDispatchPlanArtifact {
  */
 export function withCompeteCandidateRoute(
 	request: DispatchRequest,
-	routes: ReadonlyArray<{ route?: string | ReadonlyArray<string>; host?: string; hosts?: ReadonlyArray<string> }> | undefined,
+	routes:
+		| ReadonlyArray<{ route?: string | ReadonlyArray<string>; host?: string; hosts?: ReadonlyArray<string> }>
+		| undefined,
 	index: number,
 ): DispatchRequest {
 	const entry = routes?.[index - 1];

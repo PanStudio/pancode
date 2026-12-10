@@ -3,7 +3,8 @@
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
 import { isResponseSchemaRejection, UnsupportedResponseSchemaError } from "../core/response-schema.js";
-import { agentsRoute, mainRoute, routeOf, targetWithDefaultModel } from "../core/route-layers.js";
+import { routeOf, targetWithDefaultModel } from "../core/route-layers.js";
+import { agentRole, explainRoute } from "../core/routes.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ConfigContract } from "../domains/config/contract.js";
 import { BOOTSTRAP_DEPTH_POLICY } from "../domains/context/bootstrap-evidence.js";
@@ -62,21 +63,15 @@ interface BootstrapRoute {
 }
 
 /**
- * The bootstrap agent's route: its slot in the active preset first, then the main orchestrator's model, then
- * `fleet.default`. The orchestrator is the model the operator already chose for this work, so an install whose preset
- * leaves the slot unset writes its handbook with it instead of a worker default nobody picked for the job.
+ * The bootstrap agent's route, resolved through the shared route table (`context-bootstrap` -> `agents.balanced` -> `agents`).
  */
 export function resolveBootstrapRoute(settings: Readonly<PancodeSettings>): BootstrapRoute {
-	const agentRes = routeOf(settings, CONTEXT_BOOTSTRAP_AGENT_ID);
-	const agentHead = agentRes.steps.find((step) => step.skipped === null);
-	const specific = agentHead && agentHead.key !== "agents" ? agentRes.targets[0] : undefined;
-	const resolvedSpecific = specific ? targetWithDefaultModel(settings, specific) : null;
-	const route = resolvedSpecific ?? mainRoute(settings) ?? agentsRoute(settings).target;
-	if (!route?.connection) {
-		throw new Error(
-			"bootstrap has no route: neither context-bootstrap, main, nor agents has a configured connection; set routes.main or routes.agents",
-		);
+	const resolution = routeOf(settings, agentRole(CONTEXT_BOOTSTRAP_AGENT_ID, "balanced"));
+	const first = resolution.targets[0];
+	if (resolution.status !== "routed" || first === undefined) {
+		throw new Error(`bootstrap has no route: ${explainRoute(resolution).join("\n")}`);
 	}
+	const route = targetWithDefaultModel(settings, first);
 	return {
 		connection: route.connection,
 		...(route.model ? { model: route.model } : {}),

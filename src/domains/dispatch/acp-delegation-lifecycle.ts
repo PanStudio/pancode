@@ -85,7 +85,10 @@ interface AcpDelegationLifecycleScope {
 	ledgerAssignmentsFor: (req: DispatchRequest, scope: DispatchPathScope) => ReadonlyArray<LedgerAssignment>;
 }
 
-type DelegationRoute = Pick<DispatchRequest, "delegationAgentId" | "model" | "thinkingLevel" | "routeFrom" | "routeSkipped">;
+type DelegationRoute = Pick<
+	DispatchRequest,
+	"delegationAgentId" | "model" | "thinkingLevel" | "routeFrom" | "routeSkipped"
+>;
 
 /**
  * The ACP peer a request runs on, settled before admission branches, or null for a native route.

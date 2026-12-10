@@ -6,7 +6,6 @@ import type { PancodeSettings } from "../core/config.js";
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
-import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
 import type { AttachOperations } from "../domains/attach/host.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
@@ -300,13 +299,11 @@ export interface ContextClearCommandOptions {
 
 export interface RunCommandOptions {
 	readOnly?: boolean;
-	slot?: string;
 	workerRuntime?: string;
-	connection?: string;
+	route?: string | string[];
+	hosts?: string[];
 	/** Place this run in a PanCode-created task worktree and retain it for review. */
 	worktree?: boolean;
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
 	toolProfile?: ToolProfileName;
 	requiredCapabilities?: string[];
 	/** Hand the receipt's answer to the main agent when the run finishes. Off by default. */

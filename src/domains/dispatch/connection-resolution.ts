@@ -171,7 +171,7 @@ function explicitToolCapability(
 	return typeof fromKnowledgeBase === "boolean" ? fromKnowledgeBase : null;
 }
 
-export function connectionUsabilityProblem(status: ConnectionStatus | null | undefined): string | null {
+function connectionUsabilityProblem(status: ConnectionStatus | null | undefined): string | null {
 	if (!status) return null;
 	if (!status.runtime) return runtimeNotRegistered(status.connection.runtime);
 	if (!isConnectionEligibleRuntime(status.runtime))
@@ -183,7 +183,7 @@ export function connectionUsabilityProblem(status: ConnectionStatus | null | und
 	return null;
 }
 
-export function requiredCapabilityFailureDetail(
+function requiredCapabilityFailureDetail(
 	connectionId: string,
 	capabilities: CapabilityFlags | null,
 	required: ReadonlyArray<string> | undefined,
@@ -205,7 +205,7 @@ export function requiredCapabilityFailureDetail(
  * `connection`/`model`/`thinkingLevel`/`host` pin). `ignoreSinglePin` skips an internal single-attempt
  * `connection`/`model`/`host` pin so retry chain walking reads the original declared targets and hosts.
  */
-export function callRouteLayerForRequest(
+function callRouteLayerForRequest(
 	req: Pick<DispatchRequest, "agentId" | "route" | "connection" | "model" | "thinkingLevel" | "host" | "hosts">,
 	routeSets?: Readonly<Record<string, unknown>>,
 	options: { ignoreSinglePin?: boolean } = {},
@@ -352,7 +352,15 @@ function evaluateNativeTarget(
 export function resolveDispatchRoute(
 	req: Pick<
 		DispatchRequest,
-		"agentId" | "route" | "connection" | "model" | "thinkingLevel" | "host" | "hosts" | "workerRuntime" | "requiredCapabilities"
+		| "agentId"
+		| "route"
+		| "connection"
+		| "model"
+		| "thinkingLevel"
+		| "host"
+		| "hosts"
+		| "workerRuntime"
+		| "requiredCapabilities"
 	>,
 	wants: RoleWant,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
