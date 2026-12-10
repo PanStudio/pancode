@@ -16,6 +16,7 @@ import {
 	MAIN_ROLE,
 	parseRouteTable,
 	parseRouteTarget,
+	ROLE_WANTS,
 	ROUTE_SCOPES,
 	type RoleSpec,
 	type RouteContext,
@@ -250,11 +251,11 @@ export function withJudgeTrust(
 	};
 }
 
-/** Core roles listed by `/routes` and `pancode doctor`: `main`, every side role, and the default `agents` role. */
+/** Core roles the `/routes` text view lists: `main`, every side role, and the agents group of each latency class. */
 export const STANDARD_ROUTE_ROLES: ReadonlyArray<RoleSpec> = [
 	MAIN_ROLE,
 	...SIDE_ROLES,
-	agentRole("agents", "balanced"),
+	...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)),
 ];
 
 /** A role addressed by name. An agent is not one: its role needs the recipe's latency class, so build it with `agentRole`. */
