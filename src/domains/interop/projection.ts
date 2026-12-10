@@ -232,6 +232,7 @@ export function projectSkill(input: {
 	const actualName = name || input.fallbackName;
 	const omittedFields: string[] = [];
 	// Never carry a foreign audit stamp or install record across the approval boundary.
+	delete skill.metadata.pancode;
 	const declared = skill.metadata.metadata;
 	const metadata: Record<string, unknown> = { "pancode-audit": "unknown" };
 	if (declared !== null && typeof declared === "object" && !Array.isArray(declared)) {

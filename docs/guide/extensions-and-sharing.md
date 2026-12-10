@@ -402,13 +402,13 @@ Recognized frontmatter fields follow the [Agent Skills specification](https://ag
 
 - `name`, `description`: core identity.
 - `allowed-tools`: one space- or comma-separated string; a YAML list, which Claude Code skills may carry, reads the same. Tool names are matched case-insensitively against PanCode's tools, and a full MCP or extension capability name (`mcp_<id>__<tool>`, `extension_<id>__<tool>`) is kept as written, so a skill can confine itself to the server tools its workflow calls. Any other name PanCode does not have is a warning, and an `allowed-tools` list naming no PanCode tool narrows nothing. Loading narrows the tool surface and never grants a tool the host would refuse; the `finish` and `limitation` receipts stay available unless `metadata.pancode-disallowed-tools` names them. Spell the names in PanCode's lowercase form (`read`, `grep`): Claude Code reads `allowed-tools` as a pre-approval grant, so a capitalized `Bash` in a skill that another host loads would auto-approve that tool there. Curated hub skills are checked for the lowercase spelling.
-- `metadata.pancode-disallowed-tools`: tool names, in the same form, denied while the skill is loaded.
+- `metadata.pancode-disallowed-tools`: space- or comma-separated tool names denied while the skill is loaded.
 - `metadata.pancode-disable-model-invocation: "true"`: hides the skill from the model-visible catalog while keeping it loadable by `/skill <name>`. A top-level `disable-model-invocation: true`, the field Claude Code and Copilot CLI read, does the same.
 - `metadata.pancode-requires`: space-separated `skill:<name>` dependencies. A name that resolves to no loaded skill is a warning.
 - `metadata.pancode-triggers`: phrases separated by `;` that the ranked skills reminder and the hub search match the operator's words against, ignoring case, accents and a Greek final sigma.
 - `metadata.pancode-verified-at`: a `YYYY-MM-DD` date for a skill whose facts expire; `hub validate` warns once it is 180 days old, and a load tells the model its age.
 - `metadata.pancode-source-url`, `pancode-registry-id`, `pancode-registry-url`, `pancode-installed-at`, `pancode-updated-at`, `pancode-installed-hash`, `pancode-audit` (`pass`, `warn`, `fail`, `unknown`), `pancode-installed-by`: captured as install provenance when present.
-- `license`, `compatibility` and the rest of `metadata`: surfaced when the skill loads through `context`. Other top-level keys are ignored.
+- `metadata`: a string-to-string map; PanCode's keys live here, and the map is surfaced when the skill loads through `context`. `license` and `compatibility` follow the Agent Skills specification; other top-level keys are ignored.
 
 A skill has no version of its own: a package's version lives in its `plugin.json`.
 

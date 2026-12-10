@@ -83,9 +83,13 @@ export function buildRegistryRow(
 	if (!result.contentDigest) throw new Error(`${root}: missing content digest`);
 	const skillFile = path.join(root, "SKILL.md");
 	const frontmatter = existsSync(skillFile)
-		? /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(skillFile, "utf8"))?.[1]
+		? /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(readFileSync(skillFile, "utf8"))?.[1]
 		: undefined;
-	const triggers = frontmatter ? skillTriggers(skillMetadata(parse(frontmatter) as Record<string, unknown>)) : [];
+	const parsedFrontmatter: unknown = frontmatter ? parse(frontmatter) : null;
+	const triggers =
+		parsedFrontmatter !== null && typeof parsedFrontmatter === "object" && !Array.isArray(parsedFrontmatter)
+			? skillTriggers(skillMetadata(parsedFrontmatter as Record<string, unknown>))
+			: [];
 	// Hints are the validator's actual parsed runtime names, never component
 	// ids or display titles. Ancillary scripts/resources stay manifest metadata.
 	const provides: HubProvidedResource[] = result.validation.resources

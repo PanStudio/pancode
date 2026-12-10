@@ -67,8 +67,8 @@ function routedSkills(description: string): string[] {
 	return [...names];
 }
 
-/** Frontmatter fields outside the Agent Skills specification, which skills-ref and stricter agents refuse. */
-function nonSpecFields(filePath: string): string[] {
+/** Frontmatter shape issues outside the Agent Skills specification, which skills-ref and stricter agents refuse. */
+function frontmatterSpecWarnings(filePath: string): string[] {
 	let raw: string;
 	try {
 		raw = readFileSync(filePath, "utf8");
@@ -77,7 +77,25 @@ function nonSpecFields(filePath: string): string[] {
 		return [];
 	}
 	const split = splitYamlFrontmatter(raw);
-	return split.ok ? Object.keys(split.frontmatter).filter((key) => !AGENT_SKILL_FIELDS.has(key)) : [];
+	if (!split.ok) return [];
+	const warnings: string[] = [];
+	const extra = Object.keys(split.frontmatter).filter((key) => !AGENT_SKILL_FIELDS.has(key));
+	if (extra.length > 0)
+		warnings.push(
+			`frontmatter ${extra.join(", ")} ${extra.length === 1 ? "is not an Agent Skills field" : "are not Agent Skills fields"}; PanCode reads its own fields only under metadata, as pancode-<field> strings`,
+		);
+	const rawMetadata = split.frontmatter.metadata;
+	if (rawMetadata !== undefined) {
+		if (rawMetadata === null || typeof rawMetadata !== "object" || Array.isArray(rawMetadata)) {
+			warnings.push("frontmatter metadata must be a mapping of string keys to string values");
+		} else {
+			for (const [key, value] of Object.entries(rawMetadata as Record<string, unknown>)) {
+				if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean")
+					warnings.push(`metadata.${key} must be a string (lists and nested mappings are ignored by Agent Skills metadata)`);
+			}
+		}
+	}
+	return warnings;
 }
 
 type SkillVerification =
@@ -142,12 +160,7 @@ export function skillAuthoringDiagnostics(
 				`pancode-verified-at ${verification.date} is ${verification.ageDays} days old; recheck the skill's facts against a live source and update the date`,
 			);
 	}
-	const extra = nonSpecFields(skill.filePath);
-	if (extra.length > 0)
-		push(
-			"warning",
-			`frontmatter ${extra.join(", ")} ${extra.length === 1 ? "is not an Agent Skills field" : "are not Agent Skills fields"}; PanCode reads its own fields only under metadata, as pancode-<field> strings`,
-		);
+	for (const message of frontmatterSpecWarnings(skill.filePath)) push("warning", message);
 	for (const key of Object.keys(skill.metadata))
 		if (key.startsWith("pancode-") && !PANCODE_SKILL_METADATA_KEYS.has(key))
 			push("warning", `metadata key ${key} is not one PanCode reads, so it does nothing; check its spelling`);

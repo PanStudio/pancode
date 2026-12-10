@@ -108,17 +108,25 @@ function skillProblems(file: string, warnings: string[]): string[] {
 	const compatibility = fields.get("compatibility");
 	if (
 		fields.has("compatibility") &&
-		(!stringScalar(compatibility) || compatibility.value.length === 0 || compatibility.value.length > 500)
+		(!stringScalar(compatibility) || compatibility.value.trim().length === 0 || compatibility.value.length > 500)
 	)
 		problems.push("compatibility must be a string of 1 to 500 characters");
-	if (fields.has("allowed-tools") && !stringScalar(fields.get("allowed-tools")))
+	const allowedTools = fields.get("allowed-tools");
+	if (
+		fields.has("allowed-tools") &&
+		(!stringScalar(allowedTools) || allowedTools.value.trim().length === 0 || allowedTools.value.includes(","))
+	)
 		problems.push("allowed-tools must be one space-separated string");
 	const metadata = fields.get("metadata");
 	if (fields.has("metadata")) {
 		if (!isMap(metadata)) problems.push("metadata must be a mapping of string keys to string values");
 		else
 			for (const pair of metadata.items) {
-				const key = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
+				if (!stringScalar(pair.key) || pair.key.value.trim().length === 0) {
+					problems.push("metadata keys must be non-empty strings");
+					continue;
+				}
+				const key = pair.key.value;
 				// Quoted, so every YAML parser reads a string: a plain yes, 1.0 or 2026-12-09 is another type in some.
 				if (!quotedString(pair.value)) problems.push(`metadata ${key} must be a quoted string`);
 				if (key.startsWith("pancode-") && !PANCODE_SKILL_METADATA_KEYS.has(key))

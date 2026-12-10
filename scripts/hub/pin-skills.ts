@@ -109,7 +109,7 @@ function toolSurfaceErrors(skillPath: string, fm: Record<string, unknown>, metad
 	];
 	for (const [key, value] of surfaces) {
 		if (value === undefined) continue;
-		if (typeof value !== "string") {
+		if (typeof value !== "string" || value.includes(",")) {
 			errors.push(`${skillPath}: ${key} must be one space-separated string`);
 			continue;
 		}
