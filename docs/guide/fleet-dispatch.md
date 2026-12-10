@@ -29,7 +29,7 @@ returns a result with a sealed run record. No fleet setup is needed.
    conversation; `pancode fleet status` and `fleet view <runId>` show it
    from another terminal.
 
-Workers use `fleet.default`, the Workers area of `/settings`; each runs in its
+Workers resolve their model and placement from `routes` (`/routes` or `pancode routes`); each runs in its
 own sandbox ([Workers at each level](../architecture/safety-model.md#workers-at-each-level)).
 To run them on another machine, see [Host setup](#host-setup).
 
@@ -39,7 +39,7 @@ To run them on another machine, see [Host setup](#host-setup).
 | --- | --- |
 | Add machines to the fleet | [Host setup](#host-setup), then [Doctor preflight](#doctor-preflight) |
 | Understand how work is placed and admitted | [Placement and process-safe admission](#placement-and-process-safe-admission) |
-| Choose which connection and model a worker uses | [Worker routing](#worker-routing-presets-slots-and-per-call-pins) |
+| Choose which connection and model a worker uses | [Worker routing](#worker-routing-routes-and-per-call-pins) |
 | Choose a review, compete, or council shape | [Topologies](#topologies) |
 | Write or run a repo-owned playbook | [Shipped playbooks and playbook versions](#shipped-playbooks-and-playbook-versions), [Playbook authoring](#playbook-authoring) |
 | Know what happens when a route fails | [Failure semantics](#failure-semantics), [Assignments, attempts, and failover](#assignments-attempts-and-failover) |
@@ -180,98 +180,90 @@ workers retain it. Admission and the dispatch result name each withheld grant
 and its reason. See [MCP trust](configuration-reference.md#mcp-configuration-and-trust),
 `src/domains/dispatch/worker-mcp.ts` and `src/domains/safety/worker-permit.ts`.
 
-## Worker routing: presets, slots, and per-call pins
+## Worker routing: routes and per-call pins
 
-A preset is a named template that maps role slots to routes; `presets.use` names
-the active one, and `--preset <name>` or `/preset <name>` switches it for one
-launch or one session ([routes.ts](../../src/core/routes.ts),
-[Presets](configuration-and-connections.md#presets)). The worker slots are
-`architect`, `critical`, `workers`, `harness` and `vision`. Every built-in agent
-dispatches on one of them: `oracle` and `debugger` on `critical`; `scout`,
-`provenance`, `researcher`, `world-knowledge`, `context-bootstrap` and
-`wiki-repair` on `harness`; `architect` on `architect`; every other agent, an
-authored recipe included, on `workers`. A preset's `agents` map moves an agent
-to another slot.
+Worker models and placement resolve through the same layered `routes` and
+`routeSets` table as the rest of PanCode ([routes.ts](../../src/core/routes.ts),
+[Routes](configuration-and-connections.md#routes)). Every agent recipe has an id
+and a `latencyClass` (`fast`, `balanced` or `deep`).
 
-A worker's connection, model and thinking level resolve in this order
-([connection-resolution.ts](../../src/domains/dispatch/connection-resolution.ts), `resolveDispatchConnection`):
+For a dispatched agent, [`resolveDispatchConnection`](../../src/domains/dispatch/connection-resolution.ts)
+walks the scopes narrowest first (`call`, `session`, `thread`, `project.local`,
+`project`, `user`, `default`), checking keys most specific first inside each
+scope:
 
-1. The call's `connection`. This is the `connection` field of the dispatch tool and the
-   `--connection` flag of `/run` and `pancode run`.
-2. A slot the call names: `--slot <slot>` on `/run` and `pancode run --agent`, or a
-   playbook step's `slot`, routed by the active preset. A slot the active preset
-   leaves unset, or a name that is not a slot, is refused as a route admission
-   refusal (`pancode run` exits 2) rather than run on a connection nobody chose.
-3. The agent's slot in the active preset (its `agents` pin, else the built-in
-   slot above). When the preset leaves that slot unset, or no preset is active,
-   routing goes on to the next step.
-4. When the call lists `requiredCapabilities` (`--require`) or a runtime
-   (`--agent-runtime` on `pancode run`, `--runtime` on `/run`), the first of
-   `fleet.default` and then the active preset's worker slots whose connection supports them.
-5. `fleet.default`, which takes the active preset's `workers` slot when the preset sets one.
-6. When the selected route is unusable, the best available dispatch connection, with
-   a warning that names why the first choice failed. An unusable `connection` from
-   step 1 fails the call instead.
+1. `<agentId>` (for example `coder`, `reviewer`, `scout`)
+2. `agents.<latencyClass>` (`agents.fast`, `agents.balanced`, or `agents.deep`)
+3. `agents`
 
-The call's `model` replaces the selected route's model, and `thinking_level`
-replaces its thinking level. Without them the model comes from the selected
-slot, then from `fleet.default` when it names the same connection, then from the
-connection's `defaultModel`.
+Call-scope overrides sit at the top of that stack: the `dispatch` tool's `route`
+and `host` fields (batch-level or per-task), `/run --route <target>... --host <id>...`,
+`pancode run --route <role=target> --routes <set>`, or a playbook step's `route`.
+Within any scope, a direct entry in `routes` beats that scope's `routes.use`
+route set. Targets that cannot serve the role here (missing connection,
+unavailable health, mismatched `--runtime`, or missing `--require` capabilities)
+are skipped with a recorded reason so the next target in the chain or wider scope
+runs; when a call-scope pin itself is unusable, admission fails loudly with the
+reason. Placement (`host`) resolves independently via the first entry in scope
+and key order that names `host`.
 
 ```yaml
-presets:
-  use: local                     # the active preset; null uses fleet.default and the chat settings
+routes:
+  use: local                     # active route set at this scope
+  agents: local-qwen/qwen4-35b-a3b:off
+  agents.deep:
+    to: [big-box/qwen3.8-27b:high, local-qwen/qwen4-35b-a3b]
+    order: measured
+  coder:
+    to: local-qwen/qwen4-35b-a3b
+    host: [gpu-01, local]
+
+routeSets:
   local:
-    chat: local-qwen/qwen3-coder
-    workers: local-qwen/qwen3-coder:off
-    critical: big-box/qwen3-coder-next:high
-    harness: local-qwen/qwen3-coder
-    agents:                      # agent id to slot
-      verifier: critical
+    main: local-qwen/qwen4-35b-a3b
+    side: local-qwen/qwen4-35b-a3b
+    agents: local-qwen/qwen4-35b-a3b
+
 fleet:
-  default:                       # route used when no slot applies
-    connection: local-qwen
-    model: qwen3-coder
-    thinkingLevel: off
   rosters:                       # council rosters, 2 to 5 members each
     default:
       members:
-        - {label: fast, connection: local-qwen}
-        - {label: deep, connection: big-box, model: qwen3-coder-next, thinkingLevel: high, color: accent}
+        - {label: fast, route: local-qwen}
+        - {label: deep, route: "big-box/qwen3.8-27b:high", color: accent}
 ```
 
-A slot holds `connection/model[:thinking]`; a slot naming a connection that is not
-configured is a settings error that stops startup until fixed, and `pancode agents
-validate` reports it. A roster member needs a unique `label` matching `[a-z][a-z0-9_-]{0,31}` and an
-existing `connection`. `model`, `thinkingLevel` and `color` are optional, and `color`
-is a theme color name or a six-digit hex value. A roster that fails validation is
-dropped as a whole. A member's optional `agent` must name a loaded recipe; a
-council refuses an unknown one, and `pancode agents validate` reports it. An ACP
-delegation agent runs its own route; a dispatch
-to one that names a slot or an agent runtime is refused rather than dropped.
+A route target is `connection[/model][:thinking]`, `acp:<peerId>`, `main`, or
+`off`; naming an unconfigured connection or unknown external agent is a settings
+error that stops startup until fixed, and `pancode agents validate` reports it
+too. A roster member needs a unique `label` matching `[a-z][a-z0-9_-]{0,31}` and
+a valid `route` (a target string or list of targets). `color` is optional (a
+theme color name or six-digit hex value), and an optional `agent` must name a
+loaded recipe; a council refuses an unknown one, and `pancode agents validate`
+reports it. An ACP delegation agent runs its own route; routing an agent to an
+Antigravity connection or `acp:<peerId>` runs it on that peer, while passing
+`--runtime` on an ACP delegation is refused rather than dropped.
 [configuration-and-connections.md](configuration-and-connections.md) owns the
 settings layers.
 
-Saved fleet routing is operator-owned. `presets`, `fleet.default`,
-`fleet.rosters` and `fleet.adaptiveRouting` live in the
-user settings or in a project layer. The project files `.pancode/settings.yaml`
-and `.pancode/settings.local.yaml` apply only while the project `settings`
-surface is trusted (`pancode config trust settings`); an untrusted or changed
-surface is ignored with a notice. A project save from `/settings` writes
-`.pancode/settings.local.yaml` and needs that trust; rosters are edited there as a raw
-collection (Advanced, Raw collections), and the active preset has a guided row (Models, Presets). An agent write to either file asks the operator
-at every autonomy level. `configure_pancode` supports `presets` (the whole map, or one
-`presets.<name>.<slot>`), `fleet.default` and `fleet.rosters` and asks before saving
-those routes; headless and at `yolo` it only proposes them. It does not accept
-`fleet.adaptiveRouting` ([routing-settings.ts](../../src/domains/safety/routing-settings.ts)).
+Saved fleet routing is operator-owned. `routes`, `routeSets` and `fleet.rosters`
+live in user settings or in a project layer. The project files
+`.pancode/settings.yaml` and `.pancode/settings.local.yaml` apply only while the
+project `settings` surface is trusted (`pancode config trust settings`); an
+untrusted or changed surface is ignored with a notice. Use `/routes` in the TUI
+or `pancode routes set|clear|use|plan --apply --scope user|project|local` from
+the CLI; rosters are edited as a raw collection (Settings → Advanced → Raw
+collections) or in `settings.yaml`. `configure_pancode` accepts `routes`,
+`routes.*`, `routeSets` and `fleet.rosters` across `session`, `thread`,
+`project` and `user` scopes, asking the operator on an approval card at every
+autonomy level for persistent saves, `thread` routes, and `session` `main`,
+`side`, `judge` or `use` routes; headless and read-only runs only preview them
+([routing-settings.ts](../../src/domains/safety/routing-settings.ts)).
 
-A one-off connection or model is never a settings edit. The coordinator pins it with
-the compact dispatch schema's `connection` and `model` fields, and may add `host`
-([dispatch-schema.ts](../../src/tools/dispatch-schema.ts)); the rule is prompt guidance in
-[coordinator.md](../../src/domains/prompts/fragments/operating/coordinator.md), and the confirmation rails above are what enforce
-the settings side. Any connection, model or host pin makes the call's routing posture
-`manual` and its failover `none` (see
-[Assignments, attempts, and failover](#assignments-attempts-and-failover)).
+A one-off route is never a settings edit. The coordinator passes `route` (and
+optional `host`) on the compact dispatch schema
+([dispatch-schema.ts](../../src/tools/dispatch-schema.ts)); the rule is prompt
+guidance in [coordinator.md](../../src/domains/prompts/fragments/operating/coordinator.md),
+and the confirmation rails above enforce the settings side.
 
 ## Host setup
 
@@ -360,7 +352,7 @@ checkout) before confirmation, then records readiness. Tests record project
 readiness. The screen manages hosts
 saved in the global settings only. Removal affects saved configuration and leaves
 remote files in place. `pancode fleet hosts remove host-a` does the same;
-a standing `fleet.defaultHost` preference that names the host must be cleared first.
+any `routes` entry pinning `host: host-a` should be cleared or updated too.
 
 The [machine switcher](gui.md#switching-machines) uses the SSH host list of the machine where the browser connected. Opening a host shows that host's projects and sessions; it does not dispatch a worker or require that host to have your current project. A host can open normally while a worker check reports a missing or behind checkout. If all you need is a browser link to the server, [no SSH registration is needed](gui.md#from-another-machine).
 
@@ -650,9 +642,7 @@ Connection facts stay separate: network reachability, access to a supported mode
 listing, presence of the configured model and runtime support. Listing success
 proves access to that listing only; it does not prove a chat request, a resident
 model or general runtime compatibility. Unsupported probes retain **unknown**.
-Only the connection pinned to the host is probed with credentials: the `fleet.default`
-connection (the active preset's `workers` slot when it sets one) when
-`fleet.defaultHost` names it. Other connections get an anonymous probe, which records
+Only connections pinned to the host in `routes` are probed with credentials. Other connections get an anonymous probe, which records
 listing access as `true` on a 2xx answer, `false` on 401 or 403, and **unknown**
 otherwise. Credentials travel through stdin for probes and are not stored in
 observation facts. Diagnostics read stored keys without refreshing OAuth. Resource
@@ -668,10 +658,11 @@ expired recorded check are distinct facts.
 
 Placement and admission are separate, deterministic authorities:
 
-1. Placement honors an explicit request host, then the
-   session choice, then `fleet.defaultHost`, then local. Unknown, offline,
-   stale-preflight or incompatible choices fail closed; they never silently
-   fall back. Existing approved route envelopes remain authoritative.
+1. Placement honors an explicit request `host`, then the session choice, then
+   the first `host` entry resolved from `routes` (`<agentId>`, `agents.<class>`,
+   `agents`), then `local`. Unknown, offline, stale-preflight or incompatible
+   choices fail closed; they never silently fall back. Existing approved route
+   envelopes remain authoritative.
 2. Registration alone never moves unpinned work. When a verified host suits
    substantial authorized work and no preference or pin exists, PanCode asks once
    with `ask_user`, offering local and suitable exact host ids with reasons.
@@ -718,12 +709,12 @@ Delegated peers are listed separately; their presence does not verify SSH
 hardware or project access. Inference routing remains a separate choice
 ([fleet-inventory.ts](../../src/domains/dispatch/fleet-inventory.ts)).
 
-Set a standing preference through **Settings → Workers → Standing worker host
-preference** (`/settings workers`), or set `fleet.defaultHost` to `local` or a
-configured host id. Leave it `null` to permit a once-per-session question when
-useful. A preset slot routes a model and never a host. The compact dispatch
-surface accepts `host` on a singular request or an individual task. The placement
-question does not replace the dispatch plan approval.
+Set a standing host preference per agent or for all agents in `routes` with
+`pancode routes set agents --host <hostId>` (or `{ to: ..., host: ... }` in
+`settings.yaml`). Leave `host` unset to permit a once-per-session question when
+useful. The compact dispatch surface accepts `host` (a host id or fallback list)
+on a singular request or an individual task. The placement question does not
+replace the dispatch plan approval.
 
 ### Worker limits and `fleet.concurrency: auto`
 
@@ -916,10 +907,10 @@ task worktree (`worktree: true`) or run host verification checks (`intent.verifi
 | Sequential | `mode: "sequential"` | One at a time in request order. A timeout or abort stops the remaining tasks and reports `stopped after N/M task(s)`. |
 | Pipeline | `mode: "pipeline"` | Each step receives the previous step's output as data. The chain halts at the first failed step, or at a step whose conforming report records `quality=fail`, and reports how many later steps were skipped. |
 | Detached | `detach: true` | Parallel mode only. Return logical assignment ids and a batch id immediately; collect later. |
-| Review gate | `review: true` or `review: {reviewer?, max_cycles?, host?, connection?, model?}` | Builder, read-only reviewer verdict, bounded revise loop. The reviewer defaults to the builtin `reviewer`. |
+| Review gate | `review: true` or `review: {reviewer?, max_cycles?, host?, route?}` | Builder, read-only reviewer verdict, bounded revise loop. The reviewer defaults to the builtin `reviewer`. |
 | Compete | `mode: "compete", candidates: 2..4` | N candidates in scratch worktrees, read-only judge, winner applied or preserved. |
 | Council | `mode: "council", roster: "design"` | Two to five read-only members answer the same task, with optional vote or judge synthesis. An operator starts one with `/council [--roster <name>] [--rounds <n>] [--synthesis judge\|vote\|none] [--agent <id>] [--deadline <N\|Ns\|Nm>] <task>`; without `--roster` the roster named `default` is used. |
-| Agent automation | `agent: "auto"` or no `agent` | Classifies the task into a row of the [job table](#job-table-and-the-reviewer-recipe) and runs that row's recipe. That baseline is the agent that runs; the router's alternative stays shadow-only unless `fleet.adaptiveRouting.agentRoles` activates the pair. |
+| Job routing | `agent: "auto"` or no `agent` | Classifies the task into a row of the [job table](#job-table-and-the-reviewer-recipe) and runs that row's recipe (overridable per job via `routes.task.<job>`). |
 | Scout split | `from_scout: {run_id, run_digest}` | Second call of the Scout continuation. A terminal Scout run either settles with findings or proposes at most four typed subtasks; this call compiles the proposal into one approval-gated dependency plan. Pass no other argument. |
 
 Native workers of one batch that share a prompt prefix do not all start at once. The
@@ -1881,7 +1872,7 @@ explicit `null`. Other versions and missing fields are rejected.
 
 #### Route and cost on the plan card
 
-Each task on the plan card carries a `route:` line naming the setting that chose its route: `fleet default`, `preset slot <slot> named in the call`, `preset slot <slot>`, `fleet connection matching the required capabilities`, `connection named in the call`, or `best-available connection; <selection> unavailable (<reason>)`. The TUI approval card shows it as one `route` row when every task shares it and otherwise as `route <n>` rows below the plan. Except for a connection named in the call, the row adds `workers follow fleet routing, not the session's /model (set it in /settings)`. The card's cost row says whether the plan counts against this session's cost limit. A plan whose every route is unpriced has no cost row, because the session cost limit never holds an unpriced route.
+Each task on the plan card carries a `route:` line showing the first `explainRoute` line from `resolveRoute`: `<role> -> <target> [<scope>: <key>]` (including `in set <name>` when supplied by a route set). The TUI approval card shows it as one `route` row when every task shares it and otherwise as `route <n>` rows below the plan. Except for a call-scope route, the row notes that workers follow `routes` rather than the session's `/model` (configure with `/routes` or `pancode routes`). The card's cost row says whether the plan counts against this session's cost limit. A plan whose every route is unpriced has no cost row, because the session cost limit never holds an unpriced route.
 
 #### Limits on the plan card
 
@@ -1908,21 +1899,21 @@ A playbook is a Markdown file. Its YAML front matter holds these keys. Its body 
 | `onFailure` | `stop` cancels the remaining steps after a failure; `continue` lets independent steps finish. |
 | `writers` | Optional. The literal `1` serializes write steps (see [Single-writer token](#single-writer-token)). |
 
-This build reads one playbook schema version, `5`. A playbook may hold agent steps, deterministic code steps, bounded check/repair loops, commit steps with `commitFrom` message sources, the agent step's `expect: red` ([Test-first steps](#test-first-steps)), plan and gate steps, per-step connection or slot defaults, and the optional single-writer declaration. Declared write boundaries (`writes`) are opt-in per playbook ([Per-step write boundaries](#per-step-write-boundaries)).
+This build reads one playbook schema version, `5`. A playbook may hold agent steps, deterministic code steps, bounded check/repair loops, commit steps with `commitFrom` message sources, the agent step's `expect: red` ([Test-first steps](#test-first-steps)), plan and gate steps, per-step `route` defaults, and the optional single-writer declaration. Declared write boundaries (`writes`) are opt-in per playbook ([Per-step write boundaries](#per-step-write-boundaries)).
 
 #### Test-first steps
 
 An agent step may declare `expect: red`: it writes a test that must fail, and a later step turns it green. The step is refused on a `readonly` scope and when no later step depends on it. The compiled plan carries the field, and the step's task gains a test-first directive telling the worker to write the test, run it last through the verify tool or the repository's test command, and stop before making it pass ([fleet-node-prompt.ts](../../src/domains/dispatch/fleet-node-prompt.ts)). The step's grade accepts a `compromised` assurance only when the host observed a check fail on the final tree; a failure the worker only claims does not count ([attempt-verify.ts](../../src/domains/dispatch/attempt-verify.ts)). When no failure was observed, the fleet run fails the step as `expected_red_not_observed` ([fleet-gate.ts](../../src/domains/dispatch/fleet-gate.ts)). The builtin `tdd` playbook runs a test-first step, then a build step, then a bounded suite loop. `pancode playbook graph` marks the step `expect=red`, and its `--json` step carries `expect: "red"`.
 
-#### Plan, gate, and per-step connection
+#### Plan, gate, and per-step route
 
-An agent step, including an agent loop check or repair, may declare either `connection: <connectionId>` or `slot: <preset slot>`. It may never declare both. Playbook preflight resolves these values through the same worker routing used by `/run --connection` and `/run --slot`. An unknown value refuses before approval and names the connection or slot.
+An agent step, including an agent loop check or repair, may declare `route` (a target string `connection[/model][:thinking]`, `acp:<peerId>`, or a list of targets). Playbook preflight validates and resolves `route` through the same layered route table used by `/run --route`. An invalid or unknown target refuses before approval and names the step.
 
 A `kind: gate` step asks its validator agent to write exactly one repository-relative `path`. The playbook derives the step's write boundary from that path, so a separate `writes` property is refused, and a playbook with a gate step declares write boundaries. Its `run` property names a command whose argv contains one whole-token `{{path}}` placeholder. After the agent writes the executable acceptance check, the coordinator runs it without a shell against the otherwise untouched tree. A red result admits the gate. A green result refuses the run as `gate_not_discriminating`. The fleet ledger records `gatePathHash`, the SHA-256 of the gate file's content. A loop may use `check: {kind: gate, gate: <stepId>}`. Only the bounded output lines beginning with `FAIL` cross that failed check edge into the repair agent.
 
-A `kind: plan` step defaults to the builtin `architect`. It declares `roster` (1 to 16 agents), `maxTasks` from 1 through 16, an optional `proposals: true`, its own scope and write boundary, and an optional connection or slot default. The architect returns a `delegation-plan` object whose tasks contain `id`, `agent`, `description`, `depends_on`, `writes`, and an optional `mode` of `sequential` or `parallel`. The coordinator admits only roster agents, unique and acyclic task ids, resolvable dependencies, at most the declared task count, and task writes contained by the plan step boundary. Successful tasks carry lineage to the plan step and inherit its connection or slot. A playbook with `writers: 1` serializes write tasks through the existing single-writer token.
+A `kind: plan` step defaults to the builtin `architect`. It declares `roster` (1 to 16 agents), `maxTasks` from 1 through 16, an optional `proposals: true`, its own scope and write boundary, and an optional `route` default. The architect returns a `delegation-plan` object whose tasks contain `id`, `agent`, `description`, `depends_on`, `writes`, and an optional `mode` of `sequential` or `parallel`. The coordinator admits only roster agents, unique and acyclic task ids, resolvable dependencies, at most the declared task count, and task writes contained by the plan step boundary. Successful tasks carry lineage to the plan step and inherit its `route`. A playbook with `writers: 1` serializes write tasks through the existing single-writer token.
 
-When `proposals: true`, every roster member first runs with a read-only dispatch restriction against the same task. Their answers reach the architect as labelled, bounded briefing data. Proposal runs are reserved with the rest of the plan and run in parallel, up to the lower of the playbook's `maxWorkers` and the configured worker capacity. Proposal agents do not choose connections for generated work. The plan step's playbook default remains authoritative for every admitted task. A plan step is never replayed by `--resume`, because the tasks it generates splice into the plan at run time.
+When `proposals: true`, every roster member first runs with a read-only dispatch restriction against the same task. Their answers reach the architect as labelled, bounded briefing data. Proposal runs are reserved with the rest of the plan and run in parallel, up to the lower of the playbook's `maxWorkers` and the configured worker capacity. Proposal agents do not choose routes for generated work. The plan step's playbook default remains authoritative for every admitted task. A plan step is never replayed by `--resume`, because the tasks it generates splice into the plan at run time.
 
 ### Playbook authoring
 
@@ -1930,10 +1921,10 @@ When `proposals: true`, every roster member first runs with a read-only dispatch
 
 - `pancode playbook list [--json]` lists every playbook with its source, a state of `valid`, `setup` or `invalid`, and the rendered steps. `--json` prints the same listing as JSON. `setup` means the playbook needs registry commands this repository has not declared, and the line carries the remedy.
 - `pancode playbook new <name> --from <builtin> [--json]` copies one of the builtin playbooks (such as `build-review`, `build-test`, `sdlc`, `seat-stretch` or `tdd`) into `.pancode/playbooks/<name>.md`. The command requires a safe file stem (lowercase letters, digits, `.`, `_` and `-`, starting and ending with a letter or digit) and refuses to replace an existing playbook.
-- `pancode playbook validate <name> [--var key=value ...] [--json]` parses the playbook, validates its graph and command bindings, resolves every agent, connection and slot, compiles the execution plan, and checks the declared write boundaries against `.gitignore`. It prints one line per check (`parse`, `graph`, `commands`, `agents`, `plan`), exits 2 with the diagnostics when the playbook is invalid, and creates no state directory, ledger row, reservation, worker, or run record. `--json` emits `{valid, playbook, checks, planHash}` or `{valid: false, playbook, diagnostics}`.
-- `pancode playbook graph <name> [--var key=value ...] [--json]` renders the compiled waves with each step kind, agent or command, connection or slot, scope, and write boundary. Gate and plan steps show their path, command, roster and task limit. Bounded loops also show their check and repair nodes beneath the loop identifier. `--json` emits `{playbook, planHash, waves, loops}`, plus `isolation: "worktree"` for a playbook whose steps all run in one task worktree.
+- `pancode playbook validate <name> [--var key=value ...] [--json]` parses the playbook, validates its graph and command bindings, resolves every agent and route, compiles the execution plan, and checks the declared write boundaries against `.gitignore`. It prints one line per check (`parse`, `graph`, `commands`, `agents`, `plan`), exits 2 with the diagnostics when the playbook is invalid, and creates no state directory, ledger row, reservation, worker, or run record. `--json` emits `{valid, playbook, checks, planHash}` or `{valid: false, playbook, diagnostics}`.
+- `pancode playbook graph <name> [--var key=value ...] [--json]` renders the compiled waves with each step kind, agent or command, route, scope, and write boundary. Gate and plan steps show their path, command, roster and task limit. Bounded loops also show their check and repair nodes beneath the loop identifier. `--json` emits `{playbook, planHash, waves, loops}`, plus `isolation: "worktree"` for a playbook whose steps all run in one task worktree.
 - `pancode playbook commands init [--json]` discovers declared package scripts, just recipes, Makefile targets, and supported `pyproject.toml` script and tool entries. It writes a fully commented `.pancode/playbooks/commands.yaml` draft. Uncommenting an entry confirms its exact argument vector, and an existing registry is never replaced.
-- `pancode fleet run <name> [task] [--var key=value ...] [--resume <runId>] [--output-format text|json|stream-json] [--cwd <dir>] [--timeout <duration>] [--max-cost-usd <usd>] [--detach]` runs a playbook ([fleet.ts](../../src/cli/fleet.ts)). One positional argument after the name fills the playbook's `{{task}}`; quote a task with spaces, since a second positional is refused. Giving the task both ways (`--var task=...` too) is a usage error, and so is a task for a playbook whose prompt has no `{{task}}`. Preflight resolves every agent, connection and slot, requires each step scope to fit inside the orchestrator scope, checks that the session budget is open and can hold `budgetUsd` (a session ceiling of `0` is always open and holds any `budgetUsd`), binds routes, and checks the write boundaries; a preflight failure exits 2 before anything dispatches. The run prints `fleet <name>: root=fleet-<hex> plan=<hash> steps=<n> loops=<m>` on stderr, one line per settled step on stdout, and a summary on stdout with each loop's terminal reason, staleness re-runs, steps that need an operator decision, and write-boundary violations. Exit code 0 means every required step succeeded, no step was skipped, and every loop resolved; any other finished run exits 1, and an error thrown by the scheduler exits 2 like a preflight failure. `fleet view <fleetRootId>` lists the steps and the run id of each.
+- `pancode fleet run <name> [task] [--var key=value ...] [--resume <runId>] [--output-format text|json|stream-json] [--cwd <dir>] [--timeout <duration>] [--max-cost-usd <usd>] [--detach]` runs a playbook ([fleet.ts](../../src/cli/fleet.ts)). One positional argument after the name fills the playbook's `{{task}}`; quote a task with spaces, since a second positional is refused. Giving the task both ways (`--var task=...` too) is a usage error, and so is a task for a playbook whose prompt has no `{{task}}`. Preflight resolves every agent and route, requires each step scope to fit inside the orchestrator scope, checks that the session budget is open and can hold `budgetUsd` (a session ceiling of `0` is always open and holds any `budgetUsd`), binds routes, and checks the write boundaries; a preflight failure exits 2 before anything dispatches. The run prints `fleet <name>: root=fleet-<hex> plan=<hash> steps=<n> loops=<m>` on stderr, one line per settled step on stdout, and a summary on stdout with each loop's terminal reason, staleness re-runs, steps that need an operator decision, and write-boundary violations. Exit code 0 means every required step succeeded, no step was skipped, and every loop resolved; any other finished run exits 1, and an error thrown by the scheduler exits 2 like a preflight failure. `fleet view <fleetRootId>` lists the steps and the run id of each.
 
 `--output-format json` prints one `fleet_end` result document on stdout and nothing else there. `--output-format stream-json` prints one JSON line per event (`fleet_started`, `step_dispatched`, `step_settled`) and ends with the same `fleet_end` line. The document carries `schemaVersion: 1`, `rootId`, `playbook`, `planHash`, `exitCode`, `completion` (`state` of `completed`, `stopped` or `refused`, with a `stopReason`), `verdict` (an `aggregate` of `pass`, `partial` or `fail` and each step's outcome: `succeeded`, `failed`, `rejected` or `replayed`), `usage`, `cost`, typed `causes[]` and the `limits` in force; a run that kept a task worktree adds `worktree` (`path`, `branch`, `commit`, the `preview` command and the `land` command), absent when the run used no task worktree or changed nothing in it. A loop check step that ran and rejected the change reads `rejected`, not `succeeded`, and neither a `rejected` nor a `failed` step counts toward the summary's `steps (N of M succeeded)` line ([fleet-end-document.ts](../../src/domains/dispatch/fleet-end-document.ts)). The commit that keeps a worktree run's work is titled in the first builder's own words: of the builder steps (steps whose recipe returns a `mutation-report`), the first in plan order that ran supplies its `commitMessage`, else its summary, else its task, the same order a dispatched worktree builder's commit follows. When no builder step ran, the commit keeps the subject `fleet <playbook>` ([fleet-run.ts](../../src/domains/dispatch/fleet-run.ts)). `pancode schema fleet-result` prints its JSON Schema. With `--output-format`, a reader that closes stdout turns the exit code into 141 once the fleet has sealed, and the fleet is never canceled for that.
 
@@ -2116,57 +2107,28 @@ dependencies: []
 
 Run with `--var taskDir=.research/tasks/task-01`. A slot receives exactly one literal argument. Values must be nonempty, fit the slot's length limit, contain no NUL, and not start with `-`; fixed flags belong in the operator's registry. A whole-token `{{variable}}` binds before admission and participates in the plan hash. Missing variables, undeclared or excess slots, embedded placeholders, and flag-like values fail before execution. The code runner repeats slot validation for direct or in-memory plans. Spaces and shell metacharacters remain data without another expansion pass. Existing fixed commands accept no extra args.
 
-## Measured route selection and agent automation
+## Measured route ordering
 
-The joint resolver treats agent, connection, model, runtime, and host as one
-bounded tuple. Manual pins, the approved plan envelope, authority, audience,
-required tools and skills, result contract, response-schema support, locality,
-authentication, network policy, endpoint reachability, context, resource fit,
-capacity, budget, deadline, and cooldown are hard filters. Every enumerated
-tuple is estimated from conservative quality, reliability, completed cost and
-latency, queue wait, and cache affinity. Admissible tuples must clear the posture's
-quality and reliability floors, are ranked by a posture-weighted score, and are
-flagged when another tuple dominates them. The complete bounded candidate/rejection
-set is sealed; at most three fallbacks are projected.
-
-Shadow is the default and never changes the explicit route. Active route
-selection requires both the execution role and posture to be named, a call that sends
-`routing.failover: "approved"`, and an agent whose capability class is `read-only` or
-`verification`:
+An agent route in `routes` or `routeSets` defaults to `order: listed` (targets
+are tried in the order written). Setting `order: measured` on an agent role (or
+`agents`, `agents.fast`, `agents.balanced`, `agents.deep`) reorders the listed
+targets from sealed run history ([route-order.ts](../../src/domains/dispatch/route-order.ts)):
 
 ```yaml
-version: 2
-fleet:
-  adaptiveRouting:
-    roles: [explorer, seat, checker, reviewer, judge]
-    postures: [quality, balanced]
-    agentRoles: []
+routes:
+  reviewer:
+    to: [anthropic/claude-sonnet-5.5, openai/gpt-6-sol]
+    order: measured
 ```
 
-For every exact tuple, `evaluateRouteReadiness` requires consistent hard-
-constraint evaluation, no integrity failures, at least six role-specific
-quality labels, conservative quality and reliability floors (and the request's own
-`minimumQuality`), known cost, fresh host/endpoint/resource/capacity/settings facts, and
-a decision p95 of at most 10 ms. If no tuple is ready, active mode refuses the assignment. It never
-falls back to the fixed route, and manual or `failover: none` intent never
-drifts.
-
-`roles` takes `explorer`, `seat`, `checker`, `reviewer` and `judge`. `postures` takes
-`quality`, `balanced`, `latency` and `economy`; `manual` is exact by definition and is
-never an activated posture. `agentRoles` takes `{agentId, executionRole}` pairs, with
-`builder` also allowed as an execution role, and rejects `agentId: auto`. All three lists
-default to empty.
-
-`agent: "auto"` first filters recipe audience, authority and governance. Bounded task
-features affect cold priors only; one truthful role-quality label retires the task prior.
-Agent automation has its own readiness report per agent/spec/role and stays shadow
-unless the call's posture is activated, the call sends `routing.failover: "approved"`, and
-the operator names an exact agent/role pair in `agentRoles`. A read-only Scout can
-settle reconnaissance directly or return at most four typed subtasks. The
-coordinator validates ids, dependencies, expected result contracts, and
-requested authority and rejects embedded agents, routes, deadlines, costs, or
-other control fields. Escalation to workspace editing requires authenticated
-plan approval or existing yolo authority.
+`order: measured` is valid only on agent roles (non-agent roles reject it at
+validation). Every listed target stays in the chain; nothing is dropped. Targets
+with fewer than six quality-labeled outcomes keep their listed position so new
+targets still run and accrue history. Targets with at least six labeled outcomes
+fill the remaining positions: those clearing the quality (0.6) and reliability
+(0.6) floors rank first by balanced score (quality, cost and latency), followed
+by targets below a floor in their listed order, with ties broken stably by
+listed index. `pancode routes --why <role>` prints each target's ordering reason.
 
 ### Route history and settled labels
 
@@ -2182,7 +2144,7 @@ Independent quality evidence arrives late or never, so every entry also carries 
 | `failure` | The outcome is `failed` with neither of the above. |
 | An outcome | Any other run outcome, unchanged: `timed_out`, `stalled`, `canceled`, `denied_by_policy` or `spawn_failed`. |
 
-The label is computed from `run.settled` on every read, so every entry has one. The label is a lowercase token. `pancode fleet view <runId>` prints it on a `settled` line once the run's seal verifies ([Model, cost and settled label in `fleet view`](#model-cost-and-settled-label-in-fleet-view)). The run's `outcome`, `outcomeDetail` and `outcomeCode` in `run.settled` are the per-run source it is derived from. No `evidence` command prints it. Adaptive routing does not read `settled`: route estimates and readiness use `qualityLabel` and `reliability`, so the label cannot change a route choice. Routing on it needs a recorded decision first.
+The label is computed from `run.settled` on every read, so every entry has one. The label is a lowercase token. `pancode fleet view <runId>` prints it on a `settled` line once the run's seal verifies ([Model, cost and settled label in `fleet view`](#model-cost-and-settled-label-in-fleet-view)). The run's `outcome`, `outcomeDetail` and `outcomeCode` in `run.settled` are the per-run source it is derived from. No `evidence` command prints it. Measured ordering does not read `settled`: route estimates use `qualityLabel` and `reliability`, so the label cannot change a route choice. Routing on it needs a recorded decision first.
 
 ## Assignments, attempts, and failover
 
@@ -2533,10 +2495,9 @@ hard block.
 - `/fleet`, `Alt+2` (`Ctrl+G` then `2`), and `↓` on an empty composer open the in-process
   Agents hub (grouped by Needs input, Running, and Completed, with
   inline `Space` steering/prompting, and `Enter`/`→` [live stream takeover](#agents-panel-live-stream-and-takeover)). Settings → Workers (`/settings workers`) holds
-  the default worker, the standing placement preference, guided
-  SSH add and optional Tailscale discovery, and host rows with readiness and capacity.
-  Open an SSH row for evidence, timestamps, a recorded test, installation preview or
-  removal. The active preset is the **Presets** row in `/settings models`; a preset's slots and agent pins are edited in `settings.yaml` or through `configure_pancode`.
+  guided SSH add and optional Tailscale discovery, host rows with readiness and capacity,
+  limits and retries, run history and loops. Open an SSH row for evidence, timestamps, a recorded test, installation preview or
+  removal. Routes and route sets live in `/routes` (and **Settings → Models → Routes**) and are edited via `pancode routes`, `settings.yaml`, or `configure_pancode`.
 - `/fleet run <playbook> [--var k=v ...]` compiles the playbook's plan and opens
   the approval overlay before anything dispatches. The overlay lists the steps
   grouped by wave, as a table per wave from 100 columns and as fact blocks below that, and for each step its kind, its agent and resolved connection
