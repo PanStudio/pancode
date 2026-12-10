@@ -3,8 +3,8 @@
 import assert, { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough, Writable } from "node:stream";
@@ -59,12 +59,16 @@ import {
 	AcpReadoutsNotification,
 } from "../../src/acp/types-readouts.js";
 import { parseAcpFlags } from "../../src/cli/acp.js";
+import { runSessionCommand } from "../../src/cli/session.js";
 import { parseAttachArgs } from "../../src/cli/session-attach.js";
 import { readDispatchScopeNotice } from "../../src/core/dispatch-scope-notice.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
 import { launchAutonomyRefusal } from "../../src/core/yolo-host.js";
 import type { LedgerViewEntry } from "../../src/domains/agentives/index.js";
 import { hostLedger, onHostLedgerAppend, releaseHostLedger } from "../../src/domains/agentives/index.js";
+import { composeAttachBrief } from "../../src/domains/attach/brief.js";
+import type { AttachChannel, AttachConnection, AttachTransport } from "../../src/domains/attach/host.js";
 import { createAttachHost } from "../../src/domains/attach/host.js";
 import { attachQuestionView } from "../../src/domains/attach/protocol.js";
 import type { StartupHint } from "../../src/domains/context/contract.js";
@@ -73,10 +77,13 @@ import type { AutonomyStatus } from "../../src/domains/safety/autonomy-window.js
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { createAttachController } from "../../src/interactive/attach-host.js";
 import { createOverlayAskUserLifecycle } from "../../src/interactive/overlay-ask-user-lifecycle.js";
 import type { AskUserOverlaySession } from "../../src/interactive/overlays/ask-user.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
+import type { SideQuestionOptions } from "../../src/session-control/chat-loop.js";
 import { createCollectivesViewService } from "../../src/session-control/collectives-view.js";
+import type { TurnSummary } from "../../src/session-control/status-types.js";
 import type { AskUserQuestion, AskUserResult } from "../../src/tools/ask-user.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { createRegistry } from "../../src/tools/registry.js";
@@ -3299,4 +3306,276 @@ test("attach v2 forwards ask_user rounds with hello replay, validation refusals,
 	]);
 	host.close("done");
 	askLifecycle.dispose();
+});
+
+test("composeAttachBrief formats duration, last turn outcome, tool count, and cleaned first sentence", () => {
+	const base = { plan: null, operatorTasks: [], workers: [], jobs: [], approval: null };
+	strictEqual(
+		composeAttachBrief({
+			...base,
+			phase: "idle",
+			phaseDurationMs: 125_000,
+			lastTurn: {
+				stopReason: "stop",
+				toolCount: 3,
+				lastResponse: "I updated `src/cli/session.ts` to expose `attachAvailable`. All tests pass.",
+			},
+		}),
+		"I've been idle for 2 minutes. The last turn finished after 3 tool calls. Last reply: I updated session.ts to expose attachAvailable.",
+	);
+	strictEqual(
+		composeAttachBrief({
+			...base,
+			phase: "thinking",
+			phaseDurationMs: 18_000,
+			lastTurn: {
+				stopReason: "stop",
+				toolCount: 1,
+				lastResponse: `**Done** with ${"a".repeat(90)}`,
+			},
+		}),
+		`I've been working for 18 seconds. The last turn finished after 1 tool call. Last reply: Done with ${"a".repeat(69)}…`,
+	);
+	strictEqual(
+		composeAttachBrief({
+			...base,
+			phase: "idle",
+			phaseDurationMs: 400,
+			lastTurn: { stopReason: "error", toolCount: 0, lastResponse: null },
+		}),
+		"I've been idle for less than a second. The last turn failed with no tool calls.",
+	);
+	strictEqual(
+		composeAttachBrief({
+			...base,
+			phase: "idle",
+			phaseDurationMs: 60_000,
+			lastTurn: { stopReason: "aborted", toolCount: 2 },
+		}),
+		"I've been idle for 1 minute. The last turn was cancelled after 2 tool calls.",
+	);
+});
+
+test("createAttachController passes thinkingLevel off on v2 ask and scopes brief reply to the last completed turn", async () => {
+	const bus = createTelemetryHub();
+	const clock = 1_700_000_000_000;
+	let streaming = false;
+	let lastSummary: Pick<TurnSummary, "stopReason" | "toolCount"> | null = null;
+	let entries: SessionEntry[] = [];
+	let capturedAskOptions: SideQuestionOptions | undefined;
+	let acceptConnection: ((connection: AttachConnection) => AttachChannel) | null = null;
+	const transport = (): AttachTransport => ({
+		listen: async (accept) => {
+			acceptConnection = accept;
+			return { address: "mem://attach-test", close: () => {} };
+		},
+	});
+	const controller = createAttachController({
+		bus,
+		chat: {
+			submit: async () => {},
+			steer: () => false,
+			isStreaming: () => streaming,
+			turnPreparation: () => ({ phase: "idle", since: 0, stage: null }),
+			getSessionId: () => "s-ctrl",
+			askSideQuestion: async (_question, options) => {
+				capturedAskOptions = options;
+				return { status: "answered", text: "Answered." };
+			},
+			interruptRefusal: () => null,
+			cancel: () => {},
+		},
+		session: {
+			readEntries: () => entries,
+			leafId: () => entries.at(-1)?.turnId ?? null,
+			current: () =>
+				({
+					id: "s-ctrl",
+					cwd: process.cwd(),
+					createdAt: new Date(clock - 600_000).toISOString(),
+				}) as ReturnType<SessionContract["current"]>,
+		},
+		cards: () => ({ cardOnScreen: () => null, answerOnScreen: () => false, onCardShown: () => () => {} }),
+		notice: () => {},
+		showTurn: () => {},
+		getLastTurnSummary: () => lastSummary,
+		now: () => clock,
+		transport,
+	});
+	try {
+		await controller.admit("pair");
+		ok(acceptConnection !== null);
+		const events: Array<Record<string, unknown>> = [];
+		const channel = (acceptConnection as (connection: AttachConnection) => AttachChannel)({
+			send: (line) => events.push(JSON.parse(line) as Record<string, unknown>),
+			close: () => {},
+		});
+		channel.receive(JSON.stringify({ v: 2, type: "hello", role: "pair", label: "panvoice" }));
+		const askBrief = (): string => {
+			events.length = 0;
+			channel.receive(JSON.stringify({ v: 2, type: "brief" }));
+			const brief = events.find((event) => event.type === "brief");
+			ok(brief !== undefined && typeof brief.text === "string");
+			return brief.text;
+		};
+
+		entries = [
+			{
+				kind: "message",
+				turnId: "t1",
+				parentTurnId: null,
+				timestamp: new Date(clock - 140_000).toISOString(),
+				role: "user",
+				payload: "Update session list",
+			},
+			{
+				kind: "message",
+				turnId: "t2",
+				parentTurnId: "t1",
+				timestamp: new Date(clock - 125_000).toISOString(),
+				role: "assistant",
+				payload: { content: [{ type: "text", text: "Updated `src/cli/session.ts`. Done." }], stopReason: "stop" },
+			},
+		];
+		bus.emit("agent.status_changed", {
+			runId: "s-ctrl",
+			phase: "thinking",
+			prevPhase: "idle",
+			at: clock - 140_000,
+			elapsedFromStart: 0,
+			watchdogTier: 0,
+		});
+		bus.emit("agent.status_changed", {
+			runId: "s-ctrl",
+			phase: "ended",
+			prevPhase: "thinking",
+			at: clock - 125_000,
+			elapsedFromStart: 15_000,
+			watchdogTier: 0,
+		});
+		// Settling from ended to idle 5s later must keep the turn-end idle start time.
+		bus.emit("agent.status_changed", {
+			runId: "s-ctrl",
+			phase: "idle",
+			prevPhase: "ended",
+			at: clock - 120_000,
+			elapsedFromStart: 0,
+			watchdogTier: 0,
+		});
+		lastSummary = { stopReason: "stop", toolCount: 2 };
+		strictEqual(
+			askBrief(),
+			"I've been idle for 2 minutes. The last turn finished after 2 tool calls. Last reply: Updated session.ts.",
+		);
+
+		streaming = true;
+		entries = [
+			...entries,
+			{
+				kind: "message",
+				turnId: "t3",
+				parentTurnId: "t2",
+				timestamp: new Date(clock - 14_000).toISOString(),
+				role: "user",
+				payload: "Next step",
+			},
+		];
+		bus.emit("agent.status_changed", {
+			runId: "s-ctrl",
+			phase: "writing",
+			prevPhase: "idle",
+			at: clock - 4_000,
+			elapsedFromStart: 10_000,
+			watchdogTier: 0,
+		});
+		strictEqual(
+			askBrief(),
+			"I've been working for 14 seconds. The last turn finished after 2 tool calls. Last reply: Updated session.ts.",
+		);
+
+		streaming = false;
+		bus.emit("agent.status_changed", {
+			runId: "s-ctrl",
+			phase: "ended",
+			prevPhase: "writing",
+			at: clock - 9_000,
+			elapsedFromStart: 5_000,
+			watchdogTier: 0,
+		});
+		lastSummary = { stopReason: "error", toolCount: 1 };
+		const failedBrief = askBrief();
+		strictEqual(failedBrief, "I've been idle for 9 seconds. The last turn failed after 1 tool call.");
+		ok(!failedBrief.includes("Updated session.ts"));
+
+		events.length = 0;
+		channel.receive(JSON.stringify({ v: 2, type: "ask", question: "What changed?" }));
+		await immediate();
+		strictEqual(capturedAskOptions?.thinkingLevel, "off");
+		strictEqual(events.find((event) => event.type === "answer")?.status, "answered");
+	} finally {
+		controller.dispose();
+	}
+});
+
+test("session list --json and session inspect --json agree on attachAvailable without exposing ceiling", async () => {
+	const isolated = await isolatePancodeEnv("pancode-session-attach-avail-");
+	const liveDir = path.join(pancodeStateDir(), "live");
+	mkdirSync(liveDir, { recursive: true });
+	const nowIso = new Date().toISOString();
+	const record = (id: string) => ({
+		schema: 1,
+		id,
+		cwd: process.cwd(),
+		cwdHash: "deadbeef",
+		host: hostname(),
+		pid: process.pid,
+		birth: null,
+		startedAt: nowIso,
+		at: nowIso,
+		surface: "tui",
+		version: "0.9.9-rc.1",
+		user: "tester",
+	});
+	writeFileSync(path.join(liveDir, "sess-open.json"), JSON.stringify(record("sess-open")));
+	writeFileSync(path.join(liveDir, "sess-closed.json"), JSON.stringify(record("sess-closed")));
+	writeFileSync(path.join(liveDir, "sess-open.attach.sock"), "");
+	const capture = async (args: ReadonlyArray<string>): Promise<Record<string, unknown>> => {
+		const chunks: string[] = [];
+		const originalWrite = process.stdout.write.bind(process.stdout);
+		process.stdout.write = ((chunk: unknown) => {
+			chunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString("utf8"));
+			return true;
+		}) as typeof process.stdout.write;
+		try {
+			const code = await runSessionCommand(args);
+			strictEqual(code, 0);
+		} finally {
+			process.stdout.write = originalWrite;
+		}
+		return JSON.parse(chunks.join("")) as Record<string, unknown>;
+	};
+	try {
+		const listed = (await capture(["list", "--json"])) as {
+			sessions: Array<{ id: string; attachAvailable: boolean } & Record<string, unknown>>;
+		};
+		const byId = new Map(listed.sessions.map((entry) => [entry.id, entry]));
+		const openRow = byId.get("sess-open");
+		const closedRow = byId.get("sess-closed");
+		ok(openRow !== undefined && closedRow !== undefined);
+		strictEqual(openRow.attachAvailable, true);
+		strictEqual(closedRow.attachAvailable, false);
+		strictEqual("ceiling" in openRow, false);
+		strictEqual("attachCeiling" in openRow, false);
+
+		const inspectedOpen = (await capture(["inspect", "sess-open", "--json"])) as {
+			session: { attachAvailable: boolean };
+		};
+		const inspectedClosed = (await capture(["inspect", "sess-closed", "--json"])) as {
+			session: { attachAvailable: boolean };
+		};
+		strictEqual(inspectedOpen.session.attachAvailable, openRow.attachAvailable);
+		strictEqual(inspectedClosed.session.attachAvailable, closedRow.attachAvailable);
+	} finally {
+		isolated.restore();
+	}
 });
