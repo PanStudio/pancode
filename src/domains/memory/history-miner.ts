@@ -1077,12 +1077,12 @@ function buildHistoryMinerSystemPrompt(mode: HistoryModelMode): string {
 	];
 	if (mode === "command" || mode === "both") {
 		shapes.push(
-			'Command lesson (required verbatim "ok: " line, repeated inside backticks in content):',
+			'Command lesson (copy everything after "ok: " verbatim, without the "ok: " prefix, and repeat it inside backticks in content):',
 			'<operations>[{"op":"save_lesson","content":"Run repository checks with `APP_TEST_RUNTIME=local node scripts/check.mjs`.","command":"APP_TEST_RUNTIME=local node scripts/check.mjs"}]</operations>',
 			"<no_intervention/>",
 		);
 		rules.push(
-			'"command" must copy one whole "ok: " line verbatim (character for character) and appear inside backticks in "content".',
+			'"command" must copy everything after "ok: " verbatim (never include the "ok: " prefix) and appear verbatim inside backticks in "content" (`the command`, never `ok: the command`).',
 		);
 	}
 	if (mode === "source" || mode === "both") {
