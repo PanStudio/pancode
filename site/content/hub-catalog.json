@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "1d5e74bba3aada744b253cd70096edf789b1845e1afc41c55691a750d8717e97",
+		"sha256": "04c095959906dea97ac79ac3f1bb777fd8bf885c98f4fef4fd1f59232a61efc9",
 		"rows": 54,
 		"revoked": 0
 	},
@@ -768,7 +768,7 @@
 			"source": {
 				"path": "hub/packs/skills/workflow/team-lead"
 			},
-			"sha256": "7c53941efe6d8083f652f4acb2e6880fb44fa1fb0431296c78ae2dc818e029ab",
+			"sha256": "f6300cfb72edcac79b65e7177a861962e06cccb277d75e0cb2789da8ea07765d",
 			"install": "pancode hub install skill:team-lead"
 		},
 		{

@@ -39,11 +39,8 @@ export type ToolPlacement = "direct" | "gateway";
  * dispatch through: behind the gateway 53 of 54 overnight dispatches blocked on
  * their workers), and consult, whose filter only pays off when the agent
  * reaches for it before reading. consult registers only when a route is named
- * at startup. terminal and decide attach so a lead opens peer tabs and records
- * its own choices without a gateway round-trip; a run or ACP host, which
- * reaches no PanTerm, keeps terminal behind the gateway (`registerAllTools`).
- * The set is fixed for the session (#423). Everything else is learned on
- * demand; workers retain their recipe surface.
+ * at startup. The set is fixed for the session (#423). Everything else is
+ * learned on demand; workers retain their recipe surface.
  */
 export const COORDINATOR_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.Read,
@@ -62,14 +59,20 @@ export const COORDINATOR_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.AskUser,
 	ToolNames.Consult,
 	ToolNames.Finish,
-	ToolNames.Terminal,
-	ToolNames.Decide,
 	// Attached only to a session that starts with `context.memory.surfaces.lessons: agent` or `side` (DESIGN 4.4, Q2).
 	ToolNames.MemoryNote,
 ]);
 
-export function coordinatorToolPlacement(name: string): ToolPlacement {
-	return COORDINATOR_DIRECT_TOOLS.has(name) ? "direct" : "gateway";
+/**
+ * Attached as well where the coordinator draws the terminal UI, so a lead
+ * opens peer tabs and records its own choices without a gateway round-trip.
+ * A headless run and an ACP session reach no terminal and keep both behind
+ * the gateway, so their requests carry the same schemas as before.
+ */
+const TUI_COORDINATOR_DIRECT_TOOLS: ReadonlySet<string> = new Set([ToolNames.Terminal, ToolNames.Decide]);
+
+export function coordinatorToolPlacement(name: string, tui: boolean): ToolPlacement {
+	return COORDINATOR_DIRECT_TOOLS.has(name) || (tui && TUI_COORDINATOR_DIRECT_TOOLS.has(name)) ? "direct" : "gateway";
 }
 
 /**

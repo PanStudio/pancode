@@ -1413,7 +1413,7 @@ entries:
       - orchestrate implement and review lanes
     version: 0.1.1
     sourceUrl: packs/skills/workflow/team-lead
-    sha256: 7c53941efe6d8083f652f4acb2e6880fb44fa1fb0431296c78ae2dc818e029ab
+    sha256: f6300cfb72edcac79b65e7177a861962e06cccb277d75e0cb2789da8ea07765d
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
