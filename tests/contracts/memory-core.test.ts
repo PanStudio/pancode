@@ -27,6 +27,17 @@ import { createBackgroundMemoryRouting } from "../../src/domains/memory/backgrou
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
 import { createFoldOffers } from "../../src/domains/memory/compaction/offers.js";
 import type { ObservationSource, ObservationSourceUnit } from "../../src/domains/memory/contract.js";
+import {
+	forgetKey,
+	forgetMemory,
+	forgottenAt,
+	MEMORY_DECISIONS_VERSION,
+	type MemoryDecisionBy,
+	memoryDecisionsPath,
+	readMemoryDecisions,
+	runMemoryHygiene,
+	undoForget,
+} from "../../src/domains/memory/forget.js";
 import { createMemoryGuardian } from "../../src/domains/memory/guardian.js";
 import {
 	type ClaimReceipt,
@@ -38,23 +49,32 @@ import {
 import type { HistoryReviewSlice } from "../../src/domains/memory/history-review.js";
 import { completedLessonSource, createHistoryReviewSource } from "../../src/domains/memory/history-review.js";
 import { createMemoryInterventionRegistration } from "../../src/domains/memory/intervention.js";
+import { writeAgentNote } from "../../src/domains/memory/notes.js";
 import { pruneOrphanedObservations } from "../../src/domains/memory/observation-store.js";
 import { prepareObservation, reflectionRequest } from "../../src/domains/memory/observations.js";
 import {
 	approveMemoryRecord,
 	canonicalMemoryRepositoryIdentity,
+	memoryRecordEligible,
 	rejectMemoryRecord,
 } from "../../src/domains/memory/operations.js";
+import { forgetMatchingMemory, rememberOperatorStatement } from "../../src/domains/memory/operator-statement.js";
 import {
 	claimCommand,
 	claimFromEvidence,
 	claimPathRefusal,
 	memoryClaimKey,
 	memoryRecordFromPromotion,
+	memoryRevision,
 	proposeMemoryPromotion,
 } from "../../src/domains/memory/promotion.js";
 import { createMemoryPromptReader, type MemoryPromptRequest } from "../../src/domains/memory/prompt-cache.js";
-import { selectMemoryForPrompt } from "../../src/domains/memory/prompt-section.js";
+import {
+	memoryRecordStanding,
+	memorySectionDelta,
+	renderMemoryPromptSection,
+	selectMemoryForPrompt,
+} from "../../src/domains/memory/prompt-section.js";
 import {
 	createMemoryRecallUseRegistration,
 	demotedMemoryIds,
@@ -70,7 +90,13 @@ import {
 } from "../../src/domains/memory/recording-marker.js";
 import { selectRelevantMemory } from "../../src/domains/memory/relevance.js";
 import { MemoryRuntime } from "../../src/domains/memory/runtime.js";
-import { insertMemoryRecordIfAbsent, loadMemoryRecords, memoryStorePath } from "../../src/domains/memory/store.js";
+import {
+	insertMemoryRecordIfAbsent,
+	loadMemoryRecords,
+	loadMemoryRecordsSync,
+	memoryStorePath,
+	readMemoryStoreSnapshot,
+} from "../../src/domains/memory/store.js";
 import type { TaskMemoryEntry } from "../../src/domains/memory/task-bank.js";
 import { TaskMemoryBank } from "../../src/domains/memory/task-bank.js";
 import { proposeInjectedTaskMemory } from "../../src/domains/memory/task-bank-promotion.js";
@@ -433,10 +459,9 @@ describe("memory guardian gate", () => {
 			note(1, { approved: true, approval: { by: "operator", at: "2026-01-01T00:00:00.000Z" } }),
 			note(2, { approved: true, approval: { by: "operator", at: recent } }),
 			note(3, { approved: true, approval: { by: "guardian", at: recent } }),
-			note(4, { rejectedAt: recent, evidenceRefs: ["session:old"] }),
 		];
-		const notes = Array.from({ length: 496 }, (_, index) =>
-			note(index + 5, index === 0 ? { evidenceRefs: ["session:a"], createdAt: recent } : {}),
+		const notes = Array.from({ length: 497 }, (_, index) =>
+			note(index + 4, index === 0 ? { evidenceRefs: ["session:a"], createdAt: recent } : {}),
 		);
 		mkdirSync(join(fullDir, "memory"), { recursive: true });
 		writeFileSync(
@@ -449,14 +474,15 @@ describe("memory guardian gate", () => {
 		ok(decided.every((item) => kept.has(item.id)));
 		strictEqual(kept.has(notes[0]?.id ?? ""), false, "the note with no evidence goes first");
 
-		// An automatic path never rewords, revises, merges or re-decides an operator's record, and a decided command
-		// blocks every other claim on it. Observations still accrue: they are what delivery holds or withholds it by.
+		// Under D4, rejecting drops the record with a tombstone; an automatic path cannot re-capture it,
+		// and a rejected command still blocks every other claim on it. Observations still accrue on approved records.
 		const strictId = strictNote.record?.id ?? "";
 		await rejectMemoryRecord(dataDir, strictId);
 		const current = async (id: string) => (await loadMemoryRecords(dataDir)).find((item) => item.id === id);
-		const rejectedBefore = await current(strictId);
-		await session("s20", strict, [passed("strict")]);
-		deepStrictEqual(await current(strictId), rejectedBefore, "a receipt session leaves the rejection as it was");
+		strictEqual(await current(strictId), undefined, "reject drops the record from records.json");
+		const recaptured = await session("s20", strict, [passed("strict")]);
+		strictEqual(recaptured.record, null, "a receipt session cannot re-capture a rejected claim");
+		ok(recaptured.refused !== undefined, "tombstone refusal names why");
 		const decision = (record: MemoryRecord | undefined) =>
 			JSON.stringify([
 				record?.lesson,
@@ -465,7 +491,6 @@ describe("memory guardian gate", () => {
 				record?.revisions,
 				record?.approved,
 				record?.approval,
-				record?.rejectedAt,
 			]);
 		const approvedId = fork.find((item) => item.claim?.kind === "fix")?.id ?? "";
 		await approveMemoryRecord(dataDir, approvedId);
@@ -2552,5 +2577,487 @@ describe("memory history pacing", () => {
 			unsubscribe();
 			faux.unregister();
 		}
+	});
+});
+
+describe("memory forget primitive (M1)", () => {
+	const dirs: string[] = [];
+	const scratch = (): string => {
+		const dir = mkdtempSync(join(tmpdir(), "pancode-memory-forget-"));
+		dirs.push(dir);
+		return dir;
+	};
+	const opBy = (surface = "cli", sessionId: string | null = "s-op"): MemoryDecisionBy => ({
+		actor: "operator",
+		sessionId,
+		surface,
+	});
+
+	afterEach(() => {
+		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("1. drop removes record, journals before image, blocks claim and text recapture, and operator restatement lifts it", async () => {
+		const dataDir = scratch();
+		const repo = realpathSync(scratch());
+		writeFileSync(join(repo, "tool.mjs"), "process.exit(0);\n");
+		const cmd = "node tool.mjs --check";
+		const seg = commandSegment(cmd, repo);
+		ok(seg);
+		const pattern = claimCommand(seg);
+		ok(pattern);
+		const claim: MemoryClaim = { kind: "command", command: pattern };
+		const lesson = `Always run \`${cmd}\` before merging.`;
+
+		const initial = await recordClaimSession(dataDir, {
+			sessionId: "s1",
+			cwd: repo,
+			lesson,
+			claim,
+			receipts: [{ command: cmd, ok: true }],
+			now: new Date("2026-12-01T00:00:00.000Z"),
+		});
+		ok(initial.record);
+		const droppedId = initial.record.id;
+		const key = forgetKey(initial.record);
+
+		const dropped = await forgetMemory(dataDir, {
+			ids: [droppedId],
+			mode: "drop",
+			by: opBy("cli", "s-op"),
+			reason: "no longer valid",
+			now: new Date("2026-12-02T00:00:00.000Z"),
+		});
+		ok(dropped.decisionId);
+		deepStrictEqual(dropped.dropped, [droppedId]);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 0);
+		ok(forgottenAt(dataDir, key) !== null);
+
+		const decisions = readMemoryDecisions(dataDir);
+		strictEqual(decisions.length, 1);
+		strictEqual(decisions[0]?.op, "drop");
+		deepStrictEqual(decisions[0]?.items[0]?.before, initial.record);
+
+		// Automatic recapture of the same claim key (different wording) is refused.
+		const byClaim = await recordClaimSession(dataDir, {
+			sessionId: "s2",
+			cwd: repo,
+			lesson: `Different wording for \`${cmd}\`.`,
+			claim,
+			receipts: [{ command: cmd, ok: true }],
+			now: new Date("2026-12-03T00:00:00.000Z"),
+		});
+		strictEqual(byClaim.record, null);
+		strictEqual(byClaim.created, false);
+		match(byClaim.refused ?? "", /the operator asked PanCode to forget this on 2026-12-02; not stored/u);
+
+		// Agent note with the same normalized text (no claim) is also refused.
+		await rejects(
+			writeAgentNote(dataDir, {
+				sessionId: "s3",
+				cwd: repo,
+				args: { note: lesson },
+				evidence: null,
+				now: new Date("2026-12-03T01:00:00.000Z"),
+			}),
+			/the operator asked PanCode to forget this on 2026-12-02; not stored/u,
+		);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 0);
+
+		// Operator restating the same text lifts the tombstone and is accepted.
+		const restated = await rememberOperatorStatement(dataDir, {
+			text: lesson,
+			kind: "rule",
+			scope: "project",
+			cwd: repo,
+			sessionId: "s4",
+			now: new Date("2026-12-04T00:00:00.000Z"),
+		});
+		strictEqual(restated.record.approved, true);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 1);
+		strictEqual(forgottenAt(dataDir, key), null);
+		strictEqual(readMemoryDecisions(dataDir).at(-1)?.op, "lift");
+	});
+
+	it("2. undo restores from journal with no in-memory capture; undo after purge is refused with a reason", async () => {
+		const dataDir = scratch();
+		const repo = realpathSync(scratch());
+		const stored = await rememberOperatorStatement(dataDir, {
+			text: "Use pnpm with --config.verify-deps-before-run=false in worktrees",
+			kind: "rule",
+			scope: "project",
+			cwd: repo,
+			sessionId: "s1",
+			now: new Date("2026-12-01T00:00:00.000Z"),
+		});
+
+		const drop = await forgetMemory(dataDir, {
+			ids: [stored.record.id],
+			mode: "drop",
+			by: opBy("cli", null),
+			reason: "wrong target",
+			now: new Date("2026-12-02T00:00:00.000Z"),
+		});
+		ok(drop.decisionId);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 0);
+
+		// Fresh undo call with only dataDir + decisionId restores the exact record.
+		const restored = await undoForget(dataDir, drop.decisionId, opBy("cli", null), {
+			now: new Date("2026-12-03T00:00:00.000Z"),
+		});
+		ok(restored.decisionId);
+		deepStrictEqual(restored.restored, [stored.record.id]);
+		deepStrictEqual(await loadMemoryRecords(dataDir), [stored.record]);
+
+		// Purged forget writes no before image and permanently refuses undo.
+		const purged = await forgetMemory(dataDir, {
+			ids: [stored.record.id],
+			mode: "drop",
+			by: opBy("cli", null),
+			reason: "erase immediately",
+			purge: true,
+			now: new Date("2026-12-04T00:00:00.000Z"),
+		});
+		ok(purged.decisionId);
+		const purgeEntry = readMemoryDecisions(dataDir, { id: purged.decisionId })[0];
+		strictEqual(purgeEntry?.purged, true);
+		strictEqual(purgeEntry?.items[0]?.before, undefined);
+
+		const refused = await undoForget(dataDir, purged.decisionId, opBy("cli", null), {
+			now: new Date("2026-12-05T00:00:00.000Z"),
+		});
+		strictEqual(refused.decisionId, null);
+		deepStrictEqual(refused.restored, []);
+		match(refused.refused[0]?.why ?? "", /purged/u);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 0);
+	});
+
+	it("3. distill with expect revisions writes nothing on mismatch, else replaces sources with distilledFrom and union of evidence refs in one write", async () => {
+		const dataDir = scratch();
+		const repo = realpathSync(scratch());
+		const repository = canonicalMemoryRepositoryIdentity(repo);
+		ok(repository);
+		const cmdRef = commandEvidenceRef("pnpm test");
+		const srcRef = sourceEvidenceRef("src/index.ts", "export const main = 1;");
+		const a: MemoryRecord = {
+			id: "mem-1111111111111111",
+			scope: "repo",
+			key: "note-a",
+			lesson: "Run `pnpm test` for unit verification.",
+			evidenceRefs: ["session:s1", cmdRef],
+			appliesWhen: [`repository:canonical-path:${repository.key}`],
+			avoidWhen: [],
+			confidence: 0.6,
+			createdAt: "2026-12-01T00:00:00.000Z",
+			approved: false,
+			repository,
+			provenance: { sourceKind: "evidence", evidenceId: "session:s1", sourceSessionId: "s1" },
+		};
+		const b: MemoryRecord = {
+			id: "mem-2222222222222222",
+			scope: "repo",
+			key: "note-b",
+			lesson: "Entry point lives in `src/index.ts`.",
+			evidenceRefs: ["session:s2", srcRef],
+			appliesWhen: [`repository:canonical-path:${repository.key}`],
+			avoidWhen: [],
+			confidence: 0.6,
+			createdAt: "2026-12-01T01:00:00.000Z",
+			approved: false,
+			repository,
+			provenance: { sourceKind: "evidence", evidenceId: "session:s2", sourceSessionId: "s2" },
+		};
+		await insertMemoryRecordIfAbsent(dataDir, a);
+		await insertMemoryRecordIfAbsent(dataDir, b);
+		const revA = memoryRevision(a);
+		const revB = memoryRevision(b);
+
+		// Mismatched revision writes nothing to store or journal.
+		const stale = await forgetMemory(dataDir, {
+			ids: [a.id, b.id],
+			mode: "consolidate",
+			by: opBy("cli", "s-distill"),
+			reason: "distill test notes",
+			expect: { [a.id]: revA, [b.id]: "0000000000000000" },
+			into: { lesson: "Run `pnpm test` against `src/index.ts`." },
+		});
+		strictEqual(stale.decisionId, null);
+		deepStrictEqual(stale.dropped, []);
+		strictEqual(stale.created, undefined);
+		strictEqual(stale.refused[0]?.id, b.id);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 2);
+		strictEqual(readMemoryDecisions(dataDir).length, 0);
+
+		// Matching revisions drop sources and write one approved distilled record with union of refs.
+		const okResult = await forgetMemory(dataDir, {
+			ids: [a.id, b.id],
+			mode: "consolidate",
+			by: opBy("cli", "s-distill"),
+			reason: "distill test notes",
+			expect: { [a.id]: revA, [b.id]: revB },
+			into: { lesson: "Run `pnpm test` against `src/index.ts`." },
+			now: new Date("2026-12-05T00:00:00.000Z"),
+		});
+		ok(okResult.decisionId);
+		deepStrictEqual(okResult.dropped, [a.id, b.id]);
+		ok(okResult.created);
+		strictEqual(okResult.created.approved, true);
+		strictEqual(okResult.created.provenance?.sourceKind, "distilled");
+		strictEqual(okResult.created.provenance?.distilledBy, "operator");
+		deepStrictEqual(
+			okResult.created.provenance?.distilledFrom?.map((item) => ({ id: item.id, revision: item.revision })),
+			[
+				{ id: a.id, revision: revA },
+				{ id: b.id, revision: revB },
+			],
+		);
+		ok(okResult.created.evidenceRefs.includes(cmdRef));
+		ok(okResult.created.evidenceRefs.includes(srcRef));
+		ok(okResult.created.evidenceRefs.includes("operator:s-distill"));
+		deepStrictEqual(
+			(await loadMemoryRecords(dataDir)).map((record) => record.id),
+			[okResult.created.id],
+		);
+		const decisions = readMemoryDecisions(dataDir);
+		strictEqual(decisions.length, 1);
+		strictEqual(decisions[0]?.op, "distill");
+		strictEqual(decisions[0]?.into, okResult.created.id);
+	});
+
+	it("4. record is eligible before expiresAt, withdrawn after it without a store write, and dropped by hygiene", async () => {
+		const dataDir = scratch();
+		const repo = realpathSync(scratch());
+		const expiresAt = "2026-12-15T00:00:00.000Z";
+		const { record } = await rememberOperatorStatement(dataDir, {
+			text: "Freeze release branch during RC week",
+			kind: "rule",
+			scope: "project",
+			cwd: repo,
+			sessionId: "s1",
+			expiresAt,
+			now: new Date("2026-12-08T00:00:00.000Z"),
+		});
+
+		let clock = new Date("2026-12-14T23:59:00.000Z");
+		const reader = createMemoryPromptReader({
+			getDataDir: () => dataDir,
+			now: () => clock,
+		});
+		const request = (turnId: string): MemoryPromptRequest => ({
+			turnId,
+			sessionAuthority: "sess-1",
+			cwd: repo,
+			connectionId: "local",
+			runtimeId: "rt-1",
+			modelId: "m-1",
+			taskText: "release",
+			activePaths: [],
+		});
+
+		strictEqual(memoryRecordEligible(record, clock), true);
+		strictEqual(memoryRecordStanding(record, clock), "eligible");
+		ok(reader(request("t1")).includes(`[${record.id}]`));
+
+		// Advance clock past expiresAt with no store write: eligibility, standing, and prompt reader all withdraw it.
+		clock = new Date("2026-12-15T00:00:01.000Z");
+		strictEqual(memoryRecordEligible(record, clock), false);
+		strictEqual(memoryRecordStanding(record, clock), "withdrawn");
+		strictEqual(reader(request("t2")).includes(`[${record.id}]`), false);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 1, "still on disk until hygiene runs");
+
+		const hygiene = await runMemoryHygiene(dataDir, { now: clock });
+		deepStrictEqual(hygiene.expired, [record.id]);
+		strictEqual((await loadMemoryRecords(dataDir)).length, 0);
+		strictEqual(readMemoryDecisions(dataDir).at(-1)?.op, "expire");
+	});
+
+	it("5. hygiene leaves an operator-approved record of any age untouched", async () => {
+		const dataDir = scratch();
+		const repo = realpathSync(scratch());
+		const repository = canonicalMemoryRepositoryIdentity(repo);
+		ok(repository);
+		const ancientOperator: MemoryRecord = {
+			id: "mem-aaaaaaaaaaaaaaaa",
+			scope: "global",
+			key: "operator-stated/rule/ancient",
+			lesson: "Never force-push main.",
+			evidenceRefs: ["operator:s0"],
+			appliesWhen: [],
+			avoidWhen: [],
+			confidence: 1,
+			createdAt: "2016-01-01T00:00:00.000Z",
+			lastVerifiedAt: "2016-01-01T00:00:00.000Z",
+			approved: true,
+			approval: { by: "operator", at: "2016-01-01T00:00:00.000Z" },
+			provenance: { sourceKind: "operator-stated", statedKind: "rule", sourceSessionId: "s0" },
+		};
+		const oldGuardian: MemoryRecord = {
+			id: "mem-bbbbbbbbbbbbbbbb",
+			scope: "repo",
+			key: "guardian-old",
+			lesson: "Old guardian lesson.",
+			evidenceRefs: ["session:s1", commandEvidenceRef("pnpm lint")],
+			appliesWhen: [`repository:canonical-path:${repository.key}`],
+			avoidWhen: [],
+			confidence: 0.8,
+			createdAt: "2026-01-01T00:00:00.000Z",
+			lastVerifiedAt: "2026-01-01T00:00:00.000Z",
+			approved: true,
+			approval: { by: "guardian", at: "2026-01-01T00:00:00.000Z" },
+			repository,
+		};
+		const oldNote: MemoryRecord = {
+			id: "mem-cccccccccccccccc",
+			scope: "repo",
+			key: "note-old",
+			lesson: "Old unapproved note.",
+			evidenceRefs: ["session:s2", commandEvidenceRef("pnpm build")],
+			appliesWhen: [`repository:canonical-path:${repository.key}`],
+			avoidWhen: [],
+			confidence: 0.6,
+			createdAt: "2026-10-01T00:00:00.000Z",
+			approved: false,
+			repository,
+		};
+		await insertMemoryRecordIfAbsent(dataDir, ancientOperator);
+		await insertMemoryRecordIfAbsent(dataDir, oldGuardian);
+		await insertMemoryRecordIfAbsent(dataDir, oldNote);
+
+		const hygiene = await runMemoryHygiene(dataDir, { now: new Date("2026-12-10T00:00:00.000Z") });
+		deepStrictEqual(hygiene.expired.sort(), [oldGuardian.id, oldNote.id].sort());
+		deepStrictEqual(
+			(await loadMemoryRecords(dataDir)).map((record) => record.id),
+			[ancientOperator.id],
+		);
+	});
+
+	it("6. a journal line whose record is still in records.json reads as forgotten and is removed by the next write", async () => {
+		const dataDir = scratch();
+		const repo = realpathSync(scratch());
+		const r1 = await rememberOperatorStatement(dataDir, {
+			text: "First durable fact",
+			kind: "fact",
+			scope: "project",
+			cwd: repo,
+			sessionId: "s1",
+			now: new Date("2026-12-01T00:00:00.000Z"),
+		});
+		const r2 = await rememberOperatorStatement(dataDir, {
+			text: "Second durable fact",
+			kind: "fact",
+			scope: "project",
+			cwd: repo,
+			sessionId: "s1",
+			now: new Date("2026-12-01T00:01:00.000Z"),
+		});
+
+		// Simulate a crash after syncing decisions.jsonl and before rewriting records.json.
+		writeFileSync(
+			memoryDecisionsPath(dataDir),
+			`${JSON.stringify({
+				v: MEMORY_DECISIONS_VERSION,
+				id: "dec-0000000000000001",
+				at: "2026-12-02T00:00:00.000Z",
+				by: opBy("cli", "s1"),
+				op: "drop",
+				items: [{ id: r1.record.id, key: forgetKey(r1.record), before: r1.record }],
+				reason: "crash test",
+			})}\n`,
+		);
+
+		deepStrictEqual(
+			(await loadMemoryRecords(dataDir)).map((record) => record.id),
+			[r2.record.id],
+		);
+		deepStrictEqual(
+			loadMemoryRecordsSync(dataDir).map((record) => record.id),
+			[r2.record.id],
+		);
+		deepStrictEqual(
+			readMemoryStoreSnapshot(dataDir).records.map((record) => record.id),
+			[r2.record.id],
+		);
+
+		// Next store write physically removes r1 from records.json on disk.
+		const r3 = await rememberOperatorStatement(dataDir, {
+			text: "Third durable fact",
+			kind: "fact",
+			scope: "project",
+			cwd: repo,
+			sessionId: "s2",
+			now: new Date("2026-12-03T00:00:00.000Z"),
+		});
+		const rawOnDisk = JSON.parse(readFileSync(memoryStorePath(dataDir), "utf8")) as { records: MemoryRecord[] };
+		deepStrictEqual(rawOnDisk.records.map((record) => record.id).sort(), [r2.record.id, r3.record.id].sort());
+	});
+
+	it("7. memorySectionDelta emits one withdrawal line for a dropped id carried by a frozen section, and not twice", async () => {
+		const dataDir = scratch();
+		const repo = realpathSync(scratch());
+		const r1 = await rememberOperatorStatement(dataDir, {
+			text: "Use strict ESM imports",
+			kind: "rule",
+			scope: "project",
+			cwd: repo,
+			sessionId: "s1",
+		});
+		const r2 = await rememberOperatorStatement(dataDir, {
+			text: "Keep biome clean",
+			kind: "rule",
+			scope: "project",
+			cwd: repo,
+			sessionId: "s1",
+		});
+		const frozen = renderMemoryPromptSection([r1.record, r2.record]);
+
+		await forgetMemory(dataDir, {
+			ids: [r1.record.id],
+			mode: "drop",
+			by: opBy("slash", "s1"),
+			reason: "dropped mid-session",
+		});
+		const liveRecords = await loadMemoryRecords(dataDir);
+		const live = renderMemoryPromptSection(liveRecords);
+		const byId = new Map(liveRecords.map((record) => [record.id, record]));
+		const standings = new Map([
+			[r1.record.id, memoryRecordStanding(byId.get(r1.record.id))],
+			[r2.record.id, memoryRecordStanding(byId.get(r2.record.id))],
+		]);
+
+		const firstDelta = memorySectionDelta(frozen, live, [], standings);
+		ok(firstDelta.includes(`- [${r1.record.id}] withdrawn. Do not use this memory record.`));
+		strictEqual(firstDelta.includes(r2.record.id), false);
+
+		const secondDelta = memorySectionDelta(frozen, live, [firstDelta], standings);
+		strictEqual(secondDelta, "");
+	});
+
+	it("8. a typed forget with two equally scored candidates refuses and lists them", async () => {
+		const dataDir = scratch();
+		const repo = realpathSync(scratch());
+		const a = await rememberOperatorStatement(dataDir, {
+			text: "Run build command for frontend assets",
+			kind: "command",
+			scope: "project",
+			cwd: repo,
+			sessionId: "s1",
+		});
+		const b = await rememberOperatorStatement(dataDir, {
+			text: "Run build command for backend server",
+			kind: "command",
+			scope: "project",
+			cwd: repo,
+			sessionId: "s1",
+		});
+
+		const result = await forgetMatchingMemory(dataDir, "build command", repo, opBy("typed", "s1"));
+		strictEqual(result.status, "ambiguous");
+		strictEqual(result.candidates.length, 2);
+		match(result.message, /1\.\s+\[mem-/u);
+		match(result.message, /2\.\s+\[mem-/u);
+		ok(result.message.includes(a.record.id));
+		ok(result.message.includes(b.record.id));
+		strictEqual((await loadMemoryRecords(dataDir)).length, 2);
+		strictEqual(readMemoryDecisions(dataDir).length, 0);
 	});
 });
