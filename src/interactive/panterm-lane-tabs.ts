@@ -12,6 +12,7 @@
  * fails to open is reported through `notify` and never interferes with dispatch.
  */
 
+import { isSafeId } from "../core/safe-id.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { DispatchStartedPayload } from "../core/telemetry/live-events.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -76,8 +77,7 @@ function formatLaneTabTitle(agentId: string, task: string | undefined, runId: st
  */
 function laneTabTag(sessionId: string | null, runId: string): string {
 	const name = `lane-${runId}`;
-	if (sessionId === null || sessionId.length === 0 || sessionId.includes("/") || terminalNameProblem(name) !== null)
-		return "";
+	if (sessionId === null || !isSafeId(sessionId) || runId.length === 0 || terminalNameProblem(name) !== null) return "";
 	return terminalTag(sessionId, "worker-view", name);
 }
 
@@ -185,17 +185,18 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 		if (disposed || maxTabs === 0) return;
 		if (!interactiveTty() || !isPantermControlAvailable(env)) return;
 		if (openTabs.has(payload.runId)) return;
+		const activeSessionId = deps.getSessionId?.() ?? null;
 		if (
 			!shouldOpenLaneTab(payload, {
 				...(deps.agentTraits !== undefined ? { agentTraits: deps.agentTraits } : {}),
-				activeSessionId: deps.getSessionId?.() ?? null,
+				activeSessionId,
 			})
 		) {
 			return;
 		}
 
 		const parentTabId = env[PANTERM_TAB_ENV]?.trim();
-		const tag = laneTabTag(deps.getSessionId?.() ?? null, payload.runId);
+		const tag = laneTabTag(activeSessionId, payload.runId);
 		const spec = {
 			...pantermTabLaunch(
 				[

@@ -86,7 +86,7 @@ export interface MailHost extends AgentCommsOps {
 	/** The turn or run that carried a task ended and the model never reported it. */
 	settled(task: string, outcome: "done" | "failed", note: string): void;
 	/** The session that claimed a launch this session staged, once recorded here; null after `timeoutMs`. */
-	childOf(token: string, timeoutMs: number): Promise<SessionAddress | null>;
+	childOf(token: string, timeoutMs: number, signal?: AbortSignal): Promise<SessionAddress | null>;
 	close(): Promise<void>;
 }
 
@@ -222,8 +222,9 @@ export async function launchedChild(
 	creatorSessionId: string,
 	token: string,
 	timeoutMs: number,
+	signal?: AbortSignal,
 ): Promise<SessionAddress | null> {
-	return (await hosts.get(creatorSessionId)?.childOf(token, timeoutMs)) ?? null;
+	return (await hosts.get(creatorSessionId)?.childOf(token, timeoutMs, signal)) ?? null;
 }
 
 /** Open the mail host for a session this process owns. The ledger's mail lines rebuild its graph and tasks. */
@@ -241,7 +242,11 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 	const timers = new Map<string, NodeJS.Timeout>();
 	/** Launchers waiting for the child that claims a launch, by token. */
 	const launchWaiters = new Map<string, Set<(child: SessionAddress | null) => void>>();
+	const cancelLaunchWaiters = (): void => {
+		for (const waiters of [...launchWaiters.values()]) for (const resolve of [...waiters]) resolve(null);
+	};
 	let mailbox: OpenMailbox | null = null;
+	let closing = false;
 	let closed = false;
 	let tail: Promise<unknown> = Promise.resolve();
 	/** Every state change runs here, one at a time, so a wake, a send and a timer never interleave. */
@@ -309,13 +314,16 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 			if (child === null || child === options.sessionId) continue;
 			const to = sessionAddress(child);
 			await record({ kind: "child", child: to, token });
-			for (const resolve of [...(launchWaiters.get(token) ?? [])]) resolve(to);
-			const sent = first === null ? null : parseEnvelope({ ...first, v: 1, from: me, to });
-			if (sent?.ok === true) {
-				await record({ kind: "out", env: sent.value });
-				if (sent.value.kind === "task.assign") forwardSettledDeps(to, sent.value.body.dependsOn);
+			try {
+				const sent = first === null ? null : parseEnvelope({ ...first, v: 1, from: me, to });
+				if (sent?.ok === true) {
+					await record({ kind: "out", env: sent.value });
+					if (sent.value.kind === "task.assign") forwardSettledDeps(to, sent.value.body.dependsOn);
+				}
+				forgetLaunch(token, mailRoot);
+			} finally {
+				for (const resolve of [...(launchWaiters.get(token) ?? [])]) resolve(to);
 			}
-			forgetLaunch(token, mailRoot);
 		}
 	};
 
@@ -625,32 +633,42 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 				await openGates();
 			}).catch(() => undefined);
 		},
-		childOf(token, timeoutMs) {
+		childOf(token, timeoutMs, signal) {
 			for (const [child, claimed] of state.children) if (claimed === token) return Promise.resolve(child);
-			if (closed) return Promise.resolve(null);
+			if (closed || closing || signal?.aborted === true || !state.launches.has(token)) return Promise.resolve(null);
+			const waitMs = Number.isFinite(timeoutMs) ? Math.max(0, Math.min(Math.floor(timeoutMs), TIMER_MAX_MS)) : 0;
 			return new Promise((resolve) => {
 				const waiters = launchWaiters.get(token) ?? new Set();
 				launchWaiters.set(token, waiters);
+				let settled = false;
 				const done = (child: SessionAddress | null): void => {
+					if (settled) return;
+					settled = true;
 					clearTimeout(timer);
+					signal?.removeEventListener("abort", onAbort);
 					waiters.delete(done);
 					if (waiters.size === 0) launchWaiters.delete(token);
 					resolve(child);
 				};
-				const timer = setTimeout(() => done(null), timeoutMs);
+				const onAbort = (): void => done(null);
+				const timer = setTimeout(() => done(null), waitMs);
+				timer.unref();
 				waiters.add(done);
+				signal?.addEventListener("abort", onAbort, { once: true });
 				// A claim that landed before this wait finds no nudge left; the wake records it now.
 				wake();
 			});
 		},
 		async close() {
-			if (closed) return;
+			if (closed || closing) return;
+			closing = true;
 			hosts.delete(options.sessionId);
+			cancelLaunchWaiters();
 			await serial(async () => {
 				closed = true;
 				for (const timer of timers.values()) clearTimeout(timer);
 				timers.clear();
-				for (const waiters of [...launchWaiters.values()]) for (const resolve of [...waiters]) resolve(null);
+				cancelLaunchWaiters();
 				const shutdownReceipts: Envelope[] = [];
 				for (const task of state.held.values()) {
 					if (TASK_TERMINAL_STATES.has(task.state)) continue;

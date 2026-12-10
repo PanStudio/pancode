@@ -16,6 +16,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
+import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
 import type {
 	PantermControlErrorKind,
@@ -83,7 +84,7 @@ export interface TerminalBinding {
 	/** Null while this build carries no cross-session mail. */
 	readonly stageLaunch: StageSessionLaunch | null;
 	/** The session that claimed a staged launch, as its creator's mail host recorded it; null after `timeoutMs`. */
-	awaitLaunch?(creatorSessionId: string, token: string, timeoutMs: number): Promise<string | null>;
+	awaitLaunch?(creatorSessionId: string, token: string, timeoutMs: number, signal?: AbortSignal): Promise<string | null>;
 	/** `vector` with `env` set, as a PanTerm program in `cwd` (through wsl.exe from WSL), or why it cannot run. */
 	program(
 		vector: ReadonlyArray<string>,
@@ -140,9 +141,9 @@ export interface TerminalHost {
 	readonly surfaceUnavailable: string | null;
 	/** Every surface by name, refreshed from PanTerm. */
 	snapshot(): Promise<TerminalResult<{ snapshot: TerminalSnapshot }>>;
-	open(plan: TerminalOpenPlan): Promise<TerminalResult<TerminalOpened>>;
+	open(plan: TerminalOpenPlan, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
 	/** Open a PanCode session in a tab or split: the one launch path the terminal tool and the rail share. */
-	launchPancode(request: PancodeLaunchRequest): Promise<TerminalResult<TerminalOpened>>;
+	launchPancode(request: PancodeLaunchRequest, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
 	close(entry: TerminalEntry): Promise<TerminalResult>;
 	/** Close every surface this session owns; each failure is reported, none stops the rest. */
 	closeOwned(): Promise<TerminalResult<{ closed: string[]; failed: Array<{ name: string; error: string }> }>>;
@@ -211,6 +212,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const surfaceUnavailable = options.surface === "tui" ? null : SURFACE_UNAVAILABLE[options.surface];
 	const registry = new TerminalRegistry();
 	const listeners = new Set<() => void>();
+	const disposeAbort = new AbortController();
 	let bound: Promise<TerminalBinding | { readonly unavailable: string }> | null = null;
 	let stopEvents: (() => void) | null = null;
 	let eventsBroken = false;
@@ -333,12 +335,14 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		};
 	};
 
-	const open = async (plan: TerminalOpenPlan): Promise<TerminalResult<TerminalOpened>> => {
+	const open = async (plan: TerminalOpenPlan, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>> => {
+		const callerAborted = (): boolean => signal?.aborted === true;
 		const bound = await bind();
 		if (!bound.ok) return bound;
+		if (callerAborted()) return failure("failed", "aborted before opening surface");
 		const { binding, client } = bound;
 		const sessionId = options.sessionId();
-		if (sessionId === null || sessionId.length === 0 || sessionId.includes("/"))
+		if (sessionId === null || !isSafeId(sessionId))
 			return failure("refused", "this PanCode has no addressable session yet, so nothing it opened could be owned");
 		const nameProblem = terminalNameProblem(plan.name);
 		if (nameProblem !== null) return failure("refused", nameProblem);
@@ -378,8 +382,27 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		let session: string | undefined;
 		let note = built.note;
 		if (built.launchToken !== undefined && binding.awaitLaunch !== undefined) {
-			const child = await binding.awaitLaunch(sessionId, built.launchToken, LAUNCH_CHECK_IN_MS);
+			const waitAbort = new AbortController();
+			const onAbort = (): void => waitAbort.abort();
+			if (disposed || callerAborted()) waitAbort.abort();
+			else {
+				disposeAbort.signal.addEventListener("abort", onAbort, { once: true });
+				signal?.addEventListener("abort", onAbort, { once: true });
+			}
+			let child: string | null = null;
+			try {
+				child = await binding.awaitLaunch(sessionId, built.launchToken, LAUNCH_CHECK_IN_MS, waitAbort.signal);
+			} catch {
+				// Failing to observe check-in never turns an opened surface into a failed launch.
+				child = null;
+			} finally {
+				disposeAbort.signal.removeEventListener("abort", onAbort);
+				signal?.removeEventListener("abort", onAbort);
+			}
+			if (disposed) return failure("unavailable", "the session this terminal host served has ended");
 			if (child !== null) session = child;
+			else if (callerAborted())
+				note = "stopped waiting for the new session to check in; the agents list action shows it as a child once it does";
 			else
 				note = `the new session has not checked in after ${LAUNCH_CHECK_IN_MS / 1000} s; the agents list action shows it as a child once it does`;
 		}
@@ -414,7 +437,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		surfaceUnavailable,
 		snapshot,
 		open,
-		async launchPancode(request) {
+		async launchPancode(request, signal) {
 			const listed = await snapshot();
 			if (!listed.ok) return listed;
 			const near = request.near === undefined ? undefined : listed.snapshot.find(request.near);
@@ -422,16 +445,19 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				return failure("refused", `no surface is named '${request.near}'`);
 			const name = request.name ?? freeTerminalName(listed.snapshot, "panos");
 			if (listed.snapshot.find(name) !== undefined) return failure("refused", `'${name}' already names a surface`);
-			return await open({
-				name,
-				kind: "panos",
-				where: request.where ?? "tab",
-				cwd: request.cwd,
-				...(near !== undefined ? { nearId: near.paneId ?? near.id } : {}),
-				...(request.title !== undefined ? { title: request.title } : {}),
-				...(request.task !== undefined ? { task: request.task } : {}),
-				...(request.args !== undefined ? { args: request.args } : {}),
-			});
+			return await open(
+				{
+					name,
+					kind: "panos",
+					where: request.where ?? "tab",
+					cwd: request.cwd,
+					...(near !== undefined ? { nearId: near.paneId ?? near.id } : {}),
+					...(request.title !== undefined ? { title: request.title } : {}),
+					...(request.task !== undefined ? { task: request.task } : {}),
+					...(request.args !== undefined ? { args: request.args } : {}),
+				},
+				signal,
+			);
 		},
 		close,
 		async closeOwned() {
@@ -487,6 +513,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		},
 		dispose() {
 			disposed = true;
+			disposeAbort.abort();
 			stopEvents?.();
 			stopEvents = null;
 			listeners.clear();

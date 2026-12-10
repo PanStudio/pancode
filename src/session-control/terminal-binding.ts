@@ -146,9 +146,14 @@ export async function bindTerminal(
 				return { ok: false, error: error instanceof Error ? error.message : String(error) };
 			}
 		},
-		async awaitLaunch(creatorSessionId, token, timeoutMs) {
-			const { launchedChild } = await import("../domains/agentives/index.js");
-			return await launchedChild(creatorSessionId, token, timeoutMs);
+		async awaitLaunch(creatorSessionId, token, timeoutMs, signal) {
+			try {
+				const { launchedChild } = await import("../domains/agentives/index.js");
+				return await launchedChild(creatorSessionId, token, timeoutMs, signal);
+			} catch {
+				// Failing to observe check-in never turns an opened tab into a failed launch.
+				return null;
+			}
 		},
 		program(vector, tab, extraEnv): TerminalProgram | { readonly error: string } {
 			const assignments = Object.entries(extraEnv).map(([key, value]) => `${key}=${value}`);

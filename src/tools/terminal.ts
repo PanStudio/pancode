@@ -73,7 +73,7 @@ export function createTerminalTool(deps: TerminalToolDeps): ToolSpec {
 	return {
 		...terminalToolSurface,
 		...createTerminalAdmissionHooks(deps),
-		async run(args): Promise<ToolResult> {
+		async run(args, options): Promise<ToolResult> {
 			const admission = admittedTerminalCall(args);
 			if (admission === undefined)
 				return { kind: "error", message: "terminal: this call reached the tool without its admission; call it again" };
@@ -96,7 +96,7 @@ export function createTerminalTool(deps: TerminalToolDeps): ToolSpec {
 			}
 			if (admission.kind === "open") {
 				const { plan } = admission;
-				const opened = await host.open(plan);
+				const opened = await host.open(plan, options?.signal);
 				if (!opened.ok) return failed(opened, `open ${plan.name}`);
 				const placement =
 					plan.where === "tab"
