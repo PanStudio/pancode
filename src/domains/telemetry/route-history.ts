@@ -15,7 +15,7 @@
  */
 
 import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { readBuildStamp } from "../../core/build-info.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { safeResourceWriteAsync } from "../../core/safe-resource-write.js";
@@ -131,22 +131,26 @@ export interface RouteHistoryEntry extends SettledRunFacts {
 	reportedNanoAiu?: Fact<number>;
 }
 
+function isNonEmptyString(value: unknown): value is string {
+	return typeof value === "string" && value.length > 0;
+}
+
 function readSettledRouteResolution(facts: unknown): SettledRouteResolution | null {
 	if (!isRecord(facts)) return null;
 	const raw = facts.routeResolution;
-	if (!isRecord(raw) || typeof raw.role !== "string" || !isRecord(raw.target)) return null;
+	if (!isRecord(raw) || !isNonEmptyString(raw.role) || !isRecord(raw.target)) return null;
 	const target = raw.target;
 	if (
-		typeof target.connection !== "string" ||
-		(target.model !== null && typeof target.model !== "string") ||
-		(target.thinkingLevel !== null && typeof target.thinkingLevel !== "string") ||
-		typeof target.host !== "string"
+		!isNonEmptyString(target.connection) ||
+		(target.model !== null && !isNonEmptyString(target.model)) ||
+		(target.thinkingLevel !== null && !isNonEmptyString(target.thinkingLevel)) ||
+		!isNonEmptyString(target.host)
 	)
 		return null;
 	let origin: SettledRouteResolution["origin"] = null;
 	if (raw.origin !== null) {
-		if (!isRecord(raw.origin) || typeof raw.origin.scope !== "string" || typeof raw.origin.key !== "string") return null;
-		if (raw.origin.set !== undefined && typeof raw.origin.set !== "string") return null;
+		if (!isRecord(raw.origin) || !isNonEmptyString(raw.origin.scope) || !isNonEmptyString(raw.origin.key)) return null;
+		if (raw.origin.set !== undefined && !isNonEmptyString(raw.origin.set)) return null;
 		origin = {
 			scope: raw.origin.scope,
 			key: raw.origin.key,
@@ -167,7 +171,7 @@ function readSettledRouteResolution(facts: unknown): SettledRouteResolution | nu
 		origin,
 		position: raw.position,
 		order: raw.order,
-		reasons: raw.reasons,
+		reasons: [...raw.reasons],
 	};
 }
 
@@ -286,7 +290,21 @@ interface PersistedRun {
 
 function isPersistedRun(value: unknown): value is PersistedRun {
 	if (!isRecord(value) || typeof value.key !== "string" || !Array.isArray(value.paths)) return false;
-	if (!value.paths.every((path) => typeof path === "string")) return false;
+	if (
+		!value.paths.every(
+			(path) => typeof path === "string" && path.length > 0 && !isAbsolute(path) && !path.split(/[\\/]/u).includes(".."),
+		)
+	)
+		return false;
+	if (
+		value.reported !== undefined &&
+		(!isRecord(value.reported) ||
+			value.reported.kind !== "measured" ||
+			typeof value.reported.value !== "number" ||
+			!Number.isSafeInteger(value.reported.value) ||
+			typeof value.reported.source !== "string")
+	)
+		return false;
 	const run = value.run;
 	return (
 		run === null ||
@@ -294,7 +312,8 @@ function isPersistedRun(value: unknown): value is PersistedRun {
 			typeof run.runId === "string" &&
 			typeof run.digest === "string" &&
 			typeof run.sealVerified === "boolean" &&
-			isRecord(run.facts))
+			isRecord(run.facts) &&
+			typeof run.facts.endedAt === "string")
 	);
 }
 

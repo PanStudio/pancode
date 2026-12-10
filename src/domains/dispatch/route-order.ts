@@ -44,7 +44,8 @@ function observedMean(values: ReadonlyArray<number>): number | null {
 }
 
 function formatLatency(ms: number): string {
-	return ms < 1000 ? `${Math.round(ms)} ms` : `${Math.round(ms / 1000)} s`;
+	const roundedMs = Math.max(0, Math.round(ms));
+	return roundedMs < 1000 ? `${roundedMs} ms` : `${Math.round(roundedMs / 1000)} s`;
 }
 
 function reasonFor(estimate: RouteEstimate, samples: ReadonlyArray<RouteObservation>, ranked: boolean): string {
@@ -84,67 +85,46 @@ export function orderTargets<T>(
 		const samples = samplesFor(target, listedIndex);
 		const estimate = estimateRoute(samples);
 		const measured = estimate.qualityLabeledCount >= MINIMUM_QUALITY_LABELED_OUTCOMES;
-		const ranked = measured && clearsRouteFloors(estimate);
-		return {
+		const ranked = clearsRouteFloors(estimate);
+		const entry: OrderedTarget<T> = {
 			target,
 			listedIndex,
 			estimate,
-			measured,
 			ranked,
 			reason: reasonFor(estimate, samples, ranked),
 		};
+		return { entry, measured };
 	});
 
-	const clearing = evaluated.filter((item) => item.ranked);
-	const scale = routeScoreScale(clearing.map((item) => item.estimate));
+	const clearing = evaluated.filter((item) => item.entry.ranked);
+	const scale = routeScoreScale(clearing.map((item) => item.entry.estimate));
 	const rankedClearing = clearing
 		.map((item) => ({
-			item,
+			entry: item.entry,
 			rankedRoute: {
-				key: String(item.listedIndex),
-				order: item.listedIndex,
-				estimate: item.estimate,
-				score: scoreRoute(item.estimate, scale),
+				key: String(item.entry.listedIndex),
+				order: item.entry.listedIndex,
+				estimate: item.entry.estimate,
+				score: scoreRoute(item.entry.estimate, scale),
 			},
 		}))
 		.sort((left, right) => compareRankedRoutes(left.rankedRoute, right.rankedRoute))
-		.map(({ item }) => item);
+		.map(({ entry }) => entry);
 
-	const belowFloor = evaluated.filter((item) => item.measured && !item.ranked);
+	const belowFloor = evaluated.filter((item) => item.measured && !item.entry.ranked).map((item) => item.entry);
 	const measuredQueue = [...rankedClearing, ...belowFloor];
 
-	const placed: Array<OrderedTarget<T>> = new Array(targets.length);
-	for (const item of evaluated) {
-		if (!item.measured) {
-			placed[item.listedIndex] = {
-				target: item.target,
-				listedIndex: item.listedIndex,
-				estimate: item.estimate,
-				ranked: false,
-				reason: item.reason,
-			};
-		}
-	}
-
 	let cursor = 0;
-	for (let index = 0; index < placed.length; index += 1) {
-		if (placed[index] !== undefined) continue;
+	const entries = evaluated.map((item) => {
+		if (!item.measured) return item.entry;
 		const next = measuredQueue[cursor];
 		cursor += 1;
-		if (next !== undefined) {
-			placed[index] = {
-				target: next.target,
-				listedIndex: next.listedIndex,
-				estimate: next.estimate,
-				ranked: next.ranked,
-				reason: next.reason,
-			};
-		}
-	}
+		return next ?? item.entry;
+	});
 
 	return {
-		targets: placed.map((entry) => entry.target),
-		reasons: placed.map((entry) => entry.reason),
-		entries: placed,
+		targets: entries.map((entry) => entry.target),
+		reasons: entries.map((entry) => entry.reason),
+		entries,
 	};
 }

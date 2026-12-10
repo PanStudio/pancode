@@ -150,20 +150,33 @@ export function createDurableQualitySourceCache(
 		return serial;
 	};
 	const gateKeyOf = (snapshot: DurableQualitySources): string => {
+		if (snapshot.gates.length === 0) return "";
 		const runsById = new Map(snapshot.runs.map((run) => [run.runId, run]));
-		const parts: number[] = [];
+		const parts: string[] = [];
 		for (const artifact of snapshot.gates) {
-			parts.push(serialOf(artifact));
+			parts.push(`g${serialOf(artifact)}`);
+			for (const subject of artifact.subjects) {
+				const run = runsById.get(subject.runId);
+				parts.push(run !== undefined ? `r${serialOf(run)}` : "-");
+			}
 			const decider = artifact.decider ? runsById.get(artifact.decider.runId) : undefined;
-			if (decider !== undefined) parts.push(serialOf(decider));
+			parts.push(decider !== undefined ? `r${serialOf(decider)}` : "-");
 		}
 		return parts.join(",");
+	};
+	const gateKeys = new WeakMap<DurableQualitySources, string>();
+	const gateKeyFor = (snapshot: DurableQualitySources): string => {
+		let key = gateKeys.get(snapshot);
+		if (key === undefined) {
+			key = gateKeyOf(snapshot);
+			gateKeys.set(snapshot, key);
+		}
+		return key;
 	};
 	const reduced = new WeakMap<RouteResolutionHistoryEntry, { gateKey: string; label: RouteQualityLabel }>();
 	let historyVersion = -1;
 	let version = 0;
 	let last: DurableQualitySources | null = null;
-	let lastGateKey = "";
 
 	const sourceOf = (run: SettledRunFacts): DurableRunSource | null => {
 		if (!run.sealVerified) return null;
@@ -232,7 +245,6 @@ export function createDurableQualitySourceCache(
 			if (source !== null) runs.push(source);
 		}
 		last = { resolutions: history.resolutions, history: history.entries, runs, gates: gateRead.artifacts, version };
-		lastGateKey = gateKeyOf(last);
 		return last;
 	};
 
@@ -240,7 +252,7 @@ export function createDurableQualitySourceCache(
 		const current = snapshot ?? read();
 		const subject = sourceOf(entry);
 		if (subject === null) return "unmeasured";
-		const gateKey = current === last ? lastGateKey : gateKeyOf(current);
+		const gateKey = gateKeyFor(current);
 		const previous = reduced.get(entry);
 		if (previous !== undefined && previous.gateKey === gateKey) return previous.label;
 		const label = reduceRouteQuality({ subject, runs: current.runs, gateArtifacts: current.gates }).label;
