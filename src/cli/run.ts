@@ -9,8 +9,8 @@ import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { keepConnectionOrigins } from "../core/project-connection-urls.js";
-import { agentsRoute, applyCallRoutes, mainRoute, routeOf } from "../core/route-layers.js";
-import { parseRouteTarget } from "../core/routes.js";
+import { applyCallRoutes, routeOf } from "../core/route-layers.js";
+import { agentRole, explainRoute, parseRouteTarget } from "../core/routes.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
@@ -942,6 +942,7 @@ async function runDispatch(
 		return await stopDomains(1);
 	}
 
+	const runAgents = loaded.getContract("agents");
 	if (options.apiKey) {
 		const providers = loaded.getContract("providers");
 		if (!providers) {
@@ -949,18 +950,18 @@ async function runDispatch(
 			return await stopDomains(1);
 		}
 		const settings = resolvedSettings;
-		const agentTarget = routeOf(settings, parsed.agentId).targets[0];
-		const runtimeConnectionId = parsed.agentRuntime
-			? settings.connections.find((entry) => entry.runtime === parsed.agentRuntime)?.id
-			: undefined;
-		const connectionId =
-			agentTarget?.connection ??
-			runtimeConnectionId ??
-			agentsRoute(settings).target?.connection ??
-			mainRoute(settings)?.connection;
+		const recipe = runAgents?.get(parsed.agentId);
+		const resolution = routeOf(settings, agentRole(parsed.agentId, recipe?.latencyClass ?? "balanced"), (target) => {
+			const conn = settings.connections.find((entry) => entry.id === target.connection);
+			if (!conn) return `connection '${target.connection}' not found`;
+			if (parsed.agentRuntime && conn.runtime !== parsed.agentRuntime)
+				return `connection '${target.connection}' uses runtime '${conn.runtime}', not '${parsed.agentRuntime}'`;
+			return null;
+		});
+		const connectionId = resolution.targets[0]?.connection;
 		if (!connectionId) {
 			writeRunDiagnostic(
-				"pancode run: --api-key supplied but no connection resolved; pass --route <agent>=<conn/model>\n",
+				`pancode run: --api-key supplied but ${explainRoute(resolution).join("; ")}; pass --route <agent>=<conn/model>\n`,
 			);
 			return await stopDomains(2);
 		}
@@ -981,8 +982,6 @@ async function runDispatch(
 
 	const noSkills = options.noSkills === true || parsed.noSkills === true;
 	const skillPaths = Array.from(new Set([...(options.skillPaths ?? []), ...parsed.skillPaths]));
-
-	const runAgents = loaded.getContract("agents");
 	// --output-schema on --agent (CLI audit 16): the recipe's sealed result contract wins. The worker runtime seals that
 	// report as the run's final output and quality, verification and landing read it, so a schema riding the task text
 	// cannot replace it. The caller's object is checked where the contract carries a deliverable, and a recipe whose

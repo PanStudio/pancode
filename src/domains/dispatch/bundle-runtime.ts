@@ -101,6 +101,7 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		createFleetPlacementResolver({
 			getSettings: getEffectiveSettings,
 			getSessionId: options?.getSessionId,
+			getAgentLatency: (id) => agents.get(id)?.latencyClass ?? "balanced",
 			fleet: fleetRegistry,
 		});
 	const previewHost =
@@ -108,6 +109,7 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		createFleetPlacementPreviewResolver({
 			getSettings: getEffectiveSettings,
 			getSessionId: options?.getSessionId,
+			getAgentLatency: (id) => agents.get(id)?.latencyClass ?? "balanced",
 			fleet: fleetRegistry,
 		});
 	const startAcpRun = options?.startAcpDelegationRun ?? startAcpDelegationRun;

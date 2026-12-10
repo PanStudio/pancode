@@ -30,7 +30,6 @@ import type { TelemetrySettings } from "./telemetry/capture.js";
 import { ROUTING_POSTURES, type RoutingPosture } from "./telemetry/run-vocabulary.js";
 import { DEFAULT_OPTION_AS_ALT, type OptionAsAlt } from "./views/keyboard-actions.js";
 import { RUN_ROLES, type RunRole } from "./views/run-roles.js";
-import type { ThinkingLevel } from "./views/thinking-levels.js";
 
 export { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
 
@@ -53,9 +52,7 @@ export const THEME_NAMED_COLORS = [
 type ThemeNamedColor = (typeof THEME_NAMED_COLORS)[number];
 interface WorkerRosterMember {
 	label: string;
-	connection: string;
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
+	route: string | string[];
 	color?: ThemeNamedColor | string;
 	/** Agent recipe id this member runs as; a council run checks it against the installed agents. */
 	agent?: string;
@@ -458,19 +455,6 @@ export interface DelegationAgentConfig {
 	 * unless the operator opts this agent into the bounded projection.
 	 */
 	projectContext?: "none" | "bounded";
-	/**
-	 * Agent roles this peer runs when a dispatch of that role names no native
-	 * route and the active preset pins to no slot, keyed by agent id, each with an
-	 * optional default model and thinking level the request may still override.
-	 * On an Antigravity (`agy acp`) entry a role that the active preset also pins
-	 * is refused before launch rather than silently run natively.
-	 */
-	roles?: Record<string, DelegationRoleRoute>;
-}
-
-export interface DelegationRoleRoute {
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
 }
 
 interface DelegationDefaults {

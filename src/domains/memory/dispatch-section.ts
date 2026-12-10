@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { routeOf } from "../../core/route-layers.js";
+import { parseRouteTable } from "../../core/routes.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import type { DispatchContract, DispatchRequest } from "../dispatch/contract.js";
@@ -16,28 +17,40 @@ const DISPATCH_MEMORY_SCOPES: ReadonlyArray<MemoryScope> = ["global", "repo", "r
 /** The request fields that decide which routes a dispatch may take. */
 interface DispatchMemoryRoute {
 	agentId: string;
+	route?: string | ReadonlyArray<string>;
 	connection?: string;
-	slot?: string;
 	workerRuntime?: string;
 }
 
 /**
  * The memory section is compiled before fleet routing settles. Admit a
  * runtime-scoped record only when every permitted initial and fallback route is
- * constrained to the same runtime: a pinned connection, or a preset slot route whose
+ * constrained to the same runtime: a pinned connection, or a route whose
  * connection runtime the request also names.
  */
 function dispatchMemoryRuntimeId(
 	settings: Pick<PancodeSettings, "connections" | "routes" | "routeSets">,
 	route: DispatchMemoryRoute,
 ): string | undefined {
-	const slotRoute = routeOf(settings, route.slot ?? route.agentId).targets[0] ?? null;
 	const configuredRuntime = (connectionId: string | null | undefined): string | undefined =>
 		settings.connections.find((connection) => connection.id === connectionId)?.runtime;
 	if (route.connection !== undefined) return configuredRuntime(route.connection);
-	if (slotRoute === null) return route.workerRuntime;
-	const slotRuntimeId = configuredRuntime(slotRoute.connection);
-	return route.workerRuntime === slotRuntimeId ? slotRuntimeId : undefined;
+	if (route.route !== undefined) {
+		const targets = parseRouteTable({ seat: route.route }).table.routes.seat?.to ?? [];
+		if (targets.length === 0) return undefined;
+		const runtimes = new Set(
+			targets.map((target) => {
+				const connId = target === "main" ? routeOf(settings, "main").targets[0]?.connection : target.connection;
+				return configuredRuntime(connId);
+			}),
+		);
+		if (runtimes.size === 1) return [...runtimes][0];
+		return undefined;
+	}
+	const resolved = routeOf(settings, route.agentId).targets[0] ?? null;
+	if (resolved === null) return route.workerRuntime;
+	const resolvedRuntimeId = configuredRuntime(resolved.connection);
+	return route.workerRuntime === resolvedRuntimeId ? resolvedRuntimeId : undefined;
 }
 
 /**
@@ -93,8 +106,8 @@ export function withDispatchMemory(
 				settings,
 				route: {
 					agentId: request.agentId,
+					...(request.route !== undefined ? { route: request.route } : {}),
 					...(request.connection !== undefined ? { connection: request.connection } : {}),
-					...(request.slot !== undefined ? { slot: request.slot } : {}),
 					...(request.workerRuntime !== undefined ? { workerRuntime: request.workerRuntime } : {}),
 				},
 			});

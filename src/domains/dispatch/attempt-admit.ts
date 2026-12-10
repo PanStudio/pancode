@@ -80,7 +80,7 @@ export function openAttemptAdmission(
 	const requestedAt = new Date(now()).toISOString();
 	const timing: RunPhaseMarks = { requestedAt };
 	const settings = getEffectiveSettings();
-	req = withAcpDelegationRoute(req, settings);
+	req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass);
 
 	const validation = routeValidationProjection(req);
 	const validated = validateJobSpec(validation.jobSpec);

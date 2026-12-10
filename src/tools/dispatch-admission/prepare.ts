@@ -474,8 +474,8 @@ export function prepareStrippedArguments(
 							gate: { role: "reviewer", group: "plan-preview", cycle, subjects: [subject] },
 							...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
 							...(reviewResult.review.host !== undefined ? { host: reviewResult.review.host } : {}),
-							...(reviewResult.review.model !== undefined ? { model: reviewResult.review.model } : {}),
-							...(reviewResult.review.connection !== undefined ? { connection: reviewResult.review.connection } : {}),
+							...(reviewResult.review.hosts !== undefined ? { hosts: [...reviewResult.review.hosts] } : {}),
+							...(reviewResult.review.route !== undefined ? { route: reviewResult.review.route } : {}),
 						},
 						"reviewer",
 						cycle,
@@ -527,8 +527,8 @@ export function prepareStrippedArguments(
 						gate: { role: "judge", group: "plan-preview", cycle: 1, subjects },
 						...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
 						...(compete.judge?.host !== undefined ? { host: compete.judge.host } : {}),
-						...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
-						...(compete.judge?.connection !== undefined ? { connection: compete.judge.connection } : {}),
+						...(compete.judge?.hosts !== undefined ? { hosts: [...compete.judge.hosts] } : {}),
+						...(compete.judge?.route !== undefined ? { route: compete.judge.route } : {}),
 					},
 					"judge",
 					1,
@@ -566,9 +566,7 @@ export function prepareStrippedArguments(
 									...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
 								}
 							: {}),
-						...(member.connection !== undefined ? { connection: member.connection } : {}),
-						...(member.model ? { model: member.model } : {}),
-						...(member.thinking ? { thinkingLevel: member.thinking as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
+						...(member.route !== undefined ? { route: member.route } : {}),
 						gate: { role: "member", group: "plan-preview", cycle: round },
 					};
 					let task: ResolvedPlanTask;
@@ -610,8 +608,8 @@ export function prepareStrippedArguments(
 					toolProfile: "council-read-only",
 					gate: { role: "synthesis", group: "plan-preview", cycle: council.rounds, subjects },
 					...(council.judge?.host ? { host: council.judge.host } : {}),
-					...(council.judge?.model ? { model: council.judge.model } : {}),
-					...(council.judge?.connection ? { connection: council.judge.connection } : {}),
+					...(council.judge?.hosts ? { hosts: [...council.judge.hosts] } : {}),
+					...(council.judge?.route !== undefined ? { route: council.judge.route } : {}),
 				};
 				const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
 				if (judgeTask.host !== "local" || judgeTask.hostKind !== "local") {

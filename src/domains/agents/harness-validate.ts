@@ -235,6 +235,8 @@ function scriptIssues(
 const IGNORE_REASONS: Record<string, (id: string, source: string) => string> = {
 	"reserved-agent-id": (id) =>
 		`'${id}' is a reserved agent id (worker, delegate and auto are owned by dispatch); the recipe is ignored, so rename the file`,
+	"reserved-route-name": (id) =>
+		`'${id}' is a reserved route name (owned by the route table); the recipe is ignored, so rename the file`,
 	"reserved-builtin": (id, source) =>
 		`'${id}' is the id of a recipe PanCode ships; a ${source} recipe with a builtin id is ignored, not applied, so rename the file to a new id`,
 	"reserved-shadow": (id) =>
@@ -479,15 +481,22 @@ function settingsIssues(input: HarnessInput): HarnessIssue[] {
 						message: `names agent '${agent}', which is not a loaded recipe${suggestion(agent, recipeIds)}; a council on roster '${name}' is refused with council_member_agent_unknown, so fix the id or add .pancode/agents/${agent}.md (loaded recipes: ${listOf(recipeIds, 12)})`,
 					});
 				}
-				if (typeof member.connection !== "string") continue;
-				const issue = modelIssue(
-					file,
-					`fleet.rosters.${name}.members[${index}].model`,
-					member.model,
-					member.connection,
-					input,
-				);
-				if (issue !== null) issues.push(issue);
+				if (member.route === undefined) continue;
+				const seatKey = typeof member.label === "string" && member.label.length > 0 ? member.label : `member_${index}`;
+				const parsedMember = parseRouteTable({ [seatKey]: member.route });
+				for (const entry of Object.values(parsedMember.table.routes)) {
+					for (const target of entry.to) {
+						if (target === "main" || target.connection.startsWith("acp:")) continue;
+						const issue = modelIssue(
+							file,
+							`fleet.rosters.${name}.members[${index}].route`,
+							target.model,
+							target.connection,
+							input,
+						);
+						if (issue !== null) issues.push(issue);
+					}
+				}
 			}
 		}
 	}

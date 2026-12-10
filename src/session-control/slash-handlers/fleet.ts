@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
+import { formatRouteTarget, parseRouteTarget } from "../../core/routes.js";
 import { bindPlaybookTask } from "../../domains/agents/playbook-task.js";
 
 const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
@@ -204,7 +205,7 @@ export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				run: {
 					parseFlagsBeforeRest: true,
 					flags: [
-						{ name: "--contender", takesValue: true, repeatable: true, valueName: "conn/model[@thinking]" },
+						{ name: "--contender", takesValue: true, repeatable: true, valueName: "conn/model[:thinking]" },
 						{ name: "--roster", takesValue: true, valueName: "file" },
 						{ name: "--fixture", takesValue: true, valueName: "dir" },
 						{ name: "--answers", takesValue: true, valueName: "file" },
@@ -509,23 +510,16 @@ function arenaFromArgs(parsed: ParsedArgs): SlashCommand {
 }
 
 function parseCampaignContender(raw: string): CampaignRosterEntry | null {
-	const trimmed = raw.trim();
-	const at = trimmed.lastIndexOf("@");
-	let base = trimmed;
-	let thinking: string | null = null;
-	if (at > 0 && at < trimmed.length - 1) {
-		const candidateThinking = trimmed.slice(at + 1);
-		if ((CAMPAIGN_THINKING_LEVELS as ReadonlyArray<string>).includes(candidateThinking)) {
-			thinking = candidateThinking;
-			base = trimmed.slice(0, at);
-		}
+	const parsed = parseRouteTarget(raw);
+	if (parsed === null || parsed.model === null) return null;
+	if (
+		parsed.thinkingLevel !== null &&
+		!(CAMPAIGN_THINKING_LEVELS as ReadonlyArray<string>).includes(parsed.thinkingLevel)
+	) {
+		return null;
 	}
-	const slash = base.indexOf("/");
-	if (slash <= 0 || slash === base.length - 1) return null;
-	const connection = base.slice(0, slash);
-	const model = base.slice(slash + 1);
-	const label = `${connection}/${model}${thinking === null ? "" : `@${thinking}`}`;
-	return { connection, model, thinking, label };
+	const label = formatRouteTarget(parsed);
+	return { connection: parsed.connection, model: parsed.model, thinking: parsed.thinkingLevel, label };
 }
 
 function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
@@ -552,7 +546,7 @@ function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
 	for (const raw of parsed.flagValues.get("--contender") ?? []) {
 		const entry = parseCampaignContender(raw);
 		if (entry === null) {
-			return usageError("campaign", `--contender takes <connection>/<model>[@<thinking>], got '${raw}'`, "run");
+			return usageError("campaign", `--contender takes <connection>/<model>[:<thinking>], got '${raw}'`, "run");
 		}
 		contenders.push(entry);
 	}

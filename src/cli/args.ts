@@ -150,7 +150,7 @@ const IMAGE_ATTACHMENT = /\.(?:png|jpe?g|gif|webp)$/i;
 export function dispatchOnlyFlagConflict(parsed: RunCliArgs): string | null {
 	const flags = [
 		parsed.record === true ? "--record" : null,
-		parsed.agentRuntime !== undefined ? "--agent-runtime" : null,
+		parsed.agentRuntime !== undefined ? "--runtime" : null,
 		parsed.toolProfile !== undefined ? "--tool-profile" : null,
 		parsed.worktree === true ? "--worktree" : null,
 		parsed.review !== undefined ? "--review" : null,
@@ -477,7 +477,7 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 			if (value !== null) parsed.agentId = value;
 			continue;
 		}
-		if (arg === "--agent-runtime") {
+		if (arg === "--runtime") {
 			const value = need(arg);
 			if (value !== null) parsed.agentRuntime = value;
 			continue;

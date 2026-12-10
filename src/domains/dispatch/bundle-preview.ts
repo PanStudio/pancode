@@ -260,7 +260,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		/** Null for an ACP delegation, whose budget admission prices nothing. */
 		pricing: EffectivePricing | null;
 	} {
-		req = withAcpDelegationRoute(req, settings);
+		req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass);
 		const validation = routeValidationProjection(req, true);
 		const validated = validateJobSpec(validation.jobSpec);
 		if (!validated.ok) throw new Error(`dispatch: invalid spec: ${validated.errors.join("; ")}`);
@@ -295,6 +295,8 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				costUpperBoundUsd: UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD,
 				costUpperBoundKnown: false,
 				routeApproval: null,
+				...(req.routeFrom !== undefined ? { routeFrom: req.routeFrom } : {}),
+				...(req.routeSkipped !== undefined && req.routeSkipped.length > 0 ? { routeSkipped: [...req.routeSkipped] } : {}),
 			};
 			return { resolution, grants: null, pricing: null };
 		}
@@ -387,6 +389,8 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			}),
 			writes: writeModeLine(stage.envelope.write),
 			...(connection.routeSource !== undefined ? { route: connection.routeSource } : {}),
+			routeFrom: connection.routeFrom,
+			...(connection.routeSkipped.length > 0 ? { routeSkipped: [...connection.routeSkipped] } : {}),
 			...(stage.envelope.withheld.length > 0 ? { withheld: withheldLines(stage.envelope.withheld) } : {}),
 		};
 		return {

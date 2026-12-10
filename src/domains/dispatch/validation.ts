@@ -12,7 +12,7 @@ import path from "node:path";
 import { THINKING_LEVELS, type ThinkingLevel } from "../../core/defaults.js";
 import { asDirectoryPathBoundary, resolvePathBoundary } from "../../core/path-boundary.js";
 import { cloneValidatedResponseSchema } from "../../core/response-schema.js";
-import { splitThinkingSuffix } from "../../core/routes.js";
+import { parseRouteTable, splitThinkingSuffix } from "../../core/routes.js";
 import { cloneDispatchBudgetRequest, type DispatchBudgetRequest } from "../../core/run-budget-envelope.js";
 import { validateTagName } from "../../core/store-paths.js";
 import { DISPATCH_REQUEST_ORIGINS } from "../../core/telemetry/run-vocabulary.js";
@@ -81,7 +81,14 @@ export interface JobSpec {
 	/** Bounded parent-composed context delivered as untrusted dynamic task data. */
 	briefing?: string;
 	context?: WorkerContextPolicy;
-	slot?: string;
+	/** Call-scope route target or ordered fallback list (`connection[/model][:thinking]`, `main`, or `off`). */
+	route?: string | ReadonlyArray<string>;
+	/** Call-scope ordered fleet host list (`local` or `fleet.hosts` ids). */
+	hosts?: ReadonlyArray<string>;
+	/** Preserved `<scope>:<key>` origin from plan resolution when plan pinning stamps a single target. */
+	routeFrom?: string;
+	/** Steps skipped during route resolution before the winning target was taken. */
+	routeSkipped?: ReadonlyArray<{ target: string; reason: string }>;
 	workerRuntime?: string;
 	delegationAgentId?: string;
 	connection?: string;
@@ -199,7 +206,10 @@ const KNOWN_KEYS = new Set([
 	"task",
 	"briefing",
 	"context",
-	"slot",
+	"route",
+	"hosts",
+	"routeFrom",
+	"routeSkipped",
 	"workerRuntime",
 	"delegationAgentId",
 	"connection",
@@ -244,6 +254,58 @@ const VALID_COMPETE_STANCES = new Set<string>(COMPETE_STANCES);
 const VALID_THINKING = new Set<string>(THINKING_LEVELS);
 const VALID_REQUEST_ORIGINS = new Set<string>(DISPATCH_REQUEST_ORIGINS);
 const VALID_FAILOVER_MODES = new Set(["none", "approved", "automatic"]);
+
+function validateRouteFields(
+	spec: Record<string, unknown>,
+	errors: string[],
+): { normalizedRoute: string | string[] | undefined; normalizedHosts: string[] | undefined } {
+	let normalizedRoute: string | string[] | undefined;
+	if ("route" in spec && spec.route !== undefined) {
+		if (typeof spec.route === "string") {
+			const parsedRoute = parseRouteTable({ seat: spec.route });
+			if (parsedRoute.issues.length > 0) errors.push(`route: ${parsedRoute.issues[0]?.message ?? "invalid route"}`);
+			else normalizedRoute = spec.route.trim();
+		} else if (
+			Array.isArray(spec.route) &&
+			spec.route.length > 0 &&
+			spec.route.every((item) => typeof item === "string")
+		) {
+			const parsedRoute = parseRouteTable({ seat: spec.route });
+			if (parsedRoute.issues.length > 0) errors.push(`route: ${parsedRoute.issues[0]?.message ?? "invalid route"}`);
+			else normalizedRoute = spec.route.map((item) => item.trim());
+		} else {
+			errors.push("route must be a target string or a non-empty array of target strings");
+		}
+	}
+	let normalizedHosts: string[] | undefined;
+	if ("hosts" in spec && spec.hosts !== undefined) {
+		if (
+			!Array.isArray(spec.hosts) ||
+			spec.hosts.length === 0 ||
+			spec.hosts.some((item) => typeof item !== "string" || item.trim().length === 0)
+		) {
+			errors.push("hosts must be a non-empty array of fleet host ids");
+		} else {
+			normalizedHosts = spec.hosts.map((item) => item.trim());
+		}
+	}
+	if ("routeFrom" in spec && spec.routeFrom !== undefined) {
+		if (typeof spec.routeFrom !== "string" || spec.routeFrom.trim().length === 0) {
+			errors.push("routeFrom must be a non-empty string");
+		}
+	}
+	if ("routeSkipped" in spec && spec.routeSkipped !== undefined) {
+		if (
+			!Array.isArray(spec.routeSkipped) ||
+			spec.routeSkipped.some(
+				(entry) => !isRecord(entry) || typeof entry.target !== "string" || typeof entry.reason !== "string",
+			)
+		) {
+			errors.push("routeSkipped must be an array of {target, reason} objects");
+		}
+	}
+	return { normalizedRoute, normalizedHosts };
+}
 
 export function validateJobSpec(spec: unknown): Validated {
 	const errors: string[] = [];
@@ -310,11 +372,7 @@ export function validateJobSpec(spec: unknown): Validated {
 		}
 	}
 
-	if ("slot" in spec && spec.slot !== undefined) {
-		if (typeof spec.slot !== "string" || spec.slot.length === 0) {
-			errors.push("slot must be a non-empty string");
-		}
-	}
+	const { normalizedRoute, normalizedHosts } = validateRouteFields(spec, errors);
 
 	if ("workerRuntime" in spec && spec.workerRuntime !== undefined) {
 		if (typeof spec.workerRuntime !== "string" || spec.workerRuntime.length === 0) {
@@ -635,7 +693,15 @@ export function validateJobSpec(spec: unknown): Validated {
 	};
 	if (briefing !== undefined) out.briefing = briefing;
 	if (context !== undefined) out.context = context;
-	if (typeof spec.slot === "string") out.slot = spec.slot;
+	if (normalizedRoute !== undefined) out.route = normalizedRoute;
+	if (normalizedHosts !== undefined) out.hosts = normalizedHosts;
+	if (typeof spec.routeFrom === "string") out.routeFrom = spec.routeFrom.trim();
+	if (Array.isArray(spec.routeSkipped) && spec.routeSkipped.length > 0) {
+		out.routeSkipped = (spec.routeSkipped as Array<{ target: string; reason: string }>).map((entry) => ({
+			target: entry.target,
+			reason: entry.reason,
+		}));
+	}
 	if (typeof spec.workerRuntime === "string") out.workerRuntime = spec.workerRuntime;
 	if (typeof spec.delegationAgentId === "string") out.delegationAgentId = spec.delegationAgentId;
 	if (typeof spec.connection === "string") out.connection = spec.connection;

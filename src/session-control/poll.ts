@@ -12,6 +12,7 @@
  * Pure: no I/O, no dispatch. The caller owns the run.
  */
 
+import { formatRouteTarget, parseRouteTarget } from "../core/routes.js";
 import {
 	COUNCIL_BALLOT_VERDICT_MAX_BYTES,
 	COUNCIL_SEAT_NOT_RUN_WORDS,
@@ -24,30 +25,24 @@ const POLL_MIN_PARTICIPANTS = 2;
 const POLL_MAX_PARTICIPANTS = 5;
 
 interface PollSeat {
-	connection: string;
-	model?: string;
+	route: string;
 }
 
 export interface PollCommandOptions {
 	participants: number;
 	question: string;
 	options?: ReadonlyArray<string>;
-	/** `--models` entries, `connection` or `connection/model`. */
+	/** `--models` entries, `connection[/model][:thinking]`. */
 	models?: ReadonlyArray<string>;
 	rationale?: boolean;
 	memberDeadlineMs?: number;
 }
 
-/** `connection` or `connection/model`, split at the first slash so a model id may itself hold slashes. */
+/** `connection[/model][:thinking]`, parsed with `parseRouteTarget`. */
 function parsePollSeat(entry: string): PollSeat | undefined {
-	const trimmed = entry.trim();
-	if (trimmed.length === 0) return undefined;
-	const slash = trimmed.indexOf("/");
-	if (slash < 0) return { connection: trimmed };
-	const connection = trimmed.slice(0, slash).trim();
-	const model = trimmed.slice(slash + 1).trim();
-	if (connection.length === 0 || model.length === 0) return undefined;
-	return { connection, model };
+	const parsed = parseRouteTarget(entry);
+	if (parsed === null) return undefined;
+	return { route: formatRouteTarget(parsed) };
 }
 
 /**
@@ -92,7 +87,10 @@ type PollDispatchArgs = { ok: true; args: Record<string, unknown> } | { ok: fals
  * The dispatch-tool arguments this poll becomes. Seats cycle over `--models`;
  * without it every participant runs on the chat connection and model.
  */
-export function buildPollDispatchArgs(options: PollCommandOptions, chat: Partial<PollSeat>): PollDispatchArgs {
+export function buildPollDispatchArgs(
+	options: PollCommandOptions,
+	chat: { connection?: string; model?: string },
+): PollDispatchArgs {
 	const n = options.participants;
 	if (!Number.isInteger(n) || n < POLL_MIN_PARTICIPANTS || n > POLL_MAX_PARTICIPANTS) {
 		return { ok: false, reason: `participants must be an integer ${POLL_MIN_PARTICIPANTS}..${POLL_MAX_PARTICIPANTS}` };
@@ -103,7 +101,7 @@ export function buildPollDispatchArgs(options: PollCommandOptions, chat: Partial
 		for (const entry of options.models) {
 			const seat = parsePollSeat(entry);
 			if (seat === undefined)
-				return { ok: false, reason: `--models entry "${entry}" is not connection or connection/model` };
+				return { ok: false, reason: `--models entry "${entry}" is not connection[/model][:thinking]` };
 			seats.push(seat);
 		}
 	} else {
@@ -111,15 +109,20 @@ export function buildPollDispatchArgs(options: PollCommandOptions, chat: Partial
 			return { ok: false, reason: "no chat connection is set; name participants with --models <connection[/model]>" };
 		}
 		seats = [
-			{ connection: chat.connection, ...(chat.model !== undefined && chat.model.length > 0 ? { model: chat.model } : {}) },
+			{
+				route: formatRouteTarget({
+					connection: chat.connection,
+					model: chat.model && chat.model.length > 0 ? chat.model : null,
+					thinkingLevel: null,
+				}),
+			},
 		];
 	}
 	const members = Array.from({ length: n }, (_, index) => {
 		const seat = seats[index % seats.length] as PollSeat;
 		return {
 			label: `p${index + 1}`,
-			connection: seat.connection,
-			...(seat.model !== undefined ? { model: seat.model } : {}),
+			route: seat.route,
 		};
 	});
 	return {

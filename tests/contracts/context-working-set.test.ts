@@ -10,7 +10,7 @@ import { decodeHTML } from "entities";
 import { marked, type Tokens } from "marked";
 import { Type } from "typebox";
 import { codexAccountScope } from "../../src/core/codex-account.js";
-import { DEFAULT_WORKING_SET_SETTINGS } from "../../src/core/defaults.js";
+import { DEFAULT_SETTINGS, DEFAULT_WORKING_SET_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { type ProviderCheckpoint, prepareProviderCheckpoint } from "../../src/core/provider-checkpoint.js";
 import { mainRoute } from "../../src/core/route-layers.js";
@@ -105,7 +105,9 @@ import {
 	stepTurnOutcome,
 } from "../../src/session-control/step-start.js";
 import { thinkingLengthRecoveryMessages } from "../../src/session-control/thinking-length-recovery.js";
+import { buildHarnessReview } from "../../src/tools/context/harness-review.js";
 import { createContextTool } from "../../src/tools/context/index.js";
+import { createContextToolSurface } from "../../src/tools/context/surface.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { runResultPath } from "../../src/tools/worker-evidence.js";
@@ -879,7 +881,7 @@ describe("context fold witnesses", () => {
 					tool.run(
 						{
 							mode: "council",
-							members: labels.map((label) => ({ label, connection: "mini" })),
+							members: labels.map((label) => ({ label, route: "mini" })),
 							rounds: 2,
 							synthesis: "judge",
 							briefing: `Background: ${"context ".repeat(1_400)}`.slice(0, 11_500),
@@ -2837,5 +2839,122 @@ describe("contracts/context lifecycle", () => {
 		strictEqual(canonical.split("<!-- pancode:wiki").length - 1, 1);
 		assembleWikiTree({ dir: wiki, sourceRoot: isolated.dir, plan });
 		strictEqual(readFileSync(page, "utf8"), canonical);
+	});
+});
+
+describe("context harness self-awareness scopes", () => {
+	it("advertises plan, review, and keys on the context surface and reports them on invalid scope", async () => {
+		const surface = createContextToolSurface();
+		const scopeSchema = (surface.parameters as { properties?: { scope?: { enum?: string[] } } }).properties?.scope;
+		for (const expected of ["workspace", "settings", "plan", "review", "keys", "skills", "recall", "budget"]) {
+			ok(scopeSchema?.enum?.includes(expected), `missing scope ${expected}`);
+		}
+		const tool = createContextTool();
+		const bad = await tool.run({ scope: "bogus" });
+		strictEqual(bad.kind, "error");
+		if (bad.kind === "error") {
+			ok(bad.message.includes("plan") && bad.message.includes("review") && bad.message.includes("keys"), bad.message);
+		}
+	});
+
+	it("buildHarnessReview yields a differs-from-plan finding with its route fix when the active table diverges from planRoutes", () => {
+		const settings = {
+			...structuredClone(DEFAULT_SETTINGS),
+			connections: [{ id: "local", runtime: "litellm", url: "http://127.0.0.1:4000", defaultModel: "main-m" }],
+			routes: {
+				main: "local/main-m",
+				side: "local/other-m",
+				agents: "local/other-m",
+			},
+		};
+		const plan = {
+			main: { connection: "local", model: "main-m", thinkingLevel: null },
+			table: {
+				routes: {
+					side: {
+						to: [{ connection: "local", model: "planned-m", thinkingLevel: null }],
+						off: false,
+						hosts: [],
+						order: "listed" as const,
+					},
+					"agents.fast": {
+						to: [{ connection: "local", model: "planned-m", thinkingLevel: null }],
+						off: false,
+						hosts: [],
+						order: "listed" as const,
+					},
+					"agents.balanced": {
+						to: [{ connection: "local", model: "planned-m", thinkingLevel: null }],
+						off: false,
+						hosts: [],
+						order: "listed" as const,
+					},
+					"agents.deep": {
+						to: [{ connection: "local", model: "planned-m", thinkingLevel: null }],
+						off: false,
+						hosts: [],
+						order: "listed" as const,
+					},
+				},
+				tasks: {},
+			},
+			reasons: { side: "smallest off-main model", "agents.fast": "smallest off-main model" },
+			proposals: [],
+			pendingProposals: [],
+			unrouted: [],
+			inventory: {
+				connections: [
+					{
+						id: "local",
+						runtimeId: "litellm",
+						runtimeTier: "protocol" as const,
+						pricing: "flat-rate" as const,
+						chatEligible: true,
+						agentEligible: true,
+						available: true,
+						verbs: ["chat" as const],
+						models: [
+							{
+								id: "main-m",
+								tier: "frontier" as const,
+								lineage: "unknown" as const,
+								verbs: ["chat" as const],
+								tools: true,
+								images: false,
+								endpoint: "http://mini",
+								singleModelEndpoint: false,
+								residency: "loaded" as const,
+							},
+							{
+								id: "other-m",
+								tier: "standard" as const,
+								lineage: "unknown" as const,
+								verbs: ["chat" as const],
+								tools: true,
+								images: false,
+								endpoint: "http://dynamo",
+								singleModelEndpoint: false,
+								residency: "loaded" as const,
+							},
+							{
+								id: "planned-m",
+								tier: "small" as const,
+								lineage: "unknown" as const,
+								verbs: ["chat" as const],
+								tools: true,
+								images: false,
+								endpoint: "http://dynamo",
+								singleModelEndpoint: false,
+								residency: "loaded" as const,
+							},
+						],
+					},
+				],
+			},
+		};
+		const review = buildHarnessReview({ settings, plan });
+		const diff = review.findings.find((f) => f.source === "differs-from-plan" && f.role === "memory");
+		ok(diff, `expected differs-from-plan finding for memory; got ${JSON.stringify(review.findings)}`);
+		deepStrictEqual(diff.fix, { kind: "route", key: "memory", value: "local/planned-m" });
 	});
 });

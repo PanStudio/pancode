@@ -1,12 +1,56 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "./config.js";
-import { agentsRoute, mainRoute, routeOf, targetWithDefaultModel } from "./route-layers.js";
-import { explainRoute, type RouteResolution } from "./routes.js";
+import type { ModelTier } from "./model-tier.js";
+import { type RouteUnusable, routeLayersOf, routeOf, targetWithDefaultModel } from "./route-layers.js";
+import {
+	agentRole,
+	formatRouteTarget,
+	MAIN_ROLE,
+	RESERVED_ROUTE_NAMES,
+	ROLE_WANTS,
+	type RoleSpec,
+	type RoleVerb,
+	type RoleWant,
+	type RouteOrigin,
+	type RouteResolution,
+	type RouteTable,
+	SIDE_ROLES,
+} from "./routes.js";
 import { getAtPath } from "./session-routing.js";
 import { resolveSharedSettingsArea, settingsAreaForPath } from "./settings-areas.js";
 import { SETTING_CONTROLS } from "./settings-controls.js";
 import { renderUsdLimit } from "./telemetry/render.js";
+
+/** One agent's routing needs, projected from its recipe without importing the agents domain. */
+export interface SettingsAwarenessAgent {
+	readonly id: string;
+	readonly wants: RoleWant;
+}
+
+/** One connection in R4's inventory as projected for `context(scope="settings")`. */
+export interface SettingsInventoryConnection {
+	readonly id: string;
+	readonly runtime: string;
+	readonly pricing: "flat-rate" | "metered";
+	readonly available: boolean;
+	readonly verbs: ReadonlyArray<RoleVerb>;
+	readonly models: ReadonlyArray<{
+		readonly id: string;
+		readonly tier: ModelTier;
+		readonly residency: "loaded" | "unloaded" | "unknown";
+		readonly verbs: ReadonlyArray<RoleVerb>;
+		readonly tools: boolean;
+		readonly images: boolean;
+		readonly singleModelEndpoint: boolean;
+	}>;
+}
+
+export interface SettingsAwarenessOptions {
+	readonly agents?: ReadonlyArray<SettingsAwarenessAgent>;
+	readonly inventory?: ReadonlyArray<SettingsInventoryConnection>;
+	readonly unusable?: RouteUnusable;
+}
 
 export const AUTONOMY_HELP = {
 	default:
@@ -35,22 +79,68 @@ function describeSettingsPosture(settings: Readonly<PancodeSettings>): string {
 
 const SAFE_STRING_VALUES = new Set(["fleet.concurrency"]);
 
-function summarizeResolution(settings: Readonly<PancodeSettings>, resolution: RouteResolution) {
-	const first = resolution.targets[0];
-	const target = first ? targetWithDefaultModel(settings, first) : null;
+/** Every role to project: main, every side role, the three agent groups, known agents, and explicit agent keys. */
+export function routeRoleSpecsFor(
+	settings: Readonly<PancodeSettings>,
+	agents?: ReadonlyArray<SettingsAwarenessAgent>,
+	extraTable?: RouteTable,
+): RoleSpec[] {
+	const agentWants = new Map<string, RoleWant>();
+	for (const agent of agents ?? []) {
+		if (!RESERVED_ROUTE_NAMES.has(agent.id)) agentWants.set(agent.id, agent.wants);
+	}
+	const tables = [
+		...routeLayersOf(settings).flatMap((layer) => (layer.set ? [layer.table, layer.set.table] : [layer.table])),
+		...(extraTable ? [extraTable] : []),
+	];
+	for (const table of tables) {
+		for (const key of Object.keys(table.routes)) {
+			if (!RESERVED_ROUTE_NAMES.has(key) && !agentWants.has(key)) agentWants.set(key, "balanced");
+		}
+	}
+	return [
+		MAIN_ROLE,
+		...SIDE_ROLES,
+		...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)),
+		...[...agentWants.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([id, want]) => agentRole(id, want)),
+	];
+}
+
+function projectResolution(settings: Readonly<PancodeSettings>, resolution: RouteResolution) {
+	const fmt = (entry: RouteResolution["targets"][number]) => formatRouteTarget(targetWithDefaultModel(settings, entry));
+	const [first, ...rest] = resolution.targets;
 	const head = resolution.steps.find((step) => step.skipped === null);
+	const origin: RouteOrigin | null = head
+		? { scope: head.scope, key: head.key, ...(head.set !== undefined ? { set: head.set } : {}) }
+		: null;
 	return {
 		status: resolution.status,
-		connection: target?.connection ?? null,
-		model: target?.model ?? null,
-		thinkingLevel: target?.thinkingLevel ?? null,
-		source: head?.scope ?? null,
-		explain: explainRoute(resolution),
+		target: first ? fmt(first) : null,
+		origin,
+		fallbacks: rest.map(fmt),
+		hosts: [...resolution.hosts],
+		...(resolution.placedBy !== null ? { placedBy: resolution.placedBy } : {}),
+		...(resolution.order === "measured" ? { order: "measured" as const } : {}),
+		skipped: resolution.steps
+			.filter((step): step is typeof step & { skipped: string } => step.skipped !== null)
+			.map(({ scope, key, set, target, skipped: reason }) => ({
+				scope,
+				key,
+				...(set !== undefined ? { set } : {}),
+				target,
+				reason,
+			})),
 	};
 }
 
 /** An allowlisted projection: never serialize connection entries, auth, URLs, external-agent commands, or arbitrary JSON. */
-export function settingsAwareness(settings: Readonly<PancodeSettings>, query = "", offset = 0, limit = 12) {
+export function settingsAwareness(
+	settings: Readonly<PancodeSettings>,
+	query = "",
+	offset = 0,
+	limit = 12,
+	options: SettingsAwarenessOptions = {},
+) {
 	const area = resolveSharedSettingsArea(query);
 	const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
 
@@ -83,37 +173,30 @@ export function settingsAwareness(settings: Readonly<PancodeSettings>, query = "
 			cli: `pancode configure --section ${settingsAreaForPath(control.path)}`,
 		};
 	});
-	const main = mainRoute(settings);
-	const agents = agentsRoute(settings);
+
+	const roles = Object.fromEntries(
+		routeRoleSpecsFor(settings, options.agents).map((spec) => [
+			spec.id,
+			projectResolution(settings, routeOf(settings, spec, options.unusable)),
+		]),
+	);
+
+	const inventory =
+		options.inventory ??
+		settings.connections.map((connection) => ({
+			id: connection.id,
+			runtime: connection.runtime,
+			defaultModel: connection.defaultModel ?? null,
+		}));
+
 	return {
 		scope: "effective settings for the running session; includes its overrides",
 		routing: {
-			main: summarizeResolution(settings, routeOf(settings, "main")),
-			chat: {
-				connection: main?.connection ?? null,
-				model: main?.model ?? null,
-				thinkingLevel: main?.thinkingLevel ?? null,
-			},
-			memory: summarizeResolution(settings, routeOf(settings, "memory")),
-			compaction: summarizeResolution(settings, routeOf(settings, "compaction")),
-			judge: summarizeResolution(settings, routeOf(settings, "judge")),
-			triage: summarizeResolution(settings, routeOf(settings, "triage")),
-			agents: summarizeResolution(settings, agents.resolution),
-			fleetDefault: {
-				connection: agents.target?.connection ?? null,
-				model: agents.target?.model ?? null,
-				thinkingLevel: agents.target?.thinkingLevel ?? null,
-				hosts: [...agents.hosts],
-			},
-			routes: structuredClone(settings.routes),
+			roles,
 			routeSets: structuredClone(settings.routeSets),
-			connections: settings.connections.map((connection) => ({
-				id: connection.id,
-				runtime: connection.runtime,
-				defaultModel: connection.defaultModel ?? null,
-			})),
+			inventory,
 			note:
-				"These are configured routes resolved narrowest scope first (call, session, thread, project.local, project, user, default), not backend health or a guarantee of a particular dispatch. context.memory.enabled: false turns proactive memory off.",
+				'Every role above is resolved narrowest scope first (call, session, thread, project.local, project, user, default), specific role before its group. Call context(scope="plan") for computed defaults and context(scope="review") for harness findings.',
 		},
 		posture: describeSettingsPosture(settings),
 		limits: {
@@ -124,7 +207,7 @@ export function settingsAwareness(settings: Readonly<PancodeSettings>, query = "
 			concurrency: settings.fleet.concurrency,
 		},
 		note:
-			"Answer current-configuration questions from this live snapshot; documentation describes behavior, not this session’s configured values. For zero search matches, retry this settings scope with a short key or no query instead of reading whole guides. These are configured ceilings, not remaining budgets. This read changes nothing. When the user explicitly asks to change PanCode settings or add a connection, discover configure_pancode through gateway, preview the exact change, then apply only through its operator approval card; where it cannot apply (headless, read-only, yolo) hand the operator the previewed diff and steps. Never edit settings files or run pancode configure, connections or auth commands with bash to bypass that approval, and never handle API keys: the operator stores them with pancode auth login. /settings supports session-only changes where available; configure saves global defaults.",
+			"Answer current-configuration questions from this live snapshot; documentation describes behavior, not this session's configured values. For zero search matches, retry this settings scope with a short key or no query instead of reading whole guides. These are configured ceilings, not remaining budgets. This read changes nothing. When the user explicitly asks to change routes or settings, use configure_pancode with scope (session, thread, project, user) for routes.<key> or preview/apply for persistent edits; never edit settings files or run pancode configure, routes, connections or auth via bash to bypass approval, and never handle API keys.",
 		rows,
 		total: controls.length,
 		nextOffset: offset + rows.length < controls.length ? offset + rows.length : null,
