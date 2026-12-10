@@ -25,8 +25,6 @@ import {
 import { pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
 import type { PantermClient, TerminalBinding, TerminalProgram } from "./terminal-host.js";
 
-/** POSIX `env`, which sets variables before it runs the rest of the vector; present on Linux, macOS and WSL. */
-const POSIX_ENV = "/usr/bin/env";
 /** The variables that move PanCode's home (`src/core/xdg.ts`). */
 const HOME_VARIABLES = [
 	"PANCODE_HOME",
@@ -156,13 +154,16 @@ export async function bindTerminal(
 			}
 		},
 		program(vector, tab, extraEnv): TerminalProgram | { readonly error: string } {
-			const assignments = Object.entries(extraEnv).map(([key, value]) => `${key}=${value}`);
-			if (assignments.length > 0 && platform === "win32")
-				return { error: "a native Windows PanCode cannot hand a PanTerm tab its environment" };
-			const [program, ...args] = assignments.length > 0 ? [POSIX_ENV, ...assignments, ...vector] : vector;
+			const [program, ...args] = vector;
 			if (program === undefined) return { error: "nothing to run" };
 			const launch = pantermTabLaunch(args, tab, { env, platform, execPath: program });
-			return { program: launch.program, args: launch.args, cwd: launch.cwd, title: launch.title };
+			return {
+				program: launch.program,
+				args: launch.args,
+				cwd: launch.cwd,
+				title: launch.title,
+				...(Object.keys(extraEnv).length > 0 ? { env: extraEnv } : {}),
+			};
 		},
 	};
 }

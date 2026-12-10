@@ -69,6 +69,8 @@ export interface TerminalProgram {
 	readonly args: ReadonlyArray<string>;
 	readonly cwd: string;
 	readonly title: string;
+	/** Variables PanTerm sets for the program on top of its own environment (it carries them into WSL too). */
+	readonly env?: Readonly<Record<string, string>>;
 }
 
 /** This process as PanTerm sees it; built by `terminal-binding.ts`. */
@@ -85,7 +87,10 @@ export interface TerminalBinding {
 	readonly stageLaunch: StageSessionLaunch | null;
 	/** The session that claimed a staged launch, as its creator's mail host recorded it; null after `timeoutMs`. */
 	awaitLaunch?(creatorSessionId: string, token: string, timeoutMs: number, signal?: AbortSignal): Promise<string | null>;
-	/** `vector` with `env` set, as a PanTerm program in `cwd` (through wsl.exe from WSL), or why it cannot run. */
+	/**
+	 * `vector` as a PanTerm program in `cwd` (through wsl.exe from WSL) that PanTerm starts with `env` set, or why it
+	 * cannot run.
+	 */
 	program(
 		vector: ReadonlyArray<string>,
 		tab: { cwd: string; title: string },
@@ -357,6 +362,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			tag: terminalTag(sessionId, plan.kind, plan.name),
 			program: program.program,
 			args: program.args,
+			...(program.env !== undefined ? { env: program.env } : {}),
 		};
 		let openedId: string;
 		if (plan.where === "tab") {
