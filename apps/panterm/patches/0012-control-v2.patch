@@ -1,4 +1,4 @@
-From 9d07b1259f7f2c5c8d87d6b64b7a528bebbf0327 Mon Sep 17 00:00:00 2001
+From 5dd1eea89d52db60330c6c42612e8d303535f8cc Mon Sep 17 00:00:00 2001
 From: PanTerm Builder <panterm@pancode.dev>
 Date: Wed, 9 Dec 2026 19:00:00 -0600
 Subject: [PATCH] panterm: control v2 with panes, splits, tags, events and a
@@ -37,33 +37,37 @@ What PanCode gets:
   gets its own connection, and the relay exits when stdin closes, so one
   panterm.exe serves every request instead of one spawn per request.
 ---
- frontends/rioterm/src/application.rs          |   5 +
- frontends/rioterm/src/context/mod.rs          |  26 +-
+ frontends/rioterm/src/application.rs          |   8 +
+ frontends/rioterm/src/bindings/mod.rs         |  32 +-
+ frontends/rioterm/src/context/mod.rs          |  33 +-
  frontends/rioterm/src/layout/mod.rs           |   1 +
- frontends/rioterm/src/layout/panterm_share.rs |  71 ++
+ frontends/rioterm/src/layout/panterm_share.rs |  74 ++
  frontends/rioterm/src/main.rs                 |  13 +-
- frontends/rioterm/src/panterm_control.rs      | 696 +++++++++++++++---
+ frontends/rioterm/src/panterm_control.rs      | 830 ++++++++++++++++--
  frontends/rioterm/src/panterm_policy.rs       |  30 +-
  rio-window/src/platform_impl/macos/menu.rs    |  27 +
- 8 files changed, 761 insertions(+), 108 deletions(-)
+ 9 files changed, 895 insertions(+), 153 deletions(-)
  create mode 100644 frontends/rioterm/src/layout/panterm_share.rs
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index d391ca9..0d59f70 100644
+index d391ca9..716d77d 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
-@@ -897,6 +897,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
-                         .screen
+@@ -898,6 +898,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                          .context_manager
                          .record_child_exit(route_id, raw_status);
+                 }
++                crate::panterm_control::sync(&mut self.router);
++                if let Some(route) = self.router.routes.get_mut(&window_id) {
 +                    crate::panterm_control::exited(
 +                        &mut route.window.screen.context_manager,
 +                        route_id,
 +                    );
-                 }
++                }
              }
              RioEventType::Rio(RioEvent::CloseTerminal(route_id)) => {
-@@ -2537,6 +2541,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 if let Some(route) = self.router.routes.get_mut(&window_id) {
+@@ -2537,6 +2544,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          for route in self.router.routes.values_mut() {
              route.window.sync_refresh_rate();
          }
@@ -71,8 +75,72 @@ index d391ca9..0d59f70 100644
          let control_flow = match self.scheduler.update() {
              Some(instant) => ControlFlow::WaitUntil(instant),
              None => ControlFlow::Wait,
+diff --git a/frontends/rioterm/src/bindings/mod.rs b/frontends/rioterm/src/bindings/mod.rs
+index 829e62c..e16fc42 100644
+--- a/frontends/rioterm/src/bindings/mod.rs
++++ b/frontends/rioterm/src/bindings/mod.rs
+@@ -1217,7 +1217,7 @@ pub fn platform_key_bindings(
+ #[cfg(not(any(target_os = "macos", target_os = "windows", test)))]
+ pub fn platform_key_bindings(
+     use_navigation_key_bindings: bool,
+-    use_splits: bool,
++    _use_splits: bool,
+     _: ConfigKeyboard,
+ ) -> Vec<KeyBinding> {
+     let mut key_bindings = bindings!(
+@@ -1261,20 +1261,6 @@ pub fn platform_key_bindings(
+         ));
+     }
+ 
+-    if use_splits {
+-        key_bindings.extend(bindings!(
+-            KeyBinding;
+-            "r", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SplitRight;
+-            "d", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SplitDown;
+-            "]", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SelectNextSplit;
+-            "[", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SelectPrevSplit;
+-            Key::Named(ArrowUp), ModifiersState::CONTROL | ModifiersState::SHIFT | ModifiersState::ALT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::MoveDividerUp;
+-            Key::Named(ArrowDown), ModifiersState::CONTROL | ModifiersState::SHIFT | ModifiersState::ALT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::MoveDividerDown;
+-            Key::Named(ArrowLeft), ModifiersState::CONTROL | ModifiersState::SHIFT | ModifiersState::ALT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::MoveDividerLeft;
+-            Key::Named(ArrowRight), ModifiersState::CONTROL | ModifiersState::SHIFT | ModifiersState::ALT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::MoveDividerRight;
+-        ));
+-    }
+-
+     key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
+     key_bindings
+ }
+@@ -1283,7 +1269,7 @@ pub fn platform_key_bindings(
+ #[cfg(all(target_os = "windows", not(test)))]
+ pub fn platform_key_bindings(
+     use_navigation_key_bindings: bool,
+-    use_splits: bool,
++    _use_splits: bool,
+     _: ConfigKeyboard,
+ ) -> Vec<KeyBinding> {
+     let mut key_bindings = bindings!(
+@@ -1333,20 +1319,6 @@ pub fn platform_key_bindings(
+         ));
+     }
+ 
+-    if use_splits {
+-        key_bindings.extend(bindings!(
+-            KeyBinding;
+-            "r", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SplitRight;
+-            "d", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SplitDown;
+-            "]", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SelectNextSplit;
+-            "[", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SelectPrevSplit;
+-            Key::Named(ArrowUp), ModifiersState::CONTROL | ModifiersState::SHIFT | ModifiersState::ALT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::MoveDividerUp;
+-            Key::Named(ArrowDown), ModifiersState::CONTROL | ModifiersState::SHIFT | ModifiersState::ALT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::MoveDividerDown;
+-            Key::Named(ArrowLeft), ModifiersState::CONTROL | ModifiersState::SHIFT | ModifiersState::ALT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::MoveDividerLeft;
+-            Key::Named(ArrowRight), ModifiersState::CONTROL | ModifiersState::SHIFT | ModifiersState::ALT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::MoveDividerRight;
+-        ));
+-    }
+-
+     // Note: Hint bindings are added separately in Screen::new() based on config
+ 
+     key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
-index 2ebf38c..9d7733f 100644
+index 2ebf38c..f4b2f0b 100644
 --- a/frontends/rioterm/src/context/mod.rs
 +++ b/frontends/rioterm/src/context/mod.rs
 @@ -48,6 +48,9 @@ use teletypewriter::{create_pty_with_fork, create_pty_with_spawn};
@@ -164,7 +232,21 @@ index 2ebf38c..9d7733f 100644
          )?;
  
          Ok(ContextManager {
-@@ -1376,6 +1393,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1353,11 +1370,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+             #[cfg(target_os = "windows")]
+             {
+-                // if let Ok(path) = teletypewriter::foreground_process_path() {
+-                //     working_dir =
+-                //         Some(path.to_string_lossy().to_string());
+-                // }
+-                working_dir = None;
++                // Preserve any configured `working_dir` when Windows cwd
++                // introspection is unavailable instead of clearing it to None.
+             }
+         }
+ 
+@@ -1376,6 +1390,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              self.current().dimension,
              &cloned_config,
@@ -172,7 +254,7 @@ index 2ebf38c..9d7733f 100644
          ) {
              Ok(new_context) => {
                  let new_route_id = new_context.route_id;
-@@ -1440,6 +1458,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1440,6 +1455,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              self.current().dimension,
              &context_manager_config,
@@ -180,7 +262,7 @@ index 2ebf38c..9d7733f 100644
          ) {
              Ok(new_context) => {
                  let new_route_id = new_context.route_id;
-@@ -1511,6 +1530,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1511,6 +1527,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
                  rich_text_id,
                  dimension,
                  &cloned_config,
@@ -201,10 +283,10 @@ index 741eed6..675f14c 100644
  use crate::mouse::Mouse;
 diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
 new file mode 100644
-index 0000000..192d472
+index 0000000..1437836
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm_share.rs
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,74 @@
 +//! PanTerm control: set a pane's share of the split that holds it.
 +
 +use super::ContextGrid;
@@ -233,6 +315,9 @@ index 0000000..192d472
 +            .filter(|&parent| parent != self.root_node)
 +            .ok_or("the pane is not split")?;
 +        let siblings = self.tree.children(parent).map_err(|err| err.to_string())?;
++        if siblings.len() < 2 {
++            return Err("the pane is not split".into());
++        }
 +        let row = self
 +            .tree
 +            .style(parent)
@@ -301,10 +386,10 @@ index 437e12a..21dad65 100644
  
      // Load command line options.
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
-index 10859f4..32c81b4 100644
+index 10859f4..d922331 100644
 --- a/frontends/rioterm/src/panterm_control.rs
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -1,39 +1,94 @@
+@@ -1,39 +1,119 @@
  //! Local control channel: the PanTerm instance that owns `--config-dir` listens on
  //! `<config-dir>/control.sock` (a 0600 unix socket) or `\\.\pipe\PanTerm.Control.<hash>` (a local
 -//! named pipe whose DACL grants only the current user), and drives its own tabs. Each tab's child
@@ -366,7 +451,7 @@ index 10859f4..32c81b4 100644
 +use std::collections::BTreeMap;
  use std::io::{self, Read, Write};
 -use std::sync::OnceLock;
-+use std::sync::mpsc::{Receiver, Sender};
++use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 +use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
  use std::time::Duration;
 +use taffy::NodeId;
@@ -375,9 +460,13 @@ index 10859f4..32c81b4 100644
  pub const TAB_ENV: &str = "PANTERM_TAB";
 +pub const PANE_ENV: &str = "PANTERM_PANE";
  const MAX_FRAME: usize = 1 << 20;
++const MAX_RELAY_FRAME: usize = MAX_FRAME + 32;
  const TIMEOUT: Duration = Duration::from_secs(5);
++const EVENT_POLL: Duration = Duration::from_secs(1);
 +/// Event streams served at once; a PanCode process holds one.
 +const MAX_SUBSCRIBERS: usize = 32;
++/// Bounded queue per event subscriber so a stalled reader cannot grow memory unboundedly.
++const SUBSCRIBER_QUEUE: usize = 256;
  
  /// The socket path or pipe name this instance owns.
  static CHANNEL: OnceLock<String> = OnceLock::new();
@@ -400,14 +489,35 @@ index 10859f4..32c81b4 100644
 +
 +/// Event subscribers, and what they last heard (`None` while nobody listens).
 +struct Hub {
-+    subscribers: Vec<Sender<Arc<Vec<u8>>>>,
++    next_id: u64,
++    subscribers: Vec<(u64, SyncSender<Arc<Vec<u8>>>)>,
 +    seen: Option<BTreeMap<usize, Seen>>,
 +}
 +
 +static HUB: Mutex<Hub> = Mutex::new(Hub {
++    next_id: 0,
 +    subscribers: Vec::new(),
 +    seen: None,
 +});
++
++struct Subscription {
++    id: u64,
++    receiver: Receiver<Arc<Vec<u8>>>,
++}
++
++impl Drop for Subscription {
++    fn drop(&mut self) {
++        let mut hub = lock(&HUB);
++        hub.subscribers.retain(|(id, _)| *id != self.id);
++        if hub.subscribers.is_empty() {
++            hub.seen = None;
++        }
++    }
++}
++
++trait ControlConn: Read + Write {
++    fn is_closed(&self) -> bool;
++}
 +
 +fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 +    mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -416,39 +526,72 @@ index 10859f4..32c81b4 100644
  fn encode(fields: &[String]) -> Vec<u8> {
      let mut out = Vec::new();
      for field in fields {
-@@ -70,13 +125,55 @@ fn error(message: impl Into<String>) -> Vec<String> {
+@@ -48,11 +128,11 @@ fn decode(bytes: &[u8]) -> Option<Vec<String>> {
+     Some(std::str::from_utf8(body).ok()?.split('\0').map(str::to_owned).collect())
+ }
+ 
+-fn read_frame(conn: &mut impl Read) -> io::Result<Vec<u8>> {
++fn read_frame_bounded(conn: &mut impl Read, max: usize) -> io::Result<Vec<u8>> {
+     let mut len = [0; 4];
+     conn.read_exact(&mut len)?;
+     let len = u32::from_le_bytes(len) as usize;
+-    if len > MAX_FRAME {
++    if len > max {
+         return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+     }
+     let mut payload = vec![0; len];
+@@ -60,6 +140,10 @@ fn read_frame(conn: &mut impl Read) -> io::Result<Vec<u8>> {
+     Ok(payload)
+ }
+ 
++fn read_frame(conn: &mut impl Read) -> io::Result<Vec<u8>> {
++    read_frame_bounded(conn, MAX_FRAME)
++}
++
+ fn write_frame(conn: &mut impl Write, payload: &[u8]) -> io::Result<()> {
+     conn.write_all(&(payload.len() as u32).to_le_bytes())?;
+     conn.write_all(payload)?;
+@@ -70,13 +154,71 @@ fn error(message: impl Into<String>) -> Vec<String> {
      vec!["error".into(), message.into()]
  }
  
 -/// Answer one connection's request through `dispatch`.
-+fn subscribe() -> Option<Receiver<Arc<Vec<u8>>>> {
+-fn serve(conn: &mut (impl Read + Write), dispatch: &impl Fn(Vec<String>) -> Vec<String>) {
+-    let reply = match read_frame(conn) {
+-        Ok(bytes) => decode(&bytes).map_or_else(|| error("malformed request"), dispatch),
+-        Err(err) => error(err.to_string()),
++fn subscribe() -> Option<Subscription> {
 +    let mut hub = lock(&HUB);
 +    if hub.subscribers.len() >= MAX_SUBSCRIBERS {
 +        return None;
 +    }
-+    let (sender, receiver) = std::sync::mpsc::channel();
-+    hub.subscribers.push(sender);
-+    Some(receiver)
++    hub.next_id += 1;
++    let id = hub.next_id;
++    let (sender, receiver) = std::sync::mpsc::sync_channel(SUBSCRIBER_QUEUE);
++    hub.subscribers.push((id, sender));
++    Some(Subscription { id, receiver })
 +}
 +
-+/// Queue one event for every subscriber; a subscriber whose connection ended drops out here.
++/// Queue one event for every subscriber; a subscriber whose connection ended or fell behind drops out here.
 +fn broadcast(hub: &mut Hub, fields: &[String]) {
 +    let frame = Arc::new(encode(fields));
-+    hub.subscribers.retain(|sender| sender.send(frame.clone()).is_ok());
++    hub.subscribers
++        .retain(|(_, sender)| sender.try_send(frame.clone()).is_ok());
++    if hub.subscribers.is_empty() {
++        hub.seen = None;
++    }
 +}
 +
 +/// Answer one connection's request through `dispatch`; `events` keeps the connection and streams.
- fn serve(conn: &mut (impl Read + Write), dispatch: &impl Fn(Vec<String>) -> Vec<String>) {
--    let reply = match read_frame(conn) {
--        Ok(bytes) => decode(&bytes).map_or_else(|| error("malformed request"), dispatch),
--        Err(err) => error(err.to_string()),
++fn serve(conn: &mut impl ControlConn, dispatch: &impl Fn(Vec<String>) -> Vec<String>) {
 +    let request = match read_frame(conn) {
 +        Ok(bytes) => decode(&bytes),
 +        Err(err) => {
 +            let _ = write_frame(conn, &encode(&error(err.to_string())));
 +            return;
 +        }
-+    };
+     };
+-    let _ = write_frame(conn, &encode(&reply));
 +    let Some(request) = request else {
 +        let _ = write_frame(conn, &encode(&error("malformed request")));
 +        return;
@@ -460,8 +603,7 @@ index 10859f4..32c81b4 100644
 +    let Some(events) = subscribe() else {
 +        let _ = write_frame(conn, &encode(&error("too many event streams")));
 +        return;
-     };
--    let _ = write_frame(conn, &encode(&reply));
++    };
 +    // The event loop records what the subscriber starts from before this reply, so a `list`
 +    // sent after it misses no change.
 +    let reply = dispatch(request);
@@ -469,15 +611,25 @@ index 10859f4..32c81b4 100644
 +    if write_frame(conn, &encode(&reply)).is_err() || !streaming {
 +        return;
 +    }
-+    for frame in events {
-+        if write_frame(conn, frame.as_slice()).is_err() {
-+            break;
++    loop {
++        match events.receiver.recv_timeout(EVENT_POLL) {
++            Ok(frame) => {
++                if write_frame(conn, frame.as_slice()).is_err() {
++                    break;
++                }
++            }
++            Err(RecvTimeoutError::Timeout) => {
++                if conn.is_closed() {
++                    break;
++                }
++            }
++            Err(RecvTimeoutError::Disconnected) => break,
 +        }
 +    }
  }
  
  /// Run a request on the event loop, which owns the tabs, and wait for its reply.
-@@ -95,6 +192,7 @@ fn ask_event_loop(proxy: &EventLoopProxy<EventPayload>, request: Vec<String>) ->
+@@ -95,6 +237,7 @@ fn ask_event_loop(proxy: &EventLoopProxy<EventPayload>, request: Vec<String>) ->
  pub fn start(proxy: EventLoopProxy<EventPayload>) {
      std::env::remove_var(CONTROL_ENV);
      std::env::remove_var(TAB_ENV);
@@ -485,7 +637,7 @@ index 10859f4..32c81b4 100644
      let dispatch = move |request| ask_event_loop(&proxy, request);
      match imp::listen(&rio_backend::config::config_dir_path(), dispatch) {
          Ok(channel) => {
-@@ -104,8 +202,10 @@ pub fn start(proxy: EventLoopProxy<EventPayload>) {
+@@ -104,8 +247,10 @@ pub fn start(proxy: EventLoopProxy<EventPayload>) {
              std::env::set_var(
                  "WSLENV",
                  match std::env::var("WSLENV") {
@@ -498,7 +650,7 @@ index 10859f4..32c81b4 100644
                  },
              );
              let _ = CHANNEL.set(channel);
-@@ -135,6 +235,46 @@ pub fn client(fields: &[String]) -> i32 {
+@@ -135,6 +280,50 @@ pub fn client(fields: &[String]) -> i32 {
      }
  }
  
@@ -510,7 +662,7 @@ index 10859f4..32c81b4 100644
 +        return 2;
 +    };
 +    let mut input = io::stdin().lock();
-+    while let Ok(frame) = read_frame(&mut input) {
++    while let Ok(frame) = read_frame_bounded(&mut input, MAX_RELAY_FRAME) {
 +        let Some((seq, request)) = decode(&frame).and_then(|fields| {
 +            let (seq, request) = fields.split_first()?;
 +            (!request.is_empty()).then(|| (seq.clone(), request.to_vec()))
@@ -522,7 +674,7 @@ index 10859f4..32c81b4 100644
 +            let answer = |fields: &[String]| {
 +                let mut framed = vec![seq.clone()];
 +                framed.extend_from_slice(fields);
-+                let _ = write_frame(&mut io::stdout().lock(), &encode(&framed));
++                write_frame(&mut io::stdout().lock(), &encode(&framed)).is_ok()
 +            };
 +            let opened = imp::connect(&channel).and_then(|mut conn| {
 +                write_frame(&mut conn, &encode(&request))?;
@@ -531,12 +683,16 @@ index 10859f4..32c81b4 100644
 +            match opened {
 +                Ok(mut conn) => {
 +                    while let Some(reply) = read_frame(&mut conn).ok().and_then(|b| decode(&b)) {
-+                        answer(&reply);
++                        if !answer(&reply) {
++                            return;
++                        }
 +                    }
++                    answer(&[]);
 +                }
-+                Err(err) => answer(&["unreachable".into(), err.to_string()]),
++                Err(err) => {
++                    answer(&["unreachable".into(), err.to_string()]);
++                }
 +            }
-+            answer(&[]);
 +        });
 +    }
 +    0
@@ -545,7 +701,85 @@ index 10859f4..32c81b4 100644
  /// Remove the socket on exit (`Application::exiting`, which ends the process); a named pipe goes
  /// with the process.
  pub fn remove() {
-@@ -361,112 +501,494 @@ pub fn reveal(route: &mut Route<'_>) {
+@@ -146,10 +335,34 @@ pub fn remove() {
+ 
+ #[cfg(unix)]
+ mod imp {
+-    use super::{serve, TIMEOUT};
++    use super::{serve, ControlConn, TIMEOUT};
++    use std::io::ErrorKind;
++    use std::os::fd::AsRawFd;
+     use std::os::unix::net::{UnixListener, UnixStream};
+     use std::path::Path;
+ 
++    impl ControlConn for UnixStream {
++        fn is_closed(&self) -> bool {
++            let mut byte = 0u8;
++            let ret = unsafe {
++                libc::recv(
++                    self.as_raw_fd(),
++                    (&mut byte as *mut u8).cast(),
++                    1,
++                    libc::MSG_PEEK | libc::MSG_DONTWAIT,
++                )
++            };
++            if ret == 0 {
++                return true;
++            }
++            if ret < 0 {
++                let kind = std::io::Error::last_os_error().kind();
++                return !matches!(kind, ErrorKind::WouldBlock | ErrorKind::Interrupted);
++            }
++            false
++        }
++    }
++
+     pub fn connect(channel: &str) -> std::io::Result<UnixStream> {
+         UnixStream::connect(channel)
+     }
+@@ -189,10 +402,10 @@ mod imp {
+ 
+ #[cfg(windows)]
+ mod imp {
+-    use super::serve;
++    use super::{serve, ControlConn};
+     use crate::panic::win32_string;
+     use std::fs::File;
+-    use std::os::windows::io::{FromRawHandle, IntoRawHandle};
++    use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
+     use std::path::Path;
+     use windows_sys::Win32::Foundation::{
+         CloseHandle, GetLastError, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_ALL, HANDLE,
+@@ -208,11 +421,26 @@ mod imp {
+         FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
+     };
+     use windows_sys::Win32::System::Pipes::{
+-        ConnectNamedPipe, CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+-        PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
++        ConnectNamedPipe, CreateNamedPipeW, PeekNamedPipe, PIPE_REJECT_REMOTE_CLIENTS,
++        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+     };
+     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+ 
++    impl ControlConn for File {
++        fn is_closed(&self) -> bool {
++            unsafe {
++                PeekNamedPipe(
++                    self.as_raw_handle(),
++                    std::ptr::null_mut(),
++                    0,
++                    std::ptr::null_mut(),
++                    std::ptr::null_mut(),
++                    std::ptr::null_mut(),
++                ) == 0
++            }
++        }
++    }
++
+     /// A security descriptor whose DACL allows only the current user, and the buffers it points into.
+     struct UserOnly {
+         _token_user: Vec<u64>,
+@@ -361,112 +589,503 @@ pub fn reveal(route: &mut Route<'_>) {
      route.request_redraw();
  }
  
@@ -629,10 +863,15 @@ index 10859f4..32c81b4 100644
 +                    continue;
 +                };
 +                let pane = item.context();
-+                let (cwd, pid) = if details(pane.route_id) {
-+                    pane_process(pane)
++                let (cwd, pid, exit) = if details(pane.route_id) {
++                    let (cwd, pid) = pane_process(pane);
++                    let exit = pane
++                        .exit_status
++                        .map(|status| exit_code(status).to_string())
++                        .unwrap_or_default();
++                    (cwd, pid, exit)
 +                } else {
-+                    (String::new(), String::new())
++                    (String::new(), String::new(), String::new())
 +                };
 +                out.push(Record {
 +                    kind: "pane",
@@ -642,18 +881,14 @@ index 10859f4..32c81b4 100644
 +                    title: pane.title.content.clone(),
 +                    cwd,
 +                    pid,
-+                    exit: pane
-+                        .exit_status
-+                        .map(|status| exit_code(status).to_string())
-+                        .unwrap_or_default(),
++                    exit,
 +                });
 +            }
 +        }
-     }
++    }
 +    out
- }
- 
--fn find_tab<'r, 'a>(
++}
++
 +fn record_fields(record: Record, meta: &BTreeMap<usize, Meta>) -> Vec<String> {
 +    let known = meta.get(&record.id);
 +    let cwd = match known {
@@ -686,43 +921,49 @@ index 10859f4..32c81b4 100644
 +    let now = surfaces(router, |id| {
 +        previous.as_ref().is_some_and(|seen| !seen.contains_key(&id))
 +    });
-+    let mut meta = lock(&META);
++    let mut meta: Option<MutexGuard<'_, BTreeMap<usize, Meta>>> = None;
 +    let mut frames: Vec<Vec<String>> = Vec::new();
 +    let mut seen = BTreeMap::new();
 +    for record in now {
-+        let (id, kind) = (record.id, record.kind);
-+        let entry = Seen {
-+            kind,
-+            tab: record.tab,
-+            focused: record.focused,
-+            title: record.title.clone(),
-+        };
-+        match previous.as_ref().map(|previous| previous.get(&id)) {
++        let (id, kind, tab, focused) = (record.id, record.kind, record.tab, record.focused);
++        let title = match previous.as_ref().map(|previous| previous.get(&id)) {
 +            Some(None) => {
++                let title = record.title.clone();
++                let meta_ref = meta.get_or_insert_with(|| lock(&META));
 +                let mut opened = vec!["opened".to_string()];
-+                opened.extend(record_fields(record, &meta));
++                opened.extend(record_fields(record, meta_ref));
 +                frames.push(opened);
++                title
 +            }
 +            Some(Some(old)) => {
-+                if entry.focused && !old.focused {
++                if focused && !old.focused {
 +                    frames.push(vec!["focus".into(), kind.into(), id.to_string()]);
 +                }
-+                if entry.title != old.title {
++                if record.title != old.title {
 +                    frames.push(vec![
 +                        "title".into(),
 +                        kind.into(),
 +                        id.to_string(),
-+                        entry.title.clone(),
++                        record.title.clone(),
 +                    ]);
 +                }
++                record.title
 +            }
-+            None => {}
-+        }
-+        seen.insert(id, entry);
++            None => record.title,
++        };
++        seen.insert(
++            id,
++            Seen {
++                kind,
++                tab,
++                focused,
++                title,
++            },
++        );
 +    }
 +    for (id, old) in previous.into_iter().flatten() {
 +        if !seen.contains_key(&id) {
-+            meta.remove(&id);
++            meta.get_or_insert_with(|| lock(&META)).remove(&id);
 +            frames.push(vec![
 +                "closed".into(),
 +                old.kind.into(),
@@ -780,9 +1021,10 @@ index 10859f4..32c81b4 100644
 +                cwd: cwd.into(),
 +            },
 +        );
-+    }
-+}
-+
+     }
+ }
+ 
+-fn find_tab<'r, 'a>(
 +/// The window, tab index and (for a pane) grid node of surface `id`.
 +fn find<'r, 'a>(
      router: &'r mut Router<'a>,
@@ -815,7 +1057,8 @@ index 10859f4..32c81b4 100644
 +                        .map(|(node, _)| (index, Some(*node)))
 +                })?;
 +            Some((route, index, node))
-+        })
+         })
+-        .ok_or_else(|| format!("no tab {id}"))
 +        .ok_or_else(|| format!("no surface {id}"))
 +}
 +
@@ -830,8 +1073,7 @@ index 10859f4..32c81b4 100644
 +                window.is_focused,
 +                window.winit_window.is_visible().unwrap_or(true),
 +            )
-         })
--        .ok_or_else(|| format!("no tab {id}"))
++        })
 +        .ok_or_else(|| "no window".into())
 +}
 +
@@ -940,21 +1182,31 @@ index 10859f4..32c81b4 100644
 -                }
 -            }
 -            screen.create_tab(clipboard);
-+            with_launch(screen, cwd, command, |screen| screen.create_tab(clipboard));
-             let tabs = &mut screen.context_manager;
+-            let tabs = &mut screen.context_manager;
 -            tabs.config = saved;
-             if tabs.len() == before {
+-            if tabs.len() == before {
++            with_launch(screen, cwd, command, |screen| screen.create_tab(clipboard));
++            if screen.context_manager.len() == before {
++                screen.resize_top_or_bottom_line(before);
                  return Err("the tab did not start".into());
              }
++            let tabs = &mut screen.context_manager;
              if !title.is_empty() {
                  tabs.set_custom_title(tabs.current_index(), Some(title.clone()));
              }
 -            let id = tabs.current().route_id;
 +            let (tab, pane) = (tabs.current().tab_id, tabs.current().route_id);
-+            route.request_redraw();
+             route.request_redraw();
+-            Ok(vec![id.to_string()])
 +            remember(router, &[tab, pane], tag, cwd);
 +            Ok(vec![tab.to_string(), pane.to_string()])
-+        }
+         }
+-        ("send", [tab, text]) => {
+-            let (route, index) = find_tab(router, tab)?;
+-            route.window.screen.ctx_mut().contexts_mut()[index]
+-                .current()
+-                .messenger
+-                .send_write(text.clone().into_bytes());
 +        ("split", [target, dir, ratio, cwd, tag, command @ ..]) => {
 +            let down = match dir.as_str() {
 +                "right" => false,
@@ -994,17 +1246,10 @@ index 10859f4..32c81b4 100644
 +                )?;
 +            }
 +            screen.mark_dirty();
-             route.request_redraw();
--            Ok(vec![id.to_string()])
++            route.request_redraw();
 +            remember(router, &[pane], tag, cwd);
 +            Ok(vec![pane.to_string()])
-         }
--        ("send", [tab, text]) => {
--            let (route, index) = find_tab(router, tab)?;
--            route.window.screen.ctx_mut().contexts_mut()[index]
--                .current()
--                .messenger
--                .send_write(text.clone().into_bytes());
++        }
 +        ("close", [id]) => {
 +            let (route, index, node) = find(router, id)?;
 +            let screen = &mut route.window.screen;
@@ -1038,8 +1283,10 @@ index 10859f4..32c81b4 100644
 +            screen.resize_top_or_bottom_line(count);
 +            screen.mark_dirty();
 +            route.request_redraw();
-+            Ok(Vec::new())
-+        }
+             Ok(Vec::new())
+         }
+-        ("focus", [tab]) => {
+-            let (route, index) = find_tab(router, tab)?;
 +        ("focus", [id]) => {
 +            let (route, index, node) = find(router, id)?;
 +            select(&mut route.window.screen, index, node);
@@ -1048,10 +1295,8 @@ index 10859f4..32c81b4 100644
 +            } else {
 +                route.request_redraw();
 +            }
-             Ok(Vec::new())
-         }
--        ("focus", [tab]) => {
--            let (route, index) = find_tab(router, tab)?;
++            Ok(Vec::new())
++        }
 +        ("title", [id, text]) => {
 +            let (route, index, node) = find(router, id)?;
 +            if node.is_some() {
@@ -1064,8 +1309,7 @@ index 10859f4..32c81b4 100644
                  .context_manager
 -                .switch_context_visibility(&mut screen.sugarloaf, old, index);
 +                .set_custom_title(index, (!text.is_empty()).then(|| text.clone()));
-             screen.mark_dirty();
--            reveal(route);
++            screen.mark_dirty();
 +            route.request_redraw();
 +            Ok(Vec::new())
 +        }
@@ -1083,10 +1327,11 @@ index 10859f4..32c81b4 100644
 +                .map(|item| item.context().route_id)
 +                .ok_or("no pane")?;
 +            grid.set_share(pane, share, &mut screen.sugarloaf)?;
-+            screen.mark_dirty();
+             screen.mark_dirty();
+-            reveal(route);
 +            route.request_redraw();
-+            Ok(Vec::new())
-+        }
+             Ok(Vec::new())
+         }
 +        ("send", [id, text]) => {
 +            let (route, index, node) = find(router, id)?;
 +            let grid = &route.window.screen.ctx_mut().contexts_mut()[index];
@@ -1096,12 +1341,34 @@ index 10859f4..32c81b4 100644
 +            }
 +            .ok_or("no pane")?;
 +            pane.messenger.send_write(text.clone().into_bytes());
-             Ok(Vec::new())
-         }
++            Ok(Vec::new())
++        }
 +        // `serve` registered the subscriber; the `sync` in `handle` records where it starts.
 +        ("events", []) => Ok(Vec::new()),
          _ => Err(format!("unknown request {verb:?} with {} fields", args.len())),
      }
+ }
+@@ -514,4 +1133,21 @@ mod tests {
+         assert_eq!(reply, ["error", "frame too large"]);
+         std::fs::remove_dir_all(&dir).unwrap();
+     }
++
++    #[test]
++    fn idle_event_subscriber_disconnect_frees_slot() {
++        let (mut server, mut client) = UnixStream::pair().unwrap();
++        let handle = std::thread::spawn(move || {
++            super::serve(&mut server, &|_| vec!["ok".into()]);
++        });
++
++        write_frame(&mut client, &encode(&["events".into()])).unwrap();
++        let reply = decode(&read_frame(&mut client).unwrap()).unwrap();
++        assert_eq!(reply, ["ok"]);
++        assert_eq!(super::lock(&super::HUB).subscribers.len(), 1);
++        drop(client);
++
++        handle.join().unwrap();
++        assert!(super::lock(&super::HUB).subscribers.is_empty());
++    }
  }
 diff --git a/frontends/rioterm/src/panterm_policy.rs b/frontends/rioterm/src/panterm_policy.rs
 index 5bbf32f..c0631cd 100644

@@ -20,7 +20,7 @@
  *   Windows `pid` is empty and `cwd` is the directory the pane was opened in, when PanTerm was told one.
  * - `exit` (panes only): empty while the child runs, its exit code once it exited and the pane is held open.
  *   A Unix signal is reported as 128 + the signal number, an unknown status as -1.
- * - `tag`: the opaque string the creator passed to `new` or `split`, else empty.
+ * - `tag`: the opaque string the creator passed to `open` or `split`, else empty.
  *
  * | Request                                              | Reply values      | Notes                                           |
  * | ---------------------------------------------------- | ----------------- | ----------------------------------------------- |

@@ -63,7 +63,7 @@ function wslUser(env: NodeJS.ProcessEnv): string | null {
 }
 
 /**
- * The PanTerm `new` request running this PanCode with `args` in `cwd`, identical on native Linux, macOS and Windows
+ * The PanTerm `open` request running this PanCode with `args` in `cwd`, identical on native Linux, macOS and Windows
  * and on Windows PanTerm driving a WSL2 PanCode, where the tab starts `wsl.exe` into the same distribution and user.
  */
 export function pantermTabLaunch(
