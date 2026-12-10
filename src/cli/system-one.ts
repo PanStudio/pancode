@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
-import { readLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
+import { readLayeredSettings } from "../core/settings-layers.js";
 import type { OneShotPort } from "../domains/providers/one-shot.js";
 import { printError } from "./argv.js";
 
@@ -88,7 +88,6 @@ async function runStatus(): Promise<number> {
 	const lines = formatStatus(
 		describeStatus({
 			settings,
-			settingsOrigin: settingsSourceFor(layered.sources, "systemOne.use"),
 			hasCredential: credentialAvailable,
 		}),
 	);
@@ -168,13 +167,19 @@ async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 /** One content-free decision. A passive check proves an endpoint answers, never which build would answer. */
 async function runCheck(name: string): Promise<number> {
 	const settings = readLayeredSettings(process.cwd()).settings;
-	const { resolveChoice } = await import("../domains/system-one/selection.js");
-	const resolved = resolveChoice(settings, name);
-	if (resolved.kind !== "engine") {
-		printError(resolved.kind === "unavailable" ? resolved.problem : `'${name}' is not an engine`);
+	const { attachRouteLayers, buildRouteLayer, overlayRouteLayer, routeLayersOf } = await import(
+		"../core/route-layers.js"
+	);
+	const { resolveDecideRoutes } = await import("../domains/system-one/selection.js");
+	const live = structuredClone(settings);
+	const callLayer = buildRouteLayer("call", { decide: name }, live.routeSets);
+	attachRouteLayers(live, overlayRouteLayer(routeLayersOf(settings, { includeDefault: false }), callLayer));
+	const resolved = resolveDecideRoutes(live, undefined, "decide", { announce: false });
+	const first = resolved.engines[0];
+	if (first === undefined) {
+		printError(resolved.resolution.explanation[0] ?? `'${name}' is not a valid decide target`);
 		return 1;
 	}
-	const live = { ...settings, systemOne: { ...settings.systemOne, use: name } };
 	const { createSystemOne, pointQuestion, yesNo } = await import("../domains/system-one/index.js");
 	const { consultPoint } = await import("../domains/system-one/points/index.js");
 	const systemOne = createSystemOne(await offlineSystemOneDeps(live));
@@ -185,7 +190,7 @@ async function runCheck(name: string): Promise<number> {
 		{ state: { left: 2, right: 1 }, files: {} },
 		{ onFailure: (reason) => (failure = reason) },
 	);
-	const requested = resolved.engine.model ?? "connection default";
+	const requested = first.engine.model ?? "connection default";
 	if (verdict === null) {
 		printError(`${name} (${requested}): ${failure}; nothing is verified`);
 		return 1;

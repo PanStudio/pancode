@@ -44,13 +44,15 @@ function dispatchMemoryRuntimeId(
 				return configuredRuntime(connId);
 			}),
 		);
-		if (runtimes.size === 1) return [...runtimes][0];
-		return undefined;
+		return runtimes.size === 1 ? [...runtimes][0] : undefined;
 	}
-	const resolved = routeOf(settings, route.agentId).targets[0] ?? null;
-	if (resolved === null) return route.workerRuntime;
-	const resolvedRuntimeId = configuredRuntime(resolved.connection);
-	return route.workerRuntime === resolvedRuntimeId ? resolvedRuntimeId : undefined;
+	const targets = routeOf(settings, route.agentId).targets;
+	if (targets.length === 0) return route.workerRuntime;
+	const runtimes = new Set(targets.map((target) => configuredRuntime(target.connection)));
+	if (runtimes.size !== 1) return undefined;
+	const onlyRuntime = runtimes.values().next().value;
+	if (onlyRuntime === undefined) return undefined;
+	return route.workerRuntime === undefined || route.workerRuntime === onlyRuntime ? onlyRuntime : undefined;
 }
 
 /**

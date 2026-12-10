@@ -89,9 +89,7 @@ export async function runPromptedStep(
 		return result;
 	}
 	const started = process.hrtime.bigint();
-	let attemptStarted = started;
-	// The route of the attempt the next telemetry row describes. Fallback swaps it
-	// with the client, so a row names the connection that actually served the step.
+	// The route of the attempt the next telemetry row describes.
 	let attemptRoute: TaskMemoryRoute | undefined;
 	const triggers = input.triggerReasons?.length ? input.triggerReasons : ["manual" as const];
 	// A finished turn gets the lesson pass in place of bank maintenance: one
@@ -160,41 +158,6 @@ export async function runPromptedStep(
 				const initialTimeoutMs = remainingMs();
 				promptedResult =
 					initialTimeoutMs <= 0 ? { ...silent("deadline"), decision: "timeout" } : await runClient(client, initialTimeoutMs);
-				if (
-					(promptedResult.reason === "client_error" || promptedResult.reason === "information_flow_blocked") &&
-					isCurrent() &&
-					remainingMs() > 0
-				) {
-					let fallback: TaskMemoryModelClient | null = null;
-					let fallbackReady = false;
-					try {
-						fallback = deps.getFallbackModelClient?.() ?? null;
-						fallbackReady = fallback !== null && deps.backgroundEndpointBusy?.() !== true;
-					} catch {
-						/* Fail closed and preserve the original call if routing or capacity is unreadable. */
-					}
-					const fallbackTimeoutMs = remainingMs();
-					if (fallback !== null && fallbackReady && isCurrent() && fallbackTimeoutMs > 0) {
-						// Each attempted call keeps its own telemetry and origin usage.
-						// The returned policy result describes the final attempt only.
-						emitTelemetry(
-							scope,
-							triggers,
-							tier,
-							promptedResult.decision,
-							promptedResult.reason,
-							0,
-							promptedResult.inputTokens,
-							promptedResult.outputTokens,
-							started,
-							telemetryOperations(promptedResult),
-							attemptRoute,
-							launchContext ?? null,
-						);
-						attemptStarted = process.hrtime.bigint();
-						promptedResult = await runClient(fallback, fallbackTimeoutMs);
-					}
-				}
 			}
 		}
 	} catch (error) {
@@ -272,7 +235,7 @@ export async function runPromptedStep(
 		citedEntries(scope, promptedResult.reminder).length,
 		promptedResult.inputTokens,
 		promptedResult.outputTokens,
-		attemptStarted,
+		started,
 		telemetryOperations(promptedResult),
 		attemptRoute,
 		launchContext ?? null,

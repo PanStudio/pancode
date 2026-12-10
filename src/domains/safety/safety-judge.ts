@@ -167,7 +167,7 @@ interface SafetyJudgeRoots {
 	temp: { root: string; env: string | null } | null;
 }
 
-/** The judge's route comes from `routeOf(settings, "judge")`, with main as implicit fallback when unrouted. */
+/** The judge's route comes from `routeOf(settings, "judge")`; `off` disables it, and an unrouted waited-on judge falls back to `main`. */
 export function resolveSafetyJudgeConfig(
 	settings: Readonly<PancodeSettings>,
 	workspace: string = process.cwd(),

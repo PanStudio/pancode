@@ -1260,7 +1260,7 @@ function runKeysScope(
 
 export function createContextTool(
 	deps: ContextToolDeps = {},
-	surface = createContextToolSurface(deps.getSettings?.().context.semantic),
+	surface = createContextToolSurface(deps.getSettings?.()),
 ): ToolSpec {
 	const mcp =
 		deps.mcpSkills === undefined

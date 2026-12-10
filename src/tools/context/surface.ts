@@ -9,8 +9,10 @@ import { StringEnum } from "../../engine/ai.js";
 import type { ToolSurface } from "../lazy-tool.js";
 
 /** Session settings fix the advertised semantic capability at registration (#432). */
-export function createContextToolSurface(semantic?: PancodeSettings["context"]["semantic"]): ToolSurface {
-	const usable = semanticUsable(semantic);
+export function createContextToolSurface(
+	settings?: Pick<PancodeSettings, "connections" | "routes" | "routeSets" | "context">,
+): ToolSurface {
+	const usable = semanticUsable(settings);
 	return {
 		name: ToolNames.Context,
 		description:

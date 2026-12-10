@@ -20,7 +20,6 @@ import {
 	type SettingsCenterItem,
 	SHIPPED_ESCALATION,
 	SHIPPED_RESILIENCE_COOLDOWN_MS,
-	SITE_OFF_CHOICE,
 } from "./settings-center-model.js";
 import { formatThreshold } from "./settings-change-plan.js";
 import { connectionRows, fleetEndpointRows, fleetHostRows } from "./settings-connection-rows.js";
@@ -111,7 +110,6 @@ export function buildSettingItems(
 		settingItem("fleet.retry.routeCooldownMs", String(resilienceCooldownMs), {
 			affordance: "free text",
 		}),
-		...systemOneRows(settings, live),
 		settingItem("fleet.adaptiveRouting.roles", routing.roles.length > 0 ? routing.roles.join(", ") : "(none)", {
 			submenu: editEnumListSubmenu("Edit active routing roles", ACTIVE_ROUTING_ROLES),
 			affordance: `free text from ${ACTIVE_ROUTING_ROLES.join(", ")}`,
@@ -474,26 +472,4 @@ function yoloAcceptanceNote(settings: Readonly<PancodeSettings>): string {
 	const yolo = settings.safety.yoloAccepted ? "accepted" : "not yet accepted";
 	const unconfined = settings.safety.yoloUnconfinedAccepted ? "accepted" : "not accepted";
 	return `YOLO is ${yolo}; unconfined YOLO is ${unconfined}.`;
-}
-
-/** The one System One row. Choosing a hosted connection is the operator's consent to that evidence leaving the machine. */
-function systemOneRows(
-	settings: Readonly<PancodeSettings>,
-	live: () => Readonly<PancodeSettings>,
-): SettingsCenterItem[] {
-	const engineNames = Object.keys(live().systemOne.engines);
-	const connectionNames = settings.connections.map((connection) => connection.id);
-	const useChoices = [...new Set(["jev", "memory", "main", ...engineNames, ...connectionNames])];
-	const { use } = settings.systemOne;
-	return [
-		settingItem("systemOne.use", Array.isArray(use) ? use.join(", ") : (use ?? SITE_OFF_CHOICE), {
-			label: "Decision engine",
-			description:
-				"Experimental opt-in. Off until chosen. It registers the consult tool on the next start, which sends the evidence the agent supplies, including the heads of files it names. A route also drives the judge screen, which sends web and MCP result text at judge time, and steering triage when that is on. main and memory add separate completions to that route; jev sends redacted state to TypeSafe.",
-			submenu: selectListSubmenu("Decision engine", [
-				{ value: SITE_OFF_CHOICE, label: "Off" },
-				...useChoices.map((name) => ({ value: name, label: name })),
-			]),
-		}),
-	];
 }

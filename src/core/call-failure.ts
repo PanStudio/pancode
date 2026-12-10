@@ -77,13 +77,15 @@ export function markColdRouteFailure<T>(error: T): T {
 }
 
 /**
- * A side role's route is cold: PanCode refused a slot a role stopped on, or a residency guard answered 409
- * `model_not_resident:` or 503 `residency_unknown` because it could not load the model. What the role does then is
- * `coldRouteDecision`'s (src/domains/providers/cold-route.ts), with no retry here.
+ * A side role's route cannot serve the requested model: PanCode refused a slot a role stopped on, a residency guard
+ * answered 409 `model_not_resident:` or 503 `residency_unknown`, or the gateway rejected the model name as unknown.
+ * What the role does then is `walkSideRouteChain` / `coldRouteDecision`'s (src/domains/providers/cold-route.ts).
  */
 export function isColdRouteFailure(error: unknown): boolean {
 	if (typeof error === "object" && error !== null && coldRouteFailures.has(error)) return true;
-	return /model_not_resident:|residency_unknown/u.test(failureText(error));
+	return /model_not_resident:|residency_unknown|unknown model:|invalid model name|model[ _-]?not[ _-]?found/iu.test(
+		failureText(error),
+	);
 }
 
 /**

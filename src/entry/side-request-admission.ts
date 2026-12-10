@@ -10,7 +10,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { CallObservation } from "../core/call-failure.js";
 import type { SurfaceId } from "../core/side-surfaces.js";
 import type { AgentRole } from "../core/telemetry/enums.js";
-import { beginCall, processTelemetryContext } from "../core/telemetry/producer.js";
+import { pricingBasisFields } from "../core/telemetry/pricing.js";
 import { calculatePricingCostUsd, resolveEffectivePricing } from "../domains/providers/catalog.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import type { LlmRequestAdmission, LlmRequestUsage } from "../domains/providers/one-shot.js";
@@ -18,11 +18,7 @@ import { LlmAdmissionRefused } from "../domains/providers/one-shot.js";
 import { SessionCostCeilingError, sessionCeilingReached } from "../domains/scheduling/budget.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import { noteSystemOneCall } from "../domains/system-one/index.js";
-import {
-	callSettlementFromMessage,
-	reportedModelFromMessage,
-	sideCallShutdownCause,
-} from "../domains/telemetry/call-facts.js";
+import { openCallScope } from "../domains/telemetry/call-scope.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
 
 /** The surface a System One ask runs for, set by the host that asks (memory design 4.1). */
@@ -55,63 +51,42 @@ export function createSideRequestAdmission(deps: {
 	role?: Extract<AgentRole, "system-one" | "safety-judge">;
 }): LlmRequestAdmission {
 	const role = deps.role ?? "system-one";
-	return async ({ engine, connectionId, model, signal }) => {
+	return async ({ engine, connectionId, model, route, signal }) => {
 		const session = deps.currentSession();
 		const repoIdentity = deps.repoIdentity();
 		const connection = deps.providers.getConnection(connectionId);
 		if (connection === null) throw new LlmAdmissionRefused(`connection '${connectionId}' is no longer configured`);
-		const pricing = resolveEffectivePricing(
-			connection,
-			deps.providers.getRuntime?.(connection.runtime) ?? { id: connection.runtime },
-			model,
-		);
-		const lease =
-			session && repoIdentity
-				? await deps.telemetry?.acquireTelemetrySession?.(
-						{ id: session, cwdHash: repoIdentity },
-						{ role, id: engine ?? session },
-					)
-				: undefined;
-		// A decision outside a session is the process's own call; a session whose writer failed to open mints none and
-		// its journal records the gap (#434). An engine names its own calls; the safety judge is named by its scope.
-		const processContext = session && repoIdentity ? undefined : processTelemetryContext();
-		const owner = processContext
-			? { ...processContext, agent: { role, id: engine ?? processContext.agent.id } }
-			: lease?.journaled
-				? lease.context
-				: undefined;
+		const runtime = deps.providers.getRuntime?.(connection.runtime);
+		const pricing = resolveEffectivePricing(connection, runtime ?? { id: connection.runtime }, model);
 		const purpose = role === "safety-judge" ? "judge" : sidePurpose.getStore();
-		const call = owner
-			? beginCall(
-					{
-						connection: {
-							connectionId,
-							runtimeId: connection.runtime,
-							api: deps.providers.getRuntime?.(connection.runtime)?.apiFamily ?? "unknown",
-							requestedModel: model,
-							reportedModel: { kind: "unknown", reason: "not-observed" },
-						},
-						roundKind: "tools-removed",
-						...(purpose !== undefined ? { purpose } : {}),
-						toolChoice: "none",
-					},
-					owner,
-				)
-			: undefined;
-		if (call) noteSystemOneCall(call.callId);
+		const origin = session && repoIdentity ? { id: session, cwdHash: repoIdentity } : null;
+		const scope = await openCallScope(
+			{
+				origin,
+				...(deps.telemetry?.acquireTelemetrySession ? { acquire: deps.telemetry.acquireTelemetrySession } : {}),
+				role,
+				...(engine !== undefined ? { agentId: engine } : {}),
+				...(purpose !== undefined ? { purpose } : {}),
+				...(route !== undefined ? { route } : {}),
+				connectionId,
+				runtimeId: connection.runtime,
+				...pricingBasisFields(pricing),
+				...(pricing.rates !== undefined ? { rates: pricing.rates } : {}),
+			},
+			{ api: runtime?.apiFamily ?? "unknown", id: model },
+		);
+		const identity = scope.startAttempt();
+		if (identity) noteSystemOneCall(identity.callId);
 		const judgeCall = role === "safety-judge" ? judgeCalls.getStore() : undefined;
-		if (call && judgeCall) judgeCall.callId = call.callId;
+		if (identity && judgeCall) judgeCall.callId = identity.callId;
 		let settled = false;
 		const settle = (message: unknown): void => {
 			if (settled) return;
 			settled = true;
 			try {
-				call?.settle(
-					callSettlementFromMessage(message, pricing, sideCallShutdownCause(message)),
-					reportedModelFromMessage(message),
-				);
+				scope.settle(message);
 			} finally {
-				void lease?.release();
+				void scope.close();
 			}
 		};
 		try {
@@ -119,7 +94,12 @@ export function createSideRequestAdmission(deps: {
 			// Checked whatever the route's pricing: an unpriced route projects nothing, but the session's settled
 			// spend may already be at the ceiling.
 			if (deps.scheduling?.admitPaidRequest) {
-				await deps.scheduling.admitPaidRequest({ waitForRaise: false, getCeilingUsd: deps.getCeilingUsd, signal });
+				await deps.scheduling.admitPaidRequest({
+					waitForRaise: false,
+					connectionId,
+					getCeilingUsd: deps.getCeilingUsd,
+					signal,
+				});
 			} else {
 				const currentUsd = (await deps.telemetry?.settledSessionSpend())?.usd ?? 0;
 				const ceilingUsd = deps.getCeilingUsd();
@@ -176,6 +156,6 @@ export function createSideRequestAdmission(deps: {
 			});
 		};
 		// The engine runs its request inside the call, so its own stages say whether the request ever left (#429).
-		return call ? Object.assign(account, { withContext: <T>(work: () => T): T => call.withContext(work) }) : account;
+		return identity ? Object.assign(account, { withContext: <T>(work: () => T): T => scope.withContext(work) }) : account;
 	};
 }

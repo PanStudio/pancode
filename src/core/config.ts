@@ -15,7 +15,13 @@ import { parse as parseYaml } from "yaml";
 import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
 import { keepConnectionOrigins, markUserConnections } from "./project-connection-urls.js";
-import { detachRouteLayers, formatRouteEntry, keepRouteLayers, routeOf } from "./route-layers.js";
+import {
+	detachRouteLayers,
+	formatRouteEntry,
+	keepRouteLayers,
+	routeOf,
+	targetWithDefaultModel,
+} from "./route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
@@ -37,13 +43,24 @@ import { renderYamlPreservingLayout } from "./yaml-preserve.js";
 
 export type PancodeSettings = typeof DEFAULT_SETTINGS;
 
+export function semanticEmbedTarget(
+	settings: Pick<PancodeSettings, "connections" | "routes" | "routeSets"> | undefined,
+): { connection: string; model: string } | null {
+	if (!settings) return null;
+	const first = routeOf(settings, "embed").targets[0];
+	if (!first) return null;
+	const target = targetWithDefaultModel(settings, first);
+	const connection = target.connection.trim();
+	const model = target.model?.trim() ?? "";
+	return connection && model ? { connection, model } : null;
+}
+
 export function semanticUsable(
-	semantic: PancodeSettings["context"]["semantic"] | undefined,
-): semantic is PancodeSettings["context"]["semantic"] & { connection: string; model: string; assetIdentity: string } {
-	return (
-		semantic?.enabled === true &&
-		Boolean(semantic.connection?.trim() && semantic.model?.trim() && semantic.assetIdentity?.trim())
-	);
+	settings: Pick<PancodeSettings, "connections" | "routes" | "routeSets" | "context"> | undefined,
+): boolean {
+	if (!settings) return false;
+	const semantic = settings.context.semantic;
+	return semantic.enabled === true && Boolean(semantic.assetIdentity?.trim()) && semanticEmbedTarget(settings) !== null;
 }
 
 const reportedSettingsWarnings = new Set<string>();
@@ -51,10 +68,10 @@ const reportedSettingsWarnings = new Set<string>();
 /** Report accepted but inactive configuration once per process (#432). */
 export function reportSettingsWarnings(settings: Readonly<PancodeSettings>): void {
 	const semantic = settings.context.semantic;
-	if (!semantic.enabled || semanticUsable(semantic)) return;
-	const missing = (["connection", "model", "assetIdentity"] as const)
-		.filter((key) => !semantic[key]?.trim())
-		.map((key) => `context.semantic.${key}`);
+	if (!semantic.enabled || semanticUsable(settings)) return;
+	const missing: string[] = [];
+	if (semanticEmbedTarget(settings) === null) missing.push("routes.embed");
+	if (!semantic.assetIdentity?.trim()) missing.push("context.semantic.assetIdentity");
 	const warning = `Settings warning: context.semantic.enabled is inactive; missing ${missing.join(", ")}. Run \`pancode semantic configure\` to pin them.`;
 	if (reportedSettingsWarnings.has(warning)) return;
 	reportedSettingsWarnings.add(warning);

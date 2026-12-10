@@ -149,7 +149,6 @@ const RESTART_REQUIRED_FIELDS = new Set<string>([
 	// never change under a running session (WTF-P 0.8.3 C1).
 	"models",
 	"fleet.concurrency",
-	"systemOne.use",
 	"interface.mode",
 	"interface.fullscreenScrollbar",
 	// Read when PanCode launches, before any session boots, so the next window observes a change.

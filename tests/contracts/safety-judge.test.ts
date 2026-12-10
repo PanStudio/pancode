@@ -11,6 +11,9 @@ import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permi
 import { readLayeredSettings } from "../../src/core/settings-layers.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { STORE_REPLACES_ARG } from "../../src/core/store-paths.js";
+import { telemetryHub } from "../../src/core/telemetry/hub.js";
+import type { RuntimeNoticePayload } from "../../src/core/telemetry/live-events.js";
+import type { CallRouteOrigin } from "../../src/core/telemetry/schemas.js";
 import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import {
 	captureProjectSurface,
@@ -1098,4 +1101,70 @@ test("the safety judge withholds a script excerpt barred by an information-flow 
 	match(local.prompts[0] ?? "", new RegExp(secretMarker, "u"));
 	doesNotMatch(localResult.reason, /withheld by information-flow policy/u);
 	ok(local.ledger.current()?.restrictions.some((rule) => rule.ruleId === "secrets-local-only"));
+});
+
+test("waited-on judge advances to targets[1] on cold first target with one route-fallback notice and route.index 1", async () => {
+	const notices: RuntimeNoticePayload[] = [];
+	const unsubscribe = telemetryHub().subscribe("runtime.notice_raised", (payload) => {
+		if (payload.connectionId === "judge-chain-lab") notices.push(payload);
+	});
+	const conn = {
+		id: "judge-chain-lab",
+		runtime: "litellm",
+		url: "http://127.0.0.1:9/v1",
+		defaultModel: "main-model",
+	};
+	const settings: PancodeSettings = {
+		...DEFAULT_SETTINGS,
+		connections: [conn],
+		routes: { main: "judge-chain-lab/main-model", judge: "judge-chain-lab/cold-model" },
+	};
+	const seen: Array<{ model: string | null; route: CallRouteOrigin | undefined }> = [];
+	const complete = createSafetyJudgeCompletion({
+		providers: {
+			getConnection: (id) => (id === conn.id ? conn : null),
+			list: () => [
+				{
+					connection: conn,
+					available: true,
+					health: { status: "up", lastCheckAt: Date.now(), lastError: null },
+					discoveredModels: ["main-model", "cold-model"],
+					discoveredModelsSource: "probe",
+				} as never,
+			],
+			probeConnection: async () => null,
+		},
+		settings: () => settings,
+		oneShot: () => async (req) => {
+			seen.push({ model: req.model, route: req.route });
+			if (req.model === "cold-model") throw new Error("409 model_not_resident: cold-model is not loaded");
+			return { text: answer("allow", "operator-named", "Asked for.") };
+		},
+		flowRefusal: () => null,
+		sessionId: () => "judge-chain-session",
+	});
+	try {
+		const res = await complete({
+			connectionId: conn.id,
+			model: "cold-model",
+			system: "sys",
+			user: "usr",
+			schema: {},
+			maxTokens: 64,
+			signal: new AbortController().signal,
+		});
+		match(res.text, /"verdict":"allow"/u);
+		deepStrictEqual(seen, [
+			{ model: "cold-model", route: { scope: "user", key: "judge", index: 0 } },
+			{ model: "main-model", route: { scope: "user", key: "judge", index: 1 } },
+		]);
+		const fallbacks = notices.filter((n) => n.kind === "route-fallback");
+		strictEqual(fallbacks.length, 1);
+		match(
+			fallbacks[0]?.message ?? "",
+			/Safety judge falls back from judge-chain-lab\/cold-model to judge-chain-lab\/main-model/u,
+		);
+	} finally {
+		unsubscribe();
+	}
 });

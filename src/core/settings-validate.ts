@@ -844,8 +844,6 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 				const semantic = context.semantic;
 				issues.unknownKeys("context.semantic", semantic, [
 					"enabled",
-					"connection",
-					"model",
 					"assetIdentity",
 					"projectorIdentity",
 					"canaryFingerprint",
@@ -858,7 +856,7 @@ function validateContext(issues: Issues, value: unknown, settings: PancodeSettin
 					const parsed = expectBoolean(issues, `context.semantic.${key}`, semantic[key]);
 					if (parsed !== undefined) settings.context.semantic[key] = parsed;
 				}
-				for (const key of ["connection", "model", "assetIdentity", "projectorIdentity", "canaryFingerprint"] as const) {
+				for (const key of ["assetIdentity", "projectorIdentity", "canaryFingerprint"] as const) {
 					if (!(key in semantic)) continue;
 					if (semantic[key] === null) settings.context.semantic[key] = null;
 					else {

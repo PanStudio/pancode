@@ -56,7 +56,7 @@ import type { SessionContract } from "../../src/domains/session/index.js";
 import { type ConsultValue, consultPoint } from "../../src/domains/system-one/points/index.js";
 import { filterQuestions, pick, pointQuestion, yesNo } from "../../src/domains/system-one/questions.js";
 import { BREAKER_THRESHOLD, createRunner, type RunnerRoute } from "../../src/domains/system-one/runner.js";
-import { resolveChoice, routeNames } from "../../src/domains/system-one/selection.js";
+import { resolveDecideRoutes } from "../../src/domains/system-one/selection.js";
 import { describeStatus, formatStatus, SYSTEM_ONE_REACH } from "../../src/domains/system-one/status.js";
 import type {
 	DecisionEngine,
@@ -107,7 +107,7 @@ describe("json-payload-trailing-result", () => {
 });
 
 describe("semantic-session-title", () => {
-	type MemoryClient = ReturnType<NonNullable<OperatorMemoryStorePort["dedicatedModelClient"]>>;
+	type MemoryClient = ReturnType<NonNullable<OperatorMemoryStorePort["titleModelClient"]>>;
 	const flush = () => new Promise<void>((r) => setImmediate(r));
 	const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 	const runGen = (text: string) =>
@@ -129,7 +129,7 @@ describe("semantic-session-title", () => {
 			setName: (name: string) => names.push(name),
 		} as unknown as SessionContract;
 		const store = {
-			dedicatedModelClient: () => {
+			titleModelClient: () => {
 				counts.client += 1;
 				return dedicated;
 			},
@@ -1556,17 +1556,26 @@ describe("system-one-foundation", () => {
 		strictEqual(JSON.stringify(event).includes("cache.ts"), false);
 	});
 
-	test("use names routes: a list keeps its order, off ends it, and nothing unnamed appears", () => {
-		deepStrictEqual(routeNames(null), []);
-		deepStrictEqual(routeNames("off"), []);
-		deepStrictEqual(routeNames(["jev", "off", "main"]), []);
-		deepStrictEqual(routeNames(["main", "jev", "main"]), ["main", "jev"]);
+	test("routes.decide resolves ordered engines: decide runtimes run systemone, chat runtimes run llm, off disables", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		const jev = resolveChoice(settings, "jev");
-		ok(jev.kind === "engine");
-		strictEqual(jev.engine.profile, "jev");
-		strictEqual(jev.impliedConnection?.runtime, "typesafe-jev");
-		strictEqual(resolveChoice(settings, "main").kind, "unavailable");
+		settings.connections = [
+			{ id: "jev", runtime: "typesafe-jev" },
+			{ id: "local", runtime: "litellm", defaultModel: "small" },
+		];
+		settings.routes.decide = ["jev", "local/small"];
+		const routed = resolveDecideRoutes(settings);
+		strictEqual(routed.resolution.status, "routed");
+		deepStrictEqual(
+			routed.engines.map((entry) => [entry.engine.kind, entry.engine.connection, entry.engine.profile]),
+			[
+				["systemone", "jev", "jev"],
+				["llm", "local", undefined],
+			],
+		);
+		settings.routes.decide = "off";
+		const off = resolveDecideRoutes(settings);
+		strictEqual(off.resolution.status, "off");
+		deepStrictEqual(off.engines, []);
 	});
 
 	test("every surface says a bound route reaches past consult, and the CLI lists only what exists", () => {
@@ -1582,9 +1591,10 @@ describe("system-one-foundation", () => {
 		);
 		ok(!/calibrate|\bexport\b/.test(SYSTEM_ONE_HELP));
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.systemOne.use = "jev";
+		settings.connections = [{ id: "jev", runtime: "typesafe-jev" }];
+		settings.routes.decide = "jev";
 		ok(formatStatus(describeStatus({ settings })).join("\n").includes(SYSTEM_ONE_REACH));
-		settings.systemOne.use = "off";
+		settings.routes.decide = "off";
 		ok(!formatStatus(describeStatus({ settings })).join("\n").includes(SYSTEM_ONE_REACH));
 	});
 });

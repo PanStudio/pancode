@@ -22,7 +22,18 @@ export {
 } from "./cache-deployment.js";
 export { AGENT_ROLE_TOOLS_REQUIRED_REASON, mergeCapabilities, supportsAgentRoleTools } from "./capabilities.js";
 export { resolveEffectivePricing } from "./catalog.js";
-export { coldRouteDecision, modelLoadAllowanceMs, refuseStoppedSlot } from "./cold-route.js";
+export {
+	assertSideTargetAvailable,
+	coldRouteDecision,
+	connectionImplementsDecide,
+	modelLoadAllowanceMs,
+	type ResolvedSideTarget,
+	refuseStoppedSlot,
+	resolveSideRoute,
+	type SideRoleId,
+	type SideRouteResolution,
+	walkSideRouteChain,
+} from "./cold-route.js";
 export { connectionCatalogRow, pinConnectionCatalogRow } from "./connection-catalog-rows.js";
 export { recordConnectionCheck } from "./connection-check-record.js";
 export {

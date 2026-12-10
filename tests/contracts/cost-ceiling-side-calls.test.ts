@@ -271,6 +271,7 @@ it("the triage side round passes the cost ceiling under purpose triage, and the 
 			(context) => verdicts(idsIn(context)),
 		],
 		settings: (settings) => {
+			settings.routes.triage = "unpriced/chat";
 			settings.chat.steering.triage.enabled = true;
 			settings.chat.steering.triage.autoInterrupt = false;
 		},

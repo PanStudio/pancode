@@ -155,6 +155,8 @@ export interface AskOptions {
 	readonly flow?: unknown;
 	/** A destination this ask must not use, because the caller's own work is waiting on it. Such a route reads as busy. */
 	readonly avoid?: (destination: EngineDestination) => boolean;
+	/** Side role whose target chain answers this ask; defaults to `"decide"`. */
+	readonly role?: "decide" | "triage";
 }
 
 export type CallOutcome =
@@ -216,12 +218,12 @@ export interface SystemOneBreakerView {
 }
 
 export interface SystemOne {
-	/** Whether at least one named route can answer. Cheap: constructs no engine and reads no credential. */
-	bound(): boolean;
+	/** Whether at least one target for `role` (defaults to `"decide"`) can answer. Cheap: constructs no engine and reads no credential. */
+	bound(role?: "decide" | "triage"): boolean;
 	/** Ask one decision point about one object. Never throws. */
 	ask<O, V>(point: DecisionPoint<O, V>, object: O, options?: AskOptions): Promise<Verdict<V> | null>;
-	/** One row per named route, in order. */
-	routes(): ReadonlyArray<RouteInfo>;
+	/** One row per target of `role` (defaults to `"decide"`), in order. */
+	routes(role?: "decide" | "triage"): ReadonlyArray<RouteInfo>;
 	/** Every engine breaker that counts a failure or is tripped. */
 	breakers?(): ReadonlyArray<SystemOneBreakerView>;
 	/** Why each engine's server refused its current model by name; it is not asked again. */

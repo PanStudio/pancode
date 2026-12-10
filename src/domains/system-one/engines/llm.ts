@@ -8,6 +8,7 @@
  */
 
 import { speaksOutputConfigFormat } from "../../../core/response-schema.js";
+import type { CallRouteOrigin } from "../../../core/telemetry/schemas.js";
 import { modelEndpointKey, registerForegroundStream } from "../../providers/endpoint-capacity.js";
 import { readConnectionModelSnapshot } from "../../providers/index.js";
 import type { OneShotPort } from "../../providers/one-shot.js";
@@ -29,6 +30,7 @@ interface LlmEngineInput {
 	readonly runtime: RuntimeDescriptor;
 	readonly model: string | null;
 	readonly host: EngineHost;
+	readonly routeOrigin?: CallRouteOrigin;
 	readonly oneShot?: OneShotPort | undefined;
 }
 
@@ -144,6 +146,7 @@ export function createLlmEngine(input: LlmEngineInput): DecisionEngine {
 							model: wireModel,
 							baseUrl,
 							host,
+							...(input.routeOrigin !== undefined ? { routeOrigin: input.routeOrigin } : {}),
 							signal: request.signal,
 							...(routeCaps !== undefined ? { capabilities: routeCaps } : {}),
 						})
@@ -151,6 +154,7 @@ export function createLlmEngine(input: LlmEngineInput): DecisionEngine {
 							engine: name,
 							connectionId: destination.connectionId,
 							model: wireModel,
+							...(input.routeOrigin !== undefined ? { routeOrigin: input.routeOrigin } : {}),
 							port: input.oneShot as OneShotPort,
 							signal: request.signal,
 						});

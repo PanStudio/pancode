@@ -65,8 +65,6 @@ export type WorkerRosters = Record<string, { members: WorkerRosterMember[] }>;
  * every question of an ask in one schema-bound request.
  */
 type SystemOneEngineKind = "systemone" | "llm";
-/** One route name, an ordered list, `off` or null. A later settings layer's list replaces the earlier one. */
-export type SystemOneUse = string | string[] | null;
 
 export interface SystemOneEngineSettings {
 	kind: SystemOneEngineKind;
@@ -83,11 +81,6 @@ export interface SystemOneEngineSettings {
 }
 
 interface SystemOneSettings {
-	/**
-	 * The opt-in: an ordered list of routes, each `jev`, `memory`, `main`, a declared engine or a connection.
-	 * Unset and `off` send nothing, and a route nobody named is never used. Applies on the next start.
-	 */
-	use: SystemOneUse;
 	engines: Record<string, SystemOneEngineSettings>;
 }
 
@@ -713,8 +706,6 @@ export type SemanticModality = (typeof SEMANTIC_MODALITIES)[number];
 /** The optional local semantic index and its explicit ingestion roots. */
 interface SemanticSettings {
 	enabled: boolean;
-	connection: string | null;
-	model: string | null;
 	assetIdentity: string | null;
 	projectorIdentity: string | null;
 	canaryFingerprint: string | null;
@@ -1048,8 +1039,6 @@ export const DEFAULT_SETTINGS = {
 		} as MemorySettings,
 		semantic: {
 			enabled: false,
-			connection: null,
-			model: null,
 			assetIdentity: null,
 			projectorIdentity: null,
 			canaryFingerprint: null,
@@ -1059,7 +1048,6 @@ export const DEFAULT_SETTINGS = {
 		} as SemanticSettings,
 	} as ContextSettings,
 	systemOne: {
-		use: null,
 		engines: {},
 	} as SystemOneSettings,
 	safety: {
