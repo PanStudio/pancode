@@ -28,6 +28,7 @@ import {
 import type { PantermOpenTabRequest } from "../lib/panterm/control-types.js";
 import { pantermTabLaunch, pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import { type AgentTraitLookup, isContextOperationRun } from "../session-control/worker-stream.js";
+import { terminalNameProblem, terminalTag } from "../tools/terminal-registry.js";
 
 /** Hard ceiling on concurrent auto-opened PanTerm lane tabs per interactive session. */
 export const MAX_CONCURRENT_LANE_TABS = 4;
@@ -67,6 +68,17 @@ function formatLaneTabTitle(agentId: string, task: string | undefined, runId: st
 		.trim();
 	const label = rawLabel.length > 0 ? rawLabel : runId.slice(0, 12);
 	return pantermTabTitle(label.length > 0 ? `${agent}: ${label}` : agent);
+}
+
+/**
+ * The terminal registry's tag for a lane tab, so the session that dispatched the run owns the tab it opened: its
+ * `terminal` tool lists it by name and closes it without asking. Empty when no session can own it.
+ */
+function laneTabTag(sessionId: string | null, runId: string): string {
+	const name = `lane-${runId}`;
+	if (sessionId === null || sessionId.length === 0 || sessionId.includes("/") || terminalNameProblem(name) !== null)
+		return "";
+	return terminalTag(sessionId, "worker-view", name);
 }
 
 /**
@@ -183,20 +195,24 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 		}
 
 		const parentTabId = env[PANTERM_TAB_ENV]?.trim();
-		const spec = pantermTabLaunch(
-			[
-				"fleet",
-				"view",
-				payload.runId,
-				"--follow",
-				"--all",
-				PANTERM_LANE_FLAG,
-				...(parentTabId ? [PANTERM_PARENT_TAB_FLAG, parentTabId] : []),
-				...(deps.stateDir ? ["--state-dir", deps.stateDir] : []),
-			],
-			{ cwd: getCwd(), title: formatLaneTabTitle(payload.agentId, payload.task, payload.runId) },
-			{ env, platform, execPath, ...(entryScript !== undefined ? { entryScript } : {}) },
-		);
+		const tag = laneTabTag(deps.getSessionId?.() ?? null, payload.runId);
+		const spec = {
+			...pantermTabLaunch(
+				[
+					"fleet",
+					"view",
+					payload.runId,
+					"--follow",
+					"--all",
+					PANTERM_LANE_FLAG,
+					...(parentTabId ? [PANTERM_PARENT_TAB_FLAG, parentTabId] : []),
+					...(deps.stateDir ? ["--state-dir", deps.stateDir] : []),
+				],
+				{ cwd: getCwd(), title: formatLaneTabTitle(payload.agentId, payload.task, payload.runId) },
+				{ env, platform, execPath, ...(entryScript !== undefined ? { entryScript } : {}) },
+			),
+			...(tag.length > 0 ? { tag } : {}),
+		};
 
 		// Serialize cap reconciliation and slot reservation so bursts cannot exceed MAX_CONCURRENT_LANE_TABS open tabs.
 		openQueue = openQueue
