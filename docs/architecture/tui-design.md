@@ -46,7 +46,7 @@ Token resolution lives in [src/interactive/theme/tokens.ts](../../src/interactiv
 
 ### 1.1 Color Tokens
 
-Renderers ask for semantic roles (`TEXT_ROLES`, `STRUCTURAL_ROLES` and `VERB_ROLES` in [theme-roles.ts](../../src/core/theme-roles.ts)), where text intensity (`subdued`, `supporting`, `reading`, `focal`, `strong`) and accent intent (`neutral`, `ivory`, `cyan`, `turquoise`, `action`, `success`, `warning`, `error`) are independent. A transcript verb and its class mark take their category's role, one each for observe (blue), write (orange), shell (amber), dispatch (violet), knowledge (green) and external (pink); `toolCategory` in [functions.ts](../../src/interactive/theme/functions.ts) is the one map from a call's class to its category, and no category takes the teal kept for the live and current thing. The token names below are the compatibility vocabulary for external profiles and configured roster colors; a council roster member's `color` accepts the names in `THEME_NAMED_COLORS` ([defaults.ts](../../src/core/defaults.ts)) or a literal `#rrggbb`. Each token maps to one palette entry in `TERMINAL_PALETTE`.
+Renderers ask for semantic roles (`TEXT_ROLES`, `STRUCTURAL_ROLES` and `FUNCTION_ROLES` in [theme-roles.ts](../../src/core/theme-roles.ts)), where text intensity (`subdued`, `supporting`, `reading`, `focal`, `strong`) and accent intent (`neutral`, `ivory`, `cyan`, `turquoise`, `action`, `success`, `warning`, `error`) are independent. The token names below are the compatibility vocabulary for external profiles and configured roster colors; a council roster member's `color` accepts the names in `THEME_NAMED_COLORS` ([defaults.ts](../../src/core/defaults.ts)) or a literal `#rrggbb`. Each token maps to one palette entry in `TERMINAL_PALETTE`.
 
 | Token | Hex (unknown background) and palette entry | Role |
 | :--- | :--- | :--- |
@@ -170,7 +170,7 @@ A run's status is a glyph and a word from `dispatchStatusPresentation` in [dispa
 
 | Status | Word | Mark | Token |
 | :--- | :--- | :--- | :--- |
-| running | `running` | `●` | glyph `activity`, word `verbDispatch` |
+| running | `running` | `●` | glyph `activity`, word `dispatchAction` |
 | enqueued | `queued` | `◌` | `body` |
 | retrying | `retrying` | `↻` | `warning` |
 | cancelling | `canceling` | `⊘` | `warning` |

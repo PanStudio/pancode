@@ -74,7 +74,6 @@ export const TEXT_ROLES = {
 	link: text("reading", "cyan"),
 	citation: text("supporting", "cyan"),
 	reasoningExcerpt: text("supporting"),
-	toolGlyph: text("focal", "cyan"),
 	toolAction: text("focal", "action", { bold: true }),
 	verbObserve: text("focal", "verbObserve", { bold: true }),
 	verbWrite: text("focal", "verbWrite", { bold: true }),

@@ -322,30 +322,31 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 
 	const render = (width: number): string[] => {
 		const drawn = layout(width);
-		reconcileSelection();
-		return drawn;
+		return reconcileSelection() ? layout(width) : drawn;
 	};
 
 	/**
 	 * The selection follows its stop by key; a stop that left hands it to the one now in its place, and a header that
-	 * stopped drawing gives the keyboard back to the composer.
+	 * stopped drawing gives the keyboard back to the composer. Returns true when the band moved and the frame must
+	 * redraw with the new selection.
 	 */
-	const reconcileSelection = (): void => {
-		if (!focused) return;
+	const reconcileSelection = (): boolean => {
+		if (!focused) return false;
 		if (stops.length === 0) {
 			focused = false;
 			selectedKey = null;
 			focusChangedAfterFrame();
-			return;
+			return false;
 		}
 		const at = stops.findIndex((stop) => stop.key === selectedKey);
 		if (at >= 0) {
 			selectedIndex = at;
-			return;
+			return false;
 		}
 		selectedIndex = Math.min(selectedIndex, stops.length - 1);
 		selectedKey = stops[selectedIndex]?.key ?? null;
 		focusChangedAfterFrame();
+		return true;
 	};
 
 	const layout = (width: number): string[] => {
@@ -375,10 +376,20 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const goalText = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom);
 		const goalWidth = visibleWidth(goalText);
 		const left1 = `${glyph}${banded("goal", goalText)}`;
-		const gap1 = Math.max(1, width - visibleWidth(left1) - chipWidth);
+		const left1Width = visibleWidth(left1);
+		const gap1 = Math.max(1, width - left1Width - chipWidth);
+		const chipStart = left1Width + gap1;
 		stops.push({ key: "state", y: 0, start: 0, end: glyphWidth });
 		stops.push({ key: "goal", y: 0, start: glyphWidth + 1, end: glyphWidth + 1 + goalWidth });
-		stops.push({ key: "config", y: 0, start: width - chipWidth, end: width, action: { kind: "config" } });
+		if (chipStart < width) {
+			stops.push({
+				key: "config",
+				y: 0,
+				start: chipStart,
+				end: Math.min(width, chipStart + chipWidth),
+				action: { kind: "config" },
+			});
+		}
 		const row1 = truncateToWidth(`${left1}${" ".repeat(gap1)}${chip}`, width);
 
 		const folders = thread.thread.resources?.folders ?? [];
@@ -419,8 +430,8 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			stop: { key: "attach", action: { kind: "attach" } },
 		});
 		const left2 = lay(folderSegments, folderRoom, 1, stops);
-		const sessionStart = width - sessionsWidth;
-		const right2 = lay(sessionSegments, sessionsWidth, 1, stops, sessionStart);
+		const sessionStart = Math.max(left2.used + 1, width - sessionsWidth);
+		const right2 = lay(sessionSegments, Math.max(0, width - sessionStart), 1, stops, sessionStart);
 		const row2 = truncateToWidth(
 			`${left2.line}${" ".repeat(Math.max(1, sessionStart - left2.used))}${right2.line}`,
 			width,
@@ -464,7 +475,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		if (matchesKey(data, "enter")) {
 			// The stop drawn on the band last frame, never a replacement that took its place since.
 			const action = stops.find((stop) => stop.key === selectedKey)?.action;
-			if (action) void run(action, "left");
+			if (action && deps.canInteract()) void run(action, "left");
 			return true;
 		}
 		return false;

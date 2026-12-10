@@ -398,7 +398,7 @@ function toolLine(entry: WorkerEntryState, width: number): string | null {
 		"body",
 		fitUnits(
 			theme,
-			`${theme.fg("toolGlyph", GLYPH.phaseTool)} `,
+			`${theme.fg("toolMetadata", GLYPH.phaseTool)} `,
 			entry.tools.map((tool) => verbText(theme, toolCategory(tool, builtinToolClass(tool)), tool)),
 			contentWidth,
 		),

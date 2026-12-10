@@ -843,6 +843,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					(id) =>
 						id !== "pancode.exit" &&
 						(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
+						(id !== "pancode.header.focus" || deps.actions.headerFocus !== undefined) &&
 						deps.keybindings.matches(data, id),
 				)
 			)
