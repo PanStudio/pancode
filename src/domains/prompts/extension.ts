@@ -808,7 +808,7 @@ function catalogFragments(
 	}
 	if (catalogs.agents.length > 0 && names.has("dispatch")) {
 		sections.push(
-			`Agents (dispatch one with agent="<name>"; dispatch({list:true}) shows tools and budgets; shadow ones run only through dispatch, so operator /run or \`run --agent\` commands use ${SHADOW_AGENT_OPERATOR_STAND_IN} --read-only):`,
+			`Agents (dispatch one with agent="<name>"; dispatch({list:true}) shows tools and budgets; shadow ones run only through dispatch, and operator /run or \`run --agent\` commands for read-only shadow work use ${SHADOW_AGENT_OPERATOR_STAND_IN} --read-only):`,
 			...catalogLines(catalogs.agents, namesOnly),
 		);
 	}

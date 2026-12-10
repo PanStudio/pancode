@@ -96,14 +96,6 @@ export function resultContractAuthorship(contract: ResultContract, output: strin
 	return { commitMessage: read("commitMessage"), summary: read("summary") };
 }
 
-/** What a mutation report says about checks, read from the parsed result. */
-interface MutationReportChecks {
-	/** Checks the worker named but did not run, in report order. */
-	declaredChecks: string[];
-	/** True when at least one executed validation entry reports passed. */
-	validationPassed: boolean;
-}
-
 export function mutationReportPaths(contract: ResultContract, output: string | null): string[] {
 	if (contract.kind !== "mutation-report") return [];
 	const parsed = parseJson(output);
@@ -112,29 +104,16 @@ export function mutationReportPaths(contract: ResultContract, output: string | n
 }
 
 /**
- * Read `declaredChecks` and whether any validation passed from a mutation
- * report. Anything unreadable or of another kind reads as no claim, so the
- * caller never withholds work over a report it could not parse.
+ * Read `declaredChecks` from a mutation report. Anything unreadable or of
+ * another kind reads as no claim, so the caller never withholds work over a
+ * report it could not parse.
  */
-export function mutationReportChecks(contract: ResultContract, output: string | null): MutationReportChecks {
-	const none: MutationReportChecks = { declaredChecks: [], validationPassed: false };
-	if (contract.kind !== "mutation-report") return none;
+export function mutationReportDeclaredChecks(contract: ResultContract, output: string | null): string[] {
+	if (contract.kind !== "mutation-report") return [];
 	const parsed = parseJson(output);
-	if (!parsed.ok) return none;
+	if (!parsed.ok) return [];
 	const declared = parsed.value.declaredChecks;
-	const validations = parsed.value.validations;
-	return {
-		declaredChecks: Array.isArray(declared) ? declared.filter((entry): entry is string => string(entry)) : [],
-		validationPassed:
-			Array.isArray(validations) &&
-			validations.some(
-				(entry) =>
-					entry !== null &&
-					typeof entry === "object" &&
-					(entry as Record<string, unknown>).passed === true &&
-					!isBaselineValidation(entry),
-			),
-	};
+	return Array.isArray(declared) ? declared.filter((entry): entry is string => string(entry)) : [];
 }
 
 /**
@@ -489,7 +468,10 @@ export function validateMutation(
 	if (unexpected !== null) return failure(contract, "unmeasured", unexpected);
 	const completion = completionFieldReason("Mutation result", value);
 	if (completion !== null) return failure(contract, "unmeasured", completion);
-	if (!Array.isArray(value.mutatedPaths) || value.mutatedPaths.some((entry) => !string(entry))) {
+	if (
+		value.mutatedPaths !== undefined &&
+		(!Array.isArray(value.mutatedPaths) || value.mutatedPaths.some((entry) => !string(entry)))
+	) {
 		return failure(contract, "unmeasured", "Mutation result mutatedPaths must be an array of non-empty path strings");
 	}
 	for (const key of ["observations", "declaredChecks"] as const) {
@@ -504,11 +486,17 @@ export function validateMutation(
 	}
 	const authorship = validateAuthorship(value, resultSummaryMaxBytes(contract));
 	if (authorship !== null) return failure(contract, "unmeasured", authorship);
-	const reported =
-		Array.isArray(value.validations) && value.validations.length === 0 ? [] : parseChecks(value.validations);
-	if (reported === null) return failure(contract, "unmeasured", mutationValidationsReason());
-	const unmarked = unmarkedFailureReason(value.validations as ReadonlyArray<unknown>);
-	if (unmarked !== null) return failure(contract, "unmeasured", unmarked);
+	let reported: ReadonlyArray<{ name: string; passed: boolean; evidence: string; baseline?: boolean }>;
+	if (value.validations === undefined) {
+		reported = [];
+	} else {
+		const parsedValidations =
+			Array.isArray(value.validations) && value.validations.length === 0 ? [] : parseChecks(value.validations);
+		if (parsedValidations === null) return failure(contract, "unmeasured", mutationValidationsReason());
+		const unmarked = unmarkedFailureReason(value.validations as ReadonlyArray<unknown>);
+		if (unmarked !== null) return failure(contract, "unmeasured", unmarked);
+		reported = parsedValidations;
+	}
 	// A baseline ran before the change, so quality judges only the checks run on the changed tree (bt-17).
 	const validations = reported.filter((check) => !isBaselineValidation(check));
 	// Settle a historical failure only with a matching observed final pass.
@@ -535,14 +523,15 @@ export function validateMutation(
 		return success(contract, reportedFailure ? "fail" : validations.length > 0 ? "pass" : "unmeasured", value);
 	const cwd = path.resolve(input.cwd);
 	let unverifiedMutation = false;
-	for (const reported of value.mutatedPaths as ReadonlyArray<string>) {
-		const target = path.resolve(cwd, reported);
+	const claimedPaths = value.mutatedPaths === undefined ? [] : (value.mutatedPaths as ReadonlyArray<string>);
+	for (const reportedPath of claimedPaths) {
+		const target = path.resolve(cwd, reportedPath);
 		if (effects.mutatedPaths.has(target)) continue;
 		if (effects.failedMutationPaths.has(target)) {
 			return failure(
 				contract,
 				"unmeasured",
-				`Mutation result names a path whose only write this run attempted was refused: ${reported} (${describeWriteSet(effects, cwd)})`,
+				`Mutation result names a path whose only write this run attempted was refused: ${reportedPath} (${describeWriteSet(effects, cwd)})`,
 			);
 		}
 		if (pathIsPresent(input.filesystem, target)) {
@@ -552,7 +541,7 @@ export function validateMutation(
 		return failure(
 			contract,
 			"unmeasured",
-			`Mutation result names a path this run never wrote and that does not exist: ${reported} (${describeWriteSet(effects, cwd)})`,
+			`Mutation result names a path this run never wrote and that does not exist: ${reportedPath} (${describeWriteSet(effects, cwd)})`,
 		);
 	}
 	if (reportedFailure) return success(contract, "fail", value);

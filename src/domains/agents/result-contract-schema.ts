@@ -85,7 +85,7 @@ export function internalHelperResultSchema(contract: ResultContract): Record<str
 					commitMessage: { type: ["string", "null"] },
 					completion: COMPLETION_SCHEMA,
 				}),
-				required: ["mutatedPaths", "validations", "completion"],
+				required: ["completion"],
 			};
 		case "scout-report":
 			return object({
