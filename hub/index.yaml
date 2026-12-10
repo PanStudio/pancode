@@ -720,9 +720,9 @@ entries:
       - change the PanCode turn loop
       - update a PanHub pack
       - work a PanCode lane brief
-    version: 0.8.2
+    version: 0.8.3
     sourceUrl: packs/skills/meta/pancode-dev
-    sha256: 4ef30878550042ddf323bf25cb057d8167174e8a1e41146b5eb574187f813bd1
+    sha256: c53973811429ce8eef9f696bb95c99700eaa459ee13d259b89bbd199788b7577
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

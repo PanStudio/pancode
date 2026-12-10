@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "6657b8125ef7e3486ceca2f9fcf01ff1d22583be91e055b85f25736fe3811f71",
-		"rows": 52,
+		"sha256": "a26f0f9ad5117fa29df2b7a8bcb57e8a5639e53bb9423f80bfbb0ff3ddc97d8e",
+		"rows": 53,
 		"revoked": 0
 	},
 	"rows": [
@@ -503,6 +503,21 @@
 		},
 		{
 			"kind": "skill",
+			"name": "herdr-contained",
+			"publisher": "pancode",
+			"version": "0.1.0",
+			"description": "Reaches the operator's Herdr session (panes, tabs, workspaces, agents) from a sandboxed PanCode session, where herdr fails with Operation not permitted because contained commands cannot open Unix sockets. Use only when the operator asks to use Herdr.",
+			"category": "meta",
+			"tier": "core",
+			"licence": "LicenseRef-PanCode-1.0",
+			"source": {
+				"path": "hub/packs/skills/meta/herdr-contained"
+			},
+			"sha256": "3b3e307b30d91623f1d81cd1c9ea3052359036af62e7908c8b19b5e64f2d2b9f",
+			"install": "pancode hub install skill:herdr-contained"
+		},
+		{
+			"kind": "skill",
 			"name": "map-codebase",
 			"publisher": "pancode",
 			"version": "0.2.2",
@@ -520,7 +535,7 @@
 			"kind": "skill",
 			"name": "pancode-dev",
 			"publisher": "pancode",
-			"version": "0.8.2",
+			"version": "0.8.3",
 			"description": "Change PanCode in its own checkout, from finding the owning seam to handing a reviewable commit back to the lead. For proving the change, use pancode-test.",
 			"category": "meta",
 			"tier": "core",
@@ -528,7 +543,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-dev"
 			},
-			"sha256": "4ef30878550042ddf323bf25cb057d8167174e8a1e41146b5eb574187f813bd1",
+			"sha256": "c53973811429ce8eef9f696bb95c99700eaa459ee13d259b89bbd199788b7577",
 			"install": "pancode hub install skill:pancode-dev"
 		},
 		{

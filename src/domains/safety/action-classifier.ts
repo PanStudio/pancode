@@ -256,6 +256,8 @@ function baseClassify(tool: string): ActionClass | null {
 		case ToolNames.Dispatch:
 		case ToolNames.Job:
 		case ToolNames.Steer:
+		// agents sends mail and tasks to sessions and workers this session owns; its list and task reads are read class.
+		case ToolNames.Agents:
 			return "dispatch";
 		default:
 			return isHarnessExtensionToolName(tool) ? "execute" : null;
@@ -1353,6 +1355,11 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 	if (call.tool === ToolNames.Steer && call.args?.action === "cancel") {
 		return { actionClass: "dispatch", reasons: [STEER_CANCEL_REASON] };
 	}
+	if (
+		call.tool === ToolNames.Agents &&
+		(call.args?.action === "list" || (call.args?.action === "status" && call.args?.state === undefined))
+	)
+		return { actionClass: "read", reasons: ["agents:read"] };
 	if (call.tool === ToolNames.WebFetch && webFetchIsOutward(call.args)) {
 		return { actionClass: "write", reasons: ["web-fetch:outward"] };
 	}

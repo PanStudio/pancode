@@ -59,7 +59,13 @@ export const TASK_TERMINAL_STATES: ReadonlySet<string> = new Set<TaskReceiptStat
 /** A task's longest relative deadline: one day. */
 export const TASK_TIMEOUT_MAX_MS = 24 * 60 * 60 * 1000;
 
-const ReceiptState = Type.Union(TASK_RECEIPT_STATES.map((state) => Type.Literal(state)));
+const ReceiptState = Type.Union([
+	Type.Literal("claimed"),
+	Type.Literal("blocked"),
+	Type.Literal("done"),
+	Type.Literal("failed"),
+	Type.Literal("timeout"),
+]);
 
 const TaskAssignBody = Type.Object(
 	{
@@ -118,7 +124,12 @@ const EnvelopeSchema = Type.Object(
 		from: SessionAddressSchema,
 		/** A mailbox carries only session mail; a worker is reached through its dispatcher's worker channel. */
 		to: SessionAddressSchema,
-		kind: Type.Union(MAIL_KINDS.map((kind) => Type.Literal(kind))),
+		kind: Type.Union([
+			Type.Literal("message"),
+			Type.Literal("reply"),
+			Type.Literal("task.assign"),
+			Type.Literal("task.status"),
+		]),
 		body: Type.Object({}, { additionalProperties: true }),
 		/** The envelope this one answers; required on a `reply`. */
 		inReplyTo: Type.Optional(EnvelopeId),
@@ -189,6 +200,8 @@ function firstError(schema: TSchema, value: unknown, label: string): string {
 export function parseEnvelope(value: unknown): Parsed<Envelope> {
 	if (!checkRecordSchema(EnvelopeSchema, value, 1))
 		return { ok: false, reason: firstError(EnvelopeSchema, value, "envelope") };
+	if (!Number.isFinite(Date.parse(value.createdAt)))
+		return { ok: false, reason: "envelope createdAt is not a valid date" };
 	const schema = MAIL_BODIES[value.kind as MailKind];
 	if (!Value.Check(schema, value.body)) return { ok: false, reason: firstError(schema, value.body, value.kind) };
 	if (value.kind === "reply" && value.inReplyTo === undefined) return { ok: false, reason: "a reply names inReplyTo" };
@@ -196,6 +209,8 @@ export function parseEnvelope(value: unknown): Parsed<Envelope> {
 		const body = value.body as TaskAssign;
 		if (body.deadlineAt !== undefined && body.timeoutMs !== undefined)
 			return { ok: false, reason: "task.assign takes deadlineAt or timeoutMs, not both" };
+		if (body.deadlineAt !== undefined && !Number.isFinite(Date.parse(body.deadlineAt)))
+			return { ok: false, reason: "task.assign deadlineAt is not a valid date" };
 		if (body.dependsOn.includes(body.taskId)) return { ok: false, reason: `task ${body.taskId} depends on itself` };
 	}
 	if (Buffer.byteLength(JSON.stringify(value)) > ENVELOPE_MAX_BYTES)
@@ -204,11 +219,11 @@ export function parseEnvelope(value: unknown): Parsed<Envelope> {
 }
 
 export function parseMailReceipt(value: unknown): MailReceipt | null {
-	return checkRecordSchema(MailReceiptSchema, value, 1) ? value : null;
+	return checkRecordSchema(MailReceiptSchema, value, 1) && Number.isFinite(Date.parse(value.at)) ? value : null;
 }
 
 export function parseLaunchRecord(value: unknown): LaunchRecord | null {
-	if (!checkRecordSchema(LaunchRecordSchema, value, 1)) return null;
+	if (!checkRecordSchema(LaunchRecordSchema, value, 1) || !Number.isFinite(Date.parse(value.createdAt))) return null;
 	const first = value.first;
 	if (first !== undefined && !parseEnvelope({ ...first, v: 1, from: value.createdBy, to: value.createdBy }).ok)
 		return null;

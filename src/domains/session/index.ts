@@ -98,7 +98,6 @@ export type {
 	Disposition,
 	Evidence,
 	MemberRef,
-	RailSprite,
 	Signals,
 	Thread,
 	ThreadConfig,

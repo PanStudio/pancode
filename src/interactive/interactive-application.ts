@@ -235,7 +235,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			const waiting = activity.waitingOn ? sessionId : null;
 			if (waiting !== waitingSessionId) {
 				waitingSessionId = waiting;
-				sidebarRail?.scheduleRefresh();
+				if (sidebarRail?.isExpanded()) sidebarRail.scheduleRefresh();
+				else if (sidebarRail !== null) tui.requestRender();
 			}
 		},
 	});
@@ -288,6 +289,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		},
 		leaderArmed: false,
 		shutdownArmed: false,
+		turnState: () => (waitingSessionId !== null ? "waiting" : deps.chat.isStreaming() ? "live" : "idle"),
 		updateTimer: undefined,
 		updateMonitor: undefined,
 		upgradeFlow: undefined,
@@ -419,11 +421,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					getNav: () => scope.sidebarNav,
 					canInteract: () => !scope.leaderArmed && isSidebarSurfaceFree(),
 					canToggleFromLeader: isSidebarSurfaceFree,
-					getToggleKeyLabel: () =>
-						scope.keybindings.isDisabled("pancode.sidebar.toggle")
-							? null
-							: scope.keybindings.actionLabel("pancode.sidebar.toggle"),
 					getAttentionCount: () => fleetAttention + Number(waitingSessionId !== null),
+					turnState: () => scope.turnState(),
 					getTerminalColumns: () => terminal.columns,
 					getViewportRows: () => Math.max(1, terminal.rows ?? process.stdout.rows ?? 24),
 					requestRender: () => tui.requestRender(),
@@ -533,9 +532,18 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			sidebarRail,
 			deps,
 			(count) => {
+				if (count === fleetAttention) return;
 				fleetAttention = count;
+				if (!sidebarRail?.isExpanded()) tui.requestRender();
 			},
 			sessionFileCleanups,
+		);
+		const rail = sidebarRail;
+		sessionFileCleanups.push(
+			tui.addTerminalReportListener((data) => {
+				rail.trackPointer(data);
+				return undefined;
+			}),
 		);
 	}
 	sessionFileCleanups.push(

@@ -95,6 +95,7 @@ const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentationPolicy>> = {
 	[ToolNames.Tasks]: FOLDED,
 	[ToolNames.Ledger]: FOLDED,
 	[ToolNames.Terminal]: FOLDED,
+	[ToolNames.Agents]: FOLDED,
 	[ToolNames.Limitation]: FOLDED,
 	[ToolNames.Finish]: FOLDED,
 	[ToolNames.Decide]: FOLDED,
@@ -691,6 +692,18 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		verbsFor: (args) => MONITOR_VERBS[argText(args, "mode") ?? ""] ?? null,
 		object: shared(ToolNames.Monitor),
 		consumes: ["run_id", "mode", "batch_id", "run_ids"],
+	},
+	[ToolNames.Agents]: {
+		class: "delegate",
+		verbs: ["messaging", "messaged"],
+		verbsFor: (args) =>
+			args.action === "list" || args.action === "status"
+				? ["checking", "checked"]
+				: args.action === "assign"
+					? ["assigning", "assigned"]
+					: null,
+		object: shared(ToolNames.Agents),
+		consumes: ["action", "to"],
 	},
 	[ToolNames.Steer]: {
 		class: "delegate",

@@ -103,6 +103,7 @@ export const TOOL_PLACEMENT: Readonly<Record<BuiltinToolName, ToolPlacement>> = 
 	[ToolNames.Tasks]: "direct",
 	[ToolNames.Ledger]: "direct",
 	[ToolNames.Terminal]: "direct",
+	[ToolNames.Agents]: "gateway",
 	[ToolNames.Limitation]: "direct",
 	[ToolNames.Finish]: "direct",
 	[ToolNames.Decide]: "direct",

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GLYPH } from "../../core/glyphs.js";
 import { asciiOnly, motionEnabled } from "../../core/terminal-preferences.js";
+import type { PancodeToken } from "./tokens.js";
 
 /** The chrome glyph table lives in core so the pane process shares it; the TUI keeps the spinner. */
 export { GLYPH };
@@ -34,3 +35,24 @@ export function spinnerFrame(tick: number, animate = false): string {
 export function activityCue(nowMs: number, animate = true): string {
 	return spinnerFrame(Math.floor(nowMs / ACTIVITY_STEP_MS), animate);
 }
+
+/** What a goal or run row's lead says: one still cell, so the rail never asks the ticker for frames. */
+export type RailMark = "live" | "needs" | "idle" | "parked" | "settled" | "failed" | "archived";
+
+const HOLLOW = { glyph: GLYPH.hollow, tone: "annotation" } as const;
+
+/** One cell and the role that inks it: idle and parked share the hollow mark. */
+export const RAIL_MARKS: Readonly<Record<RailMark, { readonly glyph: string; readonly tone: PancodeToken }>> = {
+	live: { glyph: asciiOnly() ? GLYPH.running : "◐", tone: "accent" },
+	needs: { glyph: GLYPH.warn, tone: "warning" },
+	idle: HOLLOW,
+	parked: HOLLOW,
+	settled: { glyph: GLYPH.ok, tone: "success" },
+	failed: { glyph: GLYPH.error, tone: "error" },
+	archived: { glyph: GLYPH.dot, tone: "annotation" },
+};
+
+/** The side rail's controls and FOLDERS marks, one cell each but the ASCII link forms. */
+export const RAIL_GLYPH = asciiOnly()
+	? { expand: ">", collapse: "<", closed: ">", open: "v", link: "->", branch: "git:", to: "=" }
+	: { expand: "»", collapse: "«", closed: "▸", open: "▾", link: "↗", branch: "⎇", to: "→" };

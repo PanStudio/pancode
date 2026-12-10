@@ -4,8 +4,9 @@
  * The receiving end of the live operator inbox (src/domains/user-tasks/watch.ts).
  *
  * A task another terminal hands to this session becomes a user turn through
- * the same two doors the peer inbox uses: `chat.submit` when nothing is
- * running, the follow-up queue when a run is. Delivery follows a transition
+ * two doors: `chat.submit` when nothing is running, the follow-up queue when a
+ * run is. Agent mail between sessions is not this inbox; it is agentives
+ * (`src/session-control/mail-delivery.ts`). Delivery follows a transition
  * this controller observes: a task already handed here when the controller
  * starts, or when the session under it changes, is the baseline and never
  * submitted again, so a restart does not replay a handoff still waiting to be

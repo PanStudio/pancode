@@ -113,6 +113,8 @@ export interface ApplicationScope {
 	readonly goalNav: GoalNav | null;
 	/** Managed-window Projects/Fleet side rail when host-eligible; null otherwise. */
 	readonly sidebarRail: SidebarRail | null;
+	/** This process's own turn: parked on the operator, in flight, or idle. The current thread's mark follows it. */
+	readonly turnState: () => "waiting" | "live" | "idle";
 	readonly contextBoard: ContextBoard | null;
 
 	readonly appExtensions: ReturnType<typeof createAppExtensions>;

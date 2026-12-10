@@ -189,6 +189,11 @@ function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "
 				? "project"
 				: "none";
 		}
+		case "tasks":
+			// The operator taskboard is operator-only; an agent must not impersonate the operator via `pancode tasks add|hand`.
+			return sub !== undefined && ["add", "edit", "reorder", "hand", "block", "unblock", "done", "remove"].includes(sub)
+				? "project"
+				: "none";
 		case "doctor":
 			return subArgs.includes("--fix") ? "project" : "none";
 		case "programs":

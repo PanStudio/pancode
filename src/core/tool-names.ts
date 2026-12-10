@@ -9,7 +9,7 @@
  *   OBSERVE      evidence, detail, read, grep, find, ls, count, code_nav, context, credential_present, pancode_docs, pancode_hub, data, vision, memory_recall
  *   MUTATE       write, edit
  *   EXECUTE      bash, git, verify, run_script, browser
- *   ORCHESTRATE  dispatch, monitor, steer, tasks, ledger, terminal, limitation, finish, decide, consult, memory_note
+ *   ORCHESTRATE  dispatch, monitor, steer, tasks, ledger, terminal, agents, limitation, finish, decide, consult, memory_note
  *   RETRIEVE     web_read, web_fetch
  *   INTERACT     ask_user, configure_pancode, restart_session, report
  *   ARTIFACT     artifact
@@ -55,6 +55,7 @@ export const ToolNames = {
 	Tasks: "tasks",
 	Ledger: "ledger",
 	Terminal: "terminal",
+	Agents: "agents",
 	Limitation: "limitation",
 	Finish: "finish",
 	Decide: "decide",

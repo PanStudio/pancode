@@ -16,8 +16,16 @@ import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { withStateFileLockSection } from "../../core/state-file-lock.js";
+import { checkRecordSchema } from "../../core/telemetry/record-check.js";
 import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
 import { LEDGER_ENTRY_MAX_BYTES, parseLedgerEntry } from "../../lib/worker-wire/agentives.js";
+import {
+	MAIL_LINE_MAX_BYTES,
+	type MailLine,
+	type MailRecord,
+	MailRecordSchema,
+	wellFormedMailRecord,
+} from "./mail-lines.js";
 import type { FlowLine, LedgerScan, SegmentHeader } from "./segment.js";
 import {
 	encodeLedgerLine,
@@ -105,6 +113,7 @@ export class LedgerStore implements LedgerSource {
 	readonly damage: string | null;
 	private readonly flowSets: Map<string, FlowRestrictionSet>;
 	private readonly log: LedgerEntry[];
+	private readonly mailLog: MailLine[];
 	private readonly owned: () => boolean;
 	private readonly now: () => Date;
 	private current: LedgerStoreState;
@@ -130,6 +139,7 @@ export class LedgerStore implements LedgerSource {
 		this.damage = scan.damage;
 		this.flowSets = scan.flows;
 		this.log = scan.entries;
+		this.mailLog = scan.mail;
 		this.head = scan.head;
 		this.diskNewest = scan.segments.at(-1) ?? 0;
 		this.current = state;
@@ -147,6 +157,10 @@ export class LedgerStore implements LedgerSource {
 
 	get flows(): ReadonlyMap<string, FlowRestrictionSet> {
 		return this.flowSets;
+	}
+
+	get mail(): readonly MailLine[] {
+		return this.mailLog;
 	}
 
 	get seq(): number {
@@ -181,6 +195,25 @@ export class LedgerStore implements LedgerSource {
 		this.log.push(entry);
 		this.scheduleFlush();
 		return entry;
+	}
+
+	/** Stamp, queue and return one mail line; written on the same chain and flush as entries. */
+	appendMail(rec: MailRecord): MailLine {
+		this.assertWritable();
+		const kind = rec.kind;
+		if (!checkRecordSchema(MailRecordSchema, rec, 1) || !wellFormedMailRecord(rec))
+			throw new AgentLedgerError("refused", `mail ${kind} record does not match the mail line schema`);
+		const at = this.now().toISOString();
+		const line: MailLine = { t: "mail", v: 1, n: this.mailLog.length + 1, at, epoch: this.epoch, rec, prev: "" };
+		const size = encodeLedgerLine({ ...line, prev: "0".repeat(64) }).length;
+		if (size > MAIL_LINE_MAX_BYTES)
+			throw new AgentLedgerError("refused", `mail ${rec.kind} line is ${size} bytes, over ${MAIL_LINE_MAX_BYTES}`);
+		if (this.segment === 0 || this.segmentBytes + size > SEGMENT_MAX_BYTES) this.queueHeader(at);
+		line.prev = this.head as string;
+		this.queueLine(line);
+		this.mailLog.push(line);
+		this.scheduleFlush();
+		return line;
 	}
 
 	/** Write what is queued and fsync it. Rejects when the batch could not be written, or the store already failed. */
@@ -246,7 +279,7 @@ export class LedgerStore implements LedgerSource {
 		this.queueLine(header);
 	}
 
-	private queueLine(value: SegmentHeader | FlowLine | LedgerEntry): void {
+	private queueLine(value: SegmentHeader | FlowLine | LedgerEntry | MailLine): void {
 		const bytes = encodeLedgerLine(value);
 		this.pending.push({ segment: this.segment, bytes });
 		this.head = lineHash(bytes);

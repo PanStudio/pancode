@@ -211,6 +211,12 @@ export const TOOL_SUBJECTS = {
 			argText(args, "command"),
 			args.action === "send" && typeof args.text === "string" ? JSON.stringify(args.text) : null,
 		),
+	agents: (args) => {
+		const action = argText(args, "action");
+		if (action === "list") return "agents";
+		if (action === "status") return argText(args, "taskId") === null ? "agent tasks" : `task ${argText(args, "taskId")}`;
+		return argText(args, "to") ?? (action === "reply" ? `mail ${argText(args, "inReplyTo") ?? ""}`.trim() : "an agent");
+	},
 	steer: (args) => {
 		const run = argText(args, "run_id");
 		return run === null ? "a run" : `run ${run}`;

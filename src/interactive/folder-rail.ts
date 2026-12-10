@@ -8,10 +8,8 @@
  */
 import { matchesKey, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { FolderNode, FolderTree } from "./folder-rail-tree.js";
-import { GLYPH, padAnsi, pancodeTheme } from "./theme/index.js";
-import { folderMarks } from "./theme/rail-sprites.js";
-
-const MARK = folderMarks();
+import { clipPlain, railBand, railPopup } from "./sidebar-popup.js";
+import { GLYPH, RAIL_GLYPH as MARK, padAnsi, pancodeTheme } from "./theme/index.js";
 
 /** The PC Menu key as xterm (`CSI 29 ~`) and the kitty keyboard protocol report it. */
 const MENU_KEYS: ReadonlySet<string> = new Set(["\x1b[29~", "\x1b[57363u"]);
@@ -37,6 +35,8 @@ export interface FolderRail {
 	/** Right press: select the row and open its menu. */
 	context(hit: FolderHit): void;
 	doubleClick(hit: FolderHit, x: number): void;
+	/** The pointer over `hit`, or off the view: a row takes the selection, a menu row the highlight. True on a change. */
+	hover(hit: FolderHit | null): boolean;
 	/** Wheel: move the selection `delta` rows. */
 	scroll(delta: number): void;
 	openMenu(): boolean;
@@ -60,6 +60,8 @@ export function createFolderRail(deps: {
 	let menu: { path: string; items: FolderMenuItem[]; index: number } | null = null;
 	/** Body height of the last frame, so keys page and keep the selection in view between frames. */
 	let lastRows = 10;
+	/** The pointer is over the view, so the selection is drawn on the band without the keyboard. */
+	let hovering = false;
 
 	const rows = (): FolderNode[] => tree.visible(showHidden);
 
@@ -86,7 +88,9 @@ export function createFolderRail(deps: {
 	const openMenu = (): boolean => {
 		const node = selected();
 		if (!node) return false;
-		menu = { path: node.path, items: deps.menu(node), index: 0 };
+		const items = deps.menu(node);
+		const first = items.findIndex((item) => item.blocked === undefined);
+		menu = { path: node.path, items, index: first >= 0 ? first : 0 };
 		deps.requestRender();
 		return true;
 	};
@@ -177,24 +181,26 @@ export function createFolderRail(deps: {
 	const nodeOf = (hit: FolderHit): FolderNode | undefined =>
 		hit.kind === "row" ? rows().find((node) => node.path === hit.path) : undefined;
 
-	/** A row's text, styled by role, or in one selection style when `highlight`. */
+	/** A row's text, styled by role, and placed on the shared selection band when `highlight`. */
 	const rowText = (node: FolderNode, width: number, highlight: boolean): { text: string; chevronEnd: number } => {
 		const theme = pancodeTheme();
-		const paint = (token: Parameters<typeof theme.fg>[0], text: string): string =>
-			highlight ? theme.style("selectedOption", text, { bg: "selectionBackground" }) : theme.fg(token, text);
-		if (node.root === "home") return { text: paint("sectionHeading", padAnsi("~", width)), chevronEnd: 0 };
+		if (node.root === "home") {
+			const line = theme.style("sectionHeading", "~", { bold: true });
+			return { text: highlight ? railBand(line, width) : padAnsi(line, width), chevronEnd: 0 };
+		}
 		const head = `${" ".repeat(node.depth * 2)}${node.root === "linked" ? MARK.link : node.expanded ? MARK.open : MARK.closed} `;
 		const right =
 			node.branch !== null ? `${MARK.branch} ${node.branch}` : node.root === "linked" ? `${MARK.to} ${node.path}` : "";
-		const name = truncateToWidth(`${node.name}/`, Math.max(1, width - visibleWidth(head)), GLYPH.ellipsis, false);
+		const name = clipPlain(`${node.name}/`, Math.max(1, width - visibleWidth(head)));
 		const gap = width - visibleWidth(head) - visibleWidth(name) - visibleWidth(right);
+		const tone = node.ignored ? "annotation" : node.hidden ? "secondaryDescription" : "body";
 		const tail =
 			gap >= 2 && right
-				? `${" ".repeat(gap - 1)}${right} `
-				: " ".repeat(Math.max(0, width - visibleWidth(head) - visibleWidth(name)));
-		const tone = node.ignored ? "annotation" : node.hidden ? "secondaryDescription" : "body";
+				? `${" ".repeat(gap - 1)}${theme.fg(node.branch !== null ? "commandHint" : "annotation", right)} `
+				: "";
+		const line = `${theme.fg("annotation", head)}${theme.fg(tone, name)}${tail}`;
 		return {
-			text: `${paint("annotation", head)}${paint(tone, name)}${paint(node.branch !== null ? "commandHint" : "annotation", tail)}`,
+			text: highlight ? railBand(line, width) : padAnsi(line, width),
 			chevronEnd: visibleWidth(head),
 		};
 	};
@@ -219,16 +225,17 @@ export function createFolderRail(deps: {
 			for (let i = from; i < list.length && lines.length < height; i += 1) {
 				const node = list[i] as FolderNode;
 				const isSelected = i === index;
-				const { text, chevronEnd } = rowText(node, width, isSelected && focused);
-				lines.push(fit(text));
+				const { text, chevronEnd } = rowText(node, width, !menu && isSelected && (focused || hovering));
+				lines.push(text);
 				hits.push({ kind: "row", y: lines.length - 1, path: node.path, chevronEnd });
 				if (isSelected && menu) {
-					for (const [itemIndex, item] of menu.items.entries()) {
-						const label = `${item.key.padEnd(3)} ${item.label}${item.blocked ? ` (${item.blocked})` : ""}`;
-						const active = itemIndex === menu.index;
-						const body = theme.fg(item.blocked ? "annotation" : active ? "selectedOption" : "commandHint", label);
-						lines.push(fit(`  ${active ? theme.fg("selectedOption", GLYPH.cursor) : " "} ${body}`));
-						hits.push({ kind: "menu", y: lines.length - 1, index: itemIndex });
+					const entries = menu.items.map((item) => ({
+						label: `${item.key.padEnd(3)} ${item.label}${item.blocked ? ` (${item.blocked})` : ""}`,
+						enabled: item.blocked === undefined,
+					}));
+					for (const [row, line] of railPopup(entries, menu.index, width).entries()) {
+						if (row > 0 && row <= entries.length) hits.push({ kind: "menu", y: lines.length, index: row - 1 });
+						lines.push(line);
 					}
 				}
 				if (isSelected) shown = lines.length <= height;
@@ -269,6 +276,20 @@ export function createFolderRail(deps: {
 			if (!node) return;
 			select(node);
 			openMenu();
+		},
+		hover(hit) {
+			const before = `${hovering}|${selectedPath}|${menu?.index}`;
+			hovering = hit !== null;
+			if (hit?.kind === "menu" && menu) menu.index = hit.index;
+			else if (hit?.kind === "row" && !menu) {
+				const list = rows();
+				const node = list.find((candidate) => candidate.path === hit.path);
+				if (node) {
+					selectedPath = node.path;
+					selectedIndex = list.indexOf(node);
+				}
+			}
+			return before !== `${hovering}|${selectedPath}|${menu?.index}`;
 		},
 		doubleClick(hit, x) {
 			const node = nodeOf(hit);

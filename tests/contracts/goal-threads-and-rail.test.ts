@@ -577,8 +577,8 @@ describe("sidebar-rail-goals", () => {
 		try {
 			await rail.refresh();
 			const collapsedLines = plain(rail.component.render(28));
-			ok(collapsedLines.some((line) => line.includes("This thread")));
-			ok(collapsedLines.some((line) => line.includes("Active: current session")));
+			ok(collapsedLines.some((line) => line.includes("Current work")));
+			ok(collapsedLines.some((line) => line.includes("repo · idle")));
 			const parkedIndex = collapsedLines.findIndex((line) => line.includes("Parked goal"));
 			ok(parkedIndex >= 0);
 			// Strictly one row for collapsed non-current goal: no Parked detail row and no steps/folders sub-row.
