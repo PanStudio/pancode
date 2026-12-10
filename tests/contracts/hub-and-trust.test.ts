@@ -519,9 +519,7 @@ describe("hub skill ranking", () => {
 			candidates: skills.map((skill) => ({
 				id: skill.name,
 				description: skill.description,
-				triggers: Array.isArray(skill.metadata.triggers)
-					? skill.metadata.triggers.filter((value): value is string => typeof value === "string")
-					: [],
+				triggers: skill.triggers ?? [],
 			})),
 		});
 	}

@@ -1,20 +1,8 @@
 ---
 name: pandas-descriptive
 description: "Summary tables by group: total sales, profit margin, share of total, average order and pivots, each checked against the grand total. Not for models or segments; use modelling or customer-analytics."
-triggers:
-  - breakdown by
-  - summary table
-  - total sales
-  - profit margin
-  - share of total
-  - percentage of total
-  - percent of total
-  - average order
-  - running total
-  - pivot table
-  - descriptive analysis
-  - groupby
-  - pandas
+metadata:
+  pancode-triggers: "breakdown by; summary table; total sales; profit margin; share of total; percentage of total; percent of total; average order; running total; pivot table; descriptive analysis; groupby; pandas"
 ---
 
 # Descriptive analysis with pandas

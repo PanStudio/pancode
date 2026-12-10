@@ -1110,7 +1110,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 			filePath === undefined ||
 			options.sources.includes(diagnosticSourceClass(filePath, rows, index, loose));
 		const skillRows: HubComponent[] = [];
-		const searchTriggers = new Map<string, string[]>();
+		const searchTriggers = new Map<string, ReadonlyArray<string>>();
 		if (wants("skill")) {
 			const skills = loadSkills({
 				cwd,
@@ -1123,12 +1123,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 				const row = fromSkill(skill, index);
 				skillRows.push(row);
 				// Authored trigger phrases are search vocabulary, never part of the row.
-				const triggers = skill.metadata.triggers;
-				if (Array.isArray(triggers))
-					searchTriggers.set(
-						row.key,
-						triggers.filter((item): item is string => typeof item === "string"),
-					);
+				if (skill.triggers) searchTriggers.set(row.key, skill.triggers);
 			}
 			for (const diagnostic of skills.diagnostics) {
 				const loser =

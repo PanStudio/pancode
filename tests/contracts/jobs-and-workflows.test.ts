@@ -1018,7 +1018,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 		policy.loadedSkillPolicies.set(
 			"inspect",
 			mcpSkillToolSurface(
-				{ "allowed-tools": [helper, readRes], "disallowed-tools": [readRes] },
+				{ "allowed-tools": [helper, readRes], metadata: { "pancode-disallowed-tools": readRes } },
 				"inspect",
 				"mcp://sample/inspect",
 			),

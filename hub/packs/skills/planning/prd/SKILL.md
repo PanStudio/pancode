@@ -1,30 +1,14 @@
 ---
 name: prd
 description: Turns an idea into a product requirements document through a phase-gated interview, ending in PRD.md plus per-milestone prompt files ready to drive a coding agent. Not for the problem-first product thesis; use product-intent.
-triggers:
-  - write a PRD
-  - spec this product out
-  - define this feature
-  - structure this product brain dump
-  - create milestone prompts
-version: 0.4.5
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - find
-  - git
-  - context
-  - code_nav
-  - write
-  - edit
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/prd
-  audit: pass
-  model-size: large
+allowed-tools: read grep ls find git context code_nav write edit ask_user
+metadata:
+  pancode-triggers: "write a PRD; spec this product out; define this feature; structure this product brain dump; create milestone prompts"
+  pancode-model-size: "large"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/prd"
+  pancode-audit: "pass"
 ---
 
 # PRD

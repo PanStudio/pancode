@@ -1,30 +1,15 @@
 ---
 name: product-intent
 description: "Writes a problem-first product document for a greenfield effort: interviews for the problem, evidence, and a falsifiable hypothesis, with zero engineering decisions. Not for engineering decisions; use architecture. Not for turning a locked idea into milestone build prompts; use prd."
-triggers:
-  - why are we building this
-  - write the product thesis
-  - problem-first PRD
-  - define a falsifiable product hypothesis
-  - greenfield product intent
-version: 0.4.6
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - git
-  - context
-  - write
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/product-intent
-  audit: pass
-  model-size: large
-  agents:
-    - main
+allowed-tools: read grep find ls git context write ask_user
+metadata:
+  pancode-triggers: "why are we building this; write the product thesis; problem-first PRD; define a falsifiable product hypothesis; greenfield product intent"
+  pancode-model-size: "large"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/product-intent"
+  pancode-audit: "pass"
 ---
 
 # Product Intent

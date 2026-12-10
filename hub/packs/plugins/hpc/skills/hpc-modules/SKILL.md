@@ -1,11 +1,8 @@
 ---
 name: hpc-modules
 description: "Finds software on an HPC system through the hpc plugin's MCP server (Lmod or Environment Modules, and Spack installs), plans the module loads a script needs, and loads them from bash in the shell that uses them. Not for installing software or for writing the job script's science."
-triggers:
-  - load the modules this build needs
-  - which module provides this software
-  - lmod module avail
-  - spack find
+metadata:
+  pancode-triggers: "load the modules this build needs; which module provides this software; lmod module avail; spack find"
 ---
 
 # Software environments: modules and Spack

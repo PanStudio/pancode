@@ -1,20 +1,8 @@
 ---
 name: grain-check
 description: "Check messy rows and double counts before totals (grain_report.py): row meaning, cancellations, negative quantities, missing IDs, duplicates. Not for Tableau exports; use tableau."
-triggers:
-  - what does one row represent
-  - check the grain
-  - grain
-  - count orders not lines
-  - double counting
-  - join duplicated rows
-  - cancellations or returns
-  - cancelled orders
-  - negative quantities
-  - missing customer id
-  - repeated lines
-  - messy rows
-  - orders on multiple lines
+metadata:
+  pancode-triggers: "what does one row represent; check the grain; grain; count orders not lines; double counting; join duplicated rows; cancellations or returns; cancelled orders; negative quantities; missing customer id; repeated lines; messy rows; orders on multiple lines"
 ---
 
 # Establish what one row represents

@@ -1,18 +1,8 @@
 ---
 name: streamlit-app
 description: "Build a Streamlit dashboard and verify every KPI headlessly (verify_app.py): cached loading, sidebar filters, KPI cards, Plotly charts, multipage state and branding. Not for single charts; use charts."
-triggers:
-  - streamlit
-  - streamlit dashboard
-  - build a dashboard
-  - kpi dashboard
-  - analytics dashboard
-  - interactive dashboard
-  - multipage streamlit
-  - multipage dashboard
-  - dashboard branding
-  - streamlit theme
-  - apptest
+metadata:
+  pancode-triggers: "streamlit; streamlit dashboard; build a dashboard; kpi dashboard; analytics dashboard; interactive dashboard; multipage streamlit; multipage dashboard; dashboard branding; streamlit theme; apptest"
 ---
 
 # Build and verify a Streamlit analytics dashboard

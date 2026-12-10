@@ -1,12 +1,8 @@
 ---
 name: pubchem-compounds
 description: "Looks up small molecules in PubChem over PUG REST with web_fetch: name or SMILES to CID, computed properties (formula, weight, SMILES, InChIKey, IUPAC name), synonyms, with request pacing inside PubChem's usage limits. Not for property prediction or synthesis planning."
-triggers:
-  - molecular weight of a compound
-  - look up a compound in pubchem
-  - smiles for this molecule
-  - pubchem cid
-  - chemical formula
+metadata:
+  pancode-triggers: "molecular weight of a compound; look up a compound in pubchem; smiles for this molecule; pubchem cid; chemical formula"
 ---
 
 # PubChem compounds

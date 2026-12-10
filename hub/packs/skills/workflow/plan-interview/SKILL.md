@@ -1,28 +1,14 @@
 ---
 name: plan-interview
 description: Stress-tests a plan, design, or idea through a phased one-question-at-a-time interview before code is written, ending in a compact decision log. Not for a multi-perspective debate; use design-council.
-triggers:
-  - review this plan through an interview
-  - interview me about this plan
-  - stress-test this design
-  - poke holes in this idea
-  - clarify this plan one question at a time
-version: 0.5.7
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - find
-  - git
-  - context
-  - code_nav
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/plan-interview
-  audit: pass
-  model-size: large
+allowed-tools: read grep ls find git context code_nav ask_user
+metadata:
+  pancode-triggers: "review this plan through an interview; interview me about this plan; stress-test this design; poke holes in this idea; clarify this plan one question at a time"
+  pancode-model-size: "large"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/plan-interview"
+  pancode-audit: "pass"
 ---
 
 # Plan Interview

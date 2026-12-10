@@ -1,30 +1,16 @@
 ---
 name: file-ticket
 description: "Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue."
-triggers:
-  - file a ticket
-  - open an issue for this
-  - log this bug
-  - ticket this behavior
-  - create a tracker issue
-version: 0.3.5
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, gh CLI >=2.0.0 (authenticated for issue operations), POSIX-compatible shell
-allowed-tools:
-  - read
-  - grep
-  - ls
-  - git
-  - bash
-  - tasks
-  - ask_user
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/file-ticket
-  audit: pass
-  model-size: any
-  agents:
-    - main
+allowed-tools: read grep ls git bash tasks ask_user
+metadata:
+  pancode-triggers: "file a ticket; open an issue for this; log this bug; ticket this behavior; create a tracker issue"
+  pancode-model-size: "any"
+  pancode-agents: "main"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/file-ticket"
+  pancode-audit: "pass"
 ---
 
 # File Ticket

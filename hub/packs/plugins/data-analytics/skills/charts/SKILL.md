@@ -1,20 +1,8 @@
 ---
 name: charts
 description: "Make and check bar, line, histogram or scatter charts (plotly_chart.py, matplotlib): backing table printed, sorted, labelled, bars from zero. Not for dashboards; use streamlit-app."
-triggers:
-  - bar chart
-  - line chart
-  - pie chart
-  - scatter plot
-  - histogram
-  - make a chart
-  - draw a graph
-  - interactive chart
-  - chart of sales
-  - visualize the data
-  - plotly
-  - matplotlib
-  - kaleido png
+metadata:
+  pancode-triggers: "bar chart; line chart; pie chart; scatter plot; histogram; make a chart; draw a graph; interactive chart; chart of sales; visualize the data; plotly; matplotlib; kaleido png"
 ---
 
 # Make and verify a chart

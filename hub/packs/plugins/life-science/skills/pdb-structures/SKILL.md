@@ -1,11 +1,8 @@
 ---
 name: pdb-structures
 description: "Looks up macromolecular structures in the RCSB Protein Data Bank over its public REST APIs with web_fetch: entry metadata, method and resolution, entities and their UniProt mapping, ligands, full-text search, and coordinate file URLs, each answer stamped with the entry's revision. Not for modeling or docking."
-triggers:
-  - look up a protein structure
-  - pdb structure
-  - rcsb protein data bank
-  - ligands bound in this structure
+metadata:
+  pancode-triggers: "look up a protein structure; pdb structure; rcsb protein data bank; ligands bound in this structure"
 ---
 
 # PDB structures (RCSB)

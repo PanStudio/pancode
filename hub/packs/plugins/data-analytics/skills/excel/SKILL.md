@@ -1,21 +1,8 @@
 ---
 name: excel
 description: "Turn spreadsheet work into Python: VLOOKUP, SUMIFS and pivot tables to pandas, .xlsx read and write, with merged-header, text-number and total traps. Not for Tableau exports; use tableau."
-triggers:
-  - spreadsheet
-  - sumifs
-  - vlookup
-  - xlookup
-  - pivot table
-  - convert pivot to python
-  - excel formula
-  - excel workbook
-  - excel to pandas
-  - export summary to excel
-  - query csv with duckdb sql
-  - excel
-  - xlsx
-  - duckdb
+metadata:
+  pancode-triggers: "spreadsheet; sumifs; vlookup; xlookup; pivot table; convert pivot to python; excel formula; excel workbook; excel to pandas; export summary to excel; query csv with duckdb sql; excel; xlsx; duckdb"
 ---
 
 # Excel, DuckDB SQL and pandas

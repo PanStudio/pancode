@@ -1,19 +1,14 @@
 ---
 name: herdr-contained
 description: Reaches the operator's Herdr session (panes, tabs, workspaces, agents) from a sandboxed PanCode session, where herdr fails with Operation not permitted because contained commands cannot open Unix sockets. Use only when the operator asks to use Herdr.
-triggers:
-  - use herdr
-  - herdr operation not permitted
-  - open a herdr pane
-  - drive an agent in another herdr pane
-version: 0.1.0
 license: LicenseRef-PanCode-1.0
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/herdr-contained
-  audit: pass
-  model-size: any
-  verified-at: "2026-12-08"
+metadata:
+  pancode-triggers: "use herdr; herdr operation not permitted; open a herdr pane; drive an agent in another herdr pane"
+  pancode-model-size: "any"
+  pancode-verified-at: "2026-12-08"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/herdr-contained"
+  pancode-audit: "pass"
 ---
 
 # Herdr from a contained session

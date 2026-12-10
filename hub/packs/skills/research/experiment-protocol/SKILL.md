@@ -1,30 +1,14 @@
 ---
 name: experiment-protocol
 description: "Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging. Not for open source-based decision research without a new measurement; use deep-research. Not for writing up completed findings into a report or deck; use report-writing."
-triggers:
-  - benchmark these implementations
-  - pre-register a performance experiment
-  - run a parameter sweep
-  - define numerical tolerances
-  - reproduce these results
-  - compare solver accuracy
-version: 0.3.6
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - write
-  - grep
-  - ls
-  - find
-  - git
-  - context
-  - code_nav
-  - bash
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/experiment-protocol
-  audit: pass
-  model-size: any
+allowed-tools: read write grep ls find git context code_nav bash
+metadata:
+  pancode-triggers: "benchmark these implementations; pre-register a performance experiment; run a parameter sweep; define numerical tolerances; reproduce these results; compare solver accuracy"
+  pancode-model-size: "any"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/experiment-protocol"
+  pancode-audit: "pass"
 ---
 
 # Experiment Protocol

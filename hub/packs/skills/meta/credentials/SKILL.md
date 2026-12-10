@@ -1,28 +1,14 @@
 ---
 name: credentials
 description: Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider connection configuration; use pancode auth and connection settings.
-triggers:
-  - API key
-  - credential missing
-  - authentication error
-  - permission denied
-  - add a secret
-  - secret leaked
-version: 0.2.4
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - bash
-  - ask_user
-  - credential_present
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/credentials
-  audit: pass
-  model-size: any
+allowed-tools: read grep find ls bash ask_user credential_present
+metadata:
+  pancode-triggers: "API key; credential missing; authentication error; permission denied; add a secret; secret leaked"
+  pancode-model-size: "any"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/credentials"
+  pancode-audit: "pass"
 ---
 
 # Credentials

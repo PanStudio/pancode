@@ -1,32 +1,15 @@
 ---
 name: map-codebase
 description: "Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence."
-triggers:
-  - map this repository
-  - map codebase
-  - visualize repo
-  - codebase overview
-  - architecture diagram
-version: 0.2.2
 license: LicenseRef-PanCode-1.0
-allowed-tools:
-  - bash
-  - read
-  - write
-  - edit
-  - code_nav
-  - verify
-  - context
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/map-codebase
-  audit: pass
-  model-size: any
-  agents:
-    - main
-    - architect
-    - documenter
-    - wiki-writer
+allowed-tools: bash read write edit code_nav verify context
+metadata:
+  pancode-triggers: "map this repository; map codebase; visualize repo; codebase overview; architecture diagram"
+  pancode-model-size: "any"
+  pancode-agents: "main architect documenter wiki-writer"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/map-codebase"
+  pancode-audit: "pass"
 ---
 
 # Map Codebase

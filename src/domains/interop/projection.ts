@@ -27,10 +27,6 @@ const FORBIDDEN_PARTS: ReadonlySet<string> = new Set([
 ]);
 /** Skill frontmatter keys that describe host execution policy, never recipe text. */
 const HOST_SKILL_KEYS: ReadonlyArray<string> = [
-	"audit",
-	"installed-hash",
-	"source-url",
-	"installed-by",
 	"hooks",
 	"mcpServers",
 	"allowed-tools",
@@ -235,8 +231,14 @@ export function projectSkill(input: {
 		throw new Error("Skill requires description frontmatter.");
 	const actualName = name || input.fallbackName;
 	const omittedFields: string[] = [];
-	// Never carry a foreign audit stamp across the approval boundary.
+	// Never carry a foreign audit stamp or install record across the approval boundary.
 	delete skill.metadata.pancode;
+	const declared = skill.metadata.metadata;
+	const metadata: Record<string, unknown> = { "pancode-audit": "unknown" };
+	if (declared !== null && typeof declared === "object" && !Array.isArray(declared)) {
+		for (const [key, value] of Object.entries(declared)) if (!key.startsWith("pancode-")) metadata[key] = value;
+	} else if (declared !== undefined) omittedFields.push("metadata");
+	delete skill.metadata.metadata;
 	for (const key of HOST_SKILL_KEYS)
 		if (key in skill.metadata) {
 			omittedFields.push(key);
@@ -255,8 +257,7 @@ export function projectSkill(input: {
 		const base = path.basename(file);
 		return retained.some((text) => text.includes(file) || (base.includes(".") && text.includes(base)));
 	});
-	source["SKILL.md"] =
-		`---\n${stringifyYaml({ ...skill.metadata, name: actualName, pancode: { audit: "unknown" } })}---\n${body}`;
+	source["SKILL.md"] = `---\n${stringifyYaml({ ...skill.metadata, name: actualName, metadata })}---\n${body}`;
 	return {
 		id,
 		name: actualName,

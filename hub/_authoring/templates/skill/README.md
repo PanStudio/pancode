@@ -39,8 +39,8 @@ file loads unchanged in PanCode and in any other agent that reads skills:
 The skill has no `version`. The package version lives only in `plugin.json`,
 and every change to the package's files bumps it there.
 
-PanCode reads these `metadata` keys. Every value is a YAML string, so quote it
-when it would read as another type (`"true"`, `"2026-12-09"`):
+PanCode reads these `metadata` keys. Quote every value, so every YAML parser
+reads it as a string (`"true"`, `"2026-12-09"`):
 
 | Key | Value | What PanCode does with it |
 | --- | --- | --- |

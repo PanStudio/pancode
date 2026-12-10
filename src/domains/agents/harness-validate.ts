@@ -353,10 +353,10 @@ function recipeIssues(file: HarnessRecipeFile, input: HarnessInput): HarnessIssu
 
 const SKILL_DIAGNOSTIC_FIELDS: ReadonlyArray<[RegExp, string]> = [
 	[/^allowed-tools/u, "allowed-tools"],
-	[/^disallowed-tools/u, "disallowed-tools"],
+	[/^pancode-disallowed-tools/u, "metadata.pancode-disallowed-tools"],
 	[/^description/u, "description"],
 	[/^name /u, "name"],
-	[/requires skill/u, "requires"],
+	[/requires skill/u, "metadata.pancode-requires"],
 	[/frontmatter/u, "frontmatter"],
 ];
 

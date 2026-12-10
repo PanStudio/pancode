@@ -1,11 +1,8 @@
 ---
 name: uniprot-proteins
 description: "Looks up proteins in UniProtKB over the UniProt REST API with web_fetch: entries by accession, field-selected search, FASTA sequences, and cross-references such as PDB IDs, each answer stamped with the UniProt release and entry version. Not for sequence alignment or structure prediction."
-triggers:
-  - uniprot entry
-  - uniprot accession
-  - look up a protein by accession
-  - protein sequence in fasta
+metadata:
+  pancode-triggers: "uniprot entry; uniprot accession; look up a protein by accession; protein sequence in fasta"
 ---
 
 # UniProt proteins

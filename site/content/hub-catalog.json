@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "a26f0f9ad5117fa29df2b7a8bcb57e8a5639e53bb9423f80bfbb0ff3ddc97d8e",
+		"sha256": "1bc5d4d43dfedeb73557318d8ae829b73da07aa189e306c57f5a111a1cf00b88",
 		"rows": 53,
 		"revoked": 0
 	},
@@ -112,7 +112,7 @@
 			"source": {
 				"path": "hub/packs/plugins/data-analytics"
 			},
-			"sha256": "c6f0e8c94257ff45900122ee561e16db502bb0db4088760abb94580ec993d71b",
+			"sha256": "bbbba6cac9a0a488d0a7c99b4aa5c2e93aeaa840a359db99dff962d5545e6777",
 			"install": "pancode hub install plugin:data-analytics"
 		},
 		{
@@ -127,7 +127,7 @@
 			"source": {
 				"path": "hub/packs/plugins/hpc"
 			},
-			"sha256": "00b2c1f6b5ac1b56fb44cd20b4136dc9489880bd815100af374259619d9d9805",
+			"sha256": "350694a3f82357bc6a9907cc2b233794ecebcbf3978abb5eea0f3036452a9a36",
 			"install": "pancode hub install plugin:hpc"
 		},
 		{
@@ -151,7 +151,7 @@
 			"kind": "plugin",
 			"name": "life-science",
 			"publisher": "pancode",
-			"version": "0.1.2",
+			"version": "0.1.3",
 			"description": "Life-science pack: skills that query the RCSB Protein Data Bank, UniProtKB and PubChem over their public, key-free REST APIs with web_fetch, and stamp each answer with the source's entry revision or release. Every lookup needs network; offline the skills say the source is unreachable.",
 			"category": null,
 			"tier": "core",
@@ -159,14 +159,14 @@
 			"source": {
 				"path": "hub/packs/plugins/life-science"
 			},
-			"sha256": "1c07f5a63f522be45290d83a92ac1788b5f506e65ff7deb77269ffd196f487d4",
+			"sha256": "26982fcb53d3d24305b1483bc1d8da1eb0e278b2dcc769ec7dbd2f053619ae24",
 			"install": "pancode hub install plugin:life-science"
 		},
 		{
 			"kind": "plugin",
 			"name": "literature",
 			"publisher": "pancode",
-			"version": "0.3.5",
+			"version": "0.3.6",
 			"description": "Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup.",
 			"category": null,
 			"tier": "core",
@@ -177,7 +177,7 @@
 			"requires": [
 				"skill:arxiv-literature"
 			],
-			"sha256": "40a5e9ebf9a944ce4f09de6f182c54e5e18d3b694b14f88968e55aac51ad7c7d",
+			"sha256": "f8bdbdd0dc8c0218722ffa7097d26ba0767efe92986d2da3c21ef169e26b4341",
 			"install": "pancode hub install plugin:literature"
 		},
 		{
@@ -226,14 +226,14 @@
 			"source": {
 				"path": "hub/packs/plugins/science-data"
 			},
-			"sha256": "b69adb96e88a1c6e66ee1ea9bef59a4f63d395263225ffe5db530628109cb1cf",
+			"sha256": "bbab67c9d73d784e923f4a6097038c13313c5ab1bac3d5d1af6835a64c382c89",
 			"install": "pancode hub install plugin:science-data"
 		},
 		{
 			"kind": "plugin",
 			"name": "ts-simplify",
 			"publisher": "pancode",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"description": "Behavior-preserving TypeScript simplification: a ts-simplify skill (doctrine, equivalence traps, anti-patterns, per-step checklist) and a ts-simplifier agent that binds it, removing dead code, single-use abstractions, duplicate helpers and needless indirection in small checked steps without changing features, exact types or speed.",
 			"category": null,
 			"tier": "core",
@@ -241,7 +241,7 @@
 			"source": {
 				"path": "hub/packs/plugins/ts-simplify"
 			},
-			"sha256": "4865df3e97d8e8455da1b29293d7d34b1dc9c5990b7ac0a33ec7224b4245f3f2",
+			"sha256": "1406d9739d3aff00b396a735c7d0390c719642b96965a1d6925b789639cbb11e",
 			"install": "pancode hub install plugin:ts-simplify"
 		},
 		{
@@ -265,7 +265,7 @@
 			"kind": "skill",
 			"name": "architecture",
 			"publisher": "pancode",
-			"version": "0.4.6",
+			"version": "0.4.7",
 			"description": "Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product intent; use product-intent. Not a typed implementation handoff; use tech-spec.",
 			"category": "planning",
 			"tier": "core",
@@ -273,7 +273,7 @@
 			"source": {
 				"path": "hub/packs/skills/planning/architecture"
 			},
-			"sha256": "d93ec888c52d071f278d8af72677cce07d9fe9008172c2320e4c143644966881",
+			"sha256": "0f262b31e309cf545a1fca7cdbd0c24ed1cc2bea6c976d8e34b6906795adaf32",
 			"install": "pancode hub install skill:architecture"
 		},
 		{
@@ -288,14 +288,14 @@
 			"source": {
 				"path": "hub/packs/skills/research/arxiv-literature"
 			},
-			"sha256": "ade2caadc7433fda6b23829b6423d7e9a05a333190a06f554e32d24e8716dcd4",
+			"sha256": "9184ac35c9c87f5a53e4c5c9f3e504b142a7ea50898ae2dcdbfb855c125195ef",
 			"install": "pancode hub install skill:arxiv-literature"
 		},
 		{
 			"kind": "skill",
 			"name": "ast-grep",
 			"publisher": "pancode",
-			"version": "0.3.5",
+			"version": "0.3.6",
 			"description": "Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find.",
 			"category": "coding",
 			"tier": "core",
@@ -303,14 +303,14 @@
 			"source": {
 				"path": "hub/packs/skills/coding/ast-grep"
 			},
-			"sha256": "b6cd8553a18a14d40dea74b9bb02070245947d475482776fece57cd256605e85",
+			"sha256": "cf90c449b37d4ff3f84923f3c091b5203cb8eb2ff1e8e6d41cef30308dcfd88b",
 			"install": "pancode hub install skill:ast-grep"
 		},
 		{
 			"kind": "skill",
 			"name": "backlog",
 			"publisher": "pancode",
-			"version": "0.4.6",
+			"version": "0.4.7",
 			"description": "Turns a finished PRD or architecture doc into a ticket backlog of small stories with verifiable acceptance criteria, confirmed, then created as GitHub issues or in another configured tracker. Not for local sprint slicing into a SPRINT.md; use sprint-plan.",
 			"category": "planning",
 			"tier": "core",
@@ -318,14 +318,14 @@
 			"source": {
 				"path": "hub/packs/skills/planning/backlog"
 			},
-			"sha256": "c3a75570a0f98bca1cb41dac7887fc2be8d16e2e4b1d84bc7d56950869d0519c",
+			"sha256": "457af181eea8cdd098f191a0b4137697977b760e2a66f38e4e3499e053ede57b",
 			"install": "pancode hub install skill:backlog"
 		},
 		{
 			"kind": "skill",
 			"name": "branch-closeout",
 			"publisher": "pancode",
-			"version": "0.1.3",
+			"version": "0.1.4",
 			"description": "Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use worktree-merge.",
 			"category": "git",
 			"tier": "core",
@@ -333,14 +333,14 @@
 			"source": {
 				"path": "hub/packs/skills/git/branch-closeout"
 			},
-			"sha256": "275932b23d7ad0829ec5f10f646b9ab8c9e314c861499eb4907b38a4a7408e98",
+			"sha256": "cef39ef6317e058b28b427a6510a8aeddce732b56758dc11f300481520bf4e83",
 			"install": "pancode hub install skill:branch-closeout"
 		},
 		{
 			"kind": "skill",
 			"name": "coding-standards",
 			"publisher": "pancode",
-			"version": "0.4.5",
+			"version": "0.4.6",
 			"description": "Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards.",
 			"category": "coding",
 			"tier": "core",
@@ -348,14 +348,14 @@
 			"source": {
 				"path": "hub/packs/skills/coding/coding-standards"
 			},
-			"sha256": "05044905deb43f31b5974a876634b948e373e921bc359890ad32c89e0e17ec66",
+			"sha256": "1ddb3227cc4eecf2f6f065d466804d0743a8a4849408ac266ebfe580b4f1c8e4",
 			"install": "pancode hub install skill:coding-standards"
 		},
 		{
 			"kind": "skill",
 			"name": "context-handoff",
 			"publisher": "pancode",
-			"version": "0.5.8",
+			"version": "0.5.9",
 			"description": "Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime.",
 			"category": "context",
 			"tier": "core",
@@ -363,14 +363,14 @@
 			"source": {
 				"path": "hub/packs/skills/context/context-handoff"
 			},
-			"sha256": "4b4b5d4244d3ffd4053fb3f160d5f5fc215d29798158c919c5bf32aafd46243d",
+			"sha256": "a0b8a0bfd0e00a7ec6a3a7f173536c37e0ad9a113c3590731d7485797a8dbec7",
 			"install": "pancode hub install skill:context-handoff"
 		},
 		{
 			"kind": "skill",
 			"name": "context-prime",
 			"publisher": "pancode",
-			"version": "0.4.5",
+			"version": "0.4.6",
 			"description": "Orients a fresh session in a repository by loading the last handoff, git state, the project constitution, and active-work signals before acting. Not for writing the handoff; use context-handoff.",
 			"category": "context",
 			"tier": "core",
@@ -378,14 +378,14 @@
 			"source": {
 				"path": "hub/packs/skills/context/context-prime"
 			},
-			"sha256": "ee5f749402491f045ec3789ca5756afcf230b4452ad19cd06f3a22b4a7facd0e",
+			"sha256": "e05e04f0fb23e2ac0d902ee97adb8981c572ea40bce02a65b954a154fbd43e46",
 			"install": "pancode hub install skill:context-prime"
 		},
 		{
 			"kind": "skill",
 			"name": "credentials",
 			"publisher": "pancode",
-			"version": "0.2.4",
+			"version": "0.2.5",
 			"description": "Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider target configuration; use pancode auth and target settings.",
 			"category": "meta",
 			"tier": "core",
@@ -393,7 +393,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/credentials"
 			},
-			"sha256": "0c79bb18c5518ac39ea173f05447e73f609a25ea58cfa3b3edc44abdcec7afa7",
+			"sha256": "fd4d95a82f97905d609b8bc4d4590617262bc59ceb281a8a3149906f838f417b",
 			"install": "pancode hub install skill:credentials"
 		},
 		{
@@ -408,14 +408,14 @@
 			"source": {
 				"path": "hub/packs/skills/research/deep-research"
 			},
-			"sha256": "ac0b4f0b7193d0cd4d8964f4d84cdd5a5e0a984ed0d37888689a6c4703259207",
+			"sha256": "76ec5ec26cd21572f236b5a87b5a40181b0e310947dd6278b8216c59d681f5c1",
 			"install": "pancode hub install skill:deep-research"
 		},
 		{
 			"kind": "skill",
 			"name": "design-council",
 			"publisher": "pancode",
-			"version": "0.6.7",
+			"version": "0.6.8",
 			"description": "Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly.",
 			"category": "workflow",
 			"tier": "core",
@@ -423,7 +423,7 @@
 			"source": {
 				"path": "hub/packs/skills/workflow/design-council"
 			},
-			"sha256": "cc41d821d5bc63a09202e079ede6b5bdddf1867a564b167779a3dce4fcd5a91c",
+			"sha256": "5f4d0ef908bb0c322b5456cd11be115e92ccd071ffff3154734084892262b74d",
 			"install": "pancode hub install skill:design-council"
 		},
 		{
@@ -438,14 +438,14 @@
 			"source": {
 				"path": "hub/packs/skills/research/experiment-protocol"
 			},
-			"sha256": "de516c09c9f287e343b9bdec3277e8e01bcf7ca3460a21f2d53d446d02280512",
+			"sha256": "e8a5ffcfc12ea43f70f977002727f0d20c99bf3eb6ac5faae900ce0473f70541",
 			"install": "pancode hub install skill:experiment-protocol"
 		},
 		{
 			"kind": "skill",
 			"name": "extension-authoring",
 			"publisher": "pancode",
-			"version": "0.1.11",
+			"version": "0.1.12",
 			"description": "Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.",
 			"category": "meta",
 			"tier": "core",
@@ -453,14 +453,14 @@
 			"source": {
 				"path": "hub/packs/skills/meta/extension-authoring"
 			},
-			"sha256": "dcdcff091d62ca428eff55b211ef539d35660f479d04ed415471db9678df988c",
+			"sha256": "89c88108990c6876bc986c961790420ff3c1f7c9b3ecacd0d0024ffd50260680",
 			"install": "pancode hub install skill:extension-authoring"
 		},
 		{
 			"kind": "skill",
 			"name": "file-ticket",
 			"publisher": "pancode",
-			"version": "0.3.5",
+			"version": "0.3.6",
 			"description": "Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue.",
 			"category": "git",
 			"tier": "core",
@@ -468,14 +468,14 @@
 			"source": {
 				"path": "hub/packs/skills/git/file-ticket"
 			},
-			"sha256": "b5f3723f85fbc9675850493a09e083145a135bb8ea48a10b77c06007364e8d9c",
+			"sha256": "355af0d237993333aaf2fa1626ff918c3ca8ba7d837bc7a45797ac6c1ece2925",
 			"install": "pancode hub install skill:file-ticket"
 		},
 		{
 			"kind": "skill",
 			"name": "find-skills",
 			"publisher": "pancode",
-			"version": "0.3.5",
+			"version": "0.3.6",
 			"description": "Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring.",
 			"category": "meta",
 			"tier": "core",
@@ -483,14 +483,14 @@
 			"source": {
 				"path": "hub/packs/skills/meta/find-skills"
 			},
-			"sha256": "079500248f9481bf59223cb0114e4c983852a450f2e44e239496cc1f3bbdcf39",
+			"sha256": "a735704200f2d52931517298b2b04af2fb8ea7138c0aade30d84019b188b8480",
 			"install": "pancode hub install skill:find-skills"
 		},
 		{
 			"kind": "skill",
 			"name": "fix-issue",
 			"publisher": "pancode",
-			"version": "0.3.4",
+			"version": "0.3.5",
 			"description": "Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, fixes test-first, and self-reviews against the acceptance criteria, leaving a verified uncommitted change. Not for filing; use file-ticket. Not for committing or PRs; use ship.",
 			"category": "git",
 			"tier": "core",
@@ -498,7 +498,7 @@
 			"source": {
 				"path": "hub/packs/skills/git/fix-issue"
 			},
-			"sha256": "377c481c41bfa6db4675401c31af546e5744eccc5fe86e67b14785987e9d1990",
+			"sha256": "1d43dff7d4f39b721986e36a6c00e604e838b3201d25d9bb42e90855f96bd084",
 			"install": "pancode hub install skill:fix-issue"
 		},
 		{
@@ -513,14 +513,14 @@
 			"source": {
 				"path": "hub/packs/skills/meta/herdr-contained"
 			},
-			"sha256": "3b3e307b30d91623f1d81cd1c9ea3052359036af62e7908c8b19b5e64f2d2b9f",
+			"sha256": "f21dd1feaeed8e559e2fa29c7518f0f4868e21a8c4cbb293ac1ff7ede1525f50",
 			"install": "pancode hub install skill:herdr-contained"
 		},
 		{
 			"kind": "skill",
 			"name": "map-codebase",
 			"publisher": "pancode",
-			"version": "0.2.2",
+			"version": "0.2.3",
 			"description": "Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence.",
 			"category": "planning",
 			"tier": "core",
@@ -528,7 +528,7 @@
 			"source": {
 				"path": "hub/packs/skills/planning/map-codebase"
 			},
-			"sha256": "ea09e8932f4e3d6a73a221631c1b5ffef6fe024ff5ab5a809551186a3bbaf297",
+			"sha256": "0223b1c32b523cfa08ca5c55474d6ba60b86c0438bb3cdd4b1730d4a8f027548",
 			"install": "pancode hub install skill:map-codebase"
 		},
 		{
@@ -543,7 +543,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-dev"
 			},
-			"sha256": "c53973811429ce8eef9f696bb95c99700eaa459ee13d259b89bbd199788b7577",
+			"sha256": "08070c3fd82ca0bfa32d8a9926fde2ba6093c720dd27757a7d96e487a8d65195",
 			"install": "pancode hub install skill:pancode-dev"
 		},
 		{
@@ -558,14 +558,14 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-test"
 			},
-			"sha256": "119327c62a26829d7e84c15d14fec4e4fe11d08628d80292a9e71978fd8b44e2",
+			"sha256": "92592b68caf648f1d6c3c8c2b95cb61627c6f993c88a45dcf0a5a4a0a74a4862",
 			"install": "pancode hub install skill:pancode-test"
 		},
 		{
 			"kind": "skill",
 			"name": "plan-interview",
 			"publisher": "pancode",
-			"version": "0.5.7",
+			"version": "0.5.8",
 			"description": "Stress-tests a plan, design, or idea through a phased one-question-at-a-time interview before code is written, ending in a compact decision log. Not for a multi-perspective debate; use design-council.",
 			"category": "workflow",
 			"tier": "core",
@@ -573,14 +573,14 @@
 			"source": {
 				"path": "hub/packs/skills/workflow/plan-interview"
 			},
-			"sha256": "04760cfa739106fc5714f116f4b77e254fde992cfaf8ab527df2f4d4275b62fe",
+			"sha256": "dd33a51086b8b17fb7c6f8f01f595b2a226f74deab48e537aa8831f63f97e9a0",
 			"install": "pancode hub install skill:plan-interview"
 		},
 		{
 			"kind": "skill",
 			"name": "prd",
 			"publisher": "pancode",
-			"version": "0.4.5",
+			"version": "0.4.6",
 			"description": "Turns an idea into a product requirements document through a phase-gated interview, ending in PRD.md plus per-milestone prompt files ready to drive a coding agent. Not for the problem-first product thesis; use product-intent.",
 			"category": "planning",
 			"tier": "core",
@@ -588,14 +588,14 @@
 			"source": {
 				"path": "hub/packs/skills/planning/prd"
 			},
-			"sha256": "4f11e11048a1fe34109f58314aaaefd24613f92045499215338f7b47e5b43d25",
+			"sha256": "a66bcee2b159dc2f3a36612f2db6c6f036a332af375f5aeafe5a37e4c6632552",
 			"install": "pancode hub install skill:prd"
 		},
 		{
 			"kind": "skill",
 			"name": "product-intent",
 			"publisher": "pancode",
-			"version": "0.4.6",
+			"version": "0.4.7",
 			"description": "Writes a problem-first product document for a greenfield effort: interviews for the problem, evidence, and a falsifiable hypothesis, with zero engineering decisions. Not for engineering decisions; use architecture. Not for turning a locked idea into milestone build prompts; use prd.",
 			"category": "planning",
 			"tier": "core",
@@ -603,14 +603,14 @@
 			"source": {
 				"path": "hub/packs/skills/planning/product-intent"
 			},
-			"sha256": "bdfe67375fb649e2bc6794ac75b7f262c3f41ec561019b19fe0aa23a70f0de3b",
+			"sha256": "6d22334b5fc3798b170dab43af16b452caf28caf83b2b96db5d31c7e076b8051",
 			"install": "pancode hub install skill:product-intent"
 		},
 		{
 			"kind": "skill",
 			"name": "prototype",
 			"publisher": "pancode",
-			"version": "0.4.4",
+			"version": "0.4.5",
 			"description": "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for pre-registered performance experiments; use experiment-protocol. Not for production implementation.",
 			"category": "coding",
 			"tier": "core",
@@ -618,7 +618,7 @@
 			"source": {
 				"path": "hub/packs/skills/coding/prototype"
 			},
-			"sha256": "1163f62d560977cad4b3347945321529f135f3bb1a4981d3555dcc9de4d71162",
+			"sha256": "83705c0ad47279cb7c0c9a2723b6920b440f2f5a063c28428fb8c8be5f8829f6",
 			"install": "pancode hub install skill:prototype"
 		},
 		{
@@ -633,14 +633,14 @@
 			"source": {
 				"path": "hub/packs/skills/research/report-writing"
 			},
-			"sha256": "c36c520e1d23e227e4b5d0a558e94006e0e37cd42feb399635c6a597726bbd25",
+			"sha256": "5b619177bbd910f4bb6932a30d916709987a70c7f9707997995b657aef5a2c24",
 			"install": "pancode hub install skill:report-writing"
 		},
 		{
 			"kind": "skill",
 			"name": "resolve-merge-conflicts",
 			"publisher": "pancode",
-			"version": "0.4.3",
+			"version": "0.4.4",
 			"description": "Resolves a merge, rebase, or cherry-pick stopped on conflicts by reconstructing both sides' intent, validating with the project's own checks, and completing the operation. Not for integrating many branches; use worktree-merge.",
 			"category": "git",
 			"tier": "core",
@@ -648,7 +648,7 @@
 			"source": {
 				"path": "hub/packs/skills/git/resolve-merge-conflicts"
 			},
-			"sha256": "fab015bef9dd25e697d2b1b617f6fe1ae05ed3b2a426f6d4818beeb06a67d389",
+			"sha256": "384a2ac516a1e34d81a54face1e46cae8150a97b2859a5b30fc60321e7369e41",
 			"install": "pancode hub install skill:resolve-merge-conflicts"
 		},
 		{
@@ -663,7 +663,7 @@
 			"source": {
 				"path": "hub/packs/skills/research/scientific-debugging"
 			},
-			"sha256": "f18a60d90c58938992e469743ec955a012e6db4c4d54f54204679c6b8eb5015d",
+			"sha256": "9fbe557e4cf60decf2c74054d7c316627394ce17c40187bb13b60ebd6300de8f",
 			"install": "pancode hub install skill:scientific-debugging"
 		},
 		{
@@ -678,14 +678,14 @@
 			"source": {
 				"path": "hub/packs/skills/research/scientific-modernization"
 			},
-			"sha256": "d457517c5b0505e249d858f902055f702234dde0cc33fc97a1a3c211551c2b91",
+			"sha256": "c8607716a1454f3586d0b948da0c58a9fc1f5ae44f6118671ca071bb187b0c3e",
 			"install": "pancode hub install skill:scientific-modernization"
 		},
 		{
 			"kind": "skill",
 			"name": "ship",
 			"publisher": "pancode",
-			"version": "0.5.5",
+			"version": "0.5.6",
 			"description": "Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue.",
 			"category": "git",
 			"tier": "core",
@@ -693,14 +693,14 @@
 			"source": {
 				"path": "hub/packs/skills/git/ship"
 			},
-			"sha256": "2ede7e3cca6444dcf5cbb4be2e481b94e540198c1d6b77ad530b71a69b7eb514",
+			"sha256": "39b80b5fe32c0cfa6e4a0c1c00f9278f9c4ffb8c688590f9d25b57d13a7b9dbe",
 			"install": "pancode hub install skill:ship"
 		},
 		{
 			"kind": "skill",
 			"name": "skill-authoring",
 			"publisher": "pancode",
-			"version": "0.4.4",
+			"version": "0.4.5",
 			"description": "Writes, reviews, or prunes a SKILL.md, judging whether its description, body, and length earn their cost. Not for packaging a workflow that just happened; use workflow-capture.",
 			"category": "meta",
 			"tier": "core",
@@ -708,14 +708,14 @@
 			"source": {
 				"path": "hub/packs/skills/meta/skill-authoring"
 			},
-			"sha256": "f719e8e5437fbd03ecddee68aff537ac50717574bad2580b4547fbe313373110",
+			"sha256": "931926d642542256dbf18bb17fca0b39155dffe6083fc7a8e38df1f31ed17c80",
 			"install": "pancode hub install skill:skill-authoring"
 		},
 		{
 			"kind": "skill",
 			"name": "sprint-plan",
 			"publisher": "pancode",
-			"version": "0.4.5",
+			"version": "0.4.6",
 			"description": "Slices an existing plan, PRD, or milestone into an executable sprint of dependency-ordered vertical slices sized for one agent run each, with done-when verification per slice; never fabricates a plan. Not for deciding the approach; use architecture.",
 			"category": "workflow",
 			"tier": "core",
@@ -723,14 +723,14 @@
 			"source": {
 				"path": "hub/packs/skills/workflow/sprint-plan"
 			},
-			"sha256": "7f54bd3a414734b634e00013b5eb04d7e1fa6cddfcb30c92789231aa6d0ce269",
+			"sha256": "af0523d9799bc2e516447cd3c1ab22fd107951bf6149c446e5f0fc6c66e33df8",
 			"install": "pancode hub install skill:sprint-plan"
 		},
 		{
 			"kind": "skill",
 			"name": "tdd",
 			"publisher": "pancode",
-			"version": "0.4.3",
+			"version": "0.4.4",
 			"description": "Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time. Not for designing benchmark criteria; use experiment-protocol.",
 			"category": "coding",
 			"tier": "core",
@@ -738,14 +738,14 @@
 			"source": {
 				"path": "hub/packs/skills/coding/tdd"
 			},
-			"sha256": "2510ddf0d0cf95f78492f2077cb6639ca0d7d20b925babadaa0e6893c734df59",
+			"sha256": "f25379446fa68fdbfbc42427889a3792589b2e84eeda61cc570eff115540b4ca",
 			"install": "pancode hub install skill:tdd"
 		},
 		{
 			"kind": "skill",
 			"name": "tech-spec",
 			"publisher": "pancode",
-			"version": "0.3.6",
+			"version": "0.3.7",
 			"description": "Writes a typed call-stack architecture handoff: code-shaped contracts plus execution flows, implementation-ready for another engineer. User-invoked only. Not for weighing approaches or deciding the design; use architecture first.",
 			"category": "planning",
 			"tier": "core",
@@ -753,14 +753,14 @@
 			"source": {
 				"path": "hub/packs/skills/planning/tech-spec"
 			},
-			"sha256": "faa1b024361e606791a60c8468969e32f89695796852cb6ab1386c6609fda1b7",
+			"sha256": "dbf02963fc71ea63a4cd1f3e9e8448db610fe064cdbc11a416be6048b67fe237",
 			"install": "pancode hub install skill:tech-spec"
 		},
 		{
 			"kind": "skill",
 			"name": "web-debug",
 			"publisher": "pancode",
-			"version": "0.1.1",
+			"version": "0.1.2",
 			"description": "Debugs a web front end in a headless browser: starts the dev server and a page check in one command, reads console errors, uncaught exceptions and failed requests as JSON, runs Playwright step files, and takes screenshots only for layout. Not for fetching documentation pages; use web_fetch.",
 			"category": "coding",
 			"tier": "core",
@@ -768,14 +768,14 @@
 			"source": {
 				"path": "hub/packs/skills/coding/web-debug"
 			},
-			"sha256": "abeef8143be1c1dce062ab5f60eb1a5a674d8894ee1658a48224d02b49bd5274",
+			"sha256": "39bbc5661dae91ec5d9e556a3ab6460d53e1816e67edf158a480efcc448af3b6",
 			"install": "pancode hub install skill:web-debug"
 		},
 		{
 			"kind": "skill",
 			"name": "workflow-capture",
 			"publisher": "pancode",
-			"version": "0.4.9",
+			"version": "0.4.10",
 			"description": "Packages a workflow that just happened into a reusable SKILL.md: reconstructs it from the session record, checks overlap with installed skills, gates on approval, then writes it following skill-authoring. Not for authoring a skill with no prior workflow; use skill-authoring.",
 			"category": "workflow",
 			"tier": "core",
@@ -783,14 +783,14 @@
 			"source": {
 				"path": "hub/packs/skills/workflow/workflow-capture"
 			},
-			"sha256": "275452b78956aaf622395a9baf5d7b391bd1ba90236440c8be2d8d530d8f94d0",
+			"sha256": "102a851355d0fff88b73d6b967797ef8e2230d8f6a97f77a04e6273bcb430dbd",
 			"install": "pancode hub install skill:workflow-capture"
 		},
 		{
 			"kind": "skill",
 			"name": "worktree-create",
 			"publisher": "pancode",
-			"version": "0.6.3",
+			"version": "0.6.4",
 			"description": "Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use worktree-merge. Not for closeout; use branch-closeout.",
 			"category": "git",
 			"tier": "core",
@@ -798,14 +798,14 @@
 			"source": {
 				"path": "hub/packs/skills/git/worktree-create"
 			},
-			"sha256": "0db26619ad87a5f3e764fe70c04f5c17c041523fa18d007bdc754c18b9423f03",
+			"sha256": "cf241e197d597e4a4b991f3ba26cccf64db9a3235f1b3952572fcb30afa550d1",
 			"install": "pancode hub install skill:worktree-create"
 		},
 		{
 			"kind": "skill",
 			"name": "worktree-merge",
 			"publisher": "pancode",
-			"version": "0.6.3",
+			"version": "0.6.4",
 			"description": "Integrates finished worktree branches through one throwaway integration branch, testing after each merge and running the full suite before the main line moves, with exact rollback on failure. Not for creating worktrees; use worktree-create. Not for closeout; use branch-closeout.",
 			"category": "git",
 			"tier": "core",
@@ -813,7 +813,7 @@
 			"source": {
 				"path": "hub/packs/skills/git/worktree-merge"
 			},
-			"sha256": "aa47498f08644f0f2bedb0d4d52ce1068f944782327c786bba713c26a225a6ac",
+			"sha256": "fd4f4fbe29ed79113e1aea5a08fe2f03ea8ea48710f2135c789e7f0ecbf10577",
 			"install": "pancode hub install skill:worktree-merge"
 		}
 	]

@@ -1,29 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { sha256Hex } from "../../../core/hash.js";
+import { SKILL_UNHASHED_METADATA_KEYS } from "./skill-metadata.js";
 
-/**
- * Frontmatter keys owned by the install lifecycle, recognized nested under the
- * reserved `pancode:` block. Stripped before hashing so upstream and installed copies compare on
- * content, not on when or how a copy was installed. Registry identity
- * (`registry-id`, `registry-url`) is deliberately NOT here: it names which
- * audited catalog entry a skill claims to be, travels with the content
- * through installs, and participates in the pinned hash.
+/*
+ * The install-lifecycle keys are `SKILL_UNHASHED_METADATA_KEYS`, recognized
+ * under the frontmatter's `metadata:` map. Stripped before hashing so upstream
+ * and installed copies compare on content, not on when or how a copy was
+ * installed. Registry identity (`pancode-registry-id`, `pancode-registry-url`)
+ * is deliberately not among them: it names which audited catalog entry a
+ * skill claims to be, travels with the content through installs, and
+ * participates in the pinned hash.
  */
-const PROVENANCE_KEYS = new Set([
-	"source-url",
-	"sourceUrl",
-	"install-url",
-	"installed-at",
-	"installedAt",
-	"updated-at",
-	"updatedAt",
-	"installed-hash",
-	"installedHash",
-	"audit",
-	"installed-by",
-	"installedBy",
-]);
 
 interface FrontmatterRegion {
 	/** Raw text before the frontmatter lines (opening delimiter inclusive). */
@@ -58,14 +46,14 @@ function frontmatterRegion(rawText: string): FrontmatterRegion | null {
  * them. Only a more-indented line can continue a key, so the next line at or
  * above the dropped key's indent ends the removal.
  *
- * Lifecycle keys are recognized one level down inside a top-level `pancode:`
- * block; the same keys at the top level or nested under any other mapping are
- * content and survive.
+ * Lifecycle keys are recognized one level down inside the top-level
+ * `metadata:` map; the same keys at the top level or nested under any other
+ * mapping are content and survive.
  */
 function stripProvenanceLines(lines: ReadonlyArray<string>): string[] {
 	const kept: string[] = [];
 	let dropIndent: number | null = null;
-	let inProductBlock = false;
+	let inMetadata = false;
 	for (const line of lines) {
 		const indent = line.length - line.trimStart().length;
 		if (dropIndent !== null && line.trim().length > 0 && indent > dropIndent) continue;
@@ -73,19 +61,19 @@ function stripProvenanceLines(lines: ReadonlyArray<string>): string[] {
 		const keyMatch = line.match(/^([ \t]*)([A-Za-z][A-Za-z0-9-]*):/);
 		const key = keyMatch?.[2];
 		if (key !== undefined) {
-			if (indent === 0) inProductBlock = key === "pancode";
-			if (PROVENANCE_KEYS.has(key) && indent > 0 && inProductBlock) {
+			if (indent === 0) inMetadata = key === "metadata";
+			if (SKILL_UNHASHED_METADATA_KEYS.has(key) && indent > 0 && inMetadata) {
 				dropIndent = indent;
 				continue;
 			}
 		}
 		kept.push(line);
 	}
-	// A product mapping whose children were all lifecycle keys is now empty;
-	// keep it and a source that never had the block reads as drifted from its
+	// A metadata map whose children were all lifecycle keys is now empty;
+	// keep it and a source that never had the map reads as drifted from its
 	// own installed copy. Drop the dangling key line.
 	return kept.filter((line, index) => {
-		if (!/^pancode:\s*$/.test(line)) return true;
+		if (!/^metadata:\s*$/.test(line)) return true;
 		for (let next = index + 1; next < kept.length; next += 1) {
 			const candidate = kept[next] as string;
 			if (candidate.trim().length === 0) continue;

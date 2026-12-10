@@ -1,37 +1,16 @@
 ---
 name: fix-issue
 description: "Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, fixes test-first, and self-reviews against the acceptance criteria, leaving a verified uncommitted change. Not for filing; use file-ticket. Not for committing or PRs; use ship."
-triggers:
-  - fix issue 123
-  - take this ticket
-  - resolve the bug in issue
-  - implement this tracker issue
-  - fix a GitHub issue end to end
-version: 0.3.4
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, gh CLI >=2.0.0 (authenticated for issue viewing), POSIX-compatible shell
-allowed-tools:
-  - read
-  - grep
-  - find
-  - ls
-  - git
-  - bash
-  - verify
-  - context
-  - code_nav
-  - dispatch
-  - tasks
-  - write
-  - edit
-pancode:
-  registry-id: PanStudio/pancode
-  source-url: https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/fix-issue
-  audit: pass
-  model-size: any
-  agents:
-    - main
-    - coder
+allowed-tools: read grep find ls git bash verify context code_nav dispatch tasks write edit
+metadata:
+  pancode-triggers: "fix issue 123; take this ticket; resolve the bug in issue; implement this tracker issue; fix a GitHub issue end to end"
+  pancode-model-size: "any"
+  pancode-agents: "main coder"
+  pancode-registry-id: "PanStudio/pancode"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/fix-issue"
+  pancode-audit: "pass"
 ---
 
 # Fix Issue
