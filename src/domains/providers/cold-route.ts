@@ -191,9 +191,9 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 		if (role.tools) {
 			const wireModel = target.model ?? connection.defaultModel ?? null;
 			let toolsSupported: boolean;
-			if (status !== undefined) {
+			if (status?.capabilities !== undefined) {
 				toolsSupported = resolveModelCapabilities(
-					{ ...status, connection, ...(status.runtime === null && runtime !== null ? { runtime } : {}) },
+					{ ...status, connection, ...(!status.runtime && runtime !== null ? { runtime } : {}) },
 					wireModel,
 					null,
 				).tools;
