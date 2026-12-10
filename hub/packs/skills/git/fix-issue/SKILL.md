@@ -93,7 +93,8 @@ options.
 Leave the tree uncommitted and report: the root cause (why-chain or the
 issue's verified evidence), files changed with line counts, each acceptance
 criterion with its evidence, the commands run with their actual results, and
-out-of-scope follow-ups. Hand off to `ship`.
+out-of-scope follow-ups. Hand off to `ship`, or to `code-review` first when
+the change deserves an independent read.
 
 ## Red flags
 

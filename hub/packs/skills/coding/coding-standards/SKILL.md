@@ -70,10 +70,10 @@ union, so it never narrows the tools the task in flight needs.
    backticks in the command.
 4. If you want runtime evidence beyond the typecheck, prefer a single
    `node -e` (or the project's runtime) call. If you must write a smoke
-   script, put it under `.pancode/scratch/` and remove it with plain
-   `rm <file>`; `rm -f`, `rm -r`, `find -delete`, and moving files to
-   `/tmp` are all refused by the safety net in a headless run, and every
-   refused attempt is a wasted turn.
+   script, put it in a directory from `mktemp -d` (in PanCode, a scratch
+   root; a contained shell keeps `.pancode/` read-only) and remove it with
+   plain `rm <file>`; `rm -f`, `rm -r` and `find -delete` are refused by the
+   safety net in a headless run, and every refused attempt is a wasted turn.
 5. Finish with a short audit of the diff against the checklist: each rule
    either satisfied, or deliberately not, with the reason. `git status`
    must show only the files the task asked for.

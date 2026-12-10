@@ -52,8 +52,9 @@ should know".
 /skill context-handoff [<focus>[: <slug>]]
 ```
 
-The text, if any, is the next session's focus; derive the slug from it
-(lowercase, non-alphanumerics to hyphens). Everything else in the request is
+The text, if any, is the next session's focus. Text after a colon is the
+slug, used as given; without one, derive the slug from the focus (lowercase,
+non-alphanumerics to hyphens). Everything else in the request is
 material to draft from. With no operator, state your reading of an ambiguous
 focus, slug or redaction call in the draft and proceed. The steps are the
 plan; do not open a task board. Keep each shell call one plain command:

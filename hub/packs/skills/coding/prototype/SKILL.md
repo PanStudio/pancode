@@ -83,7 +83,7 @@ must exercise. That list is the acceptance bar for Step 2.
 2. **Trivial to run.** One command in the project's own task runner, or
    one double-clickable HTML file. No setup thinking required.
 3. **No persistence.** State lives in memory. If the question is itself
-   about a database, use a scratch DB or file named "PROTOTYPE — wipe me".
+   about a database, use a scratch DB or file named "PROTOTYPE, wipe me".
 4. **Skip the polish.** No tests, no error handling beyond runnable, no
    abstractions. Speed of learning is the only quality bar.
 5. **Surface the state.** After every action (logic) or variant switch

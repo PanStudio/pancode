@@ -107,7 +107,7 @@ After the diagnostic, after every raise or drop, and on request. Overall is
 the sum of levels over 5 times the subskill count.
 
 ```text
-Repo: <name> @ <short sha>                 overall ██████░░░░ 58%
+Repo: <name> @ <short sha>                 overall █████░░░░░ 53%
 -----------------------------------------------------------------
 build and test loop       ████░  4/5  independent
 session engine            ███░░  3/5  <- focus

@@ -69,24 +69,18 @@ headlessly, state your reading of the ambiguity and proceed.
 
 ## Step 2. Write a minimal example
 
-Create a scratch directory inside the workspace and write the smallest
-code snippet that MUST match and, when exclusions matter, one that must
-NOT match:
-
-```bash
-mkdir -p .pancode/scratch/ast-grep
-```
-
-Then write `.pancode/scratch/ast-grep/positive.<ext>` and
-`.pancode/scratch/ast-grep/negative.<ext>` with the `write` tool. These
-are the rule's test fixture: one file that must match, one that must not,
-nothing more. Never write under `/tmp`, not even by shell redirection; a
-write outside the workspace needs an approval a headless run cannot give,
-and the call is refused.
+Run `mktemp -d` as its own `bash` call and use the printed absolute path,
+`<scratch>` below, literally in every later call. In PanCode it lands under
+`$TMPDIR`, a scratch root that contained commands and the `write` tool use
+without asking; a contained shell keeps the project's `.pancode/` read-only,
+so never put fixtures there. Write the smallest snippet that MUST match to
+`<scratch>/positive.<ext>` and, when exclusions matter, one that must NOT
+match to `<scratch>/negative.<ext>`, with the `write` tool. That pair is the
+rule's whole test fixture.
 
 ## Step 3. Write the rule, simplest first
 
-Write `.pancode/scratch/ast-grep/rule.yml` with the `write` tool.
+Write `<scratch>/rule.yml` with the `write` tool.
 Escalate only when the simpler form fails:
 
 1. `pattern` alone for direct shapes: `console.log($ARG)`.
@@ -110,7 +104,7 @@ the three forms above.
 ## Step 4. Test against the example
 
 ```bash
-ast-grep scan --rule .pancode/scratch/ast-grep/rule.yml .pancode/scratch/ast-grep
+ast-grep scan --rule <scratch>/rule.yml <scratch>
 ```
 
 The rule must match the positive example and miss the negative one before
@@ -124,12 +118,11 @@ When the rule is a simple one-node pattern, read references/rule-examples.md.
 Rule-based scans:
 
 ```bash
-ast-grep scan --rule .pancode/scratch/ast-grep/rule.yml src
+ast-grep scan --rule <scratch>/rule.yml src
 ```
 
-Scan the requested path, not `.`, so your own fixture under
-`.pancode/scratch` does not show up as a match; if it does, drop those
-lines from the report. Add `--json` only when the output feeds further
+Scan the requested path. The fixture lives outside the workspace, so it
+never shows up as a match. Add `--json` only when the output feeds further
 processing.
 
 Before reporting, read references/red-flags.md and check the run against it.
@@ -140,8 +133,8 @@ called out. Delete the scratch files last, naming each file. `rm -r` and
 `rm -f` are hard-blocked by the safety net, so:
 
 ```bash
-rm .pancode/scratch/ast-grep/positive.js .pancode/scratch/ast-grep/negative.js .pancode/scratch/ast-grep/rule.yml
+rm <scratch>/positive.js <scratch>/negative.js <scratch>/rule.yml
 ```
 ```bash
-rmdir .pancode/scratch/ast-grep
+rmdir <scratch>
 ```
