@@ -521,7 +521,7 @@ The core files are created automatically during the first run. `settings.yaml` a
 | **State** | `home.json` | Install metadata: PanCode version, node, platform, `installedAt` (written once at first install) or `repairedAt` (when metadata is reconstructed over a preexisting config, data, or state root), `upgradedAt` and `upgradedFrom` (stamped on a version change), `noticedVersion` (the version whose one-time upgrade notice the interactive launch has shown), and `containedYoloNoticedAt` (when the one-time contained-yolo notice was shown; the notice never writes `settings.yaml`). | `0o600` (rw-------) | Removed by uninstall / `reset --state`. |
 | **Data** | `memory/records.json` | Long-term learning memories (up to 500 records) proposed/approved from runs. At the cap a write evicts undecided proposals first; a record this build cannot read is dropped at the next store write. A store of another version is never touched and reads as an error. `doctor` names a partly unreadable store, and `doctor --fix` rewrites it without the records this build cannot read. | `0o600` (rw-------) | Removed by uninstall / `reset --data`. |
 | **Data** | `tools/<id>/<version>/` | One pinned external program PanCode downloaded on request (`pancode programs install <id>`), with its upstream license text and a `pancode-install.json` recording url, sha256, platform and install time. Binaries `0o755`, documents `0o644`. Only the pinned version is kept: a successful install prunes the versions it supersedes. | `0o755` dir | `pancode programs remove <id>` deletes every version of one tool; removed by uninstall / `reset --data`. |
-| **Data** | `tools/panterm/<version>/` | PanTerm, the terminal window the installers place beside PanCode on Linux x64 with glibc 2.28 or newer, macOS (as `bundle.noindex/PanTerm.app`) and native Windows, with its license files and a `pancode-install.json`. Under WSL the installer places the Windows build under `%LOCALAPPDATA%\PanCode\PanTerm\` instead. The app launcher's PanCode entry opens PanCode in it. | `0o755` dir | Removed by uninstall. |
+| **Data** | `tools/panterm/<version>/` | PanTerm (`0.5.32-7`), the terminal window the installers place beside PanCode on Linux x64 with glibc 2.28 or newer (requiring `libxkbcommon.so.0`, plus `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` on X11), macOS (as `bundle.noindex/PanTerm.app`) and native Windows, with its license files and a `pancode-install.json`. Under WSL the installer places the Windows build under `%LOCALAPPDATA%\PanCode\PanTerm\` instead. The app launcher's PanCode entry opens PanCode in it. | `0o755` dir | Removed by uninstall. |
 | **State** | `telemetry/{process,sessions,runs}/<id>/` | One telemetry scope per process, session and run: its hash-chained `journal.jsonl` segments (safety decisions, approvals and tool facts included), content-addressed `objects/`, and `bundle.json` once sealed. Beside them, `telemetry/consent.json` (research content consent) and `telemetry/install.json` (this installation's random id). See [Layout](../architecture/telemetry.md#layout). | `0o600` (rw-------) for journals, objects, seals and consent | `pancode telemetry prune --apply` applies retention; removed by uninstall / `reset --state`. |
 | **State** | `sessions/<cwdHash>/<id>/` | Session details: `meta.json` and the `current.jsonl` ledger, from which the fork hierarchy is derived, with spilled tool output beside them. | `0o700` directories, `0o600` files | Removed by uninstall / `reset --state`. |
 
@@ -581,8 +581,9 @@ First-run connection setup after install:
 **Option A: Local Model / API Key Connection**
 ```bash
 pancode configure --list
-pancode configure --id local-lmstudio --runtime lmstudio --url http://localhost:1234 --model your-model --set-orchestrator --set-fleet-default
-pancode connections use local-lmstudio
+pancode configure --id local-lmstudio --runtime lmstudio --url http://localhost:1234 --model your-model
+pancode routes set main local-lmstudio/your-model
+pancode routes set agents local-lmstudio/your-model
 pancode connections --probe
 pancode
 ```
@@ -597,12 +598,13 @@ pancode auth login anthropic-max
 claude auth login
 
 # Configure OAuth subscription connection
-pancode configure --id claude-sub --runtime anthropic-max --model your-claude-model --set-orchestrator
+pancode configure --id claude-sub --runtime anthropic-max --model your-claude-model
 
 # Configure Claude Code SDK worker connection
-pancode configure --id claude-sdk-worker --runtime claude-sdk --model your-claude-model --set-fleet-default
+pancode configure --id claude-sdk-worker --runtime claude-sdk --model your-claude-model
 
-pancode connections use claude-sub --orchestrator-model your-claude-model
+pancode routes set main claude-sub/your-claude-model
+pancode routes set agents claude-sdk-worker/your-claude-model
 pancode connections --probe
 pancode
 ```
@@ -610,7 +612,8 @@ pancode
 For a GitHub Copilot seat, sign in with the official Copilot CLI (`copilot login`) or the GitHub CLI (`gh auth login`); PanCode uses that login through the official Copilot SDK and never signs in itself:
 ```bash
 pancode auth login copilot-sdk   # checks the login; in a terminal it offers to run `copilot login`
-pancode configure --id copilot --runtime copilot-sdk --set-orchestrator
+pancode configure --id copilot --runtime copilot-sdk
+pancode routes plan --apply
 pancode auth status copilot-sdk
 ```
 
@@ -629,7 +632,7 @@ Runs a series of health sweeps across the environment:
 *   Asserts owner-only permissions on credentials (`0o600`) and warns when `settings.yaml` is wider than owner-only.
 *   Reports the installed PanCode, Node, platform, and engine package readiness.
 *   Checks config, data, state, cache, and state metadata freshness. It also warns when an OpenAI-compatible or Anthropic-compatible connection appears to be a native LM Studio or Ollama server that should be converted.
-*   *Recovery:* Run `pancode doctor --fix` to create missing directories and templates, repair credential and settings permissions, refresh install metadata, and record fleet preflight results. Settings are always validated against the current schema, which reports any key outside it as unknown. `--fix` rewrites YAML 1.1 `on`/`off` booleans in place, shows unknown keys and, after confirmation, removes them or renames a suggested typo; it renames `fleet.nodes` and `fleet.defaultNode` to `fleet.hosts` and `fleet.defaultHost` in place, keeping values, and leaves both alone when the new key already exists. The rows, levels and exit codes are in [Doctor](doctor.md).
+*   *Recovery:* Run `pancode doctor --fix` to create missing directories and templates, repair credential and settings permissions, refresh install metadata, and record fleet preflight results. Settings are always validated against the current schema, which reports any key outside it as unknown. `--fix` rewrites YAML 1.1 `on`/`off` booleans in place, shows unknown keys and, after confirmation, removes them or renames a suggested typo; it renames `fleet.nodes` to `fleet.hosts` in place, keeping values, and leaves both alone when `fleet.hosts` already exists. The rows, levels and exit codes are in [Doctor](doctor.md).
 
 ### B. Upgrades (`pancode upgrade`)
 Replaces the package, refreshes state metadata and runs the installation checks.
