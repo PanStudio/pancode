@@ -6,7 +6,7 @@ Open `/settings` in a session, choose **Settings** on the desktop, or launch the
 pancode configure --settings
 ```
 
-Configure and desktop Settings share eight sections: Connections, Chat, Fleet, Context & Memory, Permissions & Limits, Appearance, Integrations, and Advanced. Terminal `/settings` groups the same controls into its own areas and lists the settings people change; every key still works in `settings.yaml`. The guided controls help you select a discovered model instead of typing a model ID. See [Connect a model](/docs/guide/configuration-and-connections.html) for the walkthrough.
+Configure, desktop Settings, and terminal `/settings` share seven areas: Models, Chat and display, Workers, Context and memory, Safety and limits, Workspace, and Advanced (terminal `/settings` adds **Everyday settings** first). Every key also works in `settings.yaml`, and `/routes` or `pancode routes` edits model routes across scopes. See [Connect a model](/docs/guide/configuration-and-connections.html) for the walkthrough.
 
 ## Know where a change is saved
 
@@ -23,7 +23,7 @@ Find the resolved locations on your machine:
 pancode paths --json
 ```
 
-`safety.sandbox` (`auto`, `required`, `off`) controls the OS sandbox for dispatched native workers' commands and for your own session's shell commands at `default`. `safety.sandboxNetwork` lets sandboxed worker commands reach the network; the session sandbox keeps network access. Objects merge by key; arrays and scalars replace the lower layer. Credential-bearing keys in project settings are ignored. Project saves require trusted project settings.
+`safety.sandbox` (`auto`, `required`, `off`) controls the OS sandbox for dispatched native workers' commands and for your own session's shell commands at `default`. `safety.egress.main` (`proxied` by default) and `safety.egress.workers` (`off` by default) control shell network egress. Objects merge by key; arrays and scalars replace the lower layer. Credential-bearing keys in project settings are ignored. Project saves require trusted project settings.
 
 Saved routes seed a new session. A settings write from another process does not redirect a conversation already running; use that session's model controls.
 

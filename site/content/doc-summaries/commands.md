@@ -4,6 +4,7 @@
 | --- | --- |
 | `pancode` | Open the terminal in your project |
 | `pancode configure` | Connect a model with Guided setup |
+| `pancode routes` | Inspect, explain, edit, and plan model-role routes |
 | `pancode doctor` | Check installation and connections |
 | `pancode upgrade` | Update PanCode |
 | `pancode --help` | See installed commands; `--help --all` lists every command path |
@@ -25,12 +26,14 @@ pancode run --read-only --cwd /path/to/project "Explain this project's test setu
 | Command | What it opens or does |
 | --- | --- |
 | `/help` | Commands and effective keybindings |
-| `/model` | Model picker; apply to this session or save for the project or globally |
+| `/model` | Model picker; apply to this session, thread, project, or user scope |
+| `/routes` | Open the routes table, or `/routes use <set>` to switch this session's route set |
 | `/settings` | Settings, grouped by area |
 | `/config` | Connections in Settings; **Add a connection** runs setup inside the session |
 | `/hub` | PanHub: skills, prompts, agents, playbooks, plugins, and extensions |
-| `/context` | Context usage and pending handoffs |
+| `/context` | Context usage, context board (`/context board`), and pending handoffs |
 | `/usage` | Session usage and supported subscription quotas |
+| `/memory` | Task memory bank, review queue, and diagnostics; `/remember` and `/forget` edit stored memory directly |
 | `/rewind` | Preview and restore this session's file snapshots |
 | `/rename [name]` | Name the session so `/resume` can find it |
 | `/fork [name]` | Fork from an assistant turn into a new session, optionally named |

@@ -81,11 +81,9 @@ Read the tool activity and compare the answer with the project. If it fails, che
 
 ## Separate conversation from worker models
 
-The model answering you need not handle every delegated task. The terminal `/settings` groups its rows into seven areas below **Recent & Pinned**, with the conversation model under **Models** and worker defaults under **Workers**.
+The model answering you need not handle every delegated task. Terminal `/routes` and `pancode routes` show and edit every role's target across session, thread, project and user scopes, from `main` to `agents` and individual workers.
 
-`pancode configure --settings` opens the shell menu, which uses eight sections instead: the conversation model is under **Chat** and worker defaults under **Fleet**. On the desktop, Settings has a **Models** page and a **Fleet routes** tab. Select a connection and model for conversation, then set worker defaults for delegated work.
-
-A [preset](/tutorials/switch-models-with-presets.html) names both, and the models for each agent role, in one template you can switch.
+Terminal `/settings`, `pancode configure --settings` and desktop Settings share seven areas (**Models**, **Chat and display**, **Workers**, **Context and memory**, **Safety and limits**, **Workspace** and **Advanced**), with **Everyday settings** first in the terminal. Open **Routes** under **Models** to assign roles, or save a named [route set](/tutorials/switch-models-with-route-sets.html) you can switch in one command.
 
 ::: capture tui-settings-models tui-settings-workers
 Terminal settings keep the conversation model and the worker defaults apart.

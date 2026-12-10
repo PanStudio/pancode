@@ -16,7 +16,7 @@
 | Rearm | [Pressure](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/context/fold/pressure.ts) | On; `context.workingSet.rearmFraction` |
 | Recall | [Marker](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/context/working-set/marker.ts), [recall](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/context/working-set/recall.ts) | On; no switch |
 | Route rules | [Fold contract](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/context/fold/contract.ts) | On; `cache.retention` |
-| Summary | [Summary request](https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/in-prefix-summary.ts) | On; the preset's `compaction` slot |
+| Summary | [Summary request](https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/in-prefix-summary.ts) | On; `routes.compaction` |
 | Exact facts | [Facts](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/session/compaction/exact-facts.ts), [edit guard](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/session/compaction/stale-edit-guard.ts) | On; no switch |
 :::
 

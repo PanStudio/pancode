@@ -17,7 +17,7 @@ pancode hub install plugin:data-analytics --project
 pancode
 ```
 
-`plugin:data-analytics` (0.2.0) ships nine skills (project setup and workspace check, grain checks, pandas summaries, Excel workflows, matplotlib and Plotly charts, AppTest-verified Streamlit dashboards, Tableau reconciliation, modelling and customer analytics), four agents (`data-analyst`, `dashboard-builder`, `dashboard-reviewer` and `data-quality`), and local DuckDB and Excel MCP servers via `uvx`.
+`plugin:data-analytics` (0.2.2) ships nine skills (project setup and workspace check, grain checks, pandas summaries, Excel workflows, matplotlib and Plotly charts, AppTest-verified Streamlit dashboards, Tableau reconciliation, modelling and customer analytics), four agents (`data-analyst`, `dashboard-builder`, `dashboard-reviewer` and `data-quality`), and local DuckDB and Excel MCP servers via `uvx`.
 
 Ask PanCode to start an analysis project in the folder. The `analysis-project` skill copies a pinned `uv` project (`pyproject.toml`, `uv.lock`, `.python-version` for Python 3.12), a `PANCODE.md` handbook and an empty `data/` directory, running `uv sync` only when you approve.
 

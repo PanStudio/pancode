@@ -28,7 +28,7 @@ A lesson reaches the agent in the `# Memory` section of the prompt and, by defau
 
 ## Turn it off or route it elsewhere
 
-Set `context.memory.enabled: false`, or use `/settings` → **Context and memory** → **Proactive memory**. Off means off: the `# Memory` section leaves main and worker prompts, and history review reads nothing from a session that ran with memory off. To run memory on its own route, set the `memory` slot of the active [preset](/docs/guide/configuration-and-connections.html).
+Set `context.memory.enabled: false`, or use `/settings` → **Context and memory** → **Proactive memory**. Off means off: the `# Memory` section leaves main and worker prompts, and history review reads nothing from a session that ran with memory off. To run memory on its own route, set `routes.memory` with `/routes` or `pancode routes set memory <target>`.
 
 ## Settings
 
@@ -37,12 +37,11 @@ All keys live under `context.memory` in `settings.yaml`, and `/settings` → **C
 | Key | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `true` | Turns memory on or off. |
-| `surfaces.lessons` | `agent` | Who writes notes: `off`, `rules`, `agent` or `side`. |
+| `surfaces.lessons` | `side` | Who writes notes: `off`, `rules`, `agent` or `side`. |
 | `surfaces.delivery` | `decision` | How lessons reach the agent: `off`, `section`, `decision` or `broadcast`. |
-| `surfaces.correct`, `surfaces.bank` | `rules` | `model` adds a model step for corrections or bank upkeep. |
+| `surfaces.correct`, `surfaces.bank` | `model` | `rules` keeps corrections or bank upkeep rule-only; `model` uses the memory route. |
 | `surfaces.history` | `off` | `on` reviews earlier sessions for lessons while idle. |
 | `sideShare` | `0.15` | Caps automatic memory calls at a share of the session's main output; `0` removes the cap. |
-| `thinkingLevel` | `off` | How much the memory side call reasons. |
 | `cadenceToolCalls` | `10` | Completed tools between model steps under `surfaces.bank: model`. |
 | `trajectorySteps` | `8` | Recent tool steps a background step reads. |
 | `maxOutputTokens` | `2000` | Bounds the bank context and the reminder. |
@@ -50,16 +49,14 @@ All keys live under `context.memory` in `settings.yaml`, and `/settings` → **C
 
 ## Choose a cheap or local background model
 
-Memory reads a short trajectory and writes a bounded result, so a small model usually suffices. The route's thinking level is the slot's `:thinking` suffix, and a slot without one asks for thinking off.
+Memory reads a short trajectory and writes a bounded result, so a small model usually suffices. Set `routes.memory` (or `routes.side`) with an optional `:thinking` suffix; without one, memory asks for thinking off.
 
 ```yaml
-context:
-  memory:
-    connection: memory-dedicated
-    model: memory-profile/qwen3.5-4b
+routes:
+  memory: memory-dedicated/memory-profile/qwen3.5-4b
 ```
 
-These IDs are examples; check yours with `pancode connections --probe`. Locally, both models and their caches must fit in memory.
+These IDs are examples; check yours with `pancode connections --probe`, or run `pancode routes set memory <connection>/<model>`. Locally, both models and their caches must fit in memory.
 
 ## Cost and budget
 

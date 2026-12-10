@@ -23,11 +23,11 @@ node "$cli" hub skills --json
 
 `hub skills` needs no provider. For repo discovery, compare that result in the worktree and in an unrelated checkout, using the same CLI and clean home. For **activation**, a permitted `context(scope="skills", name="pancode-dev")` or the operator's `/skill pancode-dev` requests a body. Inspect the load result and next model request for its source and instruction, not merely a readiness count or a self-report. This proves an explicit load. To check automatic checkout activation, start a fresh main session *without* requesting skills. Inspect the very first model request for both bodies. Repeat outside the checkout and with discovery disabled: neither should acquire them. A successful explicit load or a later model-initiated tool call does not prove startup activation.
 
-For an authorized **live** smoke, use the scratch home provisioned for the route the operator, lead or project rule names. Keep only that connection, with no fallback. Use the named preset if one is specified; for an explicit connection and model, set the two shell variables below to those exact IDs. Stop and report a missing route, scratch home or credentials. Never print credentials, copy a whole profile, start sign-in, open a URL or use the real home.
+For an authorized **live** smoke, use the scratch home provisioned for the route the operator, lead or project rule names. Keep only that connection, with no fallback. Use `--routes <set>` when a route set is specified; for an explicit connection and model, set the two shell variables below to those exact IDs. Stop and report a missing route, scratch home or credentials. Never print credentials, copy a whole profile, start sign-in, open a URL or use the real home.
 
 ```sh
-node "$cli" run --read-only --connection "${smoke_connection:?missing named connection}" \
-  --model "${smoke_model:?missing named model}" \
+node "$cli" run --read-only \
+  --route "main=${smoke_connection:?missing named connection}/${smoke_model:?missing named model}" \
   --output-format json --timeout 2m --exit-code -- '<bounded observation task>'
 ```
 

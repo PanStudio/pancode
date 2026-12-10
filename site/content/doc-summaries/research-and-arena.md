@@ -49,7 +49,7 @@ Kept changes go to the branch `pancode/research/<id>`; your own branch is never 
 
 ## Where results go
 
-Campaigns live in `.pancode/research/<id>/` and arena matches in `.pancode/arena/<match-id>/`. Check progress with `pancode research status` or `research list`.
+Install the bundled `extension:research`, `extension:arena` or `extension:campaign` pack from PanHub to run these commands and use `/research`, `/arena` or `/campaign` in the terminal. Campaigns live in `.pancode/data/research/<id>/` and arena matches in `.pancode/data/arena/<match-id>/`. Check progress with `pancode research status` or `research list`.
 
 | Exit code | `research start` |
 | --- | --- |

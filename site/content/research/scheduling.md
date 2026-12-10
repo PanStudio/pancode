@@ -26,7 +26,7 @@ Does review or competition complete more checked work per token than one agent?
 
 ## What is known so far
 
-Native workers, Claude SDK and mediated ACP share policy. Other CLIs get their nearest flags; OpenCode cannot enforce read-only. Reviewer independence is recorded, not required. Compete accepts two to four candidates, with model pins or shared-model stances. Claim-to-check matching is textual. Adaptive routing defaults off. No comparative result exists.
+Native workers, Claude SDK and mediated ACP share policy. Other CLIs get their nearest flags; OpenCode cannot enforce read-only. Reviewer independence is recorded, not required. Compete accepts two to four candidates, with model pins or shared-model stances. Claim-to-check matching is textual. Measured route ordering (`order: measured`) defaults off. No comparative result exists.
 
 ## Use PanCode on it today
 

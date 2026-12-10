@@ -47,7 +47,7 @@ roster:
   - connection: openai-codex
     model: gpt-6-luna
     thinking: high          # optional, the entry's --thinking
-    routeSet: fast          # optional, forwarded as --routes <set> (overrides campaign --routes)
+    routeSet: hybrid        # optional, forwarded as --routes <set> (overrides campaign --routes)
     label: luna-high        # optional, defaults to <connection>/<model>[@<thinking>]
   - connection: lab
     model: qwen3-32b
@@ -58,7 +58,7 @@ roster:
 ## Inputs
 
 The roster is a mapping with one key, `roster`, a non-empty list of entries with `connection`, `model`, an optional
-`thinking` level, an optional `routeSet`, and an optional `label`. Labels name each entry's rows and directory, so they must be unique: at most
+`thinking` level, an optional `routeSet` name, and an optional `label`. Labels name each entry's rows and directory, so they must be unique: at most
 80 letters, digits and `. _ @ / : + -`, starting with a letter or digit. The roster file is at most 64 KiB. The answers
 file is a [`run --answers`](https://pancode.dev/docs/guide/commands-and-modes.html#script-the-author-with---answers)
 file of at most 64 KiB; a fixture that asks no questions takes `answers: []`. Both are validated before anything

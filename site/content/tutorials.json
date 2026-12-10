@@ -144,16 +144,16 @@
     "featured": true
   },
   {
-    "slug": "switch-models-with-presets",
-    "title": "Switch models with presets",
-    "description": "Save model assignments under a name in settings.yaml. Switch chat and workers between a subscription, local servers or a mix.",
+    "slug": "switch-models-with-route-sets",
+    "title": "Switch models with route sets",
+    "description": "Save model route tables under named sets in settings.yaml. Switch chat, side roles and workers between subscriptions, local servers or a mix.",
     "category": "Models and agents",
     "time": "6 min",
     "author": "Anthony Kougkas",
-    "source": "switch-models-with-presets.md",
+    "source": "switch-models-with-route-sets.md",
     "cover": "tui-settings-models",
     "basis": "Documented workflow",
-    "versionScope": "0.9.8",
+    "versionScope": "0.9.9",
     "interfaces": [
       "Terminal"
     ],
@@ -237,7 +237,7 @@
     "source": "run-workers-on-another-machine.md",
     "cover": "tui-settings-fleet",
     "basis": "Documented workflow",
-    "versionScope": "0.9.8",
+    "versionScope": "0.9.9",
     "guides": [
       "guide/fleet-dispatch.md",
       "guide/hpc-clusters.md"

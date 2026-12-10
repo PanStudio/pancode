@@ -31,7 +31,7 @@ Pick by how the peer is configured. An ACP peer is one PanCode drives over the A
 | Command | What happens | What PanCode records |
 | --- | --- | --- |
 | `/run <agent-id> <task>` | A configured ACP peer such as `antigravity` runs the task; `acp:<id>` names one explicitly | The result and a sealed run record |
-| `/run --connection <connection> <agent> <task>` | A configured headless connection runs it | The result and a sealed run record |
+| `/run --route <connection> <agent> <task>` | A configured headless connection runs it | The result and a sealed run record |
 :::
 
 A managed run returns a result; the external agent still owns its internal tool loop. To work in a peer's own interface instead, run its CLI in another terminal tab.
@@ -42,7 +42,7 @@ A managed run returns a result; the external agent still owns its internal tool 
 Inspect the parser's handling of empty input. Identify the existing tests and propose a regression test. Do not edit files.
 :::
 
-That last sentence is a task instruction, not an enforced boundary. For an enforced one, put `--read-only` before the task, as in `/run --read-only <agent> <task>`; an option typed after the task text becomes part of the task. PanCode admits a read-only run only on a peer whose own sandbox refuses every write, and refuses it before launch on every other peer, ACP peers included.
+That last sentence is a task instruction, not an enforced boundary. For an enforced one, put `--read-only` before the task, as in `/run --read-only <agent> <task>`; an option typed after the task text becomes part of the task. PanCode admits a read-only run only where the peer's sandbox refuses writes or PanCode mediates and denies every write and command.
 
 ## Keep worker authority separate
 
@@ -50,16 +50,16 @@ A native worker, one of PanCode's own agents, inherits the main session's level 
 
 Managed peer dispatches run at default permissions, even when the main session uses `yolo`, and each external agent runs its own tool loop.
 
-A read-only run must leave every file outside PanCode's home unchanged. It is admitted only where the peer's own sandbox guarantees that, so check the peer before you rely on it.
+A read-only run must leave every file outside PanCode's home unchanged. It is admitted only where the peer's own sandbox guarantees that, or for `agy acp` under `pancode-policy` or `deny-all` governance, where PanCode denies every write and command and stops the run if `agy` leaves default mode.
 
 ::: compare
-| Peer | Read-only headless run |
+| Peer | Read-only dispatch |
 | --- | --- |
-| Codex | Runs under its read-only sandbox mode |
-| Claude Code | Refused before launch |
-| Antigravity | Refused before launch |
-| Pi | Refused before launch |
-| OpenCode | Refused before launch |
+| Codex (`codex-cli`) | Runs under its read-only sandbox mode |
+| Antigravity (`agy acp`) | Runs under `pancode-policy` or `deny-all` governance with all writes and commands denied |
+| Claude Code (`claude-code`) | Refused before launch (use `claude-sdk` for mediated read-only runs) |
+| Pi (`pi-cli`) | Refused before launch |
+| OpenCode (`opencode-cli`) | Refused before launch |
 :::
 
 ACP peers may own their tools. Explicitly permitting peer-owned tools changes what PanCode can observe and mediate, so read the guide's permission limits before using such a peer on sensitive work. PanCode's own shell commands and native workers' commands run in an OS sandbox when one is available. External peers keep their own authority.
