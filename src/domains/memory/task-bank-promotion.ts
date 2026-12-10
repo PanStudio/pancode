@@ -24,7 +24,7 @@ import {
 	simpleInvocation,
 	sourceEvidenceRef,
 } from "./command-evidence.js";
-import { findBlockingTombstone, tombstoneRefusalMessage } from "./forget.js";
+import { findBlockingTombstone } from "./forget.js";
 import {
 	applyMemoryGate,
 	journalGateVerdicts,
@@ -62,13 +62,15 @@ interface ProposeInjectedTaskMemoryResult {
 	recordByEntry: Map<string, MemoryRecord>;
 	/** One message per entry the store refused, for the caller to report. */
 	errors: string[];
+	/** Ids of entries a forget tombstone refuses. That is the operator's decision holding, so it is not an error. */
+	forgotten: string[];
 }
 
 export async function proposeInjectedTaskMemory(
 	dataDir: string,
 	input: ProposeInjectedTaskMemoryInput,
 ): Promise<ProposeInjectedTaskMemoryResult> {
-	const result: ProposeInjectedTaskMemoryResult = { records: [], recordByEntry: new Map(), errors: [] };
+	const result: ProposeInjectedTaskMemoryResult = { records: [], recordByEntry: new Map(), errors: [], forgotten: [] };
 	const sessionId = input.sessionId;
 	const repository = canonicalMemoryRepositoryIdentity(input.cwd);
 	// No session means no provenance. No canonical repository leaves only global
@@ -107,9 +109,8 @@ export async function proposeInjectedTaskMemory(
 			const gateApproved: MemoryRecord[] = [];
 			const gateDemoted: MemoryRecord[] = [];
 			for (const item of prepared) {
-				const blocked = findBlockingTombstone(fold.tombstones, item.record);
-				if (blocked !== null) {
-					result.errors.push(`${item.entry.id}: ${tombstoneRefusalMessage(blocked)}`);
+				if (findBlockingTombstone(fold.tombstones, item.record) !== null) {
+					result.forgotten.push(item.entry.id);
 					continue;
 				}
 				// Claim identity is the claim's repository, kind and body (`memoryClaimKey`):

@@ -18,6 +18,9 @@ export {
 	forgetTextKey,
 	forgottenAt,
 	isMemoryRecordExpired,
+	isMemoryRecordExpiredByField,
+	isUndoableDecision,
+	latestOperatorUndoable,
 	MEMORY_BEFORE_RETENTION_DAYS,
 	MEMORY_DECISION_OPS,
 	MEMORY_DECISIONS_VERSION,
@@ -36,6 +39,7 @@ export {
 	readMemoryTombstones,
 	runMemoryHygiene,
 	undoForget,
+	undoneDecisionIds,
 } from "./forget.js";
 export { completedLessonSource } from "./history-review.js";
 export { lessonSubject } from "./lesson-evidence.js";

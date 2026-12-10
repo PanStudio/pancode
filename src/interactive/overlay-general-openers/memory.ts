@@ -8,6 +8,7 @@ import {
 	canonicalMemoryRepositoryIdentity,
 	checkoutWithholding,
 	forgetMemory,
+	latestOperatorUndoable,
 	loadMemoryRecords,
 	proposeTaskBankPromotion,
 	readMemoryDecisions,
@@ -18,7 +19,6 @@ import {
 import { memoryRevision } from "../../domains/memory/promotion.js";
 import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
 import { openMemoryOverlay } from "../memory-overlay.js";
-import { latestRestorableDecisionId } from "../memory-view-model.js";
 import type { OverlayGeneralOpenersDeps } from "./types.js";
 
 export function createMemoryOpener(
@@ -162,7 +162,7 @@ export function createMemoryOpener(
 					return outcome;
 				},
 				onUndo: async (decisionId) => {
-					const targetId = decisionId ?? latestRestorableDecisionId(readMemoryDecisions(deps.dataDir));
+					const targetId = decisionId ?? latestOperatorUndoable(readMemoryDecisions(deps.dataDir))?.id ?? null;
 					if (targetId === null) {
 						return { decisionId: null, dropped: [], refused: [{ id: "undo", why: "no undoable memory decision" }] };
 					}
