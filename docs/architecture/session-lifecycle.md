@@ -328,7 +328,7 @@ To guarantee that protected artifacts and validation locks survive unexpected cr
 
 ## 11. Attach Protocol v2 and the Comms Manager
 
-An interactive session can expose a local Unix socket under `<stateDir>/live-sessions/<sessionId>.attach.sock` (`pancode session list` and `pancode session status` report `attachAvailable: true` while the socket exists) so a second terminal or voice client can attach (`/attach`, `pancode session attach`; `src/domains/attach/`, [attach-host.ts](../../src/interactive/attach-host.ts)).
+An interactive session can expose a local Unix socket under `<stateDir>/live/<sessionId>.attach.sock` (`pancode session list` and `pancode session status` report `attachAvailable: true` while the socket exists) so a second terminal or voice client can attach (`/attach`, `pancode session attach`; `src/domains/attach/`, [attach-host.ts](../../src/interactive/attach-host.ts)).
 
 ### Protocol, roles, and session following
 
