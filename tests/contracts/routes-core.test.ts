@@ -73,6 +73,13 @@ describe("routes", () => {
 		deepStrictEqual(targets(resolve(agentRole("coder", "balanced"), [user])), ["claude/sonnet-5-5"]);
 	});
 
+	it("keeps embed and decide off the side group", () => {
+		for (const id of ["embed", "decide"]) {
+			deepStrictEqual(routeKeys(side(id)), [id]);
+			strictEqual(resolve(side(id), [layer("user", USER)]).status, "unrouted");
+		}
+	});
+
 	it("reads a route set beneath the scope that uses it and names the set in the origin", () => {
 		const cloud = { name: "cloud", raw: { main: "codex/gpt-5.5", "agents.fast": "claude/haiku-5-5" } };
 		const thread = layer("thread", { main: "claude/opus-5-5" }, cloud);

@@ -18,7 +18,7 @@ const DISPATCH_MEMORY_SCOPES: ReadonlyArray<MemoryScope> = ["global", "repo", "r
 interface DispatchMemoryRoute {
 	agentId: string;
 	/** The agent recipe's latency class, which picks the `agents.<want>` group its route falls back to. */
-	wants?: RoleWant;
+	wants: RoleWant;
 	route?: string | ReadonlyArray<string>;
 	connection?: string;
 	workerRuntime?: string;
@@ -48,7 +48,7 @@ function dispatchMemoryRuntimeId(
 		);
 		return runtimes.size === 1 ? [...runtimes][0] : undefined;
 	}
-	const targets = routeOf(settings, agentRole(route.agentId, route.wants ?? "balanced")).targets;
+	const targets = routeOf(settings, agentRole(route.agentId, route.wants)).targets;
 	if (targets.length === 0) return route.workerRuntime;
 	const runtimes = new Set(targets.map((target) => configuredRuntime(target.connection)));
 	if (runtimes.size !== 1) return undefined;
