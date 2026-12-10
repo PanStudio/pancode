@@ -372,33 +372,32 @@ export function setRoute(
 	entry: RouteWriteValue,
 	options: SetRouteOptions = {},
 ): void {
-	const trimmedKey = key.trim();
-	if (trimmedKey === "" || FORBIDDEN_ROUTE_KEYS.has(trimmedKey)) {
+	if (key === "" || key !== key.trim() || /\s/u.test(key) || FORBIDDEN_ROUTE_KEYS.has(key)) {
 		throw new Error(`invalid route key '${key}'`);
 	}
-	const value = normalizeWriteValue(trimmedKey, entry);
+	const value = normalizeWriteValue(key, entry);
 	if (scope === "session") {
 		const writer = activeWriter("session", options.writers);
 		if (writer === undefined) throw new Error("session route scope is only available inside a running session");
-		writer(trimmedKey, value);
+		writer(key, value);
 		return;
 	}
 	if (scope === "thread") {
 		const writer = activeWriter("thread", options.writers);
 		if (writer === undefined) throw new Error("thread route scope requires an active goal thread");
-		writer(trimmedKey, value);
+		writer(key, value);
 		return;
 	}
 	if (scope === "user") {
 		const writer = activeWriter("user", options.writers);
 		if (writer === undefined) throw new Error("no user route writer is registered");
-		writer(trimmedKey, value, options.cwd ?? process.cwd());
+		writer(key, value, options.cwd ?? process.cwd());
 		return;
 	}
 	const cwd = options.cwd ?? process.cwd();
 	const writer = activeWriter(scope, options.writers);
 	if (writer === undefined) throw new Error(`no ${scope} route writer is registered`);
-	writer(trimmedKey, value, cwd);
+	writer(key, value, cwd);
 }
 
 function tableNames(table: RouteTable, key: string): boolean {

@@ -329,7 +329,15 @@ function sortByRank<T>(entries: readonly T[], rank: (entry: T) => readonly [numb
 export function routeKeyOf(path: string): string | null {
 	if (!path.startsWith("routes.")) return null;
 	const key = path.slice("routes.".length);
-	if (!key || key === "__proto__" || key === "constructor" || key === "prototype") return null;
+	if (
+		!key ||
+		key !== key.trim() ||
+		/\s/u.test(key) ||
+		key === "__proto__" ||
+		key === "constructor" ||
+		key === "prototype"
+	)
+		return null;
 	return key;
 }
 

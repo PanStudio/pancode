@@ -316,7 +316,8 @@ export function configurePancodeApplyRefusal(context: {
  * all three.
  */
 export function liveRouteNeedsApproval(scope: "session" | "thread", path: string): boolean {
-	return scope === "thread" || ["routes.main", "routes.side", "routes.judge", "routes.use"].includes(path);
+	const key = path.startsWith("routes.") ? path.slice("routes.".length).trim() : null;
+	return scope === "thread" || (key !== null && ["main", "side", "judge", "use"].includes(key));
 }
 
 /** The `{ path, value }` requests a live route call names directly: `path` and `value`, or `changes`. */
