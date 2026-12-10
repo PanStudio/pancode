@@ -20,7 +20,14 @@ import { listStateDirectorySync, readStateFileSync, statStatePathSync } from "..
 import type { RouteHistoryEntry, RouteHistoryFold, SettledRunFacts } from "../telemetry/index.js";
 import { createRouteHistoryFold } from "../telemetry/index.js";
 import { type GateDecisionArtifact, gateDecisionsDirectory, verifyGateDecisionArtifact } from "./gate-decisions.js";
-import type { RouteQualityRun } from "./route-quality.js";
+import type { RouteObservation } from "./route-policy.js";
+import { type RouteQualityLabel, type RouteQualityRun, reduceRouteQuality } from "./route-quality.js";
+
+/** One settled run entry folded from the new route resolution record. */
+export type RouteResolutionHistoryEntry = ReturnType<RouteHistoryFold["read"]>["resolutions"][number];
+
+/** History lookup key: role id, connection, model, thinking level, host. */
+export type RouteSampleKey = RouteResolutionHistoryEntry["key"];
 
 /** A run sealed under a verified seal, as route quality reads it. */
 export interface DurableRunSource extends RouteQualityRun {
@@ -28,7 +35,9 @@ export interface DurableRunSource extends RouteQualityRun {
 }
 
 export interface DurableQualitySources {
-	/** This host's route history, verified or not; an unverified entry is an integrity failure. */
+	/** Settled runs carrying the new route resolution record, keyed by `(role, connection, model, thinkingLevel, host)`. */
+	resolutions: ReadonlyArray<RouteResolutionHistoryEntry>;
+	/** Legacy history list; always empty until Phase B removes old route-observer callers. */
 	history: ReadonlyArray<RouteHistoryEntry>;
 	/** Verified runs only, by digest. */
 	runs: ReadonlyArray<DurableRunSource>;
@@ -43,6 +52,10 @@ export interface DurableQualitySourceCache {
 	warm(stopped: () => boolean): Promise<void>;
 	/** The verified source for a settled run, the same object across reads while the run is unchanged. */
 	sourceOf(run: SettledRunFacts): DurableRunSource | null;
+	/** Snapshot-consistent quality-labeled observations for measured ordering and plan-card forecasts. */
+	samplesFor(key: RouteSampleKey, sources?: DurableQualitySources): ReadonlyArray<RouteObservation>;
+	/** Reduced quality label for one settled resolution entry under the current gate snapshot. */
+	qualityOf(entry: RouteResolutionHistoryEntry, sources?: DurableQualitySources): RouteQualityLabel;
 }
 
 interface CreateDurableQualitySourceCacheOptions {
@@ -90,6 +103,34 @@ interface GateEntry {
 	artifact: GateDecisionArtifact | null;
 }
 
+function matchesSampleKey(entry: RouteSampleKey, target: RouteSampleKey): boolean {
+	return (
+		entry.role === target.role &&
+		entry.connection === target.connection &&
+		entry.model === target.model &&
+		entry.thinkingLevel === target.thinkingLevel &&
+		entry.host === target.host
+	);
+}
+
+/** Estimator projection of one settled route resolution entry. */
+function routeObservationFromResolution(
+	entry: RouteResolutionHistoryEntry,
+	qualityLabel: RouteQualityLabel,
+): RouteObservation {
+	const completed = entry.sealVerified && entry.reliability === "success" && qualityLabel !== "fail";
+	const cost = entry.pricedCostUsd;
+	return {
+		qualityLabel,
+		reliability: entry.reliability,
+		firstPass: entry.firstPass,
+		completedCostUsd: completed && (cost.kind === "measured" || cost.kind === "estimated") ? cost.value : null,
+		completedEndToEndMs: completed ? entry.phaseTiming.totalEndToEndMs : null,
+		cacheRead: entry.cacheRead,
+		queueWaitMs: completed ? entry.phaseTiming.queueWaitMs : null,
+	};
+}
+
 export function createDurableQualitySourceCache(
 	options: CreateDurableQualitySourceCacheOptions,
 ): DurableQualitySourceCache {
@@ -97,9 +138,32 @@ export function createDurableQualitySourceCache(
 	const gatesDir = gateDecisionsDirectory(options.stateDir);
 	const sources = new WeakMap<SettledRunFacts, DurableRunSource>();
 	const gates = new Map<string, GateEntry>();
+	const serials = new WeakMap<object, number>();
+	let nextSerial = 0;
+	const serialOf = (value: object): number => {
+		let serial = serials.get(value);
+		if (serial === undefined) {
+			nextSerial += 1;
+			serial = nextSerial;
+			serials.set(value, serial);
+		}
+		return serial;
+	};
+	const gateKeyOf = (snapshot: DurableQualitySources): string => {
+		const runsById = new Map(snapshot.runs.map((run) => [run.runId, run]));
+		const parts: number[] = [];
+		for (const artifact of snapshot.gates) {
+			parts.push(serialOf(artifact));
+			const decider = artifact.decider ? runsById.get(artifact.decider.runId) : undefined;
+			if (decider !== undefined) parts.push(serialOf(decider));
+		}
+		return parts.join(",");
+	};
+	const reduced = new WeakMap<RouteResolutionHistoryEntry, { gateKey: string; label: RouteQualityLabel }>();
 	let historyVersion = -1;
 	let version = 0;
 	let last: DurableQualitySources | null = null;
+	let lastGateKey = "";
 
 	const sourceOf = (run: SettledRunFacts): DurableRunSource | null => {
 		if (!run.sealVerified) return null;
@@ -156,22 +220,47 @@ export function createDurableQualitySourceCache(
 		return { artifacts, changed };
 	};
 
+	const read = (): DurableQualitySources => {
+		const history = fold.read();
+		const gateRead = readGates();
+		if (last !== null && history.version === historyVersion && !gateRead.changed) return last;
+		historyVersion = history.version;
+		version += 1;
+		const runs: DurableRunSource[] = [];
+		for (const run of history.runs) {
+			const source = sourceOf(run);
+			if (source !== null) runs.push(source);
+		}
+		last = { resolutions: history.resolutions, history: history.entries, runs, gates: gateRead.artifacts, version };
+		lastGateKey = gateKeyOf(last);
+		return last;
+	};
+
+	const qualityOf = (entry: RouteResolutionHistoryEntry, snapshot?: DurableQualitySources): RouteQualityLabel => {
+		const current = snapshot ?? read();
+		const subject = sourceOf(entry);
+		if (subject === null) return "unmeasured";
+		const gateKey = current === last ? lastGateKey : gateKeyOf(current);
+		const previous = reduced.get(entry);
+		if (previous !== undefined && previous.gateKey === gateKey) return previous.label;
+		const label = reduceRouteQuality({ subject, runs: current.runs, gateArtifacts: current.gates }).label;
+		reduced.set(entry, { gateKey, label });
+		return label;
+	};
+
 	return {
 		sourceOf,
 		warm: async (stopped) => await fold.warm?.(stopped),
-		read() {
-			const history = fold.read();
-			const gateRead = readGates();
-			if (last !== null && history.version === historyVersion && !gateRead.changed) return last;
-			historyVersion = history.version;
-			version += 1;
-			const runs: DurableRunSource[] = [];
-			for (const run of history.runs) {
-				const source = sourceOf(run);
-				if (source !== null) runs.push(source);
+		read,
+		qualityOf,
+		samplesFor(key, snapshot) {
+			const current = snapshot ?? read();
+			const observations: RouteObservation[] = [];
+			for (const entry of current.resolutions) {
+				if (!matchesSampleKey(entry.key, key)) continue;
+				observations.push(routeObservationFromResolution(entry, qualityOf(entry, current)));
 			}
-			last = { history: history.entries, runs, gates: gateRead.artifacts, version };
-			return last;
+			return observations;
 		},
 	};
 }

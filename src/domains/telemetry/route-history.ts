@@ -54,7 +54,35 @@ export function routeSettledLabel(
 
 export type RouteReliabilityOutcome = "success" | "failure" | "neutral";
 
-/** The executed route identity a history entry is keyed and drift-checked by. */
+/** History key for measured route ordering: role id, connection, model, thinking level, host. */
+export interface RouteHistoryKey {
+	role: string;
+	connection: string;
+	model: string | null;
+	thinkingLevel: string | null;
+	host: string;
+}
+
+/** The settled route resolution summary Phase B writes on `run.settled.routeResolution`. */
+export interface SettledRouteResolution {
+	role: string;
+	target: {
+		connection: string;
+		model: string | null;
+		thinkingLevel: string | null;
+		host: string;
+	};
+	origin: {
+		scope: string;
+		key: string;
+		set?: string;
+	} | null;
+	position: number;
+	order: "listed" | "measured";
+	reasons: ReadonlyArray<string>;
+}
+
+/** Retained until Phase B deletes route-observer's legacy path. */
 export type RouteHistoryIdentity = NonNullable<RunSettled["routeDecision"]>["executed"];
 
 /** One settled run on this host, as the route quality reduction reads it. */
@@ -67,11 +95,11 @@ export interface SettledRunFacts {
 	facts: SettledRunRecord["settled"];
 }
 
-/** One settled run that executed under a route decision, as route policy and readiness read it. */
-export interface RouteHistoryEntry extends SettledRunFacts {
+/** One settled run that executed under a route resolution, keyed by `(role, connection, model, thinkingLevel, host)`. */
+export interface RouteResolutionHistoryEntry extends SettledRunFacts {
 	settledAt: string;
-	route: RouteHistoryIdentity;
-	decision: { decisionHash: string; mode: "fixed" | "shadow" | "active"; durationMs: number; constraintsValid: boolean };
+	key: RouteHistoryKey;
+	resolution: SettledRouteResolution;
 	settled: string;
 	/** A canceled, policy-denied or permission-stopped run is neutral: it says nothing about the route. */
 	reliability: RouteReliabilityOutcome;
@@ -87,6 +115,60 @@ export interface RouteHistoryEntry extends SettledRunFacts {
 	 * a measured one; absent otherwise, so the economics fold falls back to its estimate and never mixes the two.
 	 */
 	reportedNanoAiu?: Fact<number>;
+}
+
+/** Retained until Phase B removes old route-observer callers; old `routeDecision` records are never read. */
+export interface RouteHistoryEntry extends SettledRunFacts {
+	settledAt: string;
+	route: RouteHistoryIdentity;
+	decision: { decisionHash: string; mode: "fixed" | "shadow" | "active"; durationMs: number; constraintsValid: boolean };
+	settled: string;
+	reliability: RouteReliabilityOutcome;
+	firstPass: boolean;
+	pricedCostUsd: Fact<number>;
+	cacheRead: boolean | null;
+	phaseTiming: RunSettled["phaseTiming"];
+	reportedNanoAiu?: Fact<number>;
+}
+
+function readSettledRouteResolution(facts: unknown): SettledRouteResolution | null {
+	if (!isRecord(facts)) return null;
+	const raw = facts.routeResolution;
+	if (!isRecord(raw) || typeof raw.role !== "string" || !isRecord(raw.target)) return null;
+	const target = raw.target;
+	if (
+		typeof target.connection !== "string" ||
+		(target.model !== null && typeof target.model !== "string") ||
+		(target.thinkingLevel !== null && typeof target.thinkingLevel !== "string") ||
+		typeof target.host !== "string"
+	)
+		return null;
+	let origin: SettledRouteResolution["origin"] = null;
+	if (raw.origin !== null) {
+		if (!isRecord(raw.origin) || typeof raw.origin.scope !== "string" || typeof raw.origin.key !== "string") return null;
+		if (raw.origin.set !== undefined && typeof raw.origin.set !== "string") return null;
+		origin = {
+			scope: raw.origin.scope,
+			key: raw.origin.key,
+			...(raw.origin.set !== undefined ? { set: raw.origin.set } : {}),
+		};
+	}
+	if (typeof raw.position !== "number" || !Number.isInteger(raw.position) || raw.position < 0) return null;
+	if (raw.order !== "listed" && raw.order !== "measured") return null;
+	if (!Array.isArray(raw.reasons) || !raw.reasons.every((item) => typeof item === "string")) return null;
+	return {
+		role: raw.role,
+		target: {
+			connection: target.connection,
+			model: target.model,
+			thinkingLevel: target.thinkingLevel,
+			host: target.host,
+		},
+		origin,
+		position: raw.position,
+		order: raw.order,
+		reasons: raw.reasons,
+	};
 }
 
 function reliabilityOf(settled: SettledRunRecord["settled"]): RouteReliabilityOutcome {
@@ -116,7 +198,7 @@ function settledRunFacts(record: SettledRunRecord): SettledRunFacts {
 
 /** The run's reported seat debit, read only from the records its verified seal vouches for. */
 function reportedSeatDebit(run: SettledRunFacts, sealed: readonly TelemetryRecord[] | null): Fact<number> | undefined {
-	if (!run.sealVerified || sealed === null || run.facts.routeDecision === null) return undefined;
+	if (!run.sealVerified || sealed === null || readSettledRouteResolution(run.facts) === null) return undefined;
 	const calls = sealed.flatMap((record) => (record.k === "call.settled" ? [record.data] : []));
 	let total = 0;
 	for (const call of calls) {
@@ -129,21 +211,23 @@ function reportedSeatDebit(run: SettledRunFacts, sealed: readonly TelemetryRecor
 		: undefined;
 }
 
-function routeEntryOf(run: SettledRunFacts, reportedNanoAiu?: Fact<number>): RouteHistoryEntry | null {
+/** Read only the new `routeResolution` settled record; old `routeDecision` entries are ignored (no legacy reader). */
+function resolutionEntryOf(run: SettledRunFacts, reportedNanoAiu?: Fact<number>): RouteResolutionHistoryEntry | null {
 	const settled = run.facts;
-	const decision = settled.routeDecision;
-	if (decision === null) return null;
+	const resolution = readSettledRouteResolution(settled);
+	if (resolution === null) return null;
 	const cacheRead = settled.usage.cacheRead;
 	return {
 		...run,
 		settledAt: settled.endedAt,
-		route: decision.executed,
-		decision: {
-			decisionHash: decision.decisionHash,
-			mode: decision.mode,
-			durationMs: decision.durationMs,
-			constraintsValid: decision.constraintsValid,
+		key: {
+			role: resolution.role,
+			connection: resolution.target.connection,
+			model: resolution.target.model,
+			thinkingLevel: resolution.target.thinkingLevel,
+			host: resolution.target.host,
 		},
+		resolution,
 		settled: routeSettledLabel(settled),
 		reliability: reliabilityOf(settled),
 		firstPass: settled.outcome === "succeeded" && settled.attempt === 0,
@@ -155,8 +239,11 @@ function routeEntryOf(run: SettledRunFacts, reportedNanoAiu?: Fact<number>): Rou
 }
 
 export interface RouteHistoryRead {
+	/** Settled runs carrying the new route resolution summary, sorted chronologically. */
+	resolutions: ReadonlyArray<RouteResolutionHistoryEntry>;
+	/** Always empty until Phase B removes legacy route-observer readers; old `routeDecision` records are never read. */
 	entries: ReadonlyArray<RouteHistoryEntry>;
-	/** Every settled run, route entries included: a gate may cite a run that settled under no route decision. */
+	/** Every settled run, route entries included: a gate may cite a run that settled under no route resolution. */
 	runs: ReadonlyArray<SettledRunFacts>;
 	/** Changes whenever any entry was added, re-read or removed since the last read. */
 	version: number;
@@ -177,7 +264,7 @@ const HISTORY_MAX_RUNS = 2_000;
 const HISTORY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const FOLD_CACHE_FILE = "route-history.json";
-const FOLD_CACHE_FORMAT = 1;
+const FOLD_CACHE_FORMAT = 2;
 /**
  * A write after a dispatch's read waits this long, so that dispatch admits its runs first; a warm, which runs while
  * nothing is admitted, writes at once. A process that exits sooner leaves its newly folded runs to the next process.
@@ -277,7 +364,7 @@ function scopeIdentity(directory: string): string | null {
 	}
 }
 
-function sortEntries(left: RouteHistoryEntry, right: RouteHistoryEntry): number {
+function sortEntries(left: RouteResolutionHistoryEntry, right: RouteResolutionHistoryEntry): number {
 	return left.settledAt.localeCompare(right.settledAt) || left.digest.localeCompare(right.digest);
 }
 
@@ -287,7 +374,7 @@ interface FoldedScope {
 	sealed: { paths: string[]; key: string } | null;
 	run: SettledRunFacts | null;
 	reported?: Fact<number>;
-	entry: RouteHistoryEntry | null;
+	entry: RouteResolutionHistoryEntry | null;
 }
 
 /** Write the sealed runs this fold holds for the next process; racing writers each leave a whole, valid file. */
@@ -384,9 +471,9 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 		if (stored === undefined || !withinStateRoot(options.stateDir, directory)) return undefined;
 		const paths = stored.paths.map((path) => join(directory, path));
 		if (stored.key !== sealedKeyOf(directory, stats, paths)) return undefined;
-		let entry: RouteHistoryEntry | null;
+		let entry: RouteResolutionHistoryEntry | null;
 		try {
-			entry = stored.run === null ? null : routeEntryOf(stored.run, stored.reported);
+			entry = stored.run === null ? null : resolutionEntryOf(stored.run, stored.reported);
 		} catch {
 			// Facts the shape check let through but the fold cannot read: the run is folded from its journal instead.
 			return undefined;
@@ -446,7 +533,7 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 			sealed,
 			run,
 			...(reported !== undefined ? { reported } : {}),
-			entry: run === null ? null : routeEntryOf(run, reported),
+			entry: run === null ? null : resolutionEntryOf(run, reported),
 		};
 		cache.set(runId, folded);
 		if (sealed !== null) unpersisted = true;
@@ -497,14 +584,14 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 		read() {
 			let changed = false;
 			const seen = new Set<string>();
-			const entries: RouteHistoryEntry[] = [];
+			const resolutions: RouteResolutionHistoryEntry[] = [];
 			const runs: SettledRunFacts[] = [];
 			for (const { runId, directory, stats } of boundedScopes()) {
 				const hit = sealedHit(runId, directory, stats);
 				if (hit !== undefined) {
 					seen.add(runId);
 					if (hit.run !== null) runs.push(hit.run);
-					if (hit.entry !== null) entries.push(hit.entry);
+					if (hit.entry !== null) resolutions.push(hit.entry);
 					continue;
 				}
 				// A run scope that is symlinked or leaves the state root is not this host's route history (#434).
@@ -514,13 +601,13 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 				const cached = cache.get(runId);
 				if (cached !== undefined && cached.identity === identity) {
 					if (cached.run !== null) runs.push(cached.run);
-					if (cached.entry !== null) entries.push(cached.entry);
+					if (cached.entry !== null) resolutions.push(cached.entry);
 					continue;
 				}
 				changed = true;
 				const { run, entry } = foldRun(runId, identity);
 				if (run !== null) runs.push(run);
-				if (entry !== null) entries.push(entry);
+				if (entry !== null) resolutions.push(entry);
 			}
 			// Every listed run took what the file held for it, so the file is not read again in this process.
 			persisted = new Map();
@@ -534,7 +621,7 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 			persist(FOLD_CACHE_WRITE_DELAY_MS);
 			if (last !== null && !changed) return last;
 			version += 1;
-			last = { entries: entries.sort(sortEntries), runs, version };
+			last = { resolutions: resolutions.sort(sortEntries), entries: [], runs, version };
 			return last;
 		},
 	};
