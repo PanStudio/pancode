@@ -15,11 +15,8 @@ import {
 	forgetMemory,
 	isMemoryRecordExpired,
 	isRecordForgottenInJournal,
-	MEMORY_DECISIONS_VERSION,
 	type MemoryJournalFold,
-	newDecisionId,
 	readJournalFold,
-	readJournalFoldUncached,
 	tombstoneRefusalMessage,
 } from "./forget.js";
 import {
@@ -317,30 +314,26 @@ export function repairMemoryStore(dataDir: string): MemoryStoreRepair | null {
 	return withStateFileLockSync(memoryStorePath(dataDir), () => {
 		const plan = planMemoryStoreRepair(dataDir);
 		if (plan === null) return null;
-		writeMemoryRecordsUnlocked(dataDir, plan.records, new Set(plan.records.map((record) => record.id)));
+		const { kept, evicted } = evictForRoom(plan.records, new Set(plan.records.map((record) => record.id)));
+		journalEvictionsUnlocked(dataDir, evicted, new Date().toISOString());
+		writeMemoryFileUnlocked(dataDir, kept);
 		return plan.repair;
 	});
 }
 
-function writeMemoryRecordsUnlocked(
-	dataDir: string,
-	records: ReadonlyArray<MemoryRecord>,
-	storedIds: ReadonlySet<string>,
-): string {
-	const { kept, evicted } = evictForRoom(records, storedIds);
-	if (evicted.length > 0) {
-		appendMemoryDecisionUnlocked(dataDir, {
-			v: MEMORY_DECISIONS_VERSION,
-			id: newDecisionId(),
-			at: new Date().toISOString(),
-			by: { actor: "policy", sessionId: null, surface: "store" },
-			op: "evict",
-			items: evicted.map((record) => decisionItemForRecord(record, false)),
-			reason: `memory store cap (${MEMORY_STORE_MAX_RECORDS}) reached`,
-		});
-	}
-	const sorted = sortMemoryRecords(kept);
-	const store: MemoryStoreFile = { version: MEMORY_VERSION, records: sorted };
+function journalEvictionsUnlocked(dataDir: string, evicted: ReadonlyArray<MemoryRecord>, at: string): void {
+	if (evicted.length === 0) return;
+	appendMemoryDecisionUnlocked(dataDir, {
+		at,
+		by: { actor: "policy", sessionId: null, surface: "store" },
+		op: "evict",
+		items: evicted.map((record) => decisionItemForRecord(record, false)),
+		reason: `memory store cap (${MEMORY_STORE_MAX_RECORDS}) reached`,
+	});
+}
+
+function writeMemoryFileUnlocked(dataDir: string, records: ReadonlyArray<MemoryRecord>): string {
+	const store: MemoryStoreFile = { version: MEMORY_VERSION, records: sortMemoryRecords(records) };
 	const path = memoryStorePath(dataDir);
 	safeResourceWrite(path, `${JSON.stringify(store, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
 	snapshotCache.delete(resolve(path));
@@ -378,7 +371,7 @@ function evictForRoom(
 }
 
 /** The newest thing the store saw of a record: a verdict, a delivery, or its creation. */
-function lastObservedAt(record: MemoryRecord): string {
+export function lastObservedAt(record: MemoryRecord): string {
 	let latest = record.lastDeliveredAt ?? record.createdAt;
 	for (const item of record.observations ?? []) if (item.at > latest) latest = item.at;
 	return latest;
@@ -395,6 +388,10 @@ export interface MemoryMutationContext {
 	readonly fold: MemoryJournalFold;
 }
 
+export type MemoryMutationResult<T> =
+	| { records: ReadonlyArray<MemoryRecord>; beforeWrite?: () => void; result: T }
+	| { result: T };
+
 /**
  * The one way to change the store. Several sessions and `pancode memory`
  * share `records.json`, so the read, the edit and the write happen under one
@@ -405,10 +402,7 @@ export interface MemoryMutationContext {
  */
 export async function mutateMemoryRecords<T>(
 	dataDir: string,
-	mutate: (
-		records: MemoryRecord[],
-		context: MemoryMutationContext,
-	) => { records: ReadonlyArray<MemoryRecord>; beforeWrite?: () => void; result: T } | { result: T },
+	mutate: (records: MemoryRecord[], context: MemoryMutationContext) => MemoryMutationResult<T>,
 	options: MemoryMutationOptions = {},
 ): Promise<T> {
 	return withStateFileLock(
@@ -417,18 +411,19 @@ export async function mutateMemoryRecords<T>(
 			options.signal?.throwIfAborted();
 			if (options.isCurrent?.() === false) throw new Error("memory write lost content authority");
 			const parsed = readParsedStoreRawSync(dataDir);
-			const fold = readJournalFoldUncached(dataDir);
+			const fold = readJournalFold(dataDir, true);
 			const live = parsed.records.filter((record) => !isRecordForgottenInJournal(fold, record));
 			const outcome = mutate(live, { fold });
 			options.signal?.throwIfAborted();
 			if (options.isCurrent?.() === false) throw new Error("memory write lost content authority");
 			if ("records" in outcome) {
+				// Plan eviction before appending any decision line so a cap refusal never writes a phantom journal entry.
+				const { kept, evicted } = evictForRoom(outcome.records, new Set(live.map((record) => record.id)));
 				outcome.beforeWrite?.();
+				const now = new Date().toISOString();
 				if (parsed.invalid.length > 0) {
 					appendMemoryDecisionUnlocked(dataDir, {
-						v: MEMORY_DECISIONS_VERSION,
-						id: newDecisionId(),
-						at: new Date().toISOString(),
+						at: now,
 						by: { actor: "policy", sessionId: null, surface: "store" },
 						op: "invalid",
 						items: parsed.invalid.map((item, index) => ({
@@ -444,7 +439,8 @@ export async function mutateMemoryRecords<T>(
 						reason: `dropped ${parsed.invalid.length} invalid record(s) during store write`,
 					});
 				}
-				writeMemoryRecordsUnlocked(dataDir, outcome.records, new Set(live.map((record) => record.id)));
+				journalEvictionsUnlocked(dataDir, evicted, now);
+				writeMemoryFileUnlocked(dataDir, kept);
 			}
 			return outcome.result;
 		},

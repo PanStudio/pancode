@@ -24,15 +24,14 @@ import {
 	simpleInvocation,
 	sourceEvidenceRef,
 } from "./command-evidence.js";
+import { findBlockingTombstone, tombstoneRefusalMessage } from "./forget.js";
 import {
-	appendMemoryDecisionUnlocked,
-	findBlockingTombstone,
-	forgetKey,
-	MEMORY_DECISIONS_VERSION,
-	newDecisionId,
-	tombstoneRefusalMessage,
-} from "./forget.js";
-import { applyMemoryGate, observeMemoryRecord, operatorDecided, reviseMemoryLesson } from "./guardian-gate.js";
+	applyMemoryGate,
+	journalGateVerdicts,
+	observeMemoryRecord,
+	operatorDecided,
+	reviseMemoryLesson,
+} from "./guardian-gate.js";
 import { canonicalMemoryRepositoryIdentity, checkoutPosition, cloneMemoryRecord } from "./operations.js";
 import { memoryClaimKey, memoryRecordFromPromotion } from "./promotion.js";
 import type { MemoryMutationOptions } from "./store.js";
@@ -170,33 +169,7 @@ export async function proposeInjectedTaskMemory(
 				result.records.push(record);
 				result.recordByEntry.set(item.entry.id, record);
 			}
-			const beforeWrite =
-				gateApproved.length > 0 || gateDemoted.length > 0
-					? () => {
-							if (gateApproved.length > 0) {
-								appendMemoryDecisionUnlocked(dataDir, {
-									v: MEMORY_DECISIONS_VERSION,
-									id: newDecisionId(),
-									at,
-									by: { actor: "policy", sessionId, surface: "guardian-gate" },
-									op: "approve",
-									items: gateApproved.map((record) => ({ id: record.id, key: forgetKey(record) })),
-									reason: "guardian gate approved after independent demonstrations",
-								});
-							}
-							if (gateDemoted.length > 0) {
-								appendMemoryDecisionUnlocked(dataDir, {
-									v: MEMORY_DECISIONS_VERSION,
-									id: newDecisionId(),
-									at,
-									by: { actor: "policy", sessionId, surface: "guardian-gate" },
-									op: "demote",
-									items: gateDemoted.map((record) => ({ id: record.id, key: forgetKey(record) })),
-									reason: "contradicted after guardian approval",
-								});
-							}
-						}
-					: undefined;
+			const beforeWrite = journalGateVerdicts(dataDir, gateApproved, gateDemoted, at, sessionId);
 			return changed ? { records: updated, ...(beforeWrite !== undefined ? { beforeWrite } : {}), result } : { result };
 		},
 		input.writeOptions,

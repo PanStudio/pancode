@@ -2582,24 +2582,47 @@ describe("memory history pacing", () => {
 
 describe("memory forget primitive (M1)", () => {
 	const dirs: string[] = [];
-	const scratch = (): string => {
-		const dir = mkdtempSync(join(tmpdir(), "pancode-memory-forget-"));
-		dirs.push(dir);
-		return dir;
+	const setup = () => {
+		const mk = () => {
+			const dir = mkdtempSync(join(tmpdir(), "pancode-memory-forget-"));
+			dirs.push(dir);
+			return dir;
+		};
+		return { dataDir: mk(), repo: realpathSync(mk()) };
 	};
 	const opBy = (surface = "cli", sessionId: string | null = "s-op"): MemoryDecisionBy => ({
 		actor: "operator",
 		sessionId,
 		surface,
 	});
+	const remember = (
+		dataDir: string,
+		repo: string,
+		text: string,
+		extra: Partial<Parameters<typeof rememberOperatorStatement>[1]> = {},
+	) =>
+		rememberOperatorStatement(dataDir, { text, kind: "rule", scope: "project", cwd: repo, sessionId: "s1", ...extra });
+	const note = (id: string, overrides: Partial<MemoryRecord>): MemoryRecord => ({
+		id,
+		scope: "repo",
+		key: id,
+		lesson: id,
+		evidenceRefs: ["session:s1"],
+		appliesWhen: [],
+		avoidWhen: [],
+		confidence: 0.6,
+		createdAt: "2026-12-01T00:00:00.000Z",
+		approved: false,
+		...overrides,
+	});
+	const idsOf = async (dataDir: string) => (await loadMemoryRecords(dataDir)).map((r) => r.id);
 
 	afterEach(() => {
 		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 	});
 
 	it("1. drop removes record, journals before image, blocks claim and text recapture, and operator restatement lifts it", async () => {
-		const dataDir = scratch();
-		const repo = realpathSync(scratch());
+		const { dataDir, repo } = setup();
 		writeFileSync(join(repo, "tool.mjs"), "process.exit(0);\n");
 		const cmd = "node tool.mjs --check";
 		const seg = commandSegment(cmd, repo);
@@ -2618,27 +2641,24 @@ describe("memory forget primitive (M1)", () => {
 			now: new Date("2026-12-01T00:00:00.000Z"),
 		});
 		ok(initial.record);
-		const droppedId = initial.record.id;
 		const key = forgetKey(initial.record);
 
 		const dropped = await forgetMemory(dataDir, {
-			ids: [droppedId],
+			ids: [initial.record.id],
 			mode: "drop",
-			by: opBy("cli", "s-op"),
+			by: opBy(),
 			reason: "no longer valid",
 			now: new Date("2026-12-02T00:00:00.000Z"),
 		});
 		ok(dropped.decisionId);
-		deepStrictEqual(dropped.dropped, [droppedId]);
-		strictEqual((await loadMemoryRecords(dataDir)).length, 0);
+		deepStrictEqual(dropped.dropped, [initial.record.id]);
+		deepStrictEqual(await idsOf(dataDir), []);
 		ok(forgottenAt(dataDir, key) !== null);
-
 		const decisions = readMemoryDecisions(dataDir);
 		strictEqual(decisions.length, 1);
 		strictEqual(decisions[0]?.op, "drop");
 		deepStrictEqual(decisions[0]?.items[0]?.before, initial.record);
 
-		// Automatic recapture of the same claim key (different wording) is refused.
 		const byClaim = await recordClaimSession(dataDir, {
 			sessionId: "s2",
 			cwd: repo,
@@ -2651,7 +2671,6 @@ describe("memory forget primitive (M1)", () => {
 		strictEqual(byClaim.created, false);
 		match(byClaim.refused ?? "", /the operator asked PanCode to forget this on 2026-12-02; not stored/u);
 
-		// Agent note with the same normalized text (no claim) is also refused.
 		await rejects(
 			writeAgentNote(dataDir, {
 				sessionId: "s3",
@@ -2662,35 +2681,23 @@ describe("memory forget primitive (M1)", () => {
 			}),
 			/the operator asked PanCode to forget this on 2026-12-02; not stored/u,
 		);
-		strictEqual((await loadMemoryRecords(dataDir)).length, 0);
+		deepStrictEqual(await idsOf(dataDir), []);
 
-		// Operator restating the same text lifts the tombstone and is accepted.
-		const restated = await rememberOperatorStatement(dataDir, {
-			text: lesson,
-			kind: "rule",
-			scope: "project",
-			cwd: repo,
+		const restated = await remember(dataDir, repo, lesson, {
 			sessionId: "s4",
 			now: new Date("2026-12-04T00:00:00.000Z"),
 		});
 		strictEqual(restated.record.approved, true);
-		strictEqual((await loadMemoryRecords(dataDir)).length, 1);
+		strictEqual((await idsOf(dataDir)).length, 1);
 		strictEqual(forgottenAt(dataDir, key), null);
 		strictEqual(readMemoryDecisions(dataDir).at(-1)?.op, "lift");
 	});
 
 	it("2. undo restores from journal with no in-memory capture; undo after purge is refused with a reason", async () => {
-		const dataDir = scratch();
-		const repo = realpathSync(scratch());
-		const stored = await rememberOperatorStatement(dataDir, {
-			text: "Use pnpm with --config.verify-deps-before-run=false in worktrees",
-			kind: "rule",
-			scope: "project",
-			cwd: repo,
-			sessionId: "s1",
+		const { dataDir, repo } = setup();
+		const stored = await remember(dataDir, repo, "Use pnpm with --config.verify-deps-before-run=false in worktrees", {
 			now: new Date("2026-12-01T00:00:00.000Z"),
 		});
-
 		const drop = await forgetMemory(dataDir, {
 			ids: [stored.record.id],
 			mode: "drop",
@@ -2699,9 +2706,8 @@ describe("memory forget primitive (M1)", () => {
 			now: new Date("2026-12-02T00:00:00.000Z"),
 		});
 		ok(drop.decisionId);
-		strictEqual((await loadMemoryRecords(dataDir)).length, 0);
+		deepStrictEqual(await idsOf(dataDir), []);
 
-		// Fresh undo call with only dataDir + decisionId restores the exact record.
 		const restored = await undoForget(dataDir, drop.decisionId, opBy("cli", null), {
 			now: new Date("2026-12-03T00:00:00.000Z"),
 		});
@@ -2709,7 +2715,6 @@ describe("memory forget primitive (M1)", () => {
 		deepStrictEqual(restored.restored, [stored.record.id]);
 		deepStrictEqual(await loadMemoryRecords(dataDir), [stored.record]);
 
-		// Purged forget writes no before image and permanently refuses undo.
 		const purged = await forgetMemory(dataDir, {
 			ids: [stored.record.id],
 			mode: "drop",
@@ -2729,73 +2734,53 @@ describe("memory forget primitive (M1)", () => {
 		strictEqual(refused.decisionId, null);
 		deepStrictEqual(refused.restored, []);
 		match(refused.refused[0]?.why ?? "", /purged/u);
-		strictEqual((await loadMemoryRecords(dataDir)).length, 0);
+		deepStrictEqual(await idsOf(dataDir), []);
 	});
 
 	it("3. distill with expect revisions writes nothing on mismatch, else replaces sources with distilledFrom and union of evidence refs in one write", async () => {
-		const dataDir = scratch();
-		const repo = realpathSync(scratch());
+		const { dataDir, repo } = setup();
 		const repository = canonicalMemoryRepositoryIdentity(repo);
 		ok(repository);
 		const cmdRef = commandEvidenceRef("pnpm test");
 		const srcRef = sourceEvidenceRef("src/index.ts", "export const main = 1;");
-		const a: MemoryRecord = {
-			id: "mem-1111111111111111",
-			scope: "repo",
-			key: "note-a",
+		const appliesWhen = [`repository:canonical-path:${repository.key}`];
+		const a = note("mem-1111111111111111", {
 			lesson: "Run `pnpm test` for unit verification.",
 			evidenceRefs: ["session:s1", cmdRef],
-			appliesWhen: [`repository:canonical-path:${repository.key}`],
-			avoidWhen: [],
-			confidence: 0.6,
-			createdAt: "2026-12-01T00:00:00.000Z",
-			approved: false,
+			appliesWhen,
 			repository,
 			provenance: { sourceKind: "evidence", evidenceId: "session:s1", sourceSessionId: "s1" },
-		};
-		const b: MemoryRecord = {
-			id: "mem-2222222222222222",
-			scope: "repo",
-			key: "note-b",
+		});
+		const b = note("mem-2222222222222222", {
 			lesson: "Entry point lives in `src/index.ts`.",
 			evidenceRefs: ["session:s2", srcRef],
-			appliesWhen: [`repository:canonical-path:${repository.key}`],
-			avoidWhen: [],
-			confidence: 0.6,
+			appliesWhen,
 			createdAt: "2026-12-01T01:00:00.000Z",
-			approved: false,
 			repository,
 			provenance: { sourceKind: "evidence", evidenceId: "session:s2", sourceSessionId: "s2" },
-		};
+		});
 		await insertMemoryRecordIfAbsent(dataDir, a);
 		await insertMemoryRecordIfAbsent(dataDir, b);
-		const revA = memoryRevision(a);
-		const revB = memoryRevision(b);
-
-		// Mismatched revision writes nothing to store or journal.
-		const stale = await forgetMemory(dataDir, {
+		const [revA, revB] = [memoryRevision(a), memoryRevision(b)];
+		const base = {
 			ids: [a.id, b.id],
-			mode: "consolidate",
+			mode: "consolidate" as const,
 			by: opBy("cli", "s-distill"),
 			reason: "distill test notes",
-			expect: { [a.id]: revA, [b.id]: "0000000000000000" },
 			into: { lesson: "Run `pnpm test` against `src/index.ts`." },
-		});
+		};
+
+		const stale = await forgetMemory(dataDir, { ...base, expect: { [a.id]: revA, [b.id]: "0000000000000000" } });
 		strictEqual(stale.decisionId, null);
 		deepStrictEqual(stale.dropped, []);
 		strictEqual(stale.created, undefined);
 		strictEqual(stale.refused[0]?.id, b.id);
-		strictEqual((await loadMemoryRecords(dataDir)).length, 2);
+		strictEqual((await idsOf(dataDir)).length, 2);
 		strictEqual(readMemoryDecisions(dataDir).length, 0);
 
-		// Matching revisions drop sources and write one approved distilled record with union of refs.
 		const okResult = await forgetMemory(dataDir, {
-			ids: [a.id, b.id],
-			mode: "consolidate",
-			by: opBy("cli", "s-distill"),
-			reason: "distill test notes",
+			...base,
 			expect: { [a.id]: revA, [b.id]: revB },
-			into: { lesson: "Run `pnpm test` against `src/index.ts`." },
 			now: new Date("2026-12-05T00:00:00.000Z"),
 		});
 		ok(okResult.decisionId);
@@ -2805,19 +2790,14 @@ describe("memory forget primitive (M1)", () => {
 		strictEqual(okResult.created.provenance?.sourceKind, "distilled");
 		strictEqual(okResult.created.provenance?.distilledBy, "operator");
 		deepStrictEqual(
-			okResult.created.provenance?.distilledFrom?.map((item) => ({ id: item.id, revision: item.revision })),
+			okResult.created.provenance?.distilledFrom?.map(({ id, revision }) => ({ id, revision })),
 			[
 				{ id: a.id, revision: revA },
 				{ id: b.id, revision: revB },
 			],
 		);
-		ok(okResult.created.evidenceRefs.includes(cmdRef));
-		ok(okResult.created.evidenceRefs.includes(srcRef));
-		ok(okResult.created.evidenceRefs.includes("operator:s-distill"));
-		deepStrictEqual(
-			(await loadMemoryRecords(dataDir)).map((record) => record.id),
-			[okResult.created.id],
-		);
+		for (const ref of [cmdRef, srcRef, "operator:s-distill"]) ok(okResult.created.evidenceRefs.includes(ref));
+		deepStrictEqual(await idsOf(dataDir), [okResult.created.id]);
 		const decisions = readMemoryDecisions(dataDir);
 		strictEqual(decisions.length, 1);
 		strictEqual(decisions[0]?.op, "distill");
@@ -2825,25 +2805,14 @@ describe("memory forget primitive (M1)", () => {
 	});
 
 	it("4. record is eligible before expiresAt, withdrawn after it without a store write, and dropped by hygiene", async () => {
-		const dataDir = scratch();
-		const repo = realpathSync(scratch());
-		const expiresAt = "2026-12-15T00:00:00.000Z";
-		const { record } = await rememberOperatorStatement(dataDir, {
-			text: "Freeze release branch during RC week",
-			kind: "rule",
-			scope: "project",
-			cwd: repo,
-			sessionId: "s1",
-			expiresAt,
+		const { dataDir, repo } = setup();
+		const { record } = await remember(dataDir, repo, "Freeze release branch during RC week", {
+			expiresAt: "2026-12-15T00:00:00.000Z",
 			now: new Date("2026-12-08T00:00:00.000Z"),
 		});
-
 		let clock = new Date("2026-12-14T23:59:00.000Z");
-		const reader = createMemoryPromptReader({
-			getDataDir: () => dataDir,
-			now: () => clock,
-		});
-		const request = (turnId: string): MemoryPromptRequest => ({
+		const reader = createMemoryPromptReader({ getDataDir: () => dataDir, now: () => clock });
+		const req = (turnId: string): MemoryPromptRequest => ({
 			turnId,
 			sessionAuthority: "sess-1",
 			cwd: repo,
@@ -2856,102 +2825,71 @@ describe("memory forget primitive (M1)", () => {
 
 		strictEqual(memoryRecordEligible(record, clock), true);
 		strictEqual(memoryRecordStanding(record, clock), "eligible");
-		ok(reader(request("t1")).includes(`[${record.id}]`));
+		ok(reader(req("t1")).includes(`[${record.id}]`));
 
-		// Advance clock past expiresAt with no store write: eligibility, standing, and prompt reader all withdraw it.
 		clock = new Date("2026-12-15T00:00:01.000Z");
 		strictEqual(memoryRecordEligible(record, clock), false);
 		strictEqual(memoryRecordStanding(record, clock), "withdrawn");
-		strictEqual(reader(request("t2")).includes(`[${record.id}]`), false);
-		strictEqual((await loadMemoryRecords(dataDir)).length, 1, "still on disk until hygiene runs");
+		strictEqual(reader(req("t2")).includes(`[${record.id}]`), false);
+		deepStrictEqual(await idsOf(dataDir), [record.id], "still on disk until hygiene runs");
 
 		const hygiene = await runMemoryHygiene(dataDir, { now: clock });
 		deepStrictEqual(hygiene.expired, [record.id]);
-		strictEqual((await loadMemoryRecords(dataDir)).length, 0);
+		deepStrictEqual(await idsOf(dataDir), []);
 		strictEqual(readMemoryDecisions(dataDir).at(-1)?.op, "expire");
 	});
 
 	it("5. hygiene leaves an operator-approved record of any age untouched", async () => {
-		const dataDir = scratch();
-		const repo = realpathSync(scratch());
+		const { dataDir, repo } = setup();
 		const repository = canonicalMemoryRepositoryIdentity(repo);
 		ok(repository);
-		const ancientOperator: MemoryRecord = {
-			id: "mem-aaaaaaaaaaaaaaaa",
+		const appliesWhen = [`repository:canonical-path:${repository.key}`];
+		const ancientOp = note("mem-aaaaaaaaaaaaaaaa", {
 			scope: "global",
-			key: "operator-stated/rule/ancient",
 			lesson: "Never force-push main.",
 			evidenceRefs: ["operator:s0"],
-			appliesWhen: [],
-			avoidWhen: [],
 			confidence: 1,
 			createdAt: "2016-01-01T00:00:00.000Z",
 			lastVerifiedAt: "2016-01-01T00:00:00.000Z",
 			approved: true,
 			approval: { by: "operator", at: "2016-01-01T00:00:00.000Z" },
 			provenance: { sourceKind: "operator-stated", statedKind: "rule", sourceSessionId: "s0" },
-		};
-		const oldGuardian: MemoryRecord = {
-			id: "mem-bbbbbbbbbbbbbbbb",
-			scope: "repo",
-			key: "guardian-old",
+		});
+		const oldGuardian = note("mem-bbbbbbbbbbbbbbbb", {
 			lesson: "Old guardian lesson.",
 			evidenceRefs: ["session:s1", commandEvidenceRef("pnpm lint")],
-			appliesWhen: [`repository:canonical-path:${repository.key}`],
-			avoidWhen: [],
-			confidence: 0.8,
+			appliesWhen,
 			createdAt: "2026-01-01T00:00:00.000Z",
 			lastVerifiedAt: "2026-01-01T00:00:00.000Z",
 			approved: true,
 			approval: { by: "guardian", at: "2026-01-01T00:00:00.000Z" },
 			repository,
-		};
-		const oldNote: MemoryRecord = {
-			id: "mem-cccccccccccccccc",
-			scope: "repo",
-			key: "note-old",
+		});
+		const oldNote = note("mem-cccccccccccccccc", {
 			lesson: "Old unapproved note.",
 			evidenceRefs: ["session:s2", commandEvidenceRef("pnpm build")],
-			appliesWhen: [`repository:canonical-path:${repository.key}`],
-			avoidWhen: [],
-			confidence: 0.6,
+			appliesWhen,
 			createdAt: "2026-10-01T00:00:00.000Z",
-			approved: false,
 			repository,
-		};
-		await insertMemoryRecordIfAbsent(dataDir, ancientOperator);
-		await insertMemoryRecordIfAbsent(dataDir, oldGuardian);
-		await insertMemoryRecordIfAbsent(dataDir, oldNote);
+		});
+		for (const record of [ancientOp, oldGuardian, oldNote]) await insertMemoryRecordIfAbsent(dataDir, record);
 
 		const hygiene = await runMemoryHygiene(dataDir, { now: new Date("2026-12-10T00:00:00.000Z") });
 		deepStrictEqual(hygiene.expired.sort(), [oldGuardian.id, oldNote.id].sort());
-		deepStrictEqual(
-			(await loadMemoryRecords(dataDir)).map((record) => record.id),
-			[ancientOperator.id],
-		);
+		deepStrictEqual(await idsOf(dataDir), [ancientOp.id]);
 	});
 
 	it("6. a journal line whose record is still in records.json reads as forgotten and is removed by the next write", async () => {
-		const dataDir = scratch();
-		const repo = realpathSync(scratch());
-		const r1 = await rememberOperatorStatement(dataDir, {
-			text: "First durable fact",
+		const { dataDir, repo } = setup();
+		const r1 = await remember(dataDir, repo, "First durable fact", {
 			kind: "fact",
-			scope: "project",
-			cwd: repo,
-			sessionId: "s1",
 			now: new Date("2026-12-01T00:00:00.000Z"),
 		});
-		const r2 = await rememberOperatorStatement(dataDir, {
-			text: "Second durable fact",
+		const r2 = await remember(dataDir, repo, "Second durable fact", {
 			kind: "fact",
-			scope: "project",
-			cwd: repo,
-			sessionId: "s1",
 			now: new Date("2026-12-01T00:01:00.000Z"),
 		});
 
-		// Simulate a crash after syncing decisions.jsonl and before rewriting records.json.
 		writeFileSync(
 			memoryDecisionsPath(dataDir),
 			`${JSON.stringify({
@@ -2965,90 +2903,49 @@ describe("memory forget primitive (M1)", () => {
 			})}\n`,
 		);
 
+		deepStrictEqual(await idsOf(dataDir), [r2.record.id]);
 		deepStrictEqual(
-			(await loadMemoryRecords(dataDir)).map((record) => record.id),
+			loadMemoryRecordsSync(dataDir).map((r) => r.id),
 			[r2.record.id],
 		);
 		deepStrictEqual(
-			loadMemoryRecordsSync(dataDir).map((record) => record.id),
-			[r2.record.id],
-		);
-		deepStrictEqual(
-			readMemoryStoreSnapshot(dataDir).records.map((record) => record.id),
+			readMemoryStoreSnapshot(dataDir).records.map((r) => r.id),
 			[r2.record.id],
 		);
 
-		// Next store write physically removes r1 from records.json on disk.
-		const r3 = await rememberOperatorStatement(dataDir, {
-			text: "Third durable fact",
+		const r3 = await remember(dataDir, repo, "Third durable fact", {
 			kind: "fact",
-			scope: "project",
-			cwd: repo,
 			sessionId: "s2",
 			now: new Date("2026-12-03T00:00:00.000Z"),
 		});
 		const rawOnDisk = JSON.parse(readFileSync(memoryStorePath(dataDir), "utf8")) as { records: MemoryRecord[] };
-		deepStrictEqual(rawOnDisk.records.map((record) => record.id).sort(), [r2.record.id, r3.record.id].sort());
+		deepStrictEqual(rawOnDisk.records.map((r) => r.id).sort(), [r2.record.id, r3.record.id].sort());
 	});
 
 	it("7. memorySectionDelta emits one withdrawal line for a dropped id carried by a frozen section, and not twice", async () => {
-		const dataDir = scratch();
-		const repo = realpathSync(scratch());
-		const r1 = await rememberOperatorStatement(dataDir, {
-			text: "Use strict ESM imports",
-			kind: "rule",
-			scope: "project",
-			cwd: repo,
-			sessionId: "s1",
-		});
-		const r2 = await rememberOperatorStatement(dataDir, {
-			text: "Keep biome clean",
-			kind: "rule",
-			scope: "project",
-			cwd: repo,
-			sessionId: "s1",
-		});
+		const { dataDir, repo } = setup();
+		const r1 = await remember(dataDir, repo, "Use strict ESM imports");
+		const r2 = await remember(dataDir, repo, "Keep biome clean");
 		const frozen = renderMemoryPromptSection([r1.record, r2.record]);
 
-		await forgetMemory(dataDir, {
-			ids: [r1.record.id],
-			mode: "drop",
-			by: opBy("slash", "s1"),
-			reason: "dropped mid-session",
-		});
+		await forgetMemory(dataDir, { ids: [r1.record.id], mode: "drop", by: opBy("slash", "s1"), reason: "dropped" });
 		const liveRecords = await loadMemoryRecords(dataDir);
-		const live = renderMemoryPromptSection(liveRecords);
-		const byId = new Map(liveRecords.map((record) => [record.id, record]));
+		const byId = new Map(liveRecords.map((r) => [r.id, r]));
 		const standings = new Map([
 			[r1.record.id, memoryRecordStanding(byId.get(r1.record.id))],
 			[r2.record.id, memoryRecordStanding(byId.get(r2.record.id))],
 		]);
-
+		const live = renderMemoryPromptSection(liveRecords);
 		const firstDelta = memorySectionDelta(frozen, live, [], standings);
 		ok(firstDelta.includes(`- [${r1.record.id}] withdrawn. Do not use this memory record.`));
 		strictEqual(firstDelta.includes(r2.record.id), false);
-
-		const secondDelta = memorySectionDelta(frozen, live, [firstDelta], standings);
-		strictEqual(secondDelta, "");
+		strictEqual(memorySectionDelta(frozen, live, [firstDelta], standings), "");
 	});
 
 	it("8. a typed forget with two equally scored candidates refuses and lists them", async () => {
-		const dataDir = scratch();
-		const repo = realpathSync(scratch());
-		const a = await rememberOperatorStatement(dataDir, {
-			text: "Run build command for frontend assets",
-			kind: "command",
-			scope: "project",
-			cwd: repo,
-			sessionId: "s1",
-		});
-		const b = await rememberOperatorStatement(dataDir, {
-			text: "Run build command for backend server",
-			kind: "command",
-			scope: "project",
-			cwd: repo,
-			sessionId: "s1",
-		});
+		const { dataDir, repo } = setup();
+		const a = await remember(dataDir, repo, "Run build command for frontend assets", { kind: "command" });
+		const b = await remember(dataDir, repo, "Run build command for backend server", { kind: "command" });
 
 		const result = await forgetMatchingMemory(dataDir, "build command", repo, opBy("typed", "s1"));
 		strictEqual(result.status, "ambiguous");
@@ -3057,7 +2954,7 @@ describe("memory forget primitive (M1)", () => {
 		match(result.message, /2\.\s+\[mem-/u);
 		ok(result.message.includes(a.record.id));
 		ok(result.message.includes(b.record.id));
-		strictEqual((await loadMemoryRecords(dataDir)).length, 2);
+		strictEqual((await idsOf(dataDir)).length, 2);
 		strictEqual(readMemoryDecisions(dataDir).length, 0);
 	});
 });

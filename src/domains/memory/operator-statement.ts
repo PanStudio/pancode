@@ -15,9 +15,7 @@ import {
 	type ForgetOutcome,
 	forgetMemory,
 	forgetTextKey,
-	MEMORY_DECISIONS_VERSION,
 	type MemoryDecisionBy,
-	newDecisionId,
 	readMemoryDecisions,
 	undoForget,
 } from "./forget.js";
@@ -284,6 +282,9 @@ export async function rememberOperatorStatement(
 	input: OperatorStatementInput,
 ): Promise<OperatorStatementWrite> {
 	const now = (input.now ?? new Date()).toISOString();
+	if (input.expiresAt !== undefined && (input.expiresAt.length === 0 || !Number.isFinite(Date.parse(input.expiresAt)))) {
+		throw new Error(`invalid expiresAt timestamp: ${input.expiresAt}`);
+	}
 	const identity = canonicalMemoryRepositoryIdentity(input.cwd);
 	if (input.scope === "project" && identity === null)
 		throw new Error(`no project identity for ${input.cwd}; say "everywhere" to keep it for all projects`);
@@ -340,17 +341,14 @@ export async function rememberOperatorStatement(
 		}
 		const beforeWrite =
 			liftedKeys.size > 0
-				? () => {
+				? () =>
 						appendMemoryDecisionUnlocked(dataDir, {
-							v: MEMORY_DECISIONS_VERSION,
-							id: newDecisionId(),
 							at: now,
 							by: { actor: "operator", sessionId: input.sessionId, surface: "operator-statement" },
 							op: "lift",
 							items: [...liftedKeys].map((key) => ({ id: next.id, key })),
 							reason: "operator restated forgotten memory",
-						});
-					}
+						})
 				: undefined;
 		return {
 			records: updated,
@@ -390,21 +388,15 @@ export function resolveForgetCandidate<T extends ForgetCandidate>(
 	query: string,
 	candidates: ReadonlyArray<T>,
 ): ForgetMatchResolution<T> {
-	const matches: ScoredForgetCandidate<T>[] = [];
-	for (const candidate of candidates) {
-		const score = operatorStatementMatch(query, candidate.text);
-		if (score > 0) matches.push({ candidate, score });
-	}
-	if (matches.length === 0) return { status: "none" };
-	matches.sort((left, right) => right.score - left.score || left.candidate.id.localeCompare(right.candidate.id));
-	const first = matches[0];
-	const second = matches[1];
+	const matches = candidates
+		.map((candidate) => ({ candidate, score: operatorStatementMatch(query, candidate.text) }))
+		.filter((item) => item.score > 0)
+		.sort((left, right) => right.score - left.score || left.candidate.id.localeCompare(right.candidate.id));
+	const [first, second] = matches;
 	if (first === undefined) return { status: "none" };
-	if (second === undefined) return { status: "matched", match: first };
 	const clearWinner =
-		(first.score === 3 && second.score < 3) ||
-		(first.score === 2 && second.score < 2) ||
-		(first.score < 2 && first.score - second.score >= FUZZY_CLEAR_LEAD);
+		second === undefined ||
+		(first.score >= 2 ? second.score < first.score : first.score - second.score >= FUZZY_CLEAR_LEAD);
 	if (clearWinner) return { status: "matched", match: first };
 	const competing = matches
 		.filter((item) => (first.score >= 2 ? item.score === first.score : first.score - item.score < FUZZY_CLEAR_LEAD))

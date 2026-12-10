@@ -47,8 +47,8 @@ export interface MemoryNoteWritten {
 	/** False when the store already held this claim; the session's words are then a revision or nothing. */
 	created: boolean;
 	evidence: "command" | "source" | "none";
-	/** What the record is now: an unverified note, a lesson already, or a claim the operator rejected (left as it is). */
-	standing: "note" | "lesson" | "operator-rejected";
+	/** What the record is now: an unverified note or a promoted lesson. */
+	standing: "note" | "lesson";
 }
 
 /**
