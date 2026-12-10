@@ -38,7 +38,7 @@ export interface AgentListing {
 	relation: AgentRelation;
 	/**
 	 * Whether this session may message it or assign it a task: false for a foreign session (see only) and for an
-	 * ancestor above the creator, which takes only the receipts and answers it asked for.
+	 * ancestor above the creator, which takes only task receipts.
 	 */
 	reachable: boolean;
 	/** Its creator, which places it in the tree; absent for a session the operator started. */

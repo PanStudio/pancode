@@ -70,7 +70,7 @@ import type {
 	MailTaskView,
 	SessionLaunch,
 } from "./mail-ops.js";
-import { type CreationTree, invertKin, kinOf, type ReachOp, reachRefusal } from "./mail-reach.js";
+import { type CreationTree, invertKin, isAncestorOf, kinOf, type ReachOp, reachRefusal } from "./mail-reach.js";
 import { readAgentLedgerFiles } from "./store.js";
 import { heldLedger, hostLedger, releaseHostLedger } from "./writer-registry.js";
 
@@ -283,8 +283,8 @@ function createMailTree(me: SessionAddress, state: MailState) {
 	};
 
 	/** Why this session may not send `op` to `to`. */
-	const sendRefusal = (tree: CreationTree, to: SessionAddress, op: ReachOp, answersTarget = false): string | null =>
-		reachRefusal(me, to, kinOf(tree, to), op, answersTarget);
+	const sendRefusal = (tree: CreationTree, to: SessionAddress, op: ReachOp): string | null =>
+		reachRefusal(me, to, kinOf(tree, to), op);
 	return { live, ancestors, treeOf, sendRefusal };
 }
 
@@ -435,9 +435,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 	const post = async (draft: EnvelopeDraft): Promise<MailSendResult> => {
 		const to = draft.to;
 		if (to === me) return { status: "refused", id: null, to, reason: "a session does not send mail to itself" };
-		const answers =
-			draft.kind === "reply" && draft.inReplyTo !== undefined && state.received.get(draft.inReplyTo)?.from === to;
-		const unreachable = sendRefusal(treeOf(), to, reachOp(draft.kind, draft.body, me), answers);
+		const unreachable = sendRefusal(treeOf(), to, reachOp(draft.kind, draft.body, me));
 		if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
 		const envelope = { ...draft, v: 1, id: randomUUID(), from: me, createdAt: new Date().toISOString() };
 		const parsed = parseEnvelope(envelope);
@@ -589,10 +587,6 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 		const prior = state.inDecisions.get(envelope.id);
 		if (prior !== undefined) return { envelope, refusal: prior, added: false };
 		const tree = treeOf();
-		const answers =
-			envelope.kind === "reply" &&
-			envelope.inReplyTo !== undefined &&
-			state.sentTo.get(envelope.inReplyTo) === envelope.from;
 		let refusal: string | null = null;
 		if (envelope.to !== me) refusal = `addressed to ${envelope.to}, not ${me}`;
 		else if (envelope.from === me) refusal = "a session does not take mail from itself";
@@ -602,7 +596,6 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 				me,
 				invertKin(kinOf(tree, envelope.from)),
 				reachOp(envelope.kind, envelope.body, envelope.from),
-				answers,
 			);
 		if (refusal === null && envelope.kind === "task.assign") {
 			const reportTo = envelope.body.reportTo as SessionAddress;
@@ -619,8 +612,10 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 				if (mine === undefined) refusal = `${me} did not assign task ${taskId}`;
 				else if (mine.to !== envelope.from) refusal = `task ${taskId} was assigned to ${mine.to}, not ${envelope.from}`;
 				else if (TASK_TERMINAL_STATES.has(mine.state)) refusal = `task ${taskId} is already ${mine.state}`;
-			} else if (assigner === envelope.from && !TASK_TERMINAL_STATES.has(reported)) {
-				refusal = "only terminal task states settle a dependency";
+			} else if (assigner === envelope.from) {
+				if (!TASK_TERMINAL_STATES.has(reported)) refusal = "only terminal task states settle a dependency";
+			} else if (!isSessionAddress(assigner) || !isAncestorOf(tree, assigner, envelope.from)) {
+				refusal = `task ${taskId} names assigner ${assigner}, which is not an ancestor of ${envelope.from}`;
 			}
 		}
 		await record({
@@ -704,6 +699,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 			me,
 			state,
 			live,
+			ancestors,
 			treeOf,
 			peekClaimedLaunches,
 			serial,
@@ -833,6 +829,7 @@ interface MailCore {
 	me: SessionAddress;
 	state: MailState;
 	live(): LiveSessionView[];
+	ancestors(): SessionAddress[];
 	treeOf(children?: ReadonlySet<SessionAddress>, views?: readonly LiveSessionView[]): CreationTree;
 	peekClaimedLaunches(): Array<{
 		token: string;
@@ -853,6 +850,7 @@ function createMailOps(core: MailCore): AgentCommsOps {
 		me,
 		state,
 		live,
+		ancestors,
 		treeOf,
 		peekClaimedLaunches,
 		serial,
@@ -868,7 +866,7 @@ function createMailOps(core: MailCore): AgentCommsOps {
 		if (isSessionAddress(wanted)) return wanted;
 		const candidates = new Map<SessionAddress, string | undefined>();
 		for (const view of live()) candidates.set(sessionAddress(view.record.id), view.record.name);
-		for (const known of [...treeOf().ancestors, ...state.children.keys()])
+		for (const known of [...ancestors(), ...state.children.keys()])
 			if (!candidates.has(known)) candidates.set(known, undefined);
 		const lower = wanted.toLowerCase();
 		const byName = [...candidates].filter(([, name]) => name !== undefined && name.toLowerCase() === lower);
@@ -891,11 +889,13 @@ function createMailOps(core: MailCore): AgentCommsOps {
 			if (claimed.length > 0) void serial(resolveLaunches).catch(() => undefined);
 			const views = live();
 			const tree = treeOf(new Set(claimed.map((entry) => entry.child)), views);
-			const latest = new Map<SessionAddress, AssignedTask>();
-			for (const task of state.assigned.values()) {
-				const prior = latest.get(task.to);
-				if (prior === undefined || prior.updatedAt <= task.updatedAt) latest.set(task.to, task);
-			}
+			const latest = new Map<SessionAddress, { id: string; state: MailTaskState; updatedAt: string }>();
+			const noteLatest = (address: SessionAddress, id: string, taskState: MailTaskState, updatedAt: string): void => {
+				const prior = latest.get(address);
+				if (prior === undefined || prior.updatedAt <= updatedAt) latest.set(address, { id, state: taskState, updatedAt });
+			};
+			for (const task of state.assigned.values()) noteLatest(task.to, task.taskId, assignedState(task), task.updatedAt);
+			for (const task of state.reported.values()) noteLatest(task.assignee, task.taskId, task.state, task.updatedAt);
 			const byAddress = new Map(views.map((view) => [sessionAddress(view.record.id), view]));
 			const listing = (address: SessionAddress): AgentListing => {
 				const view = byAddress.get(address);
@@ -914,7 +914,7 @@ function createMailOps(core: MailCore): AgentCommsOps {
 						: view.record.activity !== undefined
 							? { state: view.record.activity.state }
 							: {}),
-					...(task !== undefined ? { task: { id: task.taskId, state: assignedState(task) } } : {}),
+					...(task !== undefined ? { task: { id: task.id, state: task.state } } : {}),
 				};
 			};
 			// Top ancestor first, so a reader that nests by createdBy meets each creator before what it created.

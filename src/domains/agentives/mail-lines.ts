@@ -17,12 +17,14 @@ import { Type } from "typebox";
 import {
 	ENVELOPE_MAX_BYTES,
 	type Envelope,
+	isSessionAddress,
 	type LaunchRecord,
 	LINEAGE_MAX,
 	parseEnvelope,
 	type SessionAddress,
 	TASK_TERMINAL_STATES,
 	type TaskAssign,
+	type TaskReceiptState,
 } from "../../lib/mailbox/envelope.js";
 import type { MailTaskState } from "./mail-ops.js";
 
@@ -233,6 +235,16 @@ export interface AssignedTask {
 	updatedAt: string;
 }
 
+/** A task assigned by another session whose receipts name this session as `reportTo`. */
+export interface ReportedTask {
+	assigner: SessionAddress;
+	assignee: SessionAddress;
+	taskId: string;
+	state: TaskReceiptState;
+	note?: string;
+	updatedAt: string;
+}
+
 /** What a session's mail lines add up to; rebuilt on every open, so a resumed session keeps its graph and tasks. */
 export interface MailState {
 	creator: SessionAddress | null;
@@ -245,10 +257,10 @@ export interface MailState {
 	inDecisions: Map<string, string | null>;
 	/** Admitted envelopes by id, for replies. */
 	received: Map<string, Envelope>;
-	/** Envelopes this session sent, by id, to whom: what a reply from further down the tree may answer. */
-	sentTo: Map<string, SessionAddress>;
 	held: Map<string, HeldTask>;
 	assigned: Map<string, AssignedTask>;
+	/** Latest receipt state per third-party `reportTo` task, `assigner\ntaskId` to its last receipt. */
+	reported: Map<string, ReportedTask>;
 	/** Tasks of another assigner this session was told reached a terminal state, `assigner\ntaskId` to the state. */
 	settledElsewhere: Map<string, string>;
 }
@@ -265,9 +277,9 @@ function emptyMailState(): MailState {
 		launches: new Map(),
 		inDecisions: new Map(),
 		received: new Map(),
-		sentTo: new Map(),
 		held: new Map(),
 		assigned: new Map(),
+		reported: new Map(),
 		settledElsewhere: new Map(),
 	};
 }
@@ -291,7 +303,6 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 			}
 			return;
 		case "out": {
-			state.sentTo.set(rec.env.id, rec.env.to);
 			if (rec.env.kind === "task.assign")
 				state.assigned.set(rec.env.body.taskId, {
 					taskId: rec.env.body.taskId,
@@ -355,8 +366,23 @@ function applyAdmitted(state: MailState, env: Envelope, at: string): void {
 		if (note !== undefined) mine.note = note;
 		return;
 	}
-	if (assigner === env.from && TASK_TERMINAL_STATES.has(reported))
+	if (assigner === env.from && TASK_TERMINAL_STATES.has(reported)) {
 		state.settledElsewhere.set(taskKey(assigner, taskId), reported);
+		return;
+	}
+	if (assigner !== env.to && assigner !== env.from && isSessionAddress(assigner)) {
+		const key = taskKey(assigner, taskId);
+		const prior = state.reported.get(key);
+		if (prior !== undefined && TASK_TERMINAL_STATES.has(prior.state)) return;
+		state.reported.set(key, {
+			assigner,
+			assignee: env.from,
+			taskId,
+			state: reported,
+			...(note !== undefined ? { note } : {}),
+			updatedAt: at,
+		});
+	}
 }
 
 export function foldMail(lines: readonly Pick<MailLine, "at" | "rec">[]): MailState {

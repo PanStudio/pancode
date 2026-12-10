@@ -66,7 +66,7 @@ function sendResult(verb: string, result: MailSendResult): ToolResult {
 function listingLine(entry: AgentListing, depth: number): string {
 	const name = entry.name === undefined ? "" : ` "${entry.name}"`;
 	const task = entry.task === undefined ? undefined : `task ${entry.task.id} ${entry.task.state}`;
-	const reach = entry.relation === "ancestor" ? "(takes only receipts and answers)" : undefined;
+	const reach = entry.relation === "ancestor" ? "(takes only task receipts)" : undefined;
 	const facts = [entry.relation, reach, entry.state, entry.surface, entry.cwd, task].filter(
 		(fact) => fact !== undefined,
 	);

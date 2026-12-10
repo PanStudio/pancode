@@ -549,7 +549,10 @@ function runNode(
 					),
 				}),
 	};
-	return { item, parent: sessionId ? `session:${sessionId}` : undefined };
+	return {
+		item,
+		parent: sessionId && !(row.foreign === true && sessionId === currentId) ? `session:${sessionId}` : undefined,
+	};
 }
 
 /**
@@ -607,7 +610,7 @@ function buildAgents(input: SidebarNavSnapshotInput): SidebarAgentItem[] {
 		});
 	}
 	const owned = others.filter((node) => node.item.reachable);
-	nodes.push(...owned, ...runs, ...others.filter((node) => !owned.includes(node)));
+	nodes.push(...owned, ...runs, ...others.filter((node) => !node.item.reachable));
 	return treeOrder(
 		nodes,
 		(node) => node.item.address,

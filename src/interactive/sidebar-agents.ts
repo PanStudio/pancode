@@ -28,6 +28,8 @@ export interface AgentTabTarget {
 	readonly name: string;
 	readonly ended: boolean;
 	readonly cwd?: string;
+	/** True when this agent sits below the current session in its creation tree (child or deeper descendant). */
+	readonly descendant?: boolean;
 }
 
 /** The terminal host's tab verbs on an agent; each answers null when done, else why it did not. */
@@ -217,11 +219,13 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 				return { status: "blocked", reason: `${name} has already ended.` };
 		}
 		const cwd = listing?.cwd ?? action.cwd;
+		const descendant = listing?.relation === "child" || listing?.relation === "descendant";
 		const why = await deps.tabs[action.op]({
 			address: action.address,
 			name: action.name,
 			ended: listing?.state === "ended",
 			...(cwd !== undefined ? { cwd } : {}),
+			...(descendant ? { descendant: true } : {}),
 		});
 		if (disposed) return { status: "cancelled" };
 		if (why !== null) return { status: "blocked", reason: why };

@@ -4,9 +4,8 @@
  * Who may reach whom across sessions. Reach runs down the creation tree (maintainer, 2026-12-10):
  *
  *   - an ancestor may message, assign and close any descendant, at any depth;
- *   - a descendant reaches only its direct creator;
- *   - a task's receipts may go to any ancestor of the assignee its assignment names as `reportTo`, and an answer to
- *     an envelope an ancestor sent goes back to that ancestor;
+ *   - a descendant reaches only its direct creator (message, reply and receipts; never assign or close);
+ *   - a task's receipts may go to any ancestor of the assignee its assignment names as `reportTo`;
  *   - everything else is refused, with a reason the sender's model can act on.
  *
  * Both halves apply the one predicate, {@link reachRefusal}: the sender before it writes an envelope, the receiver at
@@ -71,26 +70,42 @@ export function invertKin(kin: Kin): Kin {
 }
 
 /**
- * The admission rule: why `from` may not do `op` to `to`, or null when it may. `target` is how `to` stands to `from`
- * (the sender's view of the receiver; a receiver passes `invertKin` of how the sender stands to it). `answersTarget`
- * is true for a reply whose `inReplyTo` names an envelope `to` itself sent `from`.
+ * Whether `candidate` is an ancestor of `subject` in `tree` (used at admission when a descendant delivers a third-party
+ * `reportTo` receipt, so `assigner` must sit on `subject`'s lineage rather than naming a foreign or sibling session).
  */
-export function reachRefusal(
-	from: SessionAddress,
-	to: SessionAddress,
-	target: Kin,
-	op: ReachOp,
-	answersTarget = false,
-): string | null {
+export function isAncestorOf(tree: CreationTree, candidate: SessionAddress, subject: SessionAddress): boolean {
+	if (candidate === subject) return false;
+	if (subject === tree.self) return tree.ancestors.includes(candidate);
+	let hop = subject;
+	for (let depth = 1; depth <= LINEAGE_MAX; depth += 1) {
+		const parent = tree.creatorOf(hop);
+		if (parent === null) return false;
+		if (parent === candidate) return true;
+		if (parent === tree.self) return tree.ancestors.includes(candidate);
+		if (tree.ancestors.includes(parent)) return false;
+		hop = parent;
+	}
+	return false;
+}
+
+/**
+ * The admission rule: why `from` may not do `op` to `to`, or null when it may. `target` is how `to` stands to `from`
+ * (the sender's view of the receiver; a receiver passes `invertKin` of how the sender stands to it).
+ */
+export function reachRefusal(from: SessionAddress, to: SessionAddress, target: Kin, op: ReachOp): string | null {
 	switch (target) {
 		case "child":
 		case "descendant":
+			if (op === "receipt") return `${from} may send task receipts only to an ancestor, not to its ${target} ${to}`;
 			return null;
 		case "creator":
-			return op === "close" ? `${from} may not close ${to}: only an ancestor closes a session` : null;
+			if (op === "close") return `${from} may not close ${to}: only an ancestor closes a session`;
+			if (op === "assign")
+				return `${from} may not assign a task to ${to}: only an ancestor assigns tasks; message or reply to your creator instead`;
+			return null;
 		case "ancestor":
-			if (op === "receipt" || (op === "reply" && answersTarget)) return null;
-			return `${from} reaches only its direct creator above it; ${to} is further up its tree and takes only the task receipts it asked for and answers to its own mail`;
+			if (op === "receipt") return null;
+			return `${from} reaches only its direct creator above it; ${to} is further up its tree and takes only the task receipts it asked for`;
 		case "unrelated":
 			return `${to} is not in ${from}'s creation tree (neither its ancestor nor its descendant); it is visible, not reachable, until the operator adopts it into a team`;
 	}

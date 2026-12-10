@@ -22,6 +22,7 @@
  * reason in its transcript. Detached worker batches outlive a turn cancel; the timeout receipt names them.
  */
 import { randomUUID } from "node:crypto";
+import { JobClockExpired } from "../core/job-types.js";
 import { type MailDelivery, type MailHost, openMailHost } from "../domains/agentives/index.js";
 import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
 
@@ -101,18 +102,21 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				return "it was still queued on the assignee and was withdrawn before it ran";
 			}
 		}
-		if (inTurn.has(task) && !deps.isStreaming() && turnStop !== null) {
-			turnStop.abort(new Error("its mail task reached its deadline"));
-			return "the assignee stopped the turn it was starting for it";
-		}
-		if ((entry === undefined && !inTurn.has(task)) || !deps.isStreaming())
-			return "no turn on the assignee was working on it";
 		const taskId = task.slice(task.indexOf("\n") + 1);
-		api.cancel({
-			reason: `Task ${taskId} reached its deadline; PanCode stopped the turn working on it.`,
-			source: "job_clock",
-			auditReason: "agent mail task deadline passed",
-		});
+		if (inTurn.has(task) && turnStop !== null) {
+			const streaming = deps.isStreaming();
+			// Aborting the machine turn's signal cancels through `loop.api.cancel` while preserving queued successors.
+			turnStop.abort(new JobClockExpired(`Task ${taskId} reached its deadline`));
+			if (!streaming) return "the assignee stopped the turn it was starting for it";
+		} else if ((entry === undefined && !inTurn.has(task)) || !deps.isStreaming()) {
+			return "no turn on the assignee was working on it";
+		} else {
+			api.cancel({
+				reason: `Task ${taskId} reached its deadline; PanCode stopped the turn working on it.`,
+				source: "job_clock",
+				auditReason: "agent mail task deadline passed",
+			});
+		}
 		afterCancel.push({ id: randomUUID(), text: notice, origin: "PanCode mail host", urgent: false });
 		const owner = sessionId;
 		const detached = owner === null ? [] : await detachedBatchesOf(owner);
@@ -133,8 +137,17 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			if (disposed || deps.isStreaming()) return;
 			const outcome = failure === null ? "done" : "failed";
 			const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
-			for (const task of inRun.keys()) host?.settled(task, outcome, note);
-			inRun.clear();
+			const stillQueued = new Set(
+				deps
+					.api()
+					.queueEntries()
+					.map((entry) => entry.id),
+			);
+			for (const [task, entry] of [...inRun]) {
+				if (stillQueued.has(entry)) continue;
+				inRun.delete(task);
+				host?.settled(task, outcome, note);
+			}
 			pending.push(...afterCancel);
 			afterCancel = [];
 			pump();

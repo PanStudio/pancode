@@ -448,7 +448,7 @@ function renderExpandedRail(
 		push(limit, `${indent}${mark} ${title}`, banded, ...rowHits);
 		push(
 			limit,
-			`${indent}  ${theme.fg("annotation", clipPlain(subtitle, textWidth - indent.length))}`,
+			`${indent}  ${theme.fg("annotation", clipPlain(subtitle, Math.max(1, textWidth - indent.length)))}`,
 			banded,
 			...rowHits,
 		);

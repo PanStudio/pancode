@@ -847,15 +847,18 @@ describe("sidebar-rail-goals", () => {
 		deepStrictEqual([foreignMsg?.enabled, foreignMsg?.disabledReason], [false, "see only"]);
 		deepStrictEqual([foreignClose?.enabled, foreignClose?.disabledReason], [false, "not owned"]);
 
-		// 4. Owned live worker appears under agents with its own verb, distinct from fleet inspect-run.
+		// 4. Owned live worker appears under agents with its own verb and inspect-run; other live runs stay unreachable.
 		const worker = byAddr.get("worker:run-own");
 		ok(worker !== undefined);
 		strictEqual(worker.reachable, true);
+		strictEqual(worker.depth, 1);
 		strictEqual(worker.primaryAction.kind, "agent");
 		strictEqual(worker.primaryAction.op, "open");
 		strictEqual(worker.menu.find((item) => item.id === "agent-message")?.enabled, true);
-		strictEqual(byAddr.get("worker:run-foreign"), undefined);
-		strictEqual(byAddr.get("worker:run-other-session"), undefined);
+		ok(worker.menu.some((item) => item.id === "inspect-run" && item.enabled));
+		strictEqual(byAddr.get("worker:run-foreign")?.reachable, false);
+		strictEqual(byAddr.get("worker:run-foreign")?.depth, 0);
+		strictEqual(byAddr.get("worker:run-other-session")?.reachable, false);
 
 		// 5. openIdle turns a Parked goal into idle without changing truly parked goals.
 		strictEqual(snap.goals.find((goal) => goal.row.id === openIdleGoal.row.id)?.mark, "idle");
