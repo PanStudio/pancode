@@ -23,8 +23,8 @@ import {
 	detectOperatorMemoryIntent,
 	type ForgetOutcome,
 	forgetMemory,
-	isMemoryRecordExpired,
-	type MemoryDecision,
+	isMemoryRecordExpiredByField,
+	latestOperatorUndoable,
 	type MemoryDecisionBy,
 	type MemoryRecord,
 	type MemoryRecordStanding,
@@ -163,7 +163,6 @@ const DURATION_UNITS_MS: Record<string, number> = {
 	d: 86_400_000,
 	w: 7 * 86_400_000,
 };
-const UNDOABLE_DECISION_OPS = new Set<MemoryDecision["op"]>(["drop", "expire", "merge", "distill", "reject", "evict"]);
 
 /** Parse a D8 duration flag value such as `7d`, `24h`, `2w`, or `30m` into milliseconds, or null if invalid. */
 function parseOperatorDurationMs(raw: string): number | null {
@@ -204,25 +203,6 @@ function recordAppliesToWorkspace(record: MemoryRecord, repositoryKey: string | 
 	return record.scope === "repo" && repositoryKey !== null && record.repository?.key === repositoryKey;
 }
 
-function latestUndoableDecision(decisions: ReadonlyArray<MemoryDecision>): MemoryDecision | null {
-	const undone = new Set(
-		decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])),
-	);
-	for (let index = decisions.length - 1; index >= 0; index -= 1) {
-		const decision = decisions[index];
-		if (
-			decision !== undefined &&
-			UNDOABLE_DECISION_OPS.has(decision.op) &&
-			decision.purged !== true &&
-			!undone.has(decision.id) &&
-			decision.items.some((item) => item.before !== undefined)
-		) {
-			return decision;
-		}
-	}
-	return null;
-}
-
 function formatRefusalList(outcome: ForgetOutcome): string {
 	return outcome.refused.map((item) => `${item.id}: ${item.why}`).join("; ");
 }
@@ -256,7 +236,7 @@ function resolveTextForgetCandidate(query: string, allCandidates: ReadonlyArray<
 	const applicable = allCandidates.filter(
 		(candidate) =>
 			candidate.kind !== "record" ||
-			(recordAppliesToWorkspace(candidate.record, repositoryKey) && !isMemoryRecordExpired(candidate.record, now)),
+			(recordAppliesToWorkspace(candidate.record, repositoryKey) && !isMemoryRecordExpiredByField(candidate.record, now)),
 	);
 	return resolveForgetCandidate(query, applicable);
 }
@@ -329,7 +309,7 @@ async function runUndoDurableDecision(
 ): Promise<OperatorMemoryReport> {
 	let targetId = decisionId;
 	if (targetId === undefined) {
-		const latest = latestUndoableDecision(readMemoryDecisions(store.dataDir()));
+		const latest = latestOperatorUndoable(readMemoryDecisions(store.dataDir()));
 		if (latest === null) {
 			return { level: "info", text: "Nothing to undo: no undoable memory decision is recorded." };
 		}

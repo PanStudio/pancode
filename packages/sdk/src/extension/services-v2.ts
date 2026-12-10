@@ -17,8 +17,8 @@ export interface ExtensionRunRequest {
 	/** With `model`, or neither: then `run` resolves the operator's default connection and model as a headless run would. */
 	connection?: string;
 	model?: string;
-	/** Named preset forwarded as `--preset <name>` to `pancode run`. May combine with `connection` and `model` to pin chat while keeping the preset's other slots. */
-	preset?: string;
+	/** Route set forwarded as `--routes <set>` to `pancode run`. May combine with `connection` and `model` to pin the main route while keeping the set's other routes. */
+	routeSet?: string;
 	thinking?: string;
 	/** Defaults to the workspace. */
 	cwd?: ExtensionWorkPlace;

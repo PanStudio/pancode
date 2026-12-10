@@ -1838,11 +1838,41 @@ export function readStrictLayeredSettings(cwd: string, options: ReadLayeredSetti
 }
 
 /**
+ * The user file is read from every directory, so a document about to be saved there must validate alone. A route to a
+ * connection or a route set only this workspace's project layers declare would stop PanCode everywhere else; such an
+ * issue says where the route belongs.
+ */
+function assertUserDocumentStandsAlone(nextSaved: unknown, cwd: string | null): void {
+	const issues = validateSettings(nextSaved).issues;
+	if (issues.length === 0) return;
+	let projectOnly = false;
+	if (cwd !== null) {
+		const blob = isRecord(nextSaved) ? nextSaved : {};
+		const stackIssues: SettingsLayerIssue[] = [];
+		validateLayerStack(
+			{ origin: "user", path: settingsPath(), blob },
+			prepareProjectLayers(cwd, stackIssues, blob),
+			stackIssues,
+			threadLayerSource?.() ?? null,
+		);
+		projectOnly = !stackIssues.some((issue) => issue.origin === "user");
+	}
+	throw new SettingsValidationError(
+		projectOnly
+			? issues.map((issue) => ({
+					...issue,
+					message: `${issue.message}; only this project's settings declare it, so save this at project scope instead (pancode routes set --scope local)`,
+				}))
+			: issues,
+	);
+}
+
+/**
  * Atomically persist a mutation of the effective workspace settings into the
  * user layer. The candidate user document is re-layered with the same project
- * files before it is written. This preserves references to project-only
- * connections while refusing a mutation that a higher-precedence project leaf
- * would silently override. A null `cwd` re-layers with no project at all.
+ * files before it is written, refusing a mutation that a higher-precedence
+ * project leaf would silently override, and the saved document must validate
+ * without them. A null `cwd` re-layers with no project at all.
  */
 export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutator): PancodeSettings {
 	let committed: PancodeSettings | null = null;
@@ -1869,6 +1899,7 @@ export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutato
 		const nextSaved = applySettingsDelta(saved, before, candidateValidation.settings);
 		const savedIdIssue = userStoreProjectIdIssue(nextSaved);
 		if (savedIdIssue !== null) throw new SettingsValidationError([savedIdIssue]);
+		assertUserDocumentStandsAlone(nextSaved, cwd);
 		const finalIssues: SettingsLayerIssue[] = [];
 		const final = validateLayerStack(
 			{ origin: "user", path: settingsPath(), blob: isRecord(nextSaved) ? nextSaved : {} },
@@ -2061,27 +2092,9 @@ function writeUserRoute(key: string, value: RouteEntryValue | null, cwd: string 
 	updateSavedSettingsDocument((saved) => {
 		const userBlob = isRecord(saved) ? saved : {};
 		const nextSaved = mutateRawRoutes(userBlob, key, value);
-		const userValidation = validateSettings(nextSaved);
 		const projectIdIssue = userStoreProjectIdIssue(nextSaved);
 		if (projectIdIssue !== null) throw new SettingsValidationError([projectIdIssue]);
-		if (userValidation.issues.length > 0) {
-			// A route may name a connection supplied only by this workspace; verify against the layered stack when cwd is set.
-			if (cwd === null) throw new SettingsValidationError(userValidation.issues);
-			const stackIssues: SettingsLayerIssue[] = [];
-			const prepared = prepareProjectLayers(cwd, stackIssues, nextSaved);
-			validateLayerStack(
-				{ origin: "user", path: settingsPath(), blob: nextSaved },
-				prepared,
-				stackIssues,
-				threadLayerSource?.() ?? null,
-			);
-			const userStackIssues = stackIssues.filter((issue) => issue.origin === "user");
-			if (userStackIssues.length > 0) {
-				throw new SettingsValidationError(
-					userStackIssues.map(({ path, message, kind }) => ({ path, message, ...(kind ? { kind } : {}) })),
-				);
-			}
-		}
+		assertUserDocumentStandsAlone(nextSaved, cwd);
 		return nextSaved;
 	});
 }
@@ -2124,15 +2137,23 @@ function writeProjectLocalRoute(key: string, value: RouteEntryValue | null, cwd:
 		const stackIssues: SettingsLayerIssue[] = [];
 		const prepared = prepareProjectLayers(cwd, stackIssues, user.blob);
 		if (stackIssues.length > 0) throw new Error(`project settings cannot be saved: ${stackIssues[0]?.message}`);
-		stackIssues.push(...userIssues);
+		// The stack as it stands may already carry notices (a project connections list replacing the user's); only an
+		// issue this route adds refuses the save.
+		const standing: SettingsLayerIssue[] = [];
+		validateLayerStack(user, prepared, standing, threadLayerSource?.() ?? null);
+		const known = new Set(standing.map((issue) => `${issue.origin}\u0000${issue.path}\u0000${issue.message}`));
 		validateLayerStack(
 			user,
 			{ ...prepared, local: { origin: "project.local", path: localFile, blob: saved } },
 			stackIssues,
 			threadLayerSource?.() ?? null,
 		);
-		if (stackIssues.length > 0) {
-			throw new Error(`project route cannot be saved: ${stackIssues[0]?.path}: ${stackIssues[0]?.message}`);
+		const added = [
+			...userIssues,
+			...stackIssues.filter((issue) => !known.has(`${issue.origin}\u0000${issue.path}\u0000${issue.message}`)),
+		];
+		if (added.length > 0) {
+			throw new Error(`project route cannot be saved: ${added[0]?.path}: ${added[0]?.message}`);
 		}
 		const bytes = renderYamlPreservingLayout(beforeSurface.files[1]?.text ?? null, saved);
 		const teamBefore = beforeSurface.files[0]?.hash;

@@ -21,6 +21,7 @@ import {
 	initialRouteDraft,
 	type RouteEditDraft,
 	routeClearPayload,
+	routeDraftChanged,
 	routeSetPayload,
 	routeUseSetPayload,
 } from "./routing-model.js";
@@ -331,7 +332,9 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																	className="routing-edit-form"
 																	onSubmit={(event) => {
 																		event.preventDefault();
-																		saveRoute.mutate(routeSetPayload(editingRoute));
+																		if (routeDraftChanged(editingRoute, row, Boolean(id)))
+																			saveRoute.mutate(routeSetPayload(editingRoute));
+																		else setEditingRoute(null);
 																	}}
 																>
 																	<label>

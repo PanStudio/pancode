@@ -4,14 +4,18 @@ import type { PancodeSettings } from "../core/config.js";
 import type { ThinkingLevel } from "../core/defaults.js";
 import { formatCount } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
-import { mainRoute, setRoute } from "../core/route-layers.js";
-import type { RouteAgentDescriptor, RouteRow } from "../core/route-rows.js";
+import { mainRoute, routeWriteShadows, setRoute } from "../core/route-layers.js";
+import type { RouteRow } from "../core/route-rows.js";
 import { formatRouteTarget } from "../core/routes.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { RouteBreakerView } from "../domains/dispatch/contract.js";
 import type { InteropProposal } from "../domains/interop/index.js";
-import { type ProvidersContract, resolveModelRuntimeCapabilitiesForProviders } from "../domains/providers/index.js";
+import {
+	type ProvidersContract,
+	type RouteInventoryAgent,
+	resolveModelRuntimeCapabilitiesForProviders,
+} from "../domains/providers/index.js";
 import type { FleetHostSnapshot } from "../domains/scheduling/cluster.js";
 import type { TUI } from "../engine/tui.js";
 import type { RouteMoveFit, RouteMoveResult, RouteMoveWait } from "../session-control/chat-loop.js";
@@ -47,7 +51,7 @@ export interface OverlayModelSelectorsDeps {
 	settingOrigin?: (path: string) => SettingValueOrigin;
 	onSelectModel?: (ref: { connection: string; model: string }, scope: "session" | "project" | "global") => void;
 	/** Loaded user-visible agents for the `/routes` overlay table. */
-	getRouteAgents?: () => ReadonlyArray<RouteAgentDescriptor & { readonly capabilityClass?: string }>;
+	getRouteAgents?: () => ReadonlyArray<RouteInventoryAgent>;
 	/** A pick made during a turn takes effect on the next one, which the confirmation has to say. */
 	isTurnInFlight?: () => boolean;
 	/** What the next request would resend of this session, null or zero when it has no history yet. */
@@ -146,6 +150,12 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		// rather than let the throw escape the key handler after the success
 		// line was never shown.
 		const failure = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+		// A narrower scope that still names the role decides it, so a save is not reported as in effect (finding 20).
+		const overridden = (): string => {
+			const settings = deps.getSettings?.();
+			const shadows = settings ? routeWriteShadows(settings, routeScopeToWritable(scope), role) : [];
+			return shadows.length > 0 ? `, overridden here by ${shadows.join(", ")}` : "";
+		};
 		if (role !== "main" || scope === "thread") {
 			const writableScope = routeScopeToWritable(scope);
 			const target = formatRouteTarget({
@@ -175,7 +185,8 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 						: scope === "thread"
 							? "saved for this thread"
 							: "active this session";
-			deps.notify("success", `${role} -> ${target} (${scopeNote})`);
+			const shadowed = overridden();
+			deps.notify(shadowed === "" ? "success" : "warning", `${role} -> ${target} (${scopeNote}${shadowed})`);
 			deps.refreshFooter();
 			return;
 		}
@@ -198,11 +209,13 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			: deps.isTurnInFlight?.() === true
 				? ` ${GLYPH.sep} from the next turn`
 				: "";
+		const shadowed = overridden();
+		const active = shadowed === "" ? "active and " : "";
 		const applied =
 			scope === "global"
-				? `active and saved globally: ${swap}${timing}`
+				? `${active}saved globally${shadowed}: ${swap}${timing}`
 				: scope === "project"
-					? `active and saved for this project: ${swap}${timing}`
+					? `${active}saved for this project${shadowed}: ${swap}${timing}`
 					: `active this session: ${swap}${timing}`;
 		const down =
 			deps.providers.list().find((status) => status.connection.id === ref.connection)?.health.status === "down";
@@ -222,7 +235,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			note !== null && thinking ? `thinking ${thinking.display} (${note})` : null,
 		];
 		deps.notify(
-			down ? "warning" : "success",
+			down || shadowed !== "" ? "warning" : "success",
 			facts.filter(Boolean).join(` ${GLYPH.sep} `),
 			routeAppliedNoticeKey(ref.connection, ref.model),
 		);

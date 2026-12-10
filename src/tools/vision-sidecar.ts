@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Image perception on a separately configured llama.cpp connection. */
 
-import { markColdRouteFailure } from "../core/call-failure.js";
+import { markColdRouteFailure, markRouteRefusal } from "../core/call-failure.js";
 import type { PancodeSettings } from "../core/config.js";
 import { pricingBasisFields } from "../core/telemetry/pricing.js";
 import { connectionRequiresAuth } from "../domains/providers/auth/index.js";
@@ -315,9 +315,12 @@ export function createVisionSidecar(input: {
 						);
 					}
 					const route = resolved.connection;
-					if (route.runtimeId !== "llamacpp") throw new Error("vision sidecar currently requires a llama.cpp connection");
-					if (!route.capabilityDecisions.vision) throw new Error("vision connection does not advertise image input");
-					if (!route.connection.url) throw new Error("vision connection has no URL");
+					// Each of these is this target's fault, so the chain moves to its next one.
+					if (route.runtimeId !== "llamacpp")
+						throw markRouteRefusal(new Error("vision sidecar currently requires a llama.cpp connection"));
+					if (!route.capabilityDecisions.vision)
+						throw markRouteRefusal(new Error("vision connection does not advertise image input"));
+					if (!route.connection.url) throw markRouteRefusal(new Error("vision connection has no URL"));
 					const credential = connectionRequiresAuth(route.connection, route.runtime)
 						? await input.providers.auth.resolveForConnection(
 								route.connection,
@@ -326,7 +329,9 @@ export function createVisionSidecar(input: {
 							)
 						: null;
 					if (credential?.refused)
-						throw new Error(credential.detail ?? `credential refused for connection '${route.connectionId}'`);
+						throw markRouteRefusal(
+							new Error(credential.detail ?? `credential refused for connection '${route.connectionId}'`),
+						);
 					const binding: VisionBinding = {
 						connectionId: route.connectionId,
 						model: route.wireModelId,

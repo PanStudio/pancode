@@ -360,7 +360,9 @@ export async function runCompactionFlow(
 			let nativeAdmission: Promise<void> | undefined;
 			let nativeAdmissionShared = false;
 			// A summary that fell back to the main route shares its small window with the history it reads (bt-18).
-			const routeSummaryOutputCap = isFallback ? (summaryOutputCap ?? chatRouteSummaryOutputCap) : summaryOutputCap;
+			// A first target that is the chat route (the configured head was skipped) needs the chat cap as a fallback does.
+			const routeSummaryOutputCap =
+				isFallback || onMainRoute ? (summaryOutputCap ?? chatRouteSummaryOutputCap) : summaryOutputCap;
 			// Hold the same canonical endpoint slot as an ordinary turn, /btw round, or
 			// pre-warm so dispatch admission and background memory see its real usage.
 			const releaseEndpointSlot = route.endpointKey === null ? () => {} : registerForegroundStream(route.endpointKey);

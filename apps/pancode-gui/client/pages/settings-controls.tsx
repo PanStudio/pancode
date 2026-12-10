@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SettingControl, SettingsControls, SettingWritten } from "../../contracts/settings-controls.js";
 import { STRUCTURED_SETTINGS } from "../../contracts/structured-settings.js";
-import { ApiProblem, type Client, emptyInput } from "../api/client.js";
-import { connectionsOperationResult, connectionsQuery, useOperation } from "../api/queries.js";
+import { ApiProblem, type Client } from "../api/client.js";
 import { Switch } from "../design/Switch.js";
 import { settingsDestination } from "../shell/shell-model.js";
 import { liveSearchWith, useSearchDraft } from "../shell/use-search-draft.js";
 import { ConnectionSetup } from "./connection-onboarding.js";
-import { modelCatalogView } from "./model-catalog-model.js";
-import { MODEL_CONNECTION_PATHS } from "./model-picker-model.js";
-import { ModelSelect } from "./model-select.js";
 import { StructuredSettingsEditor } from "./StructuredSettingsEditor.js";
 import {
 	emptyMeaning,
@@ -39,13 +35,6 @@ import {
 import { useSettingsDrafts } from "./settings-drafts.js";
 import "./settings-controls.css";
 import { useRevealCurrent } from "../interaction/use-reveal-current.js";
-
-/** A model setting's catalog: the paired connection's models as PanCode last read them, and where from. */
-interface ModelCatalog {
-	readonly models: readonly string[] | null;
-	readonly defaultModel: string | null;
-	readonly note: ReactNode;
-}
 
 const OTHER = "\u0000other";
 
@@ -141,7 +130,6 @@ function ControlRow({
 	refreshCurrent,
 	keepReviewed,
 	onDraft,
-	catalog,
 	showPath = true,
 }: {
 	control: SettingControl;
@@ -152,7 +140,6 @@ function ControlRow({
 	refreshCurrent: () => Promise<string>;
 	keepReviewed: (draft: string, current: string) => void;
 	onDraft: (value: string | null, submittedValue?: string) => void;
-	catalog?: ModelCatalog | undefined;
 	/** The dotted setting path, for the Advanced page. The calm pages state the label and nothing else. */
 	showPath?: boolean;
 }) {
@@ -258,17 +245,6 @@ function ControlRow({
 								suggestions={control.suggestions}
 								onValidityChange={setStructuredValid}
 								describedBy={helpId}
-							/>
-						) : catalog ? (
-							<ModelSelect
-								id={fieldId}
-								describedBy={helpId}
-								value={value}
-								models={catalog.models}
-								defaultModel={catalog.defaultModel}
-								disabled={write.isPending}
-								note={catalog.note}
-								onChange={edit}
 							/>
 						) : OPEN_CHOICES[control.path] ? (
 							<OpenChoiceField
@@ -522,8 +498,6 @@ export function SettingsControlsView({
 		const { controls } = report.data;
 		setDrafts((current) => withoutSavedDrafts(current, controls));
 	}, [report.data, setDrafts]);
-	// Model settings pick from their connection's catalog. The inventory is read only when one is on
-	// screen, and "Check again" asks that connection's endpoint for its current list.
 	const { unsaved, active, visible, current, chosen, editorControls } = settingsControlSelection(report.data, {
 		scope,
 		filter,
@@ -534,61 +508,6 @@ export function SettingsControlsView({
 		selectedControl,
 	});
 	const sectionBar = useRevealCurrent<HTMLElement>(showDrafts ? "unsaved" : active);
-	const modelsVisible = editorControls.some((control) => MODEL_CONNECTION_PATHS[control.path]);
-	const inventory = useQuery({
-		...connectionsQuery(client, workspaceId),
-		enabled: modelsVisible,
-	});
-	const [check, setCheck] = useState<{ operationId: string; connectionId: string } | null>(null);
-	const checkOperation = useOperation(client, check?.operationId ?? null);
-	const startCheck = useMutation({
-		mutationFn: (connectionId: string) =>
-			workspaceId === null
-				? client.call(routes.userConnectionsProbe, { ...emptyInput, params: { connectionId } })
-				: client.call(routes.connectionsProbe, { ...emptyInput, params: { id: workspaceId, connectionId } }),
-		onSuccess: (value, connectionId) => setCheck({ operationId: value.operationId, connectionId }),
-	});
-	useEffect(() => {
-		const updated = connectionsOperationResult(checkOperation.data);
-		if (updated) queries.setQueryData(connectionsQuery(client, workspaceId).queryKey, updated);
-	}, [checkOperation.data, client, queries, workspaceId]);
-	const catalogFor = (control: SettingControl): ModelCatalog | undefined => {
-		const connectionPath = MODEL_CONNECTION_PATHS[control.path];
-		if (!connectionPath || control.access !== "writable") return undefined;
-		const connectionControl = report.data?.controls.find((candidate) => candidate.path === connectionPath);
-		const connectionId = drafts[connectionPath] ?? connectionControl?.value ?? "";
-		const view = modelCatalogView({
-			connectionId,
-			connectionLabel: connectionControl?.label ?? connectionPath,
-			inventory: {
-				pending: inventory.isPending,
-				connections: inventory.data?.connections ?? null,
-				error: inventory.error?.message ?? null,
-			},
-			check:
-				check?.connectionId === connectionId ? { starting: startCheck.isPending, operation: checkOperation.data } : null,
-		});
-		const recheck = view.check;
-		return {
-			models: view.models,
-			defaultModel: view.defaultModel,
-			note: recheck ? (
-				<>
-					{view.note}{" "}
-					<button
-						type="button"
-						className="setting-control__check"
-						disabled={recheck.checking || startCheck.isPending}
-						onClick={() => startCheck.mutate(recheck.connectionId)}
-					>
-						Check {recheck.connectionId} again
-					</button>
-				</>
-			) : (
-				view.note
-			),
-		};
-	};
 	if (report.isPending) return <p>Reading settings…</p>;
 	if (!report.data)
 		return (
@@ -737,8 +656,6 @@ export function SettingsControlsView({
 					No unsaved changes. Each control applies when you save it.
 				</span>
 			</p>
-			{startCheck.error && <p role="alert">Could not start the model check: {startCheck.error.message}</p>}
-			{checkOperation.error && <p role="alert">Model check progress is unavailable: {checkOperation.error.message}</p>}
 			{active === "connections" && (
 				<>
 					<ConnectionSetup />
@@ -815,7 +732,6 @@ export function SettingsControlsView({
 									if (latest?.value === current) keepReviewedDraft(control.path, draft, current);
 								}}
 								onDraft={(value, submittedValue) => updateDraft(control.path, value, submittedValue, control.value)}
-								catalog={catalogFor(control)}
 								showPath={scope === undefined || scope === "advanced"}
 							/>
 						))}

@@ -1295,3 +1295,46 @@ test("configure_pancode applies session routes live without touching files, and 
 	strictEqual(rolledBack.kind, "ok", JSON.stringify(rolledBack));
 	ok(!readFileSync(localFile, "utf8").includes("local/sec-m"), "rollback removes the project route");
 });
+
+test("configure_pancode refuses a headless session write of the judge route and still applies an agent route", async (t) => {
+	await isolatePancodeEnvForTest(t, "pancode-configure-headless-live-route-");
+	updateSettings((settings) => {
+		settings.connections = [{ id: "local", runtime: "litellm", url: "http://127.0.0.1:4000", defaultModel: "main-m" }];
+		settings.routes = { main: "local/main-m" };
+		return settings;
+	});
+	const written: string[] = [];
+	t.after(registerRouteWriters({ session: (key) => written.push(key) }));
+	const tool = createConfigurePancodeTool({ interactive: false, getAutonomy: () => "default" });
+
+	const judge = await tool.run({ action: "apply", scope: "session", path: "routes.judge", value: "off" });
+	strictEqual(judge.kind, "error", JSON.stringify(judge));
+	match(judge.kind === "error" ? judge.message : "", /routes\.judge at session scope: no operator is attached/);
+	deepStrictEqual(written, []);
+
+	const coder = await tool.run({ action: "apply", scope: "session", path: "routes.coder", value: "local/main-m" });
+	strictEqual(coder.kind, "ok", JSON.stringify(coder));
+	deepStrictEqual(written, ["coder"]);
+});
+
+test("configure_pancode asks the operator before a live judge or thread route and refuses an unknown connection", async (t) => {
+	await isolatePancodeEnvForTest(t, "pancode-configure-attended-live-route-");
+	updateSettings((settings) => {
+		settings.connections = [{ id: "local", runtime: "litellm", url: "http://127.0.0.1:4000", defaultModel: "main-m" }];
+		settings.routes = { main: "local/main-m" };
+		return settings;
+	});
+	const written: string[] = [];
+	t.after(registerRouteWriters({ session: (key) => written.push(key) }));
+	const tool = createConfigurePancodeTool(attended);
+	const card = (scope: string, path: string) =>
+		tool.confirmationFor?.({ action: "apply", scope, path, value: "local/main-m" })?.ruleId;
+	strictEqual(card("session", "routes.judge"), "fleet-routing-settings");
+	strictEqual(card("thread", "routes.coder"), "fleet-routing-settings");
+	strictEqual(card("session", "routes.coder"), undefined);
+
+	const unknown = await tool.run({ action: "apply", scope: "session", path: "routes.main", value: "nosuch/x" });
+	strictEqual(unknown.kind, "error", JSON.stringify(unknown));
+	match(unknown.kind === "error" ? unknown.message : "", /unknown connection 'nosuch'/);
+	deepStrictEqual(written, []);
+});

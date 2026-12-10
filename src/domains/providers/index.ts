@@ -137,6 +137,7 @@ export {
 	type RouteProposal,
 	type RouteStatusSnapshot,
 	resolveMeteredProposals,
+	routeTableOptions,
 	routeUnusableForInventory,
 	type SingleModelSwapWarning,
 	type UnroutedRole,

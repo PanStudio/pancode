@@ -8,7 +8,13 @@
  * session spend; the policy itself lives here so changing it never means
  * editing the module that boots every interface.
  */
-import { classifyCallFailure, isColdRouteFailure, markColdRouteFailure } from "../../core/call-failure.js";
+import {
+	classifyCallFailure,
+	isColdRouteFailure,
+	isRouteFailure,
+	markColdRouteFailure,
+	markRouteRefusal,
+} from "../../core/call-failure.js";
 import { codexAccountScope } from "../../core/codex-account.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
@@ -294,8 +300,9 @@ export function createBackgroundMemoryModelClient(
 			primaryIndex = index;
 			break;
 		} catch (error) {
-			if (!isColdRouteFailure(error)) throw error;
 			const next = resolution.targets[index + 1];
+			// A target PanCode cannot prepare moves the role on only when the chain has another; alone, it fails as before.
+			if (!isColdRouteFailure(error) && !(next !== undefined && isRouteFailure(error))) throw error;
 			if (next !== undefined) {
 				coldRouteDecision({
 					providers,
@@ -423,7 +430,7 @@ export function prepareBackgroundMemoryModel(
 	});
 	if (!resolved.ok) {
 		const detail = firstRuntimeResolutionError(resolved.diagnostics) ?? "background connection resolution failed";
-		throw new Error(detail);
+		throw markRouteRefusal(new Error(detail));
 	}
 	const kbHit = providers.knowledgeBase?.lookup(resolved.connection.wireModelId, resolved.connection.runtime.id) ?? null;
 	const model = resolved.connection.runtime.synthesizeModel(

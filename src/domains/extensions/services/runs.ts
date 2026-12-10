@@ -39,7 +39,7 @@ import {
 import { toolLimitListMatches } from "../../../core/tool-limit-flags.js";
 import { type TurnConstraints, workerTurnConstraints } from "../../../core/turn-constraints.js";
 import { withContainedYoloPin } from "../../../lib/autonomy/autonomy.js";
-import { type PancodeLaunch, type PresetEnvConnections, type RunEnvPolicy, runEnv } from "./run-env.js";
+import { type PancodeLaunch, type RouteSetEnvConnections, type RunEnvPolicy, runEnv } from "./run-env.js";
 import type { ExtensionRequestScope } from "./scope.js";
 
 export interface ExtensionRunCeilings {
@@ -215,14 +215,14 @@ function clampRequest(request: ExtensionRunRequest, ceilings: ExtensionRunCeilin
 		throw new ExtensionRunError("invalid", "runs.start: connection and model go together, or neither");
 	const connection = routed ? routeWord("connection", request.connection) : null;
 	const model = routed ? routeWord("model", request.model) : null;
-	let preset: string | null = null;
-	if (request.preset !== undefined) {
-		if (typeof request.preset !== "string" || !isValidRouteSetName(request.preset))
+	let routeSet: string | null = null;
+	if (request.routeSet !== undefined) {
+		if (typeof request.routeSet !== "string" || !isValidRouteSetName(request.routeSet))
 			throw new ExtensionRunError(
 				"invalid",
-				`runs.start: preset '${String(request.preset)}' is not a valid route set name`,
+				`runs.start: routeSet '${String(request.routeSet)}' is not a valid route set name`,
 			);
-		preset = request.preset;
+		routeSet = request.routeSet;
 	}
 	if (request.delegate !== undefined && request.delegate !== false)
 		throw new ExtensionRunError("invalid", "runs.start: delegate may only be false");
@@ -254,7 +254,7 @@ function clampRequest(request: ExtensionRunRequest, ceilings: ExtensionRunCeilin
 		prompt: request.prompt,
 		connection,
 		model,
-		preset,
+		routeSet,
 		thinking,
 		autonomy,
 		readOnly: request.readOnly === true,
@@ -436,18 +436,18 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 			}
 			if (signal?.aborted === true) throw new ExtensionRunError("refused", "runs.start: the request has ended");
 			const policy = place.envPolicy ?? deps.envPolicy;
-			let presetEntry: PresetEnvConnections | null = null;
-			if (run.preset !== null && policy.presetConnections !== undefined) {
-				if (!Object.hasOwn(policy.presetConnections, run.preset))
-					throw new ExtensionRunError("invalid", `runs.start: preset '${run.preset}' is not defined`);
-				presetEntry = policy.presetConnections[run.preset] as PresetEnvConnections;
+			let routeSetEntry: RouteSetEnvConnections | null = null;
+			if (run.routeSet !== null && policy.routeSetConnections !== undefined) {
+				if (!Object.hasOwn(policy.routeSetConnections, run.routeSet))
+					throw new ExtensionRunError("invalid", `runs.start: routeSet '${run.routeSet}' is not defined`);
+				routeSetEntry = policy.routeSetConnections[run.routeSet] as RouteSetEnvConnections;
 			}
 			const envConnectionIds: string | ReadonlyArray<string> | null =
-				run.preset === null || presetEntry === null
+				run.routeSet === null || routeSetEntry === null
 					? (run.connection ?? policy.defaultConnection ?? null)
 					: run.connection !== null
-						? [run.connection, ...presetEntry.other]
-						: [...(presetEntry.chat !== null ? [presetEntry.chat] : []), ...presetEntry.other];
+						? [run.connection, ...routeSetEntry.other]
+						: [...(routeSetEntry.chat !== null ? [routeSetEntry.chat] : []), ...routeSetEntry.other];
 			const home = request.home !== undefined ? prepareHome(request.home, "runs.start") : null;
 			const env = {
 				...runEnv(deps.sourceEnv, policy, envConnectionIds),
@@ -472,7 +472,7 @@ export function createExtensionRunService(deps: ExtensionRunServiceDeps): Extens
 				"--cwd",
 				place.cwd,
 				...(run.delegate ? [] : ["--no-delegate"]),
-				...(run.preset !== null ? ["--routes", run.preset] : []),
+				...(run.routeSet !== null ? ["--routes", run.routeSet] : []),
 				...(run.connection !== null && run.model !== null ? ["--route", `main=${run.connection}/${run.model}`] : []),
 				...(run.thinking !== null ? ["--thinking", run.thinking] : []),
 				...(answersPath !== null ? ["--answers", answersPath] : []),

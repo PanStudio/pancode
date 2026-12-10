@@ -26,11 +26,13 @@ import { decideBackgroundStep } from "../../src/domains/memory/background-budget
 import { createBackgroundMemoryRouting } from "../../src/domains/memory/background-route.js";
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
 import { createFoldOffers } from "../../src/domains/memory/compaction/offers.js";
+import { retainCompletedTask, retentionPath } from "../../src/domains/memory/completion-retention.js";
 import { distillCluster, nextDistillCluster } from "../../src/domains/memory/distill.js";
 import {
 	forgetKey,
 	forgetMemory,
 	forgottenAt,
+	latestOperatorUndoable,
 	MEMORY_DECISIONS_VERSION,
 	type MemoryDecisionBy,
 	memoryDecisionsPath,
@@ -2703,6 +2705,79 @@ describe("memory forget primitive (M1)", () => {
 		ok(result.message.includes(b.record.id));
 		strictEqual((await idsOf(dataDir)).length, 2);
 		strictEqual(readMemoryDecisions(dataDir).length, 0);
+	});
+
+	it("9. a forgotten lesson settles its task, a bare undo takes the operator's decision, and an undone expiry stays", async () => {
+		const { dataDir, repo } = setup();
+		const stateDir = setup().dataDir;
+		const now = new Date("2026-12-10T00:00:00.000Z");
+		const lesson = "In src/config.ts, settings load from `loadLayeredSettings(cwd)`.";
+		const repository = canonicalMemoryRepositoryIdentity(repo);
+		ok(repository);
+		const forgotten = note("mem-1111111111111111", { lesson, repository });
+		const oldNote = note("mem-cccccccccccccccc", { scope: "global", createdAt: "2026-10-01T00:00:00.000Z" });
+		for (const record of [forgotten, oldNote]) await insertMemoryRecordIfAbsent(dataDir, record);
+		const drop = await forgetMemory(dataDir, { ids: [forgotten.id], mode: "drop", by: opBy(), reason: "x" });
+
+		mkdirSync(join(repo, "src"));
+		writeFileSync(join(repo, "src/config.ts"), "export const x = loadLayeredSettings(cwd);\n");
+		const scope = { sessionId: "s1", branchAnchorTurnId: null };
+		const source = {
+			revision: "r1",
+			refs: [],
+			text: "t",
+			succeededCommands: new Set<string>(),
+			observedReads: new Map([["src/config.ts", ["loadLayeredSettings(cwd)"]]]),
+			commandRuns: [],
+		};
+		const at = "2026-12-10T00:00:00.000Z";
+		const candidate = {
+			id: "tm-k-1",
+			kind: "knowledge",
+			durable: true,
+			content: lesson,
+			createdAt: at,
+			lastTouchedAt: at,
+			injectionCount: 0,
+			evidenceSource: { path: "src/config.ts", quote: "loadLayeredSettings(cwd)" },
+		};
+		mkdirSync(join(stateDir, "memory", "retention"), { recursive: true });
+		writeFileSync(
+			retentionPath(stateDir, scope, source),
+			JSON.stringify({
+				version: 1,
+				phase: "pending",
+				reason: "store-error",
+				extracted: 1,
+				retained: [],
+				attempts: 2,
+				revision: "r1",
+				candidates: [candidate],
+			}),
+		);
+		const settled = await retainCompletedTask({
+			stateDir,
+			dataDir,
+			cwd: repo,
+			scope,
+			source,
+			bank: new TaskMemoryBank(),
+			client: { complete: async () => ({ text: "<operations>[]</operations>\n<no_intervention/>" }) },
+			maxTokens: 300,
+			timeoutMs: 5000,
+			signal: new AbortController().signal,
+			isCurrent: () => true,
+		});
+		deepStrictEqual([settled.phase, settled.reason], ["gated", "forgotten-by-operator"]);
+
+		deepStrictEqual((await runMemoryHygiene(dataDir, { now })).expired, [oldNote.id]);
+		const decisions = readMemoryDecisions(dataDir);
+		const expiry = decisions.at(-1);
+		strictEqual(expiry?.op, "expire");
+		strictEqual(latestOperatorUndoable(decisions)?.id, drop.decisionId);
+		await undoForget(dataDir, expiry.id, opBy(), { now });
+		deepStrictEqual((await runMemoryHygiene(dataDir, { now: new Date(now.getTime() + 60_000) })).expired, []);
+		deepStrictEqual(await idsOf(dataDir), [oldNote.id]);
 	});
 });
 

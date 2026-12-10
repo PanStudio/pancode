@@ -145,7 +145,8 @@ function collectRouteRoles(settings: RouteSettingsView, agents?: ReadonlyArray<R
 	const agentRoles = [...byId.values()].sort(
 		(a, b) => WANT_RANK[a.wants] - WANT_RANK[b.wants] || a.id.localeCompare(b.id),
 	);
-	if (agentRoles.length === 0) agentRoles.push(agentRole("agents", "balanced"));
+	// With no agent known, one row per latency class: a single `agents` row would only ever show the balanced route.
+	if (agentRoles.length === 0) agentRoles.push(...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)));
 	return [MAIN_ROLE, ...SIDE_ROLES, ...agentRoles];
 }
 
@@ -206,7 +207,7 @@ export function routeProbeSnapshot(
 		readonly connection: { readonly id: string };
 		readonly available: boolean;
 		readonly health: { readonly status: string };
-		readonly discoveredModelStates?: Readonly<Record<string, { readonly state?: string }>> | null;
+		readonly discoveredModelStates?: Readonly<Record<string, { readonly state?: string }>> | null | undefined;
 	}>,
 	breakers?: ReadonlyArray<RouteProbeBreaker>,
 ): RouteProbeSnapshot {

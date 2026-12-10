@@ -82,7 +82,7 @@ extra fee, but an overage call or an unknown charge is not free.
    or `deferred until unknown` when no reset is reported. A window's `access:
    null` only means the provider gave no verdict for that window; the pool's
    `access` stands for it.
-3. The pool is the chat route's: the connection in settings `chat.connection`. A
+3. The pool is the chat route's: the connection the `main` route names. A
    forecast line names its route as `<connection>/<model>`; a route whose connection
    matches draws on this pool. For any other connection this view holds no reading, so
    its reserve cannot be checked: rebind that role to the chat route's

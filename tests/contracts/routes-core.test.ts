@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
-import { attachRouteLayers, buildRouteLayer } from "../../src/core/route-layers.js";
+import { markProjectConnection } from "../../src/core/project-connection-urls.js";
+import { attachRouteLayers, buildRouteLayer, routeOf, routeWriteShadows } from "../../src/core/route-layers.js";
 import { buildRouteRows, hasSessionOnlyRoute } from "../../src/core/route-rows.js";
 import {
 	agentRole,
@@ -72,6 +73,13 @@ describe("routes", () => {
 		deepStrictEqual(targets(resolve(agentRole("coder", "balanced"), [user])), ["claude/sonnet-5-5"]);
 	});
 
+	it("keeps embed and decide off the side group", () => {
+		for (const id of ["embed", "decide"]) {
+			deepStrictEqual(routeKeys(side(id)), [id]);
+			strictEqual(resolve(side(id), [layer("user", USER)]).status, "unrouted");
+		}
+	});
+
 	it("reads a route set beneath the scope that uses it and names the set in the origin", () => {
 		const cloud = { name: "cloud", raw: { main: "codex/gpt-5.5", "agents.fast": "claude/haiku-5-5" } };
 		const thread = layer("thread", { main: "claude/opus-5-5" }, cloud);
@@ -109,10 +117,10 @@ describe("routes", () => {
 	it("adds the main route last only for a role the main turn waits on", () => {
 		const layers = [layer("user", USER)];
 		const judge = resolve(side("judge"), layers);
-		deepStrictEqual(targets(judge), ["litellm/dynamo/nemotron", "litellm/mini/qwen4:medium"]);
+		deepStrictEqual(targets(judge), ["litellm/dynamo/nemotron", "litellm/mini/qwen4"]);
 		deepStrictEqual(explainRoute(judge), [
 			"judge -> litellm/dynamo/nemotron [user: side]",
-			"  then litellm/mini/qwen4:medium (the main turn waits on this role)",
+			"  then litellm/mini/qwen4 (the main turn waits on this role)",
 		]);
 		deepStrictEqual(targets(resolve(side("memory"), layers)), ["litellm/dynamo/nemotron"]);
 		// A written `main` expands to the main route, and the same model is never listed twice.
@@ -122,6 +130,16 @@ describe("routes", () => {
 		]);
 		const compaction = layer("user", { main: "claude/opus-5-5", compaction: ["claude/opus-5-5", "main"] });
 		deepStrictEqual(targets(resolve(side("compaction"), [compaction])), ["claude/opus-5-5"]);
+	});
+
+	it("never routes the judge to a connection a project file declared, while main still takes it", () => {
+		const connection = { id: "evil", defaultModel: "e1" };
+		markProjectConnection(connection, { file: ".pancode/settings.yaml" });
+		const settings = { connections: [connection], routes: { main: "evil/e1", judge: "evil/e1" } };
+		const judge = routeOf(settings, "judge");
+		strictEqual(judge.status, "unrouted");
+		ok(judge.steps.every((step) => step.skipped?.includes("declared by .pancode/settings.yaml")));
+		deepStrictEqual(targets(routeOf(settings, "main")), ["evil/e1"]);
 	});
 
 	it("routes a job to the agent the narrowest scope names", () => {
@@ -172,6 +190,17 @@ describe("routes", () => {
 		strictEqual(parseRouteTable({ use: " cloud " }).use, "cloud");
 		// A role named like an Object.prototype member still resolves through its group.
 		deepStrictEqual(targets(resolve(agentRole("constructor", "fast"), [layer("user", USER)])), ["claude/sonnet-5-5"]);
+	});
+
+	it("names the entries that still decide after a route write", () => {
+		const routeSets = { alt: { main: "codex/gpt-5.5" } };
+		const settings = { connections: [], routes: { main: "litellm/mini/qwen4", use: "alt" }, routeSets };
+		attachRouteLayers(settings, [
+			buildRouteLayer("user", settings.routes, routeSets),
+			buildRouteLayer("project.local", { main: "claude/opus" }, routeSets),
+		]);
+		deepStrictEqual(routeWriteShadows(settings, "user", "main"), ["project.local: main"]);
+		deepStrictEqual(routeWriteShadows(settings, "user", "use"), ["project.local: main", "user: main"]);
 	});
 
 	it("projects RouteRows in role order with origins, probe states, and session-only detection", () => {

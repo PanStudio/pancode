@@ -29,7 +29,7 @@ export function createVisionTool(
 			const path = typeof args.path === "string" ? args.path.trim() : "";
 			const question = typeof args.question === "string" ? args.question.trim() : "";
 			if (!question) return { kind: "error", message: "vision: question is required" };
-			if (!sidecar.configured()) return { kind: "error", message: "vision: the active preset sets no vision slot" };
+			if (!sidecar.configured()) return { kind: "error", message: "vision: no `vision` route is set" };
 			try {
 				if (!path) {
 					const images = deps.getRecentImages?.() ?? [];

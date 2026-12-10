@@ -6,6 +6,8 @@ import {
 	type ForgetOutcome,
 	formatTaskMemorySpend,
 	isMemoryRecordExpired,
+	isUndoableDecision,
+	latestOperatorUndoable,
 	type MemoryAgentIdentity,
 	type MemoryDecision,
 	type MemoryPromptSelection,
@@ -18,12 +20,12 @@ import {
 	type TaskMemoryEntry,
 	type TaskMemoryOperatorStatus,
 	type TaskMemoryTelemetryDecision,
+	undoneDecisionIds,
 } from "../domains/memory/index.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { clockLocal, formatElapsed, stampLocal } from "./format-time.js";
 import {
 	FORGOTTEN_DECISION_OPS,
-	isDecisionRestorable,
 	memoryBankEntries,
 	memoryDecisionDetail,
 	memoryDeliveryWithheld,
@@ -33,7 +35,6 @@ import {
 	memoryReviewState,
 	memoryTaskDetail,
 	memoryViewSignature,
-	undoneDecisionIds,
 } from "./memory-view-model.js";
 import { type GrowableBody, showPancodeOverlayFrame } from "./overlay-frame.js";
 import { confirmOnceRail } from "./overlays/confirm-once.js";
@@ -117,7 +118,7 @@ function forgottenItems(decisions: ReadonlyArray<MemoryDecision>): ListOverlayIt
 				? "purged"
 				: undone.has(decision.id)
 					? "restored"
-					: isDecisionRestorable(decision, undone)
+					: isUndoableDecision(decision, undone)
 						? "undoable"
 						: "tombstone";
 			return {
@@ -520,21 +521,17 @@ class MemoryOverlayView implements Component, GrowableBody {
 		];
 	}
 
-	private hasUndoableDecision(): boolean {
-		const decisions = this.handlers.getDecisions?.() ?? EMPTY_DECISIONS;
-		const undone = undoneDecisionIds(decisions);
-		return decisions.some((decision) => isDecisionRestorable(decision, undone));
-	}
-
 	/** Only the keys the selected row answers to, so a lesson row never advertises promotion. */
 	private hintsFor(item: ListOverlayItem | undefined): ReadonlyArray<{ key: string; verb: string }> {
-		const canUndoLast = this.handlers.onUndo !== undefined && this.hasUndoableDecision();
+		const canUndoLast =
+			this.handlers.onUndo !== undefined &&
+			latestOperatorUndoable(this.handlers.getDecisions?.() ?? EMPTY_DECISIONS) !== null;
 		const undoHint = canUndoLast ? [{ key: "u", verb: "undo" }] : [];
 		if (item === undefined) return undoHint;
 		const decision = this.selectedDecision(item);
 		if (decision !== null) {
 			const undone = undoneDecisionIds(this.handlers.getDecisions?.() ?? EMPTY_DECISIONS);
-			return this.handlers.onUndo && isDecisionRestorable(decision, undone)
+			return this.handlers.onUndo && isUndoableDecision(decision, undone)
 				? [{ key: "r", verb: "restore" }, ...undoHint]
 				: undoHint;
 		}

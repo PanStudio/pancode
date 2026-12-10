@@ -75,6 +75,8 @@ const HISTORY_SOURCE_BURST_CALLS = 1;
 const HISTORY_MAX_UNAPPROVED_SOURCE_NOTES = 12;
 const HISTORY_READ_BYTES_PER_WAKE = 8 * 1024 * 1024;
 const HISTORY_UNANSWERED_LIMIT = 2;
+/** Unanswered tries one slice gets before the cursor moves past it: three turns of `HISTORY_UNANSWERED_LIMIT` each. */
+const HISTORY_SLICE_UNANSWERED_LIMIT = 6;
 const DISCOVERY_MIN_MS = 60_000;
 const DISCOVERY_MAX_MS = 10 * 60_000;
 const SOURCE_QUOTE_MIN_CHARS = 12;
@@ -140,6 +142,8 @@ interface HeldHistorySlice {
 	depth: HistoryDepth;
 	mode: HistoryModelMode;
 	stageBClaimedKeys: Set<string>;
+	/** Counted on the slice, not the session: a turn end resets the session count, and the slice would retry forever. */
+	unanswered: number;
 }
 
 interface RepoContext {
@@ -271,7 +275,7 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 					owner.commit(slice);
 					return { outcome: "ran", nextDelayMs: 0 };
 				}
-				heldSlice = { slice, owner, depth, mode, stageBClaimedKeys: stageB.claimedKeys };
+				heldSlice = { slice, owner, depth, mode, stageBClaimedKeys: stageB.claimedKeys, unanswered: 0 };
 			}
 
 			const current = heldSlice;
@@ -324,6 +328,11 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 			}
 			if (stage.status === "unanswered") {
 				unanswered += 1;
+				current.unanswered += 1;
+				if (current.unanswered >= HISTORY_SLICE_UNANSWERED_LIMIT) {
+					current.owner.commit(current.slice);
+					heldSlice = null;
+				}
 				return { outcome: unanswered >= HISTORY_UNANSWERED_LIMIT ? "unavailable" : "ran" };
 			}
 			if (stage.status === "outcome") return { outcome: stage.outcome };

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { rememberedCallFailure } from "./oauth-retry.js";
 import { formatRateLimitResetHeader, isProviderQuotaExhausted } from "./quota-exhaustion.js";
 
 /** Shared, content-free failure evidence for model-call accounting (#430). */
@@ -84,6 +85,47 @@ export function markColdRouteFailure<T>(error: T): T {
 export function isColdRouteFailure(error: unknown): boolean {
 	if (typeof error === "object" && error !== null && coldRouteFailures.has(error)) return true;
 	return /model_not_resident:|residency_unknown|unknown model:|invalid model name|model[ _-]?not[ _-]?found/iu.test(
+		failureText(error),
+	);
+}
+
+const routeRefusals = new WeakSet<object>();
+
+/**
+ * Mark PanCode's own refusal to send to one target of a side role's chain (the flow policy, a credential, a runtime
+ * that cannot resolve), so the role walks on to its next target. Unlike a cold slot, nothing stops. Returns the error.
+ */
+export function markRouteRefusal<T>(error: T): T {
+	if (typeof error === "object" && error !== null) routeRefusals.add(error);
+	return error;
+}
+
+const turnedAway = (status: number | null): boolean =>
+	status === 401 || status === 403 || status === 429 || (status !== null && status >= 500);
+
+/**
+ * One target of a side role's chain could not take the call and the next still might: PanCode refused to send to it
+ * (`markRouteRefusal`), the request never reached an answer (transport, admission), or the target turned the caller
+ * away (auth, a rate or usage limit, 5xx). An abort, a stop PanCode made itself and a provider's complaint about the
+ * request are not: they would repeat on every target.
+ */
+export function isRouteFailure(error: unknown): boolean {
+	if (typeof error === "object" && error !== null && routeRefusals.has(error)) return true;
+	const failure = rememberedCallFailure(error);
+	if (failure !== undefined) {
+		if (failure.errorClass === "aborted") return false;
+		return (
+			failure.stage === "transport" ||
+			failure.stage === "auth" ||
+			failure.stage === "admission" ||
+			failure.errorClass === "usage_limit_reached" ||
+			turnedAway(failure.httpStatus)
+		);
+	}
+	// An error no engine call classified (a tool's own fetch): only what names the network or a refusing status.
+	const status = failureStatus(error);
+	if (status !== null) return turnedAway(status);
+	return /fetch failed|ECONN[A-Z]+|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ETIMEDOUT|socket hang up/u.test(
 		failureText(error),
 	);
 }

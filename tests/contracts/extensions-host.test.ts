@@ -87,7 +87,7 @@ import {
 import type { PackBinaryCaller } from "../../src/domains/extensions/services/binary-runs.js";
 import { runPackBinary } from "../../src/domains/extensions/services/binary-runs.js";
 import { resolveExtensionKeys } from "../../src/domains/extensions/services/keys.js";
-import { presetConnectionsFromSettings } from "../../src/domains/extensions/services/run-env.js";
+import { routeSetConnectionsFromSettings } from "../../src/domains/extensions/services/run-env.js";
 import type {
 	ExtensionRunCeilings,
 	ExtensionRunError,
@@ -2304,7 +2304,7 @@ describe("extension run service: routes and presets", () => {
 			{ id: "worker-gw", runtime: "litellm", auth: { apiKeyEnvVar: "WORKER_KEY" } },
 			{ id: "unrelated", runtime: "openai", auth: { apiKeyEnvVar: "UNRELATED_KEY" } },
 		];
-		const fromSettings = presetConnectionsFromSettings({
+		const fromSettings = routeSetConnectionsFromSettings({
 			...DEFAULT_SETTINGS,
 			connections: conns,
 			routes: { main: "unrelated/fallback-model" },
@@ -2313,12 +2313,12 @@ describe("extension run service: routes and presets", () => {
 				"shared-chat": { main: "preset-chat/opus", "agents.fast": "preset-chat/haiku", agents: "worker-gw/qwen" },
 			},
 		});
-		const makeH = (presetConnections: typeof fromSettings) =>
+		const makeH = (routeSetConnections: typeof fromSettings) =>
 			harness(t, {
 				ceilings: { maxCostUsd: null },
 				launch: { file: "node", args: ["/pancode.js"] },
 				sourceEnv: { PATH: "/bin", PRESET_CHAT_KEY: "pc", PIN_CHAT_KEY: "pin", WORKER_KEY: "wk", UNRELATED_KEY: "un" },
-				envPolicy: { connections: conns, passEnv: [], defaultConnection: "unrelated", presetConnections },
+				envPolicy: { connections: conns, passEnv: [], defaultConnection: "unrelated", routeSetConnections },
 				resolvePlace: () => ({ cwd: root, workspaceRoot: root }),
 				homes: {
 					writeRoots: [homesRoot],
@@ -2331,13 +2331,13 @@ describe("extension run service: routes and presets", () => {
 			});
 		const ph = makeH(fromSettings);
 		for (const [req, argsSlice, expectedEnv] of [
-			[{ ...go, preset: "hybrid" }, [4, 6, ["--routes", "hybrid"]], ["pc", "wk", undefined, undefined]],
+			[{ ...go, routeSet: "hybrid" }, [4, 6, ["--routes", "hybrid"]], ["pc", "wk", undefined, undefined]],
 			[
-				{ ...go, connection: "pin-chat", model: "m", preset: "hybrid" },
+				{ ...go, connection: "pin-chat", model: "m", routeSet: "hybrid" },
 				[4, 8, ["--routes", "hybrid", "--route", "main=pin-chat/m"]],
 				[undefined, "wk", "pin", undefined],
 			],
-			[{ ...go, connection: "pin-chat", model: "m", preset: "shared-chat" }, null, ["pc", "wk", "pin", undefined]],
+			[{ ...go, connection: "pin-chat", model: "m", routeSet: "shared-chat" }, null, ["pc", "wk", "pin", undefined]],
 		] as const) {
 			await ph.service.wait((await ph.service.start(req)).id);
 			const c = ph.calls.at(-1) as Call;
@@ -2357,7 +2357,7 @@ describe("extension run service: routes and presets", () => {
 			for (const name of ["missing-preset", "toString", "valueOf", "hasOwnProperty"]) {
 				const home = join(homesRoot, `rejected-${name}`);
 				await rejects(
-					cand.service.start({ ...go, preset: name, answers: "answers: []\n", home }),
+					cand.service.start({ ...go, routeSet: name, answers: "answers: []\n", home }),
 					runError("invalid", /is not defined/u),
 				);
 				equal(existsSync(home), false);
