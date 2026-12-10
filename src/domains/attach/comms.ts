@@ -17,6 +17,7 @@
  * and the operator's words) is the one user message after it.
  */
 
+import type { ThinkingLevel } from "../../core/views/thinking-levels.js";
 import { withVoiceRegister } from "../prompts/index.js";
 import type { AttachActor, AttachSayOutcome } from "./host.js";
 import type { AttachBlock, AttachTalkChannel, AttachTalkOutcome } from "./protocol.js";
@@ -138,6 +139,8 @@ export interface CommsRoundRequest {
 	/** Declared to the model and never run by the round; a call comes back in the outcome. */
 	tools?: ReadonlyArray<{ name: string; description: string; parameters: object }>;
 	maxTokens?: number;
+	/** Forced reasoning level for this round; when omitted, the route target's own level applies. */
+	thinkingLevel?: ThinkingLevel;
 	signal?: AbortSignal;
 	/** The reply so far, as the provider streams it. */
 	onDelta?: (partialText: string) => void;
@@ -211,6 +214,7 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 					userText: "Reply with the single word: ready",
 					tools: [STEER_TOOL],
 					maxTokens: 1,
+					thinkingLevel: "off",
 					signal: warming.signal,
 				})
 				.catch(() => undefined);
@@ -271,6 +275,7 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 					userText: request.channel === "voice" ? withVoiceRegister(turn) : turn,
 					tools: [STEER_TOOL],
 					maxTokens: REPLY_MAX_TOKENS,
+					thinkingLevel: "off",
 					signal: roundAbort.signal,
 					onDelta: clauses.push,
 					// The operator hears that the work is taken while the call's instruction is still streaming.

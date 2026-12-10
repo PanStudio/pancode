@@ -31,7 +31,8 @@ import { createPlanCloseRegistration } from "../../domains/dispatch/nudges/plan-
 import { createExplorationNudgeRegistrations } from "../../domains/dispatch/nudges/scout-nudge.js";
 import type { MiddlewareRegistrar } from "../../domains/middleware/contract.js";
 import { createGuidanceRegistration } from "../../domains/middleware/guidance.js";
-import { type CompletionFact, createTurnPlanCueRegistration } from "../../domains/middleware/index.js";
+import type { CompletionFact } from "../../domains/middleware/index.js";
+import { createSignOffCueRegistration, createTurnPlanCueRegistration } from "../../domains/middleware/index.js";
 import { createTaskBoardDigestRegistration, createTaskNudgeRegistration } from "../../domains/middleware/task-nudge.js";
 import { createWatchdogRegistration } from "../../domains/middleware/watchdog.js";
 import type { PromptsContract } from "../../domains/prompts/index.js";
@@ -261,6 +262,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 			dispatchRuns: () => resolveEffectiveAutonomy() === "yolo" || interactive || acpMode,
 		}),
 	);
+	middlewareRegistrar.registerHook(createSignOffCueRegistration());
 	middlewareRegistrar.registerHook(createUnbackedWorkerClaimRegistration());
 	middlewareRegistrar.registerHook(
 		createDetachedDispatchNudgeRegistration({

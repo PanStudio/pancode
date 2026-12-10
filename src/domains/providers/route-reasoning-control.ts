@@ -346,6 +346,9 @@ function nearestSupportedLevel(
 	if (requested === "high" && supported.includes("xhigh") && !supported.includes("high")) {
 		return "xhigh";
 	}
+	if (requested === "medium" && supported.includes("high") && !supported.includes("medium")) {
+		return "high";
+	}
 	if ((requested === "max" || requested === "xhigh") && supported.includes("high")) return "high";
 	const nonOff = supported.filter((level) => level !== "off");
 	const first = nonOff[0];

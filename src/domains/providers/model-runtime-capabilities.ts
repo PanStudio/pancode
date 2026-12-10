@@ -423,7 +423,11 @@ function effectiveThinkingLevel(
 	if ((configured === "high" || configured === "xhigh" || configured === "max") && available.includes("high")) {
 		return "high";
 	}
-	if (configured === "medium" && available.includes("medium")) return "medium";
+	if (configured === "medium") {
+		if (available.includes("medium")) return "medium";
+		// A family with high and low but no medium (such as Qwen4) maps medium up to high instead of downgrading to low.
+		if (available.includes("high")) return "high";
+	}
 	if (configured !== "off" && available.includes("low")) return "low";
 	if (configured === "off" && !available.includes("off") && available.includes("low")) return "low";
 	return fallback;

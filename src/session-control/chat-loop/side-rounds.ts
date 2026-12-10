@@ -108,7 +108,7 @@ export function createChatLoopSideRounds(
 					sessionId: origin?.id ?? null,
 					...(request.signal ? { signal: request.signal } : {}),
 					run: async (entry) => {
-						const resolved = await prepareSideTarget(deps.providers, "comms", entry, request.signal);
+						const resolved = await prepareSideTarget(deps.providers, "comms", entry, request.signal, request.thinkingLevel);
 						const destination = {
 							connectionId: resolved.connectionId,
 							runtimeId: resolved.runtimeId,

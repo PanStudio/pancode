@@ -505,6 +505,10 @@ async function runRound(
 			const { sessionId: _omit, ...rest } = liveOptions;
 			liveOptions = rest;
 		}
+		if (liveOptions && input.thinkingLevel === "off" && "reasoning" in liveOptions) {
+			const { reasoning: _omit, ...rest } = liveOptions;
+			liveOptions = rest;
+		}
 		const sent = liveOptions ? { ...liveOptions, ...options } : options;
 
 		tracking.start(input.model.api);
