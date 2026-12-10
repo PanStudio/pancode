@@ -4,6 +4,8 @@
 import type { PancodeSettings } from "../../core/config.js";
 import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
+import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
+import { attachRouteLayers, buildRouteLayer, overlayRouteLayer, routeLayersOf } from "../../core/route-layers.js";
 import { credentialsPresent } from "../../domains/providers/credentials.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { LlmRequestAdmission, OneShotPort } from "../../domains/providers/one-shot.js";
@@ -71,11 +73,17 @@ export function buildBootSystemOne(input: BootSystemOneInput) {
 		providers,
 		createSideRequestAdmission({ ...systemOneAdmissionDeps, role: "safety-judge" }),
 	);
-	// `run --systemone` holds for this process and writes nothing.
+	// `run --systemone` holds for this process at call scope for role `decide` and writes nothing.
 	const systemOneSettings = (): Readonly<PancodeSettings> => {
 		const settings = getCurrentSettings();
 		const use = options.headless?.systemOne;
-		return use === undefined ? settings : { ...settings, systemOne: { ...settings.systemOne, use: parseRouteList(use) } };
+		if (use === undefined) return settings;
+		const next = structuredClone(settings);
+		keepConnectionOrigins(settings.connections, next.connections);
+		const baseLayers = routeLayersOf(settings, { includeDefault: false });
+		const callLayer = buildRouteLayer("call", { decide: parseRouteList(use) }, next.routeSets);
+		attachRouteLayers(next, overlayRouteLayer(baseLayers, callLayer));
+		return next;
 	};
 	const systemOneCore = createSystemOne({
 		settings: () => systemOneSettings(),

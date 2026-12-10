@@ -239,7 +239,8 @@ export function createSafetyJudgeCompletion(deps: {
 		if (wireModelId === null) throw markColdRouteFailure(new Error(`connection '${connectionId}' names no model to ask`));
 		const status = deps.providers.list().find((candidate) => candidate.connection.id === connectionId);
 		if (status) {
-			if (!status.available) throw markColdRouteFailure(new Error(status.reason || `connection '${connectionId}' is unavailable`));
+			if (!status.available)
+				throw markColdRouteFailure(new Error(status.reason || `connection '${connectionId}' is unavailable`));
 			if (status.health.status === "down")
 				throw markColdRouteFailure(new Error(status.health.lastError || `connection '${connectionId}' is down`));
 			if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {

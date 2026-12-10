@@ -12,6 +12,7 @@
  */
 
 import type { SystemOneEngineSettings } from "../../core/defaults.js";
+import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import type { OneShotPort } from "../providers/one-shot.js";
 import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../providers/types/runtime-descriptor.js";
@@ -26,6 +27,7 @@ interface EngineKindInput {
 	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly host: EngineHost;
+	readonly routeOrigin?: CallRouteOrigin;
 	readonly oneShot?: OneShotPort | undefined;
 }
 
@@ -47,14 +49,30 @@ export const ENGINE_KINDS: Readonly<Record<EngineKind, EngineKindDefinition>> = 
 			// Declaring the capability and implementing the verb are separate claims,
 			// and a connection bound here by mistake is likelier an ordinary chat model.
 			runtime.decide ? missingKey(runtime) : `runtime '${runtime.id}' does not answer typed decisions`,
-		create: ({ name, cfg, connection, runtime, host }) =>
-			createSystemOneEngine({ name, connection, runtime, model: cfg.model ?? null, host, profile: cfg.profile }),
+		create: ({ name, cfg, connection, runtime, host, routeOrigin }) =>
+			createSystemOneEngine({
+				name,
+				connection,
+				runtime,
+				model: cfg.model ?? null,
+				host,
+				profile: cfg.profile,
+				...(routeOrigin !== undefined ? { routeOrigin } : {}),
+			}),
 	},
 	llm: {
 		routeTimeoutMs: 30_000,
 		problem: ({ cfg, connection, runtime, oneShot }) =>
 			llmEngineProblem({ connection, runtime, model: cfg.model ?? null, oneShot: oneShot !== undefined }),
-		create: ({ name, cfg, connection, runtime, host, oneShot }) =>
-			createLlmEngine({ name, connection, runtime, model: cfg.model ?? null, host, oneShot }),
+		create: ({ name, cfg, connection, runtime, host, routeOrigin, oneShot }) =>
+			createLlmEngine({
+				name,
+				connection,
+				runtime,
+				model: cfg.model ?? null,
+				host,
+				...(routeOrigin !== undefined ? { routeOrigin } : {}),
+				oneShot,
+			}),
 	},
 };

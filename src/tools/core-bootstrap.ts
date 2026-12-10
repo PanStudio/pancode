@@ -328,7 +328,7 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		),
 	});
 	const semantic: ContextSemanticDeps = deps.semantic ?? {
-		isEnabled: () => semanticUsable(deps.getSettings?.().context.semantic),
+		isEnabled: () => semanticUsable(deps.getSettings?.()),
 		loadSearch: async () => {
 			const { searchSemantic } = await import("../domains/semantic/index.js");
 			return (request, context) => {
@@ -427,7 +427,7 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 	const session = deps.session;
 	const readSessionEntries = deps.readSessionEntries;
 	// Keep the advertised schema fixed even if settings change before first use (#432).
-	const contextSurface = createContextToolSurface(deps.getSettings?.().context.semantic);
+	const contextSurface = createContextToolSurface(deps.getSettings?.());
 	registry.register({
 		...builtin(
 			lazyTool(

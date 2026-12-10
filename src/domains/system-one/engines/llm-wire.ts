@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { trackCallFetch } from "../../../core/call-failure.js";
 import { telemetryCallInContext } from "../../../core/telemetry/producer.js";
+import type { CallRouteOrigin } from "../../../core/telemetry/schemas.js";
 /**
  * How an LLM engine talks to a model: direct chat-completions HTTP for the
  * OpenAI-compatible runtimes, or an injected one-shot port for the runtimes
@@ -195,6 +196,7 @@ interface HttpChannelInput {
 	readonly model: string;
 	readonly baseUrl: string;
 	readonly host: EngineHost;
+	readonly routeOrigin?: CallRouteOrigin;
 	readonly signal: AbortSignal;
 	/** Optional route capabilities and cached probe evidence for route-aware thinking-off translation. */
 	readonly capabilities?: Partial<CapabilityFlags> | null;
@@ -220,6 +222,7 @@ export function createHttpChannel(input: HttpChannelInput): Channel {
 			engine: input.engine,
 			connectionId: connection.id,
 			model,
+			...(input.routeOrigin !== undefined ? { route: input.routeOrigin } : {}),
 			signal,
 		});
 		const tracking = trackCallFetch();
@@ -340,6 +343,7 @@ interface OneShotChannelInput {
 	readonly engine: string;
 	readonly connectionId: string;
 	readonly model: string | null;
+	readonly routeOrigin?: CallRouteOrigin;
 	readonly port: OneShotPort;
 	readonly signal: AbortSignal;
 }
@@ -354,6 +358,7 @@ export function createOneShotChannel(input: OneShotChannelInput): Channel {
 					engine: input.engine,
 					connectionId,
 					model,
+					...(input.routeOrigin !== undefined ? { route: input.routeOrigin } : {}),
 					system: prompt.system,
 					user: prompt.user,
 					schema,

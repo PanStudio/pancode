@@ -190,7 +190,10 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 		let call: KeepaliveRefresh["call"];
 		// A refresh is a keepalive-role call with its own purpose: the journal owns its facts directly under role keepalive.
 		const journal = deps.callJournal?.(current.runtime);
-		const scope = await openCallScope(journal && { ...journal, role: "keepalive", purpose: "keepalive" }, current.request.model);
+		const scope = await openCallScope(
+			journal && { ...journal, role: "keepalive", purpose: "keepalive" },
+			current.request.model,
+		);
 		try {
 			scope.startAttempt({ roundKind: "normal", toolChoice: "unknown" });
 			const send = () =>

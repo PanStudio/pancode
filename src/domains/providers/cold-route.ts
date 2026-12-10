@@ -15,7 +15,12 @@
  * in silence.
  */
 import { isColdRouteFailure, markColdRouteFailure } from "../../core/call-failure.js";
-import { type RouteSettingsView, type RouteUnusable, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
+import {
+	type RouteSettingsView,
+	type RouteUnusable,
+	routeOf,
+	targetWithDefaultModel,
+} from "../../core/route-layers.js";
 import {
 	explainRoute,
 	formatRouteTarget,
@@ -196,7 +201,8 @@ export function sideRouteUnusable(
 			if (probeCaps?.vision === false) {
 				return `model ${wireModel} does not support image input`;
 			}
-			const catalogModel = runtime !== null && wireModel !== null ? getCatalogModelForRuntime(runtime.id, wireModel) : undefined;
+			const catalogModel =
+				runtime !== null && wireModel !== null ? getCatalogModelForRuntime(runtime.id, wireModel) : undefined;
 			const probed = status !== undefined && status.health.lastCheckAt !== null;
 			const explicitVision =
 				connection.capabilities?.vision === true ||
@@ -465,8 +471,7 @@ export async function walkSideRouteChain<T>(options: WalkSideRouteOptions<T>): P
 			let nextIndex = -1;
 			for (let candidateIndex = index + 1; candidateIndex < targets.length; candidateIndex += 1) {
 				const candidate = targets[candidateIndex] as ResolvedSideTarget;
-				const accepted =
-					options.acceptNext === undefined ? true : await options.acceptNext(candidate, entry, error, cold);
+				const accepted = options.acceptNext === undefined ? true : await options.acceptNext(candidate, entry, error, cold);
 				if (accepted) {
 					nextIndex = candidateIndex;
 					break;
@@ -491,8 +496,7 @@ export async function walkSideRouteChain<T>(options: WalkSideRouteOptions<T>): P
 					});
 				} else {
 					const runtimeId =
-						providers.list().find((item) => item.connection.id === entry.target.connection)?.connection.runtime ??
-						"unknown";
+						providers.list().find((item) => item.connection.id === entry.target.connection)?.connection.runtime ?? "unknown";
 					emitColdRouteNotice(
 						{
 							kind: "route-fallback",

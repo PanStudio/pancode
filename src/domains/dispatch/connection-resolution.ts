@@ -325,7 +325,6 @@ export function sideRoleConnectionIds(
 	};
 
 	if (settings) {
-		add(settings.context?.semantic?.connection);
 		for (const spec of SIDE_ROLES) add(routeOf(settings, spec).targets[0]?.connection);
 		for (const engine of Object.values(settings.systemOne?.engines ?? {})) {
 			add(engine?.connection);

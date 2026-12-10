@@ -258,14 +258,17 @@ export function createVisionSidecar(input: {
 	telemetry?: Pick<TelemetryContract, "acquireTelemetrySession"> | undefined;
 	session?: Pick<SessionContract, "current"> | undefined;
 }): VisionSidecar {
-	const firstTarget = () => resolveSideRoute(input.providers, input.getSettings(), "vision", { announce: false }).targets[0] ?? null;
+	const firstTarget = () =>
+		resolveSideRoute(input.providers, input.getSettings(), "vision", { announce: false }).targets[0] ?? null;
 	return {
 		configured: () => Boolean(firstTarget()?.target.connection),
 		label: () => {
 			const selected = firstTarget();
 			if (!selected?.target.connection) return null;
 			return (
-				selected.model ?? input.providers.getConnection(selected.target.connection)?.defaultModel ?? selected.target.connection
+				selected.model ??
+				input.providers.getConnection(selected.target.connection)?.defaultModel ??
+				selected.target.connection
 			);
 		},
 		async analyze(images, question, signal) {
@@ -307,8 +310,7 @@ export function createVisionSidecar(input: {
 					if (!resolved.ok) {
 						throw markColdRouteFailure(
 							new Error(
-								resolved.diagnostics.find((diag) => diag.severity === "error")?.message ??
-									"vision connection cannot resolve",
+								resolved.diagnostics.find((diag) => diag.severity === "error")?.message ?? "vision connection cannot resolve",
 							),
 						);
 					}

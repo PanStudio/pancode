@@ -209,8 +209,6 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 		case "context.memory.surfaces.history":
 			return place("context", "Proactive memory");
 		case "context.semantic.enabled":
-		case "context.semantic.connection":
-		case "context.semantic.model":
 		case "context.semantic.assetIdentity":
 		case "context.semantic.projectorIdentity":
 		case "context.semantic.canaryFingerprint":

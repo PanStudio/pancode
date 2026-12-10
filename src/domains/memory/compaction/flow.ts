@@ -31,13 +31,13 @@ import {
 	modelEndpointKey,
 	modelLoadAllowanceMs,
 	prepareBackgroundModelMetadata,
+	type ResolvedSideTarget,
 	refineRuntimeConnectionWithModelHints,
 	registerForegroundStream,
-	type ResolvedSideTarget,
 	resolveEffectivePricing,
 	resolveRuntimeConnection,
-	resolveSideRoute,
 	resolveSideCallAuth,
+	resolveSideRoute,
 	routerEndpointKey,
 	walkSideRouteChain,
 } from "../../providers/index.js";
@@ -298,7 +298,9 @@ export async function runCompactionFlow(
 		budget?.signal?.throwIfAborted();
 		const sideResolution = resolveSideRoute(providers, settings, "compaction");
 		if (sideResolution.status !== "routed" || sideResolution.targets.length === 0) {
-			throw new Error(sideResolution.explanation[0] ?? "no compaction route configured; set routes.compaction or routes.main");
+			throw new Error(
+				sideResolution.explanation[0] ?? "no compaction route configured; set routes.compaction or routes.main",
+			);
 		}
 		if (!isOriginCurrent()) throw new Error("compaction session or branch changed before summarization");
 		// The summary calls of the current route attempt; `callIds` stays operation-wide across attempts.
