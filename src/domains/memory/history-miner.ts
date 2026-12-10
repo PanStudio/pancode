@@ -56,7 +56,7 @@ import { provenRecipes, recipeAlreadyClaimed } from "./recipes.js";
 import { readMemoryStoreSnapshot } from "./store.js";
 import { TaskMemoryBank, type TaskMemoryEntry } from "./task-bank.js";
 import type { TaskMemoryModelClient, TaskMemoryPolicyResult } from "./task-memory-policy.js";
-import { runTaskMemoryPolicy } from "./task-memory-policy.js";
+import { runPolicyWithFallback, runTaskMemoryPolicy } from "./task-memory-policy.js";
 import type { MemoryClaim, MemoryRecord, MemoryRepositoryIdentity } from "./types.js";
 import { collapseWhitespace } from "./util.js";
 
@@ -558,7 +558,7 @@ async function runModelStage(
 	const bank = new TaskMemoryBank();
 	const systemPrompt = buildHistoryMinerSystemPrompt(held.mode);
 
-	const runAttempt = async (selected: TaskMemoryModelClient) => {
+	const runAttempt = async (selected: TaskMemoryModelClient): Promise<TaskMemoryPolicyResult> => {
 		const started = process.hrtime.bigint();
 		const before = bank.snapshot();
 		const result = await runTaskMemoryPolicy(bank, selected, {
@@ -579,37 +579,21 @@ async function runModelStage(
 				trajectoryMaxChars: held.depth.maxChars,
 			},
 		});
-		return { result, selected, elapsed: process.hrtime.bigint() - started, before };
-	};
-
-	const recordAttempt = (attempt: Awaited<ReturnType<typeof runAttempt>>): void =>
 		recordModelTelemetry(
 			deps.telemetry,
-			attempt.result,
-			attempt.selected,
-			attempt.elapsed,
-			taskMemoryBankDelta(attempt.before, bank.snapshot()),
+			result,
+			selected,
+			process.hrtime.bigint() - started,
+			taskMemoryBankDelta(before, bank.snapshot()),
 		);
+		return result;
+	};
 
-	let attempt = await runAttempt(client);
-	if (
-		(attempt.result.reason === "client_error" || attempt.result.reason === "information_flow_blocked") &&
-		isCurrent()
-	) {
-		let fallback: TaskMemoryModelClient | null = null;
-		try {
-			fallback = deps.client.getFallbackModelClient?.() ?? null;
-		} catch {
-			fallback = null;
-		}
-		if (fallback !== null && deps.sideRoleBusy?.() !== true && !deps.client.backgroundEndpointBusy()) {
-			recordAttempt(attempt);
-			attempt = await runAttempt(fallback);
-		}
-	}
-	recordAttempt(attempt);
-
-	const { result } = attempt;
+	const { result } = await runPolicyWithFallback(client, runAttempt, () =>
+		isCurrent() && deps.sideRoleBusy?.() !== true && !deps.client.backgroundEndpointBusy()
+			? (deps.client.getFallbackModelClient?.() ?? null)
+			: null,
+	);
 	if (preemptSignal.aborted || result.reason === "endpoint_busy" || result.reason === "endpoint_preempted") {
 		return { status: "outcome", outcome: "yielded" };
 	}
