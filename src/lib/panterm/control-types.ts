@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * PanTerm control channel v2 (`apps/panterm/patches/0010-control.patch` and `0012-control-v2.patch`): the wire
- * contract and the types the client (`control.ts`) speaks.
+ * PanTerm control channel v2 (`apps/panterm/patches/0010-control.patch`, `0012-control-v2.patch` and
+ * `0013-pane-env-and-cwd.patch`): the wire contract and the types the client (`control.ts`) speaks.
  *
  * Framing: each frame is a little-endian u32 byte length, then UTF-8 fields that each end in NUL; at most 1 MiB.
  * A connection carries one request and one reply, except `events`, which keeps its connection open. A reply is
@@ -16,8 +16,10 @@
  * - `kind` is `tab` or `pane`; `tab` is the tab id (a tab names itself).
  * - `focused` is `1`/`0`: the selected tab of its window, or the active pane of its tab.
  * - `title`: the tab's displayed title, or the pane's own terminal title (may be empty).
- * - `cwd`, `pid` (panes only, else empty): the foreground process's directory and the child's pid on Unix; on
- *   Windows `pid` is empty and `cwd` is the directory the pane was opened in, when PanTerm was told one.
+ * - `cwd` (panes only, else empty): the directory the pane last reported by OSC 7 (`file://host/path`, a host
+ *   naming another machine ignored), else on Unix its foreground process's directory, else the directory the pane
+ *   was opened in, when PanTerm was told one. A WSL program reports its Linux path through Windows PanTerm as is.
+ * - `pid` (panes only, else empty): the child's pid on Unix; empty on Windows.
  * - `exit` (panes only): empty while the child runs, its exit code once it exited and the pane is held open.
  *   A Unix signal is reported as 128 + the signal number, an unknown status as -1.
  * - `tag`: the opaque string the creator passed to `open` or `split`, else empty.
@@ -25,14 +27,19 @@
  * | Request                                              | Reply values      | Notes                                           |
  * | ---------------------------------------------------- | ----------------- | ----------------------------------------------- |
  * | `list`                                               | records...        | Per window, each tab then its panes in view order. |
- * | `open, cwd, title, tag, program, args...`            | `tab, pane`       | Focused window; empty program runs `[shell]`. Tag marks tab and pane. |
- * | `split, target, dir, ratio, cwd, tag, program, args...` | `pane`         | `target` pane, tab (its active pane) or empty (focused pane); `dir` `right`/`down`; `ratio` the new pane's share, empty is 0.5, clamped to 0.1..0.9. |
+ * | `open, cwd, title, tag, n, env×n, program, args...`  | `tab, pane`       | Focused window; empty program runs `[shell]`. Tag marks tab and pane. |
+ * | `split, target, dir, ratio, cwd, tag, n, env×n, program, args...` | `pane` | `target` pane, tab (its active pane) or empty (focused pane); `dir` `right`/`down`; `ratio` the new pane's share, empty is 0.5, clamped to 0.1..0.9. |
  * | `close, id`                                          | (none)            | A tab closes with its panes; a window's last tab is refused. |
  * | `focus, id`                                          | (none)            | Selects the tab (and the pane); raises the window unless it is hidden (tray, `--hidden`). |
  * | `title, id, text`                                    | (none)            | Tabs only; empty text restores the automatic title. |
  * | `resize, id, ratio`                                  | (none)            | Panes only: the pane's share of its split, 0.1..0.9. |
  * | `send, id, text`                                     | (none)            | Writes text as typed to the pane (a tab: its active pane). |
  * | `events`                                             | (none), then frames | One frame per event until the client disconnects. |
+ *
+ * Launch environment: `n` is a decimal count and each of the `n` fields after it is `NAME=value`. The pane's program
+ * gets PanTerm's own environment with these set on top. A name that is empty, holds `=`, starts with `PANTERM_` or is
+ * `WSLENV` (any case) is refused: PanTerm sets those itself. On Windows PanTerm adds every name to the pane's `WSLENV`,
+ * so a `wsl.exe` program carries them into WSL.
  *
  * Event frames: `opened` + a record; `closed, kind, id, tab`; `exited, pane, code`; `focus, kind, id` (a surface
  * became focused); `title, kind, id, title`.
@@ -62,7 +69,7 @@ export interface PantermSurface {
 	/** The containing tab's id; a tab's own id for a tab. */
 	readonly tabId: string;
 	readonly title: string;
-	/** Empty for a tab or when PanTerm cannot tell. */
+	/** The pane's OSC 7 report, else its Unix foreground directory, else its launch folder; empty when none is known. */
 	readonly cwd: string;
 	/** The pane child's pid on Unix; null for a tab and on Windows. */
 	readonly pid: number | null;
@@ -78,6 +85,11 @@ export interface PantermLaunch {
 	/** Working directory; empty or absent uses PanTerm's default. */
 	readonly cwd?: string;
 	readonly tag?: string;
+	/**
+	 * Variables the pane's program gets on top of PanTerm's own environment; only these names, never this process's
+	 * environment. `PANTERM_*` and `WSLENV` are PanTerm's and refused.
+	 */
+	readonly env?: Readonly<Record<string, string>>;
 	/** Absent or empty runs the configured `[shell]` (PanCode). */
 	readonly program?: string;
 	readonly args?: ReadonlyArray<string>;
