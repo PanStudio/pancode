@@ -46,7 +46,10 @@ function makeWorkspace(): string {
 	return work;
 }
 
-function createFakePanterm(work: string): FakePanterm {
+function createFakePanterm(
+	work: string,
+	options: { omitCwd?: boolean; awaitLaunch?: TerminalBinding["awaitLaunch"] } = {},
+): FakePanterm {
 	let nextId = 10;
 	let onEvent: ((event: PantermEvent) => void) | null = null;
 	const surfaces = new Map<string, PantermSurface>();
@@ -95,7 +98,7 @@ function createFakePanterm(work: string): FakePanterm {
 					kind: "pane",
 					tabId,
 					title: "",
-					cwd: request.cwd ?? "",
+					cwd: options.omitCwd === true ? "" : (request.cwd ?? ""),
 					pid: nextId,
 					focused: true,
 					...(request.tag !== undefined ? { tag: request.tag } : {}),
@@ -112,7 +115,7 @@ function createFakePanterm(work: string): FakePanterm {
 					kind: "pane",
 					tabId: target.tabId,
 					title: "",
-					cwd: request.cwd ?? "",
+					cwd: options.omitCwd === true ? "" : (request.cwd ?? ""),
 					pid: nextId,
 					focused: true,
 					...(request.tag !== undefined ? { tag: request.tag } : {}),
@@ -170,6 +173,7 @@ function createFakePanterm(work: string): FakePanterm {
 			const token = "a".repeat(32);
 			return { ok: true, launch: { token, env: { PANCODE_MAIL_LAUNCH: token } } };
 		},
+		...(options.awaitLaunch !== undefined ? { awaitLaunch: options.awaitLaunch } : {}),
 		program(vector, tab, extraEnv) {
 			const assignments = Object.entries(extraEnv).map(([key, value]) => `${key}=${value}`);
 			const [program, ...args] = assignments.length > 0 ? ["/usr/bin/env", ...assignments, ...vector] : vector;
@@ -457,5 +461,71 @@ describe("terminal tool contract", () => {
 		strictEqual(hardBlocked.kind, "blocked");
 		strictEqual(hardBlocked.decision.kind, "block");
 		strictEqual(fake.sent.length, 0);
+	});
+
+	it("a surface PanTerm lists with an empty folder shows the folder it was launched in", async () => {
+		const work = makeWorkspace();
+		const peerDir = path.join(work, "peer-dir");
+		mkdirSync(peerDir, { recursive: true });
+		const fake = createFakePanterm(work, { omitCwd: true });
+		const harness = makeHarness(fake, work);
+
+		const openedTab = await harness.invoke({ action: "open", kind: "panos", name: "peer", cwd: peerDir });
+		strictEqual(openedTab.kind, "ok");
+		strictEqual(openedTab.result.kind, "ok");
+		const openedSplit = await harness.invoke({
+			action: "open",
+			kind: "dashboard",
+			name: "dash",
+			where: "right",
+			near: "peer",
+			cwd: work,
+		});
+		strictEqual(openedSplit.kind, "ok");
+		strictEqual(openedSplit.result.kind, "ok");
+
+		const listed = await harness.invoke({ action: "list" });
+		strictEqual(listed.kind, "ok");
+		strictEqual(listed.result.kind, "ok");
+		const lines = listed.result.output.split("\n");
+		ok(
+			lines.some((line) => line.includes("panos peer") && line.includes(`in ${peerDir}`)),
+			`expected launch folder for peer in:\n${listed.result.output}`,
+		);
+		ok(
+			lines.some((line) => line.includes("dashboard dash") && line.includes(`in ${work}`)),
+			`expected launch folder for dash split in:\n${listed.result.output}`,
+		);
+	});
+
+	it("opening a Panos returns the child session address once it claims its launch, and none on timeout", async () => {
+		const work = makeWorkspace();
+		let nextChild: string | null = "session:S2";
+		const awaited: Array<{ creator: string; token: string; timeoutMs: number }> = [];
+		const fake = createFakePanterm(work, {
+			async awaitLaunch(creator, token, timeoutMs) {
+				awaited.push({ creator, token, timeoutMs });
+				return nextChild;
+			},
+		});
+		const harness = makeHarness(fake, work);
+
+		const claimed = await harness.invoke({ action: "open", kind: "panos", name: "peer", cwd: work });
+		strictEqual(claimed.kind, "ok");
+		strictEqual(claimed.result.kind, "ok");
+		strictEqual(claimed.result.details?.session, "session:S2");
+		match(claimed.result.output, /It runs as session:S2\./u);
+		strictEqual(awaited.length, 1);
+		strictEqual(awaited[0]?.creator, "S1");
+		strictEqual(awaited[0]?.token, "a".repeat(32));
+		ok((awaited[0]?.timeoutMs ?? 0) > 0);
+
+		nextChild = null;
+		const timedOut = await harness.invoke({ action: "open", kind: "panos", name: "slow", cwd: work });
+		strictEqual(timedOut.kind, "ok");
+		strictEqual(timedOut.result.kind, "ok");
+		strictEqual(timedOut.result.details?.session, undefined);
+		strictEqual(/It runs as /u.test(timedOut.result.output), false);
+		match(timedOut.result.output, /has not checked in after 10 s/u);
 	});
 });

@@ -7,6 +7,7 @@ import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
+	launchedChild,
 	type MailDelivery,
 	type MailHost,
 	openMailHost,
@@ -312,8 +313,11 @@ describe("agentives cross-session mail", () => {
 
 		// The first fresh child claims the launch, gets the first mail, and can reach its creator.
 		const childInbox: MailDelivery[] = [];
+		const pendingChild = launchedChild(parent.sessionId, launch.token, 2000);
 		process.env.PANCODE_MAIL_LAUNCH = launch.env.PANCODE_MAIL_LAUNCH;
 		const child = await openTrackedHost("sess-ln-child", roots, (d) => childInbox.push(d), true);
+		assert.equal(await pendingChild, "session:sess-ln-child");
+		assert.equal(await launchedChild(parent.sessionId, launch.token, 50), "session:sess-ln-child");
 		await waitFor(() => childInbox.length === 1);
 		assert.match(childInbox[0]?.text ?? "", /first boot message/u);
 		assert.equal((await child.send({ to: "creator", text: "claimed it" })).status, "accepted");

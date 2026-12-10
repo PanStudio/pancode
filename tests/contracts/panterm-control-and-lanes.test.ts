@@ -302,6 +302,7 @@ describe("PanTerm attended lane-tab 4-tab cap and reconciliation", () => {
 		strictEqual(MAX_CONCURRENT_LANE_TABS, 4);
 		const bus = createTelemetryHub();
 		const openedIds: string[] = [];
+		const openedTags: Array<string | undefined> = [];
 		const focusedIds: string[] = [];
 		const liveTabs = new Map<string, PantermTabInfo>([
 			["parent-tab", { id: "parent-tab", selected: true, title: "Panos" }],
@@ -324,6 +325,7 @@ describe("PanTerm attended lane-tab 4-tab cap and reconciliation", () => {
 			openTab: async (input) => {
 				const tabId = `lane-${nextTab++}`;
 				openedIds.push(`${tabId}:${input.title ?? ""}`);
+				openedTags.push(input.tag);
 				liveTabs.set(tabId, { id: tabId, selected: false, title: input.title ?? "" });
 				return { ok: true, tabId };
 			},
@@ -343,6 +345,7 @@ describe("PanTerm attended lane-tab 4-tab cap and reconciliation", () => {
 			}
 			await flushQueue();
 			strictEqual(openedIds.length, 4);
+			strictEqual(openedTags[0], "sess-1/worker-view/lane-r1");
 			strictEqual(controller.activeCount(), 4);
 			deepStrictEqual(focusedIds, ["parent-tab", "parent-tab", "parent-tab", "parent-tab"]);
 
