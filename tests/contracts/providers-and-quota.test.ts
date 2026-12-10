@@ -956,8 +956,7 @@ describe("provider transport", () => {
 
 	it("applies model-picker selection on Enter and renders catalog fallback sourceNote in detailed tier", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS) as PancodeSettings;
-		settings.chat.connection = "old-target";
-		settings.chat.model = "old-model";
+		settings.routes.main = "old-target/old-model";
 		const transitions: { state: OverlayState; handle: OverlayHandle | null } = { state: "closed", handle: null };
 		const captured: { modelView?: ModelOverlayView; scopeDeps?: OpenModelScopeOverlayDeps } = {};
 		const selectors = createOverlayModelSelectors({
@@ -977,8 +976,7 @@ describe("provider transport", () => {
 			getSettings: () => settings,
 			onSelectModel: (ref, scope) => {
 				strictEqual(scope, "session");
-				settings.chat.connection = ref.connection;
-				settings.chat.model = ref.model;
+				settings.routes.main = `${ref.connection}/${ref.model}`;
 			},
 			openModelOverlay: (_tui, deps) => {
 				captured.modelView = new ModelOverlayView(
@@ -999,8 +997,8 @@ describe("provider transport", () => {
 		strictEqual(transitions.state, "model");
 		captured.modelView?.handleInput("\r");
 		deepStrictEqual(
-			[transitions.state, captured.scopeDeps, settings.chat.connection, settings.chat.model],
-			["closed", undefined, "next-target", "next-model"],
+			[transitions.state, captured.scopeDeps, settings.routes.main],
+			["closed", undefined, "next-target/next-model"],
 		);
 
 		const view = new ModelOverlayView(
@@ -1772,7 +1770,14 @@ describe("quota tui", () => {
 				],
 				knowledgeBase: null,
 			} as never,
-			getSettings: () => ({ ...DEFAULT_SETTINGS, chat: { ...DEFAULT_SETTINGS.chat, connection, model: null } }),
+			getSettings: () => ({
+				...DEFAULT_SETTINGS,
+				connections: [
+					{ id: "claude", runtime: "claude-code", defaultModel: "claude-opus" },
+					{ id: "local", runtime: "ollama", defaultModel: "qwen" },
+				],
+				routes: { main: connection },
+			}),
 			getQuotaSnapshots: () => quotaRows(critical()),
 			getTerminalColumns: () => 160,
 			getTerminalRows: () => 48,

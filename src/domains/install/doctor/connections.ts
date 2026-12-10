@@ -91,12 +91,15 @@ function configuredModelRoles(settings: PancodeSettings, connection: ConnectionD
 			path: `connections[${settings.connections.indexOf(connection)}].defaultModel`,
 		});
 	for (const layer of routeLayersOf(settings)) {
-		const tables = layer.set ? [layer.table, layer.set.table] : [layer.table];
-		for (const table of tables) {
+		const sources: Array<readonly [string, typeof layer.table]> = [
+			["routes", layer.table],
+			...(layer.set ? [[`routeSets.${layer.set.name}`, layer.set.table] as const] : []),
+		];
+		for (const [prefix, table] of sources) {
 			for (const [key, entry] of Object.entries(table.routes)) {
 				for (const target of entry.to) {
 					if (target !== "main" && target.connection === connection.id && target.model) {
-						roles.push({ role: `routes.${key}`, model: target.model, route: formatRouteTarget(target) });
+						roles.push({ role: `${prefix}.${key}`, model: target.model, route: formatRouteTarget(target) });
 					}
 				}
 			}

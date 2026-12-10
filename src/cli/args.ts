@@ -383,8 +383,8 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 			parsed.trustTaskFile = true;
 			continue;
 		}
-		if (arg === "--route") {
-			const value = need(arg);
+		if (arg === "--route" || arg?.startsWith("--route=")) {
+			const value = arg === "--route" ? need(arg) : arg.slice("--route=".length);
 			if (value !== null) {
 				const spec = parseRouteFlag(value);
 				if (typeof spec === "string") parsed.diagnostics.push({ type: "error", message: `--route: ${spec}` });
@@ -392,9 +392,10 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 			}
 			continue;
 		}
-		if (arg === "--routes") {
-			const value = need(arg);
-			if (value !== null) parsed.routeSet = value;
+		if (arg === "--routes" || arg?.startsWith("--routes=")) {
+			const value = arg === "--routes" ? need(arg) : arg.slice("--routes=".length);
+			if (value !== null && value.trim().length > 0) parsed.routeSet = value;
+			else if (value !== null) parsed.diagnostics.push({ type: "error", message: "--routes requires a route set name" });
 			continue;
 		}
 		if (arg === "--model") {

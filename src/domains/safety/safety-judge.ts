@@ -7,7 +7,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
+import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import { STORE_REPLACES_ARG } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { SESSION_CODE_CONSENT_RULE_ID, TERMINAL_SURFACE_RULE_ID } from "../../core/views/approval-words.js";
@@ -175,7 +175,12 @@ export function resolveSafetyJudgeConfig(
 	const judge = settings.safety.judge;
 	const resolution = routeOf(settings, "judge");
 	const first = resolution.targets[0];
-	const route = first ? targetWithDefaultModel(settings, first) : null;
+	const route =
+		first !== undefined
+			? targetWithDefaultModel(settings, first)
+			: resolution.status === "unrouted"
+				? mainRoute(settings)
+				: null;
 	return {
 		enabled: judge.enabled && resolution.status !== "off",
 		connection: route?.connection ?? null,

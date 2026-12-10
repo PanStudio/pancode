@@ -168,6 +168,12 @@ export function keepRouteLayers(from: RouteSettingsView, to: RouteSettingsView):
 	}
 }
 
+/** Drop any attached route layers after an in-place mutation of `settings.routes` or `settings.routeSets`. */
+export function detachRouteLayers(settings: RouteSettingsView): void {
+	attachedRouteLayers.delete(settings);
+	if (settings.routes !== undefined) attachedRouteLayers.delete(settings.routes);
+}
+
 /**
  * Inject the computed `default` route table once per session (owned by the providers domain).
  * Passing `null` clears it back to empty.

@@ -222,6 +222,9 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		appendSessionThinkingLevel(session, level, session.leafId(meta.id), effectiveLevel);
 	};
 	const settingOrigin = (path: string): SettingsOrigin | "session" | HostSettingOrigin => {
+		if (path === "routes" && Object.keys(sessionRouting.routes).length > 0) return "session";
+		if (path.startsWith("routes.") && Object.hasOwn(sessionRouting.routes, path.slice("routes.".length)))
+			return "session";
 		if (
 			isRoutingPath(path) &&
 			JSON.stringify(getAtPath(getCurrentSettings(), path)) !== JSON.stringify(getAtPath(effectiveSettings(config), path))
@@ -322,10 +325,18 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			for (const unsubscribe of unsubscribeSettingsProjectionSync) unsubscribe();
 		});
 	};
+	const clearSavedKeysFromSession = (patch: RoutingPatch): RoutingPatch => {
+		const cleared: RoutingPatch = {};
+		if (patch.routes !== undefined) {
+			cleared.routes = Object.fromEntries(Object.keys(patch.routes).map((key) => [key, null]));
+		}
+		if (patch.scope !== undefined) cleared.scope = patch.scope;
+		return cleared;
+	};
 	const updateSessionRouting = (patch: RoutingPatch, source: ConfigChangeSource): void => {
 		commitRoutingPatch(
 			sessionRouting,
-			patch,
+			clearSavedKeysFromSession(patch),
 			() => persistSavedMutation((saved) => applyRoutesPatchToSaved(saved, patch), source),
 			bumpSessionState,
 		);
@@ -337,12 +348,19 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			return;
 		}
 		if (scope === "project") {
-			persistProjectMutation((saved) => applyRoutesPatchToSaved(saved, patch), source);
+			commitRoutingPatch(
+				sessionRouting,
+				clearSavedKeysFromSession(patch),
+				() => persistProjectMutation((saved) => applyRoutesPatchToSaved(saved, patch), source),
+				bumpSessionState,
+			);
+			persistCurrentThinkingLevel();
+			return;
 		}
 		const previous = getCurrentSettings();
 		applyRoutingPatch(sessionRouting, patch);
 		bumpSessionState();
-		if (scope === "session") publishSessionSettingsChange(previous, source);
+		publishSessionSettingsChange(previous, source);
 		persistCurrentThinkingLevel();
 	};
 	const selectAtScope = (

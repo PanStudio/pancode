@@ -10,6 +10,7 @@ import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { keepConnectionOrigins } from "../core/project-connection-urls.js";
 import { agentsRoute, applyCallRoutes, mainRoute, routeOf } from "../core/route-layers.js";
+import { parseRouteTarget } from "../core/routes.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
@@ -647,7 +648,10 @@ async function executeRunCommand(
 						...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
 					};
 					const mainFlagTarget = parsed.routes?.main;
-					const mainFlagConn = mainFlagTarget ? mainFlagTarget.split("/")[0]?.split(":")[0] : undefined;
+					const mainFlagConn =
+						mainFlagTarget && mainFlagTarget !== "off" && mainFlagTarget !== "main"
+							? parseRouteTarget(mainFlagTarget)?.connection
+							: undefined;
 					const borrowed = await borrowHeadlessRoute(mainFlagConn, parsed.model, parsed.routeSet, startupLayered);
 					const callRouted = (settings: PancodeSettings): PancodeSettings => applyCallRoutes(settings, callFlags);
 					if (typeof borrowed === "number") return borrowed;

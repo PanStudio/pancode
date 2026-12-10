@@ -469,9 +469,7 @@ describe("which repeated calls are superseded", () => {
 	async function drive(effect: DeclaredToolEffect): Promise<AgentMessage[][]> {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.chat.prewarm = false;
-		settings.chat.connection = connection.id;
-		settings.chat.model = model.id;
-		settings.chat.thinkingLevel = "off";
+		settings.routes.main = `${connection.id}/${model.id}:off`;
 		settings.connections = [{ ...connection, defaultModel: model.id, cache: { retention: "none" } }];
 		const runtime: RuntimeDescriptor = {
 			...litellm,
@@ -605,9 +603,7 @@ describe("a rebuilt, resumed or forked session sends the request the live one re
 	) {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.chat.prewarm = false;
-		settings.chat.connection = connectionA.id;
-		settings.chat.model = model.id;
-		settings.chat.thinkingLevel = "off";
+		settings.routes.main = `${connectionA.id}/${model.id}:off`;
 		const contextWindow = window ?? 131072;
 		settings.connections = [
 			{ ...connectionA, defaultModel: model.id, ...(window ? { capabilities: { contextWindow } } : {}) },
@@ -725,7 +721,7 @@ describe("a rebuilt, resumed or forked session sends the request the live one re
 			const built = counter.agents;
 
 			// Another target with the same model rebuilds the agent rather than hot-swapping it.
-			settings.chat.connection = connectionB.id;
+			settings.routes.main = `${connectionB.id}/${model.id}:off`;
 			await loop.submit("Now answer.");
 			await loop.whenSettled();
 			strictEqual(counter.agents, built + 1, "the switch built a new agent");

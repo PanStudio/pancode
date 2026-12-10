@@ -29,12 +29,12 @@ test("doctor proposes the provider catalog model and changes it only after confi
 	mkdirSync(join(home.dir, "config"), { recursive: true });
 	const file = join(home.dir, "config", "settings.yaml");
 	const original =
-		"version: 2\nconnections:\n  - { id: anthropic, runtime: anthropic }\npresets:\n  use: home\n  home:\n    memory: anthropic/claude-haiku-4.5 # keep the note\n";
+		"version: 2\nconnections:\n  - { id: anthropic, runtime: anthropic }\nroutes:\n  use: home\nrouteSets:\n  home:\n    memory: anthropic/claude-haiku-4.5 # keep the note\n";
 	writeFileSync(file, original);
 	const before = await runDoctorModelChecks({ fix: true, confirm: async () => false });
 	match(
 		before.find((row) => row.name === "model anthropic")?.detail ?? "",
-		/Proposed presets.home.memory: 'claude-haiku-4.5' -> 'claude-haiku-4-5'/,
+		/Proposed routeSets.home.memory: 'claude-haiku-4.5' -> 'claude-haiku-4-5'/,
 	);
 	strictEqual(readFileSync(file, "utf8"), original);
 	let asked = 0;
@@ -46,7 +46,7 @@ test("doctor proposes the provider catalog model and changes it only after confi
 		},
 	});
 	strictEqual(asked, 1);
-	deepStrictEqual(readSettings().presets.home, { memory: "anthropic/claude-haiku-4-5" });
+	deepStrictEqual(readSettings().routeSets.home, { memory: "anthropic/claude-haiku-4-5" });
 	match(readFileSync(file, "utf8"), /# keep the note/);
 	strictEqual(after.find((row) => row.name === "model anthropic")?.level, undefined);
 });
@@ -200,7 +200,7 @@ test("run --agent with an API key refuses a target on an unregistered runtime", 
 	process.chdir(cwd);
 	try {
 		const run = (connection: string) =>
-			runPancodeRun(["--agent", "coder", "--read-only", "--connection", connection, "audit"], {
+			runPancodeRun(["--agent", "coder", "--read-only", "--route", `coder=${connection}`, "audit"], {
 				apiKey: "fixture-key",
 				noContextFiles: true,
 			});
@@ -208,7 +208,7 @@ test("run --agent with an API key refuses a target on an unregistered runtime", 
 		match(stderr, /cannot use connection 'box': runtime 'no-such-runtime' is not registered/u);
 		stderr = "";
 		strictEqual(await run("nosuch"), 2);
-		match(stderr, /connection 'nosuch' not found/u);
+		match(stderr, /route 'coder' names connection 'nosuch', which is not in settings\.connections/u);
 	} finally {
 		process.chdir(original);
 		home.restore();

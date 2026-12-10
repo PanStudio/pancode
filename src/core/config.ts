@@ -15,7 +15,7 @@ import { parse as parseYaml } from "yaml";
 import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
 import { keepConnectionOrigins, markUserConnections } from "./project-connection-urls.js";
-import { formatRouteEntry, keepRouteLayers, routeOf } from "./route-layers.js";
+import { detachRouteLayers, formatRouteEntry, keepRouteLayers, routeOf } from "./route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
@@ -490,6 +490,7 @@ export function useConnectionInSettings(
 		const formatted = formatRouteTarget({ connection: nextConnection, model: nextModel, thinkingLevel });
 		if (before?.connection !== nextConnection || before?.model !== nextModel) changedRoles.push(role);
 		settings.routes[routeKey] = formatted;
+		detachRouteLayers(settings);
 	}
 	return { workerConnectionId: workerConnection.id, roles, changedRoles };
 }
@@ -513,6 +514,7 @@ export function removeConnectionFromSettings(settings: PancodeSettings, id: stri
 	for (const body of Object.values(settings.routeSets)) {
 		stripConnectionFromRouteTable(body, id);
 	}
+	detachRouteLayers(settings);
 	settings.chat.modelPicker.cycleSet = settings.chat.modelPicker.cycleSet.filter((entry) => entry.split("/")[0] !== id);
 	settings.chat.modelPicker.favorites = settings.chat.modelPicker.favorites.filter(
 		(entry) => entry.split("/")[0] !== id,

@@ -214,7 +214,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 					id: name,
 					value: name,
 					label: name,
-					description: "preset",
+					description: "route set",
 				})),
 			"external-agents": async () =>
 				(deps.getSettings?.().integrations.externalAgents.entries ?? []).map((entry) => ({

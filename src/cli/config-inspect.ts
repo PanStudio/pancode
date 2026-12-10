@@ -105,12 +105,10 @@ function inspectSettings(cwd: string, graph: CustomizationGraph): void {
 			const value = settingsValueFor(layered.settings, key);
 			// A section merges key by key, so its merged object holds defaults no layer set; its keys list on their own.
 			if (isRecord(value)) continue;
-			const note = settingNote(key, value);
 			graph.settings.push({
 				key,
 				value,
 				source: settingsSourceFor(layered.sources, key),
-				...(note !== undefined ? { note } : {}),
 			});
 		}
 		const shadowed = shadowedProjectRoots(cwd, "settings.yaml", "settings.local.yaml");
@@ -140,15 +138,6 @@ function inspectSettings(cwd: string, graph: CustomizationGraph): void {
 	} catch (err) {
 		graph.issues.push(`settings: ${err instanceof Error ? err.message : String(err)}`);
 	}
-}
-
-/**
- * A worker thinking level of off that a layer sets reads as a choice, while a route that cannot turn thinking off,
- * such as copilot-sdk, runs workers at another level (bt-20). Setup seeds only `version`, so the row lists only
- * when a layer really holds the key.
- */
-function settingNote(_key: string, _value: unknown): string | undefined {
-	return undefined;
 }
 
 function inspectPancodeMd(cwd: string, graph: CustomizationGraph): void {

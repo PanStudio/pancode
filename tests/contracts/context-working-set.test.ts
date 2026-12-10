@@ -13,6 +13,7 @@ import { codexAccountScope } from "../../src/core/codex-account.js";
 import { DEFAULT_WORKING_SET_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { type ProviderCheckpoint, prepareProviderCheckpoint } from "../../src/core/provider-checkpoint.js";
+import { mainRoute } from "../../src/core/route-layers.js";
 import { withTelemetryContext } from "../../src/core/telemetry/context.js";
 import type { EventPayload } from "../../src/core/telemetry/events.js";
 import { readWorkerTelemetryFrame } from "../../src/core/telemetry/forwarder.js";
@@ -1000,7 +1001,7 @@ describe("context fold witnesses", () => {
 			const seated: DispatchRequest[] = [];
 			try {
 				const parentRoute = resolveRuntimeConnection(parent.context.getContract("providers") as ProvidersContract, {
-					connectionId: parent.settings.chat.connection,
+					connectionId: mainRoute(parent.settings)?.connection ?? null,
 				});
 				ok(parentRoute.ok, "the parent's route resolves");
 				strictEqual(
@@ -1687,7 +1688,7 @@ describe("context fold pins through the adapter capture", () => {
 				strictEqual(server.requests.length, 1);
 				ok(JSON.stringify(server.requests[0]?.body).includes(IMAGE), "the vision route received the image");
 
-				harness.settings.chat.connection = CAPTURE_TARGET_B;
+				harness.settings.routes.main = `${CAPTURE_TARGET_B}:off`;
 				await harness.submit("lock this round");
 				await harness.submit("and continue");
 				const textOnly = server.requests.slice(1);

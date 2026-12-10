@@ -10,7 +10,7 @@ import {
 	WORKER_PERMISSION_MODES,
 } from "./defaults.js";
 import { parseReplyLanguage } from "./reply-language.js";
-import { mainRoute } from "./route-layers.js";
+import { detachRouteLayers, mainRoute } from "./route-layers.js";
 import { parseRouteTable } from "./routes.js";
 import { redactedUpstreamProxy } from "./sandbox/egress/policy.js";
 import { getAtPath, setAtPath } from "./session-routing.js";
@@ -453,8 +453,13 @@ export function applyControlValue(
 		JSON.stringify(value) !== JSON.stringify(result.settings.chat.modelPicker.favorites)
 	)
 		throw new Error("Use connection-id/model-id favorites from an existing connection.");
-	if (routeKey !== null) settings.routes = result.settings.routes;
-	else setAtPath(settings, path, getAtPath(candidate, path));
+	if (routeKey !== null) {
+		settings.routes = result.settings.routes;
+		detachRouteLayers(settings);
+	} else {
+		setAtPath(settings, path, getAtPath(candidate, path));
+		if (path === "routes" || path === "routeSets") detachRouteLayers(settings);
+	}
 }
 
 export function controlInstructions(control: SettingControl, surface: "configure" | "settings" = "configure"): string {

@@ -1216,7 +1216,7 @@ describe("turn-recovery-lifecycle", () => {
 					});
 					const fx = createSessionLoopFixture({
 						configureSettings: (s) => {
-							s.chat.thinkingLevel = "off";
+							s.routes.main = "default/gpt-4o:off";
 							s.context.workingSet.enabled = false;
 						},
 						deps: {
@@ -1251,7 +1251,7 @@ describe("turn-recovery-lifecycle", () => {
 									}),
 						},
 					});
-					const model = fx.settings.chat.model ?? "gpt-4o";
+					const model = fx.connection.defaultModel ?? "gpt-4o";
 					session.create({ cwd: scratch.dir, connection: fx.connection.id, model });
 					try {
 						const submitting = fx.loop.submit("deferred synthetic request");
@@ -1739,9 +1739,8 @@ describe("continuation-last-tool-call", () => {
 				let finalMessages: AgentMessage[] = [];
 				const fx = createSessionLoopFixture({
 					configureSettings: (s) => {
-						s.chat.connection = connection.id;
-						s.chat.model = "chat";
-						s.chat.thinkingLevel = "off";
+						s.connections = [connection];
+						s.routes.main = `${connection.id}/chat:off`;
 					},
 					session: { id: `bare-finish-${headless ? "h" : "a"}`, cwd: scratch.dir, cwdHash: "bare-finish-repo" },
 					deps: {

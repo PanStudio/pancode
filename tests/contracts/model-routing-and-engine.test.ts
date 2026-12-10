@@ -3,7 +3,7 @@
 
 import { deepStrictEqual, doesNotMatch, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -20,9 +20,8 @@ import type { PancodeSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { ModelRunInfo } from "../../src/core/model-tier.js";
 import { defaultModelTier, runtimeModelInfo, snapshotModelInfo } from "../../src/core/model-tier.js";
-import type { PresetBody } from "../../src/core/presets.js";
-import { AGENT_SLOTS } from "../../src/core/presets.js";
 import { installProxyFromEnv, proxyEnvSummary, proxyForUrl } from "../../src/core/proxy-env.js";
+import type { RouteSetRaw } from "../../src/core/route-layers.js";
 import type { SettingsRuntimeFacts } from "../../src/core/settings-controls.js";
 import { applyControlValue } from "../../src/core/settings-controls.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
@@ -165,12 +164,6 @@ describe("model role map", () => {
 				strictEqual(entry.cliModelDiscovery.nonInteractiveCommand, vendor === "antigravity" ? "agy models" : null);
 			}
 			strictEqual(SUBSCRIPTION_MODEL_INDEX.antigravity.eligibility, "fleet-workers");
-
-			const builtinAgents = readdirSync(path.join(process.cwd(), "src/domains/agents/builtins"))
-				.filter((name) => name.endsWith(".md"))
-				.map((name) => name.slice(0, -".md".length))
-				.sort();
-			deepStrictEqual(Object.keys(AGENT_SLOTS).sort(), builtinAgents);
 		});
 
 		it("maps subscription runtimes and filters usage-credit and admin-opt-in models cleanly", () => {
@@ -494,14 +487,13 @@ describe("model role map", () => {
 	});
 
 	describe("role map settings diff builder", () => {
-		const preset = (settings: PancodeSettings, name: string) => settings.presets[name] as PresetBody;
+		const routeSet = (settings: PancodeSettings, name: string) => settings.routeSets[name] as RouteSetRaw;
 
-		it("emits one presets change for the primary seat, keeps other presets and pins, validates, and stays idempotent", () => {
+		it("emits routeSets and routes changes for the primary seat, keeps other route sets and entries, validates, and stays idempotent", () => {
 			const current = settingsWithConnections([{ id: "codex-plus", runtime: "openai-codex", defaultModel: "gpt-6-luna" }]);
-			current.presets = {
-				use: null,
-				other: { workers: "codex-plus/gpt-6-luna" },
-				"codex-plus": { judge: "codex-plus/gpt-6-luna", agents: { "my-custom-agent": "critical" } },
+			current.routeSets = {
+				other: { agents: "codex-plus/gpt-6-luna" },
+				"codex-plus": { judge: "codex-plus/gpt-6-luna", coder: "codex-plus/gpt-6.2-sol" },
 			};
 
 			const plan = resolveSubscriptionRoleMap({ primary: CODEX_PLUS });
@@ -510,43 +502,44 @@ describe("model role map", () => {
 			strictEqual(diff.unassigned.length, 0);
 			deepStrictEqual(
 				diff.changes.map((change) => change.path),
-				["presets"],
+				["routeSets", "routes"],
 			);
 
 			const applied = applyAndValidate(current, diff.changes);
-			strictEqual(applied.presets.use, "codex-plus");
-			deepStrictEqual(preset(applied, "codex-plus"), {
+			strictEqual(applied.routes.use, "codex-plus");
+			deepStrictEqual(routeSet(applied, "codex-plus"), {
 				judge: "codex-plus/gpt-6-luna",
-				agents: { "my-custom-agent": "critical" },
-				chat: "codex-plus/gpt-6.2-sol",
-				critical: "codex-plus/gpt-6.2-sol",
-				harness: "codex-plus/gpt-6-luna",
+				coder: "codex-plus/gpt-6.2-sol",
+				main: "codex-plus/gpt-6.2-sol",
+				"agents.deep": "codex-plus/gpt-6.2-sol",
+				"agents.fast": "codex-plus/gpt-6-luna",
 				memory: "codex-plus/gpt-6-luna",
 				compaction: "codex-plus/gpt-6-luna",
-				workers: "codex-plus/gpt-6.1-terra",
+				agents: "codex-plus/gpt-6.1-terra",
 				architect: "codex-plus/gpt-6.2-astra",
 			});
-			deepStrictEqual(preset(applied, "other"), { workers: "codex-plus/gpt-6-luna" });
+			deepStrictEqual(routeSet(applied, "other"), { agents: "codex-plus/gpt-6-luna" });
 
 			const idempotent = buildRoleMapSettingsDiff(plan, applied);
 			deepStrictEqual(idempotent.changes, []);
 			deepStrictEqual(idempotent.patch, {});
 		});
 
-		it("writes a new connection's routes to its own preset and makes it active", () => {
+		it("writes a new connection's routes to its own route set and makes it active", () => {
 			const current = settingsWithConnections([
 				{ id: "old-codex", runtime: "openai-codex", defaultModel: "gpt-6.2-sol" },
 				{ id: "new-codex", runtime: "openai-codex", defaultModel: "gpt-6-luna" },
 			]);
-			current.presets = { use: "old-codex", "old-codex": { chat: "old-codex/gpt-6.2-sol" } };
+			current.routes = { use: "old-codex" };
+			current.routeSets = { "old-codex": { main: "old-codex/gpt-6.2-sol" } };
 
 			const plan = resolveSubscriptionRoleMap({ primary: { ...CODEX_PLUS, connectionId: "new-codex" } });
 			const applied = applyAndValidate(current, buildRoleMapSettingsDiff(plan, current).changes);
-			strictEqual(applied.presets.use, "new-codex");
-			strictEqual(preset(applied, "new-codex").chat, "new-codex/gpt-6.2-sol");
-			strictEqual(preset(applied, "new-codex").workers, "new-codex/gpt-6.1-terra");
-			strictEqual(preset(applied, "new-codex").memory, "new-codex/gpt-6-luna");
-			deepStrictEqual(preset(applied, "old-codex"), { chat: "old-codex/gpt-6.2-sol" });
+			strictEqual(applied.routes.use, "new-codex");
+			strictEqual(routeSet(applied, "new-codex").main, "new-codex/gpt-6.2-sol");
+			strictEqual(routeSet(applied, "new-codex").agents, "new-codex/gpt-6.1-terra");
+			strictEqual(routeSet(applied, "new-codex").memory, "new-codex/gpt-6-luna");
+			deepStrictEqual(routeSet(applied, "old-codex"), { main: "old-codex/gpt-6.2-sol" });
 		});
 
 		it("withholds cross-subscription proposals until accepted and bases remaining proposal previews on post-active state", () => {
@@ -573,15 +566,15 @@ describe("model role map", () => {
 			const approved = buildRoleMapSettingsDiff(plan, current, { acceptedProposals: acceptedRoles });
 			strictEqual(approved.proposals.length, PANCODE_ROLE_DEFINITIONS.length - acceptedRoles.length);
 			const applied = applyAndValidate(current, approved.changes);
-			strictEqual(preset(applied, "copilot-org").chat, "claude-max/claude-opus-5-5");
-			strictEqual(preset(applied, "copilot-org").architect, "claude-max/claude-fable-5-2");
-			strictEqual(preset(applied, "copilot-org").memory, undefined);
+			strictEqual(routeSet(applied, "copilot-org").main, "claude-max/claude-opus-5-5");
+			strictEqual(routeSet(applied, "copilot-org").architect, "claude-max/claude-fable-5-2");
+			strictEqual(routeSet(applied, "copilot-org").memory, undefined);
 
 			const workerProposal = approved.proposals.find((entry) => entry.role === "workers");
 			ok(workerProposal);
 			const afterWorker = applyAndValidate(applied, workerProposal.changes);
-			strictEqual(preset(afterWorker, "copilot-org").architect, "claude-max/claude-fable-5-2");
-			strictEqual(preset(afterWorker, "copilot-org").workers, "claude-max/claude-sonnet-5-5");
+			strictEqual(routeSet(afterWorker, "copilot-org").architect, "claude-max/claude-fable-5-2");
+			strictEqual(routeSet(afterWorker, "copilot-org").agents, "claude-max/claude-sonnet-5-5");
 		});
 
 		it("leaves Antigravity's workers role unassigned and validates mixed worker-only primary plus accepted chat proposals", () => {
@@ -607,7 +600,7 @@ describe("model role map", () => {
 			});
 			const baseDiff = buildRoleMapSettingsDiff(plan, current);
 			const base = applyAndValidate(current, baseDiff.changes);
-			ok(preset(base, "claude-sdk-seat").chat === undefined && preset(base, "claude-sdk-seat").memory === undefined);
+			ok(routeSet(base, "claude-sdk-seat").main === undefined && routeSet(base, "claude-sdk-seat").memory === undefined);
 			strictEqual(baseDiff.proposals.length, 3);
 
 			const mergedDiff = buildRoleMapSettingsDiff(plan, current, {
@@ -615,11 +608,11 @@ describe("model role map", () => {
 			});
 			strictEqual(mergedDiff.proposals.length, 0);
 			const applied = applyAndValidate(current, mergedDiff.changes);
-			strictEqual(preset(applied, "claude-sdk-seat").chat, "codex-plus/gpt-6.2-sol");
-			strictEqual(preset(applied, "claude-sdk-seat").memory, "codex-plus/gpt-6-luna");
-			strictEqual(preset(applied, "claude-sdk-seat").compaction, "codex-plus/gpt-6-luna");
-			strictEqual(preset(applied, "claude-sdk-seat").workers, "claude-sdk-seat/claude-sonnet-5-5");
-			strictEqual(preset(applied, "claude-sdk-seat").architect, "claude-sdk-seat/claude-fable-5-2");
+			strictEqual(routeSet(applied, "claude-sdk-seat").main, "codex-plus/gpt-6.2-sol");
+			strictEqual(routeSet(applied, "claude-sdk-seat").memory, "codex-plus/gpt-6-luna");
+			strictEqual(routeSet(applied, "claude-sdk-seat").compaction, "codex-plus/gpt-6-luna");
+			strictEqual(routeSet(applied, "claude-sdk-seat").agents, "claude-sdk-seat/claude-sonnet-5-5");
+			strictEqual(routeSet(applied, "claude-sdk-seat").architect, "claude-sdk-seat/claude-fable-5-2");
 		});
 	});
 });

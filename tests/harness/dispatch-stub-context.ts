@@ -71,8 +71,7 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 	};
 	if (settings.connections.length === 0) {
 		settings.connections = [connection];
-		settings.fleet.default.connection = connection.id;
-		settings.fleet.default.model = connection.defaultModel ?? "gpt-4o";
+		settings.routes.agents = `${connection.id}/${connection.defaultModel ?? "gpt-4o"}`;
 	}
 	const runtime: RuntimeDescriptor = options.runtime ?? {
 		id: connection.runtime,

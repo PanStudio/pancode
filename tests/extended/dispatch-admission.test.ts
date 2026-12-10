@@ -522,7 +522,7 @@ describe("dispatch admission boundary", () => {
 		const codexSettings = (auth?: { oauthProfile: string }) =>
 			settingsWith((s) => {
 				s.connections = [{ id: "codex", runtime: "openai-codex", defaultModel: "gpt-6-luna", ...(auth ? { auth } : {}) }];
-				s.fleet.default = { ...s.fleet.default, connection: "codex", model: "gpt-6-luna" };
+				s.routes.agents = "codex/gpt-6-luna";
 			});
 		let starts = 0;
 		const opts = {
@@ -641,7 +641,7 @@ describe("dispatch admission boundary", () => {
 								...(runtime.kind === "subprocess" ? { trustedUnmediated: true } : {}),
 							},
 						];
-						s.fleet.default = { ...s.fleet.default, connection: "api", model };
+						s.routes.agents = `api/${model}`;
 						s.chat.maxOutputTokens = maxOutputTokens;
 					}),
 				},
@@ -708,7 +708,7 @@ describe("dispatch admission boundary", () => {
 			s.connections = [
 				{ id: "local", runtime: "openai", defaultModel: "gpt-4o", url: "http://127.0.0.1:9/v1", maxConcurrentRequests: 4 },
 			];
-			s.fleet.default = { ...s.fleet.default, connection: "local", model: "gpt-4o" };
+			s.routes.agents = "local/gpt-4o";
 		});
 		await withBundle({ settings }, undefined, (bundle, ctx) => {
 			const admission = admissionCtrl(bundle, ctx, "yolo");
@@ -2186,8 +2186,7 @@ describe("dispatch admission boundary", () => {
 				maxConcurrentRequests: 2,
 			},
 		];
-		settings.fleet.default.connection = "mini";
-		settings.fleet.default.model = "m";
+		settings.routes.agents = "mini/m";
 		const runtime: RuntimeDescriptor = {
 			id: "llama.cpp",
 			displayName: "llama.cpp",
@@ -2295,8 +2294,7 @@ describe("dispatch admission boundary", () => {
 		settings.connections = [
 			{ id: "claude-worker", runtime: "claude-code", defaultModel: "sonnet", trustedUnmediated: true },
 		];
-		settings.fleet.default.connection = "claude-worker";
-		settings.fleet.default.model = "sonnet";
+		settings.routes.agents = "claude-worker/sonnet";
 		const spawn = (runtime: RuntimeDescriptor) => {
 			let spawned = 0;
 			const specs: WorkerSpec[] = [];
@@ -2436,10 +2434,13 @@ describe("dispatch admission boundary", () => {
 				roles: { tester: {} },
 			},
 		];
-		settings.connections = [{ id: "agy-conn", runtime: "antigravity" }];
-		settings.presets = {
-			use: "p",
-			p: { workers: "agy-conn/gemini-4-neon", harness: "copilot/claude-haiku-5.5", agents: { tester: "harness" } },
+		settings.connections = [
+			{ id: "agy-conn", runtime: "antigravity" },
+			{ id: "copilot", runtime: "copilot-sdk" },
+		];
+		settings.routes = { use: "p" };
+		settings.routeSets = {
+			p: { agents: "agy-conn/gemini-4-neon", tester: "copilot/claude-haiku-5.5" },
 		};
 		const started: Array<{ id: string; args: ReadonlyArray<string>; model?: string; thinkingLevel?: string }> = [];
 		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
@@ -2490,7 +2491,7 @@ describe("dispatch admission boundary", () => {
 			match(await outcome(request("reviewer")), /'reviewer' is a verification recipe and cannot run on Antigravity/u);
 			match(
 				await outcome(request("tester")),
-				/routed to Antigravity by .*'antigravity' roles and pinned to slot 'harness' by the active preset's agents/u,
+				/routed to Antigravity by .*'antigravity' roles and pinned by routes\.tester/u,
 			);
 			fs.chmodSync(geminiDir, 0o777);
 			match(await outcome(request("antigravity")), /is writable by other users/u);
@@ -2641,7 +2642,8 @@ describe("dispatch admission boundary", () => {
 		});
 		// An agent the active preset pins to a slot is the operator's native choice and wins.
 		const bound = peerSettings();
-		bound.presets = { use: "p", p: { critical: "default/gpt-4o:medium", agents: { reviewer: "critical" } } };
+		bound.routes = { use: "p" };
+		bound.routeSets = { p: { reviewer: "default/gpt-4o:medium" } };
 		bound.connections = [{ id: "default", runtime: "openai", defaultModel: "gpt-4o" }];
 		await withBundle(bound, async (bundle) => {
 			match(await outcome(bundle, review()), /captured native start/u);

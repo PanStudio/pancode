@@ -122,7 +122,7 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		kinds: ["routes"],
 		args: {
 			positionals: [
-				{ name: "subcommand", required: false },
+				{ name: "subcommand", required: false, values: ["use"] },
 				{ name: "name", required: false },
 			],
 		},

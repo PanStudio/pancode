@@ -42,18 +42,6 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
 const MAX_BATCH_CHANGES = 25;
 const MAX_VALUE_BYTES = 8192;
 const AUTONOMY_REFUSAL = "autonomy is changed only by the operator through /settings, pancode configure, or --autonomy";
-const COUPLED_MODEL_BY_CONNECTION: Readonly<Record<string, string>> = {};
-
-function coupledModelPaths(changes: ReadonlyArray<ConfigurePancodeChange>): string[] {
-	const explicit = new Set(changes.map(changePath));
-	const models: string[] = [];
-	for (const change of changes) {
-		if (change.kind !== "control") continue;
-		const modelPath = COUPLED_MODEL_BY_CONNECTION[change.path];
-		if (modelPath !== undefined && !explicit.has(modelPath)) models.push(modelPath);
-	}
-	return models;
-}
 
 function eligiblePath(path: string): boolean {
 	return isEligibleSettingPath(path) && settingControl(path) !== undefined;
@@ -165,11 +153,9 @@ function runPreview(
 					.join("; ")}`,
 			};
 		}
-		const effectiveChanges = builtChanges.filter((change) => {
-			if (!settingsValuesEqual(valueAt(saved, change), valueAt(candidate, change))) return true;
-			const coupled = change.kind === "control" ? COUPLED_MODEL_BY_CONNECTION[change.path] : undefined;
-			return coupled !== undefined && !settingsValuesEqual(getAtPath(saved, coupled), getAtPath(candidate, coupled));
-		});
+		const effectiveChanges = builtChanges.filter(
+			(change) => !settingsValuesEqual(valueAt(saved, change), valueAt(candidate, change)),
+		);
 		if (effectiveChanges.length === 0) {
 			const paths = builtChanges.map(changePath);
 			const label = paths.length === 1 ? (paths[0] ?? "setting") : "the requested settings";
@@ -180,14 +166,9 @@ function runPreview(
 		}
 		const beforeKey = snapshotKey(saved, effectiveChanges);
 		const paths = effectiveChanges.map(changePath);
-		const diffEntries = [
-			...effectiveChanges.map((c) =>
-				c.kind === "connection"
-					? ({ kind: "connection", id: c.id } as const)
-					: ({ kind: "control", path: c.path } as const),
-			),
-			...coupledModelPaths(effectiveChanges).map((path) => ({ kind: "control", path }) as const),
-		];
+		const diffEntries = effectiveChanges.map((c) =>
+			c.kind === "connection" ? ({ kind: "connection", id: c.id } as const) : ({ kind: "control", path: c.path } as const),
+		);
 		const { lines: summaryLines, unifiedDiff } = diffSettingsChanges(saved, candidate, diffEntries, "before", "after");
 		const preview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");
 		const routing = paths.some(isFleetRoutingPath) ? ` ${ROUTING_PIN_HINT}` : "";
@@ -452,9 +433,6 @@ function valueAt(settings: Readonly<PancodeSettings>, change: ConfigurePancodeCh
 
 function snapshotKey(settings: Readonly<PancodeSettings>, changes: ReadonlyArray<ConfigurePancodeChange>): string {
 	const values: Array<[string, unknown]> = changes.map((change) => [changePath(change), valueAt(settings, change)]);
-	for (const modelPath of coupledModelPaths(changes)) {
-		values.push([modelPath, getAtPath(settings, modelPath)]);
-	}
 	return JSON.stringify(values);
 }
 
@@ -611,11 +589,6 @@ function captureBeforeSnapshot(
 			else savedFields[key] = structuredClone(prevVal);
 		}
 		if (Object.keys(savedFields).length > 0) beforeSnapshot[connKey] = savedFields;
-	}
-	for (const modelPath of coupledModelPaths(changes)) {
-		const before = getAtPath(saved, modelPath);
-		const after = getAtPath(candidate, modelPath);
-		if (!settingsValuesEqual(before, after)) beforeSnapshot[modelPath] = structuredClone(before);
 	}
 	return { beforeSnapshot, absentBefore };
 }

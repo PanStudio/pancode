@@ -94,9 +94,8 @@ function unpricedLoop(
 		},
 	} as unknown as ProvidersContract;
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.chat.connection = connection.id;
-	settings.chat.model = "chat";
-	settings.chat.thinkingLevel = "off";
+	settings.connections = [connection];
+	settings.routes.main = `${connection.id}/chat:off`;
 	settings.chat.prewarm = prewarm;
 	extra.settings?.(settings);
 	return createChatLoop({
@@ -336,7 +335,8 @@ it("the triage side round passes the cost ceiling under purpose triage, and the 
 	};
 	const visionSettings = structuredClone(DEFAULT_SETTINGS);
 	visionSettings.connections.push(visionConnection);
-	visionSettings.presets = { use: "p", p: { vision: `${visionConnection.id}/minicpm` } };
+	visionSettings.routes = { use: "p" };
+	visionSettings.routeSets = { p: { vision: `${visionConnection.id}/minicpm` } };
 	const visionProviders = {
 		getConnection: (id: string) => (id === visionConnection.id ? visionConnection : null),
 		getRuntime: (id: string) => (id === "llamacpp" ? llamacpp : null),

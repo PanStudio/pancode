@@ -302,13 +302,11 @@ export function resolveSlotBinding(
 	// If the agent only fell back to the generic `agents` default and no explicit slot was named, let workerDefault handle it.
 	if (!req.slot && head?.key === "agents") return null;
 	const resolved = targetWithDefaultModel(effective, first);
-	if (workerConnections.slotRoutes[roleKey] === undefined) {
-		workerConnections.slotRoutes[roleKey] = readWorkerConnectionConfig({
-			connection: resolved.connection,
-			model: resolved.model,
-			thinkingLevel: resolved.thinkingLevel ?? "off",
-		});
-	}
+	workerConnections.slotRoutes[roleKey] = readWorkerConnectionConfig({
+		connection: resolved.connection,
+		model: resolved.model,
+		thinkingLevel: resolved.thinkingLevel ?? "off",
+	});
 	return { slot: roleKey, connection: resolved.connection, model: resolved.model };
 }
 
