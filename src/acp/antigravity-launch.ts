@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
-import { antigravityProfile } from "../core/antigravity-profile.js";
+import { antigravityCertificateEnv, antigravityProfile } from "../core/antigravity-profile.js";
 import type { DelegationAgentConfig } from "../core/defaults.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { processAlive, processBirthToken, processIdentityAlive } from "../core/process-identity.js";
@@ -23,13 +23,6 @@ const FORCED: Readonly<Record<string, string>> = {
 	AGY_ACP_FORCE_FILE_STORAGE: "1",
 	PYTHONUNBUFFERED: "1",
 };
-/** CA bundles agy's bundled Python is pointed at on Linux, first existing one wins; it misses some distros' paths. */
-const LINUX_CA_BUNDLES = [
-	"/etc/ssl/certs/ca-bundle.crt",
-	"/etc/ssl/certs/ca-certificates.crt",
-	"/etc/pki/tls/certs/ca-bundle.crt",
-	"/etc/ssl/cert.pem",
-];
 interface OwnerMarker {
 	version: 1;
 	host: string;
@@ -50,24 +43,6 @@ interface AntigravityLaunch {
 	discard(): void;
 	/** Waits for the orphan sweep, then removes this launch's dir. Call after the child exited. */
 	cleanup(): Promise<void>;
-}
-
-/**
- * On Linux, the operator's own `SSL_CERT_FILE`/`SSL_CERT_DIR` (the child's allowlisted environment would drop them),
- * else the first CA bundle present as `SSL_CERT_FILE`, so agy's bundled Python verifies TLS on distros whose bundle
- * sits where it does not look. Nothing when the entry sets either key, or off Linux.
- */
-function certificateEnv(env: Readonly<Record<string, string>>, source: NodeJS.ProcessEnv): Record<string, string> {
-	if (process.platform !== "linux" || env.SSL_CERT_FILE !== undefined || env.SSL_CERT_DIR !== undefined) return {};
-	const { SSL_CERT_FILE: file, SSL_CERT_DIR: dir } = source;
-	if (file || dir) return { ...(file ? { SSL_CERT_FILE: file } : {}), ...(dir ? { SSL_CERT_DIR: dir } : {}) };
-	const bundle = [source.NIX_SSL_CERT_FILE, ...LINUX_CA_BUNDLES].find(
-		(candidate): candidate is string =>
-			candidate !== undefined &&
-			path.isAbsolute(candidate) &&
-			statSync(candidate, { throwIfNoEntry: false })?.isFile() === true,
-	);
-	return bundle === undefined ? {} : { SSL_CERT_FILE: bundle };
 }
 
 /** Inode of this process's pid namespace on Linux; null where it cannot be read, which disables the sweep. */
@@ -161,7 +136,7 @@ export function prepareAntigravityLaunch(
 		const value = overlay[name];
 		if (value !== undefined) env[name] = value;
 	}
-	Object.assign(env, FORCED, certificateEnv(env, process.env));
+	Object.assign(env, FORCED, antigravityCertificateEnv(env, process.env));
 	const { args, profileDir } = antigravityProfile(agent, env.HOME, cwd);
 	// An entry TMPDIR relocates the PanCode-owned root; the entry's directory itself is never scanned.
 	const root = ownedRoot(env.TMPDIR ? env.TMPDIR : tmpdir());

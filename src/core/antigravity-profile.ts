@@ -17,6 +17,34 @@ const APP_DATA_DIR_FLAGS = new Set(["--app-data-dir", "--app_data_dir"]);
 const DEFAULT_GEMINI_DIR = ".gemini";
 const DEFAULT_APP_DATA_DIR = "antigravity-cli";
 
+/** CA bundles agy's bundled Python is pointed at on Linux, first existing one wins; it misses some distros' paths. */
+const LINUX_CA_BUNDLES = [
+	"/etc/ssl/certs/ca-bundle.crt",
+	"/etc/ssl/certs/ca-certificates.crt",
+	"/etc/pki/tls/certs/ca-bundle.crt",
+	"/etc/ssl/cert.pem",
+];
+/**
+ * On Linux, the operator's own `SSL_CERT_FILE`/`SSL_CERT_DIR` (the child's allowlisted environment would drop them),
+ * else the first CA bundle present as `SSL_CERT_FILE`, so agy's bundled Python verifies TLS on distros whose bundle
+ * sits where it does not look. Nothing when the entry sets either key, or off Linux.
+ */
+export function antigravityCertificateEnv(
+	env: Readonly<Record<string, string>>,
+	source: NodeJS.ProcessEnv,
+): Record<string, string> {
+	if (process.platform !== "linux" || env.SSL_CERT_FILE !== undefined || env.SSL_CERT_DIR !== undefined) return {};
+	const { SSL_CERT_FILE: file, SSL_CERT_DIR: dir } = source;
+	if (file || dir) return { ...(file ? { SSL_CERT_FILE: file } : {}), ...(dir ? { SSL_CERT_DIR: dir } : {}) };
+	const bundle = [source.NIX_SSL_CERT_FILE, ...LINUX_CA_BUNDLES].find(
+		(candidate): candidate is string =>
+			candidate !== undefined &&
+			path.isAbsolute(candidate) &&
+			statSync(candidate, { throwIfNoEntry: false })?.isFile() === true,
+	);
+	return bundle === undefined ? {} : { SSL_CERT_FILE: bundle };
+}
+
 /** An `agy acp` recipe, whether the command is the bare name or a path to the binary. */
 export function isAntigravityAcp(agent: DelegationAgentConfig): boolean {
 	const name = path
