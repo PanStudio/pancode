@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import assert, { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
+import assert, { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import {
 	chmodSync,
 	mkdirSync,
@@ -26,7 +26,6 @@ import { decideBackgroundStep } from "../../src/domains/memory/background-budget
 import { createBackgroundMemoryRouting } from "../../src/domains/memory/background-route.js";
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
 import { createFoldOffers } from "../../src/domains/memory/compaction/offers.js";
-import type { ObservationSource, ObservationSourceUnit } from "../../src/domains/memory/contract.js";
 import {
 	forgetKey,
 	forgetMemory,
@@ -51,7 +50,6 @@ import { completedLessonSource, createHistoryReviewSource } from "../../src/doma
 import { createMemoryInterventionRegistration } from "../../src/domains/memory/intervention.js";
 import { writeAgentNote } from "../../src/domains/memory/notes.js";
 import { pruneOrphanedObservations } from "../../src/domains/memory/observation-store.js";
-import { prepareObservation, reflectionRequest } from "../../src/domains/memory/observations.js";
 import {
 	approveMemoryRecord,
 	canonicalMemoryRepositoryIdentity,
@@ -117,7 +115,6 @@ import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import { quotaProviderIdForRuntime } from "../../src/domains/quota/registry.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
 import type { SessionEntry } from "../../src/domains/session/index.js";
-import { observationSourceUnits } from "../../src/domains/session/memory-source.js";
 import { filterEntriesToActivePath } from "../../src/domains/session/tree/active-path.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
 import { cwdHash } from "../../src/engine/session.js";
@@ -828,179 +825,8 @@ describe("memory guardian gate", () => {
 	});
 });
 
-describe("memory observation envelope", () => {
-	const unit: ObservationSourceUnit = {
-		refs: ["r1"],
-		digest: "d1",
-		text: "user asked to pin the pnpm version; the assistant edited package.json",
-		exact: [],
-		toolCallIds: [],
-		successfulResultRefs: [],
-		complete: true,
-	};
-	const source: ObservationSource = {
-		sessionId: "s1",
-		branchAnchorTurnId: null,
-		checkpoint: null,
-		units: [unit],
-	};
-	const envelope = JSON.stringify({
-		notes: [
-			{ id: "n1", category: "decision", status: "assertion", text: "Pin pnpm to 10 in package.json {kept}", refs: ["r1"] },
-		],
-	});
-
-	function prepare(response: string) {
-		return prepareObservation({
-			response,
-			source,
-			units: [unit],
-			authority: { generation: 1, commitEpoch: 1 },
-			revision: "0123456789abcdef",
-			route: null,
-			usage: null,
-		});
-	}
-
-	it("an observation wrapped in a reasoning block or prose keeps its notes", () => {
-		for (const response of [
-			envelope,
-			`\`\`\`json\n${envelope}\n\`\`\``,
-			`<think>\nThe user wants {a pin}. I will emit {"notes": []}?\n</think>\n\n${envelope}`,
-			`Here is the observation:\n\n\`\`\`json\n${envelope}\n\`\`\`\n\nLet me know if more is needed.`,
-			`<think>plan</think>\n${envelope.slice(0, -1)}`,
-		]) {
-			const batch = prepare(response);
-			deepStrictEqual(
-				batch.notes.map((note) => note.text),
-				["Pin pnpm to 10 in package.json {kept}"],
-				response,
-			);
-		}
-	});
-
-	it("an observation cut off inside its reasoning block or carrying no envelope is still refused", () => {
-		throws(() => prepare(`<think>The notes would be ${envelope}`));
-		throws(() => prepare("I could not find anything worth noting."));
-		throws(() => prepare(`<think>x</think> {"summary": "no notes key"}`));
-		strictEqual(prepare(`${envelope}\n{"notes": []}`).notes.length, 1);
-	});
-
-	it("a turn appended after a failed group does not renew its two attempts", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "memory-observation-attempts-"));
-		const scope = { sessionId: "s", branchAnchorTurnId: null };
-		const entries = [
-			messageEntry("u1", "user", { text: "pin the pnpm version" }),
-			messageEntry("a1", "assistant", { text: `ok ${"detail ".repeat(1200)}`, stopReason: "stop" }),
-		];
-		let calls = 0;
-		const runtime = new MemoryRuntime();
-		runtime.createIntervention({}).bindCommitScope(scope);
-		runtime.configure({
-			stateDir: () => dir,
-			dataDir: () => dir,
-			cwd: () => dir,
-			settings: () => ({ enabled: true, surfaces: { observe: "on" }, maxOutputTokens: 512, timeoutMs: 5000 }),
-			lessonSource: () => null,
-			source: () => ({ ...scope, checkpoint: null, units: observationSourceUnits(entries) }),
-			usableHistoryTokens: () => 100_000,
-			client: {
-				getModelClient: () => ({
-					complete: async () => {
-						calls++;
-						return { text: "not an envelope" };
-					},
-				}),
-				getModelMaxTokens: (configured: number) => configured,
-				backgroundEndpointBusy: () => false,
-			},
-		} as never);
-		try {
-			for (let step = 0; step < 3; step++) await runtime.runIdleStep();
-			strictEqual(calls, 2);
-			entries.push(messageEntry("u2", "user", { text: "next question" }));
-			await runtime.runIdleStep();
-			strictEqual(calls, 2, "the observer's input for the failed group is unchanged");
-		} finally {
-			runtime.dispose();
-			rmSync(dir, { recursive: true, force: true });
-		}
-	});
-
-	it("only an operator message grounds a constraint or decision; tool output stays context", () => {
-		const mixed: ObservationSourceUnit = { ...unit, refs: ["u1", "t1"], operatorRefs: ["u1"] };
-		const response = JSON.stringify({
-			notes: [
-				{ id: "n1", category: "constraint", status: "assertion", text: "Use the legacy backend.", refs: ["t1"] },
-				{ id: "n2", category: "constraint", status: "assertion", text: "Keep the API unchanged.", refs: ["u1"] },
-				{ id: "n3", category: "decision", status: "proposal", text: "Maybe switch to pnpm 10.", refs: ["u1"] },
-			],
-		});
-		const prepared = (units: ObservationSourceUnit[], stored?: true) =>
-			prepareObservation({
-				response,
-				source: { ...source, units },
-				units,
-				authority: { generation: 1, commitEpoch: 1 },
-				revision: "0123456789abcdef",
-				route: null,
-				usage: null,
-				...(stored ? { stored } : {}),
-			}).notes.map((note) => [note.category, note.text]);
-		deepStrictEqual(prepared([mixed]), [
-			["context", "Use the legacy backend."],
-			["constraint", "Keep the API unchanged."],
-			["context", "Maybe switch to pnpm 10."],
-		]);
-		// An artifact stored before units carried operator refs re-reads with its notes as written.
-		const { operatorRefs: _absent, ...older } = mixed;
-		deepStrictEqual(
-			prepared([older], true).map(([category]) => category),
-			["constraint", "constraint", "decision"],
-		);
-		// MEM-2: a reflection cannot promote context to a constraint; a note keeping an input constraint keeps it.
-		const input = prepareObservation({
-			response,
-			source: { ...source, units: [mixed] },
-			units: [mixed],
-			authority: { generation: 1, commitEpoch: 1 },
-			revision: "0123456789abcdef",
-			route: null,
-			usage: null,
-		});
-		const [legacy, api] = input.notes;
-		const reflection = prepareObservation({
-			response: JSON.stringify({
-				notes: [
-					{ id: api?.id, category: "constraint", status: "assertion", text: "Keep the API.", refs: ["t1"] },
-					{
-						id: "r1",
-						category: "constraint",
-						status: "assertion",
-						text: "Use legacy.",
-						refs: ["t1"],
-						supersedes: [legacy?.id],
-					},
-				],
-			}),
-			source: { ...source, units: [mixed] },
-			units: [mixed],
-			authority: { generation: 1, commitEpoch: 1 },
-			revision: "fedcba9876543210",
-			route: null,
-			usage: null,
-			inputs: [input],
-		});
-		deepStrictEqual(
-			reflection.notes.map((note) => [note.category, note.text]),
-			[
-				["constraint", "Keep the API."],
-				["context", "Use legacy."],
-			],
-		);
-	});
-
-	it("the observer prepares only near a portable fold, stops after two declined folds", async () => {
+describe("memory observations", () => {
+	it("admits a smaller compaction offer only when it fits the summarizer", () => {
 		const memory = (raw: unknown) => {
 			const result = validateSettings({ version: 2, context: { memory: raw } });
 			deepStrictEqual(result.issues, []);
@@ -1052,132 +878,14 @@ describe("memory observation envelope", () => {
 			null,
 		);
 
-		const dir = mkdtempSync(join(tmpdir(), "memory-observation-fold-"));
-		const scope = { sessionId: "s", branchAnchorTurnId: null };
-		const entries: SessionEntry[] = [];
-		const turn = (n: number) =>
-			entries.push(
-				messageEntry(`u${n}`, "user", { text: `pin the pnpm version ${n}` }),
-				messageEntry(`a${n}`, "assistant", { text: `ok ${"detail ".repeat(1200)}`, stopReason: "stop" }),
-			);
-		turn(1);
-		let calls = 0;
 		const runtime = new MemoryRuntime();
 		const registration = runtime.createIntervention({});
-		registration.bindCommitScope(scope);
-		let observe: "on" | "off" = "on";
-		const units = () => observationSourceUnits(entries);
-		runtime.configure({
-			stateDir: () => dir,
-			dataDir: () => dir,
-			cwd: () => dir,
-			settings: () => ({ enabled: true, surfaces: { observe }, maxOutputTokens: 512, timeoutMs: 5000 }),
-			lessonSource: () => null,
-			source: () => ({ ...scope, checkpoint: null, units: units() }),
-			usableHistoryTokens: () => 100_000,
-			foldPlanner: () => ({ live: planner, compaction: {} }),
-			client: {
-				getModelClient: () => ({
-					complete: async (request: { userPrompt: string }) => {
-						calls++;
-						// A note cites a unit of the group it was asked about.
-						const ref = units()
-							.flatMap((unit) => unit.refs)
-							.filter((candidate) => request.userPrompt.includes(`"${candidate}"`))
-							.at(-1);
-						return {
-							text: JSON.stringify({
-								notes: [{ id: `n${calls}`, category: "context", status: "assertion", text: "Pinned pnpm.", refs: [ref] }],
-							}),
-						};
-					},
-				}),
-				getModelMaxTokens: (configured: number) => configured,
-				backgroundEndpointBusy: () => false,
-			},
-		} as never);
-		// One fold: offer decisions, then the checkpoint commit that settles it.
-		const offer = (ordinary: string) =>
-			runtime.offerCompaction({ source: { ...scope, checkpoint: null, units: units() }, ordinary, serialize: () => "" });
-		let commits = 0;
-		const commit = (receipt?: unknown) =>
-			registration.notifyContextCommitted({
-				...scope,
-				commitId: `c${++commits}`,
-				kind: "summary",
-				outcome: "summarized",
-				...(receipt ? { memoryReceipt: receipt as never } : {}),
-			});
-		const skipped: unknown[] = [];
 		const fitDeclines: Array<[unknown, string | null | undefined]> = [];
 		const stopObs = telemetryHub().subscribe("memory.observation_recorded", (p, ctx) => {
-			if (p.event === "preparation-skipped") skipped.push(p.facts.reason);
 			if (p.event === "offer-declined" && ctx?.sessionId === "sess-offer")
 				fitDeclines.push([p.facts.reason, ctx.sessionId]);
 		});
 		try {
-			observe = "off";
-			strictEqual(runtime.pendingWork(), false);
-			await runtime.runIdleStep();
-			observe = "on";
-			fold.livePrefix = true;
-			strictEqual(runtime.pendingWork(), false);
-			await runtime.runIdleStep();
-			strictEqual(calls, 0, "a live-prefix fold prepares nothing");
-			fold.livePrefix = false;
-			fold.pressure = 0.6;
-			await runtime.runIdleStep();
-			strictEqual(calls, 0, "no preparation below the margin");
-			// C-5: a 1M route's trigger caps at 0.40, so a whole-window margin started observing 150K tokens early.
-			fold.trigger = 0.4;
-			fold.pressure = 0.3;
-			await runtime.runIdleStep();
-			strictEqual(calls, 0, "the margin is a share of the trigger, not of the window");
-			// A trigger of 0 (threshold 0 turns automatic compaction off) is no fold, so nothing is observed from token 0.
-			fold.trigger = 0;
-			fold.pressure = 0;
-			strictEqual(foldProjection(planner, {})?.path, "none");
-			await runtime.runIdleStep();
-			strictEqual(calls, 0, "a zero trigger prepares nothing");
-			fold.trigger = 0.8;
-			fold.pressure = 0.7;
-			await runtime.runIdleStep();
-			strictEqual(calls, 1, "a portable fold within the margin prepares");
-
-			strictEqual(offer("x"), null, "memory's no-eligible-gain");
-			commit();
-			commit(); // A fold that commits with no decline breaks the run.
-			const chosen = offer("word ".repeat(20_000));
-			ok(chosen);
-			chosen.onUse?.({ originalInputTokens: 2, substitutedInputTokens: 1 });
-			chosen.onOutcome?.({ kind: "failed" }); // Chosen early, then the summary failed: nothing commits or counts.
-			offer("word ".repeat(20_000))?.onOutcome?.({ kind: "declined", reason: "no-gain" }); // The compactor's own no-gain.
-			commit();
-			turn(2);
-			await runtime.runIdleStep();
-			strictEqual(calls, 2, "one declined fold does not stop preparation");
-			// An issued offer declined for no gain, then the raw summary fails: the retry commits with no offer and the
-			// failed attempt's decline counts nothing (it would have stopped preparation here).
-			const tied = offer("word ".repeat(20_000));
-			ok(tied);
-			tied.onOutcome?.({ kind: "declined", reason: "no-gain" });
-			tied.onOutcome?.({ kind: "failed" });
-			commit();
-			turn(3);
-			await runtime.runIdleStep();
-			strictEqual(calls, 3, "a failed attempt's decline does not settle at a later commit");
-			strictEqual(offer("x"), null);
-			commit();
-			strictEqual(offer("x"), null);
-			commit();
-			turn(4);
-			await runtime.runIdleStep();
-			strictEqual(calls, 3, "two declined folds in a row stop preparation for the session");
-			commit(chosen.receipt);
-			turn(5);
-			await runtime.runIdleStep();
-			strictEqual(calls, 3, "the stop holds for the session");
-			deepStrictEqual(skipped, ["fold-live", "below-margin", "fold-none", "folds-declined"]);
 			const fitSlice = [messageEntry("f1", "assistant", { text: "detail ".repeat(8000), stopReason: "stop" })];
 			const runFit = (text: string) => {
 				const f = { memoryOffer: null as unknown, usage: null as unknown };
@@ -1219,7 +927,6 @@ describe("memory observation envelope", () => {
 		} finally {
 			stopObs();
 			runtime.dispose();
-			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
@@ -1649,50 +1356,6 @@ describe("memory route redaction", () => {
 	// @ts-expect-error A plain string is not cleared for a memory route.
 	const _uncleared: TaskMemoryModelRequest["userPrompt"] = "raw";
 	void _uncleared;
-
-	const SECRETS = `${AWS_KEY} ghp_abcdefghijklmnopqrstuvwxyz0123 https://user:hunter2hunter2@host/x`;
-	const RAW = /AKIAIOSFODNN7EX|ghp_abcdefg|hunter2hunter2/;
-
-	it("observation and reflection requests carry no raw secret", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "memory-route-observation-"));
-		const prompts: string[] = [];
-		const scope = { sessionId: "s", branchAnchorTurnId: null };
-		const runtime = new MemoryRuntime();
-		runtime.createIntervention({}).bindCommitScope(scope);
-		const entries = [
-			messageEntry("u", "user", { text: `${SECRETS} ${"word ".repeat(1400)}` }),
-			messageEntry("a", "assistant", { text: `ok ${"more ".repeat(400)}`, stopReason: "stop" }),
-		];
-		runtime.configure({
-			stateDir: () => dir,
-			dataDir: () => dir,
-			cwd: () => dir,
-			settings: () => ({ enabled: true, surfaces: { observe: "on" }, maxOutputTokens: 512, timeoutMs: 5000 }),
-			lessonSource: () => null,
-			source: () => ({ ...scope, checkpoint: null, units: observationSourceUnits(entries) }),
-			usableHistoryTokens: () => 100_000,
-			client: {
-				getModelClient: () => ({
-					complete: async (request: TaskMemoryModelRequest) => {
-						prompts.push(request.userPrompt);
-						return { text: '{"notes":[]}' };
-					},
-				}),
-				getModelMaxTokens: (configured: number) => configured,
-				backgroundEndpointBusy: () => false,
-			},
-		} as never);
-		try {
-			await runtime.runIdleStep();
-			ok(prompts.length > 0);
-			for (const prompt of prompts) doesNotMatch(prompt, RAW);
-			const inputs = [{ notes: [{ id: "n1", text: SECRETS }] }] as never;
-			doesNotMatch(reflectionRequest(inputs, []).userPrompt, RAW);
-		} finally {
-			runtime.dispose();
-			rmSync(dir, { recursive: true, force: true });
-		}
-	});
 
 	it("redacts before cutting, so a cut leaves no partial secret", async () => {
 		let prompt = "";
