@@ -10,24 +10,33 @@ import {
 	canonicalMemoryRepositoryIdentity,
 	checkoutWithholding,
 	consolidateMemory,
+	type ForgetOutcome,
+	type ForgetRequest,
+	forgetMemory,
 	loadMemoryStore,
 	type MemoryConsolidation,
+	type MemoryDecision,
 	type MemoryRecord,
 	type MemoryScopeSelection,
 	memoryAgentIdentity,
 	memoryRuntimeIdentity,
 	memoryStatus,
 	memoryStorePath,
+	OPERATOR_SECRET_REFUSAL,
+	OPERATOR_STATEMENT_MAX_CHARS,
+	operatorStatementHoldsSecret,
 	parseTaskMemoryHandoffSnapshot,
 	proposeMemoryFromClaim,
 	proposeMemoryFromEvidence,
 	proposeMemoryPromotion,
-	pruneStaleMemoryRecords,
 	type ReviewedTaskMemoryHandoffSnapshot,
 	readClearedMemoryRegressions,
+	readMemoryDecisions,
 	rejectMemoryRecord,
 	type TaskMemoryHandoffEntry,
+	undoForget,
 } from "../domains/memory/index.js";
+import { memoryRevision } from "../domains/memory/promotion.js";
 import { projectDeclaresFlowRules } from "../domains/safety/flow-policy-snapshot.js";
 import { FLOW_RESTRICTION_ENTRY_TYPE } from "../domains/session/history.js";
 import { openSession } from "../engine/session.js";
@@ -39,8 +48,10 @@ pancode memory propose --from-claim <claim-id-prefix>
 pancode memory promote --from-handoff <path> [--entry <id>...] --scope <scope> [scope options]
 pancode memory approve <memoryId>
 pancode memory reject <memoryId>
-pancode memory prune --stale
-pancode memory consolidate [--json]
+pancode memory forget <id...> [--purge] [--after <duration>] [--into "<text>"] [--reason <text>] [--json]
+pancode memory undo <decisionId> [--json]
+pancode memory log [--json]
+pancode memory consolidate [--distill] [--json]
 
 Manage scoped, approved, evidence-linked local memory records.
 
@@ -66,17 +77,21 @@ The text listing notes on stderr how many records wait for review. Both listings
 note on stderr how many records the store set aside as invalid; --json also
 lists them under "invalid" with their issues. Listing never moves them.
 
-consolidate tidies the records this checkout would use by rule, with no model
-call; another repository's records, an earlier one at this path included, are
-left alone. Records of one claim merge (other wordings kept as revisions),
-lessons of this repository whose command no longer resolves or whose quoted
-span left its file here are demoted to notes (an operator-approved one is only
-reported as withheld), and notes the automatic tier wrote with no evidence,
-verdict or delivery are dropped. Operator decisions are never changed. It runs
-only when you run it.
+forget removes, schedules expiry for (--after 7d or bare days), or distills
+(--into "<text>") one or more memory records with an audit entry in the
+decisions journal. Default drops stay undoable for 30 days via memory undo;
+--purge erases the record immediately with no undo.
+
+log prints the append-only decisions journal (drops, expiries, merges,
+distillations, approvals, rejections, undos).
+
+consolidate runs the model-free hygiene pass over records for this checkout
+(merging equal claims, demoting dead lessons, expiring stale undecided notes,
+dropping evidence-free automatic notes). Operator decisions are never changed.
+--distill also requests distillation proposals for review.
 `;
 
-type MemoryCommand = "list" | "propose" | "promote" | "approve" | "reject" | "prune" | "consolidate";
+type MemoryCommand = "list" | "propose" | "promote" | "approve" | "reject" | "forget" | "undo" | "log" | "consolidate";
 type MemoryApprover = "operator" | "guardian";
 
 interface ParsedMemoryArgs {
@@ -86,19 +101,54 @@ interface ParsedMemoryArgs {
 	handoffPath?: string;
 	entryIds: string[];
 	memoryId?: string;
+	memoryIds: string[];
+	decisionId?: string;
 	scope?: "repo" | "global" | "runtime" | "agent";
 	repositoryPath?: string;
 	acknowledgeGlobal: boolean;
 	runtimeId?: string;
 	agentId?: string;
-	stale: boolean;
+	purge: boolean;
+	after?: string;
+	into?: string;
+	reason?: string;
+	distill: boolean;
 	json: boolean;
 	help: boolean;
 	approvedBy?: MemoryApprover;
 }
 
+const MAX_AFTER_DAYS = 3650;
+const AFTER_UNITS_MS: Record<string, number> = {
+	m: 60_000,
+	h: 3_600_000,
+	d: 86_400_000,
+	w: 7 * 86_400_000,
+};
+
+/** Parse `--after` durations: `7d`, `24h`, `2w`, `30m`, or a positive integer number of days (`7`). */
+function parseAfterDurationMs(raw: string): number | null {
+	const match = /^\s*(\d+)\s*([mhdw])?\s*$/iu.exec(raw);
+	if (match === null) return null;
+	const amount = Number.parseInt(match[1] ?? "", 10);
+	const unit = (match[2] ?? "d").toLowerCase();
+	const unitMs = AFTER_UNITS_MS[unit];
+	if (!Number.isSafeInteger(amount) || amount < 1 || unitMs === undefined) return null;
+	const ms = amount * unitMs;
+	if (!Number.isFinite(ms) || ms > MAX_AFTER_DAYS * 86_400_000) return null;
+	return ms;
+}
+
 function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
-	const parsed: ParsedMemoryArgs = { entryIds: [], acknowledgeGlobal: false, stale: false, json: false, help: false };
+	const parsed: ParsedMemoryArgs = {
+		entryIds: [],
+		memoryIds: [],
+		acknowledgeGlobal: false,
+		purge: false,
+		distill: false,
+		json: false,
+		help: false,
+	};
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index];
 		if (arg === undefined) continue;
@@ -113,7 +163,9 @@ function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
 				arg === "promote" ||
 				arg === "approve" ||
 				arg === "reject" ||
-				arg === "prune" ||
+				arg === "forget" ||
+				arg === "undo" ||
+				arg === "log" ||
 				arg === "consolidate"
 			) {
 				parsed.command = arg;
@@ -186,7 +238,66 @@ function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
 			}
 			throw new Error(`unexpected memory ${parsed.command} argument: ${arg}`);
 		}
-		if ((parsed.command === "list" || parsed.command === "consolidate") && arg === "--json") {
+		if (parsed.command === "forget") {
+			if (arg === "--purge") {
+				parsed.purge = true;
+				continue;
+			}
+			if (arg === "--after") {
+				parsed.after = requireOptionValue(args, index, "--after", "a duration such as 7d or days");
+				index += 1;
+				continue;
+			}
+			if (arg === "--into") {
+				parsed.into = requireOptionValue(args, index, "--into", "distilled lesson text");
+				index += 1;
+				continue;
+			}
+			if (arg === "--reason") {
+				parsed.reason = requireOptionValue(args, index, "--reason", "a reason");
+				index += 1;
+				continue;
+			}
+			if (arg === "--json") {
+				parsed.json = true;
+				continue;
+			}
+			if (!arg.startsWith("-")) {
+				parsed.memoryIds.push(arg);
+				continue;
+			}
+			throw new Error(`unknown memory forget argument: ${arg}`);
+		}
+		if (parsed.command === "undo") {
+			if (arg === "--json") {
+				parsed.json = true;
+				continue;
+			}
+			if (parsed.decisionId === undefined && !arg.startsWith("-")) {
+				parsed.decisionId = arg;
+				continue;
+			}
+			throw new Error(`unexpected memory undo argument: ${arg}`);
+		}
+		if (parsed.command === "log") {
+			if (arg === "--json") {
+				parsed.json = true;
+				continue;
+			}
+			throw new Error(`unknown memory log argument: ${arg}`);
+		}
+		if (parsed.command === "consolidate") {
+			if (arg === "--distill") {
+				parsed.distill = true;
+				continue;
+			}
+			if (arg === "--json") {
+				parsed.json = true;
+				continue;
+			}
+			throw new Error(`unknown memory consolidate argument: ${arg}`);
+		}
+		if (parsed.command === "list" && arg === "--json") {
 			parsed.json = true;
 			continue;
 		}
@@ -197,18 +308,11 @@ function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
 			index += 1;
 			continue;
 		}
-		if (parsed.command === "prune") {
-			if (arg === "--stale") {
-				parsed.stale = true;
-				continue;
-			}
-			throw new Error(`unknown memory prune argument: ${arg}`);
-		}
 		throw new Error(`unexpected memory argument: ${arg}`);
 	}
 	if (parsed.help) return parsed;
 	if (parsed.command === undefined)
-		throw new Error("memory requires list, propose, promote, approve, reject, prune, or consolidate");
+		throw new Error("memory requires list, propose, promote, approve, reject, forget, undo, log, or consolidate");
 	if (parsed.command === "propose" && (parsed.evidenceId === undefined) === (parsed.claimId === undefined)) {
 		throw new Error("propose requires one of --from-evidence <runId> or --from-claim <claim-id-prefix>");
 	}
@@ -221,7 +325,18 @@ function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
 	if ((parsed.command === "approve" || parsed.command === "reject") && parsed.memoryId === undefined) {
 		throw new Error(`${parsed.command} requires a memory id`);
 	}
-	if (parsed.command === "prune" && !parsed.stale) throw new Error("prune requires --stale");
+	if (parsed.command === "forget") {
+		if (parsed.memoryIds.length === 0) throw new Error("forget requires at least one memory id");
+		if (parsed.after !== undefined && parsed.into !== undefined) {
+			throw new Error("forget cannot combine --after and --into");
+		}
+		if (parsed.purge && (parsed.after !== undefined || parsed.into !== undefined)) {
+			throw new Error("--purge is valid only when dropping records directly");
+		}
+	}
+	if (parsed.command === "undo" && parsed.decisionId === undefined) {
+		throw new Error("undo requires a decision id");
+	}
 	if (parsed.command === "promote" && parsed.scope === undefined) {
 		throw new Error("promote requires --scope <repo|global|runtime|agent>");
 	}
@@ -232,7 +347,6 @@ function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
 			parsed.handoffPath !== undefined ||
 			parsed.entryIds.length > 0 ||
 			parsed.memoryId !== undefined ||
-			parsed.stale ||
 			parsed.scope !== undefined)
 	) {
 		throw new Error("list does not accept extra arguments");
@@ -413,28 +527,59 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 				return 2;
 			}
 			const record = await rejectMemoryRecord(dataDir, memoryId);
-			printOk(`rejected ${record.id}`);
+			const decisionId = readMemoryDecisions(dataDir, { recordId: record.id, op: "reject" }).at(-1)?.id;
+			printOk(
+				decisionId
+					? `rejected ${record.id} (decision ${decisionId}; undo: pancode memory undo ${decisionId})`
+					: `rejected ${record.id}`,
+			);
 			return 0;
 		}
-		if (parsed.command === "prune") {
-			const pruned = await pruneStaleMemoryRecords(dataDir);
-			printOk(`pruned ${pruned.length} stale memory record${pruned.length === 1 ? "" : "s"}`);
-			// Age is what prune judges. A lesson a drifted checkout withholds is kept, its approval the operator's to undo.
-			const withheld = checkoutWithholding(process.cwd());
-			const kept = (await loadMemoryStore(dataDir)).records.filter((record) => withheld(record) !== null);
-			if (kept.length > 0)
-				printNote(
-					`kept ${kept.length} approved record${kept.length === 1 ? "" : "s"} withheld here for a failed delivery check (${kept.map((record) => record.id).join(", ")}): prune --stale removes records by age only; pancode memory consolidate demotes automatic approvals, pancode memory reject <id> retires an operator's`,
-				);
+		if (parsed.command === "forget") {
+			return await runMemoryForget(dataDir, parsed);
+		}
+		if (parsed.command === "undo") {
+			const decisionId = parsed.decisionId;
+			if (decisionId === undefined) {
+				printError("undo requires a decision id");
+				return 2;
+			}
+			const outcome = await undoForget(dataDir, decisionId, { actor: "operator", sessionId: null, surface: "cli" });
+			if (parsed.json) process.stdout.write(`${JSON.stringify(outcome)}\n`);
+			else renderUndoOutcome(decisionId, outcome);
+			const restoredCount = (outcome.restored?.length ?? 0) + (outcome.updated?.length ?? 0);
+			return restoredCount === 0 && outcome.refused.length > 0 ? 1 : 0;
+		}
+		if (parsed.command === "log") {
+			const decisions = readMemoryDecisions(dataDir);
+			if (parsed.json) process.stdout.write(`${JSON.stringify({ decisions })}\n`);
+			else renderDecisionLog(decisions);
 			return 0;
 		}
 		if (parsed.command === "consolidate") {
 			const result = await consolidateMemory(dataDir, { cwd: process.cwd() });
-			if (parsed.json) process.stdout.write(`${JSON.stringify(result)}\n`);
-			else renderConsolidation(result);
+			const waiting = parsed.distill
+				? (await loadMemoryStore(dataDir)).records.filter(
+						(record) => !record.approved && (record.supersedes?.length ?? 0) > 0,
+					).length
+				: 0;
+			if (parsed.json) {
+				process.stdout.write(
+					`${JSON.stringify(parsed.distill ? { ...result, distillRequested: true, waitingProposals: waiting } : result)}\n`,
+				);
+			} else {
+				renderConsolidation(result);
+				if (parsed.distill) {
+					printNote(
+						waiting > 0
+							? `${waiting} distillation proposal${waiting === 1 ? "" : "s"} waiting for review; run pancode memory list or open /memory`
+							: "distillation proposals are generated when the background memory route runs at idle",
+					);
+				}
+			}
 			return 0;
 		}
-		printError("memory requires list, propose, promote, approve, reject, prune, or consolidate");
+		printError("memory requires list, propose, promote, approve, reject, forget, undo, log, or consolidate");
 		return 2;
 	} catch (error) {
 		printError(error instanceof Error ? error.message : String(error));
@@ -664,6 +809,143 @@ function memoryApprover(record: MemoryRecord): MemoryApprover | null {
 	return record.approval?.by ?? null;
 }
 
+async function runMemoryForget(dataDir: string, parsed: ParsedMemoryArgs): Promise<number> {
+	let mode: ForgetRequest["mode"] = "drop";
+	let expiresAt: string | undefined;
+	let into: ForgetRequest["into"] | undefined;
+	let defaultReason = parsed.purge ? "operator forgot with --purge" : "operator forgot";
+
+	if (parsed.after !== undefined) {
+		const ms = parseAfterDurationMs(parsed.after);
+		if (ms === null) {
+			printError(`invalid --after duration "${parsed.after}"; use e.g. 7d, 24h, 2w, or a positive number of days`);
+			return 2;
+		}
+		mode = "expire";
+		expiresAt = new Date(Date.now() + ms).toISOString();
+		defaultReason = `operator set expiry (--after ${parsed.after})`;
+	} else if (parsed.into !== undefined) {
+		const lesson = parsed.into.trim();
+		if (lesson.length === 0) {
+			printError("--into requires non-empty text");
+			return 2;
+		}
+		if (operatorStatementHoldsSecret(lesson)) {
+			printError(OPERATOR_SECRET_REFUSAL);
+			return 1;
+		}
+		if (lesson.length > OPERATOR_STATEMENT_MAX_CHARS) {
+			printError(`--into text exceeds ${OPERATOR_STATEMENT_MAX_CHARS} characters (${lesson.length})`);
+			return 2;
+		}
+		mode = "consolidate";
+		into = { lesson, distilledBy: "operator" };
+		defaultReason = "operator distilled records";
+	}
+
+	const ids = [...new Set(parsed.memoryIds)];
+	const { records } = await loadMemoryStore(dataDir);
+	const byId = new Map(records.map((record) => [record.id, record]));
+	const expect: Record<string, string> = {};
+	for (const id of ids) {
+		const found = byId.get(id);
+		if (found !== undefined) expect[id] = memoryRevision(found);
+	}
+
+	const outcome = await forgetMemory(dataDir, {
+		ids,
+		mode,
+		by: { actor: "operator", sessionId: null, surface: "cli" },
+		reason: parsed.reason ?? defaultReason,
+		...(parsed.purge ? { purge: true } : {}),
+		...(expiresAt !== undefined ? { expiresAt } : {}),
+		...(into !== undefined ? { into } : {}),
+		...(Object.keys(expect).length > 0 ? { expect } : {}),
+	});
+
+	if (parsed.json) {
+		process.stdout.write(`${JSON.stringify(outcome)}\n`);
+	} else {
+		renderForgetOutcome(mode, parsed.purge, expiresAt, outcome);
+	}
+	const changed = outcome.dropped.length > 0 || (outcome.updated?.length ?? 0) > 0 || outcome.created !== undefined;
+	return !changed && outcome.refused.length > 0 ? 1 : 0;
+}
+
+function renderForgetOutcome(
+	mode: ForgetRequest["mode"],
+	purge: boolean,
+	expiresAt: string | undefined,
+	outcome: ForgetOutcome,
+): void {
+	if (mode === "expire") {
+		const updated = outcome.updated ?? [];
+		if (updated.length > 0) {
+			printOk(
+				`scheduled expiry at ${expiresAt ?? "now"} for ${updated.join(", ")}${outcome.decisionId ? ` (decision ${outcome.decisionId})` : ""}`,
+			);
+		}
+	} else if (mode === "consolidate") {
+		if (outcome.created !== undefined) {
+			printOk(
+				`distilled ${outcome.dropped.length} record${outcome.dropped.length === 1 ? "" : "s"} into ${outcome.created.id}${outcome.decisionId ? ` (decision ${outcome.decisionId}; undo: pancode memory undo ${outcome.decisionId})` : ""}`,
+			);
+		}
+	} else if (outcome.dropped.length > 0) {
+		const suffix = purge
+			? " (purged; cannot be undone)"
+			: outcome.decisionId
+				? ` (decision ${outcome.decisionId}; undo: pancode memory undo ${outcome.decisionId})`
+				: "";
+		printOk(`forgot ${outcome.dropped.join(", ")}${suffix}`);
+	}
+	for (const refusal of outcome.refused) {
+		printError(`refused ${refusal.id}: ${refusal.why}`);
+	}
+}
+
+function renderUndoOutcome(decisionId: string, outcome: ForgetOutcome): void {
+	const restored = outcome.restored ?? [];
+	const updated = outcome.updated ?? [];
+	const total = restored.length + updated.length;
+	if (total > 0) {
+		const parts: string[] = [];
+		if (restored.length > 0) parts.push(`restored ${restored.join(", ")}`);
+		if (updated.length > 0) parts.push(`updated ${updated.join(", ")}`);
+		if (outcome.dropped.length > 0) parts.push(`removed ${outcome.dropped.join(", ")}`);
+		printOk(`undid ${decisionId}: ${parts.join("; ")}`);
+	}
+	for (const refusal of outcome.refused) {
+		printError(`undo ${refusal.id}: ${refusal.why}`);
+	}
+}
+
+function renderDecisionLog(decisions: ReadonlyArray<MemoryDecision>): void {
+	process.stdout.write(`${decisions.length} memory decision${decisions.length === 1 ? "" : "s"}\n`);
+	if (decisions.length === 0) return;
+	process.stdout.write("\n");
+	for (const decision of [...decisions].reverse()) {
+		const ids = decision.items.map((item) => item.id).join(", ");
+		const tags = [
+			decision.purged ? "purged" : null,
+			decision.into ? `into=${decision.into}` : null,
+			decision.undoes ? `undoes=${decision.undoes}` : null,
+		]
+			.filter((tag) => tag !== null)
+			.join(" ");
+		process.stdout.write(
+			`${decision.id.padEnd(21)}${decision.op.padEnd(10)}${decision.at}  ${decision.by.actor}/${decision.by.surface}${tags ? `  ${tags}` : ""}\n`,
+		);
+		if (ids.length > 0) process.stdout.write(`  records: ${ids}\n`);
+		if (decision.reason.length > 0) process.stdout.write(`  reason: ${decision.reason}\n`);
+		if (decision.clearedRegressions && decision.clearedRegressions.length > 0) {
+			for (const regression of decision.clearedRegressions) {
+				process.stdout.write(`  cleared regression: ${regression}\n`);
+			}
+		}
+	}
+}
+
 /**
  * The fields a reviewer decides on, for `memory list --json`; absent optionals stay absent. Open regressions say why a
  * record is out of the prompt, and the regressions an operator re-approval cleared stay listed (#406), so a reader of
@@ -688,9 +970,18 @@ function publicMemoryRecord(
 		approved: record.approved,
 		...(record.approved && record.approval !== undefined ? { approval: { ...record.approval } } : {}),
 		...(withheld !== null ? { withheld } : {}),
-		...(record.rejectedAt !== undefined ? { rejectedAt: record.rejectedAt } : {}),
+		...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}),
 		...(record.repository !== undefined ? { repository: record.repository } : {}),
 		...(record.claim !== undefined ? { claim: record.claim } : {}),
+		...(record.supersedes !== undefined && record.supersedes.length > 0
+			? { supersedes: record.supersedes.map((item) => ({ ...item })) }
+			: {}),
+		...(record.provenance?.distilledFrom !== undefined && record.provenance.distilledFrom.length > 0
+			? {
+					distilledFrom: record.provenance.distilledFrom.map((item) => ({ ...item })),
+					...(record.provenance.distilledBy !== undefined ? { distilledBy: record.provenance.distilledBy } : {}),
+				}
+			: {}),
 		...(record.revisions !== undefined ? { revisions: record.revisions.map((item) => ({ ...item })) } : {}),
 		...(record.deliveredCount !== undefined && record.deliveredCount > 0
 			? { deliveredCount: record.deliveredCount }
@@ -732,6 +1023,12 @@ function renderMemoryList(
 		process.stdout.write("\n");
 		process.stdout.write(`  key: ${record.key}\n`);
 		process.stdout.write(`  lesson: ${record.lesson}\n`);
+		if (!record.approved && record.supersedes !== undefined && record.supersedes.length > 0) {
+			process.stdout.write(
+				`  proposal: replaces ${record.supersedes.length} record${record.supersedes.length === 1 ? "" : "s"} (${record.supersedes.map((item) => item.id).join(", ")})\n`,
+			);
+		}
+		if (record.expiresAt !== undefined) process.stdout.write(`  expires: ${record.expiresAt}\n`);
 		if (record.approved && record.approval !== undefined)
 			process.stdout.write(`  approved by ${record.approval.by} at ${record.approval.at}\n`);
 		const reason = withheld(record);

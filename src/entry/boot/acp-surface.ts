@@ -27,7 +27,21 @@ import { reloadPluginResourcesAndNotify } from "../plugin-reload.js";
 import { createSessionExtensionHosting } from "../session-extension-hosting.js";
 import { acpCommandHost } from "./acp-commands.js";
 import { acpFleetControl } from "./acp-fleet.js";
+import { pendingDistillationNotice } from "./session-start.js";
 import type { BootSurfaceInput, BootSurfaceSeams } from "./surface.js";
+
+function acpStartupHints(
+	contextDomain: BootSurfaceInput["contextDomain"],
+	attended: boolean,
+	memoryEnabled: boolean,
+): Array<{ level: "info" | "warning"; text: string }> {
+	const hints = contextDomain ? [...contextDomain.startupHints()] : [];
+	if (attended && memoryEnabled) {
+		const notice = pendingDistillationNotice(pancodeDataDir());
+		if (notice !== null) hints.push({ level: "info", text: notice });
+	}
+	return hints;
+}
 
 /** An ACP-served session (and the GUI, which spawns `pancode acp`): serves the wired session over stdio. */
 export async function runAcpSurface(
@@ -368,9 +382,9 @@ export async function runAcpSurface(
 					}
 				: {}),
 			contextLedger: () => chat.contextLedger(),
+			startupHints: () => acpStartupHints(contextDomain, acpInterviews, getCurrentSettings().context.memory.enabled),
 			...(contextDomain
 				? {
-						startupHints: () => contextDomain.startupHints(),
 						cancelContextOperation: (sessionId: string, cwd: string, operationId?: string) =>
 							contextDomain.cancelOperation?.(sessionId, cwd, operationId) ?? false,
 					}

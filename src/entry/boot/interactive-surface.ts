@@ -16,6 +16,7 @@ import { watchUserTasksInbox } from "../../domains/user-tasks/watch.js";
 import type { BootInteractivity } from "../../interactive/terminal-lease.js";
 import type { RunIo } from "../../session-control/slash-command-types.js";
 import type { BootResult } from "../orchestrator.js";
+import { pendingDistillationNotice } from "./session-start.js";
 import type { BootSurfaceInput, BootSurfaceSeams } from "./surface.js";
 
 /** The interactive terminal: the last surface bootOrchestrator reaches, started once the session core is wired. */
@@ -86,6 +87,10 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 			const text = diagnostic.text.trimEnd();
 			if (text.length > 0) initialNotices.push(text);
 		}
+	}
+	if (getCurrentSettings().context.memory.enabled) {
+		const distillationNotice = pendingDistillationNotice(pancodeDataDir());
+		if (distillationNotice !== null) initialNotices.push(distillationNotice);
 	}
 
 	const activePluginIds = () =>

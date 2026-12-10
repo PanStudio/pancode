@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { MemoryRecord, MemoryRepositoryIdentity } from "../../domains/memory/index.js";
+import type { MemoryDecision, MemoryRecord, MemoryRepositoryIdentity } from "../../domains/memory/index.js";
 import {
 	approveMemoryRecord,
 	canonicalMemoryRepositoryIdentity,
 	checkoutWithholding,
+	forgetMemory,
 	loadMemoryRecords,
-	loadMemoryRecordsSync,
 	proposeTaskBankPromotion,
+	readMemoryDecisions,
 	readRecallUseLedger,
 	rejectMemoryRecord,
+	undoForget,
 } from "../../domains/memory/index.js";
+import { memoryRevision } from "../../domains/memory/promotion.js";
+import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
 import { openMemoryOverlay } from "../memory-overlay.js";
+import { latestRestorableDecisionId } from "../memory-view-model.js";
 import type { OverlayGeneralOpenersDeps } from "./types.js";
 
 export function createMemoryOpener(
@@ -37,10 +42,12 @@ export function createMemoryOpener(
 		if (deps.transitions.state !== "closed" || !deps.getTaskMemoryStatus) return;
 		let closed = false;
 		let records: MemoryRecord[] = [];
+		let decisions: MemoryDecision[] = [];
 		let recordsReadAt = performance.now();
 		let recordsRefreshing = false;
 		try {
-			records = loadMemoryRecordsSync(deps.dataDir);
+			records = [...readMemoryStoreSnapshot(deps.dataDir).records];
+			decisions = readMemoryDecisions(deps.dataDir);
 		} catch (error) {
 			deps.notify(
 				"warning",
@@ -75,6 +82,7 @@ export function createMemoryOpener(
 					(next) => {
 						if (closed) return;
 						records = next;
+						decisions = readMemoryDecisions(deps.dataDir);
 						deps.requestRender();
 					},
 					() => {
@@ -86,6 +94,11 @@ export function createMemoryOpener(
 				.finally(() => {
 					recordsRefreshing = false;
 				});
+		};
+		const refreshNow = async (): Promise<void> => {
+			records = await loadMemoryRecords(deps.dataDir);
+			decisions = readMemoryDecisions(deps.dataDir);
+			recordsReadAt = performance.now();
 		};
 		deps.transitions.state = "memory";
 		const handle = openMemoryOverlayFactory(
@@ -108,6 +121,7 @@ export function createMemoryOpener(
 					return runtime ? { kind: "runtime", key: runtime } : null;
 				},
 				activeAgent: () => null,
+				getDecisions: () => decisions,
 				recallUse: () => {
 					// The observer rewrites the ledger as each turn settles; one bounded read per refresh, as for records.
 					if (performance.now() - recallReadAt >= 1000) {
@@ -124,8 +138,7 @@ export function createMemoryOpener(
 					if (deps.sessionFlowRestricted?.(meta.id) === true)
 						throw new Error("this session carries an information-flow restriction, and a record reaches every later route");
 					const result = await proposeTaskBankPromotion(deps.dataDir, { id: meta.id, cwd: meta.cwd }, entry, scope);
-					records = await loadMemoryRecords(deps.dataDir);
-					recordsReadAt = performance.now();
+					await refreshNow();
 					return result;
 				},
 				onReview: async (record, action) => {
@@ -133,9 +146,32 @@ export function createMemoryOpener(
 						action === "approve"
 							? await approveMemoryRecord(deps.dataDir, record.id)
 							: await rejectMemoryRecord(deps.dataDir, record.id);
-					records = await loadMemoryRecords(deps.dataDir);
-					recordsReadAt = performance.now();
+					await refreshNow();
 					return updated;
+				},
+				onForget: async (record) => {
+					const outcome = await forgetMemory(deps.dataDir, {
+						ids: [record.id],
+						mode: "drop",
+						by: { actor: "operator", sessionId: deps.getSessionMeta()?.id ?? null, surface: "overlay" },
+						reason: "operator forgot from /memory",
+						expect: { [record.id]: memoryRevision(record) },
+					});
+					await refreshNow();
+					return outcome;
+				},
+				onUndo: async (decisionId) => {
+					const targetId = decisionId ?? latestRestorableDecisionId(readMemoryDecisions(deps.dataDir));
+					if (targetId === null) {
+						return { decisionId: null, dropped: [], refused: [{ id: "undo", why: "no undoable memory decision" }] };
+					}
+					const outcome = await undoForget(deps.dataDir, targetId, {
+						actor: "operator",
+						sessionId: deps.getSessionMeta()?.id ?? null,
+						surface: "overlay",
+					});
+					await refreshNow();
+					return outcome;
 				},
 			},
 		);
