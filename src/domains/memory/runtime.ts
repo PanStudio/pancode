@@ -956,7 +956,10 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			usage = next;
 		};
 		const started = performance.now();
-		const timeout = setTimeout(() => controller.abort(new Error("observation deadline")), settings.timeoutMs);
+		const timeout = setTimeout(
+			() => controller.abort(new Error("observation deadline")),
+			settings.timeoutMs + (client.loadAllowanceMs?.() ?? 0),
+		);
 		if (this.#attempts.size >= 128) this.#attempts.delete(this.#attempts.keys().next().value ?? "");
 		this.#attempts.set(work.revision, (this.#attempts.get(work.revision) ?? 0) + 1);
 		try {
@@ -1312,6 +1315,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 				bank: orphan ? new TaskMemoryBank() : this.bank,
 				client: {
 					...(client.route ? { route: client.route } : {}),
+					// A headless exit keeps its bound; a model load past it is not waited for.
+					...(reason === "headless" || !client.loadAllowanceMs ? {} : { loadAllowanceMs: client.loadAllowanceMs }),
 					complete: (request) => client.complete({ ...request, purpose: "memory.retain" }),
 				},
 				maxTokens: Math.min(

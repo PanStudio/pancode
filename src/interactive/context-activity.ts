@@ -102,7 +102,7 @@ function formatContextActivityRailLines(
 	const stages = phasesFor(activity);
 	const index = done ? stages.length : Math.max(0, stages.indexOf(activity.phase));
 	const elapsed = formatElapsed(Math.max(0, (activity.completedAtMs ?? now) - activity.startedAtMs));
-	const tone = outcome ? outcomeTone(outcome) : failed ? "error" : done ? "success" : "contextAction";
+	const tone = outcome ? outcomeTone(outcome) : failed ? "error" : done ? "success" : "verbKnowledge";
 	const glyph = cancelled
 		? GLYPH.cancelled
 		: failed
@@ -152,7 +152,7 @@ function formatContextActivityRailLines(
 			.map((phase, position) =>
 				// The marks say where the run is without colour or weight; only the hue used to.
 				theme.fg(
-					position < index ? "success" : position === index ? "contextAction" : "annotation",
+					position < index ? "success" : position === index ? "verbKnowledge" : "annotation",
 					`${position < index ? `${GLYPH.ok} ` : position === index ? `${GLYPH.running} ` : ""}${PHASE_LABELS[phase]}`,
 				),
 			)

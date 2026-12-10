@@ -38,7 +38,7 @@ export function renderContextOperationResult(operation: ContextOperation, width:
 	const annotation = (text: string): string => theme.fg("annotation", text);
 	const units: SideUnit[] = [
 		{ text: glyph, paint: (text) => theme.fg(tone, text), lead: true },
-		{ text: CONTEXT_KIND_TITLES[operation.kind], paint: (text) => theme.fg("contextAction", text) },
+		{ text: CONTEXT_KIND_TITLES[operation.kind], paint: (text) => theme.fg("verbKnowledge", text) },
 	];
 	// An operator command is its own reason. An automatic run names why it ran.
 	if (operation.origin === "automatic") {

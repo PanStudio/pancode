@@ -64,7 +64,6 @@ const PALETTE_MARKS = new Set<SemanticRole | NamedColorToken>([
 	"meterMemory",
 	"meterProject",
 	"meterConversation",
-	"toolGlyph",
 	"wordmark",
 	"wordmarkCode",
 	"frame",

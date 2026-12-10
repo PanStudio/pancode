@@ -13,7 +13,7 @@ import type { PancodeSettings } from "../core/config.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
-import { refuseColdModel } from "../domains/providers/background-model-metadata.js";
+import { coldRouteDecision, refuseStoppedSlot } from "../domains/providers/cold-route.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
 import type { OneShotPort } from "../domains/providers/one-shot.js";
@@ -218,19 +218,20 @@ export function createSafetyJudgeCompletion(deps: {
 	flowRefusal: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	/** The chat route a cold judge slot asks instead. */
 	chatRoute: () => { connectionId: string | null; model: string | null };
-	onRouteFallback?: (from: string, to: { connectionId: string; runtimeId: string; model: string }) => void;
+	/** The session a cold slot's fallback is announced to, once; absent announces once for the process. */
+	sessionId?: () => string | null;
 }): SafetyJudgeCompletion {
 	const ask = async (
 		request: Parameters<SafetyJudgeCompletion>[0],
 		connectionId: string,
 		model: string | null,
-		refuseCold: boolean,
+		refuseStopped: boolean,
 	) => {
 		const connection = deps.providers.getConnection(connectionId);
 		if (connection === null) throw new Error(`connection '${connectionId}' is not configured`);
 		const wireModelId = model ?? connection.defaultModel ?? null;
 		if (wireModelId === null) throw new Error(`connection '${connectionId}' names no model to ask`);
-		if (refuseCold) refuseColdModel(deps.providers, connection.id, wireModelId);
+		if (refuseStopped) refuseStoppedSlot(deps.providers, connection.id, wireModelId);
 		const refusal = deps.flowRefusal({ connectionId: connection.id, runtimeId: connection.runtime, wireModelId });
 		if (refusal !== null) throw new Error(refusal);
 		const endpointKey = modelEndpointKey(connection, wireModelId);
@@ -258,14 +259,20 @@ export function createSafetyJudgeCompletion(deps: {
 		try {
 			return await ask(request, request.connectionId, request.model ?? null, true);
 		} catch (error) {
-			// A cold judge slot asks once on the chat route; the flow refusal and foreground slot are taken again there.
+			// The main turn waits on the judge, so a cold slot asks the chat route once, announced (cold-route.ts); the
+			// flow refusal and foreground slot are taken again there.
 			if (!isColdRouteFailure(error) || request.signal?.aborted) throw error;
-			const runtimeId = deps.providers.getConnection(chat.connectionId)?.runtime ?? "unknown";
-			deps.onRouteFallback?.(`${request.connectionId}/${request.model ?? "default"}`, {
-				connectionId: chat.connectionId,
-				runtimeId,
-				model: chat.model ?? "default",
+			const slotModel = request.model ?? deps.providers.getConnection(request.connectionId)?.defaultModel ?? "default";
+			const decision = coldRouteDecision({
+				providers: deps.providers,
+				role: "judge",
+				connectionId: request.connectionId,
+				modelId: slotModel,
+				error,
+				sessionId: deps.sessionId?.() ?? null,
+				fallbackTo: `${chat.connectionId}/${chat.model ?? "default"}`,
 			});
+			if (decision !== "fallback") throw error;
 			return ask(request, chat.connectionId, chat.model, false);
 		}
 	};
@@ -399,6 +406,8 @@ export function createSafetyJudgeHost(deps: {
 	safety: Pick<SafetyContract, "decisions"> | undefined;
 	screen?: SafetyJudgeScreen;
 	admitScriptFlow?: SafetyJudgeScriptFlow;
+	/** Time added when the latest probe did not see the judge model loaded. */
+	loadAllowanceMs?: (connectionId: string, model: string | null) => number;
 	/** Either escalation threshold was reached; contained yolo ends its run on it (ob-yolo D4). */
 	onEscalation?: (note: SafetyJudgeNote) => void;
 }): SafetyJudgeSeat & { escapeScopes: EscapeScopeLedger } {
@@ -407,6 +416,7 @@ export function createSafetyJudgeHost(deps: {
 		complete: deps.complete,
 		...(deps.screen !== undefined ? { screen: deps.screen } : {}),
 		...(deps.admitScriptFlow !== undefined ? { admitScriptFlow: deps.admitScriptFlow } : {}),
+		...(deps.loadAllowanceMs !== undefined ? { loadAllowanceMs: deps.loadAllowanceMs } : {}),
 		session: () => deps.session()?.current()?.id ?? null,
 		operatorMessages: ({ turnId }) => {
 			const session = deps.session();

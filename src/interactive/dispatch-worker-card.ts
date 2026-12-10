@@ -82,7 +82,7 @@ function progressPhaseUnit(theme: PancodeTheme, progress: WorkerProgressSnapshot
 	if (progress.verification === undefined && (progress.phase === "settled" || progress.phase === "starting"))
 		return null;
 	const [glyph, words] = workerPhaseActivity(progress);
-	return theme.fg("dispatchAction", `${glyph} ${words}`);
+	return theme.fg("verbDispatch", `${glyph} ${words}`);
 }
 
 /**

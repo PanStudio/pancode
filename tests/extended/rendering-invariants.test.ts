@@ -11,6 +11,7 @@ import { setPresentationTier } from "../../src/core/presentation-tier.js";
 import type { TelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { reportTerminalColors, terminalBackground } from "../../src/core/terminal-background.js";
 import { finishRunResult } from "../../src/domains/dispatch/run-settlement.js";
 import { buildContextLedger } from "../../src/domains/session/context-ledger.js";
 import type { WorkerRunEntry } from "../../src/domains/session/index.js";
@@ -2935,6 +2936,42 @@ describe("Pi TUI compatibility", () => {
 			strictEqual(scroll.isFollowingEnd, true);
 		} finally {
 			tui.stop();
+		}
+	});
+
+	it("paints the six transcript verb categories in distinct non-teal colours on dark and light", () => {
+		const prevTheme = process.env.PANCODE_THEME;
+		const prevBg = terminalBackground();
+		delete process.env.PANCODE_THEME;
+		const esc = String.fromCharCode(27);
+		const calls: ReadonlyArray<[string, Record<string, unknown>, string]> = [
+			["read", { path: "src/index.ts" }, "read"],
+			["edit", { path: "src/index.ts" }, "edited"],
+			["bash", { command: "echo hi" }, "ran"],
+			["monitor", { run_id: "r_1", mode: "status" }, "checked"],
+			["pancode_docs", { query: "keys" }, "consulted"],
+			["web_fetch", { url: "https://example.com" }, "fetched"],
+		];
+		try {
+			for (const scheme of ["dark", "light"] as const) {
+				reportTerminalColors({ scheme });
+				const theme = pancodeTheme();
+				const teal = new Set(
+					(["selectedOption", "link", "commandHint", "wordmark"] as const).map((role) => theme.fgSequence(role)),
+				);
+				const inks = calls.map(([toolName, args, verb]) => {
+					const row = renderToolSubline({ toolCallId: toolName, toolName, args, result: "ok", isError: false }, 120)[0];
+					const matchVerb = new RegExp(`(${esc}\\[[0-9;]+m)${verb}\\b`, "u").exec(row ?? "");
+					ok(matchVerb?.[1], `${scheme}: expected coloured verb ${verb} in ${JSON.stringify(row)}`);
+					const ink = matchVerb[1].replace(/\b1;/u, "");
+					ok(!teal.has(ink), `${scheme}: ${toolName} verb must not use teal (${ink})`);
+					return ink;
+				});
+				strictEqual(new Set(inks).size, 6, `${scheme}: expected six distinct verb colours, got ${inks.join(", ")}`);
+			}
+		} finally {
+			if (prevTheme !== undefined) process.env.PANCODE_THEME = prevTheme;
+			if (prevBg !== null) reportTerminalColors({ scheme: prevBg });
 		}
 	});
 });

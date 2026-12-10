@@ -13,7 +13,7 @@ export {
 	resolveAuthConnection,
 	resolveRuntimeAuthConnection,
 } from "./auth/index.js";
-export { prepareBackgroundModelMetadata, refuseColdModel } from "./background-model-metadata.js";
+export { prepareBackgroundModelMetadata } from "./background-model-metadata.js";
 export {
 	type CacheDeploymentObservation,
 	observeCacheDeployment,
@@ -22,6 +22,7 @@ export {
 } from "./cache-deployment.js";
 export { AGENT_ROLE_TOOLS_REQUIRED_REASON, mergeCapabilities, supportsAgentRoleTools } from "./capabilities.js";
 export { resolveEffectivePricing } from "./catalog.js";
+export { coldRouteDecision, modelLoadAllowanceMs, refuseStoppedSlot } from "./cold-route.js";
 export { connectionCatalogRow, pinConnectionCatalogRow } from "./connection-catalog-rows.js";
 export { recordConnectionCheck } from "./connection-check-record.js";
 export {

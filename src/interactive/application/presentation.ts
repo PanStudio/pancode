@@ -133,6 +133,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 				revealFolder: (path) => scope.sidebarRail?.revealFolder(path) ?? false,
 				notify: (text) => notify("info", text, "thread-header"),
 				requestRender: () => tui.requestRender(),
+				onFocusChange: () => scope.refreshPresentationFooter(),
 				subscribe: (listener) => {
 					const stops = THREAD_HEADER_EVENTS.map((event) => deps.bus.subscribe(event, listener));
 					return () => {
@@ -182,7 +183,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
 		focusedRailHint: () =>
-			[scope.sidebarRail, scope.contextBoard].find((rail) => rail?.isFocused() === true)?.focusHint() ?? null,
+			[scope.sidebarRail, scope.contextBoard, threadHeader].find((rail) => rail?.isFocused() === true)?.focusHint() ??
+			null,
 		edgeTargets: () => {
 			const panels = panelRouter.canSwitch();
 			return { workers: panels, tasks: panels, rail: scope.sidebarRail?.canFocus() === true };
@@ -416,6 +418,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 	return {
 		projectTrust,
 		panelRouter,
+		threadHeader,
 		presentation,
 		keybindings,
 		chatPanel,

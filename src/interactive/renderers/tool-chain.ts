@@ -15,7 +15,7 @@ import {
 import { resolveToolRow } from "../../tools/presentation.js";
 /** Gateway chain rendering: the planned and settled step rows, the chain output, preview and settled card. */
 import { cardHead, cardRows } from "../card.js";
-import { GLYPH } from "../theme/index.js";
+import { GLYPH, verbText } from "../theme/index.js";
 import type { TranscriptDetailPolicy } from "../transcript-detail.js";
 import { previewBudget, previewRows, tidyPreviewText } from "./preview.js";
 import { approvalReceiptRows } from "./tool-approval-cards.js";
@@ -33,6 +33,7 @@ import {
 	type ToolBodyRenderOptions,
 	type ToolExecutionFinished,
 	type ToolExecutionStart,
+	theme,
 	toolMeta,
 	truncate,
 } from "./tool-call-model.js";
@@ -50,10 +51,10 @@ import {
 	headerLine,
 	previewActionRows,
 	resolveRow,
+	rowCategory,
 	rowObject,
 	type StatusMeta,
 	settledStatus,
-	styledVerb,
 } from "./tool-subline.js";
 
 /** A settled chain step as the call a direct invocation of its capability would have recorded. */
@@ -94,7 +95,7 @@ function stepObjectWidth(width: number): number {
 function settledStepLine(step: ToolExecutionFinished, width: number, unresolved = false): string {
 	const row = resolveRow(step);
 	const glyph = step.isError ? red(STATUS_ERROR_GLYPH) : green(STATUS_OK_GLYPH);
-	const name = styledVerb(sanitizeCallTargetText(row.externalLabel ?? step.toolName), row);
+	const name = verbText(theme, rowCategory(row), sanitizeCallTargetText(row.externalLabel ?? step.toolName));
 	const object = row.externalLabel === null ? rowObject(row, step, stepObjectWidth(width)) : "";
 	const scopeText = row.spec.scope?.(row.args, row.context) ?? null;
 	const scope = scopeText === null ? "" : ` in ${truncate(sanitizeCallTargetText(scopeText), ARG_PREVIEW_LIMIT)}`;

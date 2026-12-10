@@ -20,7 +20,16 @@ import {
 } from "../../tools/presentation.js";
 /** The tool action row: status glyph, class mark, verb, object, and the settled ledger tail, for single calls and chains. */
 import { cardHead } from "../card.js";
-import { functionText, GLYPH, joinFacts, releaseSpaces, toolFunction } from "../theme/index.js";
+import {
+	classCategory,
+	GLYPH,
+	joinFacts,
+	releaseSpaces,
+	toolCategory,
+	type VerbCategory,
+	verbMark,
+	verbText,
+} from "../theme/index.js";
 import { fitMetricRow } from "./row-rail.js";
 import {
 	ARG_PREVIEW_LIMIT,
@@ -288,12 +297,18 @@ const CLASS_MARKS: Readonly<Record<ToolClass, string>> = {
 	external: GLYPH.classExternal,
 };
 
-/** The class mark in the gutter with the space that separates it from the verb; a failed call's in the error role. */
-export function classMark(toolClass: ToolClass, failed = false): string {
-	return theme.fg(
-		failed ? "error" : toolClass === "execute" ? "shellAction" : "toolGlyph",
-		`${CLASS_MARKS[toolClass]} `,
-	);
+/**
+ * The class mark in the gutter with the space that separates it from the verb, in the verb's category ink; a failed
+ * call's in the error role.
+ */
+export function classMark(toolClass: ToolClass, failed = false, category = classCategory(toolClass)): string {
+	const mark = `${CLASS_MARKS[toolClass]} `;
+	return failed ? theme.fg("error", mark) : verbMark(theme, category, mark);
+}
+
+/** The category a row's mark and verb read in: its class, unless the call is a skill read or names an outside tool. */
+export function rowCategory(row: ResolvedToolRow): VerbCategory {
+	return toolCategory(row.toolName, row.spec.class, classifyResourceRead(row.toolName, row.args));
 }
 
 /** The row a call reads as, from its redacted arguments and, once settled, its result. */
@@ -466,18 +481,6 @@ export function inlinePair(row: ResolvedToolRow, pairs: readonly ToolRowPair[]):
 	return display.full === displayText(only.question) || display.full === header ? only : null;
 }
 
-export function styledVerb(verb: string, row?: ResolvedToolRow): string {
-	const kind =
-		row === undefined
-			? "builtin"
-			: toolFunction(
-					row.toolName,
-					row.spec.class,
-					row.toolName === "context" && row.args.scope === "skills" ? "skill" : classifyResourceRead(row.toolName, row.args),
-				);
-	return functionText(theme, kind, verb);
-}
-
 export function headerLine(
 	call: ToolExecutionStart | ToolExecutionFinished,
 	status: HeaderStatus,
@@ -534,7 +537,7 @@ export function sublineParts(
 		return { lead, tail: "" };
 	}
 	if (refusal !== null) {
-		const lead = `${classMark("knowledge", status === "error")}${toolMeta("skill")} ${theme.fg("skillIdentity", sanitizeCallTargetText(refusal.name))} ${functionText(theme, "skill", "not loaded")}${toolMeta(SEP)}${refusalFact(refusal)}${refusalReason(status, meta)}`;
+		const lead = `${classMark("knowledge", status === "error")}${toolMeta("skill")} ${theme.fg("skillIdentity", sanitizeCallTargetText(refusal.name))} ${verbText(theme, "knowledge", "not loaded")}${toolMeta(SEP)}${refusalFact(refusal)}${refusalReason(status, meta)}`;
 		return { lead, tail: statusGlyph(status, meta) };
 	}
 	const settled =
@@ -605,7 +608,8 @@ export function sublineParts(
 			? toolMeta(` (requested by ${sanitizeCallTargetText(call.requestedBy)})`)
 			: "";
 	// Arguments the row does not consume never ride the header; detailed states them as the card's `args` row.
-	const head = `${classMark(row.spec.class, status === "error")}${actor}${notRun || failedChange ? theme.fg("warning", verb) : styledVerb(verb, row)}${object.length > 0 ? ` ${object}` : ""}${requestedBy}${scope}${answer}${resource}`;
+	const category = rowCategory(row);
+	const head = `${classMark(row.spec.class, status === "error", category)}${actor}${notRun || failedChange ? theme.fg("warning", verb) : verbText(theme, category, verb)}${object.length > 0 ? ` ${object}` : ""}${requestedBy}${scope}${answer}${resource}`;
 	const provenance = meta.policy === undefined || meta.policy.runSubRows > 0;
 	const ledger = finished === null ? null : ledgerTail(finished, row, provenance);
 	const local = call.excludeFromContext === true ? toolMeta(`${SEP}not sent to model`) : "";
@@ -835,7 +839,7 @@ function chainSublineParts(
 	const factText =
 		facts.length > 0 ? toolMeta(joinFacts(["", ...facts.map((fact) => sanitizeCallTargetText(fact))])) : "";
 	return {
-		lead: `${classMark(CHAIN_ROW.class, status === "error")}${styledVerb(verb, resolveRow(call))}${object}${factText}${refusalReason(status, meta)}`,
+		lead: `${classMark(CHAIN_ROW.class, status === "error")}${verbText(theme, classCategory(CHAIN_ROW.class), verb)}${object}${factText}${refusalReason(status, meta)}`,
 		tail: statusGlyph(status, meta),
 	};
 }
