@@ -133,6 +133,8 @@ export interface InteractiveDeps {
 	supersedeDecision?: (interviewId: string, key: string, correction?: string) => unknown;
 	/** Project-scoped operator task inbox used by `/tasks` subcommands. */
 	userTasks?: UserTasksStore;
+	/** Memory recall for the attach comms manager: what memory holds about the operator's words, or null. */
+	recallForComms?: (query: string) => string | null;
 	/** The live operator inbox: its cache feeds the footer count and the open /tasks overlay, its changes the handoff. */
 	userTasksInbox?: UserTasksInboxWatcher;
 	/** Live, read-only task-memory state for status surfaces and the /memory overlay. */

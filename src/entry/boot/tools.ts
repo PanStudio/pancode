@@ -31,6 +31,7 @@ import {
 	taskMemoryHandoffSeedOffer,
 } from "../../domains/memory/index.js";
 import { createMemoryPromptReader, type MemoryPromptReader } from "../../domains/memory/prompt-cache.js";
+import { recallMemory, renderMemoryRecall } from "../../domains/memory/recall.js";
 import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
 import type { TaskMemoryBank } from "../../domains/memory/task-bank.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
@@ -65,6 +66,7 @@ import { registerAllTools } from "../../tools/bootstrap.js";
 import type { KeymapView } from "../../tools/context/harness-review.js";
 import type { DispatchBackgroundRegistry } from "../../tools/dispatch-background.js";
 import { dispatchSchemaCompositionFor } from "../../tools/dispatch-schema.js";
+import type { MemoryRecallDeps } from "../../tools/memory-recall.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
 import { createVisionSidecar } from "../../tools/vision-sidecar.js";
 import type { BootOptions } from "../boot-options.js";
@@ -285,6 +287,42 @@ export function registerBootTools(input: BootToolsInput) {
 		sessionId: () => session?.current()?.id ?? null,
 	});
 	bus.subscribe("shutdown.requested", () => terminalHost.dispose());
+	// Read-only recall over the stores the main prompt draws from, under the
+	// same repository and runtime gates; the agent scope stays with workers.
+	const memoryRecall: MemoryRecallDeps = {
+		enabled: memoryEnabledNow,
+		onRecall: (ids) => memoryOwner.recordRecall(ids),
+		observations: (query, remaining) => memoryOwner.recallObservations(query, remaining),
+		bank: () => taskMemoryBank.snapshot(),
+		records: () => readMemoryStoreSnapshot(pancodeDataDir()).records,
+		eligibility: () => {
+			// The session header keeps the connection the session was created with;
+			// routing changed in the TUI or over ACP only appends ledger entries.
+			// The prompt path reports the runtime it actually compiled for.
+			const settingsConnection = mainRoute(getCurrentSettings())?.connection ?? null;
+			const runtimeId =
+				lastMemoryPromptRuntimeId ??
+				(settingsConnection ? providers.getConnection(settingsConnection)?.runtime : undefined);
+			return {
+				// The session's workspace, which a GUI or resumed session need not share with the process.
+				activeRepository: canonicalMemoryRepositoryIdentity(memoryWorkspaceRoot()),
+				activeRuntime: runtimeId === undefined ? null : { kind: "runtime", key: runtimeId },
+				activeAgent: null,
+			};
+		},
+	};
+	/** The same recall for the attach comms manager, read beside the turn and so never counted as a turn's recall. */
+	const recallForComms = (query: string): string | null => {
+		if (!memoryEnabledNow()) return null;
+		const hits = recallMemory({
+			query,
+			limit: 3,
+			bank: memoryRecall.bank(),
+			records: memoryRecall.records(),
+			eligibility: memoryRecall.eligibility(),
+		});
+		return hits.length > 0 ? renderMemoryRecall(hits) : null;
+	};
 	const toolBootstrap = registerAllTools(toolRegistry, {
 		terminal: terminalHost,
 		...(options.noMcp === true ? { mcpCapabilities: false } : {}),
@@ -337,30 +375,7 @@ export function registerBootTools(input: BootToolsInput) {
 		getContextBudget: () => cells.chat.inspectLiveBudget(),
 		...(dispatch?.budgetEconomics ? { getBudgetEconomics: dispatch.budgetEconomics } : {}),
 		requestSelfCompact: (note, toolCallId, signal) => cells.chat.requestSelfCompact(note, toolCallId, signal),
-		// Read-only recall over the stores the main prompt draws from, under the
-		// same repository and runtime gates; the agent scope stays with workers.
-		memoryRecall: {
-			enabled: memoryEnabledNow,
-			onRecall: (ids) => memoryOwner.recordRecall(ids),
-			observations: (query, remaining) => memoryOwner.recallObservations(query, remaining),
-			bank: () => taskMemoryBank.snapshot(),
-			records: () => readMemoryStoreSnapshot(pancodeDataDir()).records,
-			eligibility: () => {
-				// The session header keeps the connection the session was created with;
-				// routing changed in the TUI or over ACP only appends ledger entries.
-				// The prompt path reports the runtime it actually compiled for.
-				const settingsConnection = mainRoute(getCurrentSettings())?.connection ?? null;
-				const runtimeId =
-					lastMemoryPromptRuntimeId ??
-					(settingsConnection ? providers.getConnection(settingsConnection)?.runtime : undefined);
-				return {
-					// The session's workspace, which a GUI or resumed session need not share with the process.
-					activeRepository: canonicalMemoryRepositoryIdentity(memoryWorkspaceRoot()),
-					activeRuntime: runtimeId === undefined ? null : { kind: "runtime", key: runtimeId },
-					activeAgent: null,
-				};
-			},
-		},
+		memoryRecall,
 		...memoryOwner.noteTool(),
 		getSettings: () => getCurrentSettings(),
 		getRoutePlan: () => providers.planRoutes?.() ?? null,
@@ -554,6 +569,7 @@ export function registerBootTools(input: BootToolsInput) {
 		jobHost,
 		memoryReader,
 		readTurnMemorySnapshot,
+		recallForComms,
 		seedCurrentTaskMemoryFromHandoff,
 		terminalHost,
 		toolBootstrap,

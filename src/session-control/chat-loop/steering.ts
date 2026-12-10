@@ -21,6 +21,7 @@ import {
 } from "../../domains/providers/index.js";
 import { resolveSideCallAuth } from "../../domains/providers/side-call-auth.js";
 import type { AgentMessage, EngineModel } from "../../engine/types.js";
+import type { CreateChatLoopDeps } from "../chat-loop.js";
 import { runOutOfTurnRound, type SideQuestionResult } from "../side-question.js";
 import {
 	hasBoundSystemOneEngine,
@@ -62,6 +63,79 @@ export function lastAssistantText(messages: ReadonlyArray<AgentMessage>): string
 			.join("\n");
 	}
 	return "";
+}
+
+/** One target of a side role, ready to send to: its model, its credential, its pricing and its level. */
+type SideRoundModel = Omit<SideCallAuth, "apiKey"> & {
+	model: EngineModel;
+	connection: AgentRuntime["runtimeResolution"]["connection"];
+	connectionId: string;
+	runtimeId: string;
+	wireModelId: string;
+	pricedBy: AgentRuntime["runtimeResolution"]["pricedBy"];
+	freeRule?: AgentRuntime["runtimeResolution"]["freeRule"];
+	rates: EffectivePricing["rates"];
+	apiKey: string | undefined;
+	thinkingLevel: ThinkingLevel;
+	routeOrigin: CallRouteOrigin;
+};
+
+/**
+ * Prepare one chat target of side role `role` (triage, comms); never falls back to the live main runtime. The level
+ * is the target's own, off when it names none, resolved through the route the way the chat route's level is, so a
+ * model without that level gets its nearest supported one.
+ */
+export async function prepareSideTarget(
+	providers: CreateChatLoopDeps["providers"],
+	role: string,
+	entry: ResolvedSideTarget,
+	signal?: AbortSignal,
+): Promise<SideRoundModel> {
+	const connectionId = entry.target.connection;
+	const wireModelId = entry.model;
+	if (!wireModelId) {
+		throw markColdRouteFailure(new Error(`${role} connection '${connectionId}' names no model`));
+	}
+	assertSideTargetAvailable(providers, connectionId, wireModelId);
+	const resolve = (requestedThinkingLevel: ThinkingLevel) =>
+		resolveRuntimeConnection(providers, {
+			connectionId,
+			wireModelId,
+			requestedThinkingLevel,
+			requireTools: false,
+			requireStreaming: false,
+			requireOutputBudget: false,
+		});
+	const resolved = resolve("off");
+	if (!resolved.ok) {
+		throw markColdRouteFailure(new Error(`${role} target '${connectionId}/${wireModelId}' cannot resolve`));
+	}
+	const route = resolved.connection;
+	const kbHit = providers.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null;
+	const model = route.runtime.synthesizeModel(route.connection, route.wireModelId, kbHit);
+	const sideAuth = await resolveSideCallAuth(
+		providers.auth,
+		route.connection,
+		route.runtime,
+		LOCAL_SIDE_QUESTION_API_KEY,
+		signal,
+	);
+	const levelled = resolve(entry.target.thinkingLevel ?? "off");
+	return {
+		model,
+		connection: route.connection,
+		connectionId: route.connectionId,
+		runtimeId: route.runtimeId,
+		wireModelId: route.wireModelId,
+		...pricingBasisFields(route),
+		rates: resolveEffectivePricing(route.connection, route.runtime, route.wireModelId).rates,
+		apiKey: sideAuth.apiKey,
+		...sideAuth,
+		thinkingLevel: levelled.ok
+			? refineRuntimeConnectionWithModelHints(levelled.connection, model, providers.knowledgeBase).effectiveThinkingLevel
+			: "off",
+		routeOrigin: entry.origin,
+	};
 }
 
 /** The chat loop's steering triage over the queued entries. */
@@ -128,89 +202,6 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		if (entry === null) return false;
 		scheduleTriage();
 		return true;
-	};
-
-	type TriageModel = Omit<SideCallAuth, "apiKey"> & {
-		model: EngineModel;
-		connection: AgentRuntime["runtimeResolution"]["connection"];
-		connectionId: string;
-		runtimeId: string;
-		wireModelId: string;
-		pricedBy: AgentRuntime["runtimeResolution"]["pricedBy"];
-		freeRule?: AgentRuntime["runtimeResolution"]["freeRule"];
-		rates: EffectivePricing["rates"];
-		apiKey: string | undefined;
-		thinkingLevel: ThinkingLevel;
-		routeOrigin: CallRouteOrigin;
-	};
-
-	/**
-	 * The level the triage round asks for, resolved through the route the way the chat route's level does, so a model
-	 * without that level, off included, gets its nearest supported one. A route that no longer resolves keeps the
-	 * round at off.
-	 */
-	const triageThinkingLevel = (
-		level: ThinkingLevel,
-		connectionId: string,
-		wireModelId: string,
-		model: EngineModel,
-	): ThinkingLevel => {
-		const resolved = resolveRuntimeConnection(deps.providers, {
-			connectionId,
-			wireModelId,
-			requestedThinkingLevel: level,
-			requireTools: false,
-			requireStreaming: false,
-			requireOutputBudget: false,
-		});
-		if (!resolved.ok) return "off";
-		return refineRuntimeConnectionWithModelHints(resolved.connection, model, deps.providers.knowledgeBase)
-			.effectiveThinkingLevel;
-	};
-
-	/** Prepare one chat-capable target of role `triage`; never falls back to the live main runtime. */
-	const prepareTriageTarget = async (entry: ResolvedSideTarget, signal: AbortSignal): Promise<TriageModel> => {
-		const connectionId = entry.target.connection;
-		const wireModelId = entry.model;
-		if (!wireModelId) {
-			throw markColdRouteFailure(new Error(`triage connection '${connectionId}' names no model`));
-		}
-		assertSideTargetAvailable(deps.providers, connectionId, wireModelId);
-		const level = entry.target.thinkingLevel ?? "off";
-		const resolved = resolveRuntimeConnection(deps.providers, {
-			connectionId,
-			wireModelId,
-			requestedThinkingLevel: "off",
-			requireTools: false,
-			requireStreaming: false,
-			requireOutputBudget: false,
-		});
-		if (!resolved.ok) {
-			throw markColdRouteFailure(new Error(`triage target '${connectionId}/${wireModelId}' cannot resolve`));
-		}
-		const route = resolved.connection;
-		const kbHit = deps.providers.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null;
-		const model = route.runtime.synthesizeModel(route.connection, route.wireModelId, kbHit);
-		const sideAuth = await resolveSideCallAuth(
-			deps.providers.auth,
-			route.connection,
-			route.runtime,
-			LOCAL_SIDE_QUESTION_API_KEY,
-			signal,
-		);
-		return {
-			model,
-			connection: route.connection,
-			connectionId: route.connectionId,
-			runtimeId: route.runtimeId,
-			wireModelId: route.wireModelId,
-			...pricingBasisFields(route),
-			rates: resolveEffectivePricing(route.connection, route.runtime, route.wireModelId).rates,
-			apiKey: sideAuth.apiKey,
-			...sideAuth,
-			thinkingLevel: triageThinkingLevel(level, route.connectionId, route.wireModelId, model),
-			routeOrigin: entry.origin,
-		};
 	};
 
 	const runTriage = async (): Promise<void> => {
@@ -280,7 +271,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		const deadline = setTimeout(() => controller.abort(timeoutAbortReason("steering triage", timeoutMs)), timeoutMs);
 		deadline.unref?.();
 		const origin = deps.session?.current() ?? null;
-		const ask = async (resolved: TriageModel): Promise<SideQuestionResult | null> => {
+		const ask = async (resolved: SideRoundModel): Promise<SideQuestionResult | null> => {
 			const destination = {
 				connectionId: resolved.connectionId,
 				runtimeId: resolved.runtimeId,
@@ -326,8 +317,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 				sessionId: origin?.id ?? null,
 				signal: controller.signal,
 				run: async (entry) => {
-					const resolved = await prepareTriageTarget(entry, controller.signal);
-					return ask(resolved);
+					return ask(await prepareSideTarget(deps.providers, "triage", entry, controller.signal));
 				},
 			});
 			if (result === null || result.aborted) return;

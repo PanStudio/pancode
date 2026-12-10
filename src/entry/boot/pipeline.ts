@@ -1106,6 +1106,7 @@ async function runBootRuntime(
 		terminalHost: tools.terminalHost,
 		termination,
 		timer,
+		recallForComms: tools.recallForComms,
 		toolBootstrap: tools.toolBootstrap,
 		toolRegistry: registry.toolRegistry,
 		unsubscribeChatShutdown: chatBoot.unsubscribeChatShutdown,

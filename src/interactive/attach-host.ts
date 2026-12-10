@@ -33,6 +33,12 @@
  * with no model call; and the `run.completed`, `run.failed` and `job.changed`
  * kinds `_pancode/event` forwards, with the same payloads. A PanVoice `say`
  * and every `ask` carry Panos's voice register (`withVoiceRegister`).
+ *
+ * `talk` (approver and pair) reaches the comms manager (`domains/attach/comms.ts`):
+ * a round on the `comms` route that answers beside the main loop and, for a
+ * pair, hands real work to it through the `say` door above. Its prompt is sent
+ * once when a client that may talk says hello, and again when a run settles
+ * with a transcript that moved.
  */
 
 import { projectAsideAnswer } from "../acp/aside.js";
@@ -41,10 +47,23 @@ import { dispatchIdentity, jobEventPayload, runEndPayload } from "../acp/server-
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { DispatchCompletedPayload, DispatchFailedPayload } from "../core/telemetry/live-events.js";
 import { type AttachBriefLastTurn, composeAttachBrief } from "../domains/attach/brief.js";
-import type { AttachHost, AttachOperations, AttachSessionPort, AttachTransport } from "../domains/attach/host.js";
+import { createCommsManager } from "../domains/attach/comms.js";
+import type {
+	AttachActor,
+	AttachHost,
+	AttachOperations,
+	AttachSayOutcome,
+	AttachSessionPort,
+	AttachTransport,
+} from "../domains/attach/host.js";
 import { attachActorName, createAttachHost } from "../domains/attach/host.js";
 import type { AttachBlock, AttachRole } from "../domains/attach/protocol.js";
-import { attachApprovalView, attachQuestionView, attachRegister } from "../domains/attach/protocol.js";
+import {
+	attachApprovalView,
+	attachQuestionView,
+	attachRegister,
+	looksLikeSlashCommand,
+} from "../domains/attach/protocol.js";
 import { createUnixSocketTransport } from "../domains/attach/socket.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { withVoiceRegister } from "../domains/prompts/index.js";
@@ -93,6 +112,12 @@ export interface AttachControllerDeps {
 	userTasks?: Pick<UserTasksStore, "snapshot">;
 	/** Latest settled turn summary held by presentation (`harnessFacts.settlements().lastTurn`). */
 	getLastTurnSummary: () => Pick<TurnSummary, "stopReason" | "toolCount"> | null;
+	/** What `talk` needs beyond `say`. Without it the host has no comms manager and a client falls back to `say`. */
+	comms?: {
+		chat: Pick<ChatLoop, "commsRound" | "activeTurnId">;
+		/** What memory holds about the operator's words, or null. */
+		recall?: (words: string) => string | null;
+	};
 	/** Clock seam for brief durations; defaults to Date.now. */
 	now?: () => number;
 	transport?: (sessionId: string) => AttachTransport;
@@ -183,6 +208,56 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		return blocks;
 	};
 
+	/** A pair's words into the session: a steer while a run is going, a turn when idle, refused while a card is open. */
+	const say = (text: string, by: AttachActor, voice: boolean): AttachSayOutcome | Promise<AttachSayOutcome> => {
+		const origin = `attach pair ${by.clientId}${by.label !== undefined ? ` (${by.label})` : ""}`;
+		if (deps.cards().cardOnScreen() !== null)
+			return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
+		if ((deps.questions?.().questionOnScreen() ?? null) !== null)
+			return { status: "refused", detail: "a question is open on the host; answer it with reply first" };
+		if (lastPhase === "tool_blocked")
+			return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
+		const sent = voice ? withVoiceRegister(text) : text;
+		/** The turn that took the text, read once the session has it. */
+		const taken = (via: string): AttachSayOutcome => {
+			const turnId = deps.comms?.chat.activeTurnId() ?? deps.session?.leafId() ?? null;
+			return { status: "accepted", via, ...(turnId !== null ? { turnId } : {}) };
+		};
+		if (running()) {
+			return deps.chat.steer(sent, { text, note: origin }, origin)
+				? taken("steer")
+				: { status: "refused", detail: "the session is between runs; send it again in a moment" };
+		}
+		const at = open;
+		return new Promise((resolve) => {
+			let settled = false;
+			const settle = (outcome: AttachSayOutcome) => {
+				if (settled) return;
+				settled = true;
+				resolve(outcome);
+			};
+			deps.chat
+				.submit(sent, {
+					display: { text, note: origin },
+					origin,
+					isAdmissionCurrent: () => open === at && !disposed,
+					onAdmitted: () => {
+						if (settled) return;
+						deps.showTurn(text, origin);
+						settle(taken("turn"));
+					},
+				})
+				.then(
+					() => settle({ status: "refused", detail: "the session's admission declined the turn" }),
+					(error: unknown) =>
+						settle({
+							status: "refused",
+							detail: `the turn was not admitted: ${error instanceof Error ? error.message : String(error)}`,
+						}),
+				);
+		});
+	};
+
 	const port: AttachSessionPort = {
 		sessionId,
 		transcript: refresh,
@@ -203,49 +278,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			deps.questions?.().answerOnScreen(requestId, answers, { answeredBy: `attach:${by.clientId}` }) ?? {
 				status: "stale",
 			},
-		say: (text, by) => {
-			const origin = `attach pair ${by.clientId}${by.label !== undefined ? ` (${by.label})` : ""}`;
-			if (deps.cards().cardOnScreen() !== null)
-				return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
-			if ((deps.questions?.().questionOnScreen() ?? null) !== null)
-				return { status: "refused", detail: "a question is open on the host; answer it with reply first" };
-			if (lastPhase === "tool_blocked")
-				return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
-			const sent = attachRegister("say", by.label) === "voice" ? withVoiceRegister(text) : text;
-			if (running()) {
-				return deps.chat.steer(sent, { text, note: origin }, origin)
-					? { status: "accepted", via: "steer" }
-					: { status: "refused", detail: "the session is between runs; send it again in a moment" };
-			}
-			const at = open;
-			return new Promise((resolve) => {
-				let settled = false;
-				const settle = (outcome: { status: "accepted"; via: string } | { status: "refused"; detail: string }) => {
-					if (settled) return;
-					settled = true;
-					resolve(outcome);
-				};
-				deps.chat
-					.submit(sent, {
-						display: { text, note: origin },
-						origin,
-						isAdmissionCurrent: () => open === at && !disposed,
-						onAdmitted: () => {
-							if (settled) return;
-							deps.showTurn(text, origin);
-							settle({ status: "accepted", via: "turn" });
-						},
-					})
-					.then(
-						() => settle({ status: "refused", detail: "the session's admission declined the turn" }),
-						(error: unknown) =>
-							settle({
-								status: "refused",
-								detail: `the turn was not admitted: ${error instanceof Error ? error.message : String(error)}`,
-							}),
-					);
-			});
-		},
+		say: (text, by) => say(text, by, attachRegister("say", by.label) === "voice"),
 		ask: async (question, by, signal) => {
 			if (asking) return { status: "refused", reason: "a side question is already being answered; ask again in a moment" };
 			asking = true;
@@ -311,6 +344,28 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		},
 		instruction: () => VOICE_INSTRUCTION,
 	};
+	const commsDeps = deps.comms;
+	const comms =
+		commsDeps === undefined
+			? null
+			: createCommsManager({
+					round: (request) => commsDeps.chat.commsRound(request),
+					blocks: readBlocks,
+					brief: port.brief,
+					...(commsDeps.recall ? { recall: commsDeps.recall } : {}),
+					// The instruction goes through the door a pair's own `say` does, under the same refusals, and the turn
+					// it starts answers in the voice register for a spoken call as it does for a PanVoice `say`.
+					steer: (instruction, by, channel) =>
+						by.role !== "pair"
+							? { status: "refused", detail: "only a pair client can hand work to the session" }
+							: looksLikeSlashCommand(instruction)
+								? { status: "refused", detail: "slash commands stay with the host operator" }
+								: say(instruction, by, channel === "voice" || attachRegister("say", by.label) === "voice"),
+				});
+	if (comms !== null) {
+		port.talk = comms.talk;
+		port.warmTalk = comms.warm;
+	}
 
 	const stop = (reason: string): void => {
 		const current = open;
@@ -321,6 +376,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		current.unsubscribeQuestions();
 		current.host.close(reason);
 		current.close();
+		comms?.reset();
 		openCards.clear();
 		openQuestions.clear();
 	};
@@ -344,6 +400,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			refresh();
 			open.host.publish({ type: "status", status: { phase: lastPhase } });
 			if (lastPhase !== "idle" && lastPhase !== "ended") return;
+			// The run settled: the comms prompt is rebuilt from the transcript it left, if it moved, while nothing competes.
+			if (open.host.canTalk()) comms?.warm();
 			// A run that ended took its parked calls with it; a card or question it left behind is gone.
 			const onScreen = deps.cards().cardOnScreen()?.requestId;
 			for (const requestId of [...openCards]) {

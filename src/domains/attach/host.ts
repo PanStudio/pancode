@@ -34,6 +34,8 @@ import {
 	type AttachQuestionView,
 	type AttachRole,
 	type AttachStatus,
+	type AttachTalkChannel,
+	type AttachTalkOutcome,
 	attachBlock,
 	attachEventReaches,
 	attachRoleAllows,
@@ -84,7 +86,10 @@ export type AttachQuestionOutcome =
 	| { status: "resolved"; answers: ReadonlyArray<string> }
 	| { status: "stale" }
 	| { status: "refused"; detail: string };
-export type AttachSayOutcome = { status: "accepted"; via: string } | { status: "refused"; detail: string };
+/** `turnId` is the session turn that took the text: the one it started, or the running one it steered. */
+export type AttachSayOutcome =
+	| { status: "accepted"; via: string; turnId?: string }
+	| { status: "refused"; detail: string };
 
 /** The running session, as the hub needs it. */
 export interface AttachSessionPort {
@@ -108,6 +113,18 @@ export interface AttachSessionPort {
 	say(text: string, by: AttachActor): AttachSayOutcome | Promise<AttachSayOutcome>;
 	/** A side question answered beside the session, never a turn or a transcript entry; `signal` ends it. */
 	ask(question: string, by: AttachActor, signal: AbortSignal): Promise<AttachAnswer>;
+	/**
+	 * The comms manager's reply to the operator's words, beside the session. `delta` takes each completed clause;
+	 * once `signal` aborts it takes none and the outcome is what was streamed. A reply that fails rejects.
+	 */
+	talk?(
+		request: { text: string; channel: AttachTalkChannel },
+		by: AttachActor,
+		signal: AbortSignal,
+		delta: (text: string) => void,
+	): Promise<AttachTalkOutcome>;
+	/** A client that may talk said hello: have the comms manager's prompt cached before its first words. */
+	warmTalk?(): void;
 	/** The terminal's interrupt of the running turn, refused where the terminal refuses it. */
 	interrupt(by: AttachActor): AttachSayOutcome;
 	/** A short status written for the ear. */
@@ -128,6 +145,8 @@ export interface AttachHost {
 	connect(connection: AttachConnection): AttachChannel;
 	publish(event: AttachLiveEvent): void;
 	presence(): AttachPresenceEntry[];
+	/** Whether a client that may `talk` is attached. */
+	canTalk(): boolean;
 	/** Drop every client with `reason`; the hub admits no one after this. */
 	close(reason: string): void;
 }
@@ -151,6 +170,8 @@ interface Client {
 	gone: boolean;
 	/** Ends the client's side question when it leaves. */
 	asking: AbortController | null;
+	/** The talk being answered; aborting it ends the reply as a `talk.cancel` does. */
+	talking: { id: string; abort: AbortController } | null;
 }
 
 /** How a host notice and a transcript row name an attached client: `attach c2 (apr)`. */
@@ -181,9 +202,19 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			drop(client, null);
 		}
 	};
-	const error = (client: Client, code: AttachErrorCode, message: string, command?: string): void => {
-		send(client, { type: "error", code, message, ...(command !== undefined ? { command } : {}) });
+	const error = (client: Client, code: AttachErrorCode, message: string, command?: string, id?: string): void => {
+		send(client, {
+			type: "error",
+			code,
+			message,
+			...(command !== undefined ? { command } : {}),
+			...(id !== undefined ? { id } : {}),
+		});
 	};
+	const canTalk = (): boolean =>
+		[...clients.values()].some(
+			(client) => client.role !== null && client.version >= 2 && attachRoleAllows(client.role, "talk"),
+		);
 	const manifest = (client: Client, role: AttachRole) =>
 		client.version >= 2
 			? { manifest: { commands: attachRoleCommands(role, client.version), instruction: deps.session.instruction() } }
@@ -204,6 +235,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		if (reason !== null) send(client, { type: "bye", reason });
 		client.gone = true;
 		client.asking?.abort();
+		client.talking?.abort.abort();
 		clients.delete(client.id);
 		try {
 			client.connection.close();
@@ -254,6 +286,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		const narrowed = role !== command.role ? ` (asked for ${command.role})` : "";
 		deps.notice("info", `${who(client)} joined as ${role}${narrowed}`);
 		broadcastPresence();
+		if (canTalk()) deps.session.warmTalk?.();
 	};
 
 	const answer = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "approve" | "deny" }>) => {
@@ -344,6 +377,36 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			);
 	};
 
+	const talk = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "talk" }>): void => {
+		const { id } = command;
+		if (deps.session.talk === undefined) {
+			error(client, "refused", "this host has no comms manager; send say", "talk", id);
+			return;
+		}
+		if (client.talking?.id === id) {
+			// No id on this error: the talk it names is still being answered and ends with its own event.
+			refuse(client, "refused", `talk ${id} is still being answered`, "talk");
+			return;
+		}
+		// The operator spoke again: the earlier reply ends as a cancelled one does.
+		client.talking?.abort.abort();
+		const talking = { id, abort: new AbortController() };
+		client.talking = talking;
+		deps.notice("info", `${who(client)} said on ${command.channel}: ${oneLine(command.text)}`);
+		deps.session
+			.talk({ text: command.text, channel: command.channel }, actor, talking.abort.signal, (text) =>
+				send(client, { type: "talk.delta", id, text }),
+			)
+			.then(
+				(outcome) => send(client, { type: "talk.done", id, ...outcome }),
+				(thrown: unknown) =>
+					error(client, "internal", thrown instanceof Error ? thrown.message : String(thrown), "talk", id),
+			)
+			.finally(() => {
+				if (client.talking === talking) client.talking = null;
+			});
+	};
+
 	const receive = (client: Client, line: string): void => {
 		if (client.gone) return;
 		const parsed = parseAttachCommand(line);
@@ -405,6 +468,13 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			case "reply":
 				reply(client, actor, command);
 				return;
+			case "talk":
+				talk(client, actor, command);
+				return;
+			case "talk.cancel":
+				// A finished or unknown id is ignored: the cancel raced the reply's own end.
+				if (client.talking?.id === command.id) client.talking.abort.abort();
+				return;
 			case "approve":
 			case "deny":
 				answer(client, actor, command);
@@ -422,7 +492,10 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			}
 			if (role === client.role) continue;
 			client.role = role;
-			if (!attachRoleAllows(role, "ask")) client.asking?.abort();
+			if (!attachRoleAllows(role, "ask")) {
+				client.asking?.abort();
+				client.talking?.abort.abort();
+			}
 			send(client, { type: "role", role, ...manifest(client, role) });
 			deps.notice("info", `${who(client)} is now ${role}`);
 		}
@@ -442,6 +515,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				refusals: 0,
 				gone: false,
 				asking: null,
+				talking: null,
 			};
 			if (closed) {
 				client.gone = true;
@@ -470,6 +544,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			for (const client of clients.values()) if (client.role !== null) send(client, sent);
 		},
 		presence,
+		canTalk,
 		close(reason) {
 			if (closed) return;
 			closed = true;
