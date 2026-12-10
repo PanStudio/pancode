@@ -179,7 +179,7 @@ function renderPantermConfigToml(shell: PantermShell, windows: boolean, optionAs
 		"# Keep the top tab strip visible even with a single PanCode session open so new-tab controls stay reachable.",
 		"[navigation]",
 		"hide-if-single = false",
-		"# Enable PanTerm's GPU-rendered tab strip; each tab runs [shell] while splits stay refused.",
+		"# Enable PanTerm's GPU-rendered tab strip; each tab or split runs [shell].",
 		'mode = "Tab"',
 		"",
 		"[renderer]",

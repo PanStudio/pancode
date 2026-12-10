@@ -15,6 +15,7 @@ import {
 	encodeControlFrame,
 	focusPantermTab,
 	isPantermControlAvailable,
+	listPantermSurfaces,
 	listPantermTabs,
 	openPantermTab,
 	PANTERM_CONTROL_ENV,
@@ -105,20 +106,30 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 		deepStrictEqual(parseControlReply(["ok", "tab-9"]), { ok: true, value: ["tab-9"] });
 		deepStrictEqual(parseControlReply(["error", "unknown tab"]), {
 			ok: false,
+			kind: "refused",
 			error: "unknown tab",
 		});
+		const unknownVerb = parseControlReply(["error", 'unknown request "open" with 4 fields']);
+		strictEqual(!unknownVerb.ok && unknownVerb.kind, "outdated");
 		strictEqual(parseControlReply(["bogus"]).ok, false);
 	});
 
 	it("round-trips list, open, focus, errors, and malformed replies over a Unix socket", async () => {
-		let mode: "normal" | "error" | "zero-frame" | "close" = "normal";
+		let mode: "normal" | "error" | "zero-frame" | "close" | "v1" = "normal";
 		await withUnixControlServer(
 			(fields) => {
 				if (mode === "error") return ["error", "tab not found"];
 				if (mode === "zero-frame") return Buffer.from([0, 0, 0, 0]);
 				if (mode === "close") return "close";
-				if (fields[0] === "list") return ["ok", "t1", "1", "Panos", "t2", "0", "coder: task"];
-				if (fields[0] === "new") return ["ok", "t3"];
+				if (mode === "v1") return ["ok", "7", "1", "Panos"];
+				if (fields[0] === "list") {
+					return [
+						"ok",
+						...["tab", "1", "1", "1", "Panos", "", "", "", ""],
+						...["pane", "2", "1", "1", "", "/repo", "42", "", "s1"],
+					].concat(["tab", "3", "3", "0", "coder: task", "", "", "", ""], ["pane", "4", "3", "1", "", "", "", "1", ""]);
+				}
+				if (fields[0] === "open") return ["ok", "5", "6"];
 				if (fields[0] === "focus") return ["ok"];
 				return ["error", `unexpected command ${fields[0] ?? ""}`];
 			},
@@ -133,28 +144,35 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 
 				const tabs = await listPantermTabs({ env });
 				deepStrictEqual(tabs, [
-					{ id: "t1", selected: true, title: "Panos" },
-					{ id: "t2", selected: false, title: "coder: task" },
+					{ id: "1", selected: true, title: "Panos" },
+					{ id: "3", selected: false, title: "coder: task" },
+				]);
+				const surfaces = await listPantermSurfaces({ env });
+				deepStrictEqual(surfaces.ok && surfaces.surfaces.filter((surface) => surface.kind === "pane"), [
+					{ id: "2", kind: "pane", tabId: "1", title: "", cwd: "/repo", pid: 42, focused: true, tag: "s1" },
+					{ id: "4", kind: "pane", tabId: "3", title: "", cwd: "", pid: null, focused: true, exited: { code: 1 } },
 				]);
 
 				const opened = await openPantermTab(
 					{ cwd: "/repo", title: "coder: fix", program: "pancode", args: ["fleet", "view", "r1"] },
 					{ env },
 				);
-				deepStrictEqual(opened, { ok: true, tabId: "t3" });
+				deepStrictEqual(opened, { ok: true, tabId: "5", paneId: "6" });
 
 				const focused = await focusPantermTab("t1", { env });
 				deepStrictEqual(focused, { ok: true });
 
 				deepStrictEqual(received, [
 					["list"],
-					["new", "/repo", "coder: fix", "pancode", "fleet", "view", "r1"],
+					["list"],
+					["open", "/repo", "coder: fix", "", "pancode", "fleet", "view", "r1"],
 					["focus", "t1"],
 				]);
 
 				mode = "error";
 				deepStrictEqual(await focusPantermTab("missing", { env }), {
 					ok: false,
+					kind: "refused",
 					error: "tab not found",
 				});
 				strictEqual(await listPantermTabs({ env }), null);
@@ -173,6 +191,11 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 				mode = "close";
 				const closed = await sendPantermControl(["list"], { env });
 				strictEqual(closed.ok, false);
+
+				// A PanTerm that predates control v2 lists three fields per tab.
+				mode = "v1";
+				const outdated = await listPantermSurfaces({ env });
+				strictEqual(!outdated.ok && outdated.kind, "outdated");
 			},
 		);
 	});
@@ -186,6 +209,7 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 			const env = { TERM_PROGRAM: "PanTerm", [PANTERM_CONTROL_ENV]: "\\\\.\\pipe\\PanTerm.Control.0" };
 			deepStrictEqual(await sendPantermControl(["list"], { env, platform: "linux", binaryPath: exe }), {
 				ok: false,
+				kind: "not-executable",
 				error: "panterm.exe is not executable from WSL; run pancode doctor --fix",
 			});
 		} finally {
@@ -219,9 +243,10 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 			mkdirSync(join(mountRoot, "c", "Users", "alice", "AppData", "Local", "PanCode", "PanTerm"), { recursive: true });
 			mkdirSync(binDir, { recursive: true });
 
-			writeFileSync(targetExe, "#!/bin/sh\nprintf 'ok\\000from-target\\000'\n");
+			// A relay answers request 1 with one frame: its sequence field, then PanTerm's reply.
+			writeFileSync(targetExe, "#!/bin/sh\nprintf '\\021\\000\\000\\0001\\000ok\\000from-target\\000'\n");
 			chmodSync(targetExe, 0o755);
-			writeFileSync(contractExe, "#!/bin/sh\nprintf 'ok\\000from-folders\\000'\n");
+			writeFileSync(contractExe, "#!/bin/sh\nprintf '\\022\\000\\000\\0001\\000ok\\000from-folders\\000'\n");
 			chmodSync(contractExe, 0o755);
 			const fakeCmd = join(binDir, "cmd.exe");
 			writeFileSync(fakeCmd, `#!/bin/sh\necho hit > "${cmdMarker}"\nexit 1\n`);
