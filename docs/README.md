@@ -13,6 +13,7 @@ schemas, runtime flow and implementation boundaries.
 docs/
 ├── README.md        Documentation map
 ├── corpus.json      Maintainer documentation-policy metadata
+├── pi-surface.json  Snapshot of consumed Pi declarations
 ├── guide/           Configuration and operator workflows
 └── architecture/    Runtime architecture and contracts
 ```
@@ -64,7 +65,7 @@ and the source disagree, the source in `src/` is authoritative.
 6. **Use a second model.** Add another connection with `/config` → **Add a connection**, switch chat with
    `/model`, or send workers elsewhere: see
    [Configure a different model for workers](guide/configuration-and-connections.md#configure-a-different-model-for-workers).
-   A [preset](guide/configuration-and-connections.md#presets) switches every route at once with `/preset <name>`.
+   A named route set in [Configuration and Connections](guide/configuration-and-connections.md) switches every route at once through `/routes` or `pancode routes use <name>`.
 7. **Add your field's tools.** `pancode hub search <topic>` finds packs
    such as `plugin:hpc`. See [Science packs](guide/panhub.md#science-packs).
 
@@ -78,7 +79,7 @@ in your browser.
 
 | Topic | Guide |
 | --- | --- |
-| Connecting a model: connections, providers, auth, the settings center and inventory, live routing versus saved defaults, presets, model profiles, and local runtime settings | [Configuration and Connections](guide/configuration-and-connections.md) |
+| Connecting a model: connections, providers, auth, the settings center and inventory, live routing versus saved defaults, scoped routes and route sets, model profiles, and local runtime settings | [Configuration and Connections](guide/configuration-and-connections.md) |
 | Settings keys with defaults, project files, local stdio MCP trust, and CLI flag and tool argument contracts | [Configuration Reference](guide/configuration-reference.md) |
 | Runtime discovery, model capabilities, local overlays, and field notes | [Model Catalog](architecture/model-catalog.md) |
 | Argonne ALCF Sophia and Metis connections over Globus OAuth | [ALCF Provider](architecture/alcf-provider.md) |
@@ -87,7 +88,7 @@ in your browser.
 | Choose compaction and recover interrupted handoffs | [Context Continuity](guide/context-continuity.md) |
 | Index code, scientific artifacts, memory, evidence, and recorded work by meaning | [Semantic Context Beta](guide/semantic-context.md) |
 | Non-destructive working-set eviction, markers, recall and its room bound, and the session-format records they write | [Context Working Set](architecture/context-working-set.md) |
-| Session ledgers, branches, checkpoints, resume, and recovery | [Session Lifecycle](architecture/session-lifecycle.md) |
+| Session ledgers, branches, checkpoints, resume, recovery, attach protocol v2 and comms manager, and cross-session one-hop agent mail | [Session Lifecycle](architecture/session-lifecycle.md) |
 | Proactive task memory, interventions, and handoffs | [Proactive Memory](guide/proactive-memory.md) |
 | The project claims ledger: judged reproduce and numeric-compare verdicts, hypotheses and their status, and contradiction edges | [Claims Ledger](architecture/evidence-and-memory.md#claims-ledger) |
 | Resource roots and precedence, prompt templates, skill loading, and share archives | [Prompts, Skills, and Share Archives](guide/extensions-and-sharing.md) |
@@ -99,7 +100,7 @@ in your browser.
 | The extension API's entry points for writing an extension, pack, tool or MCP server, and `pancode extensions init\|validate\|test` (unstable) | [Extension API (unstable)](guide/sdk.md) |
 | Package manifests and component references | [Authoring Plugins](guide/authoring-plugins.md) |
 | Extensions: code in its own process, capability envelope, sandbox, hooks, runtime tools, commands, workspaces, and lifecycle | [Extensions](guide/harness-extensions.md) |
-| TUI layout, responsive behavior, colors, and interaction rules | [TUI Design](architecture/tui-design.md) |
+| TUI layout, responsive behavior, colors, interaction rules, `/routes`, Agents side rail, dictation, and PanTerm 0.5.32-7 integration | [TUI Design](architecture/tui-design.md) |
 | The terminal a session runs in, several sessions as tabs, and viewing files from the `@` list | [Terminal, files and the Board panel](guide/panes-and-files.md) |
 | The Board panel and `/views board`: the Data, Chart and Experiment views built from the facts each turn produced | [The Board panel](guide/panes-and-files.md#the-board-panel) |
 | The agent's `browser` tool: pages, Playwright scripts, dev servers, screenshots, host grants and attaching to a running browser | [Browser](guide/tool-usage.md#browser-drive-a-headless-browser-session) |
@@ -133,7 +134,7 @@ in your browser.
 | Compare models blind with vote-based standings, shipped as the arena extension pack | [Arena pack](../hub/packs/extensions/arena/README.md) |
 | Run one seeded project across a roster of models, shipped as the campaign extension pack | [Campaign pack](../hub/packs/extensions/campaign/README.md) |
 | The `/views` artifact viewer | [Observability](architecture/observability.md#views) |
-| Run evidence assessments, findings, and reviewed memory | [Evidence and Memory](architecture/evidence-and-memory.md) |
+| Run evidence assessments, findings, reviewed memory, forget and undo, decisions journal, and idle upkeep | [Evidence and Memory](architecture/evidence-and-memory.md) |
 | Telemetry events, per-scope journals, capture modes and consent, objects, seals and bundles, verify, share and import, retention, and the read model | [Telemetry](architecture/telemetry.md) |
 | Where generated files live and who should read them | [Artifact Placement](architecture/artifact-placement.md) |
 | Versioned artifact schemas and mismatch handling | [Artifact Versions](architecture/artifact-versions.md) |
@@ -150,7 +151,7 @@ reference data, and review define the acceptance criteria for a change.
 | Stretch a subscription seat with a quota reserve and a best-supported or cheapest-adequate route choice | [Seat stretch](guide/seat-stretch.md) |
 | The store: tags and blobs, `pancode store`, roots and placement, records, worker tag grants, MCP store references, and its limits | [The store](guide/panstore.md) |
 | Capacity leases, heartbeats, locks, and host drain control | [Capacity and Scheduling](architecture/capacity-and-scheduling.md) |
-| Worker process protocol, watchdogs, exit mapping, the refusal limit and denial format, failure classification and retries, and route history labels | [Worker Dispatch Mechanics](architecture/worker-dispatch-mechanics.md) |
+| Worker process protocol, watchdogs, exit mapping, the refusal limit and denial format, failure classification and retries, and measured route ordering | [Worker Dispatch Mechanics](architecture/worker-dispatch-mechanics.md) |
 | Worker context inheritance, fork, and splice modes | [Worker Context](architecture/worker-context.md) |
 | Typed dispatch intent and compatibility boundaries | [Dispatch Typed Intent](architecture/dispatch-typed-intent.md) |
 | The contracts the dispatch domain shares: plan compilation, reservation, attempt identity, admission, write attribution, run record authority, and import direction | [Dispatch Domain Boundaries](architecture/dispatch-architecture-rationale.md) |
@@ -159,7 +160,7 @@ reference data, and review define the acceptance criteria for a change.
 
 | Topic | Guide |
 | --- | --- |
-| Agent Client Protocol in both directions: the stdio server, capability negotiation, extension methods, permission mediation, and outbound delegation to peers | [ACP](architecture/acp.md) |
+| Agent Client Protocol in both directions: the stdio server, capability negotiation, extension and routes methods, permission mediation, and outbound delegation including Antigravity read-only peers | [ACP](architecture/acp.md) |
 | Which fragments each prompt tier carries, how they are selected, substitutions, and the dynamic sections | [Prompt Compilation](architecture/prompt-compilation.md) |
 | Prompt-envelope reuse, the builtin tool planes and their placement, promoted extension tools and pinned context, provider tool delivery, and bounded results | [Prompt Envelope and Tools](architecture/prompt-envelope-and-tools.md) |
 | Built-in tool contracts, operating boundaries, and core workflows | [Tool Usage](guide/tool-usage.md) |
@@ -175,11 +176,11 @@ reference data, and review define the acceptance criteria for a change.
 
 | Topic | Guide |
 | --- | --- |
-| Source layout, compile-time boundaries, domain loading, and runtime flow | [Architecture](architecture/architecture.md) |
+| Source layout, scoped routes, compile-time boundaries, domain loading, and runtime flow | [Architecture](architecture/architecture.md) |
 | Package identity, envelope, integrity, install state, dependency rule, trust by origin, the shared inventory, and the signed hub index design | [Hub architecture](architecture/panhub.md) |
 | The `pancode.board.view/v1` view document, the board-facts store and the `pancode.board.fact/v1` files analysis code writes | [Board views and board facts](architecture/board-views.md) |
-| The components inside PanCode (the harness, the store, the hub, the extension API), their workspace packages, boundaries, licences and dependencies, and how the harness reaches them | [Components and workspace packages](architecture/components.md) |
-| What PanCode implements and what `pi-ai` and `pi-tui` provide | [Pi library boundary](architecture/pi-boundary.md) |
+| The components inside PanCode (the harness, the store, the hub, the extension API, desktop GUI and PanTerm), their workspace packages, boundaries, licences and dependencies, and how the harness reaches them | [Components and workspace packages](architecture/components.md) |
+| What PanCode implements and what `pi-ai` and `pi-tui` 1.9.0 provide | [Pi library boundary](architecture/pi-boundary.md) |
 | Clock, duration, timestamp, and ordering conventions | [Time Conventions](architecture/time-conventions.md) |
 | Boot sequence, startup presentation modes, and how to benchmark boot on a machine | [TUI Boot Performance](architecture/tui-boot-performance.md) |
 | Core terms mapped to source concepts | [Glossary](guide/glossary.md) |
