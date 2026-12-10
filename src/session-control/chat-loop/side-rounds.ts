@@ -61,8 +61,8 @@ export function createChatLoopSideRounds(
 						midTurn: prepared.inFlight,
 						// The turn's own prompt and tools, so the round reads the prefix the turn already cached (S12).
 						livePrefix: (history, tail, signal) => engineLiveTurnRequest(prepared.runtime.agent, history, tail, signal),
-						// The level the session's own next turn would use.
-						thinkingLevel: prepared.runtime.agent.state.thinkingLevel ?? "off",
+						// Caller override when supplied (attach v2 `ask` runs with thinking off), else the session's own level.
+						thinkingLevel: options.thinkingLevel ?? prepared.runtime.agent.state.thinkingLevel ?? "off",
 						...(prepared.apiKey !== undefined ? { apiKey: prepared.apiKey } : {}),
 						...(prepared.refreshApiKey ? { refreshApiKey: prepared.refreshApiKey } : {}),
 						...(options.signal ? { signal: options.signal } : {}),

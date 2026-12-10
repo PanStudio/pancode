@@ -32,6 +32,7 @@ import type { MemoryPromptRequest } from "../domains/memory/prompt-cache.js";
  */
 
 import type { PancodeSettings } from "../core/config.js";
+import type { ThinkingLevel } from "../core/defaults.js";
 import { type PendingSkillRequest, type SkillSurfaceChange, skillSurfaceNames } from "../core/skill-activation.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnAbortSource } from "../core/telemetry/live-events.js";
@@ -413,6 +414,8 @@ export interface SideQuestionOptions {
 	onDelta?: (partialText: string) => void;
 	/** The route the round was admitted on, before any answer arrives. */
 	onRoute?: (route: OutOfTurnRoute) => void;
+	/** Override the session's thinking level for this round only. */
+	thinkingLevel?: ThinkingLevel;
 }
 
 export interface DraftOptions {

@@ -121,6 +121,10 @@ function activitySummaryOf(view: LiveSessionView): string {
 	return activity.waitingOn ? `${activity.state}:${activity.waitingOn.tool}` : activity.state;
 }
 
+function attachAvailableFor(sessionId: string): boolean {
+	return existsSync(join(liveSessionsDir(), `${sessionId}.attach.sock`));
+}
+
 function runList(args: ReadonlyArray<string>): number {
 	let json = false;
 	let staleOnly = false;
@@ -147,6 +151,7 @@ function runList(args: ReadonlyArray<string>): number {
 						ageMs: Math.round(view.ageMs),
 						skewMs: Math.round(view.skewMs),
 						state: view.terminateRequested ? "terminating" : view.stale ? "stale" : "live",
+						attachAvailable: attachAvailableFor(view.record.id),
 					})),
 					malformed: listed.malformed,
 					clockOffsetMs,
@@ -290,7 +295,7 @@ function runInspect(args: ReadonlyArray<string>): number {
 	const clockOffsetMs = record.host !== hostname() ? stateDirClockOffsetMs() : 0;
 	const clockSkewed = clockOffsetMs !== null && Math.abs(clockOffsetMs) > HEARTBEAT_SKEW_MS;
 	const owner = ownerOnThisHost(view);
-	const attachAvailable = existsSync(join(liveSessionsDir(), `${record.id}.attach.sock`));
+	const attachAvailable = attachAvailableFor(record.id);
 	const livenessState = view.terminateRequested ? "terminating" : view.stale ? "stale" : "live";
 	if (json) {
 		process.stdout.write(

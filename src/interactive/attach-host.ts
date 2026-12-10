@@ -40,7 +40,7 @@ import { projectSessionBoard } from "../acp/board.js";
 import { dispatchIdentity, jobEventPayload, runEndPayload } from "../acp/server-event-frames.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { DispatchCompletedPayload, DispatchFailedPayload } from "../core/telemetry/live-events.js";
-import { composeAttachBrief } from "../domains/attach/brief.js";
+import { type AttachBriefLastTurn, composeAttachBrief } from "../domains/attach/brief.js";
 import type { AttachHost, AttachOperations, AttachSessionPort, AttachTransport } from "../domains/attach/host.js";
 import { attachActorName, createAttachHost } from "../domains/attach/host.js";
 import type { AttachBlock, AttachRole } from "../domains/attach/protocol.js";
@@ -49,13 +49,17 @@ import { createUnixSocketTransport } from "../domains/attach/socket.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { withVoiceRegister } from "../domains/prompts/index.js";
 import type { SessionContract } from "../domains/session/contract.js";
+import type { SessionEntry } from "../domains/session/entries.js";
 import type { TaskBoardSnapshot } from "../domains/session/task-board.js";
 import { transcriptBlocks } from "../domains/session/transcript-export.js";
+import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
+import type { TurnSummary } from "../session-control/status-types.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { OverlayAskUserLifecycle } from "./overlay-ask-user-lifecycle.js";
 import type { OverlayPermissionLifecycle } from "./overlay-permission-lifecycle.js";
+import { lastTurnSummaryFromLedger } from "./session-last-turn.js";
 
 /** Backstop for blocks recorded between status changes; status changes are the fast path. */
 const REFRESH_MS = 1_000;
@@ -90,6 +94,10 @@ export interface AttachControllerDeps {
 	jobs?: Pick<JobOperations, "list" | "spend">;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
 	userTasks?: Pick<UserTasksStore, "snapshot">;
+	/** Latest settled turn summary held by presentation; falls back to the session ledger when omitted. */
+	getLastTurnSummary?: () => Pick<TurnSummary, "stopReason" | "toolCount"> | null;
+	/** Clock seam for brief durations; defaults to Date.now. */
+	now?: () => number;
 	transport?: (sessionId: string) => AttachTransport;
 }
 
@@ -117,13 +125,56 @@ const VOICE_INSTRUCTION =
 	"to stop the run send interrupt. Read an approval card's tool and action class aloud before answering it. " +
 	"When a question opens, read its questions and options aloud and send reply with one answer per question.";
 
+/**
+ * Last non-empty assistant response from the most recent completed turn on the active branch.
+ * While a new turn has already persisted its user message and is streaming, reads the turn before it
+ * so the reply matches `lastTurn` and a failed turn with no reply never quotes an earlier turn.
+ */
+function lastCompletedResponseText(blocks: ReadonlyArray<AttachBlock>, excludeTrailingTurn: boolean): string | null {
+	const requestIndices: number[] = [];
+	for (let i = 0; i < blocks.length; i += 1) {
+		if (blocks[i]?.kind === "request") requestIndices.push(i);
+	}
+	let start = 0;
+	let end = blocks.length;
+	if (excludeTrailingTurn) {
+		if (requestIndices.length < 2) return null;
+		start = requestIndices[requestIndices.length - 2] ?? 0;
+		end = requestIndices[requestIndices.length - 1] ?? blocks.length;
+	} else if (requestIndices.length > 0) {
+		start = requestIndices[requestIndices.length - 1] ?? 0;
+	}
+	for (let i = end - 1; i >= start; i -= 1) {
+		const block = blocks[i];
+		if (block?.kind === "response" && block.text.trim().length > 0) return block.text;
+	}
+	return null;
+}
+
+function previousTurnSummaryFromActiveEntries(activeEntries: ReadonlyArray<SessionEntry>): TurnSummary | null {
+	for (let i = activeEntries.length - 1; i >= 0; i -= 1) {
+		const entry = activeEntries[i];
+		if (entry?.kind === "message" && entry.role === "user") {
+			return i > 0 ? lastTurnSummaryFromLedger(activeEntries.slice(0, i)) : null;
+		}
+	}
+	return null;
+}
+
 export function createAttachController(deps: AttachControllerDeps): AttachController {
+	const now = deps.now ?? Date.now;
 	let ceiling: AttachRole | null = null;
 	const consentListeners = new Set<() => void>();
 	let open: Open | null = null;
 	let opening = false;
 	let disposed = false;
 	let lastPhase = "idle";
+	/** Epoch ms the current idle spell began; preserved across the `ended` to `idle` settle transition. */
+	let idleSinceAt: number | null = null;
+	/** Epoch ms the current active run began, from `agent.status_changed`. */
+	let runStartedAt: number | null = null;
+	/** Epoch ms the current `tool_blocked` wait began. */
+	let blockedSinceAt: number | null = null;
 	/** Transcript blocks every attached client already has. */
 	let sent = 0;
 	/** Cards published as open and not yet published as closed. */
@@ -224,7 +275,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			asking = true;
 			try {
 				const text = attachRegister("ask", by.label) === "voice" ? withVoiceRegister(question) : question;
-				const answer = await deps.chat.askSideQuestion(text, { signal });
+				const answer = await deps.chat.askSideQuestion(text, { signal, thinkingLevel: "off" });
 				return projectAsideAnswer(answer, (line) => deps.notice("warn", line));
 			} finally {
 				asking = false;
@@ -247,8 +298,52 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			});
 			const card = deps.cards().cardOnScreen();
 			const question = deps.questions?.().questionOnScreen() ?? null;
+			const rawEntries = deps.session?.readEntries() ?? [];
+			const leafId = deps.session?.leafId() ?? null;
+			const activeEntries = filterEntriesToActivePath(rawEntries, leafId ?? undefined);
+			const blocks =
+				id === null || deps.session === undefined
+					? []
+					: transcriptBlocks({ sessionId: id, exportedAt: "", entries: rawEntries, leafTurnId: leafId }).blocks;
+			const isIdlePhase = lastPhase === "idle" || lastPhase === "ended";
+			const inFlight = running() || !isIdlePhase;
+			const currentNow = now();
+			let phaseDurationMs: number | null = null;
+			if (isIdlePhase) {
+				if (idleSinceAt !== null) phaseDurationMs = Math.max(0, currentNow - idleSinceAt);
+				else {
+					const meta = deps.session?.current();
+					const fallbackIso = activeEntries.at(-1)?.timestamp ?? meta?.lastActivityAt ?? meta?.createdAt;
+					const parsed = fallbackIso !== undefined ? Date.parse(fallbackIso) : Number.NaN;
+					if (Number.isFinite(parsed)) phaseDurationMs = Math.max(0, currentNow - parsed);
+				}
+			} else if (lastPhase === "tool_blocked" && blockedSinceAt !== null) {
+				phaseDurationMs = Math.max(0, currentNow - blockedSinceAt);
+			} else if (runStartedAt !== null) {
+				phaseDurationMs = Math.max(0, currentNow - runStartedAt);
+			} else {
+				const prepSince = deps.chat.turnPreparation().since;
+				if (prepSince > 0) phaseDurationMs = Math.max(0, currentNow - prepSince);
+			}
+			const hasInFlightUserEntry = inFlight && deps.chat.isStreaming();
+			const summary =
+				deps.getLastTurnSummary?.() ??
+				(hasInFlightUserEntry
+					? previousTurnSummaryFromActiveEntries(activeEntries)
+					: lastTurnSummaryFromLedger(activeEntries));
+			let lastTurn: AttachBriefLastTurn | null = null;
+			if (summary !== null) {
+				const lastResponse = lastCompletedResponseText(blocks, hasInFlightUserEntry);
+				lastTurn = {
+					stopReason: summary.stopReason,
+					toolCount: summary.toolCount,
+					...(lastResponse !== null ? { lastResponse } : {}),
+				};
+			}
 			return composeAttachBrief({
 				phase: lastPhase,
+				phaseDurationMs,
+				lastTurn,
 				plan: board.plan,
 				operatorTasks: board.operatorTasks,
 				workers: deps.dispatch?.snapshot().running ?? [],
@@ -275,7 +370,22 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 
 	const unsubscribers = [
 		deps.bus.subscribe("agent.status_changed", (payload) => {
+			const wasIdle = lastPhase === "idle" || lastPhase === "ended";
+			const isIdle = payload.phase === "idle" || payload.phase === "ended";
 			lastPhase = payload.phase;
+			if (isIdle) {
+				if (!wasIdle || idleSinceAt === null) idleSinceAt = payload.at;
+				runStartedAt = null;
+				blockedSinceAt = null;
+			} else {
+				idleSinceAt = null;
+				runStartedAt = payload.at - Math.max(0, payload.elapsedFromStart);
+				if (payload.phase === "tool_blocked") {
+					if (blockedSinceAt === null) blockedSinceAt = payload.at;
+				} else {
+					blockedSinceAt = null;
+				}
+			}
 			if (open === null) {
 				// A session that had no id when the terminal moved to it has one once its first turn runs.
 				follow();
@@ -335,6 +445,9 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		void openFor(ceiling, id).then((outcome) => deps.notice(outcome.level === "error" ? "warn" : "info", outcome.text));
 	};
 	const sessionLeft = (): void => {
+		idleSinceAt = null;
+		runStartedAt = null;
+		blockedSinceAt = null;
 		if (open !== null) {
 			left = open.sessionId;
 			stop("the host moved to another session; attach to that one");
@@ -344,6 +457,9 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	unsubscribers.push(deps.bus.subscribe("session.parked", sessionLeft));
 	unsubscribers.push(
 		deps.bus.subscribe("session.reattached", ({ sessionId: nextId }) => {
+			idleSinceAt = null;
+			runStartedAt = null;
+			blockedSinceAt = null;
 			if (open !== null && open.sessionId !== nextId) {
 				stop("the host moved to another session; attach to that one");
 			}
