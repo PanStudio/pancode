@@ -369,7 +369,7 @@ export const EVENTS = {
 	"journal.segment_closed": journal(JournalSegmentClosedSchema, { tier: "accountability", cc: "content-free" }),
 	"turn.settled": journal(TurnSettledSchema, { tier: "accountability", cc: "content-free" }),
 	"step_pipeline.settled": journal(StepPipelineSettledSchema, { tier: "accountability", cc: "content-free" }),
-	"run.settled": journal(RunSettledSchema, { tier: "accountability", cc: "content-free", version: 2 }),
+	"run.settled": journal(RunSettledSchema, { tier: "accountability", cc: "content-free", version: 3 }),
 	"evidence.assessed": journal(EvidenceAssessedSchema, {
 		tier: "accountability",
 		cc: "content-free",
@@ -386,7 +386,7 @@ export const EVENTS = {
 	}),
 	"run.started": journal(RunStartedSchema, { tier: "accountability", cc: "content-free", project: projectRunStarted }),
 	"host.state_changed": journal(HostStateChangedSchema, { tier: "operational", cc: "content-free", scope: "process" }),
-	"route.decided": journal(RouteDecidedSchema, { tier: "operational", cc: "content-free", version: 2 }),
+	"route.decided": journal(RouteDecidedSchema, { tier: "operational", cc: "content-free", version: 3 }),
 	"gate.decided": journal(GateDecidedSchema, { tier: "accountability", cc: "content-free" }),
 	"code_step.settled": journal(CodeStepSettledSchema, { tier: "accountability", cc: "content-free" }),
 	"process.started": journal(EmptySchema, { tier: "accountability", cc: "content-free" }),

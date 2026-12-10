@@ -29,7 +29,7 @@ import {
 	telemetryRunDirectory,
 	telemetryRunsDirectory,
 } from "../../core/telemetry/paths.js";
-import type { RunSettled } from "../../core/telemetry/run-schemas.js";
+import type { RouteResolutionSummary, RunSettled } from "../../core/telemetry/run-schemas.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
 import { readRunRecordWithSealedRecords, type SettledRunRecord } from "./run-record.js";
@@ -38,7 +38,7 @@ import { readRunRecordWithSealedRecords, type SettledRunRecord } from "./run-rec
  * The run's settled outcome as its record states it: `success`, or the most specific failure class it carries (an
  * outcome code such as `worker_tool_call_cap_exhausted`, `permission_required`, a non-generic outcome such as
  * `timed_out`), else `failure`. Quality labels stay reserved for independent evidence; this label is what every
- * settled route carries. Adaptive routing does not read it yet; routing on it needs a recorded decision first.
+ * settled route carries.
  */
 export function routeSettledLabel(
 	settled: Pick<RunSettled, "outcome"> & {
@@ -63,27 +63,8 @@ export interface RouteHistoryKey {
 	host: string;
 }
 
-/** The settled route resolution summary Phase B writes on `run.settled.routeResolution`. */
-export interface SettledRouteResolution {
-	role: string;
-	target: {
-		connection: string;
-		model: string | null;
-		thinkingLevel: string | null;
-		host: string;
-	};
-	origin: {
-		scope: string;
-		key: string;
-		set?: string;
-	} | null;
-	position: number;
-	order: "listed" | "measured";
-	reasons: ReadonlyArray<string>;
-}
-
-/** Retained until Phase B deletes route-observer's legacy path. */
-export type RouteHistoryIdentity = NonNullable<RunSettled["routeDecision"]>["executed"];
+/** The settled route resolution summary recorded on `run.settled.routeResolution`. */
+export type SettledRouteResolution = RouteResolutionSummary;
 
 /** One settled run on this host, as the route quality reduction reads it. */
 export interface SettledRunFacts {
@@ -117,62 +98,8 @@ export interface RouteResolutionHistoryEntry extends SettledRunFacts {
 	reportedNanoAiu?: Fact<number>;
 }
 
-/** Retained until Phase B removes old route-observer callers; old `routeDecision` records are never read. */
-export interface RouteHistoryEntry extends SettledRunFacts {
-	settledAt: string;
-	route: RouteHistoryIdentity;
-	decision: { decisionHash: string; mode: "fixed" | "shadow" | "active"; durationMs: number; constraintsValid: boolean };
-	settled: string;
-	reliability: RouteReliabilityOutcome;
-	firstPass: boolean;
-	pricedCostUsd: Fact<number>;
-	cacheRead: boolean | null;
-	phaseTiming: RunSettled["phaseTiming"];
-	reportedNanoAiu?: Fact<number>;
-}
-
-function isNonEmptyString(value: unknown): value is string {
-	return typeof value === "string" && value.length > 0;
-}
-
-function readSettledRouteResolution(facts: unknown): SettledRouteResolution | null {
-	if (!isRecord(facts)) return null;
-	const raw = facts.routeResolution;
-	if (!isRecord(raw) || !isNonEmptyString(raw.role) || !isRecord(raw.target)) return null;
-	const target = raw.target;
-	if (
-		!isNonEmptyString(target.connection) ||
-		(target.model !== null && !isNonEmptyString(target.model)) ||
-		(target.thinkingLevel !== null && !isNonEmptyString(target.thinkingLevel)) ||
-		!isNonEmptyString(target.host)
-	)
-		return null;
-	let origin: SettledRouteResolution["origin"] = null;
-	if (raw.origin !== null) {
-		if (!isRecord(raw.origin) || !isNonEmptyString(raw.origin.scope) || !isNonEmptyString(raw.origin.key)) return null;
-		if (raw.origin.set !== undefined && !isNonEmptyString(raw.origin.set)) return null;
-		origin = {
-			scope: raw.origin.scope,
-			key: raw.origin.key,
-			...(raw.origin.set !== undefined ? { set: raw.origin.set } : {}),
-		};
-	}
-	if (typeof raw.position !== "number" || !Number.isInteger(raw.position) || raw.position < 0) return null;
-	if (raw.order !== "listed" && raw.order !== "measured") return null;
-	if (!Array.isArray(raw.reasons) || !raw.reasons.every((item) => typeof item === "string")) return null;
-	return {
-		role: raw.role,
-		target: {
-			connection: target.connection,
-			model: target.model,
-			thinkingLevel: target.thinkingLevel,
-			host: target.host,
-		},
-		origin,
-		position: raw.position,
-		order: raw.order,
-		reasons: [...raw.reasons],
-	};
+function readSettledRouteResolution(facts: SettledRunRecord["settled"]): SettledRouteResolution | null {
+	return facts.routeResolution ?? null;
 }
 
 function reliabilityOf(settled: SettledRunRecord["settled"]): RouteReliabilityOutcome {
@@ -243,10 +170,8 @@ function resolutionEntryOf(run: SettledRunFacts, reportedNanoAiu?: Fact<number>)
 }
 
 export interface RouteHistoryRead {
-	/** Settled runs carrying the new route resolution summary, sorted chronologically. */
+	/** Settled runs carrying the route resolution summary, sorted chronologically. */
 	resolutions: ReadonlyArray<RouteResolutionHistoryEntry>;
-	/** Always empty until Phase B removes legacy route-observer readers; old `routeDecision` records are never read. */
-	entries: ReadonlyArray<RouteHistoryEntry>;
 	/** Every settled run, route entries included: a gate may cite a run that settled under no route resolution. */
 	runs: ReadonlyArray<SettledRunFacts>;
 	/** Changes whenever any entry was added, re-read or removed since the last read. */
@@ -640,7 +565,7 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 			persist(FOLD_CACHE_WRITE_DELAY_MS);
 			if (last !== null && !changed) return last;
 			version += 1;
-			last = { resolutions: resolutions.sort(sortEntries), entries: [], runs, version };
+			last = { resolutions: resolutions.sort(sortEntries), runs, version };
 			return last;
 		},
 	};

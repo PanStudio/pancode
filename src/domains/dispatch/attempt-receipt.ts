@@ -205,7 +205,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 				{ toolStats: finalToolStats, typedValidations },
 				{ capabilityClass: lifecycle.capabilityClass, checkFreshness },
 			),
-			routingIntent: req.routingIntent ?? defaultRoutingIntent(req),
+			routingIntent: req.routingIntent ?? defaultRoutingIntent(),
 			effectiveFailover: rt.retry.failoverModeFor(req),
 			quality: createRunResultQuality({
 				...(req.responseSchema === undefined ? {} : { responseSchema: req.responseSchema }),

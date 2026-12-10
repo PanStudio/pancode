@@ -146,10 +146,6 @@ export const VALIDATION_GROUNDING_BASES = [
 ] as const;
 export type ValidationGroundingBasis = (typeof VALIDATION_GROUNDING_BASES)[number];
 
-/** The cost/quality stance a route decision takes. `manual` is exact rather than adaptive. */
-export const ROUTING_POSTURES = ["manual", "quality", "balanced", "latency", "economy"] as const;
-export type RoutingPosture = (typeof ROUTING_POSTURES)[number];
-
 /** Who asked for a dispatch. Harness runs start on the harness's own decision and are always read-only. */
 export const DISPATCH_REQUEST_ORIGINS = ["user", "agent", "internal", "harness"] as const;
 export type DispatchRequestOrigin = (typeof DISPATCH_REQUEST_ORIGINS)[number];
@@ -223,9 +219,7 @@ export const RUN_HASH_SUBJECTS = [
 	"checkout-tree",
 	"check-payload",
 	"task-diff",
-	"route-decision",
 	"agent-spec",
-	"route-prompt-composition",
 	"endpoint",
 	"settings",
 	"skill-file",

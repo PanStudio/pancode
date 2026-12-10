@@ -8,17 +8,12 @@
 
 import type { UnitTotal, UnitTotalRefusal } from "../../core/telemetry/economy.js";
 import { renderCredit } from "../../core/telemetry/render.js";
-import type { RoutingPosture } from "../../core/telemetry/run-vocabulary.js";
-import type { AgentLatencyClass } from "../agents/spec.js";
 import type { RouteQualityLabel } from "./route-quality.js";
 
-export const ROUTE_POLICY_VERSION = "route-policy/4";
 export const MINIMUM_QUALITY_LABELED_OUTCOMES = 6;
 
 export const ROUTE_ORDER_FLOORS = { qualityLowerBound: 0.6, reliability: 0.6 } as const;
 export const ROUTE_ORDER_WEIGHTS = { quality: 0.6, cost: 0.2, latency: 0.2 } as const;
-
-export type { RoutingPosture };
 
 export interface RouteEstimate {
 	/** Quality denominators contain pass/fail labels only; unmeasured work is excluded. */
@@ -40,21 +35,6 @@ export interface RouteEstimate {
 	confidence: number;
 }
 
-const BALANCED_POLICY = {
-	floors: ROUTE_ORDER_FLOORS,
-	weights: ROUTE_ORDER_WEIGHTS,
-	deadlineFirst: false,
-} as const;
-
-/** Retained until Phase B deletes route-readiness.ts; every entry shares the one balanced objective. */
-export const ROUTE_POSTURES: Readonly<Record<RoutingPosture, typeof BALANCED_POLICY>> = {
-	manual: BALANCED_POLICY,
-	quality: BALANCED_POLICY,
-	balanced: BALANCED_POLICY,
-	latency: BALANCED_POLICY,
-	economy: BALANCED_POLICY,
-};
-
 export interface RoutePrior {
 	qualityMean: number;
 	firstPassSuccessProbability: number;
@@ -72,17 +52,6 @@ export const DEFAULT_ROUTE_PRIOR: RoutePrior = {
 	reliability: 0.5,
 	queueWaitMs: 0,
 };
-
-/** Cold-start latency only. Completed route timing supersedes these priors. */
-const LATENCY_CLASS_ROUTE_PRIORS: Readonly<Record<AgentLatencyClass, RoutePrior>> = {
-	fast: { ...DEFAULT_ROUTE_PRIOR, expectedEndToEndMs: 30_000 },
-	balanced: { ...DEFAULT_ROUTE_PRIOR, expectedEndToEndMs: 120_000 },
-	deep: { ...DEFAULT_ROUTE_PRIOR, expectedEndToEndMs: 300_000 },
-};
-
-export function routePriorForLatencyClass(latencyClass: AgentLatencyClass): RoutePrior {
-	return { ...LATENCY_CLASS_ROUTE_PRIORS[latencyClass] };
-}
 
 /** The estimator projection of one route history entry. */
 export interface RouteObservation {
@@ -391,11 +360,6 @@ export function clearsRouteFloors(estimate: RouteEstimate): boolean {
 	);
 }
 
-/** Retained until Phase B deletes route-decision.ts. */
-export function clearsPostureFloors(estimate: RouteEstimate, posture: RoutingPosture): boolean {
-	return posture === "manual" ? true : clearsRouteFloors(estimate);
-}
-
 function normalize(value: number, min: number, max: number): number {
 	if (!(max > min)) return 0;
 	return (value - min) / (max - min);
@@ -430,15 +394,7 @@ function round(value: number): number {
 	return Math.round(value / SCORE_PRECISION) * SCORE_PRECISION;
 }
 
-export function scoreRoute(estimate: RouteEstimate, scale: RouteScoreScale): number;
-/** Overload retained until Phase B deletes route-decision.ts. */
-export function scoreRoute(estimate: RouteEstimate, posture: RoutingPosture, scale: RouteScoreScale): number;
-export function scoreRoute(
-	estimate: RouteEstimate,
-	scaleOrPosture: RouteScoreScale | RoutingPosture,
-	maybeScale?: RouteScoreScale,
-): number {
-	const scale = typeof scaleOrPosture === "string" ? (maybeScale as RouteScoreScale) : scaleOrPosture;
+export function scoreRoute(estimate: RouteEstimate, scale: RouteScoreScale): number {
 	const costPenalty = normalize(estimate.expectedCostUsd, scale.minCostUsd, scale.maxCostUsd);
 	const latencyPenalty = normalize(estimate.expectedEndToEndMs, scale.minLatencyMs, scale.maxLatencyMs);
 	const queuePenalty = normalize(estimate.queueWaitMs, scale.minQueueWaitMs, scale.maxQueueWaitMs);
@@ -450,25 +406,6 @@ export function scoreRoute(
 			ROUTE_ORDER_WEIGHTS.cost * costPenalty -
 			ROUTE_ORDER_WEIGHTS.latency * (latencyPenalty * 0.9 + queuePenalty * 0.1) +
 			affinityBonus,
-	);
-}
-
-export function dominatesRoute(left: RouteEstimate, right: RouteEstimate): boolean {
-	const noWorse =
-		left.qualityLowerBound >= right.qualityLowerBound &&
-		left.reliability >= right.reliability &&
-		left.expectedCostUsd <= right.expectedCostUsd &&
-		left.p95EndToEndMs <= right.p95EndToEndMs &&
-		left.queueWaitMs <= right.queueWaitMs &&
-		left.cacheHitProbability >= right.cacheHitProbability;
-	return (
-		noWorse &&
-		(left.qualityLowerBound > right.qualityLowerBound ||
-			left.reliability > right.reliability ||
-			left.expectedCostUsd < right.expectedCostUsd ||
-			left.p95EndToEndMs < right.p95EndToEndMs ||
-			left.queueWaitMs < right.queueWaitMs ||
-			left.cacheHitProbability > right.cacheHitProbability)
 	);
 }
 

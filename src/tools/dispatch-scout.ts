@@ -78,33 +78,17 @@ export function dependencyPlanAuthorityGranted(
  * task's own approved route for a model-authored dependency plan.
  */
 function approvedRouteHolds(
-	artifact: ResolvedDispatchPlanArtifact,
+	_artifact: ResolvedDispatchPlanArtifact,
 	task: ResolvedDispatchPlanArtifact["tasks"][number],
 	resolution: DispatchPlanTaskResolution,
 ): boolean {
 	const host = resolution.host;
 	if (host.kind !== task.hostKind || host.host !== task.sshHost) return false;
-	if (artifact.source?.kind !== "scout-transition") {
-		return (
-			resolution.agentId === task.agent &&
-			resolution.connectionId === task.connection &&
-			resolution.wireModelId === task.model &&
-			host.id === task.host
-		);
-	}
-	const approved = task.agentDecision?.selected;
 	return (
-		approved !== undefined &&
-		resolution.agentId === approved.agentId &&
-		resolution.specFingerprint === approved.specFingerprint &&
-		resolution.connectionId === approved.connectionId &&
-		resolution.wireModelId === approved.modelId &&
-		resolution.runtimeId === approved.runtimeId &&
-		host.id === approved.hostId &&
-		resolution.thinkingLevel === (approved.thinkingLevel ?? null) &&
-		resolution.toolSignature === approved.toolSignature &&
-		resolution.endpointIdentityHash === approved.endpointIdentityHash &&
-		resolution.settingsFingerprint === approved.settingsFingerprint
+		resolution.agentId === task.agent &&
+		resolution.connectionId === task.connection &&
+		resolution.wireModelId === task.model &&
+		host.id === task.host
 	);
 }
 

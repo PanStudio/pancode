@@ -100,7 +100,6 @@ const RAW_COLLECTIONS: ReadonlySet<string> = new Set([
 	"fleet.hosts",
 	"routes",
 	"routeSets",
-	"fleet.adaptiveRouting.agentRoles",
 	"integrations.externalAgents.entries",
 	"funding",
 ]);
@@ -170,9 +169,6 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 		case "fleet.retry.routeCooldownMs":
 		case "fleet.retry.breakerThreshold":
 			return place("advanced", "Worker timing");
-		case "fleet.adaptiveRouting.roles":
-		case "fleet.adaptiveRouting.postures":
-			return place("workers", "Automatic routing");
 		case "integrations.externalAgents.defaults.toolGovernance":
 			return place("safety", "Worker approvals");
 		case "integrations.externalAgents.entries":

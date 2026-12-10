@@ -17,7 +17,7 @@
 import type { Stats } from "node:fs";
 import { join } from "node:path";
 import { listStateDirectorySync, readStateFileSync, statStatePathSync } from "../../core/state-boundary.js";
-import type { RouteHistoryEntry, RouteHistoryFold, SettledRunFacts } from "../telemetry/index.js";
+import type { RouteHistoryFold, SettledRunFacts } from "../telemetry/index.js";
 import { createRouteHistoryFold } from "../telemetry/index.js";
 import { type GateDecisionArtifact, gateDecisionsDirectory, verifyGateDecisionArtifact } from "./gate-decisions.js";
 import type { RouteObservation } from "./route-policy.js";
@@ -35,10 +35,8 @@ export interface DurableRunSource extends RouteQualityRun {
 }
 
 export interface DurableQualitySources {
-	/** Settled runs carrying the new route resolution record, keyed by `(role, connection, model, thinkingLevel, host)`. */
+	/** Settled runs carrying the route resolution record, keyed by `(role, connection, model, thinkingLevel, host)`. */
 	resolutions: ReadonlyArray<RouteResolutionHistoryEntry>;
-	/** Legacy history list; always empty until Phase B removes old route-observer callers. */
-	history: ReadonlyArray<RouteHistoryEntry>;
 	/** Verified runs only, by digest. */
 	runs: ReadonlyArray<DurableRunSource>;
 	gates: ReadonlyArray<GateDecisionArtifact>;
@@ -244,7 +242,7 @@ export function createDurableQualitySourceCache(
 			const source = sourceOf(run);
 			if (source !== null) runs.push(source);
 		}
-		last = { resolutions: history.resolutions, history: history.entries, runs, gates: gateRead.artifacts, version };
+		last = { resolutions: history.resolutions, runs, gates: gateRead.artifacts, version };
 		return last;
 	};
 

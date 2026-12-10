@@ -111,7 +111,6 @@ const NEXT_TURN_FIELDS = new Set<string>([
 	"routes",
 	"routeSets",
 	"fleet.rosters",
-	"fleet.adaptiveRouting",
 	"fleet.hosts",
 	"fleet.permissions",
 	"fleet.retry",

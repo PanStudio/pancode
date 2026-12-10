@@ -13,8 +13,6 @@ import { scratchRootProblem } from "../lib/scratch-roots/scratch-roots.js";
 import { validationWrapperProblem } from "../lib/validation-wrappers/validation-wrappers.js";
 import type { PancodeSettings } from "./config.js";
 import {
-	ACTIVE_ROUTING_POSTURES,
-	ACTIVE_ROUTING_ROLES,
 	COUNCIL_MEMBER_LABEL_PATTERN,
 	DEFAULT_SETTINGS,
 	MEMORY_DELIVERY_MODES,
@@ -79,7 +77,6 @@ import {
 import { MAX_TIMER_DELAY_MS } from "./timers.js";
 import { isRecord } from "./type-guards.js";
 import { OPTION_AS_ALT_VALUES } from "./views/keyboard-actions.js";
-import { RUN_ROLES } from "./views/run-roles.js";
 
 const TOP_LEVEL_KEYS = [
 	"version",
@@ -386,7 +383,6 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 		rawFleet = value;
 		issues.unknownKeys("fleet", rawFleet, [
 			"rosters",
-			"adaptiveRouting",
 			"hosts",
 			"permissions",
 			"concurrency",
@@ -491,55 +487,6 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 						rosters[name] = { members };
 				}
 				settings.fleet.rosters = rosters;
-			}
-		}
-		if ("adaptiveRouting" in rawFleet) {
-			if (!isRecord(rawFleet.adaptiveRouting))
-				issues.add("fleet.adaptiveRouting", `expected a map, got ${describe(rawFleet.adaptiveRouting)}`);
-			else {
-				const adaptive = rawFleet.adaptiveRouting;
-				issues.unknownKeys("fleet.adaptiveRouting", adaptive, ["roles", "postures", "agentRoles"]);
-				for (const [key, allowed] of [
-					["roles", ACTIVE_ROUTING_ROLES],
-					["postures", ACTIVE_ROUTING_POSTURES],
-				] as const) {
-					if (!(key in adaptive)) continue;
-					const parsed = expectStringArray(issues, `fleet.adaptiveRouting.${key}`, adaptive[key]);
-					if (parsed === undefined) continue;
-					const allowedSet = new Set<string>(allowed);
-					for (const value of parsed)
-						if (!allowedSet.has(value))
-							issues.add(`fleet.adaptiveRouting.${key}`, `unsupported ${key === "roles" ? "role" : "posture"} '${value}'`);
-					if (parsed.every((value) => allowedSet.has(value))) settings.fleet.adaptiveRouting[key] = parsed as never;
-				}
-				if ("agentRoles" in adaptive) {
-					if (!Array.isArray(adaptive.agentRoles)) issues.add("fleet.adaptiveRouting.agentRoles", "expected a list");
-					else {
-						const pairs: PancodeSettings["fleet"]["adaptiveRouting"]["agentRoles"] = [];
-						const seen = new Set<string>();
-						for (const [index, value] of adaptive.agentRoles.entries()) {
-							const path = `fleet.adaptiveRouting.agentRoles[${index}]`;
-							if (!isRecord(value)) {
-								issues.add(path, "expected a map");
-								continue;
-							}
-							issues.unknownKeys(path, value, ["agentId", "executionRole"]);
-							const agentId = expectString(issues, `${path}.agentId`, value.agentId);
-							const executionRole = expectEnum(issues, `${path}.executionRole`, value.executionRole, RUN_ROLES);
-							if (agentId === "auto")
-								issues.add(`${path}.agentId`, "'auto' is reserved for coordinator-owned agent selection");
-							if (agentId === undefined || agentId === "auto" || executionRole === undefined) continue;
-							const pairKey = `${agentId}\u0000${executionRole}`;
-							if (seen.has(pairKey)) {
-								issues.add(path, "duplicate agent and execution-role pair");
-								continue;
-							}
-							seen.add(pairKey);
-							pairs.push({ agentId, executionRole });
-						}
-						if (pairs.length === adaptive.agentRoles.length) settings.fleet.adaptiveRouting.agentRoles = pairs;
-					}
-				}
 			}
 		}
 		if ("permissions" in rawFleet) {

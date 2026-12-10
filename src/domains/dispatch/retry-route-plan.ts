@@ -11,12 +11,18 @@ import type { AgentsContract } from "../agents/contract.js";
 import type { ProvidersContract, ThinkingLevel } from "../providers/index.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { ConnectionBreaker } from "./connection-breaker.js";
-import { capabilityInfoForModel, resolveDispatchConnection, resolveDispatchRoute } from "./connection-resolution.js";
+import {
+	capabilityInfoForModel,
+	type MeasuredRouteContext,
+	resolveDispatchConnection,
+	resolveDispatchRoute,
+} from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { failureClassWords, type RetryDecision, type RoutePart } from "./failure-classification.js";
 import type { Obligation } from "./obligation.js";
 import { firstAvailableRouteCandidate, type RouteAvailability } from "./route-candidates.js";
+import { type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "./validation.js";
 
 /** What retry and failover route planning reads from the dispatch bundle; createDispatchBundle passes its own. */
@@ -28,7 +34,7 @@ interface RetryRouteScope {
 	failoverModeFor: (req: DispatchRequest) => DispatchFailoverMode;
 	cooldownKey: (connectionId: string, runtimeId: string, wireModelId: string) => string;
 	connectionCooldownReason: (connectionId: string, runtimeId: string, wireModelId: string) => string | null;
-	routeCandidates: (req: DispatchRequest) => ReadonlyArray<DispatchFailoverCandidate>;
+	samplesFor?: MeasuredRouteContext["samplesFor"] | undefined;
 	approvedRetryCandidates: (run: ActiveRun, decision: RetryDecision) => DispatchFailoverCandidate[];
 	memberRetryAttempt: (run: ActiveRun) => number;
 	CONTEXT_OVERFLOW_RETRY: string;
@@ -42,17 +48,24 @@ export interface ChainTargetChoice {
 	host: string;
 	contextWindow: number;
 	routeFrom: string;
+	routeResolution: RouteResolutionSummary;
 }
 
 /** The connection identity a request resolves to, without composing a worker. */
 function resolveConnectionIdentity(
-	{ agents, providers }: Pick<RetryRouteScope, "agents" | "providers">,
+	{ agents, providers, samplesFor }: Pick<RetryRouteScope, "agents" | "providers" | "samplesFor">,
 	req: DispatchRequest,
 	settings: EffectiveSettings,
 ): { connectionId: string; runtimeId: string; wireModelId: string } {
 	const recipe = agents.get(req.agentId);
 	if (!recipe) throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
-	const connection = resolveDispatchConnection(req, recipe, settings, providers);
+	const connection = resolveDispatchConnection(
+		req,
+		recipe,
+		settings,
+		providers,
+		samplesFor !== undefined ? { measured: { hostId: req.host ?? "local", samplesFor } } : {},
+	);
 	return {
 		connectionId: connection.connection.id,
 		runtimeId: connection.runtime.id,
@@ -71,7 +84,8 @@ export function nextChainTarget(
 		getEffectiveSettings,
 		providers,
 		connectionCooldownReason,
-	}: Pick<RetryRouteScope, "agents" | "getEffectiveSettings" | "providers" | "connectionCooldownReason">,
+		samplesFor,
+	}: Pick<RetryRouteScope, "agents" | "getEffectiveSettings" | "providers" | "connectionCooldownReason" | "samplesFor">,
 	run: Pick<ActiveRun, "agentId" | "connectionId" | "wireModelId" | "host">,
 	req: DispatchRequest,
 	options: {
@@ -83,18 +97,19 @@ export function nextChainTarget(
 	const recipe = agents.get(req.agentId);
 	if (!recipe) return null;
 	const settings = getEffectiveSettings();
+	const host = run.host?.id ?? "local";
 	// Walk the declared chain (`req.route` or `settings.routes`) rather than a prior attempt's single-target pin.
 	const ignoreSinglePin =
 		req.route !== undefined || req.routeFree === true || req.routeMove !== undefined || req.lineage !== undefined;
 	const { resolution, evaluated } = resolveDispatchRoute(req, recipe.latencyClass, settings, providers, {
 		ignoreSinglePin,
+		...(samplesFor !== undefined ? { measured: { hostId: host, samplesFor } } : {}),
 	});
 	// One target means no failover.
 	if (resolution.status !== "routed" || resolution.targets.length <= 1) return null;
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const routeFrom = head !== undefined ? `${head.scope}:${head.key}` : (req.routeFrom ?? `call:${req.agentId}`);
 	const excluded = new Set(options.excludedParts ?? []);
-	const host = run.host?.id ?? "local";
 	// Start strictly after the current target when it appears in the chain, so retries walk forward and never loop back.
 	const currentIndex = resolution.targets.findIndex((target) => {
 		const evalResult = evaluated.get(formatRouteTarget(target));
@@ -104,8 +119,10 @@ export function nextChainTarget(
 			evalResult.wireModelId === run.wireModelId
 		);
 	});
-	const remainingTargets = currentIndex >= 0 ? resolution.targets.slice(currentIndex + 1) : resolution.targets;
-	for (const target of remainingTargets) {
+	const startIndex = currentIndex >= 0 ? currentIndex + 1 : 0;
+	for (let position = startIndex; position < resolution.targets.length; position += 1) {
+		const target = resolution.targets[position];
+		if (target === undefined) continue;
 		const evalResult = evaluated.get(formatRouteTarget(target));
 		if (evalResult === undefined) continue;
 		const connectionId = evalResult.connection.id;
@@ -131,6 +148,15 @@ export function nextChainTarget(
 			host,
 			contextWindow,
 			routeFrom,
+			routeResolution: routeResolutionSummary({
+				role: req.agentId,
+				resolution,
+				connection: connectionId,
+				model: wireModelId,
+				thinkingLevel: evalResult.thinkingLevel,
+				host,
+				position,
+			}),
 		};
 	}
 	return null;
@@ -144,15 +170,16 @@ export function routeAroundCoolingConnection(
 		providers,
 		connectionBreaker,
 		connectionCooldownReason,
+		samplesFor,
 	}: Pick<
 		RetryRouteScope,
 		| "agents"
 		| "cooldownKey"
 		| "failoverModeFor"
 		| "providers"
-		| "routeCandidates"
 		| "connectionBreaker"
 		| "connectionCooldownReason"
+		| "samplesFor"
 	>,
 	req: DispatchRequest,
 	settings: EffectiveSettings,
@@ -162,7 +189,7 @@ export function routeAroundCoolingConnection(
 	if (mode === "none") return null;
 	const recipe = agents.get(req.agentId);
 	if (!recipe) return null;
-	const resolved = resolveConnectionIdentity({ agents, providers }, req, settings);
+	const resolved = resolveConnectionIdentity({ agents, providers, samplesFor }, req, settings);
 	const cooling = connectionBreaker.blocked(
 		cooldownKey(resolved.connectionId, resolved.runtimeId, resolved.wireModelId),
 	);
@@ -206,7 +233,7 @@ export function routeAroundCoolingConnection(
 	}
 
 	const next = nextChainTarget(
-		{ agents, getEffectiveSettings: () => settings, providers, connectionCooldownReason },
+		{ agents, getEffectiveSettings: () => settings, providers, connectionCooldownReason, samplesFor },
 		{
 			agentId: req.agentId,
 			connectionId: resolved.connectionId,
@@ -224,6 +251,7 @@ export function routeAroundCoolingConnection(
 		model: next.model,
 		...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
 		routeFrom: next.routeFrom,
+		routeResolution: next.routeResolution,
 		failover: mode,
 		routeMove: { fromConnectionId: resolved.connectionId, fromModelId: resolved.wireModelId, reason },
 	};
@@ -241,6 +269,7 @@ export function planObligationRetry(
 		getEffectiveSettings,
 		providers,
 		connectionCooldownReason,
+		samplesFor,
 	}: Pick<
 		RetryRouteScope,
 		| "agents"
@@ -249,6 +278,7 @@ export function planObligationRetry(
 		| "getEffectiveSettings"
 		| "providers"
 		| "connectionCooldownReason"
+		| "samplesFor"
 	>,
 	run: ActiveRun,
 	obligation: Obligation,
@@ -275,9 +305,14 @@ export function planObligationRetry(
 			? { routes, otherModelFallThrough: true }
 			: unmet(`the approved failover envelope has no model other than ${run.wireModelId}, which left it unmet`);
 	}
-	const next = nextChainTarget({ agents, getEffectiveSettings, providers, connectionCooldownReason }, run, run.req, {
-		excludedParts: ["model"],
-	});
+	const next = nextChainTarget(
+		{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor },
+		run,
+		run.req,
+		{
+			excludedParts: ["model"],
+		},
+	);
 	return next !== null
 		? {
 				routes: [{ agentId: next.agentId, connection: next.connection, model: next.model, host }],
@@ -300,6 +335,7 @@ export function planOverflowRetry(
 		memberRetryAttempt,
 		providers,
 		connectionCooldownReason,
+		samplesFor,
 	}: Pick<
 		RetryRouteScope,
 		| "CONTEXT_OVERFLOW_RETRY"
@@ -309,6 +345,7 @@ export function planOverflowRetry(
 		| "memberRetryAttempt"
 		| "providers"
 		| "connectionCooldownReason"
+		| "samplesFor"
 	>,
 	run: ActiveRun,
 	currentRetryReason: string | null,
@@ -351,9 +388,14 @@ export function planOverflowRetry(
 			settlementDetail: `context overflow not retried because no eligible route has a context window larger than ${failedWindow} on ${failedRoute}`,
 		};
 	}
-	const next = nextChainTarget({ agents, getEffectiveSettings, providers, connectionCooldownReason }, run, run.req, {
-		minContextWindow: failedWindow,
-	});
+	const next = nextChainTarget(
+		{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor },
+		run,
+		run.req,
+		{
+			minContextWindow: failedWindow,
+		},
+	);
 	if (next === null) {
 		return {
 			settlementDetail: `context overflow not retried because no eligible route has a context window larger than ${failedWindow} on ${failedRoute}`,

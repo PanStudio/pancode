@@ -12,7 +12,7 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
-import type { RouteDecisionV1 } from "./route-decision.js";
+import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RunPhaseMarks, RunResult } from "./types.js";
 
 export function createAcpDelegation(rt: DispatchRuntime) {
@@ -20,7 +20,7 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 		req: DispatchRequest,
 		settings: EffectiveSettings,
 		timing: RunPhaseMarks,
-		routeDecision: RouteDecisionV1,
+		routeResolution: RouteResolutionSummary,
 		probeClaims: ProbeClaim[],
 		observer?: DispatchAdmissionObserver,
 		hostRun?: DispatchPreparationOptions["hostRun"],
@@ -53,7 +53,7 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 					req,
 					settings,
 					timing,
-					routeDecision,
+					routeResolution,
 					probeClaims,
 					observer,
 					hostRun,

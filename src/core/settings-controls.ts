@@ -135,7 +135,6 @@ const MENU_ROWS = new Set([
 
 /** Hand-written rows that left the menu; their leaves stay valid in the file. */
 export const OFF_MENU_HAND_ROWS: ReadonlySet<string> = new Set([
-	"fleet.adaptiveRouting.agentRoles",
 	"context.memory.trajectorySteps",
 	"context.memory.maxOutputTokens",
 	"context.memory.timeoutMs",
@@ -192,7 +191,6 @@ const STRUCTURED = new Set([
 	"context.semantic.inboxes",
 	"fleet.rosters",
 	"fleet.hosts",
-	"fleet.adaptiveRouting.agentRoles",
 	"store.shared",
 	"store.s3",
 	"store.roots",

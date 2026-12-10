@@ -330,7 +330,7 @@ function dispatchRequestFromArgs(
 	// Admission stamps the resolved tuple later, so this is the one place an unpinned request is visible.
 	if (routeArg.value === undefined && hostArg.hosts === undefined) request.routeFree = true;
 	if (args.failover !== undefined || args.allowed_candidates !== undefined || args.allowedCandidates !== undefined) {
-		return { ok: false, message: "use routing.failover; model-authored candidate envelopes are not accepted" };
+		return { ok: false, message: "use route fallback chains; model-authored failover envelopes are not accepted" };
 	}
 	const singleRouteTarget =
 		typeof routeArg.value === "string"
@@ -342,15 +342,10 @@ function dispatchRequestFromArgs(
 	const multiHost = hostArg.hosts !== undefined && hostArg.hosts.length > 1;
 	const singleRoutePin = singleRouteTarget !== undefined;
 	const singleHostPin = hostArg.hosts !== undefined && hostArg.hosts.length === 1;
-	const routing = parseRoutingIntent(args.routing, {
-		...(singleRouteTarget !== undefined ? { connection: singleRouteTarget } : {}),
-		...(singleHostPin && hostArg.host !== undefined ? { host: hostArg.host } : {}),
-	});
+	const routing = parseRoutingIntent(args.routing);
 	if (!routing.ok) return { ok: false, message: routing.errors.join("; ") };
 	request.routingIntent = routing.intent;
-	if (isRecord(args.routing) && args.routing.failover !== undefined) {
-		request.failover = routing.intent.failover;
-	} else if ((singleRoutePin || singleHostPin) && !multiRoute && !multiHost) {
+	if ((singleRoutePin || singleHostPin) && !multiRoute && !multiHost) {
 		request.failover = "none";
 	}
 	request.requiredCapabilities = routing.intent.requiredCapabilities;

@@ -66,7 +66,6 @@ export function createDeferredDispatchContract(
 		budgetEconomics: async () => await (await engine.load()).budgetEconomics(),
 		derivedGrants: (req) => now("derivedGrants").derivedGrants(req),
 		planAgentSelection: (input) => now("planAgentSelection").planAgentSelection(input),
-		routeCandidates: (req) => now("routeCandidates").routeCandidates(req),
 		collectives: {
 			register: (handle) => now("collectives.register").collectives.register(handle),
 			unregister: (collectiveId, ledgerId) => now("collectives.unregister").collectives.unregister(collectiveId, ledgerId),

@@ -179,7 +179,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 				wave: task.wave,
 				hostId: task.resolution.host.id,
 				...(task.resolution.endpoint !== undefined ? { endpointKey: task.resolution.endpoint.key } : {}),
-				costUpperBoundUsd: task.resolution.routeApproval?.totalCostUpperBoundUsd ?? task.resolution.costUpperBoundUsd,
+				costUpperBoundUsd: task.resolution.costUpperBoundUsd,
 			})),
 			capacity: reservationCapacitySnapshotSync(getEffectiveSettings()),
 			nowMs: now(),
@@ -382,7 +382,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 			...req.reservation,
 			hostId,
 			...(endpoint !== null ? { endpointKey: endpoint.key } : {}),
-			costUpperBoundUsd: Math.max(req.routeApproval?.totalCostUpperBoundUsd ?? 0, costUsd),
+			costUpperBoundUsd: costUsd,
 			capacity,
 			nowMs: now(),
 		};

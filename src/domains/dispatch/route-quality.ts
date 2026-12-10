@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { gateRouteCorrelation } from "./execution-role.js";
 import { type GateDecisionArtifact, verifyGateDecisionArtifact } from "./gate-decisions.js";
-import type { RunResult } from "./types.js";
 
 /** A routing label is deliberately separate from the descriptive receipt verification state. */
 export type RouteQualityLabel = "pass" | "fail" | "unmeasured";
@@ -45,18 +44,6 @@ export interface RouteQualityRun {
 		typedValidations: ReadonlyArray<{ passed: boolean }>;
 		resultContract: { quality: "pass" | "fail" | "unmeasured" } | null;
 	} | null;
-}
-
-/** The route-quality view of a result its producer holds. */
-export function routeQualityRun(result: RunResult): RouteQualityRun {
-	return {
-		runId: result.runId,
-		digest: result.digest,
-		agentId: result.agentId,
-		route: { connectionId: result.connectionId, wireModelId: result.wireModelId, runtimeId: result.runtimeId },
-		host: result.host ? { id: result.host.id } : null,
-		quality: result.quality,
-	};
 }
 
 interface ReduceRouteQualityInput {

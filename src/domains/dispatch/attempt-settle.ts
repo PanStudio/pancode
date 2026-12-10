@@ -12,7 +12,6 @@ import type { RunResult } from "./types.js";
 export async function startAttemptSettlement(rt: DispatchRuntime, attempt: FinalizingAttempt) {
 	const {
 		activeRun,
-		attachRouteObservation,
 		closeRunJournal,
 		envelope,
 		eventPump,
@@ -52,10 +51,10 @@ export async function startAttemptSettlement(rt: DispatchRuntime, attempt: Final
 	await rt.runs.activateRun(activeRun, launch.lease.leaseId, runningRowPersisted);
 	attempt.enforceEnvelopeTokenShare();
 
-	return attachRouteObservation({
+	return {
 		runId: envelope.id,
 		events: eventPump.events,
 		finalPromise,
 		effectiveRequest: req,
-	});
+	};
 }

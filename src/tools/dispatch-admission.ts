@@ -15,7 +15,6 @@ import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { agentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import { normalizeDispatchIntent } from "../domains/dispatch/intent.js";
 import { operatorNamedChecks } from "../domains/dispatch/operator-checks.js";
-import { approvedRouteCandidates } from "../domains/dispatch/route-approval.js";
 import { candidateForecastLines } from "../domains/dispatch/route-policy.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { DispatchFailoverMode } from "../domains/dispatch/validation.js";
@@ -368,11 +367,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			singleHostPin ||
 			(request.route === undefined && (request.connection !== undefined || request.model !== undefined));
 		const approvedCandidates =
-			pinned || request.failover !== "approved"
-				? []
-				: resolution.routeApproval === null
-					? (deps.dispatch.routeCandidates?.(request) ?? [])
-					: approvedRouteCandidates(resolution.routeApproval);
+			pinned || request.failover !== "approved" ? [] : (request.allowedCandidates ?? []);
 		const failover: DispatchFailoverMode = pinned || approvedCandidates.length === 0 ? "none" : "approved";
 		const task: ResolvedPlanTask = {
 			agent: resolution.agentId,
@@ -397,9 +392,9 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			host: resolution.host.id,
 			hostKind: resolution.host.kind,
 			...(resolution.host.host !== undefined ? { sshHost: resolution.host.host } : {}),
-			routingIntent: request.routingIntent ?? defaultRoutingIntent(request),
+			routingIntent: request.routingIntent ?? defaultRoutingIntent(),
 			failover,
-			routeApproval: resolution.routeApproval,
+			routeResolution: structuredClone(resolution.routeResolution),
 			...(resolution.checkedAtRun !== undefined ? { checkedAtRun: [...resolution.checkedAtRun] } : {}),
 			...(resolution.limits !== undefined ? { limits: resolution.limits } : {}),
 			...(resolution.writes !== undefined ? { writes: resolution.writes } : {}),
@@ -416,7 +411,6 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			executionRole: request.executionRole,
 			expectedResultContract: null,
 			authorityGrant: null,
-			agentDecision: null,
 			wave: null,
 			...(failover === "approved" ? { allowedCandidates: approvedCandidates.map((candidate) => ({ ...candidate })) } : {}),
 			role,

@@ -5,7 +5,6 @@ import type { TSchema } from "typebox";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type { FleetSettings } from "../core/defaults.js";
-import { ROUTING_POSTURES } from "../core/telemetry/run-vocabulary.js";
 import { isRecord } from "../core/type-guards.js";
 import { RESULT_SUMMARY_MAX_BYTES_CEILING } from "../domains/agents/result-contract-allowance.js";
 import { WORKER_CONTEXT_SPLICE_TOKENS } from "../domains/context/worker/contract.js";
@@ -30,26 +29,21 @@ export interface DispatchSchemaComposition {
 	council: boolean;
 	/** `candidates`, `judge`, `apply_winner`: distinct executions may share one fleet route. */
 	compete: boolean;
-	/** `routing.posture`, `minimumQuality`, `locality`, `failover`: they act only once adaptive routing is activated. */
-	adaptiveRouting: boolean;
 }
 
 export const FULL_DISPATCH_SCHEMA_COMPOSITION: DispatchSchemaComposition = Object.freeze({
 	council: true,
 	compete: true,
-	adaptiveRouting: true,
 });
 
-type FleetShape = Pick<FleetSettings, "rosters" | "adaptiveRouting">;
+type FleetShape = Pick<FleetSettings, "rosters">;
 
 export function dispatchSchemaCompositionFor(fleet: FleetShape): DispatchSchemaComposition {
-	const routing = fleet.adaptiveRouting;
 	return {
 		council: Object.keys(fleet.rosters).length > 0,
 		// The runner isolates candidate executions and dispatches a separate judge;
 		// route diversity is not required. Normal admission still validates routes.
 		compete: true,
-		adaptiveRouting: routing.roles.length > 0 || routing.postures.length > 0 || routing.agentRoles.length > 0,
 	};
 }
 
@@ -659,23 +653,13 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		routing: Type.Optional(
 			Type.Object(
 				{
-					...(composition.adaptiveRouting ? { posture: Type.Optional(StringEnum(ROUTING_POSTURES)) } : {}),
 					maxCostUsd: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
 					deadlineMs: Type.Optional(Type.Integer({ exclusiveMinimum: 0 })),
-					...(composition.adaptiveRouting ? { minimumQuality: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })) } : {}),
 					requiredCapabilities: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
-					...(composition.adaptiveRouting
-						? {
-								locality: Type.Optional(StringEnum(["local-only", "prefer-local", "any"] as const)),
-								failover: Type.Optional(StringEnum(["none", "approved"] as const)),
-							}
-						: {}),
 				},
 				{
 					additionalProperties: false,
-					description: composition.adaptiveRouting
-						? "Advisory posture and hard routing bounds; single-target route and host pins stay manual."
-						: "Hard routing bounds: cost ceiling, deadline, and required model capabilities.",
+					description: "Hard routing bounds: cost ceiling, deadline, and required model capabilities.",
 				},
 			),
 		),

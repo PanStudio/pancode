@@ -152,17 +152,11 @@ export function prepareScoutContinuation(input: {
 		throw new Error("split refused: harness orientation permits read-only subtasks only");
 	for (const subtask of input.source.scout.proposedSubtasks) {
 		const sourceIntent = input.source.run.facts.routingIntent;
-		const routingIntent: RoutingIntent =
-			input.authorization === "yolo-policy"
-				? { ...sourceIntent, requiredCapabilities: [...sourceIntent.requiredCapabilities], failover: "approved" }
-				: {
-						...sourceIntent,
-						posture: sourceIntent.posture === "manual" ? "balanced" : sourceIntent.posture,
-						maxCostUsd: sourceIntent.maxCostUsd,
-						deadlineMs: sourceIntent.deadlineMs,
-						requiredCapabilities: [...sourceIntent.requiredCapabilities],
-						failover: "approved",
-					};
+		const routingIntent: RoutingIntent = {
+			maxCostUsd: sourceIntent.maxCostUsd,
+			deadlineMs: sourceIntent.deadlineMs,
+			requiredCapabilities: [...sourceIntent.requiredCapabilities],
+		};
 		const request: DispatchRequest = withRunRole(
 			{
 				agentId: input.source.run.facts.agentId,
@@ -172,14 +166,6 @@ export function prepareScoutContinuation(input: {
 				...(input.authorization === "harness-read-only" ? { readOnly: true } : {}),
 				...(harnessIntent?.ok ? { intent: harnessIntent.intent } : {}),
 				routingIntent,
-				failover: "approved",
-				...(input.authorization === "yolo-policy" && sourceIntent.posture === "manual"
-					? {
-							connection: input.source.run.facts.route.connectionId,
-							model: input.source.run.facts.route.wireModelId,
-							host: input.source.run.facts.host?.id ?? "local",
-						}
-					: {}),
 			},
 			() => input.source.spec,
 		);
@@ -230,7 +216,6 @@ export function prepareScoutContinuation(input: {
 	const tasks = requireAgentSteps(plan.steps).map((step, index): ResolvedDispatchPlanArtifact["tasks"][number] => {
 		const proposal = proposals.find((entry) => entry.subtask.id === step.id);
 		if (proposal === undefined) throw new Error(`dispatch: Scout step '${step.id}' has no route proposal`);
-		const selected = proposal.decision.selected;
 		const selection: NonNullable<DispatchRequest["agentSelection"]> = {
 			version: 1,
 			mode: "auto",
@@ -239,15 +224,15 @@ export function prepareScoutContinuation(input: {
 			authorityBasis: input.authorization,
 		};
 		requests.push({
-			agentId: selected.agentId,
-			executionRole: selected.executionRole,
+			agentId: proposal.agentSpec.id,
+			executionRole: step.executionRole,
 			task: step.task,
 			cwd: input.source.envelope.cwd,
 			requestOrigin: input.authorization === "harness-read-only" ? "harness" : "user",
 			...(input.authorization === "harness-read-only" ? { readOnly: true } : {}),
 			...(harnessIntent?.ok ? { intent: harnessIntent.intent } : {}),
 			agentSelection: selection,
-			routingIntent: { ...proposal.routingIntent, maxCostUsd: explicitCostCeiling, deadlineMs, failover: "none" },
+			routingIntent: { ...proposal.routingIntent, maxCostUsd: explicitCostCeiling, deadlineMs },
 			failover: "none",
 		});
 		resolutions.push(proposal.resolution);
@@ -260,9 +245,9 @@ export function prepareScoutContinuation(input: {
 			host: proposal.resolution.host.id,
 			hostKind: proposal.resolution.host.kind,
 			...(proposal.resolution.host.host === undefined ? {} : { sshHost: proposal.resolution.host.host }),
-			routingIntent: { ...proposal.routingIntent, maxCostUsd: explicitCostCeiling, deadlineMs, failover: "none" },
+			routingIntent: { ...proposal.routingIntent, maxCostUsd: explicitCostCeiling, deadlineMs },
 			failover: "none",
-			routeApproval: null,
+			routeResolution: structuredClone(proposal.resolution.routeResolution),
 			...(proposal.resolution.checkedAtRun === undefined ? {} : { checkedAtRun: [...proposal.resolution.checkedAtRun] }),
 			...(proposal.resolution.limits === undefined ? {} : { limits: proposal.resolution.limits }),
 			...(proposal.resolution.forecasts === undefined
@@ -274,7 +259,6 @@ export function prepareScoutContinuation(input: {
 			executionRole: step.executionRole,
 			expectedResultContract: step.expectedResultContract,
 			authorityGrant: { requested: step.requestedAuthority, basis: input.authorization },
-			agentDecision: proposal.decision,
 			wave: plan.waves.findIndex((wave) => wave.includes(step.id)),
 			role: "task",
 			position: index + 1,

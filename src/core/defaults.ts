@@ -27,9 +27,7 @@ import type {
 	WorkerIsolationMode,
 } from "./sandbox/types.js";
 import type { TelemetrySettings } from "./telemetry/capture.js";
-import { ROUTING_POSTURES, type RoutingPosture } from "./telemetry/run-vocabulary.js";
 import { DEFAULT_OPTION_AS_ALT, type OptionAsAlt } from "./views/keyboard-actions.js";
-import { RUN_ROLES, type RunRole } from "./views/run-roles.js";
 
 export { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
 
@@ -568,7 +566,6 @@ interface FleetWorktreesSettings {
 export interface FleetSettings extends FleetRouteSettings {
 	/** Experimental worker prewarm. After a turn reading predicts a dispatch, the `workerPrepare` site is asked which recipe it would name first, and only a measured build's answer starts a worker; off by default. */
 	hosts: FleetHostSettings[];
-	adaptiveRouting: RoutingActivationSettings;
 	permissions: FleetPermissionsSettings;
 	concurrency: "auto" | number;
 	/** On by default: a parallel batch's native workers that share a prompt prefix start after the first one streams; handles return at once. */
@@ -579,28 +576,6 @@ export interface FleetSettings extends FleetRouteSettings {
 	retry: FleetRetrySettings;
 	limits: FleetLimitsSettings;
 	history: FleetHistorySettings;
-}
-
-/** Roles whose authority is narrow enough for active joint routing: every role but the builder. */
-export const ACTIVE_ROUTING_ROLES = RUN_ROLES.filter((role): role is Exclude<RunRole, "builder"> => role !== "builder");
-export type ActiveRoutingRole = (typeof ACTIVE_ROUTING_ROLES)[number];
-
-/** Manual is exact rather than adaptive, so it is never an activated posture. */
-export const ACTIVE_ROUTING_POSTURES = ROUTING_POSTURES.filter(
-	(posture): posture is Exclude<RoutingPosture, "manual"> => posture !== "manual",
-);
-export type ActiveRoutingPosture = (typeof ACTIVE_ROUTING_POSTURES)[number];
-
-export interface ActiveAgentRole {
-	agentId: string;
-	executionRole: RunRole;
-}
-
-export interface RoutingActivationSettings {
-	roles: ActiveRoutingRole[];
-	postures: ActiveRoutingPosture[];
-	/** Exact pairs only; independent agent and role lists would authorize their cross-product. */
-	agentRoles: ActiveAgentRole[];
 }
 
 /**
@@ -1000,11 +975,6 @@ export const DEFAULT_SETTINGS = {
 		 * turn settles. Off, no recipe question is asked and nothing is held.
 		 */
 		hosts: [] as FleetHostSettings[],
-		adaptiveRouting: {
-			roles: [] as ActiveRoutingRole[],
-			postures: [] as ActiveRoutingPosture[],
-			agentRoles: [] as ActiveAgentRole[],
-		} as RoutingActivationSettings,
 		permissions: {
 			mode: "judge" as WorkerPermissionMode,
 			escalation: { timeoutMs: 120000, fallback: "deny" } as WorkerEscalationSettings,

@@ -72,7 +72,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 
 	function assignmentPolicyFor(req: DispatchRequest): import("./assignment.js").AssignmentPolicy {
 		return {
-			maxRetries: req.routeApproval?.maxAttempts === undefined ? workersMaxRetries() : req.routeApproval.maxAttempts - 1,
+			maxRetries: workersMaxRetries(),
 			failover: failoverModeFor(req),
 			allowedCandidates: req.allowedCandidates?.map((candidate) => ({ ...candidate })) ?? [],
 		};
@@ -139,6 +139,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		let plannedRoutes: DispatchFailoverCandidate[] = [];
 		/** An obligation retry may move past a refused route to the next other model. */
 		let otherModelFallThrough = false;
+		const retrySamples = rt.core.routeObserver.snapshot().samplesFor;
 		if (unmetObligation !== undefined && baseDecision.retry) {
 			const plan = planObligationRetry(
 				{
@@ -148,6 +149,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 					getEffectiveSettings,
 					providers,
 					connectionCooldownReason,
+					samplesFor: retrySamples,
 				},
 				run,
 				unmetObligation,
@@ -173,6 +175,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 					memberRetryAttempt,
 					providers,
 					connectionCooldownReason,
+					samplesFor: retrySamples,
 				},
 				run,
 				currentRetryReason,
