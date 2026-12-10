@@ -136,7 +136,7 @@ describe("fleet lifecycle boundary", () => {
 			transportForHost: (host) => transport(host.id, host.host),
 		});
 		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.host.id, "local");
-		settings.fleet.defaultHost = "mini";
+		settings.routes.agents = { host: "mini" };
 		usage.blade = 1;
 		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.host.id, "mini");
 
@@ -162,7 +162,7 @@ describe("fleet lifecycle boundary", () => {
 			preflightVerdict: () => ({ ok: true, reason: null }),
 		});
 		strictEqual(previewBeforeStamp({ agentId: "coder", executionRole: "builder", task: "build" }).host.id, "blade");
-		settings.fleet.defaultHost = null;
+		delete settings.routes.agents;
 		registry.recordChannelFailure("blade", "channel closed");
 		strictEqual(registry.recordChannelFailure("blade", "channel closed"), "offline");
 		const rerouted = place({

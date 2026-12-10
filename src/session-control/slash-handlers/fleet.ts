@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
-import { isValidPresetName } from "../../core/presets.js";
 import { bindPlaybookTask } from "../../domains/agents/playbook-task.js";
+
+const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
+const isValidRouteSetName = (name: string): boolean =>
+	ROUTE_SET_NAME_PATTERN.test(name) &&
+	name !== "use" &&
+	name !== "__proto__" &&
+	name !== "constructor" &&
+	name !== "prototype";
+
 import { acceptanceFromTaskFlags } from "../../domains/dispatch/task-acceptance.js";
 import { formatUserTaskHandoff } from "../../domains/user-tasks/handoff.js";
 import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
@@ -574,8 +582,8 @@ function campaignFromArgs(parsed: ParsedArgs): SlashCommand {
 		return usageError("campaign", `--arm '${arm}' is not a valid campaign label`, "run");
 	}
 	const preset = parsed.flagValues.get("--preset")?.[0]?.trim();
-	if (preset !== undefined && !isValidPresetName(preset)) {
-		return usageError("campaign", `--preset '${preset}' is not a valid preset name`, "run");
+	if (preset !== undefined && !isValidRouteSetName(preset)) {
+		return usageError("campaign", `--preset '${preset}' is not a valid route set name`, "run");
 	}
 	const probeRaw = parsed.flagValues.get("--probe")?.[0];
 	let probe: CampaignProbe | undefined;

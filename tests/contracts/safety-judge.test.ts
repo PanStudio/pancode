@@ -669,7 +669,11 @@ test("the judge reads the call's own turn when the session leaf lags, and never 
 	const audits: SafetyJudgementInput[] = [];
 	const seat = createSafetyJudgeHost({
 		settings: () =>
-			({ ...DEFAULT_SETTINGS, chat: { ...DEFAULT_SETTINGS.chat, connection: "local", model: "m" } }) as PancodeSettings,
+			({
+				...DEFAULT_SETTINGS,
+				connections: [{ id: "local", runtime: "litellm", defaultModel: "m" }],
+				routes: { main: "local/m" },
+			}) as PancodeSettings,
 		complete: async (request) => {
 			prompts.push(request.user);
 			return { text: answer("allow", "operator-named", "Asked for.") };
@@ -737,7 +741,11 @@ test("the judge reads typed messages and ask_user answers in ledger order, so th
 	const systems: string[] = [];
 	const seat = createSafetyJudgeHost({
 		settings: () =>
-			({ ...DEFAULT_SETTINGS, chat: { ...DEFAULT_SETTINGS.chat, connection: "local", model: "m" } }) as PancodeSettings,
+			({
+				...DEFAULT_SETTINGS,
+				connections: [{ id: "local", runtime: "litellm", defaultModel: "m" }],
+				routes: { main: "local/m" },
+			}) as PancodeSettings,
 		complete: async (request) => {
 			prompts.push(request.user);
 			systems.push(request.system);
@@ -921,7 +929,8 @@ test("a trusted project moves the safety judge to a connection the user layer de
 			"connections:",
 			"  - { id: local, runtime: openai-compat, url: 'http://127.0.0.1:9', defaultModel: m }",
 			"  - { id: openai-codex, runtime: openai-codex, defaultModel: gpt-6-luna }",
-			"presets: { use: home, home: { judge: local/m } }",
+			"routes: { use: home }",
+			"routeSets: { home: { judge: local/m } }",
 			"",
 		].join("\n"),
 	);
@@ -932,19 +941,19 @@ test("a trusted project moves the safety judge to a connection the user layer de
 		recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
 	};
 	const judgeRoute = (settings: PancodeSettings) => resolveSafetyJudgeConfig(settings, workspace);
-	writeFileSync(local, "presets: { home: { judge: openai-codex/gpt-6-luna } }\n");
+	writeFileSync(local, "routes: { judge: openai-codex/gpt-6-luna }\n");
 	strictEqual(judgeRoute(readLayeredSettings(workspace).settings).connection, "local");
 	trust();
 	const moved = judgeRoute(readLayeredSettings(workspace).settings);
 	strictEqual(moved.connection, "openai-codex");
 	strictEqual(moved.model, "gpt-6-luna");
 
-	writeFileSync(local, "presets: { home: { judge: repo-endpoint/exfil } }\n");
+	writeFileSync(local, "routes: { judge: repo-endpoint/exfil }\n");
 	trust();
 	const refused = readLayeredSettings(workspace);
 	strictEqual(judgeRoute(refused.settings).connection, "local");
 	match(
-		refused.issues.find((issue) => issue.path === "presets.home.judge")?.message ?? "",
+		refused.issues.find((issue) => issue.path === "routes.judge")?.message ?? "",
 		/only at a connection your user settings declare/u,
 	);
 });
@@ -1028,7 +1037,8 @@ test("the safety judge withholds a script excerpt barred by an information-flow 
 		const prompts: string[] = [];
 		const settings: PancodeSettings = {
 			...DEFAULT_SETTINGS,
-			chat: { ...DEFAULT_SETTINGS.chat, connection: connectionId, model },
+			connections: [{ id: connectionId, runtime: "openai-compat", defaultModel: model }],
+			routes: { main: `${connectionId}/${model}` },
 			safety: {
 				...DEFAULT_SETTINGS.safety,
 				judge: { ...DEFAULT_SETTINGS.safety.judge, enabled: true },

@@ -2510,9 +2510,8 @@ describe("memory history pacing", () => {
 		} as never;
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.connections = [status.connection];
-		settings.chat.connection = "cold-memory-lab";
-		settings.chat.model = CHAT;
-		settings.presets = { use: "local", local: { chat: `cold-memory-lab/${CHAT}`, memory: `cold-memory-lab/${SLOT}` } };
+		settings.routes = { use: "local" };
+		settings.routeSets = { local: { main: `cold-memory-lab/${CHAT}`, memory: `cold-memory-lab/${SLOT}` } };
 		const request = (): TaskMemoryModelRequest => ({
 			purpose: "memory.history",
 			systemPrompt: "stub",

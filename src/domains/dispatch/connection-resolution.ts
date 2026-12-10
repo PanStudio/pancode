@@ -5,8 +5,8 @@
  * capability gates, tool-call capability, best-available and capability-matched picks, and the resolved connection.
  */
 
-import type { PresetSettings, PresetSlot } from "../../core/presets.js";
-import { agentSlot, isPresetSlot, PRESET_SLOTS, presetRoute, SIDE_SLOTS, WORKER_SLOTS } from "../../core/presets.js";
+import { agentsRoute, routeLayersOf, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
+import { SIDE_ROLES } from "../../core/routes.js";
 import { acpFleetDefaultRefusal } from "../../core/runtime-vocabulary.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { ConfigContract } from "../config/contract.js";
@@ -74,18 +74,18 @@ interface WorkerConnectionConfig {
 	thinkingLevelExplicit?: boolean;
 }
 
-type SlotRouteMap = Partial<Record<PresetSlot, WorkerConnectionConfig>>;
+type SlotRouteMap = Record<string, WorkerConnectionConfig>;
 
 interface WorkerConnections {
 	workerDefault: WorkerConnectionConfig | null;
-	/** The active preset's routed slots. */
+	/** Per-role/group agent routes from the layered route tables. */
 	slotRoutes: SlotRouteMap;
-	presets: Readonly<PresetSettings>;
+	settings: ReturnType<ConfigContract["get"]> | undefined;
 	connectionOrder: string[];
 }
 
 interface SlotBinding {
-	slot: PresetSlot;
+	slot: string;
 	connection: string;
 	model: string | null;
 }
@@ -251,37 +251,67 @@ function readWorkerConnectionConfig(entry: {
 }
 
 export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]> | undefined): WorkerConnections {
-	const workerDefault = settings?.fleet?.default ? readWorkerConnectionConfig(settings.fleet.default) : null;
+	const defaultTarget = settings ? agentsRoute(settings).target : null;
+	const workerDefault = defaultTarget
+		? readWorkerConnectionConfig({
+				connection: defaultTarget.connection,
+				model: defaultTarget.model,
+				thinkingLevel: defaultTarget.thinkingLevel ?? "off",
+			})
+		: null;
 	const slotRoutes: SlotRouteMap = {};
-	for (const slot of PRESET_SLOTS) {
-		const route = settings ? presetRoute(settings, slot) : null;
-		if (route) slotRoutes[slot] = readWorkerConnectionConfig({ ...route, thinkingLevel: route.thinkingLevel ?? "off" });
+	const sideIds = new Set(["main", "side", ...SIDE_ROLES.map((spec) => spec.id)]);
+	if (settings) {
+		for (const layer of routeLayersOf(settings)) {
+			const tables = layer.set ? [layer.table, layer.set.table] : [layer.table];
+			for (const table of tables) {
+				for (const [key, entry] of Object.entries(table.routes)) {
+					if (sideIds.has(key) || slotRoutes[key] !== undefined) continue;
+					const target = entry.to[0];
+					if (target !== undefined && target !== "main") {
+						const resolved = targetWithDefaultModel(settings, target);
+						slotRoutes[key] = readWorkerConnectionConfig({
+							connection: resolved.connection,
+							model: resolved.model,
+							thinkingLevel: resolved.thinkingLevel ?? "off",
+						});
+					}
+				}
+			}
+		}
 	}
 	const connectionOrder = settings?.connections?.map((connection) => connection.id) ?? [];
-	return { workerDefault, slotRoutes, presets: settings?.presets ?? { use: null }, connectionOrder };
+	return { workerDefault, slotRoutes, settings, connectionOrder };
 }
 
 /**
- * The preset slot a dispatch request routes by and its route: `req.slot` when the call names one, else the agent's
- * slot under the active preset. Null when that slot is unset, so the request falls back to the fleet default.
+ * The route key a dispatch request routes by: `req.slot` when named, else `routeOf(settings, req.agentId)`.
  */
 export function resolveSlotBinding(
 	req: Pick<DispatchRequest, "agentId" | "slot">,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
 	workerConnections: WorkerConnections = readWorkerConnections(settings),
 ): SlotBinding | null {
-	const named = req.slot?.trim();
-	const slot = named ? named : agentSlot(workerConnections, req.agentId);
-	const route = isPresetSlot(slot) ? workerConnections.slotRoutes[slot] : undefined;
-	if (!isPresetSlot(slot) || !route?.connection) return null;
-	return { slot, connection: route.connection, model: route.model };
+	const effective = settings ?? workerConnections.settings;
+	if (!effective) return null;
+	const roleKey = req.slot?.trim() || req.agentId;
+	const resolution = routeOf(effective, roleKey);
+	const first = resolution.targets[0];
+	if (!first) return null;
+	const head = resolution.steps.find((step) => step.skipped === null);
+	// If the agent only fell back to the generic `agents` default and no explicit slot was named, let workerDefault handle it.
+	if (!req.slot && head?.key === "agents") return null;
+	const resolved = targetWithDefaultModel(effective, first);
+	workerConnections.slotRoutes[roleKey] = readWorkerConnectionConfig({
+		connection: resolved.connection,
+		model: resolved.model,
+		thinkingLevel: resolved.thinkingLevel ?? "off",
+	});
+	return { slot: roleKey, connection: resolved.connection, model: resolved.model };
 }
 
 /**
- * Identify side-role/utility connections that general dispatch failover and best-available fallback must not pick:
- * connections wired to `context.semantic`, the active preset's memory, compaction, judge and triage slots, or
- * `systemOne.engines`, as well as connections routed by another worker slot of the
- * active preset. `fleet.default.connection` and the request's own slot connection are never excluded.
+ * Identify side-role/utility connections that general dispatch failover and best-available fallback must not pick.
  */
 export function sideRoleConnectionIds(
 	settings: ReturnType<ConfigContract["get"]> | undefined,
@@ -296,14 +326,14 @@ export function sideRoleConnectionIds(
 
 	if (settings) {
 		add(settings.context?.semantic?.connection);
-		for (const slot of SIDE_SLOTS) add(presetRoute(settings, slot)?.connection);
+		for (const spec of SIDE_ROLES) add(routeOf(settings, spec).targets[0]?.connection);
 		for (const engine of Object.values(settings.systemOne?.engines ?? {})) {
 			add(engine?.connection);
 		}
 	}
 
-	for (const slot of WORKER_SLOTS) {
-		if (slot !== ownSlot?.slot) add(workerConnections.slotRoutes[slot]?.connection);
+	for (const [slot, route] of Object.entries(workerConnections.slotRoutes)) {
+		if (slot !== ownSlot?.slot && slot !== "agents") add(route?.connection);
 	}
 
 	const defaultConn = workerConnections.workerDefault?.connection?.trim();
@@ -333,8 +363,8 @@ function pickCapabilityMatchedWorker(
 	) {
 		return workerDefault;
 	}
-	for (const route of WORKER_SLOTS.flatMap((slot) => slotRoutes[slot] ?? [])) {
-		if (!route.connection) continue;
+	for (const route of Object.values(slotRoutes)) {
+		if (!route?.connection) continue;
 		if (runsThroughAcpAgent(providers, route.connection)) continue;
 		if (runtimeId && runtimeIdForConnection(providers, route.connection) !== runtimeId) continue;
 		if (supportsRequiredCapabilities(capabilityInfoForModel(providers, route.connection, route.model), required)) {
@@ -565,13 +595,8 @@ export function resolveDispatchConnection(
 		throw new Error(attempt.message);
 	}
 
-	// A slot the call names but the active preset leaves unset is a configuration error, not an unavailable route:
-	// falling back would run the worker somewhere the operator never chose.
 	if (req.slot && slotBinding === null) {
-		const preset = workerConnections.presets.use;
-		throw new Error(
-			`dispatch: route admission refused: slot '${req.slot}' named in the call ${isPresetSlot(req.slot) ? `is not set by ${preset === null ? "any active preset" : `preset '${preset}'`}` : `is not one of ${PRESET_SLOTS.join(", ")}`}`,
-		);
+		throw new Error(`dispatch: route admission refused: route '${req.slot}' named in the call is not configured`);
 	}
 	let selection: RouteSelection | null = null;
 	let source = "fleet default";

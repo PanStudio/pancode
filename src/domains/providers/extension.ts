@@ -6,8 +6,7 @@ import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { runtimeModelInfo } from "../../core/model-tier.js";
 import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
-import { setDefaultRouteLayer } from "../../core/route-layers.js";
-import { presetLeaves } from "../../core/session-routing.js";
+import { mainRoute, setDefaultRouteLayer } from "../../core/route-layers.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { ensurePiAiRegistered } from "../../engine/ai.js";
 import { registerPancodeApiProviders, setGlobalDefaultMaxOutputTokens } from "../../engine/apis/index.js";
@@ -929,8 +928,9 @@ export function createProvidersBundle(
 
 	/** The only models an inference probe may touch: the chat model on this connection, else its default. */
 	function probeCandidateModelId(connection: ConnectionDescriptor): string | null {
-		const settings = options.getSettings?.() ?? presetLeaves(readConfig());
-		const orchestratorModel = settings.chat.connection === connection.id ? settings.chat.model : null;
+		const settings = options.getSettings?.() ?? readConfig();
+		const main = mainRoute(settings);
+		const orchestratorModel = main?.connection === connection.id ? main.model : null;
 		return orchestratorModel ?? connection.defaultModel ?? null;
 	}
 
@@ -1091,12 +1091,12 @@ export function createProvidersBundle(
 		},
 		chatModel() {
 			// The session's own route, the one its chat loop resolves, not the one settings.yaml saved.
-			const chat = (options.getSettings?.() ?? readConfig()).chat;
-			if (!chat.connection) return null;
+			const main = mainRoute(options.getSettings?.() ?? readConfig());
+			if (!main) return null;
 			const resolved = resolveRuntimeConnection(contract, {
-				connectionId: chat.connection,
-				...(chat.model ? { wireModelId: chat.model } : {}),
-				requestedThinkingLevel: chat.thinkingLevel,
+				connectionId: main.connection,
+				...(main.model ? { wireModelId: main.model } : {}),
+				requestedThinkingLevel: main.thinkingLevel ?? "off",
 				use: "orchestrator",
 				requireTools: false,
 			});

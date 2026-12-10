@@ -5,8 +5,8 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { readSettings } from "../../core/config.js";
 import { isStrictDescendant, relativePathEscapes } from "../../core/path-containment.js";
-import { PRESET_SLOTS, parseSlotRoute } from "../../core/presets.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
+import { parseRouteTable, RESERVED_ROUTE_NAMES } from "../../core/routes.js";
 import { readLayeredSettings } from "../../core/settings-layers.js";
 import {
 	ALL_TOOL_NAMES,
@@ -417,40 +417,54 @@ function settingsIssues(input: HarnessInput): HarnessIssue[] {
 	const fleet = isRecord(local.blob.fleet) ? local.blob.fleet : {};
 	const connectionIds = input.connections.map((connection) => connection.id);
 	const recipeIds = new Set(input.catalog.map((recipe) => recipe.id));
-	for (const [name, preset] of Object.entries(isRecord(local.blob.presets) ? local.blob.presets : {})) {
-		if (name === "use" || !isRecord(preset)) continue;
-		for (const slot of PRESET_SLOTS) {
-			const text = preset[slot];
-			const route = typeof text === "string" ? parseSlotRoute(text) : null;
-			if (route === null) continue;
-			const field = `presets.${name}.${slot}`;
-			if (!connectionIds.includes(route.connection)) {
-				issues.push({
-					file,
-					field,
-					message: `names connection '${route.connection}', which is not configured${suggestion(route.connection, connectionIds)}; the slot is dropped silently and its agents fall back to fleet.default, so use one of ${listOf(connectionIds)} or add the connection with \`pancode configure\``,
-				});
-				continue;
+	const checkRouteTable = (prefix: string, rawTable: unknown) => {
+		if (!isRecord(rawTable)) return;
+		const parsed = parseRouteTable(rawTable);
+		for (const [key, entry] of Object.entries(parsed.table.routes)) {
+			const field = `${prefix}.${key}`;
+			if (!RESERVED_ROUTE_NAMES.has(key) && !recipeIds.has(key)) {
+				if (input.externalAgentIds.includes(key)) {
+					issues.push({
+						file,
+						field,
+						message: `routes '${key}', which is an ACP delegation agent; delegation agents ignore native routing`,
+					});
+				} else {
+					issues.push({
+						file,
+						field,
+						message: `routes agent '${key}', which is not a loaded recipe${suggestion(key, recipeIds)}; fix the id or add .pancode/agents/${key}.md (loaded recipes: ${listOf(recipeIds, 12)})`,
+					});
+				}
 			}
-			const issue = modelIssue(file, field, route.model, route.connection, input);
-			if (issue !== null) issues.push(issue);
+			for (const target of entry.to) {
+				if (target === "main") continue;
+				if (!connectionIds.includes(target.connection)) {
+					issues.push({
+						file,
+						field,
+						message: `names connection '${target.connection}', which is not configured${suggestion(target.connection, connectionIds)}; use one of ${listOf(connectionIds)} or add the connection with \`pancode configure\``,
+					});
+					continue;
+				}
+				const issue = modelIssue(file, field, target.model, target.connection, input);
+				if (issue !== null) issues.push(issue);
+			}
 		}
-		for (const agentId of Object.keys(isRecord(preset.agents) ? preset.agents : {})) {
-			const field = `presets.${name}.agents.${agentId}`;
-			if (input.externalAgentIds.includes(agentId)) {
+		for (const [job, agentId] of Object.entries(parsed.table.tasks)) {
+			const field = `${prefix}.task.${job}`;
+			if (!recipeIds.has(agentId) && !input.externalAgentIds.includes(agentId)) {
 				issues.push({
 					file,
 					field,
-					message: `pins '${agentId}', which is an ACP delegation agent; delegation agents ignore native routing, so the pin does nothing and should be removed`,
-				});
-			} else if (!recipeIds.has(agentId)) {
-				issues.push({
-					file,
-					field,
-					message: `pins agent '${agentId}', which is not a loaded recipe${suggestion(agentId, recipeIds)}; the pin does nothing until a recipe with that id loads, so fix the id or add .pancode/agents/${agentId}.md (loaded recipes: ${listOf(recipeIds, 12)})`,
+					message: `routes job '${job}' to agent '${agentId}', which is not a loaded recipe${suggestion(agentId, recipeIds)}`,
 				});
 			}
 		}
+	};
+	checkRouteTable("routes", local.blob.routes);
+	for (const [name, body] of Object.entries(isRecord(local.blob.routeSets) ? local.blob.routeSets : {})) {
+		checkRouteTable(`routeSets.${name}`, body);
 	}
 	if (isRecord(fleet.rosters)) {
 		for (const [name, roster] of Object.entries(fleet.rosters)) {

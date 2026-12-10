@@ -93,11 +93,11 @@ export interface TurnContextScope {
 	) => number | null;
 	readonly summaryOnChatRoute: (
 		agentRuntime: CompactionRouteView,
-		settings: Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections">>,
+		settings: Readonly<Pick<PancodeSettings, "routes" | "routeSets" | "connections">>,
 	) => boolean;
 	readonly livePrefixRoom: (
 		agentRuntime: AgentRuntime,
-		settings: Readonly<Pick<PancodeSettings, "presets" | "chat" | "connections">>,
+		settings: Readonly<Pick<PancodeSettings, "routes" | "routeSets" | "connections">>,
 	) => number | null;
 	readonly routeCompaction: (
 		agentRuntime: CompactionRouteView,

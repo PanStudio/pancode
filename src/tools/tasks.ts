@@ -536,11 +536,12 @@ function foldersSummary({ folders }: ThreadRead): string {
 }
 
 function configSummary(thread: Thread): string {
-	const { routes, autonomy, agents } = thread.config ?? {};
+	const { routes, autonomy } = thread.config ?? {};
 	const set = [
-		...Object.entries(routes ?? {}).map(([slot, route]) => `route ${slot} ${route}`),
+		...Object.entries(routes ?? {}).map(
+			([role, route]) => `route ${role} ${typeof route === "string" ? route : JSON.stringify(route)}`,
+		),
 		...(autonomy !== undefined ? [`autonomy ${autonomy}`] : []),
-		...Object.entries(agents ?? {}).map(([agent, slot]) => `agent ${agent} on ${slot}`),
 	];
 	return set.length === 0
 		? "config: none from this goal; settings come from project local, then user settings"

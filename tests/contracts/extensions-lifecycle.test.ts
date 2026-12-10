@@ -402,8 +402,7 @@ test("the pinned block rides the message tail once, is replaced, and returns ver
 	const context = dispatchStubContext({ settings });
 	const connection = settings.connections[0];
 	assert.ok(connection);
-	settings.chat.connection = connection.id;
-	settings.chat.model = connection.defaultModel ?? "gpt-4o";
+	settings.routes.main = `${connection.id}/${connection.defaultModel ?? "gpt-4o"}`;
 	let current: SessionMeta | null = null;
 	let turns = 0;
 	const session = {
@@ -539,8 +538,7 @@ async function firstRequestAfterResume(bridge: ReturnType<typeof processFor>, se
 	const context = dispatchStubContext({ settings });
 	const connection = settings.connections[0];
 	assert.ok(connection);
-	settings.chat.connection = connection.id;
-	settings.chat.model = connection.defaultModel ?? "gpt-4o";
+	settings.routes.main = `${connection.id}/${connection.defaultModel ?? "gpt-4o"}`;
 	const meta = {
 		id: sessionId,
 		cwd: process.cwd(),

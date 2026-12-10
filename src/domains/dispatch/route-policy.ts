@@ -13,7 +13,10 @@ import type { AgentLatencyClass } from "../agents/spec.js";
 import type { RouteQualityLabel } from "./route-quality.js";
 
 export const ROUTE_POLICY_VERSION = "route-policy/4";
-const MINIMUM_QUALITY_LABELED_OUTCOMES = 6;
+export const MINIMUM_QUALITY_LABELED_OUTCOMES = 6;
+
+export const ROUTE_ORDER_FLOORS = { qualityLowerBound: 0.6, reliability: 0.6 } as const;
+export const ROUTE_ORDER_WEIGHTS = { quality: 0.6, cost: 0.2, latency: 0.2 } as const;
 
 export type { RoutingPosture };
 
@@ -23,7 +26,7 @@ export interface RouteEstimate {
 	unmeasuredCount: number;
 	qualityCoverage: number;
 	qualityMean: number;
-	/** 95% Wilson lower bound, the only quality value used for posture floors. */
+	/** 95% Wilson lower bound, the only quality value used for floors and scoring. */
 	qualityLowerBound: number;
 	firstPassSuccessProbability: number;
 	expectedCostUsd: number;
@@ -37,38 +40,19 @@ export interface RouteEstimate {
 	confidence: number;
 }
 
-interface RoutePosturePolicy {
-	floors: { qualityLowerBound: number; reliability: number };
-	weights: { quality: number; cost: number; latency: number };
-	deadlineFirst: boolean;
-}
+const BALANCED_POLICY = {
+	floors: ROUTE_ORDER_FLOORS,
+	weights: ROUTE_ORDER_WEIGHTS,
+	deadlineFirst: false,
+} as const;
 
-export const ROUTE_POSTURES: Readonly<Record<RoutingPosture, RoutePosturePolicy>> = {
-	manual: {
-		floors: { qualityLowerBound: 0, reliability: 0 },
-		weights: { quality: 1, cost: 0, latency: 0 },
-		deadlineFirst: false,
-	},
-	quality: {
-		floors: { qualityLowerBound: 0.8, reliability: 0.8 },
-		weights: { quality: 1, cost: 0.1, latency: 0.1 },
-		deadlineFirst: false,
-	},
-	balanced: {
-		floors: { qualityLowerBound: 0.6, reliability: 0.6 },
-		weights: { quality: 0.6, cost: 0.2, latency: 0.2 },
-		deadlineFirst: false,
-	},
-	latency: {
-		floors: { qualityLowerBound: 0.5, reliability: 0.6 },
-		weights: { quality: 0.3, cost: 0.1, latency: 0.6 },
-		deadlineFirst: true,
-	},
-	economy: {
-		floors: { qualityLowerBound: 0.6, reliability: 0.6 },
-		weights: { quality: 0.3, cost: 0.6, latency: 0.1 },
-		deadlineFirst: false,
-	},
+/** Retained until Phase B deletes route-readiness.ts; every entry shares the one balanced objective. */
+export const ROUTE_POSTURES: Readonly<Record<RoutingPosture, typeof BALANCED_POLICY>> = {
+	manual: BALANCED_POLICY,
+	quality: BALANCED_POLICY,
+	balanced: BALANCED_POLICY,
+	latency: BALANCED_POLICY,
+	economy: BALANCED_POLICY,
 };
 
 export interface RoutePrior {
@@ -185,7 +169,7 @@ export function estimateRoute(
 			reliabilityCount,
 		),
 		expectedCostUsd: shrink(completedCosts, prior.costUpperBoundUsd, costs.length),
-		costUpperBoundUsd: Math.max(prior.costUpperBoundUsd, quantile(costs, 0.95, prior.costUpperBoundUsd)),
+		costUpperBoundUsd: quantile(costs, 0.95, prior.costUpperBoundUsd),
 		expectedEndToEndMs: shrink(completedLatency, prior.expectedEndToEndMs, completedCount),
 		p95EndToEndMs: Math.max(completedLatency, quantile(latencies, 0.95, prior.expectedEndToEndMs)),
 		reliability: shrink(
@@ -398,15 +382,18 @@ export function candidateForecastLines(forecasts: {
 	return lines;
 }
 
-/** Active eligibility requires a lower bound and six exact-route quality labels. */
-export function clearsPostureFloors(estimate: RouteEstimate, posture: RoutingPosture): boolean {
-	if (posture === "manual") return true;
-	const policy = ROUTE_POSTURES[posture];
+/** Eligibility for measured ranking requires six labeled outcomes clearing the quality and reliability floors. */
+export function clearsRouteFloors(estimate: RouteEstimate): boolean {
 	return (
 		estimate.qualityLabeledCount >= MINIMUM_QUALITY_LABELED_OUTCOMES &&
-		estimate.qualityLowerBound >= policy.floors.qualityLowerBound &&
-		estimate.reliability >= policy.floors.reliability
+		estimate.qualityLowerBound >= ROUTE_ORDER_FLOORS.qualityLowerBound &&
+		estimate.reliability >= ROUTE_ORDER_FLOORS.reliability
 	);
+}
+
+/** Retained until Phase B deletes route-decision.ts. */
+export function clearsPostureFloors(estimate: RouteEstimate, posture: RoutingPosture): boolean {
+	return posture === "manual" ? true : clearsRouteFloors(estimate);
 }
 
 function normalize(value: number, min: number, max: number): number {
@@ -414,7 +401,7 @@ function normalize(value: number, min: number, max: number): number {
 	return (value - min) / (max - min);
 }
 
-interface RouteScoreScale {
+export interface RouteScoreScale {
 	minCostUsd: number;
 	maxCostUsd: number;
 	minLatencyMs: number;
@@ -443,25 +430,25 @@ function round(value: number): number {
 	return Math.round(value / SCORE_PRECISION) * SCORE_PRECISION;
 }
 
-export function scoreRoute(estimate: RouteEstimate, posture: RoutingPosture, scale: RouteScoreScale): number {
-	const policy = ROUTE_POSTURES[posture];
+export function scoreRoute(estimate: RouteEstimate, scale: RouteScoreScale): number;
+/** Overload retained until Phase B deletes route-decision.ts. */
+export function scoreRoute(estimate: RouteEstimate, posture: RoutingPosture, scale: RouteScoreScale): number;
+export function scoreRoute(
+	estimate: RouteEstimate,
+	scaleOrPosture: RouteScoreScale | RoutingPosture,
+	maybeScale?: RouteScoreScale,
+): number {
+	const scale = typeof scaleOrPosture === "string" ? (maybeScale as RouteScoreScale) : scaleOrPosture;
 	const costPenalty = normalize(estimate.expectedCostUsd, scale.minCostUsd, scale.maxCostUsd);
-	const latencyPenalty = normalize(
-		policy.deadlineFirst ? estimate.p95EndToEndMs : estimate.expectedEndToEndMs,
-		scale.minLatencyMs,
-		scale.maxLatencyMs,
-	);
+	const latencyPenalty = normalize(estimate.expectedEndToEndMs, scale.minLatencyMs, scale.maxLatencyMs);
 	const queuePenalty = normalize(estimate.queueWaitMs, scale.minQueueWaitMs, scale.maxQueueWaitMs);
-	// A bounded task prior orders only wholly cold routes. The first labeled
-	// role-specific outcome replaces it; active floors always use the Wilson
-	// lower bound and minimum label count regardless.
 	const qualitySignal = estimate.qualityLabeledCount === 0 ? estimate.qualityMean : estimate.qualityLowerBound;
 	const health = qualitySignal * 0.7 + estimate.reliability * 0.3;
 	const affinityBonus = estimate.cacheHitProbability * 0.01;
 	return round(
-		policy.weights.quality * health -
-			policy.weights.cost * costPenalty -
-			policy.weights.latency * (latencyPenalty * 0.9 + queuePenalty * 0.1) +
+		ROUTE_ORDER_WEIGHTS.quality * health -
+			ROUTE_ORDER_WEIGHTS.cost * costPenalty -
+			ROUTE_ORDER_WEIGHTS.latency * (latencyPenalty * 0.9 + queuePenalty * 0.1) +
 			affinityBonus,
 	);
 }
@@ -485,7 +472,7 @@ export function dominatesRoute(left: RouteEstimate, right: RouteEstimate): boole
 	);
 }
 
-interface RankedRoute {
+export interface RankedRoute {
 	key: string;
 	order: number;
 	estimate: RouteEstimate;

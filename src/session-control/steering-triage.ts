@@ -20,7 +20,7 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import type { SteeringTriageSettings, ThinkingLevel } from "../core/defaults.js";
-import { sideRoute } from "../core/presets.js";
+import { routeOf } from "../core/route-layers.js";
 import type { SteerRelation, SteerUrgency } from "../core/steering-vocabulary.js";
 import { STEER_RELATIONS, STEER_URGENCIES } from "../core/steering-vocabulary.js";
 import type { SystemOne } from "../domains/system-one/index.js";
@@ -229,7 +229,7 @@ function typedTriageVerdicts(picks: ReadonlyArray<TriagePick>, probabilities: bo
 export type TriageSettingsView = SteeringTriageSettings & { slotted: boolean };
 
 export function triageSettingsView(settings: Readonly<PancodeSettings>): TriageSettingsView {
-	return { ...settings.chat.steering.triage, slotted: sideRoute(settings, "triage").source === "slot" };
+	return { ...settings.chat.steering.triage, slotted: routeOf(settings, "triage").status === "routed" };
 }
 
 /** A bound route takes the round unless the active preset sets a triage slot, which keeps the side model. */

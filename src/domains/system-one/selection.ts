@@ -12,7 +12,7 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { SystemOneUse } from "../../core/defaults.js";
-import { sideRoute } from "../../core/presets.js";
+import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import { BUILTIN_RUNTIME_BOOT_MANIFEST, findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
 
@@ -85,21 +85,25 @@ export function resolveChoice(settings: Readonly<PancodeSettings>, name: string 
 			: { kind: "engine", name, engine, impliedConnection: { id: name, runtime: aliased.id } };
 	}
 	if (name === "main") {
-		const { connection, model } = settings.chat;
-		if (!connection) return { kind: "unavailable", name, problem: "no chat route is configured" };
-		return { kind: "engine", name, engine: { kind: "llm", connection, ...(model ? { model } : {}) } };
+		const main = mainRoute(settings);
+		if (!main) return { kind: "unavailable", name, problem: "no chat route is configured" };
+		return {
+			kind: "engine",
+			name,
+			engine: { kind: "llm", connection: main.connection, ...(main.model ? { model: main.model } : {}) },
+		};
 	}
 	if (name === "memory") {
-		const { connection, model, source } = sideRoute(settings, "memory");
-		if (source !== "slot" || !connection || !model) {
+		const first = routeOf(settings, "memory").targets[0];
+		const target = first ? targetWithDefaultModel(settings, first) : null;
+		if (!target?.model) {
 			return {
 				kind: "unavailable",
 				name,
-				problem:
-					"the active preset's memory slot names no connection and model, and memory never falls back to the chat route",
+				problem: "the memory route names no connection and model, and memory never falls back to the chat route",
 			};
 		}
-		return { kind: "engine", name, engine: { kind: "llm", connection, model } };
+		return { kind: "engine", name, engine: { kind: "llm", connection: target.connection, model: target.model } };
 	}
 	const connection = settings.connections.find((entry) => entry.id === name);
 	if (connection === undefined) {

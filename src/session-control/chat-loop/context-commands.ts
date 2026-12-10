@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { CONTEXT_OPERATION_CUSTOM_TYPE, createContextOperation } from "../../core/context-operation.js";
 import { formatCount } from "../../core/format-time.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { runOverrides } from "../../core/run-overrides.js";
 import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
 import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
@@ -126,7 +127,10 @@ export function createChatLoopContextCommands(
 				return;
 			}
 			if (!agentRuntime) {
-				reply(`[/context compact] ${notConfiguredNotice(deps.getSettings().chat)}`);
+				const main = mainRoute(deps.getSettings());
+				reply(
+					`[/context compact] ${notConfiguredNotice({ connection: main?.connection ?? null, model: main?.model ?? null })}`,
+				);
 				return;
 			}
 			// A second request while one runs would join it and report the same ending twice, and drop its own instructions.

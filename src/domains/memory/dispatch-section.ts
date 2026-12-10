@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
-import { agentRoute, isPresetSlot } from "../../core/presets.js";
+import { routeOf } from "../../core/route-layers.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import type { DispatchContract, DispatchRequest } from "../dispatch/contract.js";
@@ -28,14 +28,10 @@ interface DispatchMemoryRoute {
  * connection runtime the request also names.
  */
 function dispatchMemoryRuntimeId(
-	settings: Pick<PancodeSettings, "connections" | "presets">,
+	settings: Pick<PancodeSettings, "connections" | "routes" | "routeSets">,
 	route: DispatchMemoryRoute,
 ): string | undefined {
-	const slotRoute = agentRoute(
-		settings,
-		route.agentId,
-		route.slot !== undefined && isPresetSlot(route.slot) ? route.slot : undefined,
-	).route;
+	const slotRoute = routeOf(settings, route.slot ?? route.agentId).targets[0] ?? null;
 	const configuredRuntime = (connectionId: string | null | undefined): string | undefined =>
 		settings.connections.find((connection) => connection.id === connectionId)?.runtime;
 	if (route.connection !== undefined) return configuredRuntime(route.connection);
@@ -58,7 +54,7 @@ export function buildDispatchMemorySection(input: {
 	cwd: string;
 	/** The request's own `cwd`, when it names one. */
 	workerCwd?: string;
-	settings: Pick<PancodeSettings, "connections" | "presets" | "context">;
+	settings: Pick<PancodeSettings, "connections" | "routes" | "routeSets" | "context">;
 	route: DispatchMemoryRoute;
 }): string {
 	if (!input.settings.context.memory.enabled) return "";

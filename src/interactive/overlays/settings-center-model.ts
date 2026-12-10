@@ -3,7 +3,7 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { WorkerEscalationSettings } from "../../core/defaults.js";
-import { DEFAULT_SETTINGS, THINKING_LEVELS } from "../../core/defaults.js";
+import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
 import { SETTINGS_AREAS as SETTINGS_SECTIONS, settingsPlacementForRow } from "../../core/settings-areas.js";
@@ -36,8 +36,6 @@ export const ULTRAWIDE_LAYOUT_MIN_WIDTH = 112;
  * divider + rows ~47) while anything narrower stays stacked.
  */
 export const WIDE_LAYOUT_MIN_WIDTH = 72;
-/** Shown when no runtime is resolvable, so it offers the full vocabulary. */
-export const FALLBACK_THINKING_VALUES: ReadonlyArray<string> = THINKING_LEVELS;
 /**
  * `workers.escalation` and `workers.resilienceCooldownMs` are optional keys, so
  * the row that shows them and the mutation that writes them both need a

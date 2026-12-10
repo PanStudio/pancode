@@ -316,9 +316,7 @@ test("a calibrated route's silent request is cut at the adaptive limit and leave
 	};
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.chat.connection = connection.id;
-	settings.chat.model = model.id;
-	settings.chat.thinkingLevel = "off";
+	settings.routes.main = `${connection.id}/${model.id}:off`;
 	settings.chat.retry = { ...settings.chat.retry, enabled: true, baseDelayMs: 1, streamStallMs: 180_000 };
 	settings.connections = [{ ...connection, defaultModel: model.id }];
 	const runtime: RuntimeDescriptor = {

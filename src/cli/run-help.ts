@@ -3,7 +3,7 @@
 import { parseRunCliArgs } from "./args.js";
 
 export const RUN_USAGE =
-	'usage: pancode run [--cwd <dir>] [--connection <id>] [--model <wireId>] [--preset <name>] [--thinking <level>] [--autonomy <level>] [--systemone <engine|off>] [--read-only] [--record] [--output-format text|json|stream-json] [--output <path>] [--resume <id|prefix|name>|--continue] [--fork] [--name <text>] [--fail-on-noop] [--timeout <duration>] [--verify "<cmd>" [--verify-timeout <duration>]] [--fail-on-verify] [--exit-code] [--max-cost-usd <N>] [--max-requests <N>] [--max-tool-calls <N>] [--sandbox required] [--require-priced] [--answers <file.yaml>] [--agent <recipe-id> [--continue <runId>] [--review <runId|pancode/task/<runId>>]] [--] "<task>" [-]\n   or: pancode run [flags] -\n   or: pancode run --task-file <path|-> [--trust-task-file] [flags]\n';
+	'usage: pancode run [--cwd <dir>] [--route <role=target>] [--routes <set>] [--model <wireId>] [--thinking <level>] [--autonomy <level>] [--systemone <engine|off>] [--read-only] [--record] [--output-format text|json|stream-json] [--output <path>] [--resume <id|prefix|name>|--continue] [--fork] [--name <text>] [--fail-on-noop] [--timeout <duration>] [--verify "<cmd>" [--verify-timeout <duration>]] [--fail-on-verify] [--exit-code] [--max-cost-usd <N>] [--max-requests <N>] [--max-tool-calls <N>] [--sandbox required] [--require-priced] [--answers <file.yaml>] [--agent <recipe-id> [--continue <runId>] [--review <runId|pancode/task/<runId>>]] [--] "<task>" [-]\n   or: pancode run [flags] -\n   or: pancode run --task-file <path|-> [--trust-task-file] [flags]\n';
 
 export const RUN_HELP = `pancode run [flags] [--] "<task>"
 
@@ -19,10 +19,10 @@ Flags:
   --trust-task-file         accept envelope keys that widen what the host does (verify, yolo autonomy, cwd);
                             without it they are exit 2 (task_authority)
   --cwd <dir>               run as if started in <dir>; applies to --agent too
-  --connection <id>         one-run main-agent or dispatch connection override
-  --model <wireId>          one-run model override
-  --preset <name>           route this run by that preset instead of presets.use
-  --thinking <level>        one-run thinking level: off|minimal|low|medium|high|xhigh|max
+  --route <role=target>     one-run route override (repeatable), e.g. main=litellm/model or coder=claude/sonnet
+  --routes <set>            activate a named route set from routeSets for this run
+  --model <wireId>          one-run main model override
+  --thinking <level>        one-run main thinking level: off|minimal|low|medium|high|xhigh|max
   --autonomy <level>        main-agent autonomy: default|yolo. At default the safety judge (safety.judge.enabled)
                             settles each ask first: it runs a call the task names, even a write outside the
                             workspace, recorded as safety-judge:allow:operator-named under
@@ -118,8 +118,7 @@ Flags:
   --answers <file.yaml>     answer the questions only the author may answer (extension interviews, operator_only
                             ask_user questions) from this file; an unanswered one ends the run with exit 5 (see below)
   --agent <recipe-id>       dispatch a fleet agent instead of the main agent
-  --slot <slot>             preset slot whose route the --agent worker takes, instead of the agent's own
-  --agent-runtime <id>      pick the first preset slot whose connection uses this runtime
+  --agent-runtime <id>      pick the first configured connection using this runtime
   --tool-profile <name>     restrict dispatched-agent tools: minimal-local|science-local|full-agent
   --require <capability>    capability the dispatch connection must advertise (repeatable)
   --worktree                run the --agent worker in a PanCode-created task worktree, kept on its branch for review

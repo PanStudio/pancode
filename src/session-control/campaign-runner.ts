@@ -34,9 +34,17 @@ import type { ExtensionRunCommandResult, ExtensionRunEnd, ExtensionWorkPlace } f
 import { makeDirectorySync } from "../core/make-directory.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
-import { isValidPresetName } from "../core/presets.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { mainRoute } from "../core/route-layers.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
+
+const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
+const isValidRouteSetName = (name: string): boolean =>
+	ROUTE_SET_NAME_PATTERN.test(name) &&
+	name !== "use" &&
+	name !== "__proto__" &&
+	name !== "constructor" &&
+	name !== "prototype";
+
 import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
 import { pancodeConfigDir } from "../core/xdg.js";
 import {
@@ -340,7 +348,7 @@ function buildRunEnvPolicy(workspace: string): RunEnvPolicy {
 	return {
 		connections: current.connections,
 		passEnv: current.safety.sandboxPassEnv,
-		defaultConnection: presetLeaves(current).chat.connection,
+		defaultConnection: mainRoute(current)?.connection ?? null,
 		presetConnections: presetConnectionsFromSettings(current),
 	};
 }
@@ -447,8 +455,8 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 		if (request.arm !== null && !isValidCampaignLabel(request.arm)) {
 			throw new Error(`invalid arm label '${request.arm}'`);
 		}
-		if (request.preset !== undefined && !isValidPresetName(request.preset)) {
-			throw new Error(`invalid preset name '${request.preset}'`);
+		if (request.preset !== undefined && !isValidRouteSetName(request.preset)) {
+			throw new Error(`invalid route set name '${request.preset}'`);
 		}
 		const fixture = resolve(workspace, request.fixture);
 		if (statSync(fixture, { throwIfNoEntry: false })?.isDirectory() !== true) {

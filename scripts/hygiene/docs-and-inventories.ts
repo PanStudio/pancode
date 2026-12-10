@@ -137,7 +137,7 @@ export function checkSettingsInventory(): void {
 		["safety.limits.sessionCostUsd", "`5`"],
 		["fleet.concurrency", "`auto`"],
 		["safety.autonomy", "`default`"],
-		["chat.connection", "`null`"],
+		["routes", "`{}`"],
 		["interface.outputDetail", "`standard`"],
 	];
 	const rowFor = (path: string): string => section.split("\n").find((line) => line.startsWith(`| \`${path}\` |`)) ?? "";

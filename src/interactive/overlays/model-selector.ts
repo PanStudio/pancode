@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
+import { mainRoute } from "../../core/route-layers.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { ProvidersContract, RuntimeResolutionDiagnostic } from "../../domains/providers/index.js";
 import { AGENT_ROLE_TOOLS_REQUIRED_REASON, supportsAgentRoleTools } from "../../domains/providers/index.js";
@@ -602,8 +603,9 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 		return buildModelItems({ settings: currentSettings(), providers: deps.providers });
 	};
 	const initial = build();
-	const activeConnection = currentSettings().chat?.connection?.trim();
-	const activeModel = currentSettings().chat?.model?.trim();
+	const activeMain = mainRoute(currentSettings());
+	const activeConnection = activeMain?.connection.trim();
+	const activeModel = activeMain?.model?.trim();
 	const view = new ModelOverlayView(
 		initial.rows,
 		initial.summary,

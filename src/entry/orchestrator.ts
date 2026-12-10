@@ -17,7 +17,7 @@ import { RUN_JSON_SCHEMA_VERSION } from "../cli/modes/run-json-schema.js";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import type { PancodeSettings } from "../core/config.js";
 import { startIdleHeapTrim } from "../core/idle-heap-trim.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { mainRoute } from "../core/route-layers.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import { prepareBackgroundMemoryModel } from "../domains/memory/background-route.js";
 import {
@@ -116,18 +116,15 @@ export interface BootResult {
 function bannerConfigurationLine(): string {
 	let settings: PancodeSettings;
 	try {
-		settings = presetLeaves(readStrictLayeredSettings(process.cwd()).settings);
+		settings = readStrictLayeredSettings(process.cwd()).settings;
 	} catch {
 		return chalk.yellow("settings.yaml is not valid. Run `pancode doctor` for the exact keys.");
 	}
-	// A dangling chat connection normalizes to null in the schema, so a deleted
-	// connection arrives here as no connection at all rather than as a name to report.
-	const connectionId = settings.chat?.connection;
-	if (!connectionId) {
+	const main = mainRoute(settings);
+	if (!main) {
 		return chalk.yellow("no model connection configured. Run `pancode configure` to add one.");
 	}
-	const model = settings.chat?.model;
-	return chalk.dim(`connection ${connectionId}${model ? ` · model ${model}` : " · no default model"}`);
+	return chalk.dim(`connection ${main.connection}${main.model ? ` · model ${main.model}` : " · no default model"}`);
 }
 
 function buildBanner(): string {
@@ -139,12 +136,13 @@ function buildBanner(): string {
 `;
 }
 
-/** The session frame names the route the run is on, which a resume's --connection or --model may have moved (B-52). */
+/** The session frame names the route the run is on, which a resume's --route or --model may have moved (B-52). */
 function printJsonSessionHeader(
 	meta: SessionMeta | null,
-	active: PancodeSettings["chat"],
+	settings: Readonly<PancodeSettings>,
 ): RunJsonMainSessionFrame | null {
 	if (!meta) return null;
+	const main = mainRoute(settings);
 	return {
 		type: "session",
 		schemaVersion: RUN_JSON_SCHEMA_VERSION,
@@ -153,8 +151,8 @@ function printJsonSessionHeader(
 		id: meta.id,
 		timestamp: meta.createdAt,
 		cwd: meta.cwd,
-		connection: active.connection ?? meta.connection,
-		model: active.model ?? meta.model,
+		connection: main?.connection ?? meta.connection,
+		model: main?.model ?? meta.model,
 		pancodeVersion: meta.pancodeVersion,
 	};
 }

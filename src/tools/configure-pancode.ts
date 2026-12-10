@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
-import { isReservedPresetName } from "../core/presets.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
@@ -66,20 +65,12 @@ export interface ConfigurePancodeState {
  */
 const ELIGIBLE_PATHS: ReadonlySet<string> = new Set(
 	[
-		"chat.connection chat.model chat.thinkingLevel chat.modelPicker.cycleSet chat.modelPicker.favorites chat.modelPicker.recentLimit chat.maxOutputTokens chat.prewarm chat.cacheKeepalive chat.replyLanguage",
-		"presets fleet.defaultHost fleet.rosters fleet.concurrency",
+		"chat.modelPicker.cycleSet chat.modelPicker.favorites chat.modelPicker.recentLimit chat.maxOutputTokens chat.prewarm chat.cacheKeepalive chat.replyLanguage",
+		"routes routeSets fleet.rosters fleet.concurrency",
 		"interface.exitSummary interface.terminalProgress interface.outputDetail interface.mode interface.frameRate interface.fullscreenScrollbar interface.smoothStreaming interface.desktopNotifications interface.home",
 	].flatMap((group) => group.split(" ")),
 );
-const ELIGIBLE_PREFIXES = [
-	"chat.retry.",
-	"fleet.default.",
-	"fleet.limits.",
-	"fleet.retry.",
-	"context.compaction.",
-	// One preset slot at a time; settingControl admits only `presets.<name>.<slot>` below this prefix.
-	"presets.",
-] as const;
+const ELIGIBLE_PREFIXES = ["chat.retry.", "fleet.limits.", "fleet.retry.", "context.compaction.", "routes."] as const;
 
 export const CONNECTION_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
 export const CONNECTION_FIELDS = new Set([
@@ -169,9 +160,6 @@ export function validateConnectionPatchFields(
 function isAllowedRollbackKey(path: string, checkPath: (path: string) => boolean): boolean {
 	if (path === "safety.autonomy") return false;
 	if (checkPath(path)) return true;
-	// The marker a slot edit leaves when it created its preset; rollback removes the preset only once it is empty.
-	const [root, name, ...rest] = path.split(".");
-	if (root === "presets" && name !== undefined && !isReservedPresetName(name) && rest.length === 0) return true;
 	if (CONNECTION_PATH.test(path)) return true;
 	if (!path.startsWith("connections.")) return false;
 	const parts = path.split(".");
@@ -321,7 +309,7 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 	const surface: ToolSurface = {
 		name: ToolNames.ConfigurePancode,
 		description:
-			"Propose one change or an atomic batch of changes to PanCode's saved user settings, apply the exact proposal after the operator approves its diff, or roll back a logged change to its recorded before snapshot. action=preview with path and value (or changes=[{path, value}, ...]) returns the diff; action=apply with that proposalId shows one operator approval card; action=rollback (with optional changeId, defaulting to the latest logged change) shows an approval card and restores the before snapshot from settings-changes.jsonl. Paths: chat routing and model picker, presets, fleet.default.*, fleet.rosters, fleet.concurrency, fleet.limits.*, fleet.retry.*, context.compaction.*, interface display settings, and connections.<id> whose value is a JSON object with runtime, url, defaultModel, wireModels, modelRouter, capabilities and auth.apiKeyEnvVar (the NAME of an environment variable) or auth.oauthProfile. Never pass API keys or secrets; credentials are stored by the operator with pancode auth login. Headless and read-only runs can only preview: hand the operator the diff and steps it returns. Autonomy, confinement, sandbox, trust and credentials are changed only by the operator. For a one-off run, pin dispatch's connection and model instead of saving routing.",
+			"Propose one change or an atomic batch of changes to PanCode's saved user settings, apply the exact proposal after the operator approves its diff, or roll back a logged change to its recorded before snapshot. action=preview with path and value (or changes=[{path, value}, ...]) returns the diff; action=apply with that proposalId shows one operator approval card; action=rollback (with optional changeId, defaulting to the latest logged change) shows an approval card and restores the before snapshot from settings-changes.jsonl. Paths: routes, routes.*, routeSets, chat model picker, fleet.rosters, fleet.concurrency, fleet.limits.*, fleet.retry.*, context.compaction.*, interface display settings, and connections.<id> whose value is a JSON object with runtime, url, defaultModel, wireModels, modelRouter, capabilities and auth.apiKeyEnvVar (the NAME of an environment variable) or auth.oauthProfile. Never pass API keys or secrets; credentials are stored by the operator with pancode auth login. Headless and read-only runs can only preview: hand the operator the diff and steps it returns. Autonomy, confinement, sandbox, trust and credentials are changed only by the operator. For a one-off run, pin dispatch's connection and model instead of saving routing.",
 		placement: "gateway",
 		parameters: Type.Object({
 			action: StringEnum(["preview", "apply", "rollback"]),

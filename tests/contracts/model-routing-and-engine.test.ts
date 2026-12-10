@@ -3,7 +3,7 @@
 
 import { deepStrictEqual, doesNotMatch, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -19,7 +19,6 @@ import { getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { ModelRunInfo } from "../../src/core/model-tier.js";
 import { defaultModelTier, runtimeModelInfo, snapshotModelInfo } from "../../src/core/model-tier.js";
-import { AGENT_SLOTS } from "../../src/core/presets.js";
 import { installProxyFromEnv, proxyEnvSummary, proxyForUrl } from "../../src/core/proxy-env.js";
 import { protectedResidencyModels } from "../../src/core/residency-protection.js";
 import { formatRouteTarget } from "../../src/core/routes.js";
@@ -109,12 +108,6 @@ describe("model role map and default routes", () => {
 				strictEqual(entry.cliModelDiscovery.nonInteractiveCommand, vendor === "antigravity" ? "agy models" : null);
 			}
 			strictEqual(SUBSCRIPTION_MODEL_INDEX.antigravity.eligibility, "fleet-workers");
-
-			const builtinAgents = readdirSync(path.join(process.cwd(), "src/domains/agents/builtins"))
-				.filter((name) => name.endsWith(".md"))
-				.map((name) => name.slice(0, -".md".length))
-				.sort();
-			deepStrictEqual(Object.keys(AGENT_SLOTS).sort(), builtinAgents);
 		});
 
 		it("maps subscription runtimes and filters usage-credit and admin-opt-in models cleanly", () => {

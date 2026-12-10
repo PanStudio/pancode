@@ -8,6 +8,7 @@ import {
 	turnContinuationDelayMs,
 } from "../../core/job-types.js";
 import type { SideCallAuth } from "../../core/oauth-retry.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { mainAgent, ownerTelemetryContext, telemetryContext } from "../../core/telemetry/context.js";
 import type { FailureCause, TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
@@ -482,7 +483,13 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 		} catch (err) {
 			return { ok: false, reason: err instanceof Error ? err.message : String(err) };
 		}
-		if (!agentRuntime) return { ok: false, reason: notConfiguredNotice(deps.getSettings().chat) };
+		if (!agentRuntime) {
+			const main = mainRoute(deps.getSettings());
+			return {
+				ok: false,
+				reason: notConfiguredNotice({ connection: main?.connection ?? null, model: main?.model ?? null }),
+			};
+		}
 		const resolution = agentRuntime.runtimeResolution;
 		try {
 			// The pre-warm is gated like the turn it warms: the turn on an unpriced route is

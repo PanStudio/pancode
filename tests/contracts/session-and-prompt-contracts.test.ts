@@ -12,10 +12,10 @@ import { modelBootstrapGenerate } from "../../src/cli/bootstrap-generate.js";
 import { SYSTEM_ONE_HELP } from "../../src/cli/system-one.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { parseJsonObjectPayload } from "../../src/core/json-payload.js";
-import type { PresetSettings } from "../../src/core/presets.js";
 import { hostFramedTexts, neutralizeFraming } from "../../src/core/reminder-framing.js";
 import { formatReplyLanguage, parseReplyLanguage } from "../../src/core/reply-language.js";
 import { UnsupportedResponseSchemaError } from "../../src/core/response-schema.js";
+import type { RouteSetsRaw, RouteTableRaw } from "../../src/core/route-layers.js";
 import { settingsPlacementForPath } from "../../src/core/settings-areas.js";
 import { settingsChangeKind } from "../../src/core/settings-change-kind.js";
 import { applyControlValue, settingControl } from "../../src/core/settings-controls.js";
@@ -261,7 +261,12 @@ describe("oracle-second-opinion", () => {
 		citedDecisions: [],
 	};
 
-	function oracleHost(options: { refusePinned?: boolean; presets?: PresetSettings; chatModel: string }): {
+	function oracleHost(options: {
+		refusePinned?: boolean;
+		routes?: RouteTableRaw;
+		routeSets?: RouteSetsRaw;
+		chatModel: string;
+	}): {
 		host: AcpCommandHost;
 		requests: DispatchRequest[];
 		notes: string[];
@@ -308,7 +313,12 @@ describe("oracle-second-opinion", () => {
 			oracleBriefing: () => ({ decisions: [], tasks: [], compactionSummary: null }),
 			getChatConnection: () => "gw",
 			getChatModel: () => options.chatModel,
-			getRouting: () => ({ ...DEFAULT_SETTINGS, presets: options.presets ?? { use: null } }),
+			getRouting: () => ({
+				...DEFAULT_SETTINGS,
+				connections: [{ id: "gw", runtime: "litellm" }],
+				routes: options.routes ?? {},
+				routeSets: options.routeSets ?? {},
+			}),
 		};
 		return { host, requests, notes };
 	}
@@ -327,7 +337,11 @@ describe("oracle-second-opinion", () => {
 		assert.equal(switched.requests[0]?.connection, "gw");
 		assert.match(switched.requests[0]?.model ?? "", /^qwen3/);
 
-		const bound = oracleHost({ chatModel: "qwen3-27b", presets: { use: "p", p: { critical: "gw/qwen3-27b" } } });
+		const bound = oracleHost({
+			chatModel: "qwen3-27b",
+			routes: { use: "p" },
+			routeSets: { p: { oracle: "gw/qwen3-27b" } },
+		});
 		await acpCommandControl(bound.host).invoke({ command: "oracle", argv: ["Keep the lexer?"] });
 		assert.equal(bound.requests[0]?.connection, undefined, "an operator binding is kept");
 		assert.match(bound.notes[0] ?? "", /same model family as the main model; its agreement is weak/);

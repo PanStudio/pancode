@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { stdin as input, stdout as output } from "node:process";
 import { readSettings, settingsPath } from "../core/config.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { mainRoute } from "../core/route-layers.js";
 import { resolveSharedSettingsArea } from "../core/settings-areas.js";
 import { connectionRequiresAuth, openAuthStorage } from "../domains/providers/auth/index.js";
 import {
@@ -248,7 +248,7 @@ async function runConfigSectionsMenu(
 
 async function runConfigLauncher(rl: ConfigurePrompts, streams: ConfigureStreams, verify = true): Promise<number> {
 	let selected = readSettings().connections.length === 0 ? 0 : 2;
-	const exitCode = () => (presetLeaves(readSettings()).chat.connection ? 0 : 130);
+	const exitCode = () => (mainRoute(readSettings()) ? 0 : 130);
 	for (;;) {
 		rl.clearScreen();
 		const presenter = createInstallPresenter({ stream: streams.out });

@@ -97,7 +97,7 @@ export function formatSettingsValue(path: string, value: string): string {
 		return "Automatic";
 	if (value === "(empty)" || value === "(none)") return "None";
 	if (value === "(off)") return "Off";
-	if (value === "(unset)" || (path === "fleet.defaultHost" && value === "")) return "Not set";
+	if (value === "(unset)") return "Not set";
 	if (value === "(connection default)") return "Connection default";
 	if (value === "(session connection)") return "Chat connection";
 	if (value === "(orchestrator connection)") return "Chat model";

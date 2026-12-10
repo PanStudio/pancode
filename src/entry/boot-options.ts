@@ -7,6 +7,7 @@ import type { AcpJsonRpcPeerTransport } from "../acp/transport.js";
 import type { HeadlessSamplingOverrides } from "../cli/modes/headless-run-types.js";
 import type { ScriptedAnswers } from "../cli/run-answers.js";
 import type { PancodeSettings } from "../core/config.js";
+import type { CallRouteFlags } from "../core/route-layers.js";
 import type { SettingsOrigin } from "../core/settings-layers.js";
 import type { SessionToolLimits } from "../core/tool-limit-flags.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -77,8 +78,8 @@ export interface BootOptions {
 	 * boot, so the orchestrator receives the full id; `latest` with nothing to continue starts a fresh session.
 	 */
 	resume?: StartupResume;
-	/** Global `--connection`/`--model`/`--preset`: the interactive session's routes, resolved like `run`'s; settings.yaml is untouched. */
-	route?: { connection?: string; model?: string; preset?: string };
+	/** Global `--route`/`--routes`/`--model`/`--thinking`: the interactive session's call-scope routes; settings.yaml is untouched. */
+	route?: CallRouteFlags;
 	headless?: {
 		/** `run --systemone`: the one setting for this run, an engine name or `off`. */
 		systemOne?: string;
@@ -89,10 +90,11 @@ export interface BootOptions {
 		mode?: "text" | "json";
 		/** The sentence naming a route borrowed for this run only; a JSON run carries it as a notice frame. */
 		routeNotice?: string;
-		connection?: string;
+		/** `run --route role=target`: repeatable call-scope route overrides. */
+		routes?: Record<string, string>;
+		/** `run --routes <set>`: the route set this run activates at call scope. */
+		routeSet?: string;
 		model?: string;
-		/** `run --preset`: the preset this run routes by. */
-		preset?: string;
 		thinking?: ThinkingLevel;
 		autonomy?: AutonomyLevel;
 		sampling?: HeadlessSamplingOverrides;

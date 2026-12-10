@@ -5,17 +5,20 @@ import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
 import { delegationAgentFor } from "../../../core/delegation-agents.js";
 import { formatCount } from "../../../core/format-time.js";
-import { PRESET_SLOTS, presetRoute, sideRoute } from "../../../core/presets.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import {
+	agentsRoute,
+	mainRoute,
 	overlayRouteLayer,
 	type RouteSettingsView,
 	routeLayersOf,
+	routeOf,
 	targetWithDefaultModel,
 } from "../../../core/route-layers.js";
 import {
 	agentRole,
 	explainRoute,
+	formatRouteTarget,
 	MAIN_ROLE,
 	RESERVED_ROUTE_NAMES,
 	ROLE_WANTS,
@@ -25,7 +28,6 @@ import {
 	SIDE_ROLES,
 } from "../../../core/routes.js";
 import { acpFleetDefaultRefusal } from "../../../core/runtime-vocabulary.js";
-import { getAtPath } from "../../../core/session-routing.js";
 import type { SettingsScalarRepair } from "../../../core/settings-issues.js";
 import { formatSettingsLayerIssue } from "../../../core/settings-layer-diagnostics.js";
 import {
@@ -100,18 +102,20 @@ function configuredModelRoles(settings: PancodeSettings, connection: ConnectionD
 			model: connection.defaultModel,
 			path: `connections[${settings.connections.indexOf(connection)}].defaultModel`,
 		});
-	if (settings.chat.connection === connection.id && settings.chat.model) {
-		roles.push({ role: "chat.model", model: settings.chat.model });
-	}
-	if (settings.fleet.default.connection === connection.id && settings.fleet.default.model) {
-		roles.push({ role: "fleet.default.model", model: settings.fleet.default.model });
-	}
-	for (const slot of PRESET_SLOTS) {
-		const route = presetRoute(settings, slot);
-		const path = `presets.${settings.presets.use}.${slot}`;
-		const text = getAtPath(settings, path);
-		if (route?.connection === connection.id && route.model && typeof text === "string")
-			roles.push({ role: path, model: route.model, route: text });
+	for (const layer of routeLayersOf(settings)) {
+		const sources: Array<readonly [string, typeof layer.table]> = [
+			["routes", layer.table],
+			...(layer.set ? [[`routeSets.${layer.set.name}`, layer.set.table] as const] : []),
+		];
+		for (const [prefix, table] of sources) {
+			for (const [key, entry] of Object.entries(table.routes)) {
+				for (const target of entry.to) {
+					if (target !== "main" && target.connection === connection.id && target.model) {
+						roles.push({ role: `${prefix}.${key}`, model: target.model, route: formatRouteTarget(target) });
+					}
+				}
+			}
+		}
 	}
 	for (const [name, roster] of Object.entries(settings.fleet.rosters)) {
 		for (const [index, member] of roster.members.entries()) {
@@ -209,7 +213,7 @@ async function acpAgentConnectionFinding(
 	} catch (error) {
 		return failed(error instanceof Error ? error.message : String(error));
 	}
-	if (settings.fleet.default.connection === connection.id) return failed(acpFleetDefaultRefusal(connection.id));
+	if (agentsRoute(settings).target?.connection === connection.id) return failed(acpFleetDefaultRefusal(connection.id));
 	const models =
 		snapshot !== null && snapshot.models.length > 0
 			? `${snapshot.models.length} models cached from agy's session/new at ${snapshot.observedAt}`
@@ -290,28 +294,36 @@ function nearestModelId(model: string, catalog: readonly string[]): string | nul
 	);
 }
 
-/** Whether chat, memory or the fleet routes to the connection, which makes its failures errors instead of warnings. */
+/** Whether any route or roster targets the connection, which makes its failures errors instead of warnings. */
 export function connectionIsActive(settings: PancodeSettings, id: string): boolean {
-	return (
-		settings.chat.connection === id ||
-		settings.fleet.default.connection === id ||
-		PRESET_SLOTS.some((slot) => presetRoute(settings, slot)?.connection === id) ||
-		Object.values(settings.fleet.rosters).some((roster) => roster.members.some((member) => member.connection === id))
+	for (const layer of routeLayersOf(settings)) {
+		const tables = layer.set ? [layer.table, layer.set.table] : [layer.table];
+		for (const table of tables) {
+			for (const entry of Object.values(table.routes)) {
+				if (entry.to.some((target) => target !== "main" && target.connection === id)) return true;
+			}
+		}
+	}
+	return Object.values(settings.fleet.rosters).some((roster) =>
+		roster.members.some((member) => member.connection === id),
 	);
 }
 
-/** Warn when the compaction slot's model has a window below the configured compaction threshold of the chat model. */
+/** Warn when compaction's model has a window below the configured compaction threshold of the main model. */
 function compactionWindowFinding(
 	settings: Readonly<PancodeSettings>,
 	snapshots: ReadonlyMap<string, ConnectionModelSnapshot | null>,
 	observations: ReadonlyMap<string, DoctorProbeObservation | null>,
 ): DoctorFinding | null {
-	const slot = sideRoute(settings, "compaction");
-	const chatConn = settings.connections.find((e) => e.id === settings.chat.connection);
-	const chatModel = settings.chat.model ?? chatConn?.defaultModel;
-	const matchedConn = settings.connections.find((e) => e.id === slot.connection);
-	const compModel = slot.model;
-	if (slot.source !== "slot" || !chatConn || !chatModel || !matchedConn || !compModel) return null;
+	const compFirst = routeOf(settings, "compaction").targets[0];
+	const slot = compFirst ? targetWithDefaultModel(settings, compFirst) : null;
+	const main = mainRoute(settings);
+	const chatConn = settings.connections.find((e) => e.id === main?.connection);
+	const chatModel = main?.model ?? chatConn?.defaultModel;
+	const matchedConn = settings.connections.find((e) => e.id === slot?.connection);
+	const compModel = slot?.model;
+	if (!slot || !chatConn || !chatModel || !matchedConn || !compModel) return null;
+	if (slot.connection === chatConn.id && compModel === chatModel) return null;
 	const override = `${slot.connection}/${compModel}`;
 	const pos = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
 	// Per-model sources win over connection-wide windows so a shared connection never hides a smaller compaction model.

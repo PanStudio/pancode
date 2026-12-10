@@ -8,14 +8,15 @@ import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
 import {
+	applyCallRoutes,
 	buildRouteLayer,
+	keepRouteLayers,
 	mainRoute,
 	overlayRouteLayer,
 	type RouteSettingsView,
-	roleSpecFor,
 	routeLayersOf,
 } from "../core/route-layers.js";
-import { resolveRoute } from "../core/routes.js";
+import { formatRouteTarget, resolveRoute, SIDE_ROLES } from "../core/routes.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
 import { isRecord } from "../core/type-guards.js";
@@ -459,12 +460,14 @@ export async function collectOnboardingRoutes(
 }
 
 function explicitMemoryConnectionId(settings: RouteSettingsView, routeSet?: string): string | undefined {
+	const memoryRole = SIDE_ROLES.find((spec) => spec.id === "memory");
+	if (memoryRole === undefined) return undefined;
 	let layers = routeLayersOf(settings, { includeDefault: false });
 	if (routeSet !== undefined) {
 		layers = overlayRouteLayer(layers, buildRouteLayer("call", { use: routeSet }, settings.routeSets));
 	}
 	const ids = new Set(settings.connections.map((entry) => entry.id));
-	const resolution = resolveRoute(roleSpecFor("memory"), {
+	const resolution = resolveRoute(memoryRole, {
 		layers,
 		unusable: (target) => (ids.has(target.connection) ? null : `connection ${target.connection} is not configured`),
 	});
@@ -480,18 +483,12 @@ function useDetectedChatRoute(
 		setOrchestratorPointer(draft, route.connection, route.model);
 	};
 	let persisted = false;
-	if (mainRoute(settings) === null && !settings.chat.connection) {
+	if (!mainRoute(settings)) {
 		const keepSavedRoute = Symbol("keep saved route");
 		try {
 			updateSettings((draft) => {
-				// Normalization clears dangling connection ids; the raw choice still belongs to the user.
-				const saved = parseYaml(readFileSync(settingsPath(), "utf8")) as {
-					routes?: { main?: unknown };
-					chat?: { connection?: unknown };
-				} | null;
-				if (mainRoute(draft) !== null || draft.chat.connection || saved?.routes?.main || saved?.chat?.connection) {
-					throw keepSavedRoute;
-				}
+				const saved = parseYaml(readFileSync(settingsPath(), "utf8")) as { routes?: { main?: unknown } } | null;
+				if (mainRoute(draft) || saved?.routes?.main) throw keepSavedRoute;
 				apply(draft);
 			});
 			persisted = true;
@@ -500,8 +497,12 @@ function useDetectedChatRoute(
 		}
 	}
 	const session = structuredClone(settings);
+	keepRouteLayers(settings, session);
 	apply(session);
-	return { settings: session, persisted };
+	const routedSession = applyCallRoutes(session, {
+		routes: { main: formatRouteTarget({ connection: route.connection.id, model: route.model, thinkingLevel: null }) },
+	});
+	return { settings: routedSession, persisted };
 }
 
 interface AdoptedChatRoute {
@@ -662,7 +663,11 @@ export async function headlessChatRoute(
 	const chosenModel = model ?? route.model;
 	if (!chosenModel) return { kind: "needs-model", route };
 	const session = structuredClone(settings) as PancodeSettings;
+	keepRouteLayers(settings, session);
 	applyConnection(session, route.connection);
 	setOrchestratorPointer(session, route.connection, chosenModel);
-	return { kind: "one", route: { ...route, model: chosenModel }, settings: session };
+	const routedSession = applyCallRoutes(session, {
+		routes: { main: formatRouteTarget({ connection: route.connection.id, model: chosenModel, thinkingLevel: null }) },
+	});
+	return { kind: "one", route: { ...route, model: chosenModel }, settings: routedSession };
 }

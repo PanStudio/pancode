@@ -11,6 +11,7 @@ import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings, updateSettings } from "../core/config.js";
 import { isLoopbackUrl } from "../core/project-connection-urls.js";
+import { agentsRoute, applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { describeMissing } from "../domains/install/setup-status.js";
@@ -160,13 +161,13 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 		else if (replace) plan.replaced.push(connection);
 		else plan.collisions.push(connection.id);
 	}
+	const main = mainRoute(settings);
+	const agents = agentsRoute(settings).target;
 	if (file.chat)
-		plan.setsChat =
-			settings.chat.connection !== file.chat.connection || (settings.chat.model ?? null) !== roleModel(file, file.chat);
+		plan.setsChat = main?.connection !== file.chat.connection || (main?.model ?? null) !== roleModel(file, file.chat);
 	if (file.fleet)
 		plan.setsFleet =
-			settings.fleet.default.connection !== file.fleet.connection ||
-			(settings.fleet.default.model ?? null) !== roleModel(file, file.fleet);
+			agents?.connection !== file.fleet.connection || (agents?.model ?? null) !== roleModel(file, file.fleet);
 	return plan;
 }
 
@@ -239,7 +240,7 @@ function describePlan(file: SetupFile, plan: ImportPlan): string[] {
 /** One line per imported connection: ready, or what it still needs, in the setup-status words. */
 function statusLines(settings: Readonly<PancodeSettings>, file: SetupFile): string[] {
 	return file.connections.map((connection) => {
-		const missing = firstMissing({ ...settings, chat: { ...settings.chat, connection: connection.id } });
+		const missing = firstMissing(applyCallRoutes(settings, { routes: { main: connection.id } }));
 		if (missing === null) return `  ${connection.id}: ready`;
 		const described = describeMissing(missing);
 		return `  ${described.sentence}${described.command ? ` Run: ${described.command}` : ""}`;

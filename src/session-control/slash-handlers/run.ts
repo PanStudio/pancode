@@ -3,7 +3,7 @@
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
 import { existsSync } from "node:fs";
 import { THINKING_LEVELS, type ThinkingLevel } from "../../core/defaults.js";
-import { agentRoute } from "../../core/presets.js";
+import { routeOf } from "../../core/route-layers.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { parseCouncilReport, parseOracleResult } from "../../domains/agents/index.js";
 import { AdmissionCanceledError } from "../../domains/dispatch/admission-error.js";
@@ -473,7 +473,7 @@ function oracleCrossLineageRoute(
 	main: { connection: string | null; model: string | null },
 ): { connection: string; model: string } | null {
 	const routing = ctx.getRouting?.();
-	if (routing && agentRoute(routing, ORACLE_AGENT_ID).route !== null) return null;
+	if (routing && routeOf(routing, ORACLE_AGENT_ID).targets.length > 0) return null;
 	let statuses: ReturnType<ProvidersContract["list"]>;
 	try {
 		statuses = ctx.providers.list();

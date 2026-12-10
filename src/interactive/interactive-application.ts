@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { installDiagnosticSink } from "../core/diagnostics.js";
 import { isRestartHandoff } from "../core/restart-status.js";
+import { mainRoute } from "../core/route-layers.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { TuiAltScreen } from "../engine/tui.js";
@@ -221,9 +222,8 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		readRunResult: (runId) => readWorkerRunResultFacts(runId, deps.stateDir),
 		getModel: () => {
 			const settings = deps.getSettings?.();
-			return settings?.chat.connection && settings.chat.model
-				? { connection: settings.chat.connection, model: settings.chat.model }
-				: null;
+			const main = settings ? mainRoute(settings) : null;
+			return main?.connection && main.model ? { connection: main.connection, model: main.model } : null;
 		},
 	});
 	let sidebarRail: SidebarRail | null = null;

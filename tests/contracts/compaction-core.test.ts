@@ -335,9 +335,7 @@ describe("overflow fit pins the admitted request", () => {
 		} = {},
 	) {
 		const settings = createLoopTestSettings((s) => {
-			s.chat.connection = connection.id;
-			s.chat.model = model.id;
-			s.chat.thinkingLevel = "low";
+			s.routes.main = `${connection.id}/${model.id}:low`;
 			s.context.workingSet.protectLastSteps = protectLastSteps;
 			s.context.workingSet.target = 0.6;
 			s.context.compaction.threshold = 0.8;
@@ -1932,8 +1930,7 @@ describe("step turns start from a compact state on small or uncached routes", ()
 					...(route.uncached === true ? { cache: { retention: "none" as const } } : {}),
 				},
 			];
-			s.chat.connection = `route-${route.model}`;
-			s.chat.model = route.model;
+			s.routes.main = `route-${route.model}/${route.model}`;
 		});
 		const baseCtx = dispatchStubContext({ settings });
 		const providers = {
@@ -3017,9 +3014,12 @@ describe("runCompactionFlow chat-route fallback on override window overflow", ()
 			overrides: { flushAppends: () => {} },
 		});
 		const settings = createLoopTestSettings((s) => {
-			s.chat.connection = "chat";
-			s.chat.model = chat;
-			s.presets = { use: "side", side: { compaction: `override/${override}` } };
+			s.connections = [
+				{ id: "chat", runtime: "openai", defaultModel: chat },
+				{ id: "override", runtime: "openai", defaultModel: override },
+			];
+			s.routes = { main: `chat/${chat}`, use: "side" };
+			s.routeSets = { side: { compaction: `override/${override}` } };
 		});
 		const reply =
 			(errorMessage?: string): FauxResponseFactory =>

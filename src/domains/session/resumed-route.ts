@@ -3,6 +3,7 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../../core/defaults.js";
 import { modelRouteRefusalOf } from "../../core/response-model-id.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { planResumedRouting, type ResumedRoute, type RoutingPatch } from "../../core/session-routing.js";
 import type { SessionContract } from "./contract.js";
 import type { SessionEntry } from "./entries.js";
@@ -143,7 +144,7 @@ export function restoreResumedSessionRoute(
 	const plan = planResumedRouting(recorded, ports.currentSettings(), pinned, ports.defaultThinkingLevel());
 	if (plan.patch) ports.applyPatch(plan.patch);
 	const settings = ports.currentSettings();
-	const effective = settings.chat;
+	const effective = mainRoute(settings);
 	const parentTurnId = (() => {
 		try {
 			return session.leafId(meta.id);
@@ -152,11 +153,11 @@ export function restoreResumedSessionRoute(
 		}
 	})();
 	try {
-		const runtimeId = effective.connection
+		const runtimeId = effective?.connection
 			? (settings.connections.find((entry) => entry.id === effective.connection)?.runtime ?? null)
 			: null;
 		if (
-			effective.connection &&
+			effective?.connection &&
 			effective.model &&
 			runtimeId &&
 			(effective.connection !== recorded.connection || effective.model !== recorded.model)
@@ -175,5 +176,10 @@ export function restoreResumedSessionRoute(
 		// the next resume restores the older route.
 	}
 	if (plan.notice !== null) return plan.notice;
-	return resumedModelWarning(entries, effective, ports.configuredChatRoute?.(), ports.isModelNotOffered);
+	return resumedModelWarning(
+		entries,
+		{ connection: effective?.connection ?? null, model: effective?.model ?? null },
+		ports.configuredChatRoute?.(),
+		ports.isModelNotOffered,
+	);
 }

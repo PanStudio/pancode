@@ -3,7 +3,7 @@
 import { resolve } from "node:path";
 import { updateSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
-import { presetLeaves } from "../../core/session-routing.js";
+import { agentsRoute } from "../../core/route-layers.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
@@ -142,8 +142,8 @@ export const FILES_LEFT_ON_HOST =
 export function removeFleetHost(id: string): void {
 	updateSettings((settings) => {
 		if (!settings.fleet.hosts.some((host) => host.id === id)) throw new Error(`unknown fleet host '${id}'`);
-		if (settings.fleet.defaultHost === id)
-			throw new Error(`host '${id}' is the standing fleet.defaultHost preference; clear that preference first`);
+		if (agentsRoute(settings).hosts.includes(id))
+			throw new Error(`host '${id}' is named in routes.agents.host; clear that host route first`);
 		settings.fleet.hosts = settings.fleet.hosts.filter((host) => host.id !== id);
 	});
 }
@@ -161,9 +161,10 @@ async function fleetPreflightConnections(
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
 	const auth = openAuthStorage();
-	const settings = presetLeaves(effectiveSettings(undefined, projectRoot));
+	const settings = effectiveSettings(undefined, projectRoot);
+	const agents = agentsRoute(settings);
 	const pinned = new Set<string | null>();
-	if (settings.fleet.defaultHost === hostId) pinned.add(settings.fleet.default.connection);
+	if (agents.hosts.includes(hostId)) pinned.add(agents.target?.connection ?? null);
 	const connections: FleetPreflightConnection[] = [];
 	for (const connection of settings.connections) {
 		const runtime = registry.get(connection.runtime);

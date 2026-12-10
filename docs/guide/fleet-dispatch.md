@@ -184,7 +184,7 @@ and its reason. See [MCP trust](configuration-reference.md#mcp-configuration-and
 
 A preset is a named template that maps role slots to routes; `presets.use` names
 the active one, and `--preset <name>` or `/preset <name>` switches it for one
-launch or one session ([presets.ts](../../src/core/presets.ts),
+launch or one session ([routes.ts](../../src/core/routes.ts),
 [Presets](configuration-and-connections.md#presets)). The worker slots are
 `architect`, `critical`, `workers`, `harness` and `vision`. Every built-in agent
 dispatches on one of them: `oracle` and `debugger` on `critical`; `scout`,

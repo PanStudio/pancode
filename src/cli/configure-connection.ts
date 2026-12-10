@@ -14,7 +14,8 @@ import { createConnection } from "node:net";
 import chalk from "chalk";
 import type { PancodeSettings } from "../core/config.js";
 import { resolveFundingBinding } from "../core/funding-config.js";
-import { presetRoute, setActivePresetSlot } from "../core/presets.js";
+import { mainRoute, routeOf } from "../core/route-layers.js";
+import { formatRouteTarget } from "../core/routes.js";
 import { acpFleetDefaultRefusal } from "../core/runtime-vocabulary.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { getCatalogModelForRuntime } from "../domains/providers/catalog.js";
@@ -377,8 +378,12 @@ export function setOrchestratorPointer(
 			`cannot use connection '${descriptor.id}' as orchestrator connection because runtime '${runtime.id}' is not an HTTP/native runtime`,
 		);
 	}
-	settings.chat.connection = descriptor.id;
-	settings.chat.model = model ?? descriptor.defaultModel ?? null;
+	const thinkingLevel = mainRoute(settings)?.thinkingLevel ?? null;
+	settings.routes.main = formatRouteTarget({
+		connection: descriptor.id,
+		model: model ?? descriptor.defaultModel ?? null,
+		thinkingLevel,
+	});
 }
 
 export function setWorkerDefaultPointer(
@@ -388,8 +393,12 @@ export function setWorkerDefaultPointer(
 ): void {
 	const runtime = getRuntimeRegistry().get(descriptor.runtime);
 	if (runtime && !isFleetDefaultEligibleRuntime(runtime)) throw new Error(acpFleetDefaultRefusal(descriptor.id));
-	settings.fleet.default.connection = descriptor.id;
-	settings.fleet.default.model = model ?? descriptor.defaultModel ?? null;
+	const thinkingLevel = routeOf(settings, "agents").targets[0]?.thinkingLevel ?? null;
+	settings.routes.agents = formatRouteTarget({
+		connection: descriptor.id,
+		model: model ?? descriptor.defaultModel ?? null,
+		thinkingLevel,
+	});
 }
 
 export function setBackgroundPointer(
@@ -403,16 +412,22 @@ export function setBackgroundPointer(
 			`cannot use connection '${descriptor.id}' as background connection because runtime '${descriptor.runtime}' is not an HTTP/native runtime`,
 		);
 	}
-	setActivePresetSlot(settings, "memory", descriptor.id, model ?? descriptor.defaultModel ?? null);
+	const thinkingLevel = routeOf(settings, "memory").targets[0]?.thinkingLevel ?? null;
+	settings.routes.memory = formatRouteTarget({
+		connection: descriptor.id,
+		model: model ?? descriptor.defaultModel ?? null,
+		thinkingLevel,
+	});
 }
 
 export function assertOrchestratorReplacementEligible(
 	settings: PancodeSettings,
 	descriptor: ConnectionDescriptor,
 ): void {
-	if (settings.chat.connection !== descriptor.id && presetRoute(settings, "memory")?.connection !== descriptor.id)
-		return;
-	const role = settings.chat.connection === descriptor.id ? "orchestrator" : "background";
+	const mainConn = mainRoute(settings)?.connection;
+	const memConn = routeOf(settings, "memory").targets[0]?.connection;
+	if (mainConn !== descriptor.id && memConn !== descriptor.id) return;
+	const role = mainConn === descriptor.id ? "orchestrator" : "background";
 	const runtime = getRuntimeRegistry().get(descriptor.runtime);
 	if (!runtime) {
 		throw new Error(

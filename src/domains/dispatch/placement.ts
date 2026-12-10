@@ -4,6 +4,7 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
+import { agentsRoute } from "../../core/route-layers.js";
 import type { FleetRegistry } from "../scheduling/cluster.js";
 import type { DispatchHostPlacement } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
@@ -67,8 +68,8 @@ function requestedHostId(
 ): string | null {
 	if (req.host !== undefined && req.host.trim().length > 0) return req.host.trim();
 	const workers = settings?.fleet;
-	if (!workers) return null;
-	return sessionFleetHost(req.ownerSessionId ?? sessionId) ?? workers.defaultHost ?? null;
+	if (!workers || !settings) return null;
+	return sessionFleetHost(req.ownerSessionId ?? sessionId) ?? agentsRoute(settings).hosts[0] ?? null;
 }
 
 /**

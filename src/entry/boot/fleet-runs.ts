@@ -3,6 +3,7 @@
 import type { PancodeSettings } from "../../core/config.js";
 import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
+import { mainRoute } from "../../core/route-layers.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import type { AgentsContract } from "../../domains/agents/contract.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
@@ -45,11 +46,11 @@ function launchSessionId(session: SessionContract | undefined, settings: Pancode
 	if (!session) return null;
 	const current = session.current();
 	if (current) return current.id;
-	const { connection, model } = settings.chat;
+	const main = mainRoute(settings);
 	return session.create({
 		cwd: process.cwd(),
-		...(connection ? { connection: connection } : {}),
-		...(model ? { model } : {}),
+		...(main?.connection ? { connection: main.connection } : {}),
+		...(main?.model ? { model: main.model } : {}),
 	}).id;
 }
 

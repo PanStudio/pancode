@@ -203,14 +203,12 @@ function doctorKeyRenameTarget(
 			const leaf = hit !== null && isScalar(hit.pair.key) ? String(hit.pair.key.value) : null;
 			if (hit !== null && hit.parent === fleetNode) {
 				if (leaf === "nodes") return "fleet.hosts";
-				if (leaf === "defaultNode") return "fleet.defaultHost";
 			}
 			if (hit !== null) return undefined;
 		}
 	}
 	if (hit === null) {
 		if (issuePath === "fleet.nodes") return "fleet.hosts";
-		if (issuePath === "fleet.defaultNode") return "fleet.defaultHost";
 	}
 	return undefined;
 }

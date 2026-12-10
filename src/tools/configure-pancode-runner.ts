@@ -9,7 +9,7 @@ import { settingsValuesEqual } from "../core/config.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { getAtPath, isRoutingPath, setAtPath } from "../core/session-routing.js";
 import { settingsChangeKind } from "../core/settings-change-kind.js";
-import { applyControlValue, formatControlValue, presetSlotOf, settingControl } from "../core/settings-controls.js";
+import { applyControlValue, formatControlValue, routeKeyOf, settingControl } from "../core/settings-controls.js";
 import { readStrictLayeredSettings, updateLayeredSettings } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
@@ -42,21 +42,6 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
 const MAX_BATCH_CHANGES = 25;
 const MAX_VALUE_BYTES = 8192;
 const AUTONOMY_REFUSAL = "autonomy is changed only by the operator through /settings, pancode configure, or --autonomy";
-const COUPLED_MODEL_BY_CONNECTION: Readonly<Record<string, string>> = {
-	"chat.connection": "chat.model",
-	"fleet.default.connection": "fleet.default.model",
-};
-
-function coupledModelPaths(changes: ReadonlyArray<ConfigurePancodeChange>): string[] {
-	const explicit = new Set(changes.map(changePath));
-	const models: string[] = [];
-	for (const change of changes) {
-		if (change.kind !== "control") continue;
-		const modelPath = COUPLED_MODEL_BY_CONNECTION[change.path];
-		if (modelPath !== undefined && !explicit.has(modelPath)) models.push(modelPath);
-	}
-	return models;
-}
 
 function eligiblePath(path: string): boolean {
 	return isEligibleSettingPath(path) && settingControl(path) !== undefined;
@@ -168,11 +153,9 @@ function runPreview(
 					.join("; ")}`,
 			};
 		}
-		const effectiveChanges = builtChanges.filter((change) => {
-			if (!settingsValuesEqual(valueAt(saved, change), valueAt(candidate, change))) return true;
-			const coupled = change.kind === "control" ? COUPLED_MODEL_BY_CONNECTION[change.path] : undefined;
-			return coupled !== undefined && !settingsValuesEqual(getAtPath(saved, coupled), getAtPath(candidate, coupled));
-		});
+		const effectiveChanges = builtChanges.filter(
+			(change) => !settingsValuesEqual(valueAt(saved, change), valueAt(candidate, change)),
+		);
 		if (effectiveChanges.length === 0) {
 			const paths = builtChanges.map(changePath);
 			const label = paths.length === 1 ? (paths[0] ?? "setting") : "the requested settings";
@@ -183,14 +166,9 @@ function runPreview(
 		}
 		const beforeKey = snapshotKey(saved, effectiveChanges);
 		const paths = effectiveChanges.map(changePath);
-		const diffEntries = [
-			...effectiveChanges.map((c) =>
-				c.kind === "connection"
-					? ({ kind: "connection", id: c.id } as const)
-					: ({ kind: "control", path: c.path } as const),
-			),
-			...coupledModelPaths(effectiveChanges).map((path) => ({ kind: "control", path }) as const),
-		];
+		const diffEntries = effectiveChanges.map((c) =>
+			c.kind === "connection" ? ({ kind: "connection", id: c.id } as const) : ({ kind: "control", path: c.path } as const),
+		);
 		const { lines: summaryLines, unifiedDiff } = diffSettingsChanges(saved, candidate, diffEntries, "before", "after");
 		const preview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");
 		const routing = paths.some(isFleetRoutingPath) ? ` ${ROUTING_PIN_HINT}` : "";
@@ -337,15 +315,15 @@ function applyRollbackSnapshot(
 ): void {
 	// Restore controls before dropping connections so references to removed connections clear first.
 	for (const path of touchedControls) {
-		if (path.split(".").length === 2 && path.startsWith("presets.")) continue;
+		const routeKey = routeKeyOf(path);
+		if (routeKey !== null) {
+			if (entry.absentBefore.includes(path)) delete current.routes[routeKey];
+			else if (Object.hasOwn(entry.before, path))
+				current.routes[routeKey] = structuredClone(entry.before[path]) as PancodeSettings["routes"][string];
+			continue;
+		}
 		if (entry.absentBefore.includes(path)) setAtPath(current, path, undefined);
 		else if (Object.hasOwn(entry.before, path)) setAtPath(current, path, structuredClone(entry.before[path]));
-	}
-	// A preset the edit created goes once its slots are gone; one that gained other slots since stays.
-	for (const path of entry.absentBefore) {
-		const name = path.split(".").length === 2 && path.startsWith("presets.") ? path.slice("presets.".length) : null;
-		const body = name !== null && Object.hasOwn(current.presets, name) ? current.presets[name] : undefined;
-		if (name !== null && isRecord(body) && Object.keys(body).length === 0) delete current.presets[name];
 	}
 	for (const id of touchedConnectionIds) {
 		const key = `connections.${id}`;
@@ -455,9 +433,6 @@ function valueAt(settings: Readonly<PancodeSettings>, change: ConfigurePancodeCh
 
 function snapshotKey(settings: Readonly<PancodeSettings>, changes: ReadonlyArray<ConfigurePancodeChange>): string {
 	const values: Array<[string, unknown]> = changes.map((change) => [changePath(change), valueAt(settings, change)]);
-	for (const modelPath of coupledModelPaths(changes)) {
-		values.push([modelPath, getAtPath(settings, modelPath)]);
-	}
 	return JSON.stringify(values);
 }
 
@@ -579,9 +554,6 @@ function captureBeforeSnapshot(
 			if (!settingsValuesEqual(before, after)) {
 				if (before === undefined) absentBefore.push(change.path);
 				else beforeSnapshot[change.path] = structuredClone(before);
-				// A slot edit that created its preset records the preset too, so a rollback can remove it once empty.
-				const preset = presetSlotOf(change.path);
-				if (preset !== null && !Object.hasOwn(saved.presets, preset.name)) absentBefore.push(`presets.${preset.name}`);
 			}
 			continue;
 		}
@@ -617,11 +589,6 @@ function captureBeforeSnapshot(
 			else savedFields[key] = structuredClone(prevVal);
 		}
 		if (Object.keys(savedFields).length > 0) beforeSnapshot[connKey] = savedFields;
-	}
-	for (const modelPath of coupledModelPaths(changes)) {
-		const before = getAtPath(saved, modelPath);
-		const after = getAtPath(candidate, modelPath);
-		if (!settingsValuesEqual(before, after)) beforeSnapshot[modelPath] = structuredClone(before);
 	}
 	return { beforeSnapshot, absentBefore };
 }

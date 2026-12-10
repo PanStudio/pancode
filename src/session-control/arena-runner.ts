@@ -16,7 +16,7 @@ import os from "node:os";
 import { join } from "node:path";
 import type { ExtensionRunEnd, ExtensionWorkPlace } from "@pancode/sdk/extension";
 import { resolvePackageRoot } from "../core/package-root.js";
-import { presetLeaves } from "../core/session-routing.js";
+import { mainRoute } from "../core/route-layers.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
 import { type RunEnvPolicy, selfPancodeLaunch } from "../domains/extensions/services/run-env.js";
@@ -105,7 +105,7 @@ function createServices(workspace: string, options?: ArenaRunnerOptions): Runner
 		return {
 			connections: current.connections,
 			passEnv: current.safety.sandboxPassEnv,
-			defaultConnection: presetLeaves(current).chat.connection,
+			defaultConnection: mainRoute(current)?.connection ?? null,
 		};
 	};
 	const launch = selfPancodeLaunch(process.argv[1] ?? join(resolvePackageRoot(), "dist/cli/index.js"));

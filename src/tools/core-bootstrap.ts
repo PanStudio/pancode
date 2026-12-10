@@ -4,7 +4,6 @@ import { bashShellPath } from "../core/bash-shell.js";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { semanticUsable } from "../core/config.js";
 import type { CatalogRanker } from "../core/precomputed-rank.js";
-import type { RouteProvenance } from "../core/route-provenance.js";
 import type { ContextRecalledPayload } from "../core/telemetry/live-events.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { BudgetProvider } from "../domains/context/budget/inspection.js";
@@ -130,8 +129,6 @@ export interface CoreToolBootstrapDeps {
 	getSavedSettings?: () => Readonly<PancodeSettings>;
 	/** Persist a saved settings mutation through the config domain (config.update). */
 	updateSavedSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
-	/** Live source of each active and saved route; absent where no saved layers exist. */
-	getRouteProvenance?: () => RouteProvenance;
 	workerRecall?: WorkerRecall;
 	/** A worker's run-scoped workspace probe for context(scope=workspace); absent in session registries. */
 	workerWorkspace?: () => WorkspaceSnapshot;
@@ -366,7 +363,6 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		...(deps.getContextBudget ? { getContextBudget: deps.getContextBudget } : {}),
 		...(deps.getBudgetEconomics ? { getBudgetEconomics: deps.getBudgetEconomics } : {}),
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		...(deps.getRouteProvenance ? { getRouteProvenance: deps.getRouteProvenance } : {}),
 		...(deps.workerRecall ? { workerRecall: deps.workerRecall } : {}),
 		...(deps.workerWorkspace ? { workerWorkspace: deps.workerWorkspace } : {}),
 		getCwd,
