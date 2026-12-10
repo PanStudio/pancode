@@ -1,4 +1,4 @@
-From bed3cb4ff89596b3b2c5186c8c02f58fd1f3829d Mon Sep 17 00:00:00 2001
+From a66ee8ae4b0dfe3658c70a7cba5edd22485a5bf2 Mon Sep 17 00:00:00 2001
 From: PanTerm Builder <panterm@pancode.dev>
 Date: Thu, 10 Dec 2026 05:00:00 -0600
 Subject: [PATCH] panterm: launch environment on open and split, and each
@@ -26,11 +26,18 @@ What PanCode gets:
 - Windows dropped the leading slash of every reported path, meant for
   /C:/ forms, so a WSL program's /home/me came back as home/me. A path
   with no drive letter now keeps its root.
+- Windows joined a pane's program and arguments with bare spaces, so an
+  argument holding a space (a WSL --cd folder, a sh -c script, a path
+  under Program Files) reached the program split. Each one is now quoted
+  by the Microsoft C runtime's rules when it holds whitespace or a quote,
+  so the program reads the same argv as on Unix; plain arguments are
+  written as before.
 ---
  frontends/rioterm/src/context/mod.rs     |   2 +
  frontends/rioterm/src/panterm_control.rs | 143 +++++++++++++++++++----
  rio-vt/src/performer/osc.rs              |  17 ++-
- 3 files changed, 139 insertions(+), 23 deletions(-)
+ teletypewriter/src/windows/mod.rs        |  38 +++++-
+ 4 files changed, 172 insertions(+), 28 deletions(-)
 
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
 index f4b2f0b..d31f273 100644
@@ -341,3 +348,57 @@ index b1f70f0..af9bd19 100644
      }
  
      #[cfg(unix)]
+diff --git a/teletypewriter/src/windows/mod.rs b/teletypewriter/src/windows/mod.rs
+index 0bd7475..9918bf1 100644
+--- a/teletypewriter/src/windows/mod.rs
++++ b/teletypewriter/src/windows/mod.rs
+@@ -46,16 +46,44 @@ pub fn create_pty(
+     columns: u16,
+     rows: u16,
+ ) -> Result<Pty, std::io::Error> {
++    // PanTerm: the program and every argument stay one argv entry each, as on Unix, so
++    // a folder or a `sh -c` script with spaces reaches the program whole.
+     let exec = shell.map(|shell| {
+-        if args.is_empty() {
+-            shell.to_string()
+-        } else {
+-            format!("{shell} {}", args.join(" "))
+-        }
++        once(shell)
++            .chain(args.iter().map(String::as_str))
++            .map(quote_arg)
++            .collect::<Vec<_>>()
++            .join(" ")
+     });
+     conpty::new(exec.as_deref(), working_directory, env, columns, rows)
+ }
+ 
++/// `arg` as one argument of a Windows command line, which a program splits back into
++/// argv by the Microsoft C runtime's rules (`CommandLineToArgvW`). Quoted only when it
++/// holds whitespace or a quote, so a plain argument reads as it always did.
++fn quote_arg(arg: &str) -> String {
++    if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\x0b', '"']) {
++        return arg.into();
++    }
++    let mut quoted = String::with_capacity(arg.len() + 2);
++    quoted.push('"');
++    let mut backslashes = 0;
++    for c in arg.chars() {
++        if c == '\\' {
++            backslashes += 1;
++            continue;
++        }
++        // Backslashes double only before a quote: the argument's own or the closing one.
++        let run = if c == '"' { backslashes * 2 + 1 } else { backslashes };
++        quoted.extend(std::iter::repeat_n('\\', run));
++        quoted.push(c);
++        backslashes = 0;
++    }
++    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
++    quoted.push('"');
++    quoted
++}
++
+ impl Pty {
+     fn new(
+         backend: impl Into<Backend>,
