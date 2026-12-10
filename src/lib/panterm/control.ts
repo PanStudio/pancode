@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Local client for PanTerm's control channel (`apps/panterm/patches/0010-control.patch`).
- *
- * Wire format: one request and one reply per connection. Each frame is a 4-byte little-endian
- * unsigned length followed by UTF-8 fields each terminated by a NUL byte (`\0`). Replies start
- * with `"ok"` or `"error"` (followed by an error message).
+ * Local client for PanTerm's control channel v2; `control-types.ts` holds the wire contract.
  *
  * Transport:
- * - Native Unix: connects directly to the 0600 Unix domain socket in `PANTERM_CONTROL`.
- * - WSL / Windows named pipe (`\\.\pipe\...`): invokes `panterm.exe --control <fields...>`
- *   through `runCommandVector` (`src/core/safe-exec.ts`), never through a shell.
+ * - Unix, and Windows PanCode: connects to the socket or named pipe in `PANTERM_CONTROL`, one connection per
+ *   request, plus one shared connection for `events`.
+ * - PanCode inside WSL, which cannot open a Windows named pipe: keeps one `panterm.exe --control-relay` per
+ *   channel, started without a shell in the safe tool environment (`src/core/safe-exec.ts`), and starts another
+ *   when it dies.
  *
- * Every helper degrades cleanly on transport or protocol errors and never throws unhandled
- * rejections.
+ * Every helper answers a {@link PantermControlResult} and never throws or leaves an unhandled rejection.
  */
 
+import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -27,24 +25,41 @@ import { resolvePancodeDirs, xdgBaseDir } from "../../core/xdg.js";
 import { statOrNull } from "../programs/paths.js";
 import { findExecutableOnPath } from "../programs/resolve.js";
 import { deriveWslMountRoot, findPanterm, resolveWindowsPantermLocation } from "./config.js";
+import type {
+	PantermControlErrorKind,
+	PantermControlFailure,
+	PantermControlResult,
+	PantermEvent,
+	PantermOpenTabRequest,
+	PantermSplitRequest,
+	PantermSurface,
+	PantermSurfaceKind,
+} from "./control-types.js";
 
 /** Environment variable naming the PanTerm Unix socket path or Windows named pipe. */
 export const PANTERM_CONTROL_ENV = "PANTERM_CONTROL";
-/** Environment variable naming the current tab's PanTerm route id. */
+/** Environment variable naming the tab a PanTerm pane's child runs in. */
 export const PANTERM_TAB_ENV = "PANTERM_TAB";
+/** Environment variable naming the pane a PanTerm pane's child runs in. */
+export const PANTERM_PANE_ENV = "PANTERM_PANE";
 /** Internal `fleet view` flag activating PanTerm lane-tab ergonomics (title updates, auto-close, parent jump). */
 export const PANTERM_LANE_FLAG = "--panterm-lane";
 /** Internal `fleet view` flag naming the Panos tab id to focus on `p` or approval-needed. */
 export const PANTERM_PARENT_TAB_FLAG = "--parent-tab";
-/** Maximum control frame payload size (1 MiB), matching `MAX_FRAME` in `0010-control.patch`. */
-export const MAX_CONTROL_FRAME_BYTES = 1 << 20;
-/** Default per-request timeout in milliseconds, matching `TIMEOUT` in `0010-control.patch`. */
-export const DEFAULT_PANTERM_CONTROL_TIMEOUT_MS = 5_000;
+/** Maximum control frame payload, matching `MAX_FRAME` in `0010-control.patch`. */
+const MAX_CONTROL_FRAME_BYTES = 1 << 20;
+/** A relay frame adds its sequence field to PanTerm's frame. */
+const MAX_RELAY_FRAME_BYTES = MAX_CONTROL_FRAME_BYTES + 32;
+/** Default per-request timeout, matching `TIMEOUT` in `0010-control.patch`. */
+const DEFAULT_TIMEOUT_MS = 5_000;
+const RECORD_FIELDS = 9;
 
 const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
 // The channel belongs to the PanTerm process, so a missing one means that PanTerm has exited.
 const CHANNEL_GONE = "PanTerm is no longer running";
+const OUTDATED = "the running PanTerm predates control v2; restart PanTerm to load the installed one";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const NUL_BYTE = Buffer.from([0]);
 
 export interface PantermTabInfo {
 	readonly id: string;
@@ -52,24 +67,21 @@ export interface PantermTabInfo {
 	readonly title: string;
 }
 
-export interface OpenPantermTabInput {
-	readonly cwd?: string;
-	readonly title?: string;
-	readonly program?: string;
-	readonly args?: ReadonlyArray<string>;
-}
-
 export interface PantermControlOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly timeoutMs?: number;
 	readonly platform?: NodeJS.Platform;
-	/** Optional override for the `panterm.exe` control client binary (used on named-pipe transport). */
+	/** Override for the `panterm.exe` that relays from WSL. */
 	readonly binaryPath?: string;
 }
 
-export type PantermControlResult<T> =
-	| { readonly ok: true; readonly value: T }
-	| { readonly ok: false; readonly error: string };
+function failure(kind: PantermControlErrorKind, error: string): PantermControlFailure {
+	return { ok: false, kind, error };
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
 
 /** True when `channel` addresses a Windows named pipe (`\\.\pipe\...`). */
 export function isWindowsNamedPipeChannel(channel: string): boolean {
@@ -87,143 +99,129 @@ export function isPantermControlAvailable(env: NodeJS.ProcessEnv = process.env):
 	return typeof channel === "string" && channel.length > 0;
 }
 
-/**
- * Encode request fields into the NUL-terminated UTF-8 payload defined by `0010-control.patch`.
- * Embedded NUL bytes are stripped from each field before appending its terminator.
- */
-export function encodeControlFields(fields: ReadonlyArray<string>): Buffer {
-	const parts: Buffer[] = [];
-	let totalBytes = 0;
+function encodeFrame(fields: ReadonlyArray<string>, maxBytes: number): Buffer {
+	const parts: Buffer[] = [Buffer.alloc(4)];
+	let payloadBytes = 0;
 	for (const field of fields) {
-		const clean = field.includes("\0") ? field.replaceAll("\0", "") : field;
-		const encoded = Buffer.from(clean, "utf8");
-		totalBytes += encoded.byteLength + 1;
-		if (totalBytes > MAX_CONTROL_FRAME_BYTES) {
-			throw new RangeError(`PanTerm control frame exceeds ${MAX_CONTROL_FRAME_BYTES} bytes`);
+		const encoded = Buffer.from(field.replaceAll("\0", ""), "utf8");
+		payloadBytes += encoded.byteLength + 1;
+		if (payloadBytes > maxBytes) {
+			throw new RangeError(`PanTerm control frame exceeds ${maxBytes} bytes`);
 		}
-		parts.push(encoded, Buffer.from([0]));
+		parts.push(encoded, NUL_BYTE);
 	}
-	return Buffer.concat(parts, totalBytes);
-}
-
-/** Encode a complete length-prefixed PanTerm control frame (4-byte LE uint32 + NUL-terminated fields). */
-export function encodeControlFrame(fields: ReadonlyArray<string>): Buffer {
-	const payload = encodeControlFields(fields);
-	const frame = Buffer.allocUnsafe(4 + payload.byteLength);
-	frame.writeUInt32LE(payload.byteLength, 0);
-	payload.copy(frame, 4);
-	return frame;
+	(parts[0] as Buffer).writeUInt32LE(payloadBytes, 0);
+	return Buffer.concat(parts, 4 + payloadBytes);
 }
 
 /**
- * Decode a NUL-terminated UTF-8 payload into fields. Rejects empty, oversized, unterminated, or
- * invalid-UTF-8 payloads by returning `null`.
+ * A complete frame: a 4-byte little-endian length, then UTF-8 fields each ending in NUL. Embedded NULs are
+ * stripped; a payload over 1 MiB throws a RangeError.
  */
+export function encodeControlFrame(fields: ReadonlyArray<string>): Buffer {
+	return encodeFrame(fields, MAX_CONTROL_FRAME_BYTES);
+}
+
+/** The fields of a NUL-terminated UTF-8 payload, or null when it is empty, unterminated or not UTF-8. */
 export function decodeControlFields(payload: Uint8Array): string[] | null {
-	if (payload.byteLength === 0 || payload.byteLength > MAX_CONTROL_FRAME_BYTES) return null;
-	if (payload[payload.byteLength - 1] !== 0) return null;
+	if (payload.byteLength === 0 || payload[payload.byteLength - 1] !== 0) return null;
 	try {
-		const text = UTF8_DECODER.decode(payload.subarray(0, payload.byteLength - 1));
-		return text.split("\0");
+		return UTF8_DECODER.decode(payload.subarray(0, payload.byteLength - 1)).split("\0");
 	} catch {
 		return null;
 	}
 }
 
-/** Parse decoded reply fields into `{ ok: true, value }` or `{ ok: false, error }`. */
-export function parseControlReply(fields: ReadonlyArray<string> | null): PantermControlResult<string[]> {
-	if (fields === null || fields.length === 0) {
-		return { ok: false, error: "malformed PanTerm control reply" };
-	}
-	const [status, ...rest] = fields;
+/** Reply fields as a result: `ok` and its values, or PanTerm's `error` message (`outdated` for an unknown verb). */
+export function parseControlReply(fields: ReadonlyArray<string> | null): PantermControlResult<{ value: string[] }> {
+	const [status, ...rest] = fields ?? [];
 	if (status === "ok") return { ok: true, value: rest };
-	if (status === "error") {
-		const message = rest[0]?.trim();
-		return { ok: false, error: message && message.length > 0 ? message : "PanTerm control error" };
-	}
-	return { ok: false, error: "malformed PanTerm control reply" };
+	if (status !== "error") return failure("failed", "malformed PanTerm control reply");
+	const message = rest[0]?.trim() || "PanTerm control error";
+	return message.startsWith("unknown request") ? failure("outdated", OUTDATED) : failure("refused", message);
+}
+
+/** Feed stream chunks; calls `onFrame` with each complete frame's fields, `onError` once on a bad frame. */
+function frameReader(
+	maxBytes: number,
+	onFrame: (fields: string[]) => void,
+	onError: (message: string) => void,
+): (chunk: Buffer) => void {
+	let buffered: Buffer = Buffer.alloc(0);
+	let broken = false;
+	return (chunk) => {
+		if (broken) return;
+		buffered = buffered.byteLength === 0 ? chunk : Buffer.concat([buffered, chunk]);
+		while (buffered.byteLength >= 4) {
+			const length = buffered.readUInt32LE(0);
+			if (length === 0 || length > maxBytes) {
+				broken = true;
+				onError(`malformed PanTerm control frame length (${length})`);
+				return;
+			}
+			if (buffered.byteLength < 4 + length) return;
+			const decoded = decodeControlFields(buffered.subarray(4, 4 + length));
+			buffered = buffered.byteLength === 4 + length ? Buffer.alloc(0) : buffered.subarray(4 + length);
+			if (decoded === null) {
+				broken = true;
+				onError("malformed PanTerm control frame");
+				return;
+			}
+			onFrame(decoded);
+		}
+	};
 }
 
 function clampTimeoutMs(timeoutMs: number | undefined): number {
-	if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-		return DEFAULT_PANTERM_CONTROL_TIMEOUT_MS;
-	}
+	if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return DEFAULT_TIMEOUT_MS;
 	return Math.max(100, Math.floor(timeoutMs));
 }
 
-function sendOverUnixSocket(
-	socketPath: string,
-	fields: ReadonlyArray<string>,
-	timeoutMs: number,
-): Promise<PantermControlResult<string[]>> {
-	let frame: Buffer;
-	try {
-		frame = encodeControlFrame(fields);
-	} catch (error) {
-		return Promise.resolve({
-			ok: false,
-			error: error instanceof Error ? error.message : "PanTerm control request encoding failed",
-		});
-	}
+/** Answers a request's reply frames until `onEnd`; the transport ends it after one frame unless it streams. */
+interface ReplySink {
+	onFrame(fields: string[]): void;
+	onEnd(why: PantermControlFailure): void;
+}
 
-	return new Promise((resolve) => {
-		let settled = false;
-		const chunks: Buffer[] = [];
-		let receivedBytes = 0;
-		let expectedPayloadLength: number | null = null;
-		const socket = createConnection({ path: socketPath });
+/** A started request: `close` drops it without a reply. */
+interface OpenRequest {
+	close(): void;
+}
 
-		const finish = (result: PantermControlResult<string[]>): void => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			socket.removeAllListeners();
+function socketGone(error: NodeJS.ErrnoException): PantermControlFailure {
+	return error.code === "ENOENT" || error.code === "ECONNREFUSED"
+		? failure("not-running", CHANNEL_GONE)
+		: failure("failed", error.message || "PanTerm control socket error");
+}
+
+/** One connection to the socket or pipe carrying `frame`; every reply frame goes to `sink` until it closes. */
+function openSocketRequest(channel: string, frame: Buffer, sink: ReplySink, passive: boolean): OpenRequest {
+	let ended = false;
+	const socket = createConnection({ path: channel });
+	if (passive) socket.unref();
+	const end = (why: PantermControlFailure): void => {
+		if (ended) return;
+		ended = true;
+		socket.destroy();
+		sink.onEnd(why);
+	};
+	const read = frameReader(
+		MAX_CONTROL_FRAME_BYTES,
+		(fields) => {
+			if (!ended) sink.onFrame(fields);
+		},
+		(message) => end(failure("failed", message)),
+	);
+	socket.on("connect", () => socket.write(frame));
+	socket.on("data", read);
+	socket.on("error", (error: NodeJS.ErrnoException) => end(socketGone(error)));
+	socket.on("close", () => end(failure("failed", "PanTerm closed the control connection")));
+	return {
+		close: () => {
+			ended = true;
 			socket.destroy();
-			resolve(result);
-		};
-
-		const timer = setTimeout(() => {
-			finish({ ok: false, error: "PanTerm control request timed out" });
-		}, timeoutMs);
-		timer.unref?.();
-
-		socket.on("connect", () => {
-			if (!settled) socket.write(frame);
-		});
-
-		socket.on("data", (chunk: Buffer) => {
-			if (settled) return;
-			chunks.push(chunk);
-			receivedBytes += chunk.byteLength;
-			if (expectedPayloadLength === null && receivedBytes >= 4) {
-				const combinedHeader = chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks, receivedBytes);
-				const length = combinedHeader.readUInt32LE(0);
-				if (length === 0 || length > MAX_CONTROL_FRAME_BYTES) {
-					finish({ ok: false, error: `malformed PanTerm control frame length (${length})` });
-					return;
-				}
-				expectedPayloadLength = length;
-			}
-			if (expectedPayloadLength !== null && receivedBytes >= 4 + expectedPayloadLength) {
-				const combined = chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks, receivedBytes);
-				const payload = combined.subarray(4, 4 + expectedPayloadLength);
-				finish(parseControlReply(decodeControlFields(payload)));
-			}
-		});
-
-		socket.on("error", (error: NodeJS.ErrnoException) => {
-			const gone = error.code === "ENOENT" || error.code === "ECONNREFUSED";
-			finish({ ok: false, error: gone ? CHANNEL_GONE : error.message || "PanTerm control socket error" });
-		});
-
-		socket.on("end", () => {
-			finish({ ok: false, error: "PanTerm control connection closed before complete reply" });
-		});
-
-		socket.on("close", () => {
-			finish({ ok: false, error: "PanTerm control connection closed" });
-		});
-	});
+		},
+	};
 }
 
 function windowsPathToWslMount(windowsPath: string, mountRoot = "/mnt"): string | null {
@@ -233,95 +231,25 @@ function windowsPathToWslMount(windowsPath: string, mountRoot = "/mnt"): string 
 	return `${root}/${match[1].toLowerCase()}/${match[2].replaceAll("\\", "/")}`;
 }
 
-function ensureWslEnvVariable(existing: string | undefined, name: string): string {
-	const trimmed = existing?.trim() ?? "";
-	if (trimmed.length === 0) return name;
-	const entries = trimmed.split(":").filter((entry) => entry.length > 0);
-	const upper = name.toUpperCase();
-	let replaced = false;
-	const next = entries.map((entry) => {
-		const [key, flags = ""] = entry.split("/");
-		if (key?.toUpperCase() !== upper) return entry;
-		replaced = true;
-		// `/u` forwards only Win32 -> WSL; drop `u` (or replace with bare name) so WSL -> Win32 works too.
-		const filteredFlags = flags.replace(/u/giu, "");
-		return filteredFlags.length > 0 ? `${name}/${filteredFlags}` : name;
-	});
-	return replaced ? next.join(":") : `${trimmed}:${name}`;
-}
-
-const MINIMAL_PIPE_ENV_KEYS = ["PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC"] as const;
-
-function minimalPantermCliEnv(
-	env: NodeJS.ProcessEnv,
-	channel: string,
-	platform: NodeJS.Platform,
-): Record<string, string> {
-	const clean: Record<string, string> = {};
-	for (const key of MINIMAL_PIPE_ENV_KEYS) {
-		const value = env[key];
-		if (typeof value === "string" && value.length > 0) clean[key] = value;
-	}
-	clean[PANTERM_CONTROL_ENV] = channel;
-	if (platform !== "win32") {
-		clean.WSLENV = ensureWslEnvVariable(env.WSLENV, PANTERM_CONTROL_ENV);
-	}
-	return clean;
-}
-
 let cachedWslWindowsPanterm: string | null | undefined;
+
+function wslInteropEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+	const interop = env.WSL_INTEROP?.trim() || process.env.WSL_INTEROP?.trim();
+	return interop ? { WSL_INTEROP: interop } : {};
+}
 
 async function probeWslLocalAppData(env: NodeJS.ProcessEnv): Promise<string | null> {
 	const cmd = findExecutableOnPath("cmd.exe", { platform: "linux", env }) ?? "/mnt/c/Windows/System32/cmd.exe";
 	if (!statOrNull(cmd)?.isFile()) return null;
-	const cleanEnv: Record<string, string> = {};
-	for (const key of MINIMAL_PIPE_ENV_KEYS) {
-		const value = env[key];
-		if (typeof value === "string" && value.length > 0) cleanEnv[key] = value;
-	}
-	return await new Promise<string | null>((resolve) => {
-		let settled = false;
-		const finish = (value: string | null): void => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			resolve(value);
-		};
-		let out = "";
-		let child: ReturnType<typeof spawn>;
-		try {
-			child = spawn(cmd, ["/d", "/c", "echo", "%LOCALAPPDATA%"], {
-				stdio: ["ignore", "pipe", "ignore"],
-				shell: false,
-				windowsHide: true,
-				env: cleanEnv,
-			});
-		} catch {
-			finish(null);
-			return;
-		}
-		const timer = setTimeout(() => {
-			try {
-				child.kill("SIGKILL");
-			} catch {
-				// Best-effort timeout kill.
-			}
-			finish(null);
-		}, 2_000);
-		timer.unref?.();
-		child.stdout?.on("data", (chunk: Buffer) => {
-			if (out.length < 4096) out += chunk.toString("utf8");
-		});
-		child.on("error", () => finish(null));
-		child.on("close", (code) => {
-			if (code !== 0) {
-				finish(null);
-				return;
-			}
-			const trimmed = out.trim();
-			finish(trimmed.length > 0 && !trimmed.includes("%LOCALAPPDATA%") ? trimmed : null);
-		});
+	// Loaded here so safe-exec's sandbox planning stays out of the eager import graph of every PanTerm consumer.
+	const { runCommandVector } = await import("../../core/safe-exec.js");
+	const result = await runCommandVector(cmd, ["/d", "/c", "echo", "%LOCALAPPDATA%"], {
+		timeoutMs: 2_000,
+		maxOutputBytes: 4_096,
+		env: wslInteropEnv(env),
 	});
+	const value = result.exitCode === 0 ? result.stdout.trim() : "";
+	return value.length > 0 && !value.includes("%LOCALAPPDATA%") ? value : null;
 }
 
 function scanWslMountedPanterm(env: NodeJS.ProcessEnv): string | null {
@@ -463,7 +391,7 @@ async function resolveNamedPipeClientBinary(
 
 // EACCES from WSL is a panterm.exe left 0644 on a drvfs `metadata` mount, which doctor --fix and the installer
 // repair, or a drive mounted noexec, which only its mount options can change.
-function spawnError(error: unknown, binary: string, platform: NodeJS.Platform): string {
+function spawnFailure(error: unknown, binary: string, platform: NodeJS.Platform): PantermControlFailure {
 	if (platform !== "win32" && (error as NodeJS.ErrnoException | null)?.code === "EACCES") {
 		let mode = 0;
 		try {
@@ -472,186 +400,549 @@ function spawnError(error: unknown, binary: string, platform: NodeJS.Platform): 
 			// Unreadable: treat as missing exec bits, the repairable case.
 		}
 		return (mode & 0o111) === 0
-			? "panterm.exe is not executable from WSL; run pancode doctor --fix"
-			: `WSL refuses to run programs from the drive holding ${binary}; check its mount options for noexec`;
+			? failure("not-executable", "panterm.exe is not executable from WSL; run pancode doctor --fix")
+			: failure(
+					"noexec",
+					`WSL refuses to run programs from the drive holding ${binary}; check its mount options for noexec`,
+				);
 	}
-	return error instanceof Error ? error.message || "failed to launch panterm.exe --control" : String(error);
+	return failure("failed", errorText(error) || "failed to launch panterm.exe --control-relay");
 }
 
-async function sendOverPantermCli(
-	channel: string,
-	fields: ReadonlyArray<string>,
-	options: {
-		env: NodeJS.ProcessEnv;
-		platform: NodeJS.Platform;
-		timeoutMs: number;
-		binaryPath?: string;
-	},
-): Promise<PantermControlResult<string[]>> {
-	const binary = await resolveNamedPipeClientBinary(options.env, options.platform, options.binaryPath);
-	if (binary === null) {
-		return { ok: false, error: "panterm.exe not found for named-pipe control channel" };
+/** One `panterm.exe --control-relay` and its requests in flight, by sequence field. */
+interface Relay {
+	readonly child: ChildProcess;
+	readonly sinks: Map<string, ReplySink>;
+	nextSeq: number;
+	/** Requests awaiting a reply; while any are, the relay holds PanCode's event loop open. */
+	awaiting: number;
+	stderr: string;
+}
+
+const relays = new Map<string, Relay>();
+
+function holdWhileAwaiting(relay: Relay): void {
+	const held = relay.awaiting > 0;
+	for (const stream of [relay.child.stdin, relay.child.stdout, relay.child.stderr]) {
+		const handle = stream as unknown as { ref?: () => void; unref?: () => void } | null;
+		if (held) handle?.ref?.();
+		else handle?.unref?.();
 	}
-	const sanitizedFields = fields.map((field) => (field.includes("\0") ? field.replaceAll("\0", "") : field));
-	const cleanEnv = minimalPantermCliEnv(options.env, channel, options.platform);
-	return await new Promise<PantermControlResult<string[]>>((resolve) => {
-		let settled = false;
-		let timedOut = false;
-		let oversized = false;
-		const stdoutChunks: Buffer[] = [];
-		let stdoutBytes = 0;
-		const stderrChunks: Buffer[] = [];
-		let stderrBytes = 0;
-		const finish = (result: PantermControlResult<string[]>): void => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			resolve(result);
-		};
-		let child: ReturnType<typeof spawn>;
-		try {
-			child = spawn(binary, ["--control", ...sanitizedFields], {
-				stdio: ["ignore", "pipe", "pipe"],
-				shell: false,
-				windowsHide: true,
-				env: cleanEnv,
-			});
-		} catch (error) {
-			finish({ ok: false, error: spawnError(error, binary, options.platform) });
-			return;
-		}
-		const timer = setTimeout(() => {
-			timedOut = true;
-			try {
-				child.kill("SIGKILL");
-			} catch {
-				// Best-effort timeout kill.
-			}
-			finish({ ok: false, error: "PanTerm control request timed out" });
-		}, options.timeoutMs);
-		timer.unref?.();
-		child.stdout?.on("data", (chunk: Buffer) => {
-			if (oversized) return;
-			stdoutBytes += chunk.byteLength;
-			if (stdoutBytes > MAX_CONTROL_FRAME_BYTES) {
-				oversized = true;
-				try {
-					child.kill("SIGKILL");
-				} catch {
-					// Best-effort cap kill.
-				}
-				finish({ ok: false, error: "PanTerm control reply exceeded maximum frame size" });
-				return;
-			}
-			stdoutChunks.push(chunk);
+	if (held) relay.child.ref();
+	else relay.child.unref();
+}
+
+/** A channel the relay could not open: missing or refused means its PanTerm exited. */
+function unreachable(message: string | undefined): PantermControlFailure {
+	return /\(os error (?:2|61|111)\)/u.test(message ?? "")
+		? failure("not-running", CHANNEL_GONE)
+		: failure("failed", message?.trim() || "PanTerm control channel unreachable");
+}
+
+async function relayFor(
+	channel: string,
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+	binaryPath: string | undefined,
+): Promise<{ readonly ok: true; readonly key: string; readonly relay: Relay } | PantermControlFailure> {
+	const binary = await resolveNamedPipeClientBinary(env, platform, binaryPath);
+	if (binary === null) return failure("not-found", "panterm.exe not found for named-pipe control channel");
+	const key = `${binary}\0${channel}`;
+	const running = relays.get(key);
+	if (running !== undefined) return { ok: true, key, relay: running };
+	// Loaded here so safe-exec's sandbox planning stays out of the eager import graph of every PanTerm consumer.
+	const { buildSafeToolEnv } = await import("../../core/safe-exec.js");
+	const raced = relays.get(key);
+	if (raced !== undefined) return { ok: true, key, relay: raced };
+	let child: ChildProcess;
+	try {
+		child = spawn(binary, ["--control-relay"], {
+			stdio: "pipe",
+			shell: false,
+			windowsHide: true,
+			// The safe environment drops PANTERM_CONTROL so tool commands never reach this terminal; the relay is
+			// PanTerm's own client and needs exactly that, carried into Windows by WSLENV, plus WSL_INTEROP on WSL.
+			env: {
+				...buildSafeToolEnv({}, env),
+				...(platform !== "win32" ? wslInteropEnv(env) : {}),
+				[PANTERM_CONTROL_ENV]: channel,
+				WSLENV: PANTERM_CONTROL_ENV,
+			},
 		});
-		child.stderr?.on("data", (chunk: Buffer) => {
-			if (stderrBytes >= 4096) return;
-			const take = chunk.subarray(0, 4096 - stderrBytes);
-			stderrBytes += take.byteLength;
-			stderrChunks.push(take);
-		});
-		child.on("error", (error: Error) => {
-			finish({ ok: false, error: spawnError(error, binary, options.platform) });
-		});
-		child.on("close", (code) => {
-			if (timedOut || oversized) return;
-			if (stdoutBytes > 0) {
-				finish(parseControlReply(decodeControlFields(Buffer.concat(stdoutChunks, stdoutBytes))));
-				return;
-			}
-			const detail = Buffer.concat(stderrChunks, stderrBytes).toString("utf8").trim();
-			// Exit 2 is an unreachable channel (`0010-control.patch`); Windows error 2 means its pipe no longer exists.
-			if (code === 2 && detail.includes("(os error 2)")) {
-				finish({ ok: false, error: CHANNEL_GONE });
-				return;
-			}
-			finish({ ok: false, error: detail.length > 0 ? detail : "PanTerm control channel unreachable" });
-		});
+	} catch (error) {
+		return spawnFailure(error, binary, platform);
+	}
+	const relay: Relay = { child, sinks: new Map(), nextSeq: 1, awaiting: 0, stderr: "" };
+	relays.set(key, relay);
+	let dead = false;
+	const die = (why: PantermControlFailure): void => {
+		if (dead) return;
+		dead = true;
+		if (relays.get(key) === relay) relays.delete(key);
+		const sinks = [...relay.sinks.values()];
+		relay.sinks.clear();
+		for (const sink of sinks) sink.onEnd(why);
+		if (child.exitCode === null && child.signalCode === null) child.kill();
+	};
+	const read = frameReader(
+		MAX_RELAY_FRAME_BYTES,
+		([seq, ...reply]) => {
+			const sink = seq === undefined ? undefined : relay.sinks.get(seq);
+			if (sink === undefined) return;
+			if (reply[0] === "unreachable") sink.onEnd(unreachable(reply[1]));
+			else if (reply.length > 0) sink.onFrame(reply);
+			else sink.onEnd(failure("failed", "PanTerm closed the control connection"));
+		},
+		(message) => die(failure("failed", message)),
+	);
+	child.stdout?.on("data", read);
+	child.stderr?.on("data", (chunk: Buffer) => {
+		if (relay.stderr.length < 4096) relay.stderr += chunk.toString("utf8");
 	});
+	child.stdin?.on("error", () => {
+		// A relay that died reports through its exit.
+	});
+	child.on("error", (error) => die(spawnFailure(error, binary, platform)));
+	child.on("close", (code) => {
+		const text = relay.stderr.trim();
+		const why = /unexpected argument ['"]--control-relay['"]/u.test(text)
+			? failure("outdated", OUTDATED)
+			: failure("failed", text || `panterm.exe --control-relay exited with code ${code}`);
+		die(why);
+	});
+	holdWhileAwaiting(relay);
+	return { ok: true, key, relay };
+}
+
+function openRelayRequest(relay: Relay, fields: ReadonlyArray<string>, sink: ReplySink, passive: boolean): OpenRequest {
+	const seq = String(relay.nextSeq++);
+	let open = true;
+	const close = (): void => {
+		if (!open) return;
+		open = false;
+		relay.sinks.delete(seq);
+		if (!passive) {
+			relay.awaiting -= 1;
+			holdWhileAwaiting(relay);
+		}
+	};
+	let frame: Buffer;
+	try {
+		frame = encodeFrame([seq, ...fields], MAX_RELAY_FRAME_BYTES);
+	} catch (error) {
+		sink.onEnd(failure("failed", errorText(error)));
+		return { close: () => undefined };
+	}
+	relay.sinks.set(seq, {
+		onFrame: (reply) => sink.onFrame(reply),
+		onEnd: (why) => {
+			close();
+			sink.onEnd(why);
+		},
+	});
+	if (!passive) {
+		relay.awaiting += 1;
+		holdWhileAwaiting(relay);
+	}
+	relay.child.stdin?.write(frame);
+	return { close };
+}
+
+/** How requests reach the channel this process's PanTerm published. */
+interface Transport {
+	/** Event streams are shared per channel and relay binary. */
+	readonly key: string;
+	/** Direct sockets close when the last subscriber leaves; a relay keeps its one stream so pipes do not leak. */
+	readonly closeWhenIdle: boolean;
+	open(fields: ReadonlyArray<string>, sink: ReplySink, passive: boolean): OpenRequest;
+}
+
+async function connectTransport(
+	options: PantermControlOptions,
+): Promise<{ readonly ok: true; readonly transport: Transport } | PantermControlFailure> {
+	const env = options.env ?? process.env;
+	if (!isPantermControlAvailable(env)) return failure("unavailable", "PanTerm control channel is unavailable");
+	const channel = (env[PANTERM_CONTROL_ENV] ?? "").trim();
+	const platform = options.platform ?? process.platform;
+	if (isWindowsNamedPipeChannel(channel) && platform !== "win32") {
+		const relay = await relayFor(channel, env, platform, options.binaryPath);
+		if (!relay.ok) return relay;
+		return {
+			ok: true,
+			transport: {
+				key: relay.key,
+				closeWhenIdle: false,
+				open: (fields, sink, passive) => openRelayRequest(relay.relay, fields, sink, passive),
+			},
+		};
+	}
+	return {
+		ok: true,
+		transport: {
+			key: channel,
+			closeWhenIdle: true,
+			open: (fields, sink, passive) => {
+				let frame: Buffer;
+				try {
+					frame = encodeControlFrame(fields);
+				} catch (error) {
+					sink.onEnd(failure("failed", errorText(error)));
+					return { close: () => undefined };
+				}
+				return openSocketRequest(channel, frame, sink, passive);
+			},
+		},
+	};
 }
 
 /**
- * Send one raw control request over the active PanTerm channel. Never throws; returns
- * `{ ok: false, error }` when unavailable, malformed, timed out, or refused.
+ * Send one raw request and answer PanTerm's reply. Never throws; a failure says why: unavailable, gone, timed
+ * out, refused by PanTerm, or a relay that cannot run.
  */
 export async function sendPantermControl(
 	fields: ReadonlyArray<string>,
 	options: PantermControlOptions = {},
-): Promise<PantermControlResult<string[]>> {
+): Promise<PantermControlResult<{ value: string[] }>> {
 	try {
-		const env = options.env ?? process.env;
-		if (!isPantermControlAvailable(env)) {
-			return { ok: false, error: "PanTerm control channel is unavailable" };
-		}
-		const channel = (env[PANTERM_CONTROL_ENV] ?? "").trim();
+		const connected = await connectTransport(options);
+		if (!connected.ok) return connected;
 		const timeoutMs = clampTimeoutMs(options.timeoutMs);
-		const platform = options.platform ?? process.platform;
-		if (isWindowsNamedPipeChannel(channel)) {
-			return await sendOverPantermCli(channel, fields, {
-				env,
-				platform,
-				timeoutMs,
-				...(options.binaryPath !== undefined ? { binaryPath: options.binaryPath } : {}),
-			});
-		}
-		return await sendOverUnixSocket(channel, fields, timeoutMs);
+		return await new Promise((resolve) => {
+			let request: OpenRequest | undefined;
+			let settled = false;
+			const settle = (result: PantermControlResult<{ value: string[] }>): void => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				request?.close();
+				resolve(result);
+			};
+			const timer = setTimeout(() => settle(failure("timeout", "PanTerm control request timed out")), timeoutMs);
+			timer.unref();
+			request = connected.transport.open(
+				fields,
+				{ onFrame: (reply) => settle(parseControlReply(reply)), onEnd: settle },
+				false,
+			);
+			if (settled) request.close();
+		});
 	} catch (error) {
-		return { ok: false, error: error instanceof Error ? error.message : String(error) };
+		return failure("failed", errorText(error));
 	}
+}
+
+const INTEGER = /^-?\d+$/u;
+
+function isSurfaceKind(value: string | undefined): value is PantermSurfaceKind {
+	return value === "tab" || value === "pane";
+}
+
+function parseSurfaces(values: ReadonlyArray<string>): PantermSurface[] | null {
+	if (values.length % RECORD_FIELDS !== 0) return null;
+	const surfaces: PantermSurface[] = [];
+	for (let at = 0; at < values.length; at += RECORD_FIELDS) {
+		const [kind, id, tabId, focused, title, cwd, pid, exit, tag] = values.slice(at, at + RECORD_FIELDS);
+		if (!isSurfaceKind(kind) || !id || !tabId || (focused !== "0" && focused !== "1")) return null;
+		if (title === undefined || cwd === undefined || tag === undefined) return null;
+		if (pid === undefined || (pid !== "" && !/^\d+$/u.test(pid))) return null;
+		if (exit === undefined || (exit !== "" && !INTEGER.test(exit))) return null;
+		surfaces.push({
+			id,
+			kind,
+			tabId,
+			title,
+			cwd,
+			pid: pid === "" ? null : Number(pid),
+			focused: focused === "1",
+			...(exit !== "" ? { exited: { code: Number(exit) } } : {}),
+			...(tag !== "" ? { tag } : {}),
+		});
+	}
+	return surfaces;
+}
+
+/** 0010's `list`: id, selected and title per tab. */
+function isControlV1List(values: ReadonlyArray<string>): boolean {
+	if (values.length === 0 || values.length % 3 !== 0) return false;
+	for (let at = 0; at < values.length; at += 3) {
+		if (!/^\d+$/u.test(values[at] ?? "") || (values[at + 1] !== "0" && values[at + 1] !== "1")) return false;
+	}
+	return true;
+}
+
+function parseEvent(fields: ReadonlyArray<string>): PantermEvent | null {
+	const [type, ...rest] = fields;
+	if (type === "opened") {
+		const surface = parseSurfaces(rest)?.[0];
+		return surface !== undefined && rest.length === RECORD_FIELDS ? { type, surface } : null;
+	}
+	if (type === "exited") {
+		const [id, code] = rest;
+		return rest.length === 2 && id && INTEGER.test(code ?? "") ? { type, id, code: Number(code) } : null;
+	}
+	const [kind, id, value] = rest;
+	if (!isSurfaceKind(kind) || !id) return null;
+	if (type === "focus" && rest.length === 2) return { type, kind, id };
+	if (type === "closed" && rest.length === 3 && value) return { type, kind, id, tabId: value };
+	if (type === "title" && rest.length === 3 && value !== undefined) return { type, kind, id, title: value };
+	return null;
+}
+
+/** Every tab and pane, per window each tab then its panes in view order. */
+export async function listPantermSurfaces(
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ surfaces: PantermSurface[] }>> {
+	const reply = await sendPantermControl(["list"], options);
+	if (!reply.ok) return reply;
+	const surfaces = parseSurfaces(reply.value);
+	if (surfaces !== null) return { ok: true, surfaces };
+	return isControlV1List(reply.value)
+		? failure("outdated", OUTDATED)
+		: failure("failed", "malformed PanTerm control reply");
 }
 
 /** Every open PanTerm tab in tab order across windows, or why the channel could not list them. */
 export async function readPantermTabs(
 	options: PantermControlOptions = {},
-): Promise<PantermControlResult<PantermTabInfo[]>> {
-	const reply = await sendPantermControl(["list"], options);
+): Promise<PantermControlResult<{ value: PantermTabInfo[] }>> {
+	const reply = await listPantermSurfaces(options);
 	if (!reply.ok) return reply;
-	const { value } = reply;
-	const malformed = { ok: false, error: "malformed PanTerm control reply" } as const;
-	if (value.length % 3 !== 0) return malformed;
-	const tabs: PantermTabInfo[] = [];
-	for (let i = 0; i < value.length; i += 3) {
-		const id = value[i];
-		const selectedRaw = value[i + 1];
-		const title = value[i + 2];
-		if (id === undefined || id.length === 0 || title === undefined) return malformed;
-		if (selectedRaw !== "0" && selectedRaw !== "1") return malformed;
-		tabs.push({ id, selected: selectedRaw === "1", title });
-	}
-	return { ok: true, value: tabs };
+	const value = reply.surfaces
+		.filter((surface) => surface.kind === "tab")
+		.map((tab) => ({ id: tab.id, selected: tab.focused, title: tab.title }));
+	return { ok: true, value };
 }
 
-/** List every open PanTerm tab in tab order across windows, or `null` when unavailable or malformed. */
+/** Every open PanTerm tab in tab order across windows, or `null` when unavailable or malformed. */
 export async function listPantermTabs(options: PantermControlOptions = {}): Promise<PantermTabInfo[] | null> {
 	const reply = await readPantermTabs(options);
 	return reply.ok ? reply.value : null;
 }
 
-/** Open a new tab in the focused PanTerm window and return its tab id. */
-export async function openPantermTab(
-	input: OpenPantermTabInput,
-	options: PantermControlOptions = {},
-): Promise<{ readonly ok: true; readonly tabId: string } | { readonly ok: false; readonly error: string }> {
-	const fields: string[] = ["new", input.cwd ?? "", input.title ?? ""];
-	if (input.program !== undefined && input.program.length > 0) {
-		fields.push(input.program, ...(input.args ?? []));
-	}
-	const reply = await sendPantermControl(fields, options);
-	if (!reply.ok) return reply;
-	const tabId = reply.value[0]?.trim();
-	if (!tabId) return { ok: false, error: "PanTerm control reply omitted tab id" };
-	return { ok: true, tabId };
+function launchFields(input: { readonly program?: string; readonly args?: ReadonlyArray<string> }): string[] {
+	return input.program !== undefined && input.program.length > 0 ? [input.program, ...(input.args ?? [])] : [];
 }
 
-/** Select `tabId` and raise its PanTerm window. */
-export async function focusPantermTab(
-	tabId: string,
+/** Open a tab in the focused PanTerm window; answers the tab's id and its first pane's. */
+export async function openPantermTab(
+	input: PantermOpenTabRequest,
 	options: PantermControlOptions = {},
-): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-	const trimmed = tabId.trim();
-	if (trimmed.length === 0) return { ok: false, error: "tab id is required" };
-	const reply = await sendPantermControl(["focus", trimmed], options);
+): Promise<PantermControlResult<{ tabId: string; paneId: string }>> {
+	const reply = await sendPantermControl(
+		["open", input.cwd ?? "", input.title ?? "", input.tag ?? "", ...launchFields(input)],
+		options,
+	);
 	if (!reply.ok) return reply;
-	return { ok: true };
+	const [tabId, paneId] = reply.value;
+	if (!tabId || !paneId) return failure("failed", "PanTerm control reply omitted the tab id");
+	return { ok: true, tabId, paneId };
+}
+
+/** Split a pane (or a tab's active pane, or the focused pane) and answer the new pane's id. */
+export async function splitPantermPane(
+	input: PantermSplitRequest,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ paneId: string }>> {
+	const reply = await sendPantermControl(
+		[
+			"split",
+			input.target?.trim() ?? "",
+			input.direction,
+			input.ratio !== undefined ? String(input.ratio) : "",
+			input.cwd ?? "",
+			input.tag ?? "",
+			...launchFields(input),
+		],
+		options,
+	);
+	if (!reply.ok) return reply;
+	const [paneId] = reply.value;
+	return paneId ? { ok: true, paneId } : failure("failed", "PanTerm control reply omitted the pane id");
+}
+
+async function sendSurfaceRequest(
+	verb: string,
+	id: string,
+	rest: ReadonlyArray<string>,
+	options: PantermControlOptions,
+): Promise<PantermControlResult> {
+	const trimmed = id.trim();
+	if (trimmed.length === 0) return failure("failed", "a PanTerm tab or pane id is required");
+	const reply = await sendPantermControl([verb, trimmed, ...rest], options);
+	return reply.ok ? { ok: true } : reply;
+}
+
+/** Close a pane, or a tab with its panes; PanTerm refuses a window's last tab. */
+export function closePantermSurface(id: string, options: PantermControlOptions = {}): Promise<PantermControlResult> {
+	return sendSurfaceRequest("close", id, [], options);
+}
+
+/** Select a tab or pane and raise its PanTerm window, unless that window is hidden (tray or `--hidden`). */
+export function focusPantermTab(id: string, options: PantermControlOptions = {}): Promise<PantermControlResult> {
+	return sendSurfaceRequest("focus", id, [], options);
+}
+
+/** Name a tab; an empty title restores PanTerm's automatic one. */
+export function titlePantermTab(
+	tabId: string,
+	title: string,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	return sendSurfaceRequest("title", tabId, [title], options);
+}
+
+/** Set a pane's share of its split (PanTerm clamps to 0.1..0.9). */
+export function resizePantermPane(
+	paneId: string,
+	ratio: number,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	return sendSurfaceRequest("resize", paneId, [String(ratio)], options);
+}
+
+/** Type `text` into a pane (a tab: its active pane) as if typed; `\r` is Enter. */
+export function sendPantermText(
+	id: string,
+	text: string,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	return sendSurfaceRequest("send", id, [text], options);
+}
+
+interface EventSubscriber {
+	readonly onEvent: (event: PantermEvent) => void;
+	readonly onEnd: ((why: PantermControlFailure) => void) | undefined;
+	confirmed: boolean;
+}
+
+/** One `events` connection per channel, shared by every subscriber in this process. */
+interface EventStream {
+	readonly subscribers: Set<EventSubscriber>;
+	/** Null once PanTerm answered `ok`, else why the stream never opened. */
+	readonly opened: Promise<PantermControlFailure | null>;
+	readonly closeWhenIdle: boolean;
+	ended: boolean;
+	endReason: PantermControlFailure | null;
+	close(): void;
+}
+
+const eventStreams = new Map<string, EventStream>();
+
+function openEventStream(transport: Transport, timeoutMs: number): EventStream {
+	const subscribers = new Set<EventSubscriber>();
+	let announce: (why: PantermControlFailure | null) => void = () => undefined;
+	const opened = new Promise<PantermControlFailure | null>((resolve) => {
+		announce = resolve;
+	});
+	let streaming = false;
+	let request: OpenRequest | undefined;
+	const close = (): void => {
+		if (stream.ended) return;
+		stream.ended = true;
+		clearTimeout(timer);
+		request?.close();
+		if (eventStreams.get(transport.key) === stream) eventStreams.delete(transport.key);
+	};
+	const stream: EventStream = {
+		subscribers,
+		opened,
+		closeWhenIdle: transport.closeWhenIdle,
+		ended: false,
+		endReason: null,
+		close,
+	};
+	const end = (why: PantermControlFailure): void => {
+		if (stream.ended) return;
+		stream.endReason = why;
+		close();
+		if (!streaming) {
+			announce(why);
+			return;
+		}
+		const heard = [...subscribers];
+		subscribers.clear();
+		for (const subscriber of heard) {
+			if (subscriber.confirmed) subscriber.onEnd?.(why);
+		}
+	};
+	// Unlike the stream, this timer holds the event loop, so a caller awaiting the subscription gets its answer.
+	const timer = setTimeout(() => end(failure("timeout", "PanTerm did not open its event stream")), timeoutMs);
+	request = transport.open(
+		["events"],
+		{
+			onFrame: (fields) => {
+				if (stream.ended) return;
+				if (!streaming) {
+					clearTimeout(timer);
+					const reply = parseControlReply(fields);
+					if (!reply.ok) {
+						end(reply);
+						return;
+					}
+					streaming = true;
+					announce(null);
+					return;
+				}
+				const event = parseEvent(fields);
+				if (event === null) return;
+				for (const subscriber of [...subscribers]) {
+					try {
+						subscriber.onEvent(event);
+					} catch {
+						// One subscriber's failure must not end the stream for the others.
+					}
+				}
+			},
+			onEnd: end,
+		},
+		true,
+	);
+	if (stream.ended) request.close();
+	return stream;
+}
+
+/**
+ * Hear PanTerm's events (opened, closed, exited, focus, title) until `unsubscribe` or the stream ends, when
+ * `onEnd` says why (PanTerm exited, the relay died). Subscribe before listing, so the list misses no change.
+ * The stream never holds PanCode's event loop open.
+ */
+export async function subscribePantermEvents(
+	onEvent: (event: PantermEvent) => void,
+	options: PantermControlOptions & { readonly onEnd?: (why: PantermControlFailure) => void } = {},
+): Promise<PantermControlResult<{ unsubscribe: () => void }>> {
+	try {
+		const connected = await connectTransport(options);
+		if (!connected.ok) return connected;
+		const { transport } = connected;
+		let stream = eventStreams.get(transport.key);
+		if (stream === undefined || stream.ended) {
+			stream = openEventStream(transport, clampTimeoutMs(options.timeoutMs));
+			if (!stream.ended) eventStreams.set(transport.key, stream);
+		}
+		const subscriber: EventSubscriber = { onEvent, onEnd: options.onEnd, confirmed: false };
+		stream.subscribers.add(subscriber);
+		const refused = await stream.opened;
+		if (refused !== null) {
+			stream.subscribers.delete(subscriber);
+			return refused;
+		}
+		if (stream.ended) {
+			stream.subscribers.delete(subscriber);
+			return stream.endReason ?? failure("failed", "PanTerm closed the control connection");
+		}
+		subscriber.confirmed = true;
+		const joined = stream;
+		let active = true;
+		return {
+			ok: true,
+			unsubscribe: () => {
+				if (!active) return;
+				active = false;
+				joined.subscribers.delete(subscriber);
+				if (joined.closeWhenIdle && joined.subscribers.size === 0) joined.close();
+			},
+		};
+	} catch (error) {
+		return failure("failed", errorText(error));
+	}
 }
