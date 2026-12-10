@@ -291,6 +291,7 @@ export function createGatewayToolContext(deps: GatewayToolDeps): GatewayToolCont
 			return `gateway: no such capability "${name}"; admitted capabilities: ${[...allowed.entries].sort().join(", ") || "(none)"}. Use these exact names; gateway(op="find") lists their descriptions.`;
 		const registered = registry
 			.listAll()
+			.filter((spec) => spec.available?.() !== false)
 			.map((spec) => spec.name)
 			.sort();
 		const mcp = deps.mcp

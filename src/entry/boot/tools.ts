@@ -8,7 +8,7 @@ import type { LoadResult } from "../../core/domain-loader.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import type { CatalogRanker } from "../../core/precomputed-rank.js";
 import { protectedResidencyModels } from "../../core/residency-protection.js";
-import { mainRoute, routeOf } from "../../core/route-layers.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { sandboxAvailability, sandboxUsable } from "../../core/sandbox/availability.js";
 import { mainSandboxEnvPolicy } from "../../core/sandbox/env-scrub.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
@@ -191,7 +191,6 @@ export function registerBootTools(input: BootToolsInput) {
 		providers,
 		reportSession,
 		resolveAdmissionAutonomy,
-		resolvedSettings,
 		resolveEffectiveAutonomy,
 		restoreResumedRoute,
 		result,
@@ -331,19 +330,14 @@ export function registerBootTools(input: BootToolsInput) {
 		jobTool: jobHost.tool,
 		jobs: jobHost.operations,
 		flow: flowPort,
-		// Register the vision tool when `vision` is routed or declared in any route set.
-		...(routeOf(resolvedSettings, "vision").status === "routed" ||
-		Object.values(resolvedSettings.routeSets).some((set) => set.vision !== undefined)
-			? {
-					visionSidecar,
-					getRecentVisionImages: () => {
-						const meta = session?.current();
-						if (!session || !meta) return [];
-						const leaf = session?.leafId(meta.id) ?? undefined;
-						return latestUserImages(session.readEntries(), leaf);
-					},
-				}
-			: {}),
+		// Register unconditionally so a later `routes.vision` change reaches the tool; visibility follows `sidecar.configured()`.
+		visionSidecar,
+		getRecentVisionImages: () => {
+			const meta = session?.current();
+			if (!session || !meta) return [];
+			const leaf = session?.leafId(meta.id) ?? undefined;
+			return latestUserImages(session.readEntries(), leaf);
+		},
 		// Discovery shares the pre-turn gate; optional calibrated rankings arrive from its nonblocking cache.
 		rankSkills: catalogRanker("skills"),
 		rankCapabilities: catalogRanker("capabilities"),
