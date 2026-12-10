@@ -2,14 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { performance } from "node:perf_hooks";
 import type { MemoryDeliveryMode, MemoryLessonsMode } from "../../core/defaults.js";
 import { unboundTelemetrySession } from "../../core/telemetry/producer.js";
-import { memoryRouteJson } from "../../lib/secrets/memory-route.js";
 import type { FoldPlannerView } from "../context/fold/pressure.js";
-import { foldProjection } from "../context/fold/pressure.js";
 import type { CommandSegment } from "./command-evidence.js";
-import type { MemoryCommitScope, SuccessfulMemoryContextCommit } from "./commit-state.js";
+import type { MemoryCommitScope } from "./commit-state.js";
 import type { RetentionStatus } from "./completion-retention.js";
 import {
 	EMPTY_RETENTION,
@@ -25,13 +22,10 @@ import type {
 	MemoryContract,
 	MemoryObservationCommands,
 	MemoryOfferInput,
-	MemoryOfferOutcome,
 	MemoryOfferUse,
 	MemoryPromptSelection,
 	ObservationSource,
-	ObservationSourceUnit,
 	ObservationStatus,
-	SessionObservation,
 } from "./contract.js";
 import { type DistillCluster, declinedDistillSources, distillCluster, nextDistillCluster } from "./distill.js";
 import type { MemoryGuardian, MemoryGuardianDeps } from "./guardian.js";
@@ -49,36 +43,15 @@ import { createKeptLessonSource, type KeptLesson, MemoryDeliveryGate, projectKep
 import { fileFixNote, type MemoryNoteArgs, type MemoryNoteWritten, writeAgentNote } from "./notes.js";
 import type { MemoryObservationEvent } from "./observation-events.js";
 import { observationEvent, observationTracing, traceObservation } from "./observation-events.js";
-import {
-	loadObservations,
-	persistObservation,
-	pruneConsumedObservations,
-	retireObservations,
-} from "./observation-store.js";
-import {
-	buildObservationOffer,
-	compatibleObservation,
-	OBSERVATION_MAX_BATCHES,
-	OBSERVATION_PROMPT,
-	observationBudgets,
-	observationDigest,
-	observationTokens,
-	prepareObservation,
-	reflectionRequest,
-	sourceCoverageDigest,
-} from "./observations.js";
+import { buildObservationOffer, ObservationIndex, recallObservationEvidence } from "./observation-evidence.js";
+import { observationDigest } from "./observations.js";
 import { canonicalMemoryRepositoryIdentity } from "./operations.js";
 import { memorySelectionFacts } from "./prompt-cache.js";
 import { memorySectionBlocks } from "./prompt-section.js";
 import { readDemotedMemoryIds } from "./recall-use.js";
 import { memoryStorePath, readMemoryStoreSnapshot } from "./store.js";
 import { TaskMemoryBank } from "./task-bank.js";
-import type { TaskMemoryModelClient, TaskMemoryStepUsage } from "./task-memory-policy.js";
-import {
-	TaskMemoryBudgetSkipError,
-	TaskMemoryEndpointBusyError,
-	TaskMemoryEndpointPreemptedError,
-} from "./task-memory-policy.js";
+import type { TaskMemoryModelClient } from "./task-memory-policy.js";
 import type { MemoryRecord, MemoryRepositoryIdentity } from "./types.js";
 
 interface MemoryRuntimeInfrastructure {
@@ -106,21 +79,11 @@ interface MemoryRuntimeInfrastructure {
 	};
 	/** Session owns active ancestry, original bytes and checkpoint lineage. */
 	source(): ObservationSource | null;
-	usableHistoryTokens(): number;
-	/**
-	 * The fold planner the chat loop publishes and the compaction settings,
-	 * read lazily; memory projects the next automatic fold from them
-	 * (`foldProjection`). Preparation runs only for a fold that sends history to
-	 * a portable summary request, and only once pressure is within
-	 * `OBSERVATION_FOLD_MARGIN` of the trigger; most sessions end before it. A
-	 * projection the live budget cannot make defers new preparation; leaving
-	 * the port unwired removes the gate.
-	 */
+	usableHistoryTokens?(): number;
 	foldPlanner?(): {
 		live: FoldPlannerView;
 		compaction: { readonly provider?: string | undefined; readonly slotted?: boolean };
 	};
-	/** Preparation can use its own route before an actor exists; offers still require the actual compactor's fit. */
 	observerHistoryTokens?(): number;
 	client: {
 		getModelClient(): TaskMemoryModelClient | null;
@@ -141,7 +104,7 @@ interface MemoryRuntimeInfrastructure {
 /** Composition supplies scheduling infrastructure; memory supplies its own lesson queries and filing. */
 type MemoryGuardianInfrastructure = Omit<
 	MemoryGuardianDeps,
-	"observations" | "getKeptLessons" | "onHistoryLessons" | "historyMining"
+	"maintenance" | "upkeep" | "getKeptLessons" | "onHistoryLessons" | "historyMining"
 > &
 	Partial<Pick<MemoryGuardianDeps, "getKeptLessons" | "onHistoryLessons">>;
 
@@ -180,27 +143,6 @@ const DISTILL_CALLS_PER_IDLE = 3;
  * not a measured optimum.
  */
 const BANK_FOLD_MARGIN = 0.25;
-/** Artifact slots only consolidation may use, so a full journal can still be reflected. */
-const OBSERVATION_RESERVED_ARTIFACTS = 4;
-/** Prepared-observation wrapper and the smallest useful note set, in estimated tokens. */
-const OBSERVATION_WRAPPER_TOKENS = 48;
-const OBSERVATION_MIN_NOTE_TOKENS = 64;
-/**
- * No preparation until pressure is within this share of the automatic fold's
- * trigger: a session that never nears a fold never pays for notes it cannot
- * use. A share of the trigger, not of the window: a 1M route's trigger caps at
- * 0.40 of its window, where a window share started observing 150K tokens early
- * (C-5). Uncalibrated: calibrating it needs held-out sessions that do and do
- * not fold naturally, scored for false preparations and missed folds.
- */
-const OBSERVATION_FOLD_MARGIN = 0.15;
-/**
- * Smallest source group worth a model call. The observer's fixed cost (its
- * prompt and a full note set) is paid per call, so a group may span user
- * turns until it reaches this size; above it, groups end at a user turn so a
- * cut at a turn boundary keeps whole batches usable.
- */
-const OBSERVATION_MIN_GROUP_TOKENS = 1024;
 const RETENTION_SKIP_REASONS: ReadonlySet<string> = new Set([
 	"cost_ceiling",
 	"quota_unknown",
@@ -245,24 +187,15 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	#registration: MemoryInterventionRegistration | null = null;
 	#guardian: MemoryGuardian | null = null;
 	#infrastructure: MemoryRuntimeInfrastructure | null = null;
-	#batches: SessionObservation[] = [];
-	#loadedScope: string | null = null;
-	#consumed = new Map<string, string>();
+	#consumed = new Set<string>();
 	#commits = new Map<string, string>();
-	#attempts = new Map<string, number>();
 	#controller: AbortController | null = null;
-	#issued = new Map<string, MemoryConsumptionReceipt>();
+	#issued = new Map<string, { digest: string; use?: MemoryOfferUse }>();
+	readonly #evidence = new ObservationIndex();
+	#lastUse: MemoryOfferUse | null = null;
 	#lastCommit: string | null = null;
 	#lastReceipt: string | null = null;
 	#lastReason: string | null = null;
-	#lastSkipReason: string | null = null;
-	#usage: TaskMemoryStepUsage | null = null;
-	#durationMs: number | null = null;
-	#reflection = false;
-	/** Offer declines of the fold in progress, keyed by the checkpoint it reads; it settles at its commit. */
-	#fold: { key: string; declines: Set<string> } | null = null;
-	/** Committed folds in a row that declined the offer for no gain; two stop preparation for the session. */
-	#declinedFolds = 0;
 	#disposed = false;
 	#enabled = false;
 	#retention: RetentionStatus = EMPTY_RETENTION;
@@ -403,14 +336,6 @@ export class MemoryRuntime implements MemoryObservationCommands {
 
 	#cwd(infra = this.#infrastructure): string {
 		return infra?.cwd?.() ?? process.cwd();
-	}
-
-	#observeLive(): boolean {
-		return (
-			this.#enabled &&
-			this.#infrastructure?.settings().surfaces.observe === "on" &&
-			!!this.#infrastructure?.settings().enabled
-		);
 	}
 
 	/**
@@ -644,7 +569,6 @@ export class MemoryRuntime implements MemoryObservationCommands {
 				if (verdict !== "accepted" && verdict !== "duplicate") return;
 				if (input.memoryReceipt) this.consume(input.commitId, input.memoryReceipt);
 				if (verdict === "duplicate") return verdict;
-				if (input.kind === "summary") this.#foldCommitted(input.outcome, input.memoryReceipt !== undefined);
 				this.#invalidate("checkpoint-changed");
 				return verdict;
 			},
@@ -682,7 +606,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			// Read on every step: a settings change wakes the guardian, which then mines or parks.
 			historyMining: () => this.#infrastructure?.settings().surfaces.history === "on",
 			...deps,
-			observations: this,
+			maintenance: this,
 			upkeep: this.#upkeep,
 		});
 		return this.#guardian;
@@ -707,14 +631,14 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		this.#guardian?.reset();
 	}
 
-	/**
-	 * Settings changed or a new turn applied them. Disabling memory or its
-	 * observations revokes every issued offer now, rather than whenever the next
-	 * preparation step happens to look, so a quick disable and re-enable cannot
-	 * leave an old offer valid.
-	 */
+	/** Disabling and re-enabling between reads must never revive an issued offer. */
 	settingsChanged(): void {
-		this.#source();
+		const settings = this.#infrastructure?.settings();
+		const enabled = !this.#disposed && settings?.enabled === true && settings.surfaces.observe === "on";
+		if (!enabled && this.#enabled) {
+			this.#revokeEvidence("disabled");
+		}
+		this.#enabled = enabled;
 	}
 	dispose(): void {
 		if (this.#disposed) return;
@@ -732,9 +656,16 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			this.#controller?.abort();
 			this.#controller = null;
 		}
+		this.#revokeEvidence(reason);
+	}
+
+	#revokeEvidence(reason: string): void {
+		if (this.#issued.size) {
+			this.#lastReason = reason;
+			this.#event("invalidated", { reason });
+		}
 		this.#issued.clear();
-		this.#lastReason = reason;
-		this.#event("invalidated", { reason });
+		this.#evidence.clear();
 	}
 	#resetObservations(): void {
 		const last = this.#lastRetention;
@@ -746,200 +677,27 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		}
 		this.#lastRetention = null;
 		this.#invalidate("navigation");
-		this.#batches = [];
-		this.#loadedScope = null;
 		this.#consumed.clear();
 		this.#commits.clear();
-		this.#attempts.clear();
-		this.#fold = null;
-		this.#declinedFolds = 0;
+		this.#lastUse = null;
 		this.#lastCommit = null;
 		this.#lastReceipt = null;
-		this.#lastSkipReason = null;
+		this.#lastReason = null;
 		this.#retention = EMPTY_RETENTION;
 		this.#promptSelection = null;
 		this.#submittedSection = null;
 		this.#turnRecalled.clear();
 	}
 
-	#source(): ObservationSource | null {
-		const infra = this.#infrastructure;
-		const enabled = !!infra && infra.settings().enabled && infra.settings().surfaces.observe === "on";
-		if (this.#enabled && !enabled) this.#invalidate("disabled");
-		// Declines recorded while observing settle nothing once observation is off.
-		if (!enabled) {
-			this.#fold = null;
-			this.#lastSkipReason = null;
-		}
-		this.#enabled = enabled;
-		if (!infra || !enabled || this.#disposed) return null;
-		const source = infra.source();
-		if (!source) return null;
-		const key = observationDigest([source.sessionId, source.branchAnchorTurnId, source.checkpoint]);
-		if (this.#loadedScope !== key) {
-			this.#batches = loadObservations(infra.stateDir(), source.sessionId).filter((batch) =>
-				compatibleObservation(batch, source),
-			);
-			this.#loadedScope = key;
-		}
-		return source;
-	}
-
-	/** Current representations: a valid reflection hides the batches it consolidated. */
-	#ready(source: ObservationSource): SessionObservation[] {
-		const ready = this.#offerable(source);
-		const replaced = new Set(ready.flatMap((batch) => batch.inputs.map((input) => input.id)));
-		return ready.filter((batch) => !replaced.has(batch.id));
-	}
-
 	/**
-	 * Everything a compaction offer may choose from. A reflection's inputs stay
-	 * available so a cut that splits the reflected run can still use the
-	 * originals inside it; the offer never takes both for the same units.
-	 */
-	#offerable(source: ObservationSource): SessionObservation[] {
-		return this.#batches.filter((batch) => !this.#consumed.has(batch.id) && compatibleObservation(batch, source));
-	}
-
-	/**
-	 * Free artifact slots before deciding work: artifacts no offer on this
-	 * lineage can use, then, under pressure, batches a valid reflection already
-	 * replaces. Only optimization artifacts are removed; raw history and
-	 * committed checkpoints are untouched.
-	 */
-	#makeArtifactRoom(source: ObservationSource, stateDir: string): void {
-		if (this.#batches.length < OBSERVATION_MAX_BATCHES - OBSERVATION_RESERVED_ARTIFACTS) return;
-		const retired = new Map<string, string>();
-		for (const batch of this.#batches)
-			if (!this.#consumed.has(batch.id) && !compatibleObservation(batch, source)) retired.set(batch.id, batch.digest);
-		const live = this.#offerable(source);
-		for (const reflection of live)
-			for (const input of reflection.inputs)
-				if (live.some((batch) => batch.id === input.id && batch.digest === input.digest))
-					retired.set(input.id, input.digest);
-		if (retired.size === 0) return;
-		this.#batches = this.#batches.filter((batch) => retired.get(batch.id) !== batch.digest);
-		retireObservations(stateDir, source.sessionId, retired);
-		this.#event("artifacts-retired", { count: retired.size, reason: "capacity" });
-	}
-
-	#noteSkip(reason: string): void {
-		this.#lastReason = reason;
-		if (this.#lastSkipReason === reason) return;
-		this.#lastSkipReason = reason;
-		this.#event("preparation-skipped", { reason });
-	}
-
-	#work() {
-		const source = this.#source();
-		const infra = this.#infrastructure;
-		if (!source || !infra) return null;
-		const budgets = observationBudgets(this.#historyBudget().tokens);
-		if (budgets.source < 512) {
-			this.#noteSkip("insufficient-budget");
-			return null;
-		}
-		// Two folds in a row that declined the offer for no gain end preparation for the session.
-		if (this.#declinedFolds >= 2) {
-			this.#noteSkip("folds-declined");
-			return null;
-		}
-		// Null from a wired port means the live budget view is unavailable (before
-		// the first measured turn, or only a persisted one), and an unknown budget
-		// defers new preparation (SPEC R13): the observer's own capacity says
-		// nothing about how near the main route's compaction is. Reflection over
-		// batches already prepared still runs. An unwired port is a bare runtime
-		// with no live budget to consult, which prepares ungated.
-		const planner = infra.foldPlanner?.();
-		const projection = planner === undefined ? undefined : foldProjection(planner.live, planner.compaction);
-		if (projection !== undefined && projection !== null) {
-			// A fold in the live prefix, a native one, or none declines every offer: no call can pay off.
-			if (projection.path !== "portable") {
-				this.#noteSkip(`fold-${projection.path}`);
-				return null;
-			}
-			if (projection.pressure < projection.trigger * (1 - OBSERVATION_FOLD_MARGIN)) {
-				this.#noteSkip("below-margin");
-				return null;
-			}
-		}
-		this.#makeArtifactRoom(source, infra.stateDir());
-		const ready = this.#ready(source);
-		// New preparation stops short of the cap; the reserved slots are for consolidation.
-		const hasRoom = this.#batches.length < OBSERVATION_MAX_BATCHES - OBSERVATION_RESERVED_ARTIFACTS;
-		let noGain = false;
-		if (hasRoom && projection !== null) {
-			const covered = new Set(ready.flatMap((batch) => batch.coverage.flatMap((unit) => unit.refs)));
-			// Half the source budget, between 256 and the ceiling: a small window
-			// still prepares its tool units, a large one no longer pays per turn.
-			const minimum = Math.min(OBSERVATION_MIN_GROUP_TOKENS, Math.max(256, Math.floor(budgets.source / 2)));
-			// A group that cannot gain or already used its attempts is passed over,
-			// so it never starves the groups after it. A group still under the
-			// minimum waits for more source rather than paying a call for little.
-			for (let index = 0; index < source.units.length; ) {
-				const group = observationGroup(source.units, index, covered, budgets.source, minimum);
-				index = group.next;
-				if (group.units.length === 0) continue;
-				if (group.tokens < minimum) continue;
-				if (!plausibleObservationGain(group.units)) {
-					noGain = true;
-					continue;
-				}
-				// The observer's input alone: a turn appended after the group leaves
-				// it unchanged, so it must not renew the group's two attempts.
-				const revision = observationDigest([
-					source.sessionId,
-					source.branchAnchorTurnId,
-					source.checkpoint,
-					sourceCoverageDigest(group.units),
-					infra.settings(),
-				]);
-				if ((this.#attempts.get(revision) ?? 0) >= 2) continue;
-				return { source, units: group.units, revision, inputs: [] as SessionObservation[] };
-			}
-		}
-		// A captured reflection is prepared through this same one-in-flight lane,
-		// over one run of batches whose coverage is contiguous in the source. It is
-		// never refused for capacity: writing it frees the inputs it replaces, so
-		// a full journal can still consolidate.
-		const tokens = ready.reduce((n, batch) => n + observationTokens(batch.rendered), 0);
-		if (ready.length >= 2 && tokens > budgets.journal) {
-			for (const inputs of contiguousRuns(source, ready)) {
-				const reflectionRevision = observationDigest(inputs.map((batch) => [batch.id, batch.digest]));
-				if ((this.#attempts.get(reflectionRevision) ?? 0) < 2)
-					return { source, units: inputs.flatMap((batch) => batch.coverage), revision: reflectionRevision, inputs };
-			}
-		}
-		if (projection === null) this.#noteSkip("pressure-unknown");
-		else if (!hasRoom) this.#noteSkip("artifact-limit");
-		else if (noGain) this.#noteSkip("no-plausible-gain");
-		return null;
-	}
-	#historyBudget(): { tokens: number; basis: "main" | "memory" | "unknown" } {
-		const main = this.#infrastructure?.usableHistoryTokens() ?? 0;
-		if (main > 0) return { tokens: main, basis: "main" };
-		const memory = this.#infrastructure?.observerHistoryTokens?.() ?? 0;
-		return { tokens: memory, basis: memory > 0 ? "memory" : "unknown" };
-	}
-
-	/**
-	 * Observation and history-replay work for the guardian's next step; none beside a streaming turn. The lesson step
-	 * and store upkeep are the `upkeep` port's.
+	 * History-replay work for the guardian's next step; none beside a streaming turn. The lesson step and store upkeep
+	 * are the `upkeep` port's.
 	 */
 	pendingWork(foreground = false): boolean {
 		if (foreground || this.#yieldsToBoundaryStep()) return false;
-		return this.#controller !== null || this.#work() !== null || this.#historyReplayPending();
+		return this.#controller !== null || this.#historyReplayPending();
 	}
 
-	/**
-	 * Between turns this lane waits while the intervention owes a boundary step
-	 * (SPEC R05). Both serve the current session, but the owed step reviews a
-	 * turn that already ended and is one call, while preparation is a run of
-	 * calls for a compaction that may never come. Live, a turn-end lesson pass
-	 * that yielded at the turn's own endpoint release waited behind up to eight
-	 * batches (36 s); the guardian now runs it first and this lane resumes after.
-	 * A job already in flight is never preempted, so the wait is at most one batch.
-	 */
 	#yieldsToBoundaryStep(): boolean {
 		return this.#controller === null && (this.#registration?.owesBoundaryStep() ?? false);
 	}
@@ -947,189 +705,15 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	async runIdleStep(foreground = false): Promise<MemoryStepLaunchOutcome> {
 		if (this.#controller) return "none";
 		if (!foreground && this.#yieldsToBoundaryStep()) return "none";
-		const work = foreground ? null : this.#work();
-		const infra = this.#infrastructure;
-		const authority = this.#registration?.captureMemoryAuthority();
-		if (!work || !infra || !authority) {
-			// Saved history candidates are filed before any new model work: no call, bounded files per step.
-			if (!foreground && this.#historyReplayPending()) {
-				const filed = await this.#feedback.replayHistory();
-				const remaining = this.#feedback.hasPendingHistory();
-				if (!remaining) this.#historyReplayDue = false;
-				// Files that failed again wait for the next process rather than looping on a broken store.
-				return filed > 0 || !remaining ? "ran" : "skipped";
-			}
-			return "none";
+		// Saved history candidates are filed before any new model work: no call, bounded files per step.
+		if (!foreground && this.#historyReplayPending()) {
+			const filed = await this.#feedback.replayHistory();
+			const remaining = this.#feedback.hasPendingHistory();
+			if (!remaining) this.#historyReplayDue = false;
+			// Files that failed again wait for the next process rather than looping on a broken store.
+			return filed > 0 || !remaining ? "ran" : "skipped";
 		}
-		let client: TaskMemoryModelClient | null;
-		try {
-			client = infra.client.getModelClient();
-		} catch {
-			this.#noteSkip("no-client");
-			return "unavailable";
-		}
-		if (!client) {
-			this.#noteSkip("no-client");
-			return "unavailable";
-		}
-		if (infra.client.backgroundEndpointBusy()) {
-			this.#noteSkip("endpoint-busy");
-			return "yielded";
-		}
-		const settings = infra.settings();
-		const maxTokens = Math.min(settings.maxOutputTokens, infra.client.getModelMaxTokens(settings.maxOutputTokens));
-		if (maxTokens < 256) {
-			this.#noteSkip("output-budget");
-			return "skipped";
-		}
-		const { systemPrompt, userPrompt } = work.inputs.length
-			? reflectionRequest(work.inputs, work.units)
-			: {
-					systemPrompt: OBSERVATION_PROMPT,
-					userPrompt: memoryRouteJson({
-						source: work.units.map((unit) => JSON.parse(unit.text)),
-						successfulResultRefs: work.units.flatMap((unit) => unit.successfulResultRefs),
-					}),
-				};
-		const controller = new AbortController();
-		this.#controller = controller;
-		this.#reflection = work.inputs.length > 0;
-		const guard = this.#registration?.isContentCurrent() ?? (() => false);
-		const isCurrent = () =>
-			this.#controller === controller && !controller.signal.aborted && guard() && this.#observeLive();
-		let usage: TaskMemoryStepUsage | null = null;
-		const recordUsage = (next: TaskMemoryStepUsage) => {
-			usage = next;
-		};
-		const started = performance.now();
-		const timeout = setTimeout(
-			() => controller.abort(new Error("observation deadline")),
-			settings.timeoutMs + (client.loadAllowanceMs?.() ?? 0),
-		);
-		if (this.#attempts.size >= 128) this.#attempts.delete(this.#attempts.keys().next().value ?? "");
-		this.#attempts.set(work.revision, (this.#attempts.get(work.revision) ?? 0) + 1);
-		try {
-			if (observationTracing())
-				traceObservation(this.#reflection ? "reflection-input" : "observation-input", {
-					source: work.source,
-					authority,
-					revision: work.revision,
-					systemPrompt,
-					userPrompt,
-					maxTokens,
-					route: client.route ?? null,
-				});
-			// Race an abort-ignoring client; late usage still belongs to its captured launch.
-			const completion = client.complete({
-				purpose: work.inputs.length ? "memory.reflect" : "memory.observe",
-				systemPrompt,
-				userPrompt,
-				maxTokens,
-				signal: controller.signal,
-				onUsage: recordUsage,
-			});
-			// The race below abandons a late completion; its rejection is the step's own and already handled there.
-			void completion.catch(() => {});
-			const aborted = new Promise<never>((_, reject) =>
-				controller.signal.addEventListener(
-					"abort",
-					() => reject(controller.signal.reason ?? new Error("observation cancelled")),
-					{ once: true },
-				),
-			);
-			const response = await Promise.race([completion, aborted]);
-			usage = response.usage ?? usage;
-			if (observationTracing())
-				traceObservation(work.inputs.length ? "reflection-output" : "observation-output", { response: response.text });
-			if (!isCurrent()) {
-				if (this.#controller === controller) this.#lastReason = "stale-result";
-				return "none";
-			}
-			const current = infra.source();
-			const batch = prepareObservation({
-				response: response.text,
-				source: work.source,
-				units: work.units,
-				authority: authority.stamp,
-				revision: work.revision,
-				priorObservationRevision: this.#ready(work.source).at(-1)?.digest ?? null,
-				route: client.route ?? null,
-				usage,
-				...(work.inputs.length ? { inputs: work.inputs } : {}),
-				onRejectedNotes: (rejected, offered) => {
-					this.#event("notes-rejected", { revision: work.revision, rejected, offered });
-					if (observationTracing()) traceObservation("notes-rejected", { revision: work.revision, rejected, offered });
-				},
-			});
-			const staleInputs = (source: ObservationSource): boolean => {
-				if (work.inputs.length === 0) return false;
-				const ready = this.#ready(source);
-				return work.inputs.some((input) => !ready.some((item) => item.id === input.id && item.digest === input.digest));
-			};
-			if (!current || !compatibleObservation(batch, current) || staleInputs(current)) {
-				this.#lastReason = "stale-result";
-				this.#event("invalidated", { reason: "stale-result", batchId: batch.id });
-				return "none";
-			}
-			if (!persistObservation(infra.stateDir(), batch)) {
-				this.#lastReason = "artifact-unavailable";
-				return "none";
-			}
-			this.#batches.push(batch);
-			this.#lastReason = null;
-			this.#lastSkipReason = null;
-			this.#event(work.inputs.length ? "reflection-ready" : "batch-ready", {
-				batchId: batch.id,
-				digest: batch.digest,
-				sourceDigest: batch.sourceDigest,
-				sourceTokens: batch.sourceTokens,
-				noteTokens: observationTokens(batch.rendered),
-				inputs: batch.inputs,
-			});
-			if (observationTracing()) traceObservation("prepared", { batch });
-			return "ran";
-		} catch (error) {
-			if (error instanceof TaskMemoryEndpointBusyError || error instanceof TaskMemoryEndpointPreemptedError) {
-				this.#attempts.set(work.revision, Math.max(0, (this.#attempts.get(work.revision) ?? 1) - 1));
-				// Preemption aborts a call already in flight; only a pre-call busy refusal is a no-work skip.
-				if (error instanceof TaskMemoryEndpointBusyError && isCurrent()) this.#noteSkip("endpoint-busy");
-				else this.#lastReason = "endpoint-busy";
-				return "yielded";
-			}
-			if (error instanceof TaskMemoryBudgetSkipError) {
-				this.#attempts.set(work.revision, Math.max(0, (this.#attempts.get(work.revision) ?? 1) - 1));
-				if (isCurrent()) this.#noteSkip(error.reason);
-				else this.#lastReason = error.reason;
-				return "skipped";
-			}
-			this.#lastReason = controller.signal.aborted ? "cancelled-or-timeout" : "invalid-or-unavailable";
-			this.#event("preparation-failed", {
-				revision: work.revision,
-				reason: this.#lastReason,
-				attempts: this.#attempts.get(work.revision),
-			});
-			if (observationTracing())
-				traceObservation("preparation-failed", { error: error instanceof Error ? error.message : String(error) });
-			return "ran";
-		} finally {
-			clearTimeout(timeout);
-			if (this.#controller === controller) {
-				this.#usage = usage;
-				this.#durationMs = performance.now() - started;
-			}
-			this.#event("preparation-settled", {
-				revision: work.revision,
-				priorObservationRevision: this.#ready(work.source).at(-1)?.digest ?? null,
-				route: client.route ?? null,
-				usage,
-				durationMs: performance.now() - started,
-				sessionId: work.source.sessionId,
-			});
-			if (this.#controller === controller) {
-				this.#controller = null;
-				this.#reflection = false;
-			}
-		}
+		return "none";
 	}
 
 	/**
@@ -1666,74 +1250,76 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			});
 	}
 
+	#observationScope(): MemoryCommitScope | null {
+		this.settingsChanged();
+		if (!this.#enabled) return null;
+		const scope = this.#registration?.captureMemoryAuthority()?.scope;
+		const infra = this.#infrastructure;
+		if (!scope || !infra || (infra.currentSession && infra.currentSession()?.id !== scope.sessionId)) return null;
+		return scope;
+	}
+
+	#observationSource(): ObservationSource | null {
+		const scope = this.#observationScope();
+		const infra = this.#infrastructure;
+		if (!scope || !infra || infra.sessionFlowRestricted?.(scope.sessionId)) return null;
+		const source = infra.source();
+		return source?.sessionId === scope.sessionId && source.branchAnchorTurnId === scope.branchAnchorTurnId
+			? source
+			: null;
+	}
+
+	recallObservations(query: string, remaining: { entries: number; tokens: number }) {
+		if (!query.trim() || remaining.entries <= 0 || remaining.tokens <= 0) return [];
+		const source = this.#observationSource();
+		return source ? recallObservationEvidence(source, query, remaining, this.#evidence) : [];
+	}
+
 	offerCompaction(input: MemoryOfferInput) {
-		const current = this.#source();
+		const current = this.#observationSource();
 		if (!current || !this.#registration) return null;
-		// One fold reads one checkpoint; a retried fold keeps its key, a committed one moves it.
-		const fold = observationDigest([input.source.sessionId, input.source.branchAnchorTurnId, input.source.checkpoint]);
 		const guard = this.#registration.isContentCurrent();
 		// The closure checks its own issuance: cancellation, navigation, disabling
 		// and any other invalidation clear the registry, and a cleared offer stays
 		// invalid even if memory is enabled again in the same scope.
-		let issued: MemoryConsumptionReceipt | null = null;
-		const offer = buildObservationOffer(input, this.#offerable(current), () => {
-			if (issued === null || this.#issued.get(issued.offerId) !== issued) return false;
-			const live = guard() && this.#observeLive();
+		let issuedId: string | null = null;
+		const offer = buildObservationOffer(input, current, this.#evidence, () => {
+			if (issuedId === null || !this.#issued.has(issuedId)) return false;
+			const next = guard() ? this.#observationSource() : null;
+			const live =
+				next?.sessionId === current.sessionId &&
+				next.branchAnchorTurnId === current.branchAnchorTurnId &&
+				next.checkpoint?.id === current.checkpoint?.id &&
+				next.checkpoint?.digest === current.checkpoint?.digest &&
+				(next.units === current.units ||
+					current.units.every((unit, i) => {
+						const other = next.units[i];
+						// Raw-only units have no content digest: only the frozen source snapshot can vouch for their bytes.
+						return unit === other || (unit.messages.length > 0 && unit.digest === other?.digest);
+					}));
 			// Revocation is permanent: an offer seen invalid once never comes back.
-			if (!live) this.#issued.delete(issued.offerId);
+			if (!live) this.#issued.delete(issuedId);
 			return live;
 		});
 		if (!offer) {
-			const offerable = this.#offerable(current).length;
 			this.#lastReason = "no-eligible-gain";
-			this.#event("offer-declined", {
-				reason: "no-eligible-gain",
-				offerable,
-				units: input.source.units.length,
-				incompleteUnits: input.source.units.filter((unit) => !unit.complete).length,
-			});
-			// A fold with nothing prepared declined nothing; one whose prepared notes could not gain did.
-			if (offerable > 0) this.#foldDeclined(fold, "no-eligible-gain");
 			return null;
 		}
+		this.#lastReason = null;
 		if (this.#issued.size >= 4) this.#issued.delete(this.#issued.keys().next().value ?? "");
-		issued = offer.receipt;
-		this.#issued.set(offer.receipt.offerId, offer.receipt);
+		issuedId = offer.receipt.offerId;
+		this.#issued.set(issuedId, { digest: observationDigest(offer.receipt) });
 		return Object.freeze({
 			...offer,
 			// Choosing the offer is not using it: use is credited when the checkpoint carrying its receipt commits.
-			onUse: (use: MemoryOfferUse) =>
-				this.#event("offer-used", {
-					receipt: offer.receipt,
-					originalInputTokens: use.originalInputTokens,
-					substitutedInputTokens: use.substitutedInputTokens,
-				}),
-			onOutcome: (outcome: MemoryOfferOutcome) => {
-				if (outcome.kind === "declined") this.#foldDeclined(fold, outcome.reason);
-				// A failed fold settles nothing; its retry reads the same checkpoint and decides again.
-				else if (this.#fold?.key === fold) this.#fold = null;
+			onUse: (use: MemoryOfferUse) => {
+				const issued = this.#issued.get(offer.receipt.offerId);
+				if (issued) issued.use = use;
+			},
+			onOutcome: () => {
+				this.#issued.delete(offer.receipt.offerId);
 			},
 		});
-	}
-
-	#foldDeclined(key: string, reason: string): void {
-		if (this.#fold?.key !== key) this.#fold = { key, declines: new Set() };
-		this.#fold.declines.add(reason);
-	}
-
-	/**
-	 * A fold settles when its summary commits. Its declines count only against the checkpoint they were made on, the
-	 * one this runtime last read; a failed attempt has already cleared its own, and an eviction-only commit settles
-	 * nothing. A no-gain or no-eligible-gain decline with no receipt extends the run; any other summary commit resets
-	 * it. Two in a row stop preparation for the session, and the stop stays until the scope resets.
-	 */
-	#foldCommitted(outcome: SuccessfulMemoryContextCommit["outcome"], used: boolean): void {
-		const pending = this.#fold;
-		this.#fold = null;
-		if (outcome !== "summarized" || this.#declinedFolds >= 2) return;
-		const declines = pending !== null && pending.key === this.#loadedScope ? pending.declines : undefined;
-		if (!used && (declines?.has("no-gain") || declines?.has("no-eligible-gain"))) this.#declinedFolds += 1;
-		else this.#declinedFolds = 0;
 	}
 
 	consume(commitId: string, receipt: MemoryConsumptionReceipt): void {
@@ -1743,47 +1329,24 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			if (previous !== digest) this.#lastReason = "receipt-conflict";
 			return;
 		}
-		if (observationDigest(this.#issued.get(receipt.offerId)) !== digest) {
+		const issued = this.#issued.get(receipt.offerId);
+		if (issued?.digest !== digest) {
 			this.#lastReason = "receipt-mismatch";
 			return;
 		}
 		this.#recordConsumption(commitId, receipt, "checkpoint-committed");
+		if (issued.use) {
+			this.#lastUse = issued.use;
+			this.#event("offer-used", { receipt, ...issued.use });
+		}
 	}
 	#recordConsumption(commitId: string, receipt: MemoryConsumptionReceipt, event: MemoryObservationEvent): void {
 		this.#commits.set(commitId, observationDigest(receipt));
-		for (const batch of receipt.batches) this.#consumed.set(batch.id, batch.digest);
-		const infra = this.#infrastructure;
-		const artifacts = new Map(
-			[...(infra ? loadObservations(infra.stateDir(), receipt.scope.sessionId) : []), ...this.#batches].map((batch) => [
-				batch.id,
-				batch,
-			]),
-		);
-		const retireInputs = (id: string, digest: string) => {
-			const parent = artifacts.get(id);
-			if (!parent || parent.digest !== digest) return;
-			for (const input of parent.inputs) {
-				const child = artifacts.get(input.id);
-				if (
-					!child ||
-					child.digest !== input.digest ||
-					this.#consumed.get(child.id) === child.digest ||
-					observationDigest(child.scope) !== observationDigest(parent.scope) ||
-					observationDigest(child.checkpoint) !== observationDigest(parent.checkpoint) ||
-					!child.coverage.every((unit) => parent.coverage.some((covered) => sameCoverageUnit(covered, unit)))
-				)
-					continue;
-				this.#consumed.set(child.id, child.digest);
-				retireInputs(child.id, child.digest);
-			}
-		};
-		for (const batch of receipt.batches) retireInputs(batch.id, batch.digest);
+		for (const batch of receipt.batches) this.#consumed.add(batch.id);
 		this.#lastCommit = commitId;
 		this.#lastReceipt = receipt.offerId;
 		this.#issued.delete(receipt.offerId);
 		this.#event(event, { commitId, receipt });
-		this.#batches = this.#batches.filter((batch) => this.#consumed.get(batch.id) !== batch.digest);
-		if (infra) pruneConsumedObservations(infra.stateDir(), receipt.scope.sessionId, this.#consumed);
 	}
 	recoverConsumption(
 		source: MemoryCommitScope,
@@ -1792,7 +1355,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const scope = this.#registration?.captureMemoryAuthority()?.scope;
 		if (!scope || scope.sessionId !== source.sessionId || scope.branchAnchorTurnId !== source.branchAnchorTurnId) return;
 		for (const { commitId, receipt } of commits) {
-			if (receipt.scope.sessionId !== source.sessionId) continue;
+			if (receipt.scope.sessionId !== source.sessionId || receipt.scope.branchAnchorTurnId !== source.branchAnchorTurnId)
+				continue;
 			const existing = this.#commits.get(commitId);
 			if (existing && existing !== observationDigest(receipt)) {
 				this.#lastReason = "receipt-conflict";
@@ -1803,30 +1367,20 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	}
 
 	observationStatus(): ObservationStatus {
-		const source = this.#source();
-		const ready = source ? this.#ready(source) : [];
-		const covered = new Set(ready.flatMap((batch) => batch.coverage.flatMap((unit) => unit.refs)));
-		const capacity = this.#historyBudget();
-		const budgets = observationBudgets(capacity.tokens);
+		const scope = this.#observationScope();
 		return {
 			enabled: this.#enabled,
-			scope: source ? { sessionId: source.sessionId, branchAnchorTurnId: source.branchAnchorTurnId } : null,
-			unobserved: source?.units.filter((unit) => unit.complete && !unit.refs.some((ref) => covered.has(ref))).length ?? 0,
-			ready: ready.length,
+			scope,
+			unobserved: 0,
+			ready: 0,
 			offered: this.#issued.size,
 			consumed: this.#consumed.size,
-			sourceTokens: ready.reduce((n, b) => n + b.sourceTokens, 0),
-			noteTokens: ready.reduce((n, b) => n + observationTokens(b.rendered), 0),
-			sourceTargetTokens: budgets.source,
-			journalTargetTokens: budgets.journal,
-			budgetBasis: capacity.basis,
-			reflection: this.#reflection ? "preparing" : "idle",
+			sourceTokens: this.#lastUse?.originalInputTokens ?? 0,
+			noteTokens: this.#lastUse?.substitutedInputTokens ?? 0,
+			reflection: "idle",
 			lastCommit: this.#lastCommit,
 			lastReceipt: this.#lastReceipt,
 			lastReason: this.#lastReason,
-			route: ready.at(-1)?.route ?? null,
-			usage: this.#usage,
-			durationMs: this.#durationMs,
 		};
 	}
 	#event(event: MemoryObservationEvent, facts: Record<string, unknown>, preBind = false): void {
@@ -1835,13 +1389,6 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			typeof sessionId === "string" ? sessionId : this.#registration?.captureMemoryAuthority()?.scope.sessionId;
 		observationEvent(event, structural, owner ?? (preBind ? unboundTelemetrySession() : undefined));
 	}
-}
-
-function sameCoverageUnit(
-	a: Pick<ObservationSourceUnit, "digest" | "refs">,
-	b: Pick<ObservationSourceUnit, "digest" | "refs">,
-): boolean {
-	return a.digest === b.digest && observationDigest(a.refs) === observationDigest(b.refs);
 }
 
 /** Retention reached a decision that another attempt would not change. */
@@ -1856,74 +1403,4 @@ function retentionSettled(
 			status.phase === "exhausted" ||
 			(status.attempts >= 2 && !status.candidates?.length))
 	);
-}
-
-/**
- * The next observation group from `start`: consecutive complete, uncovered
- * units within the source budget. Once the group holds at least `minimum`
- * tokens it ends before the next unit that carries exact user material;
- * below that it spans user turns, so a run of small turns shares one call.
- * `next` is where the following group starts.
- */
-function observationGroup(
-	units: readonly ObservationSourceUnit[],
-	start: number,
-	covered: ReadonlySet<string>,
-	budget: number,
-	minimum: number,
-): { units: ObservationSourceUnit[]; tokens: number; next: number } {
-	const group: ObservationSourceUnit[] = [];
-	let tokens = 0;
-	for (let index = start; index < units.length; index++) {
-		const unit = units[index];
-		if (unit === undefined) continue;
-		if (!unit.complete || unit.refs.some((ref) => covered.has(ref))) {
-			if (group.length) return { units: group, tokens, next: index };
-			continue;
-		}
-		if (group.length && unit.exact.length > 0 && tokens >= minimum) return { units: group, tokens, next: index };
-		const cost = observationTokens(unit.text);
-		if (cost > budget) {
-			if (group.length) return { units: group, tokens, next: index };
-			continue;
-		}
-		if (tokens + cost > budget) return { units: group, tokens, next: index };
-		group.push(unit);
-		tokens += cost;
-	}
-	return { units: group, tokens, next: units.length };
-}
-
-/**
- * Notes replace a group's ordinary representation only if they are smaller,
- * and the exact user material and wrapper ride along unchanged. A group whose
- * protected material already fills its ordinary cost cannot gain, so no model
- * call is spent on it.
- */
-function plausibleObservationGain(units: readonly ObservationSourceUnit[]): boolean {
-	const ordinary = units.reduce((n, unit) => n + (unit.ordinaryTokens ?? observationTokens(unit.text)), 0);
-	const exact = units.reduce((n, unit) => n + observationTokens(JSON.stringify(unit.exact)), 0);
-	return exact + OBSERVATION_WRAPPER_TOKENS + OBSERVATION_MIN_NOTE_TOKENS < ordinary;
-}
-
-/** Runs of two or more ready batches whose coverage is contiguous in the source, oldest first. */
-function contiguousRuns(source: ObservationSource, ready: readonly SessionObservation[]): SessionObservation[][] {
-	const position = (unit: ObservationSourceUnit | undefined) =>
-		unit === undefined ? -1 : source.units.findIndex((current) => sameCoverageUnit(current, unit));
-	const placed = ready
-		.map((batch) => ({ batch, start: position(batch.coverage[0]), end: position(batch.coverage.at(-1)) }))
-		.filter((item) => item.start >= 0 && item.end >= item.start)
-		.sort((a, b) => a.start - b.start);
-	const runs: SessionObservation[][] = [];
-	let run: typeof placed = [];
-	for (const item of placed) {
-		const previous = run.at(-1);
-		if (previous !== undefined && item.start !== previous.end + 1) {
-			if (run.length >= 2) runs.push(run.map((entry) => entry.batch));
-			run = [];
-		}
-		run.push(item);
-	}
-	if (run.length >= 2) runs.push(run.map((entry) => entry.batch));
-	return runs;
 }

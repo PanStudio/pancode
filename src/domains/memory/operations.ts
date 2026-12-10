@@ -7,13 +7,9 @@ import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { canonicalProjectRoot, checkoutHead, repositoryRoot } from "../../core/project-root.js";
 import {
 	appendMemoryDecisionUnlocked,
-	buildDistilledMemoryRecord,
-	decisionItemForRecord,
+	applyDistillUnlocked,
 	forgetKey,
 	isMemoryRecordExpiredByField,
-	MEMORY_DECISIONS_VERSION,
-	type MemoryDecision,
-	newDecisionId,
 	readMemoryDecisions,
 	rejectMemoryWithTombstone,
 } from "./forget.js";
@@ -42,60 +38,56 @@ export async function approveMemoryRecord(
 		if (current === undefined) throw new Error(`memory record not found: ${memoryId}`);
 		if (current.supersedes !== undefined && current.supersedes.length > 0) {
 			const byId = new Map(records.map((record) => [record.id, record]));
-			const changed: string[] = [];
-			const sources: MemoryRecord[] = [];
-			for (const ref of current.supersedes) {
-				const source = byId.get(ref.id);
-				if (source === undefined || memoryRevision(source) !== ref.revision) changed.push(ref.id);
-				else sources.push(source);
-			}
+			const changed = current.supersedes
+				.filter((ref) => {
+					const source = byId.get(ref.id);
+					return source === undefined || memoryRevision(source) !== ref.revision;
+				})
+				.map((ref) => ref.id);
 			if (changed.length > 0) {
 				throw new Error(`cannot approve distillation proposal; source record(s) changed: ${changed.join(", ")}`);
 			}
-			const approved = buildDistilledMemoryRecord({
-				targets: sources,
-				lesson: current.lesson,
-				at,
-				sessionId: null,
-				distilledBy: current.provenance?.distilledBy ?? "operator",
-				key: current.key,
-				...(current.expiresAt !== undefined ? { expiresAt: current.expiresAt } : {}),
-				existingId: current.id,
-				createdAt: current.createdAt,
-			});
-			const droppedIds = new Set(sources.map((source) => source.id));
-			const decision: MemoryDecision = {
-				v: MEMORY_DECISIONS_VERSION,
-				id: newDecisionId(),
-				at,
-				by: { actor: "operator", sessionId: null, surface: "operator" },
-				op: "distill",
-				into: approved.id,
-				intoRevision: memoryRevision(approved),
-				items: sources.map((source) => decisionItemForRecord(source, false)),
-				reason: "approved distillation proposal",
-			};
+			const applied = applyDistillUnlocked(
+				dataDir,
+				records,
+				byId,
+				current.supersedes.map((ref) => ref.id),
+				{
+					target: {
+						lesson: current.lesson,
+						key: current.key,
+						distilledBy: current.provenance?.distilledBy ?? "operator",
+						...(current.expiresAt !== undefined ? { expiresAt: current.expiresAt } : {}),
+						proposalId: current.id,
+					},
+					by: { actor: "operator", sessionId: null, surface: "operator" },
+					reason: "approved distillation proposal",
+					at,
+				},
+			);
+			if (!("records" in applied) || applied.result.created === undefined) {
+				const detail = applied.result.refused.map((item) => `${item.id}: ${item.why}`).join("; ");
+				throw new Error(`cannot approve distillation proposal: ${detail || "refused"}`);
+			}
 			return {
-				records: [...records.filter((record) => !droppedIds.has(record.id) && record.id !== current.id), approved],
-				beforeWrite: () => appendMemoryDecisionUnlocked(dataDir, decision),
-				result: approved,
+				records: applied.records,
+				...(applied.beforeWrite !== undefined ? { beforeWrite: applied.beforeWrite } : {}),
+				result: applied.result.created,
 			};
 		}
 		const cleared = [...(current.regressions ?? [])];
 		const approved = approveRecord(current, now);
-		const decision: MemoryDecision = {
-			v: MEMORY_DECISIONS_VERSION,
-			id: newDecisionId(),
-			at,
-			by: { actor: "operator", sessionId: null, surface: "operator" },
-			op: "approve",
-			items: [{ id: approved.id, key: forgetKey(approved) }],
-			reason: "approved",
-			...(cleared.length > 0 ? { clearedRegressions: cleared } : {}),
-		};
 		return {
 			records: records.map((record, itemIndex) => (itemIndex === index ? approved : record)),
-			beforeWrite: () => appendMemoryDecisionUnlocked(dataDir, decision),
+			beforeWrite: () =>
+				appendMemoryDecisionUnlocked(dataDir, {
+					at,
+					by: { actor: "operator", sessionId: null, surface: "operator" },
+					op: "approve",
+					items: [{ id: approved.id, key: forgetKey(approved) }],
+					reason: "approved",
+					...(cleared.length > 0 ? { clearedRegressions: cleared } : {}),
+				}),
 			result: approved,
 		};
 	});
@@ -131,14 +123,14 @@ export async function rejectMemoryRecord(
 	memoryId: string,
 	now: Date = new Date(),
 ): Promise<MemoryRecord> {
-	const { droppedRecord } = await rejectMemoryWithTombstone(
+	const dropped = await rejectMemoryWithTombstone(
 		dataDir,
 		memoryId,
 		{ actor: "operator", sessionId: null, surface: "operator" },
 		now,
 	);
-	if (droppedRecord === null) throw new Error(`memory record not found: ${memoryId}`);
-	return droppedRecord;
+	if (dropped === null) throw new Error(`memory record not found: ${memoryId}`);
+	return dropped;
 }
 
 /**

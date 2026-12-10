@@ -116,7 +116,7 @@ export interface MemoryGuardianDeps {
 	 * Same wake/admission loop, before task maintenance and historical mining.
 	 * `foreground` asks only for work that may run beside a streaming turn.
 	 */
-	observations?: {
+	maintenance?: {
 		pendingWork(foreground: boolean): boolean;
 		runIdleStep(foreground: boolean): Promise<MemoryStepLaunchOutcome>;
 	};
@@ -306,9 +306,9 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 			setState("reviewing");
 			return null;
 		}
-		if (deps.observations?.pendingWork(foreground)) {
+		if (deps.maintenance?.pendingWork(foreground)) {
 			setState("reviewing");
-			const outcome = await deps.observations.runIdleStep(foreground);
+			const outcome = await deps.maintenance.runIdleStep(foreground);
 			if (stepGeneration !== generation) return null;
 			return afterOutcome(outcome);
 		}

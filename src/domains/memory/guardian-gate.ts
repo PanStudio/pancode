@@ -33,9 +33,7 @@ import {
 	appendMemoryDecisionUnlocked,
 	findBlockingTombstone,
 	forgetKey,
-	MEMORY_DECISIONS_VERSION,
 	type MemoryTombstone,
-	newDecisionId,
 	tombstoneRefusalMessage,
 } from "./forget.js";
 import { commandRefKeys } from "./lesson-evidence.js";
@@ -312,33 +310,7 @@ export async function recordMemoryObservations(
 			}
 			if (touched.size === 0) return { result: outcome };
 			gateTouched(records, touched, at, outcome, fold.tombstones);
-			const beforeWrite =
-				outcome.approved.length > 0 || outcome.demoted.length > 0
-					? () => {
-							if (outcome.approved.length > 0) {
-								appendMemoryDecisionUnlocked(dataDir, {
-									v: MEMORY_DECISIONS_VERSION,
-									id: newDecisionId(),
-									at,
-									by: { actor: "policy", sessionId: null, surface: "guardian-gate" },
-									op: "approve",
-									items: outcome.approved.map((record) => ({ id: record.id, key: forgetKey(record) })),
-									reason: "guardian gate approved after independent demonstrations",
-								});
-							}
-							if (outcome.demoted.length > 0) {
-								appendMemoryDecisionUnlocked(dataDir, {
-									v: MEMORY_DECISIONS_VERSION,
-									id: newDecisionId(),
-									at,
-									by: { actor: "policy", sessionId: null, surface: "guardian-gate" },
-									op: "demote",
-									items: outcome.demoted.map((record) => ({ id: record.id, key: forgetKey(record) })),
-									reason: "contradicted after guardian approval",
-								});
-							}
-						}
-					: undefined;
+			const beforeWrite = journalGateVerdicts(dataDir, outcome.approved, outcome.demoted, at, null);
 			return {
 				records: records.map((record) => touched.get(record.id) ?? record),
 				...(beforeWrite !== undefined ? { beforeWrite } : {}),
@@ -492,23 +464,13 @@ export async function recordClaimSession(dataDir: string, input: ClaimSessionInp
 			const next =
 				existing === undefined ? [...records, record] : records.map((item) => (item === existing ? record : item));
 			const gate = applyMemoryGate(record, at, next, fold.tombstones);
-			const beforeWrite =
-				gate === "approve" || gate === "demote"
-					? () => {
-							appendMemoryDecisionUnlocked(dataDir, {
-								v: MEMORY_DECISIONS_VERSION,
-								id: newDecisionId(),
-								at,
-								by: { actor: "policy", sessionId: input.sessionId, surface: "guardian-gate" },
-								op: gate === "approve" ? "approve" : "demote",
-								items: [{ id: record.id, key: forgetKey(record) }],
-								reason:
-									gate === "approve"
-										? "guardian gate approved after independent demonstrations"
-										: "contradicted after guardian approval",
-							});
-						}
-					: undefined;
+			const beforeWrite = journalGateVerdicts(
+				dataDir,
+				gate === "approve" ? [record] : [],
+				gate === "demote" ? [record] : [],
+				at,
+				input.sessionId,
+			);
 			return {
 				records: next,
 				...(beforeWrite !== undefined ? { beforeWrite } : {}),
@@ -517,6 +479,38 @@ export async function recordClaimSession(dataDir: string, input: ClaimSessionInp
 		},
 		input.writeOptions,
 	);
+}
+
+/** Build a `beforeWrite` hook that journals guardian-gate approvals and demotions inside the store lock. */
+export function journalGateVerdicts(
+	dataDir: string,
+	approved: ReadonlyArray<MemoryRecord>,
+	demoted: ReadonlyArray<MemoryRecord>,
+	at: string,
+	sessionId: string | null,
+): (() => void) | undefined {
+	if (approved.length === 0 && demoted.length === 0) return undefined;
+	const by = { actor: "policy", sessionId, surface: "guardian-gate" } as const;
+	return () => {
+		if (approved.length > 0) {
+			appendMemoryDecisionUnlocked(dataDir, {
+				at,
+				by,
+				op: "approve",
+				items: approved.map((record) => ({ id: record.id, key: forgetKey(record) })),
+				reason: "guardian gate approved after independent demonstrations",
+			});
+		}
+		if (demoted.length > 0) {
+			appendMemoryDecisionUnlocked(dataDir, {
+				at,
+				by,
+				op: "demote",
+				items: demoted.map((record) => ({ id: record.id, key: forgetKey(record) })),
+				reason: "contradicted after guardian approval",
+			});
+		}
+	};
 }
 
 /**

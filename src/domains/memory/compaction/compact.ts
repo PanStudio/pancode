@@ -672,6 +672,7 @@ function buildCutPresentation({
 			const normalized = normalizeOperatorStatement(note);
 			if ([...unpinned].some((text) => normalized.includes(text))) return false;
 			if (tombstones.size > 0) {
+				if (tombstones.has(forgetTextKey(note))) return false;
 				const intent = detectOperatorMemoryIntent(note);
 				if (intent?.action === "remember" && tombstones.has(forgetTextKey(intent.text))) return false;
 			}
