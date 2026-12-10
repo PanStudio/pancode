@@ -28,6 +28,7 @@ import type {
 } from "../lib/panterm/control-types.js";
 import {
 	freeTerminalName,
+	TERMINAL_TASK_MAX,
 	type TerminalEntry,
 	type TerminalKind,
 	type TerminalPlacement,
@@ -194,8 +195,7 @@ async function taskMail(task: string, sessionId: string): Promise<{ first: Launc
 				note: task.trim(),
 				dependsOn: [],
 				reportTo: sessionAddress(sessionId),
-				// v099's envelope schema types notifyOn as never[]; the mail lane's literal ReceiptState drops this cast.
-				notifyOn: [...TASK_RECEIPT_STATES] as never[],
+				notifyOn: [...TASK_RECEIPT_STATES],
 			},
 		},
 	};
@@ -264,14 +264,18 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		let taskId: string | undefined;
 		let note: string | undefined;
 		if (plan.kind === "panos") {
-			const title = plan.title ?? (plan.task !== undefined ? firstLine(plan.task, 80) : basename(plan.cwd) || plan.name);
+			const taskText = plan.task?.trim();
+			const task = taskText !== undefined && taskText.length > 0 ? taskText : undefined;
+			if (task !== undefined && task.length > TERMINAL_TASK_MAX)
+				return failure("refused", `task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
+			const title = plan.title ?? (task !== undefined ? firstLine(task, 80) : basename(plan.cwd) || plan.name);
 			let env: Readonly<Record<string, string>> = {};
 			// A launch is claimed once by a new session; a resumed one already has its creator and its mail.
 			if (plan.args?.some(resumesSession) === true) {
-				if (plan.task !== undefined)
+				if (task !== undefined)
 					return failure("refused", "a resumed session takes its task by mail; send it with the agents tool");
 			} else if (binding.stageLaunch === null) {
-				if (plan.task !== undefined)
+				if (task !== undefined)
 					return failure(
 						"unavailable",
 						"this PanCode build carries no cross-session mail, so a new session could not receive its task; open it without task",
@@ -279,9 +283,9 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				note = "this build carries no cross-session mail, so the new session does not know who opened it";
 			} else {
 				let mail: { first: LaunchFirst; taskId: string } | undefined;
-				if (plan.task !== undefined) {
+				if (task !== undefined) {
 					try {
-						mail = await taskMail(plan.task, sessionId);
+						mail = await taskMail(task, sessionId);
 					} catch (error) {
 						return failure("refused", error instanceof Error ? error.message : String(error));
 					}

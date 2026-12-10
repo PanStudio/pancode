@@ -5,9 +5,8 @@
  * cross-session mail launch staging, the ids PanTerm handed this pane, and how a program starts in a new tab here.
  * Loaded on a session's first terminal op, so no surface pays for it at boot.
  *
- * The client (`src/lib/panterm/control.ts`) and `prepareSessionLaunch` (`src/domains/agentives/`) land with their
- * own lanes; until then `client` and `stageLaunch` stay null and the host answers `unavailable` or opens a Panos
- * without a creator link.
+ * The PanTerm control v2 client (`src/lib/panterm/control.ts`) lands with its own lane; until then `client` stays
+ * null and the host answers `unavailable`.
  */
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -92,7 +91,14 @@ export async function bindTerminal(
 		self: { tabId: idFrom(env, PANTERM_TAB_ENV), paneId: idFrom(env, PANTERM_PANE_ENV) },
 		pancode: entry !== undefined && entry !== process.execPath ? [process.execPath, entry] : [process.execPath],
 		homeEnv: homeEnv(env),
-		stageLaunch: null,
+		async stageLaunch(creatorSessionId, first) {
+			try {
+				const { prepareSessionLaunch } = await import("../domains/agentives/index.js");
+				return { ok: true, launch: await prepareSessionLaunch(creatorSessionId, first) };
+			} catch (error) {
+				return { ok: false, error: error instanceof Error ? error.message : String(error) };
+			}
+		},
 		program(vector, tab, extraEnv): TerminalProgram | { readonly error: string } {
 			const assignments = Object.entries(extraEnv).map(([key, value]) => `${key}=${value}`);
 			if (assignments.length > 0 && platform === "win32")
