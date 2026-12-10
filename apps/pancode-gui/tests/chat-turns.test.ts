@@ -16,12 +16,7 @@ import {
 import { type HealthItemLike, summarizeHealth } from "../client/chat/health.js";
 import { isLive, LIVE_GLYPHS, LIVE_TONES, type LiveState, liveStatus } from "../client/chat/live-status.js";
 import { routeFacts } from "../client/chat/route.js";
-import {
-	catalogFallbackNote,
-	conversationChanges,
-	routeDraft,
-	savedRoutePatch,
-} from "../client/chat/route-picker-model.js";
+import { catalogFallbackNote, conversationChanges, routeDraft } from "../client/chat/route-picker-model.js";
 import { sessionFacts } from "../client/chat/session-facts-model.js";
 import { settledKey, settledTurns } from "../client/chat/session-usage-model.js";
 import { presentTool } from "../client/chat/tool-presentation.js";
@@ -943,11 +938,6 @@ test("conversation routing takes reported current values and keeps connection ch
 		{ configId: "model", value: "next-model" },
 		{ configId: "thinkingLevel", value: "low" },
 	]);
-	assert.deepEqual(savedRoutePatch(next, draft), {
-		"chat.connection": "other-target",
-		"chat.model": "next-model",
-		"chat.thinkingLevel": "low",
-	});
 	const route = routeFacts(
 		{ connection: "saved-target", model: "saved-model", thinking: "off" },
 		summarizeHealth([]),

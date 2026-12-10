@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
+import { attachRouteLayers, buildRouteLayer } from "../../src/core/route-layers.js";
+import { buildRouteRows, hasSessionOnlyRoute } from "../../src/core/route-rows.js";
 import {
 	agentRole,
 	explainRoute,
@@ -170,5 +172,66 @@ describe("routes", () => {
 		strictEqual(parseRouteTable({ use: " cloud " }).use, "cloud");
 		// A role named like an Object.prototype member still resolves through its group.
 		deepStrictEqual(targets(resolve(agentRole("constructor", "fast"), [layer("user", USER)])), ["claude/sonnet-5-5"]);
+	});
+
+	it("projects RouteRows in role order with origins, probe states, and session-only detection", () => {
+		const settings = {
+			connections: [
+				{ id: "litellm", defaultModel: "mini/qwen4" },
+				{ id: "codex", defaultModel: "gpt-5.5" },
+			],
+			routes: {
+				main: "litellm/mini/qwen4",
+				side: "litellm/dynamo/gemma",
+				use: "cloud",
+			},
+			routeSets: {
+				cloud: {
+					"agents.fast": "litellm/dynamo/gemma",
+					"agents.balanced": "codex/gpt-5.5",
+				},
+			},
+		};
+		const userLayer = buildRouteLayer("user", settings.routes, settings.routeSets);
+		attachRouteLayers(settings, [userLayer]);
+		strictEqual(hasSessionOnlyRoute(settings, { agents: [{ id: "reviewer", wants: "balanced" }] }), false);
+
+		const sessionLayer = buildRouteLayer("session", { judge: "litellm/dynamo/gemma" }, settings.routeSets);
+		attachRouteLayers(settings, [sessionLayer, userLayer]);
+		strictEqual(hasSessionOnlyRoute(settings, { agents: [{ id: "reviewer", wants: "balanced" }] }), true);
+
+		const rows = buildRouteRows(settings, {
+			agents: [
+				{ id: "architect", wants: "deep" },
+				{ id: "reviewer", wants: "balanced" },
+				{ id: "scout", wants: "fast" },
+			],
+			probes: {
+				connections: [
+					{
+						id: "litellm",
+						available: true,
+						healthStatus: "healthy",
+						modelStates: { "mini/qwen4": { state: "resident" }, "dynamo/gemma": { state: "unloaded" } },
+					},
+					{ id: "codex", available: false, healthStatus: "down" },
+				],
+			},
+		});
+		const mainRow = rows[0];
+		const judgeRow = rows.find((row) => row.role === "judge");
+		const scoutRow = rows.find((row) => row.role === "scout");
+		const reviewerRow = rows.find((row) => row.role === "reviewer");
+		strictEqual(mainRow?.role, "main");
+		strictEqual(mainRow?.state, "resident");
+		strictEqual(mainRow?.originText, "user: main");
+		strictEqual(judgeRow?.originText, "session: judge");
+		strictEqual(judgeRow?.state, "cold");
+		strictEqual(scoutRow?.originText, "user: agents.fast in set cloud");
+		strictEqual(reviewerRow?.state, "unavailable");
+		deepStrictEqual(
+			rows.filter((row) => row.group === "agents").map((row) => row.role),
+			["scout", "reviewer", "architect"],
+		);
 	});
 });

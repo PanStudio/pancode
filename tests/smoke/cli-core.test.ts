@@ -121,84 +121,41 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 		const initial = {
 			version: 2,
 			connections: [{ id: "blade-gateway", runtime: "litellm", url: endpoint, defaultModel }],
-			chat: { connection: "blade-gateway", model: defaultModel, thinkingLevel: "medium" },
-			fleet: { default: { connection: "blade-gateway", model: "mini/ornith1.5-35b-moe-q4km", thinkingLevel: "low" } },
-			presets: { use: "home", home: { memory: "blade-gateway/zbook/ornith-1.5-35b-a3b" } },
+			routes: { main: `blade-gateway/${defaultModel}:medium`, memory: "blade-gateway/zbook/ornith-1.5-35b-a3b" },
 		};
 		writeFileSync(path, JSON.stringify(initial));
 		return { scratch, path, initial, options: { env: scratch.env, cwd: scratch.root } };
 	}
-	for (const [flag, role, label] of [
-		["--background-model", "memory", "background memory"],
-		["--fleet-model", "fleet", "fleet dispatch"],
-		["--orchestrator-model", "chat", "chat"],
-	] as const) {
-		it(`${flag} updates only its role and names only that role`, async () => {
-			const { scratch, path, initial, options } = fixture();
-			try {
-				const result = await runCli(["connections", "use", "blade-gateway", flag, backgroundModel], options);
-				strictEqual(result.code, 0, result.stderr);
-				const expected = structuredClone(initial);
-				if (role === "memory") expected.presets.home.memory = `blade-gateway/${backgroundModel}`;
-				else (role === "chat" ? expected.chat : expected.fleet.default).model = backgroundModel;
-				deepStrictEqual(parseYaml(readFileSync(path, "utf8")), expected);
-				strictEqual(result.stdout.trim(), `ok: using connection blade-gateway for ${label}`);
-				const repeated = await runCli(["connections", "use", "blade-gateway", flag, backgroundModel], options);
-				strictEqual(repeated.code, 0, repeated.stderr);
-				strictEqual(repeated.stdout.trim(), "ok: no role settings changed");
-			} finally {
-				scratch.cleanup();
-			}
-		});
-	}
-	it("no flags select chat and fleet defaults, preserve memory/thinking, and report actual changes", async () => {
+	it("selects a connection without mutating routes and points at pancode routes", async () => {
 		const { scratch, path, initial, options } = fixture();
 		try {
-			initial.chat.model = "previous/main";
-			writeFileSync(path, JSON.stringify(initial));
 			const result = await runCli(["connections", "use", "blade-gateway"], options);
 			strictEqual(result.code, 0, result.stderr);
-			const expected = structuredClone(initial);
-			expected.chat.model = defaultModel;
-			expected.fleet.default.model = defaultModel;
-			deepStrictEqual(parseYaml(readFileSync(path, "utf8")), expected);
-			strictEqual(result.stdout.trim(), "ok: using connection blade-gateway for chat and fleet dispatch");
-			initial.chat.model = defaultModel;
-			writeFileSync(path, JSON.stringify(initial));
-			const fleetOnlyChanged = await runCli(["connections", "use", "blade-gateway"], options);
-			strictEqual(fleetOnlyChanged.code, 0, fleetOnlyChanged.stderr);
-			strictEqual(fleetOnlyChanged.stdout.trim(), "ok: using connection blade-gateway for fleet dispatch");
+			deepStrictEqual(parseYaml(readFileSync(path, "utf8")), initial);
+			match(result.stdout, /pancode routes set/);
 		} finally {
 			scratch.cleanup();
 		}
 	});
-	it("rejects unadvertised gateway aliases atomically and saves the exact advertised id", async () => {
+	it("rejects unadvertised gateway aliases atomically and saves the exact advertised id as defaultModel", async () => {
 		const { scratch, path, initial, options } = fixture();
 		try {
 			const before = readFileSync(path, "utf8");
 			const rejected = await runCli(
-				[
-					"connections",
-					"use",
-					"blade-gateway",
-					"--orchestrator-model",
-					backgroundModel,
-					"--background-model",
-					"Gemma-4-26B-A4B-it-MTP-GGUF",
-				],
+				["connections", "use", "blade-gateway", "--model", "Gemma-4-26B-A4B-it-MTP-GGUF"],
 				options,
 			);
 			strictEqual(rejected.code, 1, rejected.stderr);
 			match(rejected.stderr, /does not list model 'Gemma-4-26B-A4B-it-MTP-GGUF'/);
 			ok(rejected.stderr.includes(prefixedModel));
 			strictEqual(rejected.stdout.includes("ok:"), false);
-			strictEqual(readFileSync(path, "utf8"), before, "rejection cannot partially update another selected role");
-			const accepted = await runCli(["connections", "use", "blade-gateway", "--background-model", prefixedModel], options);
+			strictEqual(readFileSync(path, "utf8"), before);
+			const accepted = await runCli(["connections", "use", "blade-gateway", "--model", prefixedModel], options);
 			strictEqual(accepted.code, 0, accepted.stderr);
 			const expected = structuredClone(initial);
-			expected.presets.home.memory = `blade-gateway/${prefixedModel}`;
+			expected.connections[0].defaultModel = prefixedModel;
 			deepStrictEqual(parseYaml(readFileSync(path, "utf8")), expected);
-			strictEqual(accepted.stdout.trim(), "ok: using connection blade-gateway for background memory");
+			match(accepted.stdout, /pancode routes set/);
 		} finally {
 			scratch.cleanup();
 		}
@@ -698,7 +655,6 @@ describe("smoke/built CLI core", { concurrency: false }, () => {
 					"mock-model",
 					"--lifecycle",
 					"user-managed",
-					"--set-orchestrator",
 					"--context-window",
 					"32768",
 					"--reasoning",
@@ -707,6 +663,8 @@ describe("smoke/built CLI core", { concurrency: false }, () => {
 				{ env: scratch.env },
 			);
 			strictEqual(configured.code, 0, configured.stdout + configured.stderr);
+			const routed = await runCli(["routes", "set", "main", "local-smoke/mock-model"], { env: scratch.env });
+			strictEqual(routed.code, 0, routed.stdout + routed.stderr);
 
 			const doctor = await runCli(["doctor", "--json"], { env: scratch.env, cwd: scratch.root });
 			strictEqual(doctor.code, 0, doctor.stdout + doctor.stderr);

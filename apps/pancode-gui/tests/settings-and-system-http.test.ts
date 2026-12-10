@@ -545,8 +545,10 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 				await seedSettings(h.home.path, h.home.env);
 				const configFile = join(h.home.path, "config/settings.yaml");
 				const config = JSON.parse(await readFile(configFile, "utf8"));
-				config.chat = { connection: null, model: null };
-				config.presets = { use: "local", local: { workers: "fixture-target:high" } };
+				delete config.chat;
+				delete config.presets;
+				config.routes = { use: "local" };
+				config.routeSets = { local: { agents: "fixture-target:high" } };
 				await writeFile(configFile, JSON.stringify(config));
 				const cwd = join(h.home.path, "isolated-workspace");
 				await mkdir(cwd);
@@ -567,15 +569,13 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 				assert.equal(listed.connections[0]?.contextWindow, null);
 				assert.doesNotMatch(JSON.stringify(listed), /fixture-header-secret|must-be-stripped|apiKey/);
 				const routing = await json(await h.request(`${path}/routing`), Routing);
-				assert.equal(routing.preset, "local");
-				assert.deepEqual(routing.slots, [
-					{ slot: "workers", connection: "fixture-target", runtime: "openai-compat", model: null, thinkingLevel: "high" },
-				]);
-				assert.equal(routing.default, null);
-				assert.deepEqual(
-					routing.bindings.find((row) => row.agentId === "coder"),
-					{ agentId: "coder", slot: "workers", connection: "fixture-target", model: null, resolved: true },
-				);
+				assert.equal(routing.activeSet, "local");
+				assert.deepEqual(routing.routeSets, ["local"]);
+				assert.equal(routing.hasSessionRoute, false);
+				const agentsRow = routing.rows.find((row) => row.role === "agents");
+				assert.equal(agentsRow?.target?.connection, "fixture-target");
+				assert.equal(agentsRow?.target?.thinkingLevel, "high");
+				assert.equal(agentsRow?.originText, "user: agents in set local");
 				const cliModels = await h.cli.run({ kind: "routing.models" }, cwd);
 				assert.ok(Array.isArray(cliModels));
 				assert.equal(routing.models.length, cliModels.length);
@@ -602,18 +602,10 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 							: { ...listed, connections: listed.connections.filter((connection) => connection.id !== "fixture-target") },
 					);
 					const settings = await json(await h.request(`/api/settings?workspace=${workspace.id}`), SettingsReport);
-					assert.equal(
-						settings.rows.find((row) => row.key === "chat.connection")?.value,
-						action === "use" ? "fixture-target" : null,
-					);
-					assert.equal(
-						settings.rows.find((row) => row.key === "fleet.default.connection")?.value,
-						action === "use" ? "fixture-target" : null,
-					);
 					if (action === "use") assert.deepEqual(op.result.settings, settings);
-					// The fleet default crosses beside the named profiles, from the same `{ default, profiles }` listing.
 					const routed = await json(await h.request(`${path}/routing`), Routing);
-					assert.equal(routed.default?.connection ?? null, action === "use" ? "fixture-target" : null);
+					const routedAgents = routed.rows.find((row) => row.role === "agents");
+					assert.equal(routedAgents?.target?.connection ?? null, action === "use" ? "fixture-target" : null);
 				}
 				assert.equal((await h.request(`/api/workspaces/unknown/connections`)).status, 404);
 				assert.equal((await h.post(`${path}/connections/--help/use`)).status, 422);
