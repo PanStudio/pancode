@@ -166,7 +166,7 @@ refused and PanCode names it in its report as left for you, unless a session
 scope below covers it.
 
 An escape whose only reason to ask is leaving the sandbox can be approved for
-the rest of the session with `Approve for this session: <scope>`: `Alt+P` on
+the rest of the session with `Approve for this session: <scope>`: `Ctrl+G` then `p` on
 the approval card, `allow-session-scope` over ACP, and at contained `yolo` the
 option PanCode appends to an `ask_user` question that names leaving the
 sandbox. The scope is exactly the script files the call runs (canonical path
@@ -293,8 +293,8 @@ than your user settings:
   sandbox, open Unix sockets in it, change the unattended timeout, change the
   judge's rules or switch it off, or set yolo's confinement or accept yolo for
   you.
-  Its preset may point the `judge` slot at another connection your user
-  settings declare.
+  Its `routes` and `routeSets` may point `judge` or `side` only at connections
+  your user settings declare (and cannot turn `judge` off).
 
 An ignored key is reported as a settings issue. A project `safety.yaml` can
 add its own rules: commands that run without asking, and paths that stay
@@ -416,8 +416,11 @@ your own operating-system permissions:
 - scheduled job commands, unless `safety.confine` names `jobs`, and an
   extension's own programs, unless it names `extension:<id>`;
 - external coding agents, which apply their own policy. For a read-only run
-  PanCode admits only the runtimes it mediates or that confine themselves,
-  such as `codex-cli`, which starts with `--sandbox read-only`.
+  PanCode admits only the runtimes it mediates or that confine themselves:
+  `claude-sdk`, `codex-cli` (which starts with `--sandbox read-only`), and
+  `agy acp` under `pancode-policy` or `deny-all` governance (where PanCode
+  denies every write and command and stops the run if `agy` leaves default
+  mode).
 
 An integration that `safety.confine` names runs in the main-session sandbox
 with network off (an MCP server keeps the network its trust grants, such as
