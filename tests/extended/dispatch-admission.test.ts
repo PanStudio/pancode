@@ -2443,12 +2443,19 @@ describe("dispatch admission boundary", () => {
 		settings.routeSets = {
 			p: { agents: "agy-conn/gemini-4-neon", tester: "copilot/claude-haiku-5.5" },
 		};
-		const started: Array<{ id: string; args: ReadonlyArray<string>; model?: string; thinkingLevel?: string }> = [];
+		const started: Array<{
+			id: string;
+			args: ReadonlyArray<string>;
+			model?: string;
+			thinkingLevel?: string;
+			readOnly?: boolean;
+		}> = [];
 		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
 			startAcpDelegationRun: (input) => {
 				started.push({
 					id: input.agent.id,
 					args: input.agent.args,
+					...(input.readOnly !== undefined ? { readOnly: input.readOnly } : {}),
 					...(input.model !== undefined ? { model: input.model } : {}),
 					...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
 				});
@@ -2488,6 +2495,9 @@ describe("dispatch admission boundary", () => {
 				args: ["acp", "--gemini-dir", geminiDir, "--app-data-dir", "app"],
 				model: "gemini-4-neon",
 			});
+			// A request pinned read-only reaches agy with the mediator told to deny its writes and commands.
+			match(await outcome(request("antigravity", { readOnly: true })), /captured ACP start/u);
+			strictEqual(started.at(-1)?.readOnly, true);
 			const reached = started.length;
 			match(await outcome(request("reviewer")), /'reviewer' is a verification recipe and cannot run on Antigravity/u);
 			fs.chmodSync(geminiDir, 0o777);
