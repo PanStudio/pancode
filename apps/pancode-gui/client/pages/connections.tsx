@@ -67,9 +67,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 				: client.call(routes.userSetRoute, { ...emptyInput, body }),
 		onSuccess: (updated) => {
 			setEditingRoute(null);
-			queries.setQueryData(["routing", id], (prev: typeof routing.data) =>
-				prev ? { ...prev, ...updated } : prev,
-			);
+			queries.setQueryData(["routing", id], (prev: typeof routing.data) => (prev ? { ...prev, ...updated } : prev));
 			for (const key of ["routing", "settings-report", "config-graph", "settings-controls"])
 				void queries.invalidateQueries({ queryKey: [key] });
 		},
@@ -260,8 +258,8 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 								<strong>Role → target &amp; scope</strong>
 								<p>
 									Active route set: <code>{routing.data.activeSet ?? "none"}</code>
-									{routing.data.hasSessionRoute ? " · session overrides active" : ""}. Edit any role below to save to
-									user or project-local settings through ACP.
+									{routing.data.hasSessionRoute ? " · session overrides active" : ""}. Edit any role below to save to user or
+									project-local settings through ACP.
 								</p>
 								{routing.data.routeSets.length > 0 && (
 									<label>
@@ -329,9 +327,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 															{row.hosts.length > 0 ? <small> [{row.hosts.join(", ")}]</small> : null}
 															<br />
 															<small>{row.originText || "unrouted"}</small>
-															{isWhyOpen && (
-																<pre className="routing-why">{row.explanation.join("\n")}</pre>
-															)}
+															{isWhyOpen && <pre className="routing-why">{row.explanation.join("\n")}</pre>}
 															{isEditing && editingRoute && (
 																<form
 																	className="routing-edit-form"
@@ -346,9 +342,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																			type="text"
 																			value={editingRoute.targetsText}
 																			placeholder="connection/model[:thinking], main, or off"
-																			onChange={(event) =>
-																				setEditingRoute({ ...editingRoute, targetsText: event.target.value })
-																			}
+																			onChange={(event) => setEditingRoute({ ...editingRoute, targetsText: event.target.value })}
 																		/>
 																	</label>
 																	{row.group === "agents" && (
@@ -358,9 +352,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																				type="text"
 																				value={editingRoute.hostsText}
 																				placeholder="optional comma-separated host ids"
-																				onChange={(event) =>
-																					setEditingRoute({ ...editingRoute, hostsText: event.target.value })
-																				}
+																				onChange={(event) => setEditingRoute({ ...editingRoute, hostsText: event.target.value })}
 																			/>
 																		</label>
 																	)}
@@ -376,11 +368,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																			}
 																		>
 																			<option value="user">All projects (user settings.yaml)</option>
-																			{id ? (
-																				<option value="project.local">
-																					This project (.pancode/settings.local.yaml)
-																				</option>
-																			) : null}
+																			{id ? <option value="project.local">This project (.pancode/settings.local.yaml)</option> : null}
 																		</select>
 																	</label>
 																	<div className="action-row">
@@ -390,9 +378,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																		<button
 																			type="button"
 																			disabled={saveRoute.isPending}
-																			onClick={() =>
-																				saveRoute.mutate(routeClearPayload(row.role, editingRoute.scope))
-																			}
+																			onClick={() => saveRoute.mutate(routeClearPayload(row.role, editingRoute.scope))}
 																		>
 																			Clear
 																		</button>
@@ -408,18 +394,11 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																<button
 																	type="button"
 																	disabled={saveRoute.isPending}
-																	onClick={() =>
-																		setEditingRoute(
-																			isEditing ? null : initialRouteDraft(row, Boolean(id)),
-																		)
-																	}
+																	onClick={() => setEditingRoute(isEditing ? null : initialRouteDraft(row, Boolean(id)))}
 																>
 																	{isEditing ? "Close" : "Edit"}
 																</button>
-																<button
-																	type="button"
-																	onClick={() => setExpandedWhy(isWhyOpen ? null : row.role)}
-																>
+																<button type="button" onClick={() => setExpandedWhy(isWhyOpen ? null : row.role)}>
 																	{isWhyOpen ? "Hide why" : "Why"}
 																</button>
 															</div>

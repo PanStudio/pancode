@@ -18,11 +18,7 @@ export interface RouteEditDraft {
 
 export function initialRouteDraft(row: AcpRouteRow, hasWorkspace: boolean): RouteEditDraft {
 	const targets =
-		row.status === "off"
-			? "off"
-			: row.status === "routed"
-				? [row.targetText, ...row.fallbacks].join(", ")
-				: "";
+		row.status === "off" ? "off" : row.status === "routed" ? [row.targetText, ...row.fallbacks].join(", ") : "";
 	const defaultScope: EditableRouteScope =
 		hasWorkspace && row.origin?.scope === "project.local" ? "project.local" : "user";
 	return {

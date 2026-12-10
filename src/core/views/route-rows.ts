@@ -1,35 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Shared route row model for every operator surface (TUI `/routes`, CLI `pancode routes`, ACP, GUI).
- * Pure and browser-safe: built strictly from `routeOf` and `explainRoute` plus caller-supplied probe facts.
+ * Shared route row view model for every operator surface (TUI `/routes`, CLI `pancode routes`, ACP, GUI).
+ * Pure and browser-safe: takes types only from `src/core/` and performs zero Node/runtime imports.
  */
 
-import {
-	routeLayersOf,
-	type RouteSettingsView,
-	type RouteUnusable,
-	routeOf,
-	targetWithDefaultModel,
-} from "../route-layers.js";
-import {
-	agentRole,
-	explainRoute,
-	formatRouteTarget,
-	MAIN_ROLE,
-	RESERVED_ROUTE_NAMES,
-	ROLE_WANTS,
-	type RoleSpec,
-	type RoleWant,
-	type RouteOrder,
-	type RouteOrigin,
-	type RouteResolution,
-	type RouteScope,
-	type RouteTarget,
-	SIDE_ROLES,
+import type {
+	RoleSpec,
+	RoleWant,
+	RouteOrder,
+	RouteOrigin,
+	RouteResolution,
+	RouteScope,
+	RouteTarget,
 } from "../routes.js";
-
-export { explainRoute };
 
 /** State word derived from the last provider probe, dispatch breaker, and account quota snapshots. */
 export type RouteProbeState = "resident" | "cold" | "cooling" | "quota" | "unavailable";
@@ -90,25 +74,15 @@ export interface RouteProbeSnapshot {
 	readonly breakers?: ReadonlyArray<RouteProbeBreaker>;
 }
 
-export interface BuildRouteRowsOptions {
-	readonly agents?: ReadonlyArray<RouteAgentDescriptor>;
-	readonly probes?: RouteProbeSnapshot;
-	readonly unusable?: RouteUnusable;
+function formatTarget(target: RouteTarget): string {
+	return `${target.connection}${target.model ? `/${target.model}` : ""}${target.thinkingLevel ? `:${target.thinkingLevel}` : ""}`;
 }
 
-const WANT_RANK: Readonly<Record<RoleWant, number>> = Object.fromEntries(
-	ROLE_WANTS.map((want, index) => [want, index]),
-) as Readonly<Record<RoleWant, number>>;
-
-export function formatRouteOrigin(origin: RouteOrigin | RouteRowOrigin): string {
+function formatOrigin(origin: RouteOrigin | RouteRowOrigin): string {
 	return `${origin.scope}: ${origin.key}${origin.set !== undefined ? ` in set ${origin.set}` : ""}`;
 }
 
-/** Resolve the single state word for a primary target from the last probe, breaker and quota snapshots. */
-export function routeProbeStateFor(
-	target: RouteTarget | null,
-	probes?: RouteProbeSnapshot,
-): RouteProbeState | null {
+function probeStateFor(target: RouteTarget | null, probes?: RouteProbeSnapshot): RouteProbeState | null {
 	if (target === null || probes === undefined) return null;
 	const conn = probes.connections?.find((item) => item.id === target.connection);
 	if (conn !== undefined) {
@@ -134,62 +108,23 @@ export function routeProbeStateFor(
 	return null;
 }
 
-/**
- * Ordered role list for every surface: `main`, then the `side` group, then agents ordered by `wants`
- * (`fast`, `balanced`, `deep`) and `id`. Any explicit non-reserved agent key present in a route layer
- * is included even if its recipe is not loaded.
- */
-export function collectRouteRoles(
-	settings: RouteSettingsView,
-	agents?: ReadonlyArray<RouteAgentDescriptor>,
-): RoleSpec[] {
-	const byId = new Map<string, RoleSpec>();
-	for (const agent of agents ?? []) {
-		const id = agent.id.trim();
-		if (!id || RESERVED_ROUTE_NAMES.has(id)) continue;
-		byId.set(id, agentRole(id, agent.wants));
-	}
-	for (const layer of routeLayersOf(settings)) {
-		const tables = layer.set ? [layer.table, layer.set.table] : [layer.table];
-		for (const table of tables) {
-			for (const key of Object.keys(table.routes)) {
-				if (RESERVED_ROUTE_NAMES.has(key) || byId.has(key)) continue;
-				byId.set(key, agentRole(key, "balanced"));
-			}
-		}
-	}
-	const agentRoles = [...byId.values()].sort(
-		(a, b) => WANT_RANK[a.wants] - WANT_RANK[b.wants] || a.id.localeCompare(b.id),
-	);
-	if (agentRoles.length === 0) {
-		agentRoles.push(agentRole("agents", "balanced"));
-	}
-	return [MAIN_ROLE, ...SIDE_ROLES, ...agentRoles];
-}
-
-/** Build one `RouteRow` from a role spec and settings view. */
-export function buildRouteRow(
-	settings: RouteSettingsView,
+/** Project one resolved role (`routeOf` + `explainRoute`) into a surface-agnostic `RouteRow`. */
+export function projectRouteRow(
 	spec: RoleSpec,
-	options: { probes?: RouteProbeSnapshot; unusable?: RouteUnusable } = {},
+	resolution: RouteResolution,
+	explanation: ReadonlyArray<string>,
+	withDefaultModel: (target: RouteTarget) => RouteTarget,
+	probes?: RouteProbeSnapshot,
 ): RouteRow {
-	const resolution = routeOf(settings, spec, options.unusable);
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const firstRaw = resolution.targets[0];
-	const target = firstRaw === undefined ? null : targetWithDefaultModel(settings, firstRaw);
-	const targetText =
-		resolution.status === "off"
-			? "off"
-			: target === null
-				? "(unrouted)"
-				: formatRouteTarget(target);
+	const target = firstRaw === undefined ? null : withDefaultModel(firstRaw);
+	const targetText = resolution.status === "off" ? "off" : target === null ? "(unrouted)" : formatTarget(target);
 	const origin: RouteRowOrigin | null =
 		head === undefined
 			? null
 			: { scope: head.scope, key: head.key, ...(head.set !== undefined ? { set: head.set } : {}) };
-	const fallbacks = resolution.targets
-		.slice(1)
-		.map((item) => formatRouteTarget(targetWithDefaultModel(settings, item)));
+	const fallbacks = resolution.targets.slice(1).map((item) => formatTarget(withDefaultModel(item)));
 	const placedBy: RouteRowOrigin | null =
 		resolution.placedBy === null
 			? null
@@ -206,40 +141,12 @@ export function buildRouteRow(
 		target,
 		targetText,
 		origin,
-		originText: origin === null ? "" : formatRouteOrigin(origin),
+		originText: origin === null ? "" : formatOrigin(origin),
 		fallbacks,
 		hosts: resolution.hosts,
 		placedBy,
 		order: resolution.order,
-		state: resolution.status === "routed" ? routeProbeStateFor(target, options.probes) : null,
-		explanation: explainRoute(resolution),
+		state: resolution.status === "routed" ? probeStateFor(target, probes) : null,
+		explanation,
 	};
-}
-
-/** Build the ordered route table rows for every role. */
-export function buildRouteRows(settings: RouteSettingsView, options: BuildRouteRowsOptions = {}): RouteRow[] {
-	const roles = collectRouteRoles(settings, options.agents);
-	const rowOptions = {
-		...(options.probes !== undefined ? { probes: options.probes } : {}),
-		...(options.unusable !== undefined ? { unusable: options.unusable } : {}),
-	};
-	return roles.map((spec) => buildRouteRow(settings, spec, rowOptions));
-}
-
-/** True when any route currently in effect resolves from session scope (or a session-only route set/task). */
-export function hasSessionOnlyRoute(
-	settings: RouteSettingsView,
-	options: { agents?: ReadonlyArray<RouteAgentDescriptor>; unusable?: RouteUnusable } = {},
-): boolean {
-	const layers = routeLayersOf(settings, { includeDefault: false });
-	const sessionLayer = layers.find((layer) => layer.scope === "session");
-	if (sessionLayer === undefined) return false;
-	if (Object.keys(sessionLayer.table.tasks).length > 0) return true;
-	const roles = collectRouteRoles(settings, options.agents);
-	for (const spec of roles) {
-		const res = routeOf(settings, spec, options.unusable);
-		const head = res.steps.find((step) => step.skipped === null);
-		if (head?.scope === "session" || res.placedBy?.scope === "session") return true;
-	}
-	return false;
 }

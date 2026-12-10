@@ -4,10 +4,10 @@ import { type Static, Type } from "typebox";
 import { Id } from "./common.js";
 import { SettingsReport } from "./settings.js";
 import {
-	AcpConnectionProbe as ConnectionProbe,
 	AcpRouteRowSchema,
 	AcpRoutesGetResult,
 	AcpRoutesSetParams,
+	AcpConnectionProbe as ConnectionProbe,
 } from "./wire.js";
 
 export { AcpRoutesGetResult as RoutesTable, AcpRoutesSetParams as RouteSetRequest };

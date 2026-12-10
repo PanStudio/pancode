@@ -15,7 +15,7 @@ import { peekHarnessProfile } from "../core/harness-profile.js";
 import type { JobRecord } from "../core/job-types.js";
 import { presentationTier } from "../core/presentation-tier.js";
 import { mainRoute } from "../core/route-layers.js";
-import { hasSessionOnlyRoute } from "../core/views/route-rows.js";
+import { hasSessionOnlyRoute } from "../core/route-rows.js";
 import type { LiveBudgetView } from "../domains/context/budget/live-view.js";
 import type { ContextState } from "../domains/context/index.js";
 import { type Missing, missingFromConnectionStatus } from "../domains/install/setup-status.js";

@@ -98,12 +98,7 @@ export function openModelScopeOverlay(tui: TUI, deps: OpenModelScopeOverlayDeps)
 	// beside a description column.
 	const list = new ChoiceList(items);
 	list.onSelect = (item: ChoiceItem): void => {
-		if (
-			item.value === "session" ||
-			item.value === "thread" ||
-			item.value === "project" ||
-			item.value === "global"
-		) {
+		if (item.value === "session" || item.value === "thread" || item.value === "project" || item.value === "global") {
 			deps.onChoose(item.value);
 			return;
 		}

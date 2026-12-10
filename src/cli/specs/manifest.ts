@@ -301,11 +301,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	["connections remove", "", "connections remove <id>"],
 	["connections rename", "", "connections rename <old> <new>"],
 	["connections use", "", "connections use <id> [--model <id>]"],
-	[
-		"routes clear",
-		"clear one role's route at a scope",
-		"routes clear <role> [--scope user|project|local] [--json]",
-	],
+	["routes clear", "clear one role's route at a scope", "routes clear <role> [--scope user|project|local] [--json]"],
 	[
 		"routes plan",
 		"compute or apply the default route table for configured connections",
@@ -316,11 +312,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 		"set one role's route targets, hosts, or order at a scope",
 		"routes set <role> <target>... [--host <h>...] [--order listed|measured] [--scope user|project|local] [--json]",
 	],
-	[
-		"routes use",
-		"activate a named route set at a scope",
-		"routes use <set> [--scope user|project|local] [--json]",
-	],
+	["routes use", "activate a named route set at a scope", "routes use <set> [--scope user|project|local] [--json]"],
 	["tasks add", "", "tasks add [--note <text>] [--expect <path>] [--verify <checkId>[:<duration>]] [--json] <text>"],
 	[
 		"tasks edit",

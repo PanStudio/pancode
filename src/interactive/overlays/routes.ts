@@ -15,7 +15,6 @@ import {
 	setRoute,
 	type WritableRouteScope,
 } from "../../core/route-layers.js";
-import { formatRouteTarget, type RouteScope, type RouteTarget } from "../../core/routes.js";
 import {
 	buildRouteRows,
 	hasSessionOnlyRoute,
@@ -23,12 +22,13 @@ import {
 	type RouteProbeSnapshot,
 	type RouteProbeState,
 	type RouteRow,
-} from "../../core/views/route-rows.js";
+} from "../../core/route-rows.js";
+import { formatRouteTarget, type RouteScope, type RouteTarget } from "../../core/routes.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import {
 	isOrchestratorEligibleRuntime,
-	planRoutes,
 	type ProvidersContract,
+	planRoutes,
 	type RouteInventoryAgent,
 } from "../../domains/providers/index.js";
 import { getRuntimeRegistry } from "../../domains/providers/registry.js";
@@ -58,7 +58,10 @@ type RoutesViewMode = "table" | "why" | "clear" | "use" | "plan";
 interface PlanItem {
 	readonly role: string;
 	readonly targetText: string;
-	readonly value: string | string[] | { to?: string | string[]; host?: string | string[]; order?: "listed" | "measured" };
+	readonly value:
+		| string
+		| string[]
+		| { to?: string | string[]; host?: string | string[]; order?: "listed" | "measured" };
 	readonly reason: string;
 	accepted: boolean;
 }
@@ -254,10 +257,7 @@ class RoutesOverlayView implements Component {
 		const originW = Math.max(10, usable - targetW);
 
 		lines.push(
-			theme.fg(
-				"annotation",
-				`  ${padAnsi("Role", roleW)}${padAnsi("Target", targetW)}${padAnsi("Source", originW)}State`,
-			),
+			theme.fg("annotation", `  ${padAnsi("Role", roleW)}${padAnsi("Target", targetW)}${padAnsi("Source", originW)}State`),
 		);
 		const maxVisible = Math.max(3, this.bodyRows - 5);
 		const scroll = Math.max(0, this.selectedIndex - Math.floor(maxVisible / 2));
@@ -268,8 +268,7 @@ class RoutesOverlayView implements Component {
 			const selected = i === this.selectedIndex;
 			const pointer = selected ? theme.fg("accent", `${GLYPH.cursor} `) : "  ";
 			const roleCell = padAnsi(truncateToWidth(row.role, roleW - 1, GLYPH.ellipsis), roleW);
-			const targetRaw =
-				row.fallbacks.length > 0 ? `${row.targetText} (+${row.fallbacks.length})` : row.targetText;
+			const targetRaw = row.fallbacks.length > 0 ? `${row.targetText} (+${row.fallbacks.length})` : row.targetText;
 			const targetCell = padAnsi(truncateToWidth(targetRaw, targetW - 1, GLYPH.ellipsis), targetW);
 			const hostSuffix = row.hosts.length > 0 ? ` [${row.hosts.join(",")}]` : "";
 			const originRaw = `${row.originText}${hostSuffix}`;
@@ -284,8 +283,7 @@ class RoutesOverlayView implements Component {
 						: selected
 							? theme.style("activeModelIdentity", targetCell, { bold: true })
 							: theme.fg("body", targetCell);
-			const originToken: PancodeToken =
-				row.origin?.scope === "session" ? "accent" : "annotation";
+			const originToken: PancodeToken = row.origin?.scope === "session" ? "accent" : "annotation";
 			const paintedOrigin = theme.fg(originToken, originCell);
 			const paintedState = stateWord ? theme.fg(stateToken(row.state), stateWord) : "";
 			lines.push(truncateToWidth(`${pointer}${paintedRole}${paintedTarget}${paintedOrigin}${paintedState}`, width, ""));
@@ -299,9 +297,7 @@ class RoutesOverlayView implements Component {
 			const detail = current.explanation[0] ?? "";
 			lines.push(...wrapTextWithAnsi(theme.fg("annotation", detail), width));
 			if (current.fallbacks.length > 0) {
-				lines.push(
-					...wrapTextWithAnsi(theme.fg("annotation", `Fallbacks: ${current.fallbacks.join(" -> ")}`), width),
-				);
+				lines.push(...wrapTextWithAnsi(theme.fg("annotation", `Fallbacks: ${current.fallbacks.join(" -> ")}`), width));
 			}
 		}
 		return lines;
@@ -310,10 +306,7 @@ class RoutesOverlayView implements Component {
 	private renderWhy(theme: PancodeTheme, width: number): string[] {
 		const row = this.selectedRow();
 		if (!row) return emptyState(theme, "No role selected.", width);
-		const lines: string[] = [
-			theme.style("heading", `Why ${row.role}`, { bold: true }),
-			"",
-		];
+		const lines: string[] = [theme.style("heading", `Why ${row.role}`, { bold: true }), ""];
 		for (const line of row.explanation) {
 			lines.push(...wrapTextWithAnsi(theme.fg("body", line), width));
 		}
@@ -323,10 +316,7 @@ class RoutesOverlayView implements Component {
 	private renderClear(theme: PancodeTheme, width: number): string[] {
 		const row = this.selectedRow();
 		if (!row) return emptyState(theme, "No role selected.", width);
-		const lines: string[] = [
-			theme.style("heading", `Clear routes.${row.role} at scope`, { bold: true }),
-			"",
-		];
+		const lines: string[] = [theme.style("heading", `Clear routes.${row.role} at scope`, { bold: true }), ""];
 		for (let i = 0; i < this.clearOptions.length; i += 1) {
 			const opt = this.clearOptions[i] as ScopeClearOption;
 			const selected = i === this.subIndex;
@@ -339,10 +329,7 @@ class RoutesOverlayView implements Component {
 	}
 
 	private renderUse(theme: PancodeTheme, width: number): string[] {
-		const lines: string[] = [
-			theme.style("heading", "Switch route set for this session", { bold: true }),
-			"",
-		];
+		const lines: string[] = [theme.style("heading", "Switch route set for this session", { bold: true }), ""];
 		if (this.setNames.length === 0) {
 			lines.push(...emptyState(theme, "No routeSets defined in settings.yaml.", width));
 			return lines;
@@ -364,10 +351,7 @@ class RoutesOverlayView implements Component {
 	}
 
 	private renderPlan(theme: PancodeTheme, width: number): string[] {
-		const lines: string[] = [
-			theme.style("heading", "Computed route plan (saves to user settings)", { bold: true }),
-			"",
-		];
+		const lines: string[] = [theme.style("heading", "Computed route plan (saves to user settings)", { bold: true }), ""];
 		if (this.planItems.length === 0) {
 			lines.push(...emptyState(theme, "No route recommendations available for current connections.", width));
 			return lines;
@@ -458,7 +442,10 @@ class RoutesOverlayView implements Component {
 			item.accepted = true;
 			return true;
 		} catch (error) {
-			this.deps.onChanged("error", `could not save routes.${item.role}: ${error instanceof Error ? error.message : String(error)}`);
+			this.deps.onChanged(
+				"error",
+				`could not save routes.${item.role}: ${error instanceof Error ? error.message : String(error)}`,
+			);
 			return false;
 		}
 	}
@@ -504,7 +491,10 @@ class RoutesOverlayView implements Component {
 						this.reload(row.role);
 						this.deps.onChanged("success", `cleared routes.${row.role} (${opt.scope})`);
 					} catch (error) {
-						this.deps.onChanged("error", `could not clear routes.${row.role}: ${error instanceof Error ? error.message : String(error)}`);
+						this.deps.onChanged(
+							"error",
+							`could not clear routes.${row.role}: ${error instanceof Error ? error.message : String(error)}`,
+						);
 					}
 				}
 				this.mode = "table";

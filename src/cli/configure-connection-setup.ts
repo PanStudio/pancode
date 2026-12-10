@@ -816,7 +816,9 @@ export async function runConnectionSetupInteractive(
 	updateSettings(applyWizardChoice);
 
 	printSummary(settings, descriptor, probe);
-	printOk(`connection ${connectionId} saved; assign roles with \`pancode routes set <role> <target>\` or \`pancode routes plan --apply\``);
+	printOk(
+		`connection ${connectionId} saved; assign roles with \`pancode routes set <role> <target>\` or \`pancode routes plan --apply\``,
+	);
 	await runInteropReview({ rl });
 	return 0;
 }

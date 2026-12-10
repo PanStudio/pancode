@@ -76,9 +76,9 @@ import {
 	ACP_WORKER_PERMISSIONS_META_KEY,
 	AcpConnectionsCapability as Connections,
 	AcpInitializeResultSchema as Initialize,
-	AcpRoutesCapability as RoutesCapability,
 	AcpSessionIdentitySchema as NewSession,
 	AcpPromptResultSchema as PromptResult,
+	AcpRoutesCapability as RoutesCapability,
 	AcpSettingsCapability as Settings,
 } from "../../contracts/wire.js";
 import { type AcpJsonRpcTransport, AcpProtocolError, AcpTimeoutError } from "../pancode/http-shims.js";

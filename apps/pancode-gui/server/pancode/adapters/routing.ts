@@ -47,8 +47,7 @@ export function readRouting(cwd: string | null): AcpRoutesGetResult {
 		const head = resolution.steps.find((step) => step.skipped === null);
 		const firstRaw = resolution.targets[0];
 		const target = firstRaw === undefined ? null : targetWithDefaultModel(settings, firstRaw);
-		const targetText =
-			resolution.status === "off" ? "off" : target === null ? "(unrouted)" : formatRouteTarget(target);
+		const targetText = resolution.status === "off" ? "off" : target === null ? "(unrouted)" : formatRouteTarget(target);
 		const origin =
 			head === undefined
 				? null

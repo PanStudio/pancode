@@ -348,8 +348,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		if (!settings) return;
 		deps.transitions.state = "model";
 		const currentRef =
-			initialSelection ??
-			(row.target && row.target.model ? `${row.target.connection}/${row.target.model}` : undefined);
+			initialSelection ?? (row.target?.model ? `${row.target.connection}/${row.target.model}` : undefined);
 		deps.transitions.handle = openModel(deps.tui, {
 			settings,
 			...(deps.getSettings ? { getSettings: deps.getSettings } : {}),

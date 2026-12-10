@@ -421,7 +421,7 @@ export type ConnectionSelectionRole = "chat" | "fleet" | "memory";
  * call is refused instead. `connections use blade --model X --fleet-connection Y
  * --fleet-model Z` changed fleet alone and left chat where it was.
  */
-export function unusedSharedModelReason(connectionId: string, options: UseConnectionOptions): string | null {
+function unusedSharedModelReason(connectionId: string, options: UseConnectionOptions): string | null {
 	if (options.model === undefined) return null;
 	const scoped =
 		options.orchestratorModel !== undefined ||

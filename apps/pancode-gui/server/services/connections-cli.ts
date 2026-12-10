@@ -200,10 +200,7 @@ export class ConnectionsService {
 				return offline;
 			}
 		};
-		const [rawModels, table] = await Promise.all([
-			this.runner.run({ kind: "routing.models" }, cwd, signal),
-			readTable(),
-		]);
+		const [rawModels, table] = await Promise.all([this.runner.run({ kind: "routing.models" }, cwd, signal), readTable()]);
 		const models = items(rawModels);
 		const result: Routing = {
 			models: models.slice(0, 2000).map((value) => {

@@ -38,12 +38,7 @@ import type { AcpCollectivesProvider } from "./server-collectives.js";
 import type { AcpJsonRpcPeerTransport } from "./transport.js";
 import type { AcpInitializeResponse } from "./types.js";
 import type { AcpCommandsCapability } from "./types-capabilities.js";
-import type {
-	AcpRouteEntryValue,
-	AcpRouteScope,
-	AcpRoutesGetResult,
-	AcpSafeSettingsPatch,
-} from "./types-settings.js";
+import type { AcpRouteEntryValue, AcpRouteScope, AcpRoutesGetResult, AcpSafeSettingsPatch } from "./types-settings.js";
 
 export type AcpServerEvent = unknown;
 export type AcpEventRecord = Record<string, unknown> & { type?: unknown };

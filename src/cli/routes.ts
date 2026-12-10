@@ -20,6 +20,13 @@ import {
 	type WritableRouteScope,
 } from "../core/route-layers.js";
 import {
+	buildRouteRow,
+	buildRouteRows,
+	type RouteAgentDescriptor,
+	type RouteProbeSnapshot,
+	type RouteRow,
+} from "../core/route-rows.js";
+import {
 	agentRole,
 	formatRouteTarget,
 	MAIN_ROLE,
@@ -29,17 +36,10 @@ import {
 } from "../core/routes.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
-import { readLayeredSettings, readStrictLayeredSettings } from "../core/settings-layers.js";
+import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { withStateFileLockSync } from "../core/state-file-lock.js";
 import { isRecord } from "../core/type-guards.js";
-import {
-	buildRouteRow,
-	buildRouteRows,
-	type RouteAgentDescriptor,
-	type RouteProbeSnapshot,
-	type RouteRow,
-} from "../core/views/route-rows.js";
 import {
 	assertOperatorTrustWriter,
 	captureProjectSurface,
@@ -120,9 +120,7 @@ function writeProjectRoute(key: string, value: RouteEntryValue | null, cwd: stri
 		const before = captureProjectSurface(cwd, "settings");
 		const bothAbsent = before.files.every((file) => file.text === null && file.error === undefined);
 		if (before.verdict !== "trusted" && !bothAbsent) {
-			throw new Error(
-				`project settings are ${before.verdict}; review with pancode config trust settings before saving`,
-			);
+			throw new Error(`project settings are ${before.verdict}; review with pancode config trust settings before saving`);
 		}
 		const projectText = before.files[0]?.text ?? null;
 		let document: Record<string, unknown> = {};
@@ -166,12 +164,7 @@ function writeProjectRoute(key: string, value: RouteEntryValue | null, cwd: stri
 	});
 }
 
-function writeRouteAtScope(
-	scope: WritableRouteScope,
-	key: string,
-	value: RouteEntryValue | null,
-	cwd: string,
-): void {
+function writeRouteAtScope(scope: WritableRouteScope, key: string, value: RouteEntryValue | null, cwd: string): void {
 	setRoute(scope, key, value, {
 		cwd,
 		...(scope === "project" ? { writers: { project: writeProjectRoute } } : {}),
@@ -179,7 +172,7 @@ function writeRouteAtScope(
 }
 
 interface LoadedRouteEnv {
-	settings: ReturnType<typeof readLayeredSettings>["settings"];
+	settings: ReturnType<typeof readStrictLayeredSettings>["settings"];
 	agents: RouteAgentDescriptor[];
 	inventoryAgents: RouteInventoryAgent[];
 	probes: RouteProbeSnapshot;
@@ -243,12 +236,9 @@ function formatTable(rows: ReadonlyArray<RouteRow>, activeSet: string | null): s
 	const remaining = Math.max(30, width - roleW - stateW);
 	const targetW = Math.max(18, Math.floor(remaining * 0.48));
 	const originW = Math.max(12, remaining - targetW);
-	lines.push(
-		`${column("ROLE", roleW)}${column("TARGET", targetW)}${column("SOURCE", originW)}STATE`,
-	);
+	lines.push(`${column("ROLE", roleW)}${column("TARGET", targetW)}${column("SOURCE", originW)}STATE`);
 	for (const row of rows) {
-		const target =
-			row.fallbacks.length > 0 ? `${row.targetText} (+${row.fallbacks.length})` : row.targetText;
+		const target = row.fallbacks.length > 0 ? `${row.targetText} (+${row.fallbacks.length})` : row.targetText;
 		const hostNote = row.hosts.length > 0 ? ` [${row.hosts.join(",")}]` : "";
 		const origin = `${row.originText}${hostNote}`;
 		lines.push(
@@ -285,7 +275,12 @@ function formatPlanOutput(plan: RoutePlan): string {
 	if (plan.main !== null) lines.push(`main -> ${formatRouteTarget(plan.main)}`);
 	for (const [role, entry] of Object.entries(plan.table.routes)) {
 		const formatted = formatRouteEntry(entry);
-		const text = typeof formatted === "string" ? formatted : Array.isArray(formatted) ? formatted.join(", ") : JSON.stringify(formatted);
+		const text =
+			typeof formatted === "string"
+				? formatted
+				: Array.isArray(formatted)
+					? formatted.join(", ")
+					: JSON.stringify(formatted);
 		const reason = plan.reasons[role];
 		lines.push(`${role} -> ${text}${reason ? `  (${reason})` : ""}`);
 	}
@@ -301,7 +296,9 @@ function formatPlanOutput(plan: RoutePlan): string {
 			lines.push(`  ${item.role}: ${item.reason}`);
 		}
 	}
-	return lines.length === 0 ? "No routes to plan; configure a connection first with `pancode configure`.\n" : `${lines.join("\n")}\n`;
+	return lines.length === 0
+		? "No routes to plan; configure a connection first with `pancode configure`.\n"
+		: `${lines.join("\n")}\n`;
 }
 
 async function runSet(args: ReadonlyArray<string>, cwd: string): Promise<number> {
@@ -323,7 +320,12 @@ async function runSet(args: ReadonlyArray<string>, cwd: string): Promise<number>
 				writeCliFailure({ path: ["routes", "set"], slug: "usage", message: "--host requires a host id", json });
 				return EXIT_CODES.notStarted;
 			}
-			hosts.push(...val.split(",").map((item) => item.trim()).filter(Boolean));
+			hosts.push(
+				...val
+					.split(",")
+					.map((item) => item.trim())
+					.filter(Boolean),
+			);
 			i += 1;
 			continue;
 		}
@@ -340,7 +342,12 @@ async function runSet(args: ReadonlyArray<string>, cwd: string): Promise<number>
 		if (arg === "--scope") {
 			rawScope = args[i + 1];
 			if (!rawScope) {
-				writeCliFailure({ path: ["routes", "set"], slug: "usage", message: "--scope requires user, project, or local", json });
+				writeCliFailure({
+					path: ["routes", "set"],
+					slug: "usage",
+					message: "--scope requires user, project, or local",
+					json,
+				});
 				return EXIT_CODES.notStarted;
 			}
 			i += 1;
@@ -362,7 +369,8 @@ async function runSet(args: ReadonlyArray<string>, cwd: string): Promise<number>
 		writeCliFailure({
 			path: ["routes", "set"],
 			slug: "usage",
-			message: "usage: pancode routes set <role> <target>... [--host <h>...] [--order listed|measured] [--scope user|project|local]",
+			message:
+				"usage: pancode routes set <role> <target>... [--host <h>...] [--order listed|measured] [--scope user|project|local]",
 			json,
 		});
 		return EXIT_CODES.notStarted;
@@ -402,7 +410,12 @@ async function runClear(args: ReadonlyArray<string>, cwd: string): Promise<numbe
 		if (arg === "--scope") {
 			rawScope = args[i + 1];
 			if (!rawScope) {
-				writeCliFailure({ path: ["routes", "clear"], slug: "usage", message: "--scope requires user, project, or local", json });
+				writeCliFailure({
+					path: ["routes", "clear"],
+					slug: "usage",
+					message: "--scope requires user, project, or local",
+					json,
+				});
 				return EXIT_CODES.notStarted;
 			}
 			i += 1;
@@ -454,7 +467,12 @@ async function runUse(args: ReadonlyArray<string>, cwd: string): Promise<number>
 		if (arg === "--scope") {
 			rawScope = args[i + 1];
 			if (!rawScope) {
-				writeCliFailure({ path: ["routes", "use"], slug: "usage", message: "--scope requires user, project, or local", json });
+				writeCliFailure({
+					path: ["routes", "use"],
+					slug: "usage",
+					message: "--scope requires user, project, or local",
+					json,
+				});
 				return EXIT_CODES.notStarted;
 			}
 			i += 1;
@@ -521,7 +539,12 @@ async function runPlan(args: ReadonlyArray<string>, cwd: string): Promise<number
 		if (arg === "--scope") {
 			rawScope = args[i + 1];
 			if (!rawScope) {
-				writeCliFailure({ path: ["routes", "plan"], slug: "usage", message: "--scope requires user, project, or local", json });
+				writeCliFailure({
+					path: ["routes", "plan"],
+					slug: "usage",
+					message: "--scope requires user, project, or local",
+					json,
+				});
 				return EXIT_CODES.notStarted;
 			}
 			i += 1;

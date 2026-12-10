@@ -217,7 +217,9 @@ export function RouteForm({
 			) : null}
 			<p className="route-picker__scope" id={scopeId}>
 				<strong>This session (main).</strong> Connection, model and thinking apply from its next request.{" "}
-				<Link to={workspaceId ? `/settings/routing?${new URLSearchParams({ workspace: workspaceId })}` : "/settings/routing"}>
+				<Link
+					to={workspaceId ? `/settings/routing?${new URLSearchParams({ workspace: workspaceId })}` : "/settings/routing"}
+				>
 					Edit saved routes
 				</Link>{" "}
 				in Settings.
