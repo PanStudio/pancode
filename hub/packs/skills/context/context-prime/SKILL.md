@@ -2,7 +2,7 @@
 name: context-prime
 description: Orients a fresh session in a repository by loading the last handoff, git state, the project constitution, and active-work signals before acting. Not for writing the handoff; use context-handoff.
 license: LicenseRef-PanCode-1.0
-allowed-tools: read grep ls find git context code_nav ask_user
+allowed-tools: read grep ls find git context code_nav ask_user tasks monitor agents memory_recall
 metadata:
   pancode-triggers: "prime this repository; catch me up; where were we; get up to speed; resume repository work after a break"
   pancode-model-size: "any"
@@ -56,14 +56,15 @@ Work top to bottom and stop as soon as you can say where things stand.
      note is a lead, not a fact.
 
    Elsewhere, skip this step.
-4. **Git state.** `context(scope="workspace")` carries a snapshot; fill gaps
-   with the `git` tool (`op="status"`, `op="log"` with `limit: 10`), or
-   `git status -sb` and `git log --oneline -10` outside PanCode. Reconcile with
-   the handoff and flag drift: work committed since it was written, work
+4. **Git state.** In PanCode, `context(scope="workspace")` carries a snapshot
+   and the `git` tool (`op="status"`, `op="log"` with `limit: 10`) fills gaps;
+   outside PanCode, run `git status -sb` and `git log --oneline -10`. Reconcile
+   with the handoff and flag drift: work committed since it was written, work
    reverted, a work-in-progress item now finished, a "done" claim the code
    does not back.
-5. **Skills.** List ready skills with `context(scope="skills")` and note the
-   ones the handoff suggested. Do not scan the filesystem for them.
+5. **Skills.** In PanCode, list ready skills with `context(scope="skills")` and
+   note the ones the handoff suggested; do not scan the filesystem for them.
+   Elsewhere, note any installed skills the handoff suggested.
 6. **Orient and confirm.** Write the orientation below, ending on the focus to
    confirm. With an operator present (in PanCode, `ask_user`), offer the
    handoff's focus as the first option. With none, state the focus as the

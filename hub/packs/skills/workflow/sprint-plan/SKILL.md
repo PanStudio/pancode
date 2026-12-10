@@ -2,7 +2,7 @@
 name: sprint-plan
 description: Slices an existing plan, PRD, or milestone into an executable sprint of dependency-ordered vertical slices sized for one agent run each, with done-when verification per slice; never fabricates a plan. Not for deciding the approach; use architecture.
 license: LicenseRef-PanCode-1.0
-allowed-tools: read grep ls find git context code_nav write ask_user
+allowed-tools: read grep ls find git context code_nav write ask_user artifact
 metadata:
   pancode-triggers: "plan an executable sprint; slice this plan; make this plan executable; turn this milestone into a sprint; write dependency-ordered vertical slices"
   pancode-model-size: "any"

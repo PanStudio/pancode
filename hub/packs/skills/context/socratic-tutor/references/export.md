@@ -23,8 +23,9 @@ re-tests due:
 On "resume from:" followed by a block:
 
 1. Read the commit. If it differs from the current one, list the changed
-   anchor paths (`git diff --stat <sha> HEAD -- <anchors>`, or the `git` tool
-   with `op="diff"` in PanCode).
+   paths (`git diff --stat <sha> HEAD -- <anchors>`, or in PanCode the `git`
+   tool with `op="diff"`, `rev="<sha>..HEAD"`, `stat: true`) and check which
+   anchor paths moved.
 2. Restore levels as exported, then queue an immediate re-test for every
    subskill whose anchors changed. Its level holds only if the re-test passes.
 3. Render the map and continue from the first due re-test, or the focus the

@@ -1,10 +1,10 @@
 ---
 name: prd
-description: Turns an idea into a product requirements document through a phase-gated interview, ending in PRD.md plus per-milestone prompt files ready to drive a coding agent. Not for the problem-first product thesis; use product-intent.
+description: "Takes an idea to a product requirements document through a phase-gated interview: the problem, its evidence and a falsifiable hypothesis first (intent depth, with zero engineering decisions), then features, stack, data model and milestone prompt files a coding agent can run cold (build depth). Not for engineering decisions; use architecture. Not for slicing a milestone into a sprint; use sprint-plan."
 license: LicenseRef-PanCode-1.0
 allowed-tools: read grep ls find git context code_nav write edit ask_user
 metadata:
-  pancode-triggers: "write a PRD; spec this product out; define this feature; structure this product brain dump; create milestone prompts"
+  pancode-triggers: "write a PRD; spec this product out; why are we building this; define a falsifiable product hypothesis; structure this product brain dump; create milestone prompts"
   pancode-model-size: "large"
   pancode-registry-id: "PanStudio/pancode"
   pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/prd"

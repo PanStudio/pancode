@@ -1,11 +1,12 @@
 # Frontmatter
 
-`SKILL.md` frontmatter holds only the fields of the Agent Skills specification
-(agentskills.io), so the same file loads unchanged in PanCode, Claude Code,
-Codex and Copilot CLI. PanCode's own fields ride under `metadata`, each key
-prefixed `pancode-`, and other agents ignore them. Copy
-`hub/_authoring/templates/skill/` rather than recalling the keys; its README
-is the full contract.
+`SKILL.md` frontmatter holds the fields of the Agent Skills specification
+(agentskills.io), plus top-level `disable-model-invocation` as PanCode's
+single deliberate extension (honored by Claude Code and Copilot CLI as well),
+so the same file loads unchanged in PanCode, Claude Code, Codex and Copilot
+CLI. PanCode's other fields ride under `metadata`, each key prefixed
+`pancode-`, and other agents ignore them. Copy `hub/_authoring/templates/skill/`
+rather than recalling the keys; its README is the full contract.
 
 ```yaml
 ---
@@ -36,8 +37,12 @@ metadata:
   turn's tools shrink to their union, and it never admits a tool the safety
   level refuses. Claude Code reads the same key as pre-approval by exact
   name, so the lowercase PanCode names stay inert there.
-- `metadata`: optional; string keys to string values. Quote a value that
-  would read as another type (`"true"`, `"2026-12-09"`).
+- `disable-model-invocation`: optional boolean (`true`). PanCode's single
+  deliberate top-level extension beyond Agent Skills: hides the skill from the
+  model while `/skill <name>` still loads it, honored by Claude Code and
+  Copilot CLI too.
+- `metadata`: optional; string keys to string values. Quote every value, so
+  every YAML parser reads it as a string (`"true"`, `"2026-12-09"`).
 
 ## PanCode metadata keys
 
@@ -45,8 +50,6 @@ metadata:
   distinct branch. They rank the skill in the skills reminder and hub search.
 - `pancode-requires`: space-separated `skill:<name>` references; PanCode warns
   when one is missing. Reference an installed skill instead of restating it.
-- `pancode-disable-model-invocation`: `"true"` hides the skill from the model;
-  `/skill <name>` still loads it.
 - `pancode-disallowed-tools`: space-separated tool names denied while loaded.
 - `pancode-model-size`: `any`, or `large` when a small model cannot follow it.
 - `pancode-agents`: space-separated agent ids the skill was written for.

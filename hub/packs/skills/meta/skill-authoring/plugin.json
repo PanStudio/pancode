@@ -1,8 +1,8 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "skill-authoring",
-	"version": "0.4.5",
-	"description": "Writes, reviews, or prunes a SKILL.md, judging whether its description, body, and length earn their cost. Not for packaging a workflow that just happened; use workflow-capture.",
+	"version": "0.5.0",
+	"description": "Writes, reviews or prunes a SKILL.md, or captures a workflow that just ran in this session as a new skill, judging whether its description, body and length earn their cost and keeping it portable across agents. Not for building a PanCode extension; use extension-authoring.",
 	"license": "LicenseRef-PanCode-1.0",
 	"extensions": {
 		"dev.pancode": {

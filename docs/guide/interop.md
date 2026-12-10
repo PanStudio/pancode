@@ -468,11 +468,12 @@ marketplace entry supplies the name, description, version, category and license
 it shows. The generated entries use the marketplace format without `strict: false`;
 packs need no second `.claude-plugin/plugin.json`.
 
-Every hub `SKILL.md` holds only Agent Skills fields, so Claude Code, Codex and
-Copilot CLI load it as written. They read `name`, `description` and the body and
-ignore the `pancode-` keys under `metadata`: trigger phrases, `pancode-requires`
-and `pancode-disable-model-invocation` take effect only in PanCode, so a skill
-PanCode keeps user-invoked, such as `tech-spec`, is model-invocable in those hosts.
+Every hub `SKILL.md` holds Agent Skills fields, plus top-level
+`disable-model-invocation: true` as PanCode's single deliberate extension so
+Claude Code and Copilot CLI honor user-invoked skills like `tech-spec` as well
+(Codex ignores it). Peer hosts read `name`, `description` and the body and
+ignore the `pancode-` keys under `metadata`: trigger phrases and
+`pancode-requires` take effect only in PanCode.
 
 ### Not every pack is published
 

@@ -2,11 +2,11 @@
 name: tech-spec
 description: "Writes a typed call-stack architecture handoff: code-shaped contracts plus execution flows, implementation-ready for another engineer. User-invoked only. Not for weighing approaches or deciding the design; use architecture first."
 license: LicenseRef-PanCode-1.0
+disable-model-invocation: true
 allowed-tools: read grep find ls git context code_nav write ask_user
 metadata:
   pancode-triggers: "write a tech spec; typed call-stack handoff; code-shaped contracts; implementation-ready technical specification; specify execution flows"
   pancode-requires: "skill:tdd"
-  pancode-disable-model-invocation: "true"
   pancode-model-size: "large"
   pancode-agents: "main"
   pancode-provisional: "true"

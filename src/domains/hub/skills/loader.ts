@@ -915,7 +915,7 @@ function loadSkillFile(
 		baseDir,
 		content,
 		sourceInfo,
-		disableModelInvocation: skillDisablesModelInvocation(parsed.frontmatter, metadata),
+		disableModelInvocation: skillDisablesModelInvocation(parsed.frontmatter),
 		...(allowedTools ? { allowedTools } : {}),
 		...(disallowedTools ? { disallowedTools } : {}),
 		source: root.source ?? "pancode",
@@ -1299,7 +1299,7 @@ function mcpSkills(
 			baseDir: recorded.uri.slice(0, -"/SKILL.md".length),
 			content: "",
 			sourceInfo: { path: recorded.uri, scope, source: `mcp:${entry.serverId}` },
-			disableModelInvocation: skillDisablesModelInvocation(recorded.frontmatter, metadata),
+			disableModelInvocation: skillDisablesModelInvocation(recorded.frontmatter),
 			// A skill's tool surface binds only once the operator approved this exact manifest.
 			...(allowedTools && approval.status === "approved" ? { allowedTools } : {}),
 			...(disallowedTools ? { disallowedTools } : {}),

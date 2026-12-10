@@ -26,7 +26,7 @@ pancode hub disable skill:plan-interview --project
 pancode hub remove skill:plan-interview --project
 ```
 
-In a session, `/hub skill` browses skill packages and `/skill <name> [task]`
+In a session, `/hub skills` browses skill packages and `/skill <name> [task]`
 activates one. Installed skill packages live beneath the selected scope's
 `plugins/<name>/`, with one complete-tree digest and the common package state.
 Unmanaged local `SKILL.md` files still load from established PanCode and foreign

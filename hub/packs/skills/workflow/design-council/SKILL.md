@@ -6,7 +6,7 @@ allowed-tools: dispatch read grep find ls context code_nav ask_user
 metadata:
   pancode-triggers: "convene a design council; debate this design; get multiple expert perspectives; weigh the architecture options; what would experts say"
   pancode-model-size: "large"
-  pancode-agents: "scout researcher provenance"
+  pancode-agents: "scout researcher provenance oracle"
   pancode-registry-id: "PanStudio/pancode"
   pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/design-council"
   pancode-audit: "pass"

@@ -3,7 +3,7 @@ name: worktree-merge
 description: Integrates finished worktree branches through one throwaway integration branch, testing after each merge and running the full suite before the main line moves, with exact rollback on failure. Not for creating worktrees; use worktree-create. Not for closeout; use branch-closeout.
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, POSIX-compatible shell
-allowed-tools: read grep ls git bash tasks ask_user
+allowed-tools: read grep ls git bash tasks ask_user verify
 metadata:
   pancode-triggers: "merge my worktrees; integrate these worktree branches; combine parallel branches; land finished worktrees"
   pancode-model-size: "any"

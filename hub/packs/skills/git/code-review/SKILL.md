@@ -9,7 +9,7 @@ metadata:
   pancode-agents: "main"
   pancode-registry-id: "PanStudio/pancode"
   pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/code-review"
-  pancode-audit: "unknown"
+  pancode-audit: "pass"
 ---
 
 # Code Review
@@ -96,9 +96,9 @@ stands (a correctness defect, an unmet criterion, a red check), else
 the criteria table, the checks with their results, and what was not reviewed.
 
 Leave style to the project's linter: a preference no documented rule backs is
-not a finding. Never edit the change. Posting the review (a PR comment or a
-status) is outward and needs the user's explicit request; in PanCode, confirm
-it with `ask_user` and `exposure: "outward"`.
+not a finding. This skill never edits and never posts: if the user later asks
+to post the review as a PR comment or status, treat that as a separate outward
+action (in PanCode, confirm it with `ask_user` and `exposure: "outward"`).
 
 ## Red flags
 

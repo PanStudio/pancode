@@ -5,7 +5,7 @@ import path from "node:path";
 import type { ResourceDiagnostic } from "../collision.js";
 import { splitYamlFrontmatter } from "../common-loader.js";
 import type { Skill } from "./loader.js";
-import { AGENT_SKILL_FIELDS, metadataField, PANCODE_SKILL_METADATA_KEYS } from "./skill-metadata.js";
+import { ALLOWED_SKILL_FRONTMATTER_FIELDS, metadataField, PANCODE_SKILL_METADATA_KEYS } from "./skill-metadata.js";
 
 /**
  * Checks an author wants from `hub validate` and the loader must not run.
@@ -79,11 +79,16 @@ function frontmatterSpecWarnings(filePath: string): string[] {
 	const split = splitYamlFrontmatter(raw);
 	if (!split.ok) return [];
 	const warnings: string[] = [];
-	const extra = Object.keys(split.frontmatter).filter((key) => !AGENT_SKILL_FIELDS.has(key));
+	const extra = Object.keys(split.frontmatter).filter((key) => !ALLOWED_SKILL_FRONTMATTER_FIELDS.has(key));
 	if (extra.length > 0)
 		warnings.push(
-			`frontmatter ${extra.join(", ")} ${extra.length === 1 ? "is not an Agent Skills field" : "are not Agent Skills fields"}; PanCode reads its own fields only under metadata, as pancode-<field> strings`,
+			`frontmatter ${extra.join(", ")} ${extra.length === 1 ? "is not an Agent Skills field" : "are not Agent Skills fields"}; PanCode reads its own fields only under metadata, as pancode-<field> strings (except top-level disable-model-invocation)`,
 		);
+	if (
+		split.frontmatter["disable-model-invocation"] !== undefined &&
+		typeof split.frontmatter["disable-model-invocation"] !== "boolean"
+	)
+		warnings.push("frontmatter disable-model-invocation must be a boolean (true or false)");
 	const rawMetadata = split.frontmatter.metadata;
 	if (rawMetadata !== undefined) {
 		if (rawMetadata === null || typeof rawMetadata !== "object" || Array.isArray(rawMetadata)) {

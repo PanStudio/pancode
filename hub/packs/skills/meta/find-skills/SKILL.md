@@ -2,7 +2,7 @@
 name: find-skills
 description: Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring.
 license: LicenseRef-PanCode-1.0
-allowed-tools: bash web_fetch read ls ask_user
+allowed-tools: bash web_fetch read ls context pancode_hub ask_user
 metadata:
   pancode-triggers: "find a skill; is there a skill for this; install a skill; add an agent skill; search the skills marketplace"
   pancode-model-size: "any"

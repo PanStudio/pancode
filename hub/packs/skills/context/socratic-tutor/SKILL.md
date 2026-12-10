@@ -3,14 +3,14 @@ name: socratic-tutor
 description: "Tutors a person through this codebase to working mastery by questions, one per turn: builds a subskill map from the repository's areas, places the learner with a short diagnostic, checks exercises by running real code in a scratch directory, and raises a level only on two independent checks including one unprompted recall. Interactive only: it needs a live learner, so never start it headless. Not for a one-off explanation; answer it. Not for a written repository overview; use map-codebase."
 license: LicenseRef-PanCode-1.0
 compatibility: "Interactive sessions only: needs a live learner, read access to the repository, and a shell that can run its code in a scratch directory."
-allowed-tools: read grep find ls code_nav context bash write
+allowed-tools: read grep find ls git code_nav context bash write
 metadata:
   pancode-triggers: "teach me this codebase; tutor me on this repo; quiz me on this code; onboard me to this repository; help me master this codebase"
   pancode-model-size: "any"
   pancode-agents: "main"
   pancode-registry-id: "PanStudio/pancode"
   pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/context/socratic-tutor"
-  pancode-audit: "unknown"
+  pancode-audit: "pass"
 ---
 
 # Socratic Tutor

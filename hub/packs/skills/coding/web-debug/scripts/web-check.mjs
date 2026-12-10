@@ -514,6 +514,13 @@ function initScriptFor(o) {
 	return parts.join("\n");
 }
 
+/** Default screenshot directory outside the project root: PanCode's per-project state dir when provided, else a temp dir under $TMPDIR. */
+function defaultShotsDir() {
+	const boardFacts = process.env.PANCODE_BOARD_FACTS?.trim();
+	if (boardFacts) return path.join(path.resolve(boardFacts), "web-check");
+	return mkdtempSync(path.join(os.tmpdir(), "web-check-"));
+}
+
 async function main() {
 	let o;
 	try {
@@ -528,7 +535,12 @@ async function main() {
 	}
 	const report = new Report();
 	const out = { url: redact(o.url), engine: undefined, title: undefined, finalUrl: undefined };
-	const shotsDir = path.resolve(o.out ?? ".web-check");
+	let resolvedShotsDir = o.out ? path.resolve(o.out) : undefined;
+	const ensureShotsDir = () => {
+		if (!resolvedShotsDir) resolvedShotsDir = defaultShotsDir();
+		mkdirSync(resolvedShotsDir, { recursive: true });
+		return resolvedShotsDir;
+	};
 	let exit = 0;
 	let engine;
 	try {
@@ -553,8 +565,7 @@ async function main() {
 			const tag = `${viewport.width}x${viewport.height}`;
 			const p = await engine.newPage(viewport, init);
 			const shot = async (name = "page", opts = {}) => {
-				mkdirSync(shotsDir, { recursive: true });
-				if (!existsSync(path.join(shotsDir, ".gitignore"))) writeFileSync(path.join(shotsDir, ".gitignore"), "*\n");
+				const shotsDir = ensureShotsDir();
 				const file = path.join(shotsDir, `${String(name).replace(/[^\w.-]+/g, "-")}-${tag}.png`);
 				await p.shot(file, opts.fullPage ?? o.fullPage);
 				report.shots.push({ path: file, viewport: tag });

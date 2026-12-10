@@ -1,10 +1,10 @@
 ---
 name: skill-authoring
-description: Writes, reviews, or prunes a SKILL.md, judging whether its description, body, and length earn their cost. Not for packaging a workflow that just happened; use workflow-capture.
+description: "Writes, reviews or prunes a SKILL.md, or captures a workflow that just ran in this session as a new skill, judging whether its description, body and length earn their cost and keeping it portable across agents. Not for building a PanCode extension; use extension-authoring."
 license: LicenseRef-PanCode-1.0
-allowed-tools: read grep write edit bash
+allowed-tools: read grep find ls context write edit bash ask_user
 metadata:
-  pancode-triggers: "write a SKILL.md; create a new skill; improve this skill; why isn't this skill firing; prune a skill body"
+  pancode-triggers: "write a SKILL.md; create a new skill; improve this skill; why isn't this skill firing; prune a skill body; make this workflow a skill; package what we just did"
   pancode-model-size: "large"
   pancode-registry-id: "PanStudio/pancode"
   pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/skill-authoring"
@@ -38,11 +38,13 @@ sources in this repository live under `hub/packs/skills/<category>/<name>/`,
 and the portable package envelope is in `hub/_authoring/templates/skill/`.
 Validate a draft with `pancode hub validate <dir>`.
 
-Frontmatter carries only Agent Skills fields (`name`, `description`,
+Frontmatter carries the Agent Skills fields (`name`, `description`,
 `license`, `compatibility`, `allowed-tools` as one space-separated string,
-`metadata`); PanCode's keys live under `metadata` as `pancode-*` strings, and
-the version lives only in `plugin.json`. Before writing or changing
-frontmatter, read references/frontmatter.md for every key and its rule.
+`metadata`), plus top-level `disable-model-invocation: true` as PanCode's
+single deliberate extension (honored by Claude Code and Copilot CLI too);
+PanCode's other keys live under `metadata` as `pancode-*` strings, and the
+version lives only in `plugin.json`. Before writing or changing frontmatter,
+read references/frontmatter.md for every key and its rule.
 
 ## Write for every agent
 
@@ -63,7 +65,7 @@ A model-invoked skill's description sits in the agent's context every turn:
 that is context load, paid forever. A hidden skill costs nothing in context
 but the user must remember it exists: cognitive load. Keep a description only
 when the agent must reach the skill on its own or another skill requires it;
-if it only ever fires by hand, set `pancode-disable-model-invocation: "true"`.
+if it only ever fires by hand, set top-level `disable-model-invocation: true`.
 
 ## Description and triggers
 

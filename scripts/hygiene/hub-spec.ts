@@ -11,7 +11,10 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { isAlias, isCollection, isMap, isScalar, type Node, parseDocument, Scalar, visit } from "yaml";
-import { AGENT_SKILL_FIELDS, PANCODE_SKILL_METADATA_KEYS } from "../../src/domains/hub/skills/skill-metadata.js";
+import {
+	ALLOWED_SKILL_FRONTMATTER_FIELDS,
+	PANCODE_SKILL_METADATA_KEYS,
+} from "../../src/domains/hub/skills/skill-metadata.js";
 import { PLUGIN_SCHEMA } from "../../src/domains/plugins/discovery.js";
 import { collectFiles, fail, root } from "./context.js";
 
@@ -78,11 +81,17 @@ function skillProblems(file: string, warnings: string[]): string[] {
 		const key = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
 		fields.set(key, pair.value);
 	}
-	const unexpected = [...fields.keys()].filter((key) => !AGENT_SKILL_FIELDS.has(key));
+	const unexpected = [...fields.keys()].filter((key) => !ALLOWED_SKILL_FRONTMATTER_FIELDS.has(key));
 	if (unexpected.length > 0)
 		problems.push(
-			`fields ${unexpected.join(", ")} are not Agent Skills fields; PanCode's own go under metadata as pancode-<field>`,
+			`fields ${unexpected.join(", ")} are not Agent Skills fields; PanCode's own go under metadata as pancode-<field> (except top-level disable-model-invocation)`,
 		);
+	const disableModelInvocation = fields.get("disable-model-invocation");
+	if (
+		fields.has("disable-model-invocation") &&
+		(!isScalar(disableModelInvocation) || typeof disableModelInvocation.value !== "boolean")
+	)
+		problems.push("disable-model-invocation must be a boolean (true or false)");
 
 	const name = fields.get("name");
 	if (!stringScalar(name) || name.value.trim().length === 0) problems.push("name must be a non-empty string");

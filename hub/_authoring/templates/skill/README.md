@@ -23,9 +23,11 @@ citation-check/
 
 ## Frontmatter
 
-`SKILL.md` frontmatter holds only the fields of the
-[Agent Skills specification](https://agentskills.io/specification), so the same
-file loads unchanged in PanCode and in any other agent that reads skills:
+`SKILL.md` frontmatter holds the fields of the
+[Agent Skills specification](https://agentskills.io/specification), plus
+top-level `disable-model-invocation` as PanCode's single deliberate extension
+(honored by Claude Code and Copilot CLI as well), so the same file loads
+unchanged in PanCode and in any other agent that reads skills:
 
 | Field | Rule |
 | --- | --- |
@@ -34,6 +36,7 @@ file loads unchanged in PanCode and in any other agent that reads skills:
 | `license` | The license name. Required for a catalog skill. |
 | `compatibility` | Optional, 1 to 500 characters: tools or access the skill needs. |
 | `allowed-tools` | Optional. One space-separated string of lowercase PanCode tool names; an MCP or extension capability name (`mcp_<id>__<tool>`) is kept verbatim. It narrows the tool surface while the skill is loaded and never grants a tool. |
+| `disable-model-invocation` | Optional boolean (`true`). PanCode's single deliberate top-level extension beyond Agent Skills: hides the skill from the model while `/skill <name>` still loads it, honored by Claude Code and Copilot CLI too. |
 | `metadata` | Optional. A map of string keys to string values. PanCode's own fields live here, each key prefixed `pancode-`. |
 
 The skill has no `version`. The package version lives only in `plugin.json`,
@@ -46,7 +49,6 @@ reads it as a string (`"true"`, `"2026-12-09"`):
 | --- | --- | --- |
 | `pancode-triggers` | Phrases a user types, separated by `;` | Ranks the skill in the skills reminder, hub search and catalog offers. |
 | `pancode-requires` | Space-separated `skill:<name>` references | Warns when a required skill is not loaded. |
-| `pancode-disable-model-invocation` | `"true"` | Hides the skill from the model; `/skill <name>` still loads it. |
 | `pancode-disallowed-tools` | Space-separated PanCode tool names | Denies those tools while the skill is loaded. |
 | `pancode-model-size` | `any` or `large` | Records the model size the skill needs: `large` when a small model cannot follow it. |
 | `pancode-agents` | Space-separated PanCode agent ids | Records the agents the skill was written for. |

@@ -2,7 +2,7 @@
 name: tdd
 description: Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time. Not for designing benchmark criteria; use experiment-protocol.
 license: LicenseRef-PanCode-1.0
-allowed-tools: read grep ls bash write edit
+allowed-tools: read grep ls bash write edit verify
 metadata:
   pancode-triggers: "test-driven development; write the test first; red green; build this test-first; reproduce the bug with a test"
   pancode-model-size: "any"

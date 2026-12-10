@@ -9,7 +9,10 @@ literally in every later call. In PanCode that path is under `$TMPDIR`, a
 scratch root that contained commands and file tools write without asking.
 Never write exercise files into the repository's tracked files, and never
 install dependencies or reach the network without the learner's go-ahead.
-When the session ends, remove exactly that directory with `rm -rf <path>`.
+When the session ends, clean up only the scratch directory you created: remove
+individual files with plain `rm <file...>` and `rmdir <path>` (prefer this over
+`rm -rf` so safety rails never need to pause); if a copy tree remains under
+`<path>/copy`, remove `<path>` by its literal absolute path.
 
 ## Kinds
 

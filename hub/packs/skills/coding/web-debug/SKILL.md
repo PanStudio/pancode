@@ -2,7 +2,7 @@
 name: web-debug
 description: "Debugs a web front end in a headless browser: starts the dev server and a page check in one command, reads console errors, uncaught exceptions and failed requests as JSON, runs Playwright step files, and takes screenshots only for layout. Not for fetching documentation pages; use web_fetch."
 license: LicenseRef-PanCode-1.0
-allowed-tools: bash run_script read write edit grep find ls vision
+allowed-tools: bash run_script read write edit grep find ls vision browser
 metadata:
   pancode-triggers: "page throws on load; console error in the browser; failing request in the web app; layout broken at mobile width; check the page in a browser; playwright step file; screenshot the web app"
   pancode-model-size: "any"
@@ -86,8 +86,10 @@ text of a region.
 
 Take one only when layout, rendering or visual state is the question; the
 JSON answers errors and requests. `--shot` captures the page after load and
-`shot(name)` inside a step; files land in `.web-check/` (it ignores itself)
-or `--out <dir>`. For layout work check both `--viewport 1440x900,390x844`.
+`shot(name)` inside a step; files land in `$PANCODE_BOARD_FACTS/web-check` in
+PanCode's main session, in a temporary directory under `$TMPDIR` elsewhere, or
+in `--out <dir>` (never at the project root), and `shots` in the JSON reports
+each exact path. For layout work check both `--viewport 1440x900,390x844`.
 Read each PNG with `read` before claiming anything about it: a screenshot you
 did not read is not evidence. On a route without image input, describe it
 with the `vision` tool instead.

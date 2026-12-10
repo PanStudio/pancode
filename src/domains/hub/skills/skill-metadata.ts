@@ -20,6 +20,16 @@ export const AGENT_SKILL_FIELDS: ReadonlySet<string> = new Set([
 	"allowed-tools",
 ]);
 
+/**
+ * Top-level frontmatter fields permitted in hub skills: the six Agent Skills
+ * fields plus `disable-model-invocation`, PanCode's single deliberate extension,
+ * kept top-level because Claude Code and Copilot CLI honor it too.
+ */
+export const ALLOWED_SKILL_FRONTMATTER_FIELDS: ReadonlySet<string> = new Set([
+	...AGENT_SKILL_FIELDS,
+	"disable-model-invocation",
+]);
+
 /** Install records and the audit stamp: the pinned hash ignores them, so a copy compares on content. */
 export const SKILL_UNHASHED_METADATA_KEYS: ReadonlySet<string> = new Set([
 	"pancode-source-url",
@@ -35,7 +45,6 @@ export const PANCODE_SKILL_METADATA_KEYS: ReadonlySet<string> = new Set([
 	...SKILL_UNHASHED_METADATA_KEYS,
 	"pancode-triggers",
 	"pancode-requires",
-	"pancode-disable-model-invocation",
 	"pancode-disallowed-tools",
 	"pancode-model-size",
 	"pancode-agents",
@@ -85,16 +94,10 @@ export function skillTriggers(metadata: Readonly<Record<string, string>>): strin
 }
 
 /**
- * Whether only the operator may load the skill. A top-level
- * `disable-model-invocation: true` is Claude Code's and Copilot CLI's own field,
- * read so their skills keep it here; a spec-pure skill says it in metadata.
+ * Whether only the operator may load the skill. Top-level `disable-model-invocation: true`
+ * is the sole sanctioned extension beyond Agent Skills, honored by PanCode, Claude Code
+ * and Copilot CLI alike.
  */
-export function skillDisablesModelInvocation(
-	frontmatter: Record<string, unknown>,
-	metadata: Readonly<Record<string, string>>,
-): boolean {
-	return (
-		frontmatter["disable-model-invocation"] === true ||
-		metadataField(metadata, "pancode-disable-model-invocation") === "true"
-	);
+export function skillDisablesModelInvocation(frontmatter: Record<string, unknown>): boolean {
+	return frontmatter["disable-model-invocation"] === true;
 }

@@ -64,12 +64,12 @@ or "fill" when the decision is genuinely missing.
 ### Step 1. Scan
 
 Read what the user already gave you. If the task references files, plans, code,
-tests, or project conventions, inspect them before asking. Prefer
-`context(scope="workspace")`, `grep`, `read`, `code_nav` (symbol and call-graph
-lookups), and codewiki tools over guessing. Use the `git` tool (`status`,
-`log`, not shell `git`) when the plan references repo state: recent
+tests, or project conventions, inspect them before asking. In PanCode, prefer
+`context(scope="workspace")`, `grep`, `read` and `code_nav` (symbol, deps,
+dependents, wiki) over guessing, and use the `git` tool (`op="status"`,
+`op="log"`, not shell `git`) when the plan references repo state: recent
 history, uncommitted changes, what "decided" actually means for this repo
-right now.
+right now; elsewhere use plain file reads, search and `git`.
 
 Privately build a phase map: known facts, assumptions worth challenging, missing
 decisions, dependencies between decisions, and likely deferrals and why they might

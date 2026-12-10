@@ -38,11 +38,11 @@ headless run cannot give.
 
 Required: the path to the PRD or planning doc. Target
 platform: GitHub issues via `gh` when a git remote exists and the `gh`
-binary is present. Check both in one `bash` call (`git remote -v;
-command -v gh`) and trust the result; empty output from `git remote -v` is
-a definitive "no remote", not an inconclusive check that needs a second or
-third method (`git config`, reading `.git/config` directly; the latter is
-a hard-blocked path regardless of this skill). Fall back to local tracking
+binary is present. Check both with plain `bash` calls (`git remote -v` and
+`command -v gh`, one command per call) and trust the result; empty output from
+`git remote -v` is a definitive "no remote", not an inconclusive check that
+needs a second or third method (`git config`, reading `.git/config` directly;
+the latter is a hard-blocked path regardless of this skill). Fall back to local tracking
 automatically (see Step 4) when there is no remote, `gh` is unavailable, or
 the user asked for local tracking, and say which was detected and why. A
 platform the user names with no integration available is genuinely
@@ -88,10 +88,12 @@ Acceptance criteria go in the body as a markdown checklist. Capture every
 created issue number and URL. A failed create is reported per ticket, not
 papered over.
 
-Local fallback: when the workspace has no GitHub remote, gh is unavailable,
-or the user asks for local tracking, create each confirmed ticket with the
-`tasks` tool instead (one task per ticket, acceptance criteria in the
-description) and capture the task ids. Say which target was used and why.
+Local fallback: when the workspace has no GitHub remote, `gh` is unavailable,
+or the user asks for local tracking, in PanCode create each confirmed ticket
+with the `tasks` tool (`action="plan"` or `action="add"`, one entry per ticket
+in `tasks` carrying its title and acceptance criteria) and capture the task
+ids; elsewhere return the confirmed checklist in chat. Say which target was
+used and why.
 
 Every report in this skill, created or stopped before confirmation, is a
 chat message, never a file. A user who wants the backlog as a document wants

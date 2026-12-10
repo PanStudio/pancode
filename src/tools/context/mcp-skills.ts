@@ -367,7 +367,7 @@ export function createMcpSkillActivation(deps: ContextMcpSkillDeps, cwd: () => s
 				}
 			}
 			const liveMetadata = skillMetadata(entry.frontmatter);
-			const liveDisableModelInvocation = skillDisablesModelInvocation(entry.frontmatter, liveMetadata);
+			const liveDisableModelInvocation = skillDisablesModelInvocation(entry.frontmatter);
 			if (input.activation === "model" && liveDisableModelInvocation) {
 				return refusal(
 					`context: skill ${name} disables model invocation; only the operator can load it. Do not retry this load.`,

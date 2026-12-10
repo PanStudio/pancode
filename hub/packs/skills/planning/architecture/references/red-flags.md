@@ -11,7 +11,7 @@
 - A headless run that stops at the first unanswered `ask_user` call instead
   of running the `assumed` treatment through every remaining step, or
   one that skips straight to Step 3 without ever running the loop out loud.
-- Opening a task list for Steps 0-3; `tasks` is refused. Reaching for
+- Opening a task list for Steps 0-3; the steps are the plan. Reaching for
   `bash` to explore the repo or verify the written doc; `bash` is not in
   this skill's tool surface and the call is refused. Use `read`, `grep`,
   `find`, `git`, and `code_nav` instead.

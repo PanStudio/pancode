@@ -2,7 +2,7 @@
 name: experiment-protocol
 description: "Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging. Not for open source-based decision research without a new measurement; use deep-research. Not for writing up completed findings into a report or deck; use report-writing."
 license: LicenseRef-PanCode-1.0
-allowed-tools: read write grep ls find git context code_nav bash
+allowed-tools: read write grep ls find git context code_nav bash run_script
 metadata:
   pancode-triggers: "benchmark these implementations; pre-register a performance experiment; run a parameter sweep; define numerical tolerances; reproduce these results; compare solver accuracy"
   pancode-model-size: "any"
@@ -93,11 +93,11 @@ Keep a dead-ends ledger in the contract's `notes` or beside it: one line per
 rejected approach with the reason it was rejected. In PanCode, when the metric
 is one number a declared check prints, the `research` extension runs this loop
 for you (`pancode research start --check <id> --metric <name> --direction
-min|max`): interleaved trials against the best so far, a bootstrap interval
-that must exclude zero, and kept changes on their own branch. Read it before proposing
-the next approach; re-proposing a ledger entry wastes a run. Stop when one of
-the pre-registered stop conditions holds: target met, budget exhausted, or all
-candidate strategies rejected.
+min|max --max-iterations <N>`): interleaved trials against the best so far, a
+bootstrap interval that must exclude zero, and kept changes on their own
+branch. Read it before proposing the next approach; re-proposing a ledger entry
+wastes a run. Stop when one of the pre-registered stop conditions holds: target
+met, budget exhausted, or all candidate strategies rejected.
 
 ## Worked Example
 

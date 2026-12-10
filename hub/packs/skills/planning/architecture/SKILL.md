@@ -1,8 +1,8 @@
 ---
 name: architecture
-description: "Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product intent; use product-intent. Not a typed implementation handoff; use tech-spec."
+description: "Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product requirements; use prd. Not a typed implementation handoff; use tech-spec."
 license: LicenseRef-PanCode-1.0
-allowed-tools: read grep find ls git context code_nav web_fetch write ask_user
+allowed-tools: read grep find ls git context code_nav web_fetch write ask_user decide
 metadata:
   pancode-triggers: "how should we build this; pick the stack; architecture for this feature; decide the engineering approach; compare architecture options"
   pancode-model-size: "large"
@@ -66,9 +66,10 @@ exploration:
 
 ## Step 2. Explore, decision by decision
 
-For each area, surface options, recommend with reasoning, ask, record the
-user's call (in PanCode, `decide` with the key, the chosen value, the rejected
-alternatives and the rationale, so later commits and receipts can cite it).
+For each area, surface options, recommend with reasoning, ask, and record the
+decision (in PanCode, record your own trade-off calls with `decide`, or pass
+`operator_words` verbatim when relaying a choice the user stated in chat, so
+later commits and receipts can cite it).
 Skip what does not apply and say that you skipped it:
 
 - **Approaches**: 2-3 genuinely different directions with trade-offs.

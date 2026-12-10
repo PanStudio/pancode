@@ -3,7 +3,7 @@ name: file-ticket
 description: "Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue."
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, gh CLI >=2.0.0 (authenticated for issue operations), POSIX-compatible shell
-allowed-tools: read grep ls git bash tasks ask_user
+allowed-tools: read grep ls git bash tasks ask_user code_nav report
 metadata:
   pancode-triggers: "file a ticket; open an issue for this; log this bug; ticket this behavior; create a tracker issue"
   pancode-model-size: "any"
@@ -55,7 +55,8 @@ Done when every bullet is filled or marked unknown.
 When the repository is `PanStudio/pancode` and the session is PanCode, stop
 here and draft a PanCode report instead: the `report` capability through
 `gateway` with `action="draft"` (`gateway(op="describe")` gives its fields).
-The operator reviews and sends it. Never pass `--share` or `--send`.
+The operator reviews and sends it; never run `pancode report send` (the
+`report` tool never sends anything).
 
 1. Resolve `--repo`, or detect it with `gh repo view`.
 2. Search existing issues:

@@ -6,62 +6,70 @@ skills:
   # ── coding ──
   - name: ast-grep
     path: coding/ast-grep
-    version: 0.3.6
-    sha256: ae42e21ff4dc1466723cd6e48f32b4e47f68053e5ee5d70faf2be340334c00b9
+    version: 0.4.0
+    sha256: 71e52c18910c68b94535d3d400db0f09cf78234fdabe4ab64f63df2d54db9af7
   - name: coding-standards
     path: coding/coding-standards
-    version: 0.4.6
-    sha256: 3e19318569a9d7d99ab2868d52a6c6bf55a58677106f12cdaea0fcf009af3f24
+    version: 0.5.0
+    sha256: 39e1156c1b50675969cb22b043d16e50f0692577298f066982e554a2a613feb1
   - name: prototype
     path: coding/prototype
-    version: 0.4.5
-    sha256: f65b692171f15bfe99a0e46e0d9c5ebc82961838b2a12b8d7342dd4556d3b4aa
+    version: 0.4.6
+    sha256: 0a7a387acbdcf1d21a7f36f6d73e3b49abfd0834d3f344b68966482cbd529f3a
   - name: tdd
     path: coding/tdd
-    version: 0.4.4
-    sha256: b2f6e3a7d8b9ff3712eb517ccf4572916f1521e5f24a51ccb3f09fea036ba6df
+    version: 0.5.0
+    sha256: bfdea66eba518fa33a6d5512c82e1e49780929f919fbc87334a777784783c7a7
   - name: web-debug
     path: coding/web-debug
-    version: 0.1.2
-    sha256: 513ab2bf0e1969092d50dbc331b913f8fc179b27225c5009237f516fdfd89600
+    version: 0.2.0
+    sha256: 2046bb1e3e29b2ce04b7ac8da7c47d62185031029822a63907b8a58078153c7f
   # ── context ──
   - name: context-handoff
     path: context/context-handoff
-    version: 0.5.9
-    sha256: 65692c6edc70f826a2bab8ae6755c1343012914e273158c323c1ccc76d1d77cb
+    version: 0.6.0
+    sha256: 5e63148d41ef6727ef8f481624ce4af7d19945fd8474748e4e9fbb29e5984ad5
   - name: context-prime
     path: context/context-prime
-    version: 0.4.6
-    sha256: d21ec2863cd0b6a61716541c96a3eaf783adf0935d75e949f22386b76f916c0b
+    version: 0.5.0
+    sha256: d70869b8521c8106900907b8c3d1312358ef98da9d6d2b3e6cada4b143a7b8bd
+  - name: socratic-tutor
+    path: context/socratic-tutor
+    version: 0.1.0
+    sha256: 0c208e07cb7d19ed2c4b1e1cd620bbd0ed9256a658f44affc37c8430fae21761
   # ── git ──
   - name: branch-closeout
     path: git/branch-closeout
-    version: 0.1.4
-    sha256: 4afbac87c78e757d922fd76611bb08432ea9af8c295466f532a10a4578d82749
+    version: 0.2.0
+    sha256: b26c0e7a353dc6066217572158cd16a53897d43531eb26832d89245ebb68f59f
+  - name: code-review
+    path: git/code-review
+    version: 0.1.0
+    sha256: 98e3f9cf38dc1b6d692fba04e751949520a2c2f8619ae8e05177eb095c2bc122
   - name: file-ticket
     path: git/file-ticket
-    version: 0.3.6
-    sha256: 3d854fa5d015a25414a4b3d356490753b4fe394337836af04ade3d8146ba18c2
+    version: 0.4.0
+    sha256: b6945d0595ad59bc0b0d930137cf6ac1b73f99eab3361a20ddeb6ba4288dbf52
   - name: fix-issue
     path: git/fix-issue
-    version: 0.3.5
-    sha256: c11613c5b61c101a366934311732a9f11c4c07382e136e6460416e381b0c2ac3
+    version: 0.4.0
+    sha256: 766ac46c0ad7d5cca59df062e4d20155d3369814e3feec9e2971e86f5b8d1c6d
   - name: resolve-merge-conflicts
     path: git/resolve-merge-conflicts
-    version: 0.4.4
-    sha256: 47cac2d8bb417d19f7d0bdb31e4a730568667f65da9ba10f163e4b51713b9b4c
+    version: 0.5.0
+    sha256: 799fe758d049ffcbf908b150fe300d85b2896ca60f4c76af93c6002de2a75f84
   - name: ship
     path: git/ship
-    version: 0.5.6
-    sha256: 9e42dd5a0aa80ed64ef18b0afbc6c5ba579b141b1ccb9e347b2452c3974fe729
+    version: 0.6.0
+    sha256: 1f249edac6d8f08da56c07fa58fc49f4603b157e5d964c5f63111809884f1757
   - name: worktree-create
     path: git/worktree-create
-    version: 0.6.4
-    sha256: e8b2488f4fe255ff57bef6fadc37360b2cad0a4c007706258d2e31c1d3a3423a
+    version: 0.7.0
+    sha256: 4ec7e34e71f21260af035d8c4988f13e33bf5ef384479f5f78a868fc81223ee3
   - name: worktree-merge
     path: git/worktree-merge
-    version: 0.6.4
-    sha256: 3aa75b4dcd5ec78230e267e4c688463fc260abf224105ada24ac46fb49791b60
+    version: 0.7.0
+    sha256: 1ab280c575ed098bdf08e0a3fe36744d7a78b732ee479ed2896a23830af5a7c3
   # ── meta ──
   - name: credentials
     path: meta/credentials
@@ -73,88 +81,80 @@ skills:
     sha256: 98428e0f008e67b74bfb7217779983b2514c732f4b4104907d21db467f5ca109
   - name: find-skills
     path: meta/find-skills
-    version: 0.3.6
-    sha256: ad837b5700ebd7b3886c34aabf91eb58a632090c24448b3cc9922481f9cd6ac6
+    version: 0.4.0
+    sha256: 7f1259e600d7603614cbc0f018ceb1e585396faf24cd7c2947b1adc849165160
   - name: herdr-contained
     path: meta/herdr-contained
     version: 0.1.0
     sha256: 860194ee88aafe2899f232ef3b980c630c4674b054925cfa5e0910339f8c6726
   - name: pancode-dev
     path: meta/pancode-dev
-    version: 0.8.3
-    sha256: db7eead016807e53531fe0b2d4be057ae1c209ce1e236949150a73619b04c96f
+    version: 0.8.4
+    sha256: 8f7b257f186f474811cbd2f154845d04c526f51bbec9a88b2bd08c621ef0f8c9
   - name: pancode-test
     path: meta/pancode-test
     version: 0.6.2
     sha256: ee3342e59b8dfd1e6374380cebb447307da66bc24c6265365e068af08f57aaca
   - name: skill-authoring
     path: meta/skill-authoring
-    version: 0.4.5
-    sha256: 52ea3858e5f7aa3074a4faa6dec2a8c7656fbe89eecadf64c6bb3787333981ae
+    version: 0.5.0
+    sha256: 358aeca53f575816ecfd1222284a2c06ffc70a894da3b9a4db38948621f27a6b
   # ── planning ──
   - name: architecture
     path: planning/architecture
-    version: 0.4.7
-    sha256: 663027bab70910f535170a0e8f75a0d225fa516c4d440b8aa4ded718d8727997
+    version: 0.5.0
+    sha256: f034d89d38641aa58e926b5407563dbd8c2638afc8cac05ce5862ed6c4025357
   - name: backlog
     path: planning/backlog
-    version: 0.4.7
-    sha256: 5d3d573fd317950773139f46a4dd1fc2f02da423847d9d28e4f7d13996bda118
+    version: 0.5.0
+    sha256: af9ce5747e2cff08ec375dc10329d645e0e94a83cdd0e7d0c1945a1d3eac582a
   - name: map-codebase
     path: planning/map-codebase
     version: 0.2.3
     sha256: f3730cfd10c473d5f480ae8a100bd1518d50463ec483b3a7a0a3c9bc43a1069d
   - name: prd
     path: planning/prd
-    version: 0.4.6
-    sha256: 7789dc9f8340a84f6bf10a830ec9d491bf87abae3b32eb894d97eb8e77865026
-  - name: product-intent
-    path: planning/product-intent
-    version: 0.4.7
-    sha256: 29f03ccb768234d6448bb1617823fd7be2de6f23f5af0a604c63a47fd8edbc56
+    version: 0.5.0
+    sha256: cd6f9019d9cd006dc53e4f07cefb2a3297d044d6060c530dcbd300119c47aa40
   - name: tech-spec
     path: planning/tech-spec
-    version: 0.3.7
-    sha256: 41c23c59bc61c71d8271a7314b450102184f939ee95f3a40379a0a96b7f25d13
+    version: 0.4.0
+    sha256: 77d73e3dcd009485d57c416e11cd22ea659e348dbf94cabe5442b694866f8ded
   # ── research ──
   - name: arxiv-literature
     path: research/arxiv-literature
-    version: 0.6.6
-    sha256: 750258bc887870bbb17c24fe9ee3642813d0522caa7c0641d46b17765fbe4c6f
+    version: 0.6.7
+    sha256: 0ff02ed8df96d2d62327b223b81c4f80b66aee49e279df7856f9e7d72b3464bd
   - name: deep-research
     path: research/deep-research
-    version: 0.1.0
-    sha256: 228a8caafebe09dba1e57ec5dbf3b0c0594a2c4691a4128d9b2621d03d98aa1e
+    version: 0.1.1
+    sha256: ed124881af26edc369037b8347302ae9450fa01c1aa4e08d8811af3cdb01f216
   - name: experiment-protocol
     path: research/experiment-protocol
-    version: 0.3.6
-    sha256: 9f3646e9561956530dd5645195b73e1cf82d0c2be1e3aee02eac27407e41cc3d
+    version: 0.4.0
+    sha256: e47396c6498155ae8c7be6750c0d8c2e04ad3724f9cd0028e83f888798881404
   - name: report-writing
     path: research/report-writing
-    version: 0.1.0
-    sha256: 146e5793491042bc9127b05d07a92907d6063a8d97017629e343871c9d669472
+    version: 0.1.1
+    sha256: 58238f566ff49bc8bf3d5e5122fe38cead480d8674c43f36b4fe3a1d8132368e
   - name: scientific-debugging
     path: research/scientific-debugging
-    version: 0.3.6
-    sha256: d9260bc3e1bd064d807eccdc4471959c60667d4a4da5481dde8c899fb175104b
+    version: 0.4.0
+    sha256: 5b649384dbde065941523952fa03bd93e571dda51c5bacbcb405fc9be1858bf3
   - name: scientific-modernization
     path: research/scientific-modernization
-    version: 0.4.7
-    sha256: 7208dd318bf82929017ebef578c05cc261406b7c44ec9154706480457fdfc783
+    version: 0.4.8
+    sha256: 7e21faa4e417cdd6551da75b57ca73e4d24548bbd03f3199bf7503d6a235be53
   # ── workflow ──
   - name: design-council
     path: workflow/design-council
-    version: 0.6.8
-    sha256: 59ff54f9a5ffb87ee4ea9410c27b98d6674278e7167e7de67b360ee2c0c1f4b9
+    version: 0.7.0
+    sha256: 71c0d0c6734b2f7c6b9ca72f4c288a9ef7fd43f2b1dc1bb6b4c7426f47332337
   - name: plan-interview
     path: workflow/plan-interview
-    version: 0.5.8
-    sha256: 2f9b10dbdc1ee884b8d5a7468bbab541ce6fc4d5951596a5f3bad726aabe665b
+    version: 0.6.0
+    sha256: 86e8a174bff29691925d422ad7de9e5d29c8881f6c5f6b0ab7c163d214ba1e2c
   - name: sprint-plan
     path: workflow/sprint-plan
-    version: 0.4.6
-    sha256: 51a055a9fea1e76ac343b3b8825feca0355ec0f29487a84db3401ed75757fbc2
-  - name: workflow-capture
-    path: workflow/workflow-capture
-    version: 0.4.10
-    sha256: 93ccfcda9288de1e9af27695746032b87c3759d4ce167baa881c807722cd9500
+    version: 0.5.0
+    sha256: 9f314e937a4e38c75b2be2c56d87d15d2c0b3d1d615611be3bcd748a9d68ed0d
