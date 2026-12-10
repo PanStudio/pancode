@@ -3715,6 +3715,8 @@ test("attach talk streams clauses then one done, steers through the say door, st
 		deepStrictEqual(pair.of("t1", "talk.done"), [
 			{ v: 2, type: "talk.done", id: "t1", text: "All good here. The tests pass, and I am idle.", action: "answered" },
 		]);
+		ok(fx.requests.length >= 2);
+		ok(fx.requests.every((req) => req.thinkingLevel === "off"));
 		deepStrictEqual(fx.mainLoop, []);
 
 		pair.send({ type: "talk", id: "t2", text: "Add a test for the parser.", channel: "text" });
