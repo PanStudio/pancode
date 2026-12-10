@@ -23,6 +23,15 @@ export const MCP_SKILL_APPROVAL_RULE_ID = "mcp-skill-approval";
  */
 export const SHELL_EGRESS_RULE_ID = "shell-egress";
 
+/**
+ * The rail the terminal tool asks on: acting on a PanTerm tab or pane this session did not open, typing into a
+ * PanCode session, or opening past its cap. Only the operator answers it: the other tabs and sessions are theirs.
+ */
+export const TERMINAL_SURFACE_RULE_ID = "terminal-surface";
+
+/** What a terminal ask does, where a card or parked row names the effect of the call. */
+export const TERMINAL_SURFACE_EFFECT_TEXT = "acts on your terminal tabs";
+
 /** The browser tool's asks: first-use install, a host beyond loopback, and attaching to a browser it did not start. */
 export const BROWSER_PROVISION_RULE_ID = "browser-provision";
 export const BROWSER_OUTWARD_HOST_RULE_ID = "browser-outward-host";

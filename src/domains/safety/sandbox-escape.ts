@@ -47,6 +47,11 @@ export function sandboxEscapeLongRunningWarning(
 	decision: SafetyDecision,
 ): string | null {
 	if (!asksToLeaveSandbox(decision)) return null;
+	if (call.tool === ToolNames.Terminal) {
+		if (call.args?.action !== "open" || call.args?.kind !== "command") return null;
+		const command = typeof call.args.command === "string" ? call.args.command : "";
+		return command.length > 0 && hasLongRunningCommand(command) ? SANDBOX_ESCAPE_LONG_RUNNING_WARNING : null;
+	}
 	if (call.tool !== ToolNames.Bash && call.tool !== ToolNames.RunScript) return null;
 	if (call.args?.background === true) return SANDBOX_ESCAPE_LONG_RUNNING_WARNING;
 	const command = typeof call.args?.command === "string" ? call.args.command : "";

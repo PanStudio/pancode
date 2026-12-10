@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * The terminal host port: what the `terminal` tool, and the rail's folderless-thread start, ask of the terminal a
+ * session draws into. Only an attended TUI drawing straight into PanTerm reaches PanTerm, through the binding
+ * (`terminal-binding.ts`) it loads on its first op. A headless run and an ACP session answer every op `unavailable`
+ * without loading anything; workers never get the tool. Tools never read `PANTERM_*` themselves; this port does.
+ *
+ * Launch. `open` runs PanCode (a peer Panos, a worker or fleet view, an attached session) or an operator-approved
+ * command in a new tab or a split, tagged for this session (`src/tools/terminal-registry.ts`). A Panos launch stages the
+ * cross-session mail launch first, so the child learns its creator and receives its task as mail, never as typed
+ * keys. `launchPancode` is the same launch for a caller that names things itself, such as the rail.
+ *
+ * Session end leaves every surface open: a peer Panos is an independent session with its own work and approvals,
+ * and a resumed session owns its surfaces again by tag. `closeOwned` closes them on request.
+ */
+import { randomBytes } from "node:crypto";
+import { basename } from "node:path";
+import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
+import type {
+	PantermControlErrorKind,
+	PantermControlFailure,
+	PantermControlResult,
+	PantermEvent,
+	PantermOpenTabRequest,
+	PantermSplitRequest,
+	PantermSurface,
+} from "../lib/panterm/control-types.js";
+import {
+	freeTerminalName,
+	TERMINAL_TASK_MAX,
+	type TerminalEntry,
+	type TerminalKind,
+	type TerminalPlacement,
+	TerminalRegistry,
+	type TerminalSnapshot,
+	terminalNameProblem,
+	terminalTag,
+} from "../tools/terminal-registry.js";
+
+/** A failed op: PanTerm's own failure kinds, `unavailable` for every surface that draws into no PanTerm. */
+export type TerminalFailure = PantermControlFailure;
+export type TerminalResult<T extends object = object> = ({ readonly ok: true } & T) | TerminalFailure;
+
+/** The PanTerm control v2 client (`src/lib/panterm/control.ts`) as the binding hands it over; no call throws. */
+export interface PantermClient {
+	list(): Promise<PantermControlResult<{ surfaces: ReadonlyArray<PantermSurface> }>>;
+	open(request: PantermOpenTabRequest): Promise<PantermControlResult<{ tabId: string; paneId: string }>>;
+	split(request: PantermSplitRequest): Promise<PantermControlResult<{ paneId: string }>>;
+	close(id: string): Promise<PantermControlResult>;
+	focus(id: string): Promise<PantermControlResult>;
+	title(id: string, text: string): Promise<PantermControlResult>;
+	resize(id: string, ratio: number): Promise<PantermControlResult>;
+	send(id: string, text: string): Promise<PantermControlResult>;
+	/** One long-lived event stream; `onEnd` gets the failure that ended it, or null. The returned function ends it. */
+	subscribe(onEvent: (event: PantermEvent) => void, onEnd: (failure: PantermControlFailure | null) => void): () => void;
+}
+
+/** Stages a child's creator link and first mail before it starts (`prepareSessionLaunch`, cross-session mail). */
+export type StageSessionLaunch = (
+	creatorSessionId: string,
+	first: LaunchFirst | undefined,
+) => Promise<{ readonly ok: true; readonly launch: SessionLaunch } | { readonly ok: false; readonly error: string }>;
+
+/** What PanTerm needs to start a program in a tab or pane, as this platform runs it. */
+export interface TerminalProgram {
+	readonly program: string;
+	readonly args: ReadonlyArray<string>;
+	readonly cwd: string;
+	readonly title: string;
+}
+
+/** This process as PanTerm sees it; built by `terminal-binding.ts`. */
+export interface TerminalBinding {
+	/** Null while this build carries no PanTerm control v2 client; every op then answers `unavailable`. */
+	readonly client: PantermClient | null;
+	/** This PanCode's own tab and pane, as PanTerm told its child. */
+	readonly self: { readonly tabId: string | null; readonly paneId: string | null };
+	/** The argv that runs this same PanCode build. */
+	readonly pancode: ReadonlyArray<string>;
+	/** The environment a PanCode child needs to share this session's PanCode home. */
+	readonly homeEnv: Readonly<Record<string, string>>;
+	/** Null while this build carries no cross-session mail. */
+	readonly stageLaunch: StageSessionLaunch | null;
+	/** `vector` with `env` set, as a PanTerm program in `cwd` (through wsl.exe from WSL), or why it cannot run. */
+	program(
+		vector: ReadonlyArray<string>,
+		tab: { cwd: string; title: string },
+		env: Readonly<Record<string, string>>,
+	): TerminalProgram | { readonly error: string };
+}
+
+/** One open, resolved: the tool resolves it at admission so the operator approves exactly this. */
+export interface TerminalOpenPlan {
+	readonly name: string;
+	readonly kind: TerminalKind;
+	readonly where: TerminalPlacement;
+	/** The PanTerm id to split; absent splits this PanCode's own pane. */
+	readonly nearId?: string;
+	readonly ratio?: number;
+	readonly cwd: string;
+	readonly title?: string;
+	/** panos: the first task, sent by mail. */
+	readonly task?: string;
+	/** panos: extra PanCode arguments for the child. */
+	readonly args?: ReadonlyArray<string>;
+	/** worker-view: the run; dashboard: the agent ledger or fleet root (default this session's ledger). */
+	readonly run?: string;
+	/** pancode-view: the session to attach to. */
+	readonly session?: string;
+	/** command: the shell command, which runs outside the sandbox as the operator. */
+	readonly command?: string;
+}
+
+export interface TerminalOpened {
+	readonly entry: TerminalEntry;
+	/** panos with a task: the task id receipts name. */
+	readonly taskId?: string;
+	/** Something the caller should tell its operator, such as a launch without a creator link. */
+	readonly note?: string;
+}
+
+export interface PancodeLaunchRequest {
+	readonly cwd: string;
+	readonly title?: string;
+	readonly task?: string;
+	readonly args?: ReadonlyArray<string>;
+	readonly where?: TerminalPlacement;
+	/** The listed name of the surface to split beside; absent splits this PanCode's own pane. */
+	readonly near?: string;
+	readonly name?: string;
+}
+
+export interface TerminalHost {
+	/** Why no op can run here when the surface alone decides it (headless run, ACP); null when PanTerm must say. */
+	readonly surfaceUnavailable: string | null;
+	/** Every surface by name, refreshed from PanTerm. */
+	snapshot(): Promise<TerminalResult<{ snapshot: TerminalSnapshot }>>;
+	open(plan: TerminalOpenPlan): Promise<TerminalResult<TerminalOpened>>;
+	/** Open a PanCode session in a tab or split: the one launch path the terminal tool and the rail share. */
+	launchPancode(request: PancodeLaunchRequest): Promise<TerminalResult<TerminalOpened>>;
+	close(entry: TerminalEntry): Promise<TerminalResult>;
+	/** Close every surface this session owns; each failure is reported, none stops the rest. */
+	closeOwned(): Promise<TerminalResult<{ closed: string[]; failed: Array<{ name: string; error: string }> }>>;
+	focus(entry: TerminalEntry): Promise<TerminalResult>;
+	title(entry: TerminalEntry, text: string): Promise<TerminalResult>;
+	resize(entry: TerminalEntry, ratio: number): Promise<TerminalResult>;
+	send(entry: TerminalEntry, text: string): Promise<TerminalResult>;
+	/** Called after an event changed the registry; returns the unsubscribe. */
+	onChange(listener: () => void): () => void;
+	/** Stop the event stream; the surfaces stay open. */
+	dispose(): void;
+}
+
+export interface TerminalHostOptions {
+	/** Only `tui` can draw into PanTerm. */
+	readonly surface: "tui" | "run" | "acp";
+	readonly sessionId: () => string | null;
+	/** Binds the host on its first op; absent loads `terminal-binding.ts`. */
+	readonly bind?: () => Promise<TerminalBinding | { readonly unavailable: string }>;
+}
+
+const SURFACE_UNAVAILABLE: Readonly<Record<"run" | "acp", string>> = {
+	run: "a headless pancode run draws into no terminal, so it has no tabs or panes to manage",
+	acp: "an ACP session's client owns the screen, so PanCode has no tabs or panes to manage there",
+};
+const NO_CLIENT = "this PanCode build carries no PanTerm control v2 client";
+const TASK_TITLE_MAX = 200;
+
+/** The PanCode flags that resume a session instead of starting one (`src/cli/argv.ts`). */
+function resumesSession(arg: string): boolean {
+	return arg === "--resume" || arg === "-r" || arg.startsWith("--resume=") || arg === "--continue" || arg === "-c";
+}
+
+function failure(kind: PantermControlErrorKind, error: string): TerminalFailure {
+	return { ok: false, kind, error };
+}
+
+function firstLine(text: string, max: number): string {
+	const line = (text.split("\n").find((part) => part.trim().length > 0) ?? text).trim();
+	return line.length <= max ? line : `${line.slice(0, max - 1).trimEnd()}…`;
+}
+
+/** The task a Panos launch carries, as the first mail its child admits from this session. */
+async function taskMail(task: string, sessionId: string): Promise<{ first: LaunchFirst; taskId: string }> {
+	const { sessionAddress, TASK_RECEIPT_STATES } = await import("../lib/mailbox/envelope.js");
+	const taskId = `t${randomBytes(4).toString("hex")}`;
+	return {
+		taskId,
+		first: {
+			kind: "task.assign",
+			body: {
+				taskId,
+				title: firstLine(task, TASK_TITLE_MAX),
+				note: task.trim(),
+				dependsOn: [],
+				reportTo: sessionAddress(sessionId),
+				notifyOn: [...TASK_RECEIPT_STATES],
+			},
+		},
+	};
+}
+
+export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
+	const surfaceUnavailable = options.surface === "tui" ? null : SURFACE_UNAVAILABLE[options.surface];
+	const registry = new TerminalRegistry();
+	const listeners = new Set<() => void>();
+	let bound: Promise<TerminalBinding | { readonly unavailable: string }> | null = null;
+	let stopEvents: (() => void) | null = null;
+	let eventsBroken = false;
+	let disposed = false;
+
+	const bind = async (): Promise<TerminalResult<{ binding: TerminalBinding; client: PantermClient }>> => {
+		if (surfaceUnavailable !== null) return failure("unavailable", surfaceUnavailable);
+		if (disposed) return failure("unavailable", "the session this terminal host served has ended");
+		bound ??= (options.bind ?? (async () => (await import("./terminal-binding.js")).bindTerminal()))().catch(
+			(error: unknown) => ({
+				unavailable: `PanTerm control did not load: ${error instanceof Error ? error.message : String(error)}`,
+			}),
+		);
+		const binding = await bound;
+		if ("unavailable" in binding) return failure("unavailable", binding.unavailable);
+		if (binding.client === null) return failure("unavailable", NO_CLIENT);
+		return { ok: true, binding, client: binding.client };
+	};
+
+	const watch = (client: PantermClient): void => {
+		if (stopEvents !== null || eventsBroken || disposed) return;
+		stopEvents = client.subscribe(
+			(event) => {
+				registry.apply(event);
+				for (const listener of listeners) listener();
+			},
+			(ended) => {
+				stopEvents = null;
+				// A stream PanTerm refused or that is gone stays off; a transient drop reconnects on the next snapshot.
+				if (
+					ended !== null &&
+					(ended.kind === "unavailable" ||
+						ended.kind === "refused" ||
+						ended.kind === "not-running" ||
+						ended.kind === "outdated")
+				)
+					eventsBroken = true;
+			},
+		);
+	};
+
+	const snapshot = async (): Promise<TerminalResult<{ snapshot: TerminalSnapshot }>> => {
+		const bound = await bind();
+		if (!bound.ok) return bound;
+		const listed = await bound.client.list();
+		if (!listed.ok) return listed;
+		registry.reconcile(listed.surfaces);
+		watch(bound.client);
+		return {
+			ok: true,
+			snapshot: registry.snapshot(options.sessionId(), bound.binding.self.paneId, bound.binding.self.tabId),
+		};
+	};
+
+	const programFor = async (
+		plan: TerminalOpenPlan,
+		binding: TerminalBinding,
+		sessionId: string,
+	): Promise<TerminalResult<{ program: TerminalProgram; taskId?: string; note?: string }>> => {
+		const pancode = (args: ReadonlyArray<string>, title: string, env: Readonly<Record<string, string>> = {}) =>
+			binding.program([...binding.pancode, ...args], { cwd: plan.cwd, title }, { ...binding.homeEnv, ...env });
+		let built: TerminalProgram | { readonly error: string };
+		let taskId: string | undefined;
+		let note: string | undefined;
+		if (plan.kind === "panos") {
+			const taskText = plan.task?.trim();
+			const task = taskText !== undefined && taskText.length > 0 ? taskText : undefined;
+			if (task !== undefined && task.length > TERMINAL_TASK_MAX)
+				return failure("refused", `task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
+			const title = plan.title ?? (task !== undefined ? firstLine(task, 80) : basename(plan.cwd) || plan.name);
+			let env: Readonly<Record<string, string>> = {};
+			// A launch is claimed once by a new session; a resumed one already has its creator and its mail.
+			if (plan.args?.some(resumesSession) === true) {
+				if (task !== undefined)
+					return failure("refused", "a resumed session takes its task by mail; send it with the agents tool");
+			} else if (binding.stageLaunch === null) {
+				if (task !== undefined)
+					return failure(
+						"unavailable",
+						"this PanCode build carries no cross-session mail, so a new session could not receive its task; open it without task",
+					);
+				note = "this build carries no cross-session mail, so the new session does not know who opened it";
+			} else {
+				let mail: { first: LaunchFirst; taskId: string } | undefined;
+				if (task !== undefined) {
+					try {
+						mail = await taskMail(task, sessionId);
+					} catch (error) {
+						return failure("refused", error instanceof Error ? error.message : String(error));
+					}
+				}
+				const staged = await binding.stageLaunch(sessionId, mail?.first);
+				if (!staged.ok) return failure("failed", `the session launch could not be staged: ${staged.error}`);
+				env = staged.launch.env;
+				taskId = mail?.taskId;
+			}
+			built = pancode(plan.args ?? [], title, env);
+		} else if (plan.kind === "worker-view") {
+			const run = plan.run ?? "";
+			built = pancode(["fleet", "view", run, "--follow", "--all"], plan.title ?? `worker ${run}`);
+		} else if (plan.kind === "dashboard") {
+			const ledger = plan.run ?? sessionId;
+			built = pancode(["fleet", "view", ledger, "--collective", "--follow", "--all"], plan.title ?? "dashboard");
+		} else if (plan.kind === "pancode-view") {
+			const session = plan.session ?? "";
+			built = pancode(["session", "attach", session, "--role", "observer"], plan.title ?? `session ${session}`);
+		} else {
+			const command = plan.command ?? "";
+			built = binding.program(["/bin/sh", "-c", command], { cwd: plan.cwd, title: plan.title ?? command }, {});
+		}
+		if ("error" in built) return failure("unavailable", built.error);
+		return {
+			ok: true,
+			program: built,
+			...(taskId !== undefined ? { taskId } : {}),
+			...(note !== undefined ? { note } : {}),
+		};
+	};
+
+	const open = async (plan: TerminalOpenPlan): Promise<TerminalResult<TerminalOpened>> => {
+		const bound = await bind();
+		if (!bound.ok) return bound;
+		const { binding, client } = bound;
+		const sessionId = options.sessionId();
+		if (sessionId === null || sessionId.length === 0 || sessionId.includes("/"))
+			return failure("refused", "this PanCode has no addressable session yet, so nothing it opened could be owned");
+		const nameProblem = terminalNameProblem(plan.name);
+		if (nameProblem !== null) return failure("refused", nameProblem);
+		const target = plan.where === "tab" ? undefined : (plan.nearId ?? binding.self.paneId ?? undefined);
+		if (plan.where !== "tab" && target === undefined)
+			return failure("refused", "this PanCode does not know its own pane, so name the surface to split with near");
+		const built = await programFor(plan, binding, sessionId);
+		if (!built.ok) return built;
+		const { program } = built;
+		const launch = {
+			cwd: program.cwd,
+			tag: terminalTag(sessionId, plan.kind, plan.name),
+			program: program.program,
+			args: program.args,
+		};
+		let openedId: string;
+		if (plan.where === "tab") {
+			const opened = await client.open({ ...launch, title: program.title });
+			if (!opened.ok) return opened;
+			registry.markOpened(plan.kind, opened.tabId, opened.paneId);
+			openedId = opened.tabId;
+		} else {
+			const split = await client.split({
+				...launch,
+				direction: plan.where,
+				...(target !== undefined ? { target } : {}),
+				...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}),
+			});
+			if (!split.ok) return split;
+			registry.markOpened(plan.kind, split.paneId);
+			openedId = split.paneId;
+		}
+		// PanTerm selects what it opens; the operator's keyboard stays with this PanCode, as worker lane tabs do.
+		const home = binding.self.paneId ?? binding.self.tabId;
+		if (home !== null) await client.focus(home);
+		const refreshed = await snapshot();
+		const entry = refreshed.ok ? refreshed.snapshot.entries.find((item) => item.id === openedId) : undefined;
+		if (entry === undefined)
+			return failure("failed", `'${plan.name}' opened but PanTerm no longer lists it; its program may have exited`);
+		return {
+			ok: true,
+			entry,
+			...(built.taskId !== undefined ? { taskId: built.taskId } : {}),
+			...(built.note !== undefined ? { note: built.note } : {}),
+		};
+	};
+
+	const act = async (call: (client: PantermClient) => Promise<PantermControlResult>): Promise<TerminalResult> => {
+		const bound = await bind();
+		return bound.ok ? await call(bound.client) : bound;
+	};
+	const close = async (entry: TerminalEntry): Promise<TerminalResult> => {
+		const closed = await act((client) => client.close(entry.id));
+		if (closed.ok) registry.forget(entry.id);
+		return closed;
+	};
+	const paneOf = (entry: TerminalEntry): TerminalResult<{ paneId: string }> =>
+		entry.paneId !== null
+			? { ok: true, paneId: entry.paneId }
+			: failure("refused", `'${entry.name}' is a tab of several panes; name one of its panes`);
+
+	return {
+		surfaceUnavailable,
+		snapshot,
+		open,
+		async launchPancode(request) {
+			const listed = await snapshot();
+			if (!listed.ok) return listed;
+			const near = request.near === undefined ? undefined : listed.snapshot.find(request.near);
+			if (request.near !== undefined && near === undefined)
+				return failure("refused", `no surface is named '${request.near}'`);
+			const name = request.name ?? freeTerminalName(listed.snapshot, "panos");
+			if (listed.snapshot.find(name) !== undefined) return failure("refused", `'${name}' already names a surface`);
+			return await open({
+				name,
+				kind: "panos",
+				where: request.where ?? "tab",
+				cwd: request.cwd,
+				...(near !== undefined ? { nearId: near.paneId ?? near.id } : {}),
+				...(request.title !== undefined ? { title: request.title } : {}),
+				...(request.task !== undefined ? { task: request.task } : {}),
+				...(request.args !== undefined ? { args: request.args } : {}),
+			});
+		},
+		close,
+		async closeOwned() {
+			const listed = await snapshot();
+			if (!listed.ok) return listed;
+			const owned = listed.snapshot.entries.filter((entry) => entry.owned);
+			const closedTabs = new Set<string>();
+			const closed: string[] = [];
+			const failed: Array<{ name: string; error: string }> = [];
+			// Tabs first: a tab takes its panes with it, unless it also holds a pane this session did not open.
+			for (const entry of [
+				...owned.filter((item) => item.kind === "tab"),
+				...owned.filter((item) => item.kind === "pane"),
+			]) {
+				if (entry.kind === "pane" && closedTabs.has(entry.tabId)) {
+					closed.push(entry.name);
+					continue;
+				}
+				if (entry.kind === "tab" && entry.hasForeignPanes) {
+					// Never close an operator's pane inside an owned tab; close only the owned pane when one is absorbed.
+					if (entry.paneId === null) continue;
+					const result = await act((client) => client.close(entry.paneId as string));
+					if (result.ok) {
+						registry.forget(entry.paneId);
+						closed.push(entry.name);
+					} else failed.push({ name: entry.name, error: result.error });
+					continue;
+				}
+				const result = await close(entry);
+				if (result.ok) {
+					closed.push(entry.name);
+					if (entry.kind === "tab") closedTabs.add(entry.id);
+				} else failed.push({ name: entry.name, error: result.error });
+			}
+			return { ok: true, closed, failed };
+		},
+		focus: (entry) => act((client) => client.focus(entry.id)),
+		async title(entry, text) {
+			if (entry.kind !== "tab") return failure("refused", `'${entry.name}' is a pane; only a tab has a title`);
+			return await act((client) => client.title(entry.id, text));
+		},
+		async resize(entry, ratio) {
+			const pane = paneOf(entry);
+			return pane.ok ? await act((client) => client.resize(pane.paneId, ratio)) : pane;
+		},
+		async send(entry, text) {
+			const pane = paneOf(entry);
+			return pane.ok ? await act((client) => client.send(pane.paneId, text)) : pane;
+		},
+		onChange(listener) {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		dispose() {
+			disposed = true;
+			stopEvents?.();
+			stopEvents = null;
+			listeners.clear();
+		},
+	};
+}
