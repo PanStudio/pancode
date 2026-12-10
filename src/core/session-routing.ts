@@ -22,6 +22,7 @@ import type { PancodeSettings } from "./config.js";
 import type { PresetBody, PresetSlot } from "./presets.js";
 import { parseSlotRoute, presetRoute } from "./presets.js";
 import { keepConnectionOrigins } from "./project-connection-urls.js";
+import { formatRouteTarget } from "./routes.js";
 import { isRecord } from "./type-guards.js";
 
 type SessionThinkingLevel = PancodeSettings["chat"]["thinkingLevel"];
@@ -351,7 +352,7 @@ function writeRoute(
 	const model = patch.model === undefined ? route.model : patch.model;
 	const thinking = patch.thinkingLevel ?? route.thinkingLevel;
 	if (connection === null) delete body[slot];
-	else body[slot] = `${connection}${model ? `/${model}` : ""}${thinking ? `:${thinking}` : ""}`;
+	else body[slot] = formatRouteTarget({ connection, model, thinkingLevel: thinking ?? null });
 }
 
 /** Write-through of a routing patch onto a (cloned) saved-settings blob; `preset` is the session's active preset. */

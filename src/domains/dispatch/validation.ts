@@ -11,8 +11,8 @@
 import path from "node:path";
 import { THINKING_LEVELS, type ThinkingLevel } from "../../core/defaults.js";
 import { asDirectoryPathBoundary, resolvePathBoundary } from "../../core/path-boundary.js";
-import { splitThinkingSuffix } from "../../core/presets.js";
 import { cloneValidatedResponseSchema } from "../../core/response-schema.js";
+import { splitThinkingSuffix } from "../../core/routes.js";
 import { cloneDispatchBudgetRequest, type DispatchBudgetRequest } from "../../core/run-budget-envelope.js";
 import { validateTagName } from "../../core/store-paths.js";
 import { DISPATCH_REQUEST_ORIGINS } from "../../core/telemetry/run-vocabulary.js";

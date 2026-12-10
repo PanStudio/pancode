@@ -4,7 +4,7 @@
 /** Pure model-argument parsing; every returned DispatchRequest has a concrete agent id. */
 
 import { isSameOrDescendant } from "../core/path-containment.js";
-import { splitThinkingSuffix } from "../core/presets.js";
+import { splitThinkingSuffix } from "../core/routes.js";
 import { cloneDispatchBudgetRequest } from "../core/run-budget-envelope.js";
 import { validateTagName } from "../core/store-paths.js";
 import { isRecord } from "../core/type-guards.js";

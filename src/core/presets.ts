@@ -6,9 +6,9 @@
  */
 
 import type { PancodeSettings } from "./config.js";
+import { formatRouteTarget, parseRouteTarget, type RouteTarget } from "./routes.js";
 import { isRecord } from "./type-guards.js";
 import type { ThinkingLevel } from "./views/thinking-levels.js";
-import { THINKING_LEVELS } from "./views/thinking-levels.js";
 
 export const PRESET_SLOTS = [
 	"chat",
@@ -41,35 +41,11 @@ export const AGENT_SLOTS: Readonly<Record<string, PresetSlot>> = Object.fromEntr
 	...slotAgents("architect", ["architect"]),
 ]);
 
-export interface SlotRoute {
-	connection: string;
-	/** Null takes the connection's default model. */
-	model: string | null;
-	/** Null when the route names none; the consumer keeps its own level. */
-	thinkingLevel: ThinkingLevel | null;
-}
-
-/**
- * Strip an optional `:thinkingLevel` suffix. Only the known levels are recognised; anything else is part of the model
- * id, which can legitimately contain colons (OpenRouter's `model:exacto`).
- */
-export function splitThinkingSuffix(pattern: string): { base: string; thinkingLevel?: ThinkingLevel } {
-	const idx = pattern.lastIndexOf(":");
-	if (idx === -1) return { base: pattern };
-	const suffix = pattern.slice(idx + 1).trim();
-	if (!(THINKING_LEVELS as ReadonlyArray<string>).includes(suffix)) return { base: pattern };
-	const base = pattern.slice(0, idx).trim();
-	return base ? { base, thinkingLevel: suffix as ThinkingLevel } : { base: pattern };
-}
+export type SlotRoute = RouteTarget;
 
 /** Parse `connection[/model][:thinking]`; null for an empty connection. */
 export function parseSlotRoute(text: string): SlotRoute | null {
-	const { base, thinkingLevel } = splitThinkingSuffix(text.trim());
-	const slash = base.indexOf("/");
-	const connection = (slash === -1 ? base : base.slice(0, slash)).trim();
-	const model = slash === -1 ? "" : base.slice(slash + 1).trim();
-	if (!connection) return null;
-	return { connection, model: model || null, thinkingLevel: thinkingLevel ?? null };
+	return parseRouteTarget(text);
 }
 
 /** `use` names the active preset; the rest would resolve through Object.prototype on a plain map. */
@@ -159,8 +135,8 @@ export function setActivePresetSlot(
 			`the ${slot} route is a preset slot and no preset is active; set presets.use, or add ${slot}: ${connection}${model ? `/${model}` : ""} to a preset`,
 		);
 	}
-	const thinking = presetRoute(settings, slot)?.thinkingLevel;
-	(body as PresetBody)[slot] = `${connection}${model ? `/${model}` : ""}${thinking ? `:${thinking}` : ""}`;
+	const thinkingLevel = presetRoute(settings, slot)?.thinkingLevel ?? null;
+	(body as PresetBody)[slot] = formatRouteTarget({ connection, model, thinkingLevel });
 }
 
 /** The slot an agent dispatches on: the active preset's pin, else the built-in table, else `workers`. */
