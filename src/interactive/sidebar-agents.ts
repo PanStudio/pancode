@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The rail's agents section: its listing and its verbs. The listing is this session's mail host's (`list()` of the
- * agent comms ops: its creator, the sessions it created, every other live session on this machine) and a message goes
- * through the same ops the `agents` tool uses; a worker is messaged as a steer, as the tool does. Nothing is read
+ * agent comms ops: the creation tree around this session, then every other live session on this machine) and a
+ * message goes through the same ops the `agents` tool uses; a worker is messaged as a steer, as the tool does. Nothing is read
  * until the expanded rail first asks; then the listing is re-read once per heartbeat interval while the rail stays
  * expanded, and the rail repaints only when it changed. Those beats also carry other processes' thread states to the
  * goal rows. Tab verbs go through {@link AgentTabs}, the terminal host's seam; without one they are off.
@@ -171,7 +171,8 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 		} else {
 			const { host } = currentHost();
 			if (host === undefined) return { status: "unavailable", reason: "Agent mail is not running for this session." };
-			outcome = sendWords(name, await host.send({ to: address, text: answer.text }));
+			// The operator triggered this from the rail, so it reaches any live session on this machine.
+			outcome = sendWords(name, await host.operatorSend({ to: address, text: answer.text }));
 		}
 		if (disposed) return { status: "cancelled" };
 		if (typeof outcome !== "string") return outcome;
@@ -187,22 +188,21 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 
 	const run = async (action: Extract<SidebarMenuAction, { kind: "agent" }>): Promise<SidebarGoalActionResult> => {
 		if (disposed) return { status: "cancelled" };
+		// This session's own row: its tab is the one showing the rail.
+		if (action.address === `session:${deps.sessionId()}`) return { status: "done" };
 		const isWorker = action.address.startsWith(WORKER);
 		const listing = isWorker ? undefined : sessionListing(action.address);
 		// A label can be a whole first message; the prompt and the notice name the agent in a few words.
 		const name = `"${clipPlain(sanitizeCallTargetText(action.name), NAME_CELLS)}"`;
 		if (action.op === "message") {
 			if (!isWorker) {
-				// Fail closed on missing or foreign entries; the mail host enforces the same boundary on send.
 				if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
-				if (!listing.reachable || listing.relation === "foreign")
-					return { status: "blocked", reason: `${name} is another operator session: see only.` };
+				if (listing.state === "ended") return { status: "blocked", reason: `${name} has already ended.` };
 			}
 			return message(action.address, name);
 		}
 		if (action.op === "close" && !isWorker) {
-			if (listing?.relation !== "child")
-				return { status: "blocked", reason: "Only a session this one created closes from here." };
+			if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
 			if (listing.state === "ended") return { status: "blocked", reason: `${name} has already ended.` };
 		}
 		if (deps.tabs === null) return { status: "unavailable", reason: TABS_OFF_REASON };

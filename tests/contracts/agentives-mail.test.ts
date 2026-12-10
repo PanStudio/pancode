@@ -13,11 +13,39 @@ import {
 	openMailHost,
 	prepareSessionLaunch,
 } from "../../src/domains/agentives/index.js";
+import { liveRecordPath, liveSessionsDir } from "../../src/lib/heartbeat/heartbeat.js";
 import type { Envelope } from "../../src/lib/mailbox/envelope.js";
 import { openMailbox, postEnvelope, sweepMailboxes } from "../../src/lib/mailbox/store.js";
 
 const tempRoots: string[] = [];
 const openHosts: MailHost[] = [];
+const writtenBeats: string[] = [];
+
+function writeHeartbeat(id: string, createdBy?: string): void {
+	mkdirSync(liveSessionsDir(), { recursive: true });
+	const now = new Date().toISOString();
+	const file = liveRecordPath(id);
+	writeFileSync(
+		file,
+		JSON.stringify({
+			schema: 1,
+			id,
+			cwd: "/workspace/app",
+			cwdHash: "h",
+			host: hostname(),
+			pid: process.pid,
+			birth: null,
+			startedAt: now,
+			at: now,
+			surface: "tui",
+			version: "0",
+			user: "u",
+			name: id,
+			...(createdBy !== undefined ? { createdBy } : {}),
+		}),
+	);
+	writtenBeats.push(file);
+}
 
 function makeSandbox(): { root: string; mailbox: string; ledger: string } {
 	const root = mkdtempSync(path.join(tmpdir(), "pc-mail-"));
@@ -30,11 +58,13 @@ async function openTrackedHost(
 	roots: { mailbox: string; ledger: string },
 	deliver: (delivery: MailDelivery) => void,
 	fresh = false,
+	interruptTask?: (task: string, notice: string) => Promise<string>,
 ): Promise<MailHost> {
 	const host = await openMailHost({
 		sessionId,
 		fresh,
 		deliver,
+		...(interruptTask !== undefined ? { interruptTask } : {}),
 		wake: { pollMs: 50 },
 		root: roots,
 	});
@@ -56,11 +86,12 @@ async function launchChild(
 	roots: { mailbox: string; ledger: string },
 	deliver: (delivery: MailDelivery) => void,
 	first?: Parameters<typeof prepareSessionLaunch>[1],
+	interruptTask?: (task: string, notice: string) => Promise<string>,
 ): Promise<MailHost> {
 	const launch = await prepareSessionLaunch(creator.sessionId, first);
 	process.env.PANCODE_MAIL_LAUNCH = launch.env.PANCODE_MAIL_LAUNCH;
 	try {
-		return await openTrackedHost(childId, roots, deliver, true);
+		return await openTrackedHost(childId, roots, deliver, true, interruptTask);
 	} finally {
 		delete process.env.PANCODE_MAIL_LAUNCH;
 	}
@@ -70,6 +101,10 @@ afterEach(async () => {
 	delete process.env.PANCODE_MAIL_LAUNCH;
 	while (openHosts.length > 0) {
 		await openHosts.pop()?.close();
+	}
+	while (writtenBeats.length > 0) {
+		const file = writtenBeats.pop();
+		if (file) rmSync(file, { force: true });
 	}
 	while (tempRoots.length > 0) {
 		const dir = tempRoots.pop();
@@ -328,5 +363,136 @@ describe("agentives cross-session mail", () => {
 		const second = await openTrackedHost("sess-ln-second", roots, (d) => secondInbox.push(d), true);
 		assert.equal(secondInbox.length, 0);
 		assert.equal((await second.send({ to: "creator", text: "second claim" })).status, "refused");
+	});
+
+	it("enforces one-hop reach across a three-level tree, assigner-only receipts, operator mail, and orphan visibility", async () => {
+		const roots = makeSandbox();
+		const mainIn: MailDelivery[] = [];
+		const childIn: MailDelivery[] = [];
+		const grandIn: MailDelivery[] = [];
+		const sibIn: MailDelivery[] = [];
+
+		const main = await openTrackedHost("sess-rt-main", roots, (d) => mainIn.push(d));
+		const child = await launchChild(main, "sess-rt-child", roots, (d) => childIn.push(d));
+		const grand = await launchChild(child, "sess-rt-grand", roots, (d) => grandIn.push(d));
+		const sibling = await launchChild(main, "sess-rt-sib", roots, (d) => sibIn.push(d));
+		writeHeartbeat("sess-rt-main");
+		writeHeartbeat("sess-rt-child", "session:sess-rt-main");
+		writeHeartbeat("sess-rt-grand", "session:sess-rt-child");
+		writeHeartbeat("sess-rt-sib", "session:sess-rt-main");
+
+		// One hop only: main -> grandchild refused naming child; grandchild -> main refused; child cannot assign boss.
+		const down = await main.send({ to: "session:sess-rt-grand", text: "skip child" });
+		assert.equal(down.status, "refused");
+		assert.match(down.reason, /instruct session:sess-rt-child, which owns session:sess-rt-grand/u);
+		assert.equal((await main.assign({ to: "session:sess-rt-grand", title: "Direct", note: "nope" })).status, "refused");
+		const up = await grand.send({ to: "session:sess-rt-main", text: "skip child" });
+		assert.equal(up.status, "refused");
+		assert.match(up.reason, /session:sess-rt-child/u);
+		assert.equal((await child.assign({ to: "session:sess-rt-main", title: "Up", note: "nope" })).status, "refused");
+		assert.equal((await grand.send({ to: "session:sess-rt-sib", text: "cross" })).status, "refused");
+		assert.equal((await sibling.send({ to: "session:sess-rt-grand", text: "cross" })).status, "refused");
+		// Forged multi-hop posts are refused by the receiver too.
+		assert.equal(
+			postEnvelope(
+				{
+					v: 1,
+					id: randomUUID(),
+					from: "session:sess-rt-main",
+					to: "session:sess-rt-grand",
+					kind: "message",
+					body: { text: "forged down" },
+					createdAt: new Date().toISOString(),
+				},
+				roots.mailbox,
+			),
+			null,
+		);
+		await new Promise((resolve) => setTimeout(resolve, 120));
+		assert.equal(grandIn.length, 0);
+
+		// Receipts go only to the assigner: reportTo naming main is refused.
+		assert.equal(
+			(
+				await child.assign({
+					to: "session:sess-rt-grand",
+					taskId: "g-bad",
+					title: "Wrong reportTo",
+					note: "nope",
+					reportTo: "session:sess-rt-main",
+				})
+			).status,
+			"refused",
+		);
+
+		// Relay works one hop at a time: main instructs child, child assigns grandchild; claimed silent, done wakes child.
+		assert.equal((await main.send({ to: "session:sess-rt-child", text: "tell grand" })).status, "accepted");
+		await waitFor(() => childIn.some((d) => d.text.includes("tell grand")));
+		const relay = await child.assign({
+			to: "session:sess-rt-grand",
+			taskId: "g1",
+			title: "Relayed task",
+			note: "do it",
+		});
+		assert.equal(relay.status, "accepted");
+		await waitFor(() => grandIn.some((d) => d.task?.endsWith("\ng1") === true));
+		grand.claimed("session:sess-rt-child\ng1");
+		await waitFor(() => child.list().find((l) => l.address === "session:sess-rt-grand")?.task?.state === "claimed");
+		assert.equal(
+			childIn.some((d) => d.text.includes("state: claimed")),
+			false,
+		);
+		assert.equal((await grand.report({ taskId: "g1", state: "done", note: "done" })).receipt?.status, "accepted");
+		await waitFor(() => childIn.some((d) => d.text.includes("task: g1") && d.text.includes("state: done")));
+
+		// Operator rail message reaches grandchild across hops.
+		const opMsg = await main.operatorSend({ to: "session:sess-rt-grand", text: "operator ping" });
+		assert.equal(opMsg.status, "accepted");
+		await waitFor(() => grandIn.some((d) => d.text.includes("operator ping")));
+
+		// Full tree is visible read-only; once child ends, grandchild surfaces as orphaned.
+		assert.equal(main.list().find((l) => l.address === "session:sess-rt-grand")?.orphaned, undefined);
+		await child.close();
+		openHosts.splice(openHosts.indexOf(child), 1);
+		rmSync(liveRecordPath("sess-rt-child"), { force: true });
+		const orphan = main.list().find((l) => l.address === "session:sess-rt-grand");
+		assert.equal(orphan?.orphaned, true);
+		assert.equal(orphan?.createdBy, "session:sess-rt-child");
+		assert.equal(orphan?.reachable, false);
+	});
+
+	it("interrupts a claimed task at its deadline and carries the cancel note in the timeout receipt", async () => {
+		const roots = makeSandbox();
+		const mainIn: MailDelivery[] = [];
+		const childIn: MailDelivery[] = [];
+		const interrupted: string[] = [];
+
+		const main = await openTrackedHost("sess-di-main", roots, (d) => mainIn.push(d));
+		const child = await launchChild(
+			main,
+			"sess-di-child",
+			roots,
+			(d) => childIn.push(d),
+			undefined,
+			async (task, notice) => {
+				interrupted.push(`${task}|${notice}`);
+				return "the assignee cancelled the turn working on it";
+			},
+		);
+
+		const assigned = await main.assign({
+			to: "session:sess-di-child",
+			taskId: "slow",
+			title: "Slow",
+			note: "sleep",
+			deadlineAt: new Date(Date.now() + 120).toISOString(),
+		});
+		assert.equal(assigned.status, "accepted");
+		await waitFor(() => childIn.some((d) => d.task?.endsWith("\nslow") === true));
+		child.claimed("session:sess-di-main\nslow");
+		await waitFor(() => mainIn.some((d) => d.text.includes("task: slow") && d.text.includes("state: timeout")));
+		assert.equal(interrupted.length, 1);
+		assert.match(interrupted[0] ?? "", /reached its deadline/u);
+		assert.match(mainIn.find((d) => d.text.includes("task: slow"))?.text ?? "", /cancelled the turn/u);
 	});
 });

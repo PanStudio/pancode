@@ -6,6 +6,7 @@ import {
 	type MailSendResult,
 	type MailTaskView,
 	mailHost,
+	treeOrder,
 } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
@@ -15,11 +16,11 @@ import { AGENTS_ACTIONS, AGENTS_RECEIPT_STATES, AGENTS_REPORT_STATES, agentsTool
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
 /**
- * The agents tool: this session's comms with the agents it owns, across sessions and nodes. It lists the sessions
- * this one created or was created by and the workers it dispatched, plus every other PanCode session on the machine
- * (visible, never reachable); sends a message, assigns a task (start gate, deadline, receipts), reports a task this
- * session holds, and replies to mail it received. Sessions are reached through their mailbox; a worker through its
- * dispatcher's worker channel, as a steer at its next turn boundary. The operator's taskboard is not reachable here.
+ * The agents tool: this session's one-hop comms with its direct boss, its direct children, and the workers it
+ * dispatched, across sessions and nodes. `list` shows the full creation tree on this machine read-only (including
+ * grandchildren and orphaned sessions whose creator ended); to reach a deeper session, instruct its direct owner.
+ * Sessions are reached through their mailbox; a worker through its dispatcher's worker channel, as a steer at its next
+ * turn boundary. The operator's taskboard is not reachable here.
  */
 
 const ACTIONS = AGENTS_ACTIONS;
@@ -61,10 +62,27 @@ function sendResult(verb: string, result: MailSendResult): ToolResult {
 	return { kind: "ok", output: `${verb}: ${tail}`, details: { status: result.status, to: result.to, id: result.id } };
 }
 
-function listingLine(entry: AgentListing): string {
+function listingLine(entry: AgentListing, depth: number): string {
 	const name = entry.name === undefined ? "" : ` "${entry.name}"`;
-	const facts = [entry.relation, entry.state, entry.surface, entry.cwd].filter((fact) => fact !== undefined);
-	return `- ${entry.address}${name} ${facts.join(" ")}`;
+	const task = entry.task === undefined ? undefined : `task ${entry.task.id} ${entry.task.state}`;
+	const role = entry.relation === "foreign" ? "read-only" : entry.relation;
+	const orphan = entry.orphaned === true ? "orphaned (creator ended; operator acts from rail)" : undefined;
+	const facts = [role, orphan, entry.state, entry.surface, entry.cwd, task].filter((fact) => fact !== undefined);
+	return `${"  ".repeat(depth)}- ${entry.address}${name} ${facts.join(" ")}`;
+}
+
+type TreeSelf = { address: string; createdBy?: string };
+
+/** Each listing under its creator, indented by depth; `self` is this session's own line. */
+function treeLines(entries: readonly AgentListing[], self?: TreeSelf): string[] {
+	const nodes: Array<AgentListing | TreeSelf> = self === undefined ? [...entries] : [self, ...entries];
+	return treeOrder(
+		nodes,
+		(entry) => entry.address,
+		(entry) => entry.createdBy,
+	).map(({ node, depth }) =>
+		node === self ? `${"  ".repeat(depth)}- ${node.address} (this session)` : listingLine(node as AgentListing, depth),
+	);
 }
 
 function taskLine(task: MailTaskView, side: "assigned" | "held"): string {
@@ -129,27 +147,26 @@ function sendToWorker(deps: AgentsToolDeps, sessionId: string, to: string, messa
 
 function list(host: MailHost, deps: AgentsToolDeps, sessionId: string): ToolResult {
 	const entries = host.list();
+	const creator = host.creator();
+	const self: TreeSelf = { address: `session:${sessionId}`, ...(creator !== null ? { createdBy: creator } : {}) };
 	const workers: AgentListing[] = ownedWorkers(deps.dispatch, sessionId).map((run) => ({
 		address: `worker:${run.id}`,
 		relation: "worker",
 		reachable: run.status === "running",
+		createdBy: `session:${sessionId}`,
 		name: run.agentId,
 		state: run.status === "running" ? "working" : "idle",
 		surface: "worker",
 		...(run.host?.kind === "ssh" && run.host.host !== undefined ? { cwd: `ssh ${run.host.host}` } : {}),
 	}));
-	const reachable = [...entries.filter((entry) => entry.reachable), ...workers];
-	const foreign = entries.filter((entry) => !entry.reachable);
+	const all = [...entries, ...workers];
+	const reachable = all.filter((entry) => entry.reachable).length;
+	const foreign = entries.filter((entry) => entry.relation === "foreign").length;
 	const lines = [
-		`Agents reachable from session:${sessionId}:`,
-		...(reachable.length === 0 ? ["- none yet"] : reachable.map(listingLine)),
+		`The creation tree around session:${sessionId} (one hop only: message your direct creator or direct children; assign only direct children; to reach deeper sessions, instruct their direct owner):`,
+		...(all.length === 0 ? ["- none yet"] : treeLines(all, self)),
 	];
-	if (foreign.length > 0)
-		lines.push(
-			"Other PanCode sessions on this machine (visible only; mail to them is refused until the operator adopts one into a team):",
-			...foreign.map(listingLine),
-		);
-	return { kind: "ok", output: lines.join("\n"), details: { reachable: reachable.length, foreign: foreign.length } };
+	return { kind: "ok", output: lines.join("\n"), details: { reachable, foreign } };
 }
 
 function status(host: MailHost): ToolResult {

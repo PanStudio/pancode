@@ -3,13 +3,14 @@
 /**
  * Layout-independent Sidebar C data model and contextual menu specifications.
  *
- * Projects goals, fleet runs, agents, and the Settings destination into one neutral snapshot. Makes no
+ * Projects goals, the agents tree (sessions and the worker runs each dispatched), and the Settings destination into one
+ * neutral snapshot. Makes no
  * assumption about persistent rail versus on-demand drawer presentation: every surface (rail, drawer, keyboard, or menu)
  * reads the same items and dispatches the same {@link SidebarMenuAction} values.
  */
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
-import type { AgentListing } from "../domains/agentives/index.js";
+import { type AgentListing, treeOrder } from "../domains/agentives/index.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import type { MemberRef, Thread, ThreadLinks, ThreadRow, ThreadState } from "../domains/session/thread-contract.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -17,20 +18,13 @@ import { createRedactionTally, headForRedaction, redactSecretsText } from "../li
 import {
 	completedRunFailure,
 	type DispatchBoardRow,
-	type DispatchBoardStatus,
 	dispatchStatusPresentation,
 	isTerminalStatus,
 } from "./dispatch-row-model.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
 import type { RailMark } from "./theme/glyphs.js";
 
-/** Default cap on fleet run rows shown in a navigation rail or drawer. */
-const DEFAULT_RUN_LIMIT = 8;
-
 const SIDEBAR_INSPECT_RUN_LABEL = "Inspect run";
-
-/** Attention-first grouping for fleet runs, matching the in-TUI Agents hub order. */
-export type SidebarRunGroup = "needs-input" | "running" | "completed";
 
 /** Goal verbs offered on a goal row's menu; each persists through the goal store after its confirmation. */
 export type SidebarGoalEdit = "rename" | "settle" | "reopen" | "park" | "archive" | "restore";
@@ -76,21 +70,6 @@ export interface SidebarMenuItem {
 	action: SidebarMenuAction;
 }
 
-export interface SidebarRunItem {
-	runId: string;
-	label: string;
-	group: SidebarRunGroup;
-	status: DispatchBoardStatus;
-	needsInput: boolean;
-	live: boolean;
-	mark: RailMark;
-	/** `role · state`, e.g. `coder · running`. */
-	subtitle: string;
-	earlier: boolean;
-	primaryAction: SidebarMenuAction;
-	menu: ReadonlyArray<SidebarMenuItem>;
-}
-
 /** One session of an expanded goal, already sanitized to one terminal-safe line. */
 export interface SidebarGoalMember {
 	sessionId: string;
@@ -126,14 +105,23 @@ export interface SidebarGoalItem {
 	menu: readonly SidebarMenuItem[];
 }
 
-/** One agent row: a session this one is related to, a worker it dispatched, or another session on this machine. */
+/**
+ * One row of the agents tree: this session, a session in its creation tree, a worker run under the session that
+ * dispatched it, or another session on this machine.
+ */
 export interface SidebarAgentItem {
 	address: string;
-	/** False for another session on this machine: listed dimmed, see only. */
+	/** False for another session on this machine and for a worker this session does not own: listed dimmed. */
 	reachable: boolean;
+	/** Levels below the tree's root, for indentation. */
+	depth: number;
+	/** This session's own row; its mark follows this process's turn, as the current thread's does. */
+	self?: true;
+	/** A worker run's id; its row's menu keeps the run inspector the Fleet section had. */
+	runId?: string;
 	mark: RailMark;
 	label: string;
-	/** `folder · state` for a session, `role · state` for a worker. */
+	/** `folder · state` (or `folder · <task> <state>`) for a session, `role · state` for a worker. */
 	subtitle: string;
 	primaryAction: SidebarMenuAction;
 	menu: readonly SidebarMenuItem[];
@@ -143,10 +131,10 @@ export interface SidebarNavSnapshot {
 	currentCwd: string;
 	/** Pinned current goal, then Needs you, Active, Parked; then Settled and Archived when their section is shown. */
 	goals: readonly SidebarGoalItem[];
-	runs: ReadonlyArray<SidebarRunItem>;
-	needsInputCount: number;
-	runningCount: number;
-	/** Creator, the sessions this one created, its live workers, then every other session on this machine. */
+	/**
+	 * One tree in reading order: this session's ancestors, this session, every session below it with each live worker
+	 * run under the session that dispatched it, then runs whose session is not listed, then every other session.
+	 */
 	agents: readonly SidebarAgentItem[];
 	/** The rail menu: the folder filter, the Settled and Archived sections, then Settings. */
 	appActions: ReadonlyArray<SidebarMenuItem>;
@@ -165,7 +153,7 @@ export interface SidebarNavSnapshotInput {
 	settingsAvailable: boolean;
 	/** Whether the Fleet Runs board supports exact run selection by run id. */
 	runSelectionAvailable: boolean;
-	/** Live and recent fleet runs from the dispatch board store. */
+	/** Live worker runs and plans from the dispatch board store. */
 	rows: ReadonlyArray<DispatchBoardRow>;
 	currentSession?: SessionMeta | null;
 	/** Optional extra run ids awaiting operator input. */
@@ -181,7 +169,6 @@ export interface SidebarNavSnapshotInput {
 	shownSections?: ReadonlySet<SidebarGoalSectionId>;
 	/** Per-member context and cost, empty when unmeasured. */
 	memberUsage?: (sessionId: string) => string;
-	runLimit?: number;
 }
 
 const GOAL_STATE_MARK: Readonly<Record<ThreadState, RailMark>> = {
@@ -219,12 +206,6 @@ export function goalSubtitle(goal: SidebarGoalItem, mark: RailMark): string {
 	return `${goal.folder} ${GLYPH.sep} ${goal.branch ?? MARK_WORDS[mark]}`;
 }
 
-const RUN_GROUP_ORDER: Readonly<Record<SidebarRunGroup, number>> = {
-	"needs-input": 0,
-	running: 1,
-	completed: 2,
-};
-
 const NO_SETTINGS_REASON = "Settings is unavailable in this session";
 const NO_RUN_SELECTION_REASON = "Direct run selection is unavailable on the Fleet Runs board";
 
@@ -242,11 +223,6 @@ export function rowNeedsInput(
 	if (row.progress?.awaitingApproval !== true) return false;
 	const window = row.progress.approvalWindow;
 	return window === undefined || (window.decider === "operator" && window.owner === undefined);
-}
-
-function runGroup(row: DispatchBoardRow, needsInput: boolean): SidebarRunGroup {
-	if (needsInput) return "needs-input";
-	return isTerminalStatus(row.status) ? "completed" : "running";
 }
 
 function runDetail(row: DispatchBoardRow, needsInput: boolean): string {
@@ -424,6 +400,7 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 	return { goals, railMenu };
 }
 
+/** Input order of the tree's nodes, which `treeOrder` keeps among siblings and roots: creator, team, workers, others. */
 const AGENT_ORDER: Readonly<Record<AgentListing["relation"], number>> = {
 	creator: 0,
 	child: 1,
@@ -440,13 +417,15 @@ function agentMark(state: AgentListing["state"]): RailMark {
 }
 
 const AGENT_PREVIEW_MAX_CHARS = 80;
+const NOT_OWNED = "not owned";
 
-/** Message, then the tab verbs; each `off` names why that entry is disabled. */
+/** Message, then the tab verbs, then extras; each `off` names why that entry is disabled. */
 function agentMenu(
 	address: string,
 	name: string,
 	cwd: string | undefined,
 	off: Partial<Record<SidebarAgentOp, string | undefined>>,
+	extra: readonly SidebarMenuItem[] = [],
 ): SidebarMenuItem[] {
 	const item = (op: SidebarAgentOp, label: string) =>
 		menuItem(`agent-${op}`, label, { kind: "agent", op, address, name, ...(cwd ? { cwd } : {}) }, off[op]);
@@ -455,6 +434,7 @@ function agentMenu(
 		item("focus", "Focus tab"),
 		item("open", "Open tab"),
 		item("close", "Close"),
+		...extra,
 	];
 }
 
@@ -465,17 +445,125 @@ function redactedPreview(preview: string | null | undefined): string {
 	);
 }
 
-/**
- * The agents section: this session's creator and the sessions it created, the workers it dispatched that are still
- * going, then every other session on this machine (see only). An ended session's name and folder come from its
- * goal membership, since its heartbeat is gone.
- */
-function buildAgents(
+type AgentNode = { item: Omit<SidebarAgentItem, "depth">; parent: string | undefined };
+
+/** A listed session's row. An ended one's name and folder come from its goal membership, since its heartbeat is gone. */
+function sessionNode(
+	listing: AgentListing,
+	members: ReadonlyMap<string, { meta: SessionMeta; title: string }>,
+	tabs: string | undefined,
+	selfAddress: string | undefined,
+): AgentNode {
+	const id = listing.address.slice(listing.address.indexOf(":") + 1);
+	const member = members.get(id);
+	const ended = listing.state === "ended";
+	const mark = agentMark(listing.state);
+	const cwd = listing.cwd ?? member?.meta.cwd ?? "";
+	const label =
+		sanitizeCallTargetText(listing.name ?? "") ||
+		sanitizeCallTargetText(member?.meta.name ?? "") ||
+		member?.title ||
+		redactedPreview(member?.meta.firstMessagePreview) ||
+		id.slice(0, 8);
+	const word = listing.task
+		? `${sanitizeCallTargetText(listing.task.id)} ${listing.task.state}`
+		: ended
+			? "ended"
+			: listing.orphaned === true
+				? mark === "idle"
+					? "orphaned"
+					: `orphaned ${GLYPH.sep} ${MARK_WORDS[mark]}`
+				: MARK_WORDS[mark];
+	const cwdOpt = cwd || undefined;
+	return {
+		parent: listing.createdBy ?? (listing.relation === "child" ? selfAddress : undefined),
+		item: {
+			address: listing.address,
+			reachable: listing.reachable && listing.relation !== "foreign",
+			mark,
+			label,
+			subtitle: `${sanitizeCallTargetText(path.basename(cwd)) || "no folder"} ${GLYPH.sep} ${word}`,
+			primaryAction: {
+				kind: "agent",
+				op: ended ? "open" : "focus",
+				address: listing.address,
+				name: label,
+				...(cwdOpt ? { cwd: cwdOpt } : {}),
+			},
+			// The operator can focus, message and close any live session from the rail.
+			menu: agentMenu(listing.address, label, cwdOpt, {
+				message: ended ? "ended" : undefined,
+				focus: tabs ?? (ended ? "ended" : undefined),
+				open: tabs,
+				close: tabs ?? (ended ? "ended" : undefined),
+			}),
+		},
+	};
+}
+
+/** A live worker run or plan under the session that dispatched it; its menu keeps the Fleet section's inspector. */
+function runNode(
+	row: DispatchBoardRow,
 	input: SidebarNavSnapshotInput,
-	runs: ReadonlyArray<{ item: SidebarRunItem; row: DispatchBoardRow }>,
-): SidebarAgentItem[] {
-	if (input.agents === undefined) return [];
-	const tabs = input.agents.tabsUnavailable ?? undefined;
+	tabs: string | undefined,
+	currentId: string | undefined,
+): AgentNode {
+	const needsInput = rowNeedsInput(row, input.needsInputRunIds);
+	const label =
+		sanitizeCallTargetText(row.plan?.name ?? row.taskSummary ?? row.phase?.stepId ?? "") ||
+		sanitizeCallTargetText(row.agentId) ||
+		"Untitled task";
+	const address = `worker:${row.runId}`;
+	const sessionId = row.sessionId ?? row.plan?.sessionId ?? null;
+	const mine = currentId !== undefined && sessionId === currentId && row.foreign !== true;
+	const inspect = menuItem(
+		"inspect-run",
+		SIDEBAR_INSPECT_RUN_LABEL,
+		{ kind: "inspect-run", runId: row.runId },
+		input.runSelectionAvailable ? undefined : NO_RUN_SELECTION_REASON,
+	);
+	const item: Omit<SidebarAgentItem, "depth"> = {
+		address,
+		reachable: mine,
+		runId: row.runId,
+		mark: runMark(row, needsInput),
+		label,
+		subtitle: `${sanitizeCallTargetText(row.agentId) || "worker"} ${GLYPH.sep} ${runDetail(row, needsInput)}`,
+		// A plan stands for many workers: it has no tab or channel of its own, only its inspector.
+		...(row.plan
+			? { primaryAction: inspect.action, menu: [inspect] }
+			: {
+					// Its own verb, not the inspector, so a click opens the worker's view as an agent row's click does.
+					primaryAction: { kind: "agent", op: "open", address, name: label },
+					menu: agentMenu(
+						address,
+						label,
+						undefined,
+						{
+							message: !mine ? NOT_OWNED : row.status === "running" ? undefined : "not running",
+							focus: tabs,
+							open: tabs,
+							close: mine ? tabs : NOT_OWNED,
+						},
+						[inspect],
+					),
+				}),
+	};
+	return {
+		item,
+		parent: sessionId && !(row.foreign === true && sessionId === currentId) ? `session:${sessionId}` : undefined,
+	};
+}
+
+/**
+ * The agents tree: this session's ancestors, this session, every session below it, each worker run under the session
+ * that dispatched it, runs whose session is not listed, then every other session on this machine (see only), nested
+ * where its own creator is listed.
+ */
+function buildAgents(input: SidebarNavSnapshotInput): SidebarAgentItem[] {
+	const tabs = input.agents?.tabsUnavailable ?? undefined;
+	const currentId = input.currentSession?.id;
+	const selfAddress = currentId === undefined ? undefined : `session:${currentId}`;
 	const members = new Map<string, { meta: SessionMeta; title: string }>();
 	for (const { row } of input.goals ?? []) {
 		const title = row.title !== "Untitled goal" ? sanitizeCallTargetText(row.title) : "";
@@ -484,120 +572,59 @@ function buildAgents(
 			members.set(meta.id, { meta, title: memberTitle });
 		}
 	}
-	const sessions = [...input.agents.listings]
-		.sort((a, b) => AGENT_ORDER[a.relation] - AGENT_ORDER[b.relation])
-		.map((listing): SidebarAgentItem => {
-			const id = listing.address.slice(listing.address.indexOf(":") + 1);
-			const member = members.get(id);
-			const reachable = listing.reachable && listing.relation !== "foreign";
-			const mark = agentMark(listing.state);
-			const ended = listing.state === "ended";
-			const cwd = listing.cwd ?? member?.meta.cwd ?? "";
-			const word = ended ? "ended" : MARK_WORDS[mark];
-			const label =
-				sanitizeCallTargetText(listing.name ?? "") ||
-				sanitizeCallTargetText(member?.meta.name ?? "") ||
-				member?.title ||
-				redactedPreview(member?.meta.firstMessagePreview) ||
-				id.slice(0, 8);
-			const cwdOpt = cwd || undefined;
-			return {
-				address: listing.address,
-				reachable,
-				mark,
-				label,
-				subtitle: `${sanitizeCallTargetText(path.basename(cwd)) || "no folder"} ${GLYPH.sep} ${word}`,
-				primaryAction: {
-					kind: "agent",
-					op: ended ? "open" : "focus",
-					address: listing.address,
-					name: label,
-					...(cwdOpt ? { cwd: cwdOpt } : {}),
-				},
-				menu: agentMenu(listing.address, label, cwdOpt, {
-					message: reachable ? undefined : "see only",
-					focus: tabs ?? (ended ? "ended" : undefined),
-					open: tabs,
-					close: listing.relation !== "child" ? "not owned" : (tabs ?? (ended ? "ended" : undefined)),
-				}),
-			};
-		});
-	const currentId = input.currentSession?.id;
-	const workers = runs
-		.filter(
-			({ item, row }) =>
-				item.live && currentId !== undefined && row.sessionId === currentId && row.foreign !== true && !row.plan,
-		)
-		.map(({ item, row }): SidebarAgentItem => {
-			const address = `worker:${item.runId}`;
-			return {
-				address,
+	const listings = [...(input.agents?.listings ?? [])]
+		.filter((listing) => listing.address !== selfAddress)
+		.sort((a, b) => AGENT_ORDER[a.relation] - AGENT_ORDER[b.relation]);
+	const above = (listing: AgentListing): boolean => AGENT_ORDER[listing.relation] === 0;
+	const lineage = listings.filter(above).map((listing) => sessionNode(listing, members, tabs, selfAddress));
+	const others = listings
+		.filter((listing) => !above(listing))
+		.map((listing) => sessionNode(listing, members, tabs, selfAddress));
+	const runs = input.rows
+		.filter((row) => !isTerminalStatus(row.status))
+		.map((row) => runNode(row, input, tabs, currentId));
+	const creator = listings.find((listing) => listing.relation === "creator")?.address;
+	const nodes: AgentNode[] = [...lineage];
+	const below = [...others, ...runs].some((node) => node.parent === selfAddress);
+	if (selfAddress !== undefined && (creator !== undefined || below)) {
+		const meta = input.currentSession;
+		const title = (input.goals ?? []).find(({ row }) => row.current)?.row.title;
+		const label =
+			sanitizeCallTargetText(meta?.name ?? "") ||
+			(title !== undefined && title !== "Untitled goal" ? sanitizeCallTargetText(title) : "") ||
+			redactedPreview(meta?.firstMessagePreview) ||
+			"this session";
+		const folder = sanitizeCallTargetText(meta?.cwd ? path.basename(meta.cwd) : "") || "no folder";
+		nodes.push({
+			parent: creator,
+			item: {
+				address: selfAddress,
 				reachable: true,
-				mark: item.mark,
-				label: item.label,
-				subtitle: item.subtitle,
-				// Its own verb, not the fleet row's inspect, so the two rows of one run never share a band or a stop.
-				primaryAction: { kind: "agent", op: "open", address, name: item.label },
-				menu: agentMenu(address, item.label, undefined, {
-					message: row.status === "running" ? undefined : "not running",
-					focus: tabs,
-					open: tabs,
-					close: tabs,
-				}),
-			};
+				self: true,
+				mark: "idle",
+				label,
+				subtitle: `${folder} ${GLYPH.sep} this session`,
+				primaryAction: { kind: "agent", op: "focus", address: selfAddress, name: label },
+				menu: [],
+			},
 		});
-	return [...sessions.filter((agent) => agent.reachable), ...workers, ...sessions.filter((agent) => !agent.reachable)];
+	}
+	const owned = others.filter((node) => node.item.reachable);
+	nodes.push(...owned, ...runs, ...others.filter((node) => !node.item.reachable));
+	return treeOrder(
+		nodes,
+		(node) => node.item.address,
+		(node) => node.parent,
+	).map(({ node, depth }) => ({ ...node.item, depth }));
 }
 
-/** Build a pure, layout-independent Projects/Fleet/Settings snapshot for Sidebar C surfaces. */
+/** Build a pure, layout-independent goals/agents/Settings snapshot for Sidebar C surfaces. */
 export function buildSidebarNavSnapshot(input: SidebarNavSnapshotInput): SidebarNavSnapshot {
-	const runLimit = Math.max(0, Math.floor(input.runLimit ?? DEFAULT_RUN_LIMIT));
-	let needsInputCount = 0;
-	let runningCount = 0;
-	const classifiedRuns = input.rows.map((row, index) => {
-		const needsInput = rowNeedsInput(row, input.needsInputRunIds);
-		const group = runGroup(row, needsInput);
-		if (group === "needs-input") needsInputCount += 1;
-		else if (group === "running") runningCount += 1;
-		const inspectAction: SidebarMenuAction = { kind: "inspect-run", runId: row.runId };
-		const item: SidebarRunItem = {
-			runId: row.runId,
-			label:
-				sanitizeCallTargetText(row.plan?.name ?? row.taskSummary ?? row.phase?.stepId ?? "") ||
-				sanitizeCallTargetText(row.agentId) ||
-				"Untitled task",
-			group,
-			status: row.status,
-			needsInput,
-			live: !isTerminalStatus(row.status),
-			mark: runMark(row, needsInput),
-			subtitle: `${sanitizeCallTargetText(row.agentId) || "worker"} ${GLYPH.sep} ${runDetail(row, needsInput)}`,
-			earlier: row.earlier === true,
-			primaryAction: inspectAction,
-			menu: [
-				{
-					id: "inspect-run",
-					label: SIDEBAR_INSPECT_RUN_LABEL,
-					enabled: input.runSelectionAvailable,
-					...(input.runSelectionAvailable ? {} : { disabledReason: NO_RUN_SELECTION_REASON }),
-					action: inspectAction,
-				},
-			],
-		};
-		return { item, index, row };
-	});
-
-	classifiedRuns.sort((a, b) => RUN_GROUP_ORDER[a.item.group] - RUN_GROUP_ORDER[b.item.group] || a.index - b.index);
-	const effectiveLimit = runLimit === 0 ? 0 : Math.max(runLimit, needsInputCount + runningCount);
-	const runs = classifiedRuns.slice(0, effectiveLimit).map(({ item }) => item);
 	const { goals, railMenu } = buildGoals(input);
 	return {
 		currentCwd: input.currentCwd,
 		goals,
-		runs,
-		needsInputCount,
-		runningCount,
-		agents: buildAgents(input, classifiedRuns),
+		agents: buildAgents(input),
 		appActions: [
 			...railMenu,
 			menuItem(

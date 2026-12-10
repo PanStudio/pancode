@@ -834,7 +834,9 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			}
 			mail.syncGrace();
 			publishChange();
-			if (entry && fromMachine(entry)) retire([entry], "the operator removed it", reason === "removed");
+			// Only PanCode itself removes an entry as cancelled: the mail seam withdrawing a task whose deadline passed.
+			const why = reason === "cancelled" ? "PanCode withdrew it" : "the operator removed it";
+			if (entry && fromMachine(entry)) retire([entry], why, reason === "removed");
 			else if (entry) removed([entry], reason);
 			return entry ?? null;
 		},

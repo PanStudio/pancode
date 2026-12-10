@@ -36,8 +36,25 @@ const slotAgents = (slot: PresetSlot, ids: ReadonlyArray<string>) => ids.map((id
 /** The slot each built-in agent dispatches on; an agent not listed takes `workers`. */
 export const AGENT_SLOTS: Readonly<Record<string, PresetSlot>> = Object.fromEntries([
 	...slotAgents("critical", ["oracle", "debugger"]),
-	...slotAgents("harness", ["scout", "provenance", "researcher", "world-knowledge", "context-bootstrap", "wiki-repair"]),
-	...slotAgents("workers", ["verifier", "tester", "reviewer", "coder", "documenter", "wiki-writer", "git-master"]),
+	...slotAgents("harness", [
+		"scout",
+		"beta-scout",
+		"provenance",
+		"researcher",
+		"world-knowledge",
+		"context-bootstrap",
+		"wiki-repair",
+	]),
+	...slotAgents("workers", [
+		"verifier",
+		"tester",
+		"reviewer",
+		"coder",
+		"implementer",
+		"documenter",
+		"wiki-writer",
+		"git-master",
+	]),
 	...slotAgents("architect", ["architect"]),
 ]);
 

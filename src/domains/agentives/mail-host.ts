@@ -6,13 +6,22 @@
  * deadline, receipts), and offers the model's comms operations. The delivery seam in session-control hands what it
  * admits to the model; nothing here starts a turn or touches a terminal.
  *
- * Admission is by the receiver's own records only: a sender is admitted when this session's ledger says it created
- * this session or this session created it. A sender's claim about itself is never consulted, and its address is the
- * one its host stamped (`envelope.ts`).
+ * Admission is one hop only (`mail-reach.ts`), from this session's own ledger: its direct creator (boss) and the
+ * children it created (team). Heartbeat `createdBy` is read-only metadata for listing the full tree, surfacing orphans
+ * and naming the owner in refusal reasons; it never grants authority. Only host-side operator rail messages
+ * (`operatorSend`) cross hops.
+ *
+ * A task receipt wakes the assigner only on an outcome (blocked, done, failed, timeout); `claimed` is recorded and
+ * shown in `list` and `tasks`, never handed to the model. Receipts go only to the assigner.
  */
 import { randomUUID } from "node:crypto";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
-import { type LiveSessionView, listLiveSessions, ownerOnThisHost } from "../../lib/heartbeat/heartbeat.js";
+import {
+	type LiveSessionView,
+	listLiveSessions,
+	ownerOnThisHost,
+	setSessionLiveCreator,
+} from "../../lib/heartbeat/heartbeat.js";
 import {
 	addressedSession,
 	type Envelope,
@@ -41,7 +50,15 @@ import {
 } from "../../lib/mailbox/store.js";
 import { normalizeLedgerId } from "./contests.js";
 import type { AgentLedger } from "./ledger.js";
-import { applyMailLine, foldMail, type HeldTask, type MailRecord, type MailState, taskKey } from "./mail-lines.js";
+import {
+	type AssignedTask,
+	applyMailLine,
+	foldMail,
+	type HeldTask,
+	type MailRecord,
+	type MailState,
+	taskKey,
+} from "./mail-lines.js";
 import type {
 	AgentCommsOps,
 	AgentListing,
@@ -53,6 +70,7 @@ import type {
 	MailTaskView,
 	SessionLaunch,
 } from "./mail-ops.js";
+import { type CreationTree, invertKin, kinOf, type ReachOp, reachRefusal } from "./mail-reach.js";
 import { readAgentLedgerFiles } from "./store.js";
 import { heldLedger, hostLedger, releaseHostLedger } from "./writer-registry.js";
 
@@ -60,6 +78,8 @@ import { heldLedger, hostLedger, releaseHostLedger } from "./writer-registry.js"
 const RECEIPT_WAIT_MS = 3000;
 /** setTimeout's ceiling; a later deadline is re-armed when this fires. */
 const TIMER_MAX_MS = 2_147_000_000;
+/** Receipt states recorded and shown but never handed to the model: they start no turn (maintainer, 2026-12-10). */
+const SILENT_RECEIPTS: ReadonlySet<string> = new Set<TaskReceiptState>(["claimed"]);
 
 /** One admitted envelope for the model, rendered under the untrusted-content banner with its sender's address. */
 export interface MailDelivery {
@@ -71,12 +91,14 @@ export interface MailDelivery {
 	urgent: boolean;
 	/** The held task this delivery starts, `assigner\ntaskId`. */
 	task?: string;
-	/** A host notice about the running work; it never starts a turn of its own. */
-	whileRunning?: boolean;
 }
 
 export interface MailHost extends AgentCommsOps {
 	readonly sessionId: string;
+	/** This session's direct creator (boss), as its own ledger records it; null when the operator started it. */
+	creator(): SessionAddress | null;
+	/** Operator-initiated message from the rail; crosses hops because the operator acts directly, never the model. */
+	operatorSend(input: { to: string; text: string; urgent?: boolean }): Promise<MailSendResult>;
 	/** Whether a held task can still be started (not settled, not timed out). */
 	taskOpen(task: string): boolean;
 	/** The seam handed this task to the model. */
@@ -93,6 +115,12 @@ export interface MailHost extends AgentCommsOps {
 interface MailHostOptions {
 	sessionId: string;
 	deliver(delivery: MailDelivery): void;
+	/**
+	 * A held task's deadline passed while the session was working on it (`task` is `assigner\ntaskId`). Stop that
+	 * work through the session's own turn-cancel path, the one Esc takes, then hand the model `notice`; answer what was
+	 * stopped, and what could not be, in one clause for the timeout receipt. Without it the host only sends the receipt.
+	 */
+	interruptTask?(task: string, notice: string): Promise<string>;
 	/**
 	 * True when this process created the session. Only such a session claims the launch it was started under: a
 	 * launch token handed to a process that resumes an existing session must not make its sender that session's
@@ -128,18 +156,19 @@ const quoted = (text: string): string => JSON.stringify(text).replaceAll("</", "
 
 function renderMail(envelope: Envelope, name: string | undefined, me: SessionAddress): string {
 	const from = `${envelope.from}${name === undefined ? "" : ` (${quoted(name)})`}`;
-	const lines = [
-		`[PanCode mail ${envelope.id}] ${RENDER_KIND[envelope.kind]} from ${from}`,
-		UNTRUSTED_CONTENT_BANNER,
-		"<mail>",
-	];
+	const header =
+		envelope.operator === true
+			? `[PanCode mail ${envelope.id}] operator message via ${from}`
+			: `[PanCode mail ${envelope.id}] ${RENDER_KIND[envelope.kind]} from ${from}`;
+	const lines = [header, UNTRUSTED_CONTENT_BANNER, "<mail>"];
 	const after: string[] = [];
 	switch (envelope.kind) {
 		case "message":
 			lines.push(`text: ${quoted(envelope.body.text)}`);
-			after.push(
-				`If it needs an answer: gateway(op="call", capability="agents", args={action:"reply", inReplyTo:"${envelope.id}", text:"..."}).`,
-			);
+			if (envelope.operator !== true)
+				after.push(
+					`If it needs an answer: gateway(op="call", capability="agents", args={action:"reply", inReplyTo:"${envelope.id}", text:"..."}).`,
+				);
 			break;
 		case "reply":
 			lines.push(`in reply to: ${envelope.inReplyTo ?? "?"}`, `text: ${quoted(envelope.body.text)}`);
@@ -187,6 +216,71 @@ function heldView(task: HeldTask, me: SessionAddress): MailTaskView {
 	};
 }
 
+/** An assigned task's state as the assigner reads it: not yet answered is waiting, a refused one failed. */
+function assignedState(task: AssignedTask): MailTaskState {
+	return task.state === "sent" ? "waiting" : task.state === "refused" ? "failed" : task.state;
+}
+
+/** What an envelope does to its receiver; a `task.status` from the task's own assigner is that assigner's notice. */
+function reachOp(kind: Envelope["kind"], body: Envelope["body"], sender: SessionAddress): ReachOp {
+	if (kind === "message" || kind === "reply") return kind;
+	if (kind === "task.assign") return "assign";
+	return (body as Extract<Envelope, { kind: "task.status" }>["body"]).assigner === sender ? "assign" : "receipt";
+}
+
+function relationOf(tree: CreationTree, address: SessionAddress): AgentRelation {
+	const kin = kinOf(tree, address);
+	return kin === "unrelated" ? "foreign" : kin;
+}
+
+/**
+ * A session's view of the creation tree over its mail state: its direct creator and children from its own ledger, and
+ * the other live sessions on this machine with the `createdBy` their heartbeats carry (read-only).
+ */
+function createMailTree(me: SessionAddress, state: MailState) {
+	const live = (): LiveSessionView[] =>
+		listLiveSessions().sessions.filter(
+			(view) =>
+				!view.stale &&
+				ownerOnThisHost(view) !== "gone" &&
+				`session:${view.record.id}` !== me &&
+				isSessionAddress(`session:${view.record.id}`),
+		);
+
+	/**
+	 * This session's view of the creation tree. `children` adds launches claimed but not yet recorded; `views` reuses
+	 * a listing already read. Live heartbeats are read lazily, only when looking up another session's creator.
+	 */
+	const treeOf = (children?: ReadonlySet<SessionAddress>, views?: readonly LiveSessionView[]): CreationTree => {
+		let beats: Map<SessionAddress, SessionAddress> | null = null;
+		const heartbeatCreator = (address: SessionAddress): SessionAddress | null => {
+			beats ??= new Map(
+				(views ?? live()).flatMap((view): Array<[SessionAddress, SessionAddress]> => {
+					const by = view.record.createdBy;
+					return by !== undefined && isSessionAddress(by) ? [[sessionAddress(view.record.id), by]] : [];
+				}),
+			);
+			return beats.get(address) ?? null;
+		};
+		return {
+			self: me,
+			creator: state.creator,
+			creatorOf(address) {
+				if (address === me) return state.creator;
+				if (state.children.has(address) || children?.has(address) === true) return me;
+				const by = heartbeatCreator(address);
+				// Only this session's own ledger makes a session its child; a heartbeat claiming so is not followed.
+				return by === me ? null : by;
+			},
+		};
+	};
+
+	/** Why this session may not send `op` to `to`. */
+	const sendRefusal = (tree: CreationTree, to: SessionAddress, op: ReachOp): string | null =>
+		reachRefusal(me, to, kinOf(tree, to), op, tree.creatorOf(to), state.creator);
+	return { live, treeOf, sendRefusal };
+}
+
 /**
  * Stage a launch before starting a child PanCode (a Panos tab, a headless run): pass `env` to the child. The child
  * claims it at boot and records this session as its creator; this session records the child when it sees the claim.
@@ -195,6 +289,9 @@ function heldView(task: HeldTask, me: SessionAddress): MailTaskView {
  */
 export async function prepareSessionLaunch(creatorSessionId: string, first?: LaunchFirst): Promise<SessionLaunch> {
 	const createdBy = sessionAddress(creatorSessionId);
+	// Only the process that runs the creator's session writes its ledger; another would fence that writer.
+	const host = hosts.get(creatorSessionId);
+	if (host === undefined) throw new Error(`agent mail is not running for session ${creatorSessionId} in this process`);
 	const token = newLaunchToken();
 	const staged = first === undefined ? undefined : { ...first, id: randomUUID(), createdAt: new Date().toISOString() };
 	const record: LaunchRecord = {
@@ -206,9 +303,6 @@ export async function prepareSessionLaunch(creatorSessionId: string, first?: Lau
 	};
 	if (staged !== undefined && !parseEnvelope({ ...staged, v: 1, from: createdBy, to: createdBy }).ok)
 		throw new Error("the launch's first mail is not a valid envelope");
-	// Only the process that runs the creator's session writes its ledger; another would fence that writer.
-	const host = hosts.get(creatorSessionId);
-	if (host === undefined) throw new Error(`agent mail is not running for session ${creatorSessionId} in this process`);
 	await host.noteLaunch({ kind: "launch", token, ...(staged === undefined ? {} : { first: staged }) });
 	stageLaunch(record, hostMailRoots.get(host));
 	return { token, env: { PANCODE_MAIL_LAUNCH: token } };
@@ -262,17 +356,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 		applyMailLine(state, line);
 	};
 
-	const live = (): LiveSessionView[] =>
-		listLiveSessions().sessions.filter(
-			(view) =>
-				!view.stale &&
-				ownerOnThisHost(view) !== "gone" &&
-				view.record.id !== options.sessionId &&
-				isSessionAddress(`session:${view.record.id}`),
-		);
-
-	const relationOf = (address: SessionAddress): AgentRelation =>
-		state.creator === address ? "creator" : state.children.has(address) ? "child" : "foreign";
+	const { live, treeOf, sendRefusal } = createMailTree(me, state);
 
 	const nameOf = (address: SessionAddress): string | undefined =>
 		live().find((view) => view.record.id === addressedSession(address))?.record.name;
@@ -342,13 +426,9 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 	const post = async (draft: EnvelopeDraft): Promise<MailSendResult> => {
 		const to = draft.to;
 		if (to === me) return { status: "refused", id: null, to, reason: "a session does not send mail to itself" };
-		if (relationOf(to) === "foreign") {
-			return {
-				status: "refused",
-				id: null,
-				to,
-				reason: `${to} is not in this session's ownership graph (it did not create this session and this session did not create it); it is visible, not reachable`,
-			};
+		if (!(draft.kind === "message" && draft.operator === true)) {
+			const unreachable = sendRefusal(treeOf(), to, reachOp(draft.kind, draft.body, me));
+			if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
 		}
 		const envelope = { ...draft, v: 1, id: randomUUID(), from: me, createdAt: new Date().toISOString() };
 		const parsed = parseEnvelope(envelope);
@@ -429,17 +509,17 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 				const current = state.held.get(key);
 				if (current === undefined || closed || TASK_TERMINAL_STATES.has(current.state)) return;
 				if (current.deadline !== undefined && current.deadline > Date.now()) return armDeadline(current);
-				const wasRunning = current.state === "claimed" || current.state === "blocked";
 				const deadline = new Date(current.deadline ?? Date.now()).toISOString();
-				await move(current, "timeout", `deadline ${deadline} passed`);
-				if (wasRunning)
-					options.deliver({
-						id: randomUUID(),
-						text: `[PanCode mail host] Task ${current.taskId} from ${current.assigner} reached its deadline (${deadline}). Its assigner was sent a timeout receipt; stop working on it.`,
-						origin: "PanCode mail host",
-						urgent: true,
-						whileRunning: true,
-					});
+				let stopped: string | null = null;
+				if ((current.state === "claimed" || current.state === "blocked") && options.interruptTask !== undefined) {
+					const notice = `[PanCode mail host] Task ${current.taskId} from ${current.assigner} reached its deadline (${deadline}). PanCode stopped the turn working on it and sent its assigner a timeout receipt; do not resume the task.`;
+					try {
+						stopped = await options.interruptTask(key, notice);
+					} catch (error) {
+						stopped = `the assignee could not stop its work: ${error instanceof Error ? error.message : String(error)}`;
+					}
+				}
+				await move(current, "timeout", `deadline ${deadline} passed${stopped === null ? "" : `; ${stopped}`}`);
 			});
 		}, wait);
 		timer.unref();
@@ -499,27 +579,38 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 		const envelope = parsed.value;
 		const prior = state.inDecisions.get(envelope.id);
 		if (prior !== undefined) return { envelope, refusal: prior, added: false };
+		const tree = treeOf();
 		let refusal: string | null = null;
 		if (envelope.to !== me) refusal = `addressed to ${envelope.to}, not ${me}`;
 		else if (envelope.from === me) refusal = "a session does not take mail from itself";
-		else if (relationOf(envelope.from) === "foreign")
-			refusal = `${envelope.from} is not in ${me}'s ownership graph: it did not create this session, this session did not create it, and the operator has not adopted it into a team`;
-		else if (envelope.kind === "task.assign") {
+		else if (envelope.kind === "message" && envelope.operator === true) refusal = null;
+		else
+			refusal = reachRefusal(
+				envelope.from,
+				me,
+				invertKin(kinOf(tree, envelope.from)),
+				reachOp(envelope.kind, envelope.body, envelope.from),
+				tree.creatorOf(me),
+				tree.creatorOf(envelope.from),
+			);
+		if (refusal === null && envelope.kind === "task.assign") {
 			const reportTo = envelope.body.reportTo as SessionAddress;
 			if (state.held.has(taskKey(envelope.from, envelope.body.taskId)))
 				refusal = `task ${envelope.body.taskId} from ${envelope.from} is already held here; assign a new task id`;
 			else if (reportTo === me) refusal = "task.assign reportTo cannot name the assignee itself";
-			else if (relationOf(reportTo) === "foreign")
-				refusal = `task.assign reportTo ${reportTo} is not in ${me}'s ownership graph, so receipts cannot reach it`;
-		} else if (envelope.kind === "task.status") {
+			else if (reportTo !== envelope.from)
+				refusal = `task.assign reportTo ${reportTo} must name the assigner ${envelope.from}; receipts go only to the assigner (one hop only)`;
+		} else if (refusal === null && envelope.kind === "task.status") {
 			const { assigner, taskId, state: reported } = envelope.body;
 			if (assigner === me) {
 				const mine = state.assigned.get(taskId);
 				if (mine === undefined) refusal = `${me} did not assign task ${taskId}`;
 				else if (mine.to !== envelope.from) refusal = `task ${taskId} was assigned to ${mine.to}, not ${envelope.from}`;
 				else if (TASK_TERMINAL_STATES.has(mine.state)) refusal = `task ${taskId} is already ${mine.state}`;
-			} else if (assigner === envelope.from && !TASK_TERMINAL_STATES.has(reported)) {
-				refusal = "only terminal task states settle a dependency";
+			} else if (assigner === envelope.from) {
+				if (!TASK_TERMINAL_STATES.has(reported)) refusal = "only terminal task states settle a dependency";
+			} else {
+				refusal = `task ${taskId} receipts go only to the assigner ${assigner}, not ${me}`;
 			}
 		}
 		await record({
@@ -546,11 +637,8 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 			case "task.status": {
 				const { assigner, taskId, state: reported } = envelope.body;
 				if (assigner === me) {
-					deliver(envelope);
+					if (!SILENT_RECEIPTS.has(reported)) deliver(envelope);
 					await forwardSettled(taskId, envelope.from, reported);
-				} else if (assigner !== envelope.from) {
-					// A third-party reportTo receipt from an owned peer; dependency notices (assigner === from) only open gates.
-					deliver(envelope);
 				}
 				return;
 			}
@@ -594,21 +682,24 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 		if (admitted.added && admitted.envelope !== null) await after(admitted.envelope);
 	};
 
+	const ops = createMailOps({
+		me,
+		state,
+		live,
+		treeOf,
+		peekClaimedLaunches,
+		serial,
+		resolveLaunches,
+		post,
+		move,
+		openGates,
+		forwardSettledDeps,
+	});
 	const host: MailHost = {
 		sessionId: options.sessionId,
-		...createMailOps({
-			me,
-			state,
-			live,
-			relationOf,
-			peekClaimedLaunches,
-			serial,
-			resolveLaunches,
-			post,
-			move,
-			openGates,
-			forwardSettledDeps,
-		}),
+		...ops.publicOps,
+		creator: () => state.creator,
+		operatorSend: ops.operatorSend,
 		taskOpen(task) {
 			const held = state.held.get(task);
 			return held !== undefined && (held.state === "ready" || held.state === "claimed");
@@ -663,6 +754,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 			if (closed || closing) return;
 			closing = true;
 			hosts.delete(options.sessionId);
+			setSessionLiveCreator(options.sessionId, null);
 			cancelLaunchWaiters();
 			await serial(async () => {
 				closed = true;
@@ -675,7 +767,8 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 					const note = "the assignee session closed before the task finished";
 					await record({ kind: "task", assigner: task.assigner, taskId: task.taskId, state: "failed", note });
 					const reportTo = task.def.reportTo as SessionAddress;
-					if (!task.def.notifyOn.includes("failed") || reportTo === me || relationOf(reportTo) === "foreign") continue;
+					if (!task.def.notifyOn.includes("failed") || reportTo !== task.assigner || reportTo === me) continue;
+					if (sendRefusal(treeOf(), reportTo, "receipt") !== null) continue;
 					const parsed = parseEnvelope({
 						v: 1,
 						id: randomUUID(),
@@ -710,6 +803,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 	// Enqueue init ahead of mailbox wakes so creator admission and first-mail gates run before incoming mail.
 	const init = serial(async () => {
 		await claimOwnLaunch();
+		if (state.creator !== null) setSessionLiveCreator(options.sessionId, state.creator);
 		for (const task of state.held.values()) armDeadline(task);
 		await openGates();
 		const held = heldLedger(ledgerId, options.root?.ledger);
@@ -725,7 +819,7 @@ interface MailCore {
 	me: SessionAddress;
 	state: MailState;
 	live(): LiveSessionView[];
-	relationOf(address: SessionAddress): AgentRelation;
+	treeOf(children?: ReadonlySet<SessionAddress>, views?: readonly LiveSessionView[]): CreationTree;
 	peekClaimedLaunches(): Array<{
 		token: string;
 		child: SessionAddress;
@@ -739,13 +833,16 @@ interface MailCore {
 	forwardSettledDeps(to: SessionAddress, dependsOn: readonly string[]): void;
 }
 
-/** The model's comms operations over one session's host. */
-function createMailOps(core: MailCore): AgentCommsOps {
+/** The model's comms operations over one session's host, plus the rail's operator send. */
+function createMailOps(core: MailCore): {
+	publicOps: AgentCommsOps;
+	operatorSend: MailHost["operatorSend"];
+} {
 	const {
 		me,
 		state,
 		live,
-		relationOf,
+		treeOf,
 		peekClaimedLaunches,
 		serial,
 		resolveLaunches,
@@ -760,8 +857,8 @@ function createMailOps(core: MailCore): AgentCommsOps {
 		if (isSessionAddress(wanted)) return wanted;
 		const candidates = new Map<SessionAddress, string | undefined>();
 		for (const view of live()) candidates.set(sessionAddress(view.record.id), view.record.name);
-		if (state.creator !== null && !candidates.has(state.creator)) candidates.set(state.creator, undefined);
-		for (const child of state.children.keys()) if (!candidates.has(child)) candidates.set(child, undefined);
+		for (const known of [...(state.creator === null ? [] : [state.creator]), ...state.children.keys()])
+			if (!candidates.has(known)) candidates.set(known, undefined);
 		const lower = wanted.toLowerCase();
 		const byName = [...candidates].filter(([, name]) => name !== undefined && name.toLowerCase() === lower);
 		if (byName.length === 1) return byName[0]?.[0] as SessionAddress;
@@ -777,35 +874,61 @@ function createMailOps(core: MailCore): AgentCommsOps {
 		return isSessionAddress(address) ? address : { status: "refused", id: null, to, reason: address };
 	};
 
-	return {
+	const operatorSend: MailHost["operatorSend"] = async (input) => {
+		await serial(resolveLaunches);
+		const to = resolved(input.to);
+		if (typeof to !== "string") return to;
+		return post({
+			to,
+			kind: "message",
+			body: { text: input.text },
+			operator: true,
+			...(input.urgent === true ? { urgent: true } : {}),
+		});
+	};
+
+	const publicOps: AgentCommsOps = {
 		list() {
 			const claimed = peekClaimedLaunches();
 			if (claimed.length > 0) void serial(resolveLaunches).catch(() => undefined);
-			const claimedChildren = new Set(claimed.map((entry) => entry.child));
-			const effectiveRelation = (address: SessionAddress): AgentRelation =>
-				claimedChildren.has(address) ? "child" : relationOf(address);
-			const listed: AgentListing[] = [];
-			const seen = new Set<SessionAddress>();
-			for (const view of live()) {
-				const address = sessionAddress(view.record.id);
-				seen.add(address);
-				const relation = effectiveRelation(address);
-				listed.push({
+			const views = live();
+			const tree = treeOf(new Set(claimed.map((entry) => entry.child)), views);
+			const latest = new Map<SessionAddress, AssignedTask>();
+			for (const task of state.assigned.values()) {
+				const prior = latest.get(task.to);
+				if (prior === undefined || prior.updatedAt <= task.updatedAt) latest.set(task.to, task);
+			}
+			const byAddress = new Map(views.map((view) => [sessionAddress(view.record.id), view]));
+			const listing = (address: SessionAddress): AgentListing => {
+				const view = byAddress.get(address);
+				const relation = relationOf(tree, address);
+				const createdBy = tree.creatorOf(address);
+				const task = latest.get(address);
+				// A live session whose boss has no fresh heartbeat is orphaned; only the operator acts on it.
+				const orphaned = view !== undefined && createdBy !== null && createdBy !== me && !byAddress.has(createdBy);
+				return {
 					address,
 					relation,
 					reachable: relation !== "foreign",
-					...(view.record.name !== undefined ? { name: view.record.name } : {}),
-					cwd: view.record.cwd,
-					...(view.record.activity !== undefined ? { state: view.record.activity.state } : {}),
-					surface: view.record.surface,
-				});
-			}
-			for (const address of [state.creator, ...state.children.keys(), ...claimedChildren]) {
-				if (address === null || seen.has(address)) continue;
-				seen.add(address);
-				listed.push({ address, relation: effectiveRelation(address), reachable: true, state: "ended" });
-			}
-			return listed;
+					...(createdBy !== null ? { createdBy } : {}),
+					...(orphaned ? { orphaned: true as const } : {}),
+					...(view?.record.name !== undefined ? { name: view.record.name } : {}),
+					...(view !== undefined ? { cwd: view.record.cwd, surface: view.record.surface } : {}),
+					...(view === undefined
+						? { state: "ended" as const }
+						: view.record.activity !== undefined
+							? { state: view.record.activity.state }
+							: {}),
+					...(task !== undefined ? { task: { id: task.taskId, state: assignedState(task) } } : {}),
+				};
+			};
+			const order = [
+				...(state.creator === null ? [] : [state.creator]),
+				...byAddress.keys(),
+				...state.children.keys(),
+				...claimed.map((entry) => entry.child),
+			];
+			return [...new Set(order)].filter((address) => address !== me).map(listing);
 		},
 		async send(input) {
 			await serial(resolveLaunches);
@@ -817,12 +940,18 @@ function createMailOps(core: MailCore): AgentCommsOps {
 			await serial(resolveLaunches);
 			const to = resolved(input.to);
 			if (typeof to !== "string") return to;
-			let reportTo: SessionAddress = me;
 			if (input.reportTo !== undefined) {
 				const target = resolveTo(input.reportTo);
 				if (!isSessionAddress(target)) return { status: "refused", id: null, to: input.reportTo, reason: target };
-				reportTo = target;
+				if (target !== me)
+					return {
+						status: "refused",
+						id: null,
+						to,
+						reason: `task.assign reportTo ${target} must name the assigner ${me}; receipts go only to the assigner (one hop only)`,
+					};
 			}
+			const reportTo: SessionAddress = me;
 			let taskId = input.taskId;
 			if (taskId === undefined) {
 				let n = state.assigned.size + 1;
@@ -930,7 +1059,7 @@ function createMailOps(core: MailCore): AgentCommsOps {
 				assignee: task.to,
 				taskId: task.taskId,
 				title: task.def.title,
-				state: task.state === "sent" ? "waiting" : task.state === "refused" ? "failed" : task.state,
+				state: assignedState(task),
 				dependsOn: [...task.def.dependsOn],
 				...(task.def.deadlineAt !== undefined ? { deadlineAt: task.def.deadlineAt } : {}),
 				...(task.note !== undefined ? { note: task.note } : {}),
@@ -956,4 +1085,5 @@ function createMailOps(core: MailCore): AgentCommsOps {
 			};
 		},
 	};
+	return { publicOps, operatorSend };
 }

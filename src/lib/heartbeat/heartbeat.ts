@@ -90,6 +90,11 @@ export interface LiveSessionRecord {
 	activity?: LiveSessionActivity;
 	/** The PanTerm pane a TUI session draws into (its `PANTERM_PANE`), which names its tab where PanTerm lists no pid. */
 	pantermPane?: string;
+	/**
+	 * The session that launched this one (`session:<id>`), as this session's mail host recorded it from the launch it
+	 * claimed; absent for a session the operator started. Every reader lays out the creation tree from it.
+	 */
+	createdBy?: string;
 }
 
 export interface SessionRequester {
@@ -118,10 +123,14 @@ let terminate: ((notice: string) => void) | null = null;
 interface HeldSessionHeartbeat {
 	id: string;
 	updateActivity: (activity: LiveSessionActivity, name?: string | null) => void;
+	/** Publish the record now, when this process still owns it. */
+	republish: () => void;
 }
 
 /** Sessions this process holds, so a SIGTERM can name the terminate request that came with it. */
 const heldSessions = new Map<PancodeSessionWriter, HeldSessionHeartbeat>();
+/** Each session's `createdBy`, as its mail host recorded it; set before or after its heartbeat starts. */
+const sessionCreators = new Map<string, string>();
 
 /** A process can host several bundles. A parked writer cannot release another writer's claim. */
 export function localSessionWriter(id: string, except?: PancodeSessionWriter): PancodeSessionWriter | undefined {
@@ -143,6 +152,16 @@ export function updateSessionLiveActivity(id: string, activity: LiveSessionActiv
 		}
 	}
 	return false;
+}
+
+/**
+ * Record the session that created `id` (`session:<id>`), or null to drop it, and publish it in the session's live
+ * record now and on every later beat. Only the mail host that claimed the session's launch calls this.
+ */
+export function setSessionLiveCreator(id: string, createdBy: string | null): void {
+	if (createdBy === null) sessionCreators.delete(id);
+	else sessionCreators.set(id, createdBy);
+	for (const [writer, held] of heldSessions) if (held.id === id && !writer.fenced) held.republish();
 }
 
 /**
@@ -283,7 +302,8 @@ function isLiveRecord(value: unknown): value is LiveSessionRecord {
 		(record.name === undefined || typeof record.name === "string") &&
 		(record.model === undefined || typeof record.model === "string") &&
 		(record.connection === undefined || typeof record.connection === "string") &&
-		(record.pantermPane === undefined || typeof record.pantermPane === "string") &&
+		isOptionalString(record.pantermPane) &&
+		isOptionalString(record.createdBy) &&
 		(record.activity === undefined || isLiveActivity(record.activity))
 	);
 }
@@ -529,6 +549,7 @@ export function startSessionHeartbeat(input: {
 	const publish = (): boolean => {
 		if (stopped || ending || writer.fenced || stateRootRemoved()) return false;
 		const effectiveName = liveName ?? meta.name;
+		const createdBy = sessionCreators.get(meta.id);
 		const record: LiveSessionRecord = {
 			...base,
 			at: new Date().toISOString(),
@@ -536,6 +557,7 @@ export function startSessionHeartbeat(input: {
 			...(meta.model ? { model: meta.model } : {}),
 			...(meta.connection ? { connection: meta.connection } : {}),
 			...(activity !== undefined ? { activity } : {}),
+			...(createdBy !== undefined ? { createdBy } : {}),
 		};
 		try {
 			safeResourceWrite(liveRecordPath(meta.id), `${JSON.stringify(record)}\n`, { durable: false });
@@ -604,16 +626,19 @@ export function startSessionHeartbeat(input: {
 		const current = readLiveRecord(meta.id);
 		return current !== null && !sameOwner(current, owner);
 	});
-	const updateActivity = (next: LiveSessionActivity, name?: string | null): void => {
-		activity = next;
-		if (name !== undefined) liveName = name ?? undefined;
+	const republish = (): void => {
 		if (stopped || ending || writer.fenced || stateRootRemoved()) return;
 		if (existsSync(fencePath)) return;
 		const current = readLiveRecord(meta.id);
 		if (current !== null && !sameOwner(current, owner)) return;
 		publish();
 	};
-	heldSessions.set(writer, { id: meta.id, updateActivity });
+	const updateActivity = (next: LiveSessionActivity, name?: string | null): void => {
+		activity = next;
+		if (name !== undefined) liveName = name ?? undefined;
+		republish();
+	};
+	heldSessions.set(writer, { id: meta.id, updateActivity, republish });
 	const timer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
 	timer.unref();
 
