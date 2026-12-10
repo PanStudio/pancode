@@ -127,6 +127,12 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 			return [
 				`! approval ${event.requestId} ${event.status}${event.decidedBy !== undefined ? ` by ${event.decidedBy}` : ""}`,
 			];
+		case "question.open":
+			return [`? question ${event.request.requestId}: ${event.request.question}`];
+		case "question.closed":
+			return [
+				`? question ${event.requestId} ${event.status}${event.answeredBy !== undefined ? ` by ${event.answeredBy}` : ""}`,
+			];
 		case "ok":
 			return [
 				event.command === "say"

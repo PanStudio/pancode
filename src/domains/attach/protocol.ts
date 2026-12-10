@@ -25,8 +25,8 @@ import { isRecord } from "../../core/type-guards.js";
 export const ATTACH_PROTOCOL_VERSION = 2;
 /** Every version this host speaks; the newest is {@link ATTACH_PROTOCOL_VERSION}. */
 export type AttachProtocolVersion = 1 | 2;
-const V2_COMMANDS: ReadonlySet<string> = new Set(["ask", "interrupt", "brief"]);
-const V2_EVENTS: ReadonlySet<string> = new Set(["answer", "brief", "event"]);
+const V2_COMMANDS: ReadonlySet<string> = new Set(["ask", "interrupt", "brief", "reply"]);
+const V2_EVENTS: ReadonlySet<string> = new Set(["answer", "brief", "event", "question.open", "question.closed"]);
 
 /**
  * The client label PanVoice attaches with. Its `say` turns are answered in
@@ -74,6 +74,7 @@ export function attachRoleAllows(role: AttachRole, command: AttachCommandType): 
 			return true;
 		case "approve":
 		case "deny":
+		case "reply":
 		case "ask":
 			return ROLE_RANK[role] >= ROLE_RANK.approver;
 		case "say":
@@ -88,6 +89,7 @@ const COMMAND_ORDER: ReadonlyArray<AttachCommandType> = [
 	"ask",
 	"approve",
 	"deny",
+	"reply",
 	"say",
 	"interrupt",
 	"bye",
@@ -121,6 +123,31 @@ export interface AttachApprovalView {
 	target?: string;
 	consequence?: ReadonlyArray<string>;
 	mutation?: { kind: "write" | "edit"; bytes: number; replacements: number; digest: string };
+}
+
+export interface AttachQuestionOption {
+	label: string;
+	description?: string;
+}
+
+/**
+ * One open `ask_user` question as it may leave the host process: a stable
+ * request id, the question text, offered options (when any) and whether free
+ * text is allowed.
+ */
+export interface AttachQuestionView {
+	requestId: string;
+	question: string;
+	header?: string;
+	options?: ReadonlyArray<AttachQuestionOption>;
+	allowFreeText: boolean;
+	multiSelect?: boolean;
+}
+
+/** Answer payload carried by a v2 `reply` command; at least one field is present. */
+export interface AttachQuestionReply {
+	choice?: string;
+	text?: string;
 }
 
 export interface AttachStatus {
@@ -168,7 +195,8 @@ export type AttachErrorCode =
 /**
  * An event without its version; the host stamps each client's own `v` on the
  * way out. `replay` and `block` carry the transcript; the rest are state.
- * v2 only: `manifest` on hello and role, `answer`, `brief` and `event`.
+ * v2 only: `manifest` on hello and role, `question.open`, `question.closed`,
+ * `answer`, `brief` and `event`.
  */
 export type AttachEventBody =
 	| { type: "hello"; clientId: string; sessionId: string | null; role: AttachRole; manifest?: AttachManifest }
@@ -179,21 +207,23 @@ export type AttachEventBody =
 	| { type: "status"; status: AttachStatus }
 	| { type: "approval.open"; request: AttachApprovalView }
 	| { type: "approval.closed"; requestId: string; status: "granted" | "denied" | "expired"; decidedBy?: string }
+	| { type: "question.open"; request: AttachQuestionView }
+	| { type: "question.closed"; requestId: string; status: "answered" | "cancelled" | "expired"; answeredBy?: string }
 	| ({ type: "answer" } & AttachAnswer)
 	| { type: "brief"; text: string }
 	/** `payload` is the one `_pancode/event` carries for that kind. */
 	| { type: "event"; kind: AttachEventKind; payload: Readonly<Record<string, unknown>> }
-	| { type: "ok"; command: "approve" | "deny" | "say" | "interrupt"; detail: string; requestId?: string }
+	| { type: "ok"; command: "approve" | "deny" | "reply" | "say" | "interrupt"; detail: string; requestId?: string }
 	| { type: "error"; code: AttachErrorCode; message: string; command?: string }
 	| { type: "bye"; reason: string };
 
 /** Events the host sends, as they travel. */
 export type AttachServerEvent = { v: AttachProtocolVersion } & AttachEventBody;
 
-/** Live events the host session publishes to every attached client; `event` reaches v2 clients only. */
+/** Live events the host session publishes to every attached client; `question.*` and `event` reach v2 clients only. */
 export type AttachLiveEvent = Extract<
 	AttachEventBody,
-	{ type: "block" | "status" | "approval.open" | "approval.closed" | "event" }
+	{ type: "block" | "status" | "approval.open" | "approval.closed" | "question.open" | "question.closed" | "event" }
 >;
 
 /** Whether a client at `version` receives an event of this type. */
@@ -203,14 +233,16 @@ export function attachEventReaches(type: AttachEventBody["type"], version: Attac
 
 /**
  * Commands a client sends. Nothing else is accepted. v2 adds `ask` (a side
- * question that never enters the transcript; approver and pair), `interrupt`
- * (the terminal's interrupt, refused where it refuses; pair) and `brief` (a
- * short spoken status; every role).
+ * question that never enters the transcript; approver and pair), `reply`
+ * (answers an open `ask_user` question; approver and pair), `interrupt` (the
+ * terminal's interrupt, refused where it refuses; pair) and `brief` (a short
+ * spoken status; every role).
  */
 export type AttachCommand =
 	| { type: "hello"; role: AttachRole; label?: string }
 	| { type: "approve"; requestId: string }
 	| { type: "deny"; requestId: string }
+	| ({ type: "reply"; requestId: string } & AttachQuestionReply)
 	| { type: "say"; text: string }
 	| { type: "ask"; question: string }
 	| { type: "interrupt" }
@@ -290,6 +322,25 @@ function parseCommand(
 				return malformed("requestId names one pending approval");
 			return { ok: true, value: { type: value.type, requestId: value.requestId } };
 		}
+		case "reply": {
+			if (!onlyKeys(value, ["requestId", "choice", "text"])) return malformed("unknown field");
+			if (typeof value.requestId !== "string" || !REQUEST_ID.test(value.requestId))
+				return malformed("requestId names one pending question");
+			if (value.choice !== undefined && (typeof value.choice !== "string" || !validSayText(value.choice)))
+				return malformed(`choice is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
+			if (value.text !== undefined && (typeof value.text !== "string" || !validSayText(value.text)))
+				return malformed(`text is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
+			if (value.choice === undefined && value.text === undefined) return malformed("reply needs choice or text");
+			return {
+				ok: true,
+				value: {
+					type: "reply",
+					requestId: value.requestId,
+					...(value.choice !== undefined ? { choice: value.choice } : {}),
+					...(value.text !== undefined ? { text: value.text } : {}),
+				},
+			};
+		}
 		case "say": {
 			if (!onlyKeys(value, ["text"])) return malformed("unknown field");
 			if (typeof value.text !== "string" || !validSayText(value.text))
@@ -312,7 +363,7 @@ function parseCommand(
 			if (!onlyKeys(value, [])) return malformed("unknown field");
 			return { ok: true, value: { type: "bye" } };
 		default:
-			return fail("unknown-type", "commands are hello, approve, deny, say, ask, interrupt, brief and bye");
+			return fail("unknown-type", "commands are hello, approve, deny, reply, say, ask, interrupt, brief and bye");
 	}
 }
 
@@ -384,6 +435,8 @@ const SERVER_TYPES: ReadonlySet<string> = new Set([
 	"status",
 	"approval.open",
 	"approval.closed",
+	"question.open",
+	"question.closed",
 	"answer",
 	"brief",
 	"event",
@@ -417,6 +470,18 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			if (!isRecord(value.request) || typeof value.request.requestId !== "string") return null;
 			break;
 		case "approval.closed":
+			if (typeof value.requestId !== "string") return null;
+			break;
+		case "question.open":
+			if (
+				!isRecord(value.request) ||
+				typeof value.request.requestId !== "string" ||
+				typeof value.request.question !== "string" ||
+				typeof value.request.allowFreeText !== "boolean"
+			)
+				return null;
+			break;
+		case "question.closed":
 			if (typeof value.requestId !== "string") return null;
 			break;
 	}
