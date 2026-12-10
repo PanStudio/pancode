@@ -100,8 +100,8 @@ interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities
 	/** The agent's PanCode report tool. Orchestrator-only: workers never draft or offer a report. */
 	report?: ReportToolDeps;
 	/**
-	 * The terminal this main session draws into. Every main session registers the tool, so its schema set does not
-	 * vary by surface; only an attended TUI in PanTerm binds it, and anywhere else each action reports unavailable.
+	 * The terminal this main session draws into. Every main session registers the tool; only an attended TUI attaches
+	 * its schema, and only one in PanTerm binds it, so anywhere else each action reports unavailable.
 	 */
 	terminal?: TerminalHost;
 }
@@ -344,10 +344,13 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 	}
 	// Placement is presentation, not authority. Apply it to this registry only:
 	// worker registries still attach the execution tools their recipes admit.
+	// Only the terminal UI's host can reach a terminal; a run or ACP host answers
+	// every terminal op unavailable, and a registry without a host has no terminal.
+	const tui = deps.terminal?.surfaceUnavailable === null;
 	for (const spec of registry.listAll()) {
 		registry.register({
 			...spec,
-			placement: coordinatorToolPlacement(spec.name),
+			placement: coordinatorToolPlacement(spec.name, tui),
 			...(spec.name === ToolNames.Dispatch
 				? { modelParameters: coordinatorDispatchParameters(), modelArguments: COORDINATOR_DISPATCH_ARGUMENTS }
 				: {}),
