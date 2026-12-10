@@ -22,6 +22,7 @@ export const COMMAND_SPECS = {
 	config: () => import("./config.js"),
 	configure: () => import("./configure.js"),
 	connections: () => import("./connections.js"),
+	routes: () => import("./routes.js"),
 	models: () => import("./models.js"),
 	agents: () => import("./agents.js"),
 	evidence: () => import("./evidence.js"),

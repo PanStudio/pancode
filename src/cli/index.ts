@@ -96,6 +96,7 @@ Sessions and fleet runs:
 Setup:
   pancode configure            guided setup for connections, models and settings
   pancode connections          list configured connections, health, auth, and capabilities
+  pancode routes               inspect, edit, explain, and plan model-role routes
   pancode models [<search>]    list models for configured connections
   pancode auth <verb>          list, check, sign in to or sign out of connections and runtimes
   pancode config inspect [--json]  inspect effective customization and provenance
@@ -113,10 +114,9 @@ Project and hub:
   pancode <verb> [--json]      a verb an installed extension declares; built-in names always win
 
 Interactive options:
-  --resume, -r [id]  --continue, -c  --fork  --session-file <path>
+  --resume, -r [id]  --continue, -c  --fork  --session-file <path>  --no-context-files, -nc
   --autonomy default|yolo  --allow-tools|--deny-tools|--delegate-tools <names>  --max-context-tokens <N>
   --route <role=target>  --routes <set>  --model <ref>  --thinking <level>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
-  --no-context-files, -nc
 
 Run 'pancode <command> --help' for one command, 'pancode --help --all' for every command path.
 `;
@@ -433,6 +433,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	["config", async (subArgs) => (await import("./config.js")).runConfigCommand(subArgs)],
 	["configure", async (subArgs) => (await import("./configure.js")).runConfigureCommand(subArgs)],
 	["connections", async (subArgs) => (await import("./connections.js")).runConnectionsCommand(subArgs)],
+	["routes", async (subArgs) => (await import("./routes.js")).runRoutesCommand(subArgs)],
 	["models", async (subArgs) => (await import("./models.js")).runModelsCommand(subArgs)],
 	["agents", async (subArgs) => (await import("./agents.js")).runAgentsCommand(subArgs)],
 	["evidence", async (subArgs) => (await import("./evidence.js")).runEvidenceCommand(subArgs)],

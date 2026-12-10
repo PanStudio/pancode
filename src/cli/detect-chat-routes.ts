@@ -10,6 +10,7 @@ import { settingsPath, updateSettings } from "../core/config.js";
 import {
 	applyCallRoutes,
 	buildRouteLayer,
+	formatRouteEntry,
 	keepRouteLayers,
 	mainRoute,
 	overlayRouteLayer,
@@ -28,7 +29,7 @@ import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "
 import { detectClaudeLogin, readSmallJsonFile, resolveForeignHome } from "../domains/providers/claude-setup.js";
 import { detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
-import { offeredAsChatModel } from "../domains/providers/index.js";
+import { offeredAsChatModel, planRoutes } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.js";
 import { buildProviderSupportEntry } from "../domains/providers/support.js";
@@ -42,7 +43,6 @@ import {
 	defaultUrlFor,
 	deriveConnectionId,
 	preferredModelFor,
-	setOrchestratorPointer,
 } from "./configure-connection.js";
 
 export interface DetectedChatRoute {
@@ -480,7 +480,22 @@ function useDetectedChatRoute(
 ): { settings: PancodeSettings; persisted: boolean } {
 	const apply = (draft: PancodeSettings) => {
 		applyConnection(draft, route.connection);
-		setOrchestratorPointer(draft, route.connection, route.model);
+		const mainTarget = {
+			connection: route.connection.id,
+			model: route.model,
+			thinkingLevel: mainRoute(draft)?.thinkingLevel ?? null,
+		};
+		draft.routes.main = formatRouteTarget(mainTarget);
+		// Fill the rest of the route table from `planRoutes()` when settings had no routes.main.
+		const registry = getRuntimeRegistry();
+		const planned = planRoutes({
+			settings: draft,
+			main: mainTarget,
+			runtimeFor: (id) => registry.get(id),
+		});
+		for (const [role, entry] of Object.entries(planned.table.routes)) {
+			if (draft.routes[role] === undefined) draft.routes[role] = formatRouteEntry(entry);
+		}
 	};
 	let persisted = false;
 	if (!mainRoute(settings)) {
@@ -665,7 +680,11 @@ export async function headlessChatRoute(
 	const session = structuredClone(settings) as PancodeSettings;
 	keepRouteLayers(settings, session);
 	applyConnection(session, route.connection);
-	setOrchestratorPointer(session, route.connection, chosenModel);
+	session.routes.main = formatRouteTarget({
+		connection: route.connection.id,
+		model: chosenModel,
+		thinkingLevel: mainRoute(session)?.thinkingLevel ?? null,
+	});
 	const routedSession = applyCallRoutes(session, {
 		routes: { main: formatRouteTarget({ connection: route.connection.id, model: chosenModel, thinkingLevel: null }) },
 	});

@@ -219,6 +219,7 @@ export interface InteractiveSlashRuntimeDeps {
 	/** The shared job control behind `/loop`. Absent where no session-owned job host exists. */
 	jobs?: JobOperations;
 	openModel: () => void;
+	openRoutes?: () => void;
 	/** Apply a resolved `/model <pattern>` swap for this session the way Enter in the picker does, notice included. */
 	applyModelSession?: (ref: PendingModelScope) => void;
 	openSettings: (area?: SettingsAreaId) => void;

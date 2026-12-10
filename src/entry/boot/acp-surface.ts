@@ -4,7 +4,8 @@
 import { readPancodeVersionLabel } from "../../core/build-info.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/defaults.js";
-import { mainRoute } from "../../core/route-layers.js";
+import { mainRoute, setRoute } from "../../core/route-layers.js";
+import { buildRouteTableSnapshot, routeProbeSnapshot } from "../../core/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { routingChangeNotices } from "../../core/session-routing.js";
@@ -29,6 +30,43 @@ import { createSessionExtensionHosting } from "../session-extension-hosting.js";
 import { acpCommandHost } from "./acp-commands.js";
 import { acpFleetControl } from "./acp-fleet.js";
 import type { BootSurfaceInput, BootSurfaceSeams } from "./surface.js";
+
+function createAcpRoutesControl(input: {
+	getCurrentSettings: BootSurfaceInput["getCurrentSettings"];
+	agents: BootSurfaceInput["agents"];
+	providers: BootSurfaceInput["providers"];
+	dispatch: BootSurfaceInput["dispatch"];
+}) {
+	const snapshot = () => {
+		const agents = (input.agents?.listSpecs() ?? [])
+			.filter((spec) => spec.audience !== "internal")
+			.map((spec) => ({ id: spec.id, wants: spec.latencyClass }));
+		const probes = routeProbeSnapshot(input.providers.list(), input.dispatch?.routeBreakers?.());
+		return buildRouteTableSnapshot(input.getCurrentSettings(), { agents, probes });
+	};
+	return {
+		get: snapshot,
+		set: ({
+			role,
+			entry,
+			scope: targetScope,
+		}: {
+			role: string;
+			entry: Parameters<typeof setRoute>[2];
+			scope: Parameters<typeof setRoute>[0];
+		}) => {
+			setRoute(targetScope, role, entry);
+			if (targetScope !== "session") {
+				try {
+					setRoute("session", role, null);
+				} catch {
+					// Session scope writer may be absent outside a running session.
+				}
+			}
+			return snapshot();
+		},
+	};
+}
 
 /** An ACP-served session (and the GUI, which spawns `pancode acp`): serves the wired session over stdio. */
 export async function runAcpSurface(
@@ -262,6 +300,7 @@ export async function runAcpSurface(
 				read: readAcpSafeSettings,
 				commit: commitAcpSafeSettings,
 			},
+			routes: createAcpRoutesControl({ getCurrentSettings, agents, providers, dispatch }),
 			// A request typed in an ACP client means what it means in the terminal: skills,
 			// prompt templates and `@path` references expand the same way. Attached images
 			// are judged by their bytes, never by the client's label, and resized like a

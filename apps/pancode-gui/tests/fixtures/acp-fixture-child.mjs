@@ -69,7 +69,7 @@ const MODES = [
 			"No approval card waits for you. Commands run in a sandbox that limits what they can change. The automatic safety check works as it does in default, and anything that would ask you is refused back to PanCode instead. PanCode's built-in blocks, your own safety rules and the run's limits still apply, and questions PanCode asks still reach you.",
 	},
 ];
-const editable = ["chat.connection", "chat.model", "chat.thinkingLevel", "safety.autonomy"];
+const editable = ["safety.autonomy"];
 const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const configOptions = () => [
 	{ id: "autonomy", currentValue: autonomy, options: [] },

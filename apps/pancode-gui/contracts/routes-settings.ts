@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { Empty, Id } from "./common.js";
-import { CliConnections, Routing } from "./connections-cli.js";
+import { CliConnections, RouteSetRequest, RoutesTable, Routing } from "./connections-cli.js";
 import { Accepted } from "./operations.js";
 import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
@@ -25,8 +25,17 @@ export const settingsRoutes = {
 		...get,
 		params: operationParams,
 		response: Routing,
-		summary: "Offline models, fleet profiles and agent bindings",
+		summary: "Resolved model-role routes and cached model inventory",
 		...runtimeRoutes.routing,
+	}),
+	setRoute: defineRoute({
+		...post,
+		status: 200,
+		params: operationParams,
+		body: RouteSetRequest,
+		response: RoutesTable,
+		summary: "Set or clear one role route through ACP",
+		...runtimeRoutes.setRoute,
 	}),
 	connectionsProbe: defineRoute({
 		...post,
@@ -65,8 +74,17 @@ export const settingsRoutes = {
 	userRouting: defineRoute({
 		...get,
 		response: Routing,
-		summary: "Offline models, fleet profiles and agent bindings from the user layer alone",
+		summary: "Resolved model-role routes and cached model inventory from the user layer alone",
 		...runtimeRoutes.userRouting,
+	}),
+	userSetRoute: defineRoute({
+		...post,
+		status: 200,
+		params: Empty,
+		body: RouteSetRequest,
+		response: RoutesTable,
+		summary: "Set or clear one role route at user scope through ACP",
+		...runtimeRoutes.userSetRoute,
 	}),
 	userConnectionsProbe: defineRoute({
 		...post,

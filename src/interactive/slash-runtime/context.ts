@@ -253,6 +253,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 				});
 		},
 		openModel: deps.openModel,
+		...(deps.openRoutes ? { openRoutes: deps.openRoutes } : {}),
 		providers: deps.providers,
 		getChatConnection: () => {
 			const settings = deps.getSettings?.();

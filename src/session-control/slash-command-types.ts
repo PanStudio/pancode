@@ -638,6 +638,8 @@ interface SessionCommandContext {
 	openThinkingPicker?: () => void;
 	/** Open the model picker when no model pattern was supplied. */
 	openModel?: () => void;
+	/** Open the interactive `/routes` overlay. Absent on ACP/headless hosts, where `/routes` prints its table. */
+	openRoutes?: () => void;
 	/** Live providers contract used by `/model <pattern>` to resolve directly. */
 	providers: ProvidersContract;
 	getChatConnection?: () => string | null | undefined;

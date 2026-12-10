@@ -445,10 +445,11 @@ function renderModelSegment(
 	const rawId = model ?? clean(state.session.connection ?? "not configured");
 	const fittedModel = elideModelId(rawId, maxModelCells);
 	const paintedModel = theme.style("activeModelIdentity", fittedModel, { bold: true });
+	const sessionMark = state.session.hasSessionRoute === true ? theme.fg("accent", " [session]") : "";
 	if (includeConnection && model !== null && connection) {
-		return `${theme.fg("footerIdentity", connection)}${theme.fg("separator", ` ${GLYPH.sep} `)}${paintedModel}`;
+		return `${theme.fg("footerIdentity", connection)}${theme.fg("separator", ` ${GLYPH.sep} `)}${paintedModel}${sessionMark}`;
 	}
-	return paintedModel;
+	return `${paintedModel}${sessionMark}`;
 }
 
 /** One step of the status bar's progressive shedding. */

@@ -3,6 +3,7 @@
 import { readSettings, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
 import { agentsRoute, mainRoute } from "../core/route-layers.js";
+import { formatRouteTarget } from "../core/routes.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { renderUsdLimit } from "../core/telemetry/render.js";
@@ -24,13 +25,7 @@ import {
 	resolveLocalConcurrency,
 } from "../domains/scheduling/local-capacity.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
-import {
-	applyConnection,
-	connectionApiKeyRef,
-	deriveConnectionId,
-	setOrchestratorPointer,
-	setWorkerDefaultPointer,
-} from "./configure-connection.js";
+import { applyConnection, connectionApiKeyRef, deriveConnectionId } from "./configure-connection.js";
 import { ConfigureNavigation, type ConfigurePrompts } from "./configure-prompts.js";
 import { createInstallPresenter } from "./install-presenter.js";
 import { credentialFileProtection, credentialWriteFailed } from "./shared.js";
@@ -286,8 +281,19 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 				if (JSON.stringify(savedConnection) !== JSON.stringify(connection?.existing))
 					throw new Error("This connection changed during setup. Reopen Quick Connect to keep those changes.");
 				applyConnection(settings, descriptor);
-				setOrchestratorPointer(settings, descriptor, model);
-				if (first && !agentsRoute(settings).target) setWorkerDefaultPointer(settings, descriptor, model);
+				const mainTarget = formatRouteTarget({
+					connection: descriptor.id,
+					model: model ?? descriptor.defaultModel ?? null,
+					thinkingLevel: mainRoute(settings)?.thinkingLevel ?? null,
+				});
+				settings.routes.main = mainTarget;
+				if (first && !agentsRoute(settings).target) {
+					settings.routes.agents = formatRouteTarget({
+						connection: descriptor.id,
+						model: model ?? descriptor.defaultModel ?? null,
+						thinkingLevel: null,
+					});
+				}
 			};
 			const preview = readSettings();
 			apply(preview);

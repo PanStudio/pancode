@@ -378,7 +378,8 @@ export async function seedSettings(cwd: string, env: NodeJS.ProcessEnv, connecti
 						auth: { headers: { "X-Fixture": "fixture-header-secret" } },
 					},
 				],
-				chat: { connection: connectionId, thinkingLevel: "high", model: "fixture-user-model" },
+				routes: { main: `${connectionId}/fixture-user-model:high` },
+				chat: { prewarm: false },
 				integrations: {
 					externalAgents: {
 						entries: [
@@ -396,9 +397,12 @@ export async function seedSettings(cwd: string, env: NodeJS.ProcessEnv, connecti
 		mkdirSync(join(cwd, ".pancode"), { recursive: true });
 		writeFileSync(
 			join(cwd, ".pancode/settings.yaml"),
-			JSON.stringify({ chat: { model: "fixture-project-model" }, fleet: { concurrency: 2 } }),
+			JSON.stringify({ routes: { main: `${connectionId}/fixture-project-model` }, fleet: { concurrency: 2 } }),
 		);
-		writeFileSync(join(cwd, ".pancode/settings.local.yaml"), JSON.stringify({ chat: { model: "fixture-local-model" } }));
+		writeFileSync(
+			join(cwd, ".pancode/settings.local.yaml"),
+			JSON.stringify({ routes: { main: `${connectionId}/fixture-local-model` } }),
+		);
 		writeFileSync(
 			join(cwd, ".pancode/hooks.yaml"),
 			JSON.stringify([

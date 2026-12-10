@@ -119,8 +119,6 @@ export function RoutePicker({
 						config={route.config}
 						probe={capabilities?.connections?.probe === true}
 						list={capabilities?.connections?.list === true}
-						canReadSettings={capabilities?.settings?.get_safe === true}
-						canSaveDefault={capabilities?.settings?.patch_safe === true}
 						onDone={close}
 					/>
 				</Suspense>

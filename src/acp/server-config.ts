@@ -38,6 +38,8 @@ import {
 	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MAX_CONNECTIONS,
 	ACP_MAX_MODEL_ID_BYTES,
+	ACP_ROUTES_GET_METHOD,
+	ACP_ROUTES_SET_METHOD,
 	ACP_SESSION_META_KEY,
 	ACP_SESSION_SET_MODEL_METHOD,
 	ACP_SESSION_TRUST_METHOD,
@@ -45,8 +47,14 @@ import {
 	ACP_SETTINGS_PATCH_SAFE_METHOD,
 	ACP_TRUNCATED_META_KEY,
 } from "./types.js";
-import type { AcpConnectionList, AcpConnectionProbe, AcpSafeSettingsPatch } from "./types-settings.js";
-import { ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
+import type {
+	AcpConnectionList,
+	AcpConnectionProbe,
+	AcpRouteEntryValue,
+	AcpRouteScope,
+	AcpSafeSettingsPatch,
+} from "./types-settings.js";
+import { ACP_ROUTE_SCOPES, ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
 
 function refuseYolo(options: PancodeAcpServerOptions, level: AutonomyLevel): void {
 	const refusal = level === "yolo" ? (options.yoloRefusal?.() ?? null) : null;
@@ -326,63 +334,91 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			if (!(ACP_SAFE_SETTINGS_KEYS as ReadonlyArray<string>).includes(key)) {
 				throw new AcpRequestError(-32602, "patch contains an unknown setting", { code: "invalid_params" });
 			}
-			switch (key) {
-				case "chat.connection": {
-					if (value === null) {
-						patch[key] = null;
-						break;
-					}
-					const connection = requireBoundedClientString(value, key, ACP_MAX_CONNECTION_ID_BYTES);
-					if (options.providers?.getConnection(connection) === null || options.providers === undefined) {
-						throw new AcpRequestError(-32602, "connection is not configured", {
-							code: "invalid_params",
-							reason: "connection-unknown",
-						});
-					}
-					patch[key] = connection;
-					break;
+			if (key === "safety.autonomy") {
+				if (!isAutonomyLevel(value)) {
+					throw new AcpRequestError(-32602, "invalid autonomy level", { code: "invalid_params" });
 				}
-				case "chat.model":
-					patch[key] = value === null ? null : requireBoundedClientString(value, key, ACP_MAX_MODEL_ID_BYTES);
-					break;
-				case "chat.thinkingLevel":
-					if (typeof value !== "string" || !ACP_THINKING_LEVEL_SET.has(value as ThinkingLevel)) {
-						throw new AcpRequestError(-32602, "invalid thinking level", { code: "invalid_params" });
-					}
-					patch[key] = value as ThinkingLevel;
-					break;
-				case "safety.autonomy":
-					if (!isAutonomyLevel(value)) {
-						throw new AcpRequestError(-32602, "invalid autonomy level", { code: "invalid_params" });
-					}
-					refuseYolo(options, value);
-					patch[key] = value;
-					break;
+				refuseYolo(options, value);
+				patch[key] = value;
 			}
-		}
-		const current = options.settings.read();
-		const nextConnection = patch["chat.connection"] === undefined ? current.connection : patch["chat.connection"];
-		const nextModel = patch["chat.model"] === undefined ? current.model : patch["chat.model"];
-		if (nextConnection === null && nextModel !== null) {
-			throw new AcpRequestError(-32602, "model requires a configured connection", { code: "invalid_params" });
 		}
 		try {
 			const committed = options.settings.commit(patch, scope.handshake.clientSurface);
-			const session = scope.boundSessionId === null ? undefined : scope.sessions.get(scope.boundSessionId);
-			if (
-				session &&
-				(patch["chat.connection"] !== undefined ||
-					patch["chat.model"] !== undefined ||
-					patch["chat.thinkingLevel"] !== undefined)
-			) {
-				session.connection = committed.connection;
-				session.model = committed.model;
-				session.thinkingLevel = committed.thinkingLevel;
-				notifyConfigOptions(session);
-			}
 			return safeSettingsProjection(committed);
 		} catch {
 			throw new AcpRequestError(-32603, "safe settings could not be updated", { code: "internal_error" });
+		}
+	});
+
+	options.transport.onRequest(ACP_ROUTES_GET_METHOD, (params) => {
+		scope.guards.requireInitialized();
+		assertParamKeys(params, new Set());
+		if (options.routes === undefined) {
+			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
+		}
+		return options.routes.get();
+	});
+
+	options.transport.onRequest(ACP_ROUTES_SET_METHOD, (params) => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["role", "entry", "scope"]));
+		if (options.routes === undefined) {
+			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
+		}
+		const role = requireBoundedClientString(request.role, "role", 128);
+		const targetScope = request.scope;
+		if (typeof targetScope !== "string" || !(ACP_ROUTE_SCOPES as ReadonlyArray<string>).includes(targetScope)) {
+			throw new AcpRequestError(-32602, `scope must be one of ${ACP_ROUTE_SCOPES.join(", ")}`, {
+				code: "invalid_params",
+			});
+		}
+		const entry = request.entry;
+		const validTargetList = (v: unknown, field: string): boolean => {
+			if (typeof v === "string") {
+				requireBoundedClientString(v.trim(), field, 512);
+				return true;
+			}
+			if (Array.isArray(v) && v.length > 0 && v.length <= 16) {
+				for (const item of v) {
+					if (typeof item !== "string") return false;
+					requireBoundedClientString(item.trim(), field, 512);
+				}
+				return true;
+			}
+			return false;
+		};
+		let entryOk = false;
+		if (entry === null || validTargetList(entry, "entry")) {
+			entryOk = true;
+		} else if (isRecord(entry)) {
+			const keysOk = Object.keys(entry).every((k) => k === "to" || k === "host" || k === "order");
+			entryOk =
+				keysOk &&
+				(entry.to === undefined || validTargetList(entry.to, "entry.to")) &&
+				(entry.host === undefined || validTargetList(entry.host, "entry.host")) &&
+				(entry.order === undefined || entry.order === "listed" || entry.order === "measured");
+		}
+		if (!entryOk) {
+			throw new AcpRequestError(-32602, "invalid route entry", { code: "invalid_params" });
+		}
+		try {
+			const updated = options.routes.set(
+				{ role, entry: entry as AcpRouteEntryValue, scope: targetScope as AcpRouteScope },
+				scope.handshake.clientSurface,
+			);
+			const session = scope.boundSessionId === null ? undefined : scope.sessions.get(scope.boundSessionId);
+			if (session && (role === "main" || role === "use")) {
+				const mainRow = updated.rows.find((row) => row.role === "main");
+				session.connection = mainRow?.target?.connection ?? null;
+				session.model = mainRow?.target?.model ?? null;
+				session.thinkingLevel = mainRow?.target?.thinkingLevel ?? "off";
+				notifyConfigOptions(session);
+			}
+			return updated;
+		} catch (error) {
+			throw new AcpRequestError(-32602, error instanceof Error ? error.message : String(error), {
+				code: "invalid_params",
+			});
 		}
 	});
 

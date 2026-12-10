@@ -97,6 +97,7 @@ import {
 	ACP_QUEUE_CHANGED_NOTIFICATION,
 	ACP_QUEUE_EDIT_METHOD,
 	ACP_QUEUE_META_KEY,
+	ACP_ROUTES_META_KEY,
 	ACP_SESSION_INTERRUPT_METHOD,
 	ACP_SESSION_META_KEY,
 	ACP_SESSION_QUEUE_CLEAR_METHOD,
@@ -453,10 +454,8 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 							close: true,
 							label: features.session,
 						},
-						[ACP_SETTINGS_META_KEY]: {
-							get_safe: features.settings,
-							patch_safe: features.settings,
-						},
+						[ACP_SETTINGS_META_KEY]: { get_safe: features.settings, patch_safe: features.settings },
+						...(features.routes === true ? { [ACP_ROUTES_META_KEY]: { get: true, set: true } } : {}),
 						[ACP_CONNECTIONS_META_KEY]: {
 							list: features.providers,
 							probe: features.providers,

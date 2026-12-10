@@ -117,29 +117,35 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		rank: 2,
 		// ACP clients switch their own session; the notice is the reply they show.
 		acp: {},
-		description: "List resolved routes by role, or switch this session to a route set",
+		description: "Open the routes table, or switch this session to a route set",
 		group: "Model and context",
 		kinds: ["routes"],
 		args: {
-			positionals: [
-				{ name: "subcommand", required: false, values: ["use"] },
-				{ name: "name", required: false },
-			],
+			subcommands: {
+				use: {
+					positionals: [{ name: "name", required: true }],
+				},
+			},
+		},
+		subcommandDescriptions: {
+			use: "Switch this session to a named route set",
 		},
 		fromArgs(parsed) {
 			if (parsed.error) return { kind: "usage-error", command: "routes", reason: parsed.error };
-			const sub = parsed.positionals[0];
-			const name = parsed.positionals[1];
-			if (sub === undefined) return { kind: "routes" };
-			if (sub === "use") {
-				if (!name) return { kind: "usage-error", command: "routes", reason: "usage: /routes use <set>" };
+			if (parsed.subcommand === "use") {
+				const name = parsed.positionals[0];
+				if (!name) return { kind: "usage-error", command: "routes", subcommand: "use", reason: "usage: /routes use <set>" };
 				return { kind: "routes", subcommand: "use", name };
 			}
-			return {
-				kind: "usage-error",
-				command: "routes",
-				reason: `unknown subcommand '${sub}'; use /routes or /routes use <set>`,
-			};
+			const stray = parsed.positionals[0];
+			if (stray !== undefined) {
+				return {
+					kind: "usage-error",
+					command: "routes",
+					reason: `unknown subcommand '${stray}'; use /routes or /routes use <set>`,
+				};
+			}
+			return { kind: "routes" };
 		},
 		handle(command, ctx) {
 			if (command.kind !== "routes") return;
@@ -147,6 +153,10 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			const routeSets = routing?.routeSets ?? {};
 			const names = Object.keys(routeSets);
 			if (command.subcommand === undefined) {
+				if (ctx.openRoutes) {
+					ctx.openRoutes();
+					return;
+				}
 				const lines: string[] = [];
 				if (names.length > 0) lines.push(`route sets: ${names.join(", ")}`);
 				if (routing) {

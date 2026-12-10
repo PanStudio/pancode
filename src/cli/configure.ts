@@ -467,12 +467,6 @@ export async function runConfigureCommand(
 		args.apiKeyEnv !== undefined ||
 		args.modelRouter ||
 		args.lifecycle !== undefined ||
-		args.setOrchestrator ||
-		args.setBackground ||
-		args.backgroundModel !== undefined ||
-		args.orchestratorModel !== undefined ||
-		args.workerModel !== undefined ||
-		args.setWorkerDefault ||
 		args.contextWindow !== undefined ||
 		args.maxTokens !== undefined ||
 		args.reasoning !== undefined ||

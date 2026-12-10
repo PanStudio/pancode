@@ -15,6 +15,7 @@ import { peekHarnessProfile } from "../core/harness-profile.js";
 import type { JobRecord } from "../core/job-types.js";
 import { presentationTier } from "../core/presentation-tier.js";
 import { mainRoute } from "../core/route-layers.js";
+import { hasSessionOnlyRoute } from "../core/route-rows.js";
 import type { LiveBudgetView } from "../domains/context/budget/live-view.js";
 import type { ContextState } from "../domains/context/index.js";
 import { type Missing, missingFromConnectionStatus } from "../domains/install/setup-status.js";
@@ -84,6 +85,8 @@ interface HarnessRouteFacts {
 	readonly runtimeTier: RuntimeTier | undefined;
 	readonly wireModelId: string | null;
 	readonly connectionStatus: ConnectionStatus | null;
+	/** True when any route in effect resolves from session scope. */
+	readonly hasSessionRoute: boolean;
 }
 
 export type ResolvedThinkingCapability = NonNullable<
@@ -509,6 +512,7 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		prev.route.runtimeId === next.route.runtimeId &&
 		prev.route.runtimeTier === next.route.runtimeTier &&
 		prev.route.wireModelId === next.route.wireModelId &&
+		prev.route.hasSessionRoute === next.route.hasSessionRoute &&
 		sameConnectionStatus(prev.route.connectionStatus, next.route.connectionStatus) &&
 		prev.thinking.requestedLevel === next.thinking.requestedLevel &&
 		prev.thinking.resolvedModelId === next.thinking.resolvedModelId &&
@@ -727,6 +731,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			runtimeTier: routeTier(producers.providers, connectionId, connectionStatus),
 			wireModelId: effectiveModelId,
 			connectionStatus,
+			hasSessionRoute: settings ? hasSessionOnlyRoute(settings) : false,
 		};
 	};
 

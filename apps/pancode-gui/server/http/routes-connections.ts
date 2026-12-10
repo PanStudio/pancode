@@ -18,10 +18,16 @@ export function connectionsRoutes(app: Hono, hub: EventHub, connections: Connect
 	register(app, hub, routes.connectionsList, ({ params }, context) =>
 		connections.list(params.id, context.req.raw.signal),
 	);
-	register(app, hub, routes.routing, ({ params }) => connections.routing(params.id));
+	register(app, hub, routes.routing, ({ params }, context) => connections.routing(params.id, context.req.raw.signal));
+	register(app, hub, routes.setRoute, ({ params, body }, context) =>
+		connections.setRoute(params.id, body, context.req.raw.signal),
+	);
 	// The user's own connections are readable and changeable before any workspace is open.
 	register(app, hub, routes.userConnectionsList, (_input, context) => connections.list(null, context.req.raw.signal));
-	register(app, hub, routes.userRouting, () => connections.routing(null));
+	register(app, hub, routes.userRouting, (_input, context) => connections.routing(null, context.req.raw.signal));
+	register(app, hub, routes.userSetRoute, ({ body }, context) =>
+		connections.setRoute(null, body, context.req.raw.signal),
+	);
 	const actions = [
 		["probe", routes.connectionsProbe, routes.userConnectionsProbe],
 		["use", routes.connectionsUse, routes.userConnectionsUse],

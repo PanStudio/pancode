@@ -3,6 +3,7 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { mainRoute } from "../../core/route-layers.js";
+import type { RouteTarget } from "../../core/routes.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { ProvidersContract, RuntimeResolutionDiagnostic } from "../../domains/providers/index.js";
 import { AGENT_ROLE_TOOLS_REQUIRED_REASON, supportsAgentRoleTools } from "../../domains/providers/index.js";
@@ -54,6 +55,14 @@ export interface OpenModelOverlayDeps {
 	turnEffect?: () => string | null;
 	/** The row to select on open, as `connection/model`, when the picker reopens on a pick the operator backed out of. */
 	initialSelection?: string;
+	/** Custom overlay title (defaults to "Models"). */
+	title?: string;
+	/** Active target to highlight instead of `main` (for non-main roles opened from `/routes`). */
+	activeTarget?: RouteTarget | null;
+	/** Require tool-calling support (default true; false for non-tool side roles). */
+	requireTools?: boolean;
+	/** Include non-orchestrator runtimes (for agents and specialized side roles). */
+	allowAllRuntimes?: boolean;
 }
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
@@ -600,10 +609,16 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 	const currentSettings = (): Readonly<PancodeSettings> => deps.getSettings?.() ?? deps.settings;
 	const build = (options?: { reloadCatalog?: boolean }): ModelItemsResult => {
 		if (options?.reloadCatalog) reloadKnowledgeBaseIfSupported(deps.providers);
-		return buildModelItems({ settings: currentSettings(), providers: deps.providers });
+		return buildModelItems({
+			settings: currentSettings(),
+			providers: deps.providers,
+			...(deps.activeTarget !== undefined ? { activeTarget: deps.activeTarget } : {}),
+			...(deps.requireTools !== undefined ? { requireTools: deps.requireTools } : {}),
+			...(deps.allowAllRuntimes !== undefined ? { allowAllRuntimes: deps.allowAllRuntimes } : {}),
+		});
 	};
 	const initial = build();
-	const activeMain = mainRoute(currentSettings());
+	const activeMain = deps.activeTarget !== undefined ? deps.activeTarget : mainRoute(currentSettings());
 	const activeConnection = activeMain?.connection.trim();
 	const activeModel = activeMain?.model?.trim();
 	const view = new ModelOverlayView(
@@ -638,7 +653,7 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 	});
 	const handle = showPancodeOverlayFrame(tui, view, {
 		markerId: "model",
-		title: "Models",
+		title: deps.title ?? "Models",
 		footerHint: (innerWidth) => view.railHint(innerWidth),
 	});
 	view.refresh("all");

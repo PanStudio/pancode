@@ -423,32 +423,9 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		};
 	};
 	const commitAcpSafeSettings = (patch: AcpSafeSettingsPatch, source: "acp" | "gui"): AcpSafeSettingsSnapshot => {
-		const currentMain = mainRoute(getCurrentSettings());
-		const nextConn =
-			patch["chat.connection"] !== undefined ? patch["chat.connection"] : (currentMain?.connection ?? null);
-		const nextModel = patch["chat.model"] !== undefined ? patch["chat.model"] : (currentMain?.model ?? null);
-		const nextThinking =
-			patch["chat.thinkingLevel"] !== undefined ? patch["chat.thinkingLevel"] : (currentMain?.thinkingLevel ?? null);
-		const mainChanged =
-			patch["chat.connection"] !== undefined ||
-			patch["chat.model"] !== undefined ||
-			patch["chat.thinkingLevel"] !== undefined;
-		const mainTarget =
-			mainChanged && nextConn !== null
-				? formatRouteTarget({ connection: nextConn, model: nextModel, thinkingLevel: nextThinking })
-				: mainChanged
-					? null
-					: undefined;
-		const routingPatch: RoutingPatch | null = mainTarget !== undefined ? { routes: { main: mainTarget } } : null;
 		persistSavedMutation((saved) => {
-			if (routingPatch !== null) applyRoutesPatchToSaved(saved, routingPatch);
 			if (patch["safety.autonomy"] !== undefined) saved.safety.autonomy = patch["safety.autonomy"];
 		}, source);
-		if (routingPatch !== null) {
-			applyRoutingPatch(sessionRouting, routingPatch);
-			bumpSessionState();
-		}
-		persistCurrentThinkingLevel();
 		return readAcpSafeSettings();
 	};
 	const applySettingsBlob = (next: PancodeSettings, source: ConfigChangeSource): void => {
