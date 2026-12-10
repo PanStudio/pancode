@@ -365,7 +365,7 @@ describe("agentives cross-session mail", () => {
 		assert.equal((await second.send({ to: "creator", text: "second claim" })).status, "refused");
 	});
 
-	it("enforces downward reach across a three-level tree, reportTo ancestors, and silent claimed receipts", async () => {
+	it("enforces one-hop reach across a three-level tree, assigner-only receipts, operator mail, and orphan visibility", async () => {
 		const roots = makeSandbox();
 		const mainIn: MailDelivery[] = [];
 		const childIn: MailDelivery[] = [];
@@ -376,41 +376,32 @@ describe("agentives cross-session mail", () => {
 		const child = await launchChild(main, "sess-rt-child", roots, (d) => childIn.push(d));
 		const grand = await launchChild(child, "sess-rt-grand", roots, (d) => grandIn.push(d));
 		const sibling = await launchChild(main, "sess-rt-sib", roots, (d) => sibIn.push(d));
-		assert.deepEqual(grand.ancestors(), ["session:sess-rt-child", "session:sess-rt-main"]);
 		writeHeartbeat("sess-rt-main");
 		writeHeartbeat("sess-rt-child", "session:sess-rt-main");
 		writeHeartbeat("sess-rt-grand", "session:sess-rt-child");
 		writeHeartbeat("sess-rt-sib", "session:sess-rt-main");
 
-		// Ancestor -> grandchild admitted; grandchild -> main (send, reply, forged post) refused; siblings refused.
-		const down = await main.send({ to: "session:sess-rt-grand", text: "hello from main" });
-		assert.equal(down.status, "accepted");
-		await waitFor(() => grandIn.length === 1);
-		assert.equal((await grand.send({ to: "session:sess-rt-main", text: "up" })).status, "refused");
-		assert.equal((await grand.reply({ inReplyTo: down.id, text: "reply up" })).status, "refused");
+		// One hop only: main -> grandchild refused naming child; grandchild -> main refused; child cannot assign boss.
+		const down = await main.send({ to: "session:sess-rt-grand", text: "skip child" });
+		assert.equal(down.status, "refused");
+		assert.match(down.reason, /instruct session:sess-rt-child, which owns session:sess-rt-grand/u);
+		assert.equal((await main.assign({ to: "session:sess-rt-grand", title: "Direct", note: "nope" })).status, "refused");
+		const up = await grand.send({ to: "session:sess-rt-main", text: "skip child" });
+		assert.equal(up.status, "refused");
+		assert.match(up.reason, /session:sess-rt-child/u);
 		assert.equal((await child.assign({ to: "session:sess-rt-main", title: "Up", note: "nope" })).status, "refused");
-		assert.equal(
-			(
-				await main.assign({
-					to: "session:sess-rt-child",
-					title: "Down report",
-					note: "nope",
-					reportTo: "session:sess-rt-grand",
-				})
-			).status,
-			"refused",
-		);
 		assert.equal((await grand.send({ to: "session:sess-rt-sib", text: "cross" })).status, "refused");
 		assert.equal((await sibling.send({ to: "session:sess-rt-grand", text: "cross" })).status, "refused");
+		// Forged multi-hop posts are refused by the receiver too.
 		assert.equal(
 			postEnvelope(
 				{
 					v: 1,
 					id: randomUUID(),
-					from: "session:sess-rt-grand",
-					to: "session:sess-rt-main",
+					from: "session:sess-rt-main",
+					to: "session:sess-rt-grand",
 					kind: "message",
-					body: { text: "forged" },
+					body: { text: "forged down" },
 					createdAt: new Date().toISOString(),
 				},
 				roots.mailbox,
@@ -418,24 +409,56 @@ describe("agentives cross-session mail", () => {
 			null,
 		);
 		await new Promise((resolve) => setTimeout(resolve, 120));
-		assert.equal(mainIn.length, 0);
+		assert.equal(grandIn.length, 0);
 
-		// Child assigns grandchild with reportTo main: claimed stays silent and shows in list; done wakes main.
-		const assigned = await child.assign({
+		// Receipts go only to the assigner: reportTo naming main is refused.
+		assert.equal(
+			(
+				await child.assign({
+					to: "session:sess-rt-grand",
+					taskId: "g-bad",
+					title: "Wrong reportTo",
+					note: "nope",
+					reportTo: "session:sess-rt-main",
+				})
+			).status,
+			"refused",
+		);
+
+		// Relay works one hop at a time: main instructs child, child assigns grandchild; claimed silent, done wakes child.
+		assert.equal((await main.send({ to: "session:sess-rt-child", text: "tell grand" })).status, "accepted");
+		await waitFor(() => childIn.some((d) => d.text.includes("tell grand")));
+		const relay = await child.assign({
 			to: "session:sess-rt-grand",
 			taskId: "g1",
-			title: "Grand task",
+			title: "Relayed task",
 			note: "do it",
-			reportTo: "session:sess-rt-main",
 		});
-		assert.equal(assigned.status, "accepted");
+		assert.equal(relay.status, "accepted");
 		await waitFor(() => grandIn.some((d) => d.task?.endsWith("\ng1") === true));
 		grand.claimed("session:sess-rt-child\ng1");
-		await waitFor(() => main.list().find((l) => l.address === "session:sess-rt-grand")?.task?.state === "claimed");
-		assert.equal(mainIn.length, 0);
-		const done = await grand.report({ taskId: "g1", state: "done", note: "finished" });
-		assert.equal(done.receipt?.status, "accepted");
-		await waitFor(() => mainIn.some((d) => d.text.includes("task: g1") && d.text.includes("state: done")));
+		await waitFor(() => child.list().find((l) => l.address === "session:sess-rt-grand")?.task?.state === "claimed");
+		assert.equal(
+			childIn.some((d) => d.text.includes("state: claimed")),
+			false,
+		);
+		assert.equal((await grand.report({ taskId: "g1", state: "done", note: "done" })).receipt?.status, "accepted");
+		await waitFor(() => childIn.some((d) => d.text.includes("task: g1") && d.text.includes("state: done")));
+
+		// Operator rail message reaches grandchild across hops.
+		const opMsg = await main.operatorSend({ to: "session:sess-rt-grand", text: "operator ping" });
+		assert.equal(opMsg.status, "accepted");
+		await waitFor(() => grandIn.some((d) => d.text.includes("operator ping")));
+
+		// Full tree is visible read-only; once child ends, grandchild surfaces as orphaned.
+		assert.equal(main.list().find((l) => l.address === "session:sess-rt-grand")?.orphaned, undefined);
+		await child.close();
+		openHosts.splice(openHosts.indexOf(child), 1);
+		rmSync(liveRecordPath("sess-rt-child"), { force: true });
+		const orphan = main.list().find((l) => l.address === "session:sess-rt-grand");
+		assert.equal(orphan?.orphaned, true);
+		assert.equal(orphan?.createdBy, "session:sess-rt-child");
+		assert.equal(orphan?.reachable, false);
 	});
 
 	it("interrupts a claimed task at its deadline and carries the cancel note in the timeout receipt", async () => {

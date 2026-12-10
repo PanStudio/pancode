@@ -1,55 +1,46 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Who may reach whom across sessions. Reach runs down the creation tree (maintainer, 2026-12-10):
+ * Who may reach whom across sessions. One hop, see all (maintainer, 2026-12-10):
  *
- *   - an ancestor may message, assign and close any descendant, at any depth;
- *   - a descendant reaches only its direct creator (message, reply and receipts; never assign or close);
- *   - a task's receipts may go to any ancestor of the assignee its assignment names as `reportTo`;
- *   - everything else is refused, with a reason the sender's model can act on.
+ *   - each session has one boss (its direct creator, from its claimed launch) and a direct team (the sessions it
+ *     created, from its own ledger);
+ *   - a boss reaches its direct team (message, reply, assign, close);
+ *   - a team member reaches only its boss (message, reply, and task receipts for tasks that boss assigned);
+ *   - receipts go only to the assigner (`reportTo` naming anyone else is refused);
+ *   - a member never assigns or closes its boss;
+ *   - everything else (grandchildren, grandparents, siblings, foreign) is refused with a reason naming the owner to
+ *     instruct instead.
  *
  * Both halves apply the one predicate, {@link reachRefusal}: the sender before it writes an envelope, the receiver at
- * admission, each from its own records. Trust follows authority. A session's ancestors come from its own ledger only
- * (the creator it claimed at boot and the lineage that creator's host stamped into the launch), so the right to
- * command a session never rests on another process's claim. Descendants below a session's own children come from the
- * `createdBy` each live session's heartbeat carries; they earn only what a descendant may send up, and a chain through
- * a session whose heartbeat is gone is not followed.
+ * admission, each from its own ledger only. Heartbeat `createdBy` is read-only metadata for displaying the full tree,
+ * surfacing orphans and naming the owner in refusal messages; it never grants authority.
  */
-import { LINEAGE_MAX, type SessionAddress } from "../../lib/mailbox/envelope.js";
+import type { SessionAddress } from "../../lib/mailbox/envelope.js";
 
 /**
  * What a sender does to a receiver. `assign` covers a task and the assigner's dependency notices to its holder;
- * `receipt` is a held task's state going to its `reportTo`; `close` ends the receiver's tab.
+ * `receipt` is a held task's state going to its assigner; `close` ends the receiver's tab.
  */
 export type ReachOp = "message" | "reply" | "assign" | "receipt" | "close";
 
-/** How another session stands to this one in the creation tree. */
-export type Kin = "creator" | "ancestor" | "child" | "descendant" | "unrelated";
+/** How another session stands to this one on the one-hop graph: its boss, a direct child, or anything else. */
+export type Kin = "creator" | "child" | "unrelated";
 
 /** One session's view of the creation tree, from its own ledger and the live heartbeats. */
 export interface CreationTree {
 	readonly self: SessionAddress;
-	/** This session's ancestors, nearest first: its creator, that creator's creator, ... Empty when the operator started it. */
-	readonly ancestors: readonly SessionAddress[];
+	/** This session's direct creator (boss), from its own ledger only; null when the operator started it. */
+	readonly creator: SessionAddress | null;
 	/** Who created another session: this session for each child its ledger records, else what that session's heartbeat says. */
 	creatorOf(address: SessionAddress): SessionAddress | null;
 }
 
-/** How `other` stands to the tree's own session. */
+/** One hop only: `creator` (this session's boss), `child` (recorded in this session's ledger), or `unrelated`. */
 export function kinOf(tree: CreationTree, other: SessionAddress): Kin {
 	if (other === tree.self) return "unrelated";
-	const above = tree.ancestors.indexOf(other);
-	if (above === 0) return "creator";
-	if (above > 0) return "ancestor";
-	let hop = other;
-	for (let depth = 1; depth <= LINEAGE_MAX; depth += 1) {
-		const parent = tree.creatorOf(hop);
-		if (parent === null) return "unrelated";
-		if (parent === tree.self) return depth === 1 ? "child" : "descendant";
-		// A branch under one of this session's ancestors that does not pass through it: a sibling's or a cousin's.
-		if (tree.ancestors.includes(parent)) return "unrelated";
-		hop = parent;
-	}
+	if (tree.creator === other) return "creator";
+	if (tree.creatorOf(other) === tree.self) return "child";
 	return "unrelated";
 }
 
@@ -60,54 +51,39 @@ export function invertKin(kin: Kin): Kin {
 			return "child";
 		case "child":
 			return "creator";
-		case "ancestor":
-			return "descendant";
-		case "descendant":
-			return "ancestor";
 		case "unrelated":
 			return "unrelated";
 	}
 }
 
 /**
- * Whether `candidate` is an ancestor of `subject` in `tree` (used at admission when a descendant delivers a third-party
- * `reportTo` receipt, so `assigner` must sit on `subject`'s lineage rather than naming a foreign or sibling session).
- */
-export function isAncestorOf(tree: CreationTree, candidate: SessionAddress, subject: SessionAddress): boolean {
-	if (candidate === subject) return false;
-	if (subject === tree.self) return tree.ancestors.includes(candidate);
-	let hop = subject;
-	for (let depth = 1; depth <= LINEAGE_MAX; depth += 1) {
-		const parent = tree.creatorOf(hop);
-		if (parent === null) return false;
-		if (parent === candidate) return true;
-		if (parent === tree.self) return tree.ancestors.includes(candidate);
-		if (tree.ancestors.includes(parent)) return false;
-		hop = parent;
-	}
-	return false;
-}
-
-/**
  * The admission rule: why `from` may not do `op` to `to`, or null when it may. `target` is how `to` stands to `from`
- * (the sender's view of the receiver; a receiver passes `invertKin` of how the sender stands to it).
+ * (the sender's view of the receiver; a receiver passes `invertKin` of how the sender stands to it). When refused as
+ * `unrelated`, `owner` (who created `to`) or `creator` (who created `from`) lets the reason name who to go through.
  */
-export function reachRefusal(from: SessionAddress, to: SessionAddress, target: Kin, op: ReachOp): string | null {
+export function reachRefusal(
+	from: SessionAddress,
+	to: SessionAddress,
+	target: Kin,
+	op: ReachOp,
+	owner?: SessionAddress | null,
+	creator?: SessionAddress | null,
+): string | null {
 	switch (target) {
 		case "child":
-		case "descendant":
-			if (op === "receipt") return `${from} may send task receipts only to an ancestor, not to its ${target} ${to}`;
+			if (op === "receipt") return `${from} may send task receipts only to its assigner, not to its child ${to}`;
 			return null;
 		case "creator":
-			if (op === "close") return `${from} may not close ${to}: only an ancestor closes a session`;
+			if (op === "close") return `${from} may not close ${to}: only a boss closes its direct team`;
 			if (op === "assign")
-				return `${from} may not assign a task to ${to}: only an ancestor assigns tasks; message or reply to your creator instead`;
+				return `${from} may not assign a task to ${to}: only a boss assigns tasks to its direct team; message or reply to your creator instead`;
 			return null;
-		case "ancestor":
-			if (op === "receipt") return null;
-			return `${from} reaches only its direct creator above it; ${to} is further up its tree and takes only the task receipts it asked for`;
 		case "unrelated":
-			return `${to} is not in ${from}'s creation tree (neither its ancestor nor its descendant); it is visible, not reachable, until the operator adopts it into a team`;
+			if (owner !== undefined && owner !== null && owner !== to && owner !== from)
+				return `${to} is not in ${from}'s direct team (one hop only); instruct ${owner}, which owns ${to}`;
+			if (creator !== undefined && creator !== null && creator !== from && creator !== to)
+				return `${to} is not in ${from}'s direct team (one hop only); message your creator ${creator} instead`;
+			return `${to} is not in ${from}'s direct team (one hop only: a boss and its direct team); it is visible, not reachable`;
 	}
 }
 

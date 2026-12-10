@@ -11,20 +11,17 @@
  *   task     a state a task this session holds took on this host (gate, claim, report, deadline)
  *   launch   a launch this session staged for a child it was about to start
  *   child    a session that claimed one of those launches: this session created it
- *   creator  the session that created this one and its lineage, from the launch this session claimed at boot
+ *   creator  the session that created this one, from the launch this session claimed at boot
  */
 import { Type } from "typebox";
 import {
 	ENVELOPE_MAX_BYTES,
 	type Envelope,
-	isSessionAddress,
 	type LaunchRecord,
-	LINEAGE_MAX,
 	parseEnvelope,
 	type SessionAddress,
 	TASK_TERMINAL_STATES,
 	type TaskAssign,
-	type TaskReceiptState,
 } from "../../lib/mailbox/envelope.js";
 import type { MailTaskState } from "./mail-ops.js";
 
@@ -80,12 +77,7 @@ export const MailRecordSchema = Type.Union([
 		Strict,
 	),
 	Type.Object(
-		{
-			kind: Type.Literal("creator"),
-			by: Type.String({ pattern: SESSION }),
-			token: Type.String({ pattern: TOKEN }),
-			lineage: Type.Optional(Type.Array(Type.String({ pattern: SESSION }), { maxItems: LINEAGE_MAX })),
-		},
+		{ kind: Type.Literal("creator"), by: Type.String({ pattern: SESSION }), token: Type.String({ pattern: TOKEN }) },
 		Strict,
 	),
 ]);
@@ -97,7 +89,7 @@ export type MailRecord =
 	| { kind: "task"; assigner: SessionAddress; taskId: string; state: MailTaskState; note?: string }
 	| { kind: "launch"; token: string; first?: NonNullable<LaunchRecord["first"]> }
 	| { kind: "child"; child: SessionAddress; token: string }
-	| { kind: "creator"; by: SessionAddress; token: string; lineage?: SessionAddress[] };
+	| { kind: "creator"; by: SessionAddress; token: string };
 
 /** One mail line as stored: its own sequence `n`, the writer's epoch, and the chain link. */
 export interface MailLine {
@@ -235,21 +227,9 @@ export interface AssignedTask {
 	updatedAt: string;
 }
 
-/** A task assigned by another session whose receipts name this session as `reportTo`. */
-export interface ReportedTask {
-	assigner: SessionAddress;
-	assignee: SessionAddress;
-	taskId: string;
-	state: TaskReceiptState;
-	note?: string;
-	updatedAt: string;
-}
-
 /** What a session's mail lines add up to; rebuilt on every open, so a resumed session keeps its graph and tasks. */
 export interface MailState {
 	creator: SessionAddress | null;
-	/** The creator's own ancestors, nearest first, from the launch this session claimed. */
-	lineage: SessionAddress[];
 	children: Map<SessionAddress, string>;
 	/** Launches staged and not yet claimed, by token, with the first mail each carries. */
 	launches: Map<string, NonNullable<LaunchRecord["first"]> | null>;
@@ -259,8 +239,6 @@ export interface MailState {
 	received: Map<string, Envelope>;
 	held: Map<string, HeldTask>;
 	assigned: Map<string, AssignedTask>;
-	/** Latest receipt state per third-party `reportTo` task, `assigner\ntaskId` to its last receipt. */
-	reported: Map<string, ReportedTask>;
 	/** Tasks of another assigner this session was told reached a terminal state, `assigner\ntaskId` to the state. */
 	settledElsewhere: Map<string, string>;
 }
@@ -272,14 +250,12 @@ export function taskKey(assigner: SessionAddress, taskId: string): string {
 function emptyMailState(): MailState {
 	return {
 		creator: null,
-		lineage: [],
 		children: new Map(),
 		launches: new Map(),
 		inDecisions: new Map(),
 		received: new Map(),
 		held: new Map(),
 		assigned: new Map(),
-		reported: new Map(),
 		settledElsewhere: new Map(),
 	};
 }
@@ -297,10 +273,7 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 			return;
 		case "creator":
 			// A session's creator is recorded once at boot and never overwritten by a later claim.
-			if (state.creator === null) {
-				state.creator = rec.by;
-				state.lineage = [...(rec.lineage ?? [])];
-			}
+			if (state.creator === null) state.creator = rec.by;
 			return;
 		case "out": {
 			if (rec.env.kind === "task.assign")
@@ -366,23 +339,8 @@ function applyAdmitted(state: MailState, env: Envelope, at: string): void {
 		if (note !== undefined) mine.note = note;
 		return;
 	}
-	if (assigner === env.from && TASK_TERMINAL_STATES.has(reported)) {
+	if (assigner === env.from && TASK_TERMINAL_STATES.has(reported))
 		state.settledElsewhere.set(taskKey(assigner, taskId), reported);
-		return;
-	}
-	if (assigner !== env.to && assigner !== env.from && isSessionAddress(assigner)) {
-		const key = taskKey(assigner, taskId);
-		const prior = state.reported.get(key);
-		if (prior !== undefined && TASK_TERMINAL_STATES.has(prior.state)) return;
-		state.reported.set(key, {
-			assigner,
-			assignee: env.from,
-			taskId,
-			state: reported,
-			...(note !== undefined ? { note } : {}),
-			updatedAt: at,
-		});
-	}
 }
 
 export function foldMail(lines: readonly Pick<MailLine, "at" | "rec">[]): MailState {

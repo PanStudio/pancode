@@ -400,12 +400,10 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 	return { goals, railMenu };
 }
 
-/** Input order of the tree's nodes, which `treeOrder` keeps among siblings and roots: lineage, own, workers, others. */
+/** Input order of the tree's nodes, which `treeOrder` keeps among siblings and roots: creator, team, workers, others. */
 const AGENT_ORDER: Readonly<Record<AgentListing["relation"], number>> = {
-	ancestor: 0,
 	creator: 0,
 	child: 1,
-	descendant: 1,
 	team: 2,
 	worker: 3,
 	foreign: 4,
@@ -458,7 +456,6 @@ function sessionNode(
 ): AgentNode {
 	const id = listing.address.slice(listing.address.indexOf(":") + 1);
 	const member = members.get(id);
-	const owned = listing.relation === "child" || listing.relation === "descendant";
 	const ended = listing.state === "ended";
 	const mark = agentMark(listing.state);
 	const cwd = listing.cwd ?? member?.meta.cwd ?? "";
@@ -472,15 +469,17 @@ function sessionNode(
 		? `${sanitizeCallTargetText(listing.task.id)} ${listing.task.state}`
 		: ended
 			? "ended"
-			: MARK_WORDS[mark];
+			: listing.orphaned === true
+				? mark === "idle"
+					? "orphaned"
+					: `orphaned ${GLYPH.sep} ${MARK_WORDS[mark]}`
+				: MARK_WORDS[mark];
 	const cwdOpt = cwd || undefined;
-	const ancestor = listing.relation === "ancestor";
 	return {
 		parent: listing.createdBy ?? (listing.relation === "child" ? selfAddress : undefined),
 		item: {
 			address: listing.address,
-			// An ancestor above the creator is in this session's lineage, not a stranger: shown plain, but messaged only by receipts.
-			reachable: (listing.reachable || ancestor) && listing.relation !== "foreign",
+			reachable: listing.reachable && listing.relation !== "foreign",
 			mark,
 			label,
 			subtitle: `${sanitizeCallTargetText(path.basename(cwd)) || "no folder"} ${GLYPH.sep} ${word}`,
@@ -491,11 +490,12 @@ function sessionNode(
 				name: label,
 				...(cwdOpt ? { cwd: cwdOpt } : {}),
 			},
+			// The operator can focus, message and close any live session from the rail.
 			menu: agentMenu(listing.address, label, cwdOpt, {
-				message: listing.reachable ? undefined : ancestor ? "receipts only" : "see only",
+				message: ended ? "ended" : undefined,
 				focus: tabs ?? (ended ? "ended" : undefined),
 				open: tabs,
-				close: owned ? (tabs ?? (ended ? "ended" : undefined)) : NOT_OWNED,
+				close: tabs ?? (ended ? "ended" : undefined),
 			}),
 		},
 	};

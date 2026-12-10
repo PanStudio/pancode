@@ -6,12 +6,13 @@
  * deadline, receipts), and offers the model's comms operations. The delivery seam in session-control hands what it
  * admits to the model; nothing here starts a turn or touches a terminal.
  *
- * Admission is by the creation tree (`mail-reach.ts`), read from this session's own records: its ledger for its
- * ancestors and children, the live heartbeats' `createdBy` for descendants further down. A sender's claim about itself
- * is never consulted, and its address is the one its host stamped (`envelope.ts`).
+ * Admission is one hop only (`mail-reach.ts`), from this session's own ledger: its direct creator (boss) and the
+ * children it created (team). Heartbeat `createdBy` is read-only metadata for listing the full tree, surfacing orphans
+ * and naming the owner in refusal reasons; it never grants authority. Only host-side operator rail messages
+ * (`operatorSend`) cross hops.
  *
  * A task receipt wakes the assigner only on an outcome (blocked, done, failed, timeout); `claimed` is recorded and
- * shown in `list` and `tasks`, never handed to the model.
+ * shown in `list` and `tasks`, never handed to the model. Receipts go only to the assigner.
  */
 import { randomUUID } from "node:crypto";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
@@ -27,7 +28,6 @@ import {
 	type EnvelopeDraft,
 	isSessionAddress,
 	type LaunchRecord,
-	LINEAGE_MAX,
 	parseEnvelope,
 	type SessionAddress,
 	sessionAddress,
@@ -70,7 +70,7 @@ import type {
 	MailTaskView,
 	SessionLaunch,
 } from "./mail-ops.js";
-import { type CreationTree, invertKin, isAncestorOf, kinOf, type ReachOp, reachRefusal } from "./mail-reach.js";
+import { type CreationTree, invertKin, kinOf, type ReachOp, reachRefusal } from "./mail-reach.js";
 import { readAgentLedgerFiles } from "./store.js";
 import { heldLedger, hostLedger, releaseHostLedger } from "./writer-registry.js";
 
@@ -95,8 +95,10 @@ export interface MailDelivery {
 
 export interface MailHost extends AgentCommsOps {
 	readonly sessionId: string;
-	/** This session's ancestors, nearest first, as its own ledger records them; empty when the operator started it. */
-	ancestors(): SessionAddress[];
+	/** This session's direct creator (boss), as its own ledger records it; null when the operator started it. */
+	creator(): SessionAddress | null;
+	/** Operator-initiated message from the rail; crosses hops because the operator acts directly, never the model. */
+	operatorSend(input: { to: string; text: string; urgent?: boolean }): Promise<MailSendResult>;
 	/** Whether a held task can still be started (not settled, not timed out). */
 	taskOpen(task: string): boolean;
 	/** The seam handed this task to the model. */
@@ -154,18 +156,19 @@ const quoted = (text: string): string => JSON.stringify(text).replaceAll("</", "
 
 function renderMail(envelope: Envelope, name: string | undefined, me: SessionAddress): string {
 	const from = `${envelope.from}${name === undefined ? "" : ` (${quoted(name)})`}`;
-	const lines = [
-		`[PanCode mail ${envelope.id}] ${RENDER_KIND[envelope.kind]} from ${from}`,
-		UNTRUSTED_CONTENT_BANNER,
-		"<mail>",
-	];
+	const header =
+		envelope.operator === true
+			? `[PanCode mail ${envelope.id}] operator message via ${from}`
+			: `[PanCode mail ${envelope.id}] ${RENDER_KIND[envelope.kind]} from ${from}`;
+	const lines = [header, UNTRUSTED_CONTENT_BANNER, "<mail>"];
 	const after: string[] = [];
 	switch (envelope.kind) {
 		case "message":
 			lines.push(`text: ${quoted(envelope.body.text)}`);
-			after.push(
-				`If it needs an answer: gateway(op="call", capability="agents", args={action:"reply", inReplyTo:"${envelope.id}", text:"..."}).`,
-			);
+			if (envelope.operator !== true)
+				after.push(
+					`If it needs an answer: gateway(op="call", capability="agents", args={action:"reply", inReplyTo:"${envelope.id}", text:"..."}).`,
+				);
 			break;
 		case "reply":
 			lines.push(`in reply to: ${envelope.inReplyTo ?? "?"}`, `text: ${quoted(envelope.body.text)}`);
@@ -231,8 +234,8 @@ function relationOf(tree: CreationTree, address: SessionAddress): AgentRelation 
 }
 
 /**
- * A session's view of the creation tree over its mail state: its ancestors from its own ledger, and the other live
- * sessions on this machine with the `createdBy` their heartbeats carry.
+ * A session's view of the creation tree over its mail state: its direct creator and children from its own ledger, and
+ * the other live sessions on this machine with the `createdBy` their heartbeats carry (read-only).
  */
 function createMailTree(me: SessionAddress, state: MailState) {
 	const live = (): LiveSessionView[] =>
@@ -244,19 +247,11 @@ function createMailTree(me: SessionAddress, state: MailState) {
 				isSessionAddress(`session:${view.record.id}`),
 		);
 
-	/** This session's ancestors, nearest first, from its own ledger only. */
-	const ancestors = (): SessionAddress[] => {
-		if (state.creator === null) return [];
-		const chain = [state.creator, ...state.lineage].filter((address) => address !== me);
-		return [...new Set(chain)].slice(0, LINEAGE_MAX);
-	};
-
 	/**
 	 * This session's view of the creation tree. `children` adds launches claimed but not yet recorded; `views` reuses
-	 * a listing already read. The live heartbeats are read once, and only when a check walks below a child.
+	 * a listing already read. Live heartbeats are read lazily, only when looking up another session's creator.
 	 */
 	const treeOf = (children?: ReadonlySet<SessionAddress>, views?: readonly LiveSessionView[]): CreationTree => {
-		const above = ancestors();
 		let beats: Map<SessionAddress, SessionAddress> | null = null;
 		const heartbeatCreator = (address: SessionAddress): SessionAddress | null => {
 			beats ??= new Map(
@@ -269,12 +264,10 @@ function createMailTree(me: SessionAddress, state: MailState) {
 		};
 		return {
 			self: me,
-			ancestors: above,
+			creator: state.creator,
 			creatorOf(address) {
-				if (address === me) return above[0] ?? null;
+				if (address === me) return state.creator;
 				if (state.children.has(address) || children?.has(address) === true) return me;
-				const at = above.indexOf(address);
-				if (at >= 0 && at + 1 < above.length) return above[at + 1] as SessionAddress;
 				const by = heartbeatCreator(address);
 				// Only this session's own ledger makes a session its child; a heartbeat claiming so is not followed.
 				return by === me ? null : by;
@@ -284,8 +277,8 @@ function createMailTree(me: SessionAddress, state: MailState) {
 
 	/** Why this session may not send `op` to `to`. */
 	const sendRefusal = (tree: CreationTree, to: SessionAddress, op: ReachOp): string | null =>
-		reachRefusal(me, to, kinOf(tree, to), op);
-	return { live, ancestors, treeOf, sendRefusal };
+		reachRefusal(me, to, kinOf(tree, to), op, tree.creatorOf(to), state.creator);
+	return { live, treeOf, sendRefusal };
 }
 
 /**
@@ -301,12 +294,10 @@ export async function prepareSessionLaunch(creatorSessionId: string, first?: Lau
 	if (host === undefined) throw new Error(`agent mail is not running for session ${creatorSessionId} in this process`);
 	const token = newLaunchToken();
 	const staged = first === undefined ? undefined : { ...first, id: randomUUID(), createdAt: new Date().toISOString() };
-	const lineage = host.ancestors().slice(0, LINEAGE_MAX);
 	const record: LaunchRecord = {
 		v: 1,
 		token,
 		createdBy,
-		...(lineage.length > 0 ? { lineage } : {}),
 		createdAt: new Date().toISOString(),
 		...(staged === undefined ? {} : { first: staged }),
 	};
@@ -365,7 +356,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 		applyMailLine(state, line);
 	};
 
-	const { live, ancestors, treeOf, sendRefusal } = createMailTree(me, state);
+	const { live, treeOf, sendRefusal } = createMailTree(me, state);
 
 	const nameOf = (address: SessionAddress): string | undefined =>
 		live().find((view) => view.record.id === addressedSession(address))?.record.name;
@@ -435,8 +426,10 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 	const post = async (draft: EnvelopeDraft): Promise<MailSendResult> => {
 		const to = draft.to;
 		if (to === me) return { status: "refused", id: null, to, reason: "a session does not send mail to itself" };
-		const unreachable = sendRefusal(treeOf(), to, reachOp(draft.kind, draft.body, me));
-		if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
+		if (!(draft.kind === "message" && draft.operator === true)) {
+			const unreachable = sendRefusal(treeOf(), to, reachOp(draft.kind, draft.body, me));
+			if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
+		}
 		const envelope = { ...draft, v: 1, id: randomUUID(), from: me, createdAt: new Date().toISOString() };
 		const parsed = parseEnvelope(envelope);
 		if (!parsed.ok) return { status: "refused", id: null, to, reason: parsed.reason };
@@ -590,21 +583,23 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 		let refusal: string | null = null;
 		if (envelope.to !== me) refusal = `addressed to ${envelope.to}, not ${me}`;
 		else if (envelope.from === me) refusal = "a session does not take mail from itself";
+		else if (envelope.kind === "message" && envelope.operator === true) refusal = null;
 		else
 			refusal = reachRefusal(
 				envelope.from,
 				me,
 				invertKin(kinOf(tree, envelope.from)),
 				reachOp(envelope.kind, envelope.body, envelope.from),
+				tree.creatorOf(me),
+				tree.creatorOf(envelope.from),
 			);
 		if (refusal === null && envelope.kind === "task.assign") {
 			const reportTo = envelope.body.reportTo as SessionAddress;
-			const unreachable = reportTo === me ? null : sendRefusal(tree, reportTo, "receipt");
 			if (state.held.has(taskKey(envelope.from, envelope.body.taskId)))
 				refusal = `task ${envelope.body.taskId} from ${envelope.from} is already held here; assign a new task id`;
 			else if (reportTo === me) refusal = "task.assign reportTo cannot name the assignee itself";
-			else if (unreachable !== null)
-				refusal = `task.assign reportTo ${reportTo} cannot take ${me}'s receipts: ${unreachable}`;
+			else if (reportTo !== envelope.from)
+				refusal = `task.assign reportTo ${reportTo} must name the assigner ${envelope.from}; receipts go only to the assigner (one hop only)`;
 		} else if (refusal === null && envelope.kind === "task.status") {
 			const { assigner, taskId, state: reported } = envelope.body;
 			if (assigner === me) {
@@ -614,8 +609,8 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 				else if (TASK_TERMINAL_STATES.has(mine.state)) refusal = `task ${taskId} is already ${mine.state}`;
 			} else if (assigner === envelope.from) {
 				if (!TASK_TERMINAL_STATES.has(reported)) refusal = "only terminal task states settle a dependency";
-			} else if (!isSessionAddress(assigner) || !isAncestorOf(tree, assigner, envelope.from)) {
-				refusal = `task ${taskId} names assigner ${assigner}, which is not an ancestor of ${envelope.from}`;
+			} else {
+				refusal = `task ${taskId} receipts go only to the assigner ${assigner}, not ${me}`;
 			}
 		}
 		await record({
@@ -641,14 +636,9 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 			}
 			case "task.status": {
 				const { assigner, taskId, state: reported } = envelope.body;
-				const wakes = !SILENT_RECEIPTS.has(reported);
 				if (assigner === me) {
-					if (wakes) deliver(envelope);
+					if (!SILENT_RECEIPTS.has(reported)) deliver(envelope);
 					await forwardSettled(taskId, envelope.from, reported);
-				} else if (assigner !== envelope.from && wakes) {
-					// A receipt for a task another session assigned with this one as reportTo; dependency notices
-					// (assigner === from) only open gates.
-					deliver(envelope);
 				}
 				return;
 			}
@@ -686,30 +676,30 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 		if (options.fresh !== true || state.creator !== null) return;
 		const launch = claimLaunch(token, options.sessionId, mailRoot);
 		if (launch === null || launch.createdBy === me) return;
-		const lineage = (launch.lineage ?? []).filter((address) => address !== me && address !== launch.createdBy);
-		await record({ kind: "creator", by: launch.createdBy, token, ...(lineage.length > 0 ? { lineage } : {}) });
+		await record({ kind: "creator", by: launch.createdBy, token });
 		if (launch.first === undefined) return;
 		const admitted = await admit({ ...launch.first, v: 1, from: launch.createdBy, to: me });
 		if (admitted.added && admitted.envelope !== null) await after(admitted.envelope);
 	};
 
+	const ops = createMailOps({
+		me,
+		state,
+		live,
+		treeOf,
+		peekClaimedLaunches,
+		serial,
+		resolveLaunches,
+		post,
+		move,
+		openGates,
+		forwardSettledDeps,
+	});
 	const host: MailHost = {
 		sessionId: options.sessionId,
-		...createMailOps({
-			me,
-			state,
-			live,
-			ancestors,
-			treeOf,
-			peekClaimedLaunches,
-			serial,
-			resolveLaunches,
-			post,
-			move,
-			openGates,
-			forwardSettledDeps,
-		}),
-		ancestors,
+		...ops.publicOps,
+		creator: () => state.creator,
+		operatorSend: ops.operatorSend,
 		taskOpen(task) {
 			const held = state.held.get(task);
 			return held !== undefined && (held.state === "ready" || held.state === "claimed");
@@ -777,7 +767,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 					const note = "the assignee session closed before the task finished";
 					await record({ kind: "task", assigner: task.assigner, taskId: task.taskId, state: "failed", note });
 					const reportTo = task.def.reportTo as SessionAddress;
-					if (!task.def.notifyOn.includes("failed") || reportTo === me) continue;
+					if (!task.def.notifyOn.includes("failed") || reportTo !== task.assigner || reportTo === me) continue;
 					if (sendRefusal(treeOf(), reportTo, "receipt") !== null) continue;
 					const parsed = parseEnvelope({
 						v: 1,
@@ -829,7 +819,6 @@ interface MailCore {
 	me: SessionAddress;
 	state: MailState;
 	live(): LiveSessionView[];
-	ancestors(): SessionAddress[];
 	treeOf(children?: ReadonlySet<SessionAddress>, views?: readonly LiveSessionView[]): CreationTree;
 	peekClaimedLaunches(): Array<{
 		token: string;
@@ -844,13 +833,15 @@ interface MailCore {
 	forwardSettledDeps(to: SessionAddress, dependsOn: readonly string[]): void;
 }
 
-/** The model's comms operations over one session's host. */
-function createMailOps(core: MailCore): AgentCommsOps {
+/** The model's comms operations over one session's host, plus the rail's operator send. */
+function createMailOps(core: MailCore): {
+	publicOps: AgentCommsOps;
+	operatorSend: MailHost["operatorSend"];
+} {
 	const {
 		me,
 		state,
 		live,
-		ancestors,
 		treeOf,
 		peekClaimedLaunches,
 		serial,
@@ -866,7 +857,7 @@ function createMailOps(core: MailCore): AgentCommsOps {
 		if (isSessionAddress(wanted)) return wanted;
 		const candidates = new Map<SessionAddress, string | undefined>();
 		for (const view of live()) candidates.set(sessionAddress(view.record.id), view.record.name);
-		for (const known of [...ancestors(), ...state.children.keys()])
+		for (const known of [...(state.creator === null ? [] : [state.creator]), ...state.children.keys()])
 			if (!candidates.has(known)) candidates.set(known, undefined);
 		const lower = wanted.toLowerCase();
 		const byName = [...candidates].filter(([, name]) => name !== undefined && name.toLowerCase() === lower);
@@ -883,30 +874,44 @@ function createMailOps(core: MailCore): AgentCommsOps {
 		return isSessionAddress(address) ? address : { status: "refused", id: null, to, reason: address };
 	};
 
-	return {
+	const operatorSend: MailHost["operatorSend"] = async (input) => {
+		await serial(resolveLaunches);
+		const to = resolved(input.to);
+		if (typeof to !== "string") return to;
+		return post({
+			to,
+			kind: "message",
+			body: { text: input.text },
+			operator: true,
+			...(input.urgent === true ? { urgent: true } : {}),
+		});
+	};
+
+	const publicOps: AgentCommsOps = {
 		list() {
 			const claimed = peekClaimedLaunches();
 			if (claimed.length > 0) void serial(resolveLaunches).catch(() => undefined);
 			const views = live();
 			const tree = treeOf(new Set(claimed.map((entry) => entry.child)), views);
-			const latest = new Map<SessionAddress, { id: string; state: MailTaskState; updatedAt: string }>();
-			const noteLatest = (address: SessionAddress, id: string, taskState: MailTaskState, updatedAt: string): void => {
-				const prior = latest.get(address);
-				if (prior === undefined || prior.updatedAt <= updatedAt) latest.set(address, { id, state: taskState, updatedAt });
-			};
-			for (const task of state.assigned.values()) noteLatest(task.to, task.taskId, assignedState(task), task.updatedAt);
-			for (const task of state.reported.values()) noteLatest(task.assignee, task.taskId, task.state, task.updatedAt);
+			const latest = new Map<SessionAddress, AssignedTask>();
+			for (const task of state.assigned.values()) {
+				const prior = latest.get(task.to);
+				if (prior === undefined || prior.updatedAt <= task.updatedAt) latest.set(task.to, task);
+			}
 			const byAddress = new Map(views.map((view) => [sessionAddress(view.record.id), view]));
 			const listing = (address: SessionAddress): AgentListing => {
 				const view = byAddress.get(address);
 				const relation = relationOf(tree, address);
 				const createdBy = tree.creatorOf(address);
 				const task = latest.get(address);
+				// A live session whose boss has no fresh heartbeat is orphaned; only the operator acts on it.
+				const orphaned = view !== undefined && createdBy !== null && createdBy !== me && !byAddress.has(createdBy);
 				return {
 					address,
 					relation,
-					reachable: relation !== "foreign" && relation !== "ancestor",
+					reachable: relation !== "foreign",
 					...(createdBy !== null ? { createdBy } : {}),
+					...(orphaned ? { orphaned: true as const } : {}),
 					...(view?.record.name !== undefined ? { name: view.record.name } : {}),
 					...(view !== undefined ? { cwd: view.record.cwd, surface: view.record.surface } : {}),
 					...(view === undefined
@@ -914,12 +919,11 @@ function createMailOps(core: MailCore): AgentCommsOps {
 						: view.record.activity !== undefined
 							? { state: view.record.activity.state }
 							: {}),
-					...(task !== undefined ? { task: { id: task.id, state: task.state } } : {}),
+					...(task !== undefined ? { task: { id: task.taskId, state: assignedState(task) } } : {}),
 				};
 			};
-			// Top ancestor first, so a reader that nests by createdBy meets each creator before what it created.
 			const order = [
-				...[...tree.ancestors].reverse(),
+				...(state.creator === null ? [] : [state.creator]),
 				...byAddress.keys(),
 				...state.children.keys(),
 				...claimed.map((entry) => entry.child),
@@ -936,12 +940,18 @@ function createMailOps(core: MailCore): AgentCommsOps {
 			await serial(resolveLaunches);
 			const to = resolved(input.to);
 			if (typeof to !== "string") return to;
-			let reportTo: SessionAddress = me;
 			if (input.reportTo !== undefined) {
 				const target = resolveTo(input.reportTo);
 				if (!isSessionAddress(target)) return { status: "refused", id: null, to: input.reportTo, reason: target };
-				reportTo = target;
+				if (target !== me)
+					return {
+						status: "refused",
+						id: null,
+						to,
+						reason: `task.assign reportTo ${target} must name the assigner ${me}; receipts go only to the assigner (one hop only)`,
+					};
 			}
+			const reportTo: SessionAddress = me;
 			let taskId = input.taskId;
 			if (taskId === undefined) {
 				let n = state.assigned.size + 1;
@@ -1075,4 +1085,5 @@ function createMailOps(core: MailCore): AgentCommsOps {
 			};
 		},
 	};
+	return { publicOps, operatorSend };
 }

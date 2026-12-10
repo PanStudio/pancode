@@ -4,13 +4,15 @@
  * The agent-facing comms operations and the ownership relation they admit by (envelope and address in
  * `src/lib/mailbox/envelope.ts`).
  *
- * Ownership. Sessions form a creation tree. `createdBy` is recorded by both halves in their own ledgers: the creator
- * stages a launch (`prepareSessionLaunch`) before it starts a child PanCode and passes `PANCODE_MAIL_LAUNCH` to it; the
- * child claims the launch once at boot and records its creator and that creator's lineage; the creator resolves the
- * launch to the child's session from that claim. Every live session's heartbeat carries its `createdBy`, so any
- * session can lay out the whole tree. Reach runs down it (`mail-reach.ts`): an ancestor reaches every descendant, a
- * descendant only its direct creator. A dispatched worker's creator is its run's dispatching session, which dispatch
- * already records. Every other live session on this machine is visible and unreachable.
+ * Ownership. Sessions form a creation tree with one-hop reach (`mail-reach.ts`). `createdBy` is recorded by both
+ * halves in their own ledgers: the creator stages a launch (`prepareSessionLaunch`) before it starts a child PanCode
+ * and passes `PANCODE_MAIL_LAUNCH` to it; the child claims the launch once at boot and records its creator; the
+ * creator resolves the launch to the child's session from that claim. Every live session's heartbeat carries its
+ * `createdBy`, so any session and the rail can lay out the whole tree read-only and surface orphans whose creator has
+ * ended. Agent mail goes one hop only: a boss reaches its direct team (message, assign, close) and a member reaches
+ * its direct boss (message, reply, and task receipts for tasks that boss assigned). A dispatched worker's creator is
+ * its run's dispatching session, which dispatch already records. Every other session is visible read-only; only the
+ * operator acts on it from the rail.
  *
  * Tool. The ops ride one new `agents` tool on the main session instead of the `ledger` tool. The ledger tool is the
  * worker-facing board of one dispatch collective: its `to` names seats of that collective, its `kind` is a board
@@ -28,21 +30,20 @@ import type {
 } from "../../lib/mailbox/envelope.js";
 
 /**
- * How an agent relates to the session asking: its creator and the creator's ancestors above it, the sessions it
- * created and theirs below it, a worker it dispatched, or `foreign` (anything else on this machine).
+ * How an agent relates to the session asking on the one-hop graph: its direct creator (boss), a direct child in its
+ * team, a worker it dispatched, or `foreign` (every other session on this machine, visible read-only).
  */
-export type AgentRelation = "creator" | "ancestor" | "child" | "descendant" | "team" | "worker" | "foreign";
+export type AgentRelation = "creator" | "child" | "team" | "worker" | "foreign";
 
 export interface AgentListing {
 	address: AgentAddress;
 	relation: AgentRelation;
-	/**
-	 * Whether this session may message it or assign it a task: false for a foreign session (see only) and for an
-	 * ancestor above the creator, which takes only task receipts.
-	 */
+	/** True only for this session's direct boss, direct children, and running workers; false for every other session. */
 	reachable: boolean;
 	/** Its creator, which places it in the tree; absent for a session the operator started. */
 	createdBy?: SessionAddress;
+	/** True when this live session's `createdBy` boss has ended (no fresh heartbeat); only the operator acts on it. */
+	orphaned?: true;
 	/** Thread title or session name, for addressing by name. */
 	name?: string;
 	cwd?: string;

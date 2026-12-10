@@ -28,8 +28,6 @@ export interface AgentTabTarget {
 	readonly name: string;
 	readonly ended: boolean;
 	readonly cwd?: string;
-	/** True when this agent sits below the current session in its creation tree (child or deeper descendant). */
-	readonly descendant?: boolean;
 }
 
 /** The terminal host's tab verbs on an agent; each answers null when done, else why it did not. */
@@ -173,7 +171,8 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 		} else {
 			const { host } = currentHost();
 			if (host === undefined) return { status: "unavailable", reason: "Agent mail is not running for this session." };
-			outcome = sendWords(name, await host.send({ to: address, text: answer.text }));
+			// The operator triggered this from the rail, so it reaches any live session on this machine.
+			outcome = sendWords(name, await host.operatorSend({ to: address, text: answer.text }));
 		}
 		if (disposed) return { status: "cancelled" };
 		if (typeof outcome !== "string") return outcome;
@@ -197,19 +196,13 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 		const name = `"${clipPlain(sanitizeCallTargetText(action.name), NAME_CELLS)}"`;
 		if (action.op === "message") {
 			if (!isWorker) {
-				// Fail closed on missing or foreign entries; the mail host enforces the same boundary on send.
 				if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
-				if (listing.relation === "ancestor")
-					return { status: "blocked", reason: `${name} is above this session's creator: it takes only receipts.` };
-				if (!listing.reachable || listing.relation === "foreign")
-					return { status: "blocked", reason: `${name} is another operator session: see only.` };
+				if (listing.state === "ended") return { status: "blocked", reason: `${name} has already ended.` };
 			}
 			return message(action.address, name);
 		}
 		if (action.op === "close" && !isWorker) {
-			// The reach rule: an ancestor closes any session below it, at any depth.
-			if (listing?.relation !== "child" && listing?.relation !== "descendant")
-				return { status: "blocked", reason: "Only a session below this one in its creation tree closes from here." };
+			if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
 			if (listing.state === "ended") return { status: "blocked", reason: `${name} has already ended.` };
 		}
 		if (deps.tabs === null) return { status: "unavailable", reason: TABS_OFF_REASON };
@@ -219,13 +212,11 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 				return { status: "blocked", reason: `${name} has already ended.` };
 		}
 		const cwd = listing?.cwd ?? action.cwd;
-		const descendant = listing?.relation === "child" || listing?.relation === "descendant";
 		const why = await deps.tabs[action.op]({
 			address: action.address,
 			name: action.name,
 			ended: listing?.state === "ended",
 			...(cwd !== undefined ? { cwd } : {}),
-			...(descendant ? { descendant: true } : {}),
 		});
 		if (disposed) return { status: "cancelled" };
 		if (why !== null) return { status: "blocked", reason: why };

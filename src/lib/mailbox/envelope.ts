@@ -15,13 +15,15 @@
  * model's sandboxed shell cannot forge an envelope; an unsandboxed command the operator approved runs as the
  * operator and can.
  *
- * Admission is the receiver's, by the creation tree (`src/domains/agentives/mail-reach.ts`): an ancestor reaches any
- * descendant, a descendant only its direct creator, and receipts go to any ancestor a task names as `reportTo`.
- * Anything else is refused with a reason the sender reads in the receipt. Each side records its own half in its own
+ * Admission is the receiver's, by the one-hop creation rule (`src/domains/agentives/mail-reach.ts`): each session
+ * has one boss (its creator) and a direct team (the sessions it created). A boss reaches its direct team (message,
+ * assign, close), and a team member reaches only its boss (message, reply, and task receipts for tasks that boss
+ * assigned). Receipts go only to the assigner. Everything else is refused with a reason naming the owner to go
+ * through; only an operator rail message (`operator: true`) crosses hops. Each side records its own half in its own
  * agent ledger; no session writes another's.
  *
  * `task.assign` (v2) carries a task across sessions. The assignee's host enforces the `dependsOn` start gate and the
- * deadline, and sends `task.status` receipts to `reportTo` for the states `notifyOn` names. A `role` asks the
+ * deadline, and sends `task.status` receipts to the assigner for the states `notifyOn` names. A `role` asks the
  * assignee to dispatch that worker role for the task.
  */
 import type { Static, TSchema } from "typebox";
@@ -58,8 +60,6 @@ export type TaskReceiptState = (typeof TASK_RECEIPT_STATES)[number];
 export const TASK_TERMINAL_STATES: ReadonlySet<string> = new Set<TaskReceiptState>(["done", "failed", "timeout"]);
 /** A task's longest relative deadline: one day. */
 export const TASK_TIMEOUT_MAX_MS = 24 * 60 * 60 * 1000;
-/** The deepest creation tree mail follows: a session's recorded ancestors, and the hops a reach check walks. */
-export const LINEAGE_MAX = 16;
 
 const ReceiptState = Type.Union([
 	Type.Literal("claimed"),
@@ -137,6 +137,8 @@ const EnvelopeSchema = Type.Object(
 		inReplyTo: Type.Optional(EnvelopeId),
 		/** Deliver at the receiver's next steering slot instead of its next turn boundary. */
 		urgent: Type.Optional(Type.Boolean()),
+		/** Set only by host-side operator rail actions; never set by a model's `agents` tool. */
+		operator: Type.Optional(Type.Literal(true)),
 		createdAt: IsoTime,
 	},
 	Strict,
@@ -151,7 +153,7 @@ type EnvelopeOf<K extends MailKind> = Omit<Static<typeof EnvelopeSchema>, "kind"
 export type Envelope = { [K in MailKind]: EnvelopeOf<K> }[MailKind];
 /** An envelope before its host stamps `v`, `id`, `from` and `createdAt`. */
 export type EnvelopeDraft = {
-	[K in MailKind]: Pick<EnvelopeOf<K>, "to" | "kind" | "body" | "inReplyTo" | "urgent">;
+	[K in MailKind]: Pick<EnvelopeOf<K>, "to" | "kind" | "body" | "inReplyTo" | "urgent" | "operator">;
 }[MailKind];
 
 /** What the receiver answered at admission, written into its mailbox's `receipts/` for the sender to read. */
@@ -170,26 +172,22 @@ export type MailReceipt = Static<typeof MailReceiptSchema>;
 
 /**
  * Who launched a session, as the creator stages it before the child starts (`<state>/mailbox/.launch/<token>.json`).
- * The child claims the record once at boot through `PANCODE_MAIL_LAUNCH`, records `createdBy` and `lineage` in its own
- * ledger as its ancestors and admits `first` as mail from its creator; the creator resolves the token to the child's
- * session from the claim.
+ * The child claims the record once at boot through `PANCODE_MAIL_LAUNCH`, records `createdBy` in its own ledger and
+ * admits `first` as mail from its creator; the creator resolves the token to the child's session from the claim.
  */
 const LaunchRecordSchema = Type.Object(
 	{
 		v: Type.Literal(1),
 		token: Type.String({ pattern: "^[0-9a-f]{32}$" }),
 		createdBy: SessionAddressSchema,
-		/** The creator's own ancestors, nearest first, from its ledger: the child's ancestors above its creator. */
-		lineage: Type.Optional(Type.Array(SessionAddressSchema, { maxItems: LINEAGE_MAX })),
 		createdAt: IsoTime,
 		/** The child's first mail, from `createdBy`; the child addresses it to itself when it claims the launch. */
 		first: Type.Optional(Type.Omit(EnvelopeSchema, ["v", "from", "to"])),
 	},
 	Strict,
 );
-export type LaunchRecord = Omit<Static<typeof LaunchRecordSchema>, "createdBy" | "lineage" | "first"> & {
+export type LaunchRecord = Omit<Static<typeof LaunchRecordSchema>, "createdBy" | "first"> & {
 	createdBy: SessionAddress;
-	lineage?: SessionAddress[];
 	first?: { [K in MailKind]: Omit<EnvelopeOf<K>, "v" | "from" | "to"> }[MailKind];
 };
 
@@ -211,6 +209,8 @@ export function parseEnvelope(value: unknown): Parsed<Envelope> {
 	const schema = MAIL_BODIES[value.kind as MailKind];
 	if (!Value.Check(schema, value.body)) return { ok: false, reason: firstError(schema, value.body, value.kind) };
 	if (value.kind === "reply" && value.inReplyTo === undefined) return { ok: false, reason: "a reply names inReplyTo" };
+	if (value.operator === true && value.kind !== "message")
+		return { ok: false, reason: "operator mail is only a message envelope" };
 	if (value.kind === "task.assign") {
 		const body = value.body as TaskAssign;
 		if (body.deadlineAt !== undefined && body.timeoutMs !== undefined)

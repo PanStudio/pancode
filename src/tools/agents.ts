@@ -16,12 +16,11 @@ import { AGENTS_ACTIONS, AGENTS_RECEIPT_STATES, AGENTS_REPORT_STATES, agentsTool
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
 /**
- * The agents tool: this session's comms with the agents in its creation tree, across sessions and nodes. It lists the
- * tree (the sessions above this one, the sessions below it at any depth, and the workers it dispatched under it),
- * plus every other PanCode session on the machine (visible, never reachable); sends a message, assigns a task (start
- * gate, deadline, receipts), reports a task this session holds, and replies to mail it received. Sessions are reached
- * through their mailbox; a worker through its dispatcher's worker channel, as a steer at its next turn boundary. The
- * operator's taskboard is not reachable here.
+ * The agents tool: this session's one-hop comms with its direct boss, its direct children, and the workers it
+ * dispatched, across sessions and nodes. `list` shows the full creation tree on this machine read-only (including
+ * grandchildren and orphaned sessions whose creator ended); to reach a deeper session, instruct its direct owner.
+ * Sessions are reached through their mailbox; a worker through its dispatcher's worker channel, as a steer at its next
+ * turn boundary. The operator's taskboard is not reachable here.
  */
 
 const ACTIONS = AGENTS_ACTIONS;
@@ -66,10 +65,9 @@ function sendResult(verb: string, result: MailSendResult): ToolResult {
 function listingLine(entry: AgentListing, depth: number): string {
 	const name = entry.name === undefined ? "" : ` "${entry.name}"`;
 	const task = entry.task === undefined ? undefined : `task ${entry.task.id} ${entry.task.state}`;
-	const reach = entry.relation === "ancestor" ? "(takes only task receipts)" : undefined;
-	const facts = [entry.relation, reach, entry.state, entry.surface, entry.cwd, task].filter(
-		(fact) => fact !== undefined,
-	);
+	const role = entry.relation === "foreign" ? "read-only" : entry.relation;
+	const orphan = entry.orphaned === true ? "orphaned (creator ended; operator acts from rail)" : undefined;
+	const facts = [role, orphan, entry.state, entry.surface, entry.cwd, task].filter((fact) => fact !== undefined);
 	return `${"  ".repeat(depth)}- ${entry.address}${name} ${facts.join(" ")}`;
 }
 
@@ -149,8 +147,8 @@ function sendToWorker(deps: AgentsToolDeps, sessionId: string, to: string, messa
 
 function list(host: MailHost, deps: AgentsToolDeps, sessionId: string): ToolResult {
 	const entries = host.list();
-	const creator = host.ancestors()[0];
-	const self: TreeSelf = { address: `session:${sessionId}`, ...(creator !== undefined ? { createdBy: creator } : {}) };
+	const creator = host.creator();
+	const self: TreeSelf = { address: `session:${sessionId}`, ...(creator !== null ? { createdBy: creator } : {}) };
 	const workers: AgentListing[] = ownedWorkers(deps.dispatch, sessionId).map((run) => ({
 		address: `worker:${run.id}`,
 		relation: "worker",
@@ -161,19 +159,14 @@ function list(host: MailHost, deps: AgentsToolDeps, sessionId: string): ToolResu
 		surface: "worker",
 		...(run.host?.kind === "ssh" && run.host.host !== undefined ? { cwd: `ssh ${run.host.host}` } : {}),
 	}));
-	const tree = [...entries.filter((entry) => entry.relation !== "foreign"), ...workers];
-	const foreign = entries.filter((entry) => entry.relation === "foreign");
-	const reachable = tree.filter((entry) => entry.reachable).length;
+	const all = [...entries, ...workers];
+	const reachable = all.filter((entry) => entry.reachable).length;
+	const foreign = entries.filter((entry) => entry.relation === "foreign").length;
 	const lines = [
-		`The creation tree around session:${sessionId}, each agent under the one that created it. An ancestor reaches every session below it; a session reaches only its direct creator above it, and sends task receipts to any ancestor named reportTo:`,
-		...(tree.length === 0 ? ["- none yet"] : treeLines(tree, self)),
+		`The creation tree around session:${sessionId} (one hop only: message your direct creator or direct children; assign only direct children; to reach deeper sessions, instruct their direct owner):`,
+		...(all.length === 0 ? ["- none yet"] : treeLines(all, self)),
 	];
-	if (foreign.length > 0)
-		lines.push(
-			"Other PanCode sessions on this machine (visible only; mail to them is refused until the operator adopts one into a team):",
-			...treeLines(foreign),
-		);
-	return { kind: "ok", output: lines.join("\n"), details: { reachable, foreign: foreign.length } };
+	return { kind: "ok", output: lines.join("\n"), details: { reachable, foreign } };
 }
 
 function status(host: MailHost): ToolResult {
