@@ -258,6 +258,7 @@ export const TOOL_SUBJECTS = {
 		return changeId !== null ? `change ${changeId}` : "setting";
 	},
 	restart_session: (args) => argText(args, "continuation") ?? "session",
+	page_operator: (args) => argText(args, "text"),
 } as const satisfies Partial<Record<BuiltinToolName, SubjectRule>>;
 
 export type SubjectToolName = keyof typeof TOOL_SUBJECTS;

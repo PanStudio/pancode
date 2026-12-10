@@ -73,7 +73,7 @@ function seedTarget(target: Home, endpoint: string): void {
 				capabilities: { chat: true, tools: true, toolCallFormat: "openai", contextWindow: 32768, maxTokens: 4096 },
 			},
 		];
-		Object.assign(section(settings, "chat"), { connection: "acp-local", model: "mock-model" });
+		section(settings, "routes").main = "acp-local/mock-model";
 	});
 }
 function assistantText(updates: ReadonlyArray<Record<string, unknown>>): string {

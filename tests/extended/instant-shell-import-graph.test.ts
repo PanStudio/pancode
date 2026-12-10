@@ -95,7 +95,8 @@ test("production Stage 0 static closure stays within its measured bundle budget"
 	// 16-color pairs, NO_COLOR rules and redesigned first-frame chrome. First-frame speed is still the goal; the cap
 	// only catches a leak. 0.9.6 raised it to 500,000 by maintainer ruling: the first frame gets what a top-notch
 	// experience needs, and a leak through a render module still shows here at several times this number.
-	ok(pancodeBytes <= 500_000, `Stage 0 PanCode source bytes: ${pancodeBytes} > 500,000`);
+	// 0.9.9 raised it to 525,000 by maintainer ruling after the pre-release Stage 0 closure reached 521,553 B.
+	ok(pancodeBytes <= 525_000, `Stage 0 PanCode source bytes: ${pancodeBytes} > 525,000`);
 });
 
 test("CLI entry static closure loads no Effect", () => {

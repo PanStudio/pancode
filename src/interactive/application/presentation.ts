@@ -423,6 +423,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		getLastTurnSummary: () => presentation.harnessFacts.settlements().lastTurn,
 		comms: { chat: deps.chat, ...(deps.recallForComms ? { recall: deps.recallForComms } : {}) },
 	});
+	deps.registerAttachPagePort?.(attachController.pagePort);
 
 	return {
 		projectTrust,

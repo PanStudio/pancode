@@ -96,6 +96,9 @@ export interface CustomEntry<T = unknown> extends BaseSessionEntry {
  */
 export const OPERATOR_NOTE_ENTRY = "operatorNote";
 
+/** The note a session keeps once an attached client acknowledges a page: `data.text` is the row the transcript shows. */
+export const OPERATOR_PAGE_ENTRY = "operatorPage";
+
 export interface OperatorNoteEntryData {
 	version: 1;
 	action: "pin" | "unpin";

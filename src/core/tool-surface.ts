@@ -57,6 +57,8 @@ export const COORDINATOR_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.Tasks,
 	ToolNames.Verify,
 	ToolNames.AskUser,
+	// Registered only while this TUI session has an attach host open with ceiling pair or approver.
+	ToolNames.PageOperator,
 	ToolNames.Consult,
 	ToolNames.Finish,
 	// Attached only to a session that starts with `context.memory.surfaces.lessons: agent` or `side` (DESIGN 4.4, Q2).
@@ -115,6 +117,7 @@ export const TOOL_PLACEMENT: Readonly<Record<BuiltinToolName, ToolPlacement>> = 
 	[ToolNames.WebRead]: "gateway",
 	[ToolNames.WebFetch]: "gateway",
 	[ToolNames.AskUser]: "direct",
+	[ToolNames.PageOperator]: "direct",
 	[ToolNames.ConfigurePancode]: "gateway",
 	[ToolNames.RestartSession]: "gateway",
 	[ToolNames.Report]: "gateway",

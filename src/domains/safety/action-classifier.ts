@@ -205,6 +205,7 @@ function baseClassify(tool: string): ActionClass | null {
 		case ToolNames.Gateway:
 		case ToolNames.Monitor:
 		case ToolNames.AskUser:
+		case ToolNames.PageOperator:
 		case ToolNames.Report:
 		case ToolNames.CredentialPresent:
 		// tasks pick mutates only PanCode-owned session-ledger and project-local

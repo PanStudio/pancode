@@ -11,7 +11,7 @@
  *   EXECUTE      bash, git, verify, run_script, browser
  *   ORCHESTRATE  dispatch, monitor, steer, tasks, ledger, terminal, agents, limitation, finish, decide, consult, memory_note
  *   RETRIEVE     web_read, web_fetch
- *   INTERACT     ask_user, configure_pancode, restart_session, report
+ *   INTERACT     ask_user, page_operator, configure_pancode, restart_session, report
  *   ARTIFACT     artifact
  *   GATEWAY      gateway
  *
@@ -67,6 +67,7 @@ export const ToolNames = {
 	WebFetch: "web_fetch",
 	// INTERACT
 	AskUser: "ask_user",
+	PageOperator: "page_operator",
 	ConfigurePancode: "configure_pancode",
 	RestartSession: "restart_session",
 	Report: "report",

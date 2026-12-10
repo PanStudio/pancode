@@ -257,7 +257,12 @@ export function buildRouteRow(
 		hosts: [...resolution.hosts],
 		placedBy: toRowOrigin(resolution.placedBy),
 		order: resolution.order,
-		state: resolution.status === "routed" ? probeStateFor(target, options.probes) : null,
+		state:
+			resolution.status === "routed"
+				? probeStateFor(target, options.probes)
+				: resolution.status === "unrouted" && resolution.steps.some((step) => step.skipped !== null)
+					? "unavailable"
+					: null,
 		explanation: explainRoute(resolution),
 	};
 }

@@ -72,6 +72,7 @@ import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import { type ThreadConfig, threadSettingsBlob } from "./thread-config.js";
 import { isRecord } from "./type-guards.js";
+import type { SettingsOrigin } from "./views/settings-origins.js";
 import {
 	assertOperatorTrustWriter,
 	captureProjectSurface,
@@ -83,7 +84,7 @@ import {
 } from "./workspace-trust.js";
 import { renderYamlPreservingLayout } from "./yaml-preserve.js";
 
-export type SettingsOrigin = "built-in" | "user" | "project" | "project.local" | "thread" | "cli";
+export type { SettingsOrigin };
 
 /** The current session's goal thread: the record, its config, and its other folders that passed as roots. */
 export interface ThreadSettingsLayer {

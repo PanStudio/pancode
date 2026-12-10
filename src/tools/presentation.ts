@@ -104,6 +104,7 @@ const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentationPolicy>> = {
 	[ToolNames.WebRead]: FOLDED,
 	[ToolNames.WebFetch]: FOLDED,
 	[ToolNames.AskUser]: FOLDED,
+	[ToolNames.PageOperator]: FOLDED,
 	[ToolNames.Artifact]: FOLDED,
 	[ToolNames.Gateway]: FOLDED,
 };
@@ -739,6 +740,12 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		object: shared(ToolNames.AskUser),
 		consumes: ["action", "mode", "questions", "max_rounds", "decisions", "summary"],
 		pairs: interviewPairs,
+	},
+	[ToolNames.PageOperator]: {
+		class: "interaction",
+		verbs: ["paging", "paged"],
+		object: shared(ToolNames.PageOperator),
+		consumes: ["text", "urgency"],
 	},
 	[ToolNames.Report]: {
 		class: "interaction",

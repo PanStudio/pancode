@@ -10,6 +10,7 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
 import type { HostSettingOrigin } from "../core/terminal-host.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
+import type { AttachPagePort } from "../domains/attach/index.js";
 import type { ContextState } from "../domains/context/index.js";
 import type { DispatchContract, RouteBreakerView } from "../domains/dispatch/contract.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
@@ -161,6 +162,8 @@ export interface InteractiveDeps {
 	getSessionId?: () => string | null;
 	/** Install the TUI-backed ask_user handler for this interactive process. */
 	registerAskUserHandler?: (handler: AskUserHandler) => () => void;
+	/** Hand the host this terminal's attach page port, which decides when `page_operator` is offered. */
+	registerAttachPagePort?: (port: AttachPagePort) => void;
 	/**
 	 * Install the notice the `report` tool raises for an agent's saved draft (R-12). Only a notice: the review starts on
 	 * the operator's own `/report send`, never mid-turn under keys typed for something else (R2b-report-05).
