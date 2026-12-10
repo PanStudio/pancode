@@ -15,13 +15,13 @@ LM Studio, Ollama and llama.cpp report the serving window where available. Mercu
 First launch offers known local servers, such as LM Studio on port 1234 or Ollama on port 11434. For a different address, choose a model server in `pancode configure`. Use a tool-calling model.
 
 ```sh
-pancode run --agent <agent-id> --connection <connection-id> --output-format stream-json "<task>"
+pancode run --agent <agent-id> --route <agent-id>=<connection-id> --output-format stream-json "<task>"
 pancode telemetry cost --run <run-id> --json
 pancode fleet status --json
 pancode doctor
 ```
 
-`--connection` and `--model` override one run. Name rosters in settings, then try `/council --synthesis judge <task>` or `/poll --models workstation,lab --options yes|no --rationale 4 Is this patch safe to merge?`.
+`--route`, `--routes` and `--model` override one run. Name rosters in settings, then try `/council --synthesis judge <task>` or `/poll --models workstation,lab --options yes|no --rationale 4 Is this patch safe to merge?`.
 
 ## First experiment
 
@@ -31,7 +31,7 @@ Commit one seeded bug in a repository with tests. On one local model and version
 
 ## Directions to work on
 
-Compare checked tasks across one agent, compete and council. Map failures in tool use, context and multi-file edits. Change worker pins via profiles and `fleet.concurrency`; slots are not scheduler allocations. Compare similarly priced or timed diffusion and autoregressive models.
+Compare checked tasks across one agent, compete and council. Map failures in tool use, context and multi-file edits. Change worker routes via `routes` and `fleet.concurrency`; slots are not scheduler allocations. Compare similarly priced or timed diffusion and autoregressive models.
 
 ## How to join
 

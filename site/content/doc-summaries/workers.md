@@ -23,7 +23,7 @@ A steering message first reports queued, then received when the worker acknowled
 
 ## Permissions, sandbox, and merges
 
-Native workers run their shell, script, and verification commands in an OS sandbox: bubblewrap on Linux, or an experimental `sandbox-exec` profile on macOS. With the default `safety.sandbox: auto`, they run unsandboxed on a host with no sandbox backend; `required` refuses them instead, and `off` disables it. `safety.sandboxNetwork: true` allows network access.
+Native workers run their shell, script, and verification commands in an OS sandbox: bubblewrap on Linux, or an experimental `sandbox-exec` profile on macOS. With the default `safety.sandbox: auto`, they run unsandboxed on a host with no sandbox backend; `required` refuses them instead, and `off` disables it. Worker shell egress defaults to `off`; configure `safety.egress.workers` (`proxied` with allowed origins or `open`) to allow worker network access.
 
 Your own session's shell commands run in the same kind of sandbox at `default` and at contained `yolo`, which is yolo's default. At unconfined `yolo` they do not, and workers keep theirs. A worker's ordinary asks go to the safety judge by default (`fleet.permissions.mode: judge`).
 
@@ -57,7 +57,7 @@ A recipe names exact `mcp_<id>__<tool>` capabilities, and admission refuses an u
 
 ## Run workers on another machine
 
-Remote native workers use SSH and need the same PanCode version and the project at the same absolute path on each host. Add a host with `pancode fleet hosts add`, or in the terminal under `/settings fleet`, which opens the Workers area.
+Remote native workers use SSH and need the same PanCode version and the project at the same absolute path on each host. Add a host with `pancode fleet hosts add`, or in the terminal under `/settings workers`.
 
 A host receives work only after `pancode fleet hosts test <id> --record` passes for this project; the record lasts one day. Adding a host moves nothing by itself: unpinned work stays local.
 

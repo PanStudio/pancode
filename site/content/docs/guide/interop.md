@@ -14,7 +14,7 @@ pancode configure --interop
 In the terminal, `/hub interop` shows available connections. Supported managed modes vary by peer: Claude Code, Codex, OpenCode, GitHub Copilot, and the Antigravity CLI have ACP recipes; other peers may use a headless CLI.
 
 - `/run <agent-id> <task>` uses a configured ACP connection; `/run acp:<id> <task>` names one explicitly.
-- `/run --connection <connection> <agent> <task>` uses a configured headless connection.
+- `/run --route <connection> <agent> <task>` uses a configured headless connection.
 
 Managed ACP and headless runs record results in sealed run records. For a headless task, `--worktree` preserves a Git task branch for review; it does not confine the peer's filesystem or network access.
 
@@ -24,9 +24,9 @@ A peer that runs its own tool loop is refused write-capable work unless you trus
 
 The Antigravity CLI (`agy`) is a built-in ACP peer with the id `antigravity`. Sign in with `agy`, add the connection with `pancode configure --interop`, then run `/run antigravity <task>`. PanCode uses the `agy` login already on the machine and needs `agy` 1.5.1 or later.
 
-Since 0.9.6 `agy` is also a fleet connection, beside Copilot, Claude and Codex. Add it with `pancode configure`, **Add a connection**. Its models come live from your signed-in `agy`.
+`agy` is also a fleet connection beside Copilot, Claude and Codex. Add it with `pancode configure`, **Add a connection**. Its models come live from your signed-in `agy`.
 
-Only workers that edit the workspace run on it: the role map binds tester, coder, documenter, wiki-writer and git-master, and you can bind wiki-repair or your own workspace-edit recipe by hand. Panos chat on `agy` comes in a later release, so set up a chat connection first. The connection is never the fleet default and never runs on a fleet host.
+It serves workspace-edit workers (`coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair`, `git-master`), read-only shadow recipes (`scout`, `beta-scout`, `oracle`, `researcher`, `provenance`, `world-knowledge`), and authored `workspace-edit` or `read-only` recipes. A read-only run needs `pancode-policy` or `deny-all` governance: `agy` stays in its default mode, PanCode denies every write and command, and the run stops immediately if `agy` switches modes. Panos chat on `agy` is not supported, and `agy` never runs on a remote fleet host.
 
 Before it starts `agy`, PanCode resolves the profile folders and the recognized sign-in files in them, when present. Where the system has Unix user IDs, each must belong to you and no one else may write it; Windows has no user ID to compare, so that part does not run there. It reads metadata only and was verified on Linux. PanCode never reads `agy`'s credentials.
 

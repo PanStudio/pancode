@@ -1,7 +1,7 @@
 Keep the conversation on your laptop and send a worker's tools to another machine. Register that machine as a host and check it for this project before assigning a task.
 
 ::: note Version scope
-Written for PanCode 0.9.8. Hosts use the SSH access you already have. They do not grant access to shared systems or replace a cluster's scheduler and data rules.
+Written for PanCode 0.9.9. Hosts use the SSH access you already have. They do not grant access to shared systems or replace a cluster's scheduler and data rules.
 :::
 
 ::: needs
@@ -91,14 +91,15 @@ When no host is named and no default is set, an attended session at the `default
 
 ## Set a default host
 
-A default host takes unpinned work in every session. Choose **Standing worker host preference** under Hosts in `/settings workers`, or set it in your user settings:
+To route unpinned workers to a host by default, set `host` on `routes.agents` (or on a specific agent such as `routes.coder`) with `pancode routes set agents --host build-box`, or in your user settings:
 
 ```yaml title=~/.config/pancode/settings.yaml
-fleet:
-  defaultHost: build-box
+routes:
+  agents:
+    host: build-box
 ```
 
-`local` keeps unpinned work here without asking, and `null` restores the once-per-session question. Placement takes the host named on the dispatch first, then the session's answer, then `fleet.defaultHost`, then `local`. Adding a host never moves work on its own.
+`local` keeps unpinned work here without asking. Placement checks the host named on the dispatch first, then the session's answer, then the resolved route's `host` list (narrowest scope first), then `local`. Adding a host never moves work on its own.
 
 ## Return edits from an independent checkout
 

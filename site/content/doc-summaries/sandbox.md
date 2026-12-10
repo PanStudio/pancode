@@ -6,7 +6,7 @@ Then work at the `default` level. In your request, name anything that reaches be
 
 ## What a sandboxed command may do
 
-A sandboxed command can read your files and use the network. It writes only to the project, the temp directories, any directory in `safety.scratchRoots`, a private tool cache and the repository's Git data. Git hooks and Git config stay read-only, because they run later outside the sandbox.
+A sandboxed command can read your files and reach the network through PanCode's egress proxy (`safety.egress.main`, `proxied` by default; worker shell egress defaults to `off`). It writes only to the project, the temp directories, any directory in `safety.scratchRoots`, a private tool cache and the repository's Git data. Git hooks and Git config stay read-only, because they run later outside the sandbox.
 
 ## What the sandbox hides
 

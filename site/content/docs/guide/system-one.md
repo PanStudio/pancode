@@ -20,9 +20,9 @@ The choice takes effect on the next start. A list such as `jev,memory` is a fail
 | Route | What answers | What it needs |
 | --- | --- | --- |
 | `jev` | A hosted engine | `TYPESAFE_API_KEY` |
-| `memory` | The model in the active preset's `memory` slot, as labels | A memory slot with a connection and model |
+| `memory` | The model routed for `routes.memory`, as labels | A `routes.memory` target with a connection and model |
 | `main` or a chat connection | A chat route, as labels | That route's credentials |
-| A declared engine | A decision server you run, with a named profile | An entry under `systemOne.engines` |
+| A declared engine | A decision server you run, with a named profile | An entry under `systemOne.engines`, selected by `routes.decide` |
 
 ## The two consult forms
 
@@ -48,8 +48,9 @@ connections:
     url: http://127.0.0.1:13306/v1
     capabilities:
       contextWindow: 4096
+routes:
+  decide: decider-gpu
 systemOne:
-  use: decider
   engines:
     decider:
       kind: systemone

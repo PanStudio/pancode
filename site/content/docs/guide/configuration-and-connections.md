@@ -19,24 +19,27 @@ Already know the URL? Use `pancode configure --quick` for endpoint-first setup. 
 
 Start LM Studio, Ollama, llama.cpp, vLLM, SGLang or Lemonade with a model that can call tools, then run `pancode`. It finds a server on its default port, such as Ollama on 11434, and offers it. On another address, run `pancode configure` and choose **A model server or gateway**. `pancode connections --probe --tools --connection <id>` checks that the model really calls tools.
 
-## Settings Center
+## Routes and route sets
 
-Run `pancode configure --settings` or choose **Settings** on the desktop. Both use these sections:
+`routes` in `settings.yaml` assigns each role (`main`, side roles such as `memory`, `compaction`, `judge` and `triage`, agent groups `agents.fast`, `agents.balanced`, `agents.deep` and individual agent ids) to `connection[/model][:thinking]`. Named tables under `routeSets` switch together with `routes.use`.
 
-| Section | What to change |
+Open `/routes` in a session to inspect or change routes, or `/routes use <set>` to switch sets for that session. From a shell, `pancode routes`, `pancode routes --why <role>`, `pancode routes set`, `pancode routes use` and `pancode routes plan` inspect and write across user, project and local scopes. See [Switch models with route sets](/tutorials/switch-models-with-route-sets.html).
+
+## Settings
+
+Run `pancode configure --settings`, open `/settings` in a session, or choose **Settings** on the desktop. All three share seven areas (terminal `/settings` adds **Everyday settings** first for pinned and recent rows):
+
+| Area | What to change |
 | --- | --- |
-| Connections | Providers, credentials, endpoints, and model lists |
-| Chat | The connection and model answering you |
-| Fleet | Worker models, profiles, and capacity |
-| Context & Memory | Context limits, compaction, and memory |
-| Permissions & Limits | Approvals, autonomy, and spending limits |
-| Appearance | Output style and interface preferences |
-| Integrations | Agents, libraries, plugins, and Git |
-| Advanced | Diagnostics and the full settings editor |
+| Models | Connections, routes, reasoning, speed, quick switch, and funding |
+| Chat and display | Output detail, streaming, alerts, retries, keyboard, and updates |
+| Workers | Automatic routing, hosts, limits, run history, and loops |
+| Context and memory | Compaction, context cleanup, proactive memory, and semantic search |
+| Safety and limits | Autonomy, safety judge, worker approvals, sandbox, and spending limits |
+| Workspace | New windows, Git, task copies, store, hub, external agents, and plugins |
+| Advanced | Maintenance, timing and size limits, experimental engines, telemetry, and raw collections |
 
-Terminal `/settings` groups the same controls into its own areas: Recent & Pinned, Models, Chat and display, Workers, Context and memory, Safety and limits, Workspace, and Advanced.
-
-**Use connection default** lets a route inherit its connection's model. In the terminal, save to the session, project, or global scope where offered. Configure edits global defaults; desktop saved settings apply to new conversations. Active conversation controls have their own scope.
+**Use connection default** lets a route inherit its connection's model. In the terminal, save to the session, thread, project, or user scope where offered. Configure edits user defaults; desktop saved settings apply to new conversations. Active conversation controls keep their own scope.
 
 ## Check the connection
 

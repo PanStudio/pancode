@@ -11,6 +11,7 @@
 	"/experimental/diffusion-models.html": "/tutorials/diffusion-models.html",
 	"/experimental/panes-and-docks.html": "/tutorials/panels-files-and-the-board.html",
 	"/tutorials/panes-and-docks.html": "/tutorials/panels-files-and-the-board.html",
+	"/tutorials/switch-models-with-presets.html": "/tutorials/switch-models-with-route-sets.html",
 	"/experimental/remote-workers-and-clusters.html": "/tutorials/run-workers-on-another-machine.html#on-a-cluster",
 	"/experimental/information-flow-rules.html": "/tutorials/information-flow-rules.html",
 	"/experimental/semantic-context-and-recordings.html": "/tutorials/semantic-context-and-recordings.html",

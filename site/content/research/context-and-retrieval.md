@@ -12,7 +12,7 @@ Compaction defaults on. The separate semantic index is off by default; it uses l
 
 ## Why it matters
 
-A lost constraint can look like model error, and a smaller request can cost more if it breaks the cache. Compare compaction routes set by a preset's `compaction` slot, explicit retention instructions, thresholds and eviction policies. Test retrieval against labeled questions, tool counts and the existing search tools.
+A lost constraint can look like model error, and a smaller request can cost more if it breaks the cache. Compare compaction routes set by `routes.compaction`, explicit retention instructions, thresholds and eviction policies. Test retrieval against labeled questions, tool counts and the existing search tools.
 
 ## Use PanCode on it today
 

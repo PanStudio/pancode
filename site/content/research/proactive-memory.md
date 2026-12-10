@@ -18,7 +18,7 @@ Pair sessions with and without lessons. Have a person grade auto-approvals, keep
 
 Open `/memory` for Lessons, This task, Review and Diagnostics. In Review, `a` approves and `x` rejects after confirmation. The shell's `pancode memory` lists, approves, rejects and prunes.
 
-Choose the memory route with the active preset's `memory` slot. Toggle proactive memory in `/settings` under Context and memory or set `context.memory.enabled: false` for one arm. Read `/usage` or `pancode usage report`.
+Choose the memory route with `routes.memory` (`pancode routes set memory <target>`). Toggle proactive memory in `/settings` under Context and memory or set `context.memory.enabled: false` for one arm. Read `/usage` or `pancode usage report`.
 
 To record redacted content, use `telemetry.mode: research`, `telemetry.research.content` and workspace consent:
 
