@@ -10,7 +10,8 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ModelTier } from "../../core/model-tier.js";
+import { type FundingDefinitions, isLocalFundedRoute, isSubscriptionFundedRoute } from "../../core/funding-config.js";
+import { defaultModelTier, type ModelTier } from "../../core/model-tier.js";
 import {
 	formatRouteTarget,
 	type RoleVerb,
@@ -21,9 +22,30 @@ import {
 } from "../../core/routes.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
+import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
+import { mergeCapabilities } from "./capabilities.js";
+import {
+	capabilitiesFromCatalogModel,
+	getCatalogModelForRuntime,
+	listCatalogModelsForRuntime,
+	resolveEffectivePricing,
+} from "./catalog.js";
+import { readConnectionModelSnapshot } from "./connection-model-cache.js";
+import type { ConnectionStatus } from "./contract.js";
+import { isFleetDefaultEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
+import { canonicalEndpointKey } from "./endpoint-capacity.js";
+import { acceptsImageInput } from "./image-input.js";
+import { offeredAsChatModel } from "./model-discovery.js";
 import { modelLineage } from "./model-lineage.js";
-import type { SubscriptionVendor } from "./model-role-map.js";
-import type { RuntimeTier } from "./types/runtime-descriptor.js";
+import {
+	listTierModels,
+	type SubscriptionVendor,
+	servesFleetWorkersOnly,
+	subscriptionVendorForRuntime,
+} from "./model-role-map.js";
+import { getRuntimeRegistry } from "./registry.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
+import type { RuntimeDescriptor, RuntimeTier } from "./types/runtime-descriptor.js";
 
 /** Flat-rate providers (local, subscription, free) auto-route across providers; metered keys yield proposals. */
 export type RoutePricingKind = "flat-rate" | "metered";
@@ -802,4 +824,279 @@ export function pendingMeteredProposals(
 ): RouteProposal[] {
 	const declined = readDeclinedRouteProposals(stateDir);
 	return proposals.filter((proposal) => !declined.has(proposalDeclineKey(proposal.role, proposal.target)));
+}
+
+// ---------------------------------------------------------------------------
+// Live/cached inventory builder (never triggers network probes or model loads)
+// ---------------------------------------------------------------------------
+
+const SINGLE_MODEL_RUNTIMES: ReadonlySet<string> = new Set([
+	"lmstudio",
+	"llamacpp",
+	"llamacpp-anthropic",
+	"ollama",
+	"lemonade",
+	"lemonade-openai",
+	"lemonade-anthropic",
+]);
+
+const SUBSCRIPTION_LINE_TO_TIER: Readonly<Record<string, ModelTier>> = {
+	haiku: "small",
+	luna: "small",
+	mini: "small",
+	nano: "small",
+	hydrogen: "small",
+	flash: "small",
+	sonnet: "standard",
+	terra: "standard",
+	codex: "standard",
+	argon: "standard",
+	pro: "standard",
+	opus: "frontier",
+	fable: "frontier",
+	sol: "frontier",
+	astra: "frontier",
+	carbon: "frontier",
+	neon: "frontier",
+};
+
+function isLocalOrPrivateEndpoint(endpoint: string): boolean {
+	try {
+		const { hostname } = new URL(endpoint);
+		const lower = hostname.toLowerCase();
+		if (lower === "localhost" || lower === "127.0.0.1" || lower === "::1" || lower === "[::1]") return true;
+		if (lower.endsWith(".local") || lower.endsWith(".internal") || lower.endsWith(".lan") || lower.endsWith(".ts.net"))
+			return true;
+		if (!lower.includes(".") && !lower.includes(":")) return true;
+		const ipv4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/u.exec(lower);
+		if (ipv4) {
+			const a = Number(ipv4[1]);
+			const b = Number(ipv4[2]);
+			if (a === 10 || a === 127) return true;
+			if (a === 172 && b >= 16 && b <= 31) return true;
+			if (a === 192 && b === 168) return true;
+			if (a === 100 && b >= 64 && b <= 127) return true;
+		}
+		return false;
+	} catch {
+		return false;
+	}
+}
+
+function defaultSubscriptionTierForVendor(vendor: SubscriptionVendor): string {
+	return vendor === "codex" ? "plus" : "pro";
+}
+
+function connectionPricingKind(
+	connection: ConnectionDescriptor,
+	runtime: RuntimeDescriptor | null,
+	fundingDefinitions: Readonly<FundingDefinitions> | undefined,
+	sampleModelId: string | undefined,
+): RoutePricingKind {
+	if (runtime?.tier === "local-native") return "flat-rate";
+	if (
+		isSubscriptionFundedRoute({
+			runtime: runtime ?? connection.runtime,
+			...(fundingDefinitions !== undefined ? { definitions: fundingDefinitions } : {}),
+			...(connection.funding !== undefined ? { binding: connection.funding } : {}),
+		})
+	) {
+		return "flat-rate";
+	}
+	if (
+		isLocalFundedRoute({
+			runtime: runtime ?? connection.runtime,
+			...(fundingDefinitions !== undefined ? { definitions: fundingDefinitions } : {}),
+			...(connection.funding !== undefined ? { binding: connection.funding } : {}),
+		})
+	) {
+		return "flat-rate";
+	}
+	if (connection.pricing === "free") return "flat-rate";
+	if (runtime !== null) {
+		const effective = resolveEffectivePricing(connection, runtime, sampleModelId ?? connection.defaultModel ?? "");
+		if (effective.pricedBy === "free") return "flat-rate";
+		if (effective.pricedBy === "connection-rates" || effective.pricedBy === "catalog") return "metered";
+		if (runtime.reportsCallCost === true || runtime.tier === "cloud") return "metered";
+		if (runtime.tier === "protocol") return "flat-rate";
+	}
+	return "metered";
+}
+
+function runtimeVerbs(runtime: RuntimeDescriptor | null): RoleVerb[] {
+	if (runtime === null) return [];
+	const verbs: RoleVerb[] = [];
+	if (runtime.defaultCapabilities.chat !== false) verbs.push("chat");
+	if (runtime.decide !== undefined || runtime.defaultCapabilities.decisions === true) verbs.push("decide");
+	if (runtime.embed !== undefined || runtime.defaultCapabilities.embeddings === true) verbs.push("embed");
+	return verbs;
+}
+
+export interface BuildRouteInventoryInput {
+	readonly connections: ReadonlyArray<ConnectionDescriptor>;
+	/** Live/cached connection statuses from the providers domain, when available. */
+	readonly statuses?: ReadonlyArray<ConnectionStatus>;
+	/** Runtime lookup; defaults to the global runtime registry. */
+	readonly runtimeFor?: (runtimeId: string) => RuntimeDescriptor | null;
+	/** Operator funding pool definitions (`settings.funding`). */
+	readonly fundingDefinitions?: Readonly<FundingDefinitions>;
+	/** Operator per-model tier overrides (`settings.models`). */
+	readonly modelTierOverrides?: Readonly<Record<string, { readonly tier?: ModelTier }>>;
+	/** Known agents (including custom verification agents); defaults to shipped verification builtins when omitted. */
+	readonly agents?: ReadonlyArray<RouteInventoryAgent>;
+	/** Override auth availability check (for tests). */
+	readonly authAvailable?: (connection: ConnectionDescriptor, runtime: RuntimeDescriptor) => boolean;
+	/** Override cache directory for reading connection model snapshots (for tests). */
+	readonly cacheDir?: string;
+}
+
+/**
+ * Assemble a `RouteInventory` from configured connections, the connection model cache, and last-known probe statuses.
+ * Never performs network I/O or loads a model.
+ */
+export function buildRouteInventory(input: BuildRouteInventoryInput): RouteInventory {
+	const registry = input.runtimeFor ? null : getRuntimeRegistry();
+	const runtimeFor = input.runtimeFor ?? ((id: string) => registry?.get(id) ?? null);
+	const statusById = new Map<string, ConnectionStatus>();
+	for (const status of input.statuses ?? []) statusById.set(status.connection.id, status);
+	let lazyAuth: ReturnType<typeof openAuthStorage> | null = null;
+	const checkAuth = (connection: ConnectionDescriptor, runtime: RuntimeDescriptor): boolean => {
+		if (input.authAvailable) return input.authAvailable(connection, runtime);
+		if (!connectionRequiresAuth(connection, runtime)) return true;
+		lazyAuth ??= openAuthStorage();
+		return lazyAuth.statusForConnection(resolveAuthConnection(connection, runtime), { includeFallback: false }).available;
+	};
+
+	const connections: RouteInventoryConnection[] = [];
+	for (const connection of input.connections) {
+		const runtime = runtimeFor(connection.runtime);
+		const status = statusById.get(connection.id);
+		const available =
+			status !== undefined
+				? status.available && status.health.status !== "down"
+				: runtime !== null && checkAuth(connection, runtime);
+		const vendor = runtime !== null ? subscriptionVendorForRuntime(runtime.id) : null;
+		const fleetWorkersOnly = vendor !== null && servesFleetWorkersOnly(vendor);
+		const chatEligible = runtime !== null && isOrchestratorEligibleRuntime(runtime) && !fleetWorkersOnly;
+		const agentEligible = runtime !== null && isFleetDefaultEligibleRuntime(runtime) && !fleetWorkersOnly;
+		const connVerbs = runtimeVerbs(runtime);
+		const snapshot = readConnectionModelSnapshot(
+			connection,
+			input.cacheDir !== undefined ? { cacheDir: input.cacheDir } : {},
+		);
+
+		const modelIdSet = new Set<string>();
+		const addIds = (ids: ReadonlyArray<string> | undefined): void => {
+			if (!ids) return;
+			for (const id of ids) {
+				const trimmed = id.trim();
+				if (trimmed.length > 0) modelIdSet.add(trimmed);
+			}
+		};
+		if (status !== undefined && status.discoveredModels.length > 0) addIds(status.discoveredModels);
+		else if (snapshot !== null && snapshot.models.length > 0) addIds(snapshot.models);
+		addIds(connection.wireModels);
+		if (connection.defaultModel) addIds([connection.defaultModel]);
+		if (modelIdSet.size === 0 && vendor !== null) {
+			addIds(listTierModels(vendor, defaultSubscriptionTierForVendor(vendor)).map((entry) => entry.id));
+		}
+		if (modelIdSet.size === 0 && runtime !== null) {
+			addIds(runtime.knownModels);
+			if (modelIdSet.size === 0) addIds(listCatalogModelsForRuntime(runtime.id).map((model) => model.id));
+		}
+
+		const modelIds = [...modelIdSet];
+		const pricing = connectionPricingKind(connection, runtime, input.fundingDefinitions, modelIds[0]);
+		const baseEndpoint = canonicalEndpointKey(connection);
+		const models: RouteInventoryModel[] = [];
+
+		for (const modelId of modelIds) {
+			const catalogModel = runtime !== null ? getCatalogModelForRuntime(runtime.id, modelId) : undefined;
+			const baseCaps =
+				runtime !== null ? capabilitiesFromCatalogModel(runtime.defaultCapabilities, catalogModel, runtime.id) : null;
+			const probeCaps = status?.probeModelCapabilities?.[modelId] ?? snapshot?.modelCapabilities?.[modelId] ?? null;
+			const caps =
+				baseCaps !== null ? mergeCapabilities(baseCaps, null, probeCaps, connection.capabilities ?? null) : null;
+
+			const verbs: RoleVerb[] = [];
+			const supportsChat =
+				caps !== null
+					? caps.chat !== false && offeredAsChatModel(modelId, caps)
+					: connVerbs.includes("chat") && offeredAsChatModel(modelId);
+			if (supportsChat && connVerbs.includes("chat")) verbs.push("chat");
+			if (caps?.decisions === true || (connVerbs.includes("decide") && caps?.chat === false)) verbs.push("decide");
+			else if (connVerbs.includes("decide") && !verbs.includes("decide")) verbs.push("decide");
+			if (caps?.embeddings === true || (connVerbs.includes("embed") && !supportsChat)) verbs.push("embed");
+
+			const modelEndpoint =
+				status?.discoveredModelEndpoints?.[modelId] ?? snapshot?.modelEndpoints?.[modelId] ?? baseEndpoint;
+			const modelState = status?.discoveredModelStates?.[modelId];
+			const residency: RouteModelResidency =
+				modelState?.state === "loaded" ? "loaded" : modelState?.state === "unloaded" ? "unloaded" : "unknown";
+			const controlRuntime = caps?.thinkingControlRuntime;
+			const singleModelEndpoint =
+				(runtime !== null && SINGLE_MODEL_RUNTIMES.has(runtime.id)) ||
+				controlRuntime === "lmstudio" ||
+				controlRuntime === "llamacpp" ||
+				controlRuntime === "flm" ||
+				modelState !== undefined ||
+				(runtime?.id === "litellm" &&
+					modelEndpoint !== null &&
+					modelEndpoint !== baseEndpoint &&
+					isLocalOrPrivateEndpoint(modelEndpoint));
+
+			const inferred = inferSubscriptionLineAndRank(modelId);
+			const overrideTier = input.modelTierOverrides?.[modelId]?.tier;
+			const lineupTier = inferred.line !== null ? SUBSCRIPTION_LINE_TO_TIER[inferred.line] : undefined;
+			const tier: ModelTier =
+				overrideTier ??
+				lineupTier ??
+				defaultModelTier({
+					modelId,
+					contextWindow: caps?.contextWindow ?? 0,
+					...(runtime?.tier !== undefined ? { runtimeTier: runtime.tier } : {}),
+					inCatalog: catalogModel !== undefined,
+				});
+
+			const images = acceptsImageInput({
+				vision: caps?.vision,
+				modelInput: catalogModel?.input,
+				runtimeId: runtime?.id ?? connection.runtime,
+			});
+
+			models.push({
+				id: modelId,
+				tier,
+				lineage: modelLineage(modelId),
+				verbs,
+				tools: supportsChat && (caps?.tools ?? true),
+				images: supportsChat && images,
+				endpoint: modelEndpoint,
+				singleModelEndpoint,
+				residency,
+				parameterHintB: parseModelParameterHintB(modelId),
+				contextWindow: caps?.contextWindow ?? null,
+				subscriptionLine: inferred.line,
+				subscriptionRank: inferred.rank,
+			});
+		}
+
+		connections.push({
+			id: connection.id,
+			runtimeId: connection.runtime,
+			runtimeTier: runtime?.tier ?? "unknown",
+			pricing,
+			chatEligible,
+			agentEligible,
+			available,
+			subscriptionVendor: vendor,
+			verbs: connVerbs,
+			models,
+		});
+	}
+
+	return {
+		connections,
+		...(input.agents !== undefined ? { agents: input.agents } : {}),
+	};
 }

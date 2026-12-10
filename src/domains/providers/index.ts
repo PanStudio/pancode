@@ -108,6 +108,8 @@ export {
 	resolveModelReference,
 } from "./resolver.js";
 export {
+	type BuildRouteInventoryInput,
+	buildRouteInventory,
 	type DefaultRoutesResult,
 	defaultRoutes,
 	findSingleModelSwapWarnings,
