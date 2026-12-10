@@ -47,6 +47,7 @@ roster:
   - connection: openai-codex
     model: gpt-6-luna
     thinking: high          # optional, the entry's --thinking
+    routeSet: hybrid        # optional, overrides --routes for this entry
     label: luna-high        # optional, defaults to <connection>/<model>[@<thinking>]
   - connection: lab
     model: qwen3-32b
@@ -57,7 +58,7 @@ roster:
 ## Inputs
 
 The roster is a mapping with one key, `roster`, a non-empty list of entries with `connection`, `model`, an optional
-`thinking` level and an optional `label`. Labels name each entry's rows and directory, so they must be unique: at most
+`thinking` level, an optional `routeSet` name and an optional `label`. Labels name each entry's rows and directory, so they must be unique: at most
 80 letters, digits and `. _ @ / : + -`, starting with a letter or digit. The roster file is at most 64 KiB. The answers
 file is a [`run --answers`](https://pancode.dev/docs/guide/commands-and-modes.html#script-the-author-with---answers)
 file of at most 64 KiB; a fixture that asks no questions takes `answers: []`. Both are validated before anything
@@ -80,8 +81,9 @@ claude-sdk) and your vendored tools from your own data directory, read-only, and
 directory in its install hint rather than offering to install under `--out`. Its environment is filtered the way every
 run an extension starts is (see Limits), with the allowlist read from the fixture copy's settings.
 
-An entry runs headless `pancode run --cwd <copy> --connection <connection> --model <model> --answers <file>
---output-format stream-json`, with `--thinking` and `--autonomy yolo` when given and `--timeout` always: `--timeout`,
+An entry runs headless `pancode run --cwd <copy> --route main=<connection>/<model> --answers <file>
+--output-format stream-json`, with `--routes <set>` (from the entry's `routeSet` or the campaign's `--routes`),
+`--thinking` and `--autonomy yolo` when given and `--timeout` always: `--timeout`,
 else 86400, the most the pack allows. `run.stdout.log` beside the copy keeps the run's stream-json frames, and
 `run.stderr.log` the last 4 KiB of its standard error. `--autonomy yolo` is contained yolo only; unconfined yolo is
 refused with exit 2 before anything starts. `--probe <extension>:<command>` then runs `pancode extensions run

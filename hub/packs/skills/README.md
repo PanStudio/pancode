@@ -85,8 +85,8 @@ installed the skill.
 | `git/` | Tickets, issue fixes, code review, merge conflicts, shipping, worktrees and branch closeout |
 | `meta/` | Skill authoring and workflow capture, extension authoring, skill discovery, PanCode development, credentials and Herdr from a contained session |
 | `planning/` | Product requirements, architecture, technical specs, backlog and codebase maps |
-| `research/` | Literature, experiments, scientific debugging and modernization |
-| `workflow/` | Interviews, sprint planning and design review |
+| `research/` | Literature, deep research, report writing, experiments, scientific debugging and modernization |
+| `workflow/` | Interviews, sprint planning, design review and team leadership |
 
 Each complete package contains `plugin.json`, `SKILL.md`, and any supporting
 files. Standalone skill manifests set
