@@ -31,6 +31,66 @@ function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArra
 	return settings ? resolveAvailableThinkingLevels(deps.providers, settings) : ["off"];
 }
 
+/** Lazy bridge to dictation.ts so an unused microphone costs nothing at boot. */
+function createDictationTrigger(scope: ApplicationScope) {
+	const { tui } = scope;
+	const { keybindings, footer, notify, editor } = scope.appPresentation;
+	let session: Promise<import("../dictation.js").Dictation> | null = null;
+	const trigger = (edge: "press" | "release"): void => {
+		if (session === null) {
+			if (edge === "release") return;
+			session = import("../dictation.js").then(({ createDictation }) =>
+				createDictation({
+					keyLabel: () => keybindings.actionLabel("pancode.dictation.toggle"),
+					status: (text) => {
+						scope.dictationStatus = text;
+						footer.refresh();
+						tui.requestRender();
+					},
+					notify: (level, text) => notify(level, text, "dictation"),
+					confirm: async (question) => {
+						const result = await scope.overlayLifecycle.openTransientAskUserOverlayState([
+							{
+								header: "Dictation",
+								question,
+								fixedChoices: true,
+								options: [{ label: "Install" }, { label: "Not now" }],
+							},
+						]);
+						return result.cancelled !== true && result.answers[0]?.options?.[0] === "Install";
+					},
+					insert: (text) => {
+						const draft = editor.getText();
+						editor.insertTextAtCursor(draft.length > 0 && !/\s$/u.test(draft) ? ` ${text}` : text);
+						tui.requestRender();
+					},
+				}),
+			);
+		}
+		session.then(
+			(loaded) => loaded[edge](),
+			(error: unknown) => {
+				session = null;
+				notify(
+					"warning",
+					`Dictation could not load: ${error instanceof Error ? error.message : String(error)}`,
+					"dictation",
+				);
+			},
+		);
+	};
+	return {
+		press: () => trigger("press"),
+		release: () => trigger("release"),
+		dispose: () => {
+			void session?.then(
+				(loaded) => loaded.dispose(),
+				() => undefined,
+			);
+		},
+	};
+}
+
 export function createAppInput(scope: ApplicationScope) {
 	const { deps, tui, shell, lease, exitSummary, sessionFile, renderTrace } = scope;
 	const { updateAbort, extensionKeys, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
@@ -144,49 +204,7 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 		);
 	};
-	// Loaded on the first press, so a microphone nobody uses costs nothing at boot.
-	let dictation: Promise<import("../dictation.js").Dictation> | null = null;
-	const dictate = (edge: "press" | "release"): void => {
-		if (dictation === null) {
-			if (edge === "release") return;
-			dictation = import("../dictation.js").then(({ createDictation }) =>
-				createDictation({
-					keyLabel: () => keybindings.actionLabel("pancode.dictation.toggle"),
-					status: (text) => {
-						scope.dictationStatus = text;
-						footer.refresh();
-						tui.requestRender();
-					},
-					notify: (level, text) => notify(level, text, "dictation"),
-					confirm: async (question) => {
-						const result = await scope.overlayLifecycle.openTransientAskUserOverlayState([
-							{
-								header: "Dictation",
-								question,
-								fixedChoices: true,
-								options: [{ label: "Install" }, { label: "Not now" }],
-							},
-						]);
-						return result.cancelled !== true && result.answers[0]?.options?.[0] === "Install";
-					},
-					insert: (text) => {
-						const draft = editor.getText();
-						editor.insertTextAtCursor(draft.length > 0 && !/\s$/u.test(draft) ? ` ${text}` : text);
-						tui.requestRender();
-					},
-				}),
-			);
-		}
-		dictation.then(
-			(session) => session[edge](),
-			(error: unknown) =>
-				notify(
-					"warning",
-					`Dictation could not load: ${error instanceof Error ? error.message : String(error)}`,
-					"dictation",
-				),
-		);
-	};
+	const dictation = createDictationTrigger(scope);
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
@@ -198,7 +216,7 @@ export function createAppInput(scope: ApplicationScope) {
 		},
 		...extensionKeys.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
 		keyReleased: (data) => {
-			if (dictation !== null && keybindings.matches(data, "pancode.dictation.toggle")) dictate("release");
+			if (keybindings.matches(data, "pancode.dictation.toggle")) dictation.release();
 		},
 		hasQueuedMessages: () => {
 			const queue = deps.chat.queuedMessages();
@@ -305,7 +323,7 @@ export function createAppInput(scope: ApplicationScope) {
 			copyCommand: () => {
 				void commandClipboard.copyLatest();
 			},
-			dictate: () => dictate("press"),
+			dictate: dictation.press,
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),
@@ -419,7 +437,7 @@ export function createAppInput(scope: ApplicationScope) {
 				terminalRefresh.dispose();
 				userTasksInbox?.dispose();
 				attachController.dispose();
-				void dictation?.then((session) => session.dispose());
+				dictation.dispose();
 				detachedBatchWake.dispose();
 				interactiveSubscriptions.dispose();
 				exitSummary.dispose();
