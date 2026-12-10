@@ -133,9 +133,8 @@ export function withAttemptRole(requestRole: ExecutionRole, attempt: number): Ex
 
 /**
  * Every population an agent's first attempt can run under outside a gate, by `requestRunRole`: with its write scope and
- * asked to write nothing. Null for an agent the resolver does not know. A record naming another population for this
- * agent outside a gate (a ledger row, a `fleet.adaptiveRouting.agentRoles` pair) describes runs the rule no longer
- * produces: a Debugger is a checker, never a builder (row 352).
+ * asked to write nothing. Null for an agent the resolver does not know. A ledger row naming another population for this
+ * agent outside a gate describes runs the rule no longer produces: a Debugger is a checker, never a builder (row 352).
  */
 export function agentRunRoles(agentId: string, resolveFacts: AgentRoleFactsResolver): ExecutionRole[] | null {
 	if (resolveFacts(agentId) === null) return null;

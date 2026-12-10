@@ -19,6 +19,7 @@ import {
 } from "../../core/route-rows.js";
 import { formatRouteTarget, type RouteScope } from "../../core/routes.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
+import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
 import { isOrchestratorEligibleRuntime, type ProvidersContract, planRoutes } from "../../domains/providers/index.js";
 import { getRuntimeRegistry } from "../../domains/providers/registry.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
@@ -121,7 +122,11 @@ class RoutesOverlayView implements Component {
 	reload(preferredRole?: string): void {
 		const agents = this.deps.agents?.();
 		const probes = routeProbeSnapshot(this.deps.providers.list(), this.deps.getRouteBreakers?.());
-		this.rows = buildRouteRows(this.deps.getSettings(), { ...(agents !== undefined ? { agents } : {}), probes });
+		this.rows = buildRouteRows(this.deps.getSettings(), {
+			...(agents !== undefined ? { agents } : {}),
+			probes,
+			orderMeasured: createMeasuredRouteOrderer(),
+		});
 		if (preferredRole) {
 			const idx = this.rows.findIndex((row) => row.role === preferredRole);
 			if (idx >= 0) this.selectedIndex = idx;

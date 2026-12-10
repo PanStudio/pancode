@@ -21,9 +21,15 @@ import type { DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { failureClassWords, type RetryDecision, type RoutePart } from "./failure-classification.js";
 import type { Obligation } from "./obligation.js";
-import { firstAvailableRouteCandidate, type RouteAvailability } from "./route-candidates.js";
 import { type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "./validation.js";
+
+/** One scheduled retry target carrying optional chain metadata from `nextChainTarget`. */
+export interface PlannedRetryRoute extends DispatchFailoverCandidate {
+	thinkingLevel?: ThinkingLevel;
+	routeFrom?: string;
+	routeResolution?: RouteResolutionSummary;
+}
 
 /** What retry and failover route planning reads from the dispatch bundle; createDispatchBundle passes its own. */
 interface RetryRouteScope {
@@ -56,6 +62,7 @@ function resolveConnectionIdentity(
 	{ agents, providers, samplesFor }: Pick<RetryRouteScope, "agents" | "providers" | "samplesFor">,
 	req: DispatchRequest,
 	settings: EffectiveSettings,
+	hostId = req.host ?? "local",
 ): { connectionId: string; runtimeId: string; wireModelId: string } {
 	const recipe = agents.get(req.agentId);
 	if (!recipe) throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
@@ -64,7 +71,7 @@ function resolveConnectionIdentity(
 		recipe,
 		settings,
 		providers,
-		samplesFor !== undefined ? { measured: { hostId: req.host ?? "local", samplesFor } } : {},
+		samplesFor !== undefined ? { measured: { hostId, samplesFor } } : {},
 	);
 	return {
 		connectionId: connection.connection.id,
@@ -183,13 +190,14 @@ export function routeAroundCoolingConnection(
 	>,
 	req: DispatchRequest,
 	settings: EffectiveSettings,
+	hostId = req.host ?? "local",
 ): DispatchRequest | null {
 	if (req.lineage !== undefined || req.delegationAgentId !== undefined) return null;
 	const mode = failoverModeFor(req);
 	if (mode === "none") return null;
 	const recipe = agents.get(req.agentId);
 	if (!recipe) return null;
-	const resolved = resolveConnectionIdentity({ agents, providers, samplesFor }, req, settings);
+	const resolved = resolveConnectionIdentity({ agents, providers, samplesFor }, req, settings, hostId);
 	const cooling = connectionBreaker.blocked(
 		cooldownKey(resolved.connectionId, resolved.runtimeId, resolved.wireModelId),
 	);
@@ -202,23 +210,20 @@ export function routeAroundCoolingConnection(
 	if (mode === "approved") {
 		const candidates = (req.allowedCandidates ?? []).filter((candidate) => candidate.agentId === req.agentId);
 		if (candidates.length < 2) return null;
-		const probes: RouteAvailability[] = candidates.map((candidate) => {
+		const next = candidates.find((candidate) => {
 			try {
 				const identity = resolveConnectionIdentity(
 					{ agents, providers },
 					{ ...req, connection: candidate.connection, model: candidate.model },
 					settings,
+					candidate.host,
 				);
-				return {
-					candidate,
-					unavailable: connectionCooldownReason(identity.connectionId, identity.runtimeId, identity.wireModelId),
-				};
-			} catch (error) {
-				return { candidate, unavailable: error instanceof Error ? error.message : String(error) };
+				return connectionCooldownReason(identity.connectionId, identity.runtimeId, identity.wireModelId) === null;
+			} catch {
+				return false;
 			}
 		});
-		const next = firstAvailableRouteCandidate(probes);
-		if (next === null) return null;
+		if (next === undefined) return null;
 		const rerouted: DispatchRequest = {
 			...req,
 			agentId: req.agentId,
@@ -238,7 +243,7 @@ export function routeAroundCoolingConnection(
 			agentId: req.agentId,
 			connectionId: resolved.connectionId,
 			wireModelId: resolved.wireModelId,
-			host: null,
+			host: { id: hostId, kind: hostId === "local" ? "local" : "ssh" },
 		},
 		req,
 		{ excludedParts: ["connection"] },
@@ -283,7 +288,7 @@ export function planObligationRetry(
 	run: ActiveRun,
 	obligation: Obligation,
 	decision: RetryDecision,
-): { routes: DispatchFailoverCandidate[]; otherModelFallThrough: boolean } | { settlementDetail: string } {
+): { routes: PlannedRetryRoute[]; otherModelFallThrough: boolean } | { settlementDetail: string } {
 	const unmet = (because: string) => ({
 		settlementDetail: `obligation ${obligation} unmet, not retried because ${because}`,
 	});
@@ -315,7 +320,17 @@ export function planObligationRetry(
 	);
 	return next !== null
 		? {
-				routes: [{ agentId: next.agentId, connection: next.connection, model: next.model, host }],
+				routes: [
+					{
+						agentId: next.agentId,
+						connection: next.connection,
+						model: next.model,
+						host,
+						...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
+						routeFrom: next.routeFrom,
+						routeResolution: next.routeResolution,
+					},
+				],
 				otherModelFallThrough: true,
 			}
 		: unmet(`there is no other eligible model in the route chain (${failedRoute} left it unmet)`);
@@ -350,7 +365,7 @@ export function planOverflowRetry(
 	run: ActiveRun,
 	currentRetryReason: string | null,
 	maxRetries: number,
-): { route: DispatchFailoverCandidate; reason: string } | { settlementDetail: string } {
+): { route: PlannedRetryRoute; reason: string } | { settlementDetail: string } {
 	const mode = failoverModeFor(run.req);
 	if (mode === "none") {
 		return { settlementDetail: "context overflow not retried because failover is none, which pins the route" };
@@ -402,7 +417,15 @@ export function planOverflowRetry(
 		};
 	}
 	return {
-		route: { agentId: next.agentId, connection: next.connection, model: next.model, host },
+		route: {
+			agentId: next.agentId,
+			connection: next.connection,
+			model: next.model,
+			host,
+			...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
+			routeFrom: next.routeFrom,
+			routeResolution: next.routeResolution,
+		},
 		reason: `${CONTEXT_OVERFLOW_RETRY}: ${failedWindow} -> ${next.contextWindow} on ${next.connection}/${next.model}`,
 	};
 }

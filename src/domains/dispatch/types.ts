@@ -878,7 +878,7 @@ export interface RunResultUpstreamResponse {
 	/**
 	 * What the provider said about its own response model. `not-observed` means
 	 * PanCode captured no report for the call; it never means the requested model
-	 * served it, and the route on `routeDecision` is configuration, not this.
+	 * served it, and the route on `routeResolution` is configuration, not this.
 	 */
 	responseModelIdObservation: ResponseModelIdObservation;
 	differingResponseModelId: string | null;

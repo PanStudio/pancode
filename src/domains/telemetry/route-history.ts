@@ -3,15 +3,15 @@
 /**
  * Route history as a fold over this host's run journals (#434).
  *
- * Every run that settled under a route decision carries, on its run.settled, the executed route's whole identity,
- * its outcome, priced spend, cache reads, attempt and phase timing. Route policy and readiness read that history from
- * here; nothing else persists it. A run's entry is re-read whenever its bundle, journal segments or objects change
- * identity, so a dispatch reads only changed runs. Once a sealed run is folded, its key is the stat of its directory,
- * its bundle and every segment and object the seal covers, at paths listed when it was folded, so a cache hit lists no
- * directory and a file rewritten in place is folded again (r5-3). The fold covers the newest runs only, by directory
- * time, as adaptive routing reads no older history. The journals are the only record: each sealed run's folded entry is
- * also kept in a disposable file in the cache root under that same key, so a new process takes a run it folded before
- * without reading and verifying its journal again.
+ * Every run that settled under a route resolution carries, on its `run.settled`, the executed route's summary, its
+ * outcome, priced spend, cache reads, attempt and phase timing. Measured route ordering and plan-card forecasts read
+ * that history from here; nothing else persists it. A run's entry is re-read whenever its bundle, journal segments or
+ * objects change identity, so a dispatch reads only changed runs. Once a sealed run is folded, its key is the stat of
+ * its directory, its bundle and every segment and object the seal covers, at paths listed when it was folded, so a
+ * cache hit lists no directory and a file rewritten in place is folded again (r5-3). The fold covers the newest runs
+ * only, by directory time. The journals are the only record: each sealed run's folded entry is also kept in a
+ * disposable file in the cache root under that same key, so a new process takes a run it folded before without reading
+ * and verifying its journal again.
  */
 
 import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
@@ -193,7 +193,7 @@ const HISTORY_MAX_RUNS = 2_000;
 const HISTORY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const FOLD_CACHE_FILE = "route-history.json";
-const FOLD_CACHE_FORMAT = 2;
+const FOLD_CACHE_FORMAT = 3;
 /**
  * A write after a dispatch's read waits this long, so that dispatch admits its runs first; a warm, which runs while
  * nothing is admitted, writes at once. A process that exits sooner leaves its newly folded runs to the next process.

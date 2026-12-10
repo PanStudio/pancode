@@ -12,6 +12,7 @@ import { routingChangeNotices } from "../../core/session-routing.js";
 import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
+import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
@@ -42,7 +43,11 @@ function createAcpRoutesControl(input: {
 			.filter((spec) => spec.audience !== "internal")
 			.map((spec) => ({ id: spec.id, wants: spec.latencyClass }));
 		const probes = routeProbeSnapshot(input.providers.list(), input.dispatch?.routeBreakers?.());
-		return buildRouteTableSnapshot(input.getCurrentSettings(), { agents, probes });
+		return buildRouteTableSnapshot(input.getCurrentSettings(), {
+			agents,
+			probes,
+			orderMeasured: createMeasuredRouteOrderer(),
+		});
 	};
 	return {
 		get: snapshot,

@@ -41,6 +41,7 @@ import type { RunRole } from "./obligation.js";
 import type { DispatchPathScope } from "./path-scope.js";
 import type { FleetPlacementPreview } from "./placement.js";
 import type { collectReproducibilityMetadata } from "./reproducibility.js";
+import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RouteObserver } from "./route-observer.js";
 import type {
 	DispatchRequestOrigin,
@@ -298,6 +299,8 @@ export type NextRetryRoute = (refused: ReadonlyArray<{ connection: string; model
 	thinkingLevel?: import("../providers/index.js").ThinkingLevel;
 	agentId?: string;
 	host?: string;
+	routeFrom?: string;
+	routeResolution?: RouteResolutionSummary;
 } | null;
 
 export type PeerPromptComposition = Pick<

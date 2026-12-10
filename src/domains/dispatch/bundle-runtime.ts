@@ -128,7 +128,7 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		cooldownMs: getResilienceCooldownMs,
 		threshold: () => getEffectiveSettings()?.fleet?.retry.breakerThreshold ?? 1,
 	});
-	// Durable evidence owner used by shadow observation and active readiness.
+	// Durable route history reader and `route.decided` emitter.
 	const routeObserver: RouteObserver = options?.routeObserver ?? createRouteObserver({});
 
 	const assignments = new AssignmentRegistry({

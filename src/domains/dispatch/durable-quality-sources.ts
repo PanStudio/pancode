@@ -3,10 +3,9 @@
 /**
  * Durable route-quality sources, read incrementally.
  *
- * Dispatch admission asks the route observer for a readiness window on every dispatch, and the window needs this
- * host's route history, every settled run and every gate decision artifact. Runs come from the telemetry domain's
- * route history fold, which re-reads only scopes whose files moved; gate artifacts are stat-checked here the same way
- * (#434).
+ * Measured route ordering and plan-card forecasts read this host's route history: every settled run and every gate
+ * decision artifact. Runs come from the telemetry domain's route history fold, which re-reads only scopes whose files
+ * moved; gate artifacts are stat-checked here the same way (#434).
  *
  * A file's identity is its inode, size, mtime and ctime. Gate artifacts are written by tmp-and-rename, so every rewrite lands
  * on a new inode even inside one mtime tick. An unchanged run or artifact keeps returning the same object, which is
@@ -101,7 +100,7 @@ interface GateEntry {
 	artifact: GateDecisionArtifact | null;
 }
 
-function matchesSampleKey(entry: RouteSampleKey, target: RouteSampleKey): boolean {
+export function matchesRouteSampleKey(entry: RouteSampleKey, target: RouteSampleKey): boolean {
 	return (
 		entry.role === target.role &&
 		entry.connection === target.connection &&
@@ -267,7 +266,7 @@ export function createDurableQualitySourceCache(
 			const current = snapshot ?? read();
 			const observations: RouteObservation[] = [];
 			for (const entry of current.resolutions) {
-				if (!matchesSampleKey(entry.key, key)) continue;
+				if (!matchesRouteSampleKey(entry.key, key)) continue;
 				observations.push(routeObservationFromResolution(entry, qualityOf(entry, current)));
 			}
 			return observations;

@@ -20,11 +20,13 @@ import type { ContextContract } from "../context/contract.js";
 import type { SafetyContract } from "../safety/contract.js";
 import { type DispatchAdmissionStage, requestOriginFor, resolveDelegationAdmissionStage } from "./admission-scope.js";
 import type { LedgerAssignment } from "./agent-ledger.js";
-import { dispatchRouteLayers } from "./connection-resolution.js";
+import { dispatchRouteLayers, type MeasuredRouteContext } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { type DispatchPathScope, resolveDispatchPathScope } from "./path-scope.js";
+import { routeResolutionSummary } from "./route-decision.js";
+import { orderTargets } from "./route-order.js";
 import { acpRuntimeLimitations } from "./runtime-enforceability.js";
 import type {
 	DispatchRequestOrigin,
@@ -87,7 +89,7 @@ interface AcpDelegationLifecycleScope {
 
 type DelegationRoute = Pick<
 	DispatchRequest,
-	"delegationAgentId" | "model" | "thinkingLevel" | "routeFrom" | "routeSkipped"
+	"delegationAgentId" | "model" | "thinkingLevel" | "routeFrom" | "routeSkipped" | "routeResolution"
 >;
 
 function acpPeerIdFromConnection(connectionId: string): string | null {
@@ -107,6 +109,7 @@ function acpDelegationRoute(
 	req: DispatchRequest,
 	settings: EffectiveSettings,
 	wants: RoleWant = "balanced",
+	measured?: MeasuredRouteContext,
 ): (DelegationRoute & { nativeRouteDropped?: true }) | null {
 	if (req.delegationAgentId) return null;
 	if (!settings) return null;
@@ -115,7 +118,7 @@ function acpDelegationRoute(
 	if (!directPeer && req.workerRuntime !== undefined) return null;
 	const layers = dispatchRouteLayers(req, settings);
 	const connectionIds = new Set(settings.connections.map((entry) => entry.id));
-	const resolution = resolveRoute(agentRole(req.agentId, wants), {
+	let resolution = resolveRoute(agentRole(req.agentId, wants), {
 		layers,
 		unusable(target) {
 			const peerId = acpPeerIdFromConnection(target.connection);
@@ -131,6 +134,29 @@ function acpDelegationRoute(
 			return connectionIds.has(target.connection) ? null : `connection '${target.connection}' not found`;
 		},
 	});
+	if (resolution.status === "routed" && resolution.order === "measured" && measured !== undefined) {
+		const ordered = orderTargets(resolution.targets, (target) => {
+			const peerId = acpPeerIdFromConnection(target.connection);
+			if (peerId !== null) {
+				return measured.samplesFor({
+					role: req.agentId,
+					connection: `delegation:${peerId}`,
+					model: target.model ?? peerId,
+					thinkingLevel: target.thinkingLevel ?? null,
+					host: "local",
+				});
+			}
+			const conn = settings.connections.find((entry) => entry.id === target.connection);
+			return measured.samplesFor({
+				role: req.agentId,
+				connection: target.connection,
+				model: target.model ?? conn?.defaultModel ?? null,
+				thinkingLevel: target.thinkingLevel ?? "off",
+				host: measured.hostId,
+			});
+		});
+		resolution = { ...resolution, targets: ordered.targets, reasons: ordered.reasons };
+	}
 	const first = resolution.targets[0];
 	if (first === undefined) return directPeer ? { delegationAgentId: req.agentId } : null;
 	const peerFromPrefix = acpPeerIdFromConnection(first.connection);
@@ -150,12 +176,24 @@ function acpDelegationRoute(
 	const rawThinking = (applyRequestOverrides ? req.thinkingLevel : undefined) ?? first.thinkingLevel;
 	const thinkingLevel =
 		rawThinking !== null && rawThinking !== undefined && rawThinking !== "off" ? rawThinking : undefined;
+	const routeResolution =
+		req.routeResolution ??
+		routeResolutionSummary({
+			role: req.agentId,
+			resolution,
+			connection: `delegation:${delegationAgentId}`,
+			model: model ?? delegationAgentId,
+			thinkingLevel: thinkingLevel ?? null,
+			host: "local",
+			position: 0,
+		});
 	return {
 		delegationAgentId,
 		...(model != null ? { model } : {}),
 		...(thinkingLevel != null ? { thinkingLevel } : {}),
 		...(routeFrom !== undefined ? { routeFrom } : {}),
 		...(routeSkipped.length > 0 ? { routeSkipped } : {}),
+		routeResolution,
 		nativeRouteDropped: true,
 	};
 }
@@ -165,8 +203,9 @@ export function withAcpDelegationRoute(
 	req: DispatchRequest,
 	settings: EffectiveSettings,
 	wants?: RoleWant,
+	measured?: MeasuredRouteContext,
 ): DispatchRequest {
-	const route = acpDelegationRoute(req, settings, wants);
+	const route = acpDelegationRoute(req, settings, wants, measured);
 	if (route === null) return req;
 	const { nativeRouteDropped, ...fields } = route;
 	if (nativeRouteDropped !== true) return { ...req, ...fields };

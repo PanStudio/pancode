@@ -19,21 +19,12 @@ import {
 	createDurableQualitySourceCache,
 	type DurableQualitySourceCache,
 	type DurableQualitySources,
+	matchesRouteSampleKey,
 	type RouteResolutionHistoryEntry,
 	type RouteSampleKey,
 } from "./durable-quality-sources.js";
 import { forecastRoute, type RouteAttemptEvidence, type RouteForecast, type RouteObservation } from "./route-policy.js";
 import type { RouteQualityLabel } from "./route-quality.js";
-
-function matchesSampleKey(entry: RouteSampleKey, target: RouteSampleKey): boolean {
-	return (
-		entry.role === target.role &&
-		entry.connection === target.connection &&
-		entry.model === target.model &&
-		entry.thinkingLevel === target.thinkingLevel &&
-		entry.host === target.host
-	);
-}
 
 /** History entries are immutable and held by the fold, so each run's economics folds once. */
 const foldedAttempts = new WeakMap<RouteResolutionHistoryEntry, Omit<RouteAttemptEvidence, "accepted">>();
@@ -116,7 +107,7 @@ export function createRouteObserver(options: CreateRouteObserverOptions): RouteO
 				const observations = cache.samplesFor(key, sources);
 				const attempts: RouteAttemptEvidence[] = [];
 				for (const entry of sources.resolutions) {
-					if (!matchesSampleKey(entry.key, key)) continue;
+					if (!matchesRouteSampleKey(entry.key, key)) continue;
 					const attempt = routeAttemptFromEntry(entry, cache.qualityOf(entry, sources));
 					if (attempt !== null) attempts.push(attempt);
 				}

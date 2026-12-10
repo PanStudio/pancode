@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Pure route-estimation and posture policy. Hard constraints are applied by the
- * resolver before this module runs; none of the values below can trade a hard
- * admission property for a better score.
+ * Pure route-estimation, scoring, and plan-card forecast math. Measured ordering ranks only the operator's listed
+ * targets; none of the values below can drop a listed target or trade an admission property for a better score.
  */
 
 import type { UnitTotal, UnitTotalRefusal } from "../../core/telemetry/economy.js";

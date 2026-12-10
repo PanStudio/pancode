@@ -263,7 +263,10 @@ export function createRoutePreview(rt: DispatchRuntime) {
 	} {
 		const checkoutRoot = reads?.checkoutRoot;
 		const snapshot = reads?.snapshot ?? rt.core.routeObserver.snapshot();
-		req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass);
+		req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass, {
+			hostId: req.host ?? "local",
+			samplesFor: snapshot.samplesFor,
+		});
 		const validation = routeValidationProjection(req, true);
 		const validated = validateJobSpec(validation.jobSpec);
 		if (!validated.ok) throw new Error(`dispatch: invalid spec: ${validated.errors.join("; ")}`);
@@ -300,7 +303,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				settingsFingerprint: computeSettingsFingerprint(settings ?? null),
 				costUpperBoundUsd: UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD,
 				costUpperBoundKnown: false,
-				routeResolution: {
+				routeResolution: req.routeResolution ?? {
 					role: req.agentId,
 					target: {
 						connection: `delegation:${lifecycle.agentConfig.id}`,

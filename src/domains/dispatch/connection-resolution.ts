@@ -387,7 +387,7 @@ export function resolveDispatchRoute(
 				role: req.agentId,
 				connection: evalResult?.connection.id ?? target.connection,
 				model: evalResult?.wireModelId ?? target.model,
-				thinkingLevel: evalResult?.thinkingLevel ?? target.thinkingLevel,
+				thinkingLevel: evalResult?.thinkingLevel ?? target.thinkingLevel ?? "off",
 				host: hostId,
 			});
 		});

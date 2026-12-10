@@ -13,7 +13,7 @@ import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { decideRetry, type RetryDecision } from "./failure-classification.js";
 import * as recovery from "./recovery-candidates.js";
-import { nextChainTarget } from "./retry-route-plan.js";
+import { nextChainTarget, type PlannedRetryRoute } from "./retry-route-plan.js";
 import { newRunId } from "./state.js";
 import type { RunOutcome, RunResult } from "./types.js";
 import type { DispatchFailoverCandidate } from "./validation.js";
@@ -56,7 +56,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			rt.retry.assignmentPolicyFor(run.req).maxRetries,
 		),
 		/** Routes chosen at scheduling, by a context overflow or an unmet obligation, in the order to try them. */
-		plannedRoutes: ReadonlyArray<DispatchFailoverCandidate> = [],
+		plannedRoutes: ReadonlyArray<PlannedRetryRoute> = [],
 		moveReason = reason,
 		continuation: WriteRootContinuation = {},
 		/** An obligation retry: a refused route falls through to the next other-model route, never the failed model. */
@@ -140,6 +140,10 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				if (plannedRoute !== undefined) {
 					retryReq.connection = plannedRoute.connection;
 					retryReq.model = plannedRoute.model;
+					if (plannedRoute.thinkingLevel !== undefined) retryReq.thinkingLevel = plannedRoute.thinkingLevel;
+					else if (plannedRoute.routeResolution !== undefined) delete retryReq.thinkingLevel;
+					if (plannedRoute.routeFrom !== undefined) retryReq.routeFrom = plannedRoute.routeFrom;
+					if (plannedRoute.routeResolution !== undefined) retryReq.routeResolution = plannedRoute.routeResolution;
 					if (otherModelFallThrough) {
 						nextRoute = (refused) => {
 							const next = nextChainTarget(
@@ -154,6 +158,8 @@ export function createRetryRunner(rt: DispatchRuntime) {
 										connection: next.connection,
 										model: next.model,
 										...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
+										routeFrom: next.routeFrom,
+										routeResolution: next.routeResolution,
 									};
 						};
 					}
@@ -179,6 +185,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 						retryReq.connection = alternate.connection;
 						retryReq.model = alternate.model;
 						if (alternate.thinkingLevel !== undefined) retryReq.thinkingLevel = alternate.thinkingLevel;
+						else delete retryReq.thinkingLevel;
 						retryReq.routeFrom = alternate.routeFrom;
 						retryReq.routeResolution = alternate.routeResolution;
 						nextRoute = (refused) => {
@@ -194,6 +201,8 @@ export function createRetryRunner(rt: DispatchRuntime) {
 										connection: next.connection,
 										model: next.model,
 										...(next.thinkingLevel !== undefined ? { thinkingLevel: next.thinkingLevel } : {}),
+										routeFrom: next.routeFrom,
+										routeResolution: next.routeResolution,
 									};
 						};
 					} else {
@@ -321,6 +330,8 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				else delete retryReq.thinkingLevel;
 				if (next.agentId !== undefined) retryReq.agentId = next.agentId;
 				if (next.host !== undefined) retryReq.host = next.host;
+				if (next.routeFrom !== undefined) retryReq.routeFrom = next.routeFrom;
+				if (next.routeResolution !== undefined) retryReq.routeResolution = next.routeResolution;
 				retryReq.runIdHint = newRunId();
 				retryReq.routeMove = {
 					fromConnectionId: run.connectionId,

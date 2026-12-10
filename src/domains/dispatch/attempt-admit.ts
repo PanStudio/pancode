@@ -204,7 +204,10 @@ export function openAttemptAdmission(
 	const requestedAt = new Date(now()).toISOString();
 	const timing: RunPhaseMarks = { requestedAt };
 	const settings = getEffectiveSettings();
-	req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass);
+	req = withAcpDelegationRoute(req, settings, agents.get(req.agentId)?.latencyClass, {
+		hostId: req.host ?? "local",
+		samplesFor: rt.core.routeObserver.snapshot().samplesFor,
+	});
 
 	const validation = routeValidationProjection(req);
 	const validated = validateJobSpec(validation.jobSpec);
@@ -367,23 +370,25 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		}
 	}
 
-	req =
-		routeAroundCoolingConnection(
-			{
-				agents,
-				cooldownKey,
-				failoverModeFor: rt.retry.failoverModeFor,
-				providers,
-				connectionBreaker,
-				connectionCooldownReason,
-				samplesFor: reads.snapshot.samplesFor,
-			},
-			req,
-			settings,
-		) ?? req;
+	const initialPlacement = previewHost(req);
+	const coolingRerouted = routeAroundCoolingConnection(
+		{
+			agents,
+			cooldownKey,
+			failoverModeFor: rt.retry.failoverModeFor,
+			providers,
+			connectionBreaker,
+			connectionCooldownReason,
+			samplesFor: reads.snapshot.samplesFor,
+		},
+		req,
+		settings,
+		initialPlacement.host.id,
+	);
+	if (coolingRerouted !== null) req = coolingRerouted;
 	const metadataDeadlineAt =
 		req.assignmentDeadlineAt ?? Date.parse(requestedAt) + (req.routingIntent?.deadlineMs ?? 60_000);
-	const admittedPlacement = previewHost(req);
+	const admittedPlacement = coolingRerouted !== null ? previewHost(req) : initialPlacement;
 	const lifecycle = await rt.lifecycle.resolveLifecycle(
 		req,
 		settings,

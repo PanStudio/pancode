@@ -17,10 +17,10 @@ import { OBLIGATION_RETRY_LIMIT, type Obligation } from "./obligation.js";
 import { assignmentStatusForOutcome } from "./outcome.js";
 import * as recovery from "./recovery-candidates.js";
 import { getDispatchReservation } from "./reservation-store.js";
-import { planObligationRetry, planOverflowRetry } from "./retry-route-plan.js";
+import { type PlannedRetryRoute, planObligationRetry, planOverflowRetry } from "./retry-route-plan.js";
 import { hasPotentiallyMutatingAttempt } from "./tool-stats.js";
 import { RETRYABLE_OUTCOMES, type RunOutcome, type RunResult } from "./types.js";
-import type { DispatchFailoverCandidate, DispatchFailoverMode } from "./validation.js";
+import type { DispatchFailoverMode } from "./validation.js";
 import { createWriteRootPark } from "./write-root-requests.js";
 
 export function createRetryMachine(rt: DispatchRuntime) {
@@ -136,7 +136,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		const maxRetries =
 			unmetObligation !== undefined ? Math.min(configuredRetries, OBLIGATION_RETRY_LIMIT) : configuredRetries;
 		const baseDecision = decideRetry(failureClass, memberRetryAttempt(run), maxRetries);
-		let plannedRoutes: DispatchFailoverCandidate[] = [];
+		let plannedRoutes: PlannedRetryRoute[] = [];
 		/** An obligation retry may move past a refused route to the next other model. */
 		let otherModelFallThrough = false;
 		const retrySamples = rt.core.routeObserver.snapshot().samplesFor;
