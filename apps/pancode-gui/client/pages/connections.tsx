@@ -20,9 +20,9 @@ import {
 	groupRouteRows,
 	initialRouteDraft,
 	type RouteEditDraft,
+	resolveRouteDraftSubmit,
 	routeClearPayload,
-	routeDraftChanged,
-	routeSetPayload,
+	routeDraftsEqual,
 	routeUseSetPayload,
 } from "./routing-model.js";
 import { ConfigurationTabs } from "./settings.js";
@@ -40,7 +40,11 @@ const CONNECTION_ACTION_ROUTES = {
 export function ConnectionsPage({ client, view }: { client: Client; view: "connections" | "routing" }) {
 	const queries = useQueryClient();
 	const [routingView, setRoutingView] = useState("routes");
-	const [editingRoute, setEditingRoute] = useState<RouteEditDraft | null>(null);
+	const [editingRoute, setEditingRoute] = useState<{
+		draft: RouteEditDraft;
+		opening: RouteEditDraft;
+		conflictLatest: RouteEditDraft | null;
+	} | null>(null);
 	const [expandedWhy, setExpandedWhy] = useState<string | null>(null);
 	const routingBar = useRevealCurrent<HTMLElement>(routingView);
 	const selection = useWorkspaceSelection(client),
@@ -312,8 +316,15 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 										</h2>
 										<dl className="settings-list">
 											{section.rows.map((row) => {
-												const isEditing = editingRoute?.role === row.role;
+												const isEditing = editingRoute?.draft.role === row.role;
 												const isWhyOpen = expandedWhy === row.role;
+												const latestDraft = isEditing ? initialRouteDraft(row, Boolean(id)) : null;
+												const conflictActive =
+													isEditing &&
+													editingRoute !== null &&
+													editingRoute.conflictLatest !== null &&
+													latestDraft !== null &&
+													!routeDraftsEqual(editingRoute.opening, latestDraft);
 												return (
 													<div key={row.role}>
 														<dt>
@@ -332,18 +343,51 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																	className="routing-edit-form"
 																	onSubmit={(event) => {
 																		event.preventDefault();
-																		if (routeDraftChanged(editingRoute, row, Boolean(id)))
-																			saveRoute.mutate(routeSetPayload(editingRoute));
-																		else setEditingRoute(null);
+																		const decision = resolveRouteDraftSubmit(
+																			editingRoute.draft,
+																			editingRoute.opening,
+																			row,
+																			Boolean(id),
+																			editingRoute.conflictLatest,
+																		);
+																		if (decision.kind === "close") setEditingRoute(null);
+																		else if (decision.kind === "conflict")
+																			setEditingRoute({ ...editingRoute, conflictLatest: decision.latest });
+																		else saveRoute.mutate(decision.payload);
 																	}}
 																>
+																	{conflictActive && latestDraft && (
+																		<div className="settings-refresh" role="alert">
+																			<span>
+																				This route changed while you were editing it. Reload the latest values, or save again to
+																				overwrite it.
+																			</span>
+																			<button
+																				type="button"
+																				onClick={() =>
+																					setEditingRoute({
+																						draft: latestDraft,
+																						opening: latestDraft,
+																						conflictLatest: null,
+																					})
+																				}
+																			>
+																				Reload latest
+																			</button>
+																		</div>
+																	)}
 																	<label>
 																		Target(s){" "}
 																		<input
 																			type="text"
-																			value={editingRoute.targetsText}
+																			value={editingRoute.draft.targetsText}
 																			placeholder="connection/model[:thinking], main, or off"
-																			onChange={(event) => setEditingRoute({ ...editingRoute, targetsText: event.target.value })}
+																			onChange={(event) =>
+																				setEditingRoute({
+																					...editingRoute,
+																					draft: { ...editingRoute.draft, targetsText: event.target.value },
+																				})
+																			}
 																		/>
 																	</label>
 																	{row.group === "agents" && (
@@ -351,20 +395,28 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																			Hosts{" "}
 																			<input
 																				type="text"
-																				value={editingRoute.hostsText}
+																				value={editingRoute.draft.hostsText}
 																				placeholder="optional comma-separated host ids"
-																				onChange={(event) => setEditingRoute({ ...editingRoute, hostsText: event.target.value })}
+																				onChange={(event) =>
+																					setEditingRoute({
+																						...editingRoute,
+																						draft: { ...editingRoute.draft, hostsText: event.target.value },
+																					})
+																				}
 																			/>
 																		</label>
 																	)}
 																	<label>
 																		Scope{" "}
 																		<select
-																			value={editingRoute.scope}
+																			value={editingRoute.draft.scope}
 																			onChange={(event) =>
 																				setEditingRoute({
 																					...editingRoute,
-																					scope: event.target.value as EditableRouteScope,
+																					draft: {
+																						...editingRoute.draft,
+																						scope: event.target.value as EditableRouteScope,
+																					},
 																				})
 																			}
 																		>
@@ -374,12 +426,12 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																	</label>
 																	<div className="action-row">
 																		<button type="submit" disabled={saveRoute.isPending}>
-																			{saveRoute.isPending ? "Saving…" : "Save"}
+																			{saveRoute.isPending ? "Saving…" : conflictActive ? "Save anyway" : "Save"}
 																		</button>
 																		<button
 																			type="button"
 																			disabled={saveRoute.isPending}
-																			onClick={() => saveRoute.mutate(routeClearPayload(row.role, editingRoute.scope))}
+																			onClick={() => saveRoute.mutate(routeClearPayload(row.role, editingRoute.draft.scope))}
 																		>
 																			Clear
 																		</button>
@@ -395,7 +447,14 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																<button
 																	type="button"
 																	disabled={saveRoute.isPending}
-																	onClick={() => setEditingRoute(isEditing ? null : initialRouteDraft(row, Boolean(id)))}
+																	onClick={() => {
+																		if (isEditing) {
+																			setEditingRoute(null);
+																		} else {
+																			const opening = initialRouteDraft(row, Boolean(id));
+																			setEditingRoute({ draft: opening, opening, conflictLatest: null });
+																		}
+																	}}
 																>
 																	{isEditing ? "Close" : "Edit"}
 																</button>
