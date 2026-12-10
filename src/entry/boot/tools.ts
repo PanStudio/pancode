@@ -26,13 +26,14 @@ import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js
 import { bundledPackBehindNotice } from "../../domains/hub/index.js";
 import {
 	canonicalMemoryRepositoryIdentity,
-	loadMemoryRecordsSync,
 	type MemoryRuntime,
 	seedTaskMemoryFromNewestHandoff,
 	type TaskMemoryHandoffSnapshot,
 	taskMemoryHandoffSeedOffer,
 } from "../../domains/memory/index.js";
 import { createMemoryPromptReader } from "../../domains/memory/prompt-cache.js";
+import { createTurnMemorySnapshot } from "../../domains/memory/state-file.js";
+import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
 import type { TaskMemoryBank } from "../../domains/memory/task-bank.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
 import { pluginSnapshotFor } from "../../domains/plugins/index.js";
@@ -208,8 +209,10 @@ export function registerBootTools(input: BootToolsInput) {
 	} = input;
 	const { cells } = input;
 	let lastMemoryPromptRuntimeId: string | undefined;
+	const turnMemorySnapshot = createTurnMemorySnapshot();
 	const memoryReader = createMemoryPromptReader({
 		getDataDir: pancodeDataDir,
+		readStore: (dataDir) => turnMemorySnapshot.read(dataDir),
 		onSelection: (selection) => memoryOwner.recordPromptSelection(selection),
 		relevanceGate: { demoted: () => memoryOwner.delivery.demoted() },
 		delivery: memoryOwner.delivery,
@@ -325,7 +328,7 @@ export function registerBootTools(input: BootToolsInput) {
 			enabled: memoryEnabledNow,
 			onRecall: (ids) => memoryOwner.recordRecall(ids),
 			bank: () => taskMemoryBank.snapshot(),
-			records: () => loadMemoryRecordsSync(pancodeDataDir()),
+			records: () => readMemoryStoreSnapshot(pancodeDataDir()).records,
 			eligibility: () => {
 				// The session header keeps the connection the session was created with;
 				// routing changed in the TUI or over ACP only appends ledger entries.
@@ -524,6 +527,7 @@ export function registerBootTools(input: BootToolsInput) {
 		seedCurrentTaskMemoryFromHandoff,
 		terminalHost,
 		toolBootstrap,
+		turnMemorySnapshot,
 		visionSidecar,
 		toolState: {
 			get lastMemoryPromptRuntimeId() {

@@ -913,6 +913,7 @@ async function runBootRuntime(
 		memoryOwner: domains.memoryOwner,
 		memoryReader: tools.memoryReader,
 		memoryRouteAvailable: memory.memoryRouteAvailable,
+		turnMemorySnapshot: tools.turnMemorySnapshot,
 		middleware,
 		middlewareToolChoice: autonomy.middlewareToolChoice,
 		operatorReturned: autonomy.operatorReturned,

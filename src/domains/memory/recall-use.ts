@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { withStateFileLock } from "../../core/state-file-lock.js";
+import { resolve } from "node:path";
 import { ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareHookRegistration } from "../middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../middleware/types.js";
@@ -14,9 +11,20 @@ import {
 	receiptVouches,
 	successfulShellReceipt,
 } from "./command-evidence.js";
+import {
+	enqueueRecallUse,
+	foldRecallUseRecords,
+	memoryDeliveryLedgerPath,
+	type RecallUseEntry,
+	type RecallUseTurn,
+	readMemoryDeliveryLedger,
+} from "./delivery-ledger.js";
 import { lessonCommands, lessonSubject, repositoryRelativePath } from "./lesson-evidence.js";
-import { loadMemoryRecordsSync } from "./store.js";
+import { memoryRecordsById } from "./state-file.js";
+import { readMemoryStoreSnapshot } from "./store.js";
 import type { MemoryRecord } from "./types.js";
+
+export type { RecallUseEntry };
 
 /**
  * Recall versus use. A memory record the host carried into a turn (the
@@ -35,21 +43,8 @@ import type { MemoryRecord } from "./types.js";
  */
 
 export const MEMORY_DEMOTE_AFTER_UNUSED = 5;
-/** Ids kept; the store holds at most 500 records, so this only bounds a store churned through over time. */
-const RECALL_USE_MAX_ENTRIES = 1_000;
-const RECALL_USE_LOCK_TIMEOUT_MS = 500;
 /** Bounded evidence per turn; a huge tool argument says no more about use than its head. */
 const EVIDENCE_MAX_CHARS = 64_000;
-
-export interface RecallUseEntry {
-	recalled: number;
-	used: number;
-	consecutiveUnused: number;
-	lastRecalledAt: string;
-	lastUsedAt?: string;
-	/** Recalled turns that read or changed a file the record names without using it. */
-	exposed?: number;
-}
 
 export interface RecallUseLedger {
 	version: 1;
@@ -67,10 +62,6 @@ interface TurnUseEvidence {
 	readonly segments: ReadonlyArray<CommandSegment>;
 	/** Repository-relative paths the turn read or changed. */
 	readonly touched: ReadonlySet<string>;
-}
-
-function recallUseLedgerPath(stateDir: string): string {
-	return join(stateDir, "memory", "recall-use-v1.json");
 }
 
 /**
@@ -93,49 +84,9 @@ function detectMemoryUse(
 	return claims.length === 0 ? "unscored" : null;
 }
 
-/**
- * One turn: every recalled id, those used, those exposed, and those the turn could not score. Exposed and unscored
- * ids leave the unused run as it was.
- */
-interface RecallUseTurn {
-	recalled: ReadonlyArray<string>;
-	used: ReadonlyArray<string>;
-	exposed?: ReadonlyArray<string>;
-	unscored?: ReadonlyArray<string>;
-	at: string;
-}
-
 /** Folds one turn into the ledger; returns a new ledger and leaves the input untouched. */
 export function foldRecallUse(ledger: RecallUseLedger, turn: RecallUseTurn): RecallUseLedger {
-	const records: Record<string, RecallUseEntry> = { ...ledger.records };
-	const used = new Set(turn.used);
-	const exposed = new Set(turn.exposed ?? []);
-	const unscored = new Set(turn.unscored ?? []);
-	for (const id of new Set(turn.recalled)) {
-		const prior = records[id];
-		const hit = used.has(id);
-		const seen = (prior?.exposed ?? 0) + (!hit && exposed.has(id) ? 1 : 0);
-		const unused = prior?.consecutiveUnused ?? 0;
-		records[id] = {
-			recalled: (prior?.recalled ?? 0) + 1,
-			used: (prior?.used ?? 0) + (hit ? 1 : 0),
-			// Exposed and unscored turns are no verdict, so only a scored turn without use extends the unused run.
-			consecutiveUnused: hit ? 0 : unscored.has(id) || exposed.has(id) ? unused : unused + 1,
-			lastRecalledAt: turn.at,
-			...(hit ? { lastUsedAt: turn.at } : prior?.lastUsedAt !== undefined ? { lastUsedAt: prior.lastUsedAt } : {}),
-			...(seen > 0 ? { exposed: seen } : {}),
-		};
-	}
-	const ids = Object.keys(records);
-	if (ids.length > RECALL_USE_MAX_ENTRIES) {
-		ids
-			.sort((a, b) => (records[a]?.lastRecalledAt ?? "").localeCompare(records[b]?.lastRecalledAt ?? ""))
-			.slice(0, ids.length - RECALL_USE_MAX_ENTRIES)
-			.forEach((id) => {
-				delete records[id];
-			});
-	}
-	return { version: 1, records };
+	return { version: 1, records: foldRecallUseRecords(ledger.records, turn) };
 }
 
 export function demotedMemoryIds(ledger: RecallUseLedger): Set<string> {
@@ -149,64 +100,22 @@ export function demotedMemoryIds(ledger: RecallUseLedger): Set<string> {
 let demotedRead: { path: string; stamp: string; ids: ReadonlySet<string> } | null = null;
 
 /**
- * The demoted ids on disk, the one source the `# Memory` section and every reminder read. Tool boundaries ask for it
- * on every call, so the ledger is parsed again only when its file changes.
+ * The demoted ids on disk (plus any unflushed in-process turns), shared with the unsettled-session
+ * ledger through one stat-cached file read. Tool boundaries ask for it on every call, so the set is
+ * rebuilt only when the unified ledger's file stamp or pending turn queue changes.
  */
 export function readDemotedMemoryIds(stateDir: string): ReadonlySet<string> {
-	const path = recallUseLedgerPath(stateDir);
-	let stamp = "missing";
-	try {
-		const info = statSync(path);
-		stamp = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
-	} catch {
-		/* A missing ledger demotes nothing; the stamp still keys the empty read. */
+	const path = resolve(memoryDeliveryLedgerPath(stateDir));
+	const { stamp, value } = readMemoryDeliveryLedger(stateDir);
+	if (demotedRead?.path !== path || demotedRead.stamp !== stamp) {
+		demotedRead = { path, stamp, ids: demotedMemoryIds({ version: 1, records: value.recallUse }) };
 	}
-	if (demotedRead?.path !== path || demotedRead.stamp !== stamp)
-		demotedRead = { path, stamp, ids: demotedMemoryIds(readRecallUseLedger(stateDir)) };
 	return demotedRead.ids;
 }
 
-function isEntry(value: unknown): value is RecallUseEntry {
-	if (typeof value !== "object" || value === null) return false;
-	const entry = value as Record<string, unknown>;
-	return (
-		Number.isInteger(entry.recalled) &&
-		Number.isInteger(entry.used) &&
-		Number.isInteger(entry.consecutiveUnused) &&
-		typeof entry.lastRecalledAt === "string" &&
-		(entry.lastUsedAt === undefined || typeof entry.lastUsedAt === "string") &&
-		(entry.exposed === undefined || Number.isInteger(entry.exposed))
-	);
-}
-
-/** The ledger on disk; a missing or unreadable file reads as empty, since the counts are advisory. */
+/** The recall-use view of the unified ledger; missing or unreadable files read as empty. */
 export function readRecallUseLedger(stateDir: string): RecallUseLedger {
-	const path = recallUseLedgerPath(stateDir);
-	if (!existsSync(path)) return { version: 1, records: {} };
-	try {
-		const parsed = JSON.parse(readFileSync(path, "utf8")) as { version?: unknown; records?: unknown };
-		if (parsed.version !== 1 || typeof parsed.records !== "object" || parsed.records === null)
-			return { version: 1, records: {} };
-		return {
-			version: 1,
-			records: Object.fromEntries(Object.entries(parsed.records).filter(([, entry]) => isEntry(entry))),
-		};
-	} catch {
-		return { version: 1, records: {} };
-	}
-}
-
-async function recordRecallUse(stateDir: string, turn: RecallUseTurn): Promise<void> {
-	if (turn.recalled.length === 0) return;
-	const path = recallUseLedgerPath(stateDir);
-	await withStateFileLock(
-		path,
-		() => {
-			const next = foldRecallUse(readRecallUseLedger(stateDir), turn);
-			safeResourceWrite(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-		},
-		{ timeoutMs: RECALL_USE_LOCK_TIMEOUT_MS, note: "memory recall-use" },
-	);
+	return { version: 1, records: readMemoryDeliveryLedger(stateDir).value.recallUse };
 }
 
 const MEMORY_RECALL_USE_REGISTRATION_ID = "observer.memory-recall-use";
@@ -232,10 +141,11 @@ const PATH_TOOLS: ReadonlySet<string> = new Set([ToolNames.Read, ToolNames.Write
 /**
  * Observes a turn (the arguments of every tool it called, the shell tool's own
  * success receipts, the files it read or changed, and its final text) and
- * records recall versus use at `turn_end`, in the awaited phase so the write is
- * never detached. It never emits an effect. Recalled ids carry no position in
- * the turn, so a command that succeeded earlier in the turn than a mid-turn
- * reminder counts as after it.
+ * scores recall versus use at `turn_end` against the stat-cached store snapshot.
+ * The ledger write is detached off the critical path and drained at shutdown.
+ * It never emits an effect. Recalled ids carry no position in the turn, so a
+ * command that succeeded earlier in the turn than a mid-turn reminder counts
+ * as after it.
  */
 export function createMemoryRecallUseRegistration(deps: MemoryRecallUseDeps): MiddlewareHookRegistration {
 	let text: string[] = [];
@@ -301,7 +211,7 @@ export function createMemoryRecallUseRegistration(deps: MemoryRecallUseDeps): Mi
 			const stop = input.metadata?.stopReason;
 			if (recalled.length === 0 || !deps.enabled() || stop === "aborted" || stop === "error") return NO_EFFECTS;
 			try {
-				const records = new Map(loadMemoryRecordsSync(deps.dataDir()).map((record) => [record.id, record]));
+				const records = memoryRecordsById(readMemoryStoreSnapshot(deps.dataDir()).records);
 				const checkout = root();
 				const signals = new Map(
 					recalled.map((id) => {
@@ -314,7 +224,7 @@ export function createMemoryRecallUseRegistration(deps: MemoryRecallUseDeps): Mi
 				const used = having("cited", "command");
 				const exposed = having("exposed");
 				deps.onTurn?.({ recalled, used, exposed });
-				await recordRecallUse(deps.stateDir(), {
+				enqueueRecallUse(deps.stateDir(), {
 					recalled,
 					used,
 					exposed,

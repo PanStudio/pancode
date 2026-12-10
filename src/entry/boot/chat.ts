@@ -33,7 +33,7 @@ import type { MemoryGuardian } from "../../domains/memory/guardian.js";
 import { type MemoryRuntime, memoryRecordStanding, renderTaskMemoryHandoffSource } from "../../domains/memory/index.js";
 import type { MemoryInterventionRegistration } from "../../domains/memory/intervention/types.js";
 import type { MemoryPromptReader } from "../../domains/memory/prompt-cache.js";
-import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
+import { memoryRecordsById, type TurnMemorySnapshot } from "../../domains/memory/state-file.js";
 import type { TaskMemoryBank } from "../../domains/memory/task-bank.js";
 import type { MiddlewareContract } from "../../domains/middleware/contract.js";
 import type { CompletionFact } from "../../domains/middleware/index.js";
@@ -131,6 +131,7 @@ interface BootChatInput {
 	memoryOwner: MemoryRuntime;
 	memoryReader: MemoryPromptReader;
 	memoryRouteAvailable: () => boolean;
+	turnMemorySnapshot: TurnMemorySnapshot;
 	middleware: MiddlewareContract;
 	middlewareToolChoice: MiddlewareToolChoiceControl;
 	operatorReturned: () => void;
@@ -322,12 +323,13 @@ export function startBootChat(input: BootChatInput) {
 		beforeTurnRecorded,
 		getMemorySection: (request) => {
 			cells.lastMemoryPromptRuntimeId = request.runtimeId;
+			input.turnMemorySnapshot.beginTurn(request.turnId);
 			return memoryReader(request);
 		},
 		operatorMemory: memoryOwner.operatorStatements,
 		getMemoryRecordStatuses: (ids) => {
 			try {
-				const records = new Map(readMemoryStoreSnapshot(pancodeDataDir()).records.map((record) => [record.id, record]));
+				const records = memoryRecordsById(input.turnMemorySnapshot.read(pancodeDataDir()).records);
 				return new Map(ids.map((id) => [id, memoryRecordStanding(records.get(id))] as const));
 			} catch {
 				// An unreadable store cannot establish a withdrawal (#423).
