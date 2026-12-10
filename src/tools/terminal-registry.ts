@@ -99,8 +99,8 @@ export interface TerminalSnapshot {
 export class TerminalRegistry {
 	private readonly surfaces = new Map<string, PantermSurface>();
 	private readonly foreignNames = new Map<string, string>();
-	/** Exact surface ids this process opened, mapped to the kind it launched them as. */
-	private readonly opened = new Map<string, TerminalKind>();
+	/** Exact surface ids this process opened, mapped to the kind it launched them as and the folder it launched them in. */
+	private readonly opened = new Map<string, { readonly kind: TerminalKind; readonly cwd: string }>();
 	private nextForeign = 1;
 
 	/** Replace the cached surfaces with a full `list` answer. */
@@ -110,9 +110,9 @@ export class TerminalRegistry {
 		for (const id of this.opened.keys()) if (!this.surfaces.has(id)) this.opened.delete(id);
 	}
 
-	/** Record ids this process opened and their launch kind, so tags read back never relax policy on their own. */
-	markOpened(kind: TerminalKind, ...ids: string[]): void {
-		for (const id of ids) this.opened.set(id, kind);
+	/** Record ids this process opened, their launch kind and folder, so tags read back never relax policy on their own. */
+	markOpened(kind: TerminalKind, cwd: string, ...ids: string[]): void {
+		for (const id of ids) this.opened.set(id, { kind, cwd });
 	}
 
 	forget(id: string): void {
@@ -159,7 +159,7 @@ export class TerminalRegistry {
 		const verifiedNames = new Set<string>();
 		for (const surface of all) {
 			const tag = parseTerminalTag(surface.tag);
-			if (tag !== null && tag.session === sessionId && this.opened.get(surface.id) === tag.kind)
+			if (tag !== null && tag.session === sessionId && this.opened.get(surface.id)?.kind === tag.kind)
 				verifiedNames.add(tag.name.toLowerCase());
 		}
 		const panesOf = (tabId: string) => all.filter((surface) => surface.kind === "pane" && surface.tabId === tabId);
@@ -168,7 +168,7 @@ export class TerminalRegistry {
 			if (tag === null || tag.session !== sessionId) return null;
 			const lower = tag.name.toLowerCase();
 			if (used.has(lower)) return null;
-			if (verifiedNames.has(lower) && this.opened.get(surface.id) !== tag.kind) return null;
+			if (verifiedNames.has(lower) && this.opened.get(surface.id)?.kind !== tag.kind) return null;
 			return tag;
 		};
 		const entry = (
@@ -198,11 +198,12 @@ export class TerminalRegistry {
 				launch: fields.owned?.kind ?? null,
 				openedHere:
 					fields.owned !== null &&
-					this.opened.get(surface.id) === fields.owned.kind &&
-					(fields.pane === null || this.opened.get(fields.pane.id) === fields.owned.kind),
+					this.opened.get(surface.id)?.kind === fields.owned.kind &&
+					(fields.pane === null || this.opened.get(fields.pane.id)?.kind === fields.owned.kind),
 				ownerSession: tag !== null && tag.session !== sessionId ? tag.session : null,
 				title: surface.title,
-				cwd: fields.pane?.cwd || surface.cwd,
+				// Windows PanTerm starts a WSL PanCode through `wsl.exe --cd`, so it reports no folder; this process knows it.
+				cwd: fields.pane?.cwd || surface.cwd || this.opened.get(fields.pane?.id ?? surface.id)?.cwd || "",
 				focused: surface.focused,
 				...(exited !== undefined ? { exited } : {}),
 			};

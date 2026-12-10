@@ -349,7 +349,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (plan.where === "tab") {
 			const opened = await client.open({ ...launch, title: program.title });
 			if (!opened.ok) return opened;
-			registry.markOpened(plan.kind, opened.tabId, opened.paneId);
+			registry.markOpened(plan.kind, plan.cwd, opened.tabId, opened.paneId);
 			openedId = opened.tabId;
 		} else {
 			const split = await client.split({
@@ -359,7 +359,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}),
 			});
 			if (!split.ok) return split;
-			registry.markOpened(plan.kind, split.paneId);
+			registry.markOpened(plan.kind, plan.cwd, split.paneId);
 			openedId = split.paneId;
 		}
 		// PanTerm selects what it opens; the operator's keyboard stays with this PanCode, as worker lane tabs do.
