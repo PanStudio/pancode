@@ -76,7 +76,7 @@ PanTerm fetches and embeds six TTF files at build time (all archives and extract
 - **JetBrainsMono Nerd Font Mono** (JetBrains Mono 2.304 patched with Nerd Fonts 3.4.0: `Regular`, `Bold`, `Italic`, `BoldItalic`, 4 static `ttfautohint` faces) — Primary embedded monospace family with contextual programming ligatures (`calt`, `liga`), all 10,410 Nerd Fonts 3.4.0 Mono icons (including `nf-fa-brain` U+EE9C), and native `∀` (U+2200). Licensed under SIL OFL 1.1 (`brand/fonts/LICENSE-JetBrainsMono.txt`, hash-verified against the downloaded archive's `OFL.txt`) plus the MIT Nerd Fonts patch licence (`brand/fonts/LICENSE-NerdFonts.txt`) and third-party glyph-set component notices (`brand/fonts/NOTICE-NerdFonts-Components.txt`), all shipped alongside every artifact.
 - **DejaVu Fonts 2.37** (`DejaVuSansMono.ttf`, `DejaVuSans.ttf`) — Bitstream Vera / Arev / DejaVu public-domain licence (`brand/fonts/LICENSE-DejaVu.txt`, shipped alongside every artifact). Covers the remaining PanCode Unicode symbols absent from JetBrains Mono (17 arrows/geometric/star symbols plus `⟳` U+27F3 and Braille fallback when `use-drawable-chars` is off).
 
-See `brand/fonts/README.md` for the per-file breakdown. `scripts/check-glyphs.py` enforces zero missing code points across PanCode's source-derived repertoire on every build (122/122 code points).
+See `brand/fonts/README.md` for the per-file breakdown. `scripts/check-glyphs.py` enforces zero missing code points across PanCode's source-derived repertoire on every build (130/130 code points).
 
 ## Building
 
@@ -115,7 +115,7 @@ apps/panterm/build.sh \
 
 ### macOS (Apple Silicon and Intel x64 via GitHub macOS runners)
 
-`apps/panterm/macos/build.sh` builds `panterm-<version>-darwin-arm64.tar.gz` (`MACOSX_DEPLOYMENT_TARGET=11.0`) and `panterm-<version>-darwin-x64.tar.gz` (`MACOSX_DEPLOYMENT_TARGET=10.15`) on a macOS host from the same `upstream.lock` pin, embedded fonts, and patch queue, packing each `PanTerm.app` deterministically with `apps/panterm/macos/pack-app.py`. The bundled `PanTerm.app` is ad-hoc signed (`codesign --force --deep --sign -`), not Apple Developer ID signed or notarized: PanCode's installer (`scripts/install.sh`) downloads the release archive with `curl`, so macOS does not attach a `com.apple.quarantine` extended attribute and `PanTerm.app` opens directly, whereas a copy downloaded manually through a web browser carries `com.apple.quarantine` and requires `xattr -dr com.apple.quarantine ~/Applications/PanTerm.app` before first launch.
+`apps/panterm/macos/build.sh` builds `panterm-<version>-darwin-arm64.tar.gz` (`MACOSX_DEPLOYMENT_TARGET=11.0`) and `panterm-<version>-darwin-x64.tar.gz` (`MACOSX_DEPLOYMENT_TARGET=10.15`) on a macOS host from the same `upstream.lock` pin, embedded fonts, and patch queue, packing each `PanTerm.app` deterministically with `apps/panterm/macos/pack-app.py`. The bundled `PanTerm.app` is ad-hoc signed (`codesign --force --deep --sign -`), not Apple Developer ID signed or notarized: PanCode's installer (`scripts/install.sh`) downloads the release archive with `curl`, so macOS does not attach a `com.apple.quarantine` extended attribute and `PanTerm.app` opens directly under `<data>/tools/panterm/<version>/bundle.noindex/PanTerm.app`, whereas a copy downloaded manually through a web browser carries `com.apple.quarantine` and requires `xattr -dr com.apple.quarantine /path/to/PanTerm.app` before first launch.
 
 ### Unsupported targets (in `build.sh`)
 
