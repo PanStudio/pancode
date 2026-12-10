@@ -25,10 +25,34 @@ interface MemorySessionProjection {
 	};
 }
 
+function observationProjection() {
+	let previous: { entries: readonly SessionEntry[]; units: ReturnType<typeof observationSourceUnits> } | null = null;
+	return (entries: readonly SessionEntry[]) => {
+		const last = previous?.units.at(-1);
+		let units: ReturnType<typeof observationSourceUnits>;
+		if (
+			previous &&
+			entries.length >= previous.entries.length &&
+			previous.entries.every((entry, i) => entry === entries[i])
+		) {
+			// A later result can close the final pending call. Only that unit needs its old entries again.
+			const start =
+				last && !last.complete
+					? previous.entries.findIndex((entry) => entry.turnId === last.refs[0])
+					: previous.entries.length;
+			const prefix = last && !last.complete ? previous.units.slice(0, -1) : previous.units;
+			units = prefix.concat(observationSourceUnits(entries.slice(start)));
+		} else units = observationSourceUnits(entries);
+		previous = { entries, units };
+		return units;
+	};
+}
+
 export function createMemorySessionProjection(
 	getSession: () => SessionContract | undefined,
 ): () => MemorySessionProjection | null {
 	let memoryProjection: MemorySessionProjection | null = null;
+	let projectUnits = observationProjection();
 	return () => {
 		const session = getSession();
 		const meta = session?.current();
@@ -42,19 +66,26 @@ export function createMemorySessionProjection(
 			memoryProjection.pinned !== pinned
 		) {
 			const active = entriesBeforeMemoryOff(filterEntriesToActivePath(entries, session.leafId(meta.id) ?? undefined));
-			const checkpointIndex = active.reduce(
-				(last, entry, index) => (entry.kind === "compactionSummary" ? index : last),
-				-1,
-			);
+			if (memoryProjection?.sessionId !== meta.id || memoryProjection.pinned !== pinned)
+				projectUnits = observationProjection();
+			let observation: MemorySessionProjection["observation"] | undefined;
+			let lesson: MemorySessionProjection["lesson"] | undefined;
 			memoryProjection = {
 				sessionId: meta.id,
 				pinned,
 				entries,
 				active,
-				lesson: completedLessonSource(active, meta.cwd),
-				observation: {
-					checkpoint: observationCheckpoint(active),
-					units: observationSourceUnits(active.slice(checkpointIndex + 1)),
+				get lesson() {
+					if (lesson === undefined) lesson = completedLessonSource(active, meta.cwd);
+					return lesson;
+				},
+				get observation() {
+					if (!observation) {
+						const checkpoint = observationCheckpoint(active);
+						const start = checkpoint ? active.findIndex((entry) => entry.turnId === checkpoint.id) + 1 : 0;
+						observation = { checkpoint, units: projectUnits(active.slice(start)) };
+					}
+					return observation;
 				},
 			};
 		}

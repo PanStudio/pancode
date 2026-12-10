@@ -912,8 +912,6 @@ describe("telemetry token sources", () => {
 						: r,
 				);
 			const producers: Array<[AgentRole, SurfaceId]> = [
-				["memory", "memory.observe"],
-				["memory", "memory.reflect"],
 				["memory", "memory.bank"],
 				["memory", "memory.correct"],
 				["memory", "memory.lesson"],
@@ -972,19 +970,19 @@ describe("telemetry token sources", () => {
 			ok(report);
 			const [turn] = report.turns;
 			const row = turn?.rows.find((r) => r.source === "role:memory/memory.bank");
-			strictEqual(`${row?.label}:${row?.total}`, "memory calls (memory.bank):102");
+			strictEqual(`${row?.label}:${row?.total}`, "memory calls (memory.bank):100");
 			ok(
 				turn?.rows.some((r) => r.source === "role:safety-judge/judge") &&
 					turn?.rows.some((r) => r.source === "role:helper"),
 			);
 			ok(!turn?.rows.some((r) => r.source === "role:memory"));
 			const mem = turn?.roles.find((r) => r.role === "memory");
-			strictEqual(`${mem?.calls}/${mem?.unmeasuredCalls}`, "8/1");
+			strictEqual(`${mem?.calls}/${mem?.unmeasuredCalls}`, "6/1");
 			strictEqual(
 				(turn?.rows.filter((r) => r.source.startsWith("role:memory/")) ?? []).reduce((s, r) => s + r.total, 0),
 				mem?.input.total,
 			);
-			ok(renderTokenSources(report, true).includes("memory calls (memory.observe)"));
+			ok(renderTokenSources(report, true).includes("memory calls (memory.bank)"));
 
 			const admit = (role: "safety-judge" | "system-one") =>
 				makeSideAdmit(sid, role, { id: "judge-target", runtime: "fixture" }, "token-sources-repo");

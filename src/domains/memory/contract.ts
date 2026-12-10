@@ -2,60 +2,25 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { MemoryGuardianState } from "../../core/telemetry/session-vocabulary.js";
-import type { MemoryCommitScope, MemoryContentStamp } from "./commit-state.js";
+import type { MemoryCommitScope } from "./commit-state.js";
 import type { RetentionStatus } from "./completion-retention.js";
 import type { TaskMemorySnapshot } from "./task-bank.js";
-import type { TaskMemoryPolicyDecision, TaskMemoryRoute, TaskMemoryStepUsage } from "./task-memory-policy.js";
+import type { TaskMemoryPolicyDecision } from "./task-memory-policy.js";
 import type { TaskMemoryActivityEvent } from "./task-memory-status.js";
 
-/** Complete host-selected causal unit. Text excludes private reasoning and unseen attachments. */
+/** A closed tool exchange can be observed. Other units retain their ledger position for verbatim serialization. */
 export interface ObservationSourceUnit {
 	readonly refs: readonly string[];
-	readonly parts?: readonly { ref: string; toolCallId: string }[];
 	readonly digest: string;
-	readonly text: string;
-	readonly exact: readonly { ref: string; text: string }[];
 	readonly toolCallIds: readonly string[];
 	readonly successfulResultRefs: readonly string[];
-	/** Refs of the operator's own messages; only these ground a constraint or decision. Absent when there are none. */
-	readonly operatorRefs?: readonly string[];
+	readonly messages: readonly { role: string; material: Record<string, unknown> }[];
 	readonly complete: boolean;
-	/** Estimated tokens of the unit's ordinary compaction representation; an observation must beat it. */
-	readonly ordinaryTokens?: number;
 }
 
 export interface ObservationSource extends MemoryCommitScope {
 	readonly checkpoint: { readonly id: string; readonly digest: string } | null;
 	readonly units: readonly ObservationSourceUnit[];
-}
-
-export interface ObservationNote {
-	readonly id: string;
-	readonly category: "constraint" | "decision" | "outcome" | "unresolved" | "context";
-	readonly status: "assertion" | "proposal" | "attempt" | "verified" | "unknown";
-	readonly text: string;
-	readonly refs: readonly string[];
-	readonly supersedes?: readonly string[];
-}
-
-export interface SessionObservation {
-	readonly version: 1;
-	readonly id: string;
-	readonly scope: MemoryCommitScope;
-	readonly authority: MemoryContentStamp;
-	readonly checkpoint: ObservationSource["checkpoint"];
-	readonly revision: string;
-	readonly priorObservationRevision: string | null;
-	readonly coverage: readonly ObservationSourceUnit[];
-	readonly sourceDigest: string;
-	readonly sourceTokens: number;
-	readonly notes: readonly ObservationNote[];
-	readonly rendered: string;
-	readonly digest: string;
-	readonly createdAt: string;
-	readonly route: TaskMemoryRoute | null;
-	readonly usage: TaskMemoryStepUsage | null;
-	readonly inputs: readonly { id: string; digest: string }[];
 }
 
 /** Small ledger metadata. Meaning never depends on preparation sidecars. */
@@ -105,16 +70,10 @@ export interface ObservationStatus {
 	readonly consumed: number;
 	readonly sourceTokens: number;
 	readonly noteTokens: number;
-	readonly sourceTargetTokens: number;
-	readonly journalTargetTokens: number;
-	readonly budgetBasis: "main" | "memory" | "unknown";
 	readonly reflection: "idle" | "preparing";
 	readonly lastCommit: string | null;
 	readonly lastReceipt: string | null;
 	readonly lastReason: string | null;
-	readonly route: TaskMemoryRoute | null;
-	readonly usage: TaskMemoryStepUsage | null;
-	readonly durationMs: number | null;
 }
 
 /** Last prepared memory selection. Submission is recorded only when the actual request carries its exact section. */

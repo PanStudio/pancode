@@ -205,12 +205,31 @@ export function createFoldOffers(
 		const build = (text: string) => buildWith(text, serialized.previous);
 		const raw = build(ordinary);
 		if (fold.memoryOffer !== null || input.offerMemory === undefined) return raw;
-		const offer = input.offerMemory(rawSlice, ordinary, (refs) =>
-			serializeConversation(
-				slice.filter((entry) => refs.includes(entry.turnId)),
-				serialized.options,
-			),
-		);
+		let positions: Map<string, number> | undefined;
+		let lastAssistant = -1;
+		const offer = input.offerMemory(rawSlice, ordinary, (refs) => {
+			if (!positions) {
+				positions = new Map();
+				for (const [i, entry] of slice.entries()) {
+					positions.set(entry.turnId, i);
+					if (entry.kind === "message" && entry.role === "assistant") lastAssistant = i;
+				}
+			}
+			const part: SessionEntry[] = [];
+			let last = -1;
+			for (const ref of refs) {
+				const i = positions.get(ref);
+				const entry = i === undefined ? undefined : slice[i];
+				if (entry && i !== undefined) {
+					part.push(entry);
+					last = i;
+				}
+			}
+			return serializeConversation(part, {
+				...serialized.options,
+				assistantFollows: serialized.options.assistantFollows === true || last < lastAssistant,
+			});
+		});
 		if (offer) issuedOffers.push(offer);
 		const declined = (reason: string, facts: Record<string, unknown> = {}) => {
 			if (offer) tellOffer(offer, { kind: "declined", reason });
@@ -239,7 +258,7 @@ export function createFoldOffers(
 		fold.commitMemoryOffer = () => {
 			offer.onUse?.(use);
 			if (observationTracing())
-				traceObservation("offer-used", {
+				traceObservation("offer-chosen", {
 					receipt: offer.receipt,
 					...use,
 					retainedBoundary: firstKept?.turnId ?? null,
