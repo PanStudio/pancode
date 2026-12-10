@@ -428,7 +428,7 @@ export function prepareBackgroundMemoryModel(
 	const status = providers.list().find((entry) => entry.connection.id === connectionId);
 	if (status) {
 		if (!status.available) throw markColdRouteFailure(new Error(status.reason || "configured connection unavailable"));
-		if (status.health.status === "down")
+		if (status.health?.status === "down")
 			throw markColdRouteFailure(new Error(status.health.lastError || "endpoint unreachable"));
 		if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
 			throw markColdRouteFailure(new Error(`unknown model: ${wireModelId}`));

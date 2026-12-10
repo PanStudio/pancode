@@ -16,6 +16,7 @@
  */
 import { isColdRouteFailure, markColdRouteFailure } from "../../core/call-failure.js";
 import {
+	mainRoute,
 	type RouteSettingsView,
 	type RouteUnusable,
 	routeOf,
@@ -24,6 +25,7 @@ import {
 import {
 	explainRoute,
 	formatRouteTarget,
+	MAIN_ROLE,
 	type RoleSpec,
 	type RoleVerb,
 	type RouteResolution,
@@ -180,7 +182,7 @@ export function sideRouteUnusable(
 					? `connection ${target.connection} is unavailable: ${status.reason}`
 					: `connection ${target.connection} is unavailable`;
 			}
-			if (status.health.status === "down") {
+			if (status.health?.status === "down") {
 				return status.health.lastError
 					? `connection ${target.connection} is down: ${status.health.lastError}`
 					: `connection ${target.connection} is down`;
@@ -203,7 +205,8 @@ export function sideRouteUnusable(
 			}
 			const catalogModel =
 				runtime !== null && wireModel !== null ? getCatalogModelForRuntime(runtime.id, wireModel) : undefined;
-			const probed = status !== undefined && status.health.lastCheckAt !== null;
+			const probed =
+				status !== undefined && status.health?.lastCheckAt !== null && status.health?.lastCheckAt !== undefined;
 			const explicitVision =
 				connection.capabilities?.vision === true ||
 				probeCaps?.vision === true ||
@@ -236,7 +239,27 @@ export function resolveSideRoute(
 	options: { announce?: boolean; bus?: Pick<TelemetryHub, "emit"> | null } = {},
 ): SideRouteResolution {
 	const spec = sideRoleSpec(role);
-	const resolution = routeOf(settings, spec, sideRouteUnusable(providers, settings));
+	const unusable = sideRouteUnusable(providers, settings);
+	let resolution = routeOf(settings, spec, unusable);
+	// A waited-on role (`fallsBackToMain`: judge, compaction) falls back to `main` when no secondary target is routed
+	// (single-model setups or layers with no defaults), unless explicitly turned `off`.
+	if (spec.fallsBackToMain && resolution.status === "unrouted") {
+		const main = mainRoute(settings, unusable);
+		if (main !== null && unusable(main, spec) === null) {
+			const mainStep = routeOf(settings, MAIN_ROLE, unusable).steps.find((step) => step.skipped === null);
+			const origin = {
+				scope: mainStep?.scope ?? "default",
+				key: mainStep?.key ?? "main",
+				...(mainStep?.set !== undefined ? { set: mainStep.set } : {}),
+			};
+			resolution = {
+				...resolution,
+				status: "routed",
+				targets: [main],
+				steps: [...resolution.steps, { ...origin, target: "main", skipped: null, implicit: true }],
+			};
+		}
+	}
 	const explanation = explainRoute(resolution);
 	const acceptedSteps = resolution.steps.filter((step) => step.skipped === null);
 	const targets: ResolvedSideTarget[] = resolution.targets.map((rawTarget, index) => {

@@ -179,7 +179,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		if (status) {
 			if (!status.available)
 				throw markColdRouteFailure(new Error(status.reason || `connection '${connectionId}' is unavailable`));
-			if (status.health.status === "down")
+			if (status.health?.status === "down")
 				throw markColdRouteFailure(new Error(status.health.lastError || `connection '${connectionId}' is down`));
 			if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
 				throw markColdRouteFailure(new Error(`unknown model: ${wireModelId}`));
