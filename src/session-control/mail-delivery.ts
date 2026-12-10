@@ -14,6 +14,12 @@
  * a receipt when the session closes.
  *
  * A task carried by a turn or run that ends without the model reporting it is settled from how that turn ended.
+ *
+ * A held task's deadline stops the work on it. A task still waiting in the queue is withdrawn unrun, and a mail turn
+ * still being prepared is stopped through its own signal; one a run carries is stopped through the loop's cancel, the
+ * path Esc takes, so the running tool call dies with the turn. Once that run settles the model gets the deadline
+ * notice as mail. A headless run takes the same cancel and, never starting a turn of its own, keeps only the cancel's
+ * reason in its transcript. Detached worker batches outlive a turn cancel; the timeout receipt names them.
  */
 import { randomUUID } from "node:crypto";
 import { type MailDelivery, type MailHost, openMailHost } from "../domains/agentives/index.js";
@@ -34,9 +40,9 @@ interface MailDeliveryDeps {
 	/** Late-bound: the loop's API exists once composition returns. */
 	api(): ChatLoop;
 	isStreaming(): boolean;
-	/** False when the run could not take it (it ended in the same instant). */
-	queueFollowUp(text: string, origin: string): boolean;
-	steer(text: string, origin: string): boolean;
+	/** The queue entry's id, or null when the run could not take it (it ended in the same instant). */
+	queueFollowUp(text: string, origin: string): string | null;
+	steer(text: string, origin: string): string | null;
 	headless: boolean;
 	emitNotice(text: string): void;
 }
@@ -58,15 +64,62 @@ function runFailureNote(event: Extract<ChatLoopEvent, { type: "agent_end" }>): s
 	return null;
 }
 
+/** This session's detached worker batches, which a turn cancel does not stop. */
+async function detachedBatchesOf(sessionId: string): Promise<string[]> {
+	try {
+		const { listDetachedBatches } = await import("../domains/dispatch/detached-batches.js");
+		return listDetachedBatches()
+			.filter((batch) => batch.sessionId === sessionId)
+			.map((batch) => batch.id);
+	} catch {
+		// The receipt then names no batch; the cancel itself already happened.
+		return [];
+	}
+}
+
 export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	let sessionId: string | null = null;
 	let host: MailHost | null = null;
 	let disposed = false;
 	let pending: MailDelivery[] = [];
-	/** Tasks handed to the running run through a queue; settled when that run ends. */
-	const inRun = new Set<string>();
+	/** Tasks handed to the running run through a queue, by task, with their queue entry; settled when that run ends. */
+	const inRun = new Map<string, string>();
+	/** Tasks the machine turn in flight carries, and that turn's own stop. */
+	const inTurn = new Set<string>();
+	let turnStop: AbortController | null = null;
+	/** Deadline notices for the model, held until the run their deadline cancelled has settled. */
+	let afterCancel: MailDelivery[] = [];
 	let turnInFlight = false;
 	let unsubscribe: (() => void) | null = null;
+
+	const interruptTask = async (task: string, notice: string): Promise<string> => {
+		const api = deps.api();
+		const entry = inRun.get(task);
+		if (entry !== undefined && api.queueEntries().some((queued) => queued.id === entry)) {
+			if (api.removeQueuedEntry(entry, "cancelled") !== null) {
+				inRun.delete(task);
+				return "it was still queued on the assignee and was withdrawn before it ran";
+			}
+		}
+		if (inTurn.has(task) && !deps.isStreaming() && turnStop !== null) {
+			turnStop.abort(new Error("its mail task reached its deadline"));
+			return "the assignee stopped the turn it was starting for it";
+		}
+		if ((entry === undefined && !inTurn.has(task)) || !deps.isStreaming())
+			return "no turn on the assignee was working on it";
+		const taskId = task.slice(task.indexOf("\n") + 1);
+		api.cancel({
+			reason: `Task ${taskId} reached its deadline; PanCode stopped the turn working on it.`,
+			source: "job_clock",
+			auditReason: "agent mail task deadline passed",
+		});
+		afterCancel.push({ id: randomUUID(), text: notice, origin: "PanCode mail host", urgent: false });
+		const owner = sessionId;
+		const detached = owner === null ? [] : await detachedBatchesOf(owner);
+		return detached.length === 0
+			? "the assignee cancelled the turn working on it"
+			: `the assignee cancelled the turn working on it; its detached worker batches ${detached.join(", ")} keep running, since a turn cancel does not reach them`;
+	};
 
 	const onEvent = (event: ChatLoopEvent): void => {
 		if (event.type === "agent_start") {
@@ -80,8 +133,10 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			if (disposed || deps.isStreaming()) return;
 			const outcome = failure === null ? "done" : "failed";
 			const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
-			for (const task of inRun) host?.settled(task, outcome, note);
+			for (const task of inRun.keys()) host?.settled(task, outcome, note);
 			inRun.clear();
+			pending.push(...afterCancel);
+			afterCancel = [];
 			pump();
 		});
 	};
@@ -100,7 +155,9 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			const closing = host;
 			host = null;
 			pending = [];
+			afterCancel = [];
 			inRun.clear();
+			inTurn.clear();
 			sessionId = current;
 			void closing?.close();
 			if (current !== null) {
@@ -109,6 +166,10 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				openMailHost({
 					sessionId: current,
 					fresh,
+					interruptTask: (task, notice) =>
+						sessionId === current && !disposed
+							? interruptTask(task, notice)
+							: Promise.resolve("the assignee session was switched away"),
 					deliver: (delivery) => {
 						if (sessionId !== current || disposed) return;
 						pending.push(delivery);
@@ -137,20 +198,18 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (pending.length === 0) return;
 		if (deps.isStreaming()) {
 			pending = pending.filter((delivery) => {
-				const taken = delivery.urgent
+				const entry = delivery.urgent
 					? deps.steer(delivery.text, delivery.origin)
 					: deps.queueFollowUp(delivery.text, delivery.origin);
-				if (taken && delivery.task !== undefined) {
+				if (entry !== null && delivery.task !== undefined) {
 					current.claimed(delivery.task);
-					inRun.add(delivery.task);
+					inRun.set(delivery.task, entry);
 				}
-				return !taken;
+				return entry === null;
 			});
 			return;
 		}
-		// A notice about running work has nothing to say once the work stopped.
-		pending = pending.filter((delivery) => delivery.whileRunning !== true);
-		if (deps.headless || turnInFlight || pending.length === 0) return;
+		if (deps.headless || turnInFlight) return;
 		const api = deps.api();
 		if (api.submitMachineTurn === undefined || api.machineTurnAvailable?.() !== true) return;
 		const batch = pending;
@@ -159,6 +218,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		const origin = batch.length === 1 ? (batch[0] as MailDelivery).origin : `${batch.length} agent mails`;
 		const owner = current.sessionId;
 		const controller = new AbortController();
+		turnStop = controller;
 		turnInFlight = true;
 		void api
 			.submitMachineTurn({
@@ -170,7 +230,10 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				signal: controller.signal,
 				isAdmissionCurrent: () => !disposed && host === current && deps.sessionId() === owner,
 				onStarting: () => {
-					for (const task of tasks) current.claimed(task);
+					for (const task of tasks) {
+						current.claimed(task);
+						inTurn.add(task);
+					}
 					return true;
 				},
 			})
@@ -192,6 +255,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				},
 			)
 			.finally(() => {
+				for (const task of tasks) inTurn.delete(task);
+				if (turnStop === controller) turnStop = null;
 				turnInFlight = false;
 				setImmediate(pump);
 			});

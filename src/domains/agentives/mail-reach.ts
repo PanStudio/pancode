@@ -95,3 +95,39 @@ export function reachRefusal(
 			return `${to} is not in ${from}'s creation tree (neither its ancestor nor its descendant); it is visible, not reachable, until the operator adopts it into a team`;
 	}
 }
+
+/**
+ * The tree's reading order, for every reader that lays it out (the agents tool, the rail): each node right after its
+ * creator, at one more depth, siblings and roots in input order. A node whose creator is not in the list is a root; a
+ * cycle, which only a damaged record makes, is broken at the first node met.
+ */
+export function treeOrder<T>(
+	nodes: readonly T[],
+	key: (node: T) => string,
+	parentKey: (node: T) => string | undefined,
+): Array<{ node: T; depth: number }> {
+	const keys = new Set(nodes.map(key));
+	const children = new Map<string, T[]>();
+	const roots: T[] = [];
+	for (const node of nodes) {
+		const parent = parentKey(node);
+		if (parent === undefined || parent === key(node) || !keys.has(parent)) {
+			roots.push(node);
+			continue;
+		}
+		const siblings = children.get(parent) ?? [];
+		siblings.push(node);
+		children.set(parent, siblings);
+	}
+	const ordered: Array<{ node: T; depth: number }> = [];
+	const seen = new Set<string>();
+	const walk = (node: T, depth: number): void => {
+		if (seen.has(key(node))) return;
+		seen.add(key(node));
+		ordered.push({ node, depth });
+		for (const child of children.get(key(node)) ?? []) walk(child, depth + 1);
+	};
+	for (const root of roots) walk(root, 0);
+	for (const node of nodes) walk(node, 0);
+	return ordered;
+}

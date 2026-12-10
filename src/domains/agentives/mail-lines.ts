@@ -11,13 +11,14 @@
  *   task     a state a task this session holds took on this host (gate, claim, report, deadline)
  *   launch   a launch this session staged for a child it was about to start
  *   child    a session that claimed one of those launches: this session created it
- *   creator  the session that created this one, from the launch this session claimed at boot
+ *   creator  the session that created this one and its lineage, from the launch this session claimed at boot
  */
 import { Type } from "typebox";
 import {
 	ENVELOPE_MAX_BYTES,
 	type Envelope,
 	type LaunchRecord,
+	LINEAGE_MAX,
 	parseEnvelope,
 	type SessionAddress,
 	TASK_TERMINAL_STATES,
@@ -77,7 +78,12 @@ export const MailRecordSchema = Type.Union([
 		Strict,
 	),
 	Type.Object(
-		{ kind: Type.Literal("creator"), by: Type.String({ pattern: SESSION }), token: Type.String({ pattern: TOKEN }) },
+		{
+			kind: Type.Literal("creator"),
+			by: Type.String({ pattern: SESSION }),
+			token: Type.String({ pattern: TOKEN }),
+			lineage: Type.Optional(Type.Array(Type.String({ pattern: SESSION }), { maxItems: LINEAGE_MAX })),
+		},
 		Strict,
 	),
 ]);
@@ -89,7 +95,7 @@ export type MailRecord =
 	| { kind: "task"; assigner: SessionAddress; taskId: string; state: MailTaskState; note?: string }
 	| { kind: "launch"; token: string; first?: NonNullable<LaunchRecord["first"]> }
 	| { kind: "child"; child: SessionAddress; token: string }
-	| { kind: "creator"; by: SessionAddress; token: string };
+	| { kind: "creator"; by: SessionAddress; token: string; lineage?: SessionAddress[] };
 
 /** One mail line as stored: its own sequence `n`, the writer's epoch, and the chain link. */
 export interface MailLine {
@@ -230,6 +236,8 @@ export interface AssignedTask {
 /** What a session's mail lines add up to; rebuilt on every open, so a resumed session keeps its graph and tasks. */
 export interface MailState {
 	creator: SessionAddress | null;
+	/** The creator's own ancestors, nearest first, from the launch this session claimed. */
+	lineage: SessionAddress[];
 	children: Map<SessionAddress, string>;
 	/** Launches staged and not yet claimed, by token, with the first mail each carries. */
 	launches: Map<string, NonNullable<LaunchRecord["first"]> | null>;
@@ -237,6 +245,8 @@ export interface MailState {
 	inDecisions: Map<string, string | null>;
 	/** Admitted envelopes by id, for replies. */
 	received: Map<string, Envelope>;
+	/** Envelopes this session sent, by id, to whom: what a reply from further down the tree may answer. */
+	sentTo: Map<string, SessionAddress>;
 	held: Map<string, HeldTask>;
 	assigned: Map<string, AssignedTask>;
 	/** Tasks of another assigner this session was told reached a terminal state, `assigner\ntaskId` to the state. */
@@ -250,10 +260,12 @@ export function taskKey(assigner: SessionAddress, taskId: string): string {
 function emptyMailState(): MailState {
 	return {
 		creator: null,
+		lineage: [],
 		children: new Map(),
 		launches: new Map(),
 		inDecisions: new Map(),
 		received: new Map(),
+		sentTo: new Map(),
 		held: new Map(),
 		assigned: new Map(),
 		settledElsewhere: new Map(),
@@ -273,9 +285,13 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 			return;
 		case "creator":
 			// A session's creator is recorded once at boot and never overwritten by a later claim.
-			if (state.creator === null) state.creator = rec.by;
+			if (state.creator === null) {
+				state.creator = rec.by;
+				state.lineage = [...(rec.lineage ?? [])];
+			}
 			return;
 		case "out": {
+			state.sentTo.set(rec.env.id, rec.env.to);
 			if (rec.env.kind === "task.assign")
 				state.assigned.set(rec.env.body.taskId, {
 					taskId: rec.env.body.taskId,

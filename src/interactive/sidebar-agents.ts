@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The rail's agents section: its listing and its verbs. The listing is this session's mail host's (`list()` of the
- * agent comms ops: its creator, the sessions it created, every other live session on this machine) and a message goes
- * through the same ops the `agents` tool uses; a worker is messaged as a steer, as the tool does. Nothing is read
+ * agent comms ops: the creation tree around this session, then every other live session on this machine) and a
+ * message goes through the same ops the `agents` tool uses; a worker is messaged as a steer, as the tool does. Nothing is read
  * until the expanded rail first asks; then the listing is re-read once per heartbeat interval while the rail stays
  * expanded, and the rail repaints only when it changed. Those beats also carry other processes' thread states to the
  * goal rows. Tab verbs go through {@link AgentTabs}, the terminal host's seam; without one they are off.
@@ -187,6 +187,8 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 
 	const run = async (action: Extract<SidebarMenuAction, { kind: "agent" }>): Promise<SidebarGoalActionResult> => {
 		if (disposed) return { status: "cancelled" };
+		// This session's own row: its tab is the one showing the rail.
+		if (action.address === `session:${deps.sessionId()}`) return { status: "done" };
 		const isWorker = action.address.startsWith(WORKER);
 		const listing = isWorker ? undefined : sessionListing(action.address);
 		// A label can be a whole first message; the prompt and the notice name the agent in a few words.
@@ -195,14 +197,17 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 			if (!isWorker) {
 				// Fail closed on missing or foreign entries; the mail host enforces the same boundary on send.
 				if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
+				if (listing.relation === "ancestor")
+					return { status: "blocked", reason: `${name} is above this session's creator: it takes only receipts.` };
 				if (!listing.reachable || listing.relation === "foreign")
 					return { status: "blocked", reason: `${name} is another operator session: see only.` };
 			}
 			return message(action.address, name);
 		}
 		if (action.op === "close" && !isWorker) {
-			if (listing?.relation !== "child")
-				return { status: "blocked", reason: "Only a session this one created closes from here." };
+			// The reach rule: an ancestor closes any session below it, at any depth.
+			if (listing?.relation !== "child" && listing?.relation !== "descendant")
+				return { status: "blocked", reason: "Only a session below this one in its creation tree closes from here." };
 			if (listing.state === "ended") return { status: "blocked", reason: `${name} has already ended.` };
 		}
 		if (deps.tabs === null) return { status: "unavailable", reason: TABS_OFF_REASON };

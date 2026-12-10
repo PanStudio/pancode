@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /**
- * PanTerm's Threads/Fleet/Agents side rail (Sidebar C).
+ * PanTerm's Threads/Agents side rail (Sidebar C).
  *
- * Renders the operator's threads, their member sessions, Fleet runs and the agents this session reaches (then every
- * other session on the machine, dimmed) beside the transcript from the navigation snapshot alone; rendering never
- * opens a store. Each thread or run is two rows: a still one-cell mark and the bold
- * title, then a quiet subtitle. Starts collapsed unless the caller says otherwise, and expand/collapse works through
+ * Renders the operator's threads, their member sessions and one agents tree (this session's creation tree with each
+ * worker run under the session that dispatched it, then every other session on the machine, dimmed) beside the
+ * transcript from the navigation snapshot alone; rendering never opens a store. Each thread or agent is two rows: a
+ * still one-cell mark and the bold title, then a quiet subtitle. Starts collapsed unless the caller says otherwise, and expand/collapse works through
  * the `»` and `«` controls and the `pancode.sidebar.toggle` keyboard action. Focused (keys spec row F), Up and Down
  * walk the same targets a click reaches, Enter runs the click's action and Esc backs out one layer. A right press on
  * a row opens its menu as a popup inside the rail; the pointer and the keyboard share one selection band.
@@ -30,13 +30,14 @@ import type { SidebarActionResult, SidebarNavController } from "./sidebar-nav.js
 import {
 	goalMark,
 	goalSubtitle,
+	type SidebarAgentItem,
 	type SidebarGoalItem,
 	type SidebarMenuAction,
 	type SidebarMenuItem,
 	type SidebarNavSnapshot,
-	type SidebarRunItem,
 } from "./sidebar-nav-model.js";
 import { clipPlain, railBand, railPopup } from "./sidebar-popup.js";
+import type { RailMark } from "./theme/glyphs.js";
 import { GLYPH, padAnsi, pancodeTheme, RAIL_GLYPH, RAIL_MARKS } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
@@ -56,6 +57,8 @@ export const MIN_SIDEBAR_RAIL_TERMINAL_WIDTH = 30;
 const FOOTER_ROWS = 4;
 /** Below this many rows the expanded rail drops its footer. */
 const MIN_FOOTER_HEIGHT = 10;
+/** The agents tree indents two columns a level up to this depth, so a deep row keeps room for its title. */
+const MAX_AGENT_INDENT = 3;
 
 /**
  * Whether this session draws the Projects/Fleet side rail: the fullscreen transcript in PanTerm. Plain terminals,
@@ -176,6 +179,16 @@ type RailHitTarget =
 
 /** A hit target before the row it lands on is known. */
 type RowHit = { [K in RailHitTarget["kind"]]: Omit<Extract<RailHitTarget, { kind: K }>, "y"> }[RailHitTarget["kind"]];
+
+/** This session's own mark in the agents tree, from this process's turn as the current thread's is. */
+function turnMark(turn: TurnState): RailMark {
+	return turn === "waiting" ? "needs" : turn === "live" ? "live" : "idle";
+}
+
+/** A worker row keeps the run's popup identity, so the popup a right press opened survives the merge of the two lists. */
+function agentTarget(agent: SidebarAgentItem): SidebarRailMenuTarget {
+	return agent.runId !== undefined ? { kind: "run", id: agent.runId } : { kind: "agent", id: agent.address };
+}
 
 function sameMenuTarget(a: SidebarRailMenuTarget | null, b: SidebarRailMenuTarget): boolean {
 	if (a === null || a.kind !== b.kind) return false;
@@ -391,7 +404,7 @@ function renderFoldersRail(
 	return { lines: lines.slice(0, frame.height), hits };
 }
 
-/** The THREADS view: threads, the fleet, then the agents, the rail menu's popup when open, and the footer. */
+/** The THREADS view: threads, then the agents tree, the rail menu's popup when open, and the footer. */
 function renderExpandedRail(
 	frame: RailFrame & { readonly loading: boolean; readonly withFolders: boolean; readonly turn: TurnState },
 ): { lines: string[]; hits: RailHitTarget[] } {
@@ -408,13 +421,11 @@ function renderExpandedRail(
 	const footerStart = frame.height - (hasFooter ? FOOTER_ROWS : 0);
 	const railRows = railMenuRows(frame);
 	const bodyLimit = Math.max(headerRows, footerStart - railRows);
-	const runs = snapshot?.runs ?? [];
 	const agents = snapshot?.agents ?? [];
-	// The fleet and the agents each keep room for their heading and a few rows however many threads there are.
-	const share = Math.floor((bodyLimit - headerRows) / (runs.length > 0 && agents.length > 0 ? 3 : 2));
-	const reserve = (count: number): number => (count > 0 ? Math.min(2 + count * 2, Math.max(4, share)) : 0);
-	const fleetLimit = bodyLimit - reserve(agents.length);
-	const goalLimit = Math.min(bodyLimit, Math.max(headerRows + 2, fleetLimit - reserve(runs.length)));
+	// The agents keep room for their heading and a few rows however many threads there are.
+	const share = Math.floor((bodyLimit - headerRows) / 2);
+	const reserve = agents.length > 0 ? Math.min(2 + agents.length * 2, Math.max(4, share)) : 0;
+	const goalLimit = Math.min(bodyLimit, Math.max(headerRows + 2, bodyLimit - reserve));
 	const push = (limit: number, content: string, banded: boolean, ...rowHits: readonly RowHit[]): boolean => {
 		if (lines.length >= limit) return false;
 		for (const hit of rowHits) hits.push({ ...hit, y: lines.length });
@@ -423,11 +434,24 @@ function renderExpandedRail(
 	};
 	const on = (action: SidebarMenuAction): boolean => openMenu === null && band === JSON.stringify(action);
 	const whole = { startX: 0, endX: innerWidth } as const;
-	/** A thread or run: its mark and bold title, then its quiet subtitle, one band and one set of targets. */
-	const pair = (limit: number, mark: string, title: string, subtitle: string, banded: boolean, ...rowHits: RowHit[]) => {
+	/** A thread or agent: its mark and bold title, then its quiet subtitle, one band and one set of targets. */
+	const pair = (
+		limit: number,
+		mark: string,
+		title: string,
+		subtitle: string,
+		banded: boolean,
+		indent: string,
+		...rowHits: RowHit[]
+	) => {
 		if (lines.length + 2 > limit) return false;
-		push(limit, `${mark} ${title}`, banded, ...rowHits);
-		push(limit, `  ${theme.fg("annotation", clipPlain(subtitle, textWidth))}`, banded, ...rowHits);
+		push(limit, `${indent}${mark} ${title}`, banded, ...rowHits);
+		push(
+			limit,
+			`${indent}  ${theme.fg("annotation", clipPlain(subtitle, textWidth - indent.length))}`,
+			banded,
+			...rowHits,
+		);
 		return true;
 	};
 
@@ -450,6 +474,7 @@ function renderExpandedRail(
 			title,
 			goalSubtitle(goal, mark),
 			on(goal.primaryAction),
+			"",
 			{ kind: "action", ...whole, action: goal.primaryAction },
 			{ kind: "row-context", ...whole, target },
 		);
@@ -501,55 +526,41 @@ function renderExpandedRail(
 		const count = live > 0 ? `${theme.fg(waiting ? "warning" : "annotation", String(live))} ` : "";
 		push(limit, withRight(theme.style("sectionHeading", word, { bold: true }), count, innerWidth), false);
 	};
-	/** A fleet or agent row pair, then its popup while open; false once it no longer fits. */
-	const itemRows = (
-		limit: number,
-		target: SidebarRailMenuTarget,
-		mark: string,
-		title: string,
-		item: Pick<SidebarRunItem, "subtitle" | "primaryAction" | "menu">,
-	): boolean => {
-		const action = item.primaryAction;
+	/** An agent's row pair, indented under its creator, then its popup while open; false once it no longer fits. */
+	const agentRows = (agent: SidebarAgentItem): boolean => {
+		const indent = "  ".repeat(Math.min(agent.depth, MAX_AGENT_INDENT));
+		const width = Math.max(1, textWidth - indent.length);
+		const markKey = agent.self === true ? turnMark(frame.turn) : agent.mark;
+		const { glyph, tone } = RAIL_MARKS[markKey];
+		const label = clipPlain(agent.label, width);
+		const title = agent.reachable
+			? theme.style(markKey === "settled" ? "secondaryDescription" : "body", label, { bold: true })
+			: theme.fg("annotation", label);
+		const mark = theme.fg(agent.reachable ? tone : "annotation", glyph);
+		const target = agentTarget(agent);
+		const action = agent.primaryAction;
+		const context: RowHit[] = agent.menu.length > 0 ? [{ kind: "row-context", ...whole, target }] : [];
 		const placed = pair(
-			limit,
+			bodyLimit,
 			mark,
 			title,
-			item.subtitle,
+			agent.subtitle,
 			on(action),
+			indent,
 			{ kind: "action", ...whole, action },
-			{ kind: "row-context", ...whole, target },
+			...context,
 		);
 		if (placed && sameMenuTarget(openMenu, target))
-			renderPopupRows(item.menu, innerWidth, border, band, headerRows, bodyLimit, lines, hits);
+			renderPopupRows(agent.menu, innerWidth, border, band, headerRows, bodyLimit, lines, hits);
 		return placed;
 	};
 
-	// Fleet: worker runs only, never process tabs; the count is the live runs.
-	if (runs.length > 0 && lines.length + 4 <= fleetLimit) {
-		const waiting = snapshot?.needsInputCount ?? 0;
-		heading(fleetLimit, "fleet", waiting + (snapshot?.runningCount ?? 0), waiting > 0);
-		for (const run of runs) {
-			const { glyph, tone } = RAIL_MARKS[run.mark];
-			const labelTone = run.needsInput ? "warning" : run.live ? "body" : "secondaryDescription";
-			const title = theme.style(labelTone, clipPlain(run.label, textWidth), { bold: true });
-			if (!itemRows(fleetLimit, { kind: "run", id: run.runId }, theme.fg(tone, glyph), title, run)) break;
-		}
-	}
-
-	// Agents: the creator, the sessions this one created and its live workers, then every other session dimmed.
+	// Agents: one tree; the count is the live and waiting agents of this session's own, never itself or a stranger.
 	if (agents.length > 0 && lines.length + 4 <= bodyLimit) {
-		const owned = agents.filter((agent) => agent.reachable);
-		const waiting = owned.filter((agent) => agent.mark === "needs").length;
-		heading(bodyLimit, "agents", waiting + owned.filter((agent) => agent.mark === "live").length, waiting > 0);
-		for (const agent of agents) {
-			const { glyph, tone } = RAIL_MARKS[agent.mark];
-			const label = clipPlain(agent.label, textWidth);
-			const title = agent.reachable
-				? theme.style(agent.mark === "settled" ? "secondaryDescription" : "body", label, { bold: true })
-				: theme.fg("annotation", label);
-			const mark = theme.fg(agent.reachable ? tone : "annotation", glyph);
-			if (!itemRows(bodyLimit, { kind: "agent", id: agent.address }, mark, title, agent)) break;
-		}
+		const counted = agents.filter((agent) => agent.reachable && agent.self !== true);
+		const waiting = counted.filter((agent) => agent.mark === "needs").length;
+		heading(bodyLimit, "agents", waiting + counted.filter((agent) => agent.mark === "live").length, waiting > 0);
+		for (const agent of agents) if (!agentRows(agent)) break;
 	}
 
 	while (lines.length < bodyLimit) lines.push(frameRow("", innerWidth, border));
@@ -740,7 +751,7 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 /** Whether the row a popup belongs to is still in `snap`. */
 function menuTargetPresent(snap: SidebarNavSnapshot, target: SidebarRailMenuTarget): boolean {
 	if (target.kind === "rail") return true;
-	if (target.kind === "run") return snap.runs.some((run) => run.runId === target.id);
+	if (target.kind === "run") return snap.agents.some((agent) => agent.runId === target.id);
 	if (target.kind === "agent") return snap.agents.some((agent) => agent.address === target.id);
 	return snap.goals.some((goal) =>
 		target.kind === "goal" ? goal.row.id === target.id : goal.members.some((member) => member.sessionId === target.id),

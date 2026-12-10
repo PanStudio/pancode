@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Shared layout-independent Sidebar C controller: reads goal, fleet and Settings
+ * Shared layout-independent Sidebar C controller: reads goal, agent and Settings
  * state on demand and executes goal, run-inspection and Settings actions
  * without deciding persistent rail vs drawer layout or host pointer menus.
  */
@@ -102,11 +102,10 @@ export interface SidebarNavControllerDeps {
 	/** The agents section and its verbs; absent where the rail has none. */
 	agents?: Pick<AgentNav, "read" | "run">;
 	requestRender?: () => void;
-	runLimit?: number;
 }
 
 export interface SidebarNavController {
-	/** Read a fresh goals/Fleet/Settings snapshot on demand (zero work at startup). */
+	/** Read a fresh goals/agents/Settings snapshot on demand (zero work at startup). */
 	readSnapshot(refreshHistory?: boolean): Promise<SidebarNavSnapshot>;
 	/** Select and inspect exact `runId` in PanCode's Fleet Runs view, failing closed if exact selection is unavailable. */
 	inspectRun(runId: string): SidebarInspectRunResult;
@@ -255,7 +254,6 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 			runSelectionAvailable: deps.selectRun !== undefined,
 			rows: deps.getRows(),
 			...(needsInputRunIds !== undefined ? { needsInputRunIds } : {}),
-			...(deps.runLimit !== undefined ? { runLimit: deps.runLimit } : {}),
 		});
 	};
 

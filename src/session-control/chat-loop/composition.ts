@@ -140,8 +140,8 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		},
 		api: () => loop.api,
 		isStreaming: () => state.streaming,
-		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin }) !== null,
-		steer: (text, origin) => queues.steer(text, undefined, { origin }) !== null,
+		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin })?.id ?? null,
+		steer: (text, origin) => queues.steer(text, undefined, { origin })?.id ?? null,
 		headless: deps.headless === true,
 		emitNotice: (text) => emitNotice(text, "warning"),
 	});
