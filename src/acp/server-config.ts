@@ -373,35 +373,37 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			});
 		}
 		const entry = request.entry;
-		const validTargetStr = (v: unknown): v is string =>
-			typeof v === "string" && v.trim().length > 0 && utf8Bytes(v) <= 512;
-		const validEntry = (v: unknown): v is AcpRouteEntryValue => {
-			if (v === null) return true;
-			if (validTargetStr(v)) return true;
-			if (Array.isArray(v)) return v.length > 0 && v.length <= 16 && v.every(validTargetStr);
-			if (isRecord(v)) {
-				for (const k of Object.keys(v)) {
-					if (k !== "to" && k !== "host" && k !== "order") return false;
+		const validTargetList = (v: unknown, field: string): boolean => {
+			if (typeof v === "string") {
+				requireBoundedClientString(v.trim(), field, 512);
+				return true;
+			}
+			if (Array.isArray(v) && v.length > 0 && v.length <= 16) {
+				for (const item of v) {
+					if (typeof item !== "string") return false;
+					requireBoundedClientString(item.trim(), field, 512);
 				}
-				const toOk =
-					v.to === undefined ||
-					validTargetStr(v.to) ||
-					(Array.isArray(v.to) && v.to.length > 0 && v.to.length <= 16 && v.to.every(validTargetStr));
-				const hostOk =
-					v.host === undefined ||
-					validTargetStr(v.host) ||
-					(Array.isArray(v.host) && v.host.length > 0 && v.host.length <= 16 && v.host.every(validTargetStr));
-				const orderOk = v.order === undefined || v.order === "listed" || v.order === "measured";
-				return toOk && hostOk && orderOk;
+				return true;
 			}
 			return false;
 		};
-		if (!validEntry(entry)) {
+		let entryOk = false;
+		if (entry === null || validTargetList(entry, "entry")) {
+			entryOk = true;
+		} else if (isRecord(entry)) {
+			const keysOk = Object.keys(entry).every((k) => k === "to" || k === "host" || k === "order");
+			entryOk =
+				keysOk &&
+				(entry.to === undefined || validTargetList(entry.to, "entry.to")) &&
+				(entry.host === undefined || validTargetList(entry.host, "entry.host")) &&
+				(entry.order === undefined || entry.order === "listed" || entry.order === "measured");
+		}
+		if (!entryOk) {
 			throw new AcpRequestError(-32602, "invalid route entry", { code: "invalid_params" });
 		}
 		try {
 			const updated = options.routes.set(
-				{ role, entry, scope: targetScope as AcpRouteScope },
+				{ role, entry: entry as AcpRouteEntryValue, scope: targetScope as AcpRouteScope },
 				scope.handshake.clientSurface,
 			);
 			const session = scope.boundSessionId === null ? undefined : scope.sessions.get(scope.boundSessionId);

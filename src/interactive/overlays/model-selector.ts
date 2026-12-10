@@ -3,6 +3,7 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { mainRoute } from "../../core/route-layers.js";
+import type { RouteTarget } from "../../core/routes.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { ProvidersContract, RuntimeResolutionDiagnostic } from "../../domains/providers/index.js";
 import { AGENT_ROLE_TOOLS_REQUIRED_REASON, supportsAgentRoleTools } from "../../domains/providers/index.js";
@@ -57,7 +58,7 @@ export interface OpenModelOverlayDeps {
 	/** Custom overlay title (defaults to "Models"). */
 	title?: string;
 	/** Active target to highlight instead of `main` (for non-main roles opened from `/routes`). */
-	activeTarget?: { readonly connection: string; readonly model: string | null } | null;
+	activeTarget?: RouteTarget | null;
 	/** Require tool-calling support (default true; false for non-tool side roles). */
 	requireTools?: boolean;
 	/** Include non-orchestrator runtimes (for agents and specialized side roles). */

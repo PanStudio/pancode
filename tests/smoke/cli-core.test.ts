@@ -153,7 +153,7 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 			const accepted = await runCli(["connections", "use", "blade-gateway", "--model", prefixedModel], options);
 			strictEqual(accepted.code, 0, accepted.stderr);
 			const expected = structuredClone(initial);
-			expected.connections[0].defaultModel = prefixedModel;
+			if (expected.connections[0]) expected.connections[0].defaultModel = prefixedModel;
 			deepStrictEqual(parseYaml(readFileSync(path, "utf8")), expected);
 			match(accepted.stdout, /pancode routes set/);
 		} finally {

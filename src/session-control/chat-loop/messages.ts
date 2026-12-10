@@ -71,7 +71,7 @@ export function notConfiguredNotice(chat: { connection?: string | null; model?: 
 	}
 	return [
 		"[PanCode] No model connection is configured; run `pancode configure` to choose one.",
-		"Without a terminal: pancode configure --id <id> --runtime <runtime> --url <url> --model <model> --set-orchestrator",
+		"Without a terminal: pancode configure --id <id> --runtime <runtime> --url <url> --model <model> && pancode routes set main <id>/<model>",
 		`(routes.main lives in ${settingsPath()})`,
 	].join("\n");
 }

@@ -10,6 +10,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import { formatCount } from "../../core/format-time.js";
 import { listRecentModels } from "../../core/recent-models.js";
 import { mainRoute } from "../../core/route-layers.js";
+import type { RouteTarget } from "../../core/routes.js";
 import type {
 	CapabilityFlags,
 	ConnectionStatus,
@@ -343,15 +344,14 @@ function buildSummary(rows: ReadonlyArray<ModelRow>, connections: number, active
 export function buildModelItems(deps: {
 	settings: Readonly<PancodeSettings>;
 	providers: ProvidersContract;
-	activeTarget?: { readonly connection: string; readonly model: string | null } | null;
+	activeTarget?: RouteTarget | null;
 	requireTools?: boolean;
 	allowAllRuntimes?: boolean;
 }): ModelItemsResult {
 	const activeMain = deps.activeTarget !== undefined ? deps.activeTarget : mainRoute(deps.settings);
 	const activeConnection = activeMain?.connection.trim() ?? "";
 	const activeModel = activeMain?.model?.trim() ?? "";
-	const activeThinking =
-		deps.activeTarget === undefined ? (mainRoute(deps.settings)?.thinkingLevel ?? undefined) : undefined;
+	const activeThinking = activeMain?.thinkingLevel ?? undefined;
 	const requireTools = deps.requireTools !== false;
 	const activeRef = activeConnection && activeModel ? modelRefWords(activeConnection, activeModel) : activeConnection;
 	const favoriteSet = new Set(deps.settings.chat.modelPicker?.favorites ?? []);

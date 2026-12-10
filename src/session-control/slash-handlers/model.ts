@@ -123,7 +123,7 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		args: {
 			subcommands: {
 				use: {
-					positionals: [{ name: "name", required: true, completionSlot: "presets" }],
+					positionals: [{ name: "name", required: true }],
 				},
 			},
 		},

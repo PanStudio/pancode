@@ -22,7 +22,6 @@ import {
 	type RouteEditDraft,
 	routeClearPayload,
 	routeSetPayload,
-	routeStateLabel,
 	routeUseSetPayload,
 } from "./routing-model.js";
 import { ConfigurationTabs } from "./settings.js";
@@ -314,12 +313,11 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 											{section.rows.map((row) => {
 												const isEditing = editingRoute?.role === row.role;
 												const isWhyOpen = expandedWhy === row.role;
-												const stateWord = routeStateLabel(row.state);
 												return (
 													<div key={row.role}>
 														<dt>
 															{row.role}
-															{stateWord ? <small> · {stateWord}</small> : null}
+															{row.state ? <small> · {row.state}</small> : null}
 														</dt>
 														<dd>
 															<code>{row.targetText}</code>

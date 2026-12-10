@@ -78,10 +78,6 @@ export function routeGroupLabel(group: AcpRouteRow["group"]): string {
 	}
 }
 
-export function routeStateLabel(state: AcpRouteRow["state"]): string {
-	return state ?? "";
-}
-
 export function groupRouteRows(
 	rows: ReadonlyArray<AcpRouteRow>,
 ): Array<{ group: AcpRouteRow["group"]; label: string; rows: AcpRouteRow[] }> {
