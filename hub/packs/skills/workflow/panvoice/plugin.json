@@ -1,0 +1,23 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "panvoice",
+	"version": "0.1.0",
+	"description": "Puts a PanCode session on the operator's phone with PanVoice: installs the daemon, opens the phone line with /attach pair, and explains what a call can do, including which approvals a spoken yes may answer. Not for building a voice client; read references/attach-line.md for the attach wire.",
+	"license": "LicenseRef-PanCode-1.0",
+	"extensions": {
+		"dev.pancode": {
+			"manifestVersion": 1,
+			"kind": "skill",
+			"resources": {
+				"skills": "."
+			},
+			"components": [
+				{
+					"kind": "skill",
+					"id": "panvoice",
+					"path": "SKILL.md"
+				}
+			]
+		}
+	}
+}
