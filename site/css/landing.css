@@ -33,9 +33,6 @@
 		letter-spacing: var(--tracking-display);
 		margin: 0;
 	}
-	.hero-copy h1 em {
-		font-style: normal;
-	}
 	.hero-lede {
 		font: var(--type-lede);
 		color: var(--ink-soft);
@@ -54,19 +51,20 @@
 	.hero-window .artifact-body {
 		padding: 0;
 	}
-	.hero-window .artifact-body a,
-	.hero-window .artifact-body img {
+	.hero-window .artifact-body a {
 		display: block;
+	}
+	.hero-window .artifact-body img {
 		border-radius: 0;
 	}
 
 	/* Command lists set as the terminal sets them: command left, description right. */
-	.t-pairs {
+	.t-commands {
 		margin: 0;
 		display: grid;
 		gap: var(--space-2);
 	}
-	.t-pairs > div {
+	.t-commands > div {
 		display: grid;
 		grid-template-columns: max-content minmax(0, 1fr);
 		gap: 0 2ch;
@@ -81,15 +79,7 @@
 		overflow-wrap: anywhere;
 	}
 
-	/* A short command under a section's words. */
-	.cmd-line {
-		margin: var(--space-5) 0 0;
-	}
-	.cmd-line .cmd {
-		white-space: normal;
-	}
-	.section-heading .installer-command,
-	.section-heading .command {
+	.section-heading .installer-command {
 		margin-block-start: var(--space-5);
 	}
 
@@ -139,8 +129,9 @@
 		color: var(--muted);
 	}
 
-	/* Install: the method tabs on the left, the screen PanCode opens with on the right. */
-	.landing .start-section {
+	/* Install and FAQ sit full-width under their heading instead of the shared 2-column grid. */
+	.landing .start-section,
+	.landing .faq {
 		display: block;
 	}
 	.install-grid {
@@ -180,11 +171,6 @@
 	}
 	.landing .finale .section-heading > p {
 		margin-block-start: var(--space-5);
-	}
-
-	/* The questions sit in two columns under their heading. */
-	.landing .faq {
-		display: block;
 	}
 	.landing .faq .faq-items {
 		margin-block-start: var(--space-7);
@@ -240,7 +226,7 @@
 			scroll-snap-align: start;
 		}
 		.tui-hello,
-		.t-pairs > div {
+		.t-commands > div {
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}
