@@ -529,19 +529,19 @@ report_path() {
 # reported does not outlive it. It does nothing outside PanTerm, and pancode uninstall removes it while unchanged.
 panterm_folder_block() {
 	cat <<'EOF'
-# >>> pancode: PanTerm folder report >>>
+# >>> pancode: window folder report >>>
 if [ -n "${PANTERM_PANE:-}" ]; then
-	__pancode_panterm_folder() { local __rc=$?; printf '\033]7;kitty-shell-cwd://%s%s\033\\' "${HOSTNAME:-${HOST:-}}" "$PWD"; return "$__rc"; }
+	__pancode_window_folder() { local __rc=$?; printf '\033]7;kitty-shell-cwd://%s%s\033\\' "${HOSTNAME:-${HOST:-}}" "$PWD"; return "$__rc"; }
 	if [ -n "${ZSH_VERSION:-}" ]; then
-		autoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_panterm_folder
+		autoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_window_folder
 	elif [ -n "${BASH_VERSION:-}" ]; then
 		case ";${PROMPT_COMMAND:-};" in
-			*";__pancode_panterm_folder;"*) ;;
-			*) PROMPT_COMMAND="__pancode_panterm_folder${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
+			*";__pancode_window_folder;"*) ;;
+			*) PROMPT_COMMAND="__pancode_window_folder${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
 		esac
 	fi
 fi
-# <<< pancode: PanTerm folder report <<<
+# <<< pancode: window folder report <<<
 EOF
 }
 
@@ -561,13 +561,13 @@ add_panterm_folder_report() {
 	[ "$panterm_changed" = 1 ] || [ "$panterm_reused" = 1 ] || return 0
 	should_modify_path || return 0
 	panterm_folder_rc_files | while IFS= read -r pt_rc; do
-		if [ -f "$pt_rc" ] && grep -qxF '# >>> pancode: PanTerm folder report >>>' "$pt_rc"; then
+		if [ -f "$pt_rc" ] && grep -qxF '# >>> pancode: window folder report >>>' "$pt_rc"; then
 			continue
 		fi
 		if mkdir -p "$(dirname "$pt_rc")" && { printf '\n'; panterm_folder_block; } >>"$pt_rc"; then
-			ok "PanTerm panes report a shell's folder; added the prompt hook to $pt_rc"
+			ok "PanCode window panes report a shell's folder; added the prompt hook to $pt_rc"
 		else
-			warn "could not add the PanTerm prompt hook to $pt_rc"
+			warn "could not add the PanCode window prompt hook to $pt_rc"
 		fi
 	done
 }
@@ -995,7 +995,7 @@ fetch_panterm() {
 panterm_wsl_exec_bit() {
 	pt_exe="$panterm_install_dir/$panterm_bin_name"
 	[ "$panterm_mode" = wsl ] && [ -f "$pt_exe" ] && [ ! -x "$pt_exe" ] || return 0
-	chmod 0755 "$pt_exe" 2>/dev/null || warn "PanCode cannot open PanTerm tabs until $pt_exe is executable"
+	chmod 0755 "$pt_exe" 2>/dev/null || warn "PanCode cannot open window tabs until the Windows desktop component is executable; run pancode doctor --fix"
 }
 
 # Unpacks the verified PanTerm archive into the contract location and writes pancode-install.json.
@@ -1963,7 +1963,7 @@ main() {
 			log "PanCode will open in your terminal"
 		elif should_modify_path; then
 			pt_rcs="$(panterm_folder_rc_files | tr '\n' ' ' | sed 's/ *$//')"
-			[ -z "$pt_rcs" ] || log "would add the PanTerm prompt hook to $pt_rcs"
+			[ -z "$pt_rcs" ] || log "would add the PanCode window prompt hook to $pt_rcs"
 		fi
 		# The same prefix checks as a real run, so a dry run that passes names no blocker the install then hits.
 		check_writable_dir "install dir" "$install_root" "--install-dir or PANCODE_INSTALL_DIR"
