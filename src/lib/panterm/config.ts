@@ -4,7 +4,7 @@
  * Single source of PanCode's configuration for PanTerm, materialized by `pantermConfigFiles` into the `--config-dir`
  * passed to PanTerm on Linux, macOS, and Windows.
  *
- * `config.toml` carries every PanCode-owned brand setting (behavior, `[title]`, `[window]`, `[navigation]`,
+ * `config.toml` carries every PanCode-owned brand setting (behavior, `[title]`, `[window]`, `[panel]`, `[navigation]`,
  * `[renderer]`, `[fonts]`, `[cursor]`, `[adaptive-theme]`, and `[bindings]`) alongside the dynamic `[shell]` that
  * starts PanCode.
  * Omitted keys intentionally inherit PanTerm binary defaults (notably `target-fps` left unset and first-launch
@@ -280,6 +280,12 @@ function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs): s
 		"opacity = 1.0",
 		"# Interpret hex and ANSI colors in sRGB to match src/core/theme-token-hex.ts.",
 		'colorspace = "srgb"',
+		"",
+		"[panel]",
+		"# Tab creation reapplies panel margins. Keep the outer grid flush and the 4px gaps between splits.",
+		"margin = [0]",
+		"row-gap = 4",
+		"column-gap = 4",
 		"",
 		"# Keep the top tab strip visible even with a single PanCode session open so new-tab controls stay reachable.",
 		"[navigation]",
