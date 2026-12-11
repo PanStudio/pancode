@@ -1020,6 +1020,37 @@ test("token rotation publishes under a lock, so concurrent starts leave one toke
 	);
 });
 
+test("concurrent restarts serialize on the restart lock so the second waits until the first finishes", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-web-background-restart-lock-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const directory = join(root, "background"),
+		svc = fakeService(backgroundPaths(directory).unitFile),
+		ready = async () => ({ pancode: "0.9.9", idle: true }),
+		events: string[] = [],
+		step = async (name: string) => {
+			events.push(name);
+			return ready();
+		},
+		probe = async () => {
+			events.push("second:probe");
+			return events.includes("first:done") ? ready() : null;
+		};
+	await installBackground(directory, await newBackgroundConfig(4326, launch, join(root, "desktop")), svc.control, ready);
+	let second: ReturnType<typeof restartBackgroundIfIdle> | undefined;
+	await restartBackground(directory, svc.control, async () => {
+		events.push("first:ready");
+		const callsBeforeSecond = svc.calls.length;
+		second = restartBackgroundIfIdle(directory, svc.control, () => step("second:ready"), probe);
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		assert.deepEqual(events, ["first:ready"]);
+		assert.equal(svc.calls.length, callsBeforeSecond);
+		assert.ok((await readdir(root)).includes(".background.restart.lock"));
+		return step("first:done");
+	});
+	assert.deepEqual(await second, { status: "restarted", running: "0.9.9" });
+	assert.deepEqual(events, ["first:ready", "first:done", "second:probe", "second:ready"]);
+});
+
 test("doctor --fix (inspectBackground) repairs deleted Linux launch.sh/config.toml and missing/invalid Windows launchers while refusing tampered files (Slice 4)", async (t) => {
 	const root = await mkdtemp(join(tmpdir(), "pancode-bg-repair-slice4-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
