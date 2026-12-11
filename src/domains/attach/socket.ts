@@ -31,6 +31,17 @@ export function attachSocketPath(sessionId: string): string {
 	return join(liveSessionsDir(), `${sessionId}.attach.sock`);
 }
 
+/** Whether `sessionId` currently has a live Unix attach socket open on this host. */
+export function attachSocketReady(sessionId: string): boolean {
+	if (process.platform === "win32") return false;
+	try {
+		return lstatSync(attachSocketPath(sessionId), { throwIfNoEntry: false })?.isSocket() === true;
+	} catch {
+		// Invalid id or unreadable state dir means attach is unavailable.
+		return false;
+	}
+}
+
 /** Why this platform or path cannot carry an attach socket, or null when it can. */
 function socketPathProblem(path: string): string | null {
 	if (process.platform === "win32") return "attach needs a Unix domain socket, which this build does not use on Windows";

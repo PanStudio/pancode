@@ -5,9 +5,9 @@
  * PanTerm tab/pane, opening (resuming an ended child via `launchPancode`, focusing a live tab or opening an observer
  * / worker-view tab), and closing a PanTerm surface (confirming before closing a tab this session did not open).
  */
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { hostname } from "node:os";
-import { attachSocketPath } from "../domains/attach/socket.js";
+import { attachSocketReady } from "../domains/attach/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { liveSessionView } from "../lib/heartbeat/heartbeat.js";
 import { listPantermSurfaces } from "../lib/panterm/control.js";
@@ -83,15 +83,6 @@ function freeName(snapshot: TerminalSnapshot, base: string): string {
 	for (let index = 1; ; index += 1) {
 		const candidate = index === 1 ? base : `${base}-${index}`;
 		if (snapshot.find(candidate) === undefined) return candidate;
-	}
-}
-
-function attachSocketReady(sessionId: string): boolean {
-	try {
-		return lstatSync(attachSocketPath(sessionId), { throwIfNoEntry: false })?.isSocket() === true;
-	} catch {
-		// Invalid id or unreadable state dir means attach is unavailable.
-		return false;
 	}
 }
 

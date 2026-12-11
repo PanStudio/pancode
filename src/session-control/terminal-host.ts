@@ -18,6 +18,7 @@ import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
+import { attachSocketReady } from "../domains/attach/index.js";
 import type {
 	PantermControlErrorKind,
 	PantermControlFailure,
@@ -325,6 +326,18 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			built = pancode(["fleet", "view", ledger, "--collective", "--follow", "--all"], plan.title ?? "dashboard");
 		} else if (plan.kind === "pancode-view") {
 			const session = plan.session ?? "";
+			if (!isSafeId(session)) {
+				return failure("refused", `pancode-view needs a valid session id (got ${JSON.stringify(session)})`);
+			}
+			if (process.platform === "win32") {
+				return failure("unavailable", "pancode-view needs a Unix attach socket, which this build does not use on Windows");
+			}
+			if (!attachSocketReady(session)) {
+				return failure(
+					"refused",
+					`session ${session} is not open for attach on this host; its operator must run /attach observe (or /attach approve or /attach pair) in that session first`,
+				);
+			}
 			built = pancode(["session", "attach", session, "--role", "observer"], plan.title ?? `session ${session}`);
 		} else {
 			const command = plan.command ?? "";
