@@ -113,13 +113,29 @@ export async function checkPackedInstall({ tarball, prefix }) {
 	const manifest = JSON.parse(files.get("package/package.json").toString("utf8"));
 	if (existsSync(prefix) && readdirSync(prefix).length > 0) throw new Error(`--prefix ${prefix} is not empty`);
 	mkdirSync(prefix, { recursive: true });
-	const cache = mkdtempSync(join(tmpdir(), "pancode-npm-cache-"));
+	const cache = join(tmpdir(), "pancode-npm-cache");
+	mkdirSync(cache, { recursive: true });
 	const home = mkdtempSync(join(tmpdir(), "pancode-packed-home-"));
 	const authoring = mkdtempSync(join(tmpdir(), "pancode-packed-extension-"));
 	try {
-		run("npm", ["install", "--prefix", prefix, "--no-save", "--cache", cache, "--no-audit", "--no-fund", tarball], {
-			cwd: prefix,
-		});
+		run(
+			"npm",
+			[
+				"install",
+				"--prefix",
+				prefix,
+				"--no-save",
+				"--cache",
+				cache,
+				"--prefer-offline",
+				"--no-audit",
+				"--no-fund",
+				tarball,
+			],
+			{
+				cwd: prefix,
+			},
+		);
 		const scoped = join(prefix, "node_modules", "@pancode");
 		if (existsSync(scoped)) throw new Error(`${scoped} exists; the tarball must install with no @pancode/*`);
 		const env = {
@@ -159,7 +175,6 @@ export async function checkPackedInstall({ tarball, prefix }) {
 		lines.push("scaffolded extension tests pass against pancode/sdk/testing");
 		return { lines };
 	} finally {
-		rmSync(cache, { recursive: true, force: true });
 		rmSync(home, { recursive: true, force: true });
 		rmSync(authoring, { recursive: true, force: true });
 	}

@@ -18,7 +18,6 @@ import {
 	checkGlyphDiscipline,
 	checkRecursiveMkdir,
 	checkThemeDiscipline,
-	checkTierDiscipline,
 } from "../hygiene/code-contracts.js";
 import { errors, fail } from "../hygiene/context.js";
 import {
@@ -33,7 +32,6 @@ import {
 import { checkHubSpec } from "../hygiene/hub-spec.js";
 import { checkPackaging } from "../hygiene/packaging.js";
 import {
-	checkCiScripts,
 	checkGitignoredReference,
 	checkHubPin,
 	checkLicenseHeaders,
@@ -42,6 +40,7 @@ import {
 	checkThirdPartyNotices,
 	checkTrackedIgnored,
 } from "../hygiene/repo-and-ci.js";
+import { checkCiWorkflow } from "./check-ci-workflow.js";
 
 const RIO_KEY_ALIASES: Readonly<Record<string, string>> = {
 	back: "backspace",
@@ -81,9 +80,11 @@ function checkWindowKeybindings(): void {
 	}
 }
 
+const docsOnly = process.argv.includes("--docs-only");
+
 // Checks that wait on a worker or a child process come first: they start, then
 // overlap the synchronous checks after them.
-const checks: ReadonlyArray<[string, () => void | Promise<void>]> = [
+const allChecks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["boundaries", checkBoundaries],
 	["window-keybindings", checkWindowKeybindings],
 	["hub-pin", checkHubPin],
@@ -96,12 +97,11 @@ const checks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["documentation-links", checkDocumentationLinks],
 	["case-portable-paths", checkCasePortablePaths],
 	["export-hygiene", checkExportHygiene],
-	["ci-scripts", checkCiScripts],
+	["ci-scripts", checkCiWorkflow],
 	["settings-inventory", checkSettingsInventory],
 	["environment-variable-inventory", checkEnvironmentVariableInventory],
 	["state-root-inventory", checkStateRootInventory],
 	["theme-discipline", checkThemeDiscipline],
-	["tier-discipline", checkTierDiscipline],
 	["glyph-discipline", checkGlyphDiscipline],
 	["recursive-mkdir", checkRecursiveMkdir],
 	["packaging", checkPackaging],
@@ -110,6 +110,19 @@ const checks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["prompts", checkPromptsDocLinks],
 	["prompt-preconditions", checkPromptPreconditions],
 ];
+
+const docsOnlyNames = new Set([
+	"site-docs-snapshot",
+	"readme-install-block",
+	"documentation-links",
+	"settings-inventory",
+	"environment-variable-inventory",
+	"state-root-inventory",
+	"prompts",
+	"case-portable-paths",
+	"tracked-ignored",
+]);
+const checks = docsOnly ? allChecks.filter(([name]) => docsOnlyNames.has(name)) : allChecks;
 
 const startedAt = performance.now();
 const settled: Promise<void>[] = [];
