@@ -234,6 +234,7 @@ export interface InteractiveSlashRuntimeDeps {
 	openRewind?: () => void;
 	openMessagePicker: (name?: string) => void;
 	openHelp: (query?: string) => void;
+	openTour?: () => void;
 	openExtensions: () => void;
 	openInterop?: () => void;
 	openContextReset: () => void;

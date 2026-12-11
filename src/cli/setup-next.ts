@@ -92,7 +92,7 @@ export async function nextStepLines(
 	const { collectSetupCandidates } = await import("./detect-chat-routes.js");
 	const found = (await collectSetupCandidates(settings, probe)).map(foundName);
 	lines.push(
-		`${INDENT}The first launch sets up a model.${found.length > 0 ? ` Found: ${[...new Set(found)].join(", ")}.` : ""}`,
+		`${INDENT}The first launch sets up a model and starts a short tour.${found.length > 0 ? ` Found: ${[...new Set(found)].join(", ")}.` : ""}`,
 	);
 	lines.push(...extraMissingComponentLines(settings, null, inspect));
 	return lines;

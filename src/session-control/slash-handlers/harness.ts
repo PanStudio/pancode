@@ -151,6 +151,23 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 	},
 	{
+		name: "tour",
+		rank: 1,
+		acp: false,
+		description: "Walk through PanCode step by step",
+		group: "PanCode",
+		kinds: ["tour"],
+		args: {},
+		fromArgs: fromArgsOrUsage("tour", { kind: "tour" }),
+		handle(_command, ctx) {
+			if (!ctx.openTour) {
+				ctx.notice("warn", "/tour is available only in an interactive terminal.");
+				return;
+			}
+			ctx.openTour();
+		},
+	},
+	{
 		name: "skill",
 		rank: 2,
 		acp: { injectsUserTurn: true },

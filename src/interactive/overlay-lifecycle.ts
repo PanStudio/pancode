@@ -170,6 +170,10 @@ export interface OverlayLifecycleRuntimeDeps {
 	openSkillsHub?: typeof import("./overlays/hub.js").openHubOverlay;
 	openExtensionsOverlay?: typeof import("./overlays/extensions.js").openExtensionsOverlay;
 	openInteropOverlay?: typeof import("./overlays/interop.js").openInteropOverlay;
+	/** Prefill and submit a starter prompt chosen from the onboarding tour. */
+	submitPrompt?: (prompt: string) => void;
+	/** Public rail geometry for anchoring PanTerm-specific tour steps. */
+	getSidebarRail?: () => Pick<import("./sidebar-rail.js").SidebarRail, "renderedWidth" | "isExpanded"> | null;
 }
 
 export interface OverlayLifecycleController {
@@ -226,6 +230,10 @@ export interface OverlayLifecycleController {
 	openTreeOverlayState(): void;
 	openMessagePickerOverlayState(name?: string): void;
 	openHelpOverlayState(query?: string): void;
+	/** Open the interactive onboarding tour, or emit its accessible notice in screen-reader/ASCII mode. */
+	openTourOverlayState(options?: { readonly firstRun?: boolean }): boolean;
+	/** Allow SGR pointer reports aimed at an interactive overlay (such as the tour card) through input routing. */
+	allowOverlayPointer(data: string): boolean;
 	openSkillsHubState(request?: HubOpenRequest | HubEntryKind): void;
 	openExtensionsOverlayState(): void;
 	openInteropOverlayState(): void;
@@ -378,6 +386,108 @@ function askUserQuestionsPort(
 		onQuestionClosed: (listener) => overlayAskUser.onQuestionClosed(listener),
 	};
 }
+
+function createTourOpener(
+	deps: Pick<
+		OverlayLifecycleRuntimeDeps,
+		"tui" | "app" | "editor" | "notify" | "busNoticeSink" | "submitPrompt" | "getSidebarRail"
+	>,
+	transitions: ReturnType<typeof createOverlayTransitions>,
+	isBusy: () => boolean,
+) {
+	let active: import("./onboarding-tour.js").TourOverlayController | null = null;
+	let opening = false;
+	let disposed = false;
+
+	const blocked = (firstRun: boolean): boolean =>
+		disposed ||
+		transitions.state !== "closed" ||
+		isBusy() ||
+		deps.app.toolRegistry?.hasParkedCalls() === true ||
+		(firstRun &&
+			(deps.editor.getText().length > 0 ||
+				deps.app.chat.isStreaming() ||
+				deps.app.chat.turnPreparation().phase !== "idle"));
+
+	return {
+		open(options?: { readonly firstRun?: boolean }): boolean {
+			const firstRun = options?.firstRun === true;
+			if (opening || blocked(firstRun)) {
+				if (!firstRun && !opening) deps.notify("info", "Close the open panel first, then run /tour.", "tour:blocked");
+				return false;
+			}
+			opening = true;
+			void Promise.all([
+				import("./onboarding-tour.js"),
+				import("../core/welcome-seen.js"),
+				import("../core/terminal-host.js"),
+				import("./command-output.js"),
+			])
+				.then(([tour, { markWelcomeSeen }, { terminalHost }, { appendNotice }]) => {
+					opening = false;
+					if (blocked(firstRun)) return;
+					markWelcomeSeen();
+					const inPanTerm = terminalHost().panterm !== null;
+					if (tour.isTourCardSuppressed()) {
+						appendNotice(
+							"info",
+							firstRun ? tour.TOUR_ACCESSIBLE_NOTICE : tour.tourPlainTextOverview(inPanTerm),
+							deps.busNoticeSink,
+						);
+						deps.tui.requestRender();
+						return;
+					}
+					transitions.state = "tour";
+					active = tour.openTourOverlay(deps.tui, {
+						inPanTerm,
+						getRailState: () => {
+							const rail = deps.getSidebarRail?.();
+							return rail ? { renderedWidth: rail.renderedWidth(), isExpanded: rail.isExpanded() } : null;
+						},
+						onHandleChange: (nextHandle) => {
+							if (transitions.state === "tour") transitions.handle = nextHandle;
+						},
+						onClose: () => {
+							active = null;
+							if (transitions.state === "tour") {
+								transitions.handle = null;
+								transitions.state = "closed";
+							}
+							deps.tui.requestRender();
+						},
+						onSubmitPrompt: (prompt) => {
+							deps.submitPrompt?.(prompt);
+						},
+					});
+					transitions.handle = active.handle;
+					deps.tui.requestRender();
+				})
+				.catch((error) => {
+					opening = false;
+					if (!firstRun) {
+						deps.notify(
+							"error",
+							`Tour could not load: ${error instanceof Error ? error.message : String(error)}`,
+							"tour:load-failed",
+						);
+					}
+				});
+			return true;
+		},
+		allowPointer: (data: string): boolean => transitions.state === "tour" && (active?.acceptsPointer(data) ?? false),
+		onOverlayClosed: (): void => {
+			if (transitions.state !== "tour" && active !== null) {
+				active.dispose();
+				active = null;
+			}
+		},
+		dispose: (): void => {
+			disposed = true;
+			active?.dispose();
+			active = null;
+		},
+	};
+}
 export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): OverlayLifecycleController {
 	const {
 		tui,
@@ -435,11 +545,17 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			deps.onOverlayClosed?.();
 		},
 		onOverlayClosed: () => {
+			tourOpener?.onOverlayClosed();
 			overlayPermission?.retryPending();
 			deps.onOverlayClosed?.();
 		},
-		restorable: (state) => state !== "queue-navigator" || deps.app.chat.queueEntries().length > 0,
+		restorable: (state) => state !== "tour" && (state !== "queue-navigator" || deps.app.chat.queueEntries().length > 0),
 	});
+	const tourOpener = createTourOpener(
+		deps,
+		overlayTransitions,
+		() => overlayAskUser?.isWaiting() === true || overlayPermission?.cardOnScreen() !== null,
+	);
 	const closeOverlay = overlayTransitions.close;
 
 	const overlayAuth = createOverlayAuthLifecycle({
@@ -729,6 +845,8 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openTreeOverlayState: overlaySessions.openTree,
 		openMessagePickerOverlayState: overlaySessions.openMessagePicker,
 		openHelpOverlayState: overlayResourceOpeners.openHelpOverlayState,
+		openTourOverlayState: tourOpener.open,
+		allowOverlayPointer: tourOpener.allowPointer,
 		openSkillsHubState: overlayResourceOpeners.openSkillsHubState,
 		openExtensionsOverlayState: overlayResourceOpeners.openExtensionsOverlayState,
 		openExtensionViewPanelState: overlayResourceOpeners.openExtensionViewPanelState,
@@ -859,6 +977,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		},
 		cancelAskUser: overlayAskUser.cancel,
 		dispose: () => {
+			tourOpener.dispose();
 			overlayAuth.finish(true);
 			overlayAskUser?.dispose();
 			overlayPermission?.dispose();

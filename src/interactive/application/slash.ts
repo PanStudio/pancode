@@ -273,6 +273,7 @@ export function createAppSlash(scope: ApplicationScope) {
 		openRewind: () => scope.overlayLifecycle.openRewindOverlayState(),
 		openMessagePicker: (name) => scope.overlayLifecycle.openMessagePickerOverlayState(name),
 		openHelp: (query) => scope.overlayLifecycle.openHelpOverlayState(query),
+		openTour: () => scope.overlayLifecycle.openTourOverlayState(),
 		openExtensions: () => scope.overlayLifecycle.openExtensionsOverlayState(),
 		openInterop: () => scope.overlayLifecycle.openInteropOverlayState(),
 		openContextReset: () => scope.overlayLifecycle.openContextResetOverlayState(),
