@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.9.9-rc.2 - 2026-12-11
 
 ### Removed and renamed
