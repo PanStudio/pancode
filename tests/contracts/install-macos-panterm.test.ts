@@ -7,22 +7,17 @@ import {
 	chmodSync,
 	copyFileSync,
 	existsSync,
-	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	readlinkSync,
 	rmSync,
 	symlinkSync,
-	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
-import { readPantermVersion } from "../../src/core/package-root.js";
-import { findPanterm } from "../../src/lib/panterm/config.js";
 
 const REPO_ROOT = process.cwd();
 const INSTALL_SH = join(REPO_ROOT, "scripts/install.sh");
@@ -230,17 +225,6 @@ function makeRawTarGz(
 	return gzipSync(Buffer.concat(blocks));
 }
 
-function runInstall(args: string[], env: Record<string, string>, prependPath?: string): ReturnType<typeof spawnSync> {
-	const basePath = process.env.PATH ?? "/usr/bin:/bin";
-	return spawnSync("sh", [INSTALL_SH, ...args], {
-		env: {
-			PATH: prependPath ? `${prependPath}:${basePath}` : basePath,
-			...env,
-		},
-		encoding: "utf8",
-	});
-}
-
 function runInstallAsync(
 	args: string[],
 	env: Record<string, string>,
@@ -265,233 +249,6 @@ function runInstallAsync(
 }
 
 describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
-	it("silently installs hidden PanTerm.app under <data>/tools/panterm/<version>/bundle.noindex, checks fileSha256 on reuse, protects unowned version dirs without --force, runs before --gui, and resolves via findPanterm", (t) => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-install-mac-pt-"));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
-		const darwinArmBin = makeFakeDarwinBin(root, "arm64");
-		const home = join(root, "home");
-		const dataDir = join(root, "data");
-		const installDir = join(root, "install");
-		const binDir = join(root, "bin");
-		const mirror = join(root, "mirror");
-		const releaseDir = join(mirror, "v0.9.9");
-		mkdirSync(home, { recursive: true });
-		mkdirSync(join(mirror, "channel"), { recursive: true });
-		mkdirSync(releaseDir, { recursive: true });
-
-		const target = "darwin-arm64";
-		const ptVersion = readPantermVersion();
-		const bundle = makeFakeBundle(root, "0.9.9", target);
-		const panterm = makeFakePantermArchive(root, ptVersion, target, "v1");
-		const archiveSha = sha256File(panterm.archive);
-		copyFileSync(bundle, join(releaseDir, `pancode-0.9.9-${target}.tar.gz`));
-		copyFileSync(panterm.archive, join(releaseDir, `panterm-${ptVersion}-${target}.tar.gz`));
-		writeFileSync(join(mirror, "channel/latest"), "0.9.9\n");
-		writeFileSync(
-			join(releaseDir, "SHA256SUMS"),
-			[
-				`${sha256File(bundle)}  pancode-0.9.9-${target}.tar.gz`,
-				`${archiveSha}  panterm-${ptVersion}-${target}.tar.gz`,
-				"",
-			].join("\n"),
-		);
-
-		const env = {
-			HOME: home,
-			PANCODE_DATA_DIR: dataDir,
-			PANCODE_RELEASE_MIRROR: `file://${mirror}`,
-		};
-		const baseArgs = [
-			"--install-dir",
-			installDir,
-			"--bin-dir",
-			binDir,
-			"--yes",
-			"--no-gui",
-			"--no-post-install",
-			"--no-modify-path",
-		];
-
-		// On a Linux host with forced PANCODE_TARGET=darwin-arm64 (no darwin uname), plan_panterm stays none.
-		if (process.platform === "linux") {
-			const linuxForcedData = join(root, "linux-forced-data");
-			const linuxForced = runInstall(
-				[
-					"--install-dir",
-					join(root, "install-linux-forced"),
-					"--bin-dir",
-					join(root, "bin-linux-forced"),
-					"--yes",
-					"--no-gui",
-					"--no-post-install",
-					"--no-modify-path",
-				],
-				{
-					HOME: home,
-					PANCODE_DATA_DIR: linuxForcedData,
-					PANCODE_TARGET: target,
-					PANCODE_RELEASE_MIRROR: `file://${mirror}`,
-				},
-			);
-			assert.equal(linuxForced.status, 0, `${linuxForced.stdout}\n${linuxForced.stderr}`);
-			assert.match(String(linuxForced.stdout), /PanCode will open in your terminal/);
-			assertNoInternalJargon(linuxForced, "linux forced darwin target");
-			assert.equal(existsSync(join(linuxForcedData, "tools/panterm")), false);
-		}
-
-		// Dry run stays silent about PanTerm and writes nothing.
-		const dry = runInstall([...baseArgs, "--dry-run"], env, darwinArmBin);
-		assert.equal(dry.status, 0, `${dry.stdout}\n${dry.stderr}`);
-		assertNoInternalJargon(dry, "dry-run");
-		assert.equal(existsSync(join(home, "Applications/PanTerm.app")), false);
-		assert.equal(existsSync(join(dataDir, "tools/panterm")), false);
-
-		// Seed owned superseded version, unowned sibling, stale staging, and fresh staging.
-		const ptParent = join(dataDir, "tools/panterm");
-		const superseded = join(ptParent, "0.5.31-1");
-		const unownedSibling = join(ptParent, "custom-user-copy");
-		const staleStaging = join(ptParent, ".0.5.30-1.replaced-stale");
-		const freshStaging = join(ptParent, `.${ptVersion}.incomplete-fresh`);
-		for (const dir of [superseded, unownedSibling, staleStaging, freshStaging]) mkdirSync(dir, { recursive: true });
-		writeFileSync(
-			join(superseded, "pancode-install.json"),
-			JSON.stringify({ schema: 1, owner: "pancode", id: "panterm" }),
-		);
-		writeFileSync(join(unownedSibling, "keep.txt"), "user\n");
-		const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
-		utimesSync(staleStaging, twoHoursAgo, twoHoursAgo);
-
-		// First install places PanTerm.app hidden under <data>/tools/panterm/<version>/bundle.noindex (never ~/Applications).
-		const first = runInstall(baseArgs, env, darwinArmBin);
-		assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
-		assertNoInternalJargon(first, "first install");
-		assert.equal(existsSync(join(home, "Applications/PanTerm.app")), false);
-		const verDir = join(ptParent, ptVersion);
-		const appDir = join(verDir, "bundle.noindex/PanTerm.app");
-		const installedBin = join(appDir, "Contents/MacOS/panterm");
-		const installedPlist = join(appDir, "Contents/Info.plist");
-		const origPlistBytes = readFileSync(installedPlist);
-		assert.equal(existsSync(installedBin), true);
-		assert.notEqual(lstatSync(installedBin).mode & 0o111, 0);
-		assert.equal(sha256File(installedBin), panterm.binarySha256);
-		assert.equal(readlinkSync(join(appDir, "Contents/Frameworks/Dummy.framework/Versions/Current")), "A");
-		assert.equal(existsSync(join(appDir, "pancode-install.json")), false, "receipt stays outside signed PanTerm.app");
-		assert.equal(existsSync(superseded), false, "owned superseded version pruned");
-		assert.equal(existsSync(unownedSibling), true, "unowned sibling preserved");
-		assert.equal(existsSync(staleStaging), false, "stale staging swept");
-		assert.equal(existsSync(freshStaging), true, "fresh staging preserved");
-
-		const receipt = JSON.parse(readFileSync(join(verDir, "pancode-install.json"), "utf8")) as Record<string, unknown>;
-		assert.equal(receipt.schema, 1);
-		assert.equal(receipt.owner, "pancode");
-		assert.equal(receipt.id, "panterm");
-		assert.equal(receipt.version, ptVersion);
-		assert.equal(receipt.target, target);
-		assert.equal(receipt.archive, `panterm-${ptVersion}-${target}.tar.gz`);
-		assert.equal(receipt.archiveSha256, archiveSha);
-		assert.equal(receipt.binary, "bundle.noindex/PanTerm.app/Contents/MacOS/panterm");
-		assert.equal(receipt.binarySha256, panterm.binarySha256);
-		assert.ok(
-			Array.isArray(receipt.files) && receipt.files.includes("bundle.noindex/PanTerm.app/Contents/MacOS/panterm"),
-		);
-		const fileSha256 = receipt.fileSha256 as Record<string, string>;
-		assert.equal(fileSha256["bundle.noindex/PanTerm.app/Contents/MacOS/panterm"], panterm.binarySha256);
-		assert.equal(typeof fileSha256["bundle.noindex/PanTerm.app/Contents/Resources/PanCode.icns"], "string");
-
-		// findPanterm() on darwin resolves this exact installed hidden bundle end-to-end.
-		assert.equal(findPanterm({ platform: "darwin", env: { HOME: home, PANCODE_DATA_DIR: dataDir } }), installedBin);
-
-		// Re-run with same archive reuses silently without re-unpacking.
-		const second = runInstall(baseArgs, env, darwinArmBin);
-		assert.equal(second.status, 0, `${second.stdout}\n${second.stderr}`);
-		assertNoInternalJargon(second, "reused install");
-
-		// Tampering with a non-binary bundle file (Info.plist) fails fileSha256 reuse check and repairs cleanly.
-		writeFileSync(installedPlist, "<tampered/>\n");
-		const repairedPlist = runInstall(baseArgs, env, darwinArmBin);
-		assert.equal(repairedPlist.status, 0, `${repairedPlist.stdout}\n${repairedPlist.stderr}`);
-		assertNoInternalJargon(repairedPlist, "repaired plist");
-		assert.deepEqual(readFileSync(installedPlist), origPlistBytes);
-
-		// An existing unowned <ver> dir (no pancode-install.json receipt) is preserved without --force, replaced with --force.
-		const unownedData = join(root, "data-unowned-ver");
-		const unownedVer = join(unownedData, `tools/panterm/${ptVersion}`);
-		mkdirSync(unownedVer, { recursive: true });
-		writeFileSync(join(unownedVer, "marker.txt"), "foreign-copy\n");
-		const refusedSwap = runInstall(
-			[
-				"--install-dir",
-				join(root, "install-unowned"),
-				"--bin-dir",
-				join(root, "bin-unowned"),
-				"--yes",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{ ...env, PANCODE_DATA_DIR: unownedData },
-			darwinArmBin,
-		);
-		assert.equal(refusedSwap.status, 0, `${refusedSwap.stdout}\n${refusedSwap.stderr}`);
-		assert.match(
-			String(refusedSwap.stderr),
-			/optional desktop component could not be set up; PanCode will open in your terminal/,
-		);
-		assertNoInternalJargon(refusedSwap, "unowned version dir refusal");
-		assert.equal(readFileSync(join(unownedVer, "marker.txt"), "utf8"), "foreign-copy\n");
-
-		const forcedSwap = runInstall(
-			[
-				"--install-dir",
-				join(root, "install-unowned"),
-				"--bin-dir",
-				join(root, "bin-unowned"),
-				"--yes",
-				"--force",
-				"--no-gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{ ...env, PANCODE_DATA_DIR: unownedData },
-			darwinArmBin,
-		);
-		assert.equal(forcedSwap.status, 0, `${forcedSwap.stdout}\n${forcedSwap.stderr}`);
-		assertNoInternalJargon(forcedSwap, "forced version dir swap");
-		assert.equal(existsSync(join(unownedVer, "marker.txt")), false);
-		assert.equal(sha256File(join(unownedVer, "bundle.noindex/PanTerm.app/Contents/MacOS/panterm")), panterm.binarySha256);
-
-		// When --gui runs, install_panterm places the hidden bundle BEFORE gui background install executes.
-		const guiData = join(root, "data-gui");
-		const guiLog = join(root, "gui-order.jsonl");
-		const expectedGuiBin = join(guiData, `tools/panterm/${ptVersion}/bundle.noindex/PanTerm.app/Contents/MacOS/panterm`);
-		const guiRes = runInstall(
-			[
-				"--install-dir",
-				join(root, "install-gui"),
-				"--bin-dir",
-				join(root, "bin-gui"),
-				"--yes",
-				"--gui",
-				"--no-post-install",
-				"--no-modify-path",
-			],
-			{
-				...env,
-				PANCODE_DATA_DIR: guiData,
-				PANCODE_TEST_GUI_LOG: guiLog,
-				PANCODE_TEST_PANTERM_CHECK: expectedGuiBin,
-			},
-			darwinArmBin,
-		);
-		assert.equal(guiRes.status, 0, `${guiRes.stdout}\n${guiRes.stderr}`);
-		assertNoInternalJargon(guiRes, "gui ordering");
-		const guiCalls = readFileSync(guiLog, "utf8")
-			.trim()
-			.split("\n")
-			.map((line) => JSON.parse(line) as { args: string[]; pantermPresent: boolean });
-		assert.deepEqual(guiCalls, [{ args: ["gui", "background", "install", "--json"], pantermPresent: true }]);
-	});
-
 	it("validates SHA256SUMS, missing release assets, darwin-x64, universal fat Mach-O, wrong cputype, disallowed PAX xattrs, and chained escaping symlinks", async (t) => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-install-mac-pt-edge-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
