@@ -65,7 +65,7 @@ import { SafetyDomainModule } from "../domains/safety/module.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
-import { column, terminalColumns } from "./text-layout.js";
+import { column, displayWidth, terminalColumns } from "./text-layout.js";
 
 const HELP = `pancode routes
 
@@ -222,11 +222,23 @@ async function withRouteEnv(
 	}
 }
 
-function formatTable(rows: ReadonlyArray<RouteRow>, activeSet: string | null): string {
-	const roleW = Math.max(8, ...rows.map((r) => r.role.length)) + 2;
-	const remaining = Math.max(30, terminalColumns() - roleW - 12);
-	const targetW = Math.max(20, Math.floor(remaining * 0.52));
-	const originW = Math.max(14, remaining - targetW);
+function formatTable(
+	rows: ReadonlyArray<RouteRow>,
+	activeSet: string | null,
+	isTty = process.stdout.isTTY === true,
+): string {
+	const roleW = Math.max(8, ...rows.map((r) => displayWidth(r.role))) + 2;
+	let targetW: number;
+	let originW: number;
+	if (isTty) {
+		const remaining = Math.max(30, terminalColumns() - roleW - 12);
+		targetW = Math.max(20, Math.floor(remaining * 0.52));
+		originW = Math.max(14, remaining - targetW);
+	} else {
+		// Redirected or piped output keeps full target and source text without 80-column truncation.
+		targetW = Math.max(6, ...rows.map((r) => displayWidth(formatRowTarget(r)))) + 2;
+		originW = Math.max(6, ...rows.map((r) => displayWidth(formatRowOrigin(r)))) + 2;
+	}
 	return `${[
 		...(activeSet !== null ? [`Active route set: ${activeSet}`] : []),
 		`${column("ROLE", roleW - 2)}  ${column("TARGET", targetW - 2)}  ${column("SOURCE", originW - 2)}  STATE`,
