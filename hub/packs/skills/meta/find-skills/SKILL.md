@@ -42,10 +42,11 @@ and recommends without trying to write protected active roots.
    does not prove its payload is directly installable. Do not execute a
    candidate's setup instructions while researching it.
 
-4. **Prepare the exact operator action.** Use a typed reference such as
+4. **Prepare the exact operator action.** Use an indexed typed reference such as
    `pancode hub install skill:context-handoff --project` for a catalog
-   package. Use `hub install <package-path-or-github-tree-url>` for a
-   portable package, and `hub import <path-or-github-tree-url> --dry-run`
+   package, or `pancode hub install <local-package-dir> --project` for a
+   local portable `plugin.json` package (a raw GitHub tree URL is not a direct
+   `hub install` ref). Use `pancode hub import <path-or-github-tree-url> --dry-run`
    to review a supported foreign plugin's projection and omitted features.
    A bare `SKILL.md` directory takes the same import, as a text-only copy, and
    the plan refuses one whose instructions use a script it cannot copy. To keep
@@ -54,13 +55,16 @@ and recommends without trying to write protected active roots.
    Do not promise that every skill URL works as an install source.
 
 5. **Use the operator's hub controls.** Point to `/hub` or Alt+L for
-   review and installation. Show the requested scope explicitly: `--project`
-   uses `<cwd>/.pancode/plugins/<package-name>/`; `--user` uses
-   `<configDir>/plugins/<package-name>/` and is the CLI default. Every kind
-   uses that complete-package store. Loose `.pancode/skills/` files are a
-   separate operator-managed discovery surface. Honor authorization already
-   provided, while explaining that the PanCode operator must apply the mutation
-   through the UI or CLI; do not retry blocked install commands as shell tricks.
+   review and installation. Show the requested scope explicitly: skills and
+   plugins install under `<cwd>/.pancode/plugins/<package-name>/` (`--project`)
+   or `<configDir>/plugins/<package-name>/` (`--user`, the CLI default), with
+   state in `plugins/state.json`. Extensions install separately under
+   `<cwd>/.pancode/extensions/<id>/` or `<configDir>/extensions/<id>/` with
+   their own `extensions/state.json` and capability-envelope consent. Loose
+   `.pancode/skills/` files are a separate operator-managed discovery surface.
+   Honor authorization already provided, while explaining that the PanCode
+   operator must apply the mutation through the UI or CLI; do not retry blocked
+   install commands as shell tricks.
 
 6. **Verify after the operator applies it.** Read
    `pancode hub components --kind skill --json` and
