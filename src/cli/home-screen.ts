@@ -18,8 +18,13 @@ import { isLauncherWindow } from "../core/terminal-host.js";
 import { colorDepth } from "../core/terminal-preferences.js";
 import { type PaletteColor, paletteProjection } from "../core/theme-token-hex.js";
 import { validateReadableSessionForHome } from "../domains/session/history.js";
+import {
+	buildHomeEntries,
+	type HomeEntriesInput,
+	type HomeEntry,
+	type HomeSection,
+} from "../domains/session/home-entries.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { buildHomeEntries, type HomeEntriesInput, type HomeEntry, type HomeSection } from "./home-entries.js";
 import { promptSelect, promptText, type SelectChoice } from "./select.js";
 import { displayWidth, terminalColumns, truncate } from "./text-layout.js";
 import { expandFolderInput, validateFolderPath } from "./workspace-check.js";

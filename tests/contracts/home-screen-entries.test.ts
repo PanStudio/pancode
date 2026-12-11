@@ -16,13 +16,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import {
-	buildHomeEntries,
-	type HomeEntry,
-	type HomeScreenEligibilityInput,
-	type HomeSection,
-	homeScreenEligible,
-} from "../../src/cli/home-entries.js";
 import { runHomeScreen } from "../../src/cli/home-screen.js";
 import { runHomeWithFocusRelaunch } from "../../src/cli/pancode.js";
 import {
@@ -44,6 +37,13 @@ import {
 	listSessionMetasForCwd,
 	validateReadableSessionForHome,
 } from "../../src/domains/session/history.js";
+import {
+	buildHomeEntries,
+	type HomeEntry,
+	type HomeScreenEligibilityInput,
+	type HomeSection,
+	homeScreenEligible,
+} from "../../src/domains/session/home-entries.js";
 import { CURRENT_SESSION_FORMAT_VERSION } from "../../src/engine/session.js";
 import { createSettingsChangePlan } from "../../src/interactive/overlays/settings-change-plan.js";
 import { buildSettingItems } from "../../src/interactive/overlays/settings-items.js";

@@ -430,7 +430,7 @@ export async function runPancodeCommand(
 		) {
 			const { canSelect } = await import("./select.js");
 			if (canSelect()) {
-				const { homeScreenEligible } = await import("./home-entries.js");
+				const { homeScreenEligible } = await import("../domains/session/home-entries.js");
 				willOpenHome = homeScreenEligible({
 					headless: Boolean(options.headless),
 					acp: Boolean(options.acp),
