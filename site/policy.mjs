@@ -154,6 +154,14 @@ export async function checkPolicy() {
 				);
 	}
 	const product = JSON.parse(await readFile(join(root, "product.json"), "utf8"));
+	const rcSuffix = /\b\d+\.\d+\.\d+-rc\.\d+\b/i;
+	if (rcSuffix.test(product.version ?? "") || rcSuffix.test(product.publishedVersion ?? ""))
+		errors.push("product.json must name the release line (e.g. 0.9.9), never an -rc.N prerelease");
+	for (const file of templates) {
+		const text = await readFile(join(root, file), "utf8");
+		if (rcSuffix.test(text))
+			errors.push(`${file}: visitor-facing pages must name the release line, never an -rc.N prerelease`);
+	}
 	if (!/^(?:G-[A-Z0-9]+)?$/.test(product.analytics?.ga4 ?? ""))
 		errors.push("product.json analytics.ga4 must be empty or a GA4 measurement id (G-...)");
 	if (!product.hub?.title || product.hub.title.length > 65)
@@ -162,9 +170,13 @@ export async function checkPolicy() {
 		errors.push("product.json hub: description must be 70 to 160 characters");
 	if (!partials.includes(rules.copyright)) errors.push("Footer must use the sanctioned public copyright wording");
 	const captures = JSON.parse(await readFile(join(root, "content/captures.json"), "utf8")).captures;
-	for (const [id, item] of Object.entries(captures))
+	for (const [id, item] of Object.entries(captures)) {
 		for (const key of ["alt", "caption", "interface", "version", "capturedAt", "source"])
 			if (!item[key]) errors.push(`Capture ${id}: missing ${key}`);
+		for (const key of ["alt", "caption", "version"])
+			if (rcSuffix.test(item[key] ?? ""))
+				errors.push(`Capture ${id}: rendered field ${key} must name the release line, never an -rc.N prerelease`);
+	}
 	for (const collection of ["tutorials", "research"]) {
 		const tutorials = JSON.parse(await readFile(join(root, `content/${collection}.json`), "utf8"));
 		const slugs = new Set();

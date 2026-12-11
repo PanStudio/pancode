@@ -9,7 +9,7 @@ cd /path/to/your/project
 pancode
 ```
 
-![PanCode 0.9.9-rc.1 launcher-window home boot inside PanTerm: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.](/assets/tui-boot.webp)
+![PanCode 0.9.9 launcher-window home boot inside PanTerm: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.](/assets/tui-boot.webp)
 
 PanTerm ships on Linux x64 (glibc 2.28 or newer), WSL x64, macOS (arm64 and x64) and native Windows x64 with its own bundled font, system light and dark themes, monitor refresh-rate tracking, tabs and split panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down in the Tab menu on macOS).
 
@@ -21,7 +21,7 @@ PanTerm in practice: home boot, the HOME row menu, the FOLDERS rail, and project
 
 On Windows and WSL, closing a running PanTerm window hides it in the notification area instead of ending your session. In every terminal, PanCode combines the conversation, tool calls, permissions, five panels (`Alt+1` Chat, `Alt+2` Agents, `Alt+3` Tasks, `Alt+4` Board, `Alt+5` Views) and the first-run tour (six steps in PanTerm, four outside; replay with `/tour`).
 
-![PanCode 0.9.9-rc.1 inside PanTerm on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.](/assets/tui-verify.webp)
+![PanCode 0.9.9 inside PanTerm on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.](/assets/tui-verify.webp)
 
 Each tool call stays on its own line with its result, so you can see what ran before you read the answer. `/views` opens the recorded calls and their output.
 

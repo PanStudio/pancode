@@ -3,7 +3,7 @@
   "corpus": "public-guides",
   "corpusPolicy": "site/public-docs.json",
   "source": {
-    "version": "0.9.9-rc.1",
+    "version": "0.9.9",
     "ref": "61d935f4c251d8a244b4cb192785ff654612f3ff",
     "commit": "61d935f4c251d8a244b4cb192785ff654612f3ff",
     "mode": "repository"

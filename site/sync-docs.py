@@ -28,6 +28,10 @@ def encoded(value):
     return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
 
 
+def same_release_prerelease(candidate, version):
+    return bool(re.fullmatch(rf"{re.escape(version)}-(?:dev|rc\.\d+)", candidate))
+
+
 def later_prerelease(candidate, version):
     # Between releases a checkout carries the next version's pre-release
     # (0.9.1-rc.1, 0.9.1-dev) while the site stays on the last stable release,
@@ -92,10 +96,15 @@ def inputs(mode, ref=None):
         repo_version = json.loads((ROOT / "package.json").read_text())["version"]
     else:
         repo_version = json.loads(git("show", f"{commit}:package.json"))["version"]
-    # A development tree carries the upcoming version with a -dev suffix. Only a
-    # release snapshot, taken at the tag, must match exactly. A tree snapshot
-    # also previews a later pre-release.
-    if repo_version != version and not (mode != "release" and repo_version == f"{version}-dev") and not (tree and later_prerelease(repo_version, version)):
+    # A development tree or release candidate carries the upcoming version with
+    # a -dev or -rc.N suffix while the site speaks the release line (0.9.9).
+    # Only a release snapshot, taken at the tag, must match exactly. A tree
+    # snapshot also previews a later pre-release.
+    if (
+        repo_version != version
+        and not (mode != "release" and same_release_prerelease(repo_version, version))
+        and not (tree and later_prerelease(repo_version, version))
+    ):
         raise ValueError(f"repository version {repo_version} differs from site version {version}")
     # A tree snapshot names no commit: before the first release the history it
     # would name is not public, so its file hashes are the whole provenance.

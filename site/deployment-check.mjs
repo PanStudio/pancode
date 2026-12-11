@@ -32,9 +32,11 @@ for (const file of manifest.files) {
 	if (hash !== file.sourceSha256) throw new Error(`Documentation input differs from the pinned commit: ${file.source}`);
 }
 const packageVersion = JSON.parse(git("show", `${source.commit}:package.json`).toString()).version;
+const isSameReleasePrerelease = (candidate, version) =>
+	new RegExp(`^${version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-(?:dev|rc\\.\\d+)$`).test(candidate);
 if (
 	packageVersion !== product.version &&
-	!(source.mode === "repository" && packageVersion === `${product.version}-dev`)
+	!(source.mode === "repository" && isSameReleasePrerelease(packageVersion, product.version))
 )
 	throw new Error("Website version differs from the pinned product source.");
 console.log(`Website v${product.version}: ${source.mode} documentation pinned to ${source.commit}.`);
