@@ -144,7 +144,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 			editor.setText(prompt);
 			editorSubmit.submitEditorText(prompt);
 		},
-		getSidebarRail: () => scope.sidebarRail,
+		getSidebarRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
 	});
 	const { closeOverlay, openResumeOverlayState } = scope.overlayLifecycle;
 	const toggleDispatchBoardOverlay = (): void => scope.overlayLifecycle.toggleDispatchBoardOverlay();

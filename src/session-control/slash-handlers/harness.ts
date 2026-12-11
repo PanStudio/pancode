@@ -160,11 +160,8 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		args: {},
 		fromArgs: fromArgsOrUsage("tour", { kind: "tour" }),
 		handle(_command, ctx) {
-			if (!ctx.openTour) {
-				ctx.notice("warn", "/tour is available only in an interactive terminal.");
-				return;
-			}
-			ctx.openTour();
+			if (ctx.openTour) ctx.openTour();
+			else ctx.notice("warn", "/tour is available only in an interactive terminal.");
 		},
 	},
 	{

@@ -194,19 +194,18 @@ export function createAppStartup(scope: ApplicationScope) {
 				if (!startupAbort.signal.aborted) void yoloActivation.requestHeldAtBoot();
 			});
 		}
-		// First-run walkthrough: once per state dir after the first painted frame, never on resumed,
-		// non-TTY, restart-handoff, resume-picker, or yolo-acceptance boots.
 		if (
 			process.stdout.isTTY === true &&
-			deps.startsResumed !== true &&
-			deps.opensResumePicker !== true &&
-			deps.yoloHeldAtBoot !== true &&
+			!deps.startsResumed &&
+			!deps.opensResumePicker &&
+			!deps.yoloHeldAtBoot &&
 			!isRestartHandoff() &&
 			!welcomeSeen()
 		) {
 			afterPaint(() => {
-				if (startupAbort.signal.aborted || scope.arcade?.isOpen() === true) return;
-				scope.overlayLifecycle.openTourOverlayState({ firstRun: true });
+				if (!startupAbort.signal.aborted && scope.arcade?.isOpen() !== true) {
+					scope.overlayLifecycle.openTourOverlayState({ firstRun: true });
+				}
 			});
 		}
 		// A second terminal in this folder gets its own session; say so when another

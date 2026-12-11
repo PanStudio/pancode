@@ -166,7 +166,6 @@ export interface InteractiveInputRuntimeDeps {
 		openSkillsHubState(): void;
 		openTreeOverlayState(): void;
 		openDecisionsOverlayState(): void;
-		allowOverlayPointer?(data: string): boolean;
 	};
 	refreshFooter: () => void;
 	/** Armed/disarmed transitions of the Ctrl+G leader, for the footer indicator. */
@@ -747,7 +746,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		...(deps.extensionKey ? { extensionKey: deps.extensionKey } : {}),
 		...(deps.keyReleased ? { keyReleased: deps.keyReleased } : {}),
 		canSwitchPanel,
-		allowOverlayPointer: (data) => deps.overlay.allowOverlayPointer?.(data) === true || chromePointer.allowOverlay(data),
+		allowOverlayPointer: (data) => deps.overlay.getState() === "tour" || chromePointer.allowOverlay(data),
 		routeComposerKey: (data) => {
 			if (deps.keybindings.matches(data, "tui.altScreen.search") && !(deps.tui instanceof TuiAltScreen)) {
 				deps.explainSearchUnavailable?.();
