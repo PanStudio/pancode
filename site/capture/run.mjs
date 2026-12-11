@@ -73,6 +73,10 @@ const { values } = parseArgs({
 		all: { type: "boolean", default: false },
 		pancode: { type: "string" },
 		panterm: { type: "string" },
+		"panterm-dir": { type: "string" },
+		"x11-lib-dir": { type: "string" },
+		"smoke-home-script": { type: "string" },
+		"model-map": { type: "string" },
 		release: { type: "string" },
 		package: { type: "string" },
 		// Where the build under capture came from, when it is not a release (published in each source line).
@@ -232,10 +236,20 @@ const runShell = (script, options = {}) => execFileSync("sh", ["-c", script], { 
 
 const needsLocalAi = (scenario) =>
 	scenario.profile === "configured" || Boolean(scenario.live) || Boolean(scenario.localProxy);
-const localProxy = scenarios.some(needsLocalAi) ? await startLocalAiProxy({ scratch }) : null;
+const localProxy = scenarios.some(needsLocalAi)
+	? await startLocalAiProxy({
+			scratch,
+			smokeScript: values["smoke-home-script"] ?? process.env.PANCODE_CAPTURE_SMOKE_HOME,
+			modelMapPath: values["model-map"] ?? process.env.PANCODE_CAPTURE_MODEL_MAP,
+		})
+	: null;
 const needsPanterm = scenarios.some((scenario) => Boolean(scenario.panterm));
-const pantermBin = needsPanterm ? resolvePantermBinary(scratch, values.panterm) : null;
-const x11LibDir = needsPanterm ? resolveX11LibDir(scratch) : null;
+const pantermBin = needsPanterm
+	? resolvePantermBinary(scratch, values["panterm-dir"] ?? values.panterm ?? process.env.PANCODE_PANTERM_DIR)
+	: null;
+const x11LibDir = needsPanterm
+	? resolveX11LibDir(scratch, values["x11-lib-dir"] ?? process.env.PANCODE_X11_LIB_DIR)
+	: null;
 
 // Operator values that must never appear in anything published.
 const secrets = [...(localProxy?.secrets ?? []), userInfo().username, homedir(), hostname(), scratch];

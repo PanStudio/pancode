@@ -1,40 +1,66 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// Local loopback reverse proxy for site captures using real local AI through
-// smoke-home.sh. Never touches ~/.config/pancode directly and never exposes
-// upstream host names, private IPs, gateway model prefixes, or credentials to
-// the sandboxed capture profile.
+// Local loopback reverse proxy for site captures using a local AI gateway via
+// an operator-supplied scratch-home helper script and alias-to-model map JSON.
+// Never touches ~/.config/pancode directly and never exposes upstream host
+// names, private IPs, gateway model prefixes, or credentials to the sandbox.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { join, resolve } from "node:path";
 
-export const DEFAULT_SMOKE_HOME_SCRIPT = "/home/akougkas/pancode/.mine/lead/bin/smoke-home.sh";
-
 export const LOCAL_MODELS = {
 	"qwen4-35b": {
-		real: "mini/qwen4-35b-a3b",
 		label: "Qwen 4 35B",
 		contextWindow: 262144,
 	},
 	"qwen3.8-27b": {
-		real: "dynamo/thinkingcap-qwen3.8-27b",
 		label: "Qwen 3.8 27B",
 		contextWindow: 262144,
 	},
 	"gemma-4-26b": {
-		real: "zbook-lemonade/Gemma-4-26B-A4B-it-MTP-GGUF",
 		label: "Gemma 4 26B",
 		contextWindow: 131072,
 	},
 };
 
-function readSmokeHomeConfig(smokeDir, smokeScript) {
+function readModelMap(mapPath) {
+	if (!mapPath) {
+		throw new Error(
+			"Local AI captures require --model-map <path> or PANCODE_CAPTURE_MODEL_MAP pointing to a JSON map of alias -> upstream model id.",
+		);
+	}
+	const resolved = resolve(mapPath);
+	if (!existsSync(resolved)) {
+		throw new Error(`Model map file not found: ${resolved}`);
+	}
+	const raw = JSON.parse(readFileSync(resolved, "utf8"));
+	const aliasToReal = new Map();
+	for (const alias of Object.keys(LOCAL_MODELS)) {
+		const target = raw?.[alias];
+		if (typeof target !== "string" || !target.trim()) {
+			throw new Error(`Model map ${resolved} is missing a non-empty target for alias "${alias}".`);
+		}
+		aliasToReal.set(alias, target.trim());
+	}
+	return aliasToReal;
+}
+
+function readScratchGatewayConfig(smokeDir, smokeScript) {
+	if (!smokeScript) {
+		throw new Error(
+			"Local AI captures require --smoke-home-script <path> or PANCODE_CAPTURE_SMOKE_HOME pointing to the scratch-home setup helper.",
+		);
+	}
+	const resolvedScript = resolve(smokeScript);
+	if (!existsSync(resolvedScript)) {
+		throw new Error(`Scratch-home helper script not found: ${resolvedScript}`);
+	}
 	mkdirSync(smokeDir, { recursive: true });
 	if (!existsSync(join(smokeDir, "config/settings.yaml")) || !existsSync(join(smokeDir, "config/credentials.yaml"))) {
-		execFileSync(smokeScript, [smokeDir], { stdio: ["ignore", "ignore", "pipe"] });
+		execFileSync(resolvedScript, [smokeDir], { stdio: ["ignore", "ignore", "pipe"] });
 	}
 	const parsed = JSON.parse(
 		execFileSync(
@@ -57,7 +83,7 @@ function readSmokeHomeConfig(smokeDir, smokeScript) {
 		),
 	);
 	if (!parsed.url || !parsed.key) {
-		throw new Error(`smoke-home at ${smokeDir} did not populate a LiteLLM url and credential.`);
+		throw new Error(`Scratch home at ${smokeDir} did not populate a gateway url and credential.`);
 	}
 	return parsed;
 }
@@ -72,14 +98,15 @@ function rewriteRealToAlias(text, realToAlias) {
 
 export async function startLocalAiProxy({
 	scratch,
-	smokeScript = process.env.PANCODE_SMOKE_HOME ?? DEFAULT_SMOKE_HOME_SCRIPT,
+	smokeScript = process.env.PANCODE_CAPTURE_SMOKE_HOME,
+	modelMapPath = process.env.PANCODE_CAPTURE_MODEL_MAP,
 } = {}) {
+	const aliasToReal = readModelMap(modelMapPath);
 	const smokeDir = resolve(scratch, "_smoke-home");
-	const upstream = readSmokeHomeConfig(smokeDir, smokeScript);
+	const upstream = readScratchGatewayConfig(smokeDir, smokeScript);
 	const upstreamUrl = new URL(upstream.url);
 	const client = upstreamUrl.protocol === "https:" ? https : http;
 
-	const aliasToReal = new Map(Object.entries(LOCAL_MODELS).map(([alias, info]) => [alias, info.real]));
 	const realToAlias = [...aliasToReal.entries()].map(([alias, real]) => [real, alias]);
 
 	const server = http.createServer((req, res) => {
@@ -284,12 +311,7 @@ export async function startLocalAiProxy({
 	const address = server.address();
 	const port = typeof address === "object" && address ? address.port : 0;
 	const url = `http://127.0.0.1:${port}`;
-	const secrets = [
-		upstream.key,
-		upstreamUrl.hostname,
-		upstream.url,
-		...Object.values(LOCAL_MODELS).map((m) => m.real),
-	].filter(Boolean);
+	const secrets = [upstream.key, upstreamUrl.hostname, upstream.url, ...aliasToReal.values()].filter(Boolean);
 
 	return {
 		port,

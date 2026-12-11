@@ -50,7 +50,7 @@ export function privacyHits(text, secrets = [], ends = new Set()) {
 		const word = text.slice(match.index).match(/^\/home\/[\w.-]*/)[0];
 		const end = match.index + word.length;
 		const preparing = plain(text.slice(end, end + 120)).startsWith(" ◌");
-		// A clipped code span in a tool row ("/home/resear`" or "/home/research…`") also ends mid-name.
+		// A clipped code span in a tool row ending in a backtick or ellipsis also ends mid-name.
 		const clipped = text[end] === "`" || text[end] === "\u2026";
 		if (word.length < HOME.length && HOME.startsWith(word) && (endsChunk(end) || preparing || clipped)) continue;
 		hits.push(`a home path (${JSON.stringify(word.slice(0, 40))})`);

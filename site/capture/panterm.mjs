@@ -12,9 +12,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_PANTERM_RELEASE_DIR = "/home/akougkas/pancode-gym/tmp/lead-cc1209/pt/release";
-const FALLBACK_X11_LIB_DIR =
-	"/home/akougkas/pancode-gym/tmp/site-capture-cc1209/x11-libs/root/usr/lib/x86_64-linux-gnu";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -96,21 +93,26 @@ const KEY_SEQUENCES = {
 	"M-x": "\x1bx",
 };
 
-export function resolvePantermBinary(scratch, override) {
-	if (override) {
-		const target = resolve(override);
-		if (existsSync(target) && !target.endsWith(".tar.gz")) return target;
+export function resolvePantermBinary(scratch, override = process.env.PANCODE_PANTERM_DIR) {
+	if (!override) {
+		throw new Error(
+			"PanTerm captures require --panterm-dir <dir|tarball|binary> or PANCODE_PANTERM_DIR pointing to the Linux PanTerm binary or release archive directory.",
+		);
 	}
-	const releaseDir = override?.endsWith(".tar.gz") ? dirname(resolve(override)) : DEFAULT_PANTERM_RELEASE_DIR;
-	const archive = override?.endsWith(".tar.gz")
-		? resolve(override)
-		: readdirSync(releaseDir)
+	const target = resolve(override);
+	if (!existsSync(target)) {
+		throw new Error(`PanTerm path not found: ${target}`);
+	}
+	if (!target.endsWith(".tar.gz") && !readdirOrNull(target)) return target;
+	const archive = target.endsWith(".tar.gz")
+		? target
+		: (readdirOrNull(target) ?? [])
 				.filter((name) => /^panterm-.*-linux-x64\.tar\.gz$/.test(name))
 				.sort()
-				.map((name) => join(releaseDir, name))
+				.map((name) => join(target, name))
 				.at(-1);
 	if (!archive || !existsSync(archive)) {
-		throw new Error(`No Linux PanTerm tarball found in ${releaseDir}.`);
+		throw new Error(`No Linux PanTerm tarball found in ${target}.`);
 	}
 	const unpackDir = join(scratch, "_panterm");
 	const binary = join(unpackDir, "panterm", "panterm");
@@ -121,10 +123,21 @@ export function resolvePantermBinary(scratch, override) {
 	return binary;
 }
 
-export function resolveX11LibDir(scratch) {
+function readdirOrNull(path) {
+	try {
+		return readdirSync(path);
+	} catch {
+		return null;
+	}
+}
+
+export function resolveX11LibDir(scratch, override = process.env.PANCODE_X11_LIB_DIR) {
 	const ld = spawnSync("ldconfig", ["-p"], { encoding: "utf8" }).stdout ?? "";
 	if (ld.includes("libxkbcommon-x11.so.0") && ld.includes("libxcb-xkb.so.1")) return null;
-	const candidates = [join(scratch, "_x11-libs", "root", "usr", "lib", "x86_64-linux-gnu"), FALLBACK_X11_LIB_DIR];
+	const candidates = [
+		...(override ? [resolve(override)] : []),
+		join(scratch, "_x11-libs", "root", "usr", "lib", "x86_64-linux-gnu"),
+	];
 	for (const dir of candidates) {
 		if (existsSync(join(dir, "libxkbcommon-x11.so.0")) && existsSync(join(dir, "libxcb-xkb.so.1"))) {
 			return dir;
