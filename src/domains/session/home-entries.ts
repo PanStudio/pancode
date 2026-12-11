@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The home screen's model: whether a launch opens on it, and the sections it lists. No I/O of its own beyond the
- * listing sources, which a caller or test can replace, and no drawing: the screen that shows these sections reads them.
+ * The home entries model shared by the pre-boot home screen and the in-session HOME side rail:
+ * whether a launch opens on the pre-boot home screen, the sections it lists (Recent projects / Projects,
+ * Resume a session, Start), and folder discovery/path validation helpers. No drawing: surfaces read these sections.
  *
  * Sessions are listed from each `meta.json` only; a transcript is never read for a label, because that costs boot time.
  */
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { GLYPH } from "../core/glyphs.js";
-import { isLauncherWindow } from "../core/terminal-host.js";
-import { workspaceConcern } from "../core/workspace-concern.js";
-import type { SessionMeta } from "../domains/session/contract.js";
-import { listSessionMetasForCwd } from "../domains/session/history.js";
+import { GLYPH } from "../../core/glyphs.js";
+import { isLauncherWindow } from "../../core/terminal-host.js";
+import { workspaceConcern } from "../../core/workspace-concern.js";
+import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
+import type { SessionMeta } from "./contract.js";
+import { listSessionMetasForCwd } from "./history.js";
 import {
 	collectRecentProjects,
 	displayProjectPath,
 	existingProjectDir,
 	type RecentProjectRecord,
 	type RecentProjectWorkspaceSummary,
-} from "../domains/session/recent-projects.js";
-import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { discoverProjectFolders } from "./workspace-check.js";
+} from "./recent-projects.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -32,6 +33,140 @@ const RESUME_PROJECTS = 3;
 const RESUME_PER_PROJECT = 2;
 const SHORT_ID_LENGTH = 7;
 const START_HERE_WARNING = "PanCode can read files and, depending on permissions, edit files and run commands.";
+
+const COMMON_PROJECT_CONTAINERS = new Set([
+	"projects",
+	"src",
+	"code",
+	"dev",
+	"workspace",
+	"workspaces",
+	"work",
+	"repos",
+	"git",
+	"desktop",
+	"documents",
+]);
+const PROJECT_MARKERS = [
+	".git",
+	"PANCODE.md",
+	"package.json",
+	"pyproject.toml",
+	"Cargo.toml",
+	"go.mod",
+	"Makefile",
+	"CMakeLists.txt",
+	"pom.xml",
+	"build.gradle",
+] as const;
+
+const MAX_SCAN_ENTRIES = 200;
+const MAX_SUGGESTED_PROJECTS = 8;
+
+export function expandFolderInput(raw: string, base: string, canonicalHome: string): string {
+	const trimmed = raw.trim();
+	if (trimmed === "~") return canonicalHome;
+	if (trimmed.startsWith("~/") || trimmed.startsWith(`~${path.sep}`)) {
+		return path.resolve(canonicalHome, trimmed.slice(2));
+	}
+	return path.resolve(base, trimmed);
+}
+
+/** Canonicalizes a path that may not exist yet by resolving its nearest existing ancestor. */
+function canonicalizeCandidate(target: string): string {
+	const segments: string[] = [];
+	let current = path.resolve(target);
+	while (!existsSync(current)) {
+		const parent = path.dirname(current);
+		if (parent === current) break;
+		segments.unshift(path.basename(current));
+		current = parent;
+	}
+	try {
+		return path.join(realpathSync(current), ...segments);
+	} catch {
+		return path.resolve(target);
+	}
+}
+
+export function validateFolderPath(
+	raw: string,
+	canonical: string,
+	canonicalHome: string,
+	mustExist: boolean,
+): string | null {
+	if (raw.trim().length === 0) return mustExist ? "Enter a folder path." : "Enter a folder path to create.";
+	const resolved = expandFolderInput(raw, canonical, canonicalHome);
+	const exists = existsSync(resolved);
+	if (mustExist && !exists) return `Folder not found: ${resolved}`;
+	let target: string;
+	try {
+		if (exists && !statSync(resolved).isDirectory()) {
+			return mustExist ? `Not a folder: ${resolved}` : `A file already exists at ${resolved}`;
+		}
+		target = mustExist ? realpathSync(resolved) : canonicalizeCandidate(resolved);
+	} catch (err) {
+		return err instanceof Error ? err.message : String(err);
+	}
+	const targetConcern = workspaceConcern(target, canonicalHome);
+	if (targetConcern === "home") {
+		return mustExist
+			? "Choose a project folder inside home rather than home itself."
+			: "Choose a subfolder inside home rather than home itself.";
+	}
+	if (targetConcern === "system") {
+		return mustExist
+			? "Choose a project folder rather than a system or shared folder."
+			: "Cannot use a system or shared folder as a project folder.";
+	}
+	return null;
+}
+
+export function discoverProjectFolders(canonicalHome: string): Array<{ dir: string; label: string; hint: string }> {
+	const candidates: Array<{ dir: string; label: string; hint: string }> = [];
+	const seen = new Set<string>();
+	const containers: string[] = [];
+	let scanned = 0;
+
+	const inspectDir = (dir: string, depth: number): void => {
+		if (scanned >= MAX_SCAN_ENTRIES) return;
+		let entries: string[];
+		try {
+			entries = readdirSync(dir).sort((a, b) => a.localeCompare(b));
+		} catch {
+			return;
+		}
+		for (const name of entries) {
+			if (scanned >= MAX_SCAN_ENTRIES) return;
+			if (name.startsWith(".") || name === "node_modules") continue;
+			scanned += 1;
+			const full = path.join(dir, name);
+			let real: string;
+			try {
+				const stat = lstatSync(full);
+				if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+				real = realpathSync(full);
+			} catch {
+				continue;
+			}
+			if (seen.has(real) || workspaceConcern(real, canonicalHome) !== null) continue;
+			const marker = PROJECT_MARKERS.find((item) => existsSync(path.join(real, item)));
+			if (marker !== undefined) {
+				seen.add(real);
+				const rel = path.relative(canonicalHome, real);
+				const label =
+					rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join("/")}` : real;
+				candidates.push({ dir: real, label, hint: marker === ".git" ? "git repository" : "project" });
+				continue;
+			}
+			if (depth === 0 && COMMON_PROJECT_CONTAINERS.has(name.toLowerCase())) containers.push(real);
+		}
+	};
+
+	inspectDir(canonicalHome, 0);
+	for (const container of containers) inspectDir(container, 1);
+	return candidates.sort((a, b) => a.label.localeCompare(b.label)).slice(0, MAX_SUGGESTED_PROJECTS);
+}
 
 export interface HomeScreenEligibilityInput {
 	headless: boolean;

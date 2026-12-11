@@ -10,9 +10,13 @@ Inside PanTerm, PanCode runs fullscreen at your monitor's refresh rate with a vi
 
 ## Panos at home and the side rail
 
-A new PanTerm window, or a launch in your home folder, opens the Home screen. It lists recent projects, recent sessions and actions to open a folder, create a project or start there. Set `interface.home: off` to skip Home.
+Opening PanCode from your app launcher, Start Menu or the installer's choice `1` starts Panos directly in your home folder inside PanTerm, with no pre-boot menu or confirmation. New tabs opened with `+` start independent home sessions, and `/restart` preserves them. Plain terminals in `~` keep the pre-boot Home list (`interface.home: off` skips it).
 
-In fullscreen PanTerm, press **Alt+H** or **Left** on an empty composer to toggle the side rail. Switch between **THREADS** and **FOLDERS** with **Tab** or a click. Goal threads open or focus their own PanTerm tab with per-thread routes and attached sandbox folders. **FOLDERS** browses your home folder and `interface.linkedFolders`.
+In fullscreen PanTerm, the side rail starts expanded: on **HOME** in a home-folder session and on **THREADS** in a project. Toggle it with **Alt+H** or focus it with **Left** on an empty composer. Switch between **HOME**, **THREADS** and **FOLDERS** with **Tab**, **Shift+Tab**, `h`, `t`, `f` or header clicks.
+
+**HOME** lists **Recent projects** (or **Projects**), **Resume a session** and **Start** (**Open a folder…**, **New project…**, **Start here**). Projects and resumed sessions open in new PanTerm tabs, and an already-open session tab is focused instead. Without the control channel, rows show fallback hints. **THREADS** manages goal threads and **FOLDERS** browses `~` and `interface.linkedFolders`.
+
+All three views support mouse click, hover, wheel scrolling and right-click menus (**Open in new tab**, **Open here**, **Copy path** in **HOME**). With the rail focused, use `j`/`k` or arrows to move, **Enter** to open, digits `1` to `9` to quick-open in **HOME**, and **Esc** to return to the composer.
 
 ## Agent tabs and panes
 

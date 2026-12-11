@@ -16,6 +16,7 @@ import type { AskUserHandler } from "../tools/ask-user.js";
 import type { FolderMenuItem } from "./folder-rail.js";
 import { createProject, editLinkedFolders, moveToTrash, planTrash, TRASH_SUPPORTED } from "./folder-rail-ops.js";
 import { createFolderTree, type FolderNode, type FolderTree } from "./folder-rail-tree.js";
+import { createHomeSource, type HomeRailSourceFactory } from "./home-rail-actions.js";
 import { askOne, type GoalNav } from "./sidebar-goals.js";
 import type { SidebarGoalActionResult } from "./sidebar-nav.js";
 
@@ -45,19 +46,34 @@ function expandHome(text: string): string {
 	return text === "~" ? homedir() : text.startsWith("~/") ? path.join(homedir(), text.slice(2)) : text;
 }
 
+export interface FolderSourceFactory {
+	(
+		changed: () => void,
+	): {
+		readonly tree: FolderTree;
+		readonly menu: (node: FolderNode) => FolderMenuItem[];
+		readonly readLinked: () => readonly string[];
+	};
+	/** HOME rail source bound to the same ask card, notifications, and clipboard. */
+	readonly home?: HomeRailSourceFactory;
+}
+
 /**
  * The rail's FOLDERS source: the tree over the home folder and the linked folders, and each folder's menu. Called the
- * first time the view shows; `changed` repaints the rail.
+ * first time the view shows; `changed` repaints the rail. Carries the lazy HOME rail source without touching disk early.
  */
-export function createFolderSource(deps: FolderActionDeps): (changed: () => void) => {
-	tree: FolderTree;
-	menu: (node: FolderNode) => FolderMenuItem[];
-	readLinked: () => readonly string[];
-} {
-	return (changed) => {
+export function createFolderSource(deps: FolderActionDeps): FolderSourceFactory {
+	const factory: FolderSourceFactory = (changed) => {
 		const tree = createFolderTree({ home: homedir(), linked: readUserLinkedFolders(), onChange: changed });
 		return { tree, menu: folderMenu(tree, deps), readLinked: () => readUserLinkedFolders() };
 	};
+	return Object.assign(factory, {
+		home: createHomeSource({
+			ask: deps.ask,
+			notify: deps.notify,
+			copy: deps.copy,
+		}),
+	});
 }
 
 function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode) => FolderMenuItem[] {

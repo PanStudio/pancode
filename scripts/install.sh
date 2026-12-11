@@ -1879,6 +1879,7 @@ main() {
 	auto_update="${PANCODE_AUTO_UPDATE:-preserve}"
 	lock_owned=0
 	rollback=0
+	panterm_only=0
 	leave_prerelease=0
 	post_install=1
 	install_gui="${PANCODE_INSTALL_GUI:-ask}"
@@ -1913,6 +1914,7 @@ main() {
 			--no-auto-update) auto_update=0 ;;
 			--auto-update) auto_update=1 ;;
 			--rollback) rollback=1 ;;
+			--panterm-only) panterm_only=1 ;;
 			--leave-prerelease) leave_prerelease=1 ;;
 			--no-post-install) post_install=0 ;;
 			--gui) install_gui=1 ;;
@@ -1978,6 +1980,33 @@ main() {
 	detect_platform
 	select_target
 	plan_panterm
+	if [ "$panterm_only" = 1 ]; then
+		if [ "$panterm_mode" = none ]; then
+			return 0
+		fi
+		[ -f "$install_root/install.json" ] || fail "no installer manifest at $install_root/install.json"
+		node_bin="$(manifest_field node)"
+		[ -x "$node_bin" ] || fail "the active install at $install_root is incomplete"
+		case "$release_base" in
+			file://*) ;;
+			*) pick_downloader ;;
+		esac
+		acquire_install_lock
+		work="$(mktemp -d "$install_root/.work.XXXXXX")" || fail "could not create a work directory under $install_root"
+		case "$version" in
+			latest | beta) resolved="$(resolve_channel "$version")" ;;
+			*) resolved="$version" ;;
+		esac
+		download "$release_base/v$resolved/SHA256SUMS" "$work/SHA256SUMS" || {
+			why="$(download_failure)"
+			fail "could not read $release_base/v$resolved/SHA256SUMS${why:+ ($why)}"
+		}
+		fetch_panterm
+		install_panterm
+		add_panterm_folder_report
+		release_install_lock
+		return 0
+	fi
 	bundle_file=""
 	if [ -n "$bundle_arg" ]; then
 		bundle_file="$(absolute_path "$(expand_tilde "$bundle_arg")")"
@@ -2137,14 +2166,14 @@ main() {
 		# The pancode on PATH is still the previous version, and a version that predates a repair reports nothing to fix.
 		fail "candidate checks failed; previous install remains active. Repair with the new version itself, then rerun this installer: \"$node_bin\" \"$entry\" doctor --fix --yes"
 	}
+	install_panterm
+	add_panterm_folder_report
 	if [ "$post_install" = 1 ]; then
 		# --no-gui reaches the post-install too, so it leaves an existing desktop setup and its shortcut alone (F-C17).
 		# A bundle install makes no network call, so the post-install restores no SDK component from npm (PANCODE_BUNDLE).
 		# bundle_file is set by an online download too, so only --bundle or PANCODE_BUNDLE sets it here.
 		PANCODE_BUNDLE="${bundle_arg:+$bundle_file}" PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
 	fi
-	install_panterm
-	add_panterm_folder_report
 	offer_gui
 	warn_about_shadowing_pancode
 	release_install_lock

@@ -4,13 +4,14 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, lstat, open, realpath, rename, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
 	findPanterm,
 	makeDirectory,
 	pantermConfigDir,
 	pantermShell,
+	readInstallerRecord,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
 	withStateFileLock,
@@ -485,6 +486,36 @@ export async function launcherClash(state: Awaited<ReturnType<typeof launcherSta
 			: "opens PanCode another way, from another installation or without the background app";
 	return `The PanCode desktop entry at ${state.entry} ${reason}. Remove it with ${uninstall}, then run this command again.`;
 }
+const NATIVE_ENTRY_SUFFIX = join("lib", "node_modules", "pancode", "dist", "gui", "server.js");
+
+/** Verified native installer root for a packaged GUI entry `<root>/versions/<ver>/lib/node_modules/pancode/dist/gui/server.js`, or null. */
+function nativeInstallRootFromEntry(entryPath: string): string | null {
+	if (!entryPath.endsWith(sep + NATIVE_ENTRY_SUFFIX)) return null;
+	const versions = dirname(entryPath.slice(0, -(NATIVE_ENTRY_SUFFIX.length + 1)));
+	if (basename(versions) !== "versions") return null;
+	const root = dirname(versions);
+	return readInstallerRecord(root) === null ? null : root;
+}
+
+async function sameLauncherInstall(recorded: LaunchPaths, launch: LaunchPaths): Promise<boolean> {
+	if (recorded.background !== launch.background) return false;
+	if (
+		recorded.node === launch.node &&
+		recorded.entry === launch.entry &&
+		recorded.loader === launch.loader &&
+		recorded.icon === launch.icon
+	) {
+		return true;
+	}
+	const [recordedEntry, launchEntry] = await Promise.all([
+		realpath(recorded.entry).catch(() => null),
+		realpath(launch.entry).catch(() => null),
+	]);
+	if (recordedEntry === null || launchEntry === null) return false;
+	const recordedRoot = nativeInstallRootFromEntry(recordedEntry);
+	return recordedRoot !== null && recordedRoot === nativeInstallRootFromEntry(launchEntry);
+}
+
 export async function installLauncher(
 	prefix: string,
 	paths: LaunchPaths,
@@ -555,16 +586,7 @@ export async function installLauncher(
 			try {
 				const recorded = (JSON.parse((await contents(state.manifest)) ?? "null") as { launch?: LaunchPaths } | null)
 					?.launch;
-				refreshSameInstall =
-					recorded !== undefined &&
-					recorded.node === launch.node &&
-					recorded.entry === launch.entry &&
-					recorded.loader === launch.loader &&
-					recorded.icon === launch.icon &&
-					recorded.background === launch.background &&
-					recorded.pantermLauncher === launch.pantermLauncher &&
-					recorded.panterm === launch.panterm &&
-					recorded.pantermConfig === launch.pantermConfig;
+				refreshSameInstall = recorded !== undefined && (await sameLauncherInstall(recorded, launch));
 			} catch {
 				refreshSameInstall = false;
 			}

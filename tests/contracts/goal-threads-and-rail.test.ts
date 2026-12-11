@@ -58,6 +58,7 @@ import { findSessionDir, readSessionMeta, sessionPaths } from "../../src/engine/
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import type { DispatchBoardRow } from "../../src/interactive/dispatch-row-model.js";
 import { isWithin, moveToTrash, planTrash, trashRefusal } from "../../src/interactive/folder-rail-ops.js";
+import { createHomeSource } from "../../src/interactive/home-rail-actions.js";
 import type { SidebarNavController } from "../../src/interactive/sidebar-nav.js";
 import {
 	buildSidebarNavSnapshot,
@@ -956,6 +957,89 @@ describe("sidebar-rail-goals", () => {
 			strictEqual(header.isFocused(), false);
 		} finally {
 			header.dispose();
+		}
+	});
+
+	it("renders HOME in ~ and THREADS in a project, switches views, scrolls to Start at 24 rows, guards digits and focus, and degrades offline", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-home-rail-")));
+		const dirs = [1, 2, 3, 4, 5, 6].map((n) => join(root, `proj-${n}`));
+		for (const d of dirs) mkdirSync(d, { recursive: true });
+		const [openedTabs, copied]: [string[], string[]] = [[], []];
+		let tabsOnline = true;
+		const tick = () => new Promise<void>((r) => setImmediate(r));
+		const home = createHomeSource({
+			ask: async () => ({ answers: [], cancelled: true }),
+			notify: () => {},
+			copy: (text) => copied.push(text),
+			homeDir: () => root,
+			tabsAvailable: () => tabsOnline,
+			openTab: async (req) => {
+				openedTabs.push(req.home);
+				return { ok: true, tab: "opened" };
+			},
+			validateResume: () => null,
+			sources: {
+				workspaces: () => dirs.map((cwd, i) => ({ cwd, sessions: 1, lastActivityAt: `2026-12-09T10:0${6 - i}:00.000Z` })),
+				sessionsForCwd: (cwd) => [makeMeta(`s-${basename(cwd)}`, { cwd, name: `Resume ${basename(cwd)}` })],
+				folder: (dir) => dir,
+			},
+		});
+		const snap: SidebarNavSnapshot = { currentCwd: dirs[0] as string, goals: [], agents: [], appActions: [] };
+		const makeRail = (cwd: string) =>
+			createSidebarRail({
+				initialExpanded: true,
+				home,
+				getNav: () => ({ ...makeNav(() => snap, []), getCwd: () => cwd }),
+				canInteract: () => true,
+				getTerminalColumns: () => 140,
+				getViewportRows: () => 24,
+				requestRender: () => {},
+			});
+		const [projectRail, rail] = [makeRail(dirs[0] as string), makeRail(homedir())];
+		const mods = { shift: false, ctrl: false, alt: false, width: 28, height: 24 };
+		const hit = (y: number, over: Record<string, unknown> = {}) =>
+			rail.component.handleMouse?.({ type: "press", button: "left", x: 4, y, screenX: 4, screenY: y, ...mods, ...over });
+		try {
+			deepStrictEqual([projectRail.activeView(), rail.activeView()], ["threads", "home"]);
+			await rail.refresh();
+			const top = plain(rail.component.render(28));
+			ok(top[0]?.includes("home") && top[0]?.includes("threads") && top.some((l) => l.includes("1 proj-1")));
+			strictEqual(rail.handleFocusKey("1"), false);
+			const proj1Y = top.findIndex((l) => l.includes("1 proj-1"));
+			hit(proj1Y);
+			await tick();
+			deepStrictEqual([openedTabs, rail.isFocused()], [[dirs[0]], false]);
+			hit(proj1Y, { button: "right" });
+			const popup = plain(rail.component.render(28));
+			ok(["Open in new tab", "Open here", "Copy path"].every((s) => popup.some((l) => l.includes(s))));
+			hit(popup.findIndex((l) => l.includes("Copy path")));
+			await tick();
+			deepStrictEqual(copied, [dirs[0]]);
+			for (let i = 0; i < 6; i += 1) hit(6, { type: "wheel", wheelDelta: 1 });
+			ok(plain(rail.component.render(28)).some((l) => l.includes("Start here")));
+			for (let i = 0; i < 6; i += 1) hit(6, { type: "wheel", wheelDelta: -1 });
+			rail.component.render(28);
+			ok(rail.focus());
+			for (let i = 0; i < 12; i += 1) rail.handleFocusKey("j");
+			ok(plain(rail.component.render(28)).some((l) => l.includes("Start here")));
+			ok(rail.handleFocusKey("t") && rail.activeView() === "threads");
+			ok(rail.handleFocusKey("\x1b[Z") && rail.activeView() === "home");
+			hit(0, { x: 8 });
+			strictEqual(rail.activeView(), "threads");
+			ok(rail.handleFocusKey("\t") && rail.activeView() === "home" && rail.handleFocusKey("2"));
+			await tick();
+			strictEqual(openedTabs[1], dirs[1]);
+			tabsOnline = false;
+			await rail.refresh();
+			const offline = plain(rail.component.render(28));
+			const offY = offline.findIndex((l) => l.includes("2 proj-2"));
+			hit(offY, { button: "right" });
+			ok(offline.some((l) => l.includes("no tab")));
+			ok(plain(rail.component.render(28)).some((l) => l.includes("Open in new tab (no")));
+		} finally {
+			projectRail.dispose();
+			rail.dispose();
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 });

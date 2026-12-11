@@ -62,6 +62,7 @@ Alt+letter runs a PanCode action, and **Ctrl+G** then the same letter runs it in
 | Alt+Q | Open the queue to reorder, edit, or remove waiting messages; `a` puts them all back in the draft |
 | Alt+M | Open the model picker |
 | Alt+L | Open PanHub |
+| Alt+H | Expand or collapse the Home, Threads and Folders side rail in PanTerm |
 | Alt+O | Cycle the output detail level |
 | Alt+1 to Alt+5 | Switch to the Chat, Agents, Tasks, Board, or Views panel; the open panel's own key returns to Chat |
 | Alt+U | Open or close the one-page dashboard |

@@ -47,6 +47,7 @@ param(
 	[switch]$NoAutoUpdate,
 	[switch]$AutoUpdate,
 	[switch]$Rollback,
+	[switch]$PantermOnly,
 	[switch]$LeavePrerelease,
 	[switch]$NoPostInstall,
 	[switch]$Gui,
@@ -342,6 +343,10 @@ function Install-Pancode {
 		# Retain every installed version while old sessions may still use it.
 		$manifestPath = Join-Path $installRoot "install.json"
 		$old = if (Test-Path -LiteralPath $manifestPath) { Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json } else { $null }
+		if ($Options.PantermOnly) {
+			if (-not $pantermSupported) { return }
+			if (-not $old -or -not $old.node -or -not (Test-Path -LiteralPath $old.node)) { Fail "no installer manifest at $manifestPath" }
+		}
 		$previous = if ($old -and $old.current -and (Test-Path -LiteralPath $old.current)) { $old.current } else { "" }
 		if ($Options.Bundle) {
 			$bundleFile = $bundleSource
@@ -382,14 +387,16 @@ function Install-Pancode {
 				}
 				Fail "could not read $ReleaseBase/v$resolved/SHA256SUMS ($why); check the network or proxy (HTTPS_PROXY)"
 			}
-			$expected = (Get-Content -LiteralPath $sums | Where-Object { $_ -match "^([0-9a-f]{64})\s+\*?$([regex]::Escape($asset))$" } | Select-Object -First 1) -replace "\s.*$", ""
-			if (-not $expected) { Fail "PanCode $resolved ships no $build bundle" }
-			$bundleFile = Join-Path $work $asset
-			Say "downloading $asset"
-			try { Get-File "$ReleaseBase/v$resolved/$asset" $bundleFile } catch { Fail "could not download $ReleaseBase/v$resolved/$asset ($(Get-DownloadFailure $_))" }
-			$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundleFile).Hash.ToLowerInvariant()
-			if ($actual -ne $expected) { Fail "$asset has SHA-256 $actual, but the release lists $expected; nothing was installed" }
-			Ok "verified $asset (sha256 $expected)"
+			if (-not $Options.PantermOnly) {
+				$expected = (Get-Content -LiteralPath $sums | Where-Object { $_ -match "^([0-9a-f]{64})\s+\*?$([regex]::Escape($asset))$" } | Select-Object -First 1) -replace "\s.*$", ""
+				if (-not $expected) { Fail "PanCode $resolved ships no $build bundle" }
+				$bundleFile = Join-Path $work $asset
+				Say "downloading $asset"
+				try { Get-File "$ReleaseBase/v$resolved/$asset" $bundleFile } catch { Fail "could not download $ReleaseBase/v$resolved/$asset ($(Get-DownloadFailure $_))" }
+				$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundleFile).Hash.ToLowerInvariant()
+				if ($actual -ne $expected) { Fail "$asset has SHA-256 $actual, but the release lists $expected; nothing was installed" }
+				Ok "verified $asset (sha256 $expected)"
+			}
 		}
 
 		# Fetch (or locate beside -Bundle) and verify PanTerm before activating PanCode,
@@ -495,6 +502,9 @@ function Install-Pancode {
 				}
 			}
 		}
+		if ($Options.PantermOnly) {
+			$node = [string]$old.node
+		} else {
 		# Each version prefix records the digest of the bundle it came from, so reinstalling that bundle
 		# activates the prefix again instead of unpacking a second copy beside it.
 		$bundleDigest = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundleFile).Hash.ToLowerInvariant()
@@ -572,20 +582,6 @@ function Install-Pancode {
 			$repair = "& '" + $node.Replace("'", "''") + "' '" + $entry.Replace("'", "''") + "' doctor --fix --yes"
 			Fail "candidate checks failed; previous install remains active. Repair with the new version itself, then rerun this installer: $repair"
 		}
-		if (-not $Options.NoPostInstall) {
-			$savedInstallGui = $env:PANCODE_INSTALL_GUI
-			$savedBundle = $env:PANCODE_BUNDLE
-			$env:PANCODE_INSTALL_GUI = $installGui
-			# A bundle install makes no network call, so the post-install restores no SDK component from npm.
-			if ($Options.Bundle) { $env:PANCODE_BUNDLE = $bundleSource } else { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue }
-			try {
-				& $node $entry upgrade --post-install
-			} finally {
-				if ($null -eq $savedInstallGui) { Remove-Item Env:PANCODE_INSTALL_GUI -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_GUI = $savedInstallGui }
-				if ($null -eq $savedBundle) { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue } else { $env:PANCODE_BUNDLE = $savedBundle }
-			}
-			if ($LASTEXITCODE -ne 0) { Fail "PanCode is installed, but local initialization needs attention. Run pancode upgrade --post-install; the previous version remains available with: pancode upgrade --rollback" }
-		}
 		# When the candidate's helper installed pancode.cmd as the launcher, an exe left beside it would run first.
 		$activeLauncher = ""
 		try { $activeLauncher = [string](Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json).launcher } catch { $activeLauncher = "" }
@@ -598,9 +594,10 @@ function Install-Pancode {
 		$reported = & $node $entry --version
 		if ($LASTEXITCODE -ne 0) { Fail "active CLI failed version check" }
 		Ok "$reported"
+		}
 
-		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before GUI
-		# background/Start Menu setup so the Start Menu entry finds and targets PanTerm (I-6 d/e).
+		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before post-install and GUI
+		# background/Start Menu setup so both find and target PanTerm (I-6 d/e).
 		if ($pantermSupported -and -not $pantermReused -and $pantermArchive) {
 			$ptScript = Join-Path $work "install-panterm.cjs"
 			$ptCode = @'
@@ -865,6 +862,21 @@ for (const entry of fs.readdirSync(parent)) {
 				Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
 			}
 		}
+		if ($Options.PantermOnly) { return }
+		if (-not $Options.NoPostInstall) {
+			$savedInstallGui = $env:PANCODE_INSTALL_GUI
+			$savedBundle = $env:PANCODE_BUNDLE
+			$env:PANCODE_INSTALL_GUI = $installGui
+			# A bundle install makes no network call, so the post-install restores no SDK component from npm.
+			if ($Options.Bundle) { $env:PANCODE_BUNDLE = $bundleSource } else { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue }
+			try {
+				& $node $entry upgrade --post-install
+			} finally {
+				if ($null -eq $savedInstallGui) { Remove-Item Env:PANCODE_INSTALL_GUI -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_GUI = $savedInstallGui }
+				if ($null -eq $savedBundle) { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue } else { $env:PANCODE_BUNDLE = $savedBundle }
+			}
+			if ($LASTEXITCODE -ne 0) { Fail "PanCode is installed, but local initialization needs attention. Run pancode upgrade --post-install; the previous version remains available with: pancode upgrade --rollback" }
+		}
 
 		# Read and write the raw registry value: [Environment]::SetEnvironmentVariable
 		# would store it as REG_SZ and stop %USERPROFILE%-style entries expanding.
@@ -1055,7 +1067,7 @@ try {
 	Install-Pancode -Options ([pscustomobject]@{
 		Version = $Version; Channel = $Channel; Bundle = $Bundle
 		InstallDir = $InstallDir; BinDir = $BinDir; IncludeClaudeSdk = [bool]$IncludeClaudeSdk; ModifyPath = [bool]$ModifyPath
-		NoModifyPath = [bool]$NoModifyPath; NoAutoUpdate = [bool]$NoAutoUpdate; AutoUpdate = [bool]$AutoUpdate; Rollback = [bool]$Rollback
+		NoModifyPath = [bool]$NoModifyPath; NoAutoUpdate = [bool]$NoAutoUpdate; AutoUpdate = [bool]$AutoUpdate; Rollback = [bool]$Rollback; PantermOnly = [bool]$PantermOnly
 		LeavePrerelease = [bool]$LeavePrerelease; NoPostInstall = [bool]$NoPostInstall; Gui = [bool]$Gui; NoGui = [bool]$NoGui
 		Yes = [bool]$Yes; Force = [bool]$Force; DryRun = [bool]$DryRun
 	})

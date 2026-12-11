@@ -16,7 +16,7 @@ import {
 } from "../../core/owner-only-acl.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { REDECLARED_CONNECTION_FIX_LEAD } from "../../core/project-connection-urls.js";
-import { formatSettingsIssues } from "../../core/settings-issues.js";
+import { formatSettingsIssues, hasRetiredRoutingKeyPath } from "../../core/settings-issues.js";
 import { repairSettingsCoercions, type SettingsRepairResult } from "../../core/settings-repair.js";
 import { pancodeDirLayoutProblems, removablePancodeRootProblem, resolvePancodeDirs } from "../../core/xdg.js";
 import { type MemoryStoreRepair, repairMemoryStore } from "../memory/index.js";
@@ -373,6 +373,10 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 			// Keys this version dropped, which the upgrade's first boot removes with a backup, do not fail the
 			// installer's candidate check or the post-install check that runs that repair.
 			const repair = settingsRepairDue();
+			const issuePaths = validation.issues.map((issue) => issue.path);
+			const routePlanNote = hasRetiredRoutingKeyPath(issuePaths)
+				? "; run `pancode doctor --fix` and then `pancode routes plan --apply`"
+				: "";
 			findings.push(
 				repair === null
 					? { ok: false, name: "settings.yaml", detail: formatSettingsIssues(validation.issues) }
@@ -380,7 +384,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 							ok: true,
 							level: "warn",
 							name: "settings.yaml",
-							detail: `${validation.issues.map((issue) => issue.path).join(", ")}: no longer read by ${repair.to}; its first start removes them and keeps the previous file as settings.yaml.${repair.from}.bak`,
+							detail: `${issuePaths.join(", ")}: no longer read by ${repair.to}; its first start removes them and keeps the previous file as settings.yaml.${repair.from}.bak${routePlanNote}`,
 						},
 			);
 		}
@@ -573,9 +577,11 @@ export function withDoctorCommand(finding: DoctorFinding): DoctorFinding {
 							? "pancode agents validate"
 							: name.startsWith("GUI")
 								? "pancode gui background status"
-								: /^(?:install method|engine runtime|node version)/.test(name)
-									? "pancode upgrade"
-									: "pancode config inspect --json";
+								: name.startsWith("route ") && finding.detail.includes("has no route")
+									? "pancode routes plan --apply"
+									: /^(?:install method|engine runtime|node version)/.test(name)
+										? "pancode upgrade"
+										: "pancode config inspect --json";
 	// A detail that ends its sentence loses the period, so the join never reads `.; next:`.
 	return { ...finding, detail: `${finding.detail.replace(/\.$/u, "")}; next: \`${command}\`` };
 }
