@@ -29,9 +29,11 @@ export interface HubPair {
 
 export type HubPairs = ReadonlyMap<HubRequirementRef, HubPair[]>;
 
+type PairEntry = Pick<HubEntry, "kind" | "name" | "plugin">;
+
 function pluginPair(
 	plugin: string,
-	catalog: ReadonlyArray<Pick<HubEntry, "kind" | "name" | "plugin">>,
+	catalog: ReadonlyArray<PairEntry>,
 	installed: ReadonlyArray<HubInstalledPack>,
 ): HubPair {
 	const copies = installed.filter((item) => (item.kind ?? "plugin") === "plugin" && item.id === plugin);
@@ -48,7 +50,7 @@ function pluginPair(
 function extensionPair(
 	extension: string,
 	plugin: string,
-	catalog: ReadonlyArray<Pick<HubEntry, "kind" | "name" | "plugin">>,
+	catalog: ReadonlyArray<PairEntry>,
 	installed: ReadonlyArray<HubInstalledPack>,
 ): HubPair {
 	return {
@@ -68,8 +70,8 @@ function extensionPair(
  * or catalog entry, keeping catalog membership distinct from installed state.
  */
 export function pairsForTarget(
-	target: Pick<HubEntry, "kind" | "name" | "plugin">,
-	catalog: ReadonlyArray<Pick<HubEntry, "kind" | "name" | "plugin">>,
+	target: PairEntry,
+	catalog: ReadonlyArray<PairEntry>,
 	installed: ReadonlyArray<HubInstalledPack>,
 	includeCatalogLinks: boolean,
 ): HubPair[] {
@@ -84,13 +86,13 @@ export function pairsForTarget(
 }
 
 /**
- * Pairs for every plugin and extension the catalog or this machine knows. A row
+ * Read the catalog and this machine's installs once and pair them. A row
  * appears under both ends of its pair, so either side finds the other by ref.
  */
-function hubPairsFrom(
-	catalog: ReadonlyArray<Pick<HubEntry, "kind" | "name" | "plugin">>,
-	installed: ReadonlyArray<HubInstalledPack>,
-): HubPairs {
+export function readHubPairs(options: { cwd?: string; catalog?: string } = {}): HubPairs {
+	const cwd = options.cwd ?? process.cwd();
+	const catalog = discoverHub({ cwd, ...(options.catalog ? { catalog: options.catalog } : {}) }).entries;
+	const installed = listInstalledHubPacks(cwd, { all: true });
 	const serving = new Map<string, Set<string>>();
 	const link = (extension: string, plugin: string | undefined): void => {
 		if (!plugin) return;
@@ -112,13 +114,6 @@ function hubPairsFrom(
 		}
 	}
 	return pairs;
-}
-
-/** Read the catalog and this machine's installs once and pair them. */
-export function readHubPairs(options: { cwd?: string; catalog?: string } = {}): HubPairs {
-	const cwd = options.cwd ?? process.cwd();
-	const discovery = discoverHub({ cwd, ...(options.catalog ? { catalog: options.catalog } : {}) });
-	return hubPairsFrom(discovery.entries, listInstalledHubPacks(cwd, { all: true }));
 }
 
 function where(pair: HubPair): string {

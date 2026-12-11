@@ -209,7 +209,8 @@ export interface PluginMutationResult {
 	diagnostics: PluginDiagnostic[];
 }
 
-interface PluginInstallFacts {
+export interface PluginInstallRecord {
+	kind: HubEntryKind;
 	installedAt: string;
 	source: string;
 	origin: PluginOrigin;
@@ -221,8 +222,6 @@ interface PluginInstallFacts {
 	/** Egress presets added to user settings when this pack was approved; absent when none were added. */
 	egressPresetsAdded?: EgressPresetName[];
 }
-
-export type PluginInstallRecord = PluginInstallFacts & { kind: HubEntryKind };
 
 export interface PluginSnapshot {
 	version: 1;

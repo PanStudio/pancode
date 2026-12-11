@@ -211,7 +211,8 @@ function withMutation(scope: PluginScope, cwd: string, work: () => PluginMutatio
 
 /** Observe the facts a plan reviews for one copy. Throws when that scope's state cannot be read. */
 export function observePluginCopy(scope: PluginScope, id: string, cwd: string): PluginExpectedCopy {
-	const saved = readState(scope, cwd).state.installed[id];
+	const { state } = readState(scope, cwd);
+	const saved = state.installed[id];
 	const target = path.join(pluginBaseDir(scope, cwd), id);
 	let tree: string = "absent";
 	if (existsSync(target)) {
@@ -226,11 +227,8 @@ export function observePluginCopy(scope: PluginScope, id: string, cwd: string): 
 		id,
 		recorded: saved !== undefined,
 		tree,
-		enabled: !readState(scope, cwd).state.disabled.includes(id),
-		...(saved ? { recordedDigest: saved.contentDigest } : {}),
-		...(saved?.kind ? { kind: saved.kind } : {}),
-		...(saved?.trust ? { trust: saved.trust } : {}),
-		...(saved?.origin !== undefined ? { origin: saved.origin } : {}),
+		enabled: !state.disabled.includes(id),
+		...(saved ? { recordedDigest: saved.contentDigest, kind: saved.kind, trust: saved.trust, origin: saved.origin } : {}),
 	};
 }
 
@@ -474,7 +472,7 @@ function scopeEntries(scope: PluginScope, cwd: string, onlyId?: string): Install
 			id,
 			kind: saved?.kind ?? manifest?.pancode.kind ?? "plugin",
 			trust: saved?.trust ?? "trusted",
-			...(saved?.origin !== undefined ? { origin: saved.origin } : {}),
+			...(saved ? { origin: saved.origin } : {}),
 			name: manifest?.name ?? id,
 			version: manifest?.version ?? "0.0.0",
 			description: manifest?.description ?? "",
@@ -605,12 +603,13 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 	const candidate = readPluginManifest(source);
 	if (!candidate.valid || !candidate.manifest || !candidate.contentDigest) return { diagnostics: candidate.diagnostics };
 	const manifest = candidate.manifest;
+	const kind = manifest.pancode.kind ?? "plugin";
 	const digest = candidate.contentDigest;
 	const range = manifest.pancode.compatibility?.pancode;
 	if (range && !evaluatePancodeCompatibility(range).satisfied)
 		return { diagnostics: [{ type: "error", message: `plugin requires PanCode ${range}` }] };
 	if (
-		(options.expectedKind !== undefined && options.expectedKind !== (manifest.pancode.kind ?? "plugin")) ||
+		(options.expectedKind !== undefined && options.expectedKind !== kind) ||
 		(options.expectedDigest !== undefined && options.expectedDigest !== digest) ||
 		(options.expectedId !== undefined && options.expectedId !== manifest.name) ||
 		(options.expectedVersion !== undefined && options.expectedVersion !== manifest.version)
@@ -639,16 +638,16 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		if (isForeignPluginOrigin(previousOrigin))
 			throw new Error("interop packs require a new reviewed adoption; remove the installed copy and adopt it again");
 		const previousKind = state.installed[manifest.name]?.kind ?? readPluginManifest(target).manifest?.pancode.kind;
-		if (previousKind && previousKind !== (manifest.pancode.kind ?? "plugin"))
+		if (previousKind && previousKind !== kind)
 			throw new Error("pack kind cannot change during replacement; remove it explicitly first");
-		const requestedOrigin = options.origin ?? { kind: "local" as const, source };
-		const publisher = options.publisher ?? derivedPublisher(requestedOrigin.source);
+		const origin = options.origin ?? { kind: "local" as const, source };
+		const publisher = options.publisher ?? derivedPublisher(origin.source);
 		const collision = publisherCollision(
 			manifest.name,
 			publisher,
 			(["user", "project"] as const).flatMap((other) => {
 				const copy = other === scope ? state.installed[manifest.name] : readOtherScopeRecord(other, cwd, manifest.name);
-				return copy && packageNamespace(copy.kind) === packageNamespace(manifest.pancode.kind)
+				return copy && packageNamespace(copy.kind) === packageNamespace(kind)
 					? [{ scope: other, publisher: copy.publisher }]
 					: [];
 			}),
@@ -692,7 +691,6 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			renameSync(staging, target);
 			published = true;
 			if (pluginContentDigest(target) !== digest) throw new Error("plugin changed during publication");
-			const origin = requestedOrigin;
 			// An import is always foreign. Interop adoption decides per source: the operator's own home installs
 			// trusted on their reviewed approval, a project directory stays foreign (interop adoptedPackageTrust).
 			const trust =
@@ -701,7 +699,6 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 					: isForeignPluginOrigin(origin)
 						? "foreign"
 						: (options.trust ?? state.installed[manifest.name]?.trust ?? "trusted");
-			const kind = manifest.pancode.kind ?? "plugin";
 			const requiredBy = options.requiredBy ?? state.installed[manifest.name]?.requiredBy;
 			const egressPresetsAdded = state.installed[manifest.name]?.egressPresetsAdded;
 			state.installed[manifest.name] = {
@@ -720,13 +717,13 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			recordLifecycleReceipt(
 				{
 					operation: previouslyInstalled ? "update" : "install",
-					kind: manifest.pancode.kind ?? "plugin",
+					kind,
 					id: manifest.name,
 					version: manifest.version ?? null,
 					contentDigest: digest,
 					envelopeDigest: null,
 					scope,
-					source: state.installed[manifest.name]?.source ?? source,
+					source: origin.source,
 				},
 				options.lifecycle,
 				{ required: true },

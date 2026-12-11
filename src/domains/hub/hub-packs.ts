@@ -81,12 +81,7 @@ export function extensionHubCopy(entry: InstalledExtension): HubInstalledPack {
 	};
 }
 export function listInstalledHubPacks(cwd = process.cwd(), options: PluginListOptions = {}): HubInstalledPack[] {
-	return [
-		...listInstalledPlugins(cwd, options),
-		...listExtensionEntries(cwd, options)
-			.filter((entry) => entry.scope !== "dev")
-			.map(extensionHubCopy),
-	];
+	return [...listInstalledPlugins(cwd, options), ...listExtensionEntries(cwd, options).map(extensionHubCopy)];
 }
 /**
  * Plugin-format packages share one id space per scope; a standalone extension
@@ -227,9 +222,10 @@ export function listOperatorCopies(options: {
 		const packs: Array<{ pack: HubInstalledPack; ext?: InstalledExtension }> = [
 			...(options.kind === "extension" ? [] : listInstalledPlugins(options.cwd, { all: true }).map((pack) => ({ pack }))),
 			...(!options.kind || options.kind === "extension"
-				? listInstalledExtensions(readServedPlugins, options.cwd, { all: true })
-						.filter((ext) => ext.scope !== "dev")
-						.map((ext) => ({ pack: extensionHubCopy(ext), ext }))
+				? listInstalledExtensions(readServedPlugins, options.cwd, { all: true }).map((ext) => ({
+						pack: extensionHubCopy(ext),
+						ext,
+					}))
 				: []),
 		];
 		const ledgers =
@@ -249,15 +245,14 @@ export function listOperatorCopies(options: {
 			const base = projectHubCopyBase(
 				pack,
 				record,
-				(ext ?? pack).diagnostics.map((d) => (d.path ? `${d.message}: ${d.path}` : d.message)),
+				pack.diagnostics.map((d) => (d.path ? `${d.message}: ${d.path}` : d.message)),
 			);
 			const trustBlocked = pack.trustBlocked === true;
 			const tools = ext
 				? [...new Set([...(ext.capabilities?.tools ?? []), ...(ext.runtimeV2?.tools ?? [])].map((t) => t.name))]
 				: [];
-			const fromCatalog = record?.origin.kind === "catalog";
 			const update = options.catalogByRef
-				? copyAvailableUpdate(base, options.catalogByRef.get(base.ref), fromCatalog)
+				? copyAvailableUpdate(base, options.catalogByRef.get(base.ref), record?.origin.kind === "catalog")
 				: undefined;
 			const remedy = trustBlocked
 				? inactiveCopyRemedy({ ref: base.ref, scope: base.scope, state: "untrusted" })
@@ -266,7 +261,7 @@ export function listOperatorCopies(options: {
 					: inactiveCopyRemedy(base);
 			copies.push({
 				...base,
-				description: ext?.description ?? pack.description,
+				description: pack.description,
 				trust: trustBlocked ? "untrusted" : base.trust,
 				...(trustBlocked ? { trustBlocked: true } : {}),
 				...(record?.publisher ? { publisher: record.publisher } : {}),

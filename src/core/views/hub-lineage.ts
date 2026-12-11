@@ -118,13 +118,11 @@ export function hubLineageSearchTerms(lineage: HubLineage | undefined): string[]
 function catalogCopyMatch(copy: CopyLineageEvidence, catalog: CatalogLineageEvidence): CatalogCopyMatch {
 	if (catalog.catalogOrigin === "installed" || !catalog.sha256) return "different";
 	const origin = copy.origin as { kind?: unknown; url?: unknown; host?: unknown; catalog?: unknown; ref?: unknown };
+	const sameRemote = origin.kind === "remote" && !origin.host && origin.url === catalog.sourceUrl;
 	const sameOrigin =
 		catalog.catalogOrigin === "catalog"
-			? origin.kind === "bundled" ||
-				(origin.kind === "remote" && !origin.host && origin.catalog !== "operator" && origin.url === catalog.sourceUrl)
-			: origin.catalog === "operator" &&
-				((origin.kind === "local" && origin.ref === catalog.ref) ||
-					(origin.kind === "remote" && !origin.host && origin.url === catalog.sourceUrl));
+			? origin.kind === "bundled" || (sameRemote && origin.catalog !== "operator")
+			: origin.catalog === "operator" && ((origin.kind === "local" && origin.ref === catalog.ref) || sameRemote);
 	if (!sameOrigin || copy.recordedDigest !== catalog.sha256) return "different";
 	if (!copy.observedDigest) return "unverified";
 	if (copy.observedDigest !== copy.recordedDigest || copy.state === "damaged") return "changed";

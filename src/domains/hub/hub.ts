@@ -129,12 +129,10 @@ export function catalogMatchesCopy(
 	if (!entry || entry.origin === "installed" || !copy.record) return false;
 	if (entry.kind !== copy.kind || entry.name !== copy.name) return false;
 	if (!entry.sha256 || copy.recordedDigest !== entry.sha256 || copy.observedDigest !== entry.sha256) return false;
-	if (!copy.publisher || copy.publisher !== hubEntryPublisher(entry)) return false;
+	if (copy.publisher !== hubEntryPublisher(entry)) return false;
 	const origin = copy.record.origin;
 	if (origin.kind !== "catalog") return false;
-	const matchesIndex =
-		entry.origin === "index" ? origin.index === "operator" : origin.index === "bundled" || origin.index === "remote";
-	if (!matchesIndex) return false;
+	if ((entry.origin === "index") !== (origin.index === "operator")) return false;
 	if (entry.source) return origin.source === entry.sourceUrl && origin.commit === entry.source.commit;
 	return origin.source === hubEntryRef(entry) || origin.source === entry.sourceUrl;
 }
@@ -414,15 +412,6 @@ export function registerHubPack(source: string, options: HubScopeOptions & { for
 		source: local,
 	});
 	return entry;
-}
-
-function installedPlugin(entry: Pick<HubEntry, "kind" | "name">, options: HubScopeOptions = {}) {
-	return listInstalledPlugins(options.cwd ?? process.cwd(), {
-		all: true,
-		...(options.scope ? { scope: options.scope } : {}),
-	})
-		.filter((plugin) => plugin.id === entry.name && (plugin.kind ?? "plugin") === entry.kind)
-		.sort((left, right) => Number(right.scope === "project") - Number(left.scope === "project"))[0];
 }
 
 interface HubRequirementStatus {
@@ -748,10 +737,13 @@ export function planHubUpdate(
 	id: string,
 	options: { cwd?: string; scope?: PluginScope; force?: boolean; catalog?: string } = {},
 ): HubInstallPlan {
-	const identity = resolveInstalledHubEntry(id, options);
-	const plugin = installedPlugin(identity, options);
-	if (!plugin) throw new Error(`plugin not installed: ${id}`);
-	const record = readHubInstallRecord(identity.name, { ...options, scope: plugin.scope }, identity.kind);
+	const plugin = installedCopiesNamed(
+		listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true }),
+		id,
+	)[0];
+	if (!plugin) throw new Error(`pack not installed: ${id}`);
+	const kind = plugin.kind ?? "plugin";
+	const record = readHubInstallRecord(plugin.id, { ...options, scope: plugin.scope }, kind);
 	if (!options.force && record && pluginContentDigest(plugin.rootPath) !== record.contentDigest)
 		throw new Error(`plugin_local_changes: ${id}; use --force to replace local changes`);
 	if (record?.origin.kind === "interop")
@@ -759,9 +751,7 @@ export function planHubUpdate(
 	const catalogOrigin = record?.origin.kind === "catalog";
 	const discovery = discoverHub(options);
 	const catalog = catalogOrigin
-		? discovery.entries.find(
-				(entry) => entry.kind === identity.kind && entry.name === identity.name && entry.origin !== "installed",
-			)
+		? discovery.entries.find((entry) => entry.kind === kind && entry.name === plugin.id && entry.origin !== "installed")
 		: undefined;
 	if (catalogOrigin && !catalog) {
 		throw new Error(
@@ -770,7 +760,7 @@ export function planHubUpdate(
 	}
 	const entry = catalog ?? (record?.source ? resolveHubPack(record.source, options) : undefined);
 	if (!entry) throw new Error(`plugin has no update source: ${id}`);
-	if (entry.name !== identity.name || entry.kind !== identity.kind)
+	if (entry.name !== plugin.id || entry.kind !== kind)
 		throw new Error(`pack identity mismatch: expected ${id}, found ${hubEntryRef(entry)}`);
 	const requirements = classifyHubRequirements(entry, discovery.entries, options);
 	if (requirements.inactive?.length) throw new Error(formatInactiveRequirementRefusal(requirements, plugin.scope));

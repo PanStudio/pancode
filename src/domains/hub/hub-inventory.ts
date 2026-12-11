@@ -1283,7 +1283,6 @@ export function inspectHubCopy(
 		}
 	}
 	const copy = projectHubCopyBase(plugin, record);
-	const fromCatalog = record?.origin.kind === "catalog";
 	const catalogEntry =
 		"catalogEntry" in options
 			? options.catalogEntry
@@ -1292,7 +1291,7 @@ export function inspectHubCopy(
 					...(options.catalog ? { catalog: options.catalog } : {}),
 					includeInstalled: false,
 				}).entries.find((item) => item.kind === copy.kind && item.name === copy.name);
-	const update = copyAvailableUpdate(copy, catalogEntry, fromCatalog);
+	const update = copyAvailableUpdate(copy, catalogEntry, record?.origin.kind === "catalog");
 	if (update) copy.update = update;
 	if (!existsSync(plugin.rootPath))
 		return { copy, valid: false, resources: [], ancillary: [], prerequisites: [], diagnostics: ["pack root is missing"] };

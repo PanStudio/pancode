@@ -802,9 +802,7 @@ function runHubSearch(parsed: Parsed, options: HubCommandOptions, emit: (value: 
 	const kind = parsed.kind as HubEntryKind | undefined;
 	const query = parsed.positional.join(" ");
 	const { entries, diagnostics } = searchHubCatalog({
-		cwd: options.cwd,
-		...(options.catalog ? { catalog: options.catalog } : {}),
-		...(parsed.scope ? { scope: parsed.scope } : {}),
+		...options,
 		...(kind ? { kind } : {}),
 		...(parsed.domain ? { domain: parsed.domain } : {}),
 		...(parsed.lineage ? { lineage: parsed.lineage } : {}),
@@ -994,7 +992,7 @@ function runHubInspect(
 					["lineage", formatLineage(verified?.lineage)],
 					["review", verified ? trustLabel(verified) : undefined],
 					["catalog offer (different bytes or source)", altText],
-					...partnerFacts({ kind: copy.kind, name: copy.name }, pairs),
+					...partnerFacts(copy, pairs),
 					...originFacts(copy.origin, copy.format),
 					["trust", installed.trust === "untrusted" ? "untrusted (workspace approval required)" : installed.trust],
 					["path", copy.root],

@@ -162,11 +162,12 @@ function installedFromRoot(
 	stateResult: StateReadResult,
 	cwd: string,
 	fallbackId: string,
-): InstalledExtensionRecord | null {
+): InstalledExtensionRecord {
 	const candidate = loadManifestFromRoot(root);
 	const manifest = candidate.manifest;
 	const diagnostics = [...candidate.diagnostics];
 	const id = manifest?.id ?? fallbackId;
+	const manifestName = candidate.manifestPath ? path.basename(candidate.manifestPath) : undefined;
 	const provenance = stateResult.state.installed[id];
 	const expectedDigest = provenance?.contentDigest;
 	let observedDigest: string | undefined;
@@ -195,7 +196,6 @@ function installedFromRoot(
 		});
 	} else {
 		try {
-			const manifestName = candidate.manifestPath ? path.basename(candidate.manifestPath) : undefined;
 			const digestResult = extensionContentDigestWithCapture(root, {
 				capture: [...(manifestName ? [manifestName] : []), "hooks.yaml"],
 			});
@@ -241,7 +241,6 @@ function installedFromRoot(
 	}
 	const pancodeRange = manifest?.compatibility?.pancode;
 	const compatible = pancodeRange === undefined || evaluatePancodeCompatibility(pancodeRange).satisfied;
-	const manifestName = candidate.manifestPath ? path.basename(candidate.manifestPath) : undefined;
 	const manifestBytes = manifestName ? captured?.get(manifestName) : undefined;
 	const extensionProvenance =
 		provenance && contentVerified && manifestBytes
@@ -309,8 +308,7 @@ function listScope(scope: ExtensionScope, cwd = process.cwd()): InstalledExtensi
 	for (const entry of readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
 		if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
 		const root = path.join(base, entry.name);
-		const installed = installedFromRoot(root, scope, state, cwd, entry.name);
-		if (installed) out.push(installed);
+		out.push(installedFromRoot(root, scope, state, cwd, entry.name));
 	}
 	return out;
 }
