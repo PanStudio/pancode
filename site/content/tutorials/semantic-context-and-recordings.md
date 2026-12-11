@@ -74,7 +74,7 @@ A changed serving build, model file, projector, or preprocessing recipe needs a 
 ## Record a worker run
 
 ```sh
-pancode run --agent scout --record "Check the experiment on the worker host"
+pancode run --agent coder --read-only --record "Check the experiment on the worker host"
 ```
 
 In a session, the dispatch tool accepts `record: true` for a call or a single task, including work placed on an SSH host. PanCode writes a bounded display stream beside the worker's own protocol. It copies a redacted `.cast` into the run's evidence bundle with the run, host, timestamps, byte count, and SHA-256.

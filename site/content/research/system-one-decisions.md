@@ -10,7 +10,7 @@ These are small samples from earlier builds, not evidence that agents do better.
 | Measure | Observation |
 | --- | --- |
 | Jev file filter | Digests matched purpose queries better than file openings. Behavior recall was lower and precision weak. |
-| Judge screen | Parked tested injected pages before the Haiku verdict. Honest pages were not tested. |
+| Judge screen | Screen readings arrived faster than the Haiku verdict on tested injected pages; honest pages were not tested. In runtime admission, the judge's `allow` verdict is checked before parking, while a judge block remains a block. |
 | Steering triage | Relation labels matched on the tested messages. |
 | Agent adoption | No tested Haiku session invoked `consult` on its own with Jev bound. |
 :::

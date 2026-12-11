@@ -1,7 +1,8 @@
-For a speed-up, choose a metric and the correctness checks that must still pass. Use `pancode research` or `/research` in the terminal to test candidates. To compare model answers blind instead, use `pancode arena` or `/arena` (and `/campaign` for model-roster comparisons), then vote before revealing the authors.
+For a speed-up, choose a metric and the correctness checks that must still pass. Install `extension:research` and use `pancode research` or `/research` in the terminal to test candidates. To compare model answers blind instead, install `extension:arena` and use `pancode arena` or `/arena` (or install `extension:campaign` for `/campaign` model-roster comparisons), then vote before revealing the authors.
 
 ::: needs
 - PanCode installed, with a connected model.
+- The bundled extensions for the commands you plan to run: `pancode hub install extension:research`, `pancode hub install extension:arena`, and optionally `pancode hub install extension:campaign`.
 - A Git repository with a check that prints a number as JSON, and a second check that proves the answers are still right.
 - Whatever the checks need installed before you start. The agent cannot install it during the campaign.
 :::
@@ -38,6 +39,8 @@ Keep build output such as `__pycache__/` out of Git: a tracked `.pyc` rewritten 
 The tolerance is your definition of the same answer. Here, a relative difference up to one part in a billion still passes.
 
 ## Run a short campaign
+
+Install `extension:research` first (`pancode hub install extension:research`), then start the campaign:
 
 ```sh
 pancode research start --check bench --metric wall_ms --direction min \
@@ -85,6 +88,8 @@ git diff HEAD pancode/research/r20261114-233756-1d28
 The result lives on the branch `pancode/research/<id>`, and your checkout is never touched. Here the branch replaced an insertion sort with `sorted()` and stopped `variance` from recomputing the mean for every element. Review the diff and merge it yourself.
 
 ## Compare answers blind
+
+Install `extension:arena` first (`pancode hub install extension:arena`), then run a blind match:
 
 ```sh
 pancode arena run --suite speed --check correct \

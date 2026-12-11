@@ -58,10 +58,10 @@ When the figure comes from a script the agent ran with its `run_script` tool, th
 A dispatched worker reads the store but does not write it unless its dispatch grants it tags. Ask for the grant by name:
 
 ::: prompt Example
-Hand this to a researcher worker: rerun the analysis for runs 043 to 045 and put each figure in the results tag. Grant it the results tag only.
+Hand this to a coder worker: rerun the analysis for runs 043 to 045 and put each figure in the results tag. Grant it the results tag only.
 :::
 
-The tag must exist before the dispatch. The worker may then `put` and `note` into `results` and nowhere else in the store. A read-only run, an ACP agent or a worker on a remote host cannot be granted tags.
+The tag must exist before the dispatch. The worker may then `put` and `note` into `results` and nowhere else in the store. A read-only run or an ACP agent cannot be granted tags; an SSH fleet worker can receive tags only when a trusted tracked `.pancode/settings.yaml` sets `store.projectId` and both hosts share matching roots or the same shared-folder backend.
 
 ## Replace and remove with care
 
@@ -70,7 +70,7 @@ The store keeps no earlier versions of a blob, and no workspace snapshot covers 
 When the agent would replace a blob or remove one, it asks you first and names the blob. From the shell, `pancode store put` over an existing blob replaces it and says `replaced`. `pancode store remove results:run-042.csv` only prints what it would delete; add `--yes` to delete it. The blob's records remain.
 
 ::: limits
-- The store lives on one host. A worker on another host through an SSH fleet sees that host's own store.
+- By default the store lives on one host, so an SSH worker sees that host's own store unless both hosts mount matching shared roots (or a shared-folder backend) and the project sets `store.projectId`.
 - `put` copies bytes. A large dataset takes its size again in the store.
 - Above 64 MiB the record omits the hash; `pancode store verify results --hash-large` hashes such blobs and records the digest as a note.
 - `pancode reset --data`, `reset --all`, and `uninstall` without `--keep-data` delete the store, and nothing recovers it.

@@ -2,7 +2,7 @@
 
 - Dispatch names read and write roots, outputs and checks, not shell commands. Role, request, runtime and host narrow permissions in order and seal what was withheld.
 - Builders owe changes or a reason; checkers owe commands that ran; reviewers owe citations. A review packet names and hashes the return, diff and check results. Missing or unknown citations fail.
-- The host runs declared checks and replays failures on the sandboxed base commit. An existing failure does not implicate the worker.
+- The host runs declared checks and replays eligible failed command checks on an isolated task or candidate base when bubblewrap is available (other failures stay `not_compared`). A failure that reproduces on the base does not implicate the worker.
 - Failures can rule out a model, connection, host or runtime. Retry once on another model when a return misses its obligation, or on a larger window after overflow. Never retry a possible write.
 - Capacity comes from settings, probe or remembered value. Cross-process leases reject deadlocks. Shared-prefix calls wait up to 15 seconds for the first token. Councils run two to five read-only seats for at most three rounds, then vote or use a judge.
 

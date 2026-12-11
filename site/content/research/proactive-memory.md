@@ -8,7 +8,7 @@ Memory defaults on. Task notes stay with the session; approved lessons can reach
 
 A repository lesson can auto-approve after two distinct non-author sessions demonstrate it, without contradiction or regression. It needs a command that could fail. A file quote, a trivial command or evidence shared with an approved or rejected lesson requires manual review.
 
-`delivered` means a reminder was submitted; `held` means its exact command later succeeded. That is evidence for the gate, not evidence that the lesson caused success.
+`delivered` means a reminder was submitted; `held` means a later receipt satisfied its evidence (its exact command succeeded, or a read showed its quoted source while the checkout still contained it). That is evidence for the gate, not proof that the lesson caused success.
 
 ## Directions to work on
 

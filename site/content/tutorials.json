@@ -172,7 +172,7 @@
   {
     "slug": "run-it-unattended-within-limits",
     "title": "Run headless tasks within time and cost limits",
-    "description": "Give a headless task a timeout and a spending ceiling. Read its stop reason when you return, or schedule another turn.",
+    "description": "Give a headless task a timeout and a priced spending ceiling (pair with --require-priced for unpriced routes), then read its stop reason.",
     "category": "Everyday software engineering",
     "time": "6 min",
     "author": "Anthony Kougkas",

@@ -3,7 +3,7 @@
 - The host classifies calls as checks, inspections or writes. A later write retires earlier passes. Missing outputs, failed checks or unvalidated writes can lower declared done to partly done.
 - A worker claim matches a command the host saw succeed. Track integrity, grounding, independent review, provenance and completion separately.
 - Write the settlement and assessment before sealing. Verify the journal chain, object sizes and hashes, and reject trailing lines.
-- Distinguish measured, estimated, unknown and absent usage or cost. Keep known subtotals and unknown counts; stop an unpriceable capped run.
+- Distinguish measured, estimated, unknown and absent usage or cost. Keep known subtotals and unknown counts; `--max-cost-usd` meters priced spend and warns on unpriced routes, while `--require-priced` refuses unpriced routes up front.
 - Compare numbers with relative, absolute or ULP tolerances, repeat seeded runs or hash-pin inputs. Claims name commit, command and tolerance. Opposite verdicts under identical conditions are contradictions.
 - Interventions settle once as acted on, ignored, recovered or exhausted. A lesson is delivered only when its text reaches the model; later evidence determines whether it held.
 

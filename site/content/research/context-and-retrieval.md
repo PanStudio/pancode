@@ -8,7 +8,7 @@ Reduction starts at 80% of the effective window or the `context.compaction.maxTo
 
 A nonshrinking summary is discarded, still billed, and not requested again automatically for identical input. Journals separate cached and fresh input. Neither size nor cost measures fidelity.
 
-Compaction defaults on. The separate semantic index is off by default; it uses local embeddings for code maps, wiki pages, approved memory, evidence and registered folders. `--qualify` checks route and vector shape, not retrieval quality.
+Compaction defaults on. The separate semantic index is off by default; it keeps its index locally and sends embedding requests to the configured embedding connection (local or remote) for code maps, wiki pages, approved memory, evidence and registered folders. `--qualify` checks route and vector shape, not retrieval quality.
 
 ## Why it matters
 

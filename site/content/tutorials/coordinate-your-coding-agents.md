@@ -1,7 +1,7 @@
 Give an installed coding agent one part of a change and get its result back in PanCode with a sealed run record.
 
 ::: note Version scope
-The supported peers are Claude Code, Codex, OpenCode, Pi, and Antigravity. Their modes and controls differ. Install and authenticate each peer's own CLI before configuring it in PanCode.
+The supported peers are Claude Code, Codex, OpenCode, GitHub Copilot CLI (over ACP), Pi, and Antigravity. Their modes and controls differ. Install and authenticate each peer's own CLI before configuring it in PanCode.
 :::
 
 ::: needs
