@@ -168,7 +168,7 @@ const PUMP_MAX_MS = 500;
  * waiting or dispatching fewer runs is the way past it, so it retries the same
  * shape and burns the deadline again.
  */
-export function foregroundEndpointBlock(input: {
+function foregroundEndpointBlock(input: {
 	endpointKey?: string;
 	/** The person started this run, so no model call is waiting on it and the main turn ends on its own. */
 	operatorStarted?: boolean;

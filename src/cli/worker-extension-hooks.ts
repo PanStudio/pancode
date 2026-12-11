@@ -115,7 +115,7 @@ export function createCliWorkerHooks(command: string): {
  * committed "with errors" after retiring every process (it carries no
  * `degraded` count), and one whose runtimes failed to start.
  */
-export function workerHookStartupFailure(ready: Awaited<WorkerHookHost["ready"]>): string | null {
+function workerHookStartupFailure(ready: Awaited<WorkerHookHost["ready"]>): string | null {
 	return ready.status === "rejected" || ready.degraded === undefined || ready.degraded > 0 ? ready.message : null;
 }
 

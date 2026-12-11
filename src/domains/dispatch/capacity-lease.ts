@@ -592,7 +592,7 @@ interface ClaimMainCacheLaneInput {
  * A main session's prompt cache lane (M-11): kept while it holds `key`, else its old lane on `key` when that is free,
  * else the lowest free one, across every process sharing this state dir. Each claim renews the record.
  */
-export function claimMainCacheLane(input: ClaimMainCacheLaneInput): number {
+function claimMainCacheLane(input: ClaimMainCacheLaneInput): number {
 	const lock = input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {};
 	return withStateFileLockSync(
 		capacityStateLockPath(),
@@ -658,7 +658,7 @@ export function claimMainCacheLane(input: ClaimMainCacheLaneInput): number {
 }
 
 /** Release this process's main cache lanes: one conversation's, or all of them when none is named. */
-export function releaseMainCacheLanes(
+function releaseMainCacheLanes(
 	conversation: string | undefined,
 	owner: { ownerPid?: number; processBirthToken?: string; nowMs?: number; timeoutMs?: number } = {},
 ): void {
@@ -978,9 +978,6 @@ export interface AcquireCapacityLeaseInput {
 	 * slots count as free and an assignment never re-adopts a lease its own release is deleting.
 	 */
 	letGo?: ReadonlySet<string>;
-}
-export function acquireCapacityLease(input: AcquireCapacityLeaseInput): CapacityLease {
-	return withAdmissionLockSync(() => acquireCapacityLeaseUnsafe(input));
 }
 
 /** An admission lock wait that ran out, as the typed refusal admission reports; any other error unchanged. */
