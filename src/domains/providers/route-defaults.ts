@@ -29,7 +29,7 @@ import {
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
-import { mergeCapabilities } from "./capabilities.js";
+import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import {
 	capabilitiesFromCatalogModel,
 	getCatalogModelForRuntime,
@@ -54,6 +54,7 @@ import {
 import { getRuntimeRegistry } from "./registry.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
+import type { KnowledgeBase } from "./types/knowledge-base.js";
 import type { RuntimeDescriptor, RuntimeTier } from "./types/runtime-descriptor.js";
 
 export type RoutePricingKind = "flat-rate" | "metered";
@@ -141,6 +142,7 @@ export interface PlanRoutesOptions {
 	readonly statuses?: ReadonlyArray<RouteStatusSnapshot>;
 	readonly runtimeFor?: (runtimeId: string) => RuntimeDescriptor | null;
 	readonly agents?: ReadonlyArray<RouteInventoryAgent>;
+	readonly knowledgeBase?: KnowledgeBase | null;
 	readonly stateDir?: string;
 }
 
@@ -568,7 +570,7 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
  * tests a target against the same inventory and reads the same probe states (finding 21).
  */
 export function routeTableOptions(
-	options: Pick<PlanRoutesOptions, "settings" | "statuses" | "agents">,
+	options: Pick<PlanRoutesOptions, "settings" | "statuses" | "agents" | "knowledgeBase">,
 	breakers?: Parameters<typeof routeProbeSnapshot>[1],
 ): { agents?: ReadonlyArray<RouteInventoryAgent>; probes?: RouteProbeSnapshot; unusable: RouteUnusable } {
 	return {
@@ -687,8 +689,11 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 		const models: RouteInventoryModel[] = modelIds.map((modelId) => {
 			const catalogModel = rt ? getCatalogModelForRuntime(rt.id, modelId) : undefined;
 			const baseCaps = rt ? capabilitiesFromCatalogModel(rt.defaultCapabilities, catalogModel, rt.id) : null;
+			const kbHit = rt && options.knowledgeBase ? options.knowledgeBase.lookup(modelId, rt.id) : null;
 			const probeCaps = status?.probeModelCapabilities?.[modelId] ?? snap?.modelCapabilities?.[modelId] ?? null;
-			const caps = baseCaps ? mergeCapabilities(baseCaps, null, probeCaps, conn.capabilities ?? null) : null;
+			const caps = baseCaps
+				? mergeCapabilities(baseCaps, hintCapabilities(kbHit?.entry), probeCaps, conn.capabilities ?? null)
+				: null;
 			const supportsChat = caps
 				? caps.chat !== false && offeredAsChatModel(modelId, caps)
 				: connVerbs.includes("chat") && offeredAsChatModel(modelId);

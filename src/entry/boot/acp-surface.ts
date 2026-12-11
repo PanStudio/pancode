@@ -60,7 +60,10 @@ function createAcpRoutesControl(input: {
 			.filter(isUserVisibleAgent)
 			.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }));
 		return buildRouteTableSnapshot(settings, {
-			...routeTableOptions({ settings, statuses: input.providers.list(), agents }, input.dispatch?.routeBreakers?.()),
+			...routeTableOptions(
+				{ settings, statuses: input.providers.list(), agents, knowledgeBase: input.providers.knowledgeBase },
+				input.dispatch?.routeBreakers?.(),
+			),
 			orderMeasured: createMeasuredRouteOrderer(),
 		});
 	};

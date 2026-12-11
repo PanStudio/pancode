@@ -711,6 +711,7 @@ export function createProvidersBundle(
 			settings,
 			statuses: Array.from(statuses.values()),
 			runtimeFor: (id) => registry.get(id),
+			knowledgeBase: kb,
 		});
 		sessionRoutePlan = plan;
 		plannedConnectionKey = connectionSetKey(settings);
@@ -1020,6 +1021,7 @@ export function createProvidersBundle(
 			if (!activeIds.has(id)) statuses.delete(id);
 		}
 		await Promise.all(settings.connections.map((ep) => probeConnectionInternal(ep, true, options)));
+		if (!stopped) computeAndInjectDefaultRoutes();
 	}
 
 	const extension: DomainExtension = {
