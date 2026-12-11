@@ -18,6 +18,11 @@ rows:
     sha256: <content digest of the pack tree>
     license: <SPDX expression>
     tier: listed
+    category: <developer-tools|planning-and-teamwork|science-and-data|documents-and-knowledge|papers-and-writing|communications>
+    lineage:
+      kind: community
+      publisher: <owner>
+      source: https://github.com/<owner>/<repo>
 ```
 
 `pnpm hub:pin` fetches that exact commit, refuses a tree whose digest differs from `sha256`, and writes the index
@@ -28,7 +33,8 @@ row from the tree. Every field the row file states must hold at the commit. Hint
 
 - Change one row file and nothing else. The hub review job fails a pull request from a fork that touches more.
 - Name a commit, never a branch or tag. A new version is a new commit and a new `sha256`.
-- State a licence. A row without one fails `pnpm hub:check`.
+- State a licence, primary browse domain (`category`), and `lineage` (`kind: community` with your `publisher` and
+  `source`). `native` and `curated` lineage are reserved for PanStudio maintainers.
 - Start at `tier: listed`. A listed pack installs with foreign trust: its MCP servers and skills stay held until
   the operator trusts them.
 

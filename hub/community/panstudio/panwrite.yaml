@@ -11,6 +11,9 @@ rows:
     sha256: ed40607b531b437754238b3e3bf6ec109a108d7de3e1bf14bec93bb3af75804c
     license: Apache-2.0
     tier: verified
+    category: papers-and-writing
+    lineage:
+      kind: native
   - kind: extension
     publisher: panstudio
     name: panwrite
@@ -24,3 +27,6 @@ rows:
     license: Apache-2.0
     tier: verified
     plugin: panwrite
+    category: papers-and-writing
+    lineage:
+      kind: native

@@ -8,6 +8,7 @@ import { discoveryScore, discoveryTermsMatch } from "../../core/harness-discover
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { listPlaybooks, playbookPromptVariables } from "../agents/playbook.js";
 import type { AgentRecipe } from "../agents/recipe.js";
@@ -17,10 +18,14 @@ import { isSemanticVersion, satisfiesSemVerRange } from "../extensions/compatibi
 import { bundledHubIndexPath, bundledPluginCatalog, parsePluginGithubSource } from "../plugins/catalog.js";
 import type {
 	HubComponentKind,
+	HubDomain,
 	HubEntryKind,
+	HubLineage,
+	HubLineageKind,
 	HubPackEntry,
 	HubProvidedResource,
 	HubRequirementRef,
+	HubTier,
 } from "../plugins/index.js";
 import {
 	clipAtWord,
@@ -103,6 +108,18 @@ export interface HubPackRecord {
 	kind: HubEntryKind;
 	name: string;
 	description: string;
+	/** Primary browse domain from the catalog row's `category` field. */
+	category?: HubDomain;
+	/** Editorial provenance badge and credits; present only for rows from official indexes. */
+	lineage?: HubLineage;
+	/** Review tier (`core`, `verified`, `listed`), separate from authorship lineage. */
+	tier?: HubTier;
+	publisher?: string;
+	license?: string;
+	/** Extension rows only: the plugin name this extension serves. */
+	plugin?: string;
+	/** Extension rows only: top-level CLI verbs declared by the extension. */
+	verbs?: string[];
 	version?: string;
 	sha256?: string;
 	sourceUrl: string;
@@ -193,6 +210,12 @@ export interface HubInventoryOptions {
 	all?: boolean;
 	/** Packages match their own kind or a provided hint kind; resources match exactly. */
 	kinds?: ReadonlyArray<HubCategory>;
+	/** Filter packages to one or more primary browse domains. */
+	domains?: ReadonlyArray<HubDomain>;
+	/** Filter packages to one or more editorial lineage kinds. */
+	lineages?: ReadonlyArray<HubLineageKind>;
+	/** Filter packages that provide at least one of these component kinds. */
+	provides?: ReadonlyArray<HubComponentKind>;
 	query?: string;
 	/** `kind:name` package ref, a resource key, or a bare runtime name. */
 	ref?: string;
@@ -932,10 +955,23 @@ function packageMatches(
 		const kinds = options.kinds;
 		if (!kinds.includes(record.kind) && !record.provides?.some((hint) => kinds.includes(hint.kind))) return false;
 	}
+	if (options.domains?.length && (!record.category || !options.domains.includes(record.category))) return false;
+	if (options.lineages?.length && (!record.lineage || !options.lineages.includes(record.lineage.kind))) return false;
+	if (
+		options.provides?.length &&
+		!record.provides?.some((hint) => isHubComponentKind(hint.kind) && options.provides?.includes(hint.kind))
+	)
+		return false;
 	return matchesQuery(
 		options,
 		record.name,
 		record.description,
+		record.category,
+		record.category ? hubDomainLabel(record.category) : undefined,
+		record.lineage?.kind,
+		record.lineage ? hubLineageLabel(record.lineage) : undefined,
+		record.lineage?.kind === "curated" ? record.lineage.upstream : undefined,
+		record.publisher,
 		...(record.provides ?? []).map((hint) => hint.name),
 		...triggers,
 	);
@@ -1055,6 +1091,13 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 				kind: entry.kind,
 				name: entry.name,
 				description: clip(entry.description),
+				...(entry.category ? { category: entry.category } : {}),
+				...(entry.lineage ? { lineage: entry.lineage } : {}),
+				...(entry.tier ? { tier: entry.tier } : {}),
+				...(entry.publisher ? { publisher: entry.publisher } : {}),
+				...(entry.license ? { license: entry.license } : {}),
+				...(entry.plugin ? { plugin: entry.plugin } : {}),
+				...(entry.verbs?.length ? { verbs: entry.verbs } : {}),
 				...(entry.version ? { version: entry.version } : {}),
 				...(entry.sha256 ? { sha256: entry.sha256 } : {}),
 				sourceUrl: entry.sourceUrl,

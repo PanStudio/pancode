@@ -9,7 +9,9 @@ entries:
       the decision doc. Not a task-by-task plan; use sprint-plan. Not a
       multi-perspective debate; use design-council. Not product requirements;
       use prd. Not a typed implementation handoff; use tech-spec."
-    category: planning
+    category: planning-and-teamwork
+    lineage: &a1
+      kind: native
     audit: pass
     triggers:
       - how should we build this
@@ -30,6 +32,8 @@ entries:
     name: arena
     description: Run one prompt on 2 to 4 connection/models side by side, compare
       their work blind, vote, and keep standings.
+    category: developer-tools
+    lineage: *a1
     version: 0.1.3
     sourceUrl: packs/extensions/arena
     sha256: a8bcff5a6824ec3e0776cee50f27f50495abaa4846ccfed311060ce356fe68cd
@@ -53,7 +57,8 @@ entries:
       sources, competing explanations, and switching values; use deep-research.
       Not for drafting a narrative report or slide deck from findings; use
       report-writing.
-    category: research
+    category: papers-and-writing
+    lineage: *a1
     audit: pass
     triggers:
       - search arXiv
@@ -76,7 +81,8 @@ entries:
     description: "Structural code search with ast-grep rules: finds code by shape
       when grep on text is too noisy, and never rewrites it. Not for plain
       string or filename lookups; use grep or find."
-    category: coding
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - structural code search
@@ -96,6 +102,9 @@ entries:
     publisher: panstudio
     name: autotldr
     description: Point it at anything. Get back what it means, in the shape you asked for.
+    category: documents-and-knowledge
+    lineage:
+      kind: native
     version: 0.2.2
     source:
       repo: https://github.com/PanStudio/autotldr
@@ -112,7 +121,8 @@ entries:
       small stories with verifiable acceptance criteria, confirmed, then created
       as GitHub issues or in another configured tracker. Not for local sprint
       slicing into a SPRINT.md; use sprint-plan.
-    category: planning
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - create the stories
@@ -135,7 +145,8 @@ entries:
       associated worktrees through Git, deletes local branches safely, and
       audits surviving repository refs. Not for creating worktrees; use
       worktree-create. Not for integrating branches; use worktree-merge.
-    category: git
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - close out this branch
@@ -156,6 +167,8 @@ entries:
     name: campaign
     description: Run one seeded project across a roster of models and report how
       each run ended, its gates, refusals and tokens.
+    category: developer-tools
+    lineage: *a1
     version: 0.1.10
     sourceUrl: packs/extensions/campaign
     sha256: 373af931b6decd55e809a7535f814b9954ff55d72b3d2de6a6d02b0c6668c7fb
@@ -176,7 +189,8 @@ entries:
       evidence, with a pass or fail verdict. Read-only. Not for fixing what it
       finds; use fix-issue. Not for weighing a design before code exists; use
       design-council.
-    category: git
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - review this change
@@ -199,7 +213,8 @@ entries:
       don't validate, illegal states unrepresentable, deep modules) for writing
       or refactoring TypeScript when the project has not pinned its own
       standards.
-    category: coding
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - TypeScript coding standards
@@ -222,7 +237,8 @@ entries:
       when a session winds down or context is about to be compacted or lost, so
       the next session or agent can continue. Not for orienting at the start of
       a session; use context-prime.
-    category: context
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - session handoff
@@ -244,7 +260,8 @@ entries:
     description: Orients a fresh session in a repository by loading the last
       handoff, git state, the project constitution, and active-work signals
       before acting. Not for writing the handoff; use context-handoff.
-    category: context
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - prime this repository
@@ -268,7 +285,8 @@ entries:
       needs one, after an auth error, when a new secret is supplied, or when one
       may have leaked. Not for provider target configuration; use pancode auth
       and target settings.
-    category: meta
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - API key
@@ -300,6 +318,8 @@ entries:
       and Excel MCP servers, with four analytics agents and a skill that starts
       a pinned uv analysis project, checks its workspace and structures its
       notebook."
+    category: science-and-data
+    lineage: *a1
     version: 0.2.2
     sourceUrl: packs/plugins/data-analytics
     sha256: bbbba6cac9a0a488d0a7c99b4aa5c2e93aeaa840a359db99dff962d5545e6777
@@ -387,7 +407,8 @@ entries:
       scientific-debugging. Not for arXiv paper lookup or comparison; use
       arxiv-literature. Not for drafting a report or deck from settled findings;
       use report-writing.
-    category: research
+    category: documents-and-knowledge
+    lineage: *a1
     audit: pass
     triggers:
       - run deep research on
@@ -411,7 +432,8 @@ entries:
       runs a single round. Not for a one-question-at-a-time interrogation of a
       plan; use plan-interview. Not for splitting implementation across workers;
       use dispatch directly.
-    category: workflow
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - convene a design council
@@ -437,7 +459,8 @@ entries:
       source-based decision research without a new measurement; use
       deep-research. Not for writing up completed findings into a report or
       deck; use report-writing."
-    category: research
+    category: science-and-data
+    lineage: *a1
     audit: pass
     triggers:
       - benchmark these implementations
@@ -460,7 +483,8 @@ entries:
     description: Builds, tests, and debugs PanCode api 2 extensions with declared
       capabilities and host-rendered views. Not for instruction-only skills; use
       skill-authoring.
-    category: meta
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - build a PanCode extension
@@ -483,7 +507,8 @@ entries:
       acceptance criteria, confirms, and creates it via gh. Not for batch ticket
       creation from a PRD; use backlog. Not for diagnosing an existing issue;
       use fix-issue."
-    category: git
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - file a ticket
@@ -505,7 +530,8 @@ entries:
     description: Finds published skills and prepares their hub installation for the
       operator when the user asks whether a capability exists as a skill. Not
       for authoring a new skill; use skill-authoring.
-    category: meta
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - find a skill
@@ -528,7 +554,8 @@ entries:
       when the issue does not name the code, fixes test-first, and self-reviews
       against the acceptance criteria, leaving a verified uncommitted change.
       Not for filing; use file-ticket. Not for committing or PRs; use ship."
-    category: git
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - fix issue 123
@@ -551,7 +578,8 @@ entries:
       agents) from a sandboxed PanCode session, where herdr fails with Operation
       not permitted because contained commands cannot open Unix sockets. Use
       only when the operator asks to use Herdr.
-    category: meta
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - use herdr
@@ -573,6 +601,8 @@ entries:
       MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server
       (node, module, Spack and Darshan tools), with the cluster's own tools as
       the fallback."
+    category: science-and-data
+    lineage: *a1
     version: 0.5.2
     sourceUrl: packs/plugins/hpc
     sha256: 350694a3f82357bc6a9907cc2b233794ecebcbf3978abb5eea0f3036452a9a36
@@ -605,6 +635,9 @@ entries:
       and Obsidian vaults, documents, saved Collections, and, when asked,
       browser history and the web, through KeepIndex's MCP server. The agent
       reads and cites; KeepIndex retrieves."
+    category: documents-and-knowledge
+    lineage:
+      kind: native
     version: 1.3.0
     source:
       repo: https://github.com/PanStudio/keepindex
@@ -629,6 +662,8 @@ entries:
       web_fetch, and stamp each answer with the source's entry revision or
       release. Every lookup needs network; offline the skills say the source is
       unreachable."
+    category: science-and-data
+    lineage: *a1
     version: 0.1.3
     sourceUrl: packs/plugins/life-science
     sha256: 26982fcb53d3d24305b1483bc1d8da1eb0e278b2dcc769ec7dbd2f053619ae24
@@ -661,6 +696,8 @@ entries:
       (plugin:pancite) and its MCP tools, prompts, resources, and skills, with
       an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends
       arxiv-literature. Needs network for every lookup."
+    category: papers-and-writing
+    lineage: *a1
     version: 0.3.6
     sourceUrl: packs/plugins/literature
     sha256: f8bdbdd0dc8c0218722ffa7097d26ba0767efe92986d2da3c21ef169e26b4341
@@ -685,6 +722,8 @@ entries:
     publisher: pancode
     name: local-status
     description: A small local status command and ambient status example.
+    category: developer-tools
+    lineage: *a1
     version: 0.1.1
     sourceUrl: packs/extensions/local-status
     sha256: 5a54a13fc0f9791700b3f9475c5bf105343858633f9c21904137edd7b2e8eb53
@@ -700,7 +739,8 @@ entries:
     description: Builds an interactive map of a codebase from verified repository
       structure, symbols and imports, as one standalone HTML file with a
       readable overview and expandable source evidence.
-    category: planning
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - map this repository
@@ -723,6 +763,9 @@ entries:
       optional academic APIs. Discover papers, resolve identifiers, check
       references, and export BibTeX, RIS or CSL-JSON with source provenance. No
       model or API key is required for default searches.
+    category: papers-and-writing
+    lineage:
+      kind: native
     version: 0.4.0
     source:
       repo: https://github.com/PanStudio/pancite
@@ -738,7 +781,8 @@ entries:
     description: Change PanCode in its own checkout, from finding the owning seam to
       handing a reviewable commit back to the lead. For proving the change, use
       pancode-test.
-    category: meta
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - fix a bug in PanCode itself
@@ -759,7 +803,8 @@ entries:
     description: Prove a change to PanCode itself at the boundary a user or caller
       observes, using an isolated candidate or the smallest existing check. For
       implementing the change, use pancode-dev.
-    category: meta
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - verify my PanCode fix
@@ -782,7 +827,8 @@ entries:
       what a call can do, including which approvals a spoken yes may answer. Not
       for building a voice client; read references/attach-line.md for the attach
       wire."
-    category: workflow
+    category: communications
+    lineage: *a1
     audit: pass
     triggers:
       - set up panvoice
@@ -802,6 +848,9 @@ entries:
     publisher: panstudio
     name: panwrite
     description: Portable, evidence-grounded academic research and writing workflows.
+    category: papers-and-writing
+    lineage:
+      kind: native
     version: 1.2.0
     source:
       repo: https://github.com/PanStudio/panwrite
@@ -1075,6 +1124,9 @@ entries:
     name: panwrite
     description: The PanWrite writing desk for PanCode; paper state, gates and the
       write guard run in code.
+    category: papers-and-writing
+    lineage:
+      kind: native
     version: 1.2.0
     source:
       repo: https://github.com/PanStudio/panwrite
@@ -1095,7 +1147,8 @@ entries:
       one-question-at-a-time interview before code is written, ending in a
       compact decision log. Not for a multi-perspective debate; use
       design-council.
-    category: workflow
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - review this plan through an interview
@@ -1120,7 +1173,8 @@ entries:
       features, stack, data model and milestone prompt files a coding agent can
       run cold (build depth). Not for engineering decisions; use architecture.
       Not for slicing a milestone into a sprint; use sprint-plan."
-    category: planning
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - write a PRD
@@ -1144,7 +1198,8 @@ entries:
       runnable, no-persistence prototype whose verdict is kept and whose code is
       discarded. Not for pre-registered performance experiments; use
       experiment-protocol. Not for production implementation."
-    category: coding
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - throwaway prototype
@@ -1170,7 +1225,8 @@ entries:
       gathering or vetting primary evidence; use deep-research. Not for typed
       architecture contracts; use tech-spec. Not for a product requirements
       interview; use prd.
-    category: research
+    category: documents-and-knowledge
+    lineage: *a1
     audit: pass
     triggers:
       - write a report from these findings
@@ -1191,6 +1247,8 @@ entries:
     name: research
     description: Hill-climb one metric of a project check with agent runs, measured
       and kept only on a clear improvement.
+    category: developer-tools
+    lineage: *a1
     version: 0.1.10
     sourceUrl: packs/extensions/research
     sha256: 171642ba86792ef64152d93eec32385af26180dd279cd2032a5e9a4b79f41595
@@ -1209,7 +1267,8 @@ entries:
       reconstructing both sides' intent, validating with the project's own
       checks, and completing the operation. Not for integrating many branches;
       use worktree-merge.
-    category: git
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - merge conflict
@@ -1233,6 +1292,8 @@ entries:
       reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability
       first, and writes a read-only Python script through run_script only for
       analysis beyond it."
+    category: science-and-data
+    lineage: *a1
     version: 0.5.2
     sourceUrl: packs/plugins/science-data
     sha256: bbab67c9d73d784e923f4a6097038c13313c5ab1bac3d5d1af6835a64c382c89
@@ -1256,7 +1317,8 @@ entries:
       experiments; use experiment-protocol. Not for open decision research
       without a failing result; use deep-research. Not for writing a postmortem
       or report from settled findings; use report-writing.
-    category: research
+    category: science-and-data
+    lineage: *a1
     audit: pass
     triggers:
       - wrong scientific results
@@ -1283,7 +1345,8 @@ entries:
       experiment-protocol. Not for diagnosing wrong results; use
       scientific-debugging. Not for open decision research outside a software
       migration; use deep-research.
-    category: research
+    category: science-and-data
+    lineage: *a1
     audit: pass
     triggers:
       - modernize this scientific code
@@ -1307,7 +1370,8 @@ entries:
       maintainer branches local, or pushes a contributor branch to their fork
       and opens a PR only on explicit intent. Not for producing the change; use
       fix-issue."
-    category: git
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - ship this
@@ -1330,7 +1394,8 @@ entries:
       just ran in this session as a new skill, judging whether its description,
       body and length earn their cost and keeping it portable across agents. Not
       for building a PanCode extension; use extension-authoring.
-    category: meta
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - write a SKILL.md
@@ -1359,7 +1424,8 @@ entries:
       needs a live learner, so never start it headless. Not for a one-off
       explanation; answer it. Not for a written repository overview; use
       map-codebase."
-    category: context
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - teach me this codebase
@@ -1382,7 +1448,8 @@ entries:
       sprint of dependency-ordered vertical slices sized for one agent run each,
       with done-when verification per slice; never fabricates a plan. Not for
       deciding the approach; use architecture.
-    category: workflow
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - plan an executable sprint
@@ -1404,7 +1471,8 @@ entries:
     description: Builds a feature or fix test-first, red to green at pre-agreed
       public seams, one vertical slice at a time. Not for designing benchmark
       criteria; use experiment-protocol.
-    category: coding
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - test-driven development
@@ -1428,7 +1496,8 @@ entries:
       agent mail, pairs implementation with fresh review, verifies diffs and
       lands cleanly by fast-forward. Not for slicing a plan into tasks; use
       sprint-plan. Not for reviewing one diff without lanes; use code-review."
-    category: workflow
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - run parallel lanes
@@ -1450,7 +1519,8 @@ entries:
       contracts plus execution flows, implementation-ready for another engineer.
       User-invoked only. Not for weighing approaches or deciding the design; use
       architecture first."
-    category: planning
+    category: planning-and-teamwork
+    lineage: *a1
     audit: pass
     triggers:
       - write a tech spec
@@ -1474,6 +1544,8 @@ entries:
       ts-simplifier agent that binds it, removing dead code, single-use
       abstractions, duplicate helpers and needless indirection in small checked
       steps without changing features, exact types or speed."
+    category: developer-tools
+    lineage: *a1
     version: 0.1.1
     sourceUrl: packs/plugins/ts-simplify
     sha256: 1406d9739d3aff00b396a735c7d0390c719642b96965a1d6925b789639cbb11e
@@ -1500,7 +1572,8 @@ entries:
       exceptions and failed requests as JSON, runs Playwright step files, and
       takes screenshots only for layout. Not for fetching documentation pages;
       use web_fetch."
-    category: coding
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - page throws on load
@@ -1525,7 +1598,8 @@ entries:
       own branch with gitignored config copied in, dependencies installed, and a
       verified health check. Not for merging finished worktrees; use
       worktree-merge. Not for closeout; use branch-closeout.
-    category: git
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - create a git worktree
@@ -1548,7 +1622,8 @@ entries:
       before the main line moves, with exact rollback on failure. Not for
       creating worktrees; use worktree-create. Not for closeout; use
       branch-closeout.
-    category: git
+    category: developer-tools
+    lineage: *a1
     audit: pass
     triggers:
       - merge my worktrees
@@ -1567,6 +1642,9 @@ entries:
     publisher: panstudio
     name: zulipchat
     description: Zulip messaging and search, and hand-off to Zulip agent bots.
+    category: communications
+    lineage:
+      kind: native
     version: 0.8.3
     source:
       repo: https://github.com/PanStudio/zulipchat-mcp

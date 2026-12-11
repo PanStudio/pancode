@@ -12,8 +12,12 @@ import { isPluginId } from "../../core/plugin-id.js";
 import { runStagingCommandSync } from "../../core/safe-exec.js";
 import { isSemanticVersion } from "../extensions/compatibility.js";
 import {
+	HUB_DOMAINS,
+	HUB_LINEAGE_LIMITS,
 	HUB_PROVIDES_LIMITS,
 	HUB_TIERS,
+	type HubDomain,
+	type HubLineage,
 	type HubPackEntry,
 	type HubProvidedResource,
 	type HubRequirementRef,
@@ -21,6 +25,7 @@ import {
 	type HubTier,
 	isHubAuditState,
 	isHubComponentKind,
+	isHubDomain,
 	isHubKind,
 } from "./hub-types.js";
 import { pluginContentDigest } from "./integrity.js";
@@ -64,6 +69,20 @@ function safeSubdir(subdir: string): boolean {
 export function githubOwnerOf(repo: string): string | undefined {
 	const owner = (GITHUB_REPO.exec(repo) ?? /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\//.exec(repo))?.[1]?.toLowerCase();
 	return owner && HUB_PUBLISHER_PATTERN.test(owner) ? owner : undefined;
+}
+
+/**
+ * Canonical repository URL for duplicate and publisher comparisons: strips trailing slashes and `.git`, and
+ * lowercases the GitHub owner and repository name while leaving any separate package subdirectory case-sensitive.
+ */
+function canonicalHubRepo(repo: string): string {
+	const trimmed = repo
+		.trim()
+		.replace(/\/+$/u, "")
+		.replace(/\.git$/iu, "");
+	const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/iu.exec(trimmed);
+	if (match?.[1] && match[2]) return `https://github.com/${match[1].toLowerCase()}/${match[2].toLowerCase()}`;
+	return trimmed;
 }
 
 /** The tree URL a community row is shown and recorded as: the repository at its exact commit. */
@@ -246,6 +265,75 @@ export const HUB_VERIFIED_LICENSES: ReadonlySet<string> = new Set([
 ]);
 const SHA256 = /^[a-f0-9]{64}$/;
 const SPDX = /^[A-Za-z0-9.+:() -]{1,128}$/u;
+const FIRST_PARTY_PUBLISHERS: ReadonlySet<string> = new Set(["pancode", "panstudio"]);
+const FLOATING_REVISIONS: ReadonlySet<string> = new Set([
+	"main",
+	"master",
+	"latest",
+	"head",
+	"default",
+	"trunk",
+	"next",
+	"canary",
+	"nightly",
+]);
+
+function boundedText(value: unknown, limit: number): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	return trimmed.length > 0 && trimmed.length <= limit ? trimmed : undefined;
+}
+
+function parseHubLineage(value: unknown, item: Record<string, unknown>, mode: HubIndexMode): HubLineage | string {
+	if (!value || typeof value !== "object" || Array.isArray(value))
+		return "lineage must be a mapping with kind native, curated or community";
+	const record = value as Record<string, unknown>;
+	const kind = record.kind;
+	const publisher = typeof item.publisher === "string" ? item.publisher : undefined;
+	if (kind === "native") {
+		const extra = Object.keys(record).filter((key) => key !== "kind");
+		if (extra.length > 0) return `native lineage has unknown field(s): ${extra.join(", ")}`;
+		if (publisher !== undefined && !FIRST_PARTY_PUBLISHERS.has(publisher))
+			return "native lineage is reserved for PanStudio first-party publishers";
+		return { kind: "native" };
+	}
+	if (kind === "curated") {
+		const extra = Object.keys(record).filter(
+			(key) => !["kind", "upstream", "revision", "license", "adaptation"].includes(key),
+		);
+		if (extra.length > 0) return `curated lineage has unknown field(s): ${extra.join(", ")}`;
+		if (publisher !== undefined && !FIRST_PARTY_PUBLISHERS.has(publisher))
+			return "curated lineage is reserved for PanStudio first-party publishers";
+		const upstream = boundedText(record.upstream, HUB_LINEAGE_LIMITS.upstream);
+		if (!upstream) return `curated lineage requires upstream (1..${HUB_LINEAGE_LIMITS.upstream} chars)`;
+		const revision = boundedText(record.revision, HUB_LINEAGE_LIMITS.revision);
+		if (!revision || FLOATING_REVISIONS.has(revision.toLowerCase()) || revision.toLowerCase().startsWith("refs/heads/"))
+			return "curated lineage requires an immutable revision or version";
+		if (typeof record.license !== "string" || !SPDX.test(record.license))
+			return "curated lineage requires a valid SPDX license";
+		const adaptation = boundedText(record.adaptation, HUB_LINEAGE_LIMITS.adaptation);
+		if (!adaptation) return `curated lineage requires adaptation (1..${HUB_LINEAGE_LIMITS.adaptation} chars)`;
+		return { kind: "curated", upstream, revision, license: record.license, adaptation };
+	}
+	if (kind === "community") {
+		const extra = Object.keys(record).filter((key) => !["kind", "publisher", "source"].includes(key));
+		if (extra.length > 0) return `community lineage has unknown field(s): ${extra.join(", ")}`;
+		if (item.source === undefined) return "community lineage requires an external pinned source";
+		if (publisher !== undefined && FIRST_PARTY_PUBLISHERS.has(publisher))
+			return "community lineage is for independent publishers, not PanStudio";
+		if (typeof record.publisher !== "string" || !HUB_PUBLISHER_PATTERN.test(record.publisher))
+			return "community lineage requires a lowercase GitHub publisher";
+		if (publisher !== undefined && record.publisher !== publisher)
+			return `community lineage publisher ${record.publisher} must match row publisher ${publisher}`;
+		if (typeof record.source !== "string" || (!GITHUB_REPO.test(record.source) && mode !== "operator"))
+			return "community lineage requires a canonical https://github.com/<owner>/<repo> source";
+		const rowSource = readRowSource(item.source, mode);
+		if (typeof rowSource !== "string" && canonicalHubRepo(record.source) !== canonicalHubRepo(rowSource.repo))
+			return `community lineage source ${record.source} must match row source.repo ${rowSource.repo}`;
+		return { kind: "community", publisher: record.publisher, source: record.source.trim().replace(/\/+$/u, "") };
+	}
+	return "lineage.kind must be native, curated or community";
+}
 
 function readRowSource(value: unknown, mode: HubIndexMode): HubRowSource | string {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return "source must be { repo, commit, subdir }";
@@ -298,6 +386,12 @@ function hubRowProblems(item: Record<string, unknown>, mode: HubIndexMode): stri
 	if (item.default !== undefined && item.default !== true) problems.push("default is true or absent");
 	if (item.default === true && hasSource) problems.push("only a first-party row is installed by default");
 	if (!strict) return problems;
+	if (!isHubDomain(item.category)) problems.push(`category must be one of ${HUB_DOMAINS.join(", ")}`);
+	if (item.lineage === undefined) problems.push("lineage is required");
+	else {
+		const parsedLineage = parseHubLineage(item.lineage, item, mode);
+		if (typeof parsedLineage === "string") problems.push(parsedLineage);
+	}
 	if (typeof item.publisher !== "string") problems.push("publisher is required");
 	if (item.tier === undefined) problems.push("tier is required");
 	if (hasUrl && typeof item.sourceUrl === "string") {
@@ -310,6 +404,12 @@ function hubRowProblems(item: Record<string, unknown>, mode: HubIndexMode): stri
 		if (item.tier !== undefined && item.tier !== "core") problems.push("a first-party row has tier core");
 	}
 	if (hasSource) {
+		const source = readRowSource(item.source, mode);
+		if (typeof source !== "string" && typeof item.publisher === "string") {
+			const owner = githubOwnerOf(source.repo);
+			if (owner !== item.publisher)
+				problems.push(`publisher ${item.publisher} does not match repository owner ${owner ?? "(unknown)"}`);
+		}
 		if (item.publisher === "pancode") problems.push("a community row names its own publisher, not pancode");
 		if (item.tier === "core") problems.push("a core row comes from packs/, not a community source");
 		if (typeof item.license !== "string") problems.push("a community row has a license");
@@ -411,6 +511,9 @@ export function parseHubIndexRows(
 					: remote
 						? parsePluginGithubSource(sourceUrlText)?.owner.toLowerCase()
 						: undefined;
+		const category: HubDomain | undefined = isHubDomain(item.category) ? item.category : undefined;
+		const parsedLineage = mode !== "operator" ? parseHubLineage(item.lineage, item, mode) : undefined;
+		const lineage = parsedLineage && typeof parsedLineage !== "string" ? parsedLineage : undefined;
 		return [
 			{
 				kind: item.kind,
@@ -427,7 +530,8 @@ export function parseHubIndexRows(
 				...(typeof item.envelopeDigest === "string" ? { envelopeDigest: item.envelopeDigest } : {}),
 				...(typeof item.mcpDigest === "string" ? { mcpDigest: item.mcpDigest } : {}),
 				...(mode === "bundled" && item.default === true ? { default: true as const } : {}),
-				...(typeof item.category === "string" ? { category: item.category } : {}),
+				...(category ? { category } : {}),
+				...(lineage ? { lineage } : {}),
 				...(isHubAuditState(item.audit) ? { audit: item.audit } : {}),
 				...(Array.isArray(item.triggers)
 					? { triggers: item.triggers.filter((value): value is string => typeof value === "string") }

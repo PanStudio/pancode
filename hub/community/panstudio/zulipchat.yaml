@@ -11,3 +11,6 @@ rows:
     sha256: 63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae
     license: MIT
     tier: verified
+    category: communications
+    lineage:
+      kind: native

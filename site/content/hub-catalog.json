@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "cdb7694958dd43ca7ea6c37179598cc3ec6e75617a8106eef2dacf0e0fde08c0",
+		"sha256": "25680d72e1fd724aabc48b497a2183bcd6c9b1805a4edb578d5010325e79afff",
 		"rows": 55,
 		"revoked": 0
 	},
@@ -12,7 +12,7 @@
 			"publisher": "pancode",
 			"version": "0.1.3",
 			"description": "Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings.",
-			"category": null,
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -27,7 +27,7 @@
 			"publisher": "pancode",
 			"version": "0.1.10",
 			"description": "Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens.",
-			"category": null,
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -42,7 +42,7 @@
 			"publisher": "pancode",
 			"version": "0.1.1",
 			"description": "A small local status command and ambient status example.",
-			"category": null,
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -57,7 +57,7 @@
 			"publisher": "panstudio",
 			"version": "1.2.0",
 			"description": "The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.",
-			"category": null,
+			"category": "papers-and-writing",
 			"tier": "verified",
 			"licence": "Apache-2.0",
 			"source": {
@@ -74,7 +74,7 @@
 			"publisher": "pancode",
 			"version": "0.1.10",
 			"description": "Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement.",
-			"category": null,
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -89,7 +89,7 @@
 			"publisher": "panstudio",
 			"version": "0.2.2",
 			"description": "Point it at anything. Get back what it means, in the shape you asked for.",
-			"category": null,
+			"category": "documents-and-knowledge",
 			"tier": "verified",
 			"licence": "Apache-2.0",
 			"source": {
@@ -106,7 +106,7 @@
 			"publisher": "pancode",
 			"version": "0.2.2",
 			"description": "General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook.",
-			"category": null,
+			"category": "science-and-data",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -121,7 +121,7 @@
 			"publisher": "pancode",
 			"version": "0.5.2",
 			"description": "HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (node, module, Spack and Darshan tools), with the cluster's own tools as the fallback.",
-			"category": null,
+			"category": "science-and-data",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -136,7 +136,7 @@
 			"publisher": "panstudio",
 			"version": "1.3.0",
 			"description": "Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and cites; KeepIndex retrieves.",
-			"category": null,
+			"category": "documents-and-knowledge",
 			"tier": "verified",
 			"licence": "Apache-2.0",
 			"source": {
@@ -153,7 +153,7 @@
 			"publisher": "pancode",
 			"version": "0.1.3",
 			"description": "Life-science pack: skills that query the RCSB Protein Data Bank, UniProtKB and PubChem over their public, key-free REST APIs with web_fetch, and stamp each answer with the source's entry revision or release. Every lookup needs network; offline the skills say the source is unreachable.",
-			"category": null,
+			"category": "science-and-data",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -168,7 +168,7 @@
 			"publisher": "pancode",
 			"version": "0.3.6",
 			"description": "Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup.",
-			"category": null,
+			"category": "papers-and-writing",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -186,7 +186,7 @@
 			"publisher": "panstudio",
 			"version": "0.4.0",
 			"description": "PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches.",
-			"category": null,
+			"category": "papers-and-writing",
 			"tier": "verified",
 			"licence": "Apache-2.0",
 			"source": {
@@ -203,7 +203,7 @@
 			"publisher": "panstudio",
 			"version": "1.2.0",
 			"description": "Portable, evidence-grounded academic research and writing workflows.",
-			"category": null,
+			"category": "papers-and-writing",
 			"tier": "verified",
 			"licence": "Apache-2.0",
 			"source": {
@@ -220,7 +220,7 @@
 			"publisher": "pancode",
 			"version": "0.5.2",
 			"description": "Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability first, and writes a read-only Python script through run_script only for analysis beyond it.",
-			"category": null,
+			"category": "science-and-data",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -235,7 +235,7 @@
 			"publisher": "pancode",
 			"version": "0.1.1",
 			"description": "Behavior-preserving TypeScript simplification: a ts-simplify skill (doctrine, equivalence traps, anti-patterns, per-step checklist) and a ts-simplifier agent that binds it, removing dead code, single-use abstractions, duplicate helpers and needless indirection in small checked steps without changing features, exact types or speed.",
-			"category": null,
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -250,7 +250,7 @@
 			"publisher": "panstudio",
 			"version": "0.8.3",
 			"description": "Zulip messaging and search, and hand-off to Zulip agent bots.",
-			"category": null,
+			"category": "communications",
 			"tier": "verified",
 			"licence": "MIT",
 			"source": {
@@ -267,7 +267,7 @@
 			"publisher": "pancode",
 			"version": "0.5.0",
 			"description": "Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product requirements; use prd. Not a typed implementation handoff; use tech-spec.",
-			"category": "planning",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -282,7 +282,7 @@
 			"publisher": "pancode",
 			"version": "0.6.7",
 			"description": "Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey. Not for decision-driven research across non-arXiv sources, competing explanations, and switching values; use deep-research. Not for drafting a narrative report or slide deck from findings; use report-writing.",
-			"category": "research",
+			"category": "papers-and-writing",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -297,7 +297,7 @@
 			"publisher": "pancode",
 			"version": "0.4.0",
 			"description": "Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find.",
-			"category": "coding",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -312,7 +312,7 @@
 			"publisher": "pancode",
 			"version": "0.5.0",
 			"description": "Turns a finished PRD or architecture doc into a ticket backlog of small stories with verifiable acceptance criteria, confirmed, then created as GitHub issues or in another configured tracker. Not for local sprint slicing into a SPRINT.md; use sprint-plan.",
-			"category": "planning",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -327,7 +327,7 @@
 			"publisher": "pancode",
 			"version": "0.2.0",
 			"description": "Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use worktree-merge.",
-			"category": "git",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -342,7 +342,7 @@
 			"publisher": "pancode",
 			"version": "0.1.0",
 			"description": "Reviews a change (the working tree, a branch, a commit range or a PR) against its acceptance criteria, the project's documented standards and plain correctness, and reports only findings that cite code and evidence, with a pass or fail verdict. Read-only. Not for fixing what it finds; use fix-issue. Not for weighing a design before code exists; use design-council.",
-			"category": "git",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -357,7 +357,7 @@
 			"publisher": "pancode",
 			"version": "0.5.0",
 			"description": "Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards.",
-			"category": "coding",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -372,7 +372,7 @@
 			"publisher": "pancode",
 			"version": "0.6.0",
 			"description": "Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime.",
-			"category": "context",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -387,7 +387,7 @@
 			"publisher": "pancode",
 			"version": "0.5.0",
 			"description": "Orients a fresh session in a repository by loading the last handoff, git state, the project constitution, and active-work signals before acting. Not for writing the handoff; use context-handoff.",
-			"category": "context",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -402,7 +402,7 @@
 			"publisher": "pancode",
 			"version": "0.2.5",
 			"description": "Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider target configuration; use pancode auth and target settings.",
-			"category": "meta",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -417,7 +417,7 @@
 			"publisher": "pancode",
 			"version": "0.1.1",
 			"description": "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for benchmarks or measurements; use experiment-protocol. Not for diagnosing a failing result; use scientific-debugging. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing.",
-			"category": "research",
+			"category": "documents-and-knowledge",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -432,7 +432,7 @@
 			"publisher": "pancode",
 			"version": "0.7.0",
 			"description": "Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly.",
-			"category": "workflow",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -447,7 +447,7 @@
 			"publisher": "pancode",
 			"version": "0.4.0",
 			"description": "Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging. Not for open source-based decision research without a new measurement; use deep-research. Not for writing up completed findings into a report or deck; use report-writing.",
-			"category": "research",
+			"category": "science-and-data",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -462,7 +462,7 @@
 			"publisher": "pancode",
 			"version": "0.1.12",
 			"description": "Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.",
-			"category": "meta",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -477,7 +477,7 @@
 			"publisher": "pancode",
 			"version": "0.4.0",
 			"description": "Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue.",
-			"category": "git",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -492,7 +492,7 @@
 			"publisher": "pancode",
 			"version": "0.4.0",
 			"description": "Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring.",
-			"category": "meta",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -507,7 +507,7 @@
 			"publisher": "pancode",
 			"version": "0.4.0",
 			"description": "Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, fixes test-first, and self-reviews against the acceptance criteria, leaving a verified uncommitted change. Not for filing; use file-ticket. Not for committing or PRs; use ship.",
-			"category": "git",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -522,7 +522,7 @@
 			"publisher": "pancode",
 			"version": "0.1.0",
 			"description": "Reaches the operator's Herdr session (panes, tabs, workspaces, agents) from a sandboxed PanCode session, where herdr fails with Operation not permitted because contained commands cannot open Unix sockets. Use only when the operator asks to use Herdr.",
-			"category": "meta",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -537,7 +537,7 @@
 			"publisher": "pancode",
 			"version": "0.2.3",
 			"description": "Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence.",
-			"category": "planning",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -552,7 +552,7 @@
 			"publisher": "pancode",
 			"version": "0.8.4",
 			"description": "Change PanCode in its own checkout, from finding the owning seam to handing a reviewable commit back to the lead. For proving the change, use pancode-test.",
-			"category": "meta",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -567,7 +567,7 @@
 			"publisher": "pancode",
 			"version": "0.6.2",
 			"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
-			"category": "meta",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -582,7 +582,7 @@
 			"publisher": "pancode",
 			"version": "0.1.0",
 			"description": "Puts a PanCode session on the operator's phone with PanVoice: installs the daemon, opens the phone line with /attach pair, and explains what a call can do, including which approvals a spoken yes may answer. Not for building a voice client; read references/attach-line.md for the attach wire.",
-			"category": "workflow",
+			"category": "communications",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -597,7 +597,7 @@
 			"publisher": "pancode",
 			"version": "0.6.0",
 			"description": "Stress-tests a plan, design, or idea through a phased one-question-at-a-time interview before code is written, ending in a compact decision log. Not for a multi-perspective debate; use design-council.",
-			"category": "workflow",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -612,7 +612,7 @@
 			"publisher": "pancode",
 			"version": "0.5.0",
 			"description": "Takes an idea to a product requirements document through a phase-gated interview: the problem, its evidence and a falsifiable hypothesis first (intent depth, with zero engineering decisions), then features, stack, data model and milestone prompt files a coding agent can run cold (build depth). Not for engineering decisions; use architecture. Not for slicing a milestone into a sprint; use sprint-plan.",
-			"category": "planning",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -627,7 +627,7 @@
 			"publisher": "pancode",
 			"version": "0.4.6",
 			"description": "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for pre-registered performance experiments; use experiment-protocol. Not for production implementation.",
-			"category": "coding",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -642,7 +642,7 @@
 			"publisher": "pancode",
 			"version": "0.1.1",
 			"description": "Structures and rewrites reports, briefs, memos, visual summaries, and slide decks around one reader, upfront stakes and thesis, claim-evidence-implication paragraphs, finding titles, and guided-to-open visuals. Adds document craft on top of Panos's fixed Voice. Not for gathering or vetting primary evidence; use deep-research. Not for typed architecture contracts; use tech-spec. Not for a product requirements interview; use prd.",
-			"category": "research",
+			"category": "documents-and-knowledge",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -657,7 +657,7 @@
 			"publisher": "pancode",
 			"version": "0.5.0",
 			"description": "Resolves a merge, rebase, or cherry-pick stopped on conflicts by reconstructing both sides' intent, validating with the project's own checks, and completing the operation. Not for integrating many branches; use worktree-merge.",
-			"category": "git",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -672,7 +672,7 @@
 			"publisher": "pancode",
 			"version": "0.4.0",
 			"description": "Diagnoses stalled or cross-system failures and wrong, NaN, nondeterministic, or unexpectedly slow scientific results through falsifiable hypotheses across distinct fault classes, with evidence-cited verdicts before any fix. Not for designing benchmarks or pre-registered experiments; use experiment-protocol. Not for open decision research without a failing result; use deep-research. Not for writing a postmortem or report from settled findings; use report-writing.",
-			"category": "research",
+			"category": "science-and-data",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -687,7 +687,7 @@
 			"publisher": "pancode",
 			"version": "0.4.8",
 			"description": "Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle, settling compatibility and upstream stewardship before calling it complete. Not for an isolated benchmark; use experiment-protocol. Not for diagnosing wrong results; use scientific-debugging. Not for open decision research outside a software migration; use deep-research.",
-			"category": "research",
+			"category": "science-and-data",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -702,7 +702,7 @@
 			"publisher": "pancode",
 			"version": "0.6.1",
 			"description": "Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue.",
-			"category": "git",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -717,7 +717,7 @@
 			"publisher": "pancode",
 			"version": "0.5.0",
 			"description": "Writes, reviews or prunes a SKILL.md, or captures a workflow that just ran in this session as a new skill, judging whether its description, body and length earn their cost and keeping it portable across agents. Not for building a PanCode extension; use extension-authoring.",
-			"category": "meta",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -732,7 +732,7 @@
 			"publisher": "pancode",
 			"version": "0.1.0",
 			"description": "Tutors a person through this codebase to working mastery by questions, one per turn: builds a subskill map from the repository's areas, places the learner with a short diagnostic, checks exercises by running real code in a scratch directory, and raises a level only on two independent checks including one unprompted recall. Interactive only: it needs a live learner, so never start it headless. Not for a one-off explanation; answer it. Not for a written repository overview; use map-codebase.",
-			"category": "context",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -747,7 +747,7 @@
 			"publisher": "pancode",
 			"version": "0.5.0",
 			"description": "Slices an existing plan, PRD, or milestone into an executable sprint of dependency-ordered vertical slices sized for one agent run each, with done-when verification per slice; never fabricates a plan. Not for deciding the approach; use architecture.",
-			"category": "workflow",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -762,7 +762,7 @@
 			"publisher": "pancode",
 			"version": "0.5.0",
 			"description": "Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time. Not for designing benchmark criteria; use experiment-protocol.",
-			"category": "coding",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -777,7 +777,7 @@
 			"publisher": "pancode",
 			"version": "0.1.1",
 			"description": "Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review.",
-			"category": "workflow",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -792,7 +792,7 @@
 			"publisher": "pancode",
 			"version": "0.4.0",
 			"description": "Writes a typed call-stack architecture handoff: code-shaped contracts plus execution flows, implementation-ready for another engineer. User-invoked only. Not for weighing approaches or deciding the design; use architecture first.",
-			"category": "planning",
+			"category": "planning-and-teamwork",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -807,7 +807,7 @@
 			"publisher": "pancode",
 			"version": "0.2.0",
 			"description": "Debugs a web front end in a headless browser: starts the dev server and a page check in one command, reads console errors, uncaught exceptions and failed requests as JSON, runs Playwright step files, and takes screenshots only for layout. Not for fetching documentation pages; use web_fetch.",
-			"category": "coding",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -822,7 +822,7 @@
 			"publisher": "pancode",
 			"version": "0.7.0",
 			"description": "Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use worktree-merge. Not for closeout; use branch-closeout.",
-			"category": "git",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
@@ -837,7 +837,7 @@
 			"publisher": "pancode",
 			"version": "0.7.0",
 			"description": "Integrates finished worktree branches through one throwaway integration branch, testing after each merge and running the full suite before the main line moves, with exact rollback on failure. Not for creating worktrees; use worktree-create. Not for closeout; use branch-closeout.",
-			"category": "git",
+			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {

@@ -23,7 +23,7 @@ import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js"
 import { reviewExtensionEnvelope } from "../../src/domains/extensions/envelope-review.js";
 import { type HubPackValidationResult, validateHubPack } from "../../src/domains/hub/hub-validation.js";
 import { fetchPluginCommit, type PluginSource } from "../../src/domains/plugins/catalog.js";
-import type { HubRowSource, HubTier } from "../../src/domains/plugins/hub-types.js";
+import type { HubDomain, HubLineage, HubRowSource, HubTier } from "../../src/domains/plugins/hub-types.js";
 import { buildRegistryRow, packLicense, type RegistryRow, rowFileProblems } from "./pin-hub-remote.js";
 
 const ROW_FILE = /^hub\/community\/([^/]+)\/([^/]+)\.yaml$/;
@@ -262,7 +262,7 @@ export function reviewHubChanges(
 					fetched.root,
 					result,
 					{ source },
-					typeof row.category === "string" ? row.category : undefined,
+					{ category: row.category as HubDomain, lineage: row.lineage as HubLineage },
 					{ publisher: row.publisher as string, tier: row.tier as HubTier, license: row.license as string },
 				);
 				for (const field of Object.keys(row))

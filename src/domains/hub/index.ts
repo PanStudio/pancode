@@ -2,11 +2,22 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 export {
+	HUB_DOMAIN_LABELS,
+	HUB_DOMAINS,
+	HUB_ENTRY_KINDS,
+	HUB_INDEX_MAX_BYTES,
+	HUB_LINEAGE_KINDS,
+	HUB_LINEAGE_LABELS,
 	type HubAuditState,
 	type HubCategory,
 	type HubComponentKind,
+	type HubDomain,
+	type HubLineage,
+	type HubLineageKind,
 	type HubProvidedResource,
+	type HubTier,
 	isHubAuditState,
+	isHubDomain,
 } from "../plugins/index.js";
 export type { ResourceDiagnostic } from "./collision.js";
 export type { HubContract, ResourceList } from "./contract.js";

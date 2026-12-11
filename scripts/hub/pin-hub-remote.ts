@@ -23,6 +23,8 @@ import { fetchPluginCommit, type PluginSource, parseHubIndexRows } from "../../s
 import {
 	clipAtWord,
 	HUB_PROVIDES_LIMITS,
+	type HubDomain,
+	type HubLineage,
 	type HubProvidedResource,
 	type HubRowSource,
 	type HubTier,
@@ -57,6 +59,7 @@ const ROW_FILE_FIELDS = new Set([
 	"mcpDigest",
 	"plugin",
 	"category",
+	"lineage",
 ]);
 
 /** The licence a pack declares in its own manifest, if any. */
@@ -68,14 +71,15 @@ export function packLicense(root: string, result: Pick<HubPackValidationResult, 
 /**
  * Build one registry row from a validated package root. First-party and
  * community packs derive their rows from the same evidence (manifest, content
- * digest, parsed resource hints, envelope and MCP digests); only the location
- * and the trust fields differ. `category` only applies to skill-kind rows.
+ * digest, parsed resource hints, envelope and MCP digests); only the location,
+ * domain/lineage assignment, and review trust fields differ. `category` carries
+ * the primary browse domain across all installable kinds.
  */
 export function buildRegistryRow(
 	root: string,
 	result: Pick<HubPackValidationResult, "manifest" | "contentDigest" | "validation">,
 	location: RowLocation,
-	category: string | undefined,
+	editorial: { category: HubDomain; lineage: HubLineage },
 	trust: RowTrust = { publisher: "pancode", tier: "core" },
 ): RegistryRow {
 	const manifest = result.manifest;
@@ -132,7 +136,9 @@ export function buildRegistryRow(
 		publisher: trust.publisher,
 		name: manifest.name,
 		description: manifest.description ?? "",
-		...(kind === "skill" ? { category: category ?? "", audit: "pass", ...(triggers.length ? { triggers } : {}) } : {}),
+		category: editorial.category,
+		lineage: editorial.lineage,
+		...(kind === "skill" ? { audit: "pass", ...(triggers.length ? { triggers } : {}) } : {}),
 		version: manifest.version,
 		...location,
 		sha256: result.contentDigest,
@@ -291,7 +297,7 @@ export function refreshCommunityRow(row: RegistryRow, deps: CommunityFetchDeps =
 			fetched.root,
 			result,
 			{ source: { repo: source.repo, commit: source.commit, subdir: source.subdir } },
-			typeof row.category === "string" ? row.category : undefined,
+			{ category: row.category as HubDomain, lineage: row.lineage as HubLineage },
 			{ publisher: row.publisher as string, tier: row.tier as HubTier, license: row.license as string },
 		);
 		// Every field the row file states must hold at the commit; the rest is derived from the tree.

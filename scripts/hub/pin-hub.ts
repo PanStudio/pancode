@@ -6,6 +6,7 @@ import path from "node:path";
 import { parse, stringify } from "yaml";
 import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js";
 import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import type { HubDomain, HubLineage, HubRequirementRef } from "../../src/domains/plugins/hub-types.js";
 import { buildPluginServers } from "./build-plugin-servers.js";
 import { generateClaudeMcpFiles, generateHubMarketplace, REMOTE_SOURCE_URL } from "./generate-hub-marketplace.js";
 import {
@@ -216,8 +217,78 @@ if (validationErrors.length > 0) {
 // before anything is written, so a refused pin leaves every generated file as it
 // was. The registry itself is written below, once skill evidence is current.
 // ---------------------------------------------------------------------------
+// Editorial domain and lineage assignments for every bundled package, keyed by full ref.
+// Domain (`category`) is never derived from a skill folder path.
+// Lineage is pending the maintainer's attestation of adapted skills: bundled rows are
+// generated as `native` until that list lands.
+const NATIVE: HubLineage = { kind: "native" };
+const BUNDLED_CATALOG_ASSIGNMENTS: Readonly<Record<HubRequirementRef, { category: HubDomain; lineage: HubLineage }>> = {
+	// Developer tools (25)
+	"skill:ast-grep": { category: "developer-tools", lineage: NATIVE },
+	"skill:coding-standards": { category: "developer-tools", lineage: NATIVE },
+	"skill:prototype": { category: "developer-tools", lineage: NATIVE },
+	"skill:tdd": { category: "developer-tools", lineage: NATIVE },
+	"skill:web-debug": { category: "developer-tools", lineage: NATIVE },
+	"skill:branch-closeout": { category: "developer-tools", lineage: NATIVE },
+	"skill:code-review": { category: "developer-tools", lineage: NATIVE },
+	"skill:file-ticket": { category: "developer-tools", lineage: NATIVE },
+	"skill:fix-issue": { category: "developer-tools", lineage: NATIVE },
+	"skill:resolve-merge-conflicts": { category: "developer-tools", lineage: NATIVE },
+	"skill:ship": { category: "developer-tools", lineage: NATIVE },
+	"skill:worktree-create": { category: "developer-tools", lineage: NATIVE },
+	"skill:worktree-merge": { category: "developer-tools", lineage: NATIVE },
+	"skill:credentials": { category: "developer-tools", lineage: NATIVE },
+	"skill:extension-authoring": { category: "developer-tools", lineage: NATIVE },
+	"skill:find-skills": { category: "developer-tools", lineage: NATIVE },
+	"skill:herdr-contained": { category: "developer-tools", lineage: NATIVE },
+	"skill:pancode-dev": { category: "developer-tools", lineage: NATIVE },
+	"skill:pancode-test": { category: "developer-tools", lineage: NATIVE },
+	"skill:skill-authoring": { category: "developer-tools", lineage: NATIVE },
+	"plugin:ts-simplify": { category: "developer-tools", lineage: NATIVE },
+	"extension:arena": { category: "developer-tools", lineage: NATIVE },
+	"extension:campaign": { category: "developer-tools", lineage: NATIVE },
+	"extension:local-status": { category: "developer-tools", lineage: NATIVE },
+	"extension:research": { category: "developer-tools", lineage: NATIVE },
+
+	// Planning, teamwork and learning (12)
+	"skill:architecture": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:backlog": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:map-codebase": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:prd": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:tech-spec": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:context-handoff": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:context-prime": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:socratic-tutor": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:design-council": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:plan-interview": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:sprint-plan": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:team-lead": { category: "planning-and-teamwork", lineage: NATIVE },
+
+	// Science and data (7)
+	"plugin:data-analytics": { category: "science-and-data", lineage: NATIVE },
+	"plugin:science-data": { category: "science-and-data", lineage: NATIVE },
+	"plugin:hpc": { category: "science-and-data", lineage: NATIVE },
+	"plugin:life-science": { category: "science-and-data", lineage: NATIVE },
+	"skill:experiment-protocol": { category: "science-and-data", lineage: NATIVE },
+	"skill:scientific-debugging": { category: "science-and-data", lineage: NATIVE },
+	"skill:scientific-modernization": { category: "science-and-data", lineage: NATIVE },
+
+	// Documents and knowledge (2 bundled; autotldr and keepindex are external)
+	"skill:report-writing": { category: "documents-and-knowledge", lineage: NATIVE },
+	"skill:deep-research": { category: "documents-and-knowledge", lineage: NATIVE },
+
+	// Papers, citations and writing (2 bundled; pancite and both panwrite refs are external)
+	"skill:arxiv-literature": { category: "papers-and-writing", lineage: NATIVE },
+	"plugin:literature": { category: "papers-and-writing", lineage: NATIVE },
+
+	// Communications (1 bundled; zulipchat is external)
+	"skill:panvoice": { category: "communications", lineage: NATIVE },
+};
+
 const names = new Set<string>();
-const localEntries: RegistryRow[] = validatedPackages.map(({ directory, expectedKind, result }) => {
+const assignedRefs = new Set<string>();
+const assignmentErrors: string[] = [];
+const localEntries: RegistryRow[] = validatedPackages.flatMap(({ directory, expectedKind, result }) => {
 	if (!result.manifest) {
 		throw new Error(`${directory}: missing manifest`);
 	}
@@ -230,9 +301,25 @@ const localEntries: RegistryRow[] = validatedPackages.map(({ directory, expected
 	const identity = `${expectedKind === "extension" ? "extension" : "plugin"}:${result.manifest.name}`;
 	if (names.has(identity)) throw new Error(`duplicate hub pack identity: ${identity}`);
 	names.add(identity);
+	const ref = `${actualKind}:${result.manifest.name}` as HubRequirementRef;
+	const assignment = BUNDLED_CATALOG_ASSIGNMENTS[ref];
+	if (!assignment) {
+		assignmentErrors.push(`${ref}: missing domain and lineage assignment in BUNDLED_CATALOG_ASSIGNMENTS`);
+		return [];
+	}
+	assignedRefs.add(ref);
 	const sourceUrl = path.relative(path.dirname(destination), directory).split(path.sep).join("/");
-	return buildRegistryRow(directory, result, { sourceUrl }, path.basename(path.dirname(directory)));
+	return [buildRegistryRow(directory, result, { sourceUrl }, assignment)];
 });
+for (const ref of Object.keys(BUNDLED_CATALOG_ASSIGNMENTS)) {
+	if (!assignedRefs.has(ref))
+		assignmentErrors.push(`${ref}: declared in BUNDLED_CATALOG_ASSIGNMENTS with no package under hub/packs`);
+}
+if (assignmentErrors.length > 0) {
+	for (const error of assignmentErrors) process.stderr.write(`hub assignment error: ${error}\n`);
+	process.stderr.write(`hub:${checkMode ? "check" : "pin"}: ${assignmentErrors.length} catalog assignment error(s)\n`);
+	process.exit(1);
+}
 
 // ---------------------------------------------------------------------------
 // hub/defaults.yaml names the first-party packs a PanCode install gives once;

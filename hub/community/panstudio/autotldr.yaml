@@ -11,3 +11,6 @@ rows:
     sha256: 38506f59891251d77a6fa77dcc64048e0525f59c732fb04b10249873cb10f4ac
     license: Apache-2.0
     tier: verified
+    category: documents-and-knowledge
+    lineage:
+      kind: native
