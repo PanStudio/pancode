@@ -320,24 +320,6 @@ export function registerHubPack(source: string, options: HubScopeOptions & { for
 	return entry;
 }
 
-/** One workspace view includes available packages and every installed scope. */
-export function hubWorkspace(options: HubScopeOptions & { catalog?: string } = {}) {
-	const discovery = discoverHub(options);
-	const installed = listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true });
-	return {
-		...discovery,
-		entries: discovery.entries.map((entry) => ({
-			...entry,
-			installed: installed
-				.filter((item) => item.id === entry.name && (item.kind ?? "plugin") === entry.kind)
-				.map((item) => ({
-					...item,
-					origin: displayInstallRecord(item.id, { ...options, scope: item.scope }, discovery.diagnostics, item.kind)?.origin,
-				})),
-		})),
-	};
-}
-
 function installedPlugin(entry: Pick<HubEntry, "kind" | "name">, options: HubScopeOptions = {}) {
 	return listInstalledPlugins(options.cwd ?? process.cwd(), {
 		all: true,
@@ -671,7 +653,9 @@ export function resolveHubPack(
 	if (entry) return entry;
 	if (parsePluginGithubSource(source))
 		throw new Error("remote plugin installation requires a catalog entry with version and full-tree sha256 pin");
-	throw new Error(`${source} is not a hub pack or a local pack directory; find the name with \`pancode hub search\``);
+	throw new Error(
+		`${source} is not a hub package or a local package directory; find the name with \`pancode hub search\``,
+	);
 }
 
 export function planHubUpdate(
@@ -714,25 +698,22 @@ export function planHubUpdate(
 	return plan;
 }
 
-export function pinHubEntry(entry: HubEntry, options: HubScopeOptions = {}): { sha256: string; sourceUrl: string } {
-	const installed = hubInstallPath(entry, options);
-	const pin = hubEntryPin(entry, options);
-	if (!pin) throw new Error(`plugin is not installed with a verified pin: ${entry.name}`);
-	if (pluginContentDigest(installed) !== pin.sha256)
-		throw new Error(`plugin_local_changes: ${entry.name}; reinstall explicitly to accept changed content`);
-	return pin;
-}
-
 export function hubEntryDrift(
 	entry: Pick<HubEntry, "kind" | "name">,
 	options: HubScopeOptions = {},
-): { status: "clean" | "changed" | "missing" | "unpinned"; expected?: string; observed?: string } {
+): { status: "clean" | "changed" | "missing" | "unpinned"; expected?: string; observed?: string; sourceUrl?: string } {
 	const installed = hubInstallPath(entry, options);
-	if (!existsSync(installed)) return { status: "missing" };
 	const pin = hubEntryPin(entry, options);
+	if (!existsSync(installed))
+		return { status: "missing", ...(pin ? { expected: pin.sha256, sourceUrl: pin.sourceUrl } : {}) };
 	if (!pin) return { status: "unpinned" };
 	const observed = pluginContentDigest(installed);
-	return { status: observed === pin.sha256 ? "clean" : "changed", expected: pin.sha256, observed };
+	return {
+		status: observed === pin.sha256 ? "clean" : "changed",
+		expected: pin.sha256,
+		observed,
+		sourceUrl: pin.sourceUrl,
+	};
 }
 
 const UNCONFIRMED_REMOTE =

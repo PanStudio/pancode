@@ -8,21 +8,33 @@ import { writeDiagnostic } from "../core/diagnostics.js";
 import { GLYPH } from "../core/glyphs.js";
 import { discoveryScore } from "../core/harness-discovery.js";
 import { revokedHubDigests } from "../core/hub-revocations.js";
+import {
+	HUB_DOMAINS,
+	HUB_LINEAGE_KINDS,
+	type HubDomain,
+	type HubLineage,
+	type HubLineageKind,
+	hubDomainLabel,
+	hubLineageLabel,
+	isHubDomain,
+} from "../core/views/hub-words.js";
 import { projectPackagesTrusted } from "../core/workspace-trust.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { ENVELOPE_SEAT_BELT, envelopeLines } from "../domains/extensions/envelope-review.js";
-import { readExtensionInstallRecord } from "../domains/extensions/index.js";
+import { ENVELOPE_SEAT_BELT, envelopeLines, reviewExtensionEnvelope } from "../domains/extensions/envelope-review.js";
+import {
+	type InstalledExtension,
+	listInstalledExtensions,
+	loadManifestFromRoot,
+	readExtensionInstallRecord,
+} from "../domains/extensions/index.js";
 import {
 	confirmHubRemote,
+	discoverHub,
 	type HubEntry,
 	hubEntryDrift,
 	hubEntryPublisher,
 	hubEntryRef,
-	hubWorkspace,
-	pinHubEntry,
-	planHubInstall,
 	registerHubPack,
-	releaseHubPlan,
 	resolveHubPack,
 	resolveInstalledHubEntry,
 	syncHub,
@@ -43,6 +55,7 @@ import {
 	type HubCopyInspection,
 	type HubCopyUpdate,
 	type HubOrigin,
+	type HubPackRecord,
 	hubQueryMatches,
 	inactiveCopyRemedy,
 	inactiveHubCopies,
@@ -55,7 +68,7 @@ import {
 	listInstalledHubPacks as listInstalledPlugins,
 	readHubManifest as readPluginManifest,
 } from "../domains/hub/hub-packs.js";
-import { describeHubPair } from "../domains/hub/hub-pairing.js";
+import { describeHubPair, type HubPair, readHubPairs } from "../domains/hub/hub-pairing.js";
 import {
 	autoRefreshRemoteIndex,
 	configuredHubIndexUrl,
@@ -64,12 +77,13 @@ import {
 	readHubTrustState,
 	refreshRemoteIndex,
 } from "../domains/hub/hub-trust.js";
-import { validateHubPack } from "../domains/hub/hub-validation.js";
+import { type HubPackValidationResult, validateHubPack } from "../domains/hub/hub-validation.js";
 import { bareSkillRemedy, isBareSkillDirectory, packageBareSkill } from "../domains/hub/skills/bare-skill.js";
 import { knownSkillNames } from "../domains/hub/skills/marketplace.js";
 import { HUB_VERIFIED_LICENSES, pluginLocalPath } from "../domains/plugins/catalog.js";
 import {
-	type HubCategory,
+	type HubComponentKind,
+	type HubEntryKind,
 	type HubProvidedResource,
 	type HubTier,
 	isHubComponentKind,
@@ -79,7 +93,7 @@ import {
 	type PluginCandidate,
 	type PluginScope,
 	readPluginInstallRecord,
-	reloadPluginResources,
+	readServedPlugins,
 } from "../domains/plugins/index.js";
 import { createProcessJournal } from "../domains/telemetry/process-journal.js";
 import { formatColumns, printError, printOk } from "./argv.js";
@@ -91,46 +105,52 @@ import { terminalColumns, truncate, wrapPlain } from "./text-layout.js";
 
 const HELP = `pancode hub <command>
 
-The hub, one collection of packs: plugin, extension, skill. A plugin also carries
-  agents, prompts and playbooks.
-Common: pancode hub list, pancode hub search <query>, pancode hub install <name>.
+Package manager for skills, plugins, and extensions. A plugin can also carry
+  agents, prompts, and playbooks.
+Common: pancode hub search [query], pancode hub list, pancode hub install <ref>.
 
 Commands:
 ${hubLeaves.map((leaf) => `  pancode ${leaf.usage}`).join("\n")}
 
+Search: searches or browses the catalog (no query lists all catalog packages).
+  --kind selects installable kind (skill, plugin, extension); --domain,
+  --lineage, and --provides narrow by browse domain, provenance, or provided
+  component kind. --from <index.yaml> or --user|--project reads without fetching.
+List: lists installed copies, including those whose catalog row disappeared.
+  --all includes shadowed copies; --kind extension shows served plugins, tools,
+  trust, and diagnostics. Never fetches from the network.
+Inspect: shows one ref or local path with its contents, domain, lineage,
+  partner package, and review facts without fetching remote sources.
 Scope: install and register default to user scope. Other changes pick the
   project copy when there is one; --user or --project picks exactly that copy.
   --force (alias -f) overwrites an existing copy or manifest on register,
   install, update, and package.
-Plans: every change builds one reviewed plan, rechecks it under the pack lock,
-  refuses to break enabled dependents, and reports each pack's outcome;
-  --dry-run prints the plan and writes nothing.
-Requirements: install first installs, in the same scope, every pack the
+Plans: every change builds one reviewed plan, rechecks it under the scope lock,
+  refuses to break enabled dependents, and reports each step's outcome;
+  --dry-run prints the plan and writes nothing. Running sessions pick up
+  changes after /reload hub (or /reload for extensions).
+Requirements: install first installs, in the same scope, every package the
   manifest requires that this scope lacks, each from the same indexes and pins;
   a requirement no index holds, or a cycle, refuses the whole install.
-Sessions: a CLI never refreshes a running session. hub reload refreshes only
-  its own process; inside a session use /reload hub.
-Search: list and search are pack-oriented; --kind and a query also match what
-  a plugin provides and return the owning pack. --from <index.yaml> picks an index.
-  The bundled authoring skills pancode-dev and pancode-test can be invoked from any project.
 Updates: a copy behind its catalog row says so; update --all brings every such
   copy forward except extensions, which are reviewed one at a time.
 Import: reads a portable, Claude Code or Codex plugin, or a bare skill directory,
-  from a path or GitHub tree URL into a foreign-trust pack; it never activates
+  from a path or GitHub tree URL into a foreign-trust package; it never activates
   hooks, MCP, LSP or scripts.
+Drift: verifies installed copies against their recorded digests and sources,
+  failing on any mismatch without altering pins.
 Components: versioned, body-free rows for discovered skills, agents, prompts and
-  playbooks with owner, origin, availability and invocation; --all adds the
-  internal diagnostic agents.
+  playbooks with owner, origin, availability and invocation; --all adds internal
+  diagnostic agents.
+Inventory: reports skill admission (human table, --all for unmanaged and
+  inactive copies); --json prints the bounded, body-free skill inventory.
 Trust: rows show publisher, tier (core, verified, listed) and licence; a listed
-  pack installs with foreign trust. Refresh keeps an index only when its
-  signatures verify against this build's root key; install, update and list
-  refresh first when the kept index is older than six hours. No read fetches a
-  remote source or activates a component.
+  package installs with foreign trust. Refresh keeps an index only when its
+  signatures verify against this build's root key; install, update and official
+  search refresh first when the kept index is older than six hours.
 Status: the kept index, its sequences, expiry and revocations.
 Package: writes a plugin.json beside a bare skill's SKILL.md so an ordinary
   install keeps what it bundles; the skill's own files are not touched.
-Skills: discovered runtime skills, including unmanaged local files. Inventory
-  is the fixed, body-free skill read for GUI hosts.
 Sync: sync fast-forwards the hub catalog from its Git remote and push pushes
   to it; both need integrations.hub.sync on and a remote confirmed with
   hub remote confirm <url>.
@@ -164,11 +184,43 @@ function originLabel(origin: HubOrigin): string {
 	}
 }
 
+function formatLineage(lineage: HubLineage | undefined): string | undefined {
+	if (!lineage) return undefined;
+	if (lineage.kind === "native") return hubLineageLabel(lineage);
+	if (lineage.kind === "curated")
+		return `${hubLineageLabel(lineage)} (upstream ${lineage.upstream}@${lineage.revision}, ${lineage.license}: ${lineage.adaptation})`;
+	return `${hubLineageLabel(lineage)} (${lineage.publisher}, ${lineage.source})`;
+}
+
+function extensionTools(extension: InstalledExtension): string[] {
+	return [
+		...new Set([
+			...(extension.capabilities?.tools.map((tool) => tool.name) ?? []),
+			...(extension.runtimeV2?.tools.map((tool) => tool.name) ?? []),
+		]),
+	];
+}
+
+/** A copy keeps the publisher it was installed from, which may differ from the catalog row's. */
+function copyPublisher(kind: HubEntryKind, name: string, scope: PluginScope, cwd: string): string | undefined {
+	const lookup = { cwd, scope };
+	try {
+		return (kind === "extension" ? readExtensionInstallRecord(name, lookup) : readPluginInstallRecord(name, lookup))
+			?.publisher;
+	} catch {
+		// Damaged state is the inventory's to report; the listing stays readable.
+		return undefined;
+	}
+}
+
 interface Parsed {
 	command?: string;
 	positional: string[];
 	scope?: PluginScope;
-	kind?: HubCategory;
+	kind?: string;
+	domain?: HubDomain;
+	lineage?: HubLineageKind;
+	provides?: HubComponentKind;
 	source?: HubComponentSourceClass;
 	from?: string;
 	all: boolean;
@@ -197,9 +249,21 @@ function parse(args: ReadonlyArray<string>): Parsed {
 		else if (arg === "--dry-run") out.dryRun = true;
 		else if (arg === "--kind") {
 			const value = args[++i];
-			if (!isHubKind(value) && !isHubComponentKind(value))
-				throw new Error("--kind requires plugin, extension, skill, agent, prompt, or playbook");
+			if (!value || value.startsWith("-")) throw new Error("--kind requires a value");
 			out.kind = value;
+		} else if (arg === "--domain") {
+			const value = args[++i];
+			if (!isHubDomain(value)) throw new Error(`--domain requires ${HUB_DOMAINS.join(", ")}`);
+			out.domain = value;
+		} else if (arg === "--lineage") {
+			const value = args[++i];
+			if (!value || !(HUB_LINEAGE_KINDS as readonly string[]).includes(value))
+				throw new Error("--lineage requires native, curated, or community");
+			out.lineage = value as HubLineageKind;
+		} else if (arg === "--provides") {
+			const value = args[++i];
+			if (!isHubComponentKind(value)) throw new Error("--provides requires skill, agent, prompt, or playbook");
+			out.provides = value;
 		} else if (arg === "--source") {
 			const value = args[++i];
 			if (!value || !["core", "package", "user", "project", "compat"].includes(value))
@@ -218,6 +282,30 @@ function parse(args: ReadonlyArray<string>): Parsed {
 	}
 	return out;
 }
+
+function validateParsed(parsed: Parsed): void {
+	const command = parsed.command;
+	if (!command) return;
+	if (parsed.kind !== undefined) {
+		if (command === "components") {
+			if (!isHubComponentKind(parsed.kind))
+				throw new Error("hub components --kind requires skill, agent, prompt, or playbook");
+		} else if (command === "list" || command === "search") {
+			if (!isHubKind(parsed.kind)) throw new Error(`hub ${command} --kind requires skill, plugin, or extension`);
+		} else {
+			throw new Error("--kind applies to hub list, search, and components");
+		}
+	}
+	if (parsed.domain && command !== "search") throw new Error("--domain applies to hub search");
+	if (parsed.lineage && command !== "search") throw new Error("--lineage applies to hub search");
+	if (parsed.provides && command !== "search") throw new Error("--provides applies to hub search");
+	if (parsed.source && command !== "components") throw new Error("--source applies to hub components");
+	if (parsed.all && !["list", "components", "update"].includes(command))
+		throw new Error("--all applies to hub list, components, and update");
+	if (parsed.dryRun && command !== "package" && !HUB_OPERATIONS.includes(command as HubOperation))
+		throw new Error("--dry-run is supported only for hub install, update, enable, disable, remove and package");
+}
+
 /** Every `pancode hub` subcommand; `inventory` and `import` are routed before parsing. */
 const HUB_COMMANDS: ReadonlyArray<string> = [
 	...HUB_OPERATIONS,
@@ -228,14 +316,11 @@ const HUB_COMMANDS: ReadonlyArray<string> = [
 	"inventory",
 	"list",
 	"package",
-	"pin",
 	"push",
 	"refresh",
 	"register",
-	"reload",
 	"remote",
 	"search",
-	"skills",
 	"status",
 	"sync",
 	"validate",
@@ -353,18 +438,24 @@ function printStepReviews(plan: HubActionPlan): void {
 	}
 }
 
-/** One drift line per package; a changed copy also names both digests. */
+/** One drift line per package, reporting expected/observed digests and recorded source. */
 function printDrift(
 	where: string,
-	result: { status: "clean" | "changed" | "missing" | "unpinned"; expected?: string; observed?: string },
+	result: {
+		status: "clean" | "changed" | "missing" | "unpinned";
+		expected?: string;
+		observed?: string;
+		sourceUrl?: string;
+	},
 ): void {
+	const source = result.sourceUrl ? ` from ${result.sourceUrl}` : "";
 	const detail =
 		result.status === "clean"
-			? "matches its pinned content"
+			? `matches its pin (sha256 ${result.expected}${source})`
 			: result.status === "changed"
-				? `differs from its pin (pinned ${result.expected}, on disk ${result.observed}); update it or reinstall with --force`
+				? `differs from its pin (expected ${result.expected}, observed ${result.observed}${source}); update it or reinstall with --force`
 				: result.status === "missing"
-					? "has no files on disk; reinstall it"
+					? `has no files on disk${result.expected ? ` (expected ${result.expected}${source})` : ""}; reinstall it`
 					: "has no verified pin; reinstall it from the hub to record one";
 	process.stdout.write(`${where} ${detail}\n`);
 }
@@ -375,6 +466,7 @@ interface InspectView {
 	version?: string | undefined;
 	description?: string | undefined;
 	facts: Array<[string, string | undefined]>;
+	envelope?: ReturnType<typeof reviewExtensionEnvelope>;
 	membersHeading: string;
 	members: Array<{ kind: string; name: string; description?: string | undefined; note?: string | undefined }>;
 	diagnostics: string[];
@@ -398,6 +490,11 @@ function printInspection(view: InspectView): void {
 	const lines = [`${view.ref}${view.version ? ` ${view.version}` : ""}`];
 	if (view.description) lines.push(...indentedProse(view.description, 2, width));
 	for (const [label, value] of view.facts) if (value) lines.push(`${label}: ${value}`);
+	if (view.envelope) {
+		lines.push("capability envelope:");
+		for (const line of envelopeLines(view.envelope.envelope, view.envelope.id)) lines.push(`  ${line}`);
+		lines.push(`  ${ENVELOPE_SEAT_BELT}`);
+	}
 	if (view.members.length > 0) {
 		lines.push(`${view.membersHeading}:`);
 		for (const member of view.members) {
@@ -412,8 +509,13 @@ function printInspection(view: InspectView): void {
 	process.stdout.write(`${lines.join("\n")}\n`);
 }
 
-/** A pack directory on disk that is not installed: its manifest facts only. */
-function localInspectView(candidate: PluginCandidate): InspectView {
+/** A package directory on disk that is not installed: its manifest, contents, and envelope facts. */
+function localInspectView(
+	candidate: PluginCandidate,
+	validation: HubPackValidationResult,
+	envelope: ReturnType<typeof reviewExtensionEnvelope>,
+	servedPlugin?: string,
+): InspectView {
 	const manifest = candidate.manifest;
 	return {
 		ref: manifest ? `${manifest.pancode.kind ?? "plugin"}:${manifest.name}` : candidate.path,
@@ -422,21 +524,34 @@ function localInspectView(candidate: PluginCandidate): InspectView {
 		facts: [
 			["state", candidate.valid ? "local directory, not installed" : "local directory, invalid"],
 			["path", candidate.path],
+			["partner", servedPlugin ? `serves plugin:${servedPlugin}` : undefined],
 			["licence", manifest?.license],
 			["resources", manifest ? Object.keys(manifest.pancode.resources).join(", ") : undefined],
 			["requires", manifest?.pancode.requires?.join(", ")],
 			["egress presets", manifest?.pancode.egressPresets?.join(", ")],
 			["sha256", candidate.contentDigest],
+			["envelope sha256", envelope?.digest],
 		],
+		envelope,
 		membersHeading: "components",
-		members: [],
-		diagnostics: candidateDiagnostics(candidate),
+		members: validation.validation.resources.map((resource) => ({
+			kind: resource.kind,
+			name: resource.name,
+			note: resource.valid ? undefined : "invalid",
+		})),
+		diagnostics: [
+			...candidateDiagnostics(candidate),
+			...validation.validation.diagnostics.map((item) => `${item.code}: ${item.message}`),
+		],
 	};
 }
 
 function installedInspectView(
 	installed: { description: string; manifest?: { pancode: { egressPresets?: readonly string[] } } },
 	inspection: HubCopyInspection,
+	catalogRecord: HubPackRecord | undefined,
+	pairs: ReadonlyArray<HubPair>,
+	envelope: ReturnType<typeof reviewExtensionEnvelope>,
 ): InspectView {
 	const copy = inspection.copy;
 	const state = [
@@ -458,11 +573,25 @@ function installedInspectView(
 						: undefined
 					: inactiveCopyRemedy(copy),
 			],
+			["domain", catalogRecord?.category ? hubDomainLabel(catalogRecord.category) : undefined],
+			["lineage", formatLineage(catalogRecord?.lineage)],
+			...pairs.map((pair): [string, string] => ["partner", describeHubPair({ kind: copy.kind, name: copy.name }, pair)]),
 			["origin", originLabel(copy.origin)],
-			["trust", copy.trust],
+			["trust", copy.state === "untrusted" ? "untrusted (workspace approval required)" : copy.trust],
+			[
+				"review",
+				catalogRecord?.tier || catalogRecord?.publisher
+					? trustLabel({
+							...(catalogRecord.publisher ? { publisher: catalogRecord.publisher } : {}),
+							...(catalogRecord.tier ? { tier: catalogRecord.tier } : {}),
+							...(catalogRecord.license ? { license: catalogRecord.license } : {}),
+						})
+					: undefined,
+			],
 			["format", copy.format],
 			["path", copy.root],
 			["sha256", copy.observedDigest ?? copy.recordedDigest],
+			["envelope sha256", envelope?.digest],
 			["installed", copy.installedAt],
 			["egress presets", installed.manifest?.pancode.egressPresets?.join(", ")],
 			[
@@ -470,6 +599,7 @@ function installedInspectView(
 				inspection.prerequisites.map((item) => `${item.type} ${item.identifier}`).join(", ") || undefined,
 			],
 		],
+		envelope,
 		membersHeading: "components",
 		members: [
 			...inspection.resources.map((resource) => ({
@@ -492,30 +622,44 @@ function installedInspectView(
 
 function catalogInspectView(
 	entry: HubEntry,
-	candidate: PluginCandidate,
-	record: { origin: HubOrigin; format?: string; provides?: HubProvidedResource[] } | undefined,
+	candidate: PluginCandidate | undefined,
+	record: HubPackRecord | undefined,
+	pairs: ReadonlyArray<HubPair>,
+	envelope: ReturnType<typeof reviewExtensionEnvelope>,
 ): InspectView {
 	const ref = hubEntryRef(entry);
+	const provides = record?.provides ?? entry.provides ?? [];
+	const remoteSource = entry.source
+		? `${entry.source.repo}@${entry.source.commit.slice(0, 12)} (${entry.source.subdir})`
+		: undefined;
 	return {
 		ref,
-		version: entry.version ?? candidate.manifest?.version,
-		description: entry.description || candidate.manifest?.description,
+		version: entry.version ?? candidate?.manifest?.version,
+		description: entry.description || candidate?.manifest?.description,
 		facts: [
 			["state", `not installed; install with pancode hub install ${ref}`],
+			["domain", entry.category ? hubDomainLabel(entry.category) : undefined],
+			["lineage", formatLineage(entry.lineage)],
+			...pairs.map((pair): [string, string] => ["partner", describeHubPair(entry, pair)]),
 			["origin", record ? originLabel(record.origin) : undefined],
 			["trust", trustLabel({ ...entry, publisher: hubEntryPublisher(entry) })],
+			["source", remoteSource],
 			["format", record?.format],
 			["requires", entry.requires?.join(", ")],
-			["egress presets", candidate.manifest?.pancode.egressPresets?.join(", ")],
-			["sha256", candidate.contentDigest ?? entry.sha256],
+			["verbs", entry.verbs?.length ? entry.verbs.map((name) => `pancode ${name}`).join(", ") : undefined],
+			["egress presets", candidate?.manifest?.pancode.egressPresets?.join(", ")],
+			["sha256", candidate?.contentDigest ?? entry.sha256],
+			["envelope sha256", envelope?.digest ?? entry.envelopeDigest],
+			["mcp sha256", entry.mcpDigest],
 		],
+		envelope,
 		membersHeading: "provides",
-		members: (record?.provides ?? []).map((hint) => ({
+		members: provides.map((hint: HubProvidedResource) => ({
 			kind: hint.kind,
 			name: hint.name,
 			description: hint.description,
 		})),
-		diagnostics: candidateDiagnostics(candidate),
+		diagnostics: candidate ? candidateDiagnostics(candidate) : [],
 	};
 }
 
@@ -740,6 +884,391 @@ export async function runHubCommand(
 	return exitCode;
 }
 
+function runHubComponents(parsed: Parsed, options: HubCommandOptions, emit: (value: unknown) => void): number {
+	const kind = parsed.kind as HubComponentKind | undefined;
+	const query = parsed.positional.join(" ");
+	const inventory = readHubInventory({
+		cwd: options.cwd,
+		include: { packages: false },
+		...(kind ? { kinds: [kind] } : {}),
+		...(parsed.source ? { sources: [parsed.source] } : {}),
+		...(query ? { query } : {}),
+		all: parsed.all,
+	});
+	// A package the loaders refuse has no component rows, so it answers here
+	// or the operator reads its absence as "not installed".
+	const inactive =
+		parsed.source && parsed.source !== "package"
+			? []
+			: inactiveHubCopies(inventory.copies).filter(
+					(copy) => (!kind || copy.kind === kind || copy.kind === "plugin") && (!query || hubQueryMatches(query, copy.name)),
+				);
+	if (parsed.json) {
+		const { packages: _packages, copies: _copies, ...rest } = inventory;
+		emit({
+			...rest,
+			...(inactive.length > 0
+				? {
+						inactivePackages: inactive.map((copy) => ({
+							ref: copy.ref,
+							scope: copy.scope,
+							state: copy.state,
+							remedy: inactiveCopyRemedy(copy),
+						})),
+					}
+				: {}),
+		});
+		return 0;
+	}
+	for (const resource of inventory.resources) {
+		const owner = resource.owner ? `${resource.owner.ref}@${resource.owner.scope}` : resource.source.class;
+		process.stdout.write(
+			`${resource.kind}\t${resource.name}\t${owner}\t${originLabel(resource.origin)}\t${resource.availability}\t${resource.invocation ?? ""}\n`,
+		);
+	}
+	for (const copy of inactive)
+		process.stdout.write(
+			`${copy.kind}\t${copy.name}\t${copy.ref}@${copy.scope}\t${originLabel(copy.origin)}\t${copy.state}\t${inactiveCopyRemedy(copy)}\n`,
+		);
+	if (query && inventory.resources.length === 0 && inactive.length === 0)
+		process.stderr.write(
+			`no installed component matches "${query}"; pancode hub search also covers packages you have not installed\n`,
+		);
+	if (inventory.truncated.resources) process.stderr.write("component list truncated; narrow with --kind or a query\n");
+	for (const diagnostic of inventory.diagnostics) process.stderr.write(`${diagnostic}\n`);
+	return 0;
+}
+
+/** Installed copies only, including copies whose catalog row disappeared and extension details. */
+function runHubList(parsed: Parsed, options: HubCommandOptions, emit: (value: unknown) => void): number {
+	const kind = parsed.kind as HubEntryKind | undefined;
+	const inventory = readHubInventory({
+		cwd: options.cwd,
+		...(options.catalog ? { catalog: options.catalog } : {}),
+		include: { packages: true, copies: true, resources: false },
+	});
+	const packByKey = new Map(
+		listInstalledPlugins(options.cwd, { all: true }).map((item) => [
+			`${item.kind ?? "plugin"}:${item.id}@${item.scope}`,
+			item,
+		]),
+	);
+	const extByKey = new Map(
+		listInstalledExtensions(readServedPlugins, options.cwd, { all: true }).map((item) => [
+			`extension:${item.id}@${item.scope}`,
+			item,
+		]),
+	);
+	const copies = inventory.copies
+		.filter((copy) => {
+			if (parsed.scope && copy.scope !== parsed.scope) return false;
+			if (kind && copy.kind !== kind) return false;
+			if (!parsed.all && !parsed.scope && !copy.effective && copy.state !== "untrusted" && copy.valid && copy.compatible)
+				return false;
+			return true;
+		})
+		.map((copy) => {
+			const key = `${copy.ref}@${copy.scope}`;
+			const ext = copy.kind === "extension" ? extByKey.get(key) : undefined;
+			const pack = packByKey.get(key);
+			const publisher = copyPublisher(copy.kind, copy.name, copy.scope, options.cwd);
+			const trust = copy.state === "untrusted" || ext?.trustBlocked ? ("untrusted" as const) : copy.trust;
+			const tools = ext ? extensionTools(ext) : [];
+			const diagnostics = ext
+				? ext.diagnostics.map((diag) => (diag.path ? `${diag.message}: ${diag.path}` : diag.message))
+				: copy.diagnostics;
+			return {
+				...copy,
+				description: ext?.description ?? pack?.description ?? "",
+				trust,
+				...(publisher ? { publisher } : {}),
+				...(ext?.plugin ? { plugin: ext.plugin } : {}),
+				...(tools.length > 0 ? { tools } : {}),
+				...(ext?.pluginPrompts ? { pluginPrompts: ext.pluginPrompts } : {}),
+				...(ext?.pluginSource ? { pluginSource: ext.pluginSource } : {}),
+				...(copy.state !== "loadable" && copy.state !== "shadowed" ? { remedy: inactiveCopyRemedy(copy) } : {}),
+				diagnostics,
+			};
+		});
+	if (parsed.json) {
+		emit({ copies, diagnostics: inventory.diagnostics });
+		return 0;
+	}
+	if (copies.length === 0) {
+		process.stdout.write(kind ? `no installed ${kind}s\n` : "no installed packages\n");
+		return 0;
+	}
+	const rows: HubListRow[] = copies.map((copy) => {
+		const stateNotes = [
+			...(copy.state === "shadowed" && copy.overriddenBy ? [`overridden by ${copy.overriddenBy}`] : []),
+			...(copy.update ? [updateLabel(copy.update)] : []),
+		];
+		const state = stateNotes.length ? `${copy.state} (${stateNotes.join("; ")})` : copy.state;
+		const extras = [
+			...(copy.plugin ? [`serves plugin:${copy.plugin}`] : []),
+			...(copy.tools?.length ? [`tools: ${copy.tools.join(", ")}`] : []),
+			...(copy.remedy ? [copy.remedy] : []),
+		];
+		return {
+			cells: [copy.ref, copy.scope, copy.version || "-", state, copy.trust, originLabel(copy.origin)],
+			narrowDetail: `${copy.trust}, from ${originLabel(copy.origin)}`,
+			extras,
+			description: copy.description,
+		};
+	});
+	process.stdout.write(
+		formatHubList(["package", "scope", "version", "state", "trust", "origin"], 4, rows, terminalColumns()),
+	);
+	for (const copy of copies)
+		for (const diagnostic of copy.diagnostics) process.stderr.write(`${copy.ref} (${copy.scope}): ${diagnostic}\n`);
+	return 0;
+}
+
+/** Catalog browse and search: excludes installed-only copies whose catalog row disappeared. */
+function runHubSearch(parsed: Parsed, options: HubCommandOptions, emit: (value: unknown) => void): number {
+	const kind = parsed.kind as HubEntryKind | undefined;
+	const discovery = discoverHub(options);
+	const query = parsed.positional.join(" ");
+	const inventory = readHubInventory({
+		cwd: options.cwd,
+		...(options.catalog ? { catalog: options.catalog } : {}),
+		include: { resources: false },
+		...(kind ? { kinds: [kind] } : {}),
+		...(parsed.domain ? { domains: [parsed.domain] } : {}),
+		...(parsed.lineage ? { lineages: [parsed.lineage] } : {}),
+		...(parsed.provides ? { provides: [parsed.provides] } : {}),
+		...(query ? { query } : {}),
+	});
+	const selected = new Map(inventory.packages.map((record) => [record.ref, record]));
+	const entries = discovery.entries.flatMap((entry) => {
+		if (entry.origin === "installed") return [];
+		if (kind && entry.kind !== kind) return [];
+		const record = selected.get(hubEntryRef(entry));
+		return record
+			? [
+					{
+						...entry,
+						provenance: record.origin,
+						copies: record.copies
+							.filter((copy) => !options.scope || copy.scope === options.scope)
+							.map((copy) => {
+								const publisher = copyPublisher(entry.kind, entry.name, copy.scope, options.cwd);
+								return publisher ? { ...copy, publisher } : copy;
+							}),
+						...(record.format ? { format: record.format } : {}),
+						...(record.provides ? { provides: record.provides } : {}),
+						publisher: hubEntryPublisher(entry),
+					},
+				]
+			: [];
+	});
+	if (query) {
+		const score = (entry: (typeof entries)[number]): number =>
+			discoveryScore(
+				query,
+				entry.name,
+				[
+					entry.description,
+					entry.category ? hubDomainLabel(entry.category) : "",
+					entry.lineage ? hubLineageLabel(entry.lineage) : "",
+					...(entry.provides ?? []).map((hint) => hint.name),
+					...(entry.triggers ?? []),
+				].join(" "),
+			);
+		entries.sort((left, right) => score(right) - score(left));
+	}
+	if (parsed.json) {
+		emit({ entries, diagnostics: discovery.diagnostics });
+		return 0;
+	}
+	const rows: HubListRow[] = entries.map((entry) => {
+		const primaryCopy = entry.copies.find((item) => item.state === "loadable") ?? entry.copies[0];
+		const columnVersion = primaryCopy?.version ?? entry.version ?? "-";
+		const states =
+			entry.copies
+				.map((item) => {
+					const copyVersionDiff = item.version && item.version !== columnVersion ? `${item.version} installed` : undefined;
+					const updateText = item.update ? updateLabel(item.update) : undefined;
+					const ownPublisher = !("publisher" in item) || item.publisher === entry.publisher || item.publisher === "local";
+					const indexDiff =
+						!updateText && ownPublisher && entry.version && item.version && entry.version !== item.version
+							? `index ${entry.version}`
+							: undefined;
+					const notes = [
+						...("publisher" in item && item.publisher !== entry.publisher ? [`installed from ${item.publisher}`] : []),
+						...(copyVersionDiff ? [copyVersionDiff] : []),
+						...(updateText ? [updateText] : []),
+						...(indexDiff ? [indexDiff] : []),
+					];
+					return `${item.scope}:${item.state}${notes.length ? ` (${notes.join("; ")})` : ""}`;
+				})
+				.join(", ") || "available";
+		const domain = entry.category ? hubDomainLabel(entry.category) : "-";
+		const lineage = entry.lineage ? hubLineageLabel(entry.lineage) : "-";
+		const trust = trustLabel(entry);
+		return {
+			cells: [hubEntryRef(entry), columnVersion, states, domain, lineage, trust],
+			narrowDetail: `${domain}; ${lineage}; ${trust}; from ${originLabel(entry.provenance)}`,
+			extras: [],
+			description: entry.description,
+		};
+	});
+	process.stdout.write(
+		formatHubList(["package", "version", "state", "domain", "lineage", "trust"], 3, rows, terminalColumns()),
+	);
+	if (entries.length === 0) {
+		const filters = [
+			...(kind ? [`kind ${kind}`] : []),
+			...(parsed.domain ? [`domain ${parsed.domain}`] : []),
+			...(parsed.lineage ? [`lineage ${parsed.lineage}`] : []),
+			...(parsed.provides ? [`provides ${parsed.provides}`] : []),
+		];
+		const suffix = filters.length > 0 ? ` (${filters.join(", ")})` : "";
+		process.stderr.write(query ? `no package matches "${query}"${suffix}\n` : `no catalog packages match${suffix}\n`);
+	}
+	for (const diagnostic of discovery.diagnostics) process.stderr.write(`${diagnostic}\n`);
+	return 0;
+}
+
+function runHubInspect(
+	ref: string,
+	parsed: Parsed,
+	options: HubCommandOptions,
+	emit: (value: unknown) => void,
+): number {
+	const local = pluginLocalPath(ref, options.cwd);
+	if (existsSync(local)) {
+		const candidate = readPluginManifest(local);
+		const validation = validateHubPack(local);
+		const isExt = candidate.manifest?.pancode.kind === "extension";
+		const envelope = isExt ? reviewExtensionEnvelope(local) : null;
+		const servedPlugin = isExt ? loadManifestFromRoot(local).manifest?.plugin : undefined;
+		if (parsed.json)
+			emit({
+				...candidate,
+				...(servedPlugin ? { plugin: servedPlugin } : {}),
+				...(envelope ? { envelope: envelope.envelope, envelopeDigest: envelope.digest } : {}),
+			});
+		else printInspection(localInspectView(candidate, validation, envelope, servedPlugin));
+		return candidate.valid ? 0 : 1;
+	}
+	const pairsByRef = readHubPairs(options);
+	// Precedence is a cross-scope fact: list both scopes first, then narrow
+	// to the requested scope, so a user copy shadowed by a project copy never
+	// reads as effective.
+	const installed = installedCopiesNamed(
+		listInstalledPlugins(options.cwd, { all: true }).filter((item) => !parsed.scope || item.scope === parsed.scope),
+		ref,
+	)[0];
+	if (installed) {
+		const inspection = inspectHubCopy(ref, { ...options, scope: installed.scope });
+		const catalogRecord = readHubInventory({
+			cwd: options.cwd,
+			...(options.catalog ? { catalog: options.catalog } : {}),
+			include: { resources: false, copies: false },
+			ref: inspection.copy.ref,
+		}).packages[0];
+		const pairs = pairsByRef.get(inspection.copy.ref) ?? [];
+		const envelope = inspection.copy.kind === "extension" ? reviewExtensionEnvelope(inspection.copy.root) : null;
+		if (parsed.json)
+			emit({
+				...installed,
+				hub: {
+					...inspection,
+					...(catalogRecord?.category ? { category: catalogRecord.category } : {}),
+					...(catalogRecord?.lineage ? { lineage: catalogRecord.lineage } : {}),
+					...(catalogRecord?.tier ? { tier: catalogRecord.tier } : {}),
+					...(catalogRecord?.publisher ? { publisher: catalogRecord.publisher } : {}),
+					...(catalogRecord?.license ? { license: catalogRecord.license } : {}),
+					...(pairs.length > 0 ? { pairs } : {}),
+					...(envelope ? { envelope: envelope.envelope, envelopeDigest: envelope.digest } : {}),
+				},
+			});
+		else printInspection(installedInspectView(installed, inspection, catalogRecord, pairs, envelope));
+		return installed.valid ? 0 : 1;
+	}
+	const entry = resolveHubPack(ref, options);
+	const entryRef = hubEntryRef(entry);
+	const record = readHubInventory({
+		cwd: options.cwd,
+		...(options.catalog ? { catalog: options.catalog } : {}),
+		include: { resources: false, copies: false },
+		ref: entryRef,
+	}).packages[0];
+	const pairs = pairsByRef.get(entryRef) ?? [];
+	const isRemote = entry.source !== undefined || /^[a-z][a-z0-9+.-]*:\/\//iu.test(entry.sourceUrl);
+	const localSource = isRemote ? undefined : pluginLocalPath(entry.sourceUrl, options.cwd);
+	const candidate = localSource !== undefined ? readPluginManifest(localSource) : undefined;
+	const envelope =
+		localSource !== undefined && entry.kind === "extension" && existsSync(localSource)
+			? reviewExtensionEnvelope(localSource)
+			: null;
+	if (!parsed.json) {
+		printInspection(catalogInspectView(entry, candidate, record, pairs, envelope));
+		return candidate ? (candidate.valid ? 0 : 1) : 0;
+	}
+	const hubMeta = {
+		...(record ? { origin: record.origin } : {}),
+		...(entry.category ? { category: entry.category } : {}),
+		...(entry.lineage ? { lineage: entry.lineage } : {}),
+		...(entry.tier ? { tier: entry.tier } : {}),
+		publisher: hubEntryPublisher(entry),
+		...(entry.license ? { license: entry.license } : {}),
+		...(record?.format ? { format: record.format } : {}),
+		...(record?.provides || entry.provides ? { provides: record?.provides ?? entry.provides } : {}),
+		...(pairs.length > 0 ? { pairs } : {}),
+		...(envelope
+			? { envelope: envelope.envelope, envelopeDigest: envelope.digest }
+			: entry.envelopeDigest
+				? { envelopeDigest: entry.envelopeDigest }
+				: {}),
+		...(entry.mcpDigest ? { mcpDigest: entry.mcpDigest } : {}),
+	};
+	emit(candidate ? { ...candidate, hub: hubMeta } : { valid: true, entry, hub: hubMeta, diagnostics: [] });
+	return candidate ? (candidate.valid ? 0 : 1) : 0;
+}
+
+async function runHubValidate(
+	ref: string,
+	parsed: Parsed,
+	options: HubCommandOptions,
+	emit: (value: unknown) => void,
+): Promise<number> {
+	const local = pluginLocalPath(ref, options.cwd);
+	if (local.endsWith("SKILL.md")) return (await import("./skills.js")).runSkillValidate(local, parsed.json);
+	if (isBareSkillDirectory(local)) {
+		const code = (await import("./skills.js")).runSkillValidate(path.join(local, "SKILL.md"), parsed.json);
+		if (!parsed.json) process.stderr.write(`${bareSkillRemedy(local)}\n`);
+		return code;
+	}
+	const packageRoot = existsSync(local) && statSync(local).isFile() ? path.dirname(local) : local;
+	const result = validateHubPack(packageRoot, {
+		cwd: options.cwd,
+		authoring: { knownSkills: knownSkillNames(options.cwd) },
+	});
+	if (parsed.json) emit(result);
+	else {
+		const name = result.manifest?.name ?? path.basename(packageRoot);
+		for (const resource of result.validation.resources)
+			for (const diag of resource.diagnostics)
+				if (diag.severity === "warning")
+					process.stderr.write(`  warning: ${resource.name}: ${diag.message}${diag.path ? ` (${diag.path})` : ""}\n`);
+		if (result.valid) {
+			const count = result.validation.resources.length;
+			printOk(`package ${name} is valid (${count} resource${count === 1 ? "" : "s"} checked)`);
+		} else if (!result.manifestValid) {
+			printError(`package ${name} manifest is invalid`);
+			for (const diag of result.diagnostics)
+				process.stderr.write(`  [manifest] ${diag.message}${diag.path ? ` (${diag.path})` : ""}\n`);
+		} else if (!result.validation.contentValid) {
+			printError(`package ${name} authored content is invalid`);
+			for (const diag of result.validation.diagnostics)
+				process.stderr.write(`  [${diag.code}] ${diag.message}${diag.path ? ` (${diag.path})` : ""}\n`);
+		}
+	}
+	return result.valid ? 0 : 1;
+}
+
 async function executeHubCommand(
 	args: ReadonlyArray<string>,
 	discoveryOptions: { catalog?: string } = {},
@@ -768,6 +1297,12 @@ async function executeHubCommand(
 		writeCliFailure({ path: ["hub"], slug: "unknown_command", message, json: parsed.json });
 		return 2;
 	}
+	try {
+		validateParsed(parsed);
+	} catch (error) {
+		printError(error instanceof Error ? error.message : String(error));
+		return 2;
+	}
 	const installTarget =
 		parsed.command === "install" && parsed.positional.length === 1 ? parsed.positional[0] : undefined;
 	const localInstall =
@@ -775,8 +1310,8 @@ async function executeHubCommand(
 		(existsSync(pluginLocalPath(installTarget, process.cwd())) ||
 			path.isAbsolute(installTarget) ||
 			/^(?:\.\.?[\\/]|~\/)/u.test(installTarget));
-	const localOnlyList = parsed.command === "list" && (parsed.scope !== undefined || parsed.from !== undefined);
-	if (["install", "update", "list"].includes(parsed.command) && !localInstall && !localOnlyList) {
+	const localOnlySearch = parsed.command === "search" && (parsed.scope !== undefined || parsed.from !== undefined);
+	if (["install", "update", "search"].includes(parsed.command) && !localInstall && !localOnlySearch) {
 		// A refusal leaves the kept index in place; the command continues from it.
 		const note = await autoRefreshRemoteIndex().catch((err: unknown) =>
 			err instanceof Error ? err.message : String(err),
@@ -793,168 +1328,12 @@ async function executeHubCommand(
 		process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 	};
 	try {
-		if (parsed.dryRun && parsed.command !== "package" && !HUB_OPERATIONS.includes(parsed.command as HubOperation))
-			throw new Error("--dry-run is supported only for hub install, update, enable, disable, remove and package");
-		if (parsed.command === "skills") {
-			if (parsed.positional.length) throw new Error("hub skills takes no arguments");
-			return (await import("./skills.js")).runSkillsRead([
-				"list",
-				...(parsed.all ? ["--all"] : []),
-				...(parsed.json ? ["--json"] : []),
-			]);
+		if (parsed.command === "components") return runHubComponents(parsed, options, emit);
+		if (parsed.command === "list") {
+			if (parsed.positional.length) throw new Error("hub list takes no arguments");
+			return runHubList(parsed, options, emit);
 		}
-		if (parsed.command === "components") {
-			if (parsed.kind && !isHubComponentKind(parsed.kind))
-				throw new Error("hub components --kind requires skill, agent, prompt, or playbook");
-			const query = parsed.positional.join(" ");
-			const inventory = readHubInventory({
-				cwd: options.cwd,
-				include: { packages: false },
-				...(parsed.kind ? { kinds: [parsed.kind] } : {}),
-				...(parsed.source ? { sources: [parsed.source] } : {}),
-				...(query ? { query } : {}),
-				all: parsed.all,
-			});
-			// A package the loaders refuse has no component rows, so it answers here
-			// or the operator reads its absence as "not installed".
-			const inactive =
-				parsed.source && parsed.source !== "package"
-					? []
-					: inactiveHubCopies(inventory.copies).filter(
-							(copy) =>
-								(!parsed.kind || copy.kind === parsed.kind || copy.kind === "plugin") &&
-								(!query || hubQueryMatches(query, copy.name)),
-						);
-			if (parsed.json) {
-				const { packages: _packages, copies: _copies, ...rest } = inventory;
-				emit({
-					...rest,
-					...(inactive.length > 0
-						? {
-								inactivePackages: inactive.map((copy) => ({
-									ref: copy.ref,
-									scope: copy.scope,
-									state: copy.state,
-									remedy: inactiveCopyRemedy(copy),
-								})),
-							}
-						: {}),
-				});
-			} else {
-				for (const resource of inventory.resources) {
-					const owner = resource.owner ? `${resource.owner.ref}@${resource.owner.scope}` : resource.source.class;
-					process.stdout.write(
-						`${resource.kind}\t${resource.name}\t${owner}\t${originLabel(resource.origin)}\t${resource.availability}\t${resource.invocation ?? ""}\n`,
-					);
-				}
-				for (const copy of inactive)
-					process.stdout.write(
-						`${copy.kind}\t${copy.name}\t${copy.ref}@${copy.scope}\t${originLabel(copy.origin)}\t${copy.state}\t${inactiveCopyRemedy(copy)}\n`,
-					);
-				if (query && inventory.resources.length === 0 && inactive.length === 0)
-					process.stderr.write(
-						`no installed component matches "${query}"; pancode hub search also covers packs you have not installed\n`,
-					);
-				if (inventory.truncated.resources)
-					process.stderr.write("component list truncated; narrow with --kind or a query\n");
-				for (const diagnostic of inventory.diagnostics) process.stderr.write(`${diagnostic}\n`);
-			}
-			return 0;
-		}
-		if (parsed.command === "list" || parsed.command === "search") {
-			if (parsed.command === "list" && parsed.positional.length) throw new Error("hub list takes no arguments");
-			if (parsed.source) throw new Error("--source applies to hub components");
-			const discovery = hubWorkspace(options);
-			const query = parsed.positional.join(" ");
-			const inventory = readHubInventory({
-				cwd: options.cwd,
-				...(options.catalog ? { catalog: options.catalog } : {}),
-				include: { resources: false },
-				...(parsed.kind ? { kinds: [parsed.kind] } : {}),
-				...(query ? { query } : {}),
-			});
-			const selected = new Map(inventory.packages.map((record) => [record.ref, record]));
-			// A copy keeps the publisher it was installed from, which may differ from the row's.
-			const copyPublisher = (entry: (typeof discovery.entries)[number], scope: PluginScope): string | undefined => {
-				const lookup = { cwd: options.cwd ?? process.cwd(), scope };
-				try {
-					return (
-						entry.kind === "extension"
-							? readExtensionInstallRecord(entry.name, lookup)
-							: readPluginInstallRecord(entry.name, lookup)
-					)?.publisher;
-				} catch {
-					// Damaged state is the inventory's to report; the listing stays readable.
-					return undefined;
-				}
-			};
-			const entries = discovery.entries.flatMap((entry) => {
-				const record = selected.get(hubEntryRef(entry));
-				return record
-					? [
-							{
-								...entry,
-								provenance: record.origin,
-								copies: record.copies
-									.filter((copy) => !options.scope || copy.scope === options.scope)
-									.map((copy) => {
-										const publisher = copyPublisher(entry, copy.scope);
-										return publisher ? { ...copy, publisher } : copy;
-									}),
-								...(record.format ? { format: record.format } : {}),
-								...(record.provides ? { provides: record.provides } : {}),
-								publisher: hubEntryPublisher(entry),
-							},
-						]
-					: [];
-			});
-			if (query) {
-				const score = (entry: (typeof entries)[number]): number =>
-					discoveryScore(
-						query,
-						entry.name,
-						[entry.description, ...(entry.provides ?? []).map((hint) => hint.name), ...(entry.triggers ?? [])].join(" "),
-					);
-				entries.sort((left, right) => score(right) - score(left));
-			}
-			if (parsed.json) emit({ entries, diagnostics: discovery.diagnostics });
-			else {
-				const rows: HubListRow[] = [];
-				for (const entry of entries) {
-					const primaryCopy = entry.copies.find((item) => item.state === "loadable") ?? entry.copies[0];
-					const columnVersion = primaryCopy?.version ?? entry.version ?? "-";
-					const states =
-						entry.copies
-							.map((item) => {
-								const copyVersionDiff =
-									item.version && item.version !== columnVersion ? `${item.version} installed` : undefined;
-								const updateText = item.update ? updateLabel(item.update) : undefined;
-								const ownPublisher = !("publisher" in item) || item.publisher === entry.publisher || item.publisher === "local";
-								const indexDiff =
-									!updateText && ownPublisher && entry.version && item.version && entry.version !== item.version
-										? `index ${entry.version}`
-										: undefined;
-								const notes = [
-									...("publisher" in item && item.publisher !== entry.publisher ? [`installed from ${item.publisher}`] : []),
-									...(copyVersionDiff ? [copyVersionDiff] : []),
-									...(updateText ? [updateText] : []),
-									...(indexDiff ? [indexDiff] : []),
-								];
-								return `${item.scope}:${item.state}${notes.length ? ` (${notes.join("; ")})` : ""}`;
-							})
-							.join(", ") || "available";
-					rows.push({
-						cells: [hubEntryRef(entry), columnVersion, states, originLabel(entry.provenance), trustLabel(entry)],
-						description: entry.description,
-					});
-				}
-				process.stdout.write(formatHubList(rows, terminalColumns()));
-				if (query && entries.length === 0)
-					process.stderr.write(`no pack matches "${query}"${parsed.kind ? ` (kind ${parsed.kind})` : ""}\n`);
-				for (const diagnostic of discovery.diagnostics) process.stderr.write(`${diagnostic}\n`);
-			}
-			return 0;
-		}
+		if (parsed.command === "search") return runHubSearch(parsed, options, emit);
 		if (parsed.command === "refresh") {
 			if (parsed.positional.length) throw new Error("hub refresh takes no arguments");
 			const result = await refreshRemoteIndex();
@@ -1001,17 +1380,6 @@ async function executeHubCommand(
 			}
 			return 0;
 		}
-		if (parsed.command === "reload") {
-			if (parsed.positional.length) throw new Error("hub reload takes no arguments");
-			const snapshot = reloadPluginResources(options.cwd);
-			// A CLI process refreshes only itself and then exits; the exit stays 0 (NIGHT-DECISIONS 2), the notice says so.
-			process.stderr.write(
-				"pancode hub reload: refreshes only this exiting process; use /reload hub in a running session\n",
-			);
-			if (parsed.json) emit(snapshot);
-			else printOk("The hub refreshed for this process; use /reload hub in an active session");
-			return 0;
-		}
 		if (parsed.command === "sync" || parsed.command === "push") {
 			if (parsed.positional.length) throw new Error(`hub ${parsed.command} takes no arguments`);
 			await syncHub(parsed.command);
@@ -1029,7 +1397,7 @@ async function executeHubCommand(
 		}
 		const ref = parsed.positional[0];
 		if (parsed.command === "update" && parsed.all) {
-			if (ref) throw new Error("hub update takes a pack reference or --all, not both");
+			if (ref) throw new Error("hub update takes a package reference or --all, not both");
 			return await updateEveryCopy(parsed, options, emit);
 		}
 		if (parsed.command === "drift" && !ref) {
@@ -1040,12 +1408,12 @@ async function executeHubCommand(
 				...hubEntryDrift({ kind: item.kind ?? "plugin", name: item.id }, { ...options, scope: item.scope }),
 			}));
 			if (parsed.json) emit({ results });
-			else if (results.length === 0) process.stdout.write("no installed packs\n");
+			else if (results.length === 0) process.stdout.write("no installed packages\n");
 			else for (const item of results) printDrift(`${item.kind}:${item.id} (${item.scope})`, item);
 			return results.some((item) => item.status !== "clean") ? 1 : 0;
 		}
 		if (!ref || parsed.positional.length !== 1)
-			throw new Error(`hub ${parsed.command} requires one path or pack reference`);
+			throw new Error(`hub ${parsed.command} requires one path or package reference`);
 		if (parsed.command === "register") {
 			const entry = registerHubPack(ref, { ...options, force: parsed.force });
 			if (parsed.json) emit({ ok: true, entry });
@@ -1069,103 +1437,8 @@ async function executeHubCommand(
 			}
 			return 0;
 		}
-		if (parsed.command === "validate") {
-			const local = pluginLocalPath(ref, options.cwd);
-			if (local.endsWith("SKILL.md"))
-				return (await import("./skills.js")).runSkillsRead(["validate", local, ...(parsed.json ? ["--json"] : [])]);
-			if (isBareSkillDirectory(local)) {
-				const code = (await import("./skills.js")).runSkillsRead([
-					"validate",
-					path.join(local, "SKILL.md"),
-					...(parsed.json ? ["--json"] : []),
-				]);
-				if (!parsed.json) process.stderr.write(`${bareSkillRemedy(local)}\n`);
-				return code;
-			}
-			const packageRoot = existsSync(local) && statSync(local).isFile() ? path.dirname(local) : local;
-			const result = validateHubPack(packageRoot, {
-				cwd: options.cwd,
-				authoring: { knownSkills: knownSkillNames(options.cwd) },
-			});
-			if (parsed.json) emit(result);
-			else {
-				const name = result.manifest?.name ?? path.basename(packageRoot);
-				for (const resource of result.validation.resources)
-					for (const diag of resource.diagnostics)
-						if (diag.severity === "warning")
-							process.stderr.write(`  warning: ${resource.name}: ${diag.message}${diag.path ? ` (${diag.path})` : ""}\n`);
-				if (result.valid) {
-					const count = result.validation.resources.length;
-					printOk(`pack ${name} is valid (${count} resource${count === 1 ? "" : "s"} checked)`);
-				} else {
-					if (!result.manifestValid) {
-						printError(`pack ${name} manifest is invalid`);
-						for (const diag of result.diagnostics) {
-							process.stderr.write(`  [manifest] ${diag.message}${diag.path ? ` (${diag.path})` : ""}\n`);
-						}
-					} else if (!result.validation.contentValid) {
-						printError(`pack ${name} authored content is invalid`);
-						for (const diag of result.validation.diagnostics) {
-							process.stderr.write(`  [${diag.code}] ${diag.message}${diag.path ? ` (${diag.path})` : ""}\n`);
-						}
-					}
-				}
-			}
-			return result.valid ? 0 : 1;
-		}
-		if (parsed.command === "inspect") {
-			const local = pluginLocalPath(ref);
-			if (existsSync(local)) {
-				const candidate = readPluginManifest(local);
-				if (parsed.json) emit(candidate);
-				else printInspection(localInspectView(candidate));
-				return candidate.valid ? 0 : 1;
-			}
-			// Precedence is a cross-scope fact: list both scopes first, then narrow
-			// to the requested scope, so a user copy shadowed by a project copy never
-			// reads as effective.
-			const installed = installedCopiesNamed(
-				listInstalledPlugins(options.cwd, { all: true }).filter((item) => !parsed.scope || item.scope === parsed.scope),
-				ref,
-			)[0];
-			if (installed) {
-				const inspection = inspectHubCopy(ref, { ...options, scope: installed.scope });
-				// Existing fields stay as they are; `hub` is the additive deeper read.
-				if (parsed.json) emit({ ...installed, hub: inspection });
-				else printInspection(installedInspectView(installed, inspection));
-				return installed.valid ? 0 : 1;
-			}
-			const entry = resolveHubPack(ref, options);
-			const record = readHubInventory({
-				cwd: options.cwd,
-				...(options.catalog ? { catalog: options.catalog } : {}),
-				include: { resources: false, copies: false },
-				ref: hubEntryRef(entry),
-			}).packages[0];
-			const plan = planHubInstall(entry, options);
-			try {
-				const candidate = readPluginManifest(plan.sourceRoot as string);
-				if (!parsed.json) {
-					printInspection(catalogInspectView(entry, candidate, record));
-					return candidate.valid ? 0 : 1;
-				}
-				emit({
-					...candidate,
-					...(record
-						? {
-								hub: {
-									origin: record.origin,
-									...(record.format ? { format: record.format } : {}),
-									...(record.provides ? { provides: record.provides } : {}),
-								},
-							}
-						: {}),
-				});
-				return candidate.valid ? 0 : 1;
-			} finally {
-				releaseHubPlan(plan);
-			}
-		}
+		if (parsed.command === "validate") return await runHubValidate(ref, parsed, options, emit);
+		if (parsed.command === "inspect") return runHubInspect(ref, parsed, options, emit);
 		if (HUB_OPERATIONS.includes(parsed.command as HubOperation)) {
 			const operation = parsed.command as HubOperation;
 			const { plan, apply, ok, changelog } = await runLifecycleStep(operation, ref, parsed.scope, parsed, options);
@@ -1177,7 +1450,7 @@ async function executeHubCommand(
 			for (const failure of binaries) printError(failure.message);
 			const commandOk = ok && binaries.length === 0;
 			if (parsed.json) {
-				// The pack receipt stands even if a subsequent pinned program download failed.
+				// The package receipt stands even if a subsequent pinned program download failed.
 				emit({
 					...lifecycleJson(operation, plan, apply, ok, changelog),
 					ok: commandOk,
@@ -1186,16 +1459,9 @@ async function executeHubCommand(
 			} else printRefreshNote(apply, options.cwd);
 			return commandOk ? 0 : 1;
 		}
-		const entry = resolveInstalledHubEntry(ref, options);
-		const scoped = { ...options, scope: entry.scope };
-		if (parsed.command === "pin") {
-			const pin = pinHubEntry(entry, scoped);
-			if (parsed.json) emit({ id: entry.name, ...pin });
-			else printOk(`pinned ${hubEntryRef(entry)} (${entry.scope}) at sha256 ${pin.sha256}`);
-			return 0;
-		}
 		if (parsed.command === "drift") {
-			const result = hubEntryDrift(entry, scoped);
+			const entry = resolveInstalledHubEntry(ref, options);
+			const result = hubEntryDrift(entry, { ...options, scope: entry.scope });
 			if (parsed.json) emit(result);
 			else printDrift(`${hubEntryRef(entry)} (${entry.scope})`, result);
 			return result.status === "clean" ? 0 : 1;
@@ -1211,27 +1477,35 @@ async function executeHubCommand(
 
 interface HubListRow {
 	cells: ReadonlyArray<string>;
+	narrowDetail: string;
+	extras: ReadonlyArray<string>;
 	description: string;
 }
 
 /**
- * `hub list` and `hub search` as a table: one row of facts per pack, and the first sentence of its description on an
- * indented line under it, cut to the terminal so a long description never wraps across the table. Publisher and
- * origin (a local path or git url) make the full row wider than most terminals, so when it does not fit they move
- * to their own indented line under the row instead.
+ * `hub list` and `hub search` as a table: one row of facts per entry, and the first sentence of its description on an
+ * indented line under it, cut to the terminal so a long description never wraps across the table. Trailing metadata
+ * columns move to an indented line when the full table is wider than the terminal.
  */
-function formatHubList(rows: ReadonlyArray<HubListRow>, width: number): string {
+function formatHubList(
+	headers: ReadonlyArray<string>,
+	narrowColumns: number,
+	rows: ReadonlyArray<HubListRow>,
+	width: number,
+): string {
 	if (rows.length === 0) return "";
 	const table = (cells: ReadonlyArray<ReadonlyArray<string>>) => formatColumns(cells).trimEnd().split("\n");
-	let lines = table([["pack", "version", "state", "origin", "publisher"], ...rows.map((row) => row.cells)]);
+	let lines = table([headers, ...rows.map((row) => row.cells)]);
 	const wide = lines.every((line) => line.length <= width);
-	if (!wide) lines = table([["pack", "version", "state"], ...rows.map((row) => row.cells.slice(0, 3))]);
+	if (!wide) lines = table([headers.slice(0, narrowColumns), ...rows.map((row) => row.cells.slice(0, narrowColumns))]);
 	const out = [lines[0] ?? ""];
+	const limit = Math.max(20, width - 2);
 	for (const [index, row] of rows.entries()) {
 		out.push((lines[index + 1] ?? "").trimEnd());
-		if (!wide) out.push(`  ${truncate(`${row.cells[4] ?? "-"}, from ${row.cells[3] ?? "-"}`, Math.max(20, width - 2))}`);
+		if (!wide && row.narrowDetail) out.push(`  ${truncate(row.narrowDetail, limit)}`);
+		for (const extra of row.extras) out.push(`  ${truncate(extra, limit)}`);
 		const summary = firstSentence(row.description);
-		if (summary) out.push(`  ${truncate(summary, Math.max(20, width - 2))}`);
+		if (summary) out.push(`  ${truncate(summary, limit)}`);
 	}
 	return `${out.join("\n")}\n`;
 }
