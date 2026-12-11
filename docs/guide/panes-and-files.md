@@ -124,7 +124,8 @@ interactive terminal with `/tour`.
 ## Agent tabs and panes
 
 In the PanCode window, Panos and the operator share one workspace of tabs and
-split panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down on macOS):
+split panes (see [PanCode window shortcuts](keyboard-and-terminals.md#pancode-window-shortcuts)
+for the ten shortcuts the window keeps; splits open through the `terminal` tool):
 
 - **Rail `agents` section.** Under `THREADS` in the side rail, the `agents`
   section lists this session's creator, direct child sessions and running

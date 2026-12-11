@@ -40,6 +40,23 @@ At interactive startup, PanCode inspects environment variables and the host plat
 - **Customising bindings:** Open `/settings` › **Chat and display** › **Keyboard** (`interface.keybindings`) to edit the key map for the session, the project (`.pancode/settings.local.yaml`), or your user settings. Edits reload live. An explicit user binding for `pancode.leader` overrides the host default; setting `pancode.leader: []` disables the actions menu.
 - **Checking your current host:** Run `pancode doctor --verbose` (or `/doctor`; see [Doctor](doctor.md)) and read the `keys` row to see the detected host stack, active leader, whether `Alt` is native or routed through the menu, CSI-u support, and the setting hint for your terminal.
 
+## PanCode window shortcuts
+
+In the PanCode window, the managed window configuration keeps only ten window-owned actions per OS and unbinds every other terminal default (including macOS `Cmd+D` and `Cmd+Shift+D`, `Alt+Enter`, `Shift+Insert`, `Shift+Home`/`End`/`PgUp`/`PgDn`, `Ctrl+Shift+PgUp`/`PgDn` and `Cmd+1` through `Cmd+9`) so those keys reach PanCode. A build-time hygiene check (`check-hygiene`) refuses any collision between this allowlist and PanCode's TUI keybinding registry.
+
+| Action | Linux | Windows and WSL | macOS |
+| --- | --- | --- | --- |
+| Copy | `Ctrl+Shift+C` | `Ctrl+Shift+C` | `Cmd+C` |
+| Paste | `Ctrl+Shift+V` | `Ctrl+Shift+V`, `Ctrl+V` | `Cmd+V` |
+| New tab | `Ctrl+Shift+T` | `Ctrl+Shift+T` | `Cmd+T` |
+| Close tab | `Ctrl+Shift+W` | `Ctrl+Shift+W` | `Cmd+W` |
+| Next tab | `Ctrl+Tab`, `Ctrl+Shift+]` | `Ctrl+Tab`, `Ctrl+Shift+]` | `Ctrl+Tab`, `Cmd+Shift+]` |
+| Previous tab | `Ctrl+Shift+Tab`, `Ctrl+Shift+[` | `Ctrl+Shift+Tab`, `Ctrl+Shift+[` | `Ctrl+Shift+Tab`, `Cmd+Shift+[` |
+| Font size up | `Ctrl+=`, `Ctrl++` | `Ctrl+=`, `Ctrl++` | `Cmd+=`, `Cmd++` |
+| Font size down | `Ctrl+-` | `Ctrl+-` | `Cmd+-` |
+| Font size reset | `Ctrl+0` | `Ctrl+0` | `Cmd+0` |
+| Fullscreen | `F11` | `F11` | `Ctrl+Cmd+F` |
+
 ## Per-terminal reference
 
 | Host | Detection signal | What the host takes | What PanCode does | Setting to change |
