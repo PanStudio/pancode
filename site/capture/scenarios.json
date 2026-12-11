@@ -1547,7 +1547,7 @@
 					"pause": 0.8
 				},
 				{
-					"type": "Read src/server.ts and src/books.ts, then write a complete route-by-route reference covering every endpoint, query parameter check, validation rule, JSON shape, and HTTP status code."
+					"type": "Read src/server.ts and src/books.ts, then summarize each route's exact HTTP method, path, status codes, JSON response shape, and validation rules directly from the source code."
 				},
 				{
 					"keys": ["Enter"]
