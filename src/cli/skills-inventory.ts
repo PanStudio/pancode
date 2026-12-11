@@ -17,6 +17,7 @@ import {
 	type SkillCatalogInvalidReason,
 	skillCatalogValidity,
 } from "../domains/hub/index.js";
+import { printError } from "./argv.js";
 import { helpRequested } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { formatSkillTable } from "./skills.js";
@@ -232,9 +233,16 @@ export function runSkillsInventory(args: ReadonlyArray<string>): number {
 			return 2;
 		}
 	}
-	if (json) {
-		process.stdout.write(`${JSON.stringify(skillsInventorySnapshot(), null, 2)}\n`);
-		return 0;
+	try {
+		if (json) {
+			process.stdout.write(`${JSON.stringify(skillsInventorySnapshot(), null, 2)}\n`);
+			return 0;
+		}
+		return printHumanInventory(all);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
+		else printError(message);
+		return 1;
 	}
-	return printHumanInventory(all);
 }
