@@ -154,7 +154,7 @@ Verify the install you just made:
 If this shell still finds an old pancode, run \`hash -r\` (Bash) or \`rehash\` (Zsh).
 
 Run: pancode
-Desktop app: pancode gui
+Web view: pancode gui (or /web inside a session)
 NEXT
 }
 

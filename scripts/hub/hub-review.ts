@@ -247,14 +247,15 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 		)
 			failures.push({ file: item.file, message: "hub/community/ holds <publisher>/<name>.yaml row files only" });
 
-	const regeneratedByRef = new Map<string, RegistryRow>();
-	const replacedRefs = new Set<string>();
+	const keyOf = (row: RegistryRow, pub = ""): string => `${String(row.publisher ?? pub)}:${row.kind}:${row.name}`;
+	const regeneratedRows: RegistryRow[] = [];
+	const replacedKeys = new Set<string>();
 	const changedFileRefs = new Set<string>();
 
 	for (const item of rowFiles) {
 		const [, publisher = "", name = ""] = ROW_FILE.exec(item.file) ?? [];
 		const baseRows = rowsOf(item.baseContent);
-		for (const prior of baseRows) replacedRefs.add(`${prior.kind}:${prior.name}`);
+		for (const prior of baseRows) replacedKeys.add(keyOf(prior, publisher));
 		if (item.content === undefined) {
 			reviewed.push(item.file);
 			continue;
@@ -360,7 +361,7 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 						message: `version ${String(regenerated.version)} already names digest ${String(priorRow.sha256)} at base; bump the version`,
 					});
 				}
-				regeneratedByRef.set(ref, regenerated);
+				regeneratedRows.push(regenerated);
 				if (row.kind === "extension") {
 					const before = baseRows.find((candidate) => candidate.kind === row.kind && candidate.name === row.name);
 					const beforeSource = before?.source as HubRowSource | undefined;
@@ -422,18 +423,14 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 		}
 	}
 
+	const candidateEntries = (entries: ReadonlyArray<RegistryRow>): RegistryRow[] => [
+		...entries.filter((entry) => entry.source === undefined || !replacedKeys.has(keyOf(entry))),
+		...regeneratedRows,
+	];
+
 	// Validate the candidate catalog list as received before indexing it; base serves only as comparison baseline.
-	if (proposedRaw || (!indexChange && (baseCatalog || regeneratedByRef.size > 0))) {
-		const proposedEntries: RegistryRow[] = proposedRaw
-			? proposedRaw.entries
-			: [
-					...baseEntries.filter(
-						(entry) =>
-							entry.source === undefined ||
-							(!replacedRefs.has(`${entry.kind}:${entry.name}`) && !regeneratedByRef.has(`${entry.kind}:${entry.name}`)),
-					),
-					...regeneratedByRef.values(),
-				];
+	if (proposedRaw || (!indexChange && (baseCatalog || regeneratedRows.length > 0))) {
+		const proposedEntries = proposedRaw ? proposedRaw.entries : candidateEntries(baseEntries);
 		const revokedChange = changed.find((item) => item.file === "hub/revoked.yaml");
 		let proposedRevoked: unknown = proposedRaw ? proposedRaw.revoked : baseRevoked;
 		if (revokedChange?.content !== undefined) {
@@ -448,21 +445,21 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 			...(baseCatalog || proposedRaw ? {} : { allowExternalRequires: true }),
 			baseline: { label: "base", entries: baseEntries, revoked: baseRevoked },
 		});
-		for (const message of validated.diagnostics) {
-			failures.push({ file: "hub/index.yaml", message });
-		}
+		for (const message of validated.diagnostics) failures.push({ file: "hub/index.yaml", message });
 	}
 
 	// Separately verify remote row membership and exact values in the proposed hub/index.yaml.
 	if (proposedRaw) {
 		const baseIndex = parseCatalogContent(indexChange?.baseContent) ?? baseCatalog;
+		const regeneratedRefs = new Set(regeneratedRows.map((row) => `${row.kind}:${row.name}`));
 		const expectedRemote = new Map<string, RegistryRow>();
-		for (const row of baseIndex?.entries ?? []) {
+		for (const row of candidateEntries(baseIndex?.entries ?? [])) {
 			if (row.source === undefined) continue;
 			const ref = `${row.kind}:${row.name}`;
-			if (!replacedRefs.has(ref) && !changedFileRefs.has(ref)) expectedRemote.set(ref, row);
+			if (expectedRemote.has(ref))
+				failures.push({ file: "hub/index.yaml", row: ref, message: `duplicate remote row declaration: ${ref}` });
+			else if (!changedFileRefs.has(ref) || regeneratedRefs.has(ref)) expectedRemote.set(ref, row);
 		}
-		for (const [ref, regenerated] of regeneratedByRef) expectedRemote.set(ref, regenerated);
 
 		const seenRemote = new Set<string>();
 		for (const row of proposedRaw.entries) {
@@ -473,13 +470,13 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 				continue;
 			}
 			seenRemote.add(ref);
-			if (changedFileRefs.has(ref) && !regeneratedByRef.has(ref)) continue;
+			if (changedFileRefs.has(ref) && !regeneratedRefs.has(ref)) continue;
 			const expected = expectedRemote.get(ref);
 			if (!expected) {
 				failures.push({
 					file: "hub/index.yaml",
 					row: ref,
-					message: replacedRefs.has(ref)
+					message: replacedKeys.has(keyOf(row))
 						? "deleted community row is still present in hub/index.yaml"
 						: "unexpected remote row in hub/index.yaml differs from the accepted base",
 				});
@@ -487,7 +484,7 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 				failures.push({
 					file: "hub/index.yaml",
 					row: ref,
-					message: regeneratedByRef.has(ref)
+					message: regeneratedRefs.has(ref)
 						? "proposed hub/index.yaml row does not match the complete regenerated row from the fetched commit"
 						: "unchanged remote row in hub/index.yaml differs from the accepted base",
 				});
@@ -498,7 +495,7 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 				failures.push({
 					file: "hub/index.yaml",
 					row: ref,
-					message: regeneratedByRef.has(ref)
+					message: regeneratedRefs.has(ref)
 						? "proposed hub/index.yaml omits the regenerated remote row from the fetched commit"
 						: "proposed hub/index.yaml omits an unchanged remote row from the accepted base",
 				});

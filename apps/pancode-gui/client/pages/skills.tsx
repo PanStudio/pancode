@@ -69,7 +69,7 @@ function SkillRow({ skill }: { skill: Resource }) {
 						))}
 					</ul>
 				)}
-				<Link to={`/hub?collection=skills&q=${encodeURIComponent(skill.name)}`}>Inspect in the hub</Link>
+				<Link to={`/hub?view=installed&section=skills&q=${encodeURIComponent(skill.name)}`}>Inspect in the hub</Link>
 			</details>
 		</li>
 	);
@@ -184,7 +184,7 @@ export function SkillsPage({ client }: { client: Client }) {
 						</ul>
 					) : null}
 					{inventory.data && skills.length === 0 ? (
-						<p className="skills__note">No skills were discovered in this workspace. Inspect pack sources in the hub.</p>
+						<p className="skills__note">No skills were discovered in this workspace. Browse or install skills in the hub.</p>
 					) : null}
 					{skills.length > 0 && shown.length === 0 ? (
 						<p className="skills__note">
@@ -197,7 +197,7 @@ export function SkillsPage({ client }: { client: Client }) {
 						</p>
 					) : null}
 					<p className="skills__foot">
-						Manage packs (plugins, skills, extensions), agents and verifiers in <Link to="/hub">the hub</Link>.
+						Browse and manage packages (skills, plugins, extensions), agents and verifiers in <Link to="/hub">the hub</Link>.
 					</p>
 				</div>
 			</div>

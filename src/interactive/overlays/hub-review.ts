@@ -138,7 +138,7 @@ const COPY_NOT_LOADED: Record<NonNullable<HubPlanStep["effectiveAfter"]>["state"
 	loadable: "PanCode cannot load it",
 	disabled: "it is disabled, so PanCode skips it",
 	shadowed: "another copy shadows it",
-	invalid: "its pack is invalid, so PanCode cannot load it",
+	invalid: "its package is invalid, so PanCode cannot load it",
 	incompatible: "it does not support this PanCode version",
 	damaged: "its files changed since install, so PanCode cannot load it",
 	untrusted: "it waits for workspace trust before PanCode loads it",
@@ -153,7 +153,7 @@ function afterwardsText(after: NonNullable<HubPlanStep["effectiveAfter"]>): stri
 
 function stepFacts(step: HubPlanStep, review: HubStepReview | undefined, detail: boolean): Fact[] {
 	const theme = pancodeTheme();
-	const facts: Fact[] = [{ label: "Pack", value: refWords(step.identity.ref) }];
+	const facts: Fact[] = [{ label: "Package", value: refWords(step.identity.ref) }];
 	if (step.requiredBy?.length)
 		facts.push({ label: "Required by", value: `the ${step.requiredBy.map(refWords).join(", the ")}` });
 	const versions = step.versions;
@@ -162,6 +162,14 @@ function stepFacts(step: HubPlanStep, review: HubStepReview | undefined, detail:
 	else if (versions?.to && !versions.from) facts.push({ label: "Version", value: versions.to });
 	else if (versions?.from && step.operation === "update")
 		facts.push({ label: "Version", value: `${versions.from}, same version with changed content` });
+	if (step.source?.publisher || step.source?.tier || step.source?.license) {
+		const meta = [
+			step.source.publisher ? `publisher ${step.source.publisher}` : null,
+			step.source.tier ? `tier ${step.source.tier}` : null,
+			step.source.license ?? null,
+		].filter((part): part is string => part !== null);
+		facts.push({ label: "Review", value: meta.join(` ${GLYPH.sep} `), tone: "muted" });
+	}
 	if (step.refusal) facts.push({ label: "Refused", value: statusChip(theme, "error", step.refusal) });
 	if (step.content && !step.content.valid)
 		facts.push({
@@ -217,6 +225,7 @@ function stepFacts(step: HubPlanStep, review: HubStepReview | undefined, detail:
 		facts.push({ label: "Destination", value: shortenHomePath(step.destination), tone: "muted" });
 		if (step.source) {
 			facts.push({ label: "Source", value: shortenHomePath(step.source.sourceUrl), tone: "muted" });
+			if (step.source.commit) facts.push({ label: "Commit", value: step.source.commit, tone: "muted" });
 			facts.push({ label: "sha256", value: step.source.sha256, tone: "muted" });
 		}
 	}
@@ -284,7 +293,7 @@ function egressPlanFacts(egress: HubEgressPlan): Fact[] {
 		facts.push({ label: "Requests", value: formatEgressPresetList(egress.presets), tone: "info" });
 		facts.push({
 			label: "Not applied",
-			value: "project-scope packs never change user settings; add to safety.egress.main.presets yourself if needed",
+			value: "project-scope packages never change user settings; add to safety.egress.main.presets yourself if needed",
 			tone: "muted",
 		});
 	} else {
@@ -323,7 +332,7 @@ function formatHubPlanReview(rawPlan: HubActionPlan, width: number, options: { d
 		egressAction === "add"
 			? `${APPLY_CONSEQUENCE[plan.request.operation]} and adds the listed egress presets to user settings`
 			: egressAction === "remove"
-				? `${APPLY_CONSEQUENCE[plan.request.operation]} and removes the listed presets this pack added`
+				? `${APPLY_CONSEQUENCE[plan.request.operation]} and removes the listed presets this package added`
 				: `${APPLY_CONSEQUENCE[plan.request.operation]}, then shows what PanCode loads afterwards`;
 	const secondaryChoice: Choice | undefined =
 		egressAction === "add"
@@ -495,7 +504,7 @@ function diskText(verification: HubStepVerification): string {
 
 function outcomeFacts(outcome: HubStepOutcome, refresh: HubRefreshResult): Fact[] {
 	const theme = pancodeTheme();
-	const facts: Fact[] = [{ label: "Pack", value: refWords(outcome.identity.ref) }];
+	const facts: Fact[] = [{ label: "Package", value: refWords(outcome.identity.ref) }];
 	if (outcome.error) {
 		facts.push({ label: "Error", value: statusChip(theme, "error", `${outcome.error.code}: ${outcome.error.message}`) });
 		if (outcome.error.changed)
@@ -637,7 +646,7 @@ const IMPORT_FORMAT_WORDS: Record<string, string> = {
 	"agent-skill": "a skill folder (SKILL.md)",
 	"claude-code": "a Claude Code plugin",
 	codex: "a Codex plugin",
-	portable: "a portable pack",
+	portable: "a portable plugin",
 };
 
 function importFormatWords(format: string): string {
@@ -673,7 +682,7 @@ function formatHubImportReview(rawPlan: HubImportPlan, width: number, options: {
 		),
 		...plan.omitted.map((item): Fact => ({ label: "Omitted file", value: item, tone: "warning" })),
 		...(plan.requirements.length
-			? [{ label: "Requires", value: `installed packs ${plan.requirements.join(", ")}`, tone: "warning" as const }]
+			? [{ label: "Requires", value: `installed packages ${plan.requirements.join(", ")}`, tone: "warning" as const }]
 			: []),
 		...plan.reasons.map((reason): Fact => {
 			const blocks = !install && reason !== plan.note;
@@ -850,9 +859,7 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 		spec.onCancel();
 	};
 
-	// Esc backs out one layer: the path list first, then the review, which cancels without writing anything.
 	const reviewLayers = (): EscapeLayers => [
-		// `d` already says `hide paths`; Esc names where it lands, so two keys never share one label.
 		body.detail && {
 			verb: "back to review",
 			short: "back",
@@ -905,8 +912,7 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 					backOutOneLayer(reviewLayers());
 					return;
 				}
-				// E-21: detail is Tab; d still answers for one release (the review has no notice row to say it moved).
-				if (matchesKey(data, "tab") || data === "d") {
+				if (matchesKey(data, "tab")) {
 					body.detail = !body.detail;
 					tui.requestRender();
 					return;

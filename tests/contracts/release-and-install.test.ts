@@ -2281,10 +2281,14 @@ if (action === "activate") {
 		});
 		deepStrictEqual(table("cursor"), { shape: "Block", blinking: false });
 		deepStrictEqual(table("adaptive-theme"), { light: "pancode-light", dark: "pancode-dark" });
-		deepStrictEqual(
-			JSON.parse(JSON.stringify(table("bindings"))),
-			{ keys: [{ key: "v", with: "control", action: "Paste" }] },
+		const bindingKeys = table("bindings").keys as Array<Record<string, string>>;
+		ok(
+			bindingKeys.some((entry) => entry.key === "v" && entry.with === "control" && entry.action === "Paste"),
 			"WSL targets run Windows PanTerm, so Ctrl+V pastes",
+		);
+		ok(
+			bindingKeys.some((entry) => entry.key === "enter" && entry.with === "alt" && entry.action === "ReceiveChar"),
+			"WSL targets unbind Alt+Enter so it reaches PanCode",
 		);
 		deepStrictEqual(table("shell"), {
 			program: "wsl.exe",
@@ -2312,14 +2316,15 @@ if (action === "activate") {
 
 	it("pantermConfigFiles binds Ctrl+V to Paste only for Windows PanTerm", () => {
 		const shell = pantermShell({ kind: "host", command: ["/usr/local/bin/pancode"] });
-		const bindings = (platform: NodeJS.Platform) => {
+		const ctrlVAction = (platform: NodeJS.Platform) => {
 			const parsed = parseTomlDocument(pantermConfigFiles(shell, { platform })["config.toml"] ?? "");
 			ok(parsed !== null, `config.toml for ${platform} must parse as valid TOML`);
-			return parsed.bindings === undefined ? undefined : JSON.parse(JSON.stringify(parsed.bindings));
+			const keys = (parsed.bindings as { keys?: Array<Record<string, string>> } | undefined)?.keys ?? [];
+			return keys.find((entry) => entry.key === "v" && entry.with === "control")?.action;
 		};
-		deepStrictEqual(bindings("win32"), { keys: [{ key: "v", with: "control", action: "Paste" }] });
-		strictEqual(bindings("linux"), undefined, "Linux keeps Ctrl+V for the program");
-		strictEqual(bindings("darwin"), undefined, "macOS keeps Ctrl+V for the program");
+		strictEqual(ctrlVAction("win32"), "Paste", "Windows PanTerm binds Ctrl+V to Paste");
+		strictEqual(ctrlVAction("linux"), undefined, "Linux keeps Ctrl+V for the program");
+		strictEqual(ctrlVAction("darwin"), undefined, "macOS keeps Ctrl+V for the program");
 	});
 
 	it("install.sh choice 1 launches the installed window launcher detached and falls back to the terminal launcher", async () => {

@@ -3,7 +3,6 @@
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
 import { mcpCommandOutput, mcpSkillApprovalOutput, mcpSkillRevokeOutput, mcpSurfaceOutput } from "../../cli/mcp.js";
 import { type HubCategory, parseSkillCommand, SKILL_SURFACE_CLEAR_ARG } from "../../domains/hub/index.js";
-import { isHubKind } from "../../domains/plugins/hub-types.js";
 import type {
 	BuiltinSlashCommand,
 	HubBrowseIntent,
@@ -12,17 +11,15 @@ import type {
 } from "../slash-command-types.js";
 import { fromArgsOrUsage, usageError } from "./usage-error.js";
 
-/** `/hub <kind>` completes the plurals and also accepts the singular tab ids. */
-const HUB_KIND_PLURALS = ["skills", "agents", "prompts", "playbooks", "plugins", "extensions"] as const;
-const HUB_KIND_WORDS = new Map<string, HubCategory>(
-	HUB_KIND_PLURALS.flatMap((plural) => {
-		const kind = plural.slice(0, -1) as HubCategory;
-		return [
-			[plural, kind],
-			[kind, kind],
-		];
-	}),
-);
+/** Package selectors open Browse filtered to that installable kind; component selectors open Installed. */
+const HUB_SELECTOR_MAP = new Map<string, { selector: HubCategory; mode: "browse" | "installed" }>([
+	["skills", { selector: "skill", mode: "browse" }],
+	["plugins", { selector: "plugin", mode: "browse" }],
+	["extensions", { selector: "extension", mode: "browse" }],
+	["agents", { selector: "agent", mode: "installed" }],
+	["prompts", { selector: "prompt", mode: "installed" }],
+	["playbooks", { selector: "playbook", mode: "installed" }],
+]);
 
 export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
@@ -52,7 +49,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		name: "reload",
 		rank: 3,
 		acp: { readOnlyRefuses: true },
-		description: "Reload settings, hub packs, extension runtimes, prompts and MCP servers with one report",
+		description: "Reload settings, hub packages, extension runtimes, prompts and MCP servers with one report",
 		group: "PanCode",
 		kinds: ["reload"],
 		args: {
@@ -178,7 +175,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			],
 		},
 		fromArgs(parsed, trimmed) {
-			if (trimmed === "/skill") return { kind: "resources", tab: "skill" };
+			if (trimmed === "/skill") return { kind: "resources", mode: "installed", selector: "skill" };
 			const command = parseSkillCommand(trimmed);
 			if (!command) return usageError("skill", parsed.error);
 			// `off` is the one reserved name: an installed skill called `off`
@@ -204,7 +201,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		rank: 2,
 		acp: false,
 		description:
-			"Browse skills, agents, prompts, playbooks, plugins, extensions and servers, or review an install or removal",
+			"Browse packages by domain (skills, plugins, extensions), inspect installed components, or review a lifecycle change",
 		group: "PanCode",
 		kinds: ["resources", "agents"],
 		// The same verbs as `pancode hub`; each opens the review that command would apply.
@@ -219,7 +216,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			interop: "Inspect local coding agents and adopt safe resources",
 		},
 		args: {
-			positionals: [{ name: "kind", required: false, values: [...HUB_KIND_PLURALS] }],
+			positionals: [{ name: "selector", required: false, values: [...HUB_SELECTOR_MAP.keys()] }],
 			subcommands: {
 				inspect: {
 					positionals: [{ name: "ref", required: true }],
@@ -271,7 +268,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						command: "hub",
 						reason: "/hub import needs a directory path or a source URL to review",
 					};
-				return { kind: "resources", tab: "plugin", importSource: source, ...(scope ? { scope } : {}) };
+				return { kind: "resources", importSource: source, ...(scope ? { scope } : {}) };
 			}
 			if (
 				subcommand === "inspect" ||
@@ -288,25 +285,24 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						command: "hub",
 						reason: `/hub ${subcommand} needs a kind:name reference, such as plugin:hpc, or a component name`,
 					};
-				const prefix = ref.split(":", 1)[0] ?? "";
 				return {
 					kind: "resources",
-					tab: isHubKind(prefix) && ref.includes(":") ? prefix : "plugin",
 					focus: ref,
 					...(subcommand === "inspect" ? {} : { intent: subcommand as HubBrowseIntent }),
 					...(scope ? { scope } : {}),
 				};
 			}
 			const [word, extra] = parsed.positionals;
-			const tab = word === undefined ? "plugin" : HUB_KIND_WORDS.get(word);
-			if (!tab || extra !== undefined)
+			if (word === undefined) return { kind: "resources", mode: "browse" };
+			const direct = extra === undefined ? HUB_SELECTOR_MAP.get(word) : undefined;
+			if (!direct)
 				return {
 					kind: "usage-error",
 					command: "hub",
 					reason:
-						"Use /hub [skills|agents|prompts|playbooks|plugins|extensions] to browse, /hub inspect|install|update|enable|disable|remove <ref>, /hub import <path-or-url>, or /hub interop",
+						"Use /hub [skills|plugins|extensions|agents|prompts|playbooks], /hub inspect|install|update|enable|disable|remove <ref>, /hub import <path-or-url>, or /hub interop",
 				};
-			return { kind: "resources", tab };
+			return { kind: "resources", mode: direct.mode, selector: direct.selector };
 		},
 		handle(command, ctx) {
 			if (command.kind === "agents") {
@@ -319,7 +315,9 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				return;
 			}
 			ctx.openSkillsHub?.({
-				...(command.tab ? { tab: command.tab } : {}),
+				...(command.mode ? { mode: command.mode } : {}),
+				...(command.selector ? { selector: command.selector } : {}),
+				...(command.domain ? { domain: command.domain } : {}),
 				...(command.focus ? { focus: command.focus } : {}),
 				...(command.intent ? { intent: command.intent } : {}),
 				...(command.importSource ? { importSource: command.importSource } : {}),

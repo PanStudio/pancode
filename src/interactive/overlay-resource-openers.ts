@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ProjectTrustCardModel } from "../cli/project-trust-card.js";
 import { promptRefs } from "../domains/extensions/operator-commands.js";
-import type { HubContract, HubEntryKind } from "../domains/hub/index.js";
+import type { HubContract } from "../domains/hub/index.js";
 import type { TUI } from "../engine/tui.js";
 import { promptSourceLabel } from "../session-control/prompt-source-label.js";
 import type { HubBrowseRequest, SlashCommandContext } from "../session-control/slash-command-types.js";
@@ -40,7 +40,7 @@ export interface OverlayResourceOpeners {
 		deps: Omit<Parameters<typeof openExtensionViewPanel>[2], "close"> & { onClosed(): void },
 	): boolean;
 	openHelpOverlayState(query?: string): void;
-	openSkillsHubState(request?: HubBrowseRequest | HubEntryKind): void;
+	openSkillsHubState(request?: HubBrowseRequest): void;
 	openExtensionsOverlayState(): void;
 	openInteropOverlayState(): void;
 	/** The project trust card; `done` runs once when it closes, true for Trust all. False while another overlay is up. */
@@ -110,13 +110,15 @@ export function createOverlayResourceOpeners(deps: OverlayResourceOpenersDeps): 
 		deps.tui.requestRender();
 	};
 
-	const openSkillsHubState = (request?: HubBrowseRequest | HubEntryKind): void => {
+	const openSkillsHubState = (request?: HubBrowseRequest): void => {
 		if (deps.transitions.state !== "closed") return;
-		const open: HubBrowseRequest = typeof request === "string" ? { tab: request } : (request ?? {});
+		const open: HubBrowseRequest = request ?? {};
 		deps.transitions.state = "skills-hub";
 		const ctx = deps.getSlashContext();
 		deps.transitions.handle = openHub(deps.tui, {
-			...(open.tab ? { initialTab: open.tab } : {}),
+			...(open.mode ? { initialMode: open.mode } : {}),
+			...(open.selector ? { initialSelector: open.selector } : {}),
+			...(open.domain ? { initialDomain: open.domain } : {}),
 			...(open.focus ? { focus: open.focus } : {}),
 			...(open.intent ? { intent: open.intent } : {}),
 			...(open.importSource ? { importSource: open.importSource } : {}),
