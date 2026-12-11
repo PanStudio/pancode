@@ -109,7 +109,7 @@ export function installedSkillPacks(skills: ReadonlyArray<Skill>, cwd: string, t
 											: admitted
 												? "no ready skills; inspect /hub"
 												: "pending reload; run /reload hub";
-			const origin = typeof pkg.origin === "object" ? pkg.origin.kind : (pkg.origin ?? "local");
+			const origin = pkg.origin?.kind ?? "local";
 			return {
 				name: pkg.id,
 				names,

@@ -487,7 +487,8 @@ function hubRowProblems(item: Record<string, unknown>, mode: HubIndexMode): stri
 	if (item.default !== undefined && item.default !== true) problems.push("default is true or absent");
 	if (item.default === true && hasSource) problems.push("only a first-party row is installed by default");
 	if (!strict) return problems;
-	if (!isHubDomain(item.category)) problems.push(`category must be one of ${HUB_DOMAINS.join(", ")}`);
+	if (item.category === undefined) problems.push("category is required");
+	else if (!isHubDomain(item.category)) problems.push(`category must be one of ${HUB_DOMAINS.join(", ")}`);
 	if (item.lineage === undefined) problems.push("lineage is required");
 	else {
 		const parsedLineage = parseHubLineage(item.lineage, item, mode);
