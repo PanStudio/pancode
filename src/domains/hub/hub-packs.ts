@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
-import { resolvePackageRoot } from "../../core/package-root.js";
-import { isSameOrDescendant } from "../../core/path-containment.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import {
 	extensionBaseDir,
@@ -34,12 +32,10 @@ import {
 	withPluginDiscoveryPass,
 	withPluginScopeLock,
 } from "../plugins/index.js";
-import type { ForeignPackFormat } from "../plugins/types.js";
 import {
 	classifyHubOrigin,
 	copyAvailableUpdate,
 	type HubCopy,
-	type HubOrigin,
 	hubCopyState,
 	inactiveCopyRemedy,
 } from "./hub-inventory.js";
@@ -171,44 +167,6 @@ export function withHubScopeLock<T>(kind: HubEntryKind, scope: PluginScope, cwd:
 // ---------------------------------------------------------------------------
 // Unbounded operator listings and receipt-aware drift enumeration
 // ---------------------------------------------------------------------------
-
-const REMOTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//iu;
-
-function canonicalExisting(target: string): string {
-	try {
-		return realpathSync(target);
-	} catch {
-		return path.resolve(target);
-	}
-}
-
-function sourceOrigin(
-	source: string,
-	catalog?: string,
-	remote?: boolean,
-): { origin: HubOrigin; format: ForeignPackFormat } {
-	let root: string | undefined;
-	try {
-		root = path.join(resolvePackageRoot(), "hub");
-	} catch {
-		root = undefined;
-	}
-	const bundledIndex = root ? path.join(root, "index.yaml") : undefined;
-	if (catalog && bundledIndex && canonicalExisting(catalog) === canonicalExisting(bundledIndex))
-		return { origin: { kind: "bundled", catalog }, format: "portable" };
-	if (remote || REMOTE_URL_RE.test(source))
-		return { origin: { kind: "remote", url: source, ...(catalog ? { catalog } : {}) }, format: "portable" };
-	if (root && path.isAbsolute(source) && isSameOrDescendant(canonicalExisting(source), canonicalExisting(root)))
-		return { origin: { kind: "bundled", catalog: bundledIndex ?? source }, format: "portable" };
-	return { origin: { kind: "local", path: source, ...(catalog ? { catalog } : {}) }, format: "portable" };
-}
-
-/** Origin classification for a catalog row, matching hub-inventory without capping. */
-export function classifyCatalogOrigin(entry: HubPackEntry): { origin: HubOrigin; format?: ForeignPackFormat } {
-	return entry.origin === "installed"
-		? { origin: { kind: "unknown", detail: "no catalog row" } }
-		: sourceOrigin(entry.sourceUrl, entry.index, entry.source !== undefined);
-}
 
 /** Complete unbounded operator view of one installed copy, built in one discovery pass. */
 export interface OperatorHubCopy extends Omit<HubCopy, "trust"> {

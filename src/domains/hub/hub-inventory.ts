@@ -346,6 +346,8 @@ type HubOriginEvidence =
 	| { kind: "install-record"; record: PluginInstallRecord | undefined; rootPath: string }
 	| { kind: "resource-root"; sourceId: string; path: string };
 
+const REMOTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//iu;
+
 /** One rule shared by CLI, context and UI. Author metadata never reaches it. */
 export function classifyHubOrigin(evidence: HubOriginEvidence): {
 	origin: HubOrigin;
@@ -355,11 +357,10 @@ export function classifyHubOrigin(evidence: HubOriginEvidence): {
 		const { entry } = evidence;
 		if (entry.origin === "installed") return { origin: { kind: "unknown", detail: "no catalog row" } };
 		const catalog = entry.index;
-		const bundled = bundledIndex();
-		if (catalog && bundled && canonical(catalog) === canonical(bundled))
-			return { origin: { kind: "bundled", catalog }, format: "portable" };
-		if (parsePluginGithubSource(entry.sourceUrl))
+		if (entry.source !== undefined || REMOTE_URL_RE.test(entry.sourceUrl) || parsePluginGithubSource(entry.sourceUrl))
 			return { origin: { kind: "remote", url: entry.sourceUrl, ...(catalog ? { catalog } : {}) }, format: "portable" };
+		if (underBundledHub(entry.sourceUrl))
+			return { origin: { kind: "bundled", catalog: catalog ?? bundledIndex() ?? entry.sourceUrl }, format: "portable" };
 		return { origin: { kind: "local", path: entry.sourceUrl, ...(catalog ? { catalog } : {}) }, format: "portable" };
 	}
 	if (evidence.kind === "install-record") {
@@ -383,13 +384,14 @@ export function classifyHubOrigin(evidence: HubOriginEvidence): {
 						: origin.index === "remote" || origin.index === "operator"
 							? origin.index
 							: undefined;
-				if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(origin.source) || parsePluginGithubSource(origin.source))
+				if (REMOTE_URL_RE.test(origin.source) || parsePluginGithubSource(origin.source))
 					return {
 						origin: { kind: "remote", url: origin.source, ...(catalog ? { catalog } : {}) },
 						format: "portable",
 					};
-				if (origin.index === "bundled" || origin.index === "remote")
-					return { origin: { kind: "bundled", catalog: catalog ?? origin.index }, format: "portable" };
+				if (origin.index === "bundled")
+					return { origin: { kind: "bundled", catalog: bundledIndex() ?? "bundled" }, format: "portable" };
+				if (origin.index === "remote") return { origin: { kind: "bundled", catalog: "remote" }, format: "portable" };
 				if (origin.index === "operator")
 					return { origin: { kind: "local", path: origin.source, catalog: "operator" }, format: "portable" };
 				if (path.isAbsolute(origin.source))

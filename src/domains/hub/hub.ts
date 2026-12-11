@@ -46,9 +46,8 @@ import {
 	readPluginInstallRecord,
 } from "../plugins/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
-import { hubQueryMatches } from "./hub-inventory.js";
+import { classifyHubOrigin, hubQueryMatches } from "./hub-inventory.js";
 import {
-	classifyCatalogOrigin,
 	extensionHubCopy,
 	hubPackBaseDir,
 	installedCopiesNamed,
@@ -217,7 +216,7 @@ export function searchHubCatalog(options: {
 		)
 			return [];
 		if (query && !hubQueryMatches(query, entry.name, ...haystack(entry))) return [];
-		const classified = classifyCatalogOrigin(entry);
+		const classified = classifyHubOrigin({ kind: "catalog-row", entry });
 		return [
 			{
 				...entry,

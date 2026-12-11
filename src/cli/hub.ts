@@ -46,6 +46,7 @@ import {
 } from "../domains/hub/hub-actions.js";
 import { formatEgressPresetList, type HubEgressApproval } from "../domains/hub/hub-egress.js";
 import {
+	classifyHubOrigin,
 	type HubComponentSourceClass,
 	type HubCopyUpdate,
 	type HubOrigin,
@@ -57,13 +58,12 @@ import {
 } from "../domains/hub/hub-inventory.js";
 import { HUB_ROOT_PUBLIC_KEYS } from "../domains/hub/hub-keys.js";
 import {
-	classifyCatalogOrigin,
 	installedCopiesNamed,
 	listHubDriftTargets,
 	listInstalledHubPacks as listInstalledPlugins,
 	listOperatorCopies,
 } from "../domains/hub/hub-packs.js";
-import { describeHubPair, type HubPair, readHubPairs } from "../domains/hub/hub-pairing.js";
+import { describeHubPair, type HubPair, hubPairsFrom } from "../domains/hub/hub-pairing.js";
 import {
 	autoRefreshRemoteIndex,
 	configuredHubIndexUrl,
@@ -914,16 +914,12 @@ function runHubInspect(
 			});
 		return v.valid ? 0 : 1;
 	}
-	const catalogByRef = new Map(
-		discoverHub({ ...options, includeInstalled: false }).entries.map((e) => [hubEntryRef(e), e]),
-	);
-	const pairsByRef = readHubPairs(options);
-	const copies = listOperatorCopies({
-		cwd: options.cwd,
-		...(parsed.scope ? { scope: parsed.scope } : {}),
-		all: true,
-		catalogByRef,
-	});
+	const catalogEntries = discoverHub({ ...options, includeInstalled: false }).entries;
+	const catalogByRef = new Map(catalogEntries.map((e) => [hubEntryRef(e), e]));
+	const allCopies = listOperatorCopies({ cwd: options.cwd, all: true, catalogByRef });
+	const allPacks = allCopies.map((c) => c.pack);
+	const pairsByRef = hubPairsFrom(catalogEntries, allPacks);
+	const copies = parsed.scope ? allCopies.filter((c) => c.scope === parsed.scope) : allCopies;
 	const installed = installedCopiesNamed(
 		copies.map((c) => ({ id: c.name, kind: c.kind, scope: c.scope, copy: c })),
 		ref,
@@ -935,7 +931,10 @@ function runHubInspect(
 		const catalogEntry = catalogByRef.get(installed.ref);
 		const verified = catalogMatchesCopy(catalogEntry, installed) ? catalogEntry : undefined;
 		const catalogAlt = catalogEntry && !verified ? catalogEntry : undefined;
-		const pairs = pairsByRef.get(installed.ref) ?? [];
+		const pairs = verified
+			? (pairsByRef.get(installed.ref) ?? [])
+			: (hubPairsFrom([], allPacks).get(installed.ref) ?? []);
+		const altPairs = catalogAlt ? (pairsByRef.get(installed.ref) ?? []) : [];
 		const envelope = installed.kind === "extension" ? reviewExtensionEnvelope(installed.root) : null;
 		if (parsed.json) {
 			const projection = {
@@ -950,7 +949,9 @@ function runHubInspect(
 					...inspection,
 					copy: { ...inspection.copy, ...projection },
 					...(verified ? catalogFacts(verified) : {}),
-					...(catalogAlt ? { catalogAlternative: catalogFacts(catalogAlt) } : {}),
+					...(catalogAlt
+						? { catalogAlternative: { ...catalogFacts(catalogAlt), ...(altPairs.length > 0 ? { pairs: altPairs } : {}) } }
+						: {}),
 					...(pairs.length > 0 ? { pairs } : {}),
 					...(envelope ? { envelope: envelope.envelope, envelopeDigest: envelope.digest } : {}),
 					...(installed.remedy ? { remedy: installed.remedy } : {}),
@@ -968,7 +969,7 @@ function runHubInspect(
 					? `update with pancode hub update ${copy.ref} --${copy.scope}`
 					: undefined);
 			const altText = catalogAlt
-				? `${hubEntryRef(catalogAlt)}${catalogAlt.version ? ` ${catalogAlt.version}` : ""} (${trustLabel({ ...catalogAlt, publisher: hubEntryPublisher(catalogAlt) })}${catalogAlt.lineage ? `, ${hubLineageLabel(catalogAlt.lineage)}` : ""})`
+				? `${hubEntryRef(catalogAlt)}${catalogAlt.version ? ` ${catalogAlt.version}` : ""} (${trustLabel({ ...catalogAlt, publisher: hubEntryPublisher(catalogAlt) })}${catalogAlt.lineage ? `, ${hubLineageLabel(catalogAlt.lineage)}` : ""})${altPairs.length > 0 ? `; partner ${altPairs.map((p) => p.ref).join(", ")}` : ""}`
 				: undefined;
 			printInspection({
 				ref: copy.ref,
@@ -983,6 +984,7 @@ function runHubInspect(
 					["catalog offer (different bytes or source)", altText],
 					...partnerFacts({ kind: copy.kind, name: copy.name }, pairs),
 					["origin", originLabel(copy.origin)],
+					["catalog", copy.origin.kind === "remote" || copy.origin.kind === "local" ? copy.origin.catalog : undefined],
 					["trust", installed.trust === "untrusted" ? "untrusted (workspace approval required)" : installed.trust],
 					["format", copy.format],
 					["path", copy.root],
@@ -1022,7 +1024,7 @@ function runHubInspect(
 	}
 	const entry = resolveHubPack(ref, { ...options, catalogOnly: true });
 	const entryRef = hubEntryRef(entry);
-	const origin = classifyCatalogOrigin(entry);
+	const origin = classifyHubOrigin({ kind: "catalog-row", entry });
 	const pairs = pairsByRef.get(entryRef) ?? [];
 	const localSource =
 		entry.source !== undefined || /^[a-z][a-z0-9+.-]*:\/\//iu.test(entry.sourceUrl)
@@ -1077,6 +1079,7 @@ function runHubInspect(
 				["lineage", formatLineage(entry.lineage)],
 				...partnerFacts(entry, pairs),
 				["origin", originLabel(origin.origin)],
+				["catalog", origin.origin.kind === "remote" || origin.origin.kind === "local" ? origin.origin.catalog : undefined],
 				["trust", trustLabel({ ...entry, publisher: hubEntryPublisher(entry) })],
 				[
 					"source",
