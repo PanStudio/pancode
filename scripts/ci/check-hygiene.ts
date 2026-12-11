@@ -8,6 +8,8 @@
  * or real user installations belong in this gate.
  */
 
+import { PANCODE_KEYBINDINGS } from "../../src/domains/config/keybindings.js";
+import { PANTERM_KEY_ALLOWLIST } from "../../src/lib/panterm/config.js";
 import {
 	checkBoundaries,
 	checkCasePortablePaths,
@@ -40,10 +42,46 @@ import {
 	checkTrackedIgnored,
 } from "../hygiene/repo-and-ci.js";
 
+const MODIFIER_ORDER = ["ctrl", "alt", "shift", "super"] as const;
+
+function canonicalWindowKey(key: string): string {
+	const lower = key.toLowerCase();
+	const prefix = /^(?:(?:ctrl|alt|shift|super)\+)+/u.exec(lower)?.[0] ?? "";
+	const mods = new Set(prefix ? prefix.slice(0, -1).split("+") : []);
+	let base = lower.slice(prefix.length);
+	if (base === "esc") base = "escape";
+	if (base === "return") base = "enter";
+	return [...MODIFIER_ORDER.filter((mod) => mods.has(mod)), base].join("+");
+}
+
+function checkWindowKeybindings(): void {
+	const tuiDefaults = new Map<string, string[]>();
+	for (const [id, definition] of Object.entries(PANCODE_KEYBINDINGS)) {
+		const keys = Array.isArray(definition.defaultKeys) ? definition.defaultKeys : [definition.defaultKeys];
+		for (const key of keys) {
+			const canonical = canonicalWindowKey(key);
+			const ids = tuiDefaults.get(canonical) ?? [];
+			ids.push(id);
+			tuiDefaults.set(canonical, ids);
+		}
+	}
+	for (const [windowAction, entry] of Object.entries(PANTERM_KEY_ALLOWLIST)) {
+		for (const [os, keys] of Object.entries(entry.keys)) {
+			for (const key of keys) {
+				const colliding = tuiDefaults.get(canonicalWindowKey(key));
+				if (colliding !== undefined) {
+					fail("window-keybindings", `${os}: window ${windowAction} (${key}) collides with TUI ${colliding.join(", ")}`);
+				}
+			}
+		}
+	}
+}
+
 // Checks that wait on a worker or a child process come first: they start, then
 // overlap the synchronous checks after them.
 const checks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["boundaries", checkBoundaries],
+	["window-keybindings", checkWindowKeybindings],
 	["hub-pin", checkHubPin],
 	["hub-spec", checkHubSpec],
 	["third-party-notices", checkThirdPartyNotices],
