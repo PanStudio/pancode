@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { lstat, mkdtemp, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -21,6 +21,7 @@ import {
 	getVersionInfo,
 	makeDirectory,
 	pendingInstalledVersion,
+	processAlive,
 	readInstallerRecord,
 	resolvePackageRoot,
 	resolvePancodeDirs,
@@ -161,7 +162,7 @@ async function withPublishLock<T>(directory: string, publish: () => Promise<T>):
 async function withRestartLock<T>(directory: string, restart: () => Promise<T>): Promise<T> {
 	const target = join(dirname(directory), `.${basename(directory)}.restart`);
 	try {
-		return await withStateFileLock(target, restart, { timeoutMs: 30_000, note: "restarting the background app" });
+		return await withStateFileLock(target, restart, { timeoutMs: 60_000, note: "restarting the background app" });
 	} catch (error) {
 		if (error instanceof StateFileLockTimeoutError)
 			throw new Error(`Another process is restarting the background app (${target}.lock).`);
@@ -957,7 +958,12 @@ export async function restartBackgroundIfIdle(
 		const report = serverReport(await probe(state.config.port, state.config.token));
 		if (report.running === null) {
 			// A service whose app cannot answer this launcher's proof is never stopped unproven.
-			const active = (await serviceState(state.files, control)).ActiveState === "active";
+			const activeState = (await serviceState(state.files, control)).ActiveState;
+			const active =
+				activeState === "active" ||
+				activeState === "activating" ||
+				activeState === "deactivating" ||
+				activeState === "reloading";
 			// A stopped service starts the upgraded version at its next start, so its launch paths move now.
 			let warning: string | undefined;
 			if (!active && launch) {
@@ -1168,6 +1174,22 @@ async function startCurrentOwned(
 /** How an idle background app moves to the package now installed: a detached restart, or exiting for launchd. */
 type RestartTarget = { mode: "spawn"; node: string; entry: string } | { mode: "exit-restart" };
 
+function installInFlight(installRoot: string): boolean {
+	const lock = join(installRoot, ".install-lock");
+	if (!existsSync(lock)) return false;
+	try {
+		const pid = Number(readFileSync(join(lock, "pid"), "utf8").trim());
+		if (Number.isInteger(pid) && pid > 0) return processAlive(pid);
+	} catch {
+		// The pid file may not be written yet right after mkdir; fall through to the mtime check.
+	}
+	try {
+		return Date.now() - statSync(lock).mtimeMs < 60_000;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * The restart that moves this background app to a newer installed PanCode, or null when nothing newer is
  * installed or it cannot be reached. Inside a macOS LaunchAgent a native install leaves the restart to the
@@ -1182,6 +1204,7 @@ function pendingRestartCommand(
 	const installRoot = nativeInstallRoot(root);
 	if (installRoot !== null) {
 		if (platform === "darwin") return null;
+		if (installInFlight(installRoot)) return null;
 		const record = readInstallerRecord(installRoot);
 		if (record === null) return null;
 		const entry = join(record.current, NATIVE_PACKAGE_SUFFIX, "dist", "cli", "index.js");
@@ -1392,6 +1415,8 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 	}
 	if (command === "restart") {
 		if (values["if-idle"]) {
+			const onlyIfStale = process.env.PANCODE_GUI_WATCH_RESTART === "1";
+			delete process.env.PANCODE_GUI_WATCH_RESTART;
 			const result = await restartBackgroundIfIdle(
 				directory,
 				undefined,
@@ -1403,7 +1428,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 				undefined,
 				undefined,
 				undefined,
-				process.env.PANCODE_GUI_WATCH_RESTART === "1",
+				onlyIfStale,
 			);
 			if ("warning" in result && result.warning) console.warn(`Warning: ${result.warning}`);
 			const line =
