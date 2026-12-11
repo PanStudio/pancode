@@ -15,11 +15,9 @@
 		"test": "node ../../scripts/ci/ci-tests.mjs gui",
 		"openapi": "node --import tsx scripts/openapi.ts && biome format --write contracts/openapi.json",
 		"verify": "node ../../scripts/ci/pnpm.mjs run typecheck && node ../../scripts/ci/pnpm.mjs run lint && node ../../scripts/ci/pnpm.mjs run test:full && node ../../scripts/ci/pnpm.mjs run build && node ../../scripts/ci/pnpm.mjs run smoke:browser",
-		"test:acp-real": "node --import tsx --test tests/real/acp.test.ts",
 		"smoke:browser": "node --import tsx scripts/browser-smoke.ts",
 		"visual": "node --import tsx scripts/visual-review.ts",
 		"perf": "node --import tsx scripts/perf-workload.ts",
-		"test:pwa": "node --import tsx --test tests/real/background-pwa.test.ts",
 		"test:full": "node ../../scripts/ci/ci-tests.mjs gui",
 		"check:brand": "node scripts/sync-brand.mjs --check && node scripts/check-contrast.mjs",
 		"bundle:check": "vite build && node scripts/bundle-report.mjs --client dist/client"
