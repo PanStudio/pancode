@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
@@ -16,7 +16,6 @@ import {
 	applyLabel,
 	type BrowseResult,
 	browseCatalogView,
-	buildHubDiscovery,
 	type CompanionIndex,
 	componentSentence,
 	copyDetailFacts,
@@ -28,7 +27,6 @@ import {
 	diskSentence,
 	effectSentence,
 	type HubCopy,
-	type HubPack,
 	hubCompanionNotes,
 	hubOfferCopies,
 	type InstalledCopyEntry,
@@ -557,7 +555,7 @@ function BrowseRow(p: {
 							<div className="hub-package__detail" id={`${detailId}-${ext.ref}`}>
 								<p>{ext.description || "No extension description supplied."}</p>
 								<h4>Extension provenance &amp; consent</h4>
-								<FactList facts={packageDetailFacts(ext, hubCompanionNotes(ext, index))} />
+								<FactList facts={packageDetailFacts(ext, index)} />
 							</div>
 						)}
 					</section>
@@ -567,7 +565,7 @@ function BrowseRow(p: {
 				<div className="hub-package__detail" id={`${detailId}-${pkg.ref}`}>
 					<p>{pkg.description || "No package description supplied."}</p>
 					<h4>Package provenance &amp; contents</h4>
-					<FactList facts={packageDetailFacts(pkg, hubCompanionNotes(pkg, index))} />
+					<FactList facts={packageDetailFacts(pkg, index)} />
 					{desktopManaged(pkg) && (
 						<p className="panel-note">
 							Choose a destination to review the exact files, dependencies and effects before applying a change.
@@ -592,8 +590,6 @@ function InstalledCopyRow(p: {
 	const { copy, verified } = entry;
 	const key = copyKey(copy);
 	const state = copyState(copy.state);
-	// Companion notes apply only when the copy's receipt and digest verify against the official catalog row.
-	const pairs = verified ? hubCompanionNotes(verified, index) : [];
 	const drifted = Boolean(copy.recordedDigest && copy.observedDigest && copy.observedDigest !== copy.recordedDigest);
 	return (
 		<li aria-label={key} data-selected={selected}>
@@ -652,7 +648,7 @@ function InstalledCopyRow(p: {
 			{selected && (
 				<div className="hub-package__detail" id={`${detailId}-${key}`}>
 					<h4>Installed copy facts</h4>
-					<FactList facts={copyDetailFacts(entry, pairs)} />
+					<FactList facts={copyDetailFacts(entry, index)} />
 				</div>
 			)}
 		</li>
@@ -669,15 +665,14 @@ const INSTALLED_SCOPE_FILTERS: ReadonlyArray<{ id: InstalledFilter; label: strin
 export function HubCatalog(p: {
 	client: Client;
 	workspaceId: string | null;
-	packages: HubPack[];
 	copies?: HubCopy[];
-	discovery?: CompanionIndex | undefined;
+	discovery: CompanionIndex;
 	filter: string;
 	mode: "browse" | "installed";
 	compact?: boolean;
 	onReview?: (() => void) | undefined;
 }) {
-	const { client, workspaceId, packages, copies = [], discovery, filter, mode, compact = false, onReview } = p;
+	const { client, workspaceId, copies = [], discovery: index, filter, mode, compact = false, onReview } = p;
 	const detailId = useId();
 	const [search, setSearch] = useSearchParams();
 	const [localDiscovery, setLocalDiscovery] = useState<Record<string, string>>({});
@@ -712,7 +707,6 @@ export function HubCatalog(p: {
 		onReview?.();
 		setRequest(input);
 	};
-	const index = useMemo(() => discovery ?? buildHubDiscovery(packages, copies), [discovery, packages, copies]);
 	const installedView =
 		mode === "installed"
 			? installedCatalogView(copies, index, { scopeFilter, kind, filter, selected, limit: page.limit })
@@ -837,6 +831,7 @@ export function HubCatalog(p: {
 							limit={page.limit}
 							label="installed copies"
 							list={installedListRef}
+							rowKeys={installedView.displayed.map((entry) => copyKey(entry.copy))}
 							onMore={page.more}
 						/>
 					)}
@@ -876,6 +871,7 @@ export function HubCatalog(p: {
 								label="packages"
 								list={browseListRef}
 								rowSelector="ul.hub-packages > li"
+								rowKeys={browseView.displayedGroups.flatMap((group) => group.results.map((r) => r.pkg.ref))}
 								onMore={page.more}
 							/>
 						)}

@@ -184,14 +184,12 @@ export type HubEntry = {
 export type HubEntries = Record<Exclude<InstalledSection, "Packages">, HubEntry[]>;
 
 export type HubSource = "inventory" | "agents" | "extensions" | "verifiers";
-export const hubSource = (section: InstalledSection): HubSource =>
-	section === "Agents"
-		? "agents"
-		: section === "Extensions"
-			? "extensions"
-			: section === "Verifiers"
-				? "verifiers"
-				: "inventory";
+const HUB_SOURCES: Partial<Record<InstalledSection, HubSource>> = {
+	Agents: "agents",
+	Extensions: "extensions",
+	Verifiers: "verifiers",
+};
+export const hubSource = (section: InstalledSection): HubSource => HUB_SOURCES[section] ?? "inventory";
 
 export const hubSectionRead = (section: InstalledSection, workspace: boolean, resolved: boolean): boolean =>
 	section === "Verifiers" ? workspace : resolved;

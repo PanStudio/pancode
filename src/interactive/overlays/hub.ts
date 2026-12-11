@@ -41,7 +41,6 @@ import { refWords } from "./hub-words.js";
 import { type ListOverlayHandle, openListOverlay } from "./list-overlay.js";
 import type { ListOverlayItem, ListOverlayTab } from "./list-overlay-model.js";
 
-const HUB_TITLE = "Hub";
 const SELECTOR_CYCLE: ReadonlyArray<HubCategory | undefined> = [
 	undefined,
 	"skill",
@@ -51,14 +50,6 @@ const SELECTOR_CYCLE: ReadonlyArray<HubCategory | undefined> = [
 	"prompt",
 	"playbook",
 ];
-
-const HUB_EMPTY_BROWSE = "No installable packages match the current filters.";
-const HUB_EMPTY_BROWSE_REMEDY =
-	"Press d, f or l to adjust filters, b for Installed, register a local package with pancode hub register <path>, import one with /hub import <path>, or press o to adopt from another local agent.";
-const HUB_EMPTY_INSTALLED =
-	"Nothing matching the current filter is installed or loaded in this project or for your user.";
-const HUB_EMPTY_INSTALLED_REMEDY = "Press b to browse installable packages by domain, or f to adjust the filter.";
-const HUB_READ_FAILED_REMEDY = "Press r to read the hub again; n opens the notices.";
 
 export interface HubOverlayDeps {
 	lifecycle: HubActionPort;
@@ -232,15 +223,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		return set.items.filter((item) => set.subjects.get(item.id)?.kind !== "notice");
 	};
 
-	const baseCount = (mode: HubMode): number => {
-		const set = buildHubRows({
-			inventory: inventory(),
-			view: { ...view, mode, member: undefined },
-			...(failure ? { failure } : {}),
-		});
-		return set.items.length - set.notices;
-	};
-
 	const tabs: ListOverlayTab[] = (
 		[
 			{ id: "browse", label: "Browse" },
@@ -254,7 +236,15 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			const unit = view.member && tab.id === view.mode ? "member" : tab.id === "browse" ? "package" : "entry";
 			return `${count} ${count === 1 ? unit : unit === "entry" ? "entries" : `${unit}s`}`;
 		},
-		count: (rows) => (view.member && tab.id === view.mode ? baseCount(tab.id) : rows.length),
+		count: (rows) => {
+			if (!view.member || tab.id !== view.mode) return rows.length;
+			const set = buildHubRows({
+				inventory: inventory(),
+				view: { ...view, mode: tab.id, member: undefined },
+				...(failure ? { failure } : {}),
+			});
+			return set.items.length - set.notices;
+		},
 	}));
 
 	let handle: ListOverlayHandle;
@@ -287,7 +277,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		selected,
 		redraw,
 	});
-	const { manage, manageRef, importSource, openNotices } = modals;
 
 	const use = (item: ListOverlayItem | undefined): void => {
 		const subject = selected(item);
@@ -339,15 +328,8 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		handle.refreshTabs();
 	};
 
-	const status = (width: number): string =>
-		hubStatusLine(
-			view,
-			{ rows: rowSet.items.length - rowSet.notices, notices: rowSet.notices, truncated: rowSet.truncated },
-			width,
-		);
-
 	const hints = (item: ListOverlayItem | undefined): Array<{ key: string; verb: string }> => {
-		const subject = item ? rowSet.subjects.get(item.id) : undefined;
+		const subject = selected(item);
 		if (!subject || subject.kind === "notice") return [];
 		const actions = hubRowActions(subject, view);
 		const entries: Array<{ key: string; verb: string }> = [];
@@ -367,7 +349,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 
 	handle = (deps.openList ?? openListOverlay)(tui, {
 		markerId: "hub",
-		title: HUB_TITLE,
+		title: "Hub",
 		items: [],
 		tabs,
 		activeTabId: view.mode,
@@ -380,11 +362,23 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		explicitSearch: true,
 		fullScreen: true,
 		layout: "split",
-		emptyMessage: () => (view.mode === "browse" ? HUB_EMPTY_BROWSE : HUB_EMPTY_INSTALLED),
+		emptyMessage: () =>
+			view.mode === "browse"
+				? "No installable packages match the current filters."
+				: "Nothing matching the current filter is installed or loaded in this project or for your user.",
 		emptyRemedy: () =>
-			failure ? HUB_READ_FAILED_REMEDY : view.mode === "browse" ? HUB_EMPTY_BROWSE_REMEDY : HUB_EMPTY_INSTALLED_REMEDY,
+			failure
+				? "Press r to read the hub again; n opens the notices."
+				: view.mode === "browse"
+					? "Press d, f or l to adjust filters, b for Installed, register a local package with pancode hub register <path>, import one with /hub import <path>, or press o to adopt from another local agent."
+					: "Press b to browse installable packages by domain, or f to adjust the filter.",
 		emptyError: () => failure,
-		status,
+		status: (width) =>
+			hubStatusLine(
+				view,
+				{ rows: rowSet.items.length - rowSet.notices, notices: rowSet.notices, truncated: rowSet.truncated },
+				width,
+			),
 		onBack: {
 			active: () => view.member !== undefined,
 			back: () => {
@@ -404,7 +398,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			{ key: "r", verb: "refresh" },
 		],
 		globalActions: {
-			n: openNotices,
+			n: modals.openNotices,
 			b: () => {
 				view.mode = view.mode === "browse" ? "installed" : "browse";
 				view.member = undefined;
@@ -466,12 +460,15 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		onSelect: open,
 		actions: {
 			v: use,
-			i: (item) => manage("install", item),
-			u: (item) => manage("update", item),
-			x: (item) => manage("remove", item),
+			i: (item) => modals.manage("install", item),
+			u: (item) => modals.manage("update", item),
+			x: (item) => modals.manage("remove", item),
 			e: (item) => {
 				const subject = selected(item);
-				manage(subject && subjectEnabled(subject, view.scope, inventory().copies) === false ? "enable" : "disable", item);
+				modals.manage(
+					subject && subjectEnabled(subject, view.scope, inventory().copies) === false ? "enable" : "disable",
+					item,
+				);
 			},
 			c: (item) => {
 				const subject = selected(item);
@@ -480,7 +477,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 				if (!companion) return;
 				const here = companion.copies.find((copy) => copy.scope === view.scope);
 				if (!here) {
-					manageRef("install", companion.ref, item.id);
+					modals.manageRef("install", companion.ref, item.id);
 					return;
 				}
 				view.mode = "installed";
@@ -503,7 +500,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	const start = (): void => {
 		if (closed) return;
 		if (deps.importSource) {
-			if (!importSource(deps.importSource)) deps.onClose();
+			if (!modals.importSource(deps.importSource)) deps.onClose();
 			return;
 		}
 		if (!deps.focus) return;
@@ -533,7 +530,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			return;
 		}
 		handle.selectById(targetId);
-		if (deps.intent) manage(deps.intent, { id: targetId, label: "" });
+		if (deps.intent) modals.manage(deps.intent, { id: targetId, label: "" });
 	};
 	(deps.scheduleInitial ?? queueMicrotask)(start);
 

@@ -184,26 +184,22 @@ export function HubPage({
 		if (activeView === "Installed") next.set("section", activeSection.toLowerCase());
 		setSearch(next, { replace: true });
 	});
-	const switchView = (view: HubViewTab, section: InstalledSection = activeSection, query = "", replace = false) => {
+	const switchView = (view: HubViewTab, section: InstalledSection = activeSection) => {
 		if (compact) {
-			setLocalDiscovery({ view, section, q: query });
+			setLocalDiscovery({ view, section, q: "" });
 			return;
 		}
-		setSearch(
-			(current) => {
-				const next = new URLSearchParams(current);
-				next.set("view", view.toLowerCase());
-				if (view === "Installed") next.set("section", section.toLowerCase());
-				else next.delete("section");
-				if (query) next.set("q", query);
-				else next.delete("q");
-				if (view !== activeView || section !== activeSection) {
-					for (const key of ["package", "domain", "kind", "lineage", "scope"]) next.delete(key);
-				}
-				return next;
-			},
-			{ replace },
-		);
+		setSearch((current) => {
+			const next = new URLSearchParams(current);
+			next.set("view", view.toLowerCase());
+			if (view === "Installed") next.set("section", section.toLowerCase());
+			else next.delete("section");
+			next.delete("q");
+			if (view !== activeView || section !== activeSection) {
+				for (const key of ["package", "domain", "kind", "lineage", "scope"]) next.delete(key);
+			}
+			return next;
+		});
 	};
 	const resolved = !!workspaceId || (!selection.workspaces.isPending && !selection.missing);
 	const context = hubContextCopy(!!id);
@@ -248,14 +244,13 @@ export function HubPage({
 		() => (inventory.data ? buildHubDiscovery(inventory.data.packages, inventory.data.copies) : undefined),
 		[inventory.data],
 	);
-	const browseCount = discovery?.allResults.length;
 	const installedCount = inventory.data?.copies.length;
 	const tabs = useRef(new Map<HubViewTab, HTMLButtonElement>());
 	const onTabKey = (event: KeyboardEvent) => {
 		const next = tabAfterKey(HUB_VIEWS, activeView, event.key);
 		if (!next) return;
 		event.preventDefault();
-		switchView(next, activeSection, "");
+		switchView(next);
 		tabs.current.get(next)?.focus();
 	};
 	return (
@@ -277,11 +272,11 @@ export function HubPage({
 							if (node) tabs.current.set(name, node);
 							else tabs.current.delete(name);
 						}}
-						onClick={() => switchView(name, activeSection, "")}
+						onClick={() => switchView(name)}
 					>
 						{collectionTabLabel(name, {
 							read: resolved,
-							count: name === "Browse" ? browseCount : installedCount,
+							count: name === "Browse" ? discovery?.allResults.length : installedCount,
 							failed: inventory.isError,
 						})}
 					</button>
@@ -306,7 +301,7 @@ export function HubPage({
 									type="button"
 									key={section}
 									aria-pressed={activeSection === section}
-									onClick={() => switchView("Installed", section, "")}
+									onClick={() => switchView("Installed", section)}
 								>
 									{installedSectionLabel(
 										section,
@@ -357,12 +352,11 @@ export function HubPage({
 						)}
 					</>
 				)}
-				{(activeView === "Browse" || activeSection === "Packages") && inventory.data && (
+				{(activeView === "Browse" || activeSection === "Packages") && inventory.data && discovery && (
 					<HubCatalog
 						key={`${activeView === "Browse" ? "browse" : "installed"}:${id ?? ""}`}
 						client={client}
 						workspaceId={id || null}
-						packages={inventory.data.packages}
 						copies={inventory.data.copies}
 						discovery={discovery}
 						filter={filter}
@@ -376,7 +370,7 @@ export function HubPage({
 						{filter ? (
 							<>
 								No matches. Try a different search.{" "}
-								<button type="button" onClick={() => switchView("Installed", resourceSection, "")}>
+								<button type="button" onClick={() => switchView("Installed", resourceSection)}>
 									Clear search
 								</button>
 							</>

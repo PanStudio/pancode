@@ -61,7 +61,6 @@ function requestRefFor(subject: HubRowSubject): { ref: string; reason?: string }
 }
 
 export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
-	const openReview = ctx.openReview ?? openHubReviewOverlay;
 	let busy = false;
 	/**
 	 * The review on screen and how to abandon it.
@@ -72,6 +71,18 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 	 */
 	let child: { hide: () => void; release: () => void } | null = null;
 
+	const suspendParent = (): (() => void) => {
+		busy = true;
+		const handle = ctx.getHandle();
+		handle.setHidden(true);
+		return () => {
+			busy = false;
+			if (ctx.isClosed()) return;
+			handle.setHidden(false);
+			handle.focus();
+		};
+	};
+
 	/**
 	 * Review one managed change and, only if the operator accepts it, apply it.
 	 *
@@ -80,7 +91,8 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 	 * staged source and writes nothing, and an applied plan comes back with the
 	 * outcome the list is then redrawn against.
 	 */
-	const openPlanReview = (operation: HubOperation, ref: string, selectionId?: string): void => {
+	const manageRef = (operation: HubOperation, ref: string, selectionId?: string): void => {
+		if (busy) return;
 		let plan: HubActionPlan;
 		try {
 			plan = ctx.lifecycle.plan({ operation, ref, scope: ctx.view.scope, cwd: ctx.cwd });
@@ -88,17 +100,9 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 			ctx.notice("error", `${refWords(ref)}: ${error instanceof Error ? error.message : String(error)}`);
 			return;
 		}
-		busy = true;
-		const handle = ctx.getHandle();
-		const restore = (): void => {
-			busy = false;
-			if (ctx.isClosed()) return;
-			handle.setHidden(false);
-			handle.focus();
-		};
-		handle.setHidden(true);
+		const restore = suspendParent();
 		child = { hide: () => review.hide(), release: () => ctx.lifecycle.release(plan) };
-		const review = openReview(ctx.tui, {
+		const review = (ctx.openReview ?? openHubReviewOverlay)(ctx.tui, {
 			plan,
 			columns: ctx.columns(),
 			commit: (accepted, egress) => ctx.lifecycle.apply(accepted, egress ? { egress } : undefined),
@@ -121,11 +125,6 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 				review.hide();
 			},
 		});
-	};
-
-	const manageRef = (operation: HubOperation, ref: string, selectionId?: string): void => {
-		if (busy) return;
-		openPlanReview(operation, ref, selectionId);
 	};
 
 	const manage = (operation: HubOperation, item: ListOverlayItem | undefined): void => {
@@ -158,7 +157,7 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 			ctx.notice("warn", reason ?? actions.reasons[0] ?? fallback);
 			return;
 		}
-		openPlanReview(operation, ref, item?.id);
+		manageRef(operation, ref, item?.id);
 	};
 
 	/**
@@ -177,15 +176,7 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 			ctx.notice("error", `import ${source}: ${error instanceof Error ? error.message : String(error)}`);
 			return false;
 		}
-		busy = true;
-		const handle = ctx.getHandle();
-		const restore = (): void => {
-			busy = false;
-			if (ctx.isClosed()) return;
-			handle.setHidden(false);
-			handle.focus();
-		};
-		handle.setHidden(true);
+		const restore = suspendParent();
 		child = { hide: () => review.hide(), release: () => releaseHubImport(plan) };
 		const review = (ctx.openImportReview ?? openHubImportOverlay)(ctx.tui, {
 			plan,
@@ -235,19 +226,14 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 	/** A child keeps the resource browser's cursor, search draft and focus intact. */
 	const openNotices = (): void => {
 		if (busy) return;
-		busy = true;
 		const rowSet = ctx.getRowSet();
-		const handle = ctx.getHandle();
 		const items = rowSet.items.filter((item) => rowSet.subjects.get(item.id)?.kind === "notice");
+		const restore = suspendParent();
 		const close = (): void => {
 			child = null;
-			busy = false;
 			notices.hide();
-			if (ctx.isClosed()) return;
-			handle.setHidden(false);
-			handle.focus();
+			restore();
 		};
-		handle.setHidden(true);
 		const notices = (ctx.openList ?? openListOverlay)(ctx.tui, {
 			markerId: "hub",
 			title: "Hub notices",

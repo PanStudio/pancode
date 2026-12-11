@@ -74,11 +74,8 @@ export type HubMode = "browse" | "installed";
 export interface HubView {
 	mode: HubMode;
 	scope: PluginScope;
-	/** Optional direct selector: installable kind (`skill`, `plugin`, `extension`) or component kind. */
 	selector?: HubCategory | undefined;
-	/** Optional primary browse domain filter (Browse view). */
 	domain?: HubDomain | undefined;
-	/** Optional editorial provenance filter (Browse view). */
 	lineage?: HubLineageKind | undefined;
 	/** Set while drilled into one package's members. */
 	member?: { ref: string; scope?: PluginScope } | undefined;
@@ -91,11 +88,6 @@ export type HubRowSubject =
 	| { kind: "component"; resource: HubComponent }
 	| { kind: "member"; owner: HubCopy; member: HubCopyInspection["resources"][number] }
 	| { kind: "notice"; message: string };
-
-const HUB_GROUP_INSTALLED = "Installed packages";
-const HUB_GROUP_MEMBERS = "Members";
-const HUB_GROUP_OTHER_DOMAIN = "Other";
-const HUB_GROUP_NOTICES = "Notices";
 
 const COMPONENT_GROUPS: Readonly<Record<HubComponentKind, string>> = {
 	skill: "Skills",
@@ -168,7 +160,6 @@ function lineageFacts(lineage: HubLineage | undefined, detailed: boolean): Fact[
 	}));
 }
 
-/** Persistent status row: active view, filters, scope, notices, and shortcut caps. */
 export function hubStatusLine(
 	view: HubView,
 	counts: { rows: number; notices: number; truncated: boolean },
@@ -294,15 +285,7 @@ export function hubRowActions(subject: HubRowSubject, view: HubView): HubRowActi
 			reasons.push(
 				`This copy is ${subject.copy.scope} scope and actions select ${view.scope}. Press s to select ${subject.copy.scope}.`,
 			);
-		return {
-			install: false,
-			remove: selected,
-			enable: selected,
-			update: selected,
-			use: false,
-			open: true,
-			reasons,
-		};
+		return { ...none, remove: selected, enable: selected, update: selected, open: true, reasons };
 	}
 	if (subject.kind === "member") {
 		const selected = subject.owner.scope === view.scope;
@@ -311,15 +294,7 @@ export function hubRowActions(subject: HubRowSubject, view: HubView): HubRowActi
 		];
 		if (!selected) reasons.push(`The inspected copy is ${subject.owner.scope}; press s to select it.`);
 		if (!subject.member.valid) reasons.push("This member did not validate, so it has no use action.");
-		return {
-			install: false,
-			remove: selected,
-			enable: selected,
-			update: selected,
-			use: false,
-			open: false,
-			reasons,
-		};
+		return { ...none, remove: selected, enable: selected, update: selected, reasons };
 	}
 	const resource = subject.resource;
 	const owner = resource.owner;
@@ -335,15 +310,8 @@ export function hubRowActions(subject: HubRowSubject, view: HubView): HubRowActi
 	const selected = owner?.scope === view.scope;
 	if (owner && !selected)
 		reasons.push(`Owned by the ${refWords(owner.ref)} in ${owner.scope} scope; press s to select it.`);
-	return {
-		install: false,
-		remove: !!owner && selected,
-		enable: !!owner && selected,
-		update: !!owner && selected,
-		use: usable,
-		open: false,
-		reasons,
-	};
+	const canManage = !!owner && selected;
+	return { ...none, remove: canManage, enable: canManage, update: canManage, use: usable, reasons };
 }
 
 function worstFirst(chips: ReadonlyArray<readonly [StatusKind, string] | undefined>): Array<() => string> {
@@ -401,8 +369,29 @@ function actionKeyChips(theme: PancodeTheme, actions: HubRowActions): string[] {
 	];
 }
 
-function noteRows(theme: PancodeTheme, reasons: ReadonlyArray<string>, width: number): string[] {
-	return reasons.flatMap((reason) => wrapTextWithAnsi(theme.fg("annotation", safe(reason)), Math.max(1, width)));
+function noteRows(
+	theme: PancodeTheme,
+	lines: ReadonlyArray<string>,
+	width: number,
+	tone: "annotation" | "warning" = "annotation",
+): string[] {
+	return lines.flatMap((line) => wrapTextWithAnsi(theme.fg(tone, safe(line)), Math.max(1, width)));
+}
+
+function detailHead(
+	theme: PancodeTheme,
+	title: string,
+	meta: string,
+	chipGroups: ReadonlyArray<ReadonlyArray<string | null | undefined>>,
+	actions: HubRowActions,
+	width: number,
+): string[] {
+	return [
+		titleRow(theme, title, width, { meta }),
+		...chipGroups.flatMap((group) => chipRows(theme, group, width)),
+		...chipRows(theme, actionKeyChips(theme, actions), width),
+		...noteRows(theme, actions.reasons, width),
+	];
 }
 
 function proseRows(text: string | undefined, width: number): string[] {
@@ -410,27 +399,18 @@ function proseRows(text: string | undefined, width: number): string[] {
 	return ["", ...markdownRows(sanitizeMultilineDisplayText(text).text, width)];
 }
 
-interface HubLookup {
-	copy(ref: string, scope: PluginScope): HubCopy | undefined;
-	components(ref: string, scope: PluginScope): HubComponent[];
-	copyScopes(ref: string): PluginScope[];
-	requires(ref: string): readonly string[];
-	version(ref: string, scope: PluginScope): string | undefined;
-}
-
-function lookupOf(inventory: () => HubInventory): HubLookup {
+function lookupOf(inventory: HubInventory) {
 	return {
-		copy: (ref, scope) => inventory().copies.find((item) => item.ref === ref && item.scope === scope),
-		components: (ref, scope) =>
-			inventory().resources.filter((resource) => resource.owner?.ref === ref && resource.owner.scope === scope),
-		copyScopes: (ref) => inventory().copies.flatMap((copy) => (copy.ref === ref ? [copy.scope] : [])),
-		requires: (ref) => inventory().packages.find((record) => record.ref === ref)?.requires ?? [],
-		version: (ref, scope) => inventory().copies.find((copy) => copy.ref === ref && copy.scope === scope)?.version,
+		components: (ref: string, scope: PluginScope) =>
+			inventory.resources.filter((resource) => resource.owner?.ref === ref && resource.owner.scope === scope),
+		copyScopes: (ref: string) => inventory.copies.flatMap((copy) => (copy.ref === ref ? [copy.scope] : [])),
+		requires: (ref: string) => inventory.packages.find((record) => record.ref === ref)?.requires ?? [],
+		version: (ref: string, scope: PluginScope) =>
+			inventory.copies.find((copy) => copy.ref === ref && copy.scope === scope)?.version,
 	};
 }
 
-const warningRows = (theme: PancodeTheme, warnings: ReadonlyArray<string>, width: number): string[] =>
-	warnings.flatMap((warning) => wrapTextWithAnsi(theme.fg("warning", safe(warning)), Math.max(1, width)));
+type HubLookup = ReturnType<typeof lookupOf>;
 
 const warningFacts = (warnings: ReadonlyArray<string>): Fact[] =>
 	warnings.map((warning) => ({ label: "Warning", value: safe(warning), tone: "warning" as const }));
@@ -448,7 +428,7 @@ function statusRows(
 		...chips.filter((entry): entry is string => typeof entry === "string" && entry.length > 0),
 		...actionKeyChips(theme, actions),
 	];
-	return { head: [fitUnits(theme, "", units, width), ...warningRows(theme, warnings, width)], rest: [] };
+	return { head: [fitUnits(theme, "", units, width), ...noteRows(theme, warnings, width, "warning")], rest: [] };
 }
 
 function componentSection(
@@ -637,19 +617,18 @@ function packageDetail(
 						})
 						.join(", "),
 	};
-	const head = [
-		titleRow(theme, safe(record.name), width, {
-			meta:
-				hereMatches && here?.version
-					? `v${safe(here.version)} installed${here.update && record.version ? `, v${safe(record.version)} available` : ""}`
-					: record.version
-						? `v${safe(record.version)} ${GLYPH.sep} ${record.kind}`
-						: record.kind,
-		}),
-		...chipRows(theme, status, width),
-		...chipRows(theme, actionKeyChips(theme, actions), width),
-		...noteRows(theme, actions.reasons, width),
-	];
+	const head = detailHead(
+		theme,
+		safe(record.name),
+		hereMatches && here?.version
+			? `v${safe(here.version)} installed${here.update && record.version ? `, v${safe(record.version)} available` : ""}`
+			: record.version
+				? `v${safe(record.version)} ${GLYPH.sep} ${record.kind}`
+				: record.kind,
+		[status],
+		actions,
+		width,
+	);
 	const origin: Fact = { label: "Origin", value: hubOriginLabel(record.origin) };
 	const domainFact: Fact[] = record.category ? [{ label: "Domain", value: hubDomainLabel(record.category) }] : [];
 	const contentsFact: Fact = { label: "Contents", value: contents };
@@ -756,19 +735,14 @@ function copyDetail(
 			warnings,
 			width,
 		);
-	const head = [
-		titleRow(theme, safe(copy.name), width, {
-			meta: `${copy.scope} ${copy.kind}${copy.version ? `${FACT_JOIN}v${safe(copy.version)}` : ""}`,
-		}),
-		...chipRows(theme, state, width),
-		...chipRows(
-			theme,
-			flags.map(([name, on]) => flag(name, on)),
-			width,
-		),
-		...chipRows(theme, actionKeyChips(theme, actions), width),
-		...noteRows(theme, actions.reasons, width),
-	];
+	const head = detailHead(
+		theme,
+		safe(copy.name),
+		`${copy.scope} ${copy.kind}${copy.version ? `${FACT_JOIN}v${safe(copy.version)}` : ""}`,
+		[state, flags.map(([name, on]) => flag(name, on))],
+		actions,
+		width,
+	);
 	const ref: Fact = { label: "Ref", value: safe(copy.ref) };
 	const trust: Fact = {
 		label: "Trust",
@@ -871,12 +845,7 @@ function resourceDetail(
 			warnings,
 			width,
 		);
-	const head = [
-		titleRow(theme, safe(resource.name), width, { meta: resource.kind }),
-		...chipRows(theme, state, width),
-		...chipRows(theme, actionKeyChips(theme, actions), width),
-		...noteRows(theme, actions.reasons, width),
-	];
+	const head = detailHead(theme, safe(resource.name), resource.kind, [state], actions, width);
 	const use: Fact = {
 		label: "Use",
 		value: resource.invocation ? theme.fg("inlineCode", safe(resource.invocation)) : "not invocable in this state",
@@ -921,9 +890,9 @@ function resourceDetail(
 	const detail = hubOriginDetail(resource.origin);
 	if (detail) facts.push({ label: "Location", value: safe(detail) });
 	if (resource.format) facts.push({ label: "Format", value: hubFormatLabel(resource.format) });
-	if (owner) {
+	if (owner && resource.owner) {
 		facts.push(owner);
-		const version = lookup.version(resource.owner?.ref ?? "", resource.owner?.scope ?? "user");
+		const version = lookup.version(resource.owner.ref, resource.owner.scope);
 		if (version) facts.push({ label: "Owner version", value: safe(version) });
 	}
 	facts.push(path);
@@ -959,12 +928,7 @@ function memberDetail(
 	];
 	if (pick === "status")
 		return statusRows(theme, safe(subject.member.name), state, actions, subject.member.diagnostics, width);
-	const head = [
-		titleRow(theme, safe(subject.member.name), width, { meta: subject.member.kind }),
-		...chipRows(theme, state, width),
-		...chipRows(theme, actionKeyChips(theme, actions), width),
-		...noteRows(theme, actions.reasons, width),
-	];
+	const head = detailHead(theme, safe(subject.member.name), subject.member.kind, [state], actions, width);
 	const kind: Fact = { label: "Kind", value: subject.member.kind };
 	const owner: Fact = {
 		label: "Owner",
@@ -1112,8 +1076,7 @@ function hubTruncationNotice(inventory: HubInventory): string | undefined {
 
 function browsePackagesFor(discovery: HubDiscoveryIndex<HubPackRecord>, view: HubView) {
 	const domainRank = (domain: HubDomain | undefined): number => {
-		if (!domain) return HUB_DOMAINS.length;
-		const index = HUB_DOMAINS.indexOf(domain);
+		const index = domain ? HUB_DOMAINS.indexOf(domain) : -1;
 		return index === -1 ? HUB_DOMAINS.length : index;
 	};
 	const base = view.selector === "extension" ? discovery.extensionResults : discovery.allResults;
@@ -1146,11 +1109,6 @@ function copyStateChip(scope: string, state: string, withScope: boolean): readon
 	return [copyStateStatus(state), withScope ? copyPhrase(scope, state) : copyStateWords(state)];
 }
 
-function componentScope(resource: HubComponent): string {
-	if (resource.owner) return resource.owner.scope;
-	return resource.source.class === "core" ? "core" : resource.source.scope;
-}
-
 function packageSearchLabel(record: HubPackRecord): string {
 	return [
 		record.name,
@@ -1166,7 +1124,6 @@ function packageSearchLabel(record: HubPackRecord): string {
 		.join(" ");
 }
 
-/** Build one view's rows: domain-first Browse or separate Installed view. */
 export function buildHubRows(options: HubRowOptions): HubRowSet {
 	const inventory = safeInventory(options.inventory);
 	const inspection = options.inspection === undefined ? undefined : safeRecord(options.inspection);
@@ -1175,13 +1132,38 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 	const theme = pancodeTheme();
 	const set: HubRowSet = { items: [], subjects: new Map(), notices: 0, truncated: false };
 	const widths = { scope: 0 };
-	const lookup = lookupOf(() => inventory);
+	const lookup = lookupOf(inventory);
 	const discovery = buildHubDiscovery(inventory.packages, inventory.copies);
 	const version = (text: string | undefined): string => (text ? `v${text}` : "");
+	const pushNotice = (
+		id: string,
+		label: string,
+		metaText: string,
+		title: string,
+		facts: Fact[],
+		message: string,
+		hubWide: boolean,
+	): void => {
+		push(
+			set,
+			id,
+			{ kind: "notice", message },
+			{
+				label,
+				get meta() {
+					return theme.fg("annotation", metaText);
+				},
+				group: "Notices",
+				detail: (_pick, width) => noticeDetail(title, facts, message, hubWide, width),
+			},
+			widths,
+		);
+		set.notices += 1;
+	};
 
 	if (view.member && inspection) {
 		const owner = inspection.copy;
-		const group = `${HUB_GROUP_MEMBERS} (${owner.scope}) of ${safe(owner.ref)}`;
+		const group = `Members (${owner.scope}) of ${safe(owner.ref)}`;
 		for (const member of inspection.resources) {
 			const subject: HubRowSubject = { kind: "member", owner, member };
 			const actions = hubRowActions(subject, view);
@@ -1205,53 +1187,29 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 			);
 		}
 		for (const item of inspection.ancillary) {
-			const subject: HubRowSubject = {
-				kind: "notice",
-				message: `${item.kind} ${item.id} is declared package metadata, not a component. It runs only on an explicit request.`,
-			};
-			push(
-				set,
+			pushNotice(
 				`note:ancillary:${item.kind}:${item.id}`,
-				subject,
-				{
-					label: `${item.kind}: ${item.id}`,
-					get meta() {
-						return theme.fg("annotation", "companion file");
-					},
-					group: HUB_GROUP_NOTICES,
-					detail: (_pick, width) =>
-						noticeDetail(
-							safe(item.id),
-							[
-								{ label: "Declared as", value: safe(item.kind) },
-								{ label: "Path", value: safe(item.path) },
-							],
-							subject.message,
-							false,
-							width,
-						),
-				},
-				widths,
+				`${item.kind}: ${item.id}`,
+				"companion file",
+				safe(item.id),
+				[
+					{ label: "Declared as", value: safe(item.kind) },
+					{ label: "Path", value: safe(item.path) },
+				],
+				`${item.kind} ${item.id} is declared package metadata, not a component. It runs only on an explicit request.`,
+				false,
 			);
-			set.notices += 1;
 		}
 		for (const diagnostic of inspection.diagnostics) {
-			const subject: HubRowSubject = { kind: "notice", message: diagnostic };
-			push(
-				set,
+			pushNotice(
 				`note:member-diag:${set.notices}`,
-				subject,
-				{
-					label: `${GLYPH.warnInline} ${diagnostic}`,
-					get meta() {
-						return theme.fg("annotation", "inspection");
-					},
-					group: HUB_GROUP_NOTICES,
-					detail: (_pick, width) => noticeDetail("Inspection diagnostic", [], diagnostic, false, width),
-				},
-				widths,
+				`${GLYPH.warnInline} ${diagnostic}`,
+				"inspection",
+				"Inspection diagnostic",
+				[],
+				diagnostic,
+				false,
 			);
-			set.notices += 1;
 		}
 	} else if (view.mode === "browse") {
 		for (const { pkg: record, companions } of browsePackagesFor(discovery, view)) {
@@ -1298,7 +1256,7 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 						// Show the catalog offer version when the installed copy is not verified against it.
 						version: version(hereMatches ? (here?.version ?? record.version) : record.version),
 					},
-					group: record.category ? hubDomainLabel(record.category) : HUB_GROUP_OTHER_DOMAIN,
+					group: record.category ? hubDomainLabel(record.category) : "Other",
 					detail: (pick, width) =>
 						packageDetail(record, companions, offerCopies, view, actions, lookup, discovery, pick, width),
 				},
@@ -1353,7 +1311,7 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 						scope: copy.scope,
 						version: version(copy.version),
 					},
-					group: HUB_GROUP_INSTALLED,
+					group: "Installed packages",
 					detail: (pick, width) =>
 						copyDetail(copy, verifiedCatalog, catalogAlternative, view, actions, discovery, lookup, pick, width),
 				},
@@ -1380,7 +1338,7 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 							() =>
 								chip(pancodeTheme(), owner ? owner.ref : resource.source.class === "core" ? "built-in" : "loose file", "muted"),
 						],
-						scope: componentScope(resource),
+						scope: owner ? owner.scope : resource.source.class === "core" ? "core" : resource.source.scope,
 						get version() {
 							return owner ? version(lookup.version(owner.ref, owner.scope)) : "";
 						},
@@ -1398,22 +1356,7 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 	for (const message of [failure, truncation, ...inventory.diagnostics].filter(
 		(entry): entry is string => entry !== undefined,
 	)) {
-		const subject: HubRowSubject = { kind: "notice", message };
-		push(
-			set,
-			`note:${set.notices}`,
-			subject,
-			{
-				label: `${GLYPH.warnInline} ${message}`,
-				get meta() {
-					return theme.fg("annotation", "Hub");
-				},
-				group: HUB_GROUP_NOTICES,
-				detail: (_pick, width) => noticeDetail("Hub notice", [], message, true, width),
-			},
-			widths,
-		);
-		set.notices += 1;
+		pushNotice(`note:${set.notices}`, `${GLYPH.warnInline} ${message}`, "Hub", "Hub notice", [], message, true);
 	}
 	return set;
 }

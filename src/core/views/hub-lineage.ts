@@ -115,26 +115,24 @@ export function hubLineageSearchTerms(lineage: HubLineage | undefined): string[]
 	return base;
 }
 
-const originWithVersion = (copy: Pick<CopyLineageEvidence, "origin" | "version">): string =>
-	`${hubOriginLabel(copy.origin as HubOriginShape)}${copy.version ? ` v${copy.version}` : ""}`;
-
 function catalogCopyMatch(copy: CopyLineageEvidence, catalog: CatalogLineageEvidence): CatalogCopyMatch {
 	if (catalog.catalogOrigin === "installed" || !catalog.sha256) return "different";
-	if (catalog.version && copy.version && copy.version !== catalog.version) return "different";
 	const origin = copy.origin as { kind?: unknown; url?: unknown; host?: unknown };
 	const sameOrigin =
 		origin.kind === "bundled" || (origin.kind === "remote" && !origin.host && origin.url === catalog.sourceUrl);
 	if (!sameOrigin || copy.recordedDigest !== catalog.sha256) return "different";
 	if (!copy.observedDigest) return "unverified";
 	if (copy.observedDigest !== copy.recordedDigest || copy.state === "damaged") return "changed";
-	return copy.state === "invalid" ? "unverified" : "verified";
+	if (copy.state === "invalid") return "unverified";
+	if (catalog.version && copy.version && copy.version !== catalog.version) return "unverified";
+	return "verified";
 }
 
 function catalogCopyNote(match: CatalogCopyMatch, copy: CopyLineageEvidence): string | undefined {
 	if (match === "verified") return undefined;
 	if (match === "changed") return "current bytes differ from catalog";
 	if (match === "unverified") return "current bytes could not be verified";
-	return `different source: ${originWithVersion(copy)}`;
+	return `different source: ${hubOriginLabel(copy.origin as HubOriginShape)}${copy.version ? ` v${copy.version}` : ""}`;
 }
 
 export function verifiedCatalogForCopy<T extends CatalogLineageEvidence>(

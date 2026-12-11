@@ -12,7 +12,6 @@ import type {
 import { fromArgsOrUsage, usageError } from "./usage-error.js";
 
 /** Package selectors open Browse filtered to that installable kind; component selectors open Installed. */
-const HUB_SELECTORS = ["skills", "plugins", "extensions", "agents", "prompts", "playbooks"] as const;
 const HUB_SELECTOR_MAP = new Map<string, { selector: HubCategory; mode: "browse" | "installed" }>([
 	["skills", { selector: "skill", mode: "browse" }],
 	["plugins", { selector: "plugin", mode: "browse" }],
@@ -217,7 +216,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			interop: "Inspect local coding agents and adopt safe resources",
 		},
 		args: {
-			positionals: [{ name: "selector", required: false, values: [...HUB_SELECTORS] }],
+			positionals: [{ name: "selector", required: false, values: [...HUB_SELECTOR_MAP.keys()] }],
 			subcommands: {
 				inspect: {
 					positionals: [{ name: "ref", required: true }],
