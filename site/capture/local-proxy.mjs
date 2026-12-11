@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// Local loopback reverse proxy for site captures using real local AI through
+// smoke-home.sh. Never touches ~/.config/pancode directly and never exposes
+// upstream host names, private IPs, gateway model prefixes, or credentials to
+// the sandboxed capture profile.
+
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import { join, resolve } from "node:path";
+
+export const DEFAULT_SMOKE_HOME_SCRIPT = "/home/akougkas/pancode/.mine/lead/bin/smoke-home.sh";
+
+export const LOCAL_MODELS = {
+	"qwen4-35b": {
+		real: "mini/qwen4-35b-a3b",
+		label: "Qwen 4 35B",
+		contextWindow: 262144,
+	},
+	"qwen3.8-27b": {
+		real: "dynamo/thinkingcap-qwen3.8-27b",
+		label: "Qwen 3.8 27B",
+		contextWindow: 262144,
+	},
+	"gemma-4-26b": {
+		real: "zbook-lemonade/Gemma-4-26B-A4B-it-MTP-GGUF",
+		label: "Gemma 4 26B",
+		contextWindow: 131072,
+	},
+};
+
+function readSmokeHomeConfig(smokeDir, smokeScript) {
+	mkdirSync(smokeDir, { recursive: true });
+	if (!existsSync(join(smokeDir, "config/settings.yaml")) || !existsSync(join(smokeDir, "config/credentials.yaml"))) {
+		execFileSync(smokeScript, [smokeDir], { stdio: ["ignore", "ignore", "pipe"] });
+	}
+	const parsed = JSON.parse(
+		execFileSync(
+			"python3",
+			[
+				"-c",
+				[
+					"import json, sys, yaml",
+					"cfg = yaml.safe_load(open(sys.argv[1]))",
+					"creds = yaml.safe_load(open(sys.argv[2]))",
+					"conn = cfg['connections'][0]",
+					"entry = creds['entries'].get(conn['auth']['apiKeyRef'], {})",
+					"key = entry.get('key', '') if isinstance(entry, dict) else str(entry)",
+					"print(json.dumps({'url': conn['url'].rstrip('/'), 'key': key, 'defaultModel': conn.get('defaultModel', '')}))",
+				].join("\n"),
+				join(smokeDir, "config/settings.yaml"),
+				join(smokeDir, "config/credentials.yaml"),
+			],
+			{ encoding: "utf8" },
+		),
+	);
+	if (!parsed.url || !parsed.key) {
+		throw new Error(`smoke-home at ${smokeDir} did not populate a LiteLLM url and credential.`);
+	}
+	return parsed;
+}
+
+function rewriteRealToAlias(text, realToAlias) {
+	let out = text;
+	for (const [real, alias] of realToAlias) {
+		if (out.includes(real)) out = out.replaceAll(real, alias);
+	}
+	return out;
+}
+
+export async function startLocalAiProxy({
+	scratch,
+	smokeScript = process.env.PANCODE_SMOKE_HOME ?? DEFAULT_SMOKE_HOME_SCRIPT,
+} = {}) {
+	const smokeDir = resolve(scratch, "_smoke-home");
+	const upstream = readSmokeHomeConfig(smokeDir, smokeScript);
+	const upstreamUrl = new URL(upstream.url);
+	const client = upstreamUrl.protocol === "https:" ? https : http;
+
+	const aliasToReal = new Map(Object.entries(LOCAL_MODELS).map(([alias, info]) => [alias, info.real]));
+	const realToAlias = [...aliasToReal.entries()].map(([alias, real]) => [real, alias]);
+
+	const server = http.createServer((req, res) => {
+		const path = req.url ?? "/";
+		if (req.method === "GET" && (path === "/v1/models" || path === "/models")) {
+			const body = JSON.stringify({
+				object: "list",
+				data: Object.entries(LOCAL_MODELS).map(([id, info]) => ({
+					id,
+					object: "model",
+					owned_by: "local",
+					context_window: info.contextWindow,
+				})),
+			});
+			res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+			res.end(body);
+			return;
+		}
+		if (req.method === "GET" && (path === "/health" || path === "/health/liveliness" || path === "/v1/health")) {
+			const body = JSON.stringify({ status: "ok" });
+			res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+			res.end(body);
+			return;
+		}
+
+		const chunks = [];
+		req.on("data", (chunk) => chunks.push(chunk));
+		req.on("end", () => {
+			let body = Buffer.concat(chunks);
+			if (body.length > 0) {
+				try {
+					const parsed = JSON.parse(body.toString("utf8"));
+					if (parsed && typeof parsed === "object" && typeof parsed.model === "string") {
+						const mapped = aliasToReal.get(parsed.model);
+						if (mapped) {
+							parsed.model = mapped;
+							body = Buffer.from(JSON.stringify(parsed), "utf8");
+						}
+					}
+				} catch {
+					// Pass non-JSON bodies through unchanged.
+				}
+			}
+
+			const headers = {
+				authorization: `Bearer ${upstream.key}`,
+			};
+			if (req.headers["content-type"]) headers["content-type"] = req.headers["content-type"];
+			if (req.headers.accept) headers.accept = req.headers.accept;
+			if (body.length > 0) headers["content-length"] = String(body.length);
+
+			const targetPath = `${upstreamUrl.pathname.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
+			const proxyReq = client.request(
+				{
+					hostname: upstreamUrl.hostname,
+					port: upstreamUrl.port || (upstreamUrl.protocol === "https:" ? 443 : 80),
+					path: targetPath,
+					method: req.method,
+					headers,
+					timeout: 180_000,
+				},
+				(proxyRes) => {
+					const contentType = String(proxyRes.headers["content-type"] ?? "");
+					const isStream = contentType.includes("text/event-stream");
+					const resHeaders = {};
+					for (const [k, v] of Object.entries(proxyRes.headers)) {
+						if (v === undefined) continue;
+						const lower = k.toLowerCase();
+						if (lower === "content-length" || lower === "transfer-encoding" || lower === "connection") continue;
+						resHeaders[k] = v;
+					}
+					if (isStream) {
+						res.writeHead(proxyRes.statusCode ?? 200, resHeaders);
+						let carry = "";
+						proxyRes.setEncoding("utf8");
+						proxyRes.on("data", (chunk) => {
+							const text = carry + chunk;
+							const idx = text.lastIndexOf("\n");
+							if (idx < 0) {
+								carry = text;
+								return;
+							}
+							carry = text.slice(idx + 1);
+							res.write(rewriteRealToAlias(text.slice(0, idx + 1), realToAlias));
+						});
+						proxyRes.on("end", () => {
+							if (carry) res.write(rewriteRealToAlias(carry, realToAlias));
+							res.end();
+						});
+					} else {
+						const resChunks = [];
+						proxyRes.on("data", (chunk) => resChunks.push(chunk));
+						proxyRes.on("end", () => {
+							const raw = Buffer.concat(resChunks).toString("utf8");
+							const clean = rewriteRealToAlias(raw, realToAlias);
+							const buf = Buffer.from(clean, "utf8");
+							resHeaders["content-length"] = String(buf.length);
+							res.writeHead(proxyRes.statusCode ?? 200, resHeaders);
+							res.end(buf);
+						});
+					}
+				},
+			);
+			proxyReq.on("error", (err) => {
+				if (!res.headersSent) {
+					const bodyText = JSON.stringify({ error: { message: `local capture proxy error: ${err.message}` } });
+					res.writeHead(502, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(bodyText) });
+					res.end(bodyText);
+				} else {
+					res.end();
+				}
+			});
+			if (body.length > 0) proxyReq.write(body);
+			proxyReq.end();
+		});
+	});
+
+	await new Promise((resolveListen, rejectListen) => {
+		server.once("error", rejectListen);
+		server.listen(0, "127.0.0.1", resolveListen);
+	});
+	const address = server.address();
+	const port = typeof address === "object" && address ? address.port : 0;
+	const url = `http://127.0.0.1:${port}`;
+	const secrets = [
+		upstream.key,
+		upstreamUrl.hostname,
+		upstream.url,
+		...Object.values(LOCAL_MODELS).map((m) => m.real),
+	].filter(Boolean);
+
+	return {
+		port,
+		url,
+		secrets,
+		close: () => new Promise((done) => server.close(() => done())),
+	};
+}

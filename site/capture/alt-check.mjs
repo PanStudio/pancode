@@ -45,7 +45,11 @@ export function altCheck({ scratch, ids, entries } = {}) {
 		for (const id of Object.keys(scenario.shots ?? {})) madeBy.set(id, scenario.id);
 	}
 	const registry = entries ?? JSON.parse(readFileSync(join(site, "content/captures.json"), "utf8")).captures;
-	const wanted = ids ?? Object.keys(registry).filter((id) => registry[id].interface === "Terminal" && madeBy.has(id));
+	const wanted =
+		ids ??
+		Object.keys(registry).filter(
+			(id) => (registry[id].interface === "Terminal" || registry[id].interface === "PanTerm") && madeBy.has(id),
+		);
 	const take = (scenarioId, file) => scratch && join(scratch, scenarioId, "out", file);
 	const misses = [];
 	const reads = [];

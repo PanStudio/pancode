@@ -57,7 +57,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { altCheck, printAltCheck } from "./alt-check.mjs";
 import { compactEvents } from "./compact.mjs";
-import { copilotLogin } from "./copilot-login.mjs";
+import { LOCAL_MODELS, startLocalAiProxy } from "./local-proxy.mjs";
+import { PantermSession, resolvePantermBinary, resolveX11LibDir } from "./panterm.mjs";
 import { plain, privacyHits, scanChunks } from "./privacy.mjs";
 import { quoteCheck } from "./quote-check.mjs";
 import { renderStills } from "./stills.mjs";
@@ -69,13 +70,15 @@ const { values } = parseArgs({
 	options: {
 		scratch: { type: "string" },
 		only: { type: "string" },
+		all: { type: "boolean", default: false },
 		pancode: { type: "string" },
+		panterm: { type: "string" },
 		release: { type: "string" },
 		package: { type: "string" },
-		components: { type: "string" },
 		// Where the build under capture came from, when it is not a release (published in each source line).
 		"build-note": { type: "string" },
 		publish: { type: "boolean", default: false },
+		"sync-repo-manifest": { type: "boolean", default: false },
 		// Render and publish the take an earlier run left in <scratch>/<id> instead of recording again.
 		rerender: { type: "boolean", default: false },
 		shots: { type: "string" },
@@ -85,25 +88,28 @@ const { values } = parseArgs({
 });
 const spec = JSON.parse(readFileSync(join(here, "scenarios.json"), "utf8"));
 if (values.list) {
-	for (const scenario of spec.scenarios)
-		console.log(`${scenario.id}${scenario.live ? " (live)" : ""}: ${scenario.summary}`);
+	for (const scenario of spec.scenarios) {
+		const mode = scenario.panterm ? "panterm" : scenario.gui ? "gui" : scenario.animation ? "anim" : "cast";
+		console.log(`${scenario.id} [${mode}${scenario.live ? ",live" : ""}]: ${scenario.summary}`);
+	}
 	process.exit(0);
 }
 if (!values.scratch) throw new Error("--scratch <dir> is required; recordings are made outside the repository.");
 const scratch = resolve(values.scratch);
+mkdirSync(scratch, { recursive: true });
 const only = values.only ? new Set(values.only.split(",")) : null;
-// Animation scenarios are takes finished by animation.mjs. One with steps is recorded
-// here when --only names it; its raw.cast is the take, and nothing else is rendered.
-const scenarios = spec.scenarios.filter((scenario) =>
-	scenario.animation ? Boolean(scenario.steps && only?.has(scenario.id)) : !only || only.has(scenario.id),
-);
+const scenarios = spec.scenarios.filter((scenario) => {
+	if (only) return only.has(scenario.id);
+	if (values.all) return true;
+	return !scenario.animation;
+});
 if (only && scenarios.length !== only.size) throw new Error(`Unknown scenario in --only: ${values.only}`);
 
 const startedAt = Date.now();
 if (values.release && values.pancode) throw new Error("--release installs its own build; drop --pancode.");
 if (values.package && !values.release) throw new Error("--package needs --release <version>.");
-if (values.publish && !values.release && !values.shots)
-	throw new Error("--publish needs --shots id,id: the captures to replace (--release publishes all).");
+if (values.publish && !values.release && !values.all && !values.shots)
+	throw new Error("--publish needs --shots id,id or --all (--release publishes all).");
 if (values.shots && (values.release || !values.publish))
 	throw new Error("--shots goes with --publish, without --release.");
 const shots = values.shots ? new Set(values.shots.split(",")) : null;
@@ -120,29 +126,29 @@ if (shots) {
 const installMs = values.release ? installRelease(values.release, values.package) : 0;
 
 // The build under capture, bound read-only at /opt/pancode inside the sandbox.
-const pancode = resolvePancode(values.release ? releasePrefix(values.release) : resolve(values.pancode ?? repo));
+const pancode = resolvePancode(values.release ? releasePrefix(values.release) : values.pancode);
 const pancodeVersion = JSON.parse(readFileSync(join(pancode.root, pancode.packageDir, "package.json"), "utf8")).version;
 if (values.release && pancodeVersion !== values.release)
 	throw new Error(`${values.package ?? "the npm package"} is ${pancodeVersion}, not ${values.release}.`);
 // A version literal after the product's name (x.y.z or x.y.z-pre.n) in alt,
 // caption and provenance text names the build recorded; other versions stay.
 const versionLiteral =
-	/(?<=(?:PanCode|PanCode|pancode|pancode@)\s?v?)\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?(?![\w-]|\.\d)/g;
-const versioned = (text) => (values.release && text ? text.replace(versionLiteral, pancodeVersion) : text);
+	/(?<=(?:PanCode|pancode|pancode@)\s?v?)\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?(?![\w-]|\.\d)/g;
+const versioned = (text) => (text ? text.replace(versionLiteral, pancodeVersion) : text);
 const installed =
-	pancode.packageDir === "."
-		? "built from the repository,"
-		: pancode.packageDir.startsWith("lib/")
-			? "installed with npm install -g,"
-			: "installed with npm into a local prefix,";
-// An npm install runs through its own bin link, so doctor sees one pancode on PATH;
-// a repository build has no bin link and runs through a home shim.
+	pancode.kind === "installed"
+		? "installed on PATH,"
+		: pancode.packageDir === "."
+			? "built from the repository,"
+			: pancode.packageDir.startsWith("lib/")
+				? "installed with npm install -g,"
+				: "installed with npm into a local prefix,";
 const pancodeBin = {
 	"lib/node_modules/@panstudio/pancode": "/opt/pancode/bin",
 	"node_modules/@panstudio/pancode": "/opt/pancode/node_modules/.bin",
 }[pancode.packageDir];
-const nodePrefix = dirname(dirname(process.execPath));
-const node = `/opt/node/${relative(nodePrefix, process.execPath)}`;
+const nodePrefix = pancode.nodeBin ? null : dirname(dirname(process.execPath));
+const node = pancode.nodeBin ?? `/opt/node/${relative(nodePrefix, process.execPath)}`;
 const uid = userInfo().uid;
 const gid = userInfo().gid;
 
@@ -171,10 +177,52 @@ function installRelease(version, tarball) {
 	return Date.now() - begin;
 }
 
+function resolveInstalledFromPath() {
+	const found = spawnSync("sh", ["-c", "command -v pancode"], { encoding: "utf8" }).stdout.trim();
+	if (!found || !existsSync(found)) return null;
+	const text = readFileSync(found, "utf8");
+	const match = text.match(/['"]([^'"]+\/versions\/[^/'"]+)\/bin\/node['"]/);
+	if (match && existsSync(match[1])) {
+		const root = match[1];
+		for (const packageDir of ["lib/node_modules/pancode", "lib/node_modules/@panstudio/pancode", "."]) {
+			if (existsSync(join(root, packageDir, "dist/cli/index.js"))) {
+				return {
+					kind: "installed",
+					root,
+					packageDir,
+					nodeBin: "/opt/pancode/bin/node",
+				};
+			}
+		}
+	}
+	return null;
+}
+
 function resolvePancode(path) {
-	for (const packageDir of [".", "lib/node_modules/@panstudio/pancode", "node_modules/@panstudio/pancode"])
-		if (existsSync(join(path, packageDir, "dist/cli/index.js"))) return { root: path, packageDir };
-	throw new Error(`${path} has no dist/cli/index.js: build it or install @panstudio/pancode under it.`);
+	if (!path || path === "installed") {
+		const onPath = resolveInstalledFromPath();
+		if (onPath) return onPath;
+		if (path === "installed") throw new Error("No installed pancode binary found on PATH.");
+		path = repo;
+	}
+	const resolved = resolve(path);
+	for (const packageDir of [
+		".",
+		"lib/node_modules/pancode",
+		"lib/node_modules/@panstudio/pancode",
+		"node_modules/@panstudio/pancode",
+	]) {
+		if (existsSync(join(resolved, packageDir, "dist/cli/index.js"))) {
+			const hasBundledNode = existsSync(join(resolved, "bin/node"));
+			return {
+				kind: hasBundledNode ? "installed" : "checkout",
+				root: resolved,
+				packageDir,
+				nodeBin: hasBundledNode ? "/opt/pancode/bin/node" : null,
+			};
+		}
+	}
+	throw new Error(`${resolved} has no dist/cli/index.js: build it or install @panstudio/pancode under it.`);
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -182,30 +230,15 @@ const run = (command, args, options = {}) => execFileSync(command, args, { encod
 // A fixture's own setup line is shell by design; keeping it out of run() leaves every other call argv only.
 const runShell = (script, options = {}) => execFileSync("sh", ["-c", script], { encoding: "utf8", ...options });
 
-const onCopilot = (scenario) => scenario.profile === "configured" || Boolean(scenario.login);
-const copilot = scenarios.some(onCopilot) ? copilotLogin() : null;
-const components = copilot ? resolveComponents(values.components) : null;
-
-function resolveComponents(path) {
-	if (!path)
-		throw new Error(
-			"--components <dir> is required: the components directory of a scratch home after pancode programs install copilot-sdk.",
-		);
-	const dir = resolve(path);
-	if (!existsSync(join(dir, "copilot-sdk")))
-		throw new Error(`${dir} has no copilot-sdk; run pancode programs install copilot-sdk in a scratch home first.`);
-	return dir;
-}
+const needsLocalAi = (scenario) =>
+	scenario.profile === "configured" || Boolean(scenario.live) || Boolean(scenario.localProxy);
+const localProxy = scenarios.some(needsLocalAi) ? await startLocalAiProxy({ scratch }) : null;
+const needsPanterm = scenarios.some((scenario) => Boolean(scenario.panterm));
+const pantermBin = needsPanterm ? resolvePantermBinary(scratch, values.panterm) : null;
+const x11LibDir = needsPanterm ? resolveX11LibDir(scratch) : null;
 
 // Operator values that must never appear in anything published.
-const secrets = [
-	...(copilot?.tokens ?? []),
-	...(copilot?.names ?? []),
-	userInfo().username,
-	homedir(),
-	hostname(),
-	scratch,
-];
+const secrets = [...(localProxy?.secrets ?? []), userInfo().username, homedir(), hostname(), scratch];
 
 function prepareHome(dir, scenario) {
 	const home = join(dir, "home/researcher");
@@ -220,9 +253,11 @@ function prepareHome(dir, scenario) {
 	])
 		mkdirSync(join(home, sub), { recursive: true });
 	if (!pancodeBin)
-		writeFileSync(join(home, ".local/bin/pancode"), `#!/bin/sh\nexec ${node} /opt/pancode/dist/cli/index.js "$@"\n`, {
-			mode: 0o755,
-		});
+		writeFileSync(
+			join(home, ".local/bin/pancode"),
+			`#!/bin/sh\nexec ${node} /opt/pancode/${pancode.packageDir}/dist/cli/index.js "$@"\n`,
+			{ mode: 0o755 },
+		);
 	writeFileSync(
 		join(home, ".bashrc"),
 		["PS1='\\[\\e[2m\\]\\w\\[\\e[0m\\] \\$ '", "HISTFILE=/dev/null", "alias ls='ls --color=auto'", ""].join("\n"),
@@ -232,53 +267,84 @@ function prepareHome(dir, scenario) {
 		`root:x:0:0:root:/root:/bin/sh\nresearcher:x:${uid}:${gid}:Researcher:/home/researcher:/bin/bash\n`,
 	);
 	writeFileSync(join(dir, "group"), `root:x:0:\nresearcher:x:${gid}:\n`);
-	// npm 12's "new major version" notice reached the 0.8.0 takes through the sandboxed bash despite
-	// NPM_CONFIG_UPDATE_NOTIFIER; a home .npmrc without a token is not masked, so npm reads this one.
 	writeFileSync(join(home, ".npmrc"), "update-notifier=false\nfund=false\n");
 	if (scenario.repo) seedRepo(join(home, "projects", scenario.repo), scenario.fixture ?? scenario.repo, scenario);
+	for (const extra of scenario.extraRepos ?? []) {
+		seedRepo(join(home, "projects", extra.repo), extra.fixture ?? extra.repo, extra);
+	}
 	// After the repository, so a file such as an untracked .env can sit inside it.
 	for (const [path, text] of Object.entries(scenario.homeFiles ?? {})) {
 		mkdirSync(dirname(join(home, path)), { recursive: true });
 		writeFileSync(join(home, path), text, { mode: 0o600 });
 	}
-	// A scenario with no profile starts unconfigured; its settings (the fullscreen interface mode) still apply.
-	if (onCopilot(scenario)) writeCopilotHome(home, scenario);
+	if (scenario.profile === "configured") writeLocalAiHome(home, scenario);
 	else if (scenario.settings)
 		writeFileSync(join(home, ".config/pancode/settings.yaml"), ["version: 2", ...scenario.settings, ""].join("\n"));
 	return home;
 }
 
-// The Copilot login alone (mode 0600) in the scratch home's ~/.copilot. A
-// configured scenario adds the one copilot connection as chat and fleet default; a
-// `login` scenario starts from the login alone, so first launch or guided setup
-// finds it. Settings stay as the scenario lists them.
-// A configured scenario's own `copilot.model` and `copilot.source` override the shared spec, so captures can show a
-// model mix; a login take configures nothing, so it keeps the shared model and source.
-function copilotOf(scenario) {
-	const { model, source } = scenario.profile === "configured" ? (scenario.copilot ?? {}) : {};
-	return { ...spec.copilot, ...(model ? { model } : {}), ...(source ? { source } : {}) };
+function modelOf(scenario) {
+	const model = scenario.model ?? spec.local?.model ?? "qwen4-35b";
+	const info = LOCAL_MODELS[model];
+	return {
+		connection: "local",
+		runtime: "litellm",
+		model,
+		source: scenario.modelSource ?? `${info?.label ?? model} on local AI (connection local, runtime litellm)`,
+	};
 }
 
-function writeCopilotHome(home, scenario) {
-	mkdirSync(join(home, ".copilot"), { recursive: true });
-	writeFileSync(join(home, ".copilot/config.json"), `${JSON.stringify(copilot.login, null, 2)}\n`, { mode: 0o600 });
-	const { connection, runtime, model } = copilotOf(scenario);
+function writeLocalAiHome(home, scenario) {
+	const { connection, runtime, model } = modelOf(scenario);
+	const coderModel = scenario.coderModel ?? "qwen3.8-27b";
+	const memoryModel = scenario.memoryModel ?? "gemma-4-26b";
+	const proxyUrl = localProxy ? localProxy.url : "http://127.0.0.1:4000";
+	const routeLines = [
+		"routes:",
+		`  main: ${connection}/${model}`,
+		`  agents: ${connection}/${model}`,
+		`  coder: ${connection}/${coderModel}`,
+		`  reviewer: ${connection}/${coderModel}`,
+		`  memory: ${connection}/${memoryModel}`,
+		`  title: ${connection}/${memoryModel}`,
+		`  triage: ${connection}/${memoryModel}`,
+		`  judge: off`,
+	];
+	const routeSetsLines = scenario.routeSets
+		? [
+				"routeSets:",
+				...Object.entries(scenario.routeSets).flatMap(([name, entries]) => [
+					`  ${name}:`,
+					...Object.entries(entries).map(([role, target]) => `    ${role}: ${target}`),
+				]),
+			]
+		: [];
 	writeFileSync(
 		join(home, ".config/pancode/settings.yaml"),
 		[
 			"version: 2",
-			// Captures never depend on pancode.dev: the remote hub index stays off, as in the test homes.
 			'integrations: { hub: { index: "" } }',
-			...(scenario.profile === "configured"
-				? [
-						`connections: [ { id: ${connection}, runtime: ${runtime}, defaultModel: ${model} } ]`,
-						`chat: { connection: ${connection}, model: ${model} }`,
-						`fleet: { default: { connection: ${connection}, model: ${model} } }`,
-					]
-				: []),
+			"connections:",
+			`  - { id: ${connection}, runtime: ${runtime}, url: ${proxyUrl}, defaultModel: ${model}, auth: { apiKeyRef: connection:${connection} } }`,
+			...routeLines,
+			...routeSetsLines,
 			...(scenario.settings ?? []),
 			"",
 		].join("\n"),
+		{ mode: 0o600 },
+	);
+	writeFileSync(
+		join(home, ".config/pancode/credentials.yaml"),
+		[
+			"version: 2",
+			"entries:",
+			`  connection:${connection}:`,
+			"    type: api_key",
+			"    key: local-proxy-token",
+			'    updatedAt: "2026-12-10T00:00:00.000Z"',
+			"",
+		].join("\n"),
+		{ mode: 0o600 },
 	);
 }
 
@@ -344,13 +410,21 @@ function gitEnv() {
 
 // The sandboxed shell the recording runs: a fresh home bound at
 // /home/researcher, host name `lab`, a private /tmp, and only the environment below.
-function sandboxScript(dir, scenario) {
+function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
+	const pathEntries = [
+		...(pancodeBin ? [pancodeBin] : []),
+		"/home/researcher/.local/bin",
+		...(nodePrefix ? ["/opt/node/bin"] : ["/opt/pancode/bin"]),
+		"/usr/local/bin",
+		"/usr/bin",
+		"/bin",
+	];
 	const env = {
 		HOME: "/home/researcher",
 		USER: "researcher",
 		LOGNAME: "researcher",
 		SHELL: "/bin/bash",
-		PATH: `${pancodeBin ? `${pancodeBin}:` : ""}/home/researcher/.local/bin:/opt/node/bin:/usr/local/bin:/usr/bin:/bin`,
+		PATH: pathEntries.join(":"),
 		TERM: "xterm-256color",
 		COLORTERM: "truecolor",
 		COLORFGBG: "15;0",
@@ -361,6 +435,7 @@ function sandboxScript(dir, scenario) {
 		PANCODE_STATE_DIR: "/home/researcher/.local/state/pancode",
 		PANCODE_CACHE_DIR: "/home/researcher/.cache/pancode",
 		PANCODE_INTEROP_HOME: "none",
+		PANCODE_AUTO_UPDATE: "0",
 		NPM_CONFIG_UPDATE_NOTIFIER: "false",
 		NPM_CONFIG_FUND: "false",
 		GIT_CONFIG_NOSYSTEM: "1",
@@ -368,6 +443,13 @@ function sandboxScript(dir, scenario) {
 		GIT_AUTHOR_EMAIL: "researcher@example.org",
 		GIT_COMMITTER_NAME: "Researcher",
 		GIT_COMMITTER_EMAIL: "researcher@example.org",
+		...(pantermCfgDir
+			? {
+					TERM_PROGRAM: "PanTerm",
+					PANCODE_LAUNCHER_WINDOW: "1",
+					PANTERM_CONTROL: "/tmp/panterm-cfg/control.sock",
+				}
+			: {}),
 		...(scenario.env ?? {}),
 	};
 	const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
@@ -389,15 +471,13 @@ function sandboxScript(dir, scenario) {
 		"/etc/group",
 		"--tmpfs",
 		"/tmp",
+		...(pantermCfgDir ? ["--bind", pantermCfgDir, "/tmp/panterm-cfg"] : []),
 		"--tmpfs",
 		"/opt",
-		"--ro-bind",
-		nodePrefix,
-		"/opt/node",
+		...(nodePrefix ? ["--ro-bind", nodePrefix, "/opt/node"] : []),
 		"--ro-bind",
 		pancode.root,
 		"/opt/pancode",
-		...(onCopilot(scenario) ? ["--ro-bind", components, "/home/researcher/.local/share/pancode/components"] : []),
 		...(scenario.privateNet ? ["--unshare-net", "--unshare-pid"] : []),
 		...[...(scenario.peers ?? []), ...(scenario.hostTools ?? [])].flatMap((name) => [
 			"--ro-bind",
@@ -411,16 +491,17 @@ function sandboxScript(dir, scenario) {
 		"--die-with-parent",
 		"--clearenv",
 		...Object.entries(env).flatMap(([key, value]) => ["--setenv", key, value]),
+		...(pantermCfgDir ? ["--setenv", "PANTERM_TAB", "$PT_TAB", "--setenv", "PANTERM_PANE", "$PT_PANE"] : []),
 		"--chdir",
 		scenario.repo ? `/home/researcher/projects/${scenario.repo}` : "/home/researcher",
-		"/bin/bash",
-		"--noprofile",
-		"--rcfile",
-		"/home/researcher/.bashrc",
-		"-i",
+		...(pantermCfgDir && !scenario.pantermShell
+			? ["/home/researcher/.local/bin/pancode", ...(scenario.pancodeArgs ?? [])]
+			: ["/bin/bash", "--noprofile", "--rcfile", "/home/researcher/.bashrc", "-i"]),
 	];
 	const script = join(dir, "sandbox.sh");
-	writeFileSync(script, `#!/bin/sh\nexec ${args.map(quote).join(" ")}\n`, { mode: 0o700 });
+	const quoted = args.map((arg) => (arg === "$PT_TAB" || arg === "$PT_PANE" ? `"${arg}"` : quote(arg)));
+	const prefix = pantermCfgDir ? `PT_TAB="$` + `{PANTERM_TAB:-1}"\nPT_PANE="$` + `{PANTERM_PANE:-1}"\n` : "";
+	writeFileSync(script, `#!/bin/sh\n${prefix}exec ${quoted.join(" ")}\n`, { mode: 0o700 });
 	return script;
 }
 
@@ -645,6 +726,7 @@ async function record(scenario, timing) {
 		if (values.rerender) return reuseTake(scenario, dir, outDir, timing);
 		prepareHome(dir, scenario);
 		mkdirSync(outDir, { recursive: true });
+		if (scenario.panterm) return await recordPanterm(scenario, dir, outDir, timing);
 		const session = new Session(dir, scenario);
 		console.log(`${scenario.id}: recording`);
 		session.start(sandboxScript(dir, scenario));
@@ -689,6 +771,35 @@ async function record(scenario, timing) {
 	} finally {
 		timing.recordMs = Date.now() - begin;
 	}
+}
+
+async function recordPanterm(scenario, dir, outDir, timing) {
+	const cfgDir = join(dir, "panterm-cfg");
+	mkdirSync(cfgDir, { recursive: true });
+	const script = sandboxScript(dir, scenario, { pantermCfgDir: cfgDir });
+	const session = new PantermSession({
+		dir,
+		scenario,
+		pantermBin,
+		x11LibDir,
+		sandboxScript: script,
+		outDir,
+	});
+	console.log(`${scenario.id}: recording in PanTerm (Xvfb)`);
+	await session.start();
+	try {
+		for (const step of scenario.steps) {
+			await session.step(step);
+		}
+	} finally {
+		await session.finish();
+	}
+	const text = transcript(session, scenario);
+	writeFileSync(join(outDir, `${scenario.id}.txt`), text);
+	const rawStream = existsSync(session.tapLog) ? readFileSync(session.tapLog, "utf8") : "";
+	const hits = [...privacyHits(text, secrets), ...privacyHits(plain(rawStream), secrets)];
+	if (hits.length) throw new Error(`${scenario.id}: privacy scan failed: ${[...new Set(hits)].join("; ")}`);
+	return { scenario, outDir, pantermShots: session.shots, timing };
 }
 
 // The take a finished terminal recording left behind, checked again for private values.
@@ -793,6 +904,7 @@ async function browse(session, scenario, outDir, timing) {
 }
 
 async function render(take) {
+	if (take.pantermShots) return renderPanterm(take);
 	if (take.shots) return renderGui(take);
 	const { scenario, outDir, session, cast } = take;
 	const stills = cast.markers
@@ -817,9 +929,9 @@ async function render(take) {
 					.map(([key, value]) => `${key}=${value}`)
 					.join(", ")}.`
 			: ""
-	}${scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""}${scenario.live ? ` Chat: ${copilotOf(scenario).source}${scenario.login ? `, ${scenario.loginSource}` : ""}.` : " No model."}${
+	}${scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""}${scenario.live ? ` Chat: ${modelOf(scenario).source}.` : " No model."}${
 		scenario.privateNet ? " The sandbox has its own network namespace with only a loopback interface." : ""
-	}${scenario.peers ? ` Peer agent CLIs (${scenario.peers.join(", ")}) bound read-only${onCopilot(scenario) ? "; the only credential in the home is the Copilot login" : ", with no credentials"}.` : ""}${
+	}${scenario.peers ? ` Peer agent CLIs (${scenario.peers.join(", ")}) bound read-only, with no credentials.` : ""}${
 		scenario.hostTools ? ` Host tools (${scenario.hostTools.join(", ")}) bound read-only.` : ""
 	}${scenario.sourceNote ? ` ${scenario.sourceNote}` : ""}`;
 	const entries = {};
@@ -862,6 +974,39 @@ async function render(take) {
 	return entries;
 }
 
+function renderPanterm({ scenario, outDir, pantermShots }) {
+	const entries = {};
+	for (const shot of pantermShots) {
+		const meta = scenario.shots?.[shot.id];
+		if (!meta) throw new Error(`${scenario.id}: PanTerm shot ${shot.id} has no caption in scenarios.json`);
+		const win = shot.window ?? { width: 1360, height: 840, scale: 1.5 };
+		const source = `PanCode ${pancodeVersion}${values["build-note"] ? ` (${values["build-note"]})` : ""} ${installed} captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario ${scenario.id}) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window ${win.width}x${win.height} at ${win.scale ?? 1.5}x scale, dark theme and reduced motion.${
+			scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""
+		}${scenario.live ? ` Chat: ${modelOf(scenario).source}.` : " No model."}${
+			scenario.peers ? ` Peer agent CLIs (${scenario.peers.join(", ")}) bound read-only, with no credentials.` : ""
+		}${scenario.sourceNote ? ` ${scenario.sourceNote}` : ""}`;
+		const image = meta.image ?? `assets/guides/${shot.id}.webp`;
+		entries[shot.id] = {
+			image,
+			original: image.replace(/\.webp$/, ".png"),
+			...pngSize(shot.path),
+			label: meta.label,
+			alt: versioned(meta.alt),
+			caption: versioned(meta.caption),
+			interface: "PanTerm",
+			version: pancodeVersion,
+			capturedAt: today,
+			source: `${source} Window capture at the "${shot.id}" step.`,
+		};
+	}
+	const registryHits = privacyHits(JSON.stringify(entries), secrets);
+	if (registryHits.length)
+		throw new Error(`${scenario.id}: privacy scan failed on the registry entry: ${registryHits.join("; ")}`);
+	writeFileSync(join(outDir, "captures.json"), `${JSON.stringify(entries, null, "\t")}\n`);
+	console.log(`${scenario.id}: PanTerm stills ${pantermShots.map((shot) => shot.id).join(", ")}`);
+	return entries;
+}
+
 function renderGui({ scenario, outDir, shots }) {
 	const entries = {};
 	for (const shot of shots) {
@@ -870,7 +1015,7 @@ function renderGui({ scenario, outDir, shots }) {
 		const vp = shot.viewport ?? scenario.viewport ?? { width: 1440, height: 960 };
 		const source = `PanCode ${pancodeVersion}${values["build-note"] ? ` (${values["build-note"]})` : ""} ${installed} recorded by site/capture/run.mjs (scenario ${scenario.id}): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at ${vp.width}x${vp.height}, device scale 2, dark theme and reduced motion.${
 			scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""
-		}${scenario.live ? ` Chat: ${copilotOf(scenario).source}${scenario.login ? `, ${scenario.loginSource}` : ""}.` : " No model."}${
+		}${scenario.live ? ` Chat: ${modelOf(scenario).source}.` : " No model."}${
 			scenario.sourceNote ? ` ${scenario.sourceNote}` : ""
 		}`;
 		run("python3", [
@@ -904,66 +1049,67 @@ function renderGui({ scenario, outDir, shots }) {
 const today = new Date().toISOString().slice(0, 10);
 const recorded = [];
 const timings = [];
-for (const scenario of scenarios) {
-	const timing = {};
-	recorded.push(await record(scenario, timing));
-}
-const rendered = {};
-const scopes = [];
-for (const take of recorded) {
-	if (take.scenario.animation) {
-		console.log(
-			`${take.scenario.id}: take ${join(take.outDir, "..", "raw.cast")}; finish it with animation.mjs --id ${take.scenario.id} --raw <that file>`,
-		);
-		continue;
+try {
+	for (const scenario of scenarios) {
+		const timing = {};
+		recorded.push(await record(scenario, timing));
 	}
-	const begin = Date.now();
-	const entries = await render(take);
-	const scoped = Object.fromEntries(Object.entries(entries).filter(([id]) => !shots || shots.has(id)));
-	Object.assign(rendered, values.publish ? scoped : entries);
-	scopes.push([take, scoped]);
-	take.timing.renderMs = Date.now() - begin;
-	timings.push({ id: take.scenario.id, live: Boolean(take.scenario.live), ...take.timing });
-}
-// Checked before anything is published: a figure the take does not show stops the run.
-const alts = altCheck({ scratch, ids: Object.keys(rendered), entries: rendered });
-printAltCheck(alts);
-if (alts.misses.length) {
-	process.exitCode = 1;
-	if (values.publish) console.log("alt-check: nothing published; fix the alt or caption in scenarios.json and rerun.");
-} else if (values.publish) for (const [take, scoped] of scopes) publish(take.scenario, take.outDir, scoped);
+	const rendered = {};
+	const scopes = [];
+	for (const take of recorded) {
+		const begin = Date.now();
+		const entries = await render(take);
+		const scoped = Object.fromEntries(Object.entries(entries).filter(([id]) => !shots || shots.has(id)));
+		Object.assign(rendered, values.publish ? scoped : entries);
+		scopes.push([take, scoped]);
+		take.timing.renderMs = Date.now() - begin;
+		timings.push({ id: take.scenario.id, live: Boolean(take.scenario.live), ...take.timing });
+	}
+	// Checked before anything is published: a figure the take does not show stops the run.
+	const alts = altCheck({ scratch, ids: Object.keys(rendered), entries: rendered });
+	printAltCheck(alts);
+	if (alts.misses.length) {
+		process.exitCode = 1;
+		if (values.publish) console.log("alt-check: nothing published; fix the alt or caption in scenarios.json and rerun.");
+	} else if (values.publish) {
+		for (const [take, scoped] of scopes) publish(take.scenario, take.outDir, scoped);
+		if (values.all) {
+			execFileSync("python3", [join(site, "image-variants.py")], { stdio: "inherit" });
+		}
+	}
 
-const seconds = (ms) => Math.round(ms / 100) / 10;
-const report = {
-	version: pancodeVersion,
-	release: values.release ?? null,
-	installSeconds: seconds(installMs),
-	wallSeconds: seconds(Date.now() - startedAt),
-	captures: timings.map((timing) => ({
-		id: timing.id,
-		live: timing.live,
-		recordSeconds: seconds(timing.recordMs),
-		renderSeconds: seconds(timing.renderMs),
-	})),
-};
-writeFileSync(join(scratch, "timings.json"), `${JSON.stringify(report, null, "\t")}\n`);
-for (const capture of report.captures)
-	console.log(`timing ${capture.id}: record ${capture.recordSeconds}s, render ${capture.renderSeconds}s`);
-console.log(`timing total: wall ${report.wallSeconds}s (install ${report.installSeconds}s)`);
+	const seconds = (ms) => Math.round(ms / 100) / 10;
+	const report = {
+		version: pancodeVersion,
+		release: values.release ?? null,
+		installSeconds: seconds(installMs),
+		wallSeconds: seconds(Date.now() - startedAt),
+		captures: timings.map((timing) => ({
+			id: timing.id,
+			live: timing.live,
+			recordSeconds: seconds(timing.recordMs),
+			renderSeconds: seconds(timing.renderMs),
+		})),
+	};
+	writeFileSync(join(scratch, "timings.json"), `${JSON.stringify(report, null, "\t")}\n`);
+	for (const capture of report.captures)
+		console.log(`timing ${capture.id}: record ${capture.recordSeconds}s, render ${capture.renderSeconds}s`);
+	console.log(`timing total: wall ${report.wallSeconds}s (install ${report.installSeconds}s)`);
 
-if (values.release) {
-	const registry = JSON.parse(readFileSync(join(site, "content/captures.json"), "utf8")).captures;
-	const made = new Set(spec.scenarios.flatMap((scenario) => [scenario.id, ...Object.keys(scenario.shots ?? {})]));
-	const left = Object.entries(registry)
-		.filter(([id, entry]) => entry.interface === "Terminal" && !made.has(id))
-		.map(([id, entry]) => `${id} (${entry.version})`);
-	if (left.length) console.log(`release ${values.release}: no scenario re-records ${left.join(", ")}`);
-	const { checked, misses, notes } = quoteCheck({ scratch: values.publish ? undefined : scratch });
-	for (const line of [...notes, ...misses]) console.log(`quote-check: ${line}`);
-	console.log(`quote-check: ${checked} quoted lines, ${misses.length} not in their recording`);
-	if (misses.length) process.exitCode = 1;
-	if (values.publish)
-		console.log("Next: python3 site/image-variants.py, then read every take (alt-check list above) before committing.");
+	if (values.release || values.all) {
+		const registry = JSON.parse(readFileSync(join(site, "content/captures.json"), "utf8")).captures;
+		const made = new Set(spec.scenarios.flatMap((scenario) => [scenario.id, ...Object.keys(scenario.shots ?? {})]));
+		const left = Object.entries(registry)
+			.filter(([id, entry]) => (entry.interface === "Terminal" || entry.interface === "PanTerm") && !made.has(id))
+			.map(([id, entry]) => `${id} (${entry.version})`);
+		if (left.length) console.log(`coverage: no scenario re-records ${left.join(", ")}`);
+		const { checked, misses, notes } = quoteCheck({ scratch: values.publish ? undefined : scratch });
+		for (const line of [...notes, ...misses]) console.log(`quote-check: ${line}`);
+		console.log(`quote-check: ${checked} quoted lines, ${misses.length} not in their recording`);
+		if (misses.length) process.exitCode = 1;
+	}
+} finally {
+	await localProxy?.close();
 }
 
 function publish(scenario, outDir, entries) {
@@ -972,7 +1118,7 @@ function publish(scenario, outDir, entries) {
 	// Every published take ships its transcript, which quote-check reads for tutorial quotes;
 	// only a take with its own player capture ships the cast.
 	copyFileSync(join(outDir, `${scenario.id}.txt`), join(site, `assets/casts/${scenario.id}.txt`));
-	if (entries[scenario.id])
+	if (entries[scenario.id] && existsSync(join(outDir, `${scenario.id}.cast`)))
 		copyFileSync(join(outDir, `${scenario.id}.cast`), join(site, `assets/casts/${scenario.id}.cast`));
 	const registry = JSON.parse(readFileSync(join(site, "content/captures.json"), "utf8"));
 	for (const [id, entry] of Object.entries(entries)) {
@@ -980,7 +1126,7 @@ function publish(scenario, outDir, entries) {
 		copyFileSync(join(outDir, `${id}.png`), join(site, entry.original));
 		copyFileSync(join(outDir, `${id}.webp`), join(site, entry.image));
 		registry.captures[id] = entry;
-		syncManifest(entry);
+		if (values["sync-repo-manifest"]) syncManifest(entry);
 	}
 	writeFileSync(join(site, "content/captures.json"), `${JSON.stringify(registry, null, "\t")}\n`);
 	console.log(`${scenario.id}: published to site/assets and content/captures.json`);

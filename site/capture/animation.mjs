@@ -31,7 +31,6 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { altCheck, printAltCheck } from "./alt-check.mjs";
 import { compactEvents } from "./compact.mjs";
-import { copilotLogin } from "./copilot-login.mjs";
 import { plain, privacyHits, scanChunks } from "./privacy.mjs";
 import { renderStills } from "./stills.mjs";
 
@@ -57,14 +56,7 @@ const outDir = join(scratch, scenario.id, "out");
 mkdirSync(outDir, { recursive: true });
 const run = (command, args) => execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-const secrets = [
-	...copilotLogin().tokens,
-	...copilotLogin().names,
-	userInfo().username,
-	homedir(),
-	hostname(),
-	scratch,
-];
+const secrets = [userInfo().username, homedir(), hostname(), scratch];
 
 // Idle gaps capped as run.mjs does; the raw clock is kept to place markers.
 const [, ...lines] = readFileSync(resolve(values.raw), "utf8").trimEnd().split("\n");
