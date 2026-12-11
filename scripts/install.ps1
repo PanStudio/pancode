@@ -47,6 +47,7 @@ param(
 	[switch]$NoAutoUpdate,
 	[switch]$AutoUpdate,
 	[switch]$Rollback,
+	[switch]$PantermOnly,
 	[switch]$LeavePrerelease,
 	[switch]$NoPostInstall,
 	[switch]$Gui,
@@ -189,6 +190,258 @@ function Install-Pancode {
 	}
 	$pantermSupported = ($build -eq "win-x64")
 	$pantermDataRoot = Get-PancodeDataDir
+	function Install-PantermArchive([string]$NodeExe, [string]$ArchivePath, [string]$InstallDir, [string]$PtVersion, [string]$PtAsset, [string]$ExpectedSha, [string]$RerunHint) {
+		$ptScript = Join-Path $work "install-panterm.cjs"
+		$ptCode = @'
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const zlib = require("node:zlib");
+
+const [archivePath, destDir, version, asset, archiveSha256, dataRoot] = process.argv.slice(2);
+const binName = "panterm.exe";
+
+function sha256(buf) {
+	return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+function cleanArchiveRel(raw) {
+	if (!raw || raw.includes("\0") || raw.includes("\\")) throw new Error("unsafe archive member: " + raw);
+	const norm = raw.replace(/^\.\//, "");
+	if (norm.startsWith("/") || /^[A-Za-z]:/.test(norm)) throw new Error("absolute archive member: " + raw);
+	const parts = norm.split("/");
+	if (parts.some((p) => p === ".." || p === ".")) throw new Error("traversal archive member: " + raw);
+	if (parts[0] !== "panterm") throw new Error("unexpected archive root: " + raw);
+	const rel = parts.slice(1).join("/");
+	if (!rel) return null;
+	if (parts.slice(1).some((p) => !p)) throw new Error("malformed archive member: " + raw);
+	return rel;
+}
+
+function readZip(file) {
+	const buf = fs.readFileSync(file);
+	const minEnd = Math.max(0, buf.length - 22 - 65535);
+	let eocd = -1;
+	for (let i = buf.length - 22; i >= minEnd; i--) {
+		if (buf.readUInt32LE(i) === 0x06054b50) {
+			const commentLen = buf.readUInt16LE(i + 20);
+			if (i + 22 + commentLen === buf.length) { eocd = i; break; }
+		}
+	}
+	if (eocd < 0) throw new Error("invalid zip archive (missing EOCD): " + file);
+	const entryCount = buf.readUInt16LE(eocd + 10);
+	const cdSize = buf.readUInt32LE(eocd + 12);
+	const cdOffset = buf.readUInt32LE(eocd + 16);
+	if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+		throw new Error("ZIP64 archives are not supported");
+	}
+	const files = new Map();
+	let pos = cdOffset;
+	for (let i = 0; i < entryCount; i++) {
+		if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
+			throw new Error("corrupt zip central directory: " + file);
+		}
+		const flags = buf.readUInt16LE(pos + 8);
+		const method = buf.readUInt16LE(pos + 10);
+		const crc = buf.readUInt32LE(pos + 16);
+		const compSize = buf.readUInt32LE(pos + 20);
+		const uncompSize = buf.readUInt32LE(pos + 24);
+		const nameLen = buf.readUInt16LE(pos + 28);
+		const extraLen = buf.readUInt16LE(pos + 30);
+		const commentLen = buf.readUInt16LE(pos + 32);
+		const extAttr = buf.readUInt32LE(pos + 38);
+		const localOffset = buf.readUInt32LE(pos + 42);
+		const rawName = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+		pos += 46 + nameLen + extraLen + commentLen;
+		if ((flags & 1) !== 0) throw new Error("encrypted zip entry unsupported: " + rawName);
+		const unixType = (extAttr >>> 16) & 0o170000;
+		if (unixType === 0o120000) throw new Error("symlink entry refused in zip: " + rawName);
+		if (rawName.endsWith("/")) {
+			const trimmed = rawName.replace(/^\.\//, "").replace(/\/+$/, "");
+			if (trimmed && trimmed !== ".") cleanArchiveRel(trimmed);
+			continue;
+		}
+		const rel = cleanArchiveRel(rawName);
+		if (!rel) continue;
+		if (files.has(rel)) throw new Error("duplicate archive entry: " + rel);
+		if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
+			throw new Error("corrupt zip local header for: " + rawName);
+		}
+		const lNameLen = buf.readUInt16LE(localOffset + 26);
+		const lExtraLen = buf.readUInt16LE(localOffset + 28);
+		const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+		if (dataStart + compSize > buf.length) throw new Error("truncated zip entry: " + rawName);
+		const comp = buf.subarray(dataStart, dataStart + compSize);
+		let data;
+		if (method === 0) data = Buffer.from(comp);
+		else if (method === 8) data = zlib.inflateRawSync(comp);
+		else throw new Error("unsupported zip compression method " + method + " for " + rawName);
+		if (data.length !== uncompSize) throw new Error("size mismatch in zip entry: " + rawName);
+		if ((zlib.crc32(data) >>> 0) !== crc) throw new Error("CRC32 mismatch in zip entry: " + rawName);
+		files.set(rel, data);
+	}
+	return files;
+}
+
+const files = readZip(archivePath);
+const binBytes = files.get(binName);
+if (!binBytes || binBytes.length === 0) {
+	throw new Error("archive is missing required executable");
+}
+const binarySha256 = sha256(binBytes);
+const sortedRel = [...files.keys()].sort();
+const fileSha256 = Object.fromEntries(sortedRel.map((rel) => [rel, sha256(files.get(rel))]));
+const receipt = {
+	schema: 1,
+	owner: "pancode",
+	id: "panterm",
+	version,
+	target: "win-x64",
+	archive: asset,
+	archiveSha256,
+	binary: binName,
+	binarySha256,
+	files: sortedRel,
+	fileSha256,
+	installedAt: new Date().toISOString(),
+};
+const receiptJson = JSON.stringify(receipt, null, 2) + "\n";
+
+if (!fs.existsSync(dataRoot)) {
+	fs.mkdirSync(dataRoot, { recursive: true });
+	try { fs.writeFileSync(path.join(dataRoot, ".pancode-root"), "data\n", { flag: "wx" }); } catch {}
+}
+const parent = path.dirname(destDir);
+fs.mkdirSync(parent, { recursive: true });
+const stamp = process.pid + "-" + Date.now().toString(36);
+const staging = path.join(parent, "." + version + ".incomplete-" + stamp);
+const retired = path.join(parent, "." + version + ".replaced-" + stamp);
+let retiredOld = false;
+let inPlace = false;
+try {
+	fs.mkdirSync(staging, { recursive: true });
+	for (const rel of sortedRel) {
+		const out = path.join(staging, ...rel.split("/"));
+		fs.mkdirSync(path.dirname(out), { recursive: true });
+		fs.writeFileSync(out, files.get(rel));
+	}
+	fs.writeFileSync(path.join(staging, "pancode-install.json"), receiptJson);
+	if (fs.existsSync(destDir)) {
+		try {
+			fs.renameSync(destDir, retired);
+			retiredOld = true;
+		} catch (renameErr) {
+			if (!["EBUSY", "EPERM", "EACCES"].includes(renameErr && renameErr.code)) throw renameErr;
+			inPlace = true;
+		}
+	}
+	if (!inPlace) {
+		fs.renameSync(staging, destDir);
+		if (retiredOld) {
+			try { fs.rmSync(retired, { recursive: true, force: true }); } catch {}
+			retiredOld = false;
+		}
+	} else {
+		fs.rmSync(staging, { recursive: true, force: true });
+		const sweepOld = (dir) => {
+			for (const entry of fs.readdirSync(dir)) {
+				const full = path.join(dir, entry);
+				let st;
+				try { st = fs.lstatSync(full); } catch { continue; }
+				if (st.isDirectory()) sweepOld(full);
+				else if (/\.old$/i.test(entry)) {
+					try { fs.rmSync(full, { force: true }); } catch {}
+				}
+			}
+		};
+		sweepOld(destDir);
+		let existingReceipt = null;
+		const existingReceiptPath = path.join(destDir, "pancode-install.json");
+		if (fs.existsSync(existingReceiptPath)) {
+			try {
+				const parsed = JSON.parse(fs.readFileSync(existingReceiptPath, "utf8"));
+				if (parsed && parsed.owner === "pancode") existingReceipt = parsed;
+			} catch {}
+		}
+		const writeAtomicWin = (targetFile, data) => {
+			fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+			const tmp = targetFile + "." + process.pid + ".tmp";
+			try {
+				fs.writeFileSync(tmp, data);
+				try {
+					fs.renameSync(tmp, targetFile);
+				} catch (err) {
+					if (!["EBUSY", "EPERM", "EACCES"].includes(err && err.code) || !fs.existsSync(targetFile)) throw err;
+					const aside = targetFile + "." + process.pid + ".old";
+					fs.renameSync(targetFile, aside);
+					try {
+						fs.renameSync(tmp, targetFile);
+					} catch (err2) {
+						try { fs.renameSync(aside, targetFile); } catch {}
+						throw err2;
+					}
+				}
+			} finally {
+				fs.rmSync(tmp, { force: true });
+			}
+		};
+		for (const rel of sortedRel) {
+			writeAtomicWin(path.join(destDir, ...rel.split("/")), files.get(rel));
+		}
+		if (existingReceipt && Array.isArray(existingReceipt.files)) {
+			const nextSet = new Set(sortedRel);
+			for (const prev of existingReceipt.files) {
+				const prevPath = typeof prev === "string" ? prev : (prev && typeof prev.path === "string" ? prev.path : "");
+				if (!prevPath || nextSet.has(prevPath) || prevPath.includes("..") || prevPath.startsWith("/")) continue;
+				try { fs.rmSync(path.join(destDir, ...prevPath.split("/")), { force: true }); } catch {}
+			}
+		}
+		writeAtomicWin(existingReceiptPath, Buffer.from(receiptJson, "utf8"));
+	}
+} catch (err) {
+	try { fs.rmSync(staging, { recursive: true, force: true }); } catch {}
+	if (retiredOld && !fs.existsSync(destDir)) {
+		try { fs.renameSync(retired, destDir); } catch {}
+	}
+	throw err;
+}
+const STALE_MS = 3600000;
+const now = Date.now();
+for (const entry of fs.readdirSync(parent)) {
+	if (entry === version) continue;
+	const full = path.join(parent, entry);
+	let st;
+	try { st = fs.lstatSync(full); } catch { continue; }
+	if (!st.isDirectory()) continue;
+	if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
+		if (now - st.mtimeMs >= STALE_MS) {
+			try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
+		}
+		continue;
+	}
+	if (entry.startsWith(".")) continue;
+	try {
+		const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
+		if (siblingReceipt && siblingReceipt.owner === "pancode") {
+			fs.rmSync(full, { recursive: true, force: true });
+		}
+	} catch {}
+}
+'@
+		[IO.File]::WriteAllText($ptScript, $ptCode)
+		try {
+			$ptResult = Invoke-NativeCapture $NodeExe @($ptScript, $ArchivePath, $InstallDir, $PtVersion, $PtAsset, $ExpectedSha, $pantermDataRoot)
+			$installedPantermBin = Join-Path $InstallDir "panterm.exe"
+			if ($ptResult.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $installedPantermBin -PathType Leaf)) {
+				Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $RerunHint"
+				return $false
+			}
+			return $true
+		} catch {
+			Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $RerunHint"
+			return $false
+		}
+	}
 	function Test-PantermAlreadyInstalled([string]$Dir, [string]$BinName, [string]$ExpectedArchiveSha) {
 		$receiptPath = Join-Path $Dir "pancode-install.json"
 		$binPath = Join-Path $Dir $BinName
@@ -342,6 +595,47 @@ function Install-Pancode {
 		# Retain every installed version while old sessions may still use it.
 		$manifestPath = Join-Path $installRoot "install.json"
 		$old = if (Test-Path -LiteralPath $manifestPath) { Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json } else { $null }
+		if ($Options.PantermOnly) {
+			if (-not $pantermSupported) { return }
+			if (-not $old -or -not $old.node -or -not (Test-Path -LiteralPath $old.node)) { Fail "no installer manifest at $manifestPath" }
+			$resolved = $spec
+			if ($spec -in @("latest", "beta")) {
+				$channelFile = Join-Path $work "channel"
+				try { Get-File "$ChannelBase/$spec" $channelFile } catch { Fail "could not read $ChannelBase/$spec ($(Get-DownloadFailure $_))" }
+				$resolved = ([string](Get-Content -LiteralPath $channelFile -TotalCount 1)).Trim()
+				if ($resolved -notmatch "^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$") { Fail "$ChannelBase/$spec does not name a version" }
+			}
+			$sums = Join-Path $work "SHA256SUMS"
+			try { Get-File "$ReleaseBase/v$resolved/SHA256SUMS" $sums } catch { Fail "could not read $ReleaseBase/v$resolved/SHA256SUMS ($(Get-DownloadFailure $_))" }
+			$ptMatches = @()
+			foreach ($line in Get-Content -LiteralPath $sums) {
+				$cleanLine = $line.TrimEnd("`r")
+				if ($cleanLine -match '^(\S+)\s+\*?(panterm-[0-9A-Za-z][0-9A-Za-z._-]*-win-x64\.zip)$') {
+					$rawSha = $Matches[1].ToLowerInvariant()
+					$rawAsset = $Matches[2]
+					if ($rawSha -notmatch '^[0-9a-f]{64}$') { Fail "a PanCode component failed verification; nothing was installed" }
+					$ptMatches += [pscustomobject]@{ Sha = $rawSha; Asset = $rawAsset }
+				}
+			}
+			if ($ptMatches.Count -eq 0) {
+				$resolvedBase = ($resolved -split '-')[0]
+				if ([version]$resolvedBase -ge [version]"0.9.9") { Fail "a PanCode component is missing from the release for $resolved; nothing was installed" }
+				return
+			}
+			if ($ptMatches.Count -ne 1) { Fail "a PanCode component failed verification; nothing was installed" }
+			$ptSha = $ptMatches[0].Sha
+			$ptAsset = $ptMatches[0].Asset
+			$ptVer = Get-PantermVersionFromAsset $ptAsset
+			$ptDir = Join-Path $pantermDataRoot "tools\panterm\$ptVer"
+			if (-not (Test-PantermAlreadyInstalled $ptDir "panterm.exe" $ptSha)) {
+				$ptArch = Join-Path $work $ptAsset
+				try { Get-File "$ReleaseBase/v$resolved/$ptAsset" $ptArch } catch { Fail "could not download a PanCode component ($(Get-DownloadFailure $_)); nothing was installed" }
+				$ptAct = (Get-FileHash -Algorithm SHA256 -LiteralPath $ptArch).Hash.ToLowerInvariant()
+				if ($ptAct -ne $ptSha) { Fail "a PanCode component failed verification; nothing was installed" }
+				$null = Install-PantermArchive ([string]$old.node) $ptArch $ptDir $ptVer $ptAsset $ptSha "irm https://pancode.dev/install.ps1 | iex"
+			}
+			return
+		}
 		$previous = if ($old -and $old.current -and (Test-Path -LiteralPath $old.current)) { $old.current } else { "" }
 		if ($Options.Bundle) {
 			$bundleFile = $bundleSource
@@ -572,6 +866,12 @@ function Install-Pancode {
 			$repair = "& '" + $node.Replace("'", "''") + "' '" + $entry.Replace("'", "''") + "' doctor --fix --yes"
 			Fail "candidate checks failed; previous install remains active. Repair with the new version itself, then rerun this installer: $repair"
 		}
+		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before post-install and GUI
+		# background/Start Menu setup so the Start Menu entry finds and targets PanTerm (I-6 d/e).
+		if ($pantermSupported -and -not $pantermReused -and $pantermArchive) {
+			$ptRerun = if ($Options.Bundle) { "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle '$bundleSource'" } else { "irm https://pancode.dev/install.ps1 | iex" }
+			$pantermChanged = Install-PantermArchive $node $pantermArchive $pantermInstallDir $pantermVersion $pantermAsset $pantermExpectedSha $ptRerun
+		}
 		if (-not $Options.NoPostInstall) {
 			$savedInstallGui = $env:PANCODE_INSTALL_GUI
 			$savedBundle = $env:PANCODE_BUNDLE
@@ -598,273 +898,6 @@ function Install-Pancode {
 		$reported = & $node $entry --version
 		if ($LASTEXITCODE -ne 0) { Fail "active CLI failed version check" }
 		Ok "$reported"
-
-		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before GUI
-		# background/Start Menu setup so the Start Menu entry finds and targets PanTerm (I-6 d/e).
-		if ($pantermSupported -and -not $pantermReused -and $pantermArchive) {
-			$ptScript = Join-Path $work "install-panterm.cjs"
-			$ptCode = @'
-const fs = require("node:fs");
-const path = require("node:path");
-const crypto = require("node:crypto");
-const zlib = require("node:zlib");
-
-const [archivePath, destDir, version, asset, archiveSha256, dataRoot] = process.argv.slice(2);
-const binName = "panterm.exe";
-
-function sha256(buf) {
-	return crypto.createHash("sha256").update(buf).digest("hex");
-}
-
-function cleanArchiveRel(raw) {
-	if (!raw || raw.includes("\0") || raw.includes("\\")) throw new Error("unsafe archive member: " + raw);
-	const norm = raw.replace(/^\.\//, "");
-	if (norm.startsWith("/") || /^[A-Za-z]:/.test(norm)) throw new Error("absolute archive member: " + raw);
-	const parts = norm.split("/");
-	if (parts.some((p) => p === ".." || p === ".")) throw new Error("traversal archive member: " + raw);
-	if (parts[0] !== "panterm") throw new Error("unexpected archive root: " + raw);
-	const rel = parts.slice(1).join("/");
-	if (!rel) return null;
-	if (parts.slice(1).some((p) => !p)) throw new Error("malformed archive member: " + raw);
-	return rel;
-}
-
-function readZip(file) {
-	const buf = fs.readFileSync(file);
-	const minEnd = Math.max(0, buf.length - 22 - 65535);
-	let eocd = -1;
-	for (let i = buf.length - 22; i >= minEnd; i--) {
-		if (buf.readUInt32LE(i) === 0x06054b50) {
-			const commentLen = buf.readUInt16LE(i + 20);
-			if (i + 22 + commentLen === buf.length) { eocd = i; break; }
-		}
-	}
-	if (eocd < 0) throw new Error("invalid zip archive (missing EOCD): " + file);
-	const entryCount = buf.readUInt16LE(eocd + 10);
-	const cdSize = buf.readUInt32LE(eocd + 12);
-	const cdOffset = buf.readUInt32LE(eocd + 16);
-	if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
-		throw new Error("ZIP64 archives are not supported");
-	}
-	const files = new Map();
-	let pos = cdOffset;
-	for (let i = 0; i < entryCount; i++) {
-		if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
-			throw new Error("corrupt zip central directory: " + file);
-		}
-		const flags = buf.readUInt16LE(pos + 8);
-		const method = buf.readUInt16LE(pos + 10);
-		const crc = buf.readUInt32LE(pos + 16);
-		const compSize = buf.readUInt32LE(pos + 20);
-		const uncompSize = buf.readUInt32LE(pos + 24);
-		const nameLen = buf.readUInt16LE(pos + 28);
-		const extraLen = buf.readUInt16LE(pos + 30);
-		const commentLen = buf.readUInt16LE(pos + 32);
-		const extAttr = buf.readUInt32LE(pos + 38);
-		const localOffset = buf.readUInt32LE(pos + 42);
-		const rawName = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
-		pos += 46 + nameLen + extraLen + commentLen;
-		if ((flags & 1) !== 0) throw new Error("encrypted zip entry unsupported: " + rawName);
-		const unixType = (extAttr >>> 16) & 0o170000;
-		if (unixType === 0o120000) throw new Error("symlink entry refused in zip: " + rawName);
-		if (rawName.endsWith("/")) {
-			const trimmed = rawName.replace(/^\.\//, "").replace(/\/+$/, "");
-			if (trimmed && trimmed !== ".") cleanArchiveRel(trimmed);
-			continue;
-		}
-		const rel = cleanArchiveRel(rawName);
-		if (!rel) continue;
-		if (files.has(rel)) throw new Error("duplicate archive entry: " + rel);
-		if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
-			throw new Error("corrupt zip local header for: " + rawName);
-		}
-		const lNameLen = buf.readUInt16LE(localOffset + 26);
-		const lExtraLen = buf.readUInt16LE(localOffset + 28);
-		const dataStart = localOffset + 30 + lNameLen + lExtraLen;
-		if (dataStart + compSize > buf.length) throw new Error("truncated zip entry: " + rawName);
-		const comp = buf.subarray(dataStart, dataStart + compSize);
-		let data;
-		if (method === 0) data = Buffer.from(comp);
-		else if (method === 8) data = zlib.inflateRawSync(comp);
-		else throw new Error("unsupported zip compression method " + method + " for " + rawName);
-		if (data.length !== uncompSize) throw new Error("size mismatch in zip entry: " + rawName);
-		if ((zlib.crc32(data) >>> 0) !== crc) throw new Error("CRC32 mismatch in zip entry: " + rawName);
-		files.set(rel, data);
-	}
-	return files;
-}
-
-const files = readZip(archivePath);
-const binBytes = files.get(binName);
-if (!binBytes || binBytes.length === 0) {
-	throw new Error("archive is missing required executable");
-}
-const binarySha256 = sha256(binBytes);
-const sortedRel = [...files.keys()].sort();
-const fileSha256 = Object.fromEntries(sortedRel.map((rel) => [rel, sha256(files.get(rel))]));
-const receipt = {
-	schema: 1,
-	owner: "pancode",
-	id: "panterm",
-	version,
-	target: "win-x64",
-	archive: asset,
-	archiveSha256,
-	binary: binName,
-	binarySha256,
-	files: sortedRel,
-	fileSha256,
-	installedAt: new Date().toISOString(),
-};
-const receiptJson = JSON.stringify(receipt, null, 2) + "\n";
-
-if (!fs.existsSync(dataRoot)) {
-	fs.mkdirSync(dataRoot, { recursive: true });
-	try { fs.writeFileSync(path.join(dataRoot, ".pancode-root"), "data\n", { flag: "wx" }); } catch {}
-}
-const parent = path.dirname(destDir);
-fs.mkdirSync(parent, { recursive: true });
-
-const sweepOld = (dir) => {
-	for (const entry of fs.readdirSync(dir)) {
-		const full = path.join(dir, entry);
-		let st;
-		try { st = fs.lstatSync(full); } catch { continue; }
-		if (st.isDirectory()) sweepOld(full);
-		else if (/\.old$/i.test(entry)) {
-			try { fs.rmSync(full, { force: true }); } catch {}
-		}
-	}
-};
-
-const writeAtomicWin = (targetFile, data) => {
-	fs.mkdirSync(path.dirname(targetFile), { recursive: true });
-	const tmp = targetFile + "." + process.pid + ".tmp";
-	try {
-		fs.writeFileSync(tmp, data);
-		try {
-			fs.renameSync(tmp, targetFile);
-		} catch (err) {
-			if (!["EBUSY", "EPERM", "EACCES"].includes(err && err.code) || !fs.existsSync(targetFile)) throw err;
-			const aside = targetFile + "." + process.pid + ".old";
-			fs.renameSync(targetFile, aside);
-			try {
-				fs.renameSync(tmp, targetFile);
-			} catch (err2) {
-				try { fs.renameSync(aside, targetFile); } catch {}
-				throw err2;
-			}
-		}
-	} finally {
-		fs.rmSync(tmp, { force: true });
-	}
-};
-
-const installInPlace = () => {
-	const existingReceiptPath = path.join(destDir, "pancode-install.json");
-	let existingReceipt = null;
-	if (fs.existsSync(existingReceiptPath)) {
-		try {
-			const parsed = JSON.parse(fs.readFileSync(existingReceiptPath, "utf8"));
-			if (parsed && parsed.owner === "pancode") existingReceipt = parsed;
-		} catch {}
-	}
-	fs.mkdirSync(destDir, { recursive: true });
-	sweepOld(destDir);
-	for (const rel of sortedRel) {
-		writeAtomicWin(path.join(destDir, ...rel.split("/")), files.get(rel));
-	}
-	if (existingReceipt && Array.isArray(existingReceipt.files)) {
-		const nextSet = new Set(sortedRel);
-		for (const prev of existingReceipt.files) {
-			const prevPath = typeof prev === "string" ? prev : (prev && typeof prev.path === "string" ? prev.path : "");
-			if (!prevPath || nextSet.has(prevPath) || prevPath.includes("..") || prevPath.startsWith("/")) continue;
-			try { fs.rmSync(path.join(destDir, ...prevPath.split("/")), { force: true }); } catch {}
-		}
-	}
-	writeAtomicWin(existingReceiptPath, Buffer.from(receiptJson, "utf8"));
-};
-
-const stamp = process.pid + "-" + Date.now().toString(36);
-const staging = path.join(parent, "." + version + ".incomplete-" + stamp);
-const retired = path.join(parent, "." + version + ".replaced-" + stamp);
-let retiredOld = false;
-let fallbackInPlace = false;
-try {
-	fs.mkdirSync(staging, { recursive: true });
-	for (const rel of sortedRel) {
-		const out = path.join(staging, ...rel.split("/"));
-		fs.mkdirSync(path.dirname(out), { recursive: true });
-		fs.writeFileSync(out, files.get(rel));
-	}
-	fs.writeFileSync(path.join(staging, "pancode-install.json"), receiptJson);
-	if (fs.existsSync(destDir)) {
-		try {
-			fs.renameSync(destDir, retired);
-			retiredOld = true;
-		} catch (err) {
-			if (["EBUSY", "EPERM", "EACCES"].includes(err && err.code)) {
-				fallbackInPlace = true;
-			} else {
-				throw err;
-			}
-		}
-	}
-	if (!fallbackInPlace) {
-		fs.renameSync(staging, destDir);
-		if (retiredOld) {
-			try { fs.rmSync(retired, { recursive: true, force: true }); } catch {}
-			retiredOld = false;
-		}
-	}
-} catch (err) {
-	fs.rmSync(staging, { recursive: true, force: true });
-	if (retiredOld && !fs.existsSync(destDir)) {
-		try { fs.renameSync(retired, destDir); } catch {}
-	}
-	throw err;
-}
-if (fallbackInPlace) {
-	fs.rmSync(staging, { recursive: true, force: true });
-	installInPlace();
-}
-const STALE_MS = 3600000;
-const now = Date.now();
-for (const entry of fs.readdirSync(parent)) {
-	if (entry === version) continue;
-	const full = path.join(parent, entry);
-	let st;
-	try { st = fs.lstatSync(full); } catch { continue; }
-	if (!st.isDirectory()) continue;
-	if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
-		if (now - st.mtimeMs >= STALE_MS) {
-			try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
-		}
-		continue;
-	}
-	if (entry.startsWith(".")) continue;
-	try {
-		const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
-		if (siblingReceipt && siblingReceipt.owner === "pancode") {
-			fs.rmSync(full, { recursive: true, force: true });
-		}
-	} catch {}
-}
-'@
-			$ptRerun = if ($Options.Bundle) { "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle '$bundleSource'" } else { "irm https://pancode.dev/install.ps1 | iex" }
-			try {
-				[IO.File]::WriteAllText($ptScript, $ptCode, [Text.UTF8Encoding]::new($false))
-				$ptResult = Invoke-NativeCapture $node @($ptScript, $pantermArchive, $pantermInstallDir, $pantermVersion, $pantermAsset, $pantermExpectedSha, $pantermDataRoot)
-				$installedPantermBin = Join-Path $pantermInstallDir "panterm.exe"
-				if ($ptResult.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $installedPantermBin)) {
-					Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
-				} else {
-					$pantermChanged = $true
-				}
-			} catch {
-				Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
-			}
-		}
 
 		# Read and write the raw registry value: [Environment]::SetEnvironmentVariable
 		# would store it as REG_SZ and stop %USERPROFILE%-style entries expanding.
@@ -1022,7 +1055,7 @@ try {
 	Install-Pancode -Options ([pscustomobject]@{
 		Version = $Version; Channel = $Channel; Bundle = $Bundle
 		InstallDir = $InstallDir; BinDir = $BinDir; IncludeClaudeSdk = [bool]$IncludeClaudeSdk; ModifyPath = [bool]$ModifyPath
-		NoModifyPath = [bool]$NoModifyPath; NoAutoUpdate = [bool]$NoAutoUpdate; AutoUpdate = [bool]$AutoUpdate; Rollback = [bool]$Rollback
+		NoModifyPath = [bool]$NoModifyPath; NoAutoUpdate = [bool]$NoAutoUpdate; AutoUpdate = [bool]$AutoUpdate; Rollback = [bool]$Rollback; PantermOnly = [bool]$PantermOnly
 		LeavePrerelease = [bool]$LeavePrerelease; NoPostInstall = [bool]$NoPostInstall; Gui = [bool]$Gui; NoGui = [bool]$NoGui
 		Yes = [bool]$Yes; Force = [bool]$Force; DryRun = [bool]$DryRun
 	})

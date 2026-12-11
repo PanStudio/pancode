@@ -556,12 +556,67 @@ panterm_folder_rc_files() {
 	if [ "$pt_login" = zsh ] || [ -f "$pt_zshrc" ]; then printf '%s\n' "$pt_zshrc"; fi
 }
 
+# Replace an exact unchanged pre-rename folder-report block in-place with the current block, preserving mode and
+# surrounding bytes. Returns 0 when replaced, 1 when absent or modified.
+replace_legacy_panterm_folder_block() {
+	pt_file="$1"
+	[ -f "$pt_file" ] && [ -n "${node_bin:-}" ] && [ -x "${node_bin:-}" ] || return 1
+	grep -qxF '# >>> pancode: PanTerm folder report >>>' "$pt_file" || return 1
+	"$node_bin" -e '
+const fs = require("node:fs");
+const path = require("node:path");
+const file = process.argv[1];
+const replacement = process.argv[2].replace(/\n$/, "").split("\n");
+const legacy = [
+	"# >>> pancode: PanTerm folder report >>>",
+	"if [ -n \"${PANTERM_PANE:-}\" ]; then",
+	"\t__pancode_panterm_folder() { local __rc=$?; printf '\''\\033]7;kitty-shell-cwd://%s%s\\033\\\\'\'' \"${HOSTNAME:-${HOST:-}}\" \"$PWD\"; return \"$__rc\"; }",
+	"\tif [ -n \"${ZSH_VERSION:-}\" ]; then",
+	"\t\tautoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_panterm_folder",
+	"\telif [ -n \"${BASH_VERSION:-}\" ]; then",
+	"\t\tcase \";${PROMPT_COMMAND:-};\" in",
+	"\t\t\t*\";__pancode_panterm_folder;\"*) ;;",
+	"\t\t\t*) PROMPT_COMMAND=\"__pancode_panterm_folder${PROMPT_COMMAND:+;$PROMPT_COMMAND}\" ;;",
+	"\t\tesac",
+	"\tfi",
+	"fi",
+	"# <<< pancode: PanTerm folder report <<<",
+];
+const real = fs.realpathSync(file);
+const original = fs.readFileSync(real);
+const lines = original.toString("latin1").split("\n");
+const idx = lines.indexOf(legacy[0]);
+if (idx < 0 || !legacy.every((line, at) => lines[idx + at] === line)) process.exit(1);
+lines.splice(idx, legacy.length, ...replacement);
+const st = fs.statSync(real);
+const tmp = path.join(path.dirname(real), "." + path.basename(real) + ".pancode-" + process.pid + ".tmp");
+let fd = null;
+try {
+	fd = fs.openSync(tmp, "wx", st.mode & 0o7777);
+	fs.writeFileSync(fd, Buffer.from(lines.join("\n"), "latin1"));
+	fs.fchmodSync(fd, st.mode & 0o7777);
+	fs.fsyncSync(fd);
+	fs.closeSync(fd);
+	fd = null;
+	fs.renameSync(tmp, real);
+} catch (err) {
+	if (fd !== null) fs.closeSync(fd);
+	fs.rmSync(tmp, { force: true });
+	throw err;
+}
+' "$pt_file" "$(panterm_folder_block)" </dev/null >/dev/null 2>&1
+}
+
 # Only with PanTerm on this host, and only where the PATH line may go (--no-modify-path keeps every startup file as it is).
 add_panterm_folder_report() {
 	[ "$panterm_changed" = 1 ] || [ "$panterm_reused" = 1 ] || return 0
 	should_modify_path || return 0
 	panterm_folder_rc_files | while IFS= read -r pt_rc; do
 		if [ -f "$pt_rc" ] && grep -qxF '# >>> pancode: window folder report >>>' "$pt_rc"; then
+			continue
+		fi
+		if replace_legacy_panterm_folder_block "$pt_rc"; then
+			ok "PanCode window panes report a shell's folder; updated the prompt hook in $pt_rc"
 			continue
 		fi
 		if mkdir -p "$(dirname "$pt_rc")" && { printf '\n'; panterm_folder_block; } >>"$pt_rc"; then
@@ -1843,6 +1898,7 @@ main() {
 	auto_update="${PANCODE_AUTO_UPDATE:-preserve}"
 	lock_owned=0
 	rollback=0
+	panterm_only=0
 	leave_prerelease=0
 	post_install=1
 	install_gui="${PANCODE_INSTALL_GUI:-ask}"
@@ -1877,6 +1933,7 @@ main() {
 			--no-auto-update) auto_update=0 ;;
 			--auto-update) auto_update=1 ;;
 			--rollback) rollback=1 ;;
+			--panterm-only) panterm_only=1 ;;
 			--leave-prerelease) leave_prerelease=1 ;;
 			--no-post-install) post_install=0 ;;
 			--gui) install_gui=1 ;;
@@ -1942,6 +1999,33 @@ main() {
 	detect_platform
 	select_target
 	plan_panterm
+	if [ "$panterm_only" = 1 ]; then
+		if [ "$panterm_mode" = none ]; then
+			return 0
+		fi
+		[ -f "$install_root/install.json" ] || fail "no installer manifest at $install_root/install.json"
+		node_bin="$(manifest_field node)"
+		[ -x "$node_bin" ] || fail "the active install at $install_root is incomplete"
+		case "$release_base" in
+			file://*) ;;
+			*) pick_downloader ;;
+		esac
+		acquire_install_lock
+		work="$(mktemp -d "$install_root/.work.XXXXXX")" || fail "could not create a work directory under $install_root"
+		case "$version" in
+			latest | beta) resolved="$(resolve_channel "$version")" ;;
+			*) resolved="$version" ;;
+		esac
+		download "$release_base/v$resolved/SHA256SUMS" "$work/SHA256SUMS" || {
+			why="$(download_failure)"
+			fail "could not read $release_base/v$resolved/SHA256SUMS${why:+ ($why)}"
+		}
+		fetch_panterm
+		install_panterm
+		add_panterm_folder_report
+		release_install_lock
+		return 0
+	fi
 	bundle_file=""
 	if [ -n "$bundle_arg" ]; then
 		bundle_file="$(absolute_path "$(expand_tilde "$bundle_arg")")"
@@ -2101,14 +2185,14 @@ main() {
 		# The pancode on PATH is still the previous version, and a version that predates a repair reports nothing to fix.
 		fail "candidate checks failed; previous install remains active. Repair with the new version itself, then rerun this installer: \"$node_bin\" \"$entry\" doctor --fix --yes"
 	}
+	install_panterm
+	add_panterm_folder_report
 	if [ "$post_install" = 1 ]; then
 		# --no-gui reaches the post-install too, so it leaves an existing desktop setup and its shortcut alone (F-C17).
 		# A bundle install makes no network call, so the post-install restores no SDK component from npm (PANCODE_BUNDLE).
 		# bundle_file is set by an online download too, so only --bundle or PANCODE_BUNDLE sets it here.
 		PANCODE_BUNDLE="${bundle_arg:+$bundle_file}" PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
 	fi
-	install_panterm
-	add_panterm_folder_report
 	offer_gui
 	warn_about_shadowing_pancode
 	release_install_lock
