@@ -48,6 +48,7 @@ import type { MiddlewareHookInput } from "../../src/domains/middleware/index.js"
 import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
+import { offeredAsChatModel } from "../../src/domains/providers/model-discovery.js";
 import type { SubscriptionVendor } from "../../src/domains/providers/model-role-map.js";
 import {
 	classifyModelId,
@@ -60,12 +61,14 @@ import {
 import {
 	defaultRoutes,
 	findSingleModelSwapWarnings,
+	planRoutes,
 	ROLE_WANT_TO_MODEL_TIER,
 	type RouteInventory,
 	type RouteInventoryConnection,
 	type RouteInventoryModel,
 } from "../../src/domains/providers/route-defaults.js";
 import { resolveRuntimeConnection, runtimeConnectionSnapshot } from "../../src/domains/providers/runtime-resolution.js";
+import litellmRuntime from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
 import { cleanupEngineSessionResources, streamSimple } from "../../src/engine/ai.js";
 import { engineStreamSimple } from "../../src/engine/api-registry.js";
@@ -361,6 +364,67 @@ describe("model role map and default routes", () => {
 			{ modelId: "review-m", role: "worker" },
 			{ modelId: "fallback-m", role: "connection-default" },
 		]);
+	});
+
+	it("planRoutes and offeredAsChatModel exclude embedding and rerank ids when a LiteLLM probe omits mode while keeping chat models eligible", () => {
+		strictEqual(offeredAsChatModel("dynamo/text-embedding-qwen3-embedding-0.6b", null), false);
+		strictEqual(offeredAsChatModel("dynamo/bge-reranker-v2-m3", null), false);
+		strictEqual(
+			offeredAsChatModel("dynamo/text-embedding-qwen3-embedding-0.6b", { chat: true, embeddings: true }),
+			false,
+		);
+		strictEqual(offeredAsChatModel("dynamo/custom-embed-chat", { chat: true }), true);
+		strictEqual(offeredAsChatModel("mini/qwen4-35b-a3b", null), true);
+
+		const plan = planRoutes({
+			settings: {
+				connections: [
+					{ id: "litellm", runtime: "litellm", url: "http://127.0.0.1:4000", defaultModel: "mini/qwen4-35b-a3b" },
+				],
+				routes: { main: "litellm/mini/qwen4-35b-a3b" },
+			},
+			main: { connection: "litellm", model: "mini/qwen4-35b-a3b", thinkingLevel: null },
+			runtimeFor: (id) => (id === "litellm" ? litellmRuntime : null),
+			statuses: [
+				{
+					connection: { id: "litellm" },
+					available: true,
+					health: { status: "healthy" },
+					discoveredModels: [
+						"mini/qwen4-35b-a3b",
+						"dynamo/text-embedding-qwen3-embedding-0.6b",
+						"dynamo/bge-reranker-v2-m3",
+						"dynamo/gpt-oss-20b",
+						"dynamo/custom-embed-chat",
+					],
+					probeModelCapabilities: {
+						"dynamo/custom-embed-chat": { chat: true },
+					},
+					discoveredModelEndpoints: {
+						"mini/qwen4-35b-a3b": "http://192.168.86.141:8000",
+						"dynamo/text-embedding-qwen3-embedding-0.6b": "http://192.168.86.143:1234",
+						"dynamo/bge-reranker-v2-m3": "http://192.168.86.143:1234",
+						"dynamo/gpt-oss-20b": "http://192.168.86.143:1234",
+						"dynamo/custom-embed-chat": "http://192.168.86.143:1234",
+					},
+				},
+			],
+		});
+
+		const chatModels = new Set(
+			(plan.inventory.connections[0]?.models ?? []).filter((m) => m.verbs.includes("chat")).map((m) => m.id),
+		);
+		strictEqual(chatModels.has("dynamo/text-embedding-qwen3-embedding-0.6b"), false);
+		strictEqual(chatModels.has("dynamo/bge-reranker-v2-m3"), false);
+		strictEqual(chatModels.has("mini/qwen4-35b-a3b"), true);
+		strictEqual(chatModels.has("dynamo/gpt-oss-20b"), true);
+		strictEqual(chatModels.has("dynamo/custom-embed-chat"), true);
+
+		for (const role of ["side", "agents.fast", "agents.balanced", "agents.deep"]) {
+			const target = plan.table.routes[role]?.to[0];
+			const chosen = target === undefined ? "" : target === "main" ? "main" : formatRouteTarget(target);
+			doesNotMatch(chosen, /text-embedding|rerank/u, `${role} picked ${chosen}`);
+		}
 	});
 });
 
