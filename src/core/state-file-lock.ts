@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomBytes } from "node:crypto";
 import {
 	closeSync,
 	type Dirent,
@@ -79,8 +80,14 @@ export interface StateFileLockOptions {
 }
 
 interface LockOwner extends OwnerIdentity {
+	token?: string;
 	note?: string;
 }
+
+/** Per-module-instance nonce and active acquire tokens; an inactive token under this nonce is our own unreleased lock. */
+const LOCK_INSTANCE_PREFIX = `${randomBytes(12).toString("hex")}:`;
+let nextAcquireToken = 0;
+const activeTokens = new Set<string>();
 
 /** Who holds a lock, as its record states. A null `host` is this machine. */
 interface StateFileLockHolder {
@@ -109,7 +116,7 @@ function lockHolder(lockPath: string): StateFileLockHolder | null {
 function readLockOwner(lockPath: string): LockOwner | null {
 	try {
 		const record = JSON.parse(readFileSync(lockPath, "utf8")) as Record<string, unknown>;
-		const { host, env, pid, birthToken, pidNs, bootId, note } = record;
+		const { host, env, pid, birthToken, pidNs, bootId, token, note } = record;
 		if (typeof host !== "string" || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
 		return {
 			host,
@@ -118,6 +125,7 @@ function readLockOwner(lockPath: string): LockOwner | null {
 			birthToken: typeof birthToken === "string" ? birthToken : null,
 			pidNs: typeof pidNs === "string" ? pidNs : null,
 			bootId: typeof bootId === "string" ? bootId : null,
+			...(typeof token === "string" && token.length > 0 ? { token } : {}),
 			...(typeof note === "string" ? { note } : {}),
 		};
 	} catch {
@@ -133,14 +141,15 @@ function lockfileAgeMs(lockPath: string): number | null {
 	}
 }
 
-/** Create the lock file exclusively; false when it already exists. */
-function createLock(lockPath: string, note?: string): boolean {
+/** Create the lock file exclusively; returns its active acquire token, or null when it already exists. */
+function createLock(lockPath: string, note?: string): string | null {
+	const token = `${LOCK_INSTANCE_PREFIX}${++nextAcquireToken}`;
 	try {
 		const fd = openSync(lockPath, "wx", 0o600);
 		try {
 			writeSync(
 				fd,
-				`${JSON.stringify({ ...ownerIdentity(), at: new Date().toISOString(), ...(note !== undefined ? { note } : {}) })}\n`,
+				`${JSON.stringify({ ...ownerIdentity(), token, at: new Date().toISOString(), ...(note !== undefined ? { note } : {}) })}\n`,
 			);
 		} catch (err) {
 			// A failed write (ENOSPC, EDQUOT) would leave an ownerless empty lock that blocks every waiter until it ages out.
@@ -149,10 +158,11 @@ function createLock(lockPath: string, note?: string): boolean {
 			throw err;
 		}
 		closeSync(fd);
-		return true;
+		activeTokens.add(token);
+		return token;
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-		return false;
+		return null;
 	}
 }
 
@@ -162,6 +172,7 @@ function createLock(lockPath: string, note?: string): boolean {
  */
 export function stateLockIsAbandoned(lockPath: string, foreignExpiresMs?: number): boolean {
 	const owner = readLockOwner(lockPath);
+	if (owner?.token?.startsWith(LOCK_INSTANCE_PREFIX)) return !activeTokens.has(owner.token);
 	if (owner !== null && foreignExpiresMs !== undefined && !ownerInSameEnvironment(owner)) {
 		const ageMs = lockfileAgeMs(lockPath);
 		return ageMs !== null && ageMs > foreignExpiresMs;
@@ -185,7 +196,7 @@ function removeLockFile(lockPath: string): void {
 	try {
 		unlinkSync(lockPath);
 	} catch {
-		// Already gone, which is the state the caller wanted.
+		// Already gone, or temporarily unwritable; callers treat unlink failure as non-fatal.
 	}
 }
 
@@ -199,24 +210,27 @@ function removeLockFile(lockPath: string): void {
 function reclaimAbandonedLock(lockPath: string, foreignExpiresMs?: number): boolean {
 	// Ends in .lock so a forced release of a dead owner's locks also clears a guard it left (#439).
 	const guardPath = `${lockPath}.reclaim.lock`;
-	if (!createLock(guardPath)) {
+	let guardToken = createLock(guardPath);
+	if (guardToken === null) {
 		if (!stateLockIsAbandoned(guardPath, foreignExpiresMs)) return false;
 		removeLockFile(guardPath);
-		if (!createLock(guardPath)) return false;
+		guardToken = createLock(guardPath);
+		if (guardToken === null) return false;
 	}
 	try {
 		if (stateLockIsAbandoned(lockPath, foreignExpiresMs)) removeLockFile(lockPath);
 	} finally {
-		removeLockFile(guardPath);
+		release(guardPath, guardToken);
 	}
 	return true;
 }
 
-/** True once the lock is ours. Steals only from an owner that is provably gone. */
-function tryAcquire(lockPath: string, note?: string, foreignExpiresMs?: number): boolean {
-	if (createLock(lockPath, note)) return true;
+/** Acquire token once the lock is ours, or null. Steals only from an owner that is gone or our own unreleased lock. */
+function tryAcquire(lockPath: string, note?: string, foreignExpiresMs?: number): string | null {
+	const token = createLock(lockPath, note);
+	if (token !== null) return token;
 	if (!stateLockIsAbandoned(lockPath, foreignExpiresMs) || !reclaimAbandonedLock(lockPath, foreignExpiresMs))
-		return false;
+		return null;
 	// Acquire in the same attempt as the reclaim: a caller with no wait budget, such as a recovery writer, would
 	// otherwise reclaim a dead owner's lock and still give up (#434).
 	return createLock(lockPath, note);
@@ -274,16 +288,13 @@ function backoffMs(attempt: number): number {
 	return Math.min(100, 5 * 2 ** Math.min(attempt, 5));
 }
 
-function release(lockPath: string): void {
-	// Only unlink a lock we still own. If ours was reclaimed as abandoned and a
-	// sibling now holds a fresh one, deleting here would open their section.
-	const owner = readLockOwner(lockPath);
-	if (owner === null || !ownerIsThisProcess(owner)) return;
-	try {
-		unlinkSync(lockPath);
-	} catch {
-		// Already gone; fine.
-	}
+function release(lockPath: string, token: string): void {
+	activeTokens.delete(token);
+	// Only unlink a lock carrying this acquire's exact token. If ours was replaced
+	// (including by a legacy tokenless record), deleting here would open another holder's section.
+	// A failed unlink (e.g. unwritable dir) stays recoverable because `token` is already inactive.
+	if (readLockOwner(lockPath)?.token !== token) return;
+	removeLockFile(lockPath);
 }
 
 /**
@@ -307,19 +318,20 @@ function startRefresh(lockPath: string): () => void {
 export function withStateFileLockSync<T>(targetPath: string, fn: () => T, options: StateFileLockOptions = {}): T {
 	const lockPath = `${targetPath}.lock`;
 	const timeoutMs = options.timeoutMs ?? FILE_LOCK_ACQUIRE_TIMEOUT_MS;
-	let held = false;
+	let token: string | null = null;
 	try {
 		options.signal?.throwIfAborted();
 		makeDirectorySync(dirname(lockPath));
 		const deadlineMs = performance.now() + timeoutMs;
-		for (let attempt = 1; !tryAcquire(lockPath); attempt += 1) {
+		for (let attempt = 1; ; attempt += 1) {
+			token = tryAcquire(lockPath);
+			if (token !== null) break;
 			options.signal?.throwIfAborted();
 			if (performance.now() > deadlineMs) throw timeoutError(lockPath, timeoutMs);
 			// Atomics.wait rather than a timer: the callers of this variant are
 			// inside host APIs that cannot yield.
 			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, backoffMs(attempt));
 		}
-		held = true;
 	} catch (err) {
 		options.signal?.throwIfAborted();
 		if (options.onAcquireFailure !== "run-unlocked") throw err;
@@ -327,7 +339,7 @@ export function withStateFileLockSync<T>(targetPath: string, fn: () => T, option
 	try {
 		return fn();
 	} finally {
-		if (held) release(lockPath);
+		if (token !== null) release(lockPath, token);
 	}
 }
 
@@ -343,11 +355,12 @@ export function tryWithStateFileLockSync<T>(
 ): { held: true; value: T } | { held: false } {
 	const lockPath = `${targetPath}.lock`;
 	makeDirectorySync(dirname(lockPath));
-	if (!tryAcquire(lockPath)) return { held: false };
+	const token = tryAcquire(lockPath);
+	if (token === null) return { held: false };
 	try {
 		return { held: true, value: fn() };
 	} finally {
-		release(lockPath);
+		release(lockPath, token);
 	}
 }
 
@@ -359,16 +372,18 @@ export function tryWithStateFileLockSync<T>(
 async function acquireAsync<T>(
 	lockPath: string,
 	options: StateFileLockOptions,
-	enter: (held: boolean) => T | Promise<T>,
+	enter: (token: string | null) => T | Promise<T>,
 ): Promise<T> {
 	const timeoutMs = options.timeoutMs ?? FILE_LOCK_ACQUIRE_TIMEOUT_MS;
-	let held = false;
+	let token: string | null = null;
 	try {
 		options.signal?.throwIfAborted();
 		makeDirectorySync(dirname(lockPath));
 		const deadlineMs = performance.now() + timeoutMs;
 		let reported: number | null | undefined;
-		for (let attempt = 1; !tryAcquire(lockPath, options.note, options.foreignExpiresMs); attempt += 1) {
+		for (let attempt = 1; ; attempt += 1) {
+			token = tryAcquire(lockPath, options.note, options.foreignExpiresMs);
+			if (token !== null) break;
 			options.signal?.throwIfAborted();
 			if (performance.now() > deadlineMs) throw timeoutError(lockPath, timeoutMs);
 			if (options.onContended) {
@@ -383,20 +398,19 @@ async function acquireAsync<T>(
 			if (options.signal) await sleep(delayMs, undefined, { signal: options.signal });
 			else await sleep(delayMs);
 		}
-		held = true;
 		options.signal?.throwIfAborted();
 	} catch (err) {
 		// An abort that lands after a successful acquisition must hand the lock
 		// back: the rethrow below skips the caller's release, and a live pid
 		// keeps every other waiter out until this process exits.
-		if (held) {
-			release(lockPath);
-			held = false;
+		if (token !== null) {
+			release(lockPath, token);
+			token = null;
 		}
 		options.signal?.throwIfAborted();
 		if (options.onAcquireFailure !== "run-unlocked") throw err;
 	}
-	return enter(held);
+	return enter(token);
 }
 
 export async function withStateFileLock<T>(
@@ -405,13 +419,13 @@ export async function withStateFileLock<T>(
 	options: StateFileLockOptions = {},
 ): Promise<T> {
 	const lockPath = `${targetPath}.lock`;
-	return acquireAsync(lockPath, options, async (held) => {
-		const stopRefresh = held ? startRefresh(lockPath) : null;
+	return acquireAsync(lockPath, options, async (token) => {
+		const stopRefresh = token !== null ? startRefresh(lockPath) : null;
 		try {
 			return await fn();
 		} finally {
 			stopRefresh?.();
-			if (held) release(lockPath);
+			if (token !== null) release(lockPath, token);
 		}
 	});
 }
@@ -430,11 +444,11 @@ export function withStateFileLockSection<T>(
 	options: StateFileLockOptions = {},
 ): Promise<T> {
 	const lockPath = `${targetPath}.lock`;
-	return acquireAsync(lockPath, options, (held) => {
+	return acquireAsync(lockPath, options, (token) => {
 		try {
 			return fn();
 		} finally {
-			if (held) release(lockPath);
+			if (token !== null) release(lockPath, token);
 		}
 	});
 }
