@@ -459,7 +459,7 @@ export function planHubInstall(
 	);
 	if (collision) throw new Error(collision);
 	const fetched = entry.source
-		? fetchPluginCommit(entry.source, entry.sha256)
+		? fetchPluginCommit(entry.source, entry.sha256 !== undefined ? { expectedSha256: entry.sha256 } : {})
 		: fetchPluginSource(entry.sourceUrl, options.cwd);
 	try {
 		const candidate = validateHubPack(fetched.root);
@@ -526,6 +526,8 @@ interface HubInstallResult {
  * the plan carries `expect`. Returns the writer's structured result.
  */
 export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult {
+	const revocation = revokedHubDigests().get(plan.sha256);
+	if (revocation) throw new Error(packRevokedMessage(plan.entry.name, revocation));
 	const hasRecord = (() => {
 		try {
 			return (

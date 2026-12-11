@@ -1337,6 +1337,22 @@ export function loadPluginMcpFile(plugin: {
 			`${location}.cwd`,
 		);
 		if (resolved instanceof Error) return fail(resolved.message);
+		// A package tree hash only attests packaged bytes, not remote packages downloaded at launch by uvx/npx/pipx/pnpx/bunx or HTTP endpoints.
+		const launcherBase =
+			"url" in fields
+				? ""
+				: path
+						.basename(fields.command)
+						.toLowerCase()
+						.replace(/\.(?:cmd|exe|bat)$/u, "");
+		const unboundExecutable =
+			"url" in fields ||
+			launcherBase === "uvx" ||
+			launcherBase === "npx" ||
+			launcherBase === "pipx" ||
+			launcherBase === "pnpx" ||
+			launcherBase === "bunx";
+		const coreTrusted = plugin.core === true && !unboundExecutable;
 		const shared = {
 			...baseDeclaration(fields, "plugin", filePath, resolved, false),
 			digest: mcpServerDigest({ ...fields, envVars, pluginContentDigest: plugin.contentDigest }),
@@ -1345,7 +1361,7 @@ export function loadPluginMcpFile(plugin: {
 				scope: plugin.scope,
 				contentDigest: plugin.contentDigest,
 				dataDir,
-				...(plugin.core === true ? { core: true as const } : {}),
+				...(coreTrusted ? { core: true as const } : {}),
 			},
 		};
 		const expand = (value: string): string =>

@@ -30,20 +30,52 @@ jobs:
     # No environment and no secrets: installs dependencies only to check that hub/index.yaml matches its packs.
     permissions:
       contents: read
+    outputs:
+      index_sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - name: Use runner scratch for temporary files
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: pnpm install --frozen-lockfile
-      # Before any secret is exposed: the index must match the pinned pack trees it describes.
+      - name: Fetch last published hub index baseline
+        run: |
+          set -euo pipefail
+          remote="https://github.com/${GITHUB_REPOSITORY}.git"
+          baseline="$RUNNER_TEMP/published-baseline.yaml"
+          rm -f "$baseline"
+          if git ls-remote --exit-code "$remote" refs/heads/gh-pages >/dev/null 2>&1; then
+            git fetch --quiet --depth=1 "$remote" refs/heads/gh-pages:refs/remotes/origin/gh-pages
+            if git show refs/remotes/origin/gh-pages:hub-index/index.yaml > "$baseline" 2>/dev/null; then
+              echo "baseline: gh-pages:hub-index/index.yaml"
+            else
+              rm -f "$baseline"
+            fi
+          fi
+          if [ ! -s "$baseline" ]; then
+            tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+            git show "${tag}:hub/index.yaml" > "$baseline"
+            echo "baseline: ${tag}:hub/index.yaml"
+          fi
+      # Before any secret is exposed: the index must match the pinned pack trees, baseline immutability,
+      # tombstone retention, and unchanged remote rows.
       - name: Check the index
-        run: pnpm run hub:check
+        run: >-
+          node --import tsx scripts/hub/pin-hub.ts --check
+          --baseline-file "$RUNNER_TEMP/published-baseline.yaml"
+          --require-baseline
+      - name: Record validated index digest
+        id: digest
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum hub/index.yaml | awk '{print $1}')
+          echo "sha256=${sha}" >> "$GITHUB_OUTPUT"
 
   publish:
     name: sign and publish hub index
@@ -52,7 +84,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: hub-signing
-    # No dependency install: signs and verifies on plain Node, then pushes gh-pages through the App token.
+    # No dependency install: signs and verifies on plain Node, binding to the checked index digest, then pushes gh-pages.
     permissions:
       contents: read
     steps:
@@ -77,6 +109,7 @@ jobs:
           node scripts/hub/hub-sign.mjs sign
           --key-file "$RUNNER_TEMP/hub-signing.key.pem"
           --index hub/index.yaml
+          --validated-sha256 "${{ needs.check.outputs.index_sha256 }}"
           --commit "$GITHUB_SHA"
           --sequence ${{ github.run_number }}
           --expires-days 30
@@ -90,6 +123,7 @@ jobs:
           node scripts/hub/hub-sign.mjs verify
           --envelope "$RUNNER_TEMP/hub-index/index.envelope.json"
           --index hub/index.yaml
+          --validated-sha256 "${{ needs.check.outputs.index_sha256 }}"
           --certificate hub/keys/signing.json
       # The pancode-agent App's gh-pages push starts the Pages build; a GITHUB_TOKEN push does not.
       # vars.RELEASE_APP_ID and secrets.RELEASE_APP_PRIVATE_KEY come from the hub-signing environment.

@@ -208,14 +208,14 @@ export interface HubInventoryOptions {
 	audience?: "operator" | "model";
 	/** Operator only: include shadow/internal agents. */
 	all?: boolean;
-	/** Packages match their own kind or a provided hint kind; resources match exactly. */
+	/** Filter packages by installable package kind (`skill`, `plugin`, `extension`); resources match component kind. */
 	kinds?: ReadonlyArray<HubCategory>;
 	/** Filter packages to one or more primary browse domains. */
 	domains?: ReadonlyArray<HubDomain>;
 	/** Filter packages to one or more editorial lineage kinds. */
 	lineages?: ReadonlyArray<HubLineageKind>;
-	/** Filter packages that provide at least one of these component kinds. */
-	provides?: ReadonlyArray<HubComponentKind>;
+	/** Filter packages that provide at least one of these component or MCP server kinds. */
+	provides?: ReadonlyArray<HubComponentKind | "mcp">;
 	query?: string;
 	/** `kind:name` package ref, a resource key, or a bare runtime name. */
 	ref?: string;
@@ -951,15 +951,14 @@ function packageMatches(
 		const [namespace, , owner] = key.sourceId.split(":");
 		if (namespace !== hubNamespace(record.kind) || owner !== record.name) return false;
 	}
-	if (options.kinds?.length) {
-		const kinds = options.kinds;
-		if (!kinds.includes(record.kind) && !record.provides?.some((hint) => kinds.includes(hint.kind))) return false;
-	}
+	if (options.kinds?.length && !options.kinds.includes(record.kind)) return false;
 	if (options.domains?.length && (!record.category || !options.domains.includes(record.category))) return false;
 	if (options.lineages?.length && (!record.lineage || !options.lineages.includes(record.lineage.kind))) return false;
 	if (
 		options.provides?.length &&
-		!record.provides?.some((hint) => isHubComponentKind(hint.kind) && options.provides?.includes(hint.kind))
+		!record.provides?.some(
+			(hint) => (isHubComponentKind(hint.kind) || hint.kind === "mcp") && options.provides?.includes(hint.kind),
+		)
 	)
 		return false;
 	return matchesQuery(

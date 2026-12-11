@@ -25,6 +25,7 @@ import {
 	type FetchPluginCommitSigner,
 	fetchPluginCommit,
 	HUB_PUBLISHER_PATTERN,
+	isCalendarDate,
 	type PluginSource,
 	validateHubCatalog,
 } from "../../src/domains/plugins/catalog.js";
@@ -214,13 +215,19 @@ export function readPublisherRegistry(root: string): PublisherRegistry {
 	}
 }
 
-/** Authorize a publisher and canonical repository against an enrolled registry, returning its signer config. */
+/**
+ * Authorize a publisher and canonical repository against an enrolled registry, returning its signer config.
+ * Fails closed: a missing registry, malformed registry, unenrolled publisher, or unauthorized repository refuses.
+ */
 export function authorizePublisherSource(
 	registry: PublisherRegistry | undefined,
 	publisher: string,
 	repo: string,
-): { ok: true; signer?: FetchPluginCommitSigner } | { ok: false; error: string } {
-	if (!registry?.present) return { ok: true };
+): { ok: true; signer: FetchPluginCommitSigner } | { ok: false; error: string } {
+	if (!registry?.present)
+		return { ok: false, error: `${PUBLISHERS_FILE} is missing; cannot authorize publisher ${publisher}` };
+	if (registry.problems.length > 0)
+		return { ok: false, error: `${PUBLISHERS_FILE} is invalid: ${registry.problems.join("; ")}` };
 	const enrolled = registry.publishers.get(publisher);
 	if (!enrolled) return { ok: false, error: `publisher ${publisher} is not enrolled in ${PUBLISHERS_FILE}` };
 	const canonical = canonicalHubRepo(repo);
@@ -235,12 +242,26 @@ export function packLicense(root: string, result: Pick<HubPackValidationResult, 
 	return result.manifest?.license;
 }
 
+/** Declared MCP server ids in a pack's `mcp.json`, sorted. */
+function declaredMcpServers(root: string): string[] {
+	const file = path.join(root, "mcp.json");
+	if (!existsSync(file)) return [];
+	try {
+		const parsed = JSON.parse(readFileSync(file, "utf8")) as { mcpServers?: unknown };
+		if (!parsed || typeof parsed !== "object" || !parsed.mcpServers || typeof parsed.mcpServers !== "object") return [];
+		return Object.keys(parsed.mcpServers as Record<string, unknown>).sort();
+	} catch {
+		return [];
+	}
+}
+
 /**
  * Build one registry row from a validated package root. First-party and
  * community packs derive their rows from the same evidence (manifest, content
- * digest, parsed resource hints, envelope and MCP digests); only the location,
- * domain/lineage assignment, and review trust fields differ. `category` carries
- * the primary browse domain across all installable kinds.
+ * digest, parsed resource hints including MCP servers, envelope and MCP
+ * digests); only the location, domain/lineage assignment, and review trust
+ * fields differ. `category` carries the primary browse domain across all
+ * installable kinds.
  */
 export function buildRegistryRow(
 	root: string,
@@ -261,10 +282,11 @@ export function buildRegistryRow(
 		parsedFrontmatter !== null && typeof parsedFrontmatter === "object" && !Array.isArray(parsedFrontmatter)
 			? skillTriggers(skillMetadata(parsedFrontmatter as Record<string, unknown>))
 			: [];
-	// Hints are the validator's actual parsed runtime names, never component
+	// Hints are the validator's actual parsed runtime names plus declared MCP server ids, never component
 	// ids or display titles. Ancillary scripts/resources stay manifest metadata.
-	const provides: HubProvidedResource[] = result.validation.resources
-		.flatMap((resource): HubProvidedResource[] => {
+	const mcpHints: HubProvidedResource[] = declaredMcpServers(root).map((name) => ({ kind: "mcp", name }));
+	const rawProvides: HubProvidedResource[] = [
+		...result.validation.resources.flatMap((resource): HubProvidedResource[] => {
 			// A local binding carries the narrowing into the object literal.
 			const kind = resource.kind;
 			if (!(isHubComponentKind(kind) || kind === "extension") || !resource.valid) return [];
@@ -277,6 +299,16 @@ export function buildRegistryRow(
 						: {}),
 				},
 			];
+		}),
+		...mcpHints,
+	];
+	const seenProvides = new Set<string>();
+	const provides: HubProvidedResource[] = rawProvides
+		.filter((hint) => {
+			const key = `${hint.kind}:${hint.name}`;
+			if (seenProvides.has(key)) return false;
+			seenProvides.add(key);
+			return true;
 		})
 		.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))
 		.slice(0, HUB_PROVIDES_LIMITS.entries);
@@ -419,7 +451,7 @@ export function readRevokedList(root: string): { revoked: Array<Record<string, u
 			typeof row.reason === "string" &&
 			row.reason.trim().length > 0 &&
 			typeof row.date === "string" &&
-			/^\d{4}-\d{2}-\d{2}$/.test(row.date);
+			isCalendarDate(row.date);
 		if (!ok) problems.push(`hub/revoked.yaml: revoked[${index}] must be { sha256, reason, date: YYYY-MM-DD }`);
 		return ok;
 	});
@@ -427,7 +459,7 @@ export function readRevokedList(root: string): { revoked: Array<Record<string, u
 }
 
 export interface CommunityFetchDeps {
-	fetchPluginCommit: (source: HubRowSource, expectedSha256OrOptions?: string | FetchPluginCommitOptions) => PluginSource;
+	fetchPluginCommit: (source: HubRowSource, options?: FetchPluginCommitOptions) => PluginSource;
 	validateHubPack: (root: string) => HubPackValidationResult;
 }
 
@@ -441,10 +473,9 @@ function sameValue(a: unknown, b: unknown): boolean {
 
 /**
  * Fetch one community row's exact commit and regenerate its index row from the
- * tree. The fetch refuses a tree whose digest differs from the row's `sha256`
- * and verifies commit signature authorization when enrolled publisher keys exist.
- * The regenerated row must also repeat every field the row file states and have
- * exact launcher pins and required review digests.
+ * tree. Requires an enrolled publisher signing identity, refuses a tree whose
+ * digest differs from the row's `sha256`, and verifies exact launcher pins,
+ * required review digests, and every field stated in the row file.
  */
 export function refreshCommunityRow(
 	row: RegistryRow,
@@ -459,7 +490,7 @@ export function refreshCommunityRow(
 		if (!auth.ok) throw new Error(auth.error);
 		fetched = deps.fetchPluginCommit(source, {
 			expectedSha256: row.sha256 as string,
-			...(auth.signer ? { verifySigner: auth.signer } : {}),
+			verifySigner: auth.signer,
 		});
 		const result = deps.validateHubPack(fetched.root);
 		if (!result.valid || !result.manifest) {
@@ -531,7 +562,7 @@ export function mergeCommunityRows(
 	files: ReadonlyArray<CommunityRowFile>,
 	options: {
 		committedRows: ReadonlyMap<string, RegistryRow>;
-		/** Exact rows from a protected accepted baseline; unchanged row files must reuse these byte for byte. */
+		/** Exact rows from the protected accepted baseline; required in check mode to detect generated-only tampering. */
 		baselineRows?: ReadonlyMap<string, RegistryRow>;
 		/** Identities already taken by first-party rows; extended with the community rows. */
 		identities: Set<string>;
@@ -541,6 +572,11 @@ export function mergeCommunityRows(
 	},
 ): CommunityMergeResult {
 	const result: CommunityMergeResult = { entries: [], errors: [], failures: [], fetched: 0 };
+	const hasCommunityRows = files.some((file) => file.rows.length > 0);
+	if (options.check && hasCommunityRows && options.baselineRows === undefined) {
+		result.errors.push("offline check requires an accepted baseline to verify unchanged remote rows");
+		return result;
+	}
 	for (const file of files) {
 		for (const row of file.rows) {
 			const identity = `${row.kind === "extension" ? "extension" : "plugin"}:${row.name}`;
@@ -555,7 +591,7 @@ export function mergeCommunityRows(
 			if (options.check) {
 				if (committed && indexRowMatches(row, committed)) {
 					// For an unchanged row file (its stated fields still equal the protected baseline), generated fields
-					// in hub/index.yaml must equal the protected baseline row exactly so a PR cannot tamper with provides/digests.
+					// in hub/index.yaml must equal the protected baseline row byte for byte so a PR cannot tamper with provides/digests.
 					if (baseline && indexRowMatches(row, baseline) && !sameValue(committed, baseline)) {
 						result.errors.push(
 							`${file.file}: unchanged remote row ${ref} in hub/index.yaml differs from the accepted baseline`,
@@ -578,7 +614,6 @@ export function mergeCommunityRows(
 			}
 			const commit = (row.source as { commit?: unknown } | undefined)?.commit;
 			result.failures.push(`${file.file} ${ref} at ${String(commit)}: ${refreshed.error}`);
-			if (baseline ?? committed) result.entries.push((baseline ?? committed) as RegistryRow);
 		}
 	}
 	return result;

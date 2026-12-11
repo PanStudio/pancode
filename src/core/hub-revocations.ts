@@ -46,8 +46,8 @@ function cachedRead(file: string, parse: (bytes: string) => unknown): HubRevocat
 	let bytes: string;
 	try {
 		if (!existsSync(file)) return [];
-		const stat = statSync(file);
-		stamp = `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+		const stat = statSync(file, { bigint: true });
+		stamp = `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 		const hit = cache.get(file);
 		if (hit?.stamp === stamp) return hit.revoked;
 		bytes = readFileSync(file, "utf8");

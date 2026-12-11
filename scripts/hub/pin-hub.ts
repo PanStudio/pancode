@@ -27,10 +27,17 @@ keepFrontmatterCacheInMemory();
 const root = path.resolve(import.meta.dirname, "../..");
 const destination = path.join(root, "hub", "index.yaml");
 const checkMode = process.argv.includes("--check");
+const requireBaseline = process.argv.includes("--require-baseline");
 const baselineFlagIndex = process.argv.indexOf("--baseline");
 const explicitBaselineRef = baselineFlagIndex >= 0 ? process.argv[baselineFlagIndex + 1] : undefined;
 if (baselineFlagIndex >= 0 && (!explicitBaselineRef || explicitBaselineRef.startsWith("-"))) {
 	process.stderr.write("hub:pin: --baseline requires a git ref\n");
+	process.exit(2);
+}
+const baselineFileFlagIndex = process.argv.indexOf("--baseline-file");
+const explicitBaselineFile = baselineFileFlagIndex >= 0 ? process.argv[baselineFileFlagIndex + 1] : undefined;
+if (baselineFileFlagIndex >= 0 && (!explicitBaselineFile || explicitBaselineFile.startsWith("-"))) {
+	process.stderr.write("hub:pin: --baseline-file requires a file path\n");
 	process.exit(2);
 }
 
@@ -491,14 +498,8 @@ interface ParsedBaseline {
 	revoked: HubRevocation[];
 }
 
-function readGitIndexBaseline(ref: string): ParsedBaseline | null {
-	const shown = spawnSync("git", ["show", `${ref}:hub/index.yaml`], {
-		cwd: root,
-		encoding: "utf8",
-		maxBuffer: 64 * 1024 * 1024,
-	});
-	if (shown.status !== 0) return null;
-	const parsed = parse(shown.stdout) as {
+function parseBaselineYaml(label: string, text: string): ParsedBaseline {
+	const parsed = parse(text) as {
 		entries?: RegistryRow[];
 		revoked?: Array<{ sha256?: unknown; reason?: unknown; date?: unknown }>;
 	} | null;
@@ -511,11 +512,26 @@ function readGitIndexBaseline(ref: string): ParsedBaseline | null {
 			date: typeof item.date === "string" ? item.date : "",
 		}));
 	return {
-		label: ref,
+		label,
 		entries,
 		rowsByRef: new Map(entries.map((row) => [`${row.kind}:${row.name}`, row])),
 		revoked,
 	};
+}
+
+function readGitIndexBaseline(ref: string): ParsedBaseline | null {
+	const shown = spawnSync("git", ["show", `${ref}:hub/index.yaml`], {
+		cwd: root,
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+	});
+	if (shown.status !== 0) return null;
+	return parseBaselineYaml(ref, shown.stdout);
+}
+
+function readFileIndexBaseline(file: string): ParsedBaseline | null {
+	if (!existsSync(file)) return null;
+	return parseBaselineYaml(file, readFileSync(file, "utf8"));
 }
 
 function lastReleaseBaseline(): ParsedBaseline | null {
@@ -531,7 +547,14 @@ const baselines: ParsedBaseline[] = [];
 const releaseBaseline = lastReleaseBaseline();
 if (releaseBaseline) baselines.push(releaseBaseline);
 let explicitBaseline: ParsedBaseline | null = null;
-if (explicitBaselineRef) {
+if (explicitBaselineFile) {
+	explicitBaseline = readFileIndexBaseline(explicitBaselineFile);
+	if (!explicitBaseline) {
+		process.stderr.write(`hub:${checkMode ? "check" : "pin"}: could not read --baseline-file ${explicitBaselineFile}\n`);
+		process.exit(1);
+	}
+	baselines.push(explicitBaseline);
+} else if (explicitBaselineRef) {
 	explicitBaseline = readGitIndexBaseline(explicitBaselineRef);
 	if (!explicitBaseline) {
 		process.stderr.write(
@@ -541,32 +564,19 @@ if (explicitBaselineRef) {
 	}
 	baselines.push(explicitBaseline);
 }
-
-// ---------------------------------------------------------------------------
-// 3. Refresh/check normalized skill evidence
-// ---------------------------------------------------------------------------
-const skillResult = pinSkillsCatalog({ check: checkMode });
-if (!skillResult.ok) {
-	if (skillResult.errors.length > 0) {
-		for (const err of skillResult.errors) process.stderr.write(`pin-skills: ${err}\n`);
-	}
-	if (checkMode) {
-		if (skillResult.manifestDrift) {
-			process.stderr.write(`pin-skills: ${skillResult.manifestPath} does not match the catalog content hashes\n`);
-			for (const line of skillResult.manifestDriftLines) {
-				process.stderr.write(`pin-skills:   ${line}\n`);
-			}
-		}
-		process.stderr.write("pin-skills: run `pnpm run hub:skill:pin` or `pnpm run hub:pin` and commit the result\n");
-	}
+const acceptedBaseline = explicitBaseline ?? releaseBaseline;
+if (requireBaseline && !acceptedBaseline) {
+	process.stderr.write(
+		`hub:${checkMode ? "check" : "pin"}: --require-baseline set but no published baseline was found\n`,
+	);
 	process.exit(1);
 }
 
 // ---------------------------------------------------------------------------
-// 3a. Community rows. hub:pin fetches each row file's exact commit and
-// regenerates its index row from the tree; a row that fails keeps its committed
-// index row byte for byte and fails the run. hub:check never fetches: it holds
-// the committed index rows to the row files that state them.
+// 3a. Community rows. hub:pin fetches each row file's exact commit with
+// enrolled publisher signature verification and regenerates its index row from
+// the tree. Any failure aborts BEFORE writing any generated file. hub:check
+// runs offline against the accepted baseline so generated-only tampering fails.
 // ---------------------------------------------------------------------------
 const community = readCommunityRowFiles(root);
 const publishers = readPublisherRegistry(root);
@@ -579,7 +589,7 @@ if (existsSync(destination)) {
 }
 const merged = mergeCommunityRows(community.files, {
 	committedRows,
-	...(explicitBaseline ? { baselineRows: explicitBaseline.rowsByRef } : {}),
+	...(acceptedBaseline ? { baselineRows: acceptedBaseline.rowsByRef } : {}),
 	identities: names,
 	check: checkMode,
 	publishers,
@@ -594,8 +604,13 @@ if (checkMode && communityErrors.length > 0) {
 	process.stderr.write(`hub:check: ${communityErrors.length} community row violation(s); run pnpm hub:pin\n`);
 	process.exit(1);
 }
-if (!checkMode && communityErrors.length > 0) {
+if (!checkMode && (communityErrors.length > 0 || fetchFailures > 0)) {
 	for (const error of communityErrors) process.stderr.write(`hub community error: ${error}\n`);
+	if (fetchFailures > 0) {
+		process.stderr.write(
+			`hub:pin: ${fetchFailures} community row(s) failed verification; refusing to write generated files\n`,
+		);
+	}
 	process.exit(1);
 }
 
@@ -610,7 +625,7 @@ const content = `# Generated by pnpm hub:pin. SHA-256 covers every package file.
 // 3b. Run the single strict catalog-wide validator (4 MiB limit, schema,
 // lineage/domain, duplicate name/content/upstream, requirements DAG,
 // revocations, tombstone retention, and version-bytes immutability across all
-// rows) before writing or accepting hub/index.yaml.
+// rows) BEFORE writing or accepting any generated file.
 // ---------------------------------------------------------------------------
 const contentBytes = Buffer.from(content, "utf8");
 const parsedCandidate = parse(content) as unknown;
@@ -636,6 +651,26 @@ if (catalogErrors.length > 0) {
 	process.exit(1);
 }
 
+// ---------------------------------------------------------------------------
+// 3c. Refresh/check normalized skill evidence only after every catalog gate passed.
+// ---------------------------------------------------------------------------
+const skillResult = pinSkillsCatalog({ check: checkMode });
+if (!skillResult.ok) {
+	if (skillResult.errors.length > 0) {
+		for (const err of skillResult.errors) process.stderr.write(`pin-skills: ${err}\n`);
+	}
+	if (checkMode) {
+		if (skillResult.manifestDrift) {
+			process.stderr.write(`pin-skills: ${skillResult.manifestPath} does not match the catalog content hashes\n`);
+			for (const line of skillResult.manifestDriftLines) {
+				process.stderr.write(`pin-skills:   ${line}\n`);
+			}
+		}
+		process.stderr.write("pin-skills: run `pnpm run hub:skill:pin` or `pnpm run hub:pin` and commit the result\n");
+	}
+	process.exit(1);
+}
+
 if (checkMode) {
 	if (!existsSync(destination) || readFileSync(destination, "utf8") !== content) {
 		process.stderr.write("The hub pins are stale; run pnpm hub:pin.\n");
@@ -649,15 +684,6 @@ if (checkMode) {
 // ---------------------------------------------------------------------------
 // 4. Project the pinned packages into the Claude Code repository marketplace
 // ---------------------------------------------------------------------------
-// The outbound catalog is a projection of the pins above, so it can only be
-// generated once hub/index.yaml is current. Checking it here keeps a stale
-// marketplace out of the gate without a second command to remember.
-//
-// Only packages with a skill surface a host actually loads are published, and
-// only when they carry nothing Claude Code would default-scan into a native
-// component. A native-only pack is a normal hub contribution: it is
-// reported here and left out of the marketplace, never published under a
-// compatibility claim and never treated as a pinning failure.
 const marketplace = generateHubMarketplace({ root, check: checkMode });
 for (const skip of marketplace.excluded) {
 	process.stdout.write(
@@ -682,10 +708,4 @@ if (checkMode) {
 	process.stdout.write(
 		`Validated ${templateTargets.length} templates, refreshed ${skillResult.entries.length} skills, pinned ${entries.length} packs (${fetchedRows} community rows fetched by commit), and published ${marketplace.entries.length} of ${entries.length} as Claude Code marketplace entries.\n`,
 	);
-}
-if (fetchFailures > 0) {
-	process.stderr.write(
-		`hub:pin: ${fetchFailures} community row(s) failed to fetch or verify; their committed rows were kept unverified\n`,
-	);
-	process.exit(1);
 }

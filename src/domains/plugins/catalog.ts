@@ -189,14 +189,7 @@ function verifyFetchedCommitSigner(repoDir: string, commit: string, signer: Fetc
  * before the caller sees the root. When `verifySigner` is supplied, the commit
  * signature must verify against the publisher's enrolled keys.
  */
-export function fetchPluginCommit(
-	source: HubRowSource,
-	expectedSha256OrOptions?: string | FetchPluginCommitOptions,
-): PluginSource {
-	const options: FetchPluginCommitOptions =
-		typeof expectedSha256OrOptions === "string"
-			? { expectedSha256: expectedSha256OrOptions }
-			: (expectedSha256OrOptions ?? {});
+export function fetchPluginCommit(source: HubRowSource, options: FetchPluginCommitOptions = {}): PluginSource {
 	if (!HUB_COMMIT_PATTERN.test(source.commit))
 		throw new Error(`commit must be 40 lowercase hex characters: ${source.commit}`);
 	if (!fetchableRepo(source.repo)) throw new Error(`unsupported repository URL: ${source.repo}`);
@@ -289,7 +282,7 @@ function providedResources(value: unknown, name: string, diagnostics: string[]):
 		const item = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
 		if (
 			!item ||
-			!(isHubComponentKind(item.kind) || item.kind === "extension") ||
+			!(isHubComponentKind(item.kind) || item.kind === "extension" || item.kind === "mcp") ||
 			typeof item.name !== "string" ||
 			item.name.length > HUB_PROVIDES_LIMITS.name ||
 			!PROVIDED_NAME.test(item.name) ||
@@ -333,17 +326,33 @@ export const HUB_VERIFIED_LICENSES: ReadonlySet<string> = new Set([
 const SHA256 = /^[a-f0-9]{64}$/;
 const SPDX = /^[A-Za-z0-9.+:() -]{1,128}$/u;
 const FIRST_PARTY_PUBLISHERS: ReadonlySet<string> = new Set(["pancode", "panstudio"]);
-const FLOATING_REVISIONS: ReadonlySet<string> = new Set([
-	"main",
-	"master",
-	"latest",
-	"head",
-	"default",
-	"trunk",
-	"next",
-	"canary",
-	"nightly",
-]);
+const SHA1_OR_SHA256 = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+
+/** True only for a real Gregorian calendar date in `YYYY-MM-DD` form (refuses `2026-02-31` and non-leap `2026-02-29`). */
+export function isCalendarDate(value: string): boolean {
+	const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(value);
+	if (!match) return false;
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const day = Number(match[3]);
+	if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+	const date = new Date(Date.UTC(year, month - 1, day));
+	return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/**
+ * Immutable upstream identifier for a `curated` row: a full lowercase Git SHA-1/SHA-256,
+ * an exact SemVer version (`1.2.3` or `v1.2.3`, optional prerelease/build), or a valid
+ * `YYYY-MM-DD` / `YYYY.MM.DD` date tag. Branch names such as `main` or `development` fail.
+ */
+function isImmutableRevision(value: string): boolean {
+	if (SHA1_OR_SHA256.test(value)) return true;
+	const semverCandidate = value.startsWith("v") ? value.slice(1) : value;
+	if (isSemanticVersion(semverCandidate)) return true;
+	if (isCalendarDate(value)) return true;
+	if (/^\d{4}\.\d{2}\.\d{2}$/u.test(value) && isCalendarDate(value.replaceAll(".", "-"))) return true;
+	return false;
+}
 
 function boundedText(value: unknown, limit: number): string | undefined {
 	if (typeof value !== "string") return undefined;
@@ -374,8 +383,8 @@ function parseHubLineage(value: unknown, item: Record<string, unknown>, mode: Hu
 		const upstream = boundedText(record.upstream, HUB_LINEAGE_LIMITS.upstream);
 		if (!upstream) return `curated lineage requires upstream (1..${HUB_LINEAGE_LIMITS.upstream} chars)`;
 		const revision = boundedText(record.revision, HUB_LINEAGE_LIMITS.revision);
-		if (!revision || FLOATING_REVISIONS.has(revision.toLowerCase()) || revision.toLowerCase().startsWith("refs/heads/"))
-			return "curated lineage requires an immutable revision or version";
+		if (!revision || !isImmutableRevision(revision))
+			return "curated lineage requires an immutable commit SHA, exact SemVer version, or calendar date";
 		if (typeof record.license !== "string" || !SPDX.test(record.license))
 			return "curated lineage requires a valid SPDX license";
 		const adaptation = boundedText(record.adaptation, HUB_LINEAGE_LIMITS.adaptation);
@@ -482,6 +491,7 @@ function hubRowProblems(item: Record<string, unknown>, mode: HubIndexMode): stri
 	}
 	if (typeof item.publisher !== "string") problems.push("publisher is required");
 	if (item.tier === undefined) problems.push("tier is required");
+	if (typeof item.license !== "string") problems.push("license is required");
 	if (hasUrl && typeof item.sourceUrl === "string") {
 		const url = item.sourceUrl;
 		if (/^(?:[a-z][a-z0-9+.-]*:\/\/|git@)/i.test(url) || path.isAbsolute(url) || path.win32.isAbsolute(url))
@@ -500,7 +510,6 @@ function hubRowProblems(item: Record<string, unknown>, mode: HubIndexMode): stri
 		}
 		if (item.publisher === "pancode") problems.push("a community row names its own publisher, not pancode");
 		if (item.tier === "core") problems.push("a core row comes from packs/, not a community source");
-		if (typeof item.license !== "string") problems.push("a community row has a license");
 		if (item.tier === "verified" && typeof item.license === "string" && !HUB_VERIFIED_LICENSES.has(item.license))
 			problems.push(`a verified row's license is on the allowlist, not ${item.license}`);
 	}
@@ -537,7 +546,6 @@ const STRICT_ROW_FIELDS: ReadonlySet<string> = new Set([
 	"provides",
 ]);
 const REQUIREMENT_REF_PATTERN = /^(?:skill|plugin|extension):[a-z0-9][a-z0-9.-]*$/u;
-const REVOKED_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 
 export interface HubCatalogBaseline {
 	/** Human label for error messages (for example a release tag, git ref, or kept sequence). */
@@ -587,7 +595,7 @@ function parseStrictRevocations(value: unknown, file: string, diagnostics: strin
 			typeof item.reason !== "string" ||
 			item.reason.trim().length === 0 ||
 			typeof rawDate !== "string" ||
-			!REVOKED_DATE_PATTERN.test(rawDate)
+			!isCalendarDate(rawDate)
 		) {
 			diagnostics.push(`The hub index revoked[${index}] must be { sha256, reason, date: YYYY-MM-DD }`);
 			continue;
@@ -883,7 +891,11 @@ export function validateHubCatalog(
 			},
 		];
 	});
-	if (strict) checkCatalogDuplicatesAndGraph(entries, rawSourceUrls, revoked, diagnostics, options);
+	if (strict) {
+		checkCatalogDuplicatesAndGraph(entries, rawSourceUrls, revoked, diagnostics, options);
+		// Official bundled and remote catalogs fail closed: any catalog-wide or row diagnostic yields zero trusted rows.
+		if (diagnostics.length > 0) return { ok: false, entries: [], revoked: [], diagnostics };
+	}
 	return { ok: diagnostics.length === 0, entries, revoked, diagnostics };
 }
 

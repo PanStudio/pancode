@@ -613,6 +613,9 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		return {
 			diagnostics: [{ type: "error", message: "plugin source does not match the pinned digest, identity, or version" }],
 		};
+	const preRevocation = revokedHubDigests().get(digest);
+	if (preRevocation)
+		return { diagnostics: [{ type: "error", message: packRevokedMessage(manifest.name, preRevocation) }] };
 	const target = path.join(pluginBaseDir(scope, cwd), manifest.name);
 	const resolvedBase = pluginBaseDir(scope, cwd);
 	// Copying a source into its own descendant grows recursively; replacing an
@@ -675,6 +678,9 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			if (staged.manifest?.name !== manifest.name || staged.contentDigest !== digest)
 				throw new Error("staged plugin differs from the verified source tree");
 			if (pluginContentDigest(source) !== digest) throw new Error("plugin source changed while staging");
+			// Recheck revocations under the mutation lock immediately before replacing target or writing install state.
+			const commitRevocation = revokedHubDigests().get(digest);
+			if (commitRevocation) throw new Error(packRevokedMessage(manifest.name, commitRevocation));
 			assertUnchangedInstallState(PLUGIN_STATE, scope, cwd, bytes);
 			if (existsSync(target)) {
 				renameSync(target, backup);

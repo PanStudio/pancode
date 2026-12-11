@@ -313,13 +313,42 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			`index sequence ${kept.indexSequence} is already kept with sha256 ${kept.indexSha256}; ${statement.value.indexSha256} reuses it`,
 			now,
 		);
+	let keptEntries: ReadonlyArray<{ kind: string; name: string; version?: string; sha256?: string }> | undefined;
+	if (kept) {
+		const keptFile = path.join(hubIndexDir(stateDir), HUB_INDEX_ASSET);
+		try {
+			const keptBytes = readFileSync(keptFile);
+			if (sha256Hex(keptBytes) === kept.indexSha256) {
+				const parsedKept = parseYaml(keptBytes.toString("utf8")) as { entries?: unknown } | null;
+				if (Array.isArray(parsedKept?.entries)) {
+					keptEntries = parsedKept.entries.filter(
+						(entry): entry is { kind: string; name: string; version?: string; sha256?: string } =>
+							!!entry &&
+							typeof entry === "object" &&
+							typeof (entry as { kind?: unknown }).kind === "string" &&
+							typeof (entry as { name?: unknown }).name === "string",
+					);
+				}
+			}
+		} catch {
+			// Kept index unreadable; revocation baseline from hub-trust.json still applies.
+		}
+	}
 	let revoked: HubRevocation[];
 	try {
 		const parsed = parseYaml(Buffer.from(indexBytes).toString("utf8")) as unknown;
 		const validated = validateHubCatalog(parsed, HUB_INDEX_ASSET, {
 			mode: "remote",
 			bytes: indexBytes,
-			...(kept ? { baseline: { revoked: kept.revoked, label: `kept sequence ${kept.indexSequence}` } } : {}),
+			...(kept
+				? {
+						baseline: {
+							label: `kept sequence ${kept.indexSequence}`,
+							revoked: kept.revoked,
+							...(keptEntries ? { entries: keptEntries } : {}),
+						},
+					}
+				: {}),
 		});
 		if (!validated.ok) {
 			return refuse(

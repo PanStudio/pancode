@@ -75,7 +75,7 @@ export interface ChangedFile {
 }
 
 export interface HubReviewDeps {
-	fetchPluginCommit: (source: HubRowSource, expectedSha256OrOptions?: string | FetchPluginCommitOptions) => PluginSource;
+	fetchPluginCommit: (source: HubRowSource, options?: FetchPluginCommitOptions) => PluginSource;
 	validateHubPack: (root: string) => HubPackValidationResult;
 }
 
@@ -316,7 +316,7 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 			try {
 				fetched = deps.fetchPluginCommit(source, {
 					expectedSha256: row.sha256 as string,
-					...(auth.signer ? { verifySigner: auth.signer } : {}),
+					verifySigner: auth.signer,
 				});
 				const result = deps.validateHubPack(fetched.root);
 				if (!result.valid || !result.manifest) {

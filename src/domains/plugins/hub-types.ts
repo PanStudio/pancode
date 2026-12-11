@@ -78,13 +78,16 @@ export function isHubAuditState(value: unknown): value is HubAuditState {
  */
 export type HubCategory = HubEntryKind | HubComponentKind;
 
+export type HubProvidedKind = HubComponentKind | "extension" | "mcp";
+
 /**
  * Bounded, body-free hint carried by a catalog row. Generated for curated
- * packages from actual parsed runtime names; optional in external indexes. A
- * hint supports discovery only: it never proves the package installs or loads.
+ * packages from actual parsed runtime names (including MCP server ids);
+ * optional in external indexes. A hint supports discovery only: it never
+ * proves the package installs or loads.
  */
 export interface HubProvidedResource {
-	kind: HubComponentKind | "extension";
+	kind: HubProvidedKind;
 	name: string;
 	description?: string;
 }

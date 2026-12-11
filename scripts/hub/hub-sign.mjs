@@ -80,13 +80,21 @@ function readSigningKey(file) {
 }
 
 /**
- * Publish preflight: always enforce the 4 MiB index ceiling in bare Node, and when
- * workspace dependencies (`tsx`, `yaml`) are available, run the exact same strict
- * `validateHubCatalog` used by `hub:pin`, `hub:check`, and client refresh.
+ * Publish preflight: always enforce the 4 MiB index ceiling in bare Node, verify
+ * `--validated-sha256` whenever supplied, and run `validateHubCatalog` when
+ * workspace dependencies (`tsx`, `yaml`) are installed. In a dependency-free
+ * bare-Node environment, signing refuses unless `--validated-sha256` binds these
+ * exact bytes to a prior protected check job.
  */
-async function preflightIndex(index, bytes, baselineIndex) {
+async function preflightIndex(index, bytes, { baselineIndex, validatedSha256 } = {}) {
 	if (bytes.byteLength > HUB_INDEX_MAX_BYTES)
 		fail(`${index} is ${bytes.byteLength} bytes, exceeding the ${HUB_INDEX_MAX_BYTES} byte client limit`);
+	const actualSha256 = createHash("sha256").update(bytes).digest("hex");
+	if (validatedSha256 !== undefined) {
+		if (!/^[a-f0-9]{64}$/u.test(validatedSha256)) fail(`--validated-sha256 must be 64 lowercase hex characters`);
+		if (actualSha256 !== validatedSha256)
+			fail(`${index} sha256 ${actualSha256} does not match validated preflight digest ${validatedSha256}`);
+	}
 	let tsxPath;
 	let yamlPath;
 	try {
@@ -94,8 +102,11 @@ async function preflightIndex(index, bytes, baselineIndex) {
 		tsxPath = req.resolve("tsx/esm/api");
 		yamlPath = req.resolve("yaml");
 	} catch {
-		// Bare-Node publish job in hub-index.yml runs with no node_modules after `needs: check` already ran `hub:check`.
 		if (baselineIndex) fail("--baseline-index requires installed dependencies to validate the catalog");
+		if (validatedSha256 === undefined)
+			fail(
+				`${index} cannot be signed or verified in bare Node without strict catalog validation or --validated-sha256 from the protected check job`,
+			);
 		return;
 	}
 	const { tsImport } = await import(pathToFileURL(tsxPath).href);
@@ -141,7 +152,10 @@ async function sign(values) {
 	if (days > 366) fail("--expires-days must be at most 366");
 	const out = resolve(option(values, "out"));
 	const bytes = readFileSync(index);
-	await preflightIndex(index, bytes, values["baseline-index"]);
+	await preflightIndex(index, bytes, {
+		baselineIndex: values["baseline-index"],
+		validatedSha256: values["validated-sha256"],
+	});
 	const key = readSigningKey(option(values, "key-file"));
 	const now = Date.now();
 	const statement = {
@@ -166,7 +180,7 @@ async function sign(values) {
 async function verifyCommand(values) {
 	const index = option(values, "index");
 	const indexBytes = readFileSync(index);
-	await preflightIndex(index, indexBytes);
+	await preflightIndex(index, indexBytes, { validatedSha256: values["validated-sha256"] });
 	const rootKeys = values["root-pub"] ?? HUB_ROOT_PUBLIC_KEYS;
 	const certificate = verifyKeyCertificate({
 		envelope: readFileSync(option(values, "certificate")),
@@ -202,6 +216,7 @@ const COMMANDS = {
 			"key-file": { type: "string" },
 			index: { type: "string" },
 			"baseline-index": { type: "string" },
+			"validated-sha256": { type: "string" },
 			commit: { type: "string" },
 			sequence: { type: "string" },
 			"expires-days": { type: "string" },
@@ -213,6 +228,7 @@ const COMMANDS = {
 		options: {
 			envelope: { type: "string" },
 			index: { type: "string" },
+			"validated-sha256": { type: "string" },
 			certificate: { type: "string" },
 			"root-pub": { type: "string", multiple: true },
 		},
