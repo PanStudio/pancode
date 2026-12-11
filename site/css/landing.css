@@ -178,9 +178,6 @@
 		grid-template-columns: 18ch minmax(0, 1fr);
 		gap: 0 2ch;
 	}
-	.t-pairs-wide > div {
-		grid-template-columns: 34ch minmax(0, 1fr);
-	}
 	.t-pairs dt {
 		padding-inline-start: 2ch;
 		color: var(--code-ink);
@@ -208,20 +205,12 @@
 		padding-inline-start: 0;
 	}
 
-	/* A flag or a short command never breaks at its own hyphens. */
-	.nobr {
-		white-space: nowrap;
-	}
-
 	/* A short command under a section's words. */
 	.cmd-line {
 		margin: var(--space-5) 0 0;
 	}
 	.cmd-line .cmd {
 		white-space: normal;
-	}
-	.section-heading .sign-list {
-		margin-block-start: var(--space-5);
 	}
 	.section-heading .installer-command,
 	.section-heading .command {

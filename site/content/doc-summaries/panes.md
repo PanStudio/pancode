@@ -38,7 +38,7 @@ Run `/attach observe`, `/attach approve` or `/attach pair` to open an owner-only
 
 ## Move between panels
 
-The Agents hub, Tasks, the Board panel and Views run inside PanCode in any terminal. On an empty composer, **Down** opens Agents, **Right** opens Tasks, **Up** recalls earlier messages, and **Left** expands or collapses the PanTerm side rail. **Alt+1** to **Alt+5** jump to Chat, Agents, Tasks, Board and Views.
+The Agents hub, Tasks, the Board panel and Views run inside PanCode in any terminal. On an empty composer, **Down** opens Agents, **Right** opens Tasks, **Up** recalls earlier messages, and **Left** focuses the PanTerm side rail (expanding it if collapsed). **Alt+1** to **Alt+5** jump to Chat, Agents, Tasks, Board and Views.
 
 | Key | What it does |
 | --- | --- |
