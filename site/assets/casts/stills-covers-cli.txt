@@ -1,5 +1,5 @@
 Tutorial cover stills
-Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
 
 == cli-report-preview
 
@@ -33,23 +33,23 @@ nothing listed
 
 ### Environment
 
-- PanCode: 0.9.6
+- PanCode: 0.9.9-rc.1
 - Platform: linux-x64
 - Node: 24.22
-- Install: npm
+- Install: local
 - Surface: headless
 
 <details><summary>Report details</summary>
 
 ```pancode-report
 v: 1
-id: rpt_01M8T2TE2WT67KB0XGG9ES9DYH
+id: rpt_01M9HKN0088SNVG436SSMB1H39
 kind: bug
 area: none
 surface: headless
-version: 0.9.6
+version: 0.9.9-rc.1
 os: linux
-install: npm
+install: local
 trigger: operator
 cause: none
 fingerprint: none
@@ -80,18 +80,16 @@ dry run: nothing sent
 saved connection mercury (runtime=inception)
   model      mercury-3
   apiKeyEnv  INCEPTION_API_KEY
-  probe ok (8ms) 3 models
+  probe ok (6ms) 1 model
 
 settings written to /home/researcher/.config/pancode/settings.yaml
 warning: INCEPTION_API_KEY is not set in this shell; export it before using connection mercury
 ok: connection mercury saved
 ~/projects/calibration-lab $ pancode models --offline --connection mercury
-connection  runtime    model        label                   source   caps     ctx   max    thinking
-mercury     inception  mercury-3    Inception: Mercury 3    default  CT----F  1.0M  131k   off
-mercury     inception  mercury-2    Inception: Mercury 2    cache    CT----F  260k  65.5k  off
-mercury     inception  mercury-2.5  Inception: Mercury 2.5  cache    CT----F  260k  65.5k  off
+connection  runtime    model      label                 source   caps     ctx   max   thinking
+mercury     inception  mercury-3  Inception: Mercury 3  default  CT----F  1.0M  131k  off
 
-mercury: cached list, not verified live
+mercury: configured list, not verified live
 ~/projects/calibration-lab $
 
 == cli-local-runtimes
@@ -104,7 +102,7 @@ Local HTTP:
     Generic OpenAI-compatible · models=listed once connected
   lemonade         key-optional    connections=0
     Lemonade (OpenAI-compat) · models=listed once connected
-  litellm          key-optional    connections=0
+  litellm          key-optional    connections=1
     LiteLLM gateway · models=listed once connected
   llamacpp         key-optional    connections=0
     llama.cpp · models=listed once connected

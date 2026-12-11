@@ -1,0 +1,44 @@
+PanTerm agent tabs and split panes
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+
+== panterm-tabs-panes
+
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │████  ██ ██ ██  █    ████  ███  ████  █████
+  │██ ██ █████ ███ █   ██    ██ ██ ██ ██ ██
+  │████  ██ ██ ██ ██   ██    ██ ██ ██ ██ ████
+  │██    ██ ██ ██  █   ██    ██ ██ ██ ██ ██
+  │██     ███  ██  █    ████  ███  ████  █████
+  │
+  │PanCode 0.9.9-rc.1 · Systems software for coding agents
+  │  awareness  not indexed yet · /context init
+  │  last here  no earlier session here
+  │
+  │  Try: "Show me around PanCode"
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ Ask Panos…
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ i No PANCODE.md detected. Run /context init to…       Alt+U more
+  │ calibration-lab · main               ctx 262k window │ qwen4-35b
+» │ ? keys · / commands · ↓ workers  → tasks           Alt+U harness

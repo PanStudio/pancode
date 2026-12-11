@@ -1,5 +1,5 @@
-Guided setup with a stored login
-Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
+Guided setup: detected local model server
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
 
 == tui-configure-detected
 
@@ -8,31 +8,43 @@ Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 │
 │  Choose what you already use. PanCode checks the endpoint and model list when the provider allows it.
 │  Before saving, PanCode sends the model one short test message (a few tokens; paid providers bill it).
-│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode
-│  settings only after the test message, except a browser sign-in you complete.
+│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode settings only after the test
+│  message, except a browser sign-in you complete.
 │
 │  PanCode found a way to reach a model:
 │
-│  ❯ GitHub Copilot SDK, signed in  model gpt-6-luna (recommended)
-│    Set up something else          an API key, a subscription, or a server
+│  ❯ A model server at http://127.0.0.1:4000 (LiteLLM gatewa…  model qwen4-35b, run by user researcher
+│    Set up something else                                     an API key, a subscription, or a server
 │
 │  ↑↓ move · Enter select · Esc cancel · q quit
 
 == tui-configure-saved
 
-│  settings only after the test message, except a browser sign-in you complete.
-Uses your GitHub Copilot subscription as researcher on github.com; your organization's Copilot policies apply.
+
+┌  Welcome to PanCode
 │
-●  Using        GitHub Copilot SDK, signed in
+│  Choose what you already use. PanCode checks the endpoint and model list when the provider allows it.
+│  Before saving, PanCode sends the model one short test message (a few tokens; paid providers bill it).
+│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode settings only after the test
+│  message, except a browser sign-in you complete.
 │
-│  Testing copilot-sdk / gpt-6-luna ...
+●  Using        A model server at http://127.0.0.1:4000 (LiteLLM gateway)
 │
-◇  Testing copilot-sdk / gpt-6-luna ... answered in 1.4 s.
-◇  connection copilot-sdk saved, runtime copilot-sdk
-◇  chat runs on copilot-sdk, model gpt-6-luna
-◇  fleet default is copilot-sdk
+│  Testing litellm / qwen4-35b ...
+│
+◇  Testing litellm / qwen4-35b ... answered in 0.2 s.
+◇  connection litellm saved, runtime litellm
+◇  chat runs on litellm, model qwen4-35b
+◇  fleet default is litellm
 ◇  settings written to ~/.config/pancode/settings.yaml
 ◇  Saved. Chat and workers use this model. Change it any time with /model or /config.
+│
+│  Computed default routes (not written; defaults stay computed unless pinned via `/routes` or `pancode routes set`): main -> litellm/qwen4-35b
+│  (saved) side -> litellm/qwen4-35b (only capable model available for side) comms -> main (follows main, the model the operator is talking to)
+│  agents.fast -> litellm/qwen4-35b (only capable model available for agents.fast) agents.balanced -> litellm/qwen4-35b (only capable model
+│  available for agents.balanced) agents.deep -> litellm/qwen4-35b (only capable model available for agents.deep) vision: unrouted (no available
+│  OpenAI-compatible model supports image input) decide: unrouted (no configured connection implements decide) embed: unrouted (no configured
+│  connection implements embed)
 │
 │  Start PanCode:
 ●    pancode
@@ -41,4 +53,5 @@ Uses your GitHub Copilot subscription as researcher on github.com; your organiza
 │
 └  Done
 
+~/projects/calibration-lab $
 ~/projects/calibration-lab $

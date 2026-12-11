@@ -1,138 +1,151 @@
 Tutorial cover stills in the terminal
-Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
 
 == tui-experiment-contract
 
-
-? noted limitation: Validation of the newly written .pancode/validation.yaml contract syntax ✗ failed
-  │ reason › The requested workflow stops after writing the pre-registration contract; no YAML parser or verification
-  │ check was run. No experiment measurements were taken.
-  │ limitation: reason "The requested workflow stops after writing the pre-registration contract; no YAML parser or
-  │ verification check was run. No experiment measurements were taken." is not a reason value and nothing was recorded.
-  │ The reason must be one of: no-runner (no runner exists or no project check applies to this change); blocked (a gat…
-  │ … full line · /view
-
-? noted limitation: YAML syntax parsing of .pancode/validation.yaml was not run because the requested workflow exp… ✓
-  │ scope › YAML syntax parsing of .pancode/validation.yaml was not run because the requested workflow explicitly stops
-  │ after writing the contract; no experiment measurements were taken.
-
-? finish completion done · loop detected: finish was called 3 times with identical arguments… ✗ blocked
-  │ unverified › YAML syntax parsing was not run; the requested scope ended after writing the contract. · No experiment
-  │ measurements were taken.
-  │ loop detected: finish was called 3 times with identical arguments among this turn's recent tool calls. Repeating
-  │ the exact call is blocked.
-  │ The identical call failed earlier with:
-  │ … 3 more lines · /view
-
-! [loop-guard] blocked finish: identical call repeated 3x in window (block 1/3 this turn).
-
-■ The contract is written. YAML parsing was not run because the requested scope ended after writing it; that limitation
-  is recorded. No measurements were taken.
-
-✓ Done · 22s · 14 calls · in 42 · out 1.8k · cached 206k · cache write 18.2k · 18:36
-
-§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash · /skill off
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- i nudged the model to continue: the change has no validation evidence yet                             Ctrl+G X dismiss
- ▐∀▌ default · ~/…/calibration-lab · main* │ ✓ ready                 ctx ▰▱▱▱▱▱ 7% │ low ● ○ ○ ○ │ copilot · gpt-6-luna
- /view inspects recorded tool calls and full outputs                                                      Alt+U details
+home | threads | folders   │○ Benchmarking Kelvin conversion methods                                                        ⚙ qwen4-35b · default
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                             ◷ 2ook live
+○ Benchmarking Kelvin con… │  │ › allowed by you · session test-runner consent
+  calibration-lab · idle   │  │ … 17 earlier lines · /views
+                           │  │ ℹ pass 6
+                           │  │ ℹ fail 1
+                           │  │       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+                           │▸ read calibration.test.mjs                                                      lines 1-30 of 67 · 1.2KB of 2.9KB ✓
+                           │
+                           │$ Panos ran `git log --oneline -3 -- temperature.mjs calibration.test.mjs`                            exit 0 · 47B ✓
+                           │  │ 629d5f8 Add temperature conversions with tests
+                           │
+                           │✦ The test failure is pre-existing and not caused by anything I did — it's a boundary condition bug in
+                           │  temperature.mjs itself.
+                           │
+                           │  kelvinToCelsius(0) throws RangeError because the check is kelvin <= 0, but 0 K is absolute zero and should convert
+                           │  to -273.15°C. The test at calibration.test.mjs:20 expects exactly that. The single commit that introduced the file
+                           │  also introduced the test, so this mismatch was there from the start.
+                           │
+                           │  I'm not fixing it — it's outside the scope of the experiment protocol task you asked for, and touching the
+                           │  conversion logic now would invalidate the checksum pre-registered in the contract.
+                           │
+                           │  The contract is written and ready for your review at .pancode/validation.yaml. No measurements have been taken.
+                           │
+                           │? declared done                                                                                                    ✓
+                           │  │ limitations › Pre-existing test failure: kelvinToCelsius(0) throws RangeError instead of returning -273.15;
+                           │  │ calibration.test.mjs:20 expects the conversion. Present since the initial commit, unrelated to this session's
+                           │  │ work. · out_of_scope
+                           │
+                           │! Partly done · 31s work · 15s waiting on you · 10 calls · new in 9.5k · out 4.6k · cached 216k · 21:49
+                           │
+                           │§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash, run_script, finish,
+                           │  limitation, tasks, monitor, ask_user, job, gateway · /skill off
+                           │
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │ Ask Panos…
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+new                   menu │ ! declared done, assessed partly done: a check failed after the last change                        Ctrl+G X dismiss
+───────────────────────────│ autonomy default · calibration-lab · main*         ctx ▋▒──── 10% │ think on (this model always thinks) │ qwen4-35b
+                         « │ /views inspects recorded tool calls and full outputs                                                  Alt+U harness
 
 == tui-usage
 
-  │ limitation: reason "The requested workflow stops after writing the pre-registration contract; no YAML parser or
-  │ verification check was run. No experiment measurements were taken." is not a reason value and nothing was recorded.
-  │ The reason must be one of: no-runner (no runner exists or no project check applies to this change); blocked (a gat…
-  │ … full line · /view
-
-? noted limitation: YAML syntax parsing of .pancode/validation.yaml was not run because the requested workflow exp… ✓
-  │ scope › YAML syntax parsing of .pancode/validation.yaml was not run because the requested workflow explicitly stops
-  │ after writing the contract; no experiment measurements were taken.
-
-? finish completion done · loop detected: finish was called 3 times with identical arguments… ✗ blocked
-  │ unverified › YAML syntax parsing was not run; the requested scope ended after writing the contract. · No experiment
-  │ measurements were taken.
-  │ loop detected: finish was called 3 times with identical arguments among this turn's recent tool calls. Repeating
-  │ the exact call is blocked.
-  │ The identical call failed earlier with:
-  │ … 3 more lines · /view
-
-! [loop-guard] blocked finish: identical call repeated 3x in window (block 1/3 this turn).
-
-■ The contract is written. YAML parsing was not run because the requested scope ended after writing it; that limitation
-  is recorded. No measurements were taken.
-
-✓ Done · 22s · 14 calls · in 42 · out 1.8k · cached 206k · cache write 18.2k · 18:36
-
-§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash · /skill off
-
-━ Usage ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ❯ 1 Activity   2 Accounts   3 Session   4 Models   5 Workers   6 Health
-  26 weeks  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█  1 session in this workspace
-  changes   +0 -0 · 0 files
-  session   28s so far · 0.5224 credits · 19,985 fresh + 206,047 cached tokens
-  usage     7 calls had no reasoning figure
-  plan      no subscription window reported
-  receipt   0.5224 credits
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [1–6/Tab] view · [Esc] close ━
- ▐∀▌ default · ~/…/calibration-lab · main* │ ✓ ready                 ctx ▰▱▱▱▱▱ 7% │ low ● ○ ○ ○ │ copilot · gpt-6-luna
+home | threads | folders   │○ Benchmarking Kelvin conversion methods                                                        ⚙ qwen4-35b · default
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                             ◷ 2ook live
+○ Benchmarking Kelvin con… │  │ ℹ fail 1
+  calibration-lab · idle   │  │       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+                           │▸ read calibration.test.mjs                                                      lines 1-30 of 67 · 1.2KB of 2.9KB ✓
+                           │
+                           │$ Panos ran `git log --oneline -3 -- temperature.mjs calibration.test.mjs`                            exit 0 · 47B ✓
+                           │  │ 629d5f8 Add temperature conversions with tests
+                           │
+                           │✦ The test failure is pre-existing and not caused by anything I did — it's a boundary condition bug in
+                           │  temperature.mjs itself.
+                           │
+                           │  kelvinToCelsius(0) throws RangeError because the check is kelvin <= 0, but 0 K is absolute zero and should convert
+                           │  to -273.15°C. The test at calibration.test.mjs:20 expects exactly that. The single commit that introduced the file
+                           │  also introduced the test, so this mismatch was there from the start.
+                           │
+                           │  I'm not fixing it — it's outside the scope of the experiment protocol task you asked for, and touching the
+                           │  conversion logic now would invalidate the checksum pre-registered in the contract.
+                           │
+                           │  The contract is written and ready for your review at .pancode/validation.yaml. No measurements have been taken.
+                           │
+                           │? declared done                                                                                                    ✓
+                           │  │ limitations › Pre-existing test failure: kelvinToCelsius(0) throws RangeError instead of returning -273.15;
+                           │  │ calibration.test.mjs:20 expects the conversion. Present since the initial commit, unrelated to this session's
+                           │  │ work. · out_of_scope
+                           │
+                           │! Partly done · 31s work · 15s waiting on you · 10 calls · new in 9.5k · out 4.6k · cached 216k · 21:49
+                           │
+                           │§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash, run_script, finish,
+                           │  limitation, tasks, monitor, ask_user, job, gateway · /skill off
+                           │
+                           │━ Usage ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │  ❯ 1 Activity   2 Accounts   3 Session   4 Models   5 Workers   6 Health
+                           │  26 weeks  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█  1 session in this workspace
+                           │  changes   +0 -0 · 0 files
+                           │  session   51s so far · 14,189 fresh + 216,418 cached tokens · cost not measured
+                           │  usage     no reasoning data · 1 call had no usage data
+new                   menu │  plan      no subscription window reported
+───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [1–6/Tab] view · [Esc] close ━
+                         « │ autonomy default · calibration-lab · main*         ctx ▋▒──── 10% │ think on (this model always thinks) │ qwen4-35b
 
 == tui-tree
 
-  │ unverified › YAML syntax parsing was not run; the requested scope ended after writing the contract. · No experiment
-  │ measurements were taken.
-  │ loop detected: finish was called 3 times with identical arguments among this turn's recent tool calls. Repeating
-  │ the exact call is blocked.
-  │ The identical call failed earlier with:
-  │ … 3 more lines · /view
-
-■ The contract is written. YAML parsing was not run because the requested scope ended after writing it; that limitation
-  is recorded. No measurements were taken.
-
-✓ Done · 22s · 14 calls · in 42 · out 1.8k · cached 206k · cache write 18.2k · 18:36
-
-§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash · /skill off
-
-i Conversation forked into new session pxnamb0gleoy; the original 2bhyjrfnucb9 is unchanged and /resume opens it.
-  Workspace files were not rewound; existing edits remain.
-
-━ Session tree ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ↰ forked from 2bhyjrfnucb9 at 1fb847 · /resume it to reach the turns left behind
-  ◉ is where your next message goes and ● ends another branch. Enter on an earlier turn continues from there; later
-  turns stay as a branch.
-  ❯ ○ You         /skill experiment-protocol Compare a lookup-table version o…
-    ○ Panos       (tool calls) context
-    ○ Tool call   context("skills")
-    ○ Tool result [ok] Pending skill request name: experiment-protocol source…
-    ○ Panos       (tool calls) read
-    ○ Tool call   read(".pancode/plugins/experiment-protocol/references/val…")
-    ○ Tool result [ok] # Validation contract The harness reads the contract f…
-    ○ Panos       (tool calls) code_nav
-    ○ Tool call   code_nav("project")
-    ○ Tool result [ok] {"observedAt":"2026-12-02T00:35:52.391Z","orientation"…
-  1–10 of 47 turns
-  turn   a7ed99 · You · 2026-12-01 18:35:49
-  place  Enter continues from here; later turns stay as a branch
-━━━━━━━━━━━━━━━━ [Enter] continue · [e] label · [p] folder: all · [o] order: tree · [Shift+T] times: off · [Esc] close ━
- ▐∀▌ default · ~/…/calibration-lab · main* │ ✓ ready                ctx ▰▱▱▱▱▱ ≈7% │ low ● ○ ○ ○ │ copilot · gpt-6-luna
+home | threads | folders   │○ Benchmarking Kelvin conversion methods                                                        ⚙ qwen4-35b · default
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                      ◷ 2ook · sboe live
+○ Benchmarking Kelvin con… │
+  calibration-lab · idle   │  I'm not fixing it — it's outside the scope of the experiment protocol task you asked for, and touching the
+                           │  conversion logic now would invalidate the checksum pre-registered in the contract.
+                           │
+                           │  The contract is written and ready for your review at .pancode/validation.yaml. No measurements have been taken.
+                           │
+                           │? declared done                                                                                                    ✓
+                           │  │ limitations › Pre-existing test failure: kelvinToCelsius(0) throws RangeError instead of returning -273.15;
+                           │  │ calibration.test.mjs:20 expects the conversion. Present since the initial commit, unrelated to this session's
+                           │  │ work. · out_of_scope
+                           │
+                           │! Partly done · 31s work · 15s waiting on you · 10 calls · new in 9.5k · out 4.6k · cached 216k · 21:49
+                           │
+                           │§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash, run_script, finish,
+                           │  limitation, tasks, monitor, ask_user, job, gateway · /skill off
+                           │
+                           │i Conversation forked into new session sboe4cib4kbj; the original 2ookbit1x926 is unchanged and /resume opens it.
+                           │  Workspace files were not rewound; existing edits remain.
+                           │
+                           │━ Session tree ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │  ↰ forked from 2ookbit1x926 at 4ba788 · /resume it to reach the turns left behind
+                           │  ◉ is where your next message goes and ● ends another branch. Enter on an earlier turn continues from there; later
+                           │  turns stay as a branch.
+                           │  ❯ ○ You         /skill experiment-protocol Compare a lookup-table version o…
+                           │    ○ Panos       (tool calls) context
+                           │    ○ Tool call   context("skills")
+                           │    ○ Tool result [ok] Pending skill request name: experiment-protocol source…
+                           │    ○ Panos       I'll load the contract reference and look at the current co…
+                           │    ○ Tool call   read("/home/researcher/projects/calibration-lab/.pancode/…")
+                           │    ○ Tool result [ok] # Validation contract The harness reads the contract f…
+                           │    ○ Tool call   bash("find . -name 'temperature.mjs' -not -path '*/node_m…")
+                           │    ○ Tool result [ok] [tool-result bounded] kind=ok capturedBytes=330 displa…
+                           │    ○ Panos       (tool calls) read, bash
+                           │  1–10 of 36 turns
+                           │  turn   346260 · You · 2026-12-10 21:49:00
+new                   menu │  place  Enter continues from here; later turns stay as a branch
+───────────────────────────│━━━━━━━━━━━━━ [Enter] continue · [e] label · [p] folder: all · [o] order: tree · [Shift+T] times: off · [Esc] close ━
+                         « │ autonomy default · calibration-lab · main*        ctx ▋▒──── ≈10% │ think on (this model always thinks) │ qwen4-35b
 
 == cli-telemetry-session
 
 ~/projects/calibration-lab $ pancode telemetry why-stopped $SID
-session 2bhyjrfnucb9: closed
+session 2ookbit1x926: closed
   The last turn ended normally (stop).
-  The session closed at 2026-12-02T00:36:19.835Z (fork).
-  Spend: not measured over 226,032 tokens.
-  Re-prefilled tokens: up to 39; cache-break bill: not measured.
+  The session closed at 2026-12-11T03:49:56.495Z (fork).
+  Spend: not measured over 230,607 tokens.
+  Re-prefilled tokens: ≥751 (1 call unknown); cache-break bill: not measured.
 ~/projects/calibration-lab $ pancode telemetry verify $SID
-verified session 2bhyjrfnucb9: sealed 2026-12-02T00:36:19.886Z, 164 lines in 1 segment(s), 3 object(s), head d0d17a2c78146411978f75a2c123de3ea4198786c772d01ff6b4a09e70570b24
+verified session 2ookbit1x926: sealed 2026-12-11T03:49:56.590Z, 138 lines in 1 segment(s), 3 object(s), head 9c67488f5ab1f5f27d7c3f838cabfc24a839340cd14a645b78b11bc82122f940
 ~/projects/calibration-lab $ pancode telemetry cost $SID --by turn
-session 2bhyjrfnucb9 · 14 calls · 226,032 tokens · not measured
+session 2ookbit1x926 · 11 calls · 230,607 tokens · not measured
 
 turn                                  calls  tokens   cost
-b26ad001-7fe9-4620-9b83-71aa97a7ed99  14     226,032  not measured
+-                                     1      237      not measured
+0259be94-862f-4065-99ef-06f837346260  10     230,370  not measured
 
-economy: seat 0.5224 credits
+economy: not measured
 ~/projects/calibration-lab $
