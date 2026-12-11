@@ -117,7 +117,7 @@
 		"path": "guide/panhub.md",
 		"source": "docs/guide/panhub.md",
 		"title": "Packs from PanHub",
-		"group": "Extend PanCode",
+		"group": "Working with PanHub",
 		"excerpt": "Find, install and manage skills, plugins, extensions and other packs.",
 		"description": "Find, review and install PanHub packs with pancode hub or /hub, choose user or project scope, and trust the packs a project brings.",
 		"summary": "panhub.md"
