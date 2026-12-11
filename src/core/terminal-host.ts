@@ -119,8 +119,12 @@ export function withHostInterface(
 	isSet: (path: string) => boolean,
 	env: Env = process.env,
 ): PancodeSettings {
-	const { "interface.mode": mode, "interface.frameRate": frameRate } = hostInterfaceValues(isSet, env);
-	if (mode === undefined && frameRate === undefined) return settings;
+	const values = hostInterfaceValues(isSet, env);
+	const mode = values["interface.mode"];
+	const frameRate = values["interface.frameRate"];
+	if (mode === undefined && frameRate === undefined) {
+		return settings;
+	}
 	return {
 		...settings,
 		interface: {

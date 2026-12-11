@@ -639,74 +639,38 @@ finish_install() {
 	case "$choice" in
 		"" | 1 | [Pp]* | [Tt]*)
 			log "next time, open PanCode from $(app_location)."
-			pt_present=0
-			if [ "${panterm_changed:-0}" = 1 ] || [ "${panterm_reused:-0}" = 1 ]; then
-				pt_present=1
-			elif [ "$gui_windows" = 1 ]; then
-				if { [ -n "${wsl_localappdata:-}" ] && [ -f "$wsl_localappdata/PanCode/PanTerm/panterm.exe" ]; } ||
-					command -v panterm.exe >/dev/null 2>&1; then
-					pt_present=1
+			window_opened=0
+			if [ "$gui_windows" = 1 ]; then
+				pt_state_dir="${PANCODE_STATE_DIR:-${PANCODE_HOME:+${PANCODE_HOME%/}/state}}"
+				if [ -z "$pt_state_dir" ]; then
+					case "${XDG_STATE_HOME:-}" in
+						/*) pt_state_dir="${XDG_STATE_HOME%/}/pancode" ;;
+						*) pt_state_dir="$HOME/.local/state/pancode" ;;
+					esac
+				fi
+				win_launch_ps1="$("$node_bin" -e 'const fs=require("node:fs"),p=require("node:path");try{const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(typeof m.appDirectory==="string"&&m.appDirectory&&typeof m.appLocalDirectory==="string"&&fs.existsSync(p.join(m.appLocalDirectory,"launch.ps1")))process.stdout.write(m.appDirectory+"\\launch.ps1")}catch{}' "${pt_state_dir%/}/gui/background/windows.json" 2>/dev/null || true)"
+				ps_bin="$(find_windows_powershell 2>/dev/null || true)"
+				if [ -n "$win_launch_ps1" ] && [ -n "$ps_bin" ] &&
+					"$ps_bin" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$win_launch_ps1" </dev/null >/dev/null 2>&1; then
+					window_opened=1
 				fi
 			elif [ "$os" = darwin ]; then
-				for pt_dir in "${PANCODE_PROGRAMS_DIR:-}/panterm" "$(default_data_dir)/tools/panterm"; do
-					[ -d "$pt_dir" ] || continue
-					for pt_cand in "$pt_dir"/*/bundle.noindex/PanTerm.app/Contents/MacOS/panterm; do
-						if [ -f "$pt_cand" ] && [ -x "$pt_cand" ]; then
-							pt_present=1
-							break 2
-						fi
-					done
-				done
-			else
-				if command -v panterm >/dev/null 2>&1 ||
-					{ [ -n "${PANCODE_PROGRAMS_DIR:-}" ] && [ -f "$PANCODE_PROGRAMS_DIR/panterm" ] && [ -x "$PANCODE_PROGRAMS_DIR/panterm" ]; }; then
-					pt_present=1
-				else
-					for pt_dir in "${PANCODE_PROGRAMS_DIR:-}/panterm" "$(default_data_dir)/tools/panterm"; do
-						[ -d "$pt_dir" ] || continue
-						for pt_cand in "$pt_dir"/*/panterm "$pt_dir/panterm"; do
-							if [ -f "$pt_cand" ] && [ -x "$pt_cand" ]; then
-								pt_present=1
-								break 2
-							fi
-						done
-					done
+				mac_app="$HOME/Applications/PanCode.app"
+				if [ -x "$mac_app/Contents/MacOS/PanCode" ] && open "$mac_app" </dev/null >/dev/null 2>&1; then
+					window_opened=1
 				fi
-			fi
-			window_opened=0
-			if [ "$pt_present" = 1 ]; then
-				if [ "$gui_windows" = 1 ]; then
-					pt_state_dir="${PANCODE_STATE_DIR:-${PANCODE_HOME:+$PANCODE_HOME/state}}"
-					if [ -z "$pt_state_dir" ]; then
-						case "${XDG_STATE_HOME:-}" in
-							/*) pt_state_dir="${XDG_STATE_HOME%/}/pancode" ;;
-							*) pt_state_dir="$HOME/.local/state/pancode" ;;
-						esac
-					fi
-					win_launch_ps1="$("$node_bin" -e 'const fs=require("node:fs"),p=require("node:path");try{const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(typeof m.appDirectory==="string"&&m.appDirectory&&typeof m.appLocalDirectory==="string"&&fs.existsSync(p.join(m.appLocalDirectory,"launch.ps1")))process.stdout.write(m.appDirectory+"\\launch.ps1")}catch{}' "$pt_state_dir/gui/background/windows.json" 2>/dev/null || true)"
-					ps_bin="$(find_windows_powershell 2>/dev/null || true)"
-					if [ -n "$win_launch_ps1" ] && [ -n "$ps_bin" ] &&
-						"$ps_bin" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$win_launch_ps1" </dev/null >/dev/null 2>&1; then
-						window_opened=1
-					fi
-				elif [ "$os" = darwin ]; then
-					mac_app="$HOME/Applications/PanCode.app"
-					if [ -x "$mac_app/Contents/MacOS/PanCode" ] && open "$mac_app" </dev/null >/dev/null 2>&1; then
-						window_opened=1
-					fi
-				else
-					case "${XDG_DATA_HOME:-}" in
-						/*) pt_apps_dir="${XDG_DATA_HOME%/}/applications" ;;
-						*) pt_apps_dir="$HOME/.local/share/applications" ;;
-					esac
-					pt_launcher="$("$node_bin" -e 'const fs=require("node:fs");try{const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const l=m&&m.launch&&m.launch.pantermLauncher;if(typeof l==="string"&&l.startsWith("/"))process.stdout.write(l)}catch{}' "$pt_apps_dir/dev.pancode.PanCode.desktop.owner.json" 2>/dev/null || true)"
-					if [ -n "$pt_launcher" ] && [ -f "$pt_launcher" ] && [ -x "$pt_launcher" ]; then
-						(
-							trap '' HUP
-							exec "$pt_launcher" </dev/null >/dev/null 2>&1
-						) &
-						window_opened=1
-					fi
+			else
+				case "${XDG_DATA_HOME:-}" in
+					/*) pt_apps_dir="${XDG_DATA_HOME%/}/applications" ;;
+					*) pt_apps_dir="$HOME/.local/share/applications" ;;
+				esac
+				pt_launcher="$("$node_bin" -e 'const fs=require("node:fs");try{const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const l=m&&m.launch&&m.launch.pantermLauncher;if(typeof l==="string"&&l.startsWith("/"))process.stdout.write(l)}catch{}' "$pt_apps_dir/dev.pancode.PanCode.desktop.owner.json" 2>/dev/null || true)"
+				if [ -n "$pt_launcher" ] && [ -f "$pt_launcher" ] && [ -x "$pt_launcher" ]; then
+					(
+						trap '' HUP
+						exec "$pt_launcher" </dev/null >/dev/null 2>&1
+					) &
+					window_opened=1
 				fi
 			fi
 			if [ "$window_opened" != 1 ]; then

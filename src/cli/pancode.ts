@@ -363,13 +363,14 @@ export async function runPancodeCommand(
 		canonicalHome = realpathSync(homedir());
 		concern = workspaceConcern(canonicalCwd, canonicalHome);
 		// A PanTerm launcher window in the home folder boots straight into Panos at home with no pre-boot menu and no
-		// confirmation card (tabs opened for a project folder or a resume are never treated as launcher windows).
+		// confirmation card. Tabs opened for a project folder, a resume, or a staged child session are excluded; a
+		// `/restart` handoff from an active home session preserves the marker so `homeSession` survives restart.
 		pantermHomeBoot =
 			interactive &&
 			launcherWindow &&
 			pantermHost &&
 			options.resume === undefined &&
-			!restartHandoff &&
+			!process.env.PANCODE_MAIL_LAUNCH?.trim() &&
 			canonicalCwd === canonicalHome;
 		if (pantermHomeBoot) reportHomeSession(true);
 		// Plain project folders (`concern === null`) skip pre-setup settings reads, select.js, and workspace confirmation.

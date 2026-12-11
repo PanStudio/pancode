@@ -990,61 +990,35 @@ for (const entry of fs.readdirSync(parent)) {
 		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
 		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[PpTt]") {
 			Say "next time, open PanCode from the Start Menu (PanCode)."
-			$hasPanterm = [bool]($pantermChanged -or $pantermReused)
-			if (-not $hasPanterm) {
-				$ptRoots = @()
-				if ($env:PANCODE_PROGRAMS_DIR -and $env:PANCODE_PROGRAMS_DIR.Trim()) { $ptRoots += (Join-Path $env:PANCODE_PROGRAMS_DIR.Trim() "panterm") }
-				$ptRoots += (Join-Path $pantermDataRoot "tools\panterm")
-				foreach ($ptRoot in $ptRoots) {
-					if (-not (Test-Path -LiteralPath $ptRoot -PathType Container)) { continue }
-					$directPt = Join-Path $ptRoot "panterm.exe"
-					if ((Test-Path -LiteralPath $directPt -PathType Leaf) -and (Get-Item -LiteralPath $directPt).Length -gt 0) { $hasPanterm = $true; break }
-					foreach ($verDir in @(Get-ChildItem -LiteralPath $ptRoot -Directory -ErrorAction SilentlyContinue)) {
-						$verPt = Join-Path $verDir.FullName "panterm.exe"
-						if ((Test-Path -LiteralPath $verPt -PathType Leaf) -and (Get-Item -LiteralPath $verPt).Length -gt 0) { $hasPanterm = $true; break }
+			$windowOpened = $false
+			$ptStateDir = if ($env:PANCODE_STATE_DIR -and $env:PANCODE_STATE_DIR.Trim()) {
+				Get-AbsolutePath $env:PANCODE_STATE_DIR.Trim()
+			} elseif ($env:PANCODE_HOME -and $env:PANCODE_HOME.Trim()) {
+				Get-AbsolutePath (Join-Path $env:PANCODE_HOME.Trim() "state")
+			} else {
+				$localBase = if ($env:LOCALAPPDATA -and $env:LOCALAPPDATA.Trim()) { $env:LOCALAPPDATA.Trim() } else { Join-Path $env:USERPROFILE "AppData\Local" }
+				Get-AbsolutePath (Join-Path $localBase "pancode\state")
+			}
+			$winManifestPath = Join-Path $ptStateDir "gui\background\windows.json"
+			$winLaunchPs1 = $null
+			if (Test-Path -LiteralPath $winManifestPath -PathType Leaf) {
+				try {
+					$winManifest = Get-Content -LiteralPath $winManifestPath -Raw | ConvertFrom-Json
+					if ($winManifest -and $winManifest.appDirectory) {
+						$candLaunch = Join-Path ([string]$winManifest.appDirectory) "launch.ps1"
+						if (Test-Path -LiteralPath $candLaunch -PathType Leaf) { $winLaunchPs1 = $candLaunch }
 					}
-					if ($hasPanterm) { break }
-				}
-				if (-not $hasPanterm -and $env:LOCALAPPDATA) {
-					$contractPt = Join-Path $env:LOCALAPPDATA "PanCode\PanTerm\panterm.exe"
-					if ((Test-Path -LiteralPath $contractPt -PathType Leaf) -and (Get-Item -LiteralPath $contractPt).Length -gt 0) { $hasPanterm = $true }
-				}
-				if (-not $hasPanterm) {
-					$pathPt = Get-Command "panterm.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-					if ($pathPt -and $pathPt.Source -and (Test-Path -LiteralPath $pathPt.Source -PathType Leaf)) { $hasPanterm = $true }
+				} catch {
+					# Unreadable launcher manifest falls back to running PanCode in this terminal.
 				}
 			}
-			$windowOpened = $false
-			if ($hasPanterm) {
-				$ptStateDir = if ($env:PANCODE_STATE_DIR -and $env:PANCODE_STATE_DIR.Trim()) {
-					Get-AbsolutePath $env:PANCODE_STATE_DIR.Trim()
-				} elseif ($env:PANCODE_HOME -and $env:PANCODE_HOME.Trim()) {
-					Get-AbsolutePath (Join-Path $env:PANCODE_HOME.Trim() "state")
-				} else {
-					$localBase = if ($env:LOCALAPPDATA -and $env:LOCALAPPDATA.Trim()) { $env:LOCALAPPDATA.Trim() } else { Join-Path $env:USERPROFILE "AppData\Local" }
-					Get-AbsolutePath (Join-Path $localBase "pancode\state")
-				}
-				$winManifestPath = Join-Path $ptStateDir "gui\background\windows.json"
-				$winLaunchPs1 = $null
-				if (Test-Path -LiteralPath $winManifestPath -PathType Leaf) {
-					try {
-						$winManifest = Get-Content -LiteralPath $winManifestPath -Raw | ConvertFrom-Json
-						if ($winManifest -and $winManifest.appDirectory) {
-							$candLaunch = Join-Path ([string]$winManifest.appDirectory) "launch.ps1"
-							if (Test-Path -LiteralPath $candLaunch -PathType Leaf) { $winLaunchPs1 = $candLaunch }
-						}
-					} catch {
-						# Unreadable launcher manifest falls back to running PanCode in this terminal.
-					}
-				}
-				if ($winLaunchPs1) {
-					$psExe = if (Test-Path -LiteralPath (Join-Path $PSHOME "powershell.exe") -PathType Leaf) { Join-Path $PSHOME "powershell.exe" } else { "powershell.exe" }
-					try {
-						$launchProc = Start-Process -FilePath $psExe -ArgumentList @("-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", $winLaunchPs1) -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
-						if ($launchProc -and $launchProc.ExitCode -eq 0) { $windowOpened = $true }
-					} catch {
-						# Launcher failure falls back to running PanCode in this terminal.
-					}
+			if ($winLaunchPs1) {
+				$psExe = if (Test-Path -LiteralPath (Join-Path $PSHOME "powershell.exe") -PathType Leaf) { Join-Path $PSHOME "powershell.exe" } else { "powershell.exe" }
+				try {
+					$launchProc = Start-Process -FilePath $psExe -ArgumentList @("-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", $winLaunchPs1) -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+					if ($launchProc -and $launchProc.ExitCode -eq 0) { $windowOpened = $true }
+				} catch {
+					# Launcher failure falls back to running PanCode in this terminal.
 				}
 			}
 			if (-not $windowOpened) {
