@@ -12,7 +12,7 @@
     {
       "path": "README.md",
       "source": "README.md",
-      "sha256": "e140aceb83bbd7f8468e2b892291902469337b493d309d2b3c919224df4e9f14",
+      "sha256": "bd9c944d9c578b82ec53b39308f5c017d96ba360ff5b67fcd48e2c72a437e68c",
       "sourceSha256": "2af335fbd3fa687c07dddefcaa8594215ea7a5f186d6440e502079957bcc58ec"
     },
     {
@@ -30,7 +30,7 @@
     {
       "path": "guide/show-me-around.md",
       "source": "docs/guide/show-me-around.md",
-      "sha256": "7669088c7a611cfc85cf562b26a62c7de66babc8b4f47a4d06b6af2231095a04",
+      "sha256": "b1026bf9ce52beacf66324dbf3912f4aee4a70ac53135465e233d22e00cabdb7",
       "sourceSha256": "2ae9a9535165aaf7607860d37122dc73e54fad0624a894f13edab15d4ea65581"
     },
     {
@@ -66,13 +66,13 @@
     {
       "path": "guide/panes-and-files.md",
       "source": "docs/guide/panes-and-files.md",
-      "sha256": "b350aee9f9d59cb427437c0820c7c96960d82ec133a5654e4635aeedf29eac80",
+      "sha256": "087e983568f014b04dfa1ce4f528d60fc6ca856e7499bce265565885122f1690",
       "sourceSha256": "41487d81b5c8322b50a100f42274ea3188b3170e65ef53f701508b5e262fefce"
     },
     {
       "path": "guide/gui.md",
       "source": "docs/guide/gui.md",
-      "sha256": "b33a4775252f7cbd17972ade73507bba69f80f3f24ddcb4abe893240b8c657d3",
+      "sha256": "fe6468a10fe9722c7161e480a556997e924114f94dd0c79d3bfdf7b1e3a99358",
       "sourceSha256": "c35ab6d3e8c1b75f72602992c407901f6118166d561ac5aa7659e9a204d59c4e"
     },
     {
@@ -90,7 +90,7 @@
     {
       "path": "guide/panhub.md",
       "source": "docs/guide/panhub.md",
-      "sha256": "64b1186691dcb4ef5bca3d59ba908f94e50a5f8f8b8fe778514e5ff4119d9331",
+      "sha256": "9e15f054476721a22ee7a9c658773946e0fd961329b9ed0ffe737500b43f1cd6",
       "sourceSha256": "8b690184f64ebeb50c22afbee87543de6c99227b267446430838507cdd1ba36f"
     },
     {
@@ -102,7 +102,7 @@
     {
       "path": "guide/plugins.md",
       "source": "docs/guide/plugins.md",
-      "sha256": "182abed72ba8b1e1dcd4ac6da44f3e975420b83132a34e74139cf9b79119239d",
+      "sha256": "10e9bbae8d19f7cd230d92e679d618e40d8f49f63c88f9d983cbc4553c28e9fb",
       "sourceSha256": "98beddf0b42b3792bad9ef8ad96d95aa6c1fd928d585cecea7da76ed854d1562"
     },
     {

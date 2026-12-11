@@ -8,7 +8,7 @@ curl -fsSL https://pancode.dev/install.sh | sh
 
 ## 2. Connect a model and check your routes
 
-Choose `1` at the installer's start prompt, or open PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`, to boot straight into Panos at home in the PanCode window. Bare `pancode` in any terminal opens directly in that terminal:
+Choose `1` at the installer's start prompt, or open PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`, to open the PanCode window on Panos at home by default (falling back to your terminal when no window can open). Bare `pancode` in any terminal opens directly in that terminal:
 
 ```sh
 cd /path/to/your/project
@@ -30,12 +30,14 @@ pancode doctor
 
 ## 3. Open a workspace
 
-In the PanCode window, launching from your app menu boots straight into Panos at home beside the expanded, mouse-ready `HOME | THREADS | FOLDERS` side rail. Click or select a project or session in `HOME` to open it in a new tab (an open session tab is focused instead of duplicated).
+In the PanCode window, launching from your app menu opens Panos at home by default beside the expanded, mouse-ready `HOME | THREADS | FOLDERS` side rail. When window tab control is active, selecting a project or session in `HOME` opens it in a new tab (an open session tab is focused instead of duplicated); otherwise it opens in place.
 
-On your first run, PanCode opens a guided tour (six steps in the PanCode window, four outside; replay any time with `/tour`). Starting bare `pancode` inside a project opens Panos there directly, while starting it in `~` shows the pre-boot Home list. Prefer a browser? The [workspace walkthrough](/tutorials/desktop-and-terminal.html) covers `/web` and the local web interface.
+On your first run, PanCode opens a guided tour (four core steps, plus a side-rail step when the rail is shown and a tabs step when window tab control is active; replay any time with `/tour`).
+
+Starting bare `pancode` inside a project opens Panos there directly, while starting it in `~` shows the pre-boot Home list. Prefer a browser? The [workspace walkthrough](/tutorials/desktop-and-terminal.html) covers `/web` for the current session and `pancode gui --open` for the web workspace.
 
 ::: capture panterm-home panterm-tour
-PanCode opens straight into Panos at home beside the HOME rail, and walks through the workspace on first run.
+PanCode opens into Panos at home by default beside the HOME rail, and walks through the workspace on first run.
 :::
 
 ## 4. Ask a focused question

@@ -8,9 +8,8 @@
     "summary": "install.md",
     "headings": [
       "Install",
-      "macOS, Linux and WSL 2",
-      "PowerShell",
-      "CMD",
+      "Linux and macOS",
+      "Windows",
       "npm",
       "bun",
       "Confirm the installation",

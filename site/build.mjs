@@ -783,7 +783,7 @@ function directive(name, args, inner, render) {
 					const [, id, label] = panel.match(/^<h3 id="([^"]+)">([\s\S]*?)<\/h3>/) ?? [];
 					if (!id) throw new Error("Each tab in a tabs directive starts with a ### heading");
 					const text = label.replace(/<[^>]+>/g, "");
-					const windows = /PowerShell|CMD/.test(text) ? ' data-tab-platform="windows"' : "";
+					const windows = /^Windows\b|PowerShell|CMD/.test(text) ? ' data-tab-platform="windows"' : "";
 					return `<div class="tab-panel" id="tab-${id}" data-tab="${escapeHtml(text)}"${windows}>${panel.replace("<h3 ", '<h3 class="tab-label" ')}</div>`;
 				})
 				.join("")}</div>`;
@@ -1682,7 +1682,7 @@ PanCode is a product of ${publisher.name}. It needs no account and no root, and 
 - Install on macOS, Linux, or WSL 2: \`curl -fsSL ${product.origin}/install.sh | sh\`
 - Install on native Windows in PowerShell: \`irm ${product.origin}/install.ps1 | iex\`
 - Install with npm (Node.js 22.19 or newer): \`npm install -g @panstudio/pancode\`
-- Connect a model in a project: \`pancode configure\`; open PanCode from your app menu for the PanCode window, run \`pancode\` in any terminal, or open a session in your browser with \`/web\` or \`pancode gui --open\`.
+- Connect a model in a project: \`pancode configure\`; open PanCode from your app menu for the PanCode window, run \`pancode\` in any terminal, run \`/web\` inside a session to open that session in your browser (or print its address where no browser can open), or run \`pancode gui --open\` for the web workspace.
 - ${product.publishedVersion ? `Current release: v${product.version}${isReleaseCandidate ? " (release candidate)" : ""}.` : "Not released yet."} Source: ${repository}. License: PanCode License 1.0.`;
 const hubMarkdown = () =>
 	[

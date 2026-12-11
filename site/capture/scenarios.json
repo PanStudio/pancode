@@ -972,18 +972,18 @@
 				},
 				"tui-settings-models": {
 					"label": "Models",
-					"alt": "PanCode 0.9.9 Settings opened on Models in the PanCode window showing configured connections, active model routes, and controls to add a connection.",
+					"alt": "PanCode 0.9.9 Settings opened on Models in the PanCode window showing the healthy local connection with its latency, default model qwen4-35b, Add a connection, and Maximum answer length.",
 					"caption": "Settings: the model answering you, under Models."
 				},
 				"tui-settings-workers": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.9 Settings opened on Workers in the PanCode window showing worker routing, concurrency settings, and host configuration.",
-					"caption": "Settings: the default worker's connection, model and thinking level, under Workers."
+					"alt": "PanCode 0.9.9 Settings opened on Workers in the PanCode window showing Workers at once set to Automatic (default) and More options, with detail explaining the automatic worker concurrency limit.",
+					"caption": "Settings: worker concurrency (Workers at once: Automatic) and More options under Workers."
 				},
 				"tui-settings-fleet": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.9 Settings scrolled down Workers in the PanCode window showing local and SSH worker hosts, slot limits, and fleet retries.",
-					"caption": "Settings: worker routing, hosts, and limits under Workers."
+					"alt": "PanCode 0.9.9 Settings opened on Workers in the PanCode window showing Workers at once set to Automatic (default) and More options, with detail on automatic worker concurrency limits.",
+					"caption": "Settings: Workers at once (Automatic) and More options under Workers."
 				},
 				"tui-hub-skill-tdd": {
 					"label": "Browse",
@@ -992,8 +992,8 @@
 				},
 				"tui-interop": {
 					"label": "/interop",
-					"alt": "PanCode 0.9.9 /hub interop panel in the PanCode window listing detected local coding agents with their launch commands and connect or decline actions.",
-					"caption": "/hub interop lists the coding agents PanCode detected and the entry that connecting would add."
+					"alt": "PanCode 0.9.9 Local coding agents panel in the PanCode window showing detected CLIs (Claude Code, Codex, OpenCode, and GitHub Copilot), Antigravity CLI absent, 0 proposed entries, and setup hints for unavailable ACP and headless routes.",
+					"caption": "/hub interop lists detected coding agents on PATH, their resource inventories, and next steps when ACP or headless routes are not yet configured."
 				},
 				"tui-hub-installed": {
 					"label": "Installed",
@@ -1208,8 +1208,8 @@
 				},
 				"tui-usage": {
 					"label": "/usage",
-					"alt": "PanCode 0.9.9 /usage panel in the PanCode window showing session activity, connections, and model usage breakdown.",
-					"caption": "/usage in the PanCode window: session activity, routes, and model usage."
+					"alt": "PanCode 0.9.9 /usage panel opened on the Activity tab in the PanCode window showing workspace session activity, file changes, and session token totals, with tabs for Accounts, Session, Models, Workers, and Health.",
+					"caption": "/usage in the PanCode window on the Activity tab: workspace session activity and token totals, with tabs for Accounts, Session, Models, Workers, and Health."
 				},
 				"tui-tree": {
 					"label": "/tree",

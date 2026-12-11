@@ -87,7 +87,9 @@ Allow it. The Fleet strip under the prompt shows the run, and Panos is free for 
 
 ### Close the lid
 
-Leave PanCode running and close the lid. On Windows and WSL, closing a running PanCode window hides it in the notification area instead of ending the session; on Linux or macOS, keep the window open or run inside tmux or screen. To check status or steer from your phone over Tailscale, open `/attach pair` and install `skill:panvoice`.
+Remote workers keep running on the SSH host after your laptop sleeps. On Windows (including WSL using the Windows PanCode window), closing the window hides it to the tray while the tray is active and a session is running; Quit PanCode in the tray ends the sessions. On Linux or macOS, keep it open or use tmux or screen.
+
+While the host running PanCode stays awake on Linux, macOS or WSL (not native Windows, where Unix attach sockets are unavailable), open `/attach pair` and install `skill:panvoice` to check status or steer from your phone over Tailscale.
 :::
 
 ## Come back and collect

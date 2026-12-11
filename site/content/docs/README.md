@@ -7,7 +7,7 @@ Install, update, and launch PanCode on your machine.
 Choose your platform below and install the latest release. On Windows, native Windows and WSL 2 with the native PanCode window are two equal paths. Connect a tool-calling model when you first open a project.
 
 ::: tabs Install method
-### macOS, Linux and WSL 2
+### Linux and macOS
 
 ```sh
 curl -fsSL https://pancode.dev/install.sh | sh
@@ -15,9 +15,9 @@ curl -fsSL https://pancode.dev/install.sh | sh
 
 The installer verifies the release bundle's SHA-256 before unpacking it. It includes Node.js, needs no root and writes the launcher to `~/.local/bin/pancode`. Versions live under `~/.local/share/pancode-install` on Linux or `~/Library/Application Support/pancode/install` on macOS.
 
-On an interactive desktop session, the installer sets up the PanCode window (packaged for native Linux x64 glibc 2.28+, WSL x64, macOS arm64 and macOS x64) and the background service. Choosing `1) PanCode (default)` opens the PanCode window where packaged, or runs `pancode` in your terminal. The Claude Agent SDK downloads only when you choose to install it.
+On an interactive desktop session, the installer sets up the PanCode window (packaged for native Linux x64 glibc 2.28+, macOS arm64 and macOS x64) and attempts to set up the background service (on Linux, this requires a running systemd user session). Choosing `1) PanCode (default)` opens the PanCode window when available, and falls back to running `pancode` in your terminal otherwise. The Claude Agent SDK downloads only when you choose to install it.
 
-Pass options after `sh -s --`. For example, `--modify-path` adds the launcher directory to your shell profile, `--gui` sets up the launcher and background service without asking, and `--include-claude-sdk` installs the SDK now:
+Pass options after `sh -s --`. For example, `--modify-path` adds the launcher directory to your shell profile, `--gui` attempts launcher and background-service setup without asking, and `--include-claude-sdk` installs the SDK now:
 
 ```sh
 curl -fsSL https://pancode.dev/install.sh | sh -s -- --modify-path
@@ -25,27 +25,31 @@ curl -fsSL https://pancode.dev/install.sh | sh -s -- --modify-path
 
 On an x64 login node with glibc 2.17 or newer, see [Install on a cluster](/docs/guide/hpc-clusters.html).
 
-Linux and WSL 2 use bubblewrap when available, and on WSL x64 the PanCode window runs natively on Windows (WSL ARM64 runs in your own terminal). The macOS `sandbox-exec` profile has not been verified on a real Mac. Check your machine with [Sandbox and safety](/docs/guide/sandbox-and-safety.html).
+Linux uses bubblewrap (`bwrap`) when installed and usable. The macOS `sandbox-exec` profile has not been verified on a real Mac. Check your machine with [Sandbox and safety](/docs/guide/sandbox-and-safety.html).
 
-### PowerShell
+### Windows
 
-Native Windows installs under `%LOCALAPPDATA%\pancode\install` with the `%USERPROFILE%\.local\bin\pancode.exe` launcher and needs no administrator rights. It bundles Node.js and places the PanCode window beside PanCode on Windows x64 (Windows ARM64 runs in your own terminal). PanCode runs tools directly on Windows with Windows paths and no local OS sandbox, so shell commands rely on approval rules.
+Windows supports two equal paths. Native Windows and WSL 2 keep separate homes, credentials, workspace trust and session history.
+
+**Native Windows (PowerShell):** installs under `%LOCALAPPDATA%\pancode\install` with the `%USERPROFILE%\.local\bin\pancode.exe` launcher and needs no administrator rights. It bundles Node.js and places the PanCode window beside PanCode on Windows x64 (Windows ARM64 runs in your own terminal). PanCode runs tools directly on Windows with Windows paths and no local OS sandbox, so shell commands rely on approval rules.
 
 ```powershell
 irm https://pancode.dev/install.ps1 | iex
 ```
 
-PowerShell shows `PS C:\>` at the prompt. If `curl ... | sh` reports that `sh` is not recognized, you are in Windows rather than WSL. Native Windows and WSL installations keep separate homes, credentials, workspace trust and session history.
-
-### CMD
-
-The same native Windows install, started from CMD.
+From CMD (`C:\>` without `PS`), run the same native Windows install with:
 
 ```bat
 powershell -NoProfile -Command "irm https://pancode.dev/install.ps1 | iex"
 ```
 
-CMD shows `C:\>` without the `PS`. If you see `'irm' is not recognized as an internal or external command`, you ran the PowerShell command in CMD; use the command above.
+**WSL 2 (Linux distribution shell):** run the Linux installer inside a WSL 2 distribution. PanCode uses your distribution's Linux tools, sandboxes commands when bubblewrap (`bwrap`) is installed and usable, and runs the native PanCode window on Windows for WSL x64 (WSL ARM64 runs in your own terminal).
+
+```sh
+curl -fsSL https://pancode.dev/install.sh | sh
+```
+
+PowerShell shows `PS C:\>` at the prompt. If `curl ... | sh` reports that `sh` is not recognized, you are in Windows rather than WSL.
 
 ### npm
 
@@ -108,7 +112,7 @@ The installer keeps the previous version. `pancode upgrade --rollback` makes it 
 
 If an upgrade is refused over a setting the installed version cannot repair, the installer prints the new version's own `doctor --fix` command to run.
 
-Upgrading a 0.9.8 installer install with `pancode upgrade` also provisions the PanCode window during post-install and keeps the desktop launcher synced across upgrades and `--rollback`. When an upgrade removes retired routing keys, `pancode upgrade` and `pancode doctor` name them and point to `pancode routes plan --apply`.
+When online on a supported window target, upgrading a 0.9.8 installer install with `pancode upgrade` also provisions the PanCode window during post-install and updates standard desktop launchers across upgrades and `--rollback`. When an upgrade removes retired routing keys, `pancode upgrade` and `pancode doctor` name them and point to `pancode routes plan --apply`.
 
 `pancode uninstall` removes your settings, credentials, sessions and caches, the launcher, the desktop app's background service, every installed version of an installer install, and the package of an npm global install. It previews what it will delete and asks first, and it stops with exit 1 while a session is open on this state directory. Add `--keep-binary` to keep the program, `--keep-config` to keep settings and credentials, or `--dry-run` to only look. Removing the program with npm or bun keeps those files. Project `.pancode/` directories are never removed.
 

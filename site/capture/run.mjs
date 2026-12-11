@@ -1082,7 +1082,7 @@ function renderPanterm({ scenario, outDir, pantermShots }) {
 		const meta = scenario.shots?.[shot.id];
 		if (!meta) throw new Error(`${scenario.id}: PanTerm shot ${shot.id} has no caption in scenarios.json`);
 		const win = shot.window ?? { width: 1360, height: 840, scale: 1.5 };
-		const source = `PanCode ${pancodeVersion}${buildNote ? ` (${buildNote})` : ""} ${installed} captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario ${scenario.id}) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window ${win.width}x${win.height} at ${win.scale ?? 1.5}x scale, dark theme and reduced motion.${
+		const source = `PanCode ${pancodeVersion}${buildNote ? ` (${buildNote})` : ""} ${installed} captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario ${scenario.id}) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window ${win.width}x${win.height} at ${win.scale ?? 1.5}x scale, dark theme and reduced motion.${
 			scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""
 		}${scenario.live ? ` Chat: ${modelOf(scenario).source}.` : " No model."}${
 			scenario.peers ? ` Peer agent CLIs (${scenario.peers.join(", ")}) bound read-only, with no credentials.` : ""
@@ -1095,7 +1095,7 @@ function renderPanterm({ scenario, outDir, pantermShots }) {
 			label: meta.label,
 			alt: versioned(meta.alt),
 			caption: versioned(meta.caption),
-			interface: "PanTerm",
+			interface: "PanCode window",
 			version: releaseVersion,
 			capturedAt: today,
 			source: `${source} Window capture at the "${shot.id}" step.`,
@@ -1204,7 +1204,7 @@ try {
 		const registry = JSON.parse(readFileSync(join(site, "content/captures.json"), "utf8")).captures;
 		const made = new Set(spec.scenarios.flatMap((scenario) => [scenario.id, ...Object.keys(scenario.shots ?? {})]));
 		const left = Object.entries(registry)
-			.filter(([id, entry]) => (entry.interface === "Terminal" || entry.interface === "PanTerm") && !made.has(id))
+			.filter(([id, entry]) => (entry.interface === "Terminal" || entry.interface === "PanCode window") && !made.has(id))
 			.map(([id, entry]) => `${id} (${entry.version})`);
 		if (left.length) console.log(`coverage: no scenario re-records ${left.join(", ")}`);
 		const { checked, misses, notes } = quoteCheck({ scratch: values.publish ? undefined : scratch });

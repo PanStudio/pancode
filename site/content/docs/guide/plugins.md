@@ -31,9 +31,9 @@ pancode hub disable hpc
 pancode hub enable hpc
 ```
 
-Installation records a verified pin covering the complete package tree. Drifted content is blocked from loading; `drift` verifies the recorded pin rather than approving edits. Review an update before replacing a modified copy.
+Installation records a digest covering the complete package tree (a local-directory install records its installed tree rather than a remote catalog pin). Drifted content is blocked from loading; `drift` checks installed bytes against the recorded digest rather than approving edits, and replacing modified bytes requires `--force`.
 
-In PanCode, open `/hub plugins` to browse plugins, inspect their components and review lifecycle actions. Run `/reload hub` after changing recipes externally.
+In the interactive TUI, open `/hub plugins` to browse plugins, press Enter on an installed copy for its members or on an uninstalled offer for catalog hints, and review lifecycle actions. Run `/reload hub` after changing recipes externally.
 
 ## Choose the right kind of extension
 
