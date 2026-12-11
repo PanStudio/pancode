@@ -406,11 +406,11 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 				([name, bytes]) => readVerifiedFileBytes(path.join(pendingGen, name), sha256Hex(bytes)) !== undefined,
 			);
 		if (committedPending) {
-			// Committed generation is immutable: promote directly, then refresh hub-trust.json metadata.
+			// Committed generation is immutable: promote directly, refresh hub-trust.json, then clean up .pending.
 			for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
 			fsyncDirectory(dir);
-			removePendingGen(pendingGen, pendingRoot);
 			safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
+			removePendingGen(pendingGen, pendingRoot);
 			return { ok: true, changed, state };
 		}
 		const ownedPending = !existsSync(pendingGen);
