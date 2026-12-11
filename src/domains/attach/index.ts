@@ -7,6 +7,7 @@ import type { AttachPageReceipt, AttachPageRequest } from "./host.js";
 export type { CommsRoundOutcome, CommsRoundRequest } from "./comms.js";
 export type { AttachPageReceipt, AttachPageRequest } from "./host.js";
 export { ATTACH_PAGE_TEXT_MAX, ATTACH_PAGE_URGENCIES, type AttachPageUrgency } from "./protocol.js";
+export { attachSocketReady } from "./socket.js";
 
 /** The terminal's attach host as a tool sees it; the tool layer never imports the terminal. */
 export interface AttachPagePort {

@@ -69,7 +69,7 @@ fleet.history: maxRuns journal
 context: toolResultMaxBytes
 context.workingSet: enabled policy profile target protectLastTurns protectLastSteps minEvictableTokens rearmFraction
 context.compaction: auto threshold maxTokens provider
-context.memory: enabled sideShare surfaces.observe surfaces.delivery surfaces.lessons surfaces.correct surfaces.bank surfaces.history thinkingLevel cadenceToolCalls trajectorySteps maxOutputTokens timeoutMs
+context.memory: enabled sideShare surfaces.observe surfaces.delivery surfaces.lessons surfaces.correct surfaces.bank surfaces.history cadenceToolCalls trajectorySteps maxOutputTokens timeoutMs
 context.semantic: enabled modalities background
 safety: autonomy
 safety.limits: sessionCostUsd chatToolCallsPerTurn readBytesPerCall observationBytesPerTurn templateToolCallsPerTurnMax templateObservationBytesPerTurnMax workerResponseTimeoutMs autonomousToolCalls autonomousMinutes autonomousTokens bashIdleTimeoutMs

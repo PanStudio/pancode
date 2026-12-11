@@ -52,6 +52,7 @@ import { readServedPlugins } from "../domains/plugins/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import {
 	isOrchestratorEligibleRuntime,
+	type ProvidersContract,
 	planRoutes,
 	type RouteInventoryAgent,
 	type RoutePlan,
@@ -64,7 +65,7 @@ import { SafetyDomainModule } from "../domains/safety/module.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
-import { column, terminalColumns } from "./text-layout.js";
+import { column, displayWidth, terminalColumns } from "./text-layout.js";
 
 const HELP = `pancode routes
 
@@ -169,10 +170,13 @@ function writeProjectRoute(key: string, value: RouteEntryValue | null, cwd: stri
 const writeRouteAtScope = (scope: WritableRouteScope, key: string, value: RouteEntryValue | null, cwd: string): void =>
 	setRoute(scope, key, value, { cwd, ...(scope === "project" ? { writers: { project: writeProjectRoute } } : {}) });
 
+const ROUTES_LIVE_PROBE_TIMEOUT_MS = 3_000;
+
 interface LoadedRouteEnv {
 	settings: ReturnType<typeof readStrictLayeredSettings>["settings"];
 	agents: RouteInventoryAgent[];
 	statuses: ReadonlyArray<RouteStatusSnapshot>;
+	knowledgeBase?: ProvidersContract["knowledgeBase"];
 }
 
 async function withRouteEnv(
@@ -180,6 +184,7 @@ async function withRouteEnv(
 	path: ReadonlyArray<string>,
 	json: boolean,
 	run: (env: LoadedRouteEnv) => number,
+	options: { live?: boolean } = {},
 ): Promise<number> {
 	ensurePancodeState();
 	const loaded = await loadDomains([
@@ -191,12 +196,24 @@ async function withRouteEnv(
 		createAgentsDomainModule({ loadSkills }),
 	]);
 	try {
+		const providers = loaded.getContract("providers");
+		if (options.live === true && providers !== undefined) {
+			try {
+				await providers.probeAllLive({
+					reasoning: false,
+					signal: AbortSignal.timeout(ROUTES_LIVE_PROBE_TIMEOUT_MS),
+				});
+			} catch {
+				// Best-effort live catalog refresh: fall back to static/cached statuses when a probe times out or fails.
+			}
+		}
 		const visible = loaded.getContract("agents")?.listSpecs().filter(isUserVisibleAgent) ?? [];
-		const statuses = loaded.getContract("providers")?.list() ?? [];
+		const statuses = providers?.list() ?? [];
 		return run({
 			settings: readStrictLayeredSettings(cwd).settings,
 			agents: visible.map((s) => ({ id: s.id, wants: s.latencyClass, capabilityClass: s.capabilityClass })),
 			statuses,
+			...(providers?.knowledgeBase !== undefined ? { knowledgeBase: providers.knowledgeBase } : {}),
 		});
 	} catch (error) {
 		return fail(path, "io", describeError(error), json, EXIT_CODES.failed);
@@ -205,11 +222,23 @@ async function withRouteEnv(
 	}
 }
 
-function formatTable(rows: ReadonlyArray<RouteRow>, activeSet: string | null): string {
-	const roleW = Math.max(8, ...rows.map((r) => r.role.length)) + 2;
-	const remaining = Math.max(30, terminalColumns() - roleW - 12);
-	const targetW = Math.max(20, Math.floor(remaining * 0.52));
-	const originW = Math.max(14, remaining - targetW);
+function formatTable(
+	rows: ReadonlyArray<RouteRow>,
+	activeSet: string | null,
+	isTty = process.stdout.isTTY === true,
+): string {
+	const roleW = Math.max(8, ...rows.map((r) => displayWidth(r.role))) + 2;
+	let targetW: number;
+	let originW: number;
+	if (isTty) {
+		const remaining = Math.max(30, terminalColumns() - roleW - 12);
+		targetW = Math.max(20, Math.floor(remaining * 0.52));
+		originW = Math.max(14, remaining - targetW);
+	} else {
+		// Redirected or piped output keeps full target and source text without 80-column truncation.
+		targetW = Math.max(6, ...rows.map((r) => displayWidth(formatRowTarget(r)))) + 2;
+		originW = Math.max(6, ...rows.map((r) => displayWidth(formatRowOrigin(r)))) + 2;
+	}
 	return `${[
 		...(activeSet !== null ? [`Active route set: ${activeSet}`] : []),
 		`${column("ROLE", roleW - 2)}  ${column("TARGET", targetW - 2)}  ${column("SOURCE", originW - 2)}  STATE`,
@@ -429,6 +458,7 @@ async function runPlan(args: ReadonlyArray<string>, cwd: string): Promise<number
 			statuses: env.statuses,
 			runtimeFor: (id) => registry.get(id),
 			agents: env.agents,
+			...(env.knowledgeBase !== undefined ? { knowledgeBase: env.knowledgeBase } : {}),
 		});
 		const applied: string[] = [];
 		if (apply) {
@@ -496,18 +526,24 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 			EXIT_CODES.notStarted,
 		);
 	const whyRole = parsed.flags.why;
-	return withRouteEnv(cwd, ["routes"], json, (env) => {
-		const orderMeasured = createMeasuredRouteOrderer();
-		const options = { ...routeTableOptions(env), orderMeasured };
-		if (whyRole !== undefined) {
-			const row = buildRouteRow(env.settings, findRoleSpec(whyRole, env.agents), options);
-			if (json) writeJson(process.stdout, jsonDocument({ row, explanation: row.explanation }));
-			else process.stdout.write(`${row.explanation.join("\n")}\n`);
+	return withRouteEnv(
+		cwd,
+		["routes"],
+		json,
+		(env) => {
+			const orderMeasured = createMeasuredRouteOrderer();
+			const options = { ...routeTableOptions(env), orderMeasured };
+			if (whyRole !== undefined) {
+				const row = buildRouteRow(env.settings, findRoleSpec(whyRole, env.agents), options);
+				if (json) writeJson(process.stdout, jsonDocument({ row, explanation: row.explanation }));
+				else process.stdout.write(`${row.explanation.join("\n")}\n`);
+				return EXIT_CODES.success;
+			}
+			const snapshot = buildRouteTableSnapshot(env.settings, options);
+			if (json) writeJson(process.stdout, jsonDocument(snapshot));
+			else process.stdout.write(formatTable(snapshot.rows, snapshot.activeSet));
 			return EXIT_CODES.success;
-		}
-		const snapshot = buildRouteTableSnapshot(env.settings, options);
-		if (json) writeJson(process.stdout, jsonDocument(snapshot));
-		else process.stdout.write(formatTable(snapshot.rows, snapshot.activeSet));
-		return EXIT_CODES.success;
-	});
+		},
+		{ live: true },
+	);
 }

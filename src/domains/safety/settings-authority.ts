@@ -64,6 +64,9 @@ export const PANCODE_ROOT_VALUE_FLAGS: ReadonlySet<string> = new Set([
 	"--max-context-tokens",
 	"--connection",
 	"--model",
+	"--thinking",
+	"--route",
+	"--routes",
 ]);
 
 function stripLeadingGlobalFlags(args: ReadonlyArray<string>): ReadonlyArray<string> {
@@ -102,12 +105,33 @@ function targetsScope(args: ReadonlyArray<string>, scope: "project" | "user"): b
 	return false;
 }
 
+function targetsProjectRoutesScope(args: ReadonlyArray<string>): boolean {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (
+			arg === "--project" ||
+			arg === "--local" ||
+			arg === "--scope=project" ||
+			arg === "--scope=local" ||
+			arg === "--scope=project.local"
+		) {
+			return true;
+		}
+		if (arg === "--scope") {
+			const next = args[index + 1];
+			if (next === "project" || next === "local" || next === "project.local") return true;
+		}
+	}
+	return false;
+}
+
 function hasConfirmFlag(args: ReadonlyArray<string>): boolean {
 	return args.includes("--yes") || args.includes("-y");
 }
 
 const CONFIG_VALUE_FLAGS = new Set(["--scope", "--hash"]);
 const SCOPE_VALUE_FLAGS = new Set(["--scope"]);
+const ROUTES_VALUE_FLAGS = new Set(["--scope", "--host", "--order", "--why"]);
 const VERIFIERS_BOOLEAN_FLAGS = new Set(["--yes", "-y", "--json"]);
 
 /** First positional verb of `pancode verifiers`, skipping every `--flag value` option `verifiers.ts` accepts before it. */
@@ -156,6 +180,16 @@ function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "
 			// `config import` always writes user settings.yaml regardless of flags (274).
 			const verb = positional(subArgs.slice(1), CONFIG_VALUE_FLAGS)[0];
 			return verb === "import" ? "home" : verb === "trust" || verb === "set" || verb === "unset" ? scope() : "none";
+		}
+		case "routes": {
+			const verb = positional(subArgs.slice(1), ROUTES_VALUE_FLAGS)[0];
+			const mutates =
+				verb === "set" ||
+				verb === "clear" ||
+				verb === "unset" ||
+				verb === "use" ||
+				(verb === "plan" && subArgs.includes("--apply"));
+			return mutates ? (targetsProjectRoutesScope(subArgs) ? "project" : "home") : "none";
 		}
 		case "mcp":
 			if (sub === undefined || !["trust", "untrust", "add", "remove", "login", "logout"].includes(sub)) return "none";

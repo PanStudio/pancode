@@ -366,7 +366,7 @@ function shellCall(shell: ShellEffect): ClassifierCall {
 
 const DESCRIPTION =
 	"Manage PanTerm tabs and panes by name. list shows every surface: the ones this session opened by the names it gave them, this PanCode's own pane as self, others as ext-<n>. " +
-	"open starts kind=panos (a PanCode session in cwd; its task arrives by mail with receipts back to this session), worker-view (a dispatched run), dashboard (an agent board, this session's by default), pancode-view (watch a live session) or command (a shell command that runs outside the sandbox as the operator, so it asks like unsandboxed bash), as a new tab or a split right of or below near (default self). " +
+	"open starts kind=panos (a PanCode session in cwd; its task arrives by mail with receipts back to this session), worker-view (a dispatched run), dashboard (an agent board, this session's by default), pancode-view (watch a live session that has /attach open) or command (a shell command that runs outside the sandbox as the operator, so it asks like unsandboxed bash), as a new tab or a split right of or below near (default self). " +
 	`focus, title, resize and close are free on what this session opened, up to ${TERMINAL_OWNED_CAP} open at once; close all closes them all. ` +
 	"Anything on a surface this session did not open asks the operator, and send types keys only into a view freely. " +
 	"Never type work into a PanCode session: send it a task or message with the agents tool. " +

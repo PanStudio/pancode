@@ -134,7 +134,12 @@ class RoutesOverlayView implements Component {
 		const settings = this.deps.getSettings();
 		const agents = this.deps.agents?.();
 		this.rowOptions = routeTableOptions(
-			{ settings, statuses: this.deps.providers.list(), ...(agents !== undefined ? { agents } : {}) },
+			{
+				settings,
+				statuses: this.deps.providers.list(),
+				knowledgeBase: this.deps.providers.knowledgeBase,
+				...(agents !== undefined ? { agents } : {}),
+			},
 			this.deps.getRouteBreakers?.(),
 		);
 		this.rows = buildRouteRows(settings, { ...this.rowOptions, orderMeasured: createMeasuredRouteOrderer() });

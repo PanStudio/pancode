@@ -278,7 +278,7 @@ export function resolveAcpDelegationLifecycle(
 		spec.capabilityClass !== "read-only"
 	) {
 		throw new Error(
-			`dispatch: '${req.agentId}' is a ${spec.capabilityClass} recipe and cannot run on Antigravity '${agentId}', which serves workspace-edit and read-only recipes only: agy runs its own tools, so the PanCode tools a ${spec.capabilityClass} run relies on never reach it; pin '${req.agentId}' to a native preset slot`,
+			`dispatch: '${req.agentId}' is a ${spec.capabilityClass} recipe and cannot run on Antigravity '${agentId}', which serves workspace-edit and read-only recipes only: agy runs its own tools, so the PanCode tools a ${spec.capabilityClass} run relies on never reach it; route '${req.agentId}' to a native connection`,
 		);
 	}
 	if (antigravity) assertOwnerBoundAntigravity(configured, req.cwd ?? process.cwd());
