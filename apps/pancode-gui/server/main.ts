@@ -106,9 +106,7 @@ export async function resolveGuiSessionLink(
 		}
 		if (current.child.exitCode === null && current.child.signalCode === null)
 			throw new Error(
-				mintTicket
-					? "The local web server did not issue a launch ticket."
-					: "The local web server did not answer.",
+				mintTicket ? "The local web server did not issue a launch ticket." : "The local web server did not answer.",
 			);
 		if (ownedPrivate === current) ownedPrivate = null;
 	}
