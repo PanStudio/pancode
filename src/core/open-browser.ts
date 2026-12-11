@@ -66,7 +66,7 @@ export function canOpenBrowser(
  * never the raw string: `wslview` ends in a double-quoted PowerShell `Start`,
  * where `$(...)` would run (R2-safety-secrets-18). Null means refused.
  */
-function openableUrl(url: string): string | null {
+export function openableUrl(url: string): string | null {
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
@@ -88,7 +88,7 @@ function openableUrl(url: string): string | null {
  * command even with shell:false. The system rundll32 is named by absolute path
  * so a PATH entry cannot stand in for it, as the GUI's opener does.
  */
-function windowsUrlOpener(url: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] | null {
+export function windowsUrlOpener(url: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] | null {
 	const root = env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows";
 	if (!win32.isAbsolute(root)) return null;
 	return [win32.join(root, "System32", "rundll32.exe"), ["url.dll,FileProtocolHandler", url]];
