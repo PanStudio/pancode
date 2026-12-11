@@ -146,47 +146,35 @@ function scalarKeyText(key: unknown): string {
 	return isScalar(key) ? String(key.value) : String(key);
 }
 
-function mapHasKey(map: YAMLMap<unknown, unknown>, key: string): boolean {
-	return map.items.some((pair) => scalarKeyText(pair.key) === key);
-}
-
-function addParentTarget(
-	targetsByParent: Map<YAMLMap<unknown, unknown>, Set<string>>,
-	parent: YAMLMap<unknown, unknown>,
-	leaf: string,
-): void {
-	let targets = targetsByParent.get(parent);
-	if (targets === undefined) {
-		targets = new Set();
-		targetsByParent.set(parent, targets);
-	}
-	targets.add(leaf);
-}
-
 function claimRenameTarget(
 	issuePath: string,
 	suggestedKey: string | undefined,
 	hit: { parent: YAMLMap<unknown, unknown>; pair: Pair<unknown, unknown> } | null,
-	doc: ReturnType<typeof parseDocument>,
 	claimed: Map<YAMLMap<unknown, unknown>, Set<string>>,
-): string | undefined {
+): { target: string; leaf: string; keyRange: [number, number, number] } | undefined {
+	if (suggestedKey === undefined || hit === null) return undefined;
+	const issueDot = issuePath.lastIndexOf(".");
+	const targetDot = suggestedKey.lastIndexOf(".");
 	if (
-		suggestedKey === undefined ||
-		hit === null ||
-		!sameParentPath(issuePath, suggestedKey) ||
-		doc.errors.length > 0 ||
+		(issueDot === -1 ? "" : issuePath.slice(0, issueDot)) !==
+			(targetDot === -1 ? "" : suggestedKey.slice(0, targetDot)) ||
 		pairHasAnchor(hit.pair) ||
 		!isScalar(hit.pair.key) ||
 		!Array.isArray(hit.pair.key.range)
 	) {
 		return undefined;
 	}
-	const targetLeaf = keyLeafName(suggestedKey);
-	if (mapHasKey(hit.parent, targetLeaf) || claimed.get(hit.parent)?.has(targetLeaf) === true) {
+	const leaf = targetDot === -1 ? suggestedKey : suggestedKey.slice(targetDot + 1);
+	if (hit.parent.items.some((pair) => scalarKeyText(pair.key) === leaf) || claimed.get(hit.parent)?.has(leaf) === true) {
 		return undefined;
 	}
-	addParentTarget(claimed, hit.parent, targetLeaf);
-	return suggestedKey;
+	let targets = claimed.get(hit.parent);
+	if (targets === undefined) {
+		targets = new Set();
+		claimed.set(hit.parent, targets);
+	}
+	targets.add(leaf);
+	return { target: suggestedKey, leaf, keyRange: hit.pair.key.range };
 }
 
 /** Read-only list of unknown keys in `file` (defaults to user `settings.yaml`), with 1-based line numbers. */
@@ -203,7 +191,7 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 		file,
 		keys: unknowns.map((issue) => {
 			const hit = doc.errors.length === 0 ? (findYamlTarget(doc.contents, issue.path)?.pair ?? null) : null;
-			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, hit, doc, claimed);
+			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, hit, claimed)?.target;
 			return {
 				path: issue.path,
 				...(issue.line !== undefined ? { line: issue.line } : {}),
@@ -243,7 +231,7 @@ function applyTextEdits(text: string, edits: ReadonlyArray<TextEdit>, baseOffset
 }
 
 function parentPathOf(path: string, pair: Pair<unknown, unknown>): string | null {
-	const leafKey = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
+	const leafKey = scalarKeyText(pair.key);
 	return path.endsWith(`.${leafKey}`) ? path.slice(0, -(leafKey.length + 1)) : null;
 }
 
@@ -297,17 +285,6 @@ function flowMapWithoutPairs(
  * Splice unknown keys out of `text` by editing only the removed pairs' own text ranges so top comments,
  * unrelated formatting, and trailing comments stay byte-identical.
  */
-function keyLeafName(dottedPath: string): string {
-	const dot = dottedPath.lastIndexOf(".");
-	return dot === -1 ? dottedPath : dottedPath.slice(dot + 1);
-}
-
-function sameParentPath(a: string, b: string): boolean {
-	const da = a.lastIndexOf(".");
-	const db = b.lastIndexOf(".");
-	return (da === -1 ? "" : a.slice(0, da)) === (db === -1 ? "" : b.slice(0, db));
-}
-
 function spliceUnknownKeyEdits(
 	text: string,
 	unknowns: ReadonlyArray<SettingsIssue>,
@@ -337,33 +314,25 @@ function spliceUnknownKeyEdits(
 		removeEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }>;
 	}> = [];
 	for (const [parent, entries] of byParent) {
-		const renameEntries: Array<{
-			issue: SettingsIssue;
-			pair: Pair<unknown, unknown>;
-			target: string;
-			targetLeaf: string;
-		}> = [];
 		const removeEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }> = [];
 		for (const entry of entries) {
-			const hit = { parent, pair: entry.pair };
-			const target = renameSuggested
-				? claimRenameTarget(entry.issue.path, entry.issue.suggestedKey, hit, document, claimed)
+			const claimedTarget = renameSuggested
+				? claimRenameTarget(entry.issue.path, entry.issue.suggestedKey, { parent, pair: entry.pair }, claimed)
 				: undefined;
-			const keyNode = entry.pair.key;
-			if (target !== undefined && isScalar(keyNode) && Array.isArray(keyNode.range)) {
-				renameEntries.push({ ...entry, target, targetLeaf: keyLeafName(target) });
+			if (claimedTarget !== undefined) {
+				edits.push({
+					start: claimedTarget.keyRange[0],
+					end: claimedTarget.keyRange[1],
+					replacement: claimedTarget.leaf,
+				});
+				renamed.push({
+					from: entry.issue.path,
+					to: claimedTarget.target,
+					...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}),
+				});
 				continue;
 			}
 			removeEntries.push(entry);
-		}
-		for (const entry of renameEntries) {
-			const range = (entry.pair.key as Scalar<unknown> & { range: [number, number, number] }).range;
-			edits.push({ start: range[0], end: range[1], replacement: entry.targetLeaf });
-			renamed.push({
-				from: entry.issue.path,
-				to: entry.target,
-				...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}),
-			});
 		}
 		if (removeEntries.length === 0) continue;
 		if (parent.flow) {

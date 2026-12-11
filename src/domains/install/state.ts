@@ -87,8 +87,7 @@ export function claimComponentRestore(bundleInstall: boolean): boolean {
 				const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 				const { version, upgradedFrom, noticedVersion } = raw;
 				if (typeof version !== "string" || typeof upgradedFrom !== "string") return false;
-				if (upgradedFrom === version || noticedVersion === version || raw.componentsRestoredFor === version)
-					return false;
+				if (upgradedFrom === version || noticedVersion === version || raw.componentsRestoredFor === version) return false;
 				safeResourceWrite(path, `${JSON.stringify({ ...raw, componentsRestoredFor: version }, null, 2)}\n`, {
 					encoding: "utf8",
 					mode: 0o600,

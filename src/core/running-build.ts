@@ -8,6 +8,7 @@ import { makeDirectorySync } from "./make-directory.js";
 import { PACKAGE_NAME, readPancodeVersion, resolvePackageRoot } from "./package-root.js";
 import { processAlive, processBirthToken, processStartedAtMs } from "./process-identity.js";
 import { safeResourceWriteAsync } from "./safe-resource-write.js";
+import { isRecord } from "./type-guards.js";
 import { resolvePancodeDirs, xdgBaseDir } from "./xdg.js";
 
 function diskBuild(root: string): { id: string; files: string[] } | null {
@@ -43,80 +44,71 @@ export function installedBuildId(root = resolvePackageRoot()): string | null {
 	return id !== undefined && /^[0-9a-f-]{36}$/u.test(id) ? id : null;
 }
 
-/** The currently activated package for a managed version, or the same checkout/package. */
-function activatedPackageRoot(root: string): string {
-	const suffix = join("lib", "node_modules", "pancode");
-	if (!root.endsWith(`${sep}${suffix}`)) return root;
-	const prefix = root.slice(0, -(suffix.length + 1));
-	const versions = dirname(prefix);
+const NATIVE_PACKAGE_SUFFIX = join("lib", "node_modules", "pancode");
+
+/** Canonical path spelling through symlinks, case-insensitively on Windows. */
+function canonicalPath(path: string): string {
+	let value: string;
 	try {
-		const record = JSON.parse(readFileSync(join(dirname(versions), "install.json"), "utf8"));
-		if (
-			record.schema === 3 &&
-			record.kind === "pancode-installer" &&
-			typeof record.current === "string" &&
-			dirname(record.current) === versions &&
-			existsSync(join(record.current, suffix, "package.json"))
-		)
-			return join(record.current, suffix);
+		value = realpathSync(path);
 	} catch {
-		/* An unreadable record cannot establish another active package. */
+		value = resolve(path);
 	}
-	return root;
+	return process.platform === "win32" ? value.toLowerCase() : value;
 }
 
 /** Two spellings of one directory, through symlinks, and case-insensitively on Windows. */
 function sameDirectory(left: string, right: string): boolean {
-	const canonical = (path: string): string => {
-		let value: string;
-		try {
-			value = realpathSync(path);
-		} catch {
-			value = resolve(path);
-		}
-		return process.platform === "win32" ? value.toLowerCase() : value;
-	};
-	return canonical(left) === canonical(right);
+	return canonicalPath(left) === canonicalPath(right);
 }
 
-/** Native prefix switch from one `install.json` read: root, entry, managed Node (null if missing), version. */
-export function activatedNativeSwitch(
-	root = resolvePackageRoot(),
-): { root: string; entry: string; node: string | null; version: string | null } | null {
-	const suffix = join("lib", "node_modules", "pancode");
-	if (!root.endsWith(`${sep}${suffix}`)) return null;
-	const versions = dirname(root.slice(0, -(suffix.length + 1)));
+function readActivatedNativeInstall(
+	root: string,
+): { versions: string; nextRoot: string; record: Record<string, unknown> } | null {
+	if (!root.endsWith(`${sep}${NATIVE_PACKAGE_SUFFIX}`)) return null;
+	const versions = dirname(root.slice(0, -(NATIVE_PACKAGE_SUFFIX.length + 1)));
 	try {
-		const record = JSON.parse(readFileSync(join(dirname(versions), "install.json"), "utf8"));
+		const record: unknown = JSON.parse(readFileSync(join(dirname(versions), "install.json"), "utf8"));
 		if (
+			!isRecord(record) ||
 			record.schema !== 3 ||
 			record.kind !== "pancode-installer" ||
 			typeof record.current !== "string" ||
 			dirname(record.current) !== versions
 		)
 			return null;
-		const nextRoot = join(record.current, suffix);
-		if (sameDirectory(nextRoot, root) || !existsSync(join(nextRoot, "package.json"))) return null;
-		const fold = (p: string): string => {
-			let v = resolve(p);
-			try {
-				v = realpathSync(p);
-			} catch {
-				/* Keep resolved path when realpath fails. */
-			}
-			return process.platform === "win32" ? v.toLowerCase() : v;
-		};
+		const nextRoot = join(record.current, NATIVE_PACKAGE_SUFFIX);
+		if (!existsSync(join(nextRoot, "package.json"))) return null;
+		return { versions, nextRoot, record };
+	} catch {
+		/* An unreadable record cannot establish another active package. */
+		return null;
+	}
+}
+
+/** The currently activated package for a managed version, or the same checkout/package. */
+function activatedPackageRoot(root: string): string {
+	return readActivatedNativeInstall(root)?.nextRoot ?? root;
+}
+
+/** Native prefix switch from one `install.json` read: root, entry, managed Node (null if missing), version. */
+export function activatedNativeSwitch(
+	root = resolvePackageRoot(),
+): { root: string; entry: string; node: string | null; version: string | null } | null {
+	const active = readActivatedNativeInstall(root);
+	if (active === null || sameDirectory(active.nextRoot, root)) return null;
+	try {
 		const node =
-			typeof record.node === "string" &&
-			isAbsolute(record.node) &&
-			existsSync(record.node) &&
-			fold(record.node).startsWith(`${fold(versions)}${sep}`)
-				? record.node
+			typeof active.record.node === "string" &&
+			isAbsolute(active.record.node) &&
+			existsSync(active.record.node) &&
+			canonicalPath(active.record.node).startsWith(`${canonicalPath(active.versions)}${sep}`)
+				? active.record.node
 				: null;
-		const pkg = JSON.parse(readFileSync(join(nextRoot, "package.json"), "utf8"));
+		const pkg = JSON.parse(readFileSync(join(active.nextRoot, "package.json"), "utf8"));
 		return {
-			root: nextRoot,
-			entry: join(nextRoot, "dist", "cli", "index.js"),
+			root: active.nextRoot,
+			entry: join(active.nextRoot, "dist", "cli", "index.js"),
 			node,
 			version: typeof pkg.version === "string" ? pkg.version : null,
 		};

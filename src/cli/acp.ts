@@ -207,8 +207,8 @@ export async function runAcpCommand(
 				launchCwd,
 				...(flags.cwd !== undefined ? { pinned: true } : {}),
 				diagnostic: (line) => process.stderr.write(`[pancode:acp] ${line}\n`),
-				boot: async (_cwd, ready) => {
-					return await runPancodeCommand({
+				boot: (_cwd, ready) =>
+					runPancodeCommand({
 						...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
 						...(options.noContextFiles ? { noContextFiles: true } : {}),
 						...(options.noSkills ? { noSkills: true } : {}),
@@ -225,8 +225,7 @@ export async function runAcpCommand(
 							...(flags.permissionTimeoutMs === undefined ? {} : { permissionTimeoutMs: flags.permissionTimeoutMs }),
 							...(flags.autonomyCeiling === undefined ? {} : { autonomyCeiling: flags.autonomyCeiling }),
 						},
-					});
-				},
+					}),
 			});
 			process.stdin.resume();
 			return await serving;

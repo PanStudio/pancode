@@ -1350,10 +1350,7 @@ if (action === "activate") {
 		const freshStaging = join(ptParent, ".0.5.32-1.incomplete-fresh");
 		for (const dir of [oldVer, unownedSibling, staleStaging, freshStaging]) mkdirSync(dir, { recursive: true });
 		writeFileSync(join(oldVer, "panterm.exe"), "old");
-		writeFileSync(
-			join(oldVer, "pancode-install.json"),
-			JSON.stringify({ schema: 1, owner: "pancode", id: "panterm" }),
-		);
+		writeFileSync(join(oldVer, "pancode-install.json"), JSON.stringify({ schema: 1, owner: "pancode", id: "panterm" }));
 		writeFileSync(join(unownedSibling, "panterm.exe"), "user");
 		const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
 		utimesSync(staleStaging, twoHoursAgo, twoHoursAgo);

@@ -121,7 +121,6 @@ async function evaluateInteractiveRouteGate(
 	options: BootOptions,
 	deps: PancodeCommandDependencies,
 	existingHome: boolean,
-	install: typeof import("../domains/install/index.js"),
 	readStartupSettings: () => PancodeSettings,
 	state: RouteGateState,
 ): Promise<number | null> {
@@ -130,17 +129,17 @@ async function evaluateInteractiveRouteGate(
 	let verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
 	// The first boot after an upgrade installs a component the new version needs instead of stopping on it,
 	// once per upgrade, unless updates are opted out or the install came from a bundle file.
-	if (
-		verdict.kind === "missing-component" &&
-		install.claimComponentRestore(install.inspectInstallation().installer?.pinSource === "bundle-file")
-	) {
-		const { restoreConfiguredRuntimeComponents } = await import("../domains/install/runtime-components.js");
-		const say = (text: string): void => void process.stderr.write(`PanCode: ${text}\n`);
-		await restoreConfiguredRuntimeComponents(
-			{ completedStep: say, note: say, warn: say, commandAdvice: () => undefined },
-			{ settings: routed },
-		);
-		verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
+	if (verdict.kind === "missing-component") {
+		const { claimComponentRestore, inspectInstallation } = await import("../domains/install/index.js");
+		if (claimComponentRestore(inspectInstallation().installer?.pinSource === "bundle-file")) {
+			const { restoreConfiguredRuntimeComponents } = await import("../domains/install/runtime-components.js");
+			const say = (text: string): void => void process.stderr.write(`PanCode: ${text}\n`);
+			await restoreConfiguredRuntimeComponents(
+				{ completedStep: say, note: say, warn: say, commandAdvice: () => undefined },
+				{ settings: routed },
+			);
+			verdict = classifyDefaultConnection(routed, deps.inspectRuntimeComponent);
+		}
 	}
 	let detected = false;
 	// A saved chat route stays the user's choice when it cannot be used: no
@@ -409,7 +408,6 @@ export async function runPancodeCommand(
 	// The project-layer notice already printed, so the trusted rereads below print only a new one.
 	let projectWarning: string | null = null;
 	let hasStartupProjectWarning = false;
-	let installModule: typeof import("../domains/install/index.js") | undefined;
 	const readStartupSettings = (): PancodeSettings => {
 		const layered = readStrictLayeredSettings(process.cwd());
 		const warning = formatSettingsLayerWarning(layered);
@@ -426,7 +424,6 @@ export async function runPancodeCommand(
 	if (interactive) {
 		existingHome = homeIsReturning();
 		initializePancodeHome();
-		installModule = await import("../domains/install/index.js");
 		// The user file remains a strict gate. Project layers retain their
 		// established best-effort diagnostics, but every subsequent boot phase
 		// consumes this same effective snapshot.
@@ -468,14 +465,7 @@ export async function runPancodeCommand(
 		// project that may have its own usable route; run the route gate after Home chooses a destination. First-run
 		// setup (`!existingHome`) and non-Home launches still evaluate the route gate immediately.
 		if (!(existingHome && willOpenHome)) {
-			const gateExit = await evaluateInteractiveRouteGate(
-				options,
-				deps,
-				existingHome,
-				installModule,
-				readStartupSettings,
-				routeState,
-			);
+			const gateExit = await evaluateInteractiveRouteGate(options, deps, existingHome, readStartupSettings, routeState);
 			if (gateExit !== null) return gateExit;
 			routeGateEvaluated = true;
 		}
@@ -537,15 +527,8 @@ export async function runPancodeCommand(
 			routeState.startupSettings = readStartupSettings();
 			routeGateEvaluated = false;
 		}
-		if (!routeGateEvaluated && installModule !== undefined) {
-			const gateExit = await evaluateInteractiveRouteGate(
-				options,
-				deps,
-				true,
-				installModule,
-				readStartupSettings,
-				routeState,
-			);
+		if (!routeGateEvaluated) {
+			const gateExit = await evaluateInteractiveRouteGate(options, deps, true, readStartupSettings, routeState);
 			if (gateExit !== null) return gateExit;
 			routeGateEvaluated = true;
 		}
@@ -583,17 +566,8 @@ export async function runPancodeCommand(
 			// The picker chdir'd into a project; reload settings and re-run the route gate for the chosen workspace.
 			projectWarning = null;
 			routeState.startupSettings = readStartupSettings();
-			if (installModule !== undefined) {
-				const gateExit = await evaluateInteractiveRouteGate(
-					options,
-					deps,
-					true,
-					installModule,
-					readStartupSettings,
-					routeState,
-				);
-				if (gateExit !== null) return gateExit;
-			}
+			const gateExit = await evaluateInteractiveRouteGate(options, deps, true, readStartupSettings, routeState);
+			if (gateExit !== null) return gateExit;
 		}
 	}
 	let trustCardNotices: string[] | undefined;

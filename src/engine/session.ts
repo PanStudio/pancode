@@ -828,35 +828,24 @@ const TURN_KINDS: readonly PancodeTurnRecord["kind"][] = [
 	"checkpoint",
 ];
 
-function isTurnKind(value: unknown): value is PancodeTurnRecord["kind"] {
-	return typeof value === "string" && (TURN_KINDS as readonly string[]).includes(value);
-}
-
-function nullableString(value: unknown): value is string | null {
-	return value === null || typeof value === "string";
-}
-
-function treeNodeFromFileEntry(entry: unknown): SessionTreeNode | null {
-	if (!entry || typeof entry !== "object" || isSessionJsonlHeader(entry)) return null;
-	const value = entry as Record<string, unknown>;
-	if (
-		value.kind === "message" &&
-		typeof value.turnId === "string" &&
-		nullableString(value.parentTurnId) &&
-		typeof value.timestamp === "string" &&
-		isTurnKind(value.role) &&
-		Object.hasOwn(value, "payload")
-	) {
-		return { id: value.turnId, parentId: value.parentTurnId, at: value.timestamp, kind: value.role };
-	}
-	return null;
-}
-
 function treeFromFileEntries(fileEntries: ReadonlyArray<unknown>): SessionTreeNode[] {
 	const nodes: SessionTreeNode[] = [];
 	for (const entry of fileEntries) {
-		const node = treeNodeFromFileEntry(entry);
-		if (node) nodes.push(node);
+		if (!entry || typeof entry !== "object" || isSessionJsonlHeader(entry)) continue;
+		const value = entry as Record<string, unknown>;
+		if (
+			value.kind !== "message" ||
+			typeof value.turnId !== "string" ||
+			(value.parentTurnId !== null && typeof value.parentTurnId !== "string") ||
+			typeof value.timestamp !== "string" ||
+			!Object.hasOwn(value, "payload")
+		) {
+			continue;
+		}
+		const kind = TURN_KINDS.find((candidate) => candidate === value.role);
+		if (kind !== undefined) {
+			nodes.push({ id: value.turnId, parentId: value.parentTurnId, at: value.timestamp, kind });
+		}
 	}
 	return nodes;
 }
