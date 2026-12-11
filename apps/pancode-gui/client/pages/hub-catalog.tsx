@@ -12,36 +12,148 @@ import { InventoryMore } from "../interaction/InventoryMore.js";
 import { useInventoryWindow } from "../interaction/use-inventory-window.js";
 import { searchWith } from "../shell/use-search-draft.js";
 import {
-	applyLabel,
-	catalogFacets,
-	catalogKind,
-	catalogKinds,
-	catalogView,
-	desktopManaged,
-	TERMINAL_NOTE,
-	terminalSteps,
-} from "./hub-extension-model.js";
-import {
 	type Applied,
+	applyLabel,
+	type BrowseResult,
+	browseCatalogView,
+	type CompanionIndex,
 	componentSentence,
+	copyDetailFacts,
+	copyKey,
 	copyOperations,
 	copyState,
+	copyTerminalSteps,
+	desktopManaged,
 	diskSentence,
 	effectSentence,
-	type HubPack,
+	type HubCopy,
+	hubCompanionNotes,
+	hubOfferCopies,
+	type InstalledCopyEntry,
+	type InstalledFilter,
+	installedCatalogView,
+	lineageBadge,
 	missingScopes,
 	type Operation,
-	originSentence,
+	originLabel,
 	outcomeHeadline,
+	type PackageFact,
 	type Plan,
+	packageDetailFacts,
+	planStepFacts,
 	type Scope,
 	scopeCopy,
 	stepTitle,
+	TERMINAL_NOTE,
+	type TerminalStep,
+	terminalSteps,
 	verb,
 } from "./hub-plan.js";
 import "./hub.css";
 
 type Request = { operation: Operation; ref: string; scope: Scope };
+type Facet = { id: string; label: string; count: number };
+
+function FactList({ facts }: { facts: readonly PackageFact[] }) {
+	return (
+		<dl className="hub-facts">
+			{facts.map((f) => (
+				<div key={`${f.label}:${f.value}`}>
+					<dt>{f.label}</dt>
+					<dd>
+						{f.code ? <code>{f.value}</code> : f.value}
+						{f.notes?.map((n) => (
+							<small key={n}>{n}</small>
+						))}
+					</dd>
+				</div>
+			))}
+		</dl>
+	);
+}
+
+const InspectButton = (p: { expanded: boolean; controlsId: string; label: string; onClick: () => void }) => (
+	<button
+		type="button"
+		className="hub-inspect"
+		aria-expanded={p.expanded}
+		aria-controls={p.expanded ? p.controlsId : undefined}
+		onClick={p.onClick}
+	>
+		{p.label}
+	</button>
+);
+
+const TerminalConsent = ({ summary, steps }: { summary: string; steps: readonly TerminalStep[] }) => (
+	<details className="hub-terminal">
+		<summary>{summary}</summary>
+		<p className="panel-note">{TERMINAL_NOTE}</p>
+		<ul>
+			{steps.map((s) => (
+				<li key={s.command}>
+					{s.label}: <code>{s.command}</code>
+				</li>
+			))}
+		</ul>
+	</details>
+);
+
+const CopyActions = (p: { refName: string; scope: Scope; state: string; onReview: (input: Request) => void }) => (
+	<span className="hub-copy__actions">
+		{copyOperations(p.state).map((operation) => (
+			<button
+				type="button"
+				key={operation}
+				aria-label={`${verb(operation)} the ${p.scope} copy of ${p.refName}`}
+				onClick={() => p.onReview({ operation, ref: p.refName, scope: p.scope })}
+			>
+				{verb(operation)}
+			</button>
+		))}
+	</span>
+);
+
+const PackageBadges = (p: {
+	kind: string;
+	lineage: ReturnType<typeof lineageBadge>;
+	tier?: string | undefined;
+	extra?: readonly string[];
+}) => (
+	<div className="hub-badges">
+		<span className="hub-badge">{p.kind}</span>
+		{p.extra?.map((label) => (
+			<span className="hub-badge" key={label}>
+				{label}
+			</span>
+		))}
+		{p.lineage && (
+			<span className="hub-badge hub-badge--lineage" data-lineage={p.lineage.kind}>
+				{p.lineage.label}
+			</span>
+		)}
+		{p.tier && <span className="hub-badge">{p.tier}</span>}
+	</div>
+);
+
+const FacetButtons = (p: {
+	facets: readonly Facet[];
+	active: string;
+	onPick: (id: string) => void;
+	prefix?: string;
+}) => (
+	<>
+		{p.facets.map((f) => (
+			<button
+				type="button"
+				key={`${p.prefix ?? ""}${f.id}`}
+				aria-pressed={p.active === f.id}
+				onClick={() => p.onPick(f.id)}
+			>
+				{f.label} · {f.count}
+			</button>
+		))}
+	</>
+);
 
 function PlanReview({ plan }: { plan: Plan }) {
 	return (
@@ -55,82 +167,7 @@ function PlanReview({ plan }: { plan: Plan }) {
 						</p>
 					)}
 					<p>{effectSentence(step)}</p>
-					<dl className="hub-facts">
-						<div>
-							<dt>Writes to</dt>
-							<dd>
-								<code>{step.destination}</code>
-							</dd>
-						</div>
-						{step.source && (
-							<div>
-								<dt>Source</dt>
-								<dd>
-									<code>{step.source.sourceUrl}</code>
-									{step.source.sha256 && (
-										<small>
-											{step.source.staged ? "Staged and verified" : "Not fetched"} · sha256 {step.source.sha256.slice(0, 16)}…
-										</small>
-									)}
-								</dd>
-							</div>
-						)}
-						{step.content && (
-							<div>
-								<dt>Contains</dt>
-								<dd>
-									{step.content.resources.length
-										? step.content.resources
-												.map((item) => `${item.kind} ${item.name}${item.valid ? "" : " (invalid)"}`)
-												.join(", ")
-										: "No components"}
-									{!step.content.valid && <small>The pack did not validate.</small>}
-								</dd>
-							</div>
-						)}
-						{!!step.requiredBy?.length && (
-							<div>
-								<dt>Required by</dt>
-								<dd>{step.requiredBy.join(", ")}</dd>
-							</div>
-						)}
-						{!!step.dependencies.requires.length && (
-							<div>
-								<dt>Requires</dt>
-								<dd>
-									{step.dependencies.requires.join(", ")}
-									{!!step.dependencies.missing.length && <small>Not installed: {step.dependencies.missing.join(", ")}</small>}
-									{!!step.dependencies.inactive.length && (
-										<small>Installed but inactive: {step.dependencies.inactive.join(", ")}</small>
-									)}
-								</dd>
-							</div>
-						)}
-						{!!step.dependents.preexisting.length && (
-							<div>
-								<dt>Already affected</dt>
-								<dd>
-									{step.dependents.preexisting
-										.map((item) => `${item.ref} (${item.scope}): ${item.missing.join(", ")}`)
-										.join("; ")}
-								</dd>
-							</div>
-						)}
-						{!!step.dependents.newlyBroken.length && (
-							<div>
-								<dt>Would break</dt>
-								<dd>
-									{step.dependents.newlyBroken
-										.map((item) => `${item.ref} (${item.scope}): ${item.missing.join(", ")}`)
-										.join("; ")}
-								</dd>
-							</div>
-						)}
-						<div>
-							<dt>Recovery</dt>
-							<dd>{step.recovery}</dd>
-						</div>
-					</dl>
+					<FactList facts={planStepFacts(step)} />
 					{!!step.content?.diagnostics.length && (
 						<details>
 							<summary>
@@ -165,24 +202,15 @@ function Outcomes({ applied }: { applied: Applied }) {
 								</p>
 							)}
 							{outcome.status === "committed" && (
-								<dl className="hub-facts">
-									<div>
-										<dt>On disk</dt>
-										<dd>{diskSentence(outcome)}</dd>
-									</div>
-									<div>
-										<dt>Components</dt>
-										<dd>{componentSentence(outcome)}</dd>
-									</div>
-									{outcome.recovery?.packageBackup && (
-										<div>
-											<dt>Backup kept</dt>
-											<dd>
-												<code>{outcome.recovery.packageBackup}</code>
-											</dd>
-										</div>
-									)}
-								</dl>
+								<FactList
+									facts={[
+										{ label: "On disk", value: diskSentence(outcome) },
+										{ label: "Components", value: componentSentence(outcome) },
+										...(outcome.recovery?.packageBackup
+											? [{ label: "Backup kept", value: outcome.recovery.packageBackup, code: true as const }]
+											: []),
+									]}
+								/>
 							)}
 						</li>
 					);
@@ -193,14 +221,13 @@ function Outcomes({ applied }: { applied: Applied }) {
 	);
 }
 
-/** Whether the project's open conversations picked the change up, said as it happened. */
 function RefreshNote({ refresh }: { refresh: Applied["refresh"] }) {
 	if (refresh.status === "refreshed")
 		return (
 			<p className="hub-session-note hub-session-note--settled" role="status">
 				<strong>
 					{refresh.sessions === 1 ? "The open conversation reloaded" : `All ${refresh.sessions} open conversations reloaded`}{" "}
-					its packs.
+					its packages.
 				</strong>{" "}
 				Its next request uses the change.
 			</p>
@@ -223,17 +250,14 @@ function RefreshNote({ refresh }: { refresh: Applied["refresh"] }) {
 	);
 }
 
-function PlanDialog({
-	client,
-	workspaceId,
-	request,
-	onClose,
-}: {
-	client: Client;
-	workspaceId: string | null;
-	request: Request;
-	onClose: () => void;
-}) {
+const UNVERIFIED_MARK = {
+	different: { tone: "warn", label: "Other copy" },
+	changed: { tone: "warn", label: "Current bytes differ" },
+	unverified: { tone: "unverified", label: "Current bytes unverified" },
+} as const;
+
+function PlanDialog(p: { client: Client; workspaceId: string | null; request: Request; onClose: () => void }) {
+	const { client, workspaceId, request, onClose } = p;
 	const queries = useQueryClient();
 	const cancel = useRef<HTMLButtonElement>(null);
 	const applyKey = useRef(crypto.randomUUID());
@@ -253,8 +277,6 @@ function PlanDialog({
 		mounted.current = true;
 		return () => {
 			mounted.current = false;
-			// A browser navigation can remove the dialog even while its source is staging.
-			// Defer one microtask so StrictMode's temporary cleanup can remount first.
 			queueMicrotask(() => {
 				if (!mounted.current && heldPlan.current && !writing.current)
 					void release(heldPlan.current.id).catch(reportProblem);
@@ -301,7 +323,6 @@ function PlanDialog({
 	});
 	const plan0 = planning.mutate;
 	useEffect(() => {
-		// The ref survives StrictMode's double effect, so one dialog stages exactly one plan.
 		if (started.current) return;
 		started.current = true;
 		plan0(request);
@@ -319,22 +340,19 @@ function PlanDialog({
 		const button = cancel.current;
 		const dialog = button?.closest<HTMLElement>(".dialog");
 		if (!button || !dialog) return;
-		// Staging disables Cancel after it received initial focus. Keep keyboard focus in the review.
 		if (!dialog.contains(document.activeElement)) {
 			if (busy) dialog.focus();
 			else button.focus();
 		} else if (!busy && document.activeElement === dialog) button.focus();
 	}, [busy]);
 	const close = () => {
-		// Keep the review open until staging or writes settle, and report failed release so it can be retried.
 		if (busy) return;
 		if (plan && !applying.data) releasing.mutate(plan.id, { onSuccess: onClose });
 		else onClose();
 	};
-	const title = `${verb(request.operation)} ${request.ref}`;
 	return (
 		<Dialog
-			title={title}
+			title={`${verb(request.operation)} ${request.ref}`}
 			eyebrow={applying.data ? "Hub · what happened" : "Hub · review before applying"}
 			size="wide"
 			onClose={close}
@@ -410,260 +428,455 @@ function PlanDialog({
 	);
 }
 
-export function HubCatalog({
-	client,
-	workspaceId,
-	packages,
-	filter,
-	compact = false,
-	onReview,
-}: {
-	client: Client;
-	/** `null` plans against the installation: user copies only. */
+function BrowseRow(p: {
+	result: BrowseResult;
+	index: CompanionIndex;
 	workspaceId: string | null;
-	packages: HubPack[];
+	compact: boolean;
+	selectedRef: string | null | undefined;
+	detailId: string;
+	onToggleRef: (ref: string) => void;
+	onReview: (input: Request) => void;
+}) {
+	const { pkg, companions } = p.result;
+	const { index, workspaceId, compact, selectedRef, detailId, onToggleRef, onReview } = p;
+	const selected = selectedRef === pkg.ref;
+	const anySelected = selected || companions.some((ext) => ext.ref === selectedRef);
+	const pairs = companions.length === 0 ? hubCompanionNotes(pkg, index) : [];
+	const copyStatuses = hubOfferCopies(pkg, index);
+	return (
+		<li aria-label={pkg.ref} data-selected={anySelected}>
+			<div className="hub-package__identity">
+				<div className="hub-package__head">
+					<h3>
+						{pkg.name}
+						{pkg.version && <span className="version">{pkg.version}</span>}
+					</h3>
+					<PackageBadges kind={pkg.kind} lineage={lineageBadge(pkg)} tier={pkg.tier} />
+				</div>
+				<p title={pkg.description || undefined}>{pkg.description || "No description."}</p>
+				<small>
+					{originLabel(pkg.origin)}
+					{pkg.requires?.length ? ` · requires ${pkg.requires.join(", ")}` : ""}
+				</small>
+				{pairs.map((pair) => (
+					<p className="hub-pair-note" key={pair.ref}>
+						{pair.note}
+					</p>
+				))}
+				{pkg.refusal && (
+					<p className="hub-refusal" title={pkg.refusal}>
+						{pkg.refusal}
+					</p>
+				)}
+				<InspectButton
+					expanded={selected}
+					controlsId={`${detailId}-${pkg.ref}`}
+					label={selected ? "Close details" : `Inspect ${pkg.name}`}
+					onClick={() => onToggleRef(pkg.ref)}
+				/>
+			</div>
+			{(!compact || anySelected) && (
+				<div className="hub-package__copies">
+					{!copyStatuses.length && <StatusMark tone="neutral" label="Not installed" />}
+					{copyStatuses.map((status) => {
+						const state = copyState(status.state);
+						const scope = status.scope as Scope;
+						return (
+							<div className="hub-copy" key={scope}>
+								<span>
+									{scopeCopy(scope)} <StatusMark tone={state.tone} label={state.label} />
+									{status.note && <small> · {status.note}</small>}
+								</span>
+								{desktopManaged(pkg) && (
+									<CopyActions refName={pkg.ref} scope={scope} state={status.state} onReview={onReview} />
+								)}
+							</div>
+						);
+					})}
+					{pkg.kind === "extension" && (
+						<TerminalConsent summary="Manage extension in the terminal" steps={terminalSteps(pkg, workspaceId !== null)} />
+					)}
+					{desktopManaged(pkg) && (
+						<span className="hub-copy__actions">
+							{missingScopes(pkg, workspaceId !== null).map((scope) => (
+								<button
+									type="button"
+									key={scope}
+									className={pkg.copies.length ? undefined : scope === "user" ? "primary" : undefined}
+									aria-label={`${scope === "user" ? "Install for me" : "Install in this project"}: ${pkg.ref}`}
+									onClick={() => onReview({ operation: "install", ref: pkg.ref, scope })}
+								>
+									{scope === "user" ? "Install for me" : "Install in this project"}
+								</button>
+							))}
+						</span>
+					)}
+				</div>
+			)}
+			{companions.map((ext) => {
+				const extSelected = selectedRef === ext.ref;
+				return (
+					<section className="hub-companion" key={ext.ref} aria-label={ext.ref}>
+						<div className="hub-package__head">
+							<strong>
+								Optional extension: <code>{ext.ref}</code>
+							</strong>
+							{ext.version && <span className="version">{ext.version}</span>}
+							<PackageBadges kind={ext.kind} lineage={lineageBadge(ext)} tier={ext.tier} />
+						</div>
+						<p className="hub-pair-note">
+							{ext.description} Installing {pkg.ref} never installs {ext.ref}.
+							{ext.sha256 ? ` Digest ${ext.sha256.slice(0, 12)}…` : ""}
+						</p>
+						<div className="hub-companion__actions">
+							{hubOfferCopies(ext, index).map((status) => {
+								const scope = status.scope as Scope;
+								const mark = status.match === "verified" ? copyState(status.state) : UNVERIFIED_MARK[status.match];
+								return (
+									<span key={scope}>
+										{scopeCopy(scope)} <StatusMark tone={mark.tone} label={mark.label} />
+										{status.match === "different" && status.note && <small> · {status.note}</small>}
+									</span>
+								);
+							})}
+							<InspectButton
+								expanded={extSelected}
+								controlsId={`${detailId}-${ext.ref}`}
+								label={extSelected ? `Close ${ext.ref} details` : `Inspect ${ext.ref}`}
+								onClick={() => onToggleRef(ext.ref)}
+							/>
+							<TerminalConsent
+								summary={`Manage ${ext.ref} in the terminal`}
+								steps={terminalSteps(ext, workspaceId !== null)}
+							/>
+						</div>
+						{extSelected && (
+							<div className="hub-package__detail" id={`${detailId}-${ext.ref}`}>
+								<p>{ext.description || "No extension description supplied."}</p>
+								<h4>Extension provenance &amp; consent</h4>
+								<FactList facts={packageDetailFacts(ext, index)} />
+							</div>
+						)}
+					</section>
+				);
+			})}
+			{selected && (
+				<div className="hub-package__detail" id={`${detailId}-${pkg.ref}`}>
+					<p>{pkg.description || "No package description supplied."}</p>
+					<h4>Package provenance &amp; contents</h4>
+					<FactList facts={packageDetailFacts(pkg, index)} />
+					{desktopManaged(pkg) && (
+						<p className="panel-note">
+							Choose a destination to review the exact files, dependencies and effects before applying a change.
+						</p>
+					)}
+				</div>
+			)}
+		</li>
+	);
+}
+
+function InstalledCopyRow(p: {
+	entry: InstalledCopyEntry;
+	index: CompanionIndex;
+	compact: boolean;
+	selected: boolean;
+	detailId: string;
+	onToggleDetail: () => void;
+	onReview: (input: Request) => void;
+}) {
+	const { entry, index, compact, selected, detailId, onToggleDetail, onReview } = p;
+	const { copy, verified } = entry;
+	const key = copyKey(copy);
+	const state = copyState(copy.state);
+	const drifted = Boolean(copy.recordedDigest && copy.observedDigest && copy.observedDigest !== copy.recordedDigest);
+	return (
+		<li aria-label={key} data-selected={selected}>
+			<div className="hub-package__identity">
+				<div className="hub-package__head">
+					<h3>
+						{copy.name}
+						{copy.version && <span className="version">{copy.version}</span>}
+					</h3>
+					<PackageBadges
+						kind={copy.kind}
+						lineage={lineageBadge(verified)}
+						tier={verified?.tier}
+						extra={[scopeCopy(copy.scope), ...(copy.trust === "foreign" ? ["foreign"] : [])]}
+					/>
+				</div>
+				{verified?.description && <p title={verified.description}>{verified.description}</p>}
+				<small>
+					{originLabel(copy.origin)}
+					{copy.recordedDigest ? ` · digest ${copy.recordedDigest.slice(0, 12)}…` : ""}
+					{copy.overriddenBy ? ` · overridden by ${copy.overriddenBy} copy` : ""}
+				</small>
+				{drifted && (
+					<p className="hub-refusal">
+						Files changed since install (recorded {copy.recordedDigest?.slice(0, 12)}…, observed{" "}
+						{copy.observedDigest?.slice(0, 12)}…).
+					</p>
+				)}
+				{copy.diagnostics.map((diag) => (
+					<p className="hub-refusal" key={diag}>
+						{diag}
+					</p>
+				))}
+				<InspectButton
+					expanded={selected}
+					controlsId={`${detailId}-${key}`}
+					label={selected ? "Close details" : `Inspect ${copy.name}`}
+					onClick={onToggleDetail}
+				/>
+			</div>
+			{(!compact || selected) && (
+				<div className="hub-package__copies">
+					<div className="hub-copy">
+						<span>
+							{scopeCopy(copy.scope)} <StatusMark tone={state.tone} label={state.label} />
+						</span>
+						{desktopManaged(copy) && (
+							<CopyActions refName={copy.ref} scope={copy.scope} state={copy.state} onReview={onReview} />
+						)}
+					</div>
+					{copy.kind === "extension" && (
+						<TerminalConsent summary="Manage extension in the terminal" steps={copyTerminalSteps(copy)} />
+					)}
+				</div>
+			)}
+			{selected && (
+				<div className="hub-package__detail" id={`${detailId}-${key}`}>
+					<h4>Installed copy facts</h4>
+					<FactList facts={copyDetailFacts(entry, index)} />
+				</div>
+			)}
+		</li>
+	);
+}
+
+const INSTALLED_SCOPE_FILTERS: ReadonlyArray<{ id: InstalledFilter; label: string }> = [
+	{ id: "all", label: "All installed" },
+	{ id: "user", label: "User scope" },
+	{ id: "project", label: "Project scope" },
+	{ id: "issues", label: "Disabled or issues" },
+];
+
+export function HubCatalog(p: {
+	client: Client;
+	workspaceId: string | null;
+	copies?: HubCopy[];
+	discovery: CompanionIndex;
 	filter: string;
+	mode: "browse" | "installed";
 	compact?: boolean;
 	onReview?: (() => void) | undefined;
 }) {
+	const { client, workspaceId, copies = [], discovery: index, filter, mode, compact = false, onReview } = p;
 	const detailId = useId();
 	const [search, setSearch] = useSearchParams();
 	const [localDiscovery, setLocalDiscovery] = useState<Record<string, string>>({});
 	const valueFor = (key: string) => (compact ? localDiscovery[key] : search.get(key));
-	const kinds = catalogKinds(packages);
-	const kind = catalogKind(kinds, valueFor("kind"));
-	const installedOnly = valueFor("installed") === "true",
-		selected = valueFor("package");
-	const discover = (key: string, value: string | null) => {
+	const domain = valueFor("domain") ?? "all";
+	const kind = valueFor("kind") ?? "all";
+	const lineage = valueFor("lineage") ?? "all";
+	const rawScope = valueFor("scope");
+	const scopeFilter: InstalledFilter =
+		rawScope === "user" || rawScope === "project" || rawScope === "issues" ? rawScope : "all";
+	const selected = valueFor("package");
+	const updateParams = (patch: Record<string, string | null>) => {
 		if (compact) {
 			setLocalDiscovery((current) => {
 				const next = { ...current };
-				if (value) next[key] = value;
-				else delete next[key];
+				for (const [k, v] of Object.entries(patch))
+					if (v) next[k] = v;
+					else delete next[k];
 				return next;
 			});
 			return;
 		}
-		setSearch((current) => searchWith(current, key, value));
+		setSearch((current) => Object.entries(patch).reduce((next, [k, v]) => searchWith(next, k, v), current));
 	};
-	const list = useRef<HTMLUListElement>(null);
-	const page = useInventoryWindow(`${workspaceId ?? ""}:${kind}:${installedOnly}:${filter}`);
+	const discover = (key: string, value: string | null) => updateParams({ [key]: value });
+	const clearFilters = (keys: readonly string[]) => updateParams(Object.fromEntries(keys.map((k) => [k, null])));
+	const browseListRef = useRef<HTMLDivElement>(null);
+	const installedListRef = useRef<HTMLUListElement>(null);
+	const page = useInventoryWindow(`${workspaceId ?? ""}:${mode}:${domain}:${kind}:${lineage}:${scopeFilter}:${filter}`);
 	const [request, setRequest] = useState<Request | null>(null);
 	const review = (input: Request) => {
-		// Release a native navigation dialog's top layer before the review claims focus.
 		onReview?.();
 		setRequest(input);
 	};
-	const { visible, installed, displayed, selectionHidden } = catalogView(packages, {
-		kind,
-		installedOnly,
-		filter,
-		selected,
-		limit: page.limit,
-	});
+	const installedView =
+		mode === "installed"
+			? installedCatalogView(copies, index, { scopeFilter, kind, filter, selected, limit: page.limit })
+			: null;
+	const browseView =
+		mode === "browse" ? browseCatalogView(index, { domain, kind, lineage, filter, selected, limit: page.limit }) : null;
+	const selectionHidden = installedView?.selectionHidden ?? browseView?.selectionHidden ?? false;
+
 	return (
 		<>
-			<fieldset className="hub-facets">
-				<legend>Show</legend>
-				{catalogFacets(packages, kinds).map((facet) => (
-					<button
-						type="button"
-						key={facet.name}
-						aria-pressed={kind === facet.name}
-						onClick={() => {
-							discover("kind", facet.name === "all" ? null : facet.name);
-						}}
-					>
-						{facet.label} · {facet.count}
-					</button>
-				))}
-				<button
-					type="button"
-					aria-pressed={installedOnly}
-					onClick={() => {
-						discover("installed", installedOnly ? null : "true");
-					}}
-				>
-					Installed only · {installed}
-				</button>
-				{(kind !== "all" || installedOnly) && (
-					<button
-						type="button"
-						onClick={() => {
-							if (compact)
-								setLocalDiscovery((current) => {
-									const next = { ...current };
-									delete next.kind;
-									delete next.installed;
-									return next;
-								});
-							else
-								setSearch((current) => {
-									const next = new URLSearchParams(current);
-									next.delete("kind");
-									next.delete("installed");
-									return next;
-								});
-						}}
-					>
-						Clear pack filters
-					</button>
-				)}
-			</fieldset>
-			{!visible.length && (
-				<p>{packages.length ? "No packs match." : "No catalog is configured and nothing is installed."}</p>
+			{installedView ? (
+				<>
+					<fieldset className="hub-facets">
+						<legend>Scope and state</legend>
+						<FacetButtons
+							facets={INSTALLED_SCOPE_FILTERS.map((entry) => ({ ...entry, count: installedView.counts[entry.id] }))}
+							active={scopeFilter}
+							onPick={(id) => discover("scope", id === "all" ? null : id)}
+						/>
+						{installedView.kinds.length > 2 && (
+							<FacetButtons
+								facets={installedView.kinds}
+								active={kind}
+								onPick={(id) => discover("kind", id === "all" ? null : id)}
+								prefix="kind-"
+							/>
+						)}
+						{(scopeFilter !== "all" || kind !== "all") && (
+							<button type="button" onClick={() => clearFilters(["scope", "kind"])}>
+								Clear filters
+							</button>
+						)}
+					</fieldset>
+					{!installedView.visible.length && (
+						<p>
+							{copies.length
+								? "No installed copies match these filters."
+								: "No packages are installed in user or project scope yet."}
+						</p>
+					)}
+					<p className="hub-result-count" role="status">
+						{installedView.visible.length} of {copies.length} installed {copies.length === 1 ? "copy" : "copies"}
+					</p>
+				</>
+			) : (
+				browseView && (
+					<>
+						<fieldset className="hub-facets">
+							<legend>Domain</legend>
+							<FacetButtons
+								facets={browseView.domains}
+								active={domain}
+								onPick={(id) => discover("domain", id === "all" ? null : id)}
+							/>
+						</fieldset>
+						<fieldset className="hub-facets">
+							<legend>Kind &amp; provenance</legend>
+							<FacetButtons
+								facets={browseView.kinds}
+								active={kind}
+								onPick={(id) => discover("kind", id === "all" ? null : id)}
+								prefix="kind-"
+							/>
+							{browseView.lineages.length > 2 && (
+								<FacetButtons
+									facets={browseView.lineages}
+									active={lineage}
+									onPick={(id) => discover("lineage", id === "all" ? null : id)}
+									prefix="lineage-"
+								/>
+							)}
+							{(domain !== "all" || kind !== "all" || lineage !== "all") && (
+								<button type="button" onClick={() => clearFilters(["domain", "kind", "lineage"])}>
+									Clear filters
+								</button>
+							)}
+						</fieldset>
+						{!browseView.visible.length && (
+							<p>
+								{browseView.totalCatalog
+									? "No packages match these filters."
+									: "No catalog is configured and nothing is installed."}
+							</p>
+						)}
+						<p className="hub-result-count" role="status">
+							{browseView.visible.length} of {browseView.totalCatalog} packages · {browseView.installed} installed
+						</p>
+					</>
+				)
 			)}
-			<p className="hub-result-count" role="status">
-				{visible.length} of {packages.length} packs · {installed} installed
-			</p>
 			{selectionHidden && (
 				<p className="panel-note">
-					The selected pack is outside these filters or is no longer available.{" "}
+					The selected item is outside these filters or is no longer available.{" "}
 					<button type="button" onClick={() => discover("package", null)}>
 						Clear selection
 					</button>
 				</p>
 			)}
-			<ul className="hub-packages" ref={list}>
-				{displayed.map((pkg) => (
-					<li key={pkg.ref} aria-label={pkg.ref} data-selected={selected === pkg.ref}>
-						<div className="hub-package__identity">
-							<h3>
-								{pkg.name}
-								{pkg.version && <span className="version">{pkg.version}</span>}
-							</h3>
-							<p title={pkg.description || undefined}>{pkg.description || "No description."}</p>
-							<small>
-								{pkg.kind} · {originSentence(pkg)}
-								{pkg.requires?.length ? ` · requires ${pkg.requires.join(", ")}` : ""}
-							</small>
-							{pkg.refusal && (
-								<p className="hub-refusal" title={pkg.refusal}>
-									{pkg.refusal}
-								</p>
-							)}
-							<button
-								type="button"
-								className="hub-inspect"
-								aria-expanded={selected === pkg.ref}
-								aria-controls={selected === pkg.ref ? `${detailId}-${pkg.ref}` : undefined}
-								onClick={() => discover("package", selected === pkg.ref ? null : pkg.ref)}
-							>
-								{selected === pkg.ref ? "Close pack details" : `Inspect ${pkg.name}`}
-							</button>
-						</div>
-						{(!compact || selected === pkg.ref) && (
-							<div className="hub-package__copies">
-								{!pkg.copies.length && <StatusMark tone="neutral" label="Not installed" />}
-								{pkg.copies.map((copy) => {
-									const state = copyState(String(copy.state));
-									const scope = copy.scope as Scope;
-									return (
-										<div className="hub-copy" key={scope}>
-											<span>
-												{scopeCopy(scope)} <StatusMark tone={state.tone} label={state.label} />
-											</span>
-											{desktopManaged(pkg) && (
-												<span className="hub-copy__actions">
-													{copyOperations(String(copy.state)).map((operation) => (
-														<button
-															type="button"
-															key={operation}
-															aria-label={`${verb(operation)} the ${scope} copy of ${pkg.ref}`}
-															onClick={() => review({ operation, ref: pkg.ref, scope })}
-														>
-															{verb(operation)}
-														</button>
-													))}
-												</span>
-											)}
-										</div>
-									);
-								})}
-								{pkg.kind === "extension" && (
-									<details className="hub-terminal">
-										<summary>Manage extension in the terminal</summary>
-										<p className="panel-note">{TERMINAL_NOTE}</p>
-										<ul>
-											{terminalSteps(pkg).map((step) => (
-												<li key={step.command}>
-													{step.label}: <code>{step.command}</code>
-												</li>
-											))}
-										</ul>
-									</details>
-								)}
-								{desktopManaged(pkg) && pkg.catalogOrigin !== "installed" && (
-									<span className="hub-copy__actions">
-										{missingScopes(pkg, workspaceId !== null).map((scope) => (
-											<button
-												type="button"
-												key={scope}
-												className={pkg.copies.length ? undefined : scope === "user" ? "primary" : undefined}
-												aria-label={`${scope === "user" ? "Install for me" : "Install in this project"}: ${pkg.ref}`}
-												onClick={() => review({ operation: "install", ref: pkg.ref, scope })}
-											>
-												{scope === "user" ? "Install for me" : "Install in this project"}
-											</button>
+			{installedView ? (
+				<>
+					<ul className="hub-packages" ref={installedListRef}>
+						{installedView.displayed.map((entry) => {
+							const key = copyKey(entry.copy);
+							const isSelected = selected === key || selected === entry.copy.ref;
+							return (
+								<InstalledCopyRow
+									key={key}
+									entry={entry}
+									index={index}
+									compact={compact}
+									selected={isSelected}
+									detailId={detailId}
+									onToggleDetail={() => discover("package", isSelected ? null : key)}
+									onReview={review}
+								/>
+							);
+						})}
+					</ul>
+					{installedView.visible.length > 0 && (
+						<InventoryMore
+							total={installedView.visible.length}
+							limit={page.limit}
+							label="installed copies"
+							list={installedListRef}
+							rowKeys={installedView.displayed.map((entry) => copyKey(entry.copy))}
+							onMore={page.more}
+						/>
+					)}
+				</>
+			) : (
+				browseView && (
+					<>
+						<div ref={browseListRef}>
+							{browseView.displayedGroups.map((group) => (
+								<section className="hub-domain" key={group.id} aria-labelledby={`${detailId}-domain-${group.id}`}>
+									<h3 className="hub-domain__heading" id={`${detailId}-domain-${group.id}`}>
+										{group.label}{" "}
+										<span>{group.results.length < group.total ? `${group.results.length} of ${group.total}` : group.total}</span>
+									</h3>
+									<ul className="hub-packages">
+										{group.results.map((result) => (
+											<BrowseRow
+												key={result.pkg.ref}
+												result={result}
+												index={index}
+												workspaceId={workspaceId}
+												compact={compact}
+												selectedRef={selected}
+												detailId={detailId}
+												onToggleRef={(ref) => discover("package", selected === ref ? null : ref)}
+												onReview={review}
+											/>
 										))}
-									</span>
-								)}
-							</div>
+									</ul>
+								</section>
+							))}
+						</div>
+						{browseView.visible.length > 0 && (
+							<InventoryMore
+								total={browseView.visible.length}
+								limit={page.limit}
+								label="packages"
+								list={browseListRef}
+								rowSelector="ul.hub-packages > li"
+								rowKeys={browseView.displayedGroups.flatMap((group) => group.results.map((r) => r.pkg.ref))}
+								onMore={page.more}
+							/>
 						)}
-						{selected === pkg.ref && (
-							<div className="hub-package__detail" id={`${detailId}-${pkg.ref}`}>
-								<p>{pkg.description || "No pack description supplied."}</p>
-								<h4>Pack source & requirements</h4>
-								<dl className="hub-facts">
-									<div>
-										<dt>Reference</dt>
-										<dd>
-											<code>{pkg.ref}</code>
-										</dd>
-									</div>
-									<div>
-										<dt>Source</dt>
-										<dd>
-											<code>{pkg.sourceUrl}</code>
-										</dd>
-									</div>
-									<div>
-										<dt>Origin</dt>
-										<dd>{originSentence(pkg)}</dd>
-									</div>
-									<div>
-										<dt>Requires</dt>
-										<dd>{pkg.requires?.length ? pkg.requires.join(", ") : "No declared requirements"}</dd>
-									</div>
-									<div>
-										<dt>Provides</dt>
-										<dd>
-											{pkg.provides?.length
-												? pkg.provides.map((item) => `${String(item.kind)} ${String(item.name)}`).join(", ")
-												: "No components declared in the catalog"}
-										</dd>
-									</div>
-									{pkg.sha256 && (
-										<div>
-											<dt>Fingerprint</dt>
-											<dd>
-												<code>{pkg.sha256}</code>
-											</dd>
-										</div>
-									)}
-								</dl>
-								{desktopManaged(pkg) && (
-									<p className="panel-note">
-										Choose a destination to review the exact files, dependencies and effects before applying a change.
-									</p>
-								)}
-							</div>
-						)}
-					</li>
-				))}
-			</ul>
-			{visible.length > 0 && (
-				<InventoryMore total={visible.length} limit={page.limit} label="packs" list={list} onMore={page.more} />
+					</>
+				)
 			)}
 			{request && (
 				<PlanDialog

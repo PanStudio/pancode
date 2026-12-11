@@ -37,13 +37,12 @@ import {
 import { openListOverlay } from "./list-overlay.js";
 import { detailWithHead, type ListOverlayItem, markdownRows } from "./list-overlay-model.js";
 
-/** @internal exported for contract tests */
 const EXTENSIONS_EMPTY =
-	"No extensions installed. The hub lists bundled ones under Extensions (/hub), and `pancode extensions install <path>` installs a folder.";
+	"No extensions installed. Open /hub extensions to browse bundled ones, or run `pancode hub install <path>` to install a folder.";
 
 const FACT_OPTIONS = { labelRole: "fieldName" as const, stack: "never" as const };
 
-/** The install state in one word, the same vocabulary `extensions list` prints. */
+/** The install state in one word, the same vocabulary `hub list --kind extension` prints. */
 function extensionState(ext: InstalledExtension): string {
 	return !ext.valid
 		? "invalid"
@@ -142,7 +141,7 @@ const SCOPE_GROUP: Readonly<Record<InstalledExtension["scope"], string>> = {
  */
 function manageCommand(ext: InstalledExtension): string {
 	if (ext.scope === "dev") return `/extensions ${ext.muted ? "unmute" : "mute"} ${ext.id}`;
-	return `pancode extensions enable|disable|remove ${ext.id} --${ext.scope}`;
+	return `pancode hub enable|disable|remove extension:${ext.id} --${ext.scope}`;
 }
 
 function manageLabel(ext: InstalledExtension): string {
@@ -247,8 +246,9 @@ export function openExtensionsOverlay(
 			const drifted = ext.diagnostics.some((diagnostic) => /drift/u.test(diagnostic.message));
 			const next = (): string | undefined => {
 				if (drifted)
-					return `Its files changed after it was installed, so PanCode will not run it. Reinstall it from its source with pancode extensions install <path> --${ext.scope === "dev" ? "user" : ext.scope} --force, or remove it.`;
-				if (state === "disabled") return `Disabled. pancode extensions enable ${ext.id} --${ext.scope} turns it back on.`;
+					return `Its files changed after it was installed, so PanCode will not run it. Reinstall it from its source with pancode hub install <path> --${ext.scope === "dev" ? "user" : ext.scope} --force, or remove it.`;
+				if (state === "disabled")
+					return `Disabled. pancode hub enable extension:${ext.id} --${ext.scope} turns it back on.`;
 				if (!hasRuntime || state !== "eligible") return undefined;
 				if (runtimeWord === "not started")
 					return operator ? "Not started in this session yet. Press R to start installed extensions now." : undefined;

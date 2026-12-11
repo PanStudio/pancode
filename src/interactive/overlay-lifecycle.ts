@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isUserVisibleAgent } from "../domains/agents/spec.js";
-import type { HubEntryKind } from "../domains/hub/index.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import type { OverlayAskUserLifecycle } from "./overlay-ask-user-lifecycle.js";
 import { createOverlayAuthLifecycle } from "./overlay-auth-lifecycle.js";
@@ -229,7 +228,7 @@ export interface OverlayLifecycleController {
 	openMessagePickerOverlayState(name?: string): void;
 	openHelpOverlayState(query?: string): void;
 	openTourOverlayState(options?: { readonly firstRun?: boolean }): boolean;
-	openSkillsHubState(request?: HubOpenRequest | HubEntryKind): void;
+	openSkillsHubState(request?: HubOpenRequest): void;
 	openExtensionsOverlayState(): void;
 	openInteropOverlayState(): void;
 	openProjectTrustState: import("./overlay-resource-openers.js").OverlayResourceOpeners["openProjectTrustState"];

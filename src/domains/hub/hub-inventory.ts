@@ -473,22 +473,18 @@ export function projectHubCopyBase(
 	};
 }
 
-let cachedBundledVersions: ReadonlyMap<HubRequirementRef, string> | undefined;
+let cachedBundledEntries: ReadonlyMap<HubRequirementRef, HubPackEntry> | undefined;
 const notifiedBehindBundled = new Set<string>();
 
-function bundledCatalogVersions(): ReadonlyMap<HubRequirementRef, string> {
-	if (cachedBundledVersions !== undefined) return cachedBundledVersions;
-	const map = new Map<HubRequirementRef, string>();
+function bundledCatalogEntries(): ReadonlyMap<HubRequirementRef, HubPackEntry> {
+	if (cachedBundledEntries !== undefined) return cachedBundledEntries;
+	const map = new Map<HubRequirementRef, HubPackEntry>();
 	try {
-		for (const entry of bundledPluginCatalog([])) {
-			if (entry.version && isSemanticVersion(entry.version)) {
-				map.set(`${entry.kind}:${entry.name}`, entry.version);
-			}
-		}
+		for (const entry of bundledPluginCatalog([])) map.set(`${entry.kind}:${entry.name}`, entry);
 	} catch {
 		// Bundled index absent (e.g., stripped test layout); leave empty.
 	}
-	cachedBundledVersions = map;
+	cachedBundledEntries = map;
 	return map;
 }
 
@@ -498,8 +494,9 @@ function bundledCatalogVersions(): ReadonlyMap<HubRequirementRef, string> {
  */
 function bundledPackBehindVersion(kind: HubEntryKind, name: string, installedVersion: string): string | undefined {
 	if (!isSemanticVersion(installedVersion)) return undefined;
-	const bundled = bundledCatalogVersions().get(`${kind}:${name}`);
-	if (!bundled || !satisfiesSemVerRange(bundled, `>${installedVersion}`)) return undefined;
+	const bundled = bundledCatalogEntries().get(`${kind}:${name}`)?.version;
+	if (!bundled || !isSemanticVersion(bundled) || !satisfiesSemVerRange(bundled, `>${installedVersion}`))
+		return undefined;
 	return bundled;
 }
 

@@ -10,7 +10,6 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
 import { readUserLinkedFolders } from "../core/linked-folders.js";
-import { shellJoin } from "../core/shell-quote.js";
 import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { FolderMenuItem } from "./folder-rail.js";
@@ -18,7 +17,6 @@ import { createProject, editLinkedFolders, moveToTrash, planTrash, TRASH_SUPPORT
 import { createFolderTree, type FolderNode, type FolderTree } from "./folder-rail-tree.js";
 import { createHomeSource, type HomeRailSourceFactory } from "./home-rail-actions.js";
 import { askOne, type GoalNav } from "./sidebar-goals.js";
-import type { SidebarGoalActionResult } from "./sidebar-nav.js";
 
 export interface FolderActionDeps {
 	ask: AskUserHandler;
@@ -78,16 +76,9 @@ export function createFolderSource(deps: FolderActionDeps): FolderSourceFactory 
 
 function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode) => FolderMenuItem[] {
 	const linkedChanged = (): void => tree.setLinked(readUserLinkedFolders());
-	const report = (result: SidebarGoalActionResult | { status: "blocked"; reason: string }): void => {
-		if (result.status === "blocked" || result.status === "unavailable") deps.notify("info", result.reason);
-	};
 
-	/** A new tab whose fresh PanCode makes the folder's thread; outside PanTerm, the command to run there. */
+	/** Open a new tab in the PanCode window whose fresh PanCode makes the folder's thread. */
 	const newThreadHere = async (folder: string): Promise<void> => {
-		if (!threadTabsAvailable()) {
-			deps.notify("info", `Start a thread there: ${shellJoin(["cd", folder])} && pancode`);
-			return;
-		}
 		const result = await openThreadTab({ threadId: null, title: path.basename(folder), home: folder, sessionId: null });
 		if (!result.ok) deps.notify("error", `Could not open a tab: ${result.error}`);
 	};
@@ -99,7 +90,8 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 			const folder = await createProject(parent.path, answer.text);
 			await tree.reload(parent);
 			deps.reveal(folder);
-			await newThreadHere(folder);
+			if (threadTabsAvailable()) await newThreadHere(folder);
+			else deps.notify("info", `Created ${folder}.`);
 		} catch (error) {
 			deps.notify("error", `Could not create the project: ${errorText(error)}`);
 		}
@@ -181,22 +173,24 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 	return (node) => {
 		const isHome = node.root === "home";
 		const current = deps.goals()?.currentEntry();
-		const attached = current
-			? [...(current.thread.resources?.folders ?? current.row.folders)].some((folder) => folder === node.path)
-			: false;
+		const attached = (current?.thread.resources?.folders ?? current?.row.folders)?.includes(node.path) ?? false;
 		const run = (work: () => Promise<void> | void) => () => {
 			void Promise.resolve(work()).catch((error: unknown) => deps.notify("error", errorText(error)));
 		};
-		const items: FolderMenuItem[] = [
-			{
-				key: "n",
-				label: "New thread here",
-				...(isHome ? { blocked: "pick a folder inside ~" } : {}),
-				run: run(() => newThreadHere(node.path)),
-			},
+		return [
+			...(threadTabsAvailable()
+				? [
+						{
+							key: "n",
+							label: "New thread",
+							...(isHome ? { blocked: "pick a folder inside ~" } : {}),
+							run: run(() => newThreadHere(node.path)),
+						},
+					]
+				: []),
 			{
 				key: "a",
-				label: "Attach to this thread",
+				label: "Attach",
 				...(current === undefined
 					? { blocked: "no thread here" }
 					: attached
@@ -204,25 +198,27 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 						: isHome
 							? { blocked: "pick a folder inside ~" }
 							: {}),
-				run: run(async () => report(await (deps.goals() as GoalNav).attachFolder(node.path))),
+				run: run(async () => {
+					const result = await (deps.goals() as GoalNav).attachFolder(node.path);
+					if (result.status === "blocked" || result.status === "unavailable") deps.notify("info", result.reason);
+				}),
 			},
-			{ key: "@", label: "Mention in composer", run: run(() => deps.mention(mentionPath(node.path))) },
+			{ key: "@", label: "Mention", run: run(() => deps.mention(mentionPath(node.path))) },
 			{ key: "y", label: "Copy path", run: run(() => deps.copy(node.path)) },
-			{ key: "+", label: `New project inside${GLYPH.ellipsis}`, run: run(() => newProject(node)) },
+			{ key: "+", label: "New project", run: run(() => newProject(node)) },
 			node.root === "linked"
-				? { key: "l", label: "Unlink project", run: run(() => unlink(node.path)) }
-				: { key: "l", label: `Link project${GLYPH.ellipsis}`, run: run(link) },
+				? { key: "l", label: "Unlink", run: run(() => unlink(node.path)) }
+				: { key: "l", label: `Link${GLYPH.ellipsis}`, run: run(link) },
 			...(TRASH_SUPPORTED
 				? [
 						{
 							key: "Del",
-							label: `Delete project${GLYPH.ellipsis}`,
+							label: `Delete${GLYPH.ellipsis}`,
 							...(node.root ? { blocked: "rail root" } : {}),
 							run: run(() => trash(node)),
 						},
 					]
 				: []),
 		];
-		return items;
 	};
 }

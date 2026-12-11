@@ -723,7 +723,7 @@
 					"keys": ["C-l"]
 				},
 				{
-					"type": "pancode hub list --kind plugin"
+					"type": "pancode hub search --kind plugin"
 				},
 				{
 					"keys": ["Enter"]
@@ -962,7 +962,7 @@
 			"shots": {
 				"cli-hub-list-plugin": {
 					"label": "Plugins",
-					"alt": "PanCode 0.9.9 inside PanTerm showing pancode hub list --kind plugin with the available plugin packs and versions.",
+					"alt": "PanCode 0.9.9 inside PanTerm showing pancode hub search --kind plugin with the available plugins and versions.",
 					"caption": "The bundled plugins, listed without installing them."
 				},
 				"tui-context": {
@@ -987,7 +987,7 @@
 				},
 				"tui-hub-skill-tdd": {
 					"label": "Browse",
-					"alt": "PanCode 0.9.9 /hub inside PanTerm filtered for the tdd skill pack, displaying its metadata and install options.",
+					"alt": "PanCode 0.9.9 /hub inside PanTerm filtered for the tdd skill, displaying its metadata and install options.",
 					"caption": "PanHub in Browse mode, filtered to the bundled tdd skill."
 				},
 				"tui-interop": {
@@ -997,7 +997,7 @@
 				},
 				"tui-hub-installed": {
 					"label": "Installed",
-					"alt": "PanCode 0.9.9 /hub inside PanTerm switched to Installed at project scope, showing the installed tdd skill pack.",
+					"alt": "PanCode 0.9.9 /hub inside PanTerm switched to Installed at project scope, showing the installed tdd skill.",
 					"caption": "Installed at project scope: the skill added to this project."
 				}
 			},
@@ -1011,7 +1011,7 @@
 		},
 		{
 			"id": "stills-covers-tui",
-			"summary": "live local AI session inside PanTerm: the experiment-protocol skill writes a contract, then /usage, /fork and /tree, then telemetry",
+			"summary": "live local AI session inside PanTerm: Panos writes a .pancode/validation.yaml contract, then /usage, /fork and /tree, then telemetry",
 			"title": "Tutorial cover stills in the terminal",
 			"live": true,
 			"settings": ["interface: { mode: fullscreen, home: off }"],
@@ -1038,25 +1038,6 @@
 					"pause": 0.3
 				},
 				{
-					"type": "pancode hub install skill:experiment-protocol --project",
-					"delay": 15
-				},
-				{
-					"pause": 0.3,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 60,
-					"pause": 1
-				},
-				{
-					"keys": ["C-l"]
-				},
-				{
-					"pause": 0.3
-				},
-				{
 					"type": "pancode",
 					"delay": 20
 				},
@@ -1070,7 +1051,7 @@
 					"pause": 1
 				},
 				{
-					"type": "/skill experiment-protocol Compare a lookup-table version of the Kelvin conversion against the current one in temperature.mjs for runtime and accuracy. Stop after you write the contract so I can review it.",
+					"type": "Write a version-1 .pancode/validation.yaml contract to compare a lookup-table version of the Kelvin conversion against the current one in temperature.mjs for runtime and accuracy. Stop after you write the contract so I can review it.",
 					"delay": 20
 				},
 				{
@@ -1222,8 +1203,8 @@
 			"shots": {
 				"tui-experiment-contract": {
 					"label": "Contract",
-					"alt": "PanCode 0.9.9 inside PanTerm after running /skill experiment-protocol on calibration-lab: Panos writes a structured experiment contract and pauses for review.",
-					"caption": "The experiment-protocol skill writes the thresholds down before anything is measured, and records that nothing was validated."
+					"alt": "PanCode 0.9.9 inside PanTerm on calibration-lab: Panos writes a structured .pancode/validation.yaml contract and pauses for review before taking measurements.",
+					"caption": "Panos writes thresholds into .pancode/validation.yaml before anything is measured, and records that nothing was validated."
 				},
 				"tui-usage": {
 					"label": "/usage",

@@ -3,48 +3,48 @@
 (() => {
 	const filter = document.querySelector("[data-hub-filter]");
 	if (!filter) return;
-	const input = filter.querySelector("input");
-	const count = filter.querySelector("[data-hub-count]");
-	const chips = [...filter.querySelectorAll(".hub-chip")];
-	const featured = document.querySelector("[data-hub-featured]");
-	const groups = [...document.querySelectorAll("[data-hub-group]")];
-	const rows = groups.flatMap((group) => [...group.querySelectorAll("[data-hub-text]")]);
-	let kind = "";
+	const [input, count] = [filter.querySelector("input"), filter.querySelector("[data-hub-count]")];
+	const chips = filter.querySelectorAll(".hub-chip");
+	const groups = document.querySelectorAll("[data-hub-group]");
+	const total = document.querySelectorAll("[data-hub-ref]").length;
+	let active = { kind: "", lineage: "" };
 	const apply = () => {
 		const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-		for (const chip of chips) chip.setAttribute("aria-pressed", String(chip.dataset.hubKind === kind));
-		if (featured) featured.hidden = words.length > 0 || kind !== "";
+		for (const c of chips) c.setAttribute("aria-pressed", String(active[c.dataset.hubFacet] === c.dataset.hubValue));
 		let shown = 0;
 		for (const group of groups) {
-			let inGroup = 0;
-			for (const row of group.querySelectorAll("[data-hub-text]")) {
-				const text = row.getAttribute("data-hub-text").toLowerCase();
-				const match = (!kind || row.dataset.hubKind === kind) && words.every((word) => text.includes(word));
-				row.hidden = !match;
-				if (match) inGroup++;
+			let n = 0;
+			for (const row of group.querySelectorAll("[data-hub-ref]")) {
+				const { hubText, hubKind, hubLineage } = row.dataset;
+				const ok =
+					(!active.kind || hubKind === active.kind) &&
+					(!active.lineage || hubLineage === active.lineage) &&
+					words.every((w) => hubText.toLowerCase().includes(w));
+				row.hidden = !ok;
+				if (ok) n++;
 			}
-			group.hidden = inGroup === 0;
-			const label = group.querySelector("[data-hub-group-count]");
-			if (label) label.textContent = String(inGroup);
-			shown += inGroup;
+			group.hidden = !n;
+			group.querySelector("[data-hub-group-count]").textContent = String(n);
+			shown += n;
 		}
 		count.textContent = shown
-			? `${shown} of ${rows.length} packs`
-			: `No pack matches. ${rows.length} packs in all; clear the filter to see them.`;
+			? `${shown} of ${total} packages`
+			: `No package matches. ${total} packages in all; clear the filter to see them.`;
 	};
 	input.addEventListener("input", apply);
-	input.addEventListener("keydown", (event) => {
-		if (event.key !== "Escape" || (!input.value && !kind)) return;
-		event.preventDefault();
+	filter.addEventListener("keydown", (e) => {
+		if (e.key !== "Escape" || (!input.value && !active.kind && !active.lineage)) return;
+		e.preventDefault();
 		input.value = "";
-		kind = "";
+		active = { kind: "", lineage: "" };
 		apply();
 	});
-	for (const chip of chips)
-		chip.addEventListener("click", () => {
-			kind = chip.dataset.hubKind;
-			apply();
-		});
+	filter.addEventListener("click", ({ target }) => {
+		const chip = target.closest(".hub-chip");
+		if (!chip) return;
+		active[chip.dataset.hubFacet] = chip.dataset.hubValue;
+		apply();
+	});
 	filter.hidden = false;
 	if (input.value) apply();
 })();

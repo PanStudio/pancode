@@ -16,6 +16,7 @@ import type { InstalledExtension } from "../domains/extensions/index.js";
 import type { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
 import type {
 	HubCategory,
+	HubDomain,
 	HubOperation,
 	PromptTemplate,
 	PromptTemplateExpansion,
@@ -87,7 +88,9 @@ export type HubBrowseIntent = HubOperation;
  * that command produced before any of it lands.
  */
 export interface HubBrowseRequest {
-	tab?: HubCategory;
+	mode?: "browse" | "installed";
+	selector?: HubCategory;
+	domain?: HubDomain;
 	focus?: string;
 	intent?: HubBrowseIntent;
 	importSource?: string;
@@ -113,7 +116,9 @@ type SlashCommandVariant =
 	| {
 			kind: "resources";
 			family?: "extensions";
-			tab?: HubCategory;
+			mode?: "browse" | "installed";
+			selector?: HubCategory;
+			domain?: HubDomain;
 			action?: "dev" | "mute" | "unmute" | "leave" | "card";
 			/** The folder or extension id a dev, mute or unmute action names; the card number `card` names. */
 			target?: string;

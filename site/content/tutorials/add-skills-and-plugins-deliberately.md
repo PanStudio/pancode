@@ -72,7 +72,7 @@ Scope helps reproducibility: another person can see which procedures belong to t
 A PanHub plugin groups related skills, prompts, agents, playbooks, and supporting files, such as `plugin:hpc` or `plugin:data-analytics`. Workflow skills include `skill:tdd`, `skill:code-review`, `skill:deep-research`, `skill:team-lead`, and `skill:panvoice` (for connecting a phone voice line over Tailscale). The catalog ships with PanCode, and its packs are never installed automatically.
 
 ```sh
-pancode hub list --kind plugin
+pancode hub search --kind plugin
 pancode hub install plugin:hpc --dry-run
 ```
 

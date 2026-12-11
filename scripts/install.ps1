@@ -29,9 +29,6 @@
 # PANCODE_RELEASE_MIRROR names a mirror laid out as
 # <base>/channel/<latest|beta> and <base>/v<version>/<release asset>.
 #
-# Native Windows is best effort for PanCode; Linux, macOS and WSL are the
-# primary platforms.
-#
 # Everything runs inside Install-Pancode, called on the last line, so a
 # truncated download fails to parse and runs nothing.
 [CmdletBinding()]
@@ -988,11 +985,11 @@ for (const entry of fs.readdirSync(parent)) {
 					} catch {
 						# Non-JSON desktop report still leaves the service ready; warning parsing is best-effort.
 					}
-					Ok "background service ready; PanCode is in the Start Menu (PanCode); desktop app in your browser: pancode gui"
+					Ok "background service ready; PanCode is in the Start Menu (PanCode); web view: pancode gui (or /web inside a session)"
 					foreach ($w in ($guiWarnings | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique)) { Warn $w }
-					Say "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
+					Say "the web view uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 				} elseif ($guiErrText -match "belongs to another installation") {
-					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
+					Warn "the background service runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
 				} elseif ($guiErrText -match "A shortcut at .* already exists and cannot be verified as PanCode's") {
 					if ($guiErrText) {
 						[Console]::Error.Write($guiErrText)
@@ -1049,10 +1046,10 @@ for (const entry of fs.readdirSync(parent)) {
 		}
 	}
 	if ($launchMode -eq "prompt") {
-		Write-Host "`nHow would you like to start PanCode?`n  1) PanCode (default)`n  2) Desktop app in your browser`n  3) Later"
+		Write-Host "`nStart PanCode now?`n  1) PanCode (default)`n  2) Later"
 		$choice = Read-Host "Choice [1]"
-		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
-		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[PpTt]") {
+		$choice = if ($null -eq $choice) { "2" } else { $choice.Trim() }
+		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[PpYy]") {
 			Say "next time, open PanCode from the Start Menu (PanCode)."
 			$windowOpened = $false
 			$ptStateDir = if ($env:PANCODE_STATE_DIR -and $env:PANCODE_STATE_DIR.Trim()) {
@@ -1088,16 +1085,6 @@ for (const entry of fs.readdirSync(parent)) {
 			if (-not $windowOpened) {
 				& $launcher
 			}
-		} elseif ($choice -eq "2" -or $choice -match "^[GgDd]") {
-			$opened = try { Invoke-NativeCapture $node @($entry, "gui", "background", "open") } catch { $null }
-			if ($opened -and $opened.StdOut) { [Console]::Out.Write($opened.StdOut) }
-			if ($opened -and $opened.StdErr) {
-				[Console]::Error.Write($opened.StdErr)
-				if (-not $opened.StdErr.EndsWith("`n")) { [Console]::Error.WriteLine() }
-			}
-			if (-not $opened -or $opened.ExitCode -ne 0) {
-				Warn "could not open the desktop app right now; run: pancode gui"
-			}
 		} else {
 			Write-Host "Run: $run"
 		}
@@ -1107,7 +1094,7 @@ for (const entry of fs.readdirSync(parent)) {
 		if ($next -and $next.ExitCode -eq 0 -and $next.StdOut) {
 			Write-Host ($next.StdOut.TrimEnd([char[]]"`r`n"))
 		} else { Write-Host "Run: $run" }
-		if ($installGui -ne "0") { Write-Host "Desktop app: $run gui" }
+		if ($installGui -ne "0") { Write-Host "Web view: $run gui (or /web inside a session)" }
 		# Last, so the command a user copies from the bottom is one that runs as printed.
 		if (-not $onCurrentPath) { Write-Host "$binDir is not on this terminal's PATH. Until it is, run: $run" }
 	}

@@ -13,7 +13,7 @@ export function hubRoutes(app: Hono, hub: EventHub, hubService: HubService, supe
 	);
 	register(app, hub, routes.hubPlan, ({ params, body }) => hubService.plan(params.id, body));
 	// A committed change reaches the project's open conversations by asking each to reload, as
-	// /hub reload does in a terminal; the response says which did.
+	// /reload hub does in a terminal; the response says which did.
 	register(app, hub, routes.hubPlanApply, async ({ params }) => {
 		const result = await hubService.apply(params.id, params.planId);
 		if (result.committed === 0 || supervisor === undefined) return result;

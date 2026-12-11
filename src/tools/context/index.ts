@@ -1212,7 +1212,7 @@ async function runReviewScope(
 		{
 			...review,
 			guidance:
-				"Report only these harness-computed findings with their fixes; never invent issues. Apply route fixes through configure_pancode at the scope matching the operator's words (ask if unclear). For team mail (agents list), stay one hop: mail only your own direct team and your boss, instruct the child that owns a grandchild, relay admission refusal reasons verbatim, and point out orphaned sessions to the operator without taking authority. For PanTerm tabs (terminal list), open/focus/title/resize/close only your own team's surfaces; other tabs belong to the operator from the rail.",
+				"Report only these harness-computed findings with their fixes; never invent issues. Apply route fixes through configure_pancode at the scope matching the operator's words (ask if unclear). For team mail (agents list), stay one hop: mail only your own direct team and your boss, instruct the child that owns a grandchild, relay admission refusal reasons verbatim, and point out orphaned sessions to the operator without taking authority. For window tabs (terminal list), open/focus/title/resize/close only your own team's surfaces; other tabs belong to the operator from the rail.",
 		},
 		review.findings.length,
 		review.findings.length,

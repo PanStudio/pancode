@@ -129,7 +129,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 	"pancode.sidebar.toggle": {
 		defaultKeys: "alt+h",
 		label: "Side rail",
-		description: "Expand or collapse the Home, Threads and Folders side rail in PanTerm",
+		description: "Expand or collapse the Home, Threads and Folders side rail in the PanCode window",
 		scope: "composer",
 		kind: "toggle",
 		repeat: false,
