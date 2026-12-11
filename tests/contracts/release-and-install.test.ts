@@ -2316,15 +2316,15 @@ if (action === "activate") {
 
 	it("pantermConfigFiles binds Ctrl+V to Paste only for Windows PanTerm", () => {
 		const shell = pantermShell({ kind: "host", command: ["/usr/local/bin/pancode"] });
-		const hasCtrlVPaste = (platform: NodeJS.Platform) => {
+		const ctrlVAction = (platform: NodeJS.Platform) => {
 			const parsed = parseTomlDocument(pantermConfigFiles(shell, { platform })["config.toml"] ?? "");
 			ok(parsed !== null, `config.toml for ${platform} must parse as valid TOML`);
 			const keys = (parsed.bindings as { keys?: Array<Record<string, string>> } | undefined)?.keys ?? [];
-			return keys.some((entry) => entry.key === "v" && entry.with === "control" && entry.action === "Paste");
+			return keys.find((entry) => entry.key === "v" && entry.with === "control")?.action;
 		};
-		strictEqual(hasCtrlVPaste("win32"), true, "Windows PanTerm binds Ctrl+V to Paste");
-		strictEqual(hasCtrlVPaste("linux"), false, "Linux keeps Ctrl+V for the program");
-		strictEqual(hasCtrlVPaste("darwin"), false, "macOS keeps Ctrl+V for the program");
+		strictEqual(ctrlVAction("win32"), "Paste", "Windows PanTerm binds Ctrl+V to Paste");
+		strictEqual(ctrlVAction("linux"), undefined, "Linux keeps Ctrl+V for the program");
+		strictEqual(ctrlVAction("darwin"), undefined, "macOS keeps Ctrl+V for the program");
 	});
 
 	it("install.sh choice 1 launches the installed window launcher detached and falls back to the terminal launcher", async () => {

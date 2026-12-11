@@ -5,8 +5,8 @@
  * passed to PanTerm on Linux, macOS, and Windows.
  *
  * `config.toml` carries every PanCode-owned brand setting (behavior, `[title]`, `[window]`, `[navigation]`,
- * `[renderer]`, `[fonts]`, `[cursor]`, and `[adaptive-theme]`) alongside the dynamic `[shell]` that starts PanCode, plus
- * a Windows-only `[bindings]` table mapping `Ctrl+V` to `Paste`.
+ * `[renderer]`, `[fonts]`, `[cursor]`, `[adaptive-theme]`, and `[bindings]`) alongside the dynamic `[shell]` that
+ * starts PanCode.
  * Omitted keys intentionally inherit PanTerm binary defaults (notably `target-fps` left unset and first-launch
  * maximized window geometry persisted in `<config-dir>/window-state.toml`). Color palettes come exclusively from the
  * generated `themes/pancode-dark.toml` and `themes/pancode-light.toml` files built from `src/core/theme-token-hex.ts`.
@@ -115,14 +115,14 @@ export const PANTERM_KEY_ALLOWLIST = {
 	},
 	paste: {
 		action: "Paste",
-		keys: { linux: ["ctrl+shift+v"], win32: ["ctrl+shift+v", "ctrl+v"], darwin: ["super+v"] },
+		keys: { linux: ["ctrl+shift+v"], win32: ["ctrl+shift+v", "ctrl+v", "shift+insert"], darwin: ["super+v"] },
 	},
 	newTab: {
 		action: "CreateTab",
 		keys: { linux: ["ctrl+shift+t"], win32: ["ctrl+shift+t"], darwin: ["super+t"] },
 	},
 	closeTab: {
-		action: "CloseSplitOrTab",
+		action: "CloseTab",
 		keys: { linux: ["ctrl+shift+w"], win32: ["ctrl+shift+w"], darwin: ["super+w"] },
 	},
 	nextTab: {
@@ -157,9 +157,23 @@ export const PANTERM_KEY_ALLOWLIST = {
 		action: "ToggleFullscreen",
 		keys: { linux: ["f11"], win32: ["f11"], darwin: ["ctrl+super+f"] },
 	},
+	// macOS Tab menu items synthesize Cmd+D and Cmd+Shift+D via dispatch_hook; keep bound so menu clicks work.
+	splitRight: {
+		action: "SplitRight",
+		keys: { linux: [], win32: [], darwin: ["super+d"] },
+	},
+	splitDown: {
+		action: "SplitDown",
+		keys: { linux: [], win32: [], darwin: ["super+shift+d"] },
+	},
+	// macOS OS-owned AppKit menu exceptions (terminate:, hide:, hideOtherApplications: run in NSApplication before rioterm).
+	macosOsExceptions: {
+		action: null,
+		keys: { linux: [], win32: [], darwin: ["super+q", "super+h", "super+alt+h"] },
+	},
 } as const satisfies Record<
 	string,
-	{ readonly action: string; readonly keys: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>> }
+	{ readonly action: string | null; readonly keys: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>> }
 >;
 
 const COMMON_UNBOUND_DEFAULTS: ReadonlyArray<string> = [
@@ -178,14 +192,11 @@ const COMMON_UNBOUND_DEFAULTS: ReadonlyArray<string> = [
 
 const OS_UNBOUND_DEFAULTS: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>> = {
 	linux: ["shift+insert"],
-	win32: ["shift+insert"],
+	win32: ["ctrl+backspace"],
 	darwin: [
 		"super+k",
 		"super+a",
-		"super+h",
-		"super+alt+h",
 		"super+m",
-		"super+q",
 		"super+1",
 		"super+2",
 		"super+3",
@@ -195,8 +206,6 @@ const OS_UNBOUND_DEFAULTS: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>>
 		"super+7",
 		"super+8",
 		"super+9",
-		"super+d",
-		"super+shift+d",
 		"super+]",
 		"super+[",
 		"ctrl+super+up",
@@ -216,6 +225,7 @@ function formatPantermBinding(keySpec: string, action: string): string {
 function renderPantermBindingsSection(os: PantermKeyOs): string[] {
 	const entries: string[] = [];
 	for (const { action, keys } of Object.values(PANTERM_KEY_ALLOWLIST)) {
+		if (action === null) continue;
 		for (const key of keys[os]) entries.push(formatPantermBinding(key, action));
 	}
 	for (const key of COMMON_UNBOUND_DEFAULTS) entries.push(formatPantermBinding(key, "ReceiveChar"));

@@ -9,6 +9,7 @@
  */
 
 import { PANCODE_KEYBINDINGS } from "../../src/domains/config/keybindings.js";
+import { keyName } from "../../src/interactive/theme/labels.js";
 import { PANTERM_KEY_ALLOWLIST } from "../../src/lib/panterm/config.js";
 import {
 	checkBoundaries,
@@ -42,16 +43,19 @@ import {
 	checkTrackedIgnored,
 } from "../hygiene/repo-and-ci.js";
 
-const MODIFIER_ORDER = ["ctrl", "alt", "shift", "super"] as const;
+const RIO_KEY_ALIASES: Readonly<Record<string, string>> = {
+	back: "backspace",
+	command: "super",
+	colon: ":",
+};
 
 function canonicalWindowKey(key: string): string {
-	const lower = key.toLowerCase();
-	const prefix = /^(?:(?:ctrl|alt|shift|super)\+)+/u.exec(lower)?.[0] ?? "";
-	const mods = new Set(prefix ? prefix.slice(0, -1).split("+") : []);
-	let base = lower.slice(prefix.length);
-	if (base === "esc") base = "escape";
-	if (base === "return") base = "enter";
-	return [...MODIFIER_ORDER.filter((mod) => mods.has(mod)), base].join("+");
+	const aliased = key
+		.trim()
+		.split(/\+(?!$)/u)
+		.map((part) => RIO_KEY_ALIASES[part.toLowerCase()] ?? part)
+		.join("+");
+	return keyName(aliased).toLowerCase();
 }
 
 function checkWindowKeybindings(): void {
