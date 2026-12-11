@@ -13,12 +13,17 @@ Experimental means that the keys and the tool may change between releases. Every
 
 ## Bring a decision model
 
+Declare a connection for the decision server or chat model, then route `routes.decide` to it (or run `pancode routes set decide <target>`):
+
 ```yaml
-systemOne:
-  use: jev
+connections:
+  - id: jev
+    runtime: typesafe-jev
+routes:
+  decide: jev
 ```
 
-That is the whole opt-in, and it takes effect on the next start. The same choice from the command line:
+That is the opt-in, and it takes effect on the next start because `consult` registers only when `routes.decide` resolves at startup. The same choice from the command line:
 
 ```bash
 pancode systemone use jev
@@ -26,33 +31,30 @@ pancode systemone check jev --live
 pancode run --systemone jev "<task>"
 ```
 
-`systemOne.use` takes one name or an ordered list of them.
+`routes.decide` takes one target or an ordered failover list (`connection[/model]` or `main`), or `off`. It never inherits `routes.side`.
 
-| Route | What answers | What it needs |
+| Route target | What answers | What it needs |
 | --- | --- | --- |
-| `jev` | The hosted `typesafe-jev` runtime, default model `jev-1.14.0` | `TYPESAFE_API_KEY`. No `connections` entry is needed. |
-| `memory` | The model in the active preset's `memory` slot, read as labels | A connection and model in that slot. It never falls back to the chat route. |
-| `main` | The chat route, read as labels | A configured chat route. |
-| a declared engine | An entry under `systemOne.engines` | See [Declared engines](#declared-engines). |
-| a connection | A `connections[].id`. A connection on a decision runtime reads as `kind: systemone` with the `generic` profile, and any other connection reads as `kind: llm`. | The connection's own credentials. |
+| a connection on a `decide` runtime (`typesafe-jev`, `systemone`, or `inception` with `mercury-decide`) | Runs as `kind: systemone`. `typesafe-jev` uses `TYPESAFE_API_KEY`, default model `jev-1.14.0` and profile `jev`. A `systemone` connection uses its matching `systemOne.engines` profile (or `generic` when none matches). | The connection in `connections` plus its credential if required. |
+| a chat connection (`connection[/model]`) | Runs as `kind: llm`, returning labels rather than probabilities. | The connection in `connections` plus its credential. |
+| `main` | The resolved `routes.main` target, read as labels (`kind: llm`). | A routed `routes.main`. |
 
 A list is a failover order:
 
 ```yaml
-systemOne:
-  use: [jev, memory]
+routes:
+  decide: [jev, local-fast]
 ```
 
-Routes are tried in order, each under its own timeout, and one engine answers one ask. `off` anywhere in the list turns System One off. A route you did not name is never used, and a route that cannot run says why at `pancode systemone status` and sends nothing.
+Routes are tried in order, each under its own timeout, and one engine answers one ask. `routes.decide: off` turns System One off. A route you did not name is never used, and a route that cannot run says why at `pancode systemone status` and sends nothing.
 
-A named route does more than answer the tool. It also drives the judge screen and, when triage is on, typed steering triage, so with a hosted engine web and MCP result text leaves the machine at judge time. Choosing a route needs a restart because the choice decides whether the tool registers at all. Editing what a declared engine means applies to the next question, and that engine is rebuilt only when its own configuration changes.
+A named `routes.decide` route does more than answer `consult`. It also drives the judge screen, so with a hosted engine web and MCP result text leaves the machine at judge time. Steering triage reads `routes.triage` instead (see [Steering triage](#steering-triage)). Choosing a `decide` route needs a restart because the choice decides whether `consult` registers at all. Editing what a declared engine in `systemOne.engines` means applies to the next question, and that engine is rebuilt only when its own configuration changes.
 
 ## Off
 
-Off is the default. With no named route, the tool registry, gateway listing and
+Off is the default. With `routes.decide` unset or `off`, the tool registry, gateway listing and
 prompt omit `consult`, no System One point sends a request, and doctor has no
-System One error. `systemOne.use: null`, an empty list and `off` all select
-this mode.
+System One error. `pancode systemone off` writes `routes.decide: off`.
 
 ## What it is honest about
 
@@ -107,7 +109,7 @@ The screen skips any route without declared real probabilities, a route on the j
 
 ## Steering triage
 
-`chat.steering.triage.enabled` stays `false` by default. When it is on, a route is bound and the active preset sets no `triage` slot, each message queued during a run gets two typed picks: how it relates to the work and how soon it should land. One queued message is enough to start a round, so a lone stop is read. `chat.steering.triage.timeoutMs` bounds the ask. An ask that returns nothing falls back to the side-model round under that round's own `minQueued`, and a `triage` slot keeps the side model. See [Commands and Modes](commands-and-modes.md) for how a queue is read.
+`chat.steering.triage.enabled` stays `false` by default. When it is on, the first target of `routes.triage` (which falls back to `routes.side`, not `routes.decide`) chooses the wire. When that first target is a `decide` runtime (such as `systemone` or `typesafe-jev`), each message queued during a run gets two typed picks: how it relates to the work and how soon it should land. One queued message is enough to start a round, so a lone stop is read. `chat.steering.triage.timeoutMs` bounds the ask. An ask that returns nothing falls back to the chat side-model round under `chat.steering.triage.minQueued`, and a chat target on `routes.triage` runs the side-model round directly. See [Commands and Modes](commands-and-modes.md) for how a queue is read.
 
 A new task moves to the follow-up slot unless it reads as now. A stop can interrupt only with real mass of at least 0.8 on an unpinned entry under 30 seconds old and with `chat.steering.triage.autoInterrupt` on, so a label route marks and moves entries and never interrupts.
 
@@ -115,7 +117,7 @@ A typed triage ask on `anthropic-max` is a System One round: it holds its reply 
 
 ## Declared engines
 
-Declare an engine when a route needs a model, a served window or a profile that a bare name cannot say. The engine does nothing until `systemOne.use` names it.
+Declare an engine under `systemOne.engines` when a `systemone` connection needs a model or a capability profile that the connection descriptor alone does not name. The engine takes effect when `routes.decide` (or `routes.triage`) targets that connection.
 
 ```yaml
 connections:
@@ -125,8 +127,10 @@ connections:
     capabilities:
       contextWindow: 4096
 
+routes:
+  decide: decider-gpu
+
 systemOne:
-  use: decider
   engines:
     decider:
       kind: systemone
@@ -161,12 +165,12 @@ On an `anthropic-max` connection an ask holds its reply through the Messages API
 
 ```bash
 pancode systemone status
-pancode systemone use jev,memory --scope project
+pancode systemone use jev,local-fast --scope project
 pancode systemone off
-pancode systemone check <engine> --live
+pancode systemone check <connection> --live
 ```
 
-`status` says whether System One is on, what each route reaches, what a bound route sends and why a route cannot run. `/usage health` in a session shows the same lines and changes nothing. `use` and `off` write to user settings by default, and a project write goes to `.pancode/settings.local.yaml` under the usual trust rules. `run --systemone <route>[,<route>...]` sets one run, and `run --systemone off` turns it off for that run. `check --live` sends one content-free decision and reports the build that answered. `pancode systemone --help` prints the usage and exits 0.
+`status` says whether System One is on, what each route reaches, what a bound route sends and why a route cannot run. `/usage health` in a session shows the same lines and changes nothing. `use` and `off` write `routes.decide` to user settings by default, and a project write goes to `.pancode/settings.local.yaml` under the usual trust rules (equivalent to `pancode routes set decide ...`). `run --systemone <target>[,<target>...]` sets `routes.decide` at call scope for one run, and `run --systemone off` turns it off for that run. `check --live` sends one content-free decision and reports the build that answered. `pancode systemone --help` prints the usage and exits 0.
 
 `pancode doctor` never asks a decision. Its rows are listed in [Doctor](doctor.md). `/usage health` shows engine breakers.
 
