@@ -108,7 +108,7 @@
 		"path": "guide/panstore.md",
 		"source": "docs/guide/panstore.md",
 		"title": "Keep results in PanStore",
-		"group": "Store and hub",
+		"group": "Everyday use",
 		"excerpt": "Keep datasets and results outside the working tree, with a record of where each came from.",
 		"description": "Keep datasets and results outside the working tree with PanStore, with a record of where each file came from and whether it changed.",
 		"summary": "panstore.md"
@@ -117,7 +117,7 @@
 		"path": "guide/panhub.md",
 		"source": "docs/guide/panhub.md",
 		"title": "Packs from PanHub",
-		"group": "Store and hub",
+		"group": "Extend PanCode",
 		"excerpt": "Find, install and manage skills, plugins, extensions and other packs.",
 		"description": "Find, review and install PanHub packs with pancode hub or /hub, choose user or project scope, and trust the packs a project brings.",
 		"summary": "panhub.md"
