@@ -187,7 +187,7 @@ The review shows dependencies, affected dependents, fallback behaviour and recov
 
 ## Scopes and installed state
 
-Skills and plugins install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` records kind, source, origin, trust, publisher, install time and verified digest. A catalog install records its catalog reference (`plugin:<name>` or `skill:<name>`) as the source, even when the index row resolved to a directory on this machine, so an update resolves the catalog again and a project's state file holds no path of the machine that installed it; a URL source is recorded as given. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` that also records its approved envelope digest.
+Skills and plugins install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` requires kind, source, structured origin, trust, publisher, install time and verified SHA-256 digest on every install receipt (`readInstallRecord` in [state.ts](../../src/domains/plugins/state.ts)). A catalog install records its catalog reference (`plugin:<name>` or `skill:<name>`) as the source, even when the index row resolved to a directory on this machine, so an update resolves the catalog again and a project's state file holds no path of the machine that installed it; a URL source is recorded as given. Every catalog install receipt records the catalog `index` (`bundled`, `remote` or `operator`) on `origin` (and non-catalog origins must omit `index`); a receipt without that `index` or any other required field is refused as invalid. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` enforcing the same required source, structured origin (with catalog `index`), publisher, install time and SHA-256 content digest plus its approved envelope digest (`readInstallRecord` in [listing.ts](../../src/domains/extensions/listing.ts)).
 
 `hub list` lists installed copies across skills, plugins and extensions (including copies whose catalog row disappeared), printing `package`, `scope`, `version`, `state`, `trust` and `origin`; pass `--all` to include healthy shadowed copies. `hub list --json` returns `{copies, diagnostics}` with one installed copy per row (`ref`, `kind`, `name`, `scope`, `root`, `version`, `description`, `state`, `enabled`, `valid`, `compatible`, `effective`, `loadable`, `trust`, structured `origin`, `format`, `publisher`, `recordedDigest`, `observedDigest`, `installedAt`, `diagnostics`, plus `plugin` and `tools` for extensions and `remedy` when inactive; abridged example for a catalog-installed project `plugin:hpc`):
 
@@ -208,7 +208,7 @@ Skills and plugins install beneath `<configDir>/plugins/<name>/` at user scope o
       "effective": true,
       "loadable": true,
       "trust": "trusted",
-      "origin": { "kind": "local", "path": "plugin:hpc" },
+      "origin": { "kind": "bundled", "catalog": "<packageRoot>/hub/index.yaml" },
       "format": "portable",
       "publisher": "pancode",
       "diagnostics": []
@@ -248,7 +248,7 @@ PanCode merges these indexes, a later one overriding an earlier row with the sam
 4. The project index, `.pancode/hub.yaml`.
 5. An index given with `--from`.
 
-Installed packages whose catalog row disappeared still appear in `hub list`. Delisting does not erase receipt provenance; the origin is unknown when the receipt is unavailable or its source cannot be classified.
+Installed packages whose catalog row disappeared still appear in `hub list`. Delisting does not erase receipt provenance; the origin reads `unknown` only when no valid install receipt is available (an install receipt missing required fields such as a catalog origin's `index` is refused as invalid).
 
 ### Rows
 
