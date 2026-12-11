@@ -126,6 +126,9 @@ routes:
 /routes use local
 ```
 
+::: capture panterm-routes
+:::
+
 ### Override one launch or run
 
 `--routes` activates a route set for one session or headless run, and `--route` overrides a single role on top of it.

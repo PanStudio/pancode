@@ -73,6 +73,9 @@ On one of Panos's rows, `i` inserts a step after it, `J` and `K` move a pending 
 
 Proactive memory is separate from the working context. Open `/memory` and use its **Review** tab to approve a proposed lesson with `a`, or press `x` twice to reject it; an observation about one repository should not quietly become a rule for every project.
 
+::: capture panterm-memory
+:::
+
 Global, procedural, runtime, and agent lessons wait for you. A repository note can become a lesson automatically once two other sessions demonstrate it with no contradiction, and a later contradiction demotes it.
 
 Run `pancode memory consolidate` (with optional `--distill`) for model-free hygiene, `pancode memory forget` to remove or expire records with a 30-day undo window (`pancode memory undo`), and `pancode memory log` to inspect the append-only decision journal.

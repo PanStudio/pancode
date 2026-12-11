@@ -52,6 +52,10 @@ Switch views with `Tab`, `Shift+Tab`, `h`, `t`, `f` or header clicks. All three 
 
 Press `Alt+K` or run `/context board` to open the live context board beside the transcript, showing cached versus prefilled tokens and cache breakpoints as calls land. Inside PanTerm, Panos can also open, focus, resize and close agent tabs and split panes through its `terminal` tool, and coordinate child sessions with one-hop agent mail. Run `/tour` for the guided tour (six steps in PanTerm, four outside).
 
+::: capture panterm-home panterm-home-menu panterm-rail panterm-tour
+The HOME rail, its row context menu, the FOLDERS view, and step 2 of the six-step /tour overlay inside PanTerm.
+:::
+
 ## Look at a file without leaving the draft
 
 Type `@` in the composer. A bare `@` lists recent and changed files first. As you type, an exact file name ranks first, then names that start with what you typed, then deeper matches. Start with a folder name and a slash to search only that folder.
