@@ -182,8 +182,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	let lastPhase = "idle";
 	/** Epoch ms the current phase (idle spell, wait, or run) began, set on `agent.status_changed`. */
 	let phaseSinceAt: number | null = null;
-	/** Transcript blocks every attached client already has. */
-	let sent = 0;
+	/** Stable ledger keys of blocks on the active branch that attached clients already have. */
+	let sentKeys = new Set<string>();
 	/** Cards published as open and not yet published as closed. */
 	const openCards = new Set<string>();
 	/** Question rounds published as open and not yet published as closed. */
@@ -193,29 +193,46 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 
 	const sessionId = (): string | null => deps.chat.getSessionId() ?? deps.session?.current()?.id ?? null;
 	const running = (): boolean => deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle";
-	const readBlocks = (): AttachBlock[] => {
+	const readKeyedBlocks = (): Array<{ key: string; block: AttachBlock }> => {
 		const id = sessionId();
 		if (id === null || deps.session === undefined) return [];
-		return transcriptBlocks({
+		const { blocks, keys } = transcriptBlocks({
 			sessionId: id,
 			exportedAt: "",
 			entries: deps.session.readEntries(),
 			leafTurnId: deps.session.leafId(),
-		}).blocks.filter((block) => !(block.kind === "response" && block.text.trim().length === 0 && !block.reasoning));
+		});
+		const kept: Array<{ key: string; block: AttachBlock }> = [];
+		for (let i = 0; i < blocks.length; i += 1) {
+			const block = blocks[i] as AttachBlock;
+			if (block.kind === "response" && block.text.trim().length === 0 && !block.reasoning) continue;
+			kept.push({ key: keys[i] as string, block });
+		}
+		return kept;
 	};
+	const readBlocks = (): AttachBlock[] => readKeyedBlocks().map((item) => item.block);
 	/** Publish what the ledger recorded since the last look, and return the whole branch. */
 	const refresh = (): AttachBlock[] => {
-		const blocks = readBlocks();
-		if (open !== null && blocks.length > sent) {
-			for (const block of blocks.slice(sent)) open.host.publish({ type: "block", block });
+		if (sessionId() === null || deps.session === undefined) return [];
+		const items = readKeyedBlocks();
+		const nextKeys = new Set<string>();
+		const fresh: AttachBlock[] = [];
+		for (const item of items) {
+			nextKeys.add(item.key);
+			if (!sentKeys.has(item.key)) fresh.push(item.block);
 		}
-		// A compaction or branch move shortens the branch; what follows it is new from there.
-		sent = blocks.length;
-		return blocks;
+		// Keep only keys still on the active branch so compaction or a branch move drops pruned turns,
+		// and advance before publishing so a re-entrant refresh never re-emits the same block.
+		sentKeys = nextKeys;
+		if (open !== null) {
+			for (const block of fresh) open.host.publish({ type: "block", block });
+		}
+		return items.map((item) => item.block);
 	};
 
 	/** A pair's words into the session: a steer while a run is going, a turn when idle, refused while a card is open. */
 	const say = (text: string, by: AttachActor, voice: boolean): AttachSayOutcome | Promise<AttachSayOutcome> => {
+		if (by.role !== "pair") return { status: "refused", detail: "only a pair client can message the session" };
 		const origin = `attach pair ${by.clientId}${by.label !== undefined ? ` (${by.label})` : ""}`;
 		if (deps.cards().cardOnScreen() !== null)
 			return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
@@ -230,7 +247,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			return { status: "accepted", via, ...(turnId !== null ? { turnId } : {}) };
 		};
 		if (running()) {
-			return deps.chat.steer(sent, { text, note: origin }, origin)
+			return deps.chat.steer(sent, { text, note: origin }, origin, { operatorAuthored: true })
 				? taken("steer")
 				: { status: "refused", detail: "the session is between runs; send it again in a moment" };
 		}
@@ -246,6 +263,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				.submit(sent, {
 					display: { text, note: origin },
 					origin,
+					operatorAuthored: true,
 					isAdmissionCurrent: () => open === at && !disposed,
 					onAdmitted: () => {
 						if (settled) return;
@@ -401,6 +419,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		current.host.close(reason);
 		current.close();
 		comms?.reset();
+		sentKeys.clear();
 		openCards.clear();
 		openQuestions.clear();
 	};
@@ -535,7 +554,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				listener.close();
 				return { level: "info", text: "attach off" };
 			}
-			sent = readBlocks().length;
+			sentKeys = new Set(readKeyedBlocks().map((item) => item.key));
 			const timer = setInterval(() => {
 				if (open !== null && open.host.presence().length > 0) refresh();
 			}, REFRESH_MS);

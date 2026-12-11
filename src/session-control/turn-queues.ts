@@ -101,6 +101,8 @@ export interface QueuedChatMessage {
 	 * interrupt.
 	 */
 	origin?: string;
+	/** An `origin` entry whose text the operator wrote (an attach pair message); counts as operator-authored when injected or resubmitted. */
+	operatorAuthored?: boolean;
 	/**
 	 * Paths whose content the expansion inlined into `text`. Their information-flow
 	 * labels are absorbed when the entry is queued, since the text reaches the
@@ -231,6 +233,8 @@ interface QueueEnqueueOptions {
 	front?: boolean;
 	/** Machine provenance; see {@link QueuedChatMessage.origin}. */
 	origin?: string;
+	/** See {@link QueuedChatMessage.operatorAuthored}. */
+	operatorAuthored?: boolean;
 	referencedPaths?: ReadonlyArray<string>;
 	/** This entry is a message already taken off the queue, such as a send-now the run refused: it keeps its identity. */
 	continues?: QueueContinuation;
@@ -282,6 +286,7 @@ interface TurnQueuesDeps {
 			requestContinuation?: boolean;
 			workingContextPaths?: ReadonlyArray<string>;
 			origin?: string;
+			operatorAuthored?: boolean;
 			queued?: QueuedChatMessage;
 			queuedBatch?: PromptBatch;
 			display?: NonNullable<QueuedChatMessage["display"]>;
@@ -651,7 +656,9 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	// Host messages waiting for the next tool-batch boundary.
 	const host = createHostLane(state);
 	const isUnheldOperatorSteer = (entry: QueuedChatMessage): boolean =>
-		entry.kind === "steer" && entry.constraints === undefined && entry.origin === undefined;
+		entry.kind === "steer" &&
+		entry.constraints === undefined &&
+		(entry.origin === undefined || entry.operatorAuthored === true);
 	const mail = createOperatorMailController({
 		hasPendingSteer: () =>
 			heldFor === null && (queue.some(isUnheldOperatorSteer) || inFlight.some(isUnheldOperatorSteer)),
@@ -704,6 +711,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			...(display ? { display } : {}),
 			...(paths.length > 0 ? { referencedPaths: [...paths] } : {}),
 			...(options?.origin !== undefined ? { origin: options.origin, pinned: true } : {}),
+			...(options?.origin !== undefined && options?.operatorAuthored === true ? { operatorAuthored: true } : {}),
 			...(options?.constraints !== undefined ? { constraints: options.constraints, pinned: true } : {}),
 		};
 		queuedAt.set(entry, performance.now());

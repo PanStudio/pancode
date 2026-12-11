@@ -303,7 +303,7 @@ export interface ChatSubmitOptions {
 	 * model.
 	 */
 	origin?: string;
-	/** An `origin` turn whose text the operator wrote (an operator loop's own task); the safety judge reads it. */
+	/** An `origin` turn whose text the operator wrote (an operator loop's task or an attach pair message); the safety judge reads it. */
 	operatorAuthored?: boolean;
 	/** Rechecked after admission awaits; a retired task inbox cannot start a turn. */
 	isAdmissionCurrent?: () => boolean;
@@ -510,9 +510,15 @@ export interface ChatLoop {
 	jobConstraints?(): TurnConstraints | undefined;
 	/**
 	 * `display.note` names who sent a steer that is not the operator's own, painted when the engine takes it;
-	 * `origin` records it on the queued entry as {@link queueFollowUp} does.
+	 * `origin` records it on the queued entry as {@link queueFollowUp} does. `options.operatorAuthored` marks an
+	 * `origin` steer whose text the operator wrote on another device (an attach pair client).
 	 */
-	steer(text: string, display?: { text: string; note?: string }, origin?: string): boolean;
+	steer(
+		text: string,
+		display?: { text: string; note?: string },
+		origin?: string,
+		options?: { operatorAuthored?: boolean },
+	): boolean;
 	queueFollowUp(text: string, display?: { text: string; note?: string }, origin?: string): boolean;
 	/** The queued entries still in PanCode's hands, in delivery order. */
 	queueEntries(): QueuedChatMessage[];
@@ -1272,8 +1278,16 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 
 	const api: ChatLoop = {
 		operatorMemory,
-		steer: (text, display, origin) =>
-			queuedForTriage(queues.steer(text, display, origin === undefined ? undefined : { origin })),
+		steer: (text, display, origin, options) =>
+			queuedForTriage(
+				queues.steer(
+					text,
+					display,
+					origin === undefined
+						? undefined
+						: { origin, ...(options?.operatorAuthored === true ? { operatorAuthored: true } : {}) },
+				),
+			),
 		queueFollowUp: (text, display, origin) =>
 			queuedForTriage(queues.queueFollowUp(text, display, origin === undefined ? undefined : { origin })),
 		queueEntries: () => queues.entries(),

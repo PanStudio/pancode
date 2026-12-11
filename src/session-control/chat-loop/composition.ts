@@ -240,11 +240,18 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		removeQueuedMirrorEntry: (message, text) => {
 			const batch = queues.acknowledgeInjected(message, text);
 			if (batch === null) return undefined;
-			const origin = batch.peer ? batch.entries[0]?.origin : undefined;
+			const entry = batch.peer ? batch.entries[0] : undefined;
+			const origin = entry?.origin;
+			const operatorAuthored = origin !== undefined && entry?.operatorAuthored === true;
 			return {
 				kind: batch.kind,
 				...(origin !== undefined ? { origin } : {}),
-				...(batch.peer ? {} : { displayText: batch.displayText, queuedMembers: batch.members }),
+				...(operatorAuthored ? { operatorAuthored: true } : {}),
+				...(batch.peer
+					? entry?.display?.text !== undefined
+						? { displayText: entry.display.text }
+						: {}
+					: { displayText: batch.displayText, queuedMembers: batch.members }),
 			};
 		},
 		promptCachePayloadForAssistant: (...args) => context.promptCachePayloadForAssistant(...args),

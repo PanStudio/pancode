@@ -127,7 +127,9 @@ export async function runSubmittedTurn(
 				messagePath.prompted({ id: entry.id, submittedAt: entry.enqueuedAt });
 		queues.handOverBeforePrompt(agentRuntime.agent, {
 			keepOperatorHold:
-				options.machineTurn !== undefined || options.origin !== undefined || options.requestContinuation === true,
+				options.machineTurn !== undefined ||
+				(options.origin !== undefined && options.operatorAuthored !== true) ||
+				options.requestContinuation === true,
 			// A separately submitted prompt takes the unheld steers along; queued mail sent as a prompt is its own batch.
 			deliverPendingSteers: options.queuedBatch === undefined && options.queued === undefined,
 		});

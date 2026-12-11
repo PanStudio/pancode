@@ -137,16 +137,21 @@ export async function submitWhileStreaming(
 			// The queue carries the submitted bytes, not the trimmed copy the
 			// guard above reads: a steer is a model-facing turn and the
 			// payload contract applies to it too (issue #244).
+			const originOptions =
+				options.origin !== undefined
+					? { origin: options.origin, ...(options.operatorAuthored === true ? { operatorAuthored: true } : {}) }
+					: {};
 			const entry =
 				mode === "end-of-turn"
 					? queues.queueFollowUp(text, options.display, {
 							referencedPaths,
-							...(options.origin !== undefined ? { origin: options.origin } : {}),
+							...originOptions,
 							...(continuedMessage ? { continues: continuedMessage } : {}),
 						})
 					: queues.steer(text, options.display, {
 							front,
 							referencedPaths,
+							...originOptions,
 							...(continuedMessage ? { continues: continuedMessage } : {}),
 						});
 			queuedForTriage(entry);
