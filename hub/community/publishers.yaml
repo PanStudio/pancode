@@ -1,0 +1,10 @@
+publishers:
+  panstudio:
+    allowedSigners:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKQ4HAirGO6Of+m+zP7b+Gy3umLhLNgLvpZNcMG5N7xU
+    repos:
+      - https://github.com/PanStudio/pantldr
+      - https://github.com/PanStudio/keepindex
+      - https://github.com/PanStudio/pancite
+      - https://github.com/PanStudio/panwrite
+      - https://github.com/PanStudio/zulipchat-mcp
