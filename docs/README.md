@@ -102,7 +102,7 @@ in your browser.
 | Package manifests and component references | [Authoring Plugins](guide/authoring-plugins.md) |
 | Extensions: code in its own process, capability envelope, sandbox, hooks, runtime tools, commands, workspaces, and lifecycle | [Extensions](guide/harness-extensions.md) |
 | TUI layout, responsive behavior, colors, interaction rules, `/routes`, Agents side rail, dictation, and PanTerm 0.5.32-7 integration | [TUI Design](architecture/tui-design.md) |
-| PanTerm (PanCode's own window): Panos at home, side rails (`THREADS` and `FOLDERS`), agent tabs and panes, the window folder hook, and viewing files from the `@` list | [PanTerm, panels, files and the Board](guide/panes-and-files.md) |
+| PanTerm (PanCode's own window): Panos at home, the `HOME`, `THREADS` and `FOLDERS` side rail, agent tabs and panes, the window folder hook, and viewing files from the `@` list | [PanTerm, panels, files and the Board](guide/panes-and-files.md) |
 | The Board panel and `/views board`: the Data, Chart and Experiment views built from the facts each turn produced | [The Board panel](guide/panes-and-files.md#the-board-panel) |
 | The agent's `browser` tool: pages, Playwright scripts, dev servers, screenshots, host grants and attaching to a running browser | [Browser](guide/tool-usage.md#browser-drive-a-headless-browser-session) |
 | Attach a second terminal, SSH client or PanTerm pane to a running session (`/attach observe\|approve\|pair` and `pancode session attach`) | [Attach to a running session](guide/panes-and-files.md#attach-to-a-running-session) · [Interactive slash commands](guide/commands-and-modes.md#interactive-slash-commands) |

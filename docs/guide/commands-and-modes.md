@@ -162,11 +162,13 @@ The startup flags `--api-key`, `--no-context-files` (`-nc`), `--no-skills`, `--n
 ### Launch
 
 Bare `pancode` in an interactive terminal boots straight into that terminal.
-Inside PanTerm, PanCode's own terminal window, it runs fullscreen with the home
-screen, side rail, and agent tabs and panes. Several sessions are several
-terminal or PanTerm tabs, and a second terminal can inspect the same durable
-run ledger, journals and display feeds directly (`pancode fleet view`) or join
-a running session with `pancode session attach`. See
+Inside PanTerm, PanCode's own terminal window, a launcher window boots straight
+into a Panos session in your home folder (with no pre-boot menu or confirmation)
+and opens fullscreen with the expanded Home, Threads and Folders side rail, and
+agent tabs and panes. Several sessions are several terminal or PanTerm tabs,
+and a second terminal can inspect the same durable run ledger, journals and
+display feeds directly (`pancode fleet view`) or join a running session with
+`pancode session attach`. See
 [The terminal PanCode runs in](panes-and-files.md#the-terminal-pancode-runs-in).
 
 ### Desktop app
@@ -791,7 +793,7 @@ Three rules cover every key:
 | `Shift+Tab` | `t` | Cycle supported thinking effort for this session | `/thinking` |
 | `Alt+O` | `o` | Cycle output detail: compact, standard, detailed | |
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
-| `Alt+H` | `h` | Expand or collapse the Projects/Fleet side rail, mounted in fullscreen mode inside PanTerm | |
+| `Alt+H` | `h` | Expand or collapse the Home, Threads and Folders side rail in PanTerm | |
 | `Alt+K` | `k` | Show or hide the context board beside the fullscreen transcript | `/context board` |
 | — | `e` | Focus the thread header: `←`/`→` move between the state, goal, config chip, folder chips, `+ attach` and sessions, `Enter` does what a click does, `Esc` returns to the composer | |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
@@ -811,7 +813,7 @@ Three rules cover every key:
 
 The panel keys work in any terminal, and the open panel's own key returns to Chat: `Alt+2` opens the Agents panel and a second `Alt+2` closes it.
 
-`Alt+H` and `Alt+K` only show and hide their rails; the draft keeps the keyboard. To use a rail, choose **Focus left rail** or **Focus context board** in the `Ctrl+G` menu (unlettered rows, listed only where the rail can show), or press `←` on an empty composer for the left rail. A focused rail answers `↑`/`↓`, `Enter` and `Esc`, and the footer names it with what those keys do. On the left rail, `Enter` does what a click on the row does, and on a row's `…` it opens the row's menu. On the context board, `Enter` on **Inspect context** opens the read-only `/context` view and runs nothing. `Esc` closes an open row menu, then returns to the composer with the rail still shown; `Ctrl+C` does the same. Hiding a focused rail, or a resize that leaves no room for it, returns the keyboard to the composer.
+`Alt+H` and `Alt+K` only show and hide their rails; the draft keeps the keyboard. Inside PanTerm, the left side rail starts expanded (on **HOME** in a home-folder session and on **THREADS** in a project session) and supports mouse click, hover, wheel scrolling and right-click menus in all three views. To drive a rail from the keyboard, choose **Focus left rail** or **Focus context board** in the `Ctrl+G` menu (unlettered rows, listed only where the rail can show), or press `←` on an empty composer for the left rail. A focused rail answers `↑`/`↓`, `j`/`k`, `Enter` and `Esc`, and the footer names it with what those keys do. On the left rail, `Tab`/`Shift+Tab` and `h`/`t`/`f` switch between Home, Threads and Folders, digits `1` to `9` quick-open rows in Home, `Enter` does what a click on the row does, and `m`, Menu, `Shift+F10`, `→` or a row's `…` opens its menu. On the context board, `Enter` on **Inspect context** opens the read-only `/context` view and runs nothing. `Esc` closes an open row menu, then returns to the composer with the rail still shown; `Ctrl+C` does the same. Hiding a focused rail, or a resize that leaves no room for it, returns the keyboard to the composer.
 
 The menu also carries the transcript entries: `z` undoes the focused editable field, `r` toggles transcript search, `p`/`n` page the transcript up and down, and Home/End jump to its bounds; previous/next prompt are reachable with arrows and Enter. The menu names its seven viewport actions in PanCode's own words: Search transcript, Page up, Page down, Top, Bottom, Previous prompt and Next prompt. Letters `b` and `j` are reserved for an active extension workspace.
 
