@@ -41,6 +41,7 @@ export interface LayoutOptions {
 	mode?: TuiMode;
 	fullscreenScrollbar?: ScrollViewScrollbar;
 	onTranscript?: (view: ScrollView) => void;
+	requestContentRender?: () => void;
 	/** Terminal height. With it the bottom-region manager keeps to the transcript's budget and folds on a short screen. */
 	getTerminalRows?: () => number;
 	/**
@@ -296,6 +297,7 @@ function transcriptDocument(
  * Reserving it costs one column and never reflows when the bar comes and goes.
  */
 class TranscriptScrollView extends ScrollView {
+	requestContentRender: (() => void) | undefined;
 	/** The content width the layout asked for last, and the width and height of the content last laid out. */
 	private askedWidth: number | undefined;
 	private laidWidth: number | undefined;
@@ -363,7 +365,10 @@ class TranscriptScrollView extends ScrollView {
 		if (reflowed) this.scrollTo(Math.round((top * contentHeight) / laidHeight), { disableFollow: true });
 		// The clamp above re-engaged following; hold the reader where the clamp left them, at the end but detached.
 		if (!wasFollowing && this.isFollowingEnd) this.scrollTo(this.scrollTop, { disableFollow: true });
-		if (viewportHeight !== before && contentHeight <= Math.max(before, viewportHeight)) requestRender();
+		// The scroll callback reuses the previous document, including its old top padding.
+		if (viewportHeight !== before && contentHeight <= Math.max(before, viewportHeight)) {
+			(this.requestContentRender ?? requestRender)();
+		}
 	}
 }
 
@@ -379,6 +384,7 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 		scrollbarTrackStyle: (text) => theme.fg("border", text),
 		scrollbarThumbStyle: () => theme.fg("scrollMarker", GLYPH.barFull),
 	});
+	transcript.requestContentRender = options.requestContentRender;
 	options.onTranscript?.(transcript);
 	const dock = new VStack();
 	const slots = aboveEditorSlots(parts, true);
