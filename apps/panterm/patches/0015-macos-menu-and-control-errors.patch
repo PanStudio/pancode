@@ -1,4 +1,4 @@
-From 70be7479ccb3477c4a657bbdbbc8acde8fbe6e7a Mon Sep 17 00:00:00 2001
+From e9468d26d12c9ad8f7cdf50f9a289c56e6949d54 Mon Sep 17 00:00:00 2001
 From: PanTerm Builder <panterm@pancode.dev>
 Date: Fri, 11 Dec 2026 11:10:07 -0600
 Subject: [PATCH] panterm: direct macOS menu actions, strip non-allowlist
@@ -16,20 +16,21 @@ What PanCode gets:
 - Control channel fallback errors name "The PanCode window" instead of
   "PanTerm".
 - Unix control sockets bind at <base>/pancode/control-<16-hex-hash>.sock
-  under a private 0700 user-owned $XDG_RUNTIME_DIR (or macOS per-user
-  temp dir), refusing an unsafe existing pancode dir and falling back to
-  <config-dir>/control.sock when no private base exists; listener and
-  --control client share imp::channel_path.
+  under a private user-owned $XDG_RUNTIME_DIR (or macOS per-user temp
+  dir) when that path fits sun_path, refusing an unsafe existing pancode
+  dir, falling back to <config-dir>/control.sock when it fits, preserving
+  raw path bytes without to_string_lossy, and resolving --config-dir to an
+  absolute path once at startup before any chdir in listener and client.
 ---
- frontends/rioterm/src/application.rs          |  59 ++++---
- frontends/rioterm/src/main.rs                 |  35 ++++-
- frontends/rioterm/src/panterm_control.rs      | 148 +++++++++++++++---
+ frontends/rioterm/src/application.rs          |  59 ++++--
+ frontends/rioterm/src/main.rs                 |  70 ++++++-
+ frontends/rioterm/src/panterm_control.rs      | 187 +++++++++++++++---
  rio-window/src/application.rs                 |  12 +-
  rio-window/src/event.rs                       |  14 +-
  rio-window/src/event_loop.rs                  |   4 +-
- .../src/platform_impl/macos/app_delegate.rs   |  95 ++---------
- rio-window/src/platform_impl/macos/menu.rs    |  41 +----
- 8 files changed, 219 insertions(+), 189 deletions(-)
+ .../src/platform_impl/macos/app_delegate.rs   |  95 +--------
+ rio-window/src/platform_impl/macos/menu.rs    |  41 +---
+ 8 files changed, 289 insertions(+), 193 deletions(-)
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
 index 716d77d..0bb25ec 100644
@@ -112,10 +113,32 @@ index 716d77d..0bb25ec 100644
  
      // Emitted when the event loop is being shut down.
 diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
-index 21dad65..27e51c6 100644
+index 21dad65..ee21fb1 100644
 --- a/frontends/rioterm/src/main.rs
 +++ b/frontends/rioterm/src/main.rs
-@@ -140,15 +140,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+@@ -128,6 +128,21 @@ fn setup_logs_by_filter_level(
+     Ok(())
+ }
+ 
++#[cfg(unix)]
++fn strip_config_dir_eq(arg: &std::ffi::OsStr) -> Option<PathBuf> {
++    use std::os::unix::ffi::OsStrExt;
++    arg.as_bytes()
++        .strip_prefix(b"--config-dir=")
++        .map(|bytes| PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
++}
++
++#[cfg(not(unix))]
++fn strip_config_dir_eq(arg: &std::ffi::OsStr) -> Option<PathBuf> {
++    arg.to_str()
++        .and_then(|s| s.strip_prefix("--config-dir="))
++        .map(PathBuf::from)
++}
++
+ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     #[cfg(windows)]
+     panic::attach_handler();
+@@ -140,15 +155,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
      #[cfg(not(windows))]
      let console_attached = false;
  
@@ -129,47 +152,74 @@ index 21dad65..27e51c6 100644
 +    let (control_config_dir, rest) = match raw_args.as_slice() {
 +        [flag, dir, rest @ ..] if flag == "--config-dir" => {
 +            (Some(PathBuf::from(dir)), rest)
-         }
--        Some(arg) if arg == "--control-relay" => {
--            std::process::exit(panterm_control::relay());
-+        [flag, rest @ ..]
-+            if flag
-+                .to_str()
-+                .is_some_and(|s| s.starts_with("--config-dir=")) =>
-+        {
-+            let dir = &flag.to_str().unwrap()["--config-dir=".len()..];
-+            (Some(PathBuf::from(dir)), rest)
++        }
++        [flag, rest @ ..] if strip_config_dir_eq(flag).is_some() => {
++            (strip_config_dir_eq(flag), rest)
 +        }
 +        _ => (None, raw_args.as_slice()),
 +    };
++    let resolve_control_dir = |cmd: &str| -> Option<PathBuf> {
++        control_config_dir
++            .as_ref()
++            .map(|dir| match std::path::absolute(dir) {
++                Ok(abs) => abs,
++                Err(err) => {
++                    eprintln!(
++                        "panterm {cmd}: --config-dir '{}' could not be resolved: {err}",
++                        dir.display()
++                    );
++                    std::process::exit(2);
++                }
++            })
++    };
 +    match rest.split_first() {
 +        Some((arg, tail)) if arg == "--control" => {
++            let dir = resolve_control_dir("--control");
 +            let fields: Vec<String> = tail
 +                .iter()
 +                .map(|f| f.to_string_lossy().into_owned())
 +                .collect();
-+            std::process::exit(panterm_control::client(
-+                control_config_dir.as_deref(),
-+                &fields,
-+            ));
-+        }
++            std::process::exit(panterm_control::client(dir.as_deref(), &fields));
+         }
+-        Some(arg) if arg == "--control-relay" => {
+-            std::process::exit(panterm_control::relay());
 +        Some((arg, [])) if arg == "--control-relay" => {
-+            std::process::exit(panterm_control::relay(control_config_dir.as_deref()));
++            let dir = resolve_control_dir("--control-relay");
++            std::process::exit(panterm_control::relay(dir.as_deref()));
          }
          _ => {}
      }
+@@ -162,6 +204,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             console_attached,
+         );
+     };
++    let config_dir = match std::path::absolute(&config_dir) {
++        Ok(dir) => dir,
++        Err(err) => {
++            panterm_policy::fatal_startup_error(
++                &format!(
++                    "--config-dir '{}' could not be resolved: {err}",
++                    config_dir.display()
++                ),
++                console_attached,
++            );
++        }
++    };
+     if !config_dir.is_dir() {
+         panterm_policy::fatal_startup_error(
+             &format!(
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
-index 15d0a2a..685ee82 100644
+index 15d0a2a..8d4a0b0 100644
 --- a/frontends/rioterm/src/panterm_control.rs
 +++ b/frontends/rioterm/src/panterm_control.rs
 @@ -1,6 +1,8 @@
  //! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 -//! `<config-dir>/control.sock` (a 0600 unix socket) or `\\.\pipe\PanTerm.Control.<hash>` (a local
 -//! named pipe whose DACL grants only the current user), and drives its own tabs and panes. Each
-+//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a 0700 user-owned directory
-+//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, falling back to
-+//! `<config-dir>/control.sock`) or `\\.\pipe\PanTerm.Control.<hash>` (a local named pipe whose
-+//! DACL grants only the current user), and drives its own tabs and panes. Each
++//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
++//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
++//! back to `<config-dir>/control.sock`) or `\\.\pipe\PanTerm.Control.<hash>` (a local named pipe
++//! whose DACL grants only the current user), and drives its own tabs and panes. Each
  //! pane's child gets `PANTERM_TAB` (its tab id), `PANTERM_PANE` (its pane id) and, while this
  //! instance owns the channel, `PANTERM_CONTROL` (the socket path or pipe name). Tab and pane ids
  //! come from one counter, so an id names exactly one surface for the life of the process.
@@ -177,10 +227,19 @@ index 15d0a2a..685ee82 100644
  use rio_window::event_loop::EventLoopProxy;
  use std::collections::BTreeMap;
  use std::io::{self, Read, Write};
-+use std::path::Path;
++use std::path::{Path, PathBuf};
  use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
  use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
  use std::time::Duration;
+@@ -69,7 +72,7 @@ const MAX_SUBSCRIBERS: usize = 32;
+ const SUBSCRIBER_QUEUE: usize = 256;
+ 
+ /// The socket path or pipe name this instance owns.
+-static CHANNEL: OnceLock<String> = OnceLock::new();
++static CHANNEL: OnceLock<PathBuf> = OnceLock::new();
+ 
+ /// What a surface's creator said about it: its tag, and the directory a pane opened in.
+ struct Meta {
 @@ -238,9 +241,11 @@ fn ask_event_loop(proxy: &EventLoopProxy<EventPayload>, request: Vec<String>) ->
      let (reply, answer) = std::sync::mpsc::channel();
      let event = RioEventType::Rio(RioEvent::PantermControl(request, reply));
@@ -195,15 +254,16 @@ index 15d0a2a..685ee82 100644
  }
  
  /// Open the channel unless another live instance owns it. Runs before any tab spawns, so every
-@@ -290,15 +295,21 @@ pub fn launch_env() -> Vec<(String, String)> {
+@@ -290,15 +295,22 @@ pub fn launch_env() -> Vec<(String, String)> {
      env
  }
  
-+fn resolve_channel(config_dir: Option<&Path>) -> io::Result<String> {
++fn resolve_channel(config_dir: Option<&Path>) -> io::Result<PathBuf> {
 +    match config_dir {
 +        Some(dir) => imp::channel_path(dir, false),
-+        None => std::env::var(CONTROL_ENV)
-+            .map_err(|_| io::Error::other(format!("{CONTROL_ENV} is not set"))),
++        None => std::env::var_os(CONTROL_ENV)
++            .map(PathBuf::from)
++            .ok_or_else(|| io::Error::other(format!("{CONTROL_ENV} is not set"))),
 +    }
 +}
 +
@@ -225,7 +285,7 @@ index 15d0a2a..685ee82 100644
      match reply {
          Ok(reply) => {
              let _ = io::stdout().write_all(&reply);
-@@ -313,10 +324,13 @@ pub fn client(fields: &[String]) -> i32 {
+@@ -313,10 +325,13 @@ pub fn client(fields: &[String]) -> i32 {
  
  /// Run `panterm --control-relay` until stdin closes: each request gets its own connection and
  /// thread, so a long `events` stream never holds up the next request.
@@ -243,7 +303,7 @@ index 15d0a2a..685ee82 100644
      };
      let mut input = io::stdin().lock();
      while let Ok(frame) = read_frame_bounded(&mut input, MAX_RELAY_FRAME) {
-@@ -367,10 +381,15 @@ pub fn remove() {
+@@ -367,10 +382,15 @@ pub fn remove() {
  #[cfg(unix)]
  mod imp {
      use super::{serve, ControlConn, TIMEOUT};
@@ -260,10 +320,11 @@ index 15d0a2a..685ee82 100644
  
      impl ControlConn for UnixStream {
          fn is_closed(&self) -> bool {
-@@ -394,6 +413,77 @@ mod imp {
+@@ -394,15 +414,113 @@ mod imp {
          }
      }
  
+-    pub fn connect(channel: &str) -> std::io::Result<UnixStream> {
 +    fn trim_trailing_slashes(path: &Path) -> &Path {
 +        let mut bytes = path.as_os_str().as_bytes();
 +        while bytes.len() > 1 && bytes.ends_with(b"/") {
@@ -308,10 +369,21 @@ index 15d0a2a..685ee82 100644
 +        hasher.finish()
 +    }
 +
-+    pub fn channel_path(config_dir: &Path, create: bool) -> std::io::Result<String> {
-+        let path = match runtime_base_dir() {
-+            Some(base) => {
-+                let dir = base.join("pancode");
++    fn max_sun_path_len() -> usize {
++        let addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
++        addr.sun_path.len() - 1
++    }
++
++    fn fits_sun_path(path: &Path) -> bool {
++        let bytes = path.as_os_str().as_bytes();
++        !bytes.is_empty() && bytes.len() <= max_sun_path_len() && !bytes.contains(&0)
++    }
++
++    pub fn channel_path(config_dir: &Path, create: bool) -> std::io::Result<PathBuf> {
++        if let Some(base) = runtime_base_dir() {
++            let dir = base.join("pancode");
++            let candidate = dir.join(format!("control-{:016x}.sock", config_hash(config_dir)));
++            if fits_sun_path(&candidate) {
 +                if create {
 +                    match DirBuilder::new().mode(0o700).create(&dir) {
 +                        Ok(()) => {}
@@ -323,77 +395,113 @@ index 15d0a2a..685ee82 100644
 +                    return Err(std::io::Error::new(
 +                        ErrorKind::PermissionDenied,
 +                        format!(
-+                            "{} must be a 0700 directory owned by the current user",
++                            "{} must be a private directory (no group or other access) owned by the current user",
 +                            dir.display()
 +                        ),
 +                    ));
 +                }
-+                dir.join(format!("control-{:016x}.sock", config_hash(config_dir)))
++                return Ok(candidate);
 +            }
-+            None => config_dir.join("control.sock"),
-+        };
-+        Ok(path.to_string_lossy().into_owned())
++        }
++        let fallback = trim_trailing_slashes(config_dir).join("control.sock");
++        if fits_sun_path(&fallback) {
++            return Ok(fallback);
++        }
++        if let Ok(canon) = canonicalize(config_dir) {
++            let canon_fallback = canon.join("control.sock");
++            if fits_sun_path(&canon_fallback) {
++                return Ok(canon_fallback);
++            }
++        }
++        Err(std::io::Error::new(
++            ErrorKind::InvalidInput,
++            format!(
++                "control socket path exceeds the {}-byte Unix socket limit: {}",
++                max_sun_path_len(),
++                fallback.display()
++            ),
++        ))
 +    }
 +
-     pub fn connect(channel: &str) -> std::io::Result<UnixStream> {
++    pub fn connect(channel: &Path) -> std::io::Result<UnixStream> {
          UnixStream::connect(channel)
      }
-@@ -402,17 +492,18 @@ mod imp {
+ 
+     pub fn listen(
          config_dir: &Path,
          dispatch: impl Fn(Vec<String>) -> Vec<String> + Clone + Send + 'static,
-     ) -> std::io::Result<String> {
+-    ) -> std::io::Result<String> {
 -        let path = config_dir.join("control.sock");
--        if UnixStream::connect(&path).is_ok() {
-+        let channel = channel_path(config_dir, true)?;
-+        let path = Path::new(&channel);
-+        if UnixStream::connect(path).is_ok() {
++    ) -> std::io::Result<PathBuf> {
++        let path = channel_path(config_dir, true)?;
+         if UnixStream::connect(&path).is_ok() {
              return Err(std::io::Error::new(
                  std::io::ErrorKind::AddrInUse,
-                 format!("{} belongs to a running PanTerm", path.display()),
-             ));
-         }
--        let _ = std::fs::remove_file(&path);
-+        let _ = std::fs::remove_file(path);
-         // Bind under a 0177 umask so the socket is 0600 from the moment it exists.
-         let mask = unsafe { libc::umask(0o177) };
--        let bound = UnixListener::bind(&path);
-+        let bound = UnixListener::bind(path);
-         unsafe { libc::umask(mask) };
-         let listener = bound?;
-         std::thread::Builder::new()
-@@ -427,7 +518,7 @@ mod imp {
+@@ -427,7 +545,7 @@ mod imp {
                      });
                  }
              })?;
 -        Ok(path.to_string_lossy().into_owned())
-+        Ok(channel)
++        Ok(path)
      }
  }
  
-@@ -560,14 +651,18 @@ mod imp {
+@@ -437,7 +555,7 @@ mod imp {
+     use crate::panic::win32_string;
+     use std::fs::File;
+     use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
+-    use std::path::Path;
++    use std::path::{Path, PathBuf};
+     use windows_sys::Win32::Foundation::{
+         CloseHandle, GetLastError, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_ALL, HANDLE,
+         INVALID_HANDLE_VALUE,
+@@ -547,7 +665,14 @@ mod imp {
+         }
+     }
+ 
+-    pub fn connect(channel: &str) -> std::io::Result<File> {
++    fn pipe_name(config_dir: &Path) -> String {
++        format!(
++            r"\\.\pipe\PanTerm.Control.{:016x}",
++            crate::panterm_tray::config_hash(config_dir)
++        )
++    }
++
++    pub fn connect(channel: &Path) -> std::io::Result<File> {
+         // Every instance can be busy for the moment between a connect and the next instance.
+         for _ in 0..50 {
+             match File::options().read(true).write(true).open(channel) {
+@@ -560,14 +685,15 @@ mod imp {
          File::options().read(true).write(true).open(channel)
      }
  
-+    pub fn channel_path(config_dir: &Path, _create: bool) -> std::io::Result<String> {
-+        Ok(format!(
-+            r"\\.\pipe\PanTerm.Control.{:016x}",
-+            crate::panterm_tray::config_hash(config_dir)
-+        ))
++    pub fn channel_path(config_dir: &Path, _create: bool) -> std::io::Result<PathBuf> {
++        Ok(PathBuf::from(pipe_name(config_dir)))
 +    }
 +
      pub fn listen(
          config_dir: &Path,
          dispatch: impl Fn(Vec<String>) -> Vec<String> + Clone + Send + 'static,
-     ) -> std::io::Result<String> {
+-    ) -> std::io::Result<String> {
 -        let channel = format!(
 -            r"\\.\pipe\PanTerm.Control.{:016x}",
 -            crate::panterm_tray::config_hash(config_dir)
 -        );
-+        let channel = channel_path(config_dir, true)?;
++    ) -> std::io::Result<PathBuf> {
++        let channel = pipe_name(config_dir);
          let name = win32_string(&channel);
          let mut security = UserOnly::new().ok_or_else(std::io::Error::last_os_error)?;
          // The first instance fails while another process owns the name.
-@@ -1243,6 +1338,7 @@ mod tests {
+@@ -596,7 +722,7 @@ mod imp {
+                     None => break,
+                 }
+             })?;
+-        Ok(channel)
++        Ok(PathBuf::from(channel))
+     }
+ }
+ 
+@@ -1243,6 +1369,7 @@ mod tests {
          conn.write_all(&u32::MAX.to_le_bytes()).unwrap();
          let reply = decode(&read_frame(&mut conn).unwrap()).unwrap();
          assert_eq!(reply, ["error", "frame too large"]);
@@ -710,3 +818,6 @@ index 04436de..7ffe3de 100644
      );
  
      let copy_title = ns_string!("Copy");
+-- 
+2.43.0
+

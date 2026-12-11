@@ -15,9 +15,9 @@
 
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { createConnection } from "node:net";
-import { join, win32 } from "node:path";
+import { join } from "node:path";
 import { readBoundedFileSync } from "../../core/bounded-file.js";
 import { terminalHost } from "../../core/terminal-host.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
@@ -56,8 +56,6 @@ const RECORD_FIELDS = 9;
 const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
 // The channel belongs to the PanTerm process, so a missing one means that PanTerm has exited.
 const CHANNEL_GONE = "the PanCode window is no longer running";
-const OUTDATED =
-	"the running PanCode window is older than this build; restart the PanCode window to load the installed one";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 const NUL_BYTE = Buffer.from([0]);
 
@@ -71,7 +69,7 @@ export interface PantermControlOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly timeoutMs?: number;
 	readonly platform?: NodeJS.Platform;
-	/** Override for the `panterm.exe` that relays from WSL. */
+	/** Explicit override naming the `panterm.exe` relay binary; the only bypass of exact-version resolution. */
 	readonly binaryPath?: string;
 }
 
@@ -132,13 +130,12 @@ export function decodeControlFields(payload: Uint8Array): string[] | null {
 	}
 }
 
-/** Reply fields as a result: `ok` and its values, or PanTerm's `error` message (`outdated` for an unknown verb). */
+/** Reply fields as a result: `ok` and its values, or PanTerm's `error` message. */
 export function parseControlReply(fields: ReadonlyArray<string> | null): PantermControlResult<{ value: string[] }> {
 	const [status, ...rest] = fields ?? [];
 	if (status === "ok") return { ok: true, value: rest };
 	if (status !== "error") return failure("failed", "malformed window control reply");
-	const message = rest[0]?.trim() || "window control error";
-	return message.startsWith("unknown request") ? failure("outdated", OUTDATED) : failure("refused", message);
+	return failure("refused", rest[0]?.trim() || "window control error");
 }
 
 /** Feed stream chunks; calls `onFrame` with each complete frame's fields, `onError` once on a bad frame. */
@@ -224,14 +221,7 @@ function openSocketRequest(channel: string, frame: Buffer, sink: ReplySink, pass
 	};
 }
 
-function windowsPathToWslMount(windowsPath: string, mountRoot = "/mnt"): string | null {
-	const match = /^([A-Za-z]):[\\/](.+)$/u.exec(windowsPath.trim());
-	if (!match?.[1] || !match[2]) return null;
-	const root = mountRoot.replace(/\/+$/u, "");
-	return `${root}/${match[1].toLowerCase()}/${match[2].replaceAll("\\", "/")}`;
-}
-
-let cachedWslWindowsPanterm: string | null | undefined;
+let cachedWslLocalAppData: string | null | undefined;
 
 function wslInteropEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 	const interop = env.WSL_INTEROP?.trim() || process.env.WSL_INTEROP?.trim();
@@ -252,26 +242,6 @@ async function probeWslLocalAppData(env: NodeJS.ProcessEnv): Promise<string | nu
 	return value.length > 0 && !value.includes("%LOCALAPPDATA%") ? value : null;
 }
 
-function scanWslMountedPanterm(env: NodeJS.ProcessEnv): string | null {
-	const usersRoot = "/mnt/c/Users";
-	let entries: string[];
-	try {
-		entries = readdirSync(usersRoot);
-	} catch {
-		return null;
-	}
-	const linuxUser = env.USER?.trim().toLowerCase();
-	const candidates: string[] = [];
-	for (const userDir of entries) {
-		const candidate = `${usersRoot}/${userDir}/AppData/Local/PanCode/PanTerm/panterm.exe`;
-		const stat = statOrNull(candidate);
-		if (!stat?.isFile() || stat.size <= 0) continue;
-		if (linuxUser && userDir.toLowerCase() === linuxUser) return candidate;
-		candidates.push(candidate);
-	}
-	return candidates.length === 1 ? (candidates[0] ?? null) : null;
-}
-
 const MAX_WINDOWS_MANIFEST_BYTES = 1_048_576;
 
 interface WslManifestResolution {
@@ -279,12 +249,15 @@ interface WslManifestResolution {
 	readonly binary: string | null;
 }
 
-function existingNonEmptyFile(filePath: string): string | null {
-	const stat = statOrNull(filePath);
-	return stat?.isFile() && stat.size > 0 ? filePath : null;
+function wslContractPanterm(env: NodeJS.ProcessEnv, localAppData?: string, mountRoot = "/mnt"): string | null {
+	const location = resolveWindowsPantermLocation(env, localAppData, mountRoot);
+	const match = location === null ? null : /^([A-Za-z]):[\\/](.+)$/u.exec(location.path);
+	return match?.[1] && match[2]
+		? `${mountRoot.replace(/\/+$/u, "")}/${match[1].toLowerCase()}/${match[2].replaceAll("\\", "/")}`
+		: null;
 }
 
-/** The panterm.exe the state dir's Windows launcher manifest names, read without probing Windows. */
+/** The shipped-version panterm.exe in the LocalAppData recorded by `windows.json`, read without probing Windows. */
 export function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestResolution {
 	const manifestPath = join(resolvePancodeDirs().state, "gui", "background", "windows.json");
 	let raw: string;
@@ -302,7 +275,6 @@ export function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestRe
 	let parsed: {
 		owner?: unknown;
 		mode?: unknown;
-		target?: unknown;
 		appDirectory?: unknown;
 		appLocalDirectory?: unknown;
 		folders?: unknown;
@@ -320,22 +292,13 @@ export function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestRe
 		return { present: true, binary: null };
 	}
 	const mountRoot = deriveWslMountRoot(parsed.appDirectory, parsed.appLocalDirectory);
-	if (typeof parsed.target === "string" && win32.basename(parsed.target).toLowerCase() === "panterm.exe") {
-		const targetPath = windowsPathToWslMount(parsed.target, mountRoot);
-		const found = targetPath === null ? null : existingNonEmptyFile(targetPath);
-		if (found !== null) return { present: true, binary: found };
-	}
 	const localAppData =
 		Array.isArray(parsed.folders) && typeof parsed.folders[2] === "string" ? parsed.folders[2] : undefined;
-	if (localAppData !== undefined && localAppData.trim().length > 0) {
-		const fromManifest = resolveWindowsPantermLocation(env, localAppData, mountRoot);
-		if (fromManifest !== null) {
-			const wslPath = windowsPathToWslMount(fromManifest.path, mountRoot);
-			const found = wslPath === null ? null : existingNonEmptyFile(wslPath);
-			if (found !== null) return { present: true, binary: found };
-		}
-	}
-	return { present: true, binary: null };
+	const binary =
+		localAppData !== undefined && localAppData.trim().length > 0
+			? wslContractPanterm(env, localAppData, mountRoot)
+			: null;
+	return { present: true, binary };
 }
 
 async function resolveNamedPipeClientBinary(
@@ -343,40 +306,20 @@ async function resolveNamedPipeClientBinary(
 	platform: NodeJS.Platform,
 	explicitBinary: string | undefined,
 ): Promise<string | null> {
+	// Explicit caller/operator override naming a window binary; the only bypass of exact-version resolution.
 	if (explicitBinary && explicitBinary.trim().length > 0) return explicitBinary.trim();
 	if (platform === "win32") return findPanterm({ platform: "win32", env });
 	const manifest = resolveWslManifestPanterm(env);
 	if (manifest.binary !== null) return manifest.binary;
-	const winLocation = resolveWindowsPantermLocation(env);
-	if (winLocation !== null) {
-		const wslPath = windowsPathToWslMount(winLocation.path);
-		const found = wslPath === null ? null : existingNonEmptyFile(wslPath);
-		if (found !== null) return found;
-	}
-	const onPath = findExecutableOnPath("panterm.exe", { platform: "linux", env });
-	if (onPath !== null) return onPath;
-	// Keep cmd.exe %LOCALAPPDATA% probe + /mnt/c/Users/* scan only as a fallback when windows.json is absent
-	// (--no-gui and manual installs omit windows.json).
+	const fromEnv = wslContractPanterm(env);
+	if (fromEnv !== null) return fromEnv;
+	// Keep cmd.exe %LOCALAPPDATA% probe only when windows.json is absent (--no-gui and manual installs omit it).
 	if (manifest.present) return null;
-	if (cachedWslWindowsPanterm !== undefined) {
-		if (cachedWslWindowsPanterm !== null && statOrNull(cachedWslWindowsPanterm)?.isFile()) {
-			return cachedWslWindowsPanterm;
-		}
-		cachedWslWindowsPanterm = undefined;
+	if (cachedWslLocalAppData === undefined) {
+		cachedWslLocalAppData = await probeWslLocalAppData(env);
 	}
-	const localAppData = await probeWslLocalAppData(env);
-	if (localAppData !== null) {
-		const probed = resolveWindowsPantermLocation(env, localAppData);
-		const wslPath = probed !== null ? windowsPathToWslMount(probed.path) : null;
-		if (wslPath !== null && statOrNull(wslPath)?.isFile()) {
-			cachedWslWindowsPanterm = wslPath;
-			return wslPath;
-		}
-	}
-	const scanned = scanWslMountedPanterm(env);
-	cachedWslWindowsPanterm = scanned;
-	// Never fall back to a Linux ELF panterm binary for a Windows named pipe.
-	return scanned;
+	// Never fall back to PATH, profile scans, or a Linux ELF panterm binary for a Windows named pipe.
+	return cachedWslLocalAppData !== null ? wslContractPanterm(env, cachedWslLocalAppData) : null;
 }
 
 // EACCES from WSL is a panterm.exe left 0644 on a drvfs `metadata` mount, which doctor --fix and the installer
@@ -495,10 +438,7 @@ async function relayFor(
 	child.on("error", (error) => die(spawnFailure(error, binary, platform)));
 	child.on("close", (code) => {
 		const text = relay.stderr.trim();
-		const why = /unexpected argument ['"]--control-relay['"]/u.test(text)
-			? failure("outdated", OUTDATED)
-			: failure("failed", text || `panterm.exe --control-relay exited with code ${code}`);
-		die(why);
+		die(failure("failed", text || `panterm.exe --control-relay exited with code ${code}`));
 	});
 	holdWhileAwaiting(relay);
 	return { ok: true, key, relay };
@@ -651,15 +591,6 @@ function parseSurfaces(values: ReadonlyArray<string>): PantermSurface[] | null {
 	return surfaces;
 }
 
-/** 0010's `list`: id, selected and title per tab. */
-function isControlV1List(values: ReadonlyArray<string>): boolean {
-	if (values.length === 0 || values.length % 3 !== 0) return false;
-	for (let at = 0; at < values.length; at += 3) {
-		if (!/^\d+$/u.test(values[at] ?? "") || (values[at + 1] !== "0" && values[at + 1] !== "1")) return false;
-	}
-	return true;
-}
-
 function parseEvent(fields: ReadonlyArray<string>): PantermEvent | null {
 	const [type, ...rest] = fields;
 	if (type === "opened") {
@@ -685,10 +616,7 @@ export async function listPantermSurfaces(
 	const reply = await sendPantermControl(["list"], options);
 	if (!reply.ok) return reply;
 	const surfaces = parseSurfaces(reply.value);
-	if (surfaces !== null) return { ok: true, surfaces };
-	return isControlV1List(reply.value)
-		? failure("outdated", OUTDATED)
-		: failure("failed", "malformed window control reply");
+	return surfaces !== null ? { ok: true, surfaces } : failure("failed", "malformed window control reply");
 }
 
 /** Every open PanTerm tab in tab order across windows, or why the channel could not list them. */

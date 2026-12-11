@@ -52,7 +52,7 @@ export async function canonicalizePrefix(path: string): Promise<string> {
 
 /**
  * Stable POSIX `/bin/sh` launcher for the Linux desktop entry: resolves this build's embedded terminal at launch
- * time (`PANCODE_PROGRAMS_DIR`, `PATH`, `<data>/tools/panterm/<version>/panterm`), so prunes or removal never
+ * time (`PANCODE_PROGRAMS_DIR`, `<data>/tools/panterm/<version>/panterm`, never `PATH`), so prunes or removal never
  * break the entry, and falls back to the user's default terminal emulator running PanCode when the embedded terminal
  * is absent, unsupported, or removed (I-6 d/e) without reinstalling.
  */
@@ -158,12 +158,6 @@ export function linuxPantermLauncherScript(
 		'pt=""',
 		`if [ -n "\${PANCODE_PROGRAMS_DIR:-}" ]; then`,
 		'  pt=$(find_in_root "$PANCODE_PROGRAMS_DIR" || true)',
-		"fi",
-		'if [ -z "$pt" ]; then',
-		"  cand=$(command -v panterm 2>/dev/null || true)",
-		'  if [ -n "$cand" ] && [ -f "$cand" ] && [ -x "$cand" ]; then',
-		'    pt="$cand"',
-		"  fi",
 		"fi",
 		`if [ -z "$pt" ] && [ -n "\${PANCODE_DATA_DIR:-}" ]; then`,
 		'  pt=$(find_in_root "$PANCODE_DATA_DIR/tools" || true)',

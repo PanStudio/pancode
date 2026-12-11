@@ -27,7 +27,7 @@ import {
 import { stringifyTomlDocument } from "../../core/toml.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { OPERATOR_PROGRAMS_ENV, programsRoot, statOrNull } from "../programs/paths.js";
-import { findExecutableOnPath, resolveProgramBinary } from "../programs/resolve.js";
+import { resolveProgramBinary } from "../programs/resolve.js";
 
 /** The program PanTerm starts in each window or tab, and its arguments. */
 export interface PantermShell {
@@ -389,9 +389,25 @@ function findInProgramsDir(rootDir: string | undefined, platform: NodeJS.Platfor
 	return isExecutableCandidate(candidate, platform) ? candidate : null;
 }
 
+function hasMatchingPantermReceipt(dir: string): boolean {
+	try {
+		const receiptPath = join(dir, "pancode-install.json");
+		const info = lstatSync(receiptPath);
+		if (!info.isFile() || info.isSymbolicLink() || info.size > 65_536) return false;
+		const parsed = JSON.parse(readFileSync(receiptPath, "utf8")) as {
+			owner?: unknown;
+			id?: unknown;
+			version?: unknown;
+		};
+		return parsed.owner === "pancode" && parsed.id === "panterm" && parsed.version === readPantermVersion();
+	} catch {
+		return false;
+	}
+}
+
 interface PantermLocation {
 	path: string;
-	source: "programs-dir" | "vendored" | "contract" | "path";
+	source: "programs-dir" | "vendored" | "contract";
 }
 
 function parseWindowsDrivePath(value: string): { drive: string; rest: string } | null {
@@ -402,18 +418,16 @@ function parseWindowsDrivePath(value: string): { drive: string; rest: string } |
 }
 
 /**
- * Resolve PanTerm together with where it was found; null when none is installed.
+ * Resolve this build's exact shipped PanTerm version together with where it was found; null when absent.
+ * Never falls back to PATH.
  *
  * Precedence on Windows:
- * 1. Explicit programs-dir override (`PANCODE_PROGRAMS_DIR`),
- * 2. Vendored copy under `<data>/tools/panterm/<version>/panterm.exe` (or `resolveProgramBinary("panterm").vendoredPath`),
- * 3. Install-location contract (`%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe`),
- * 4. PATH fallback.
+ * 1. Explicit programs-dir override (`PANCODE_PROGRAMS_DIR/panterm/<version>/panterm.exe`),
+ * 2. Vendored copy under `<data>/tools/panterm/<version>/panterm.exe`,
+ * 3. Install-location contract (`%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe`) with a matching `pancode-install.json`.
  *
- * On Linux, checks an explicit `PANCODE_PROGRAMS_DIR` override first, then the programs ladder
- * (`resolveProgramBinary("panterm")`) and `<data>/tools/panterm/<version>/panterm`.
- * On macOS, checks only `PANCODE_PROGRAMS_DIR/panterm/<version>/bundle.noindex/PanTerm.app/Contents/MacOS/panterm`
- * and `<data>/tools/panterm/<version>/bundle.noindex/PanTerm.app/Contents/MacOS/panterm` with a receipt, never PATH.
+ * On Linux, checks `PANCODE_PROGRAMS_DIR` and `<data>/tools/panterm/<version>/panterm`.
+ * On macOS, checks `PANCODE_PROGRAMS_DIR` and `<data>/tools/panterm/<version>/bundle.noindex/PanTerm.app/...` with a receipt.
  */
 export function resolvePantermLocation(options?: {
 	platform?: NodeJS.Platform;
@@ -447,30 +461,23 @@ export function resolvePantermLocation(options?: {
 				: platform === "linux" && env.HOME?.trim()
 					? join(env.HOME.trim(), ".local", "share", "pancode", "tools")
 					: undefined;
-	if (platform === "win32") {
-		const ladder = useProcessLadder ? resolveProgramBinary("panterm") : null;
-		if (ladder?.vendoredPath) return { path: ladder.vendoredPath, source: "vendored" };
-		const fromDataTools = findInProgramsDir(dataToolsDir, "win32");
-		if (fromDataTools !== null) return { path: fromDataTools, source: "vendored" };
-		const local = (options?.localAppData ?? env.LOCALAPPDATA)?.trim();
-		if (local) {
-			const contract = join(local, "PanCode", "PanTerm", "panterm.exe");
-			if (isExecutableCandidate(contract, "win32")) return { path: contract, source: "contract" };
-		}
-		if (ladder?.binaryPath) return { path: ladder.binaryPath, source: "path" };
-		const onPath = findExecutableOnPath("panterm", { platform: "win32", env });
-		return onPath === null ? null : { path: onPath, source: "path" };
-	}
 	if (useProcessLadder) {
 		const ladder = resolveProgramBinary("panterm");
-		if (ladder.binaryPath !== null) {
-			return { path: ladder.binaryPath, source: ladder.source === "vendored" ? "vendored" : "path" };
+		if (ladder.vendoredPath !== null) return { path: ladder.vendoredPath, source: "vendored" };
+	}
+	const fromDataTools = findInProgramsDir(dataToolsDir, platform);
+	if (fromDataTools !== null) return { path: fromDataTools, source: "vendored" };
+	if (platform === "win32") {
+		const local = (options?.localAppData ?? env.LOCALAPPDATA)?.trim();
+		if (local) {
+			const contractDir = join(local, "PanCode", "PanTerm");
+			const contract = join(contractDir, "panterm.exe");
+			if (isExecutableCandidate(contract, "win32") && hasMatchingPantermReceipt(contractDir)) {
+				return { path: contract, source: "contract" };
+			}
 		}
 	}
-	const onPath = findExecutableOnPath("panterm", { platform, env });
-	if (onPath !== null) return { path: onPath, source: "path" };
-	const fromDataTools = findInProgramsDir(dataToolsDir, platform);
-	return fromDataTools === null ? null : { path: fromDataTools, source: "vendored" };
+	return null;
 }
 
 /** The PanTerm executable PanCode's desktop entry starts; null when none is installed. */
@@ -483,8 +490,8 @@ export function findPanterm(options?: {
 }
 
 /**
- * Under WSL, resolve Windows PanTerm together with where it was found (`contract` at
- * `%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe` via WSL's drive mount before Windows `PATH`).
+ * Under WSL, resolve Windows PanTerm at `%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe` via WSL's drive mount,
+ * accepting it only when its `pancode-install.json` receipt names this build's shipped window version. Never checks PATH.
  */
 export function resolveWindowsPantermLocation(
 	env: NodeJS.ProcessEnv = process.env,
@@ -493,27 +500,19 @@ export function resolveWindowsPantermLocation(
 ): PantermLocation | null {
 	const root = mountRoot.replace(/\/+$/u, "");
 	const local = (localAppData ?? env.LOCALAPPDATA)?.trim();
-	if (local) {
-		const parsed = parseWindowsDrivePath(local);
-		if (parsed !== null) {
-			const rel =
-				parsed.rest.length > 0 ? `${parsed.rest}\\PanCode\\PanTerm\\panterm.exe` : "PanCode\\PanTerm\\panterm.exe";
-			const wslPath = `${root}/${parsed.drive.toLowerCase()}/${rel.replaceAll("\\", "/")}`;
-			if (isExecutableCandidate(wslPath, "win32")) return { path: `${parsed.drive}:\\${rel}`, source: "contract" };
-		}
-	}
-	const found = findExecutableOnPath("panterm.exe", { platform: "linux", env });
-	if (found === null || !found.startsWith(`${root}/`)) return null;
-	const mounted = /^([a-zA-Z])\/(.+)$/u.exec(found.slice(root.length + 1));
-	return mounted?.[1] && mounted[2]
-		? { path: `${mounted[1].toUpperCase()}:\\${mounted[2].replaceAll("/", "\\")}`, source: "path" }
-		: null;
+	if (!local) return null;
+	const parsed = parseWindowsDrivePath(local);
+	if (parsed === null) return null;
+	const relDir = parsed.rest.length > 0 ? `${parsed.rest}\\PanCode\\PanTerm` : "PanCode\\PanTerm";
+	const wslDir = `${root}/${parsed.drive.toLowerCase()}/${relDir.replaceAll("\\", "/")}`;
+	const wslPath = `${wslDir}/panterm.exe`;
+	if (!isExecutableCandidate(wslPath, "win32") || !hasMatchingPantermReceipt(wslDir)) return null;
+	return { path: `${parsed.drive}:\\${relDir}\\panterm.exe`, source: "contract" };
 }
 
 /**
- * Under WSL, the Windows PanTerm as a Windows path: checks the install-location contract
- * (`%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe`) first via WSL's drive mount, then falls back to `panterm.exe` on the
- * Windows PATH that WSL appends to its own. Null when none is installed or it lies outside a drive WSL mounts.
+ * Under WSL, the Windows PanTerm as a Windows path from `%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe` when its install
+ * receipt matches this build's shipped window version. Null when missing, unreceipted, or mismatched.
  */
 export function findWindowsPanterm(
 	env: NodeJS.ProcessEnv = process.env,

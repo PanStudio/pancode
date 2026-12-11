@@ -114,52 +114,45 @@ export function resolvePython3Command(host?: PathLookupHost): { file: string; pr
 	return null;
 }
 
-/** Installer-vendored PanTerm at this build's exact shipped version, own data root before operator's. */
-function findReleaseVendoredBinary(name: string): { binaryPath: string; version: string } | null {
-	const bare = (process.platform === "win32" ? name.toLowerCase() : name).replace(/\.exe$/u, "");
-	if (bare !== "panterm") return null;
-	const version = readPantermVersion();
-	const file = process.platform === "win32" ? "panterm.exe" : "panterm";
-	for (const root of programRoots()) {
-		const candidate = join(root, "panterm", version, file);
-		const stat = statOrNull(candidate);
-		if (stat?.isFile() && (process.platform === "win32" ? stat.size > 0 : (stat.mode & 0o111) !== 0)) {
-			return { binaryPath: candidate, version };
-		}
-	}
-	return null;
-}
-
 /**
  * Resolve one executable name through the ladder.
  *
- * A name that is not in the registry gets a PATH lookup first; release-vendored
- * programs such as `panterm` then fall back to `<data>/tools/<id>/<version>/`.
+ * `panterm` resolves strictly from `<data>/tools/panterm/<version>/` (never PATH); any other
+ * name outside the registry gets a PATH lookup.
  */
 export function resolveProgramBinary(name: string): ProgramResolution {
 	const entry = findPinnedProgramByBinary(name) ?? findPinnedProgram(name);
 	if (entry === null) {
-		const found = findExecutableOnPath(name);
-		const vendored = findReleaseVendoredBinary(name);
-		if (found !== null) {
-			return {
-				source: "path",
-				binaryPath: found,
-				version: null,
-				entry: null,
-				pathCandidate: { path: found, version: null, satisfiesMinimum: true },
-				vendoredPath: vendored?.binaryPath ?? null,
-			};
-		}
-		if (vendored !== null) {
-			return {
-				source: "vendored",
-				binaryPath: vendored.binaryPath,
-				version: vendored.version,
-				entry: null,
-				pathCandidate: null,
-				vendoredPath: vendored.binaryPath,
-			};
+		const bare = (process.platform === "win32" ? name.toLowerCase() : name).replace(/\.exe$/u, "");
+		if (bare === "panterm") {
+			const version = readPantermVersion();
+			const file = process.platform === "win32" ? "panterm.exe" : "panterm";
+			for (const root of programRoots()) {
+				const candidate = join(root, "panterm", version, file);
+				const stat = statOrNull(candidate);
+				if (stat?.isFile() && (process.platform === "win32" ? stat.size > 0 : (stat.mode & 0o111) !== 0)) {
+					return {
+						source: "vendored",
+						binaryPath: candidate,
+						version,
+						entry: null,
+						pathCandidate: null,
+						vendoredPath: candidate,
+					};
+				}
+			}
+		} else {
+			const found = findExecutableOnPath(name);
+			if (found !== null) {
+				return {
+					source: "path",
+					binaryPath: found,
+					version: null,
+					entry: null,
+					pathCandidate: { path: found, version: null, satisfiesMinimum: true },
+					vendoredPath: null,
+				};
+			}
 		}
 		return {
 			source: "none",

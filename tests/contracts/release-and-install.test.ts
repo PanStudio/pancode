@@ -832,14 +832,14 @@ describe("panterm installer provisioning and resolution", () => {
 		delete process.env.PANCODE_PROGRAMS_DIR;
 		strictEqual(findPanterm(), ownShipped);
 
-		// PATH wins over vendored while keeping vendoredPath populated.
+		// PATH never overrides or substitutes for the shipped vendored binary.
 		const pathBin = join(pathDir, binName);
 		writeFileSync(pathBin, "#!/bin/sh\n");
 		chmodSync(pathBin, 0o755);
-		const fromPath = resolveProgramBinary("panterm");
-		strictEqual(fromPath.source, "path");
-		strictEqual(fromPath.binaryPath, pathBin);
-		strictEqual(fromPath.vendoredPath, ownShipped);
+		const withPath = resolveProgramBinary("panterm");
+		strictEqual(withPath.source, "vendored");
+		strictEqual(withPath.binaryPath, ownShipped);
+		strictEqual(withPath.vendoredPath, ownShipped);
 	});
 
 	if (process.platform === "linux" && process.arch === "x64") {
@@ -1217,13 +1217,14 @@ if (action === "activate") {
 		);
 
 		// Build valid Linux ELF tar.gz, Windows PE zip, and macOS Mach-O tar.gz fixtures.
+		const shipped = readPantermVersion();
 		const linStage = join(scratch, "lin-stage");
 		mkdirSync(join(linStage, "panterm"), { recursive: true });
 		const elfBin = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.from("fake-elf")]);
 		writeFileSync(join(linStage, "panterm", "panterm"), elfBin, { mode: 0o755 });
 		writeFileSync(join(linStage, "panterm", "LICENSE"), "MIT\n");
 		writeFileSync(join(linStage, "panterm", "README.md"), "PanTerm\n");
-		const linName = "panterm-0.5.32-1-linux-x64.tar.gz";
+		const linName = `panterm-${shipped}-linux-x64.tar.gz`;
 		execFileSync("tar", ["-czf", join(linuxWinDir, linName), "-C", linStage, "panterm"]);
 		const linSha = createHash("sha256")
 			.update(readFileSync(join(linuxWinDir, linName)))
@@ -1231,7 +1232,7 @@ if (action === "activate") {
 		writeFileSync(join(linuxWinDir, `${linName}.sha256`), `${linSha}  ${linName}\n`);
 
 		const peBin = Buffer.concat([Buffer.from([0x4d, 0x5a]), Buffer.from("fake-pe-exe")]);
-		const winName = "panterm-0.5.32-1-win-x64.zip";
+		const winName = `panterm-${shipped}-win-x64.zip`;
 		writeFileSync(
 			join(linuxWinDir, winName),
 			buildSyntheticZip([
@@ -1250,7 +1251,7 @@ if (action === "activate") {
 		const machoBin = Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), Buffer.from("fake-macho")]);
 		writeFileSync(join(macStage, "PanTerm.app", "Contents", "Info.plist"), "<plist/>\n");
 		writeFileSync(join(macStage, "PanTerm.app", "Contents", "MacOS", "panterm"), machoBin, { mode: 0o755 });
-		const macArmName = "panterm-0.5.32-1-darwin-arm64.tar.gz";
+		const macArmName = `panterm-${shipped}-darwin-arm64.tar.gz`;
 		execFileSync("tar", ["-czf", join(macDir, macArmName), "-C", macStage, "PanTerm.app"]);
 
 		const dirs = resolvePantermDirs({ cliDirs: [linuxWinDir], env: { PANCODE_PANTERM_DIR: macDir } });
@@ -1260,8 +1261,9 @@ if (action === "activate") {
 			pantermDirs: dirs,
 			bundleTargets: ["linux-x64", "win-x64", "darwin-arm64"],
 			assetsDir,
+			verifyBinary: false,
 		});
-		strictEqual(ingested?.version, "0.5.32-1");
+		strictEqual(ingested?.version, shipped);
 		deepStrictEqual(ingested?.files, [macArmName, linName, winName]);
 		strictEqual(ingested?.assets["linux-x64"].sha256, linSha);
 		strictEqual(ingested?.assets["linux-x64"].binarySha256, createHash("sha256").update(elfBin).digest("hex"));
@@ -1280,6 +1282,7 @@ if (action === "activate") {
 					pantermDirs: [linuxWinDir],
 					bundleTargets: ["linux-x64"],
 					assetsDir,
+					verifyBinary: false,
 				}),
 			/lists 0{64}/u,
 		);
@@ -1301,6 +1304,7 @@ if (action === "activate") {
 					pantermDirs: [linuxWinDir, mismatchDir],
 					bundleTargets: ["linux-x64", "darwin-arm64"],
 					assetsDir,
+					verifyBinary: false,
 				}),
 			/disagree on version/u,
 		);

@@ -238,7 +238,6 @@ test("macOS launcher resolves the shipped bundle.noindex version, exports home e
 	await makeHiddenBundle(toolsPanterm, "0.5.9-1", "0.5.9-1", true, true);
 	await makeHiddenBundle(toolsPanterm, "0.9.0-1", "newer", true, true);
 	await makeHiddenBundle(toolsPanterm, "0.8.0-1", "plain-layout", true, false);
-	assert.equal(findPanterm({ platform: "darwin", env: darwinEnv }), null);
 
 	const expectedBin = await makeHiddenBundle(toolsPanterm, shipped, shipped, true, true);
 	assert.equal(findPanterm({ platform: "darwin", env: darwinEnv }), expectedBin);

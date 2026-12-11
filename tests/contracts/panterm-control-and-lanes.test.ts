@@ -7,6 +7,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { readPantermVersion } from "../../src/core/package-root.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { DispatchStartedPayload } from "../../src/core/telemetry/live-events.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
@@ -110,8 +111,6 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 			kind: "refused",
 			error: "unknown tab",
 		});
-		const unknownVerb = parseControlReply(["error", 'unknown request "open" with 4 fields']);
-		strictEqual(!unknownVerb.ok && unknownVerb.kind, "outdated");
 		strictEqual(parseControlReply(["bogus"]).ok, false);
 	});
 
@@ -193,10 +192,9 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 				const closed = await sendPantermControl(["list"], { env });
 				strictEqual(closed.ok, false);
 
-				// A PanTerm that predates control v2 lists three fields per tab.
 				mode = "v1";
-				const outdated = await listPantermSurfaces({ env });
-				strictEqual(!outdated.ok && outdated.kind, "outdated");
+				const malformed = await listPantermSurfaces({ env });
+				strictEqual(!malformed.ok && malformed.kind, "failed");
 			},
 		);
 	});
@@ -228,8 +226,8 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 			const manifestDir = join(stateDir, "gui", "background");
 			const mountRoot = join(dir, "drives");
 			const binDir = join(dir, "bin");
-			const targetExe = join(mountRoot, "d", "Tools", "PanTerm", "panterm.exe");
-			const contractExe = join(mountRoot, "c", "Users", "alice", "AppData", "Local", "PanCode", "PanTerm", "panterm.exe");
+			const contractDir = join(mountRoot, "c", "Users", "alice", "AppData", "Local", "PanCode", "PanTerm");
+			const contractExe = join(contractDir, "panterm.exe");
 			const appLocalDirectory = join(
 				mountRoot,
 				"c",
@@ -243,15 +241,16 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 			);
 			const cmdMarker = join(dir, "cmd-invoked");
 			mkdirSync(manifestDir, { recursive: true });
-			mkdirSync(join(mountRoot, "d", "Tools", "PanTerm"), { recursive: true });
-			mkdirSync(join(mountRoot, "c", "Users", "alice", "AppData", "Local", "PanCode", "PanTerm"), { recursive: true });
+			mkdirSync(contractDir, { recursive: true });
 			mkdirSync(binDir, { recursive: true });
 
 			// A relay answers request 1 with one frame: its sequence field, then PanTerm's reply.
-			writeFileSync(targetExe, "#!/bin/sh\nprintf '\\021\\000\\000\\0001\\000ok\\000from-target\\000'\n");
-			chmodSync(targetExe, 0o755);
 			writeFileSync(contractExe, "#!/bin/sh\nprintf '\\022\\000\\000\\0001\\000ok\\000from-folders\\000'\n");
 			chmodSync(contractExe, 0o755);
+			writeFileSync(
+				join(contractDir, "pancode-install.json"),
+				JSON.stringify({ schema: 1, owner: "pancode", id: "panterm", version: readPantermVersion() }),
+			);
 			const fakeCmd = join(binDir, "cmd.exe");
 			writeFileSync(fakeCmd, `#!/bin/sh\necho hit > "${cmdMarker}"\nexit 1\n`);
 			chmodSync(fakeCmd, 0o755);
@@ -270,17 +269,7 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 				PATH: binDir,
 			};
 
-			// 1) Direct panterm.exe target under custom mount root resolves first.
-			writeFileSync(
-				join(manifestDir, "windows.json"),
-				JSON.stringify({ ...baseManifest, target: "D:\\Tools\\PanTerm\\panterm.exe" }),
-			);
-			deepStrictEqual(await sendPantermControl(["list"], { env, platform: "linux" }), {
-				ok: true,
-				value: ["from-target"],
-			});
-
-			// 2) Non-panterm launcher target falls back to folders[2] (LOCALAPPDATA) under custom mount root.
+			// 1) Resolves folders[2] (LOCALAPPDATA) under custom mount root when receipt matches shipped version.
 			writeFileSync(
 				join(manifestDir, "windows.json"),
 				JSON.stringify({ ...baseManifest, target: "C:\\Windows\\System32\\conhost.exe" }),
@@ -290,7 +279,7 @@ describe("PanTerm control channel frame protocol over local Unix socket", () => 
 				value: ["from-folders"],
 			});
 
-			// 3) Present manifest with no installed panterm.exe returns failure without probing cmd.exe.
+			// 2) Present manifest with no installed panterm.exe returns failure without probing cmd.exe.
 			rmSync(contractExe);
 			const missing = await sendPantermControl(["list"], { env, platform: "linux" });
 			strictEqual(missing.ok, false);
