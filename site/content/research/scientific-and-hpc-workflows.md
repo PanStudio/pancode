@@ -4,7 +4,7 @@ When would a scientist accept a change? Can staged modernization pass independen
 
 ## What is known so far
 
-`experiment-protocol` pins thresholds, tolerances, environment and verdicts before a study, sweep or comparison. `scientific-modernization` verifies each stage against an external scientific reference. PanHub also lists `scientific-debugging` and `arxiv-literature`.
+A version-1 `.pancode/validation.yaml` contract pins thresholds, tolerances, environment and verdicts before a study, sweep or comparison. PanHub lists `plugin:hpc` for Lmod, Spack, MPI-IO and Darshan analysis, `plugin:science-data` for dataset catalogs, and `skill:arxiv-literature` alongside `plugin:literature` and `plugin:pancite` for scholarly references.
 
 PanCode installs without root on a login node. Agents can call Slurm, PBS, LSF or Flux clients outside the sandbox. At default autonomy the judge reviews those calls and asks if undecided. PanCode does not schedule its own workers through them.
 
@@ -17,13 +17,13 @@ The [recorded temperature example](/tutorials/temperature-calibration.html) show
 ## Use PanCode on it today
 
 ```sh
-pancode hub install skill:experiment-protocol --project --dry-run
-pancode hub install skill:experiment-protocol --project
+pancode hub install plugin:hpc --project --dry-run
+pancode hub install plugin:hpc --project
 pancode store put results run-042.csv --note "baseline, 64 ranks"
 pancode store verify results
 ```
 
-Run `/skill experiment-protocol` to pin tolerances before comparing against reference output. Store verification exits `1` for changed or missing files.
+Commit a version-1 `.pancode/validation.yaml` contract to pin tolerances before comparing against reference output. Store verification exits `1` for changed or missing files.
 
 ## Planned evaluation
 

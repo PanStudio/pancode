@@ -4,34 +4,43 @@
 <main id="content" class="page hub">
   <header class="page-intro split">
     <div class="section-heading">
-      <p class="eyebrow"><span class="brand-pan">Pan</span><span class="brand-code">Hub</span> / Pack catalog</p>
-      <h1>Give your agents<br><em>a new skill.</em></h1>
-      <p class="lede">Add a testing or code-review skill, data-analytics tools, a phone voice line with PanVoice, or a runtime extension. Install for one project or for every project you open.</p>
-      <a class="text-link" href="#catalog">Browse the packs <span aria-hidden="true">↓</span></a>
+      <p class="eyebrow"><span class="brand-pan">Pan</span><span class="brand-code">Hub</span> / Package catalog</p>
+      <h1>Extend PanCode<br><em>for your work.</em></h1>
+      <p class="lede">Browse skills, plugins and extensions by domain: developer tools, planning, science, documents, papers and communications. Install for one project or for every project you open.</p>
+      <a class="text-link" href="#catalog">Browse by domain <span aria-hidden="true">↓</span></a>
     </div>
     <figure class="artifact">
-      <div class="artifact-bar"><span class="artifact-title">Preview / skill:tdd</span><button class="copy" type="button" hidden data-copy-from="#preview-pack" aria-label="Copy the pack preview command">Copy</button></div>
+      <div class="artifact-bar"><span class="artifact-title">Preview / skill:tdd</span><button class="copy" type="button" hidden data-copy-from="#preview-pack" aria-label="Copy the preview install command">Copy</button></div>
       <div class="artifact-body term-body"><p class="t-row"><code id="preview-pack">pancode hub install skill:tdd --project --dry-run</code></p></div>
-      <figcaption>See where the test-driven development skill would go. A dry run installs nothing.</figcaption>
+      <figcaption>See what installs and where it lands. A dry run installs nothing.</figcaption>
     </figure>
   </header>
   <section id="catalog" aria-labelledby="catalog-title">
-  <div class="section-heading"><p class="eyebrow">Bundled index / v<!-- version --></p><h2 id="catalog-title">Choose a pack.</h2><p>Browse <!-- hub-count --> packs below or open <code>/hub</code> in the terminal. Copy a row's command for a user install; add <code>--project</code> to keep it in this repository.</p></div>
-  <!-- hub-filter -->
-  <details class="hub-about"><summary>What does a pack's trust tier mean?</summary>
+  <div class="section-heading"><p class="eyebrow">Bundled index / v<!-- version --></p><h2 id="catalog-title">Browse by domain.</h2><p>Browse <!-- hub-count --> installable packages below or open <code>/hub</code> in PanCode. Copy any row's command for a user install; add <code>--project</code> to keep it in this repository.</p></div>
+  <div class="hub-guide">
+    <div class="hub-guide-col">
+      <p class="eyebrow">What you install</p>
+      <p>A <strong>skill</strong> teaches one reusable procedure. A <strong>plugin</strong> bundles related skills, agent recipes, prompt commands, playbooks or MCP servers under one install. An <strong>extension</strong> adds executable PanCode commands, hooks or UI and asks for capability review before running.</p>
+    </div>
+    <div class="hub-guide-col">
+      <p class="eyebrow">Where it comes from</p>
+      <p><strong>Native</strong> packages are authored by PanStudio. <strong>Curated by PanStudio</strong> packages adapt a named upstream project with credit and licence. <strong>Synthesized by PanStudio</strong> packages combine patterns across models into a PanCode workflow. <strong>Community</strong> packages are authored and published independently.</p>
+    </div>
+  </div>
+  <!-- hub-domains -->
+  <details class="hub-about"><summary>How review tiers, digests and trust work</summary>
     <div class="doc hub-intro">
-      <p>A skill teaches a procedure. A plugin bundles resources such as prompts, agents or MCP servers. An extension runs code in its own process and requires review. Nothing installs automatically.</p>
-      <h2 id="tiers">Tiers</h2>
-      <div class="doc-table" role="region" aria-label="PanHub tiers" tabindex="0"><table><thead><tr><th>Tier</th><th>Requirement</th><th>Installs as</th></tr></thead><tbody>
-      <tr><th scope="row"><code>core</code></th><td>First-party, <code>hub/packs/</code></td><td>Trusted</td></tr>
-      <tr><th scope="row"><code>verified</code></th><td>Reviewed; allowlisted license</td><td>Trusted</td></tr>
+      <p>Authorship badges say who wrote or adapted a package. Review tiers are separate policy gates; nothing installs automatically, and a listing is not an endorsement.</p>
+      <h2 id="tiers">Review tiers</h2>
+      <div class="doc-table" role="region" aria-label="PanHub review tiers" tabindex="0"><table><thead><tr><th>Tier</th><th>Requirement</th><th>Installs as</th></tr></thead><tbody>
+      <tr><th scope="row"><code>core</code></th><td>First-party, bundled in <code>hub/packs/</code></td><td>Trusted</td></tr>
+      <tr><th scope="row"><code>verified</code></th><td>Reviewed; allowlisted license; exact commit pin</td><td>Trusted</td></tr>
       <tr><th scope="row"><code>listed</code></th><td>Valid row, reachable commit, matching digest</td><td>Foreign; skills and prompts need trusted project imports</td></tr>
       </tbody></table></div>
-      <p>Each pack pins its file tree by SHA-256. PanCode verifies remote indexes with its bundled key. If verification fails, bundled and local packs remain available. Core MCP servers are trusted with their pinned files; others need explicit trust.</p>
-      <p>A listing is not an endorsement. <a href="/docs/guide/panhub.html">Read about scopes, updates, revocation and submissions</a>.</p>
+      <p>Every package pins its file tree by SHA-256. Extensions also carry a capability envelope digest, and plugins with MCP servers pin their server declarations. Core MCP servers are trusted with their pinned files; others need explicit trust. <a href="/docs/guide/panhub.html">Read about scopes, updates, revocation and submissions</a>.</p>
     </div>
   </details>
-  <!-- hub-featured --><!-- hub-groups -->
+  <!-- hub-filter --><!-- hub-groups -->
   <p class="hub-source caption"><!-- hub-source --></p>
   </section>
   <section class="hub-partner" aria-labelledby="hub-partner-title">

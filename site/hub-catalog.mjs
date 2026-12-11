@@ -67,7 +67,13 @@ async function validator() {
 	const options = { parentURL: import.meta.url, tsconfig: join(root, "tsconfig.json") };
 	const catalog = await tsImport(join(root, "src", "domains", "plugins", "catalog.ts"), options);
 	const revocations = await tsImport(join(root, "src", "core", "hub-revocations.ts"), options);
-	return { parse, parseHubIndexRows: catalog.parseHubIndexRows, parseHubRevocations: revocations.parseHubRevocations };
+	const words = await tsImport(join(root, "src", "core", "views", "hub-words.ts"), options);
+	return {
+		parse,
+		parseHubIndexRows: catalog.parseHubIndexRows,
+		parseHubRevocations: revocations.parseHubRevocations,
+		words,
+	};
 }
 
 function rowSource(item) {
@@ -80,7 +86,7 @@ function rowSource(item) {
 
 /** The catalog JSON text for one index file; throws a Refusal naming the first problem. */
 export async function deriveCatalog(indexFile = defaultIndex) {
-	const { parse, parseHubIndexRows, parseHubRevocations } = await validator();
+	const { parse, parseHubIndexRows, parseHubRevocations, words } = await validator();
 	const bytes = readFileSync(indexFile);
 	let parsed;
 	try {
@@ -99,29 +105,56 @@ export async function deriveCatalog(indexFile = defaultIndex) {
 	}
 	if (diagnostics.length > 0) throw new Refusal(diagnostics[0]);
 	if (rows.length !== entries.length) throw new Refusal("the row validator dropped a row without naming it");
-	const refs = new Set(entries.map((item) => `${item.kind}:${item.name}`));
-	for (const item of entries)
-		for (const ref of item.requires ?? [])
-			if (!refs.has(ref))
-				throw new Refusal(`${item.kind}:${item.name} requires ${ref}, which hub/index.yaml does not hold`);
 	const revoked = new Set(parseHubRevocations(parsed.revoked).map((item) => item.sha256));
-	const kept = entries
-		.filter((item) => !revoked.has(item.sha256))
-		.map((item) => ({
-			kind: item.kind,
-			name: item.name,
-			publisher: item.publisher,
-			version: item.version,
-			description: String(item.description).replace(/\s+/g, " ").trim(),
-			category: item.category ?? null,
-			tier: item.tier,
-			licence: item.license ?? null,
-			source: rowSource(item),
-			...(item.requires?.length ? { requires: item.requires } : {}),
-			sha256: item.sha256,
-			install: `pancode hub install ${item.kind}:${item.name}`,
-		}))
-		.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+	const active = rows.map((row, index) => ({ row, raw: entries[index] })).filter(({ row }) => !revoked.has(row.sha256));
+	const activeByRef = new Map(active.map(({ row }) => [`${row.kind}:${row.name}`, row]));
+	// Extension rows declare the plugin they serve; project the pairing in both directions.
+	const pairedByRef = new Map();
+	for (const { row } of active) {
+		if (row.kind !== "extension" || !row.plugin) continue;
+		const targetRef = `plugin:${row.plugin}`;
+		const extRef = `extension:${row.name}`;
+		const plugin = activeByRef.get(targetRef);
+		if (!plugin || plugin.publisher !== row.publisher)
+			throw new Refusal(`${extRef} names plugin ${row.plugin}, which is absent or has another publisher`);
+		pairedByRef.set(targetRef, extRef);
+		pairedByRef.set(extRef, targetRef);
+	}
+	const domainRank = new Map(words.HUB_DOMAINS.map((domain, index) => [domain, index]));
+	const kindRank = { plugin: 0, extension: 1, skill: 2 };
+	const kept = active
+		.map(({ row, raw }) => {
+			const ref = `${row.kind}:${row.name}`;
+			const paired = pairedByRef.get(ref);
+			const provides = row.provides?.length ? row.provides.map(({ kind, name }) => ({ kind, name })) : undefined;
+			return {
+				ref,
+				kind: row.kind,
+				name: row.name,
+				publisher: row.publisher,
+				version: row.version,
+				description: String(row.description).replace(/\s+/g, " ").trim(),
+				domain: row.category,
+				lineage: row.lineage,
+				tier: row.tier,
+				licence: row.license ?? null,
+				source: rowSource(raw),
+				...(paired ? { paired } : {}),
+				...(row.requires?.length ? { requires: row.requires } : {}),
+				...(provides ? { provides } : {}),
+				...(row.verbs?.length ? { verbs: row.verbs } : {}),
+				...(row.envelopeDigest ? { envelopeDigest: row.envelopeDigest } : {}),
+				...(row.mcpDigest ? { mcpDigest: row.mcpDigest } : {}),
+				sha256: row.sha256,
+				install: `pancode hub install ${ref}`,
+			};
+		})
+		.sort(
+			(a, b) =>
+				domainRank.get(a.domain) - domainRank.get(b.domain) ||
+				a.name.localeCompare(b.name) ||
+				(kindRank[a.kind] ?? 9) - (kindRank[b.kind] ?? 9),
+		);
 	const catalog = {
 		source: {
 			path: "hub/index.yaml",
@@ -129,6 +162,9 @@ export async function deriveCatalog(indexFile = defaultIndex) {
 			rows: entries.length,
 			revoked: entries.length - kept.length,
 		},
+		domains: words.HUB_DOMAINS.map((id) => ({ id, label: words.HUB_DOMAIN_LABELS[id] })),
+		lineages: words.HUB_LINEAGE_KINDS.map((id) => ({ id, label: words.HUB_LINEAGE_LABELS[id] })),
+		kinds: [...words.HUB_ENTRY_KINDS],
 		rows: kept,
 	};
 	return `${JSON.stringify(catalog, null, "\t")}\n`;

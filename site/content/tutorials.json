@@ -345,14 +345,14 @@
   {
     "slug": "pre-register-a-benchmark",
     "title": "Pre-register a benchmark before measuring",
-    "description": "Set the tolerances and verdict rules before you run a benchmark. Use the experiment-protocol skill to turn them into a versioned contract.",
+    "description": "Set tolerances, environment pins and verdict rules in .pancode/validation.yaml before measuring, then optimize under those gates.",
     "category": "Everyday software engineering",
     "time": "5 min",
     "source": "pre-register-a-benchmark.md",
     "author": "Anthony Kougkas",
     "cover": "tui-experiment-contract",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.9",
     "interfaces": [
       "Terminal"
     ],

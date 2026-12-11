@@ -1,7 +1,7 @@
-Before the first measurement, write down what would count as a win, a loss or no difference. The `experiment-protocol` skill turns your thresholds and tolerances into a contract you can commit.
+Before the first measurement, write down what would count as a win, a loss or no difference. A version-1 `.pancode/validation.yaml` contract turns your thresholds and tolerances into a file you can commit.
 
 ::: note Version scope
-This guide describes skill version 0.3.3. To find out why one output is wrong, use `scientific-debugging` instead, since that is a diagnosis and not an experiment.
+This guide describes the version-1 `.pancode/validation.yaml` contract and `extension:research`. The contract states requirements and executes nothing; matching checks in `.pancode/verifiers.yaml` run them.
 :::
 
 ::: needs
@@ -10,19 +10,21 @@ This guide describes skill version 0.3.3. To find out why one output is wrong, u
 - An environment you can pin: compiler, flags, package versions, and node class.
 :::
 
-## Install the skill
+## Install the research extension
+
+If you plan to run automated optimization iterations under the contract, preview and install `extension:research`:
 
 ```sh
-pancode hub install skill:experiment-protocol --project --dry-run
-pancode hub install skill:experiment-protocol --project
+pancode hub install extension:research --project --dry-run
+pancode hub install extension:research --project
 ```
 
-Read the dry run first. It shows the destination and the pin.
+Read the dry run first. It shows the destination, tree digest and capability envelope before writing anything.
 
-## Ask for a pre-registration
+## Draft a pre-registration contract
 
 ::: prompt Example
-/skill experiment-protocol Compare the new solver against the current one on data/mesh-256.h5 for step time and accuracy. Stop after you write the contract so I can review it.
+Write a version-1 .pancode/validation.yaml contract to compare the new solver against the current one on data/mesh-256.h5 for step time and accuracy. Pin tolerances, environment details and input checksums, then stop so I can review it.
 :::
 
 The contract goes in `.pancode/validation.yaml`, or `VALIDATION.md` at the repository root. A YAML contract that parses raises the repository's rigor to high, so a claim that the work is done must carry validation evidence or state a limitation. `VALIDATION.md` is read as advice and does not raise rigor.
@@ -38,11 +40,11 @@ This is the step that matters, and it is yours. Check that the contract has each
 - **Input identity**: paths with checksums.
 - **Verdict conditions**: what makes the result confirmed, refuted, or inconclusive.
 
-Commit it before measuring anything, so the history shows it came first. In a headless run nobody can answer questions, so the skill records unstated details as explicit assumptions. Read those assumptions closely.
+Commit it before measuring anything, so the history shows it came first. In a headless run nobody can answer questions, so ask Panos to record unstated details as explicit assumptions. Read those assumptions closely.
 
 ## Run it
 
-The skill captures a baseline under the pinned environment, then changes one independent variable per run, and records job ids and node lists where a scheduler is involved. It compares results against the registered thresholds only.
+Capture a baseline under the pinned environment, then change one independent variable per run, and record job ids and node lists where a scheduler is involved. Compare results against the registered thresholds only.
 
 ::: result What you should see
 A verdict of confirmed, refuted, or inconclusive against the numbers you committed, with any deviation logged next to the result. Rejected approaches go in a dead-ends ledger. A refuted result plus a ledger entry is a successful experiment.
@@ -65,10 +67,10 @@ It first measures the base against itself and stops if that alone looks like a c
 A candidate is kept only when the median improves by at least 5% (the default) with a 95% interval that excludes zero, and when every `--gate` check passes. A candidate that edits the check file or any file a check names is discarded unmeasured, so the thresholds you committed stay the ones that judge it.
 
 ::: limits
-- Watch for a threshold or tolerance edited after results appeared. The skill treats that as a red flag, and `git log` on the contract shows it.
+- Watch for a threshold or tolerance edited after results appeared; `git log` on `.pancode/validation.yaml` shows when thresholds changed.
 - A single run on a shared machine does not establish a claim. Size repetitions to the noise.
 - Findings outside the registered outcome are exploratory and need their own pre-registration.
-- The skill checks process. Whether the tolerance is scientifically right is a judgment for someone who knows the field.
+- The contract checks process. Whether the tolerance is scientifically right is a judgment for someone who knows the field.
 :::
 
 ::: next
