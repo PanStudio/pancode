@@ -24,7 +24,7 @@ With nothing typed, the arrow keys open the panels around the composer:
 | --- | --- |
 | Down | Agents: the session's workers, grouped by Needs input, Running and Completed |
 | Right | Tasks: the task board |
-| Left | The side rail, in fullscreen mode inside PanTerm |
+| Left | Focus the side rail (expanding it if collapsed), in fullscreen mode inside PanTerm |
 | Up | Your earlier messages |
 :::
 
@@ -41,8 +41,16 @@ Ask Panos for work that dispatches a worker, then press Down on the empty compos
 
 ### Steer or cancel it
 
-The panel's footer shows the actions the selected run offers. `m` closes the panel and puts the run's `@<runId>` steering prefix in the composer, and `x` pressed twice cancels a live worker. Left goes back to the list.
+The panel's footer shows the actions the selected run offers. Press `Space` to open a steer field right under the run and reply without leaving the panel, `m` to prefill `@<runId>` in the composer, `r` to mark listed failures as read, and `x` twice to cancel a live worker. Left goes back to the list.
 :::
+
+## Use the PanTerm side rail, context board and agent panes
+
+A PanTerm launcher window boots straight into Panos at home, and its `HOME | THREADS | FOLDERS` side rail starts expanded (on `HOME` at home and `THREADS` in a project). Toggle it with `Alt+H` (`Ctrl+G` then `h`) or click its edge, and focus it with `Left` on an empty composer or **Focus left rail** in `Ctrl+G`.
+
+Switch views with `Tab`, `Shift+Tab`, `h`, `t`, `f` or header clicks. All three views support mouse click, hover, wheel scrolling and right-click menus (`Open in new tab`, `Open here`, `Copy path` in `HOME`), plus `1` to `9` quick-open in `HOME`. Opening a project or session opens a new PanTerm tab and focuses an already-open session tab instead of duplicating it.
+
+Press `Alt+K` or run `/context board` to open the live context board beside the transcript, showing cached versus prefilled tokens and cache breakpoints as calls land. Inside PanTerm, Panos can also open, focus, resize and close agent tabs and split panes through its `terminal` tool, and coordinate child sessions with one-hop agent mail. Run `/tour` for the guided tour (six steps in PanTerm, four outside).
 
 ## Look at a file without leaving the draft
 
@@ -69,11 +77,11 @@ Tab moves between views, and Enter opens a row one level down, such as one datas
 ::: limits
 - The side rail needs fullscreen mode inside PanTerm. Elsewhere Left on an empty composer does nothing.
 - Board images use Kitty graphics where the terminal supports them and half-block cells elsewhere. SVG figures and 16-colour terminals get a text caption.
-- To run several sessions, open several terminal tabs or windows, one PanCode in each.
+- In PanTerm, open projects and sessions in new tabs from the `HOME` rail or click `+` in the tab bar; in other terminals, open several tabs or windows, one PanCode in each.
 :::
 
 ::: next
-- [Terminal, files and the Board panel guide](/docs/guide/panes-and-files.html)
+- [PanTerm, panels, files and the Board](/docs/guide/panes-and-files.html)
 - [Data analytics with PanCode](/docs/guide/analytics.html)
 - [Coordinate the coding agents you already use](/tutorials/coordinate-your-coding-agents.html)
 :::

@@ -78,7 +78,9 @@ Contained work runs without a card, and `/rewind` lists a snapshot from before t
 
 ## What still reaches you
 
-Some decisions never go to the judge: `ask_user` questions, PanCode's own settings, a plan-scale dispatch, and a model edit of project settings. An approval card nobody answers within `safety.unattendedAfterMs` (5 minutes by default) is denied, never approved, and the turn continues. A question nobody answers takes its recommended option, and `/decisions` shows what was chosen for you.
+Some decisions never go to the judge: `ask_user` questions, PanCode's own settings, a plan-scale dispatch, and a model edit of project settings. On an approval card, `Alt+C` copies the command with secrets redacted, and session-lasting approvals open a review confirmation before allowing.
+
+An approval card nobody answers within `safety.unattendedAfterMs` (5 minutes by default) is denied, never approved, and the turn continues. An unanswered question closes with no answer and no option picked, and `/decisions` shows what happened.
 
 ## When to use yolo
 
@@ -90,7 +92,7 @@ pancode --autonomy yolo
 
 The first interactive activation shows a one-time acceptance card, and yolo is refused as root outside a detected container. A short floor still blocks deleting your home directory or a system tree, `mkfs`, writes to a block device, fork bombs, and reads of PanCode's credential store. Your project's approved rules and the run's ceilings also hold. Snapshots stay on.
 
-After 600 tool calls since you last spoke, set by `safety.limits.autonomousToolCalls`, the session pauses until you continue.
+After 600 tool calls since you last spoke, set by `safety.limits.autonomousToolCalls`, the session pauses after any in-flight batch completes until you continue. It is a soft cap and does not count `finish`.
 
 Unconfined yolo is the skip-permissions mode for a container or another disposable environment: nothing asks, and commands run unsandboxed with your credentials. It takes effect only with `safety.yoloConfinement: unconfined` in your user settings and its own one-time acceptance. The footer shows which one is active.
 

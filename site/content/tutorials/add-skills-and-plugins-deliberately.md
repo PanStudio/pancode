@@ -67,9 +67,9 @@ Project packages take precedence over matching user packages, and a disabled pro
 
 Scope helps reproducibility: another person can see which procedures belong to the project. It is not a filesystem sandbox, and the project's normal execution and tool controls still apply.
 
-## Use plugins for related resources
+## Use plugins and workflow skills
 
-A PanHub plugin groups related skills, prompts, agents, playbooks, and supporting files. The catalog ships with PanCode, but its content is not installed automatically.
+A PanHub plugin groups related skills, prompts, agents, playbooks, and supporting files, such as `plugin:hpc` or `plugin:data-analytics`. Workflow skills include `skill:tdd`, `skill:code-review`, `skill:deep-research`, `skill:team-lead`, and `skill:panvoice` (for connecting a phone voice line over Tailscale). The catalog ships with PanCode, and its packs are never installed automatically.
 
 ```sh
 pancode hub list --kind plugin
@@ -79,7 +79,7 @@ pancode hub install plugin:hpc --dry-run
 ::: capture cli-hub-list-plugin
 :::
 
-Review the bundle before installing it, and add `--project` when it should belong to the workspace. Local bundles use the same review flow; the [plugin guide](/docs/guide/plugins.html) covers structure and lifecycle.
+Review the bundle before installing it, and add `--project` when it should belong to the workspace. Local bundles use the same review flow and can be checked with `pancode hub validate <path>`; the [plugin guide](/docs/guide/plugins.html) covers structure and lifecycle.
 
 Installation records a pin over the complete package tree, and drifted content is blocked from loading. Verifying a pin is not a way to approve arbitrary edits to an installed package; use the documented update and review workflow.
 

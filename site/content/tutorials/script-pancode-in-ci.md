@@ -148,7 +148,8 @@ jobs:
       - name: Connect a model
         run: |
           pancode configure --id ci --runtime anthropic \
-            --model <model> --api-key-env ANTHROPIC_API_KEY --set-orchestrator
+            --model <model> --api-key-env ANTHROPIC_API_KEY
+          pancode routes set main ci
 
       - name: Preview
         run: |

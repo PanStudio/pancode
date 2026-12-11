@@ -1,4 +1,4 @@
-For a speed-up, choose a metric and the correctness checks that must still pass. Use `pancode research` to test candidates. To compare model answers instead, use `pancode arena` and vote before revealing the authors.
+For a speed-up, choose a metric and the correctness checks that must still pass. Use `pancode research` or `/research` in the terminal to test candidates. To compare model answers blind instead, use `pancode arena` or `/arena` (and `/campaign` for model-roster comparisons), then vote before revealing the authors.
 
 ::: needs
 - PanCode installed, with a connected model.

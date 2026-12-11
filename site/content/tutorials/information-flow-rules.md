@@ -1,6 +1,6 @@
 Name a source path and the connections allowed to receive its content. Once PanCode observes a matching read, later requests in that session must use an allowed destination. The rule pins a connection's runtime and endpoint, not an individual model ID.
 
-::: note Advanced, described for 0.9.0
+::: note Advanced, described for 0.9.9
 Information flow does nothing until a project declares source rules and you approve them. The policy format is new and may change. It tracks what a session has read; it is not an operating-system sandbox.
 :::
 

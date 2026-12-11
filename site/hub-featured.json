@@ -1,12 +1,14 @@
 [
-	"plugin:hpc",
-	"plugin:literature",
-	"plugin:science-data",
-	"plugin:life-science",
-	"extension:local-status",
+	"skill:panvoice",
 	"skill:tdd",
+	"skill:code-review",
 	"skill:ship",
 	"skill:architecture",
 	"skill:scientific-debugging",
-	"skill:web-debug"
+	"skill:web-debug",
+	"plugin:data-analytics",
+	"plugin:hpc",
+	"plugin:literature",
+	"plugin:science-data",
+	"extension:local-status"
 ]
