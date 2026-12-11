@@ -167,6 +167,8 @@ type RailHitTarget =
 			readonly action: RailAction;
 			/** A row of the open popup. */
 			readonly menu?: true;
+			/** Disabled popup entry note (`label: reason`), shown on the footer hint line. */
+			readonly disabled?: string;
 	  }
 	| {
 			readonly kind: "menu-trigger";
@@ -421,12 +423,8 @@ function renderPopupRows(
 	hits: RailHitTarget[],
 	anchorY?: number,
 ): void {
-	const at = items.findIndex((item) => item.enabled && railActionKey(item.action) === band);
-	const entries = items.map((item) => ({
-		label: item.enabled ? item.label : `${item.label} (${item.disabledReason ?? "unavailable"})`,
-		enabled: item.enabled,
-	}));
-	const box = railPopup(entries, at >= 0 ? at : items.findIndex((item) => item.enabled), innerWidth);
+	const at = items.findIndex((item) => railActionKey(item.action) === band);
+	const box = railPopup(items, at >= 0 ? at : items.findIndex((item) => item.enabled), innerWidth);
 	const preferred = anchorY !== undefined ? anchorY + 1 : lines.length;
 	const start = preferred + box.length <= limit ? preferred : Math.max(minRow, limit - box.length);
 	const end = Math.min(limit, start + box.length);
@@ -440,8 +438,16 @@ function renderPopupRows(
 		const y = start + row;
 		if (y >= limit) return;
 		const item = items[row - 1];
-		if (row > 0 && item?.enabled)
-			hits.push({ kind: "action", y, startX: 0, endX: innerWidth, action: item.action, menu: true });
+		if (row > 0 && item !== undefined)
+			hits.push({
+				kind: "action",
+				y,
+				startX: 0,
+				endX: innerWidth,
+				action: item.action,
+				menu: true,
+				...(!item.enabled ? { disabled: `${item.label}: ${item.disabledReason ?? "unavailable"}` } : {}),
+			});
 		lines[y] = `${box[row] as string}${border}`;
 	}
 }
@@ -827,8 +833,10 @@ function renderExpandedRail(
 			const row0 = y;
 			const row1 = y + 1;
 			y += 2;
-			bodyHits.push({ kind: "action", ...whole, y: row0, action });
-			bodyHits.push({ kind: "action", ...whole, y: row1, action });
+			if (action !== undefined) {
+				bodyHits.push({ kind: "action", ...whole, y: row0, action });
+				bodyHits.push({ kind: "action", ...whole, y: row1, action });
+			}
 			if (agent.menu.length > 0) {
 				bodyHits.push({ kind: "row-context", ...whole, y: row0, target });
 				bodyHits.push({ kind: "row-context", ...whole, y: row1, target });
@@ -836,7 +844,7 @@ function renderExpandedRail(
 			if (sameMenuTarget(openMenu, target)) openRowPopup = { anchorVirtualY: row1, items: agent.menu };
 			if (row1 >= win.clampedScroll && row0 < win.visibleEnd) {
 				const indent = "  ".repeat(Math.min(agent.depth, MAX_AGENT_INDENT));
-				const banded = on(action);
+				const banded = action !== undefined && on(action);
 				if (inView(row0)) {
 					const width = Math.max(1, textWidth - indent.length);
 					const markKey = agent.self === true ? turnMark(frame.turn) : agent.mark;
@@ -934,8 +942,9 @@ function threadsHint(
 		}
 		return action.kind === "agent" ? action.op : ENTER_WORDS[action.kind];
 	};
+	const disabled = hit?.kind === "action" ? hit.disabled : undefined;
 	const enter =
-		hit === undefined
+		hit === undefined || disabled !== undefined
 			? null
 			: hit.kind === "toggle"
 				? "hide"
@@ -949,6 +958,7 @@ function threadsHint(
 								: actionEnter(hit.action)
 							: null;
 	const extra: string[] = [];
+	if (disabled !== undefined) extra.push(disabled);
 	if (view === "home" && openMenu === null) extra.push("1-9 quick");
 	if (openMenu === null && contextTargetFor(stop) !== null) {
 		extra.push("m menu");
@@ -1047,8 +1057,8 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 	else if (at("toggle")) ctx.toggle();
 	else if (menuHit) ctx.contextMenu(menuHit.target, event.y);
 	else if (ctx.menuOpen) {
-		if (actionHit?.menu === true) ctx.trigger(actionHit.action);
-		else ctx.closeMenu();
+		if (actionHit?.menu !== true) ctx.closeMenu();
+		else if (actionHit.disabled === undefined) ctx.trigger(actionHit.action);
 	} else if (folderHit && ctx.folders) {
 		ctx.focus();
 		ctx.folders.press(folderHit.hit, event.x);
@@ -1211,7 +1221,6 @@ interface RailRenderInput {
 	keyedStops(): boolean;
 	resolveSelection(): boolean;
 	draw(width: number, height: number, turn: TurnState, shown: string | null): { lines: string[]; hits: RailHitTarget[] };
-	onHide(): void;
 	onNarrowCollapse(): void;
 	onClearNarrow(): void;
 	onNeedsRefresh(): void;
@@ -1229,7 +1238,7 @@ function renderRailFrame(input: RailRenderInput): {
 } {
 	const targetWidth = resolveRailWidth(input.width, input.expanded, input.terminalColumns);
 	if (targetWidth <= 0) {
-		input.onHide();
+		input.onNarrowCollapse();
 		if (input.focused) input.onDropFocus();
 		return { lines: [], hits: [], width: 0, height: 0, cached: input.cached };
 	}
@@ -1679,13 +1688,17 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		return [...focusStops(bodyHits, false), ...focusStops(footerHits, false)];
 	};
 
-	/** Keep the selection on a drawn stop: the same key, else the stop now at its index. True when it moved. */
+	/** Keep selection on a drawn stop: same key, first enabled popup entry, or its index. True when it moved. */
 	const resolveSelection = (): boolean => {
 		const current = stops();
-		const index = current.findIndex((stop) => stop.key === selectedKey);
-		const stop = index >= 0 ? current[index] : current[Math.max(0, Math.min(selectedIndex, current.length - 1))];
+		let next = selectedKey !== null ? current.findIndex((stop) => stop.key === selectedKey) : -1;
+		if (next < 0 && openMenuTarget !== null && selectedKey === null)
+			next = current.findIndex((stop) => stop.hit.kind !== "action" || stop.hit.disabled === undefined);
+		else if (next < 0) next = Math.min(selectedIndex, current.length - 1);
+		next = Math.max(0, next);
+		const stop = current[next];
 		if (stop === undefined) return false;
-		selectedIndex = current.indexOf(stop);
+		selectedIndex = next;
 		if (stop.key === selectedKey) return false;
 		selectedKey = stop.key;
 		return true;
@@ -1720,7 +1733,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		if (hit.kind === "toggle") toggle();
 		else if (hit.kind === "plus") plus();
 		else if (hit.kind === "menu-trigger") openMenuFrom(hit.target, stop.key);
-		else if (hit.kind === "action") void triggerAction(hit.action);
+		else if (hit.kind === "action" && hit.disabled === undefined) void triggerAction(hit.action);
 	};
 
 	const canFocus = (): boolean =>
@@ -1854,7 +1867,6 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 					hitTargets = rendered.hits;
 					return rendered;
 				},
-				onHide: noteNarrowCollapse,
 				onNarrowCollapse: noteNarrowCollapse,
 				onClearNarrow: () => (narrowCollapsed = false),
 				onNeedsRefresh: () => data.scheduleRefresh(true),
@@ -1878,6 +1890,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			const index = stops().findIndex((candidate) => candidate.key === key);
 			if (index >= 0) selectedIndex = index;
 		}
+		if (focused) options.onFocusChange?.();
 		bump();
 		return true;
 	};

@@ -72,7 +72,12 @@ function freeLoopbackPort(): Promise<number> {
 /** The remote port from the command channel's ready line; rejects when ssh ends or stays silent first. */
 class UnsupportedAttach extends Error {}
 type Ready = { port: number; borrowed: boolean };
-function readyPort(child: ChildProcess, timeoutMs: number): Promise<Ready> {
+export function readyPort(
+	child: ChildProcess,
+	timeoutMs: number,
+	subject = "PanCode on the host",
+	channel = "ssh",
+): Promise<Ready> {
 	return new Promise((resolve, reject) => {
 		let pending = "";
 		let received = 0;
@@ -90,14 +95,14 @@ function readyPort(child: ChildProcess, timeoutMs: number): Promise<Ready> {
 			else resolve(result);
 		};
 		const timer = setTimeout(
-			() => finish(new Error(`PanCode on the host did not report ready within ${Math.round(timeoutMs / 1000)} s.`)),
+			() => finish(new Error(`${subject} did not report ready within ${Math.round(timeoutMs / 1000)} s.`)),
 			timeoutMs,
 		);
 		timer.unref();
 		const onData = (chunk: Buffer) => {
 			received += chunk.length;
 			if (received > READY_OUTPUT_LIMIT) {
-				finish(new Error("PanCode on the host printed too much before reporting ready."));
+				finish(new Error(`${subject} printed too much before reporting ready.`));
 				return;
 			}
 			pending += chunk.toString("utf8");
@@ -120,10 +125,10 @@ function readyPort(child: ChildProcess, timeoutMs: number): Promise<Ready> {
 			finish(
 				diagnostic.includes("Unknown option '--attach-running'")
 					? new UnsupportedAttach()
-					: new Error(`ssh ended (${code ?? signal ?? "unknown"}) before PanCode on the host was ready.`),
+					: new Error(`${channel} ended (${code ?? signal ?? "unknown"}) before ${subject} was ready.`),
 			);
 		};
-		const onError = (error: Error) => finish(new Error(`ssh could not start: ${error.message}`));
+		const onError = (error: Error) => finish(new Error(`${channel} could not start: ${error.message}`));
 		child.stdout?.on("data", onData);
 		child.stderr?.on("data", onStderr).resume();
 		child.once("exit", onExit);
