@@ -136,7 +136,7 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   them and `pancode routes plan --apply` to fill defaults from configured
   connections. Named route sets (`routeSets`) switch roles together with
   `pancode routes use <set>`, or for one launch with `pancode --routes <set>`,
-  `pancode run --routes <set>`, or `--route <role=target>`. [Connect a model](docs/guide/configuration-and-connections.md)
+  `pancode run --routes <set>`, or `--route <role=target>`. [Connect a model](docs/guide/configuration-and-connections.md) · [Routes](docs/guide/configuration-and-connections.md#routes)
 - **Safety.** Commands run in an OS sandbox (bubblewrap on Linux,
   `sandbox-exec` on macOS) that only your approval lets them leave, and a
   floor that no autonomy level removes refuses
