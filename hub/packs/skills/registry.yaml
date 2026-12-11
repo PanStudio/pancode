@@ -6,20 +6,20 @@ skills:
   # ── coding ──
   - name: ast-grep
     path: coding/ast-grep
-    version: 0.4.0
+    version: 0.4.1
     sha256: 71e52c18910c68b94535d3d400db0f09cf78234fdabe4ab64f63df2d54db9af7
-  - name: coding-standards
-    path: coding/coding-standards
-    version: 0.5.0
-    sha256: 39e1156c1b50675969cb22b043d16e50f0692577298f066982e554a2a613feb1
   - name: prototype
     path: coding/prototype
-    version: 0.4.6
-    sha256: 0a7a387acbdcf1d21a7f36f6d73e3b49abfd0834d3f344b68966482cbd529f3a
+    version: 0.4.7
+    sha256: b989445114e980f6cc74b28749aa4110bbcdbc9fa388929f810d6bb6ed35c592
   - name: tdd
     path: coding/tdd
-    version: 0.5.0
-    sha256: bfdea66eba518fa33a6d5512c82e1e49780929f919fbc87334a777784783c7a7
+    version: 0.5.1
+    sha256: 708a6c5452aada6b27ebb4952d7d79e926833a0e84a973a6a3a63cda80c1c96e
+  - name: ts-standards
+    path: coding/ts-standards
+    version: 0.5.1
+    sha256: 66e3b1e9cfbc99dcb7770e24693467980a70acc584e94d78a2ab77e772f3f071
   - name: web-debug
     path: coding/web-debug
     version: 0.2.0
@@ -71,18 +71,14 @@ skills:
     version: 0.7.0
     sha256: 1ab280c575ed098bdf08e0a3fe36744d7a78b732ee479ed2896a23830af5a7c3
   # ── meta ──
-  - name: credentials
-    path: meta/credentials
-    version: 0.2.5
-    sha256: c967eae341e2472fd275e1189677feed5e8d4e3695161567b9fa7d1646de939c
   - name: extension-authoring
     path: meta/extension-authoring
-    version: 0.1.12
+    version: 0.1.13
     sha256: 98428e0f008e67b74bfb7217779983b2514c732f4b4104907d21db467f5ca109
   - name: find-skills
     path: meta/find-skills
-    version: 0.4.0
-    sha256: 7f1259e600d7603614cbc0f018ceb1e585396faf24cd7c2947b1adc849165160
+    version: 0.4.2
+    sha256: 857904c19b9dbb975ae820b9f0658c51a7d5dcfdf25d5fc115e2b0270fd04197
   - name: herdr-contained
     path: meta/herdr-contained
     version: 0.1.0
@@ -93,7 +89,7 @@ skills:
     sha256: 8f7b257f186f474811cbd2f154845d04c526f51bbec9a88b2bd08c621ef0f8c9
   - name: pancode-test
     path: meta/pancode-test
-    version: 0.6.2
+    version: 0.6.3
     sha256: ee3342e59b8dfd1e6374380cebb447307da66bc24c6265365e068af08f57aaca
   - name: skill-authoring
     path: meta/skill-authoring
@@ -127,24 +123,12 @@ skills:
     sha256: 0ff02ed8df96d2d62327b223b81c4f80b66aee49e279df7856f9e7d72b3464bd
   - name: deep-research
     path: research/deep-research
-    version: 0.1.1
-    sha256: ed124881af26edc369037b8347302ae9450fa01c1aa4e08d8811af3cdb01f216
-  - name: experiment-protocol
-    path: research/experiment-protocol
-    version: 0.4.0
-    sha256: e47396c6498155ae8c7be6750c0d8c2e04ad3724f9cd0028e83f888798881404
+    version: 0.1.2
+    sha256: e3584e996b68d70797e819f1cc896591981db1d9427e1a1ba156ed73c0a0b319
   - name: report-writing
     path: research/report-writing
     version: 0.1.1
     sha256: 58238f566ff49bc8bf3d5e5122fe38cead480d8674c43f36b4fe3a1d8132368e
-  - name: scientific-debugging
-    path: research/scientific-debugging
-    version: 0.4.0
-    sha256: 5b649384dbde065941523952fa03bd93e571dda51c5bacbcb405fc9be1858bf3
-  - name: scientific-modernization
-    path: research/scientific-modernization
-    version: 0.4.8
-    sha256: 7e21faa4e417cdd6551da75b57ca73e4d24548bbd03f3199bf7503d6a235be53
   # ── workflow ──
   - name: design-council
     path: workflow/design-council

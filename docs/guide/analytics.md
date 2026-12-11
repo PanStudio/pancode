@@ -2,10 +2,10 @@
 
 This page covers PanCode's built-in `data` tool for exact tabular queries over
 CSV, TSV, `.xlsx` and Parquet, starting a Python analysis project with the
-`plugin:data-analytics` pack, reading the board that shows what each turn
+`plugin:data-analytics` plugin, reading the board that shows what each turn
 produced, and running PanCode in VS Code's terminal.
 
-The pack is described in full in [Data analytics packs](panhub.md#data-analytics-packs).
+The plugin is described in full in [Data analytics plugin](panhub.md#data-analytics-plugin).
 
 ## Query tables with the data tool
 
@@ -70,9 +70,12 @@ pancode hub install plugin:data-analytics --project
 pancode
 ```
 
-`hub install --project` installs the pack into the folder's `.pancode/` and
-approves the plugin state it wrote, so the pack's skills, agents and servers
-load from the first start. Then ask PanCode to start an analysis project here.
+`hub install --project` installs the plugin into the folder's `.pancode/` and
+approves the plugin state it wrote, so its skills and agents load from the first
+start. Because its `duckdb` and `excel` MCP servers launch through `uvx` rather
+than from pinned tree bytes, trust each explicitly with `pancode mcp trust duckdb`
+and `pancode mcp trust excel` before using them. Then ask PanCode to start an
+analysis project here.
 The pack's `analysis-project` skill copies a pinned
 [uv](https://docs.astral.sh/uv/) project into the folder (`pyproject.toml`,
 `uv.lock` and `.python-version` for Python 3.12 with numpy, pandas,

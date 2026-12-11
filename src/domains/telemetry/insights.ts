@@ -83,9 +83,6 @@ const SOFTWARE_TOOLS: ReadonlySet<string> = new Set(["bash", "git", "code_nav", 
 /** The hub skills whose category is known; any other skill falls back to the name rules below. */
 const SKILL_CATEGORIES: Readonly<Record<string, InsightCategory>> = {
 	"arxiv-literature": "reading and knowledge acquisition",
-	"experiment-protocol": "design and development",
-	"scientific-modernization": "design and development",
-	"scientific-debugging": "design and development",
 	"science-data": "data analysis",
 	"hpc-darshan": "data analysis",
 	"hpc-parallel-io": "design and development",

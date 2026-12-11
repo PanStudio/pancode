@@ -5,8 +5,8 @@ rows:
     version: 0.2.2
     description: Point it at anything. Get back what it means, in the shape you asked for.
     source:
-      repo: https://github.com/PanStudio/autotldr
-      commit: d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c
+      repo: https://github.com/PanStudio/pantldr
+      commit: 916f00889ad511c920ba1792049d46119e487c14
       subdir: pancode
     sha256: 38506f59891251d77a6fa77dcc64048e0525f59c732fb04b10249873cb10f4ac
     license: Apache-2.0

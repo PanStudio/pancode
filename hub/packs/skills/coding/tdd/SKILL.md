@@ -1,6 +1,6 @@
 ---
 name: tdd
-description: Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time. Not for designing benchmark criteria; use experiment-protocol.
+description: Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time.
 license: LicenseRef-PanCode-1.0
 allowed-tools: read grep ls bash write edit verify
 metadata:

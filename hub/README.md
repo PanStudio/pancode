@@ -1,10 +1,10 @@
 # The hub
 
-The hub is PanCode's canonical home of shareable packs, contributor entry points, and the generated distribution index. One installable unit is a pack.
+The hub is PanCode's catalog of shareable packages, contributor entry points, and the generated distribution index. PanHub distributes three installable kinds: `skill`, `plugin`, and `extension`.
 
 ## Package Kinds
 
-The hub organizes shareable packs by kind into dedicated directories under `hub/packs/`:
+The hub organizes bundled packages by kind under `hub/packs/`:
 
 | Kind | Directory | What an author shares | How it is used |
 | --- | --- | --- | --- |
@@ -15,8 +15,8 @@ The hub organizes shareable packs by kind into dedicated directories under `hub/
 ## Browsing and Managing Packages
 
 ```bash
-# Discover packages in the catalog
-pancode hub list
+# Search or browse the catalog
+pancode hub search
 pancode hub search <query>
 
 # Install packages
@@ -32,8 +32,9 @@ pancode hub package <path>
 # Bring installed copies up to their catalog rows
 pancode hub update --all --dry-run
 
-# Inspect installed packages
-pancode hub skills --all --json
+# Inspect installed packages and skill admission
+pancode hub list
+pancode hub inventory --all --json
 
 # Read every discovered component with its owner, origin and invocation
 pancode hub components --json
@@ -108,10 +109,12 @@ fallback when its extension is absent. An extension root never holds `plugin.jso
    pancode hub validate <package-path> --json
    ```
    Validates manifest schema, resource payloads, package reference markers, and loader compatibility in a read-only pass.
-5. **Pin and check**:
+5. **Assign domain and lineage, then pin and check**:
+   For a new or renamed bundled package under `hub/packs/`, assign its full ref's browse domain (`category`) and editorial `lineage` in `BUNDLED_CATALOG_ASSIGNMENTS` (`scripts/hub/pin-hub.ts`) before running `hub:pin`.
    ```bash
-   pnpm run hub:pin   # regenerates full-tree pins in hub/index.yaml
-   pnpm run hub:check # verifies all package bytes against hub/index.yaml
+   pnpm run hub:pin           # regenerates full-tree pins in hub/index.yaml, skill registry, and marketplace
+   node site/hub-catalog.mjs  # regenerates site/content/hub-catalog.json
+   pnpm run hub:check         # verifies all package bytes against hub/index.yaml
    ```
    For curated skills under `hub/packs/skills/`, `hub:pin` also updates the normalized skill-body provenance in `hub/packs/skills/registry.yaml`, and `hub:check` verifies it. To refresh or check only that record:
    ```bash

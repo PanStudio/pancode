@@ -458,15 +458,16 @@ claude plugin marketplace add ./path/to/pancode
 claude plugin marketplace add "$(npm root -g)/pancode"
 ```
 
-The marketplace publishes 38 entries: the 34 curated skill packs and the four
-science packs (`hpc`, `science-data`, `literature`, `life-science`).
-What each entry becomes on the Claude Code side:
+The generated marketplace publishes every bundled standalone skill and every
+bundled plugin whose layout peer hosts can load safely without conflicting
+native roots (run `pnpm run hub:check` to see the exact published and excluded
+counts for this checkout). What each entry becomes on the Claude Code side:
 
 | Source layout | What Claude Code loads |
 | --- | --- |
 | `hub/packs/skills/<category>/<name>/` with a root `SKILL.md` | One skill, named by the `SKILL.md` frontmatter, with its `references/` companions |
-| `hub/packs/plugins/<pack>/` for a science pack | The pack's skills from its `skills/` directory. A pack's `mcp.json` is the Agent Plugins file PanCode reads, not the `.mcp.json` Claude Code scans. |
-| `hub/packs/plugins/hpc/` and `hub/packs/plugins/science-data/` | Also the pack's MCP server (`hpc` or `catalog`) from the root `.mcp.json` that `pnpm run hub:pin` generates from its `mcp.json`, started as `node ${CLAUDE_PLUGIN_ROOT}/server.mjs`. |
+| `hub/packs/plugins/<name>/` | The plugin's skills from its `skills/` directory. A plugin's `mcp.json` is the Agent Plugins file PanCode reads, not the `.mcp.json` Claude Code scans. |
+| `hub/packs/plugins/hpc/` and `hub/packs/plugins/science-data/` | Also the plugin's MCP server (`hpc` or `catalog`) from the root `.mcp.json` that `pnpm run hub:pin` generates from its `mcp.json`, started as `node ${CLAUDE_PLUGIN_ROOT}/server.mjs`. |
 
 Nothing is converted and no component body is duplicated. The packs carry their
 portable Agent Plugins `plugin.json`, which Claude Code does not read; the
@@ -503,9 +504,9 @@ and keeps a `skills/` directory or root `SKILL.md` for the portable surface.
 Codex scans `.agents/skills` at the repository root, in the working directory and
 in `$HOME`, recurses into subdirectories, and follows symlinks. The checkout does
 not ship those links, so create them yourself. Linking the canonical trees into
-your user skills root gives Codex all 34 curated skills and the HPC pack's portable
-skills under their canonical names in every repository, with no install step and
-no copied `SKILL.md`:
+your user skills root gives Codex every bundled standalone skill and the HPC
+plugin's portable skills under their canonical names in every repository, with
+no install step and no copied `SKILL.md`:
 
 ```bash
 mkdir -p ~/.agents/skills

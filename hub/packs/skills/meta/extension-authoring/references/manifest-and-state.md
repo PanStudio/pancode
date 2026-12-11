@@ -110,7 +110,7 @@ A top-level `ignorable` lists field paths a host that does not know them may
 skip: dotted from the manifest root, list elements unindexed
 (`runtime.tools.readOnly` covers every tool), unique, at most 32. A host skips
 an unknown key only when its path is listed, and warns once per path naming
-the extension (`extensions validate`, `discover`, `install` and `list` print
+the extension (`extensions validate`, `extensions discover`, `hub install` and `hub list` print
 it); an unlisted unknown key still fails. A known key is parsed and enforced
 whether or not it is listed. Skipped keys and the list itself stay out of the
 consent digest, so adding `ignorable` never asks the operator again.

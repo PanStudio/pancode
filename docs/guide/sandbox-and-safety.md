@@ -343,7 +343,7 @@ that declares it) along with where to grant it permanently (`Settings -> Safety
 may declare built-in presets in `extensions["dev.pancode"].egressPresets`; user
 installs review and add them to `safety.egress.main.presets` only with attended
 approval, never touching workers' egress and never from project scope
-([Pack egress presets](panhub.md#pack-egress-presets)).
+([Package egress presets](panhub.md#package-egress-presets)).
 
 ```yaml
 safety:

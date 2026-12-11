@@ -26,7 +26,7 @@
 			"name": "ast-grep",
 			"source": "./hub/packs/skills/coding/ast-grep",
 			"description": "Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find.",
-			"version": "0.4.0",
+			"version": "0.4.1",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -55,14 +55,6 @@
 			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
-			"name": "coding-standards",
-			"source": "./hub/packs/skills/coding/coding-standards",
-			"description": "Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards.",
-			"version": "0.5.0",
-			"category": "developer-tools",
-			"license": "LicenseRef-PanCode-1.0"
-		},
-		{
 			"name": "context-handoff",
 			"source": "./hub/packs/skills/context/context-handoff",
 			"description": "Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime.",
@@ -79,14 +71,6 @@
 			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
-			"name": "credentials",
-			"source": "./hub/packs/skills/meta/credentials",
-			"description": "Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider target configuration; use pancode auth and target settings.",
-			"version": "0.2.5",
-			"category": "developer-tools",
-			"license": "LicenseRef-PanCode-1.0"
-		},
-		{
 			"name": "data-analytics",
 			"source": "./hub/packs/plugins/data-analytics",
 			"description": "General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook.",
@@ -100,8 +84,8 @@
 		{
 			"name": "deep-research",
 			"source": "./hub/packs/skills/research/deep-research",
-			"description": "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for benchmarks or measurements; use experiment-protocol. Not for diagnosing a failing result; use scientific-debugging. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing.",
-			"version": "0.1.1",
+			"description": "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing.",
+			"version": "0.1.2",
 			"category": "documents-and-knowledge",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -114,18 +98,10 @@
 			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
-			"name": "experiment-protocol",
-			"source": "./hub/packs/skills/research/experiment-protocol",
-			"description": "Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging. Not for open source-based decision research without a new measurement; use deep-research. Not for writing up completed findings into a report or deck; use report-writing.",
-			"version": "0.4.0",
-			"category": "science-and-data",
-			"license": "LicenseRef-PanCode-1.0"
-		},
-		{
 			"name": "extension-authoring",
 			"source": "./hub/packs/skills/meta/extension-authoring",
 			"description": "Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.",
-			"version": "0.1.12",
+			"version": "0.1.13",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -141,7 +117,7 @@
 			"name": "find-skills",
 			"source": "./hub/packs/skills/meta/find-skills",
 			"description": "Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring.",
-			"version": "0.4.0",
+			"version": "0.4.2",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -214,7 +190,7 @@
 			"name": "pancode-test",
 			"source": "./hub/packs/skills/meta/pancode-test",
 			"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
-			"version": "0.6.2",
+			"version": "0.6.3",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -245,8 +221,8 @@
 		{
 			"name": "prototype",
 			"source": "./hub/packs/skills/coding/prototype",
-			"description": "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for pre-registered performance experiments; use experiment-protocol. Not for production implementation.",
-			"version": "0.4.6",
+			"description": "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for production implementation.",
+			"version": "0.4.7",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -276,22 +252,6 @@
 			"author": {
 				"name": "PanCode"
 			}
-		},
-		{
-			"name": "scientific-debugging",
-			"source": "./hub/packs/skills/research/scientific-debugging",
-			"description": "Diagnoses stalled or cross-system failures and wrong, NaN, nondeterministic, or unexpectedly slow scientific results through falsifiable hypotheses across distinct fault classes, with evidence-cited verdicts before any fix. Not for designing benchmarks or pre-registered experiments; use experiment-protocol. Not for open decision research without a failing result; use deep-research. Not for writing a postmortem or report from settled findings; use report-writing.",
-			"version": "0.4.0",
-			"category": "science-and-data",
-			"license": "LicenseRef-PanCode-1.0"
-		},
-		{
-			"name": "scientific-modernization",
-			"source": "./hub/packs/skills/research/scientific-modernization",
-			"description": "Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle, settling compatibility and upstream stewardship before calling it complete. Not for an isolated benchmark; use experiment-protocol. Not for diagnosing wrong results; use scientific-debugging. Not for open decision research outside a software migration; use deep-research.",
-			"version": "0.4.8",
-			"category": "science-and-data",
-			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
 			"name": "ship",
@@ -328,8 +288,8 @@
 		{
 			"name": "tdd",
 			"source": "./hub/packs/skills/coding/tdd",
-			"description": "Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time. Not for designing benchmark criteria; use experiment-protocol.",
-			"version": "0.5.0",
+			"description": "Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time.",
+			"version": "0.5.1",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -359,6 +319,14 @@
 			"author": {
 				"name": "PanCode"
 			}
+		},
+		{
+			"name": "ts-standards",
+			"source": "./hub/packs/skills/coding/ts-standards",
+			"description": "Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards.",
+			"version": "0.5.1",
+			"category": "developer-tools",
+			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
 			"name": "web-debug",

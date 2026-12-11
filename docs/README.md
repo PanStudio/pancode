@@ -67,8 +67,8 @@ and the source disagree, the source in `src/` is authoritative.
    `/model`, or send workers elsewhere: see
    [Configure a different model for workers](guide/configuration-and-connections.md#configure-a-different-model-for-workers).
    A named route set in [Configuration and Connections](guide/configuration-and-connections.md) switches every route at once through `/routes` or `pancode routes use <name>`.
-7. **Add your field's tools.** `pancode hub search <topic>` finds packs
-   such as `plugin:hpc`. See [Science packs](guide/panhub.md#science-packs).
+7. **Add your field's tools.** `pancode hub search <topic>` finds packages
+   such as `plugin:hpc`. See [Science plugins](guide/panhub.md#science-plugins).
 
 Scripts and CI use headless runs, `pancode run`
 ([Headless run flags](guide/commands-and-modes.md#headless-run-flags)). Editors
@@ -93,12 +93,12 @@ in your browser.
 | Proactive task memory, interventions, and handoffs | [Proactive Memory](guide/proactive-memory.md) |
 | The project claims ledger: judged reproduce and numeric-compare verdicts, hypotheses and their status, and contradiction edges | [Claims Ledger](architecture/evidence-and-memory.md#claims-ledger) |
 | Resource roots and precedence, prompt templates, skill loading, and share archives | [Prompts, Skills, and Share Archives](guide/extensions-and-sharing.md) |
-| The hub and `pancode hub`: browse, install, update, pin and drift for packs of every kind, scopes and workspace trust, the bundled index and the planned signed refresh, receipts, skills and their pins, and submitting a pack | [The hub](guide/panhub.md) |
-| The HPC, science-data, literature and life-science packs, the hypothesis workflow, and their stated limits | [Science Packs](guide/panhub.md#science-packs) |
-| Analyse tabular data: exact table queries with the `data` tool, the `data-analytics` pack, the board, and VS Code's terminal | [Data analytics](guide/analytics.md) |
-| Behavior-preserving TypeScript simplification: the ts-simplify pack, its skill and its worker agent | [TypeScript simplify pack](guide/panhub.md#typescript-simplify-pack) |
+| The hub and `pancode hub`: search, list, install, update and drift for skills, plugins and extensions, domains and lineage, scopes and workspace trust, the bundled and signed indexes, receipts, pins, and submitting external packages | [The hub](guide/panhub.md) |
+| The HPC, science-data, literature and life-science plugins, the hypothesis workflow, and their stated limits | [Science plugins](guide/panhub.md#science-plugins) |
+| Analyse tabular data: exact table queries with the `data` tool, the `data-analytics` plugin, the board, and VS Code's terminal | [Data analytics](guide/analytics.md) |
+| Behavior-preserving TypeScript simplification: the `ts-simplify` plugin, its skill and its worker agent | [TypeScript simplify plugin](guide/panhub.md#typescript-simplify-plugin) |
 | Package kinds, how plugins differ from extensions and how the two pair, and where each contract lives | [Plugins](guide/plugins.md) |
-| The extension API's entry points for writing an extension, pack, tool or MCP server, and `pancode extensions init\|validate\|test` (unstable) | [Extension API (unstable)](guide/sdk.md) |
+| The extension API's entry points for writing an extension, plugin, tool or MCP server, and `pancode extensions init\|validate\|test` (unstable) | [Extension API (unstable)](guide/sdk.md) |
 | Package manifests and component references | [Authoring Plugins](guide/authoring-plugins.md) |
 | Extensions: code in its own process, capability envelope, sandbox, hooks, runtime tools, commands, workspaces, and lifecycle | [Extensions](guide/harness-extensions.md) |
 | TUI layout, responsive behavior, colors, interaction rules, `/routes`, Agents side rail, dictation, and PanTerm 0.5.32-7 integration | [TUI Design](architecture/tui-design.md) |
@@ -116,7 +116,7 @@ in your browser.
 | Use the prompts and skills Claude Code, Codex or OpenCode already have | [Trust and compatibility roots](guide/extensions-and-sharing.md#trust-and-compatibility-roots), then [Adopt foreign resources](guide/interop.md#inbound-review-and-adopt-foreign-resources) to adopt them |
 | Find and install a skill or plugin someone published | [The hub](guide/panhub.md) |
 | Package my skills, prompts and agents for others to install | [Authoring plugins](guide/authoring-plugins.md), then [Extension API](guide/sdk.md) |
-| Give PanCode or another MCP host tools for my cluster and data | [Science packs](guide/panhub.md#science-packs) |
+| Give PanCode or another MCP host tools for my cluster and data | [Science plugins](guide/panhub.md#science-plugins) |
 | Add code that changes PanCode: hooks, tools, commands, a workspace | [Extensions](guide/harness-extensions.md) |
 | Hand a task to Claude Code, Codex or OpenCode | [Coding agent interoperability](guide/interop.md) |
 | Move my prompts, skills and settings to another machine | [Share archives](guide/extensions-and-sharing.md#share-archives) |

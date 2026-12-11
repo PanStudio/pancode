@@ -1,7 +1,7 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "pancode-test",
-	"version": "0.6.2",
+	"version": "0.6.3",
 	"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
 	"license": "LicenseRef-PanCode-1.0",
 	"extensions": {

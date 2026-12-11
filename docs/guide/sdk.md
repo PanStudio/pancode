@@ -1,6 +1,6 @@
 # Extension API (unstable)
 
-The extension API is the contract for authoring PanCode extensions, packs, tools and MCP servers, imported as `pancode/sdk/<entry point>` from the `@panstudio/pancode` npm package.
+The extension API is the contract for authoring PanCode extensions, plugins, tools and MCP servers, imported as `pancode/sdk/<entry point>` from the `@panstudio/pancode` npm package.
 
 The extension API is unstable. Its entry points, types, validators and limits can change in any release until PanCode defines it; pin the PanCode version an extension is tested against.
 

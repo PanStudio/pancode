@@ -11,12 +11,12 @@ From the repository root:
 
 ```bash
 pancode extensions discover examples/extensions/lab-status --json
-pancode extensions install examples/extensions/lab-status --project
+pancode hub install examples/extensions/lab-status --project
 pancode extensions run lab-status dashboard
 pancode extensions run lab-status dashboard --json
 ```
 
-In PanCode, reload through `/extensions reload`, then invoke
+In PanCode, reload through `/reload extensions`, then invoke
 `/ext:lab-status:dashboard`. Core renders the panel, owns scrolling and Escape,
 and displays the status with the extension's owner label. The default record is
 `jobs.synthetic.json`: **SYNTHETIC FIXTURE**, two completed jobs and one running
@@ -41,7 +41,7 @@ invoke the dashboard again to refresh the file. Runtime state resets on reload.
 The separate measurement package keeps the existing model tool contract:
 
 ```bash
-pancode extensions install examples/extensions/measurements --project
+pancode hub install examples/extensions/measurements --project
 ```
 
 Start a new session. The admitted model tool is
@@ -58,9 +58,9 @@ Update source, reinstall with `--force`, then reload operator runtimes at idle.
 Disable and remove exact copies with `--project` or `--user`:
 
 ```bash
-pancode extensions disable lab-status --project
-pancode extensions enable lab-status --project
-pancode extensions remove lab-status --project
+pancode hub disable extension:lab-status --project
+pancode hub enable extension:lab-status --project
+pancode hub remove extension:lab-status --project
 ```
 
 Do not edit installed package bytes in place. Whole-tree digest drift revokes

@@ -341,7 +341,7 @@ a verdict on truth. The log is per project, under
   `pancode memory approve <id>` clears the regression after review. Source:
   `src/domains/memory/claim-link.ts`.
 - **Hypotheses.** A hypothesis slate written by the literature pack's
-  hypothesis workflow (see [Science packs](panhub.md#science-packs)) is
+  hypothesis workflow (see [Science plugins](panhub.md#science-plugins)) is
   recorded in the same ledger. Each hypothesis starts `proposed`. A run of its
   check that records no judged claim marks it `tested`, and the latest judged
   run marks it `supported` (agrees) or `refuted` (disagrees). The status comes

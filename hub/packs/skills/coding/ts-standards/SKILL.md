@@ -1,5 +1,5 @@
 ---
-name: coding-standards
+name: ts-standards
 description: Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards.
 license: LicenseRef-PanCode-1.0
 allowed-tools: read grep find ls code_nav bash write edit
@@ -9,11 +9,11 @@ metadata:
   pancode-agents: "main coder"
   pancode-provisional: "true"
   pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/coding-standards"
+  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/ts-standards"
   pancode-audit: "pass"
 ---
 
-# Coding Standards (TypeScript, correct-by-construction)
+# TypeScript Standards (correct-by-construction)
 
 Reference, not a workflow. Apply to new and refactored code. When rules
 pull in different directions: correctness and debuggability first, then
@@ -31,7 +31,7 @@ union, so it never narrows the tools the task in flight needs.
 ## Arguments
 
 ```text
-/skill coding-standards [<task>]
+/skill ts-standards [<task>]
 ```
 
 - With a task: do the task, and hold every new or changed TypeScript line

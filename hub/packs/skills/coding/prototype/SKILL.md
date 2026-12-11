@@ -1,6 +1,6 @@
 ---
 name: prototype
-description: "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for pre-registered performance experiments; use experiment-protocol. Not for production implementation."
+description: "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for production implementation."
 license: LicenseRef-PanCode-1.0
 allowed-tools: read grep find ls git bash write edit
 metadata:
