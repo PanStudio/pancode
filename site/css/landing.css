@@ -1,357 +1,73 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
-/* The overview, from the relief of the mark to the install tabs beside the welcome screen. */
+/* The overview. Opens with the PanCode window, varies section rhythm across the five pillars, and closes
+   on the install tabs beside the welcome screen. Only tokens and shared components. */
 @layer landing {
 	.landing [hidden] {
 		display: none;
 	}
 
+	/* Hero: two-column claim and install line above the full-width PanCode home window. */
 	.landing-hero {
-		padding-block: clamp(2.75rem, 5vw, 5rem) var(--space-7);
-	}
-	.relief-spread {
 		display: grid;
-		grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-		gap: clamp(2rem, 4vw, 4rem);
-		align-items: center;
+		gap: var(--space-5);
+		padding-block: var(--space-4) var(--space-7);
+		border: 0;
 	}
-	.relief-figure,
-	.relief-copy {
+	.hero-top {
+		display: grid;
+		grid-template-columns: minmax(0, 6.5fr) minmax(0, 5.5fr);
+		gap: var(--space-4) var(--space-7);
+		align-items: start;
+	}
+	.hero-copy,
+	.hero-try {
 		min-inline-size: 0;
 	}
-	.relief {
-		display: block;
-		inline-size: 100%;
-		block-size: auto;
+	.hero-topline {
+		margin: 0 0 var(--space-2);
 	}
-	.die-left {
-		fill: var(--die-ink, var(--die-left, url(#relief-green)));
-	}
-	.die-top {
-		fill: var(--die-ink, var(--die-top, url(#relief-teal)));
-	}
-	.die-right {
-		fill: var(--die-ink, var(--die-right, url(#relief-blue)));
-	}
-	.die-point {
-		fill: var(--die-ink, var(--die-point, url(#relief-gold)));
-	}
-	.die-mask {
-		stop-color: var(--ink);
-	}
-	.die-dot {
-		fill: var(--line-strong);
-	}
-	.die-platen {
-		fill: none;
-		stroke: color-mix(in srgb, var(--spectrum-3) 48%, var(--line-strong));
-		stroke-width: 0.16;
-	}
-	.die-stock {
-		--die-left: var(--pancode-green700);
-		--die-top: var(--pancode-teal700);
-		--die-right: var(--pancode-azure600);
-		--die-point: var(--pancode-orange700);
-	}
-	.die-seam {
-		--die-left: var(--pancode-green900);
-		--die-top: var(--pancode-green800);
-		--die-right: var(--pancode-azure900);
-		--die-point: var(--pancode-amber950);
-	}
-	.die-face {
-		stroke: color-mix(in srgb, var(--pancode-green50) 64%, transparent);
-		stroke-width: 0.16;
-	}
-	.die-channel {
-		fill: none;
-		stroke: var(--spectrum-3);
-		stroke-width: 0.36;
-		stroke-linejoin: round;
-	}
-	.die-etch {
-		fill: none;
-		stroke: var(--pancode-graphite1);
-		stroke-width: 0.22;
-		opacity: 0.48;
-	}
-	html[data-theme="light"] .die-etch {
-		stroke: var(--pancode-cream1);
-		opacity: 0.43;
-	}
-	.die-hatch {
-		--die-ink: url(#relief-etch);
-	}
-	.die-sheen {
-		--die-ink: url(#relief-light);
-	}
-	.die-glint {
-		stop-color: var(--pancode-green50);
-	}
-	.die-shade {
-		stop-color: var(--pancode-graphite1);
-	}
-	.relief-legend {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		margin-inline: 4%;
-		min-block-size: 2.75rem;
-		color: var(--muted);
-		font: var(--type-small);
-	}
-	.relief-legend > span,
-	.relief-control {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-	.relief-legend b {
-		color: var(--accent);
-		font: 500 1.35rem / 1 var(--font-mono);
-	}
-	.relief-key {
-		padding-inline-start: var(--space-2);
-		border-inline-start: 1px solid var(--line-strong);
-	}
-	.relief-control {
-		min-block-size: 2.75rem;
-		padding: 0 var(--space-2);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--ink-soft);
-		font: var(--type-small);
-	}
-	.relief-control::after {
-		content: "";
-		inline-size: 1.6rem;
-		block-size: 0.94rem;
-		border: 1px solid var(--line-control);
-		border-radius: var(--radius-pill);
-		background: radial-gradient(circle at 0.44rem center, var(--muted) 0.24rem, transparent 0.28rem);
-	}
-	.relief-control[aria-pressed="true"]::after {
-		border-color: var(--accent);
-		background: radial-gradient(circle at calc(100% - 0.44rem) center, var(--on-accent) 0.24rem, var(--accent) 0.28rem);
-	}
-	.relief-control:is(:hover, :focus-visible, [aria-pressed="true"]) {
-		color: var(--accent);
-	}
-	.relief-copy .release {
-		gap: var(--space-3);
-		color: var(--muted);
-	}
-	.relief-copy .release > span:first-child {
-		color: var(--secondary);
-		border-inline-end: 1px solid var(--line-strong);
-		padding-inline-end: var(--space-3);
-	}
-	.relief-copy h1 {
+	.hero-copy h1 {
 		font: var(--type-display);
-		font-size: clamp(3rem, 5.2vw, 4.85rem);
-		line-height: 0.98;
-		letter-spacing: -0.055em;
-		margin: var(--space-5) 0;
+		font-size: clamp(2.25rem, 3.8vw, 3.6rem);
+		letter-spacing: var(--tracking-display);
+		margin: 0;
 	}
-	.relief-lede {
-		max-inline-size: 45ch;
+	.hero-lede {
+		font: var(--type-body);
+		line-height: 1.5;
 		color: var(--ink-soft);
-		font-size: clamp(1rem, 1.25vw, 1.15rem);
-		line-height: 1.48;
+		margin: 0 0 var(--space-3);
 	}
-	.relief-copy .installer-command {
-		--copy-size: 2.25rem;
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) var(--copy-size);
-		min-block-size: calc(var(--copy-size) + var(--space-4) + 2px);
-		margin-block: var(--space-5) var(--space-3);
-		border-color: var(--line-strong);
-	}
-	.relief-copy .installer-command code {
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-	.relief-platforms {
-		max-inline-size: 60ch;
-		color: var(--muted);
-		font: var(--type-caption);
-	}
-	.relief-links {
+	.hero-foot {
 		display: flex;
-		gap: var(--space-5);
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: var(--space-2) var(--space-4);
 		margin-block-start: var(--space-2);
 	}
-	.relief-links a {
-		display: inline-flex;
-		align-items: center;
-		min-block-size: 2.75rem;
-		font: var(--type-small);
-		text-decoration-color: var(--line-control);
-		text-underline-offset: 0.32em;
+	.hero-foot .installer-note {
+		margin: 0;
 	}
-	.relief-proofs {
-		display: grid;
-		grid-template-columns: minmax(0, 0.68fr) repeat(2, minmax(0, 1fr));
-		gap: var(--space-5) var(--space-6);
-		align-items: start;
-		margin-block-start: var(--space-7);
-		padding-block-start: var(--space-5);
-		border-block-start: 1px solid var(--line-strong);
+	.hero-try-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-5);
+		margin: 0;
 	}
-	.proof-intro h2 {
-		font-size: clamp(1.6rem, 2.4vw, 2.2rem);
-		margin-block: 0 var(--space-2);
+	.hero-window {
+		border-radius: var(--radius-lg);
+		box-shadow: var(--glow-brand-soft);
 	}
-	.proof-intro p,
-	.proof figcaption {
-		color: var(--muted);
-		font: var(--type-small);
+	.hero-window .artifact-body {
+		padding: 0;
 	}
-	.proof-print {
-		position: relative;
+	.hero-window .artifact-body a {
 		display: block;
-		block-size: 8.5rem;
-		overflow: hidden;
-		border: 1px solid var(--line-strong);
-		border-radius: var(--radius);
-		background: var(--code);
 	}
-	.proof-print img {
-		position: absolute;
-		inline-size: 1020px;
-		max-inline-size: none;
-		inset: -65px auto auto -190px;
-	}
-	.proof-home .proof-print img {
-		inline-size: 720px;
-		inset: -140px auto auto -20px;
-	}
-	.proof-print::after {
-		content: "⤢" / "";
-		position: absolute;
-		inset: auto var(--space-2) var(--space-2) auto;
-		display: grid;
-		place-items: center;
-		inline-size: 1.75rem;
-		aspect-ratio: 1;
-		border: 1px solid var(--line-control);
-		border-radius: var(--radius-sm);
-		background: var(--paper-raised);
-		color: var(--ink);
-	}
-	.proof-print:is(:hover, :focus-visible) {
-		border-color: var(--accent);
-	}
-	.proof figcaption {
-		margin-block-end: var(--space-2);
-		color: var(--ink-soft);
-	}
-	@media (max-width: 1199px) {
-		.relief-key {
-			display: none;
-		}
-		@media (max-width: 1100px) {
-			.relief-copy .installer-command {
-				gap: var(--space-2);
-				padding-inline-start: var(--space-3);
-			}
-			.relief-copy .installer-command code {
-				font-size: 0.8125rem;
-			}
-		}
-		@media (pointer: coarse) {
-			.relief-copy .installer-command {
-				--copy-size: 2.75rem;
-			}
-		}
-	}
-	@media (min-width: 768px) and (max-width: 1023px) {
-		.relief-spread {
-			grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
-			column-gap: var(--space-5);
-		}
-		.relief-copy h1 {
-			font-size: clamp(2.85rem, 5.35vw, 3.5rem);
-		}
-		.relief-proofs {
-			column-gap: var(--space-4);
-		}
-	}
-	@media (max-width: 767px) {
-		.landing-hero {
-			padding-block: var(--space-2) var(--space-6);
-		}
-		.relief-spread {
-			grid-template-columns: minmax(0, 1fr);
-			gap: var(--space-3);
-		}
-		.relief {
-			height: clamp(9.5rem, 47vw, 16rem);
-		}
-		.relief-legend {
-			margin-inline: 0;
-			border-block-end: 1px solid var(--line);
-		}
-		.relief-copy h1 {
-			font-size: clamp(2.25rem, 10.65vw, 4.5rem);
-			margin-block: var(--space-2) var(--space-3);
-		}
-		.relief-copy .installer-command {
-			margin-block: var(--space-4) var(--space-2);
-		}
-		.relief-proofs {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-			gap: var(--space-3);
-			margin-block-start: var(--space-5);
-		}
-		.proof-intro {
-			grid-column: 1 / -1;
-		}
-		.proof-intro h2 {
-			margin-block-start: 0;
-		}
-		.proof-intro br {
-			display: none;
-		}
-		.proof-print {
-			block-size: 7rem;
-		}
-	}
-	@media (max-width: 479px) {
-		.relief-proofs {
-			grid-template-columns: minmax(0, 1fr);
-			gap: var(--space-5);
-		}
-		.proof-print {
-			block-size: 8.5rem;
-		}
-	}
-	@media (prefers-reduced-motion: no-preference) {
-		.relief-proofs[data-impress] .proof-print::before {
-			content: "";
-			position: absolute;
-			z-index: 1;
-			inset: 0;
-			background: var(--paper-sunk);
-			transform-origin: right;
-			animation: relief-impression var(--motion-draw) var(--motion-ease) both paused;
-		}
-		.relief-proofs[data-impress="printing"] .proof-print::before {
-			animation-play-state: running;
-		}
-		.relief-proofs[data-impress] .proof-change .proof-print::before {
-			animation-delay: var(--motion-stagger);
-		}
-		@keyframes relief-impression {
-			from {
-				transform: scaleX(1);
-			}
-			to {
-				transform: scaleX(0);
-			}
-		}
+	.hero-window .artifact-body img {
+		border-radius: 0;
 	}
 
 	/* Command lists set as the terminal sets them: command left, description right. */
@@ -478,6 +194,7 @@
 	}
 
 	@media (max-width: 1023px) {
+		.hero-top,
 		.install-grid {
 			grid-template-columns: minmax(0, 1fr);
 			gap: var(--space-5);
@@ -495,6 +212,10 @@
 		}
 	}
 	@media (max-width: 599px) {
+		.landing-hero {
+			padding-block: var(--space-4) var(--space-6);
+			gap: var(--space-4);
+		}
 		.screens {
 			grid-template-columns: none;
 			grid-auto-flow: column;

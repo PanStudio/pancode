@@ -5,36 +5,25 @@
 <a class="skip" href="#content">Skip to content</a>
 <!-- site-header -->
 <main id="content">
-  <section class="page landing-hero" id="top" aria-labelledby="hero-title">
-    <div class="relief-spread">
-      <figure class="relief-figure">
-        <!-- art:relief -->
-        <figcaption class="relief-legend">
-          <span><b aria-hidden="true">∀</b> For all<span class="relief-key">The space between the facets.</span></span>
-          <button type="button" class="relief-control" aria-pressed="false" hidden>Exploded view</button>
-        </figcaption>
-      </figure>
-      <div class="relief-copy">
-        <a class="release" href="<!-- version-source -->"><span>v<!-- version --><!-- version-badge --></span> Source-available</a>
-        <h1 id="hero-title">Every model.<br>Every agent.<br>One workspace.</h1>
-        <p class="relief-lede">Bring your models and coding agents into one window. Ask Panos to work in your project and check the change against your tests.</p>
+  <section class="hero page landing-hero" id="top" aria-labelledby="hero-title">
+    <div class="hero-top">
+      <div class="hero-copy">
+        <p class="hero-topline"><a class="release" href="<!-- version-source -->">v<!-- version --><!-- version-badge --> <span aria-hidden="true">·</span> Source-available</a></p>
+        <h1 id="hero-title">Every model. Every agent.<br><em>One workspace.</em></h1>
+      </div>
+      <div class="hero-try">
+        <p class="hero-lede">PanCode opens in its own window with your projects, threads and models in one place. Delegate to any agent and verify every change against your tests.</p>
         <!-- command: curl -fsSL https://pancode.dev/install.sh | sh -->
-        <p class="relief-platforms">Packaged window: Linux x64 (glibc 2.28+), Windows x64 (native or WSL), and macOS (arm64 or x64).</p>
-        <p class="relief-links"><a href="#start">All install options</a><a href="/compare.html">Compare</a></p>
+        <div class="hero-foot">
+          <p class="installer-note">No root, no account. Includes Node.js and the PanCode window.</p>
+          <p class="hero-try-links"><a class="text-link" href="#start">All install options</a><a class="text-link" href="/compare.html">Compare</a></p>
+        </div>
       </div>
     </div>
-    <div class="relief-proofs">
-      <div class="proof-intro"><h2>Inside the <br>window.</h2><p>Open a detail for the full capture.</p></div>
-      <figure class="proof proof-home">
-        <figcaption>At home with Panos</figcaption>
-        <a class="proof-print" href="/assets/tui-boot.png"><img src="/assets/tui-boot.webp" width="2040" height="1260" sizes="720px" loading="lazy" decoding="async" alt="Open the home window: Panos starts beside the projects bookshelf-api, calibration-lab and lab-tools."></a>
-      </figure>
-      <figure class="proof proof-change">
-        <figcaption>A fix against a failing test</figcaption>
-        <a class="proof-print" href="/assets/tui-verify.png"><img src="/assets/tui-verify.webp" width="2040" height="1260" sizes="1020px" loading="lazy" decoding="async" alt="Open the checked change: Panos edits the kelvin boundary in temperature.mjs and runs the declared test."></a>
-      </figure>
-    </div>
-    <script src="/js/landing.js" defer></script>
+    <figure class="artifact hero-window">
+      <div class="artifact-body"><a href="/assets/tui-boot.png"><img src="/assets/tui-boot.webp" sizes="(max-width: 599px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1248px" width="2040" height="1260" fetchpriority="high" decoding="async" alt="PanCode 0.9.9 home boot in the PanCode window: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b."></a></div>
+      <figcaption>PanCode in its own window: tabs, the HOME | THREADS | FOLDERS rail, and Panos ready at home.</figcaption>
+    </figure>
   </section>
 
   <div class="page pillars" id="what">
