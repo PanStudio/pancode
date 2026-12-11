@@ -553,7 +553,8 @@
 		color: var(--muted);
 		font: var(--type-caption);
 	}
-	.installer-note code {
+	.installer-note code,
+	.nobr {
 		white-space: nowrap;
 	}
 	.installer-status {
