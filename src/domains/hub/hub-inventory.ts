@@ -971,6 +971,7 @@ function packageMatches(
 		record.lineage?.kind,
 		record.lineage ? hubLineageLabel(record.lineage) : undefined,
 		record.lineage?.kind === "curated" ? record.lineage.upstream : undefined,
+		...(record.lineage?.kind === "synthesized" ? [...record.lineage.upstreams, record.lineage.contribution] : []),
 		record.publisher,
 		...(record.provides ?? []).map((hint) => hint.name),
 		...triggers,

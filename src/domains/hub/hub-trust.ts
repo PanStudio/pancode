@@ -18,8 +18,9 @@ import { sha256Hex } from "../../core/hash.js";
 import { type HubRevocation, parseHubRevocations } from "../../core/hub-revocations.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { parseHubIndexRows } from "../plugins/catalog.js";
+import { validateHubCatalog } from "../plugins/catalog.js";
 import type { HubPackEntry } from "../plugins/hub-types.js";
+import { HUB_INDEX_MAX_BYTES } from "../plugins/index.js";
 import { HUB_ROOT_PUBLIC_KEYS } from "./hub-keys.js";
 import {
 	type HubKeyCertificate,
@@ -31,7 +32,7 @@ import {
 export const HUB_CERTIFICATE_ASSET = "signing.json";
 export const HUB_ENVELOPE_ASSET = "index.envelope.json";
 export const HUB_INDEX_ASSET = "index.yaml";
-const HUB_ASSET_MAX_BYTES = 4 * 1024 * 1024;
+const HUB_ASSET_MAX_BYTES = HUB_INDEX_MAX_BYTES;
 const HUB_ASSET_TIMEOUT_MS = 20_000;
 /** `hub install`, `update` and `list` refresh first when the kept index is older than this. */
 const HUB_INDEX_REFRESH_AGE_MS = 6 * 60 * 60 * 1000;
@@ -315,9 +316,21 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 	let revoked: HubRevocation[];
 	try {
 		const parsed = parseYaml(Buffer.from(indexBytes).toString("utf8")) as unknown;
-		const diagnostics: string[] = [];
-		parseHubIndexRows(parsed, HUB_INDEX_ASSET, diagnostics, { mode: "remote" });
-		revoked = parseHubRevocations((parsed as { revoked?: unknown }).revoked);
+		const validated = validateHubCatalog(parsed, HUB_INDEX_ASSET, {
+			mode: "remote",
+			bytes: indexBytes,
+			...(kept ? { baseline: { revoked: kept.revoked, label: `kept sequence ${kept.indexSequence}` } } : {}),
+		});
+		if (!validated.ok) {
+			return refuse(
+				stateDir,
+				url.href,
+				"malformed",
+				`index.yaml failed catalog validation: ${validated.diagnostics.join("; ")}`,
+				now,
+			);
+		}
+		revoked = validated.revoked;
 	} catch (err) {
 		return refuse(
 			stateDir,
@@ -417,11 +430,17 @@ export function remoteIndexRows(
 		return { rows: [], status: "damaged", state };
 	}
 	try {
-		const rows = parseHubIndexRows(parseYaml(bytes.toString("utf8")), file, diagnostics, {
+		const validated = validateHubCatalog(parseYaml(bytes.toString("utf8")), file, {
 			mode: "remote",
 			packsRoot: options.packsRoot,
+			bytes,
+			baseline: { revoked: state.revoked, label: `verified sequence ${state.indexSequence}` },
 		});
-		return { rows, status: "current", state };
+		if (!validated.ok) {
+			diagnostics.push(...validated.diagnostics);
+			return { rows: [], status: "damaged", state };
+		}
+		return { rows: validated.entries, status: "current", state };
 	} catch (err) {
 		diagnostics.push(`The hub remote index unreadable: ${err instanceof Error ? err.message : String(err)}`);
 		return { rows: [], status: "damaged", state };

@@ -34,7 +34,7 @@ row from the tree. Every field the row file states must hold at the commit. Hint
 - Change one row file and nothing else. The hub review job fails a pull request from a fork that touches more.
 - Name a commit, never a branch or tag. A new version is a new commit and a new `sha256`.
 - State a licence, primary browse domain (`category`), and `lineage` (`kind: community` with your `publisher` and
-  `source`). `native` and `curated` lineage are reserved for PanStudio maintainers.
+  `source`). `native`, `curated` and `synthesized` lineage are reserved for PanStudio maintainers.
 - Start at `tier: listed`. A listed pack installs with foreign trust: its MCP servers and skills stay held until
   the operator trusts them.
 

@@ -43,12 +43,13 @@ export function hubDomainLabel(domain: string): string {
 }
 
 /** Editorial provenance badges, independent of byte origin and review tier. */
-export const HUB_LINEAGE_KINDS = ["native", "curated", "community"] as const;
+export const HUB_LINEAGE_KINDS = ["native", "curated", "synthesized", "community"] as const;
 export type HubLineageKind = (typeof HUB_LINEAGE_KINDS)[number];
 
 export const HUB_LINEAGE_LABELS: Readonly<Record<HubLineageKind, string>> = {
 	native: "Native",
 	curated: "Curated by PanStudio",
+	synthesized: "Synthesized by PanStudio",
 	community: "Community",
 };
 
@@ -64,6 +65,13 @@ export type HubLineage =
 			revision: string;
 			license: string;
 			adaptation: string;
+	  }
+	| {
+			kind: "synthesized";
+			/** Credited upstream sources when named; empty when not individually attributed (never invented). */
+			upstreams: string[];
+			/** PanStudio's cross-model synthesis and contribution. */
+			contribution: string;
 	  }
 	| {
 			kind: "community";

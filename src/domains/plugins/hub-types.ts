@@ -33,12 +33,14 @@ export type HubRequirementRef = `${HubEntryKind}:${string}`;
 /** Maximum signed or published hub index size accepted by publish preflight and client refresh (4 MiB). */
 export const HUB_INDEX_MAX_BYTES = 4 * 1024 * 1024;
 
-/** Length ceilings for editorial `lineage` fields on curated rows. */
+/** Length and count ceilings for editorial `lineage` fields on curated and synthesized rows. */
 export const HUB_LINEAGE_LIMITS = {
 	upstream: 256,
+	upstreams: 32,
 	revision: 128,
 	license: 128,
 	adaptation: 512,
+	contribution: 512,
 } as const;
 
 /** A plugin manifest's `requires` entry: a plugin-backed pack by kind and name, no version. */

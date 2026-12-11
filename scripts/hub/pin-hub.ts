@@ -4,8 +4,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parse, stringify } from "yaml";
+import type { HubRevocation } from "../../src/core/hub-revocations.js";
 import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js";
 import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { type HubCatalogBaseline, validateHubCatalog } from "../../src/domains/plugins/catalog.js";
 import type { HubDomain, HubLineage, HubRequirementRef } from "../../src/domains/plugins/hub-types.js";
 import { buildPluginServers } from "./build-plugin-servers.js";
 import { generateClaudeMcpFiles, generateHubMarketplace, REMOTE_SOURCE_URL } from "./generate-hub-marketplace.js";
@@ -14,7 +16,10 @@ import {
 	mergeCommunityRows,
 	type RegistryRow,
 	readCommunityRowFiles,
+	readPublisherRegistry,
 	readRevokedList,
+	requiredDigestProblems,
+	unpinnedLaunches,
 } from "./pin-hub-remote.js";
 import { pinSkillsCatalog } from "./pin-skills.js";
 
@@ -22,6 +27,12 @@ keepFrontmatterCacheInMemory();
 const root = path.resolve(import.meta.dirname, "../..");
 const destination = path.join(root, "hub", "index.yaml");
 const checkMode = process.argv.includes("--check");
+const baselineFlagIndex = process.argv.indexOf("--baseline");
+const explicitBaselineRef = baselineFlagIndex >= 0 ? process.argv[baselineFlagIndex + 1] : undefined;
+if (baselineFlagIndex >= 0 && (!explicitBaselineRef || explicitBaselineRef.startsWith("-"))) {
+	process.stderr.write("hub:pin: --baseline requires a git ref\n");
+	process.exit(2);
+}
 
 // ---------------------------------------------------------------------------
 // 0. Build each plugin's MCP server from its src/ into server.mjs and mcp.json,
@@ -180,10 +191,12 @@ function reportAuthoringWarnings(result: ReturnType<typeof validateHubPack>): vo
 for (const target of packages) {
 	const result = validateHubPack(target.directory, { authoring: { knownSkills } });
 	reportAuthoringWarnings(result);
-	if (!result.valid) {
+	const launcherErrors = unpinnedLaunches(target.directory);
+	if (!result.valid || launcherErrors.length > 0) {
 		const msgs = [
 			...result.diagnostics.map((d) => d.message),
 			...result.validation.diagnostics.map((d) => `[${d.code}] ${d.message}`),
+			...launcherErrors,
 		];
 		validationErrors.push(`${path.relative(root, target.directory)}: ${msgs.join("; ")}`);
 	} else {
@@ -309,7 +322,9 @@ const localEntries: RegistryRow[] = validatedPackages.flatMap(({ directory, expe
 	}
 	assignedRefs.add(ref);
 	const sourceUrl = path.relative(path.dirname(destination), directory).split(path.sep).join("/");
-	return [buildRegistryRow(directory, result, { sourceUrl }, assignment)];
+	const row = buildRegistryRow(directory, result, { sourceUrl }, assignment);
+	for (const digestError of requiredDigestProblems(directory, row)) assignmentErrors.push(`${ref}: ${digestError}`);
+	return [row];
 });
 for (const ref of Object.keys(BUNDLED_CATALOG_ASSIGNMENTS)) {
 	if (!assignedRefs.has(ref))
@@ -349,48 +364,66 @@ for (const ref of defaultRefs as string[]) {
 }
 
 // ---------------------------------------------------------------------------
-// A released version names one tree forever. `hub update` compares
-// versions to tell an operator a package moved, so bytes that change under an
-// unchanged version would never reach the copies already installed. The last
-// release tag is the baseline: a package edited twice between releases still
-// needs only one bump. No tag or no checkout (an unpacked tarball) has no
-// baseline to hold, and pinning proceeds as it did before this check.
+// Read baseline index state (last release tag and any explicit --baseline ref)
+// for version-bytes immutability across ALL rows (bundled and external) and
+// revocation-tombstone retention.
 // ---------------------------------------------------------------------------
-function lastReleaseRows(): { tag: string; rows: Map<string, { version?: string; sha256?: string }> } | null {
-	const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"], {
-		cwd: root,
-		encoding: "utf8",
-	});
-	if (tag.status !== 0) return null;
-	const name = tag.stdout.trim();
-	const shown = spawnSync("git", ["show", `${name}:hub/index.yaml`], {
+interface ParsedBaseline {
+	label: string;
+	entries: RegistryRow[];
+	rowsByRef: Map<string, RegistryRow>;
+	revoked: HubRevocation[];
+}
+
+function readGitIndexBaseline(ref: string): ParsedBaseline | null {
+	const shown = spawnSync("git", ["show", `${ref}:hub/index.yaml`], {
 		cwd: root,
 		encoding: "utf8",
 		maxBuffer: 64 * 1024 * 1024,
 	});
 	if (shown.status !== 0) return null;
 	const parsed = parse(shown.stdout) as {
-		entries?: Array<{ kind: string; name: string; version?: string; sha256?: string }>;
-	};
+		entries?: RegistryRow[];
+		revoked?: Array<{ sha256?: unknown; reason?: unknown; date?: unknown }>;
+	} | null;
+	const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
+	const revoked: HubRevocation[] = (Array.isArray(parsed?.revoked) ? parsed.revoked : [])
+		.filter((item): item is { sha256: string; reason: string; date: string } => typeof item?.sha256 === "string")
+		.map((item) => ({
+			sha256: item.sha256,
+			reason: typeof item.reason === "string" ? item.reason : "",
+			date: typeof item.date === "string" ? item.date : "",
+		}));
 	return {
-		tag: name,
-		rows: new Map((parsed.entries ?? []).map((row) => [`${row.kind}:${row.name}`, row])),
+		label: ref,
+		entries,
+		rowsByRef: new Map(entries.map((row) => [`${row.kind}:${row.name}`, row])),
+		revoked,
 	};
 }
 
-const versionErrors: string[] = [];
-const released = lastReleaseRows();
-for (const row of localEntries) {
-	const previous = released?.rows.get(`${row.kind}:${row.name}`);
-	if (previous && previous.version === row.version && previous.sha256 !== row.sha256)
-		versionErrors.push(
-			`${row.kind}:${row.name} changed since ${released?.tag} but still declares ${row.version}; bump the version in its manifest`,
-		);
+function lastReleaseBaseline(): ParsedBaseline | null {
+	const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"], {
+		cwd: root,
+		encoding: "utf8",
+	});
+	if (tag.status !== 0) return null;
+	return readGitIndexBaseline(tag.stdout.trim());
 }
-if (versionErrors.length > 0) {
-	for (const error of versionErrors) process.stderr.write(`hub version error: ${error}\n`);
-	process.stderr.write(`hub:${checkMode ? "check" : "pin"}: ${versionErrors.length} pack version violation(s)\n`);
-	process.exit(1);
+
+const baselines: ParsedBaseline[] = [];
+const releaseBaseline = lastReleaseBaseline();
+if (releaseBaseline) baselines.push(releaseBaseline);
+let explicitBaseline: ParsedBaseline | null = null;
+if (explicitBaselineRef) {
+	explicitBaseline = readGitIndexBaseline(explicitBaselineRef);
+	if (!explicitBaseline) {
+		process.stderr.write(
+			`hub:${checkMode ? "check" : "pin"}: could not read hub/index.yaml at --baseline ${explicitBaselineRef}\n`,
+		);
+		process.exit(1);
+	}
+	baselines.push(explicitBaseline);
 }
 
 // ---------------------------------------------------------------------------
@@ -420,14 +453,21 @@ if (!skillResult.ok) {
 // the committed index rows to the row files that state them.
 // ---------------------------------------------------------------------------
 const community = readCommunityRowFiles(root);
+const publishers = readPublisherRegistry(root);
 const revokedList = readRevokedList(root);
-const communityErrors: string[] = [...community.problems, ...revokedList.problems];
+const communityErrors: string[] = [...community.problems, ...publishers.problems, ...revokedList.problems];
 const committedRows = new Map<string, RegistryRow>();
 if (existsSync(destination)) {
 	const committed = parse(readFileSync(destination, "utf8")) as { entries?: RegistryRow[] } | null;
 	for (const row of committed?.entries ?? []) committedRows.set(`${row.kind}:${row.name}`, row);
 }
-const merged = mergeCommunityRows(community.files, { committedRows, identities: names, check: checkMode });
+const merged = mergeCommunityRows(community.files, {
+	committedRows,
+	...(explicitBaseline ? { baselineRows: explicitBaseline.rowsByRef } : {}),
+	identities: names,
+	check: checkMode,
+	publishers,
+});
 const communityEntries = merged.entries;
 const fetchFailures = merged.failures.length;
 const fetchedRows = merged.fetched;
@@ -443,24 +483,42 @@ if (!checkMode && communityErrors.length > 0) {
 	process.exit(1);
 }
 
-const entries: RegistryRow[] = [...localEntries, ...communityEntries].sort((a, b) => a.name.localeCompare(b.name));
-
-// A pack's requirements install from this same index, so each one must name a row in it.
-const rowRefs = new Set(entries.map((row) => `${row.kind}:${row.name}`));
-const danglingRequirements = entries.flatMap((row) =>
-	(Array.isArray(row.requires) ? (row.requires as string[]) : [])
-		.filter((ref) => !rowRefs.has(ref))
-		.map((ref) => `${row.kind}:${row.name} requires ${ref}, which hub/index.yaml does not hold`),
+const KIND_ORDER: Readonly<Record<string, number>> = { plugin: 0, skill: 1, extension: 2 };
+const entries: RegistryRow[] = [...localEntries, ...communityEntries].sort(
+	(a, b) => a.name.localeCompare(b.name) || (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9),
 );
-if (danglingRequirements.length > 0) {
-	for (const error of danglingRequirements) process.stderr.write(`hub requirement error: ${error}\n`);
-	process.stderr.write(
-		`hub:${checkMode ? "check" : "pin"}: ${danglingRequirements.length} requirement(s) name no pack in the index\n`,
-	);
-	process.exit(1);
-}
 
 const content = `# Generated by pnpm hub:pin. SHA-256 covers every package file.\n${stringify({ entries, revoked: revokedList.revoked })}`;
+
+// ---------------------------------------------------------------------------
+// 3b. Run the single strict catalog-wide validator (4 MiB limit, schema,
+// lineage/domain, duplicate name/content/upstream, requirements DAG,
+// revocations, tombstone retention, and version-bytes immutability across all
+// rows) before writing or accepting hub/index.yaml.
+// ---------------------------------------------------------------------------
+const contentBytes = Buffer.from(content, "utf8");
+const parsedCandidate = parse(content) as unknown;
+const catalogErrors: string[] = [];
+const checksToRun: Array<HubCatalogBaseline | undefined> =
+	baselines.length > 0
+		? baselines.map((baseline) => ({ label: baseline.label, entries: baseline.entries, revoked: baseline.revoked }))
+		: [undefined];
+for (const baseline of checksToRun) {
+	const validated = validateHubCatalog(parsedCandidate, destination, {
+		mode: "bundled",
+		packsRoot: path.dirname(destination),
+		bytes: contentBytes,
+		...(baseline ? { baseline } : {}),
+	});
+	for (const message of validated.diagnostics) {
+		if (!catalogErrors.includes(message)) catalogErrors.push(message);
+	}
+}
+if (catalogErrors.length > 0) {
+	for (const error of catalogErrors) process.stderr.write(`hub catalog error: ${error}\n`);
+	process.stderr.write(`hub:${checkMode ? "check" : "pin"}: ${catalogErrors.length} catalog validation violation(s)\n`);
+	process.exit(1);
+}
 
 if (checkMode) {
 	if (!existsSync(destination) || readFileSync(destination, "utf8") !== content) {

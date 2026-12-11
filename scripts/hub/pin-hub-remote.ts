@@ -19,7 +19,15 @@ import { loadManifestFromRoot } from "../../src/domains/extensions/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "../../src/domains/hub/hub-digests.js";
 import { type HubPackValidationResult, validateHubPack } from "../../src/domains/hub/hub-validation.js";
 import { skillMetadata, skillTriggers } from "../../src/domains/hub/skills/skill-metadata.js";
-import { fetchPluginCommit, type PluginSource, parseHubIndexRows } from "../../src/domains/plugins/catalog.js";
+import {
+	canonicalHubRepo,
+	type FetchPluginCommitOptions,
+	type FetchPluginCommitSigner,
+	fetchPluginCommit,
+	HUB_PUBLISHER_PATTERN,
+	type PluginSource,
+	validateHubCatalog,
+} from "../../src/domains/plugins/catalog.js";
 import {
 	clipAtWord,
 	HUB_PROVIDES_LIMITS,
@@ -61,6 +69,165 @@ const ROW_FILE_FIELDS = new Set([
 	"category",
 	"lineage",
 ]);
+
+const EXACT_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
+
+function exactPythonSpec(spec: string): boolean {
+	const match = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9,._-]+\])?(?:==|@)(.+)$/.exec(spec);
+	return !!match?.[1] && EXACT_VERSION.test(match[1]);
+}
+
+function exactNodeSpec(spec: string): boolean {
+	const match = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*@(.+)$/.exec(spec);
+	return !!match?.[1] && EXACT_VERSION.test(match[1]);
+}
+
+/**
+ * Every `uvx` or `npx` launch in a pack's `mcp.json` that does not name an exact
+ * version: `pkg==x.y.z`, `--from pkg==x.y.z`, or `pkg@x.y.z`. Shared by `hub:pin`,
+ * `refreshCommunityRow`, and `hub-review`.
+ */
+export function unpinnedLaunches(root: string): string[] {
+	const file = path.join(root, "mcp.json");
+	if (!existsSync(file)) return [];
+	let parsed: { mcpServers?: Record<string, { command?: unknown; args?: unknown }> };
+	try {
+		parsed = JSON.parse(readFileSync(file, "utf8")) as typeof parsed;
+	} catch (error) {
+		return [`mcp.json: ${error instanceof Error ? error.message : String(error)}`];
+	}
+	const problems: string[] = [];
+	for (const [id, server] of Object.entries(parsed.mcpServers ?? {})) {
+		if (typeof server?.command !== "string") continue;
+		const launcher = path.basename(server.command);
+		if (launcher !== "uvx" && launcher !== "npx") continue;
+		const args = Array.isArray(server.args) ? server.args.map(String) : [];
+		let spec: string | undefined;
+		if (launcher === "uvx") {
+			const from = args.indexOf("--from");
+			spec = from >= 0 ? args[from + 1] : args.find((arg) => !arg.startsWith("-"));
+			if (!spec || !exactPythonSpec(spec))
+				problems.push(`mcpServers.${id}: uvx ${spec ?? "(no package)"} names no exact version`);
+		} else {
+			const flag = args.findIndex((arg) => arg === "-p" || arg === "--package");
+			spec = flag >= 0 ? args[flag + 1] : args.find((arg) => !arg.startsWith("-"));
+			if (!spec || !exactNodeSpec(spec))
+				problems.push(`mcpServers.${id}: npx ${spec ?? "(no package)"} names no exact version`);
+		}
+	}
+	return problems;
+}
+
+/** Verify required derived review digests (MCP declarations and extension runtime envelopes) are present. */
+export function requiredDigestProblems(root: string, row: RegistryRow): string[] {
+	const problems: string[] = [];
+	if (existsSync(path.join(root, "mcp.json")) && typeof row.mcpDigest !== "string")
+		problems.push("pack ships mcp.json without a computed mcpDigest");
+	if (
+		row.kind === "extension" &&
+		loadManifestFromRoot(root).manifest?.runtimeV2 &&
+		typeof row.envelopeDigest !== "string"
+	)
+		problems.push("extension declares runtimeV2 without a computed envelopeDigest");
+	return problems;
+}
+
+export interface EnrolledPublisher {
+	allowedSigners: string[];
+	repos?: string[];
+}
+
+export interface PublisherRegistry {
+	present: boolean;
+	publishers: ReadonlyMap<string, EnrolledPublisher>;
+	problems: string[];
+}
+
+export const PUBLISHERS_FILE = "hub/community/publishers.yaml";
+
+/** Parse an enrolled publisher signing registry (`hub/community/publishers.yaml`). */
+export function parsePublisherRegistry(parsed: unknown, file = PUBLISHERS_FILE): PublisherRegistry {
+	const publishers = new Map<string, EnrolledPublisher>();
+	const problems: string[] = [];
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return { present: true, publishers, problems: [`${file}: must be a mapping with publishers`] };
+	}
+	const extra = Object.keys(parsed).filter((key) => key !== "publishers");
+	if (extra.length > 0) problems.push(`${file}: unknown top-level field(s): ${extra.join(", ")}`);
+	const table = (parsed as { publishers?: unknown }).publishers;
+	if (!table || typeof table !== "object" || Array.isArray(table)) {
+		return { present: true, publishers, problems: [...problems, `${file}: publishers must be a mapping`] };
+	}
+	for (const [publisher, raw] of Object.entries(table as Record<string, unknown>)) {
+		if (!HUB_PUBLISHER_PATTERN.test(publisher)) {
+			problems.push(`${file}: invalid publisher name ${publisher}`);
+			continue;
+		}
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+			problems.push(`${file}: publisher ${publisher} must be a mapping`);
+			continue;
+		}
+		const record = raw as Record<string, unknown>;
+		const unknown = Object.keys(record).filter((key) => key !== "allowedSigners" && key !== "repos");
+		if (unknown.length > 0) problems.push(`${file}: ${publisher} has unknown field(s): ${unknown.join(", ")}`);
+		if (
+			!Array.isArray(record.allowedSigners) ||
+			record.allowedSigners.length === 0 ||
+			record.allowedSigners.some(
+				(key) => typeof key !== "string" || !/^(?:ssh-|sk-ssh-|ecdsa-sha2-)\S+\s+\S+/u.test(key.trim()),
+			)
+		) {
+			problems.push(`${file}: ${publisher}.allowedSigners must be a non-empty list of SSH public keys`);
+			continue;
+		}
+		let repos: string[] | undefined;
+		if (record.repos !== undefined) {
+			if (
+				!Array.isArray(record.repos) ||
+				record.repos.some((repo) => typeof repo !== "string" || repo.trim().length === 0)
+			) {
+				problems.push(`${file}: ${publisher}.repos must be a list of repository URLs`);
+				continue;
+			}
+			repos = record.repos.map((repo) => canonicalHubRepo(repo));
+		}
+		publishers.set(publisher, {
+			allowedSigners: (record.allowedSigners as string[]).map((key) => key.trim()),
+			...(repos ? { repos } : {}),
+		});
+	}
+	return { present: true, publishers, problems };
+}
+
+/** Read `hub/community/publishers.yaml` if present in `root`. */
+export function readPublisherRegistry(root: string): PublisherRegistry {
+	const file = path.join(root, PUBLISHERS_FILE);
+	if (!existsSync(file)) return { present: false, publishers: new Map(), problems: [] };
+	try {
+		return parsePublisherRegistry(parse(readFileSync(file, "utf8")));
+	} catch (error) {
+		return {
+			present: true,
+			publishers: new Map(),
+			problems: [`${PUBLISHERS_FILE}: ${error instanceof Error ? error.message : String(error)}`],
+		};
+	}
+}
+
+/** Authorize a publisher and canonical repository against an enrolled registry, returning its signer config. */
+export function authorizePublisherSource(
+	registry: PublisherRegistry | undefined,
+	publisher: string,
+	repo: string,
+): { ok: true; signer?: FetchPluginCommitSigner } | { ok: false; error: string } {
+	if (!registry?.present) return { ok: true };
+	const enrolled = registry.publishers.get(publisher);
+	if (!enrolled) return { ok: false, error: `publisher ${publisher} is not enrolled in ${PUBLISHERS_FILE}` };
+	const canonical = canonicalHubRepo(repo);
+	if (enrolled.repos && enrolled.repos.length > 0 && !enrolled.repos.includes(canonical))
+		return { ok: false, error: `repository ${canonical} is not authorized for publisher ${publisher}` };
+	return { ok: true, signer: { publisher, allowedSigners: enrolled.allowedSigners } };
+}
 
 /** The licence a pack declares in its own manifest, if any. */
 export function packLicense(root: string, result: Pick<HubPackValidationResult, "manifest">): string | undefined {
@@ -174,10 +341,9 @@ export function rowFileProblems(file: string, publisher: string, name: string, p
 	const rows = (parsed as { rows?: unknown }).rows;
 	if (!Array.isArray(rows) || rows.length === 0 || rows.length > 2)
 		return [...problems, `${file}: rows must hold one row, or a plugin row and the extension that serves it`];
-	const diagnostics: string[] = [];
-	const accepted = parseHubIndexRows({ entries: rows }, file, diagnostics, { mode: "remote" });
-	for (const message of diagnostics) problems.push(`${file}: ${message}`);
-	if (accepted.length !== rows.length) return problems;
+	const validated = validateHubCatalog({ entries: rows }, file, { mode: "remote", allowExternalRequires: true });
+	for (const message of validated.diagnostics) problems.push(`${file}: ${message}`);
+	if (!validated.ok || validated.entries.length !== rows.length) return problems;
 	for (const row of rows as Array<Record<string, unknown>>) {
 		const unknown = Object.keys(row).filter((key) => !ROW_FILE_FIELDS.has(key));
 		if (unknown.length)
@@ -204,7 +370,8 @@ export function readCommunityRowFiles(root: string): { files: CommunityRowFile[]
 	if (!existsSync(base)) return { files, problems };
 	for (const publisher of readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
 		if (!publisher.isDirectory()) {
-			if (publisher.name !== "README.md") problems.push(`hub/community/${publisher.name}: not a publisher directory`);
+			if (publisher.name !== "README.md" && publisher.name !== "publishers.yaml")
+				problems.push(`hub/community/${publisher.name}: not a publisher directory`);
 			continue;
 		}
 		for (const entry of readdirSync(path.join(base, publisher.name), { withFileTypes: true }).sort((a, b) =>
@@ -260,7 +427,7 @@ export function readRevokedList(root: string): { revoked: Array<Record<string, u
 }
 
 export interface CommunityFetchDeps {
-	fetchPluginCommit: (source: HubRowSource, expectedSha256?: string) => PluginSource;
+	fetchPluginCommit: (source: HubRowSource, expectedSha256OrOptions?: string | FetchPluginCommitOptions) => PluginSource;
 	validateHubPack: (root: string) => HubPackValidationResult;
 }
 
@@ -274,14 +441,26 @@ function sameValue(a: unknown, b: unknown): boolean {
 
 /**
  * Fetch one community row's exact commit and regenerate its index row from the
- * tree. The fetch refuses a tree whose digest differs from the row's `sha256`;
- * the regenerated row must also repeat every field the row file states.
+ * tree. The fetch refuses a tree whose digest differs from the row's `sha256`
+ * and verifies commit signature authorization when enrolled publisher keys exist.
+ * The regenerated row must also repeat every field the row file states and have
+ * exact launcher pins and required review digests.
  */
-export function refreshCommunityRow(row: RegistryRow, deps: CommunityFetchDeps = defaultDeps): CommunityRowResult {
+export function refreshCommunityRow(
+	row: RegistryRow,
+	deps: CommunityFetchDeps = defaultDeps,
+	options: { publishers?: PublisherRegistry } = {},
+): CommunityRowResult {
 	let fetched: PluginSource | undefined;
 	try {
 		const source = row.source as HubRowSource;
-		fetched = deps.fetchPluginCommit(source, row.sha256 as string);
+		const publisher = row.publisher as string;
+		const auth = authorizePublisherSource(options.publishers, publisher, source.repo);
+		if (!auth.ok) throw new Error(auth.error);
+		fetched = deps.fetchPluginCommit(source, {
+			expectedSha256: row.sha256 as string,
+			...(auth.signer ? { verifySigner: auth.signer } : {}),
+		});
 		const result = deps.validateHubPack(fetched.root);
 		if (!result.valid || !result.manifest) {
 			const messages = [
@@ -290,6 +469,8 @@ export function refreshCommunityRow(row: RegistryRow, deps: CommunityFetchDeps =
 			];
 			throw new Error(messages.join("; ") || "fetched package failed validation");
 		}
+		const launcherErrors = unpinnedLaunches(fetched.root);
+		if (launcherErrors.length > 0) throw new Error(launcherErrors.join("; "));
 		const manifestLicense = packLicense(fetched.root, result);
 		if (manifestLicense !== undefined && manifestLicense !== row.license)
 			throw new Error(`the pack declares license ${manifestLicense}, the row states ${String(row.license)}`);
@@ -298,8 +479,10 @@ export function refreshCommunityRow(row: RegistryRow, deps: CommunityFetchDeps =
 			result,
 			{ source: { repo: source.repo, commit: source.commit, subdir: source.subdir } },
 			{ category: row.category as HubDomain, lineage: row.lineage as HubLineage },
-			{ publisher: row.publisher as string, tier: row.tier as HubTier, license: row.license as string },
+			{ publisher, tier: row.tier as HubTier, license: row.license as string },
 		);
+		const digestErrors = requiredDigestProblems(fetched.root, regenerated);
+		if (digestErrors.length > 0) throw new Error(digestErrors.join("; "));
 		// Every field the row file states must hold at the commit; the rest is derived from the tree.
 		const mismatched = Object.keys(row).filter((field) => !sameValue(row[field], regenerated[field]));
 		if (mismatched.length)
@@ -348,9 +531,12 @@ export function mergeCommunityRows(
 	files: ReadonlyArray<CommunityRowFile>,
 	options: {
 		committedRows: ReadonlyMap<string, RegistryRow>;
+		/** Exact rows from a protected accepted baseline; unchanged row files must reuse these byte for byte. */
+		baselineRows?: ReadonlyMap<string, RegistryRow>;
 		/** Identities already taken by first-party rows; extended with the community rows. */
 		identities: Set<string>;
 		check: boolean;
+		publishers?: PublisherRegistry;
 		deps?: CommunityFetchDeps;
 	},
 ): CommunityMergeResult {
@@ -363,22 +549,36 @@ export function mergeCommunityRows(
 				continue;
 			}
 			options.identities.add(identity);
-			const committed = options.committedRows.get(`${row.kind}:${row.name}`);
+			const ref = `${row.kind}:${row.name}`;
+			const committed = options.committedRows.get(ref);
+			const baseline = options.baselineRows?.get(ref);
 			if (options.check) {
-				if (committed && indexRowMatches(row, committed)) result.entries.push(committed);
-				else
-					result.errors.push(`${file.file}: hub/index.yaml does not hold the ${row.kind}:${row.name} row this file states`);
+				if (committed && indexRowMatches(row, committed)) {
+					// For an unchanged row file (its stated fields still equal the protected baseline), generated fields
+					// in hub/index.yaml must equal the protected baseline row exactly so a PR cannot tamper with provides/digests.
+					if (baseline && indexRowMatches(row, baseline) && !sameValue(committed, baseline)) {
+						result.errors.push(
+							`${file.file}: unchanged remote row ${ref} in hub/index.yaml differs from the accepted baseline`,
+						);
+						continue;
+					}
+					result.entries.push(committed);
+				} else {
+					result.errors.push(`${file.file}: hub/index.yaml does not hold the ${ref} row this file states`);
+				}
 				continue;
 			}
-			const refreshed = refreshCommunityRow(row, options.deps);
+			const refreshed = refreshCommunityRow(row, options.deps, {
+				...(options.publishers ? { publishers: options.publishers } : {}),
+			});
 			if (refreshed.ok) {
 				result.fetched++;
 				result.entries.push(refreshed.row);
 				continue;
 			}
 			const commit = (row.source as { commit?: unknown } | undefined)?.commit;
-			result.failures.push(`${file.file} ${row.kind}:${row.name} at ${String(commit)}: ${refreshed.error}`);
-			if (committed) result.entries.push(committed);
+			result.failures.push(`${file.file} ${ref} at ${String(commit)}: ${refreshed.error}`);
+			if (baseline ?? committed) result.entries.push((baseline ?? committed) as RegistryRow);
 		}
 	}
 	return result;
