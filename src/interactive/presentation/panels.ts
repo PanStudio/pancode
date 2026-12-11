@@ -19,7 +19,7 @@ import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { createAssistantGenerationTiming, liveThroughput } from "../../session-control/assistant-generation-timing.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
-import { readDurableFleetPlanPresence, readDurableFleetPlans } from "../fleet-plan-history.js";
+import { primeDurableFleetPlans, readDurableFleetPlans } from "../fleet-plan-history.js";
 import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js";
 import type { ToolTallySnapshot } from "../footer/widgets.js";
 import { getActiveRenderTrace } from "../interactive-shell.js";
@@ -203,8 +203,18 @@ export function createPresentationPanels(scope: PresentationScope) {
 		recordedRunUsage,
 		() => deps.chat.getSessionId(),
 	);
-	const hasDurablePlanHistory = (): boolean =>
-		readDurableFleetPlanPresence(getCwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory).present;
+	let hasLocalPlan = false;
+	const plans = dispatchBoardStore.plans;
+	if (plans !== undefined) {
+		const startPlan = plans.start;
+		plans.start = (rootId, preview, origin) => {
+			hasLocalPlan = true;
+			startPlan(rootId, preview, origin);
+			notifyHistory();
+		};
+	}
+	const hasPlanHistory = (): boolean =>
+		hasLocalPlan || primeDurableFleetPlans(getCwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory);
 	const contextActivityStore = factories.createContextActivityStore(deps.bus, () => deps.chat.getSessionId());
 
 	const footerToolCounts = new Map<string, number>();
@@ -267,7 +277,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		visitToolCounts,
 		getExtensionStats,
 		getLiveWorkspaceSnapshot,
-		hasDurablePlanHistory,
+		hasPlanHistory,
 		keybindings,
 		quotaSummary,
 		reasoningRoutes,

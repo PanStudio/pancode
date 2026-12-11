@@ -26,7 +26,6 @@ export function createPresentationTickers(
 		| "footerStage"
 		| "autocompleteStage"
 		| "localBashStartedAt"
-		| "sawFleetPlan"
 		| "tickersStopped"
 		| "loopSnapshot"
 		| "footer"
@@ -94,14 +93,9 @@ export function createPresentationTickers(
 	const unsubscribeShimmerStatus =
 		typeof statusController.subscribe === "function" ? statusController.subscribe(() => syncShimmer()) : () => {};
 	syncShimmer();
-	const hasRunningDispatch = (): boolean => {
-		const livePlans = dispatchBoardStore.plans?.live();
-		if (livePlans && livePlans.length > 0) {
-			scope.sawFleetPlan = true;
-			if (livePlans.some((plan) => plan.state === "running")) return true;
-		}
-		return dispatchBoardStore.activeRows().some((row) => row.status === "running");
-	};
+	const hasRunningDispatch = (): boolean =>
+		dispatchBoardStore.plans?.live().some((plan) => plan.state === "running") === true ||
+		dispatchBoardStore.activeRows().some((row) => row.status === "running");
 	// Below truecolor, activityMark is static; wake at 480 ms only when a low-color braille spinner is actually visible.
 	const presentationInterval = (runningDispatch?: boolean): number => {
 		if (!continuousMotionAllowed() || shouldShimmer()) return 1_000;

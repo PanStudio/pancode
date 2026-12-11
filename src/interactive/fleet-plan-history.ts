@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderPricingSum } from "../core/telemetry/render.js";
 import { pancodeStateDir } from "../core/xdg.js";
@@ -14,8 +12,6 @@ import type { FleetPlanRunView, FleetPlanStepView } from "./fleet-plan-runs.js";
 
 /** Plans a restarted board shows. The record directory holds every root the machine ever ran. */
 const DURABLE_PLAN_LIMIT = 12;
-/** Matches listFleetRuns's scan window so presence never scans further than the board itself. */
-const DURABLE_PLAN_SCAN_LIMIT = 64;
 
 type RecordedStep = FleetRunRecord["steps"][number]["result"];
 
@@ -186,89 +182,50 @@ export function readDurableFleetPlans(cwd: string, worktreeRoot?: string): Fleet
 	return plans;
 }
 
-/** Durable plan presence for this project, probed asynchronously off the render turn. */
-export interface DurableFleetPlanPresence {
-	present: boolean;
-	complete: boolean;
-}
-
 async function idleTurn(): Promise<void> {
 	await new Promise<void>((resolve) => setImmediate(resolve).unref());
 	await new Promise<void>((resolve) => setImmediate(resolve).unref());
 }
 
-let planPresence: {
+let primedPlans: {
 	stateDir: string;
 	cwd: string;
 	worktreeRoot: string | undefined;
 	present: boolean;
-	complete: boolean;
 } | null = null;
 
 /**
- * Whether this project has at least one durable fleet-run root on disk, never probed synchronously on the
- * caller's turn. Stops on the first project match and calls `onArrive` when the probe settles.
+ * Whether this project has at least one validated durable fleet plan on disk, probed off the caller's
+ * turn via `readDurableFleetPlans` so presence matches the board's exact record validation and projection.
  */
-export function readDurableFleetPlanPresence(
+export function primeDurableFleetPlans(
 	cwd: string,
 	worktreeRoot?: string,
 	onArrive?: () => void,
 	nextTurn: () => Promise<void> = idleTurn,
-): DurableFleetPlanPresence {
+): boolean {
 	const stateDir = pancodeStateDir();
-	const current = planPresence;
+	const current = primedPlans;
 	if (
 		current !== null &&
 		current.stateDir === stateDir &&
 		current.cwd === cwd &&
 		current.worktreeRoot === worktreeRoot
 	) {
-		return { present: current.present, complete: current.complete };
+		return current.present;
 	}
-	const load = { stateDir, cwd, worktreeRoot, present: false, complete: false };
-	planPresence = load;
+	const load = { stateDir, cwd, worktreeRoot, present: false };
+	primedPlans = load;
 	void (async () => {
 		try {
 			await nextTurn();
-			if (planPresence !== load) return;
-			const dir = join(stateDir, "fleet-runs");
-			const entries = (await readdir(dir)).filter((name) => name.endsWith(".json"));
-			if (entries.length > 0) {
-				const ownership = dispatchOwnership({
-					sessionId: null,
-					cwd,
-					...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
-				});
-				const stamped: Array<{ name: string; at: number }> = [];
-				for (const name of entries) {
-					if (planPresence !== load) return;
-					try {
-						const info = await stat(join(dir, name));
-						stamped.push({ name, at: info.mtimeMs });
-					} catch {
-						stamped.push({ name, at: 0 });
-					}
-				}
-				stamped.sort((a, b) => b.at - a.at);
-				for (const entry of stamped.slice(0, DURABLE_PLAN_SCAN_LIMIT)) {
-					if (planPresence !== load) return;
-					try {
-						const parsed = JSON.parse(await readFile(join(dir, entry.name), "utf8")) as { cwd?: unknown };
-						if (typeof parsed.cwd === "string" && ownership.inProject(parsed.cwd)) {
-							load.present = true;
-							break;
-						}
-					} catch {
-						// Written by another build or removed mid-scan; skip this root only.
-					}
-				}
-			}
+			if (primedPlans !== load) return;
+			load.present = readDurableFleetPlans(cwd, worktreeRoot).length > 0;
 		} catch {
 			// Absent or unreadable fleet-runs directory means no durable plans.
 		}
-		if (planPresence !== load) return;
-		load.complete = true;
+		if (primedPlans !== load) return;
 		if (load.present) onArrive?.();
 	})();
-	return { present: false, complete: false };
+	return false;
 }
