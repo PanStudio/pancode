@@ -4,7 +4,7 @@ import { mcpLiveStatuses } from "../../cli/mcp.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
 import { armRestartHandoff } from "../../core/restart-handoff.js";
 import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
-import { outerHerdrCoords } from "../../core/terminal-host.js";
+import { terminalHost as detectTerminalHost, outerHerdrCoords } from "../../core/terminal-host.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
 import { readTaskMemorySpendSummary, taskMemoryBankSize } from "../../domains/memory/index.js";
@@ -285,6 +285,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		getFleetHosts: () => result.getContract("scheduling")?.fleet?.list() ?? [],
 		getRouteBreakers: () => result.getContract("dispatch")?.routeBreakers?.() ?? [],
 		onBackgroundDispatch: () => dispatchBackground.backgroundNewest(),
+		...(detectTerminalHost().panterm !== null ? { initialSidebarRailExpanded: true } : {}),
 		// A boot-time resume opens onto an existing conversation, so the welcome
 		// header starts collapsed rather than offering fresh-start onboarding.
 		...(cells.resumedSessionAtBoot ? { startsResumed: true } : {}),

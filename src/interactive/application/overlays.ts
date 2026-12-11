@@ -140,6 +140,11 @@ export function createAppOverlays(scope: ApplicationScope) {
 		onAskUserRoundOpened: (roundId, questions, origin) =>
 			scope.sessionFile.observeAskUserOpened(roundId, questions, origin),
 		onAskUserRoundClosed: (roundId) => scope.sessionFile.observeAskUserClosed(roundId),
+		submitPrompt: (prompt) => {
+			editor.setText(prompt);
+			editorSubmit.submitEditorText(prompt);
+		},
+		getSidebarRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
 	});
 	const { closeOverlay, openResumeOverlayState } = scope.overlayLifecycle;
 	const toggleDispatchBoardOverlay = (): void => scope.overlayLifecycle.toggleDispatchBoardOverlay();

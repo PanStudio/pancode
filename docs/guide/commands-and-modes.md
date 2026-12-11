@@ -162,11 +162,14 @@ The startup flags `--api-key`, `--no-context-files` (`-nc`), `--no-skills`, `--n
 ### Launch
 
 Bare `pancode` in an interactive terminal boots straight into that terminal.
-Several sessions are several terminal or PanTerm tabs, and a second terminal
-can inspect the same durable run ledger, journals and display feeds directly
-(`pancode fleet view`) or join a running session with `pancode session attach`.
-Started from a pane of the operator's own herdr, it reports its state and
-session to that herdr. See [The terminal PanCode runs in](panes-and-files.md#the-terminal-pancode-runs-in).
+Inside PanTerm, PanCode's own terminal window, a launcher window boots straight
+into a Panos session in your home folder (with no pre-boot menu or confirmation)
+and opens fullscreen with the expanded Home, Threads and Folders side rail, and
+agent tabs and panes. Several sessions are several terminal or PanTerm tabs,
+and a second terminal can inspect the same durable run ledger, journals and
+display feeds directly (`pancode fleet view`) or join a running session with
+`pancode session attach`. See
+[The terminal PanCode runs in](panes-and-files.md#the-terminal-pancode-runs-in).
 
 ### Desktop app
 
@@ -790,7 +793,7 @@ Three rules cover every key:
 | `Shift+Tab` | `t` | Cycle supported thinking effort for this session | `/thinking` |
 | `Alt+O` | `o` | Cycle output detail: compact, standard, detailed | |
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
-| `Alt+H` | `h` | Expand or collapse the Projects/Fleet side rail, mounted in fullscreen mode inside PanTerm | |
+| `Alt+H` | `h` | Expand or collapse the Home, Threads and Folders side rail in PanTerm | |
 | `Alt+K` | `k` | Show or hide the context board beside the fullscreen transcript | `/context board` |
 | — | `e` | Focus the thread header: `←`/`→` move between the state, goal, config chip, folder chips, `+ attach` and sessions, `Enter` does what a click does, `Esc` returns to the composer | |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
@@ -810,7 +813,7 @@ Three rules cover every key:
 
 The panel keys work in any terminal, and the open panel's own key returns to Chat: `Alt+2` opens the Agents panel and a second `Alt+2` closes it.
 
-`Alt+H` and `Alt+K` only show and hide their rails; the draft keeps the keyboard. To use a rail, choose **Focus left rail** or **Focus context board** in the `Ctrl+G` menu (unlettered rows, listed only where the rail can show), or press `←` on an empty composer for the left rail. A focused rail answers `↑`/`↓`, `Enter` and `Esc`, and the footer names it with what those keys do. On the left rail, `Enter` does what a click on the row does, and on a row's `…` it opens the row's menu. On the context board, `Enter` on **Inspect context** opens the read-only `/context` view and runs nothing. `Esc` closes an open row menu, then returns to the composer with the rail still shown; `Ctrl+C` does the same. Hiding a focused rail, or a resize that leaves no room for it, returns the keyboard to the composer.
+`Alt+H` and `Alt+K` only show and hide their rails; the draft keeps the keyboard. Inside PanTerm, the left side rail starts expanded (on **HOME** in a home-folder session and on **THREADS** in a project session) and supports mouse click, hover, wheel scrolling and right-click menus in all three views. To drive a rail from the keyboard, choose **Focus left rail** or **Focus context board** in the `Ctrl+G` menu (unlettered rows, listed only where the rail can show), or press `←` on an empty composer for the left rail. A focused rail answers `↑`/`↓`, `j`/`k`, `Enter` and `Esc`, and the footer names it with what those keys do. On the left rail, `Tab`/`Shift+Tab` and `h`/`t`/`f` switch between Home, Threads and Folders, digits `1` to `9` quick-open rows in Home, `Enter` does what a click on the row does, and `m`, Menu, `Shift+F10`, `→` or a row's `…` opens its menu. On the context board, `Enter` on **Inspect context** opens the read-only `/context` view and runs nothing. `Esc` closes an open row menu, then returns to the composer with the rail still shown; `Ctrl+C` does the same. Hiding a focused rail, or a resize that leaves no room for it, returns the keyboard to the composer.
 
 The menu also carries the transcript entries: `z` undoes the focused editable field, `r` toggles transcript search, `p`/`n` page the transcript up and down, and Home/End jump to its bounds; previous/next prompt are reachable with arrows and Enter. The menu names its seven viewport actions in PanCode's own words: Search transcript, Page up, Page down, Top, Bottom, Previous prompt and Next prompt. Letters `b` and `j` are reserved for an active extension workspace.
 
@@ -844,7 +847,7 @@ the prompt cannot allow a card unread; the `[Enter] allow` row is dimmed until
 then, in the same words. Legacy LF/Ctrl+J is indistinguishable from Enter in
 these single-line scopes.
 
-**Mouse wheel.** In fullscreen the wheel scrolls the transcript and follows its speed: one row for a single notch, up to six on a fast spin, and five times that with Alt held. While any overlay is open the wheel still scrolls the transcript and never moves a list choice; choices move on keys only (`src/engine/application-input-tui.ts`). Pointer movement and window focus never count as keys, so a nudge of the mouse between two `Ctrl+C` presses does not cancel the exit, and the key card, the action menu and overlays do not react to it. Inside Herdr, tmux, zellij and screen, PanCode tracks the mouse only while a button is held. An interview (an `ask_user` round) also turns off mouse tracking and alternate-scroll mode 1007 while it is visible, so the terminal selects and copies text natively and does not turn the wheel into arrow keys that would move the interview's choice. Mode 1007 and mouse tracking return when the interview closes or is hidden (`src/engine/instrumented-tui.ts`).
+**Mouse wheel.** In fullscreen the wheel scrolls the transcript and follows its speed: one row for a single notch, up to six on a fast spin, and five times that with Alt held. While any overlay is open the wheel still scrolls the transcript and never moves a list choice; choices move on keys only (`src/engine/application-input-tui.ts`). Pointer movement and window focus never count as keys, so a nudge of the mouse between two `Ctrl+C` presses does not cancel the exit, and the key card, the action menu and overlays do not react to it. Inside tmux, zellij and screen, PanCode tracks the mouse only while a button is held. An interview (an `ask_user` round) also turns off mouse tracking and alternate-scroll mode 1007 while it is visible, so the terminal selects and copies text natively and does not turn the wheel into arrow keys that would move the interview's choice. Mode 1007 and mouse tracking return when the interview closes or is hidden (`src/engine/instrumented-tui.ts`).
 
 **Selecting and copying in fullscreen.** A mouse selection in the transcript copies what was written, not the screen. A wrapped paragraph, list item or prompt line comes out as one line and a wrapped code line as its source line, and the turn glyph, the gutter, the prompt bar, the code indent and the `↪` wrap mark stay out. Tables copy as drawn, and a tab copies as three spaces. Wrapped Chinese, Japanese and Korean text copies with no space added at the wrap and with the spaces between Korean words kept; Korean wrapped within a few characters of bold or code markup can still gain a space inside a word. You can select and copy while transcript search is focused or an overlay is open, and click the search box's buttons. A selection in the transcript beside an overlay copies as written too, and a drag over the overlay's own cells copies its screen rows without moving or confirming a choice. A selection is dropped when the terminal's width changes, because the text re-wraps, and when the transcript scrolls under an overlay. A resize keeps a scrolled-up view near its place in the transcript. While the transcript is scrolled up, a `↓ latest` marker sits on its last row; click it to return to the live edge, also with an overlay open. Search matches use the theme's colors. Regular mode leaves selection and copying to the terminal.
 

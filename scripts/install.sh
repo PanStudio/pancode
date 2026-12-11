@@ -639,7 +639,43 @@ finish_install() {
 	case "$choice" in
 		"" | 1 | [Pp]* | [Tt]*)
 			log "next time, open PanCode from $(app_location)."
-			PATH="$bin_dir:$PATH" "$launcher" </dev/tty
+			window_opened=0
+			if [ "$gui_windows" = 1 ]; then
+				pt_state_dir="${PANCODE_STATE_DIR:-${PANCODE_HOME:+${PANCODE_HOME%/}/state}}"
+				if [ -z "$pt_state_dir" ]; then
+					case "${XDG_STATE_HOME:-}" in
+						/*) pt_state_dir="${XDG_STATE_HOME%/}/pancode" ;;
+						*) pt_state_dir="$HOME/.local/state/pancode" ;;
+					esac
+				fi
+				win_launch_ps1="$("$node_bin" -e 'const fs=require("node:fs"),p=require("node:path");try{const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(typeof m.appDirectory==="string"&&m.appDirectory&&typeof m.appLocalDirectory==="string"&&fs.existsSync(p.join(m.appLocalDirectory,"launch.ps1")))process.stdout.write(m.appDirectory+"\\launch.ps1")}catch{}' "${pt_state_dir%/}/gui/background/windows.json" 2>/dev/null || true)"
+				ps_bin="$(find_windows_powershell 2>/dev/null || true)"
+				if [ -n "$win_launch_ps1" ] && [ -n "$ps_bin" ] &&
+					"$ps_bin" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$win_launch_ps1" </dev/null >/dev/null 2>&1; then
+					window_opened=1
+				fi
+			elif [ "$os" = darwin ]; then
+				mac_app="$HOME/Applications/PanCode.app"
+				if [ -x "$mac_app/Contents/MacOS/PanCode" ] && open "$mac_app" </dev/null >/dev/null 2>&1; then
+					window_opened=1
+				fi
+			else
+				case "${XDG_DATA_HOME:-}" in
+					/*) pt_apps_dir="${XDG_DATA_HOME%/}/applications" ;;
+					*) pt_apps_dir="$HOME/.local/share/applications" ;;
+				esac
+				pt_launcher="$("$node_bin" -e 'const fs=require("node:fs");try{const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const l=m&&m.launch&&m.launch.pantermLauncher;if(typeof l==="string"&&l.startsWith("/"))process.stdout.write(l)}catch{}' "$pt_apps_dir/dev.pancode.PanCode.desktop.owner.json" 2>/dev/null || true)"
+				if [ -n "$pt_launcher" ] && [ -f "$pt_launcher" ] && [ -x "$pt_launcher" ]; then
+					(
+						trap '' HUP
+						exec "$pt_launcher" </dev/null >/dev/null 2>&1
+					) &
+					window_opened=1
+				fi
+			fi
+			if [ "$window_opened" != 1 ]; then
+				PATH="$bin_dir:$PATH" "$launcher" </dev/tty
+			fi
 			;;
 		2 | [Gg]* | [Dd]*)
 			"$node_bin" "$entry" gui background open </dev/null ||
@@ -1843,6 +1879,7 @@ main() {
 	auto_update="${PANCODE_AUTO_UPDATE:-preserve}"
 	lock_owned=0
 	rollback=0
+	panterm_only=0
 	leave_prerelease=0
 	post_install=1
 	install_gui="${PANCODE_INSTALL_GUI:-ask}"
@@ -1877,6 +1914,7 @@ main() {
 			--no-auto-update) auto_update=0 ;;
 			--auto-update) auto_update=1 ;;
 			--rollback) rollback=1 ;;
+			--panterm-only) panterm_only=1 ;;
 			--leave-prerelease) leave_prerelease=1 ;;
 			--no-post-install) post_install=0 ;;
 			--gui) install_gui=1 ;;
@@ -1942,6 +1980,33 @@ main() {
 	detect_platform
 	select_target
 	plan_panterm
+	if [ "$panterm_only" = 1 ]; then
+		if [ "$panterm_mode" = none ]; then
+			return 0
+		fi
+		[ -f "$install_root/install.json" ] || fail "no installer manifest at $install_root/install.json"
+		node_bin="$(manifest_field node)"
+		[ -x "$node_bin" ] || fail "the active install at $install_root is incomplete"
+		case "$release_base" in
+			file://*) ;;
+			*) pick_downloader ;;
+		esac
+		acquire_install_lock
+		work="$(mktemp -d "$install_root/.work.XXXXXX")" || fail "could not create a work directory under $install_root"
+		case "$version" in
+			latest | beta) resolved="$(resolve_channel "$version")" ;;
+			*) resolved="$version" ;;
+		esac
+		download "$release_base/v$resolved/SHA256SUMS" "$work/SHA256SUMS" || {
+			why="$(download_failure)"
+			fail "could not read $release_base/v$resolved/SHA256SUMS${why:+ ($why)}"
+		}
+		fetch_panterm
+		install_panterm
+		add_panterm_folder_report
+		release_install_lock
+		return 0
+	fi
 	bundle_file=""
 	if [ -n "$bundle_arg" ]; then
 		bundle_file="$(absolute_path "$(expand_tilde "$bundle_arg")")"
@@ -2101,14 +2166,14 @@ main() {
 		# The pancode on PATH is still the previous version, and a version that predates a repair reports nothing to fix.
 		fail "candidate checks failed; previous install remains active. Repair with the new version itself, then rerun this installer: \"$node_bin\" \"$entry\" doctor --fix --yes"
 	}
+	install_panterm
+	add_panterm_folder_report
 	if [ "$post_install" = 1 ]; then
 		# --no-gui reaches the post-install too, so it leaves an existing desktop setup and its shortcut alone (F-C17).
 		# A bundle install makes no network call, so the post-install restores no SDK component from npm (PANCODE_BUNDLE).
 		# bundle_file is set by an online download too, so only --bundle or PANCODE_BUNDLE sets it here.
 		PANCODE_BUNDLE="${bundle_arg:+$bundle_file}" PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
 	fi
-	install_panterm
-	add_panterm_folder_report
 	offer_gui
 	warn_about_shadowing_pancode
 	release_install_lock

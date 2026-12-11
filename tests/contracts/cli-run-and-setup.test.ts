@@ -807,13 +807,16 @@ test("setup --next: nothing found, a key found, and a ready route; it writes not
 	clearProviderKeys();
 	const head = [`PanCode ${readPancodeVersion()} is installed.`, "Next:  cd <your project> && pancode"];
 
-	assert.deepEqual(await nextStepLines(noServers), [...head, "       The first launch sets up a model."]);
+	assert.deepEqual(await nextStepLines(noServers), [
+		...head,
+		"       The first launch sets up a model and starts a short tour.",
+	]);
 	assert.equal(existsSync(settingsPath()), false, "setup --next must not create the home's settings");
 
 	process.env.ANTHROPIC_API_KEY = "sk-ant-fake";
 	assert.deepEqual(await nextStepLines(noServers), [
 		...head,
-		"       The first launch sets up a model. Found: ANTHROPIC_API_KEY.",
+		"       The first launch sets up a model and starts a short tour. Found: ANTHROPIC_API_KEY.",
 	]);
 	assert.equal(existsSync(settingsPath()), false);
 

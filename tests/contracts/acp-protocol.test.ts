@@ -4067,6 +4067,131 @@ test("attach v2 page event delivers to pair/approver, skips observer/v1, replays
 	}
 });
 
+type AttachDeps = Parameters<typeof createAttachController>[0];
+function attachHostHarness(chat?: Partial<AttachDeps["chat"]>, extra?: Pick<AttachDeps, "session" | "comms">) {
+	let accept: ((c: AttachConnection) => AttachChannel) | null = null;
+	const bus = createTelemetryHub();
+	const noop = () => {};
+	const controller = createAttachController({
+		bus,
+		chat: {
+			submit: async () => {},
+			steer: () => false,
+			isStreaming: () => false,
+			turnPreparation: () => ({ phase: "idle", since: 0 }),
+			getSessionId: () => "s-attach",
+			askSideQuestion: async () => ({ status: "answered", text: "ok", truncated: false }),
+			interruptRefusal: () => null,
+			cancel: noop,
+			...chat,
+		},
+		...extra,
+		cards: () => ({ cardOnScreen: () => null, answerOnScreen: () => false, onCardShown: () => noop }),
+		notice: noop,
+		showTurn: noop,
+		getLastTurnSummary: () => null,
+		transport: () => ({
+			listen: async (cb) => {
+				accept = cb;
+				return { address: "mem://s-attach", close: noop };
+			},
+		}),
+	});
+	const connect = (role: "pair" | "approver" | "observer", label?: string) => {
+		const lines: Array<Record<string, unknown>> = [];
+		const ch = (accept as (c: AttachConnection) => AttachChannel)({
+			send: (line) => lines.push(JSON.parse(line) as Record<string, unknown>),
+			close: noop,
+		});
+		ch.receive(JSON.stringify({ v: 2, type: "hello", role, ...(label ? { label } : {}) }));
+		return { lines, send: (cmd: Record<string, unknown>) => ch.receive(JSON.stringify({ v: 2, ...cmd })) };
+	};
+	return { controller, connect, bus };
+}
+
+test("attach pair say, talk, and steer mark turns operatorAuthored while observer and approver stay refused", async () => {
+	let streaming = false;
+	const calls: string[] = [];
+	const round: NonNullable<AttachDeps["comms"]>["chat"]["commsRound"] = async (req) => ({
+		status: "answered",
+		text: req.maxTokens === 1 ? "ready" : "On it.",
+		toolCalls: req.maxTokens === 1 ? [] : [{ name: "steer", arguments: { instruction: "Do it." } }],
+	});
+	const { controller, connect } = attachHostHarness(
+		{
+			submit: async (_t, o) => {
+				calls.push(`submit:${o?.origin}:${o?.operatorAuthored}`);
+				o?.onAdmitted?.();
+			},
+			steer: (_t, _d, origin, o) => calls.push(`steer:${origin}:${o?.operatorAuthored}`) > 0,
+			isStreaming: () => streaming,
+		},
+		{ comms: { chat: { activeTurnId: () => "t-1", commsRound: round } } },
+	);
+	try {
+		await controller.admit("pair");
+		const [pair, approver, observer] = [connect("pair", "PanVoice"), connect("approver"), connect("observer")];
+		for (const c of [observer, approver]) {
+			c.send({ type: "say", text: "nope" });
+			strictEqual(c.lines.at(-1)?.code, "forbidden");
+		}
+		approver.send({ type: "talk", id: "a1", channel: "text", text: "nope" });
+		for (let i = 0; i < 20 && !approver.lines.some((l) => l.type === "talk.done"); i += 1) await immediate();
+		strictEqual(calls.length, 0);
+		pair.send({ type: "say", text: "Create ~/probe.txt" });
+		for (let i = 0; i < 20 && calls.length < 1; i += 1) await immediate();
+		streaming = true;
+		pair.send({ type: "say", text: "Add hello" });
+		streaming = false;
+		pair.send({ type: "talk", id: "p1", channel: "voice", text: "Do it." });
+		for (let i = 0; i < 20 && !pair.lines.some((l) => l.type === "talk.done"); i += 1) await immediate();
+		const who = "attach pair c1 (PanVoice)";
+		deepStrictEqual(calls, [`submit:${who}:true`, `steer:${who}:true`, `submit:${who}:true`]);
+	} finally {
+		controller.dispose();
+	}
+});
+
+test("attach host publishes spliced parallel tool results once without re-emitting tail blocks and resets on compaction", async () => {
+	let entries: SessionEntry[] = [];
+	const current = () => ({ id: "s-attach", cwd: process.cwd() }) as ReturnType<SessionContract["current"]>;
+	const session = { readEntries: () => entries, leafId: () => entries.at(-1)?.turnId ?? null, current };
+	const { controller, connect, bus } = attachHostHarness(undefined, { session });
+	const ev = { runId: "s-attach", prevPhase: "idle" as const, at: 0, elapsedFromStart: 0, watchdogTier: 0 as const };
+	const tick = (phase: "writing" | "tool_running" | "ended" | "idle") =>
+		bus.emit("agent.status_changed", { ...ev, phase });
+	type Role = "user" | "assistant" | "tool_call" | "tool_result";
+	const m = (id: string, p: string | null, role: Role, payload: unknown): SessionEntry =>
+		({ kind: "message", turnId: id, parentTurnId: p, timestamp: "", role, payload }) as SessionEntry;
+	try {
+		await controller.admit("pair");
+		const client = connect("pair");
+		entries = [
+			m("t1", null, "user", "Check"),
+			m("t2", "t1", "tool_call", { toolCallId: "tc1", name: "grep", args: {} }),
+			m("t3", "t2", "tool_call", { toolCallId: "tc2", name: "grep", args: {} }),
+			m("t4", "t3", "assistant", "Final"),
+		];
+		tick("writing");
+		entries.push(m("t5", "t4", "tool_result", { toolCallId: "tc1", toolName: "grep", result: "one" }));
+		tick("tool_running");
+		entries.push(m("t6", "t5", "tool_result", { toolCallId: "tc2", toolName: "grep", result: "two" }));
+		tick("ended");
+		const cs = { kind: "compactionSummary", turnId: "c1", parentTurnId: null, timestamp: "", summary: "Sum" };
+		entries = [{ ...cs, firstKeptTurnId: "t4", tokensBefore: 100 } as SessionEntry, entries[3] as SessionEntry];
+		tick("idle");
+		entries.push(m("t7", "t4", "user", "After"));
+		tick("writing");
+		const bs = client.lines.filter((l) => l.type === "block").map((l) => l.block as Record<string, string>);
+		strictEqual(
+			bs.map((b) => `${b.kind}:${b.text ?? b.name}`).join(","),
+			"request:Check,tool:grep,tool:grep,response:Final,result:one,result:two,note:Sum,request:After",
+		);
+	} finally {
+		controller.dispose();
+	}
+});
+
 it("an agent chain mixing ACP peers and native targets takes the first one that can run", () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.connections = [{ id: "A", runtime: "openai", defaultModel: "gpt-4o" }];

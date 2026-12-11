@@ -70,6 +70,13 @@ const RETIRED_ROUTING_KEY =
 /** The plan cannot load a document that still holds those keys, so it comes after the repair. */
 const ROUTE_PLAN_HINT = "Then run `pancode routes plan --apply` to route the roles those keys named.";
 
+/** Guidance shown once an upgrade repair has already removed retired routing keys. */
+export const ROUTE_PLAN_AFTER_REPAIR_HINT = "Run `pancode routes plan --apply` to route the roles those keys named.";
+
+export function hasRetiredRoutingKeyPath(paths: ReadonlyArray<string>): boolean {
+	return paths.some((path) => RETIRED_ROUTING_KEY.test(path));
+}
+
 function hasLegacyRoutingUnknownKey(issues: ReadonlyArray<SettingsIssue>): boolean {
 	return issues.some(
 		(issue) =>

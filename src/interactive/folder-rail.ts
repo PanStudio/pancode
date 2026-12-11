@@ -44,7 +44,7 @@ export interface FolderRail {
 	menuOpen(): boolean;
 	/** Show `folder` selected, expanding its ancestors; false outside every root. */
 	reveal(folder: string): Promise<boolean>;
-	hint(): { enter: string | null; extra: string[] };
+	hint(nextViewLabel?: string): { enter: string | null; extra: string[] };
 }
 
 export function createFolderRail(deps: {
@@ -117,7 +117,7 @@ export function createFolderRail(deps: {
 	const menuKey = (data: string): boolean => {
 		if (!menu) return false;
 		if (matchesKey(data, "escape") || matchesKey(data, "left")) return closeMenu();
-		const delta = matchesKey(data, "up") ? -1 : matchesKey(data, "down") ? 1 : 0;
+		const delta = matchesKey(data, "up") || data === "k" ? -1 : matchesKey(data, "down") || data === "j" ? 1 : 0;
 		if (delta !== 0) {
 			menu.index = Math.max(0, Math.min(menu.items.length - 1, menu.index + delta));
 			deps.requestRender();
@@ -147,15 +147,16 @@ export function createFolderRail(deps: {
 		}
 		const { list, index } = current();
 		const node = list[index];
-		const step = matchesKey(data, "up")
-			? -1
-			: matchesKey(data, "down")
-				? 1
-				: matchesKey(data, "pageUp")
-					? -lastRows
-					: matchesKey(data, "pageDown")
-						? lastRows
-						: 0;
+		const step =
+			matchesKey(data, "up") || data === "k"
+				? -1
+				: matchesKey(data, "down") || data === "j"
+					? 1
+					: matchesKey(data, "pageUp")
+						? -lastRows
+						: matchesKey(data, "pageDown")
+							? lastRows
+							: 0;
 		if (step !== 0) {
 			select(list[Math.max(0, Math.min(list.length - 1, index + step))], list);
 			return true;
@@ -311,7 +312,7 @@ export function createFolderRail(deps: {
 			select(node);
 			return true;
 		},
-		hint() {
+		hint(nextViewLabel = "threads") {
 			if (menu) {
 				const item = menu.items[menu.index];
 				return item?.blocked !== undefined
@@ -321,7 +322,7 @@ export function createFolderRail(deps: {
 			const node = selected();
 			return {
 				enter: node && node.root !== "home" ? (node.expanded ? "collapse" : "expand") : null,
-				extra: ["Tab threads", "m menu", `. ${showHidden ? "hide" : "show"} dot-folders`],
+				extra: [`Tab ${nextViewLabel}`, "m menu", `. ${showHidden ? "hide" : "show"} dot-folders`],
 			};
 		},
 	};

@@ -11,36 +11,37 @@ import { sha256Hex } from "./hash.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { resolvePancodeDirs } from "./xdg.js";
 
-function markerPath(root: string): string {
-	return join(resolvePancodeDirs().state, "welcome", "seen", sha256Hex(root));
+const answers = new Map<string, boolean>();
+
+function marker(root?: string): string {
+	return join(resolvePancodeDirs().state, "welcome", root ? join("seen", sha256Hex(root)) : "tour-seen");
 }
 
 /**
- * The first answer per root holds for the process, so the boot frame and the hydrated launchpad agree on the form
- * even after the marker is written between them. An unreadable state root counts as seen: a misread then costs the
- * big wordmark, never a repeat of it.
+ * First-seen state for a project (`root` given) or the user-wide onboarding tour (`root` omitted).
+ * An unreadable state dir counts as seen so a misread never repeats first-boot UI.
  */
-const answers = new Map<string, boolean>();
-
-export function projectSeen(root: string): boolean {
-	const known = answers.get(root);
+export function welcomeSeen(root?: string): boolean {
+	const path = marker(root);
+	const known = answers.get(path);
 	if (known !== undefined) return known;
 	let seen = true;
 	try {
-		seen = existsSync(markerPath(root));
+		seen = existsSync(path);
 	} catch {
 		seen = true;
 	}
-	answers.set(root, seen);
+	answers.set(path, seen);
 	return seen;
 }
 
-/** Records the first launchpad for `root`. A failed write only means the wordmark shows once more. */
-export function markProjectSeen(root: string): void {
+/** Records a project launchpad (`root` given) or the onboarding tour (`root` omitted). */
+export function markWelcomeSeen(root?: string): void {
+	const path = marker(root);
+	if (!root) answers.set(path, true);
 	try {
-		const path = markerPath(root);
 		if (!existsSync(path)) safeResourceWrite(path, "", { durable: false });
 	} catch {
-		// See the doc comment: the marker is a courtesy, never a reason to disturb the session.
+		// The marker is a courtesy, never a reason to disturb the session.
 	}
 }

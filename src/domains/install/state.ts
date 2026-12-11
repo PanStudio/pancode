@@ -10,6 +10,7 @@ import { compareReleaseVersions } from "../../core/release-version.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { yoloContainedNotice } from "../../core/sandbox/main-session.js";
+import { hasRetiredRoutingKeyPath, ROUTE_PLAN_AFTER_REPAIR_HINT } from "../../core/settings-issues.js";
 import {
 	listUnknownSettingsKeys,
 	removeUnknownSettingsKeys,
@@ -137,8 +138,11 @@ export function repairSettingsAfterUpgrade(): void {
 	const base = `${settingsPath()}.${upgrade.from}.bak`;
 	try {
 		const { removed, backup } = removeUnknownSettingsKeys(undefined, { strictBackup: base });
-		if (removed.length > 0 && backup !== undefined)
-			settingsRepairNote = `settings.yaml: removed ${removed.map((key) => key.path).join(", ")}, which ${upgrade.to} no longer reads. The previous file is ${basename(backup)}.`;
+		if (removed.length > 0 && backup !== undefined) {
+			const removedPaths = removed.map((key) => key.path);
+			const routeHint = hasRetiredRoutingKeyPath(removedPaths) ? ` ${ROUTE_PLAN_AFTER_REPAIR_HINT}` : "";
+			settingsRepairNote = `settings.yaml: removed ${removedPaths.join(", ")}, which ${upgrade.to} no longer reads. The previous file is ${basename(backup)}.${routeHint}`;
+		}
 	} catch {
 		// The strict read that follows reports the file as it is, with doctor's advice.
 	}

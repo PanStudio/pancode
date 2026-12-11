@@ -13,6 +13,7 @@
  * a row opens its menu as a popup inside the rail; the pointer and the keyboard share one selection band.
  */
 
+import { homedir } from "node:os";
 import { terminalHost } from "../core/terminal-host.js";
 import {
 	type Component,
@@ -23,8 +24,20 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "../engine/tui.js";
-import { createFolderRail, type FolderHit, type FolderMenuItem, type FolderRail } from "./folder-rail.js";
-import type { FolderNode, FolderTree } from "./folder-rail-tree.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { createFolderRail, type FolderHit, type FolderRail } from "./folder-rail.js";
+import type { FolderSourceFactory } from "./folder-rail-actions.js";
+import type { FolderTree } from "./folder-rail-tree.js";
+import {
+	type HomeRailAction,
+	type HomeRailSnapshot,
+	type HomeRailSource,
+	type HomeRailSourceFactory,
+	type HomeRowMenuItem,
+	homeEntryKey,
+	homeEntrySubtitle,
+	sameCanonicalDir,
+} from "./home-rail-actions.js";
 import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
 import type { SidebarActionResult, SidebarNavController } from "./sidebar-nav.js";
 import {
@@ -71,15 +84,23 @@ export function isSidebarRailEligible(
 	return mode === "fullscreen" && terminalHost(env).panterm !== null;
 }
 
+/** The PC Menu key as xterm (`CSI 29 ~`) and the kitty keyboard protocol report it. */
+const MENU_KEYS: ReadonlySet<string> = new Set(["\x1b[29~", "\x1b[57363u"]);
+
 export type SidebarRailMenuTarget =
-	| { readonly kind: "run" | "goal" | "member" | "agent"; readonly id: string }
+	| { readonly kind: "run" | "goal" | "member" | "agent" | "home"; readonly id: string }
 	| { readonly kind: "rail" };
+
+type RailAction = SidebarMenuAction | HomeRailAction;
+type RailMenuItem = SidebarMenuItem | HomeRowMenuItem;
 
 type TurnState = "waiting" | "live" | "idle";
 
 export interface SidebarRailOptions {
 	/** Initial visibility; defaults to collapsed (`false`) when omitted. */
 	readonly initialExpanded?: boolean;
+	/** Optional initial view; defaults to HOME in the home session (when available) and THREADS in a project session. */
+	readonly initialView?: SidebarRailView;
 	readonly getNav: () => SidebarNavController;
 	/** True while the rail may accept mouse clicks or direct expand/collapse toggles (never over modals, search, or open leader menu). */
 	readonly canInteract: () => boolean;
@@ -101,23 +122,23 @@ export interface SidebarRailOptions {
 	readonly onExpandedChange?: (expanded: boolean) => void;
 	/** The rail took or gave back the keyboard, or its selection moved: what the footer names has changed. */
 	readonly onFocusChange?: () => void;
+	/** The HOME view source; when omitted, falls back to `folders.home`. Absent both, the rail omits HOME. */
+	readonly home?: HomeRailSourceFactory;
 	/**
 	 * The FOLDERS view's tree and folder menu, built the first time the view shows so a session that never opens it
 	 * reads no directory. `changed` repaints the rail when a listing lands. Absent: the rail shows THREADS only.
 	 */
-	readonly folders?: (changed: () => void) => {
-		readonly tree: FolderTree;
-		readonly menu: (node: FolderNode) => FolderMenuItem[];
-		readonly readLinked: () => readonly string[];
-	};
+	readonly folders?: FolderSourceFactory;
 }
 
-export type SidebarRailView = "threads" | "folders";
+export type SidebarRailView = "home" | "threads" | "folders";
 
 export interface SidebarRail extends RailFocusOwner {
 	readonly component: Component;
 	isExpanded(): boolean;
 	setExpanded(expanded: boolean): void;
+	activeView(): SidebarRailView;
+	setView(view: SidebarRailView): void;
 	toggle(options?: { readonly fromLeader?: boolean }): boolean;
 	/** Currently visible width in columns (`0` when disposed or hidden at narrow terminal widths). */
 	renderedWidth(): number;
@@ -143,7 +164,7 @@ type RailHitTarget =
 			readonly y: number;
 			readonly startX: number;
 			readonly endX: number;
-			readonly action: SidebarMenuAction;
+			readonly action: RailAction;
 			/** A row of the open popup. */
 			readonly menu?: true;
 	  }
@@ -278,24 +299,53 @@ function renderCollapsedRail(
 	return { lines, hits };
 }
 
-/** Row 0: `threads` with `folders` flush right, the shown view bright; then a blank row. */
+/** Row 0: clickable view switcher (`home | threads | folders` when all three exist), active view bold; then a blank row. */
 function renderHeader(
 	innerWidth: number,
 	border: string,
-	view: SidebarRailView | null,
+	views: readonly SidebarRailView[],
+	active: SidebarRailView,
+	hovered: SidebarRailView | null,
 	lines: string[],
 	hits: RailHitTarget[],
 ): void {
 	const theme = pancodeTheme();
-	const word = (id: SidebarRailView): string =>
-		id === view || view === null ? theme.style("sectionHeading", id, { bold: true }) : theme.fg("annotation", id);
-	if (view === null) lines.push(frameRow(word("threads"), innerWidth, border));
-	else {
+	const paint = (id: SidebarRailView, text: string): string =>
+		id === active
+			? theme.style("sectionHeading", text, { bold: true })
+			: id === hovered
+				? theme.fg("commandHint", text)
+				: theme.fg("annotation", text);
+	if (views.length <= 1) {
+		lines.push(frameRow(paint(active, active), innerWidth, border));
+	} else if (views.length === 2 && views[0] === "threads" && views[1] === "folders") {
 		hits.push({ kind: "view", y: 0, startX: 0, endX: "threads".length, view: "threads" });
 		if (innerWidth - "threads".length - ("folders".length + 1) >= 1) {
 			hits.push({ kind: "view", y: 0, startX: innerWidth - 1 - "folders".length, endX: innerWidth, view: "folders" });
 		}
-		lines.push(frameRow(withRight(word("threads"), `${word("folders")} `, innerWidth), innerWidth, border));
+		lines.push(
+			frameRow(withRight(paint("threads", "threads"), `${paint("folders", "folders")} `, innerWidth), innerWidth, border),
+		);
+	} else {
+		const compact = innerWidth < 20;
+		const sep = innerWidth >= 24 ? " | " : "|";
+		const labelFor = (id: SidebarRailView): string =>
+			!compact ? id : id === "home" ? "home" : id === "threads" ? "thrd" : "fldr";
+		const parts: string[] = [];
+		let x = 0;
+		for (let i = 0; i < views.length; i += 1) {
+			const id = views[i] as SidebarRailView;
+			if (i > 0) {
+				parts.push(theme.fg("border", sep));
+				x += sep.length;
+			}
+			const text = labelFor(id);
+			if (x < innerWidth)
+				hits.push({ kind: "view", y: 0, startX: x, endX: Math.min(innerWidth, x + text.length), view: id });
+			parts.push(paint(id, text));
+			x += text.length;
+		}
+		lines.push(frameRow(parts.join(""), innerWidth, border));
 	}
 	lines.push(frameRow("", innerWidth, border));
 }
@@ -328,7 +378,7 @@ function renderFooter(
  * otherwise anchored to `limit` so the bottom border and entries stay visible instead of clipping off.
  */
 function renderPopupRows(
-	items: ReadonlyArray<SidebarMenuItem>,
+	items: ReadonlyArray<RailMenuItem>,
 	innerWidth: number,
 	border: string,
 	band: string | null,
@@ -336,6 +386,7 @@ function renderPopupRows(
 	limit: number,
 	lines: string[],
 	hits: RailHitTarget[],
+	anchorY?: number,
 ): void {
 	const at = items.findIndex((item) => item.enabled && JSON.stringify(item.action) === band);
 	const entries = items.map((item) => ({
@@ -343,7 +394,8 @@ function renderPopupRows(
 		enabled: item.enabled,
 	}));
 	const box = railPopup(entries, at >= 0 ? at : items.findIndex((item) => item.enabled), innerWidth);
-	const start = lines.length + box.length <= limit ? lines.length : Math.max(minRow, limit - box.length);
+	const preferred = anchorY !== undefined ? anchorY + 1 : lines.length;
+	const start = preferred + box.length <= limit ? preferred : Math.max(minRow, limit - box.length);
 	const end = Math.min(limit, start + box.length);
 	if (start < lines.length) {
 		for (let i = hits.length - 1; i >= 0; i -= 1) {
@@ -369,12 +421,146 @@ interface RailFrame {
 	readonly openMenu: SidebarRailMenuTarget | null;
 	/** The selection key drawn on the band. */
 	readonly band: string | null;
+	readonly views: readonly SidebarRailView[];
+	readonly hoverView: SidebarRailView | null;
+}
+
+interface ScrollableRenderResult {
+	lines: string[];
+	hits: RailHitTarget[];
+	scrollTop: number;
+	totalLines: number;
+	bodyHeight: number;
+	allBodyHits: RailHitTarget[];
+}
+
+/** Shared scrollable frame assembly for HOME and THREADS: header, sliced body, row popup, rail menu, and footer. */
+function finishScrollableRail(
+	frame: RailFrame,
+	view: "home" | "threads",
+	bodyLines: readonly string[],
+	bodyHits: RailHitTarget[],
+	openRowPopup: { readonly anchorVirtualY: number; readonly items: ReadonlyArray<RailMenuItem> } | null,
+	scrollTop: number,
+): ScrollableRenderResult {
+	const border = pancodeTheme().fg("border", GLYPH.rail);
+	const innerWidth = Math.max(1, frame.width - 1);
+	const lines: string[] = [];
+	const hits: RailHitTarget[] = [];
+	renderHeader(innerWidth, border, frame.views, view, frame.hoverView, lines, hits);
+	const headerRows = lines.length;
+	const hasFooter = frame.height >= MIN_FOOTER_HEIGHT;
+	const footerStart = frame.height - (hasFooter ? FOOTER_ROWS : 0);
+	const railRows = railMenuRows(frame);
+	const bodyLimit = Math.max(headerRows, footerStart - railRows);
+	const bodyHeight = Math.max(0, bodyLimit - headerRows);
+	const clampedScroll = Math.max(0, Math.min(scrollTop, Math.max(0, bodyLines.length - bodyHeight)));
+	for (let i = 0; i < bodyHeight; i += 1) {
+		lines.push(bodyLines[clampedScroll + i] ?? frameRow("", innerWidth, border));
+	}
+	for (const hit of bodyHits) {
+		const visibleY = hit.y - clampedScroll;
+		if (visibleY >= 0 && visibleY < bodyHeight) hits.push({ ...hit, y: headerRows + visibleY });
+	}
+	if (openRowPopup !== null) {
+		const visibleAnchor = Math.max(
+			headerRows,
+			Math.min(bodyLimit - 1, headerRows + openRowPopup.anchorVirtualY - clampedScroll),
+		);
+		renderPopupRows(
+			openRowPopup.items,
+			innerWidth,
+			border,
+			frame.band,
+			headerRows,
+			bodyLimit,
+			lines,
+			hits,
+			visibleAnchor,
+		);
+	}
+	if (railRows > 0) {
+		renderPopupRows(
+			frame.snapshot?.appActions ?? [],
+			innerWidth,
+			border,
+			frame.band,
+			headerRows,
+			footerStart,
+			lines,
+			hits,
+			footerStart - railRows - 1,
+		);
+	}
+	if (hasFooter) renderFooter(innerWidth, border, frame.band, lines, hits);
+	return {
+		lines: lines.slice(0, frame.height),
+		hits,
+		scrollTop: clampedScroll,
+		totalLines: bodyLines.length,
+		bodyHeight,
+		allBodyHits: bodyHits,
+	};
 }
 
 /** The rail menu's popup rows above the footer, while it is open and has entries. */
 function railMenuRows(frame: RailFrame): number {
 	const entries = frame.openMenu?.kind === "rail" ? (frame.snapshot?.appActions.length ?? 0) : 0;
 	return entries > 0 ? entries + 2 : 0;
+}
+
+/** The HOME view: Recent projects / Projects, Resume a session, and Start over the shared scrollable rail machinery. */
+function renderHomeRail(
+	frame: RailFrame & { readonly scrollTop: number },
+	homeSnap: HomeRailSnapshot | null,
+	source: HomeRailSource,
+): ScrollableRenderResult {
+	const theme = pancodeTheme();
+	const border = theme.fg("border", GLYPH.rail);
+	const innerWidth = Math.max(1, frame.width - 1);
+	const textWidth = Math.max(1, innerWidth - 2);
+	const whole = { startX: 0, endX: innerWidth } as const;
+	const bodyLines: string[] = [];
+	const bodyHits: RailHitTarget[] = [];
+	let openRowPopup: { anchorVirtualY: number; items: ReadonlyArray<RailMenuItem> } | null = null;
+	const pushBody = (content: string, banded: boolean, ...rowHits: readonly RowHit[]): void => {
+		const y = bodyLines.length;
+		for (const hit of rowHits) bodyHits.push({ ...hit, y });
+		bodyLines.push(frameRow(content, innerWidth, border, banded));
+	};
+	if (homeSnap === null) {
+		pushBody(theme.fg("annotation", `Loading${GLYPH.ellipsis}`), false);
+		return finishScrollableRail(frame, "home", bodyLines, bodyHits, null, frame.scrollTop);
+	}
+	const now = Date.now();
+	let flat = 0;
+	for (let s = 0; s < homeSnap.sections.length; s += 1) {
+		const section = homeSnap.sections[s] as (typeof homeSnap.sections)[number];
+		if (s > 0) pushBody("", false);
+		pushBody(theme.style("sectionHeading", clipPlain(section.title, innerWidth), { bold: true }), false);
+		for (const entry of section.entries) {
+			const key = homeEntryKey(entry);
+			const action: HomeRailAction = { kind: "home-activate", key };
+			const target: SidebarRailMenuTarget = { kind: "home", id: key };
+			const banded = frame.openMenu === null && frame.band === JSON.stringify(action);
+			const items = source.menu(entry, homeSnap);
+			const rowHits: RowHit[] = [
+				{ kind: "action", ...whole, action },
+				...(items.length > 0 ? ([{ kind: "row-context", ...whole, target }] as const) : []),
+			];
+			const digit = flat < 9 ? `${flat + 1} ` : "  ";
+			const label = clipPlain(sanitizeCallTargetText(entry.label), textWidth);
+			const title = `${theme.fg("annotation", digit)}${theme.style(banded ? "selectedOption" : "body", label, { bold: true })}`;
+			const sub = `  ${theme.fg("annotation", clipPlain(homeEntrySubtitle(entry, homeSnap, now, textWidth), textWidth))}`;
+			pushBody(title, banded, ...rowHits);
+			pushBody(sub, banded, ...rowHits);
+			if (sameMenuTarget(frame.openMenu, target) && items.length > 0) {
+				openRowPopup = { anchorVirtualY: bodyLines.length - 1, items };
+			}
+			flat += 1;
+		}
+	}
+	return finishScrollableRail(frame, "home", bodyLines, bodyHits, openRowPopup, frame.scrollTop);
 }
 
 /** The FOLDERS view between the header and the footer. */
@@ -387,7 +573,7 @@ function renderFoldersRail(
 	const innerWidth = Math.max(1, frame.width - 1);
 	const lines: string[] = [];
 	const hits: RailHitTarget[] = [];
-	renderHeader(innerWidth, border, "folders", lines, hits);
+	renderHeader(innerWidth, border, frame.views, "folders", frame.hoverView, lines, hits);
 	const headerRows = lines.length;
 	const hasFooter = frame.height >= MIN_FOOTER_HEIGHT;
 	const footerStart = frame.height - (hasFooter ? FOOTER_ROWS : 0);
@@ -404,63 +590,48 @@ function renderFoldersRail(
 	return { lines: lines.slice(0, frame.height), hits };
 }
 
-/** The THREADS view: threads, then the agents tree, the rail menu's popup when open, and the footer. */
+/** The THREADS view: scrollable threads, then the agents tree, the rail menu's popup when open, and the footer. */
 function renderExpandedRail(
-	frame: RailFrame & { readonly loading: boolean; readonly withFolders: boolean; readonly turn: TurnState },
-): { lines: string[]; hits: RailHitTarget[] } {
+	frame: RailFrame & { readonly loading: boolean; readonly turn: TurnState; readonly scrollTop: number },
+): ScrollableRenderResult {
 	const { snapshot, openMenu, band } = frame;
 	const theme = pancodeTheme();
 	const border = theme.fg("border", GLYPH.rail);
 	const innerWidth = Math.max(1, frame.width - 1);
 	const textWidth = Math.max(1, innerWidth - 3);
-	const lines: string[] = [];
-	const hits: RailHitTarget[] = [];
-	renderHeader(innerWidth, border, frame.withFolders ? "threads" : null, lines, hits);
-	const headerRows = lines.length;
-	const hasFooter = frame.height >= MIN_FOOTER_HEIGHT;
-	const footerStart = frame.height - (hasFooter ? FOOTER_ROWS : 0);
-	const railRows = railMenuRows(frame);
-	const bodyLimit = Math.max(headerRows, footerStart - railRows);
 	const agents = snapshot?.agents ?? [];
-	// The agents keep room for their heading and a few rows however many threads there are.
-	const share = Math.floor((bodyLimit - headerRows) / 2);
-	const reserve = agents.length > 0 ? Math.min(2 + agents.length * 2, Math.max(4, share)) : 0;
-	const goalLimit = Math.min(bodyLimit, Math.max(headerRows + 2, bodyLimit - reserve));
-	const push = (limit: number, content: string, banded: boolean, ...rowHits: readonly RowHit[]): boolean => {
-		if (lines.length >= limit) return false;
-		for (const hit of rowHits) hits.push({ ...hit, y: lines.length });
-		lines.push(frameRow(content, innerWidth, border, banded));
-		return true;
+	const bodyLines: string[] = [];
+	const bodyHits: RailHitTarget[] = [];
+	let openRowPopup: { anchorVirtualY: number; items: ReadonlyArray<RailMenuItem> } | null = null;
+	const pushBody = (content: string, banded: boolean, ...rowHits: readonly RowHit[]): void => {
+		const y = bodyLines.length;
+		for (const hit of rowHits) bodyHits.push({ ...hit, y });
+		bodyLines.push(frameRow(content, innerWidth, border, banded));
 	};
-	const on = (action: SidebarMenuAction): boolean => openMenu === null && band === JSON.stringify(action);
+	const on = (action: RailAction): boolean => openMenu === null && band === JSON.stringify(action);
 	const whole = { startX: 0, endX: innerWidth } as const;
 	/** A thread or agent: its mark and bold title, then its quiet subtitle, one band and one set of targets. */
 	const pair = (
-		limit: number,
 		mark: string,
 		title: string,
 		subtitle: string,
 		banded: boolean,
 		indent: string,
 		...rowHits: RowHit[]
-	) => {
-		if (lines.length + 2 > limit) return false;
-		push(limit, `${indent}${mark} ${title}`, banded, ...rowHits);
-		push(
-			limit,
+	): number => {
+		pushBody(`${indent}${mark} ${title}`, banded, ...rowHits);
+		pushBody(
 			`${indent}  ${theme.fg("annotation", clipPlain(subtitle, Math.max(1, textWidth - indent.length)))}`,
 			banded,
 			...rowHits,
 		);
-		return true;
+		return bodyLines.length - 1;
 	};
 
-	if (snapshot === null && frame.loading) push(goalLimit, theme.fg("annotation", `Loading${GLYPH.ellipsis}`), false);
-	for (const goal of snapshot?.goals ?? []) {
-		if (!renderGoal(goal) || lines.length >= goalLimit) break;
-	}
+	if (snapshot === null && frame.loading) pushBody(theme.fg("annotation", `Loading${GLYPH.ellipsis}`), false);
+	for (const goal of snapshot?.goals ?? []) renderGoal(goal);
 
-	function renderGoal(goal: SidebarGoalItem): boolean {
+	function renderGoal(goal: SidebarGoalItem): void {
 		const target: SidebarRailMenuTarget = { kind: "goal", id: goal.row.id };
 		const mark = goal.row.current ? goalMark(goal.row, frame.turn) : goal.mark;
 		const { glyph, tone } = RAIL_MARKS[mark];
@@ -468,8 +639,7 @@ function renderExpandedRail(
 		const title = theme.style(quiet ? "secondaryDescription" : "body", clipPlain(goal.label, textWidth), {
 			bold: true,
 		});
-		const placed = pair(
-			goalLimit,
+		const anchorY = pair(
 			theme.fg(tone, glyph),
 			title,
 			goalSubtitle(goal, mark),
@@ -478,10 +648,8 @@ function renderExpandedRail(
 			{ kind: "action", ...whole, action: goal.primaryAction },
 			{ kind: "row-context", ...whole, target },
 		);
-		if (!placed) return false;
-		if (sameMenuTarget(openMenu, target))
-			renderPopupRows(goal.menu, innerWidth, border, band, headerRows, bodyLimit, lines, hits);
-		if (!goal.expanded) return true;
+		if (sameMenuTarget(openMenu, target)) openRowPopup = { anchorVirtualY: anchorY, items: goal.menu };
+		if (!goal.expanded) return;
 		const facts = [
 			goal.folderCount > 1 ? `${goal.folderCount} folders` : "",
 			goal.row.steps && goal.progress !== null ? meter(goal.row.steps) : "",
@@ -490,7 +658,7 @@ function renderExpandedRail(
 			goal.row.completedRuns > 0 ? `${goal.row.completedRuns} done` : "",
 		].filter((fact) => fact.length > 0);
 		if (facts.length > 0) {
-			push(goalLimit, `  ${theme.fg("attention", clipPlain(facts.join(" "), textWidth))}`, on(goal.toggleAction), {
+			pushBody(`  ${theme.fg("attention", clipPlain(facts.join(" "), textWidth))}`, on(goal.toggleAction), {
 				kind: "action",
 				...whole,
 				action: goal.toggleAction,
@@ -506,28 +674,27 @@ function renderExpandedRail(
 				member.folder ? `${member.label} ${GLYPH.sep} ${member.folder}` : member.label,
 				textWidth - 2,
 			);
-			push(
-				goalLimit,
+			pushBody(
 				`  ${marker} ${theme.fg(member.current ? "body" : "secondaryDescription", text)}`,
 				on(member.action),
 				{ kind: "action", ...whole, action: member.action },
 				{ kind: "row-context", ...whole, target: memberTarget },
 			);
-			if (sameMenuTarget(openMenu, memberTarget))
-				renderPopupRows(member.menu, innerWidth, border, band, headerRows, bodyLimit, lines, hits);
-			if (member.usage) push(goalLimit, `    ${theme.fg("annotation", clipPlain(member.usage, textWidth - 2))}`, false);
+			if (sameMenuTarget(openMenu, memberTarget)) {
+				openRowPopup = { anchorVirtualY: bodyLines.length - 1, items: member.menu };
+			}
+			if (member.usage) pushBody(`    ${theme.fg("annotation", clipPlain(member.usage, textWidth - 2))}`, false);
 		}
-		return true;
 	}
 
 	/** A blank row, then `word` with the live count flush right, amber while one of them waits on the operator. */
-	const heading = (limit: number, word: string, live: number, waiting: boolean): void => {
-		push(limit, "", false);
+	const heading = (word: string, live: number, waiting: boolean): void => {
+		pushBody("", false);
 		const count = live > 0 ? `${theme.fg(waiting ? "warning" : "annotation", String(live))} ` : "";
-		push(limit, withRight(theme.style("sectionHeading", word, { bold: true }), count, innerWidth), false);
+		pushBody(withRight(theme.style("sectionHeading", word, { bold: true }), count, innerWidth), false);
 	};
-	/** An agent's row pair, indented under its creator, then its popup while open; false once it no longer fits. */
-	const agentRows = (agent: SidebarAgentItem): boolean => {
+	/** An agent's row pair, indented under its creator. */
+	const agentRows = (agent: SidebarAgentItem): void => {
 		const indent = "  ".repeat(Math.min(agent.depth, MAX_AGENT_INDENT));
 		const width = Math.max(1, textWidth - indent.length);
 		const markKey = agent.self === true ? turnMark(frame.turn) : agent.mark;
@@ -540,8 +707,7 @@ function renderExpandedRail(
 		const target = agentTarget(agent);
 		const action = agent.primaryAction;
 		const context: RowHit[] = agent.menu.length > 0 ? [{ kind: "row-context", ...whole, target }] : [];
-		const placed = pair(
-			bodyLimit,
+		const anchorY = pair(
 			mark,
 			title,
 			agent.subtitle,
@@ -550,24 +716,18 @@ function renderExpandedRail(
 			{ kind: "action", ...whole, action },
 			...context,
 		);
-		if (placed && sameMenuTarget(openMenu, target))
-			renderPopupRows(agent.menu, innerWidth, border, band, headerRows, bodyLimit, lines, hits);
-		return placed;
+		if (sameMenuTarget(openMenu, target)) openRowPopup = { anchorVirtualY: anchorY, items: agent.menu };
 	};
 
 	// Agents: one tree; the count is the live and waiting agents of this session's own, never itself or a stranger.
-	if (agents.length > 0 && lines.length + 4 <= bodyLimit) {
+	if (agents.length > 0) {
 		const counted = agents.filter((agent) => agent.reachable && agent.self !== true);
 		const waiting = counted.filter((agent) => agent.mark === "needs").length;
-		heading(bodyLimit, "agents", waiting + counted.filter((agent) => agent.mark === "live").length, waiting > 0);
-		for (const agent of agents) if (!agentRows(agent)) break;
+		heading("agents", waiting + counted.filter((agent) => agent.mark === "live").length, waiting > 0);
+		for (const agent of agents) agentRows(agent);
 	}
 
-	while (lines.length < bodyLimit) lines.push(frameRow("", innerWidth, border));
-	if (railRows > 0)
-		renderPopupRows(snapshot?.appActions ?? [], innerWidth, border, band, headerRows, footerStart, lines, hits);
-	if (hasFooter) renderFooter(innerWidth, border, band, lines, hits);
-	return { lines: lines.slice(0, frame.height), hits };
+	return finishScrollableRail(frame, "threads", bodyLines, bodyHits, openRowPopup, frame.scrollTop);
 }
 
 /** One keyboard stop: a target a click reaches, keyed by what it does so a refresh keeps the selection. */
@@ -606,11 +766,7 @@ function stopAt(hits: readonly RailHitTarget[], menuOpen: boolean, x: number, y:
 }
 
 /** Actions that change only what the rail shows, so the rail keeps the keyboard after Enter. */
-const RAIL_LOCAL_ACTIONS: ReadonlySet<SidebarMenuAction["kind"]> = new Set([
-	"toggle-goal",
-	"goal-filter",
-	"goal-section",
-]);
+const RAIL_LOCAL_ACTIONS: ReadonlySet<RailAction["kind"]> = new Set(["toggle-goal", "goal-filter", "goal-section"]);
 
 /** Enter's word per action; an agent row's is its verb. */
 const ENTER_WORDS: Record<Exclude<SidebarMenuAction["kind"], "agent">, string> = {
@@ -628,14 +784,24 @@ const ENTER_WORDS: Record<Exclude<SidebarMenuAction["kind"], "agent">, string> =
 	"goal-unlink": "choose",
 };
 
-/** The footer's words for the THREADS view's selected row. */
+/** The footer's words for the HOME or THREADS view's selected row. */
 function threadsHint(
+	view: "home" | "threads",
 	stop: FocusStop | undefined,
 	openMenu: SidebarRailMenuTarget | null,
 	contextTargetFor: (stop: FocusStop | undefined) => SidebarRailMenuTarget | null,
-	withFolders: boolean,
+	nextViewLabel: string | null,
+	homeSnap: HomeRailSnapshot | null,
 ): RailFocusHint {
 	const hit = stop?.hit;
+	const actionEnter = (action: RailAction): string => {
+		if (action.kind === "home-menu") return "choose";
+		if (action.kind === "home-activate") {
+			const kind = homeSnap?.entries.get(action.key)?.kind;
+			return kind === "resume" ? "resume" : kind === "new-project" ? "create" : "open";
+		}
+		return action.kind === "agent" ? action.op : ENTER_WORDS[action.kind];
+	};
 	const enter =
 		hit === undefined
 			? null
@@ -648,17 +814,21 @@ function threadsHint(
 						: hit.kind === "action"
 							? hit.menu === true
 								? "choose"
-								: hit.action.kind === "agent"
-									? hit.action.op
-									: ENTER_WORDS[hit.action.kind]
+								: actionEnter(hit.action)
 							: null;
 	const extra: string[] = [];
+	if (view === "home" && openMenu === null) extra.push("1-9 quick");
 	if (openMenu === null && contextTargetFor(stop) !== null) {
 		extra.push("m menu");
 		if (hit?.kind === "action" && hit.action.kind === "open-goal") extra.push("Space details");
 	}
-	if (withFolders && openMenu === null) extra.push("Tab folders");
-	return { owner: "Threads rail", enter, escBack: openMenu !== null, ...(extra.length > 0 ? { extra } : {}) };
+	if (nextViewLabel !== null && openMenu === null) extra.push(`Tab ${nextViewLabel}`);
+	return {
+		owner: view === "home" ? "Home rail" : "Threads rail",
+		enter,
+		escBack: openMenu !== null,
+		...(extra.length > 0 ? { extra } : {}),
+	};
 }
 
 /** The rail's state a pointer event reads, and what it may do, at the moment of the event. */
@@ -678,16 +848,19 @@ interface RailMouseContext {
 	focus(): void;
 	/** A right press: the rail takes the keyboard and opens `target`'s popup, or closes it when it is open. */
 	contextMenu(target: SidebarRailMenuTarget, y: number): void;
-	/** The pointer over stop `key` or folder `folder`, null when off them; true when the band moved. */
-	hover(key: string | null, folder: FolderHit | null): boolean;
-	trigger(action: SidebarMenuAction): void;
+	/** The pointer over stop `key`, folder `folder`, or header `view`; true when anything changed. */
+	hover(key: string | null, folder: FolderHit | null, view: SidebarRailView | null): boolean;
+	/** Wheel: scroll the active view `delta` lines; true when viewport moved. */
+	scroll(delta: number): boolean;
+	trigger(action: RailAction): void;
 	closeMenu(): void;
 }
 
 /**
- * A pointer event over the rail: the stub expands it; motion moves the band; the header switches view; the footer
- * starts a thread, opens the rail menu or collapses; a folder row selects, toggles at its chevron or on a double
- * click; a THREADS row runs its action; a right press opens the row's popup, or the rail menu off a row.
+ * A pointer event over the rail: the stub expands it; motion moves the band; wheel scrolls any expanded view; the
+ * header switches view; the footer starts a project/thread, opens the rail menu or collapses; a folder row selects,
+ * toggles at its chevron or on a double click; a HOME or THREADS row runs its action; a right press opens the row's
+ * popup, or the rail menu off a row.
  */
 function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true; render: boolean } | undefined {
 	if (event.shift || event.ctrl || event.alt) return undefined;
@@ -700,14 +873,19 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 		);
 	const done = { handled: true, render: true } as const;
 	const folderHit = at("folder");
+	const viewHit = at("view");
 	if (event.type === "move") {
 		if (ctx.collapsed) return { handled: true, render: false };
 		const key = folderHit && !ctx.menuOpen ? null : stopAt(ctx.hits, ctx.menuOpen, event.x, event.y);
-		return { handled: true, render: ctx.hover(key, ctx.menuOpen ? null : (folderHit?.hit ?? null)) };
+		return {
+			handled: true,
+			render: ctx.hover(key, ctx.menuOpen ? null : (folderHit?.hit ?? null), viewHit?.view ?? null),
+		};
 	}
 	if (event.type === "wheel") {
-		ctx.folders?.scroll(Math.sign(event.wheelDelta ?? 0) * 3);
-		return ctx.folders ? done : undefined;
+		if (ctx.collapsed) return undefined;
+		const delta = Math.sign(event.wheelDelta ?? 0) * 3;
+		return { handled: true, render: delta !== 0 && ctx.scroll(delta) };
 	}
 	if (event.button !== "left" && event.button !== "right") return undefined;
 	if (event.type === "click" && (event.clickCount ?? 1) >= 2 && event.button === "left" && folderHit && !ctx.menuOpen) {
@@ -730,7 +908,6 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 		} else ctx.contextMenu(at("row-context")?.target ?? { kind: "rail" }, event.y);
 		return done;
 	}
-	const viewHit = at("view");
 	const menuHit = at("menu-trigger");
 	const actionHit = at("action");
 	if (viewHit) ctx.setView(viewHit.view);
@@ -748,9 +925,14 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 	return done;
 }
 
-/** Whether the row a popup belongs to is still in `snap`. */
-function menuTargetPresent(snap: SidebarNavSnapshot, target: SidebarRailMenuTarget): boolean {
+/** Whether the row a popup belongs to is still in `snap` or `homeSnap`. */
+function menuTargetPresent(
+	snap: SidebarNavSnapshot,
+	target: SidebarRailMenuTarget,
+	homeSnap: HomeRailSnapshot | null,
+): boolean {
 	if (target.kind === "rail") return true;
+	if (target.kind === "home") return homeSnap?.entries.has(target.id) === true;
 	if (target.kind === "run") return snap.agents.some((agent) => agent.runId === target.id);
 	if (target.kind === "agent") return snap.agents.some((agent) => agent.address === target.id);
 	return snap.goals.some((goal) =>
@@ -758,10 +940,12 @@ function menuTargetPresent(snap: SidebarNavSnapshot, target: SidebarRailMenuTarg
 	);
 }
 
-/** What the THREADS view's keys reach while the rail holds the keyboard. */
+/** What the HOME and THREADS views' keys reach while the rail holds the keyboard. */
 interface ThreadsKeyContext {
 	readonly menuOpen: boolean;
 	readonly withFolders: boolean;
+	readonly pageStep: number;
+	readonly homeOrder: readonly string[] | null;
 	stops(): FocusStop[];
 	selected(): FocusStop | undefined;
 	select(stop: FocusStop): void;
@@ -772,13 +956,14 @@ interface ThreadsKeyContext {
 	blur(): void;
 	plus(): void;
 	activate(stop: FocusStop): void;
-	trigger(action: SidebarMenuAction): void;
+	trigger(action: RailAction): void;
 	requestRender(): void;
 }
 
 /**
- * A key on THREADS: `+` starts a thread, Esc closes the popup or gives the keyboard back, Up and Down walk the stops,
- * Left closes the popup or folds the thread, `m` or Right opens the row's popup, Space folds and Enter activates.
+ * A key on HOME or THREADS: `+` starts a project/thread, Esc closes the popup or gives the keyboard back, Up/Down/j/k
+ * and PageUp/PageDown walk the stops, digits 1-9 quick-open on HOME, Left closes the popup or folds the thread,
+ * `m`/Menu/Shift+F10/Right opens the row's popup, Space folds and Enter activates.
  */
 function threadsKey(data: string, ctx: ThreadsKeyContext): boolean {
 	if (data === "+" && !ctx.menuOpen && ctx.withFolders) {
@@ -790,7 +975,25 @@ function threadsKey(data: string, ctx: ThreadsKeyContext): boolean {
 		else ctx.blur();
 		return true;
 	}
-	const delta = matchesKey(data, "up") ? -1 : matchesKey(data, "down") ? 1 : 0;
+	if (!ctx.menuOpen && ctx.homeOrder !== null && /^[1-9]$/u.test(data)) {
+		const key = ctx.homeOrder[Number(data) - 1];
+		if (key === undefined) return false;
+		const action: HomeRailAction = { kind: "home-activate", key };
+		const match = ctx.stops().find((candidate) => candidate.key === JSON.stringify(action));
+		if (match !== undefined) ctx.select(match);
+		ctx.trigger(action);
+		return true;
+	}
+	const delta =
+		matchesKey(data, "up") || data === "k"
+			? -1
+			: matchesKey(data, "down") || data === "j"
+				? 1
+				: matchesKey(data, "pageUp")
+					? -ctx.pageStep
+					: matchesKey(data, "pageDown")
+						? ctx.pageStep
+						: 0;
 	const stop = ctx.selected();
 	if (delta !== 0) {
 		const current = ctx.stops();
@@ -816,7 +1019,7 @@ function threadsKey(data: string, ctx: ThreadsKeyContext): boolean {
 	}
 	if (ctx.menuOpen) {
 		if (!matchesKey(data, "enter")) return false;
-	} else if (data === "m" || matchesKey(data, "right")) {
+	} else if (data === "m" || MENU_KEYS.has(data) || matchesKey(data, "shift+f10") || matchesKey(data, "right")) {
 		const target = ctx.contextTarget(stop);
 		if (target === null || stop === undefined) return false;
 		ctx.openMenu(target, stop.key);
@@ -863,6 +1066,8 @@ interface RailRenderInput {
 	readonly revision: number;
 	readonly openMenu: SidebarRailMenuTarget | null;
 	readonly view: SidebarRailView;
+	readonly hoverView: SidebarRailView | null;
+	readonly scrollTop: number;
 	readonly focused: boolean;
 	readonly loading: boolean;
 	readonly narrowCollapsed: boolean;
@@ -910,7 +1115,7 @@ function renderRailFrame(input: RailRenderInput): {
 	const attentionCount = !effectiveExpanded ? Math.max(0, Math.floor(input.attentionCount())) : 0;
 	const turn = effectiveExpanded ? input.turnState() : "idle";
 	const frameKey = (shown: string | null) =>
-		`${targetWidth}|${height}|${effectiveExpanded ? 1 : 0}|${input.revision}|${skinEpoch()}|${attentionCount}|${menuTargetKey(input.openMenu)}|${input.view}|${input.focused ? 1 : 0}|${turn}|${shown}`;
+		`${targetWidth}|${height}|${effectiveExpanded ? 1 : 0}|${input.revision}|${skinEpoch()}|${attentionCount}|${menuTargetKey(input.openMenu)}|${input.view}|${input.hoverView ?? ""}|${input.scrollTop}|${input.focused ? 1 : 0}|${turn}|${shown}`;
 	let shown = effectiveExpanded ? input.band() : null;
 	if (input.cached !== null && input.cached.key === frameKey(shown)) {
 		return {
@@ -933,15 +1138,203 @@ function renderRailFrame(input: RailRenderInput): {
 	return { lines: rendered.lines, hits: rendered.hits, width: targetWidth, height, cached: nextCache };
 }
 
+/** Read the current workspace folder safely even while `getNav()` closes over a later-initialized controller. */
+function readNavCwd(getNav: () => SidebarNavController, fallback: string | undefined): string {
+	try {
+		return getNav().getCwd?.() ?? fallback ?? process.cwd();
+	} catch {
+		// `getNav()` may close over a controller constructed immediately after `createSidebarRail`.
+		return fallback ?? process.cwd();
+	}
+}
+
+/** Resolve a rail-level view switch key (`Tab`, `Shift+Tab`, `h`, `t`, `f`), or null when `data` is not one. */
+function viewSwitchKey(
+	data: string,
+	views: readonly SidebarRailView[],
+	current: SidebarRailView,
+): SidebarRailView | null {
+	if (views.length <= 1) return null;
+	if (matchesKey(data, "tab")) return views[(views.indexOf(current) + 1) % views.length] ?? null;
+	if (matchesKey(data, "shift+tab")) return views[(views.indexOf(current) - 1 + views.length) % views.length] ?? null;
+	if (data === "h" && views.includes("home")) return "home";
+	if (data === "t" && views.includes("threads")) return "threads";
+	if (data === "f" && views.includes("folders")) return "folders";
+	return null;
+}
+
+/** Keep `stop`'s body lines inside `[scrollTop, scrollTop + bodyHeight)` (including the top heading for row 0). */
+function scrollToStop(
+	stop: FocusStop,
+	bodyHits: readonly RailHitTarget[],
+	scrollTop: number,
+	bodyHeight: number,
+): number {
+	if (stop.hit.kind === "plus" || stop.hit.kind === "menu-trigger" || stop.hit.kind === "toggle") return scrollTop;
+	const matching = bodyHits.filter((hit) => stopKey(hit) === stop.key);
+	if (matching.length === 0) return scrollTop;
+	const firstY = Math.min(...matching.map((hit) => hit.y));
+	const lastY = Math.max(...matching.map((hit) => hit.y));
+	if (firstY <= 1) return 0;
+	if (firstY < scrollTop) return firstY;
+	if (lastY >= scrollTop + bodyHeight) return Math.max(0, lastY - bodyHeight + 1);
+	return scrollTop;
+}
+
+/** Route a focused rail key across view switches, FOLDERS, and the shared HOME/THREADS key handler. */
+function routeRailFocusKey(
+	data: string,
+	ctx: ThreadsKeyContext & {
+		readonly views: readonly SidebarRailView[];
+		readonly view: SidebarRailView;
+		readonly setView: (next: SidebarRailView) => void;
+		readonly folders: FolderRail | null;
+	},
+): boolean {
+	if (!ctx.menuOpen && ctx.folders?.menuOpen() !== true) {
+		const switched = viewSwitchKey(data, ctx.views, ctx.view);
+		if (switched !== null) {
+			ctx.setView(switched);
+			return true;
+		}
+	}
+	if (ctx.folders !== null) {
+		if (matchesKey(data, "escape") && !ctx.folders.closeMenu()) ctx.blur();
+		else if (!matchesKey(data, "escape")) return ctx.folders.handleKey(data);
+		return true;
+	}
+	return threadsKey(data, ctx);
+}
+
+/** Snapshot refresh and lazy HOME/FOLDERS data sources for one side rail instance. */
+function createRailData(deps: {
+	readonly options: SidebarRailOptions;
+	readonly homeFactory: HomeRailSourceFactory | undefined;
+	readonly isDisposed: () => boolean;
+	readonly isActive: () => boolean;
+	readonly getView: () => SidebarRailView;
+	readonly onSnapshot: (snap: SidebarNavSnapshot, homeSnap: HomeRailSnapshot | null) => void;
+	readonly onBlur: () => void;
+	readonly repaint: () => void;
+}) {
+	let currentSnapshot: SidebarNavSnapshot | null = null;
+	let homeSource: HomeRailSource | null = null;
+	let homeSnap: HomeRailSnapshot | null = null;
+	let folders: { view: FolderRail; tree: FolderTree; readLinked: () => readonly string[] } | null = null;
+	let loading = false;
+	let refreshSeq = 0;
+	let pendingRefresh: NodeJS.Immediate | undefined;
+	let historyDirty = true;
+
+	const ensureHomeSource = (): HomeRailSource | null => {
+		if (deps.homeFactory === undefined) return null;
+		homeSource ??= deps.homeFactory({
+			getCwd: () => readNavCwd(deps.options.getNav, currentSnapshot?.currentCwd),
+			getCurrentSessionId: () => deps.options.getNav().getCurrentSessionId?.() ?? null,
+			openHere: async (sessionId) => {
+				const outcome = await deps.options.getNav().runAction({ kind: "resume-thread", sessionId });
+				if (!deps.isDisposed()) deps.options.onActionOutcome?.(outcome);
+			},
+			onRefresh: () => scheduleRefresh(true),
+			onBlur: deps.onBlur,
+		});
+		return homeSource;
+	};
+
+	const foldersView = (rereadLinked: boolean): FolderRail | null => {
+		if (deps.options.folders === undefined) return null;
+		if (folders === null) {
+			const made = deps.options.folders(deps.repaint);
+			folders = {
+				tree: made.tree,
+				readLinked: made.readLinked,
+				view: createFolderRail({ tree: made.tree, menu: made.menu, requestRender: deps.repaint }),
+			};
+		} else if (rereadLinked) folders.tree.setLinked(folders.readLinked());
+		return folders.view;
+	};
+
+	const refresh = async (history = true): Promise<SidebarNavSnapshot | null> => {
+		if (deps.isDisposed()) return null;
+		const seq = ++refreshSeq;
+		loading = true;
+		try {
+			const snap = await deps.options.getNav().readSnapshot(history);
+			if (deps.isDisposed() || seq !== refreshSeq) return null;
+			currentSnapshot = snap;
+			if (history && (homeSnap !== null || deps.getView() === "home")) {
+				const source = ensureHomeSource();
+				if (source !== null) {
+					try {
+						homeSnap = source.readSnapshot();
+					} catch {
+						// Keep the last HOME snapshot when a transient filesystem error occurs.
+					}
+				}
+			}
+			loading = false;
+			deps.onSnapshot(snap, homeSnap);
+			deps.repaint();
+			return snap;
+		} catch (error) {
+			if (deps.isDisposed() || seq !== refreshSeq) return null;
+			deps.options.onError?.(`Could not refresh sidebar: ${error instanceof Error ? error.message : String(error)}`);
+			loading = false;
+			deps.repaint();
+			return currentSnapshot;
+		}
+	};
+
+	const scheduleRefresh = (history = false): void => {
+		if (!deps.isActive() || deps.isDisposed()) return;
+		historyDirty ||= history;
+		if (pendingRefresh) return;
+		pendingRefresh = setImmediate(() => {
+			pendingRefresh = undefined;
+			if (!deps.isActive() || deps.isDisposed()) return;
+			const readHistory = historyDirty;
+			historyDirty = false;
+			void refresh(readHistory);
+		});
+	};
+
+	const cancelPending = (bumpSeq = false): void => {
+		clearImmediate(pendingRefresh);
+		pendingRefresh = undefined;
+		if (bumpSeq) refreshSeq += 1;
+	};
+
+	return {
+		snapshot: () => currentSnapshot,
+		homeSnap: () => homeSnap,
+		isLoading: () => loading,
+		folders: () => folders?.view ?? null,
+		ensureHomeSource,
+		foldersView,
+		refresh,
+		scheduleRefresh,
+		cancelPending,
+	};
+}
+
 /**
- * Create the managed-window Threads/Fleet side rail controller and MouseRegion component.
+ * Create the managed-window Home/Threads/Folders side rail controller and MouseRegion component.
  * Defaults to collapsed (`false`) unless the caller explicitly passes `initialExpanded`.
  */
 export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
+	const homeFactory = options.home ?? options.folders?.home;
+	const views: SidebarRailView[] = [
+		...(homeFactory !== undefined ? (["home"] as const) : []),
+		"threads",
+		...(options.folders !== undefined ? (["folders"] as const) : []),
+	];
 	let expanded = options.initialExpanded ?? false;
-	let view: SidebarRailView = "threads";
-	let folders: { view: FolderRail; tree: FolderTree; readLinked: () => readonly string[] } | null = null;
-	let currentSnapshot: SidebarNavSnapshot | null = null;
+	let view: SidebarRailView =
+		options.initialView !== undefined && views.includes(options.initialView)
+			? options.initialView
+			: homeFactory !== undefined && sameCanonicalDir(readNavCwd(options.getNav, undefined), homedir())
+				? "home"
+				: "threads";
 	let openMenuTarget: SidebarRailMenuTarget | null = null;
 	let focused = false;
 	/** The selected stop's key, and its index for choosing a neighbour when that row disappears. */
@@ -949,91 +1342,36 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	let selectedIndex = 0;
 	/** The stop under the pointer, which the band shows until the pointer leaves or a key moves the selection. */
 	let hoverKey: string | null = null;
+	let hoverView: SidebarRailView | null = null;
+	const scrollTop: Record<"home" | "threads", number> = { home: 0, threads: 0 };
+	let bodyTotalLines = 0;
+	let bodyHeight = 10;
+	let bodyHits: RailHitTarget[] = [];
 	/** The trigger a keyboard-opened menu returns the selection to when it closes. */
 	let menuReturnKey: string | null = null;
-	let loading = false;
 	let disposed = false;
 	/** True while the user wants the rail expanded but the viewport is too narrow to show it. */
 	let narrowCollapsed = false;
-	let refreshSeq = 0;
 	let revision = 0;
-	let pendingRefresh: NodeJS.Immediate | undefined;
-	let historyDirty = true;
 	let hitTargets: RailHitTarget[] = [];
 	let renderedWidth = 0;
 	let renderedHeight = 0;
 	let cached: RailCacheEntry | null = null;
 
-	/** The layout stops drawing the rail below this width without rendering it again (`layout.ts`). */
 	const drawable = (): boolean => {
 		const cols = options.getTerminalColumns?.();
 		return !disposed && (cols === undefined || cols >= MIN_SIDEBAR_RAIL_TERMINAL_WIDTH);
 	};
-
-	/** True when the terminal has enough columns to show an expanded rail without clipping the main column. */
 	const canExpand = (): boolean => drawable() && canExpandAtWidth(options.getTerminalColumns?.());
-
 	const bump = (): void => {
 		revision += 1;
 		cached = null;
 	};
-
 	const repaint = (): void => {
 		bump();
 		options.requestRender();
 	};
 
-	/** The FOLDERS view, built on first use; its linked roots are re-read each time it is asked for afresh. */
-	const foldersView = (rereadLinked: boolean): FolderRail | null => {
-		if (options.folders === undefined) return null;
-		if (folders === null) {
-			const made = options.folders(repaint);
-			folders = {
-				tree: made.tree,
-				readLinked: made.readLinked,
-				view: createFolderRail({ tree: made.tree, menu: made.menu, requestRender: repaint }),
-			};
-		} else if (rereadLinked) folders.tree.setLinked(folders.readLinked());
-		return folders.view;
-	};
-
-	const setView = (next: SidebarRailView): void => {
-		if (next === "folders" && foldersView(true) === null) return;
-		view = next;
-		setMenu(null);
-		hoverKey = null;
-		folders?.view.hover(null);
-		folders?.view.closeMenu();
-		options.onFocusChange?.();
-		repaint();
-	};
-
-	/** Show `folder` on FOLDERS, selected; with `menu`, open its folder menu once it is listed. */
-	const revealFolder = (folder: string, menu = false): boolean => {
-		const rail = foldersView(true);
-		if (rail === null || disposed) return false;
-		setExpanded(true);
-		if (view !== "folders") setView("folders");
-		// Asked to show a folder, the rail takes the keyboard so the selection is drawn and arrows start from it.
-		if (canFocus()) setFocused(true);
-		void rail.reveal(folder).then((found) => {
-			if (found && menu) rail.openMenu();
-		});
-		return true;
-	};
-
-	/** `new`: the folder menu of the selected folder, or on THREADS of this session's folder. */
-	const plus = (): void => {
-		setMenu(null);
-		if (view === "folders" && folders !== null) {
-			if (canFocus()) setFocused(true);
-			if (!folders.view.menuOpen()) folders.view.openMenu();
-			return;
-		}
-		revealFolder(currentSnapshot?.currentCwd ?? process.cwd(), true);
-	};
-
-	/** Every way a menu opens or closes; a closing menu hands the selection back to its trigger. */
 	const setMenu = (next: SidebarRailMenuTarget | null): void => {
 		openMenuTarget = next;
 		if (next === null && menuReturnKey !== null) {
@@ -1050,45 +1388,65 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		options.requestRender();
 	};
 
-	const refresh = async (history = true): Promise<SidebarNavSnapshot | null> => {
-		if (disposed) return null;
-		const seq = ++refreshSeq;
-		loading = true;
-		try {
-			const snap = await options.getNav().readSnapshot(history);
-			if (disposed || seq !== refreshSeq) return null;
-			currentSnapshot = snap;
-			loading = false;
-			if (openMenuTarget !== null && !menuTargetPresent(snap, openMenuTarget)) setMenu(null);
-			bump();
-			options.requestRender();
-			return snap;
-		} catch (error) {
-			if (disposed || seq !== refreshSeq) return null;
-			options.onError?.(`Could not refresh sidebar: ${error instanceof Error ? error.message : String(error)}`);
-			loading = false;
-			bump();
-			options.requestRender();
-			return currentSnapshot;
-		}
+	const data = createRailData({
+		options,
+		homeFactory,
+		isDisposed: () => disposed,
+		isActive: () => expanded && canExpand(),
+		getView: () => view,
+		onSnapshot: (snap, nextHomeSnap) => {
+			if (openMenuTarget !== null && !menuTargetPresent(snap, openMenuTarget, nextHomeSnap)) setMenu(null);
+		},
+		onBlur: () => setFocused(false),
+		repaint,
+	});
+
+	const clearHover = (): void => {
+		hoverKey = null;
+		hoverView = null;
+		data.folders()?.hover(null);
 	};
 
-	const scheduleRefresh = (history = false): void => {
-		if (!expanded || !canExpand() || disposed) return;
-		historyDirty ||= history;
-		if (pendingRefresh) return;
-		pendingRefresh = setImmediate(() => {
-			pendingRefresh = undefined;
-			if (!expanded || !canExpand() || disposed) return;
-			const readHistory = historyDirty;
-			historyDirty = false;
-			void refresh(readHistory);
+	const setView = (next: SidebarRailView): void => {
+		if (!views.includes(next)) return;
+		if (next === "home" && data.ensureHomeSource() === null) return;
+		if (next === "folders" && data.foldersView(true) === null) return;
+		view = next;
+		setMenu(null);
+		selectedKey = null;
+		selectedIndex = 0;
+		clearHover();
+		data.folders()?.closeMenu();
+		if (next === "home") data.scheduleRefresh(true);
+		options.onFocusChange?.();
+		repaint();
+	};
+
+	const revealFolder = (folder: string, menu = false): boolean => {
+		const rail = data.foldersView(true);
+		if (rail === null || disposed) return false;
+		setExpanded(true);
+		if (view !== "folders") setView("folders");
+		if (canFocus()) setFocused(true);
+		void rail.reveal(folder).then((found) => {
+			if (found && menu) rail.openMenu();
 		});
+		return true;
 	};
 
-	const cancelPending = (): void => {
-		clearImmediate(pendingRefresh);
-		pendingRefresh = undefined;
+	const plus = (): void => {
+		setMenu(null);
+		if (view === "home") {
+			void data.ensureHomeSource()?.newProject();
+			return;
+		}
+		const folders = data.folders();
+		if (view === "folders" && folders !== null) {
+			if (canFocus()) setFocused(true);
+			if (!folders.menuOpen()) folders.openMenu();
+			return;
+		}
+		revealFolder(data.snapshot()?.currentCwd ?? process.cwd(), true);
 	};
 
 	const setExpanded = (next: boolean): void => {
@@ -1096,27 +1454,21 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		expanded = next;
 		narrowCollapsed = false;
 		setMenu(null);
-		hoverKey = null;
-		folders?.view.hover(null);
+		clearHover();
 		if (!next) setFocused(false);
-		bump();
 		const active = expanded && canExpand();
 		options.onExpandedChange?.(active);
-		if (active) scheduleRefresh(true);
-		else {
-			cancelPending();
-			refreshSeq++;
-		}
-		options.requestRender();
+		if (active) data.scheduleRefresh(true);
+		else data.cancelPending(true);
+		repaint();
 	};
 
 	const toggle = (toggleOptions?: { readonly fromLeader?: boolean }): boolean => {
-		if (disposed) return false;
 		const allowed =
 			toggleOptions?.fromLeader === true && options.canToggleFromLeader !== undefined
 				? options.canToggleFromLeader()
 				: options.canInteract();
-		if (!allowed) return false;
+		if (disposed || !allowed) return false;
 		if (!canExpand()) {
 			options.onActionOutcome?.({
 				kind: "workspace",
@@ -1131,46 +1483,39 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		return true;
 	};
 
-	const toggleMenu = (target: SidebarRailMenuTarget): boolean => {
-		if (disposed || !expanded || !canExpand() || !options.canInteract()) return false;
-		setMenu(sameMenuTarget(openMenuTarget, target) ? null : target);
-		bump();
-		options.requestRender();
-		return true;
-	};
-
-	/** Open `target`'s popup with its first entry selected; Esc or a choice returns the selection to `returnKey`. */
 	const openMenuFrom = (target: SidebarRailMenuTarget, returnKey: string | null): void => {
+		if (disposed || !expanded || !canExpand() || !options.canInteract()) return;
 		const opening = !sameMenuTarget(openMenuTarget, target);
 		if (opening) {
-			folders?.view.closeMenu();
-			folders?.view.hover(null);
-		}
-		if (toggleMenu(target) && opening) {
+			data.folders()?.closeMenu();
+			data.folders()?.hover(null);
 			menuReturnKey = returnKey;
 			selectedKey = null;
 			selectedIndex = 0;
 			hoverKey = null;
 		}
+		setMenu(opening ? target : null);
+		repaint();
 	};
 
 	const closeMenu = (): void => {
 		if (openMenuTarget === null) return;
 		setMenu(null);
-		bump();
-		options.requestRender();
+		repaint();
 	};
 
-	const triggerAction = async (action: SidebarMenuAction): Promise<void> => {
+	const triggerAction = async (action: RailAction): Promise<void> => {
 		if (disposed || !options.canInteract()) return;
 		setMenu(null);
-		hoverKey = null;
-		folders?.view.hover(null);
+		clearHover();
 		// A destination takes the keyboard with it; a fold, filter or section change stays on the rail.
 		if (!RAIL_LOCAL_ACTIONS.has(action.kind)) setFocused(false);
-		bump();
-		options.requestRender();
+		repaint();
 		try {
+			if (action.kind === "home-activate" || action.kind === "home-menu") {
+				await data.ensureHomeSource()?.run(action, data.homeSnap());
+				return;
+			}
 			const outcome = await options.getNav().runAction(action);
 			if (disposed) return;
 			options.onActionOutcome?.(outcome);
@@ -1179,9 +1524,15 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		}
 	};
 
-	if (expanded && canExpand()) scheduleRefresh(true);
+	if (expanded && canExpand()) data.scheduleRefresh(true);
 
-	const stops = (): FocusStop[] => focusStops(hitTargets, openMenuTarget !== null);
+	const stops = (): FocusStop[] => {
+		if (openMenuTarget !== null || view === "folders") return focusStops(hitTargets, openMenuTarget !== null);
+		const footerHits = hitTargets.filter(
+			(hit) => hit.kind === "plus" || hit.kind === "menu-trigger" || hit.kind === "toggle",
+		);
+		return [...focusStops(bodyHits, false), ...focusStops(footerHits, false)];
+	};
 
 	/** Keep the selection on a drawn stop: the same key, else the stop now at its index. True when it moved. */
 	const resolveSelection = (): boolean => {
@@ -1195,8 +1546,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		return true;
 	};
 
-	/** The rail's own stops take the keys: THREADS while focused, or a popup open over either view. */
-	const keyedStops = (): boolean => openMenuTarget !== null || (focused && view === "threads");
+	/** The rail's own stops take the keys: HOME or THREADS while focused, or a popup open over any view. */
+	const keyedStops = (): boolean => openMenuTarget !== null || (focused && view !== "folders");
 
 	/**
 	 * What the band shows: the stop under the pointer; else the keyboard's selection while the stops take the keys;
@@ -1205,7 +1556,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	const band = (): string | null => {
 		if (hoverKey !== null) return hoverKey;
 		if (keyedStops()) return selectedKey;
-		const current = view === "threads" ? currentSnapshot?.goals.find((goal) => goal.row.current) : undefined;
+		const current = view === "threads" ? data.snapshot()?.goals.find((goal) => goal.row.current) : undefined;
 		return current ? JSON.stringify(current.primaryAction) : null;
 	};
 
@@ -1213,7 +1564,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 
 	const contextTargetFor = (stop: FocusStop | undefined): SidebarRailMenuTarget | null => {
 		if (stop === undefined || openMenuTarget !== null) return null;
-		const hit = hitTargets.find((candidate) => candidate.kind === "row-context" && candidate.y === stop.y);
+		const source = view === "folders" ? hitTargets : bodyHits;
+		const hit = source.find((candidate) => candidate.kind === "row-context" && candidate.y === stop.y);
 		return hit?.kind === "row-context" ? hit.target : null;
 	};
 
@@ -1237,51 +1589,56 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		return focused && expanded && canExpand();
 	};
 
-	/** The rail menu or a popup open over FOLDERS takes the THREADS keys; otherwise FOLDERS keys go to its view. */
-	const folderKeys = (): FolderRail | null =>
-		view === "folders" && openMenuTarget === null ? (folders?.view ?? null) : null;
+	const nextViewLabel = (): string | null =>
+		views.length <= 1 ? null : (views[(views.indexOf(view) + 1) % views.length] ?? null);
+
+	/** The rail menu or a popup open over FOLDERS takes the rail's keys; otherwise FOLDERS keys go to its view. */
+	const folderKeys = (): FolderRail | null => (view === "folders" && openMenuTarget === null ? data.folders() : null);
 
 	const focusHint = (): RailFocusHint => {
 		const rail = folderKeys();
-		return rail !== null
-			? { owner: "Folders rail", escBack: rail.menuOpen(), ...rail.hint() }
-			: threadsHint(selectedStop(), openMenuTarget, contextTargetFor, options.folders !== undefined);
+		if (rail !== null)
+			return { owner: "Folders rail", escBack: rail.menuOpen(), ...rail.hint(nextViewLabel() ?? "threads") };
+		return threadsHint(
+			view === "home" ? "home" : "threads",
+			selectedStop(),
+			openMenuTarget,
+			contextTargetFor,
+			nextViewLabel(),
+			data.homeSnap(),
+		);
 	};
 
-	const handleFocusKey = (data: string): boolean => {
+	const selectStop = (stop: FocusStop): void => {
+		selectedKey = stop.key;
+		const index = stops().findIndex((candidate) => candidate.key === stop.key);
+		if (index >= 0) selectedIndex = index;
+		if (view === "folders") return;
+		const nextTop = scrollToStop(stop, bodyHits, scrollTop[view], bodyHeight);
+		if (nextTop !== scrollTop[view]) {
+			scrollTop[view] = nextTop;
+			bump();
+		}
+	};
+
+	const handleFocusKey = (input: string): boolean => {
 		if (!isFocused()) return false;
-		// A key moves the selection, so the band leaves the pointer's row and follows the keyboard.
 		hoverKey = null;
-		const handled = routeFocusKey(data);
-		// The footer refreshed before this key landed; it has to read the selection the key left.
-		if (handled) options.onFocusChange?.();
-		return handled;
-	};
-
-	const routeFocusKey = (data: string): boolean => {
-		if (matchesKey(data, "tab") && options.folders !== undefined) {
-			setView(view === "threads" ? "folders" : "threads");
-			return true;
-		}
-		const rail = folderKeys();
-		if (rail !== null) {
-			if (matchesKey(data, "escape") && !rail.closeMenu()) setFocused(false);
-			else if (matchesKey(data, "escape")) return true;
-			else return rail.handleKey(data);
-			return true;
-		}
-		return threadsKey(data, {
+		hoverView = null;
+		const handled = routeRailFocusKey(input, {
+			views,
+			view,
+			setView,
+			folders: folderKeys(),
 			menuOpen: openMenuTarget !== null,
 			withFolders: options.folders !== undefined,
+			pageStep: Math.max(1, Math.floor(bodyHeight / 2)),
+			homeOrder: view === "home" ? (data.homeSnap()?.order ?? []) : null,
 			stops,
 			selected: selectedStop,
-			select: (stop) => {
-				selectedKey = stop.key;
-				const index = stops().findIndex((candidate) => candidate.key === stop.key);
-				if (index >= 0) selectedIndex = index;
-			},
+			select: selectStop,
 			contextTarget: contextTargetFor,
-			expanded: (threadId) => currentSnapshot?.goals.find((item) => item.row.id === threadId)?.expanded === true,
+			expanded: (threadId) => data.snapshot()?.goals.find((item) => item.row.id === threadId)?.expanded === true,
 			openMenu: openMenuFrom,
 			closeMenu,
 			blur: () => setFocused(false),
@@ -1290,21 +1647,37 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			trigger: (action) => void triggerAction(action),
 			requestRender: options.requestRender,
 		});
+		if (handled) options.onFocusChange?.();
+		return handled;
 	};
 
 	/** Draw the expanded rail on `band`. */
 	const draw = (width: number, height: number, turn: TurnState, shown: string | null) => {
-		const frame = { width, height, snapshot: currentSnapshot, openMenu: openMenuTarget, band: shown };
-		const folderView = view === "folders" ? foldersView(false) : null;
-		return folderView !== null
-			? renderFoldersRail(frame, folderView, focused)
-			: renderExpandedRail({ ...frame, loading, withFolders: options.folders !== undefined, turn });
+		const frame: RailFrame = {
+			width,
+			height,
+			snapshot: data.snapshot(),
+			openMenu: openMenuTarget,
+			band: shown,
+			views,
+			hoverView,
+		};
+		const folderView = view === "folders" ? data.foldersView(false) : null;
+		if (folderView !== null) return renderFoldersRail(frame, folderView, focused);
+		const homeSrc = view === "home" ? data.ensureHomeSource() : null;
+		const result =
+			homeSrc !== null
+				? renderHomeRail({ ...frame, scrollTop: scrollTop.home }, data.homeSnap(), homeSrc)
+				: renderExpandedRail({ ...frame, loading: data.isLoading(), turn, scrollTop: scrollTop.threads });
+		scrollTop[homeSrc !== null ? "home" : "threads"] = result.scrollTop;
+		({ totalLines: bodyTotalLines, bodyHeight, allBodyHits: bodyHits } = result);
+		return { lines: result.lines, hits: result.hits };
 	};
 
 	const noteNarrowCollapse = (): void => {
 		if (!expanded || narrowCollapsed) return;
 		narrowCollapsed = true;
-		cancelPending();
+		data.cancelPending();
 		options.onExpandedChange?.(false);
 	};
 
@@ -1318,10 +1691,12 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				revision,
 				openMenu: openMenuTarget,
 				view,
+				hoverView,
+				scrollTop: view === "folders" ? 0 : scrollTop[view],
 				focused,
-				loading,
+				loading: data.isLoading(),
 				narrowCollapsed,
-				hasSnapshot: currentSnapshot !== null,
+				hasSnapshot: view === "home" ? data.homeSnap() !== null : data.snapshot() !== null,
 				cached,
 				attentionCount: () => options.getAttentionCount?.() ?? 0,
 				turnState: () => options.turnState?.() ?? "idle",
@@ -1335,34 +1710,42 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				},
 				onHide: noteNarrowCollapse,
 				onNarrowCollapse: noteNarrowCollapse,
-				onClearNarrow: () => {
-					narrowCollapsed = false;
-				},
-				onNeedsRefresh: () => scheduleRefresh(true),
+				onClearNarrow: () => (narrowCollapsed = false),
+				onNeedsRefresh: () => data.scheduleRefresh(true),
 				onDropFocus: () => queueMicrotask(() => setFocused(false)),
 				onCloseMenu: () => setMenu(null),
 			});
-			hitTargets = result.hits;
-			renderedWidth = result.width;
-			renderedHeight = result.height;
-			cached = result.cached;
+			({ hits: hitTargets, width: renderedWidth, height: renderedHeight, cached } = result);
 			return result.lines;
 		},
-		invalidate(): void {
-			cached = null;
-		},
+		invalidate: () => (cached = null),
 	};
 
-	const hover = (key: string | null, folder: FolderHit | null): boolean => {
-		const folderMoved = folders?.view.hover(folder) === true;
-		if (key === hoverKey && !folderMoved) return false;
+	const hover = (key: string | null, folder: FolderHit | null, nextHoverView: SidebarRailView | null): boolean => {
+		const folderMoved = data.folders()?.hover(folder) === true;
+		if (key === hoverKey && nextHoverView === hoverView && !folderMoved) return false;
 		hoverKey = key;
+		hoverView = nextHoverView;
 		// The pointer and the keyboard share one selection, so arrows continue from the row the pointer left.
 		if (key !== null && keyedStops()) {
 			selectedKey = key;
 			const index = stops().findIndex((candidate) => candidate.key === key);
 			if (index >= 0) selectedIndex = index;
 		}
+		bump();
+		return true;
+	};
+
+	const scrollView = (delta: number): boolean => {
+		if (openMenuTarget !== null) return false;
+		if (view === "folders") {
+			const folders = data.folders();
+			folders?.scroll(delta);
+			return folders !== null;
+		}
+		const nextTop = Math.max(0, Math.min(Math.max(0, bodyTotalLines - bodyHeight), scrollTop[view] + delta));
+		if (nextTop === scrollTop[view]) return false;
+		scrollTop[view] = nextTop;
 		bump();
 		return true;
 	};
@@ -1374,7 +1757,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			height: renderedHeight,
 			hits: hitTargets,
 			collapsed: !expanded || !canExpand() || renderedWidth < EXPANDED_RAIL_MIN_WIDTH,
-			folders: view === "folders" ? (folders?.view ?? null) : null,
+			folders: view === "folders" ? data.folders() : null,
 			menuOpen: openMenuTarget !== null,
 			toggle: () => void toggle(),
 			setView,
@@ -1388,16 +1771,17 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				openMenuFrom(target, row ? stopKey(row) : selectedKey);
 			},
 			hover,
+			scroll: scrollView,
 			trigger: (action) => void triggerAction(action),
 			closeMenu,
 		});
 
-	const component = new MouseRegion(inner, handleMouse);
-
 	return {
-		component,
+		component: new MouseRegion(inner, handleMouse),
 		isExpanded: () => expanded && canExpand(),
 		setExpanded,
+		activeView: () => view,
+		setView,
 		toggle,
 		renderedWidth: () => (drawable() ? renderedWidth : 0),
 		openMenu: () => openMenuTarget,
@@ -1413,19 +1797,17 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		blur: () => setFocused(false),
 		handleFocusKey,
 		focusHint,
-		snapshot: () => currentSnapshot,
-		refresh,
-		scheduleRefresh,
+		snapshot: data.snapshot,
+		refresh: data.refresh,
+		scheduleRefresh: data.scheduleRefresh,
 		revealFolder: (folder) => revealFolder(folder),
-		trackPointer(data: string): void {
-			if (disposed || !pointerLeftRail(data, renderedWidth)) return;
-			if (hover(null, null)) options.requestRender();
+		trackPointer(input: string): void {
+			if (!disposed && pointerLeftRail(input, renderedWidth) && hover(null, null, null)) options.requestRender();
 		},
 		dispose(): void {
 			disposed = true;
 			focused = false;
-			refreshSeq += 1;
-			clearImmediate(pendingRefresh);
+			data.cancelPending(true);
 			openMenuTarget = null;
 			cached = null;
 			hitTargets = [];

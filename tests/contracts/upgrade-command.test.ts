@@ -17,12 +17,15 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { mock, test } from "node:test";
 import { extractGlobalFlags } from "../../src/cli/argv.js";
+import { chatReadinessFinding } from "../../src/cli/doctor.js";
 import { runUpgradeCommand, type UpgradeDependencies } from "../../src/cli/upgrade.js";
 import { initializePancodeHome } from "../../src/core/init.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
+import { runDoctor, withDoctorCommand } from "../../src/domains/install/doctor.js";
 import { inspectInstallation, installationCommand, npmInstallArgs } from "../../src/domains/install/install-method.js";
+import { repairSettingsAfterUpgrade, takeSettingsRepairNote } from "../../src/domains/install/state.js";
 import { describeUpgradeNotice } from "../../src/domains/install/upgrade-notice.js";
 import { runSourceCli } from "../harness/headless-run.js";
 import { dropGeneratedToolEnv, isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
@@ -605,4 +608,58 @@ test("upgrade refuses while another registered session runs from an npm prefix t
 test("an upgrade without keyboard-facing changes points at its CHANGELOG section", () => {
 	const notice = describeUpgradeNotice({ from: "0.9.0", to: "0.9.1" });
 	assert.equal(notice, "pancode: upgraded 0.9.0 → 0.9.1. What changed is in CHANGELOG.md, section 0.9.1.");
+});
+
+test("retired routing keys point to pancode routes plan --apply in doctor and after upgrade repair", async (t) => {
+	const home = await isolatePancodeEnv("pancode-retired-routes-hint-");
+	t.after(() => home.restore());
+	mkdirSync(join(home.dir, "config"), { recursive: true });
+	mkdirSync(join(home.dir, "state"), { recursive: true });
+	writeFileSync(
+		join(home.dir, "state", "home.json"),
+		JSON.stringify({
+			version: "0.9.8",
+			installedAt: "2026-01-01T00:00:00.000Z",
+			platform: process.platform,
+			nodeVersion: process.version,
+		}),
+	);
+	writeFileSync(
+		join(home.dir, "config", "settings.yaml"),
+		[
+			"connections:",
+			"  - id: local-stub",
+			"    runtime: openai-compat",
+			"    url: http://127.0.0.1:1/v1",
+			"    defaultModel: stub-model",
+			"chat:",
+			"  connection: local-stub",
+			"presets:",
+			"  use: fast",
+			"  fast:",
+			"    chat: local-stub/stub-model",
+			"",
+		].join("\n"),
+	);
+	const settingsRow = runDoctor().find((finding) => finding.name === "settings.yaml");
+	assert.ok(settingsRow);
+	assert.match(settingsRow.detail, /chat\.connection/);
+	assert.match(settingsRow.detail, /presets/);
+	assert.match(settingsRow.detail, /pancode routes plan --apply/);
+
+	const chatRow = chatReadinessFinding(false, []);
+	assert.match(chatRow.detail, /no main route is configured/);
+	assert.match(chatRow.detail, /pancode routes plan --apply/);
+
+	const routeRow = withDoctorCommand({ ok: true, level: "warn", name: "route main", detail: "main has no route" });
+	assert.match(routeRow.detail, /pancode routes plan --apply/);
+
+	initializePancodeHome({ force: true });
+	repairSettingsAfterUpgrade();
+	const note = takeSettingsRepairNote();
+	assert.ok(note !== null);
+	assert.match(note, /chat\.connection/);
+	assert.match(note, /presets/);
+	assert.match(note, /settings\.yaml\.0\.9\.8\.bak/);
+	assert.match(note, /pancode routes plan --apply/);
 });
