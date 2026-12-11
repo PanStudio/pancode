@@ -63,7 +63,7 @@ import {
 	listInstalledHubPacks as listInstalledPlugins,
 	listOperatorCopies,
 } from "../domains/hub/hub-packs.js";
-import { describeHubPair, type HubPair, hubPairsFrom } from "../domains/hub/hub-pairing.js";
+import { describeHubPair, type HubPair, pairsForTarget } from "../domains/hub/hub-pairing.js";
 import {
 	autoRefreshRemoteIndex,
 	configuredHubIndexUrl,
@@ -140,10 +140,10 @@ function originLabel(origin: HubOrigin): string {
 			return `remote ${origin.url}`;
 		case "local":
 			return origin.host
-				? `local (${origin.host}) ${origin.path}`
-				: origin.catalog && !path.isAbsolute(origin.path)
-					? `${origin.catalog} catalog (${origin.path})`
-					: `local ${origin.path}`;
+				? `local (${origin.host}) ${origin.path ?? ""}`
+				: origin.ref
+					? `${origin.catalog ?? "operator"} catalog (${origin.ref})`
+					: `local ${origin.path ?? ""}`;
 		case "imported":
 			return `imported from ${origin.agent}${origin.marketplace ? ` (${origin.marketplace})` : ""} ${origin.path}`;
 		case "core":
@@ -923,7 +923,6 @@ function runHubInspect(
 	const catalog = readCommandCatalog(options);
 	const allCopies = listOperatorCopies({ cwd: options.cwd, all: true, catalogByRef: catalog.byRef });
 	const allPacks = allCopies.map((c) => c.pack);
-	const pairsByRef = hubPairsFrom(catalog.entries, allPacks);
 	const matched = installedCopiesNamed(
 		parsed.scope ? allPacks.filter((p) => p.scope === parsed.scope) : allPacks,
 		ref,
@@ -942,14 +941,10 @@ function runHubInspect(
 		const ok = installed.valid && inspection.valid;
 		const verified = catalogMatchesCopy(catalogEntry, installed) ? catalogEntry : undefined;
 		const catalogAlt = catalogEntry && !verified ? catalogEntry : undefined;
-		const catalogPairs = pairsByRef.get(installed.ref) ?? [];
-		const pairs = verified ? catalogPairs : (hubPairsFrom([], allPacks).get(installed.ref) ?? []);
+		const pairs = pairsForTarget(installed, catalog.entries, allPacks, verified !== undefined);
+		const catalogPairs = catalogAlt ? pairsForTarget(catalogAlt, catalog.entries, allPacks, true) : [];
 		const envelope = installed.kind === "extension" ? reviewExtensionEnvelope(installed.root) : null;
 		const projection = { valid: ok, trust: installed.trust, ...(installed.trustBlocked ? { trustBlocked: true } : {}) };
-		const altLabel =
-			catalogAlt && copy.observedDigest === catalogAlt.sha256 && copy.recordedDigest === catalogAlt.sha256
-				? "catalog offer (unconfirmed origin)"
-				: "catalog offer (different bytes or source)";
 		const altText = catalogAlt
 			? `${hubEntryRef(catalogAlt)}${catalogAlt.version ? ` ${catalogAlt.version}` : ""} (${trustLabel(catalogAlt)}${catalogAlt.lineage ? `, ${hubLineageLabel(catalogAlt.lineage)}` : ""})${catalogPairs.length > 0 ? `; partner ${catalogPairs.map((p) => p.ref).join(", ")}` : ""}`
 			: undefined;
@@ -998,7 +993,7 @@ function runHubInspect(
 					["domain", verified?.category ? hubDomainLabel(verified.category) : undefined],
 					["lineage", formatLineage(verified?.lineage)],
 					["review", verified ? trustLabel(verified) : undefined],
-					[altLabel, altText],
+					["catalog offer (different bytes or source)", altText],
 					...partnerFacts({ kind: copy.kind, name: copy.name }, pairs),
 					...originFacts(copy.origin, copy.format),
 					["trust", installed.trust === "untrusted" ? "untrusted (workspace approval required)" : installed.trust],
@@ -1039,7 +1034,7 @@ function runHubInspect(
 	const entry = resolveHubPack(ref, { ...options, catalogOnly: true, entries: catalog.entries });
 	const entryRef = hubEntryRef(entry);
 	const origin = classifyHubOrigin({ kind: "catalog-row", entry });
-	const pairs = pairsByRef.get(entryRef) ?? [];
+	const pairs = pairsForTarget(entry, catalog.entries, allPacks, true);
 	const localSource =
 		entry.source !== undefined || /^[a-z][a-z0-9+.-]*:\/\//iu.test(entry.sourceUrl)
 			? undefined

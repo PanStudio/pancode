@@ -91,11 +91,9 @@ function readInstallRecord(id: string, entry: unknown): PluginInstallRecord {
 	if (typeof entry.source !== "string") throw new Error("source must be a string");
 	if (typeof entry.contentDigest !== "string" || !/^[a-f0-9]{64}$/u.test(entry.contentDigest))
 		throw new Error("contentDigest must be a SHA-256 digest");
-	if (entry.origin !== undefined && typeof entry.origin !== "string" && !validOrigin(entry.origin))
-		throw new Error("origin is not a valid origin");
-	if (entry.kind !== undefined && !isHubKind(entry.kind)) throw new Error("kind is not a pack kind");
-	if (entry.trust !== undefined && entry.trust !== "trusted" && entry.trust !== "foreign")
-		throw new Error("trust must be trusted or foreign");
+	if (!validOrigin(entry.origin)) throw new Error("origin is not a valid origin");
+	if (!isHubKind(entry.kind)) throw new Error("kind is not a pack kind");
+	if (entry.trust !== "trusted" && entry.trust !== "foreign") throw new Error("trust must be trusted or foreign");
 	if (
 		entry.requiredBy !== undefined &&
 		(!Array.isArray(entry.requiredBy) || !entry.requiredBy.every(isPackRequirementRef))
@@ -133,18 +131,14 @@ function validOrigin(origin: unknown): boolean {
 	if (!isRecord(origin) || typeof origin.source !== "string") return false;
 	if (origin.commit !== undefined && (typeof origin.commit !== "string" || !/^[a-f0-9]{40}$/u.test(origin.commit)))
 		return false;
-	if (
-		origin.index !== undefined &&
-		(origin.kind !== "catalog" ||
-			(origin.index !== "bundled" && origin.index !== "remote" && origin.index !== "operator"))
-	)
-		return false;
+	if (origin.kind === "catalog")
+		return origin.index === "bundled" || origin.index === "remote" || origin.index === "operator";
+	if (origin.index !== undefined) return false;
 	const optional =
 		(origin.marketplace === undefined || typeof origin.marketplace === "string") &&
 		(origin.host === undefined || typeof origin.host === "string");
 	switch (origin.kind) {
 		case "local":
-		case "catalog":
 		case "github":
 			return true;
 		case "interop":
@@ -479,7 +473,7 @@ function scopeEntries(scope: PluginScope, cwd: string, onlyId?: string): Install
 		entries.push({
 			id,
 			kind: saved?.kind ?? manifest?.pancode.kind ?? "plugin",
-			trust: saved?.trust ?? (isForeignPluginOrigin(saved?.origin) ? "foreign" : "trusted"),
+			trust: saved?.trust ?? "trusted",
 			...(saved?.origin !== undefined ? { origin: saved.origin } : {}),
 			name: manifest?.name ?? id,
 			version: manifest?.version ?? "0.0.0",
@@ -648,9 +642,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		if (previousKind && previousKind !== (manifest.pancode.kind ?? "plugin"))
 			throw new Error("pack kind cannot change during replacement; remove it explicitly first");
 		const requestedOrigin = options.origin ?? { kind: "local" as const, source };
-		const publisher =
-			options.publisher ??
-			derivedPublisher(typeof requestedOrigin === "string" ? requestedOrigin : requestedOrigin.source);
+		const publisher = options.publisher ?? derivedPublisher(requestedOrigin.source);
 		const collision = publisherCollision(
 			manifest.name,
 			publisher,
@@ -704,7 +696,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			// An import is always foreign. Interop adoption decides per source: the operator's own home installs
 			// trusted on their reviewed approval, a project directory stays foreign (interop adoptedPackageTrust).
 			const trust =
-				typeof origin === "object" && origin.kind === "interop"
+				origin.kind === "interop"
 					? (options.trust ?? "foreign")
 					: isForeignPluginOrigin(origin)
 						? "foreign"
@@ -715,7 +707,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			state.installed[manifest.name] = {
 				kind,
 				installedAt: new Date().toISOString(),
-				source: typeof origin === "string" ? origin : origin.source,
+				source: origin.source,
 				origin,
 				contentDigest: digest,
 				trust,

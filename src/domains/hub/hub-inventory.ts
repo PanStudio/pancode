@@ -63,7 +63,7 @@ import { loadSkills, type Skill } from "./skills/loader.js";
 export type HubOrigin =
 	| { kind: "bundled"; catalog: string }
 	| { kind: "remote"; url: string; catalog?: string; host?: string }
-	| { kind: "local"; path: string; catalog?: string; host?: string }
+	| { kind: "local"; path?: string; ref?: string; catalog?: string; host?: string }
 	| { kind: "imported"; agent: string; path: string; marketplace?: string }
 	| { kind: "core" }
 	| { kind: "unknown"; detail?: string };
@@ -360,24 +360,14 @@ export function classifyHubOrigin(evidence: HubOriginEvidence): {
 		const { record } = evidence;
 		if (!record) return { origin: { kind: "unknown", detail: "install record unavailable" } };
 		const origin = record.origin;
-		if (origin === undefined || typeof origin === "string") {
-			const source = origin ?? record.source;
-			if (parsePluginGithubSource(source)) return { origin: { kind: "remote", url: source }, format: "portable" };
-			if (path.isAbsolute(source))
-				return underBundledHub(source)
-					? { origin: { kind: "bundled", catalog: bundledIndex() ?? source }, format: "portable" }
-					: { origin: { kind: "local", path: source }, format: "portable" };
-			return { origin: { kind: "unknown", detail: `unclassified source: ${source}` } };
-		}
 		switch (origin.kind) {
 			case "catalog": {
 				const catalog = origin.index === "bundled" ? (bundledIndex() ?? "bundled") : origin.index;
 				if (REMOTE_URL_RE.test(origin.source) || parsePluginGithubSource(origin.source))
-					return { origin: { kind: "remote", url: origin.source, ...(catalog ? { catalog } : {}) }, format: "portable" };
+					return { origin: { kind: "remote", url: origin.source, catalog }, format: "portable" };
 				if (origin.index === "operator")
-					return { origin: { kind: "local", path: origin.source, catalog: "operator" }, format: "portable" };
-				if (catalog) return { origin: { kind: "bundled", catalog }, format: "portable" };
-				return { origin: { kind: "unknown", detail: `unconfirmed catalog origin: ${origin.source}` }, format: "portable" };
+					return { origin: { kind: "local", ref: origin.source, catalog: "operator" }, format: "portable" };
+				return { origin: { kind: "bundled", catalog }, format: "portable" };
 			}
 			case "github":
 				return { origin: { kind: "remote", url: origin.source }, format: "portable" };
@@ -401,8 +391,6 @@ export function classifyHubOrigin(evidence: HubOriginEvidence): {
 							: { kind: "local", path: origin.source, ...(origin.host ? { host: origin.host } : {}) },
 					format: origin.format,
 				};
-			default:
-				return { origin: { kind: "unknown", detail: "unrecognized origin record" } };
 		}
 	}
 	const { sourceId } = evidence;
@@ -521,7 +509,7 @@ export function bundledPackBehindNotice(pack: {
 	if (pack.scope !== undefined) {
 		try {
 			const record = readHubInstallRecord(pack.name, { cwd: pack.cwd ?? process.cwd(), scope: pack.scope }, pack.kind);
-			canHubUpdate = typeof record?.origin === "object" && record.origin.kind === "catalog";
+			canHubUpdate = record?.origin.kind === "catalog";
 		} catch {
 			canHubUpdate = false;
 		}
@@ -1059,8 +1047,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 		const record = ledgers?.record(plugin.scope, plugin.kind ?? "plugin", plugin.id);
 		const copy = projectHubCopyBase(plugin, record);
 		if (!copyRows.push(copy)) break;
-		if (typeof record?.origin === "object" && record.origin.kind === "catalog")
-			catalogInstalled.add(`${copy.ref}@${copy.scope}`);
+		if (record?.origin.kind === "catalog") catalogInstalled.add(`${copy.ref}@${copy.scope}`);
 	}
 	if (copyRows.truncated) note("installed copies truncated; later copies have no owner rows");
 	const copies = copyRows.items;
@@ -1296,7 +1283,7 @@ export function inspectHubCopy(
 		}
 	}
 	const copy = projectHubCopyBase(plugin, record);
-	const fromCatalog = typeof record?.origin === "object" && record.origin.kind === "catalog";
+	const fromCatalog = record?.origin.kind === "catalog";
 	const catalogEntry =
 		"catalogEntry" in options
 			? options.catalogEntry

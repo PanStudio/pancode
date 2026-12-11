@@ -131,7 +131,7 @@ export function catalogMatchesCopy(
 	if (!entry.sha256 || copy.recordedDigest !== entry.sha256 || copy.observedDigest !== entry.sha256) return false;
 	if (!copy.publisher || copy.publisher !== hubEntryPublisher(entry)) return false;
 	const origin = copy.record.origin;
-	if (typeof origin !== "object" || origin.kind !== "catalog" || origin.index === undefined) return false;
+	if (origin.kind !== "catalog") return false;
 	const matchesIndex =
 		entry.origin === "index" ? origin.index === "operator" : origin.index === "bundled" || origin.index === "remote";
 	if (!matchesIndex) return false;
@@ -754,9 +754,9 @@ export function planHubUpdate(
 	const record = readHubInstallRecord(identity.name, { ...options, scope: plugin.scope }, identity.kind);
 	if (!options.force && record && pluginContentDigest(plugin.rootPath) !== record.contentDigest)
 		throw new Error(`plugin_local_changes: ${id}; use --force to replace local changes`);
-	if (typeof record?.origin === "object" && record.origin.kind === "interop")
+	if (record?.origin.kind === "interop")
 		throw new Error("interop packs require a new reviewed adoption; remove the installed copy and adopt it again");
-	const catalogOrigin = record?.origin && typeof record.origin === "object" && record.origin.kind === "catalog";
+	const catalogOrigin = record?.origin.kind === "catalog";
 	const discovery = discoverHub(options);
 	const catalog = catalogOrigin
 		? discovery.entries.find(

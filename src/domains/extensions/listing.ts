@@ -101,9 +101,8 @@ function readOrigin(value: unknown): ExtensionOrigin | undefined {
 		return undefined;
 	const commit = typeof value.commit === "string" ? { commit: value.commit } : {};
 	if (value.kind !== "catalog") return value.index === undefined ? { kind: value.kind, source, ...commit } : undefined;
-	if (value.index !== undefined && value.index !== "bundled" && value.index !== "remote" && value.index !== "operator")
-		return undefined;
-	return { kind: "catalog", source, ...commit, ...(value.index ? { index: value.index } : {}) };
+	if (value.index !== "bundled" && value.index !== "remote" && value.index !== "operator") return undefined;
+	return { kind: "catalog", source, index: value.index, ...commit };
 }
 
 function readModelAssignment(value: unknown): ExtensionModelAssignment | undefined {
@@ -134,23 +133,23 @@ function readInstallRecord(raw: unknown): ExtensionInstallRecord {
 	if (!isRecord(raw)) throw new Error("the record must be an object");
 	const installedAt = trimString(raw.installedAt);
 	if (!installedAt) throw new Error("installedAt must be a non-empty string");
-	const source = raw.source === undefined ? undefined : trimString(raw.source);
-	if (raw.source !== undefined && !source) throw new Error("source must be a non-empty string");
-	const contentDigest = raw.contentDigest === undefined ? undefined : trimString(raw.contentDigest);
-	if (raw.contentDigest !== undefined && (!contentDigest || !/^[a-f0-9]{64}$/u.test(contentDigest)))
+	const source = trimString(raw.source);
+	if (!source) throw new Error("source must be a non-empty string");
+	const contentDigest = trimString(raw.contentDigest);
+	if (!contentDigest || !/^[a-f0-9]{64}$/u.test(contentDigest))
 		throw new Error("contentDigest must be a SHA-256 digest");
 	const envelopeDigest = raw.envelopeDigest === undefined ? undefined : trimString(raw.envelopeDigest);
 	if (raw.envelopeDigest !== undefined && (!envelopeDigest || !/^[a-f0-9]{64}$/u.test(envelopeDigest)))
 		throw new Error("envelopeDigest must be a SHA-256 digest");
-	const origin = raw.origin === undefined ? undefined : readOrigin(raw.origin);
-	if (raw.origin !== undefined && !origin) throw new Error("origin is not a valid origin");
+	const origin = readOrigin(raw.origin);
+	if (!origin) throw new Error("origin is not a valid origin");
 	const model = raw.services === undefined ? undefined : readModelAssignment(raw.services);
 	const publisher = readPublisher(raw.publisher);
 	return {
 		installedAt,
-		...(source ? { source } : {}),
-		...(origin ? { origin } : {}),
-		...(contentDigest ? { contentDigest } : {}),
+		source,
+		origin,
+		contentDigest,
 		...(envelopeDigest ? { envelopeDigest } : {}),
 		...(model ? { services: { model } } : {}),
 		publisher,
@@ -192,12 +191,6 @@ function installedFromRoot(
 			message: refused
 				? `install record installed.${id} is invalid (${refused.reason}), so the package is not loaded; run \`pancode doctor --fix\` to drop it, then \`pancode hub install ${refused.pack}\``
 				: `extension ${id} is not recorded in install state; reinstall with --force`,
-			path: statePath(scope, cwd),
-		});
-	} else if (!expectedDigest) {
-		diagnostics.push({
-			type: "error",
-			message: `extension ${id} install provenance has no content digest; reinstall with --force`,
 			path: statePath(scope, cwd),
 		});
 	} else {
@@ -251,14 +244,14 @@ function installedFromRoot(
 	const manifestName = candidate.manifestPath ? path.basename(candidate.manifestPath) : undefined;
 	const manifestBytes = manifestName ? captured?.get(manifestName) : undefined;
 	const extensionProvenance =
-		contentVerified && expectedDigest && manifestBytes
+		provenance && contentVerified && manifestBytes
 			? {
 					id,
 					scope,
-					...(provenance?.source ? { sourcePath: provenance.source } : {}),
+					sourcePath: provenance.source,
 					canonicalRoot: realpathSync(root),
 					manifestDigest: sha256Hex(manifestBytes),
-					contentDigest: expectedDigest,
+					contentDigest: provenance.contentDigest,
 				}
 			: undefined;
 	const entry: InstalledExtension = {

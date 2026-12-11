@@ -122,12 +122,13 @@ export function hubPackBaseDir(kind: HubEntryKind, scope: PluginScope, cwd: stri
 function extensionRecordToPluginRecord(
 	saved: ReturnType<typeof readExtensionInstallRecord>,
 ): PluginInstallRecord | undefined {
-	return saved?.contentDigest
+	return saved
 		? {
 				kind: "extension",
+				trust: "trusted",
 				installedAt: saved.installedAt,
-				source: saved.source ?? "",
-				...(saved.origin ? { origin: saved.origin } : {}),
+				source: saved.source,
+				origin: saved.origin,
 				publisher: saved.publisher,
 				contentDigest: saved.contentDigest,
 			}
@@ -185,9 +186,7 @@ export function observeHubCopy(scope: PluginScope, id: string, cwd: string, kind
 		id,
 		recorded: saved !== undefined,
 		tree: existsSync(root) ? pluginContentDigest(root) : "absent",
-		...(saved
-			? { ...(saved.contentDigest ? { recordedDigest: saved.contentDigest } : {}), kind: "extension" as const }
-			: {}),
+		...(saved ? { recordedDigest: saved.contentDigest, kind: "extension" as const } : {}),
 		...(copy ? { enabled: copy.enabled, trust: "trusted" as const } : {}),
 	};
 }
@@ -256,7 +255,7 @@ export function listOperatorCopies(options: {
 			const tools = ext
 				? [...new Set([...(ext.capabilities?.tools ?? []), ...(ext.runtimeV2?.tools ?? [])].map((t) => t.name))]
 				: [];
-			const fromCatalog = typeof record?.origin === "object" && record.origin.kind === "catalog";
+			const fromCatalog = record?.origin.kind === "catalog";
 			const update = options.catalogByRef
 				? copyAvailableUpdate(base, options.catalogByRef.get(base.ref), fromCatalog)
 				: undefined;
@@ -298,10 +297,11 @@ export function listHubDriftTargets(cwd: string, scope?: PluginScope) {
 	}> = [];
 	for (const s of scope ? [scope] : (["user", "project"] as const)) {
 		for (const ns of ["plugin", "extension"] as const) {
+			const read = ns === "extension" ? ledgers.extension[s] : ledgers.plugin[s];
+			// A managed-path refusal (or unreadable state before any bytes were read) stands before any traversal.
+			if (read?.status === "corrupt" && read.bytes === undefined) continue;
 			const base = hubPackBaseDir(ns, s, cwd);
-			const ids = new Set(
-				Object.keys((ns === "extension" ? ledgers.extension[s] : ledgers.plugin[s])?.state.installed ?? {}),
-			);
+			const ids = new Set(Object.keys(read?.state.installed ?? {}));
 			if (existsSync(base)) {
 				try {
 					for (const e of readdirSync(base, { withFileTypes: true }))

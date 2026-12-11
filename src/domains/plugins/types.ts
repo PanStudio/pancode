@@ -100,9 +100,8 @@ export type ForeignPackFormat = (typeof FOREIGN_PACKAGE_FORMATS)[number];
  * explicit source path or GitHub tree. Both always carry foreign trust.
  */
 export type PluginOrigin =
-	| string
 	| { kind: "local" | "github"; source: string; commit?: string }
-	| { kind: "catalog"; source: string; commit?: string; index?: "bundled" | "remote" | "operator" }
+	| { kind: "catalog"; source: string; commit?: string; index: "bundled" | "remote" | "operator" }
 	| { kind: "interop"; host: string; source: string; format?: ForeignPackFormat; marketplace?: string }
 	| {
 			kind: "import";
@@ -115,7 +114,7 @@ export type PluginOrigin =
 			marketplace?: string;
 	  };
 export function isForeignPluginOrigin(origin: PluginOrigin | undefined): boolean {
-	return typeof origin === "object" && (origin.kind === "interop" || origin.kind === "import");
+	return origin !== undefined && (origin.kind === "interop" || origin.kind === "import");
 }
 export type PackTrust = "trusted" | "foreign";
 
@@ -213,9 +212,9 @@ export interface PluginMutationResult {
 interface PluginInstallFacts {
 	installedAt: string;
 	source: string;
-	origin?: PluginOrigin;
+	origin: PluginOrigin;
 	contentDigest: string;
-	trust?: PackTrust;
+	trust: PackTrust;
 	publisher: string;
 	/** The packs whose `requires` brought this copy in; descriptive, outside the workspace-trust identity. */
 	requiredBy?: HubRequirementRef[];
@@ -223,7 +222,7 @@ interface PluginInstallFacts {
 	egressPresetsAdded?: EgressPresetName[];
 }
 
-export type PluginInstallRecord = PluginInstallFacts & { kind?: HubEntryKind };
+export type PluginInstallRecord = PluginInstallFacts & { kind: HubEntryKind };
 
 export interface PluginSnapshot {
 	version: 1;
