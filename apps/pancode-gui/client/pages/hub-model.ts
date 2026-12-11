@@ -80,7 +80,7 @@ export function reachSentence(skill: Pick<Resource, "availability" | "trusted" |
 
 const SOURCE_CLASS: Record<string, string> = {
 	core: "PanCode core",
-	package: "An installed pack",
+	package: "An installed package",
 	user: "Your user root",
 	project: "This project's root",
 	compat: "Another agent's folder",
@@ -159,16 +159,19 @@ export function collectionTabLabel(
 	return `${name} · ${read.failed ? "Unavailable" : "…"}`;
 }
 
-export const HUB_COLLECTIONS = [
-	"Catalog",
-	"Agents",
+export const HUB_VIEWS = ["Browse", "Installed"] as const;
+export type HubViewTab = (typeof HUB_VIEWS)[number];
+
+export const INSTALLED_SECTIONS = [
+	"Packages",
 	"Skills",
+	"Agents",
 	"Prompts",
 	"Playbooks",
 	"Extensions",
 	"Verifiers",
 ] as const;
-export type HubCollection = (typeof HUB_COLLECTIONS)[number];
+export type InstalledSection = (typeof INSTALLED_SECTIONS)[number];
 export type HubEntry = {
 	id: string;
 	name: string;
@@ -178,18 +181,21 @@ export type HubEntry = {
 	agent?: Agent;
 	skill?: Resource;
 };
-export type HubEntries = Record<Exclude<HubCollection, "Catalog">, HubEntry[]>;
+export type HubEntries = Record<Exclude<InstalledSection, "Packages">, HubEntry[]>;
 
-/** The read each collection's rows come from. Skills, prompts, playbooks and the catalog share the inventory. */
 export type HubSource = "inventory" | "agents" | "extensions" | "verifiers";
-export const hubSource = (name: HubCollection): HubSource =>
-	name === "Agents" ? "agents" : name === "Extensions" ? "extensions" : name === "Verifiers" ? "verifiers" : "inventory";
+export const hubSource = (section: InstalledSection): HubSource =>
+	section === "Agents"
+		? "agents"
+		: section === "Extensions"
+			? "extensions"
+			: section === "Verifiers"
+				? "verifiers"
+				: "inventory";
 
-/** Verifiers are one project's checks, so they are read only with a workspace; the rest once the scope is resolved. */
-export const hubCollectionRead = (name: HubCollection, workspace: boolean, resolved: boolean): boolean =>
-	name === "Verifiers" ? workspace : resolved;
+export const hubSectionRead = (section: InstalledSection, workspace: boolean, resolved: boolean): boolean =>
+	section === "Verifiers" ? workspace : resolved;
 
-/** Every collection's rows, from whichever reads have answered; an unanswered read gives no rows. */
 export function hubEntries(read: {
 	resources?: readonly Resource[] | undefined;
 	agents?: readonly Agent[] | undefined;
@@ -236,19 +242,30 @@ export function hubEntries(read: {
 	};
 }
 
-/** The active collection's rows the filter keeps. Free text runs across every string field a row carries, not only its name. */
-export const hubVisible = (active: HubCollection, entries: HubEntries, filter: string): HubEntry[] =>
-	(active === "Catalog" ? [] : entries[active]).filter((row) => matchesQuery(row.detail, filter));
+export const hubVisible = (section: InstalledSection, entries: HubEntries, filter: string): HubEntry[] =>
+	(section === "Packages" ? [] : entries[section]).filter((row) => matchesQuery(row.detail, filter));
 
-/** A collection tab's label from its read: the catalog counts packages, every other tab its rows. */
-export function hubTabLabel(
-	name: HubCollection,
-	read: { loaded: boolean; failed: boolean; packages: number | undefined; entries: HubEntries },
+export function hubViewTabLabel(
+	name: HubViewTab,
+	read: { loaded: boolean; failed: boolean; totalPackages: number | undefined; installedPackages: number | undefined },
+	resolved: boolean,
+): string {
+	const count = !read.loaded ? undefined : name === "Browse" ? read.totalPackages : read.installedPackages;
+	return collectionTabLabel(name, { read: resolved, count, failed: read.failed });
+}
+
+export function installedSectionLabel(
+	section: InstalledSection,
+	read: { loaded: boolean; failed: boolean; installedPackages: number | undefined; entries: HubEntries },
 	scope: { workspace: boolean; resolved: boolean },
 ): string {
-	const count = !read.loaded ? undefined : name === "Catalog" ? read.packages : read.entries[name].length;
-	return collectionTabLabel(name, {
-		read: hubCollectionRead(name, scope.workspace, scope.resolved),
+	const count = !read.loaded
+		? undefined
+		: section === "Packages"
+			? read.installedPackages
+			: read.entries[section].length;
+	return collectionTabLabel(section, {
+		read: hubSectionRead(section, scope.workspace, scope.resolved),
 		count,
 		failed: read.failed,
 	});
@@ -271,7 +288,7 @@ export function hubContextCopy(workspace: boolean) {
 
 export const SKILL_ORIGINS: Readonly<Record<string, string>> = {
 	core: "Built in",
-	package: "Installed pack",
+	package: "Installed package",
 	user: "Yours",
 	project: "This project",
 	compat: "Another agent's folder",

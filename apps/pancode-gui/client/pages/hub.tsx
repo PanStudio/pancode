@@ -18,22 +18,23 @@ import { HubCatalog } from "./hub-catalog.js";
 import {
 	type Agent,
 	agentCard,
-	HUB_COLLECTIONS,
-	type HubCollection,
-	hubCollectionRead,
+	HUB_VIEWS,
+	type HubViewTab,
 	hubContextCopy,
 	hubEntries,
+	hubSectionRead,
 	hubSource,
-	hubTabLabel,
+	hubViewTabLabel,
 	hubVisible,
+	INSTALLED_SECTIONS,
+	type InstalledSection,
+	installedSectionLabel,
 	type Resource,
 	resourceDetails,
 	skillCard,
 	tabAfterKey,
 } from "./hub-model.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
-// The collection tab row and the search box are Settings' patterns, whose rules live there. A hub opened before
-// Settings would otherwise wrap its tabs, and the row would grow above the search box as the counts land.
 import "./settings.css";
 
 function ResourceBody({ collection, value }: { collection: string; value: unknown }) {
@@ -74,7 +75,6 @@ function CardFacts({ facts }: { facts: { label: string; value: string; absent?: 
 	);
 }
 
-/** Capability, context tier, budget and reserve first; skills as chips; tool surfaces behind their count. */
 function AgentBody({ agent }: { agent: Agent }) {
 	const card = agentCard(agent);
 	return (
@@ -111,7 +111,6 @@ function AgentBody({ agent }: { agent: Agent }) {
 	);
 }
 
-/** The reach sentence leads, because whether the model can ever see a skill outranks every other fact. */
 function SkillBody({ skill }: { skill: Resource }) {
 	const card = skillCard(skill);
 	return (
@@ -132,17 +131,18 @@ function SkillBody({ skill }: { skill: Resource }) {
 		</>
 	);
 }
-const purpose: Record<HubCollection, string> = {
-	Catalog:
-		"Every pack PanCode can install, and every copy already installed, for you or for this project. Each change is planned first, shown to you, and only then applied.",
-	Agents: "Specialists PanCode can assign work to. Their specifications describe the tools, skills and limits they use.",
-	Skills: "Reusable instructions that guide PanCode through a task.",
+
+const SECTION_PURPOSE: Record<InstalledSection, string> = {
+	Packages:
+		"Installed copies for you and this project, including disabled, overridden, untrusted, damaged, and catalog-removed copies.",
+	Skills: "Reusable procedures resolved for this workspace and whether PanCode can load them.",
+	Agents: "Specialists PanCode can assign work to, with their declared tools, skills, and budgets.",
 	Prompts: "Saved starting points for conversations and common tasks.",
-	Playbooks: "Saved playbooks the fleet runs, coordinating several steps or specialists.",
-	Extensions:
-		"Installed extension packs that add executable capabilities. Admission state shows whether PanCode can load them.",
+	Playbooks: "Saved workflows the fleet runs across steps or specialists.",
+	Extensions: "Installed extensions and their admission state. Consent and lifecycle stay in the terminal.",
 	Verifiers: "Checks PanCode discovered for this workspace. Viewing this list does not run them.",
 };
+
 export function HubPage({
 	client,
 	compact = false,
@@ -157,49 +157,53 @@ export function HubPage({
 	const selection = useWorkspaceSelection(client);
 	const id = workspaceId ?? selection.id;
 	const [search, setSearch] = useSearchParams();
-	const [localDiscovery, setLocalDiscovery] = useState<{ collection: HubCollection; q: string }>({
-		collection: "Catalog",
-		q: "",
-	});
-	const active = compact
-		? localDiscovery.collection
-		: (HUB_COLLECTIONS.find((name) => name.toLowerCase() === search.get("collection")) ?? "Catalog");
+	const [localDiscovery, setLocalDiscovery] = useState<{
+		view: HubViewTab;
+		section: InstalledSection;
+		q: string;
+	}>({ view: "Browse", section: "Packages", q: "" });
+	const activeView: HubViewTab = compact
+		? localDiscovery.view
+		: (HUB_VIEWS.find((name) => name.toLowerCase() === search.get("view")) ?? "Browse");
+	const activeSection: InstalledSection = compact
+		? localDiscovery.section
+		: (INSTALLED_SECTIONS.find((name) => name.toLowerCase() === search.get("section")) ?? "Packages");
 	const filter = compact ? localDiscovery.q : (search.get("q") ?? "");
 	const tabId = useId();
-	const collectionBar = useRevealCurrent<HTMLDivElement>(active);
+	const viewBar = useRevealCurrent<HTMLDivElement>(activeView);
 	const list = useRef<HTMLDivElement>(null);
-	const page = useInventoryWindow(`${id ?? ""}:${active}:${filter}`);
+	const page = useInventoryWindow(`${id ?? ""}:${activeView}:${activeSection}:${filter}`);
 	const searchBox = useSearchDraft(filter, (query) => {
 		if (compact) {
 			setLocalDiscovery((current) => ({ ...current, q: query }));
 			return;
 		}
 		const next = liveSearchWith("q", query);
-		next.set("collection", active.toLowerCase());
+		next.set("view", activeView.toLowerCase());
+		if (activeView === "Installed") next.set("section", activeSection.toLowerCase());
 		setSearch(next, { replace: true });
 	});
-	const discover = (collection: HubCollection, query: string, replace = false) => {
+	const switchView = (view: HubViewTab, section: InstalledSection = activeSection, query = "", replace = false) => {
 		if (compact) {
-			setLocalDiscovery({ collection, q: query });
+			setLocalDiscovery({ view, section, q: query });
 			return;
 		}
 		setSearch(
 			(current) => {
 				const next = new URLSearchParams(current);
-				next.set("collection", collection.toLowerCase());
+				next.set("view", view.toLowerCase());
+				if (view === "Installed") next.set("section", section.toLowerCase());
+				else next.delete("section");
 				if (query) next.set("q", query);
 				else next.delete("q");
-				if (collection !== active) {
-					next.delete("package");
-					next.delete("kind");
-					next.delete("installed");
+				if (view !== activeView || section !== activeSection) {
+					for (const key of ["package", "domain", "kind", "lineage", "scope"]) next.delete(key);
 				}
 				return next;
 			},
 			{ replace },
 		);
 	};
-	// With no workspace open the page reads installation-wide rather than waiting for one.
 	const resolved = !!workspaceId || (!selection.workspaces.isPending && !selection.missing);
 	const context = hubContextCopy(!!id);
 	const inventory = useQuery({
@@ -210,7 +214,7 @@ export function HubPage({
 	});
 	const agents = useQuery({
 		queryKey: ["hub-agents", id],
-		enabled: resolved,
+		enabled: resolved && activeView === "Installed",
 		queryFn: () =>
 			id
 				? client.call(routes.hubAgents, { ...emptyInput, params: { id } })
@@ -218,7 +222,7 @@ export function HubPage({
 	});
 	const extensions = useQuery({
 		queryKey: ["hub-extensions", id],
-		enabled: resolved,
+		enabled: resolved && activeView === "Installed",
 		queryFn: () =>
 			id
 				? client.call(routes.hubExtensions, { ...emptyInput, params: { id } })
@@ -226,7 +230,7 @@ export function HubPage({
 	});
 	const verifiers = useQuery({
 		queryKey: ["hub-verifiers", id],
-		enabled: !!id,
+		enabled: !!id && activeView === "Installed",
 		queryFn: () => client.call(routes.hubVerifiers, { ...emptyInput, params: { id } }),
 	});
 	const entries = hubEntries({
@@ -236,70 +240,98 @@ export function HubPage({
 		checks: verifiers.data?.checks,
 	});
 	const reads = { inventory, agents, extensions, verifiers };
-	const source = reads[hubSource(active)];
-	const visible = hubVisible(active, entries, filter);
-	const tabs = useRef(new Map<HubCollection, HTMLButtonElement>());
-	const activate = (name: HubCollection) => {
-		discover(name, "");
-	};
+	const source = activeView === "Browse" ? inventory : reads[hubSource(activeSection)];
+	const visible = activeView === "Installed" ? hubVisible(activeSection, entries, filter) : [];
+	const installedCount = inventory.data?.packages.filter((pkg) => pkg.copies.length > 0).length;
+	const tabs = useRef(new Map<HubViewTab, HTMLButtonElement>());
 	const onTabKey = (event: KeyboardEvent) => {
-		const next = tabAfterKey(HUB_COLLECTIONS, active, event.key);
+		const next = tabAfterKey(HUB_VIEWS, activeView, event.key);
 		if (!next) return;
 		event.preventDefault();
-		activate(next);
+		switchView(next, activeSection, "");
 		tabs.current.get(next)?.focus();
-	};
-	const tabLabel = (name: HubCollection) => {
-		const query = reads[hubSource(name)];
-		return hubTabLabel(
-			name,
-			{ loaded: !!query.data, failed: query.isError, packages: inventory.data?.packages.length, entries },
-			{ workspace: !!id, resolved },
-		);
 	};
 	return (
 		<section className="hub-page">
 			{!compact && <PanelHeading panel={PANELS.hub} level={1} />}
 			{!workspaceId && <WorkspacePicker selection={selection} purpose="installation" />}
 			{!compact && <p>{context.intro}</p>}
-			<div ref={collectionBar} className="settings-tabs" role="tablist" aria-label="Hub collections" onKeyDown={onTabKey}>
-				{HUB_COLLECTIONS.map((name) => (
+			<div ref={viewBar} className="settings-tabs" role="tablist" aria-label="Hub views" onKeyDown={onTabKey}>
+				{HUB_VIEWS.map((name) => (
 					<button
 						type="button"
 						role="tab"
 						key={name}
-						id={`${tabId}-hub-tab-${name}`}
-						aria-selected={active === name}
+						id={`${tabId}-hub-view-${name}`}
+						aria-selected={activeView === name}
 						aria-controls={`${tabId}-hub-panel`}
-						// One tab stop for the whole list; the arrow keys move inside it.
-						tabIndex={active === name ? 0 : -1}
+						tabIndex={activeView === name ? 0 : -1}
 						ref={(node) => {
 							if (node) tabs.current.set(name, node);
 							else tabs.current.delete(name);
 						}}
-						onClick={() => activate(name)}
+						onClick={() => switchView(name, activeSection, "")}
 					>
-						{tabLabel(name)}
+						{hubViewTabLabel(
+							name,
+							{
+								loaded: !!inventory.data,
+								failed: inventory.isError,
+								totalPackages: inventory.data?.packages.length,
+								installedPackages: installedCount,
+							},
+							resolved,
+						)}
 					</button>
 				))}
 			</div>
-			<div role="tabpanel" id={`${tabId}-hub-panel`} aria-labelledby={`${tabId}-hub-tab-${active}`}>
-				{!compact && <h2>{active}</h2>}
-				{!compact && <p>{purpose[active]}</p>}
+			<div role="tabpanel" id={`${tabId}-hub-panel`} aria-labelledby={`${tabId}-hub-view-${activeView}`}>
+				{!compact && <h2>{activeView === "Browse" ? "Browse packages by domain" : `Installed · ${activeSection}`}</h2>}
+				{!compact && (
+					<p>
+						{activeView === "Browse"
+							? "Skills, plugins, and extensions grouped by what they help you do. Changes are planned first, shown to you, and only then applied."
+							: SECTION_PURPOSE[activeSection]}
+					</p>
+				)}
+				{activeView === "Installed" && (
+					<fieldset className="hub-facets">
+						<legend className="sr-only">Installed sections</legend>
+						{INSTALLED_SECTIONS.map((section) => {
+							const query = reads[hubSource(section)];
+							return (
+								<button
+									type="button"
+									key={section}
+									aria-pressed={activeSection === section}
+									onClick={() => switchView("Installed", section, "")}
+								>
+									{installedSectionLabel(
+										section,
+										{ loaded: !!query.data, failed: query.isError, installedPackages: installedCount, entries },
+										{ workspace: !!id, resolved },
+									)}
+								</button>
+							);
+						})}
+					</fieldset>
+				)}
 				<label className="settings-filter">
-					Search {active.toLowerCase()}
+					Search {activeView === "Browse" ? "packages" : activeSection.toLowerCase()}
 					<input
 						type="search"
 						value={searchBox.value}
 						onChange={searchBox.onChange}
-						placeholder="Name, description or source"
+						placeholder={
+							activeView === "Browse" ? "Domain, name, provenance, component, or description" : "Name, description, or source"
+						}
 					/>
 				</label>
-				{active === "Verifiers" && !id && resolved && (
+				{activeView === "Installed" && activeSection === "Verifiers" && !id && resolved && (
 					<PanelEmpty>Verifiers are the checks of one project. Open a project to discover its checks.</PanelEmpty>
 				)}
-				{source.isPending && hubCollectionRead(active, !!id, resolved) && (
-					<p role="status">Reading {active.toLowerCase()}…</p>
+				{source.isPending && (activeView === "Browse" ? resolved : hubSectionRead(activeSection, !!id, resolved)) && (
+					<p role="status">Reading {activeView === "Browse" ? "catalog" : activeSection.toLowerCase()}…</p>
 				)}
 				{source.error && <RetryAlert retry={() => void source.refetch()}>{source.error.message}</RetryAlert>}
 				{inventory.data && Object.values(inventory.data.truncated).some(Boolean) && (
@@ -307,7 +339,7 @@ export function HubPage({
 						This inventory is incomplete. Search and filters cover only the records returned by the server.
 					</PanelEmpty>
 				)}
-				{active === "Verifiers" && verifiers.data && (
+				{activeView === "Installed" && activeSection === "Verifiers" && verifiers.data && (
 					<>
 						{verifiers.data.discovery === "blocked" && (
 							<p role="status">
@@ -323,62 +355,77 @@ export function HubPage({
 						)}
 					</>
 				)}
-				{active === "Catalog" && inventory.data && (
+				{activeView === "Browse" && inventory.data && (
 					<HubCatalog
-						key={id}
+						key={`browse:${id ?? ""}`}
 						client={client}
 						workspaceId={id || null}
 						packages={inventory.data.packages}
 						filter={filter}
+						mode="browse"
 						compact={compact}
 						onReview={onReview}
 					/>
 				)}
-				{active !== "Catalog" && source.data && !visible.length && (
+				{activeView === "Installed" && activeSection === "Packages" && inventory.data && (
+					<HubCatalog
+						key={`installed:${id ?? ""}`}
+						client={client}
+						workspaceId={id || null}
+						packages={inventory.data.packages}
+						filter={filter}
+						mode="installed"
+						compact={compact}
+						onReview={onReview}
+					/>
+				)}
+				{activeView === "Installed" && activeSection !== "Packages" && source.data && !visible.length && (
 					<PanelEmpty>
 						{filter ? (
 							<>
 								No matches. Try a different search.{" "}
-								<button type="button" onClick={() => discover(active, "")}>
+								<button type="button" onClick={() => switchView("Installed", activeSection, "")}>
 									Clear search
 								</button>
 							</>
 						) : (
-							emptyState.emptyStore(active.toLowerCase().replace(/s$/u, ""), context.where)
+							emptyState.emptyStore(activeSection.toLowerCase().replace(/s$/u, ""), context.where)
 						)}
 					</PanelEmpty>
 				)}
-				{active !== "Catalog" && source.data && (
+				{activeView === "Installed" && activeSection !== "Packages" && source.data && (
 					<p className="hub-result-count" role="status">
-						{visible.length} of {entries[active].length} {active.toLowerCase()} · {context.inventory}
+						{visible.length} of {entries[activeSection].length} {activeSection.toLowerCase()} · {context.inventory}
 					</p>
 				)}
-				<div className="hub-resources" ref={list} data-searching={filter ? "" : undefined}>
-					{visible.slice(0, page.limit).map((row) => (
-						<article className="hub-resource" key={row.id}>
-							<div className="hub-resource__identity">
-								<h3>{row.name}</h3>
-								<p>{row.description}</p>
-								<small>{row.state}</small>
-							</div>
-							<details className="hub-resource__details">
-								<summary>Inspect {row.name}</summary>
-								{row.agent ? (
-									<AgentBody agent={row.agent} />
-								) : row.skill ? (
-									<SkillBody skill={row.skill} />
-								) : (
-									<ResourceBody collection={active} value={row.detail} />
-								)}
-							</details>
-						</article>
-					))}
-				</div>
-				{active !== "Catalog" && visible.length > 0 && (
+				{activeView === "Installed" && activeSection !== "Packages" && (
+					<div className="hub-resources" ref={list} data-searching={filter ? "" : undefined}>
+						{visible.slice(0, page.limit).map((row) => (
+							<article className="hub-resource" key={row.id}>
+								<div className="hub-resource__identity">
+									<h3>{row.name}</h3>
+									<p>{row.description}</p>
+									<small>{row.state}</small>
+								</div>
+								<details className="hub-resource__details">
+									<summary>Inspect {row.name}</summary>
+									{row.agent ? (
+										<AgentBody agent={row.agent} />
+									) : row.skill ? (
+										<SkillBody skill={row.skill} />
+									) : (
+										<ResourceBody collection={activeSection} value={row.detail} />
+									)}
+								</details>
+							</article>
+						))}
+					</div>
+				)}
+				{activeView === "Installed" && activeSection !== "Packages" && visible.length > 0 && (
 					<InventoryMore
 						total={visible.length}
 						limit={page.limit}
-						label={active.toLowerCase()}
+						label={activeSection.toLowerCase()}
 						list={list}
 						onMore={page.more}
 					/>
