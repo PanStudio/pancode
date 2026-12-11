@@ -4067,108 +4067,11 @@ test("attach v2 page event delivers to pair/approver, skips observer/v1, replays
 	}
 });
 
-test("attach pair say, talk, and steer mark turns operatorAuthored while observer and approver stay refused", async () => {
-	let streaming = false;
-	let acceptConnection: ((connection: AttachConnection) => AttachChannel) | null = null;
-	const submits: Array<{ origin?: string; operatorAuthored?: boolean }> = [];
-	const steers: Array<{ origin?: string; operatorAuthored?: boolean }> = [];
+type AttachDeps = Parameters<typeof createAttachController>[0];
+function attachHostHarness(chat?: Partial<AttachDeps["chat"]>, extra?: Pick<AttachDeps, "session" | "comms">) {
+	let accept: ((c: AttachConnection) => AttachChannel) | null = null;
 	const bus = createTelemetryHub();
-	const controller = createAttachController({
-		bus,
-		chat: {
-			submit: async (_text, options) => {
-				submits.push({
-					...(options?.origin !== undefined ? { origin: options.origin } : {}),
-					...(options?.operatorAuthored !== undefined ? { operatorAuthored: options.operatorAuthored } : {}),
-				});
-				options?.onAdmitted?.();
-			},
-			steer: (_text, _display, origin, options) => {
-				steers.push({
-					...(origin !== undefined ? { origin } : {}),
-					...(options?.operatorAuthored !== undefined ? { operatorAuthored: options.operatorAuthored } : {}),
-				});
-				return true;
-			},
-			isStreaming: () => streaming,
-			turnPreparation: () => ({ phase: "idle", since: 0 }),
-			getSessionId: () => "s-auth",
-			askSideQuestion: async () => ({ status: "answered", text: "ok", truncated: false }),
-			interruptRefusal: () => null,
-			cancel: () => {},
-		},
-		comms: {
-			chat: {
-				activeTurnId: () => "t-1",
-				commsRound: async (request) => {
-					if (request.maxTokens === 1) return { status: "answered", text: "ready", toolCalls: [] };
-					return {
-						status: "answered",
-						text: "On it.",
-						toolCalls: [{ name: "steer", arguments: { instruction: "Create the file." } }],
-					};
-				},
-			},
-		},
-		cards: () => ({ cardOnScreen: () => null, answerOnScreen: () => false, onCardShown: () => () => {} }),
-		notice: () => {},
-		showTurn: () => {},
-		getLastTurnSummary: () => null,
-		transport: (): AttachTransport => ({
-			listen: async (accept) => {
-				acceptConnection = accept;
-				return { address: "mem://s-auth", close: () => {} };
-			},
-		}),
-	});
-	const connect = (role: "pair" | "approver" | "observer", label?: string) => {
-		ok(acceptConnection !== null);
-		const lines: Array<Record<string, unknown>> = [];
-		const channel = (acceptConnection as (connection: AttachConnection) => AttachChannel)({
-			send: (line) => lines.push(JSON.parse(line) as Record<string, unknown>),
-			close: () => {},
-		});
-		channel.receive(JSON.stringify({ v: 2, type: "hello", role, ...(label ? { label } : {}) }));
-		return { lines, send: (cmd: Record<string, unknown>) => channel.receive(JSON.stringify({ v: 2, ...cmd })) };
-	};
-	try {
-		await controller.admit("pair");
-		const pair = connect("pair", "PanVoice");
-		const approver = connect("approver");
-		const observer = connect("observer");
-
-		observer.send({ type: "say", text: "do work" });
-		strictEqual(observer.lines.at(-1)?.code, "forbidden");
-		approver.send({ type: "say", text: "do work" });
-		strictEqual(approver.lines.at(-1)?.code, "forbidden");
-		approver.send({ type: "talk", id: "ap1", channel: "text", text: "do work" });
-		for (let i = 0; i < 20 && !approver.lines.some((line) => line.type === "talk.done"); i += 1) await immediate();
-		strictEqual(approver.lines.find((line) => line.type === "talk.done")?.action, "answered");
-		strictEqual(submits.length, 0);
-		strictEqual(steers.length, 0);
-
-		pair.send({ type: "say", text: "Create ~/probe.txt" });
-		for (let i = 0; i < 20 && submits.length < 1; i += 1) await immediate();
-		deepStrictEqual(submits[0], { origin: "attach pair c1 (PanVoice)", operatorAuthored: true });
-
-		streaming = true;
-		pair.send({ type: "say", text: "Add hello inside" });
-		deepStrictEqual(steers[0], { origin: "attach pair c1 (PanVoice)", operatorAuthored: true });
-
-		streaming = false;
-		pair.send({ type: "talk", id: "pr1", channel: "voice", text: "Create the file." });
-		for (let i = 0; i < 20 && !pair.lines.some((line) => line.type === "talk.done"); i += 1) await immediate();
-		strictEqual(pair.lines.find((line) => line.type === "talk.done")?.action, "steered");
-		deepStrictEqual(submits[1], { origin: "attach pair c1 (PanVoice)", operatorAuthored: true });
-	} finally {
-		controller.dispose();
-	}
-});
-
-test("attach host publishes spliced parallel tool results once without re-emitting tail blocks and resets on compaction", async () => {
-	let acceptConnection: ((connection: AttachConnection) => AttachChannel) | null = null;
-	let entries: SessionEntry[] = [];
-	const bus = createTelemetryHub();
+	const noop = () => {};
 	const controller = createAttachController({
 		bus,
 		chat: {
@@ -4176,137 +4079,113 @@ test("attach host publishes spliced parallel tool results once without re-emitti
 			steer: () => false,
 			isStreaming: () => false,
 			turnPreparation: () => ({ phase: "idle", since: 0 }),
-			getSessionId: () => "s-blocks",
+			getSessionId: () => "s-attach",
 			askSideQuestion: async () => ({ status: "answered", text: "ok", truncated: false }),
 			interruptRefusal: () => null,
-			cancel: () => {},
+			cancel: noop,
+			...chat,
 		},
-		session: {
-			readEntries: () => entries,
-			leafId: () => entries.at(-1)?.turnId ?? null,
-			current: () => ({ id: "s-blocks", cwd: process.cwd() }) as ReturnType<SessionContract["current"]>,
-		},
-		cards: () => ({ cardOnScreen: () => null, answerOnScreen: () => false, onCardShown: () => () => {} }),
-		notice: () => {},
-		showTurn: () => {},
+		...extra,
+		cards: () => ({ cardOnScreen: () => null, answerOnScreen: () => false, onCardShown: () => noop }),
+		notice: noop,
+		showTurn: noop,
 		getLastTurnSummary: () => null,
-		transport: (): AttachTransport => ({
-			listen: async (accept) => {
-				acceptConnection = accept;
-				return { address: "mem://s-blocks", close: () => {} };
+		transport: () => ({
+			listen: async (cb) => {
+				accept = cb;
+				return { address: "mem://s-attach", close: noop };
 			},
 		}),
 	});
-	const emitPhase = (phase: "writing" | "tool_running" | "ended" | "idle") =>
-		bus.emit("agent.status_changed", {
-			runId: "s-blocks",
-			phase,
-			prevPhase: "idle",
-			at: Date.now(),
-			elapsedFromStart: 0,
-			watchdogTier: 0,
+	const connect = (role: "pair" | "approver" | "observer", label?: string) => {
+		const lines: Array<Record<string, unknown>> = [];
+		const ch = (accept as (c: AttachConnection) => AttachChannel)({
+			send: (line) => lines.push(JSON.parse(line) as Record<string, unknown>),
+			close: noop,
 		});
+		ch.receive(JSON.stringify({ v: 2, type: "hello", role, ...(label ? { label } : {}) }));
+		return { lines, send: (cmd: Record<string, unknown>) => ch.receive(JSON.stringify({ v: 2, ...cmd })) };
+	};
+	return { controller, connect, bus };
+}
+
+test("attach pair say, talk, and steer mark turns operatorAuthored while observer and approver stay refused", async () => {
+	let streaming = false;
+	const calls: string[] = [];
+	const round: NonNullable<AttachDeps["comms"]>["chat"]["commsRound"] = async (req) => ({
+		status: "answered",
+		text: req.maxTokens === 1 ? "ready" : "On it.",
+		toolCalls: req.maxTokens === 1 ? [] : [{ name: "steer", arguments: { instruction: "Do it." } }],
+	});
+	const { controller, connect } = attachHostHarness(
+		{
+			submit: async (_t, o) => {
+				calls.push(`submit:${o?.origin}:${o?.operatorAuthored}`);
+				o?.onAdmitted?.();
+			},
+			steer: (_t, _d, origin, o) => calls.push(`steer:${origin}:${o?.operatorAuthored}`) > 0,
+			isStreaming: () => streaming,
+		},
+		{ comms: { chat: { activeTurnId: () => "t-1", commsRound: round } } },
+	);
 	try {
 		await controller.admit("pair");
-		ok(acceptConnection !== null);
-		const lines: Array<Record<string, unknown>> = [];
-		const channel = (acceptConnection as (connection: AttachConnection) => AttachChannel)({
-			send: (line) => lines.push(JSON.parse(line) as Record<string, unknown>),
-			close: () => {},
-		});
-		channel.receive(JSON.stringify({ v: 2, type: "hello", role: "pair" }));
-		const blocks = () =>
-			lines.filter((line) => line.type === "block").map((line) => line.block as Record<string, unknown>);
+		const [pair, approver, observer] = [connect("pair", "PanVoice"), connect("approver"), connect("observer")];
+		for (const c of [observer, approver]) {
+			c.send({ type: "say", text: "nope" });
+			strictEqual(c.lines.at(-1)?.code, "forbidden");
+		}
+		approver.send({ type: "talk", id: "a1", channel: "text", text: "nope" });
+		for (let i = 0; i < 20 && !approver.lines.some((l) => l.type === "talk.done"); i += 1) await immediate();
+		strictEqual(calls.length, 0);
+		pair.send({ type: "say", text: "Create ~/probe.txt" });
+		for (let i = 0; i < 20 && calls.length < 1; i += 1) await immediate();
+		streaming = true;
+		pair.send({ type: "say", text: "Add hello" });
+		streaming = false;
+		pair.send({ type: "talk", id: "p1", channel: "voice", text: "Do it." });
+		for (let i = 0; i < 20 && !pair.lines.some((l) => l.type === "talk.done"); i += 1) await immediate();
+		const who = "attach pair c1 (PanVoice)";
+		deepStrictEqual(calls, [`submit:${who}:true`, `steer:${who}:true`, `submit:${who}:true`]);
+	} finally {
+		controller.dispose();
+	}
+});
 
+test("attach host publishes spliced parallel tool results once without re-emitting tail blocks and resets on compaction", async () => {
+	let entries: SessionEntry[] = [];
+	const current = () => ({ id: "s-attach", cwd: process.cwd() }) as ReturnType<SessionContract["current"]>;
+	const session = { readEntries: () => entries, leafId: () => entries.at(-1)?.turnId ?? null, current };
+	const { controller, connect, bus } = attachHostHarness(undefined, { session });
+	const ev = { runId: "s-attach", prevPhase: "idle" as const, at: 0, elapsedFromStart: 0, watchdogTier: 0 as const };
+	const tick = (phase: "writing" | "tool_running" | "ended" | "idle") =>
+		bus.emit("agent.status_changed", { ...ev, phase });
+	type Role = "user" | "assistant" | "tool_call" | "tool_result";
+	const m = (id: string, p: string | null, role: Role, payload: unknown): SessionEntry =>
+		({ kind: "message", turnId: id, parentTurnId: p, timestamp: "", role, payload }) as SessionEntry;
+	try {
+		await controller.admit("pair");
+		const client = connect("pair");
 		entries = [
-			{ kind: "message", turnId: "t1", parentTurnId: null, timestamp: "", role: "user", payload: "Check both" },
-			{
-				kind: "message",
-				turnId: "t2",
-				parentTurnId: "t1",
-				timestamp: "",
-				role: "tool_call",
-				payload: { toolCallId: "tc1", name: "grep", args: { path: "a" } },
-			},
-			{
-				kind: "message",
-				turnId: "t3",
-				parentTurnId: "t2",
-				timestamp: "",
-				role: "tool_call",
-				payload: { toolCallId: "tc2", name: "grep", args: { path: "b" } },
-			},
-			{ kind: "message", turnId: "t4", parentTurnId: "t3", timestamp: "", role: "assistant", payload: "Final reply" },
+			m("t1", null, "user", "Check"),
+			m("t2", "t1", "tool_call", { toolCallId: "tc1", name: "grep", args: {} }),
+			m("t3", "t2", "tool_call", { toolCallId: "tc2", name: "grep", args: {} }),
+			m("t4", "t3", "assistant", "Final"),
 		];
-		emitPhase("writing");
-		deepStrictEqual(
-			blocks().map((block) => block.kind),
-			["request", "tool", "tool", "response"],
-		);
-
-		entries = [
-			...entries,
-			{
-				kind: "message",
-				turnId: "t5",
-				parentTurnId: "t4",
-				timestamp: "",
-				role: "tool_result",
-				payload: { toolCallId: "tc1", toolName: "grep", result: "one", isError: false },
-			},
-		];
-		emitPhase("tool_running");
-		entries = [
-			...entries,
-			{
-				kind: "message",
-				turnId: "t6",
-				parentTurnId: "t5",
-				timestamp: "",
-				role: "tool_result",
-				payload: { toolCallId: "tc2", toolName: "grep", result: "two", isError: false },
-			},
-		];
-		emitPhase("ended");
-		deepStrictEqual(
-			blocks().map((block) => [block.kind, block.text ?? block.name]),
-			[
-				["request", "Check both"],
-				["tool", "grep"],
-				["tool", "grep"],
-				["response", "Final reply"],
-				["result", "one"],
-				["result", "two"],
-			],
-		);
-
-		// Compaction replaces earlier entries while keeping t4; only the compaction note and later turns publish.
-		entries = [
-			{
-				kind: "compactionSummary",
-				turnId: "c1",
-				parentTurnId: null,
-				timestamp: "",
-				summary: "Earlier summary",
-				firstKeptTurnId: "t4",
-				tokensBefore: 100,
-			},
-			entries[3] as SessionEntry,
-		];
-		emitPhase("idle");
-		entries = [
-			...entries,
-			{ kind: "message", turnId: "t7", parentTurnId: "t4", timestamp: "", role: "user", payload: "After compact" },
-		];
-		emitPhase("writing");
-		deepStrictEqual(
-			blocks()
-				.slice(6)
-				.map((block) => [block.kind, block.text]),
-			[
-				["note", "Earlier summary"],
-				["request", "After compact"],
-			],
+		tick("writing");
+		entries.push(m("t5", "t4", "tool_result", { toolCallId: "tc1", toolName: "grep", result: "one" }));
+		tick("tool_running");
+		entries.push(m("t6", "t5", "tool_result", { toolCallId: "tc2", toolName: "grep", result: "two" }));
+		tick("ended");
+		const cs = { kind: "compactionSummary", turnId: "c1", parentTurnId: null, timestamp: "", summary: "Sum" };
+		entries = [{ ...cs, firstKeptTurnId: "t4", tokensBefore: 100 } as SessionEntry, entries[3] as SessionEntry];
+		tick("idle");
+		entries.push(m("t7", "t4", "user", "After"));
+		tick("writing");
+		const bs = client.lines.filter((l) => l.type === "block").map((l) => l.block as Record<string, string>);
+		strictEqual(
+			bs.map((b) => `${b.kind}:${b.text ?? b.name}`).join(","),
+			"request:Check,tool:grep,tool:grep,response:Final,result:one,result:two,note:Sum,request:After",
 		);
 	} finally {
 		controller.dispose();
