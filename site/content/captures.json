@@ -52,7 +52,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-view-result\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-view-result\" step."
 		},
 		"tui-approval-effect": {
 			"image": "assets/guides/tui-approval-effect.webp",
@@ -65,7 +65,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-approval-effect\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-approval-effect\" step."
 		},
 		"tui-context": {
 			"image": "assets/guides/tui-context.webp",
@@ -279,13 +279,13 @@
 			"interface": "Terminal",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario cast-first-task) in a fresh profile: home /home/researcher, host lab, 120x36 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm).",
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario cast-first-task) in a fresh profile: home /home/researcher, host lab, 120x36 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm).",
 			"cast": "assets/casts/cast-first-task.cast",
 			"transcript": "assets/casts/cast-first-task.txt",
 			"cols": 120,
 			"rows": 36,
-			"duration": 25.5,
-			"posterAt": 25.504
+			"duration": 28,
+			"posterAt": 28.089
 		},
 		"cast-headless-run": {
 			"image": "assets/guides/cast-headless-run.webp",
@@ -355,7 +355,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify-table\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify-table\" step."
 		},
 		"cast-first-launch": {
 			"image": "assets/guides/cast-first-launch.webp",

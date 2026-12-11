@@ -202,25 +202,25 @@
   "assets/guides/panterm-attach.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "b1078c4d48900d4d6439aff3639f51ccd5ae341b2b445da5001aa5e2ca14b2a8",
+    "sha256": "0be4ff3cb2f7bfc74fbc79c99261d5f71735418e9a7809a9c6914da710325d14",
     "variants": [
       {
         "path": "assets/responsive/panterm-attach-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "c06be0b275ca1abc342de9f231ad17a2fa8abc541dc4fc8286ab2f44e9266c6c"
+        "sha256": "81db8f2f30dc6ac18bbed7e177c681a7e025c8ea688c2d1c70b317bbbc0d7d90"
       },
       {
         "path": "assets/responsive/panterm-attach-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "608dde8260f23d24a83e596aa2abd5c4b602e0a215d48d791eb76384203da9c8"
+        "sha256": "80f3569744a1b4efbccc35d97e285adaac937a8500f7b701d96e62bb13a47881"
       },
       {
         "path": "assets/responsive/panterm-attach-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "ca8ae6269a4d4f7412bce1331b27e2c92d6e9cfbefc23e2722cfe6a0f3d55c36"
+        "sha256": "b242174c858d9cf615b7c588587ac86b11c63855bb6da39e9c838f93adbf3299"
       }
     ]
   },
@@ -352,75 +352,75 @@
   "assets/guides/tui-settings-models.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "873656e375ff943e7bc6d63348915c7c076e05b5f044bc14ece3e546ea1328a7",
+    "sha256": "e4b49410b081f7c6afb9bc30b58d480fd24c53ba590242966cd057314e90fc68",
     "variants": [
       {
         "path": "assets/responsive/tui-settings-models-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "0ccd86096ce0474cfae046de8c01939000d19633e713b6e61886bcbe46ce6145"
+        "sha256": "004fe01c24ec8b003f53e94c6ce37f2a378c76bb515c3020b30fbaed729bd639"
       },
       {
         "path": "assets/responsive/tui-settings-models-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "6704d255ce1727cc8ffc058b4cde74d1bf18547d58645ef29b74b5c96a3296ba"
+        "sha256": "c0a1e836a5e240bf3f3ab7359fa96bab7ec3140153b68c631edfeb920b609491"
       },
       {
         "path": "assets/responsive/tui-settings-models-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "fc3da4779084cf62d7044f5910c11de05a8e324b277813dbcea70e7a3ed8b22b"
+        "sha256": "46a8d08e85ed681ab3414da7b717c1f3ed99ba2953294ca8cd7523286d3a6bd2"
       }
     ]
   },
   "assets/guides/tui-settings-fleet.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "d21ef8cf1c4a47b77c9771b698400e41022665646d50a397e1d015ff25de091a",
+    "sha256": "f050a4008a7ed1c1824ffde5853095f5ee0a3edc19b8cc40671471ce9e875e8d",
     "variants": [
       {
         "path": "assets/responsive/tui-settings-fleet-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "7546cd637fabd0676b550d32bf204202d1f802ff883d6b4009de160af90a2af0"
+        "sha256": "6496d0f778e06da9c379e2d9b22ca016afe99dfaf3f89385d0e62c2bbbd5e6a3"
       },
       {
         "path": "assets/responsive/tui-settings-fleet-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "2b2f072ff0e3ce507d208ded9424405c2996213fc4de7d4c075a0b1cd71ceec0"
+        "sha256": "1fe8ec6606fd6b966cca2a2c816b252943afd2f8bbaba2c57d8f490ca35626ce"
       },
       {
         "path": "assets/responsive/tui-settings-fleet-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "9445ff194e53452c288ab1f5368083c688cc93fa5deb56d38cbe36d6c0449c8b"
+        "sha256": "c3783f458edd7c3ffb7c2ee3f0eb733b9643823f9305db429ff755f308930d5f"
       }
     ]
   },
   "assets/guides/tui-settings-workers.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "d21ef8cf1c4a47b77c9771b698400e41022665646d50a397e1d015ff25de091a",
+    "sha256": "f050a4008a7ed1c1824ffde5853095f5ee0a3edc19b8cc40671471ce9e875e8d",
     "variants": [
       {
         "path": "assets/responsive/tui-settings-workers-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "7546cd637fabd0676b550d32bf204202d1f802ff883d6b4009de160af90a2af0"
+        "sha256": "6496d0f778e06da9c379e2d9b22ca016afe99dfaf3f89385d0e62c2bbbd5e6a3"
       },
       {
         "path": "assets/responsive/tui-settings-workers-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "2b2f072ff0e3ce507d208ded9424405c2996213fc4de7d4c075a0b1cd71ceec0"
+        "sha256": "1fe8ec6606fd6b966cca2a2c816b252943afd2f8bbaba2c57d8f490ca35626ce"
       },
       {
         "path": "assets/responsive/tui-settings-workers-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "9445ff194e53452c288ab1f5368083c688cc93fa5deb56d38cbe36d6c0449c8b"
+        "sha256": "c3783f458edd7c3ffb7c2ee3f0eb733b9643823f9305db429ff755f308930d5f"
       }
     ]
   },
@@ -452,100 +452,100 @@
   "assets/guides/tui-verify-table.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "b97b2b4892d9e182e872ac7a9843c4abb62a4c79839d97bca47919d726aee16b",
+    "sha256": "c05298e98993d0c4df108e4899535296686692669a1de81113788a91d93e9fbc",
     "variants": [
       {
         "path": "assets/responsive/tui-verify-table-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "1078fe9dfe7c83f0dc04989f719afe09cfdc1bc9c2be7fb15a9f069364bf2d1d"
+        "sha256": "a1467484c80668001ecb53a28bd2f3741e80076d9e57bf44fce7aae7434bc713"
       },
       {
         "path": "assets/responsive/tui-verify-table-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "3b68462301c4dbbd27084526ee6754c736d88cb9de70567abe86646528bb081a"
+        "sha256": "ea9f880cf332044ee9e2c3e33f27817a32b42ccaf5a042af80d9cdcd7fbd3d10"
       },
       {
         "path": "assets/responsive/tui-verify-table-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "37ca54b250c05f33fa00f7e2eb627bcd907f47c35748be655df9499cd534777d"
+        "sha256": "a5768ec0b75d320962dd9c7c1fe1cdedcdc6fa27865727407d8ec520729d8b45"
       }
     ]
   },
   "assets/guides/tui-view-result.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "bf8c8673858566cbb937a95732ab7ff2e1f216c5edf04aa372f5546d7fe94f6b",
+    "sha256": "33362b6b0674f859e191ddfd0e04d768df20cacad3fd91ef90bea88972882bfc",
     "variants": [
       {
         "path": "assets/responsive/tui-view-result-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "f28eda6d0ffe4c9aa979c30ca1334943c2ebb5ab70160c6c5b88ba85014aec6a"
+        "sha256": "8bbf8124f53c18d22ca3add42cbfe6e253e8329d8b1b96c6ae0befd7fca9fd93"
       },
       {
         "path": "assets/responsive/tui-view-result-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "f1c6caa809896a58c74d58acb8cbd1fcac9c0cc0a4655e868604b7f11f04dd32"
+        "sha256": "06b56567fedc7bdc3bbe99674d79c78232c3a3b31410b2df795f97cff027c374"
       },
       {
         "path": "assets/responsive/tui-view-result-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "83a6ed84fbe109be753f128a548c40e9dd14abe72bbfd0d78d4743a43e5f04a6"
+        "sha256": "20da1839c36a6cc55021013876f6a49c0dd1a70ce4c4e322939c27d758ab97b0"
       }
     ]
   },
   "assets/guides/tui-approval-effect.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "93cf5a28c9b06f09fd5b341416b193b1c136763afef5058190ebfa3775d98715",
+    "sha256": "2165ce3bad69fd2bf4d4c67a6ff5c5fde69e770253fd55366188c63201be84b2",
     "variants": [
       {
         "path": "assets/responsive/tui-approval-effect-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "4ae874d20e0cbe516436af2d1bde0488adf122515821ace6517dd2da9326a2f9"
+        "sha256": "adc296086d7a9a232035c2d018bf9f4b9a3a5badf5138c85080d6f3b9c772f08"
       },
       {
         "path": "assets/responsive/tui-approval-effect-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "3361abeb3d7d1bfe0ad44c8d26c21c30cd35d718feaabc437a8f408c2577b48b"
+        "sha256": "f41e82e74f82b4c708b7cecc4fc3608b361045d594807cd9805d57aa2c13cd86"
       },
       {
         "path": "assets/responsive/tui-approval-effect-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "556e062b067d066f3309126e1b6759f546d9cd74edea3af48c4fdbc6556772f4"
+        "sha256": "0e889516e59de29b7674312e6881e5450e49b5dbb0f42016ded446fa58769fac"
       }
     ]
   },
   "assets/guides/tui-context.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "f114c0fb5818523bdfb8b4bbcd0f406d4384808ad25aa263bfdae745789e9797",
+    "sha256": "f3f2ebcee690e5c7862e49416907570344c0f1329ddcd019369ca3337ba8c148",
     "variants": [
       {
         "path": "assets/responsive/tui-context-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "06e85fb696b5c9037300e9e489689afe3d4edbf74e71e9c344969a19a25ca61d"
+        "sha256": "91b8d45a4f71a5ac54d8375b688fa5d2a50a85658ffd6dc0e1b2287ad5e43979"
       },
       {
         "path": "assets/responsive/tui-context-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "8a41995e0d2759d0a324fd484ee675b448aae3affaf7d6103835271b4531d734"
+        "sha256": "34532b4fdb4b7ee059bc76d65de70b4475d085ea54968da16aaf2c06be0f5e49"
       },
       {
         "path": "assets/responsive/tui-context-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "4675fdf1553f35a17cb6475144b0bb22405cbdd8f6653827f54ece5c742bb34f"
+        "sha256": "35b237bfb49bb7a834752a226e8d70cbcd5d163a86f3c4fd938e87310d695811"
       }
     ]
   },
@@ -577,25 +577,25 @@
   "assets/guides/tui-hub-skill-tdd.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "caf8ffa4cd56b29d9aa2612b240be9aaf82ced84e92ef829b2da9aa3db38b540",
+    "sha256": "e466e8e8106771e224a708a5e925385f391115e83b48eb805d0e178d7848922c",
     "variants": [
       {
         "path": "assets/responsive/tui-hub-skill-tdd-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "161f8a627407ace78d679f2a98c5c3fbdfa83d755e517622b68f0ee1672ee2cb"
+        "sha256": "1c2353025150a8901f6a85ff83fa256e7528688a5bf5b4380f9d00d3d7435368"
       },
       {
         "path": "assets/responsive/tui-hub-skill-tdd-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "310549dd3f9893dca53fb59935f539e5669f699887c1a0460e5f868fc66c4f8d"
+        "sha256": "b03d92a7ecb9dcdb11ed6cb01dafc6ca5b6bb3e98143aa380f884c746d4961ad"
       },
       {
         "path": "assets/responsive/tui-hub-skill-tdd-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "1db9def079d9f75b1d8e80ec14e8412d55a33b9731c1732bfcc1b17f35fe32ac"
+        "sha256": "e658570665bd7852f962ef5518c380cf5aed6e2f048ee5c50e8ed14f8d42c952"
       }
     ]
   },
@@ -677,25 +677,25 @@
   "assets/guides/tui-interop.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "a8366b52cfafc675da28e99e8f0d5f0fc7b7509212be4a3f097d316dead0eb8b",
+    "sha256": "616e866dce65345984280dcf3b229d9c6c9eac5890e26a2858de96ab40705659",
     "variants": [
       {
         "path": "assets/responsive/tui-interop-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "6178d2c912a4bb16cc4830635a647ab7830db8d2f069a9ecdf82e16877586faf"
+        "sha256": "ee34a1392d967465bd37befad1e1513017a9778f8bca186d42ae1a08d994f0c9"
       },
       {
         "path": "assets/responsive/tui-interop-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "d28190d4843493aa46dd9297effd3f50d6d5584b2a14205d92718065f29938fa"
+        "sha256": "0d147e4ef041ee413f117d9bd82a5d2d4db0874d8cf1618aafc95250ff981b6f"
       },
       {
         "path": "assets/responsive/tui-interop-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "960a1d7b0d2d8179a8eb6680c28d64bbe866ae5f8b3d77e59fa0cd6031cf3f90"
+        "sha256": "0500fb54e7331dbc93fe3e691340678d993b87355ae239cbdb3912f75dd3747a"
       }
     ]
   },
@@ -752,25 +752,25 @@
   "assets/guides/cast-first-task.webp": {
     "width": 2270,
     "height": 1552,
-    "sha256": "0efcdef054f83e705df7f178b8e048ac54b27c945578b1ff4302b12b5c9ec394",
+    "sha256": "6a62e848a5c1bc6723121062d20cdb7f305d26daf7d4effd7d6b52e9060e8fb5",
     "variants": [
       {
         "path": "assets/responsive/cast-first-task-640.webp",
         "width": 640,
         "height": 438,
-        "sha256": "a600be70af2091e0ac5c5cf9d7aef1af7e75e834f745613a539a9a895f0d41bf"
+        "sha256": "4fdf5e65190df09108da91c9750deab55ee5ba0e0e9a316faa65ab042b97a4f8"
       },
       {
         "path": "assets/responsive/cast-first-task-1024.webp",
         "width": 1024,
         "height": 700,
-        "sha256": "900396294b373b6719518c851a3931aeee4ff0599ce00da6287b2c815cbef368"
+        "sha256": "0347e7cc7da7e20b8c0a4f16344ffe03198289435e685787c8396e2df7d7dda8"
       },
       {
         "path": "assets/responsive/cast-first-task-1600.webp",
         "width": 1600,
         "height": 1094,
-        "sha256": "9317d932085763692df90f187f3f88d58cf0d39e9a424ebc506ee87dd86b428e"
+        "sha256": "374db95a4b767313a48089f5e130083d121b5207ef3bea27d11b113d8205f775"
       }
     ]
   },
@@ -1034,25 +1034,25 @@
   "assets/gui-task.webp": {
     "width": 2880,
     "height": 1920,
-    "sha256": "7824c79a0b91f3bfcf2d6664519d17b3b4719e9e4bb8fb69c5d975f77527826a",
+    "sha256": "dc56613f5ca1a95ea565308fb57764ce7fb957cc61e3c94edd335093c33a6bf7",
     "variants": [
       {
         "path": "assets/responsive/gui-task-640.webp",
         "width": 640,
         "height": 427,
-        "sha256": "5c0b6bdf143488dafb00a7fe87602720113128e40af15e7bfc05d2dd1293a944"
+        "sha256": "6ec5b44254c29197521561ce1a8a1d56e36186237e5709c3a4a39fc597f52435"
       },
       {
         "path": "assets/responsive/gui-task-960.webp",
         "width": 960,
         "height": 640,
-        "sha256": "d02b4599a09b79bb6d3241b104c9c4a410a3ad965db84c75b13ab3fa14325728"
+        "sha256": "0ec3ddd65a224f87cda54417600757d6c17c9cfd06ae93b0dc381f243deb21d2"
       },
       {
         "path": "assets/responsive/gui-task-1280.webp",
         "width": 1280,
         "height": 853,
-        "sha256": "98ee343c5c5a1e6423c9a7ea6cd5999d23ea8d595d8dfef7075b978a70fad7ba"
+        "sha256": "6cfbad1878f6e03d45b5f027335ce7b16c6dee39035533a7e342f493c37934ff"
       }
     ]
   },
@@ -1084,25 +1084,25 @@
   "assets/guides/gui-approval.webp": {
     "width": 2880,
     "height": 1920,
-    "sha256": "abd17a6bbe5f1487fca8eb4228725a9cc838141882f6d5da9f074fdf46cb8c44",
+    "sha256": "fae5cfca698c226b1e379f3c4e4000ffcd9f6bffb6db05ae878ddea48b1a4f4a",
     "variants": [
       {
         "path": "assets/responsive/gui-approval-640.webp",
         "width": 640,
         "height": 427,
-        "sha256": "620a70046093ba9d9297cf1494dbfbbdf539fbfd004b1098d2d5991882e917e1"
+        "sha256": "ad617a314517eaed5d50e6965d8066c091f522f91e4183011844314ab61bef82"
       },
       {
         "path": "assets/responsive/gui-approval-1024.webp",
         "width": 1024,
         "height": 683,
-        "sha256": "76a445f679a7028c500065a51c919410b10a6c7b7888615b85d684c1a54f46c9"
+        "sha256": "f3712b8a7066d96ad61a3f83b7822c9cc9df4e60b4f2473b92d19420d77d526c"
       },
       {
         "path": "assets/responsive/gui-approval-1600.webp",
         "width": 1600,
         "height": 1067,
-        "sha256": "08e5b803ea83b2c5db52a95ea3331d21e7f015e37060de5c963f7055a05b79f5"
+        "sha256": "0a1175270683f826e67e4d11b991ec32e3c856241af47025e27d3e536667c7ec"
       }
     ]
   },

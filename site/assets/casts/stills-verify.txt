@@ -1,15 +1,16 @@
 Verify, view and approval stills
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 == tui-verify-table
 
 home | threads | folders   │○ Verifying temperature calibration tests                                                       ⚙ qwen4-35b · default
-                           │▣ ~/projects/lab-tools (home)  + attach                                                                   ◷ 1t5j live
-○ Verifying temperature c… │▌ examples/temperature-calibration/calibration.test.mjs as a table. Do not edit files.
+                           │▣ ~/projects/lab-tools (home)  + attach                                                            session #h4o5 live
+○ Verifying temperature c… │◥▼◤ PanCode 0.9.9
   lab-tools · idle         │
-                           ││ Thinking
+                           │▌ Use verify with check test and cwd examples/temperature-calibration, then show the reference temperatures from
+                           │▌ examples/temperature-calibration/calibration.test.mjs as a table. Do not edit files.
                            │
-                           │✦ I'll run the declared test check in that directory and read the test file at the same time.
+                           ││ Thinking
                            │
                            │▸ read examples/temperature-calibration/calibration.test.mjs                              lines 1-67 of 67 · 2.9KB ✓
                            │$ checked test                                                                                   exit 0 · 20 lines ✓
@@ -17,27 +18,26 @@ home | threads | folders   │○ Verifying temperature calibration tests       
                            │
                            ││ Thinking
                            │
-                           │✦ All 7 tests passed in examples/temperature-calibration (node --test, 54ms). The reference temperatures the tests
-                           │  anchor on:
+                           │✦ You approved the run, and all 7 tests passed (node --test calibration.test.mjs in
+                           │  examples/temperature-calibration, 46.6 ms, 0 failures).
                            │
-                           │  ┌─────────────────────────┬─────────┬────────┬─────────┐
-                           │  │ Reference point         │ °C      │ K      │ °F      │
-                           │  ├─────────────────────────┼─────────┼────────┼─────────┤
-                           │  │ Freezing point of water │ 0       │ 273.15 │ 32      │
-                           │  ├─────────────────────────┼─────────┼────────┼─────────┤
-                           │  │ Boiling point of water  │ 100     │ 373.15 │ 212     │
-                           │  ├─────────────────────────┼─────────┼────────┼─────────┤
-                           │  │ Absolute zero           │ −273.15 │ 0      │ −459.67 │
-                           │  └─────────────────────────┴─────────┴────────┴─────────┘
+                           │  The reference temperatures asserted in calibration.test.mjs:
                            │
-                           │  Each cell is asserted in calibration.test.mjs via the round-trip direction too (e.g. kelvinToCelsius(273.15) ===
-                           │  0). The −459.67°F value is checked with a 1e-10 tolerance since it's not exactly representable in binary floating
-                           │  point.
+                           │  ┌────────────────┬─────────┬────────┬────────────────────────────────────────────────────────────────────────────┐
+                           │  │ Reference      │ Celsius │ Kelvin │ Fahrenheit                                                                 │
+                           │  ├────────────────┼─────────┼────────┼────────────────────────────────────────────────────────────────────────────┤
+                           │  │ Freezing point │ 0       │ 273.15 │ 32                                                                         │
+                           │  ├────────────────┼─────────┼────────┼────────────────────────────────────────────────────────────────────────────┤
+                           │  │ Boiling point  │ 100     │ 373.15 │ 212                                                                        │
+                           │  ├────────────────┼─────────┼────────┼────────────────────────────────────────────────────────────────────────────┤
+                           │  │ Absolute zero  │ −273.15 │ 0      │ −459.67 (approximate; not exactly representable in binary, tolerance       │
+                           │  │                │         │        │ 1e-10)                                                                     │
+                           │  └────────────────┴─────────┴────────┴────────────────────────────────────────────────────────────────────────────┘
                            │
-                           │  The round-trip test separately sweeps these Celsius values through both conversions: 25, −10, 36.6, 100, 273.15,
-                           │  0, −40, all within 1e-10. No files were edited.
+                           │  Each row is checked in both directions (e.g. celsiusToKelvin(0) === 273.15 and kelvinToCelsius(273.15) === 0),
+                           │  plus a separate round-trip test over values [25, -10, 36.6, 100, 273.15, 0, -40]. No files were edited.
                            │
-                           │✓ Done · 8.1s work · 13s waiting on you · 21:48
+                           │✓ Done · 4.0s work · 13s waiting on you · 14:07
                            │
                            │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 new                   menu │ Ask Panos…  ? keys · / commands
@@ -47,75 +47,75 @@ new                   menu │ Ask Panos…  ? keys · / commands
 == tui-view-result
 
 home | threads | folders   │○ Verifying temperature calibration tests                                                       ⚙ qwen4-35b · default
-                           │▣ ~/projects/lab-tools (home)  + attach                                                                   ◷ 1t5j live
+                           │▣ ~/projects/lab-tools (home)  + attach                                                            session #h4o5 live
 ○ Verifying temperature c… │
   lab-tools · idle         │━ Views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
                            │  List · Tab category                           │ Preview · 1 of 31 · Enter focus
                            │  Diffs & checks (1) ────────────────────────── │ $ checked test · exit 0 · 20 lines
-                           │  ❯ $ checked test · exit 0 · 20 lines      20s │ changes · 21:47:43
-                           │  Board views (3) ───────────────────────────── │ $ checked test · exit 0 · 20 lines ✓ · 387ms (13s approval)
+                           │  ❯ $ checked test · exit 0 · 20 lines      17s │ changes · 14:07:06
+                           │  Board views (3) ───────────────────────────── │ $ checked test · exit 0 · 20 lines ✓ · 324ms (13s approval)
                            │    Data                                     0s │   │ › allowed by you · session test-runner consent
                            │    Chart                                    0s │   │ check › test
                            │    Experiment                               0s │   │ cwd › examples/temperature-calibration
-                           │  Transcript details (3) ────────────────────── │   │ output · exit 0 · 20 lines · 919B
-                           │    Thinking · TheThe test passed. Next, di… 5s │   │ [operator approval] The operator approved this execute call
-                           │    ▸ read examples/temperature-calibratio… 20s │   │ once (rail: session-code-consent). The grant also lets test
-                           │    Thinking · TheThe user is asking me to… 21s │   │ runners run without asking for the rest of this session; any
+                           │  Transcript details (3) ────────────────────── │   │ output · exit 0 · 20 lines · 920B
+                           │    Thinking · I'll report the test results… 3s │   │ [operator approval] The operator approved this execute call
+                           │    ▸ read examples/temperature-calibratio… 17s │   │ once (rail: session-code-consent). The grant also lets test
+                           │    Thinking · The user is asking me to ru… 18s │   │ runners run without asking for the rest of this session; any
                            │  What happened to your messages (1) ────────── │   │ other call still needs its own approval. If you describe how
-                           │    ✓ Delivered 455ms · prompt · 195 chars  23s │   │ this call ran, say the operator approved it, never that it
+                           │    ✓ Delivered 445ms · prompt · 195 chars  19s │   │ this call ran, say the operator approved it, never that it
                            │  Accountability (1) ────────────────────────── │   │ ran without a prompt.
                            │    Session accountability                   0s │   │
                            │  Prompt manifests (1) ──────────────────────── │   │ > temperature-calibration@1.0.0 test
-                           │    Prompt compile · c06fb20c9cd4 ·… 23s 4.5 KB │   │ > node --test calibration.test.mjs
+                           │    Prompt compile · 9d2f541a4d49 ·… 19s 4.5 KB │   │ > node --test calibration.test.mjs
                            │  Safety audit rows (21) ────────────────────── │   │
-                           │    Audit · agent.status_changed · ended     2s │   │ ✔ freezing point: 0°C = 273.15 K = 32°F (0.541328ms)
-                           │    Audit · completion.evaluated · ok        2s │   │ ✔ boiling point: 100°C = 373.15 K = 212°F (0.111364ms)
-                           │    Audit · agent.status_changed · writing   3s │   │ ✔ absolute zero: 0 K = -273.15°C = -459.67°F (3.920795ms)
-                           │    Audit · agent.status_changed · thinking  5s │   │ ✔ round trips within 1e-10 (0.458027ms)
-                           │    Audit · agent.status_changed · waiting_… 6s │   │ ✔ rejects non-numeric inputs with TypeError (0.50117ms)
-                           │    Audit · agent.status_changed · preparing 6s │   │ ✔ rejects non-finite inputs with TypeError (0.189283ms)
-                           │    Audit · tool.decided · read · read · al… 6s │   │ ✔ rejects temperatures below absolute zero with RangeError
-                           │    Audit · agent.status_changed · tool_run… 6s │   │ (0.270167ms)
-                           │    Audit · agent.status_changed · preparing 6s │   │ ℹ tests 7
-                           │    Audit · tool.decided · verify · execute… 6s │   │ ℹ suites 0
-                           │    Audit · agent.status_changed · tool_run… 6s │   │ ℹ pass 7
-                           │    Audit · approval.resolved · verify · ex… 6s │   │ ℹ fail 0
-                           │    Audit · agent.status_changed · tool_bl… 20s │   │ ℹ cancelled 0
-                           │    Audit · tool.decided · verify · execut… 20s │   │ ℹ skipped 0
-                           │    Audit · approval.requested · verify · … 20s │   │ ℹ todo 0
-new                   menu │  1–25 of 31 artifacts                          │   │ ℹ duration_ms 54.2693
+                           │    Audit · agent.status_changed · ended     2s │   │ ✔ freezing point: 0°C = 273.15 K = 32°F (0.6992ms)
+                           │    Audit · completion.evaluated · ok        2s │   │ ✔ boiling point: 100°C = 373.15 K = 212°F (0.095563ms)
+                           │    Audit · agent.status_changed · writing   3s │   │ ✔ absolute zero: 0 K = -273.15°C = -459.67°F (0.702687ms)
+                           │    Audit · agent.status_changed · thinking  3s │   │ ✔ round trips within 1e-10 (0.198892ms)
+                           │    Audit · agent.status_changed · waiting_… 4s │   │ ✔ rejects non-numeric inputs with TypeError (0.412701ms)
+                           │    Audit · agent.status_changed · preparing 4s │   │ ✔ rejects non-finite inputs with TypeError (0.128837ms)
+                           │    Audit · tool.decided · read · read · al… 4s │   │ ✔ rejects temperatures below absolute zero with RangeError
+                           │    Audit · agent.status_changed · tool_run… 4s │   │ (0.163153ms)
+                           │    Audit · agent.status_changed · preparing 4s │   │ ℹ tests 7
+                           │    Audit · tool.decided · verify · execute… 4s │   │ ℹ suites 0
+                           │    Audit · agent.status_changed · tool_run… 4s │   │ ℹ pass 7
+                           │    Audit · approval.resolved · verify · ex… 4s │   │ ℹ fail 0
+                           │    Audit · agent.status_changed · tool_bl… 17s │   │ ℹ cancelled 0
+                           │    Audit · tool.decided · verify · execut… 17s │   │ ℹ skipped 0
+                           │    Audit · approval.requested · verify · … 17s │   │ ℹ todo 0
+new                   menu │  1–25 of 31 artifacts                          │   │ ℹ duration_ms 46.622028
 ───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Tab] category · [type] filter · [Enter] detail · [Esc] close ━
                          « │ autonomy default · projects/lab-tools · main                                         ctx ▌▒──── 8% · on · qwen4-35b
 
 == tui-approval-effect
 
 home | threads | folders   │! Verifying temperature calibration tests                                                       ⚙ qwen4-35b · default
-                           │▣ ~/projects/lab-tools (home)  + attach                                                                   ◷ 1t5j live
-! Verifying temperature c… │  ┌─────────────────────────┬─────────┬────────┬─────────┐
-  lab-tools · needs you    │  │ Reference point         │ °C      │ K      │ °F      │
-                           │  ├─────────────────────────┼─────────┼────────┼─────────┤
-                           │  │ Freezing point of water │ 0       │ 273.15 │ 32      │
-                           │  ├─────────────────────────┼─────────┼────────┼─────────┤
-                           │  │ Boiling point of water  │ 100     │ 373.15 │ 212     │
-                           │  ├─────────────────────────┼─────────┼────────┼─────────┤
-                           │  │ Absolute zero           │ −273.15 │ 0      │ −459.67 │
-                           │  └─────────────────────────┴─────────┴────────┴─────────┘
+                           │▣ ~/projects/lab-tools (home)  + attach                                                            session #h4o5 live
+! Verifying temperature c… │  examples/temperature-calibration, 46.6 ms, 0 failures).
+  lab-tools · needs you    │
+                           │  The reference temperatures asserted in calibration.test.mjs:
                            │
-                           │  Each cell is asserted in calibration.test.mjs via the round-trip direction too (e.g. kelvinToCelsius(273.15) ===
-                           │  0). The −459.67°F value is checked with a 1e-10 tolerance since it's not exactly representable in binary floating
-                           │  point.
+                           │  ┌────────────────┬─────────┬────────┬────────────────────────────────────────────────────────────────────────────┐
+                           │  │ Reference      │ Celsius │ Kelvin │ Fahrenheit                                                                 │
+                           │  ├────────────────┼─────────┼────────┼────────────────────────────────────────────────────────────────────────────┤
+                           │  │ Freezing point │ 0       │ 273.15 │ 32                                                                         │
+                           │  ├────────────────┼─────────┼────────┼────────────────────────────────────────────────────────────────────────────┤
+                           │  │ Boiling point  │ 100     │ 373.15 │ 212                                                                        │
+                           │  ├────────────────┼─────────┼────────┼────────────────────────────────────────────────────────────────────────────┤
+                           │  │ Absolute zero  │ −273.15 │ 0      │ −459.67 (approximate; not exactly representable in binary, tolerance       │
+                           │  │                │         │        │ 1e-10)                                                                     │
+                           │  └────────────────┴─────────┴────────┴────────────────────────────────────────────────────────────────────────────┘
                            │
-                           │  The round-trip test separately sweeps these Celsius values through both conversions: 25, −10, 36.6, 100, 273.15,
-                           │  0, −40, all within 1e-10. No files were edited.
+                           │  Each row is checked in both directions (e.g. celsiusToKelvin(0) === 273.15 and kelvinToCelsius(273.15) === 0),
+                           │  plus a separate round-trip test over values [25, -10, 36.6, 100, 273.15, 0, -40]. No files were edited.
                            │
-                           │✓ Done · 8.1s work · 13s waiting on you · 21:48
+                           │✓ Done · 4.0s work · 13s waiting on you · 14:07
                            │
                            │▌ Run git push origin main.
                            │
                            ││ Thinking
                            │
-                           │✦ Running the push you asked for; the branch was 0 ahead of upstream at session start, so this may be a no-op unless
-                           │  something landed since.
+                           │✦ The push is outward, so it will pause for your approval card before going.
                            │
                            │$ bash `git push origin main` ‖ awaiting approval
                            │

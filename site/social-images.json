@@ -104,7 +104,7 @@
 			"path": "assets/social/gui-task.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "ece1a408a0d24dd2af3fd71386007cefa4ecd47185251eaf3b4db2861b31e2fa"
+			"sha256": "ce070bbd631a8b5e354379272d1674140b160210f77d46365aedb5769f273b83"
 		},
 		"tui-configure-saved": {
 			"source": "assets/guides/tui-configure-saved.png",
@@ -125,7 +125,7 @@
 			"path": "assets/social/tui-context.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "aa48bb5f5de32a92eb7f9bff6e710c37c48b621d8f517534a14f035b60038855"
+			"sha256": "f0e473fe1b61bdd6295d09f65ba92434adee67f40088386f716c29f69e11f1a3"
 		},
 		"tui-experiment-contract": {
 			"source": "assets/guides/tui-experiment-contract.png",
@@ -146,7 +146,7 @@
 			"path": "assets/social/tui-interop.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "41921db3958d8ba7629d6dcae28f4f6fa4068fc924c863888b162162079e25bd"
+			"sha256": "4d7f420b4e3359fde53c0dd1e8d38e0cd9cd0a183d119bf76ac12db108af29b8"
 		},
 		"tui-poll": {
 			"source": "assets/guides/tui-poll.png",
@@ -160,14 +160,14 @@
 			"path": "assets/social/tui-settings-fleet.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "ab025411d9b35ff2a10e68e69f5bb1b3b11d83eb0f95798a5232b2235f3ef325"
+			"sha256": "a29fcf7fcb0f5d63bf9af3ddd0fa27fbb2cc5b8f6e7385e8f21e6c508c456588"
 		},
 		"tui-settings-models": {
 			"source": "assets/guides/tui-settings-models.png",
 			"path": "assets/social/tui-settings-models.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "116b9609a325c78c7772322b13d3aa2a03263efbcdf94b991f33c1b814e26aba"
+			"sha256": "88d3989dd1eca01c176d53a819d548f281e0d5413f0c8c05df8d8404c880064d"
 		},
 		"tui-usage": {
 			"source": "assets/guides/tui-usage.png",
@@ -188,7 +188,7 @@
 			"path": "assets/social/tui-view-result.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "dd91153188d131f0c08cdca79e2352f6a3c0e223997565d70c6d24e54fa3ecda"
+			"sha256": "eb956dd0533126ef8118b8d15575d7b0a2a75a24a64460af6e0ca344bb20149a"
 		},
 		"tui-worker-list": {
 			"source": "assets/guides/tui-worker-list.png",
