@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "76f6c93f0261aff8e9a52976c8c2f7747c490d9bd001a6afb715e351766ce5de",
+		"sha256": "b26a879fac65e104e1156956880c8b8161903050ae5cc75826a2f85fc5e7689d",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -445,7 +445,7 @@
 			"kind": "skill",
 			"name": "find-skills",
 			"publisher": "pancode",
-			"version": "0.4.1",
+			"version": "0.4.2",
 			"description": "Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring.",
 			"category": "developer-tools",
 			"tier": "core",
@@ -453,7 +453,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/find-skills"
 			},
-			"sha256": "05f02a18d394ec087fc4376a47958987672703ceb679556e7a1e6c80b1287f33",
+			"sha256": "838c25e1ed44eb0e560db3d5f6a8eed4103afb338a78dc3566989b776df6d19d",
 			"install": "pancode hub install skill:find-skills"
 		},
 		{

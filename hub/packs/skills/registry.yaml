@@ -77,8 +77,8 @@ skills:
     sha256: 98428e0f008e67b74bfb7217779983b2514c732f4b4104907d21db467f5ca109
   - name: find-skills
     path: meta/find-skills
-    version: 0.4.1
-    sha256: 2f1f956267552962d657da56c568afe895cd27c35f32a02044fd44e29f95b0d6
+    version: 0.4.2
+    sha256: 857904c19b9dbb975ae820b9f0658c51a7d5dcfdf25d5fc115e2b0270fd04197
   - name: herdr-contained
     path: meta/herdr-contained
     version: 0.1.0

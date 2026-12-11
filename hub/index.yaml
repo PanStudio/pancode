@@ -507,9 +507,9 @@ entries:
       - install a skill
       - add an agent skill
       - search the skills marketplace
-    version: 0.4.1
+    version: 0.4.2
     sourceUrl: packs/skills/meta/find-skills
-    sha256: 05f02a18d394ec087fc4376a47958987672703ceb679556e7a1e6c80b1287f33
+    sha256: 838c25e1ed44eb0e560db3d5f6a8eed4103afb338a78dc3566989b776df6d19d
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
