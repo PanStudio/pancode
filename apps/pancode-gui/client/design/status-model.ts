@@ -11,6 +11,18 @@
  */
 export type StatusTone = "neutral" | "running" | "success" | "warn" | "fail" | "unverified";
 
+/** Static marks follow the terminal. Queued and canceled share the neutral tone but carry their own shapes. */
+export const STATUS_GLYPHS = {
+	neutral: "·",
+	running: "●",
+	success: "✓",
+	warn: "!",
+	fail: "✗",
+	unverified: "◌",
+	queued: "◌",
+	canceled: "⊘",
+} as const satisfies Record<StatusTone | "queued" | "canceled", string>;
+
 /** Maps the protocol's outcome vocabulary onto the six tones so callers do not each invent one. */
 export function toneForOutcome(outcome: string | null | undefined): StatusTone {
 	switch (outcome) {

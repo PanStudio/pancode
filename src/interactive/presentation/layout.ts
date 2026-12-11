@@ -96,6 +96,7 @@ export function createPresentationLayout(
 			mode: settings.interface?.mode ?? "regular",
 			fullscreenScrollbar: settings.interface?.fullscreenScrollbar ?? "auto",
 			getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
+			requestContentRender: requestRender,
 			onTranscript: (view) => {
 				scope.transcriptView = view;
 			},

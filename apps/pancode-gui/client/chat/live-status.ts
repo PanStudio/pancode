@@ -8,7 +8,7 @@
 
 import type { Permission } from "../../contracts/permissions.js";
 import type { Turn } from "../../contracts/sessions.js";
-import type { StatusTone } from "../design/status.js";
+import { STATUS_GLYPHS, type StatusTone } from "../design/status-model.js";
 import type { ChatTurn } from "./turns.js";
 import { endingSentence, isStoppedEarly, turnEnding } from "./turns.js";
 
@@ -35,15 +35,15 @@ export interface LiveStatus {
  * their entries remain as the plain-text form of the same state.
  */
 export const LIVE_GLYPHS: Readonly<Record<LiveState, string>> = {
-	queued: "◌",
+	queued: STATUS_GLYPHS.queued,
 	starting: "◌",
 	thinking: "◔",
 	writing: "◑",
-	acting: "◐",
-	waiting: "!",
-	stopping: "–",
-	done: "✓",
-	failed: "✕",
+	acting: STATUS_GLYPHS.running,
+	waiting: STATUS_GLYPHS.warn,
+	stopping: STATUS_GLYPHS.canceled,
+	done: STATUS_GLYPHS.success,
+	failed: STATUS_GLYPHS.fail,
 	stopped: "–",
 };
 

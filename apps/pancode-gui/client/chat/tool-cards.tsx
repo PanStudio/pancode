@@ -28,11 +28,11 @@
 import { memo, useMemo, useState } from "react";
 import type { TimelineItem } from "../../contracts/sessions.js";
 import { StatusMark } from "../design/status.js";
+import { STATUS_GLYPHS } from "../design/status-model.js";
 import { parseAnsi } from "../render/ansi.js";
 import { parseJsonContainer } from "../render/json-tree-model.js";
 import { CopyButton, JsonTreeView } from "../render/Markdown.js";
 import { offersJsonTree } from "../render/markdown-model.js";
-import { statusGlyph } from "./activity.js";
 import { ELAPSED_TITLE } from "./chat-turn.js";
 import { DiffView } from "./Diff.js";
 import { lineCountOf, OUTPUT_VISIBLE_LINES, resultLabel, spanClass } from "./tool-cards-model.js";
@@ -206,8 +206,8 @@ function Matches({ groups, dropped }: { groups: readonly MatchGroup[]; dropped: 
 }
 
 const STEP_GLYPH: Readonly<Record<ToolStep["status"], string>> = {
-	done: "✓",
-	failed: "✕",
+	done: STATUS_GLYPHS.success,
+	failed: STATUS_GLYPHS.fail,
 	"not run": "–",
 	planned: "·",
 };
@@ -341,7 +341,7 @@ export const ToolCard = memo(function ToolCard({ item, options, agent = null, el
 		>
 			<summary className="tool-card__head">
 				<span className="tool-card__glyph" aria-hidden="true">
-					{card.ended ? "–" : card.failed ? "✕" : statusGlyph(item.status)}
+					{card.glyph}
 				</span>
 				<span className="tool-card__verb" title={`PanCode tool: ${card.name}`}>
 					{card.verb}

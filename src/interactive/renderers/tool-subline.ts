@@ -301,8 +301,14 @@ const CLASS_MARKS: Readonly<Record<ToolClass, string>> = {
  * The class mark in the gutter with the space that separates it from the verb, in the verb's category ink; a failed
  * call's in the error role.
  */
-export function classMark(toolClass: ToolClass, failed = false, category = classCategory(toolClass)): string {
-	const mark = `${CLASS_MARKS[toolClass]} `;
+export function classMark(
+	toolClass: ToolClass,
+	failed = false,
+	category = classCategory(toolClass),
+	toolName?: string,
+): string {
+	// A finish reports the model's claim. Only the receipt knows the assessed outcome.
+	const mark = `${toolName === ToolNames.Finish ? GLYPH.info : CLASS_MARKS[toolClass]} `;
 	return failed ? theme.fg("error", mark) : verbMark(theme, category, mark);
 }
 
@@ -609,7 +615,7 @@ export function sublineParts(
 			: "";
 	// Arguments the row does not consume never ride the header; detailed states them as the card's `args` row.
 	const category = rowCategory(row);
-	const head = `${classMark(row.spec.class, status === "error", category)}${actor}${notRun || failedChange ? theme.fg("warning", verb) : verbText(theme, category, verb)}${object.length > 0 ? ` ${object}` : ""}${requestedBy}${scope}${answer}${resource}`;
+	const head = `${classMark(row.spec.class, status === "error", category, row.toolName)}${actor}${notRun || failedChange ? theme.fg("warning", verb) : verbText(theme, category, verb)}${object.length > 0 ? ` ${object}` : ""}${requestedBy}${scope}${answer}${resource}`;
 	const provenance = meta.policy === undefined || meta.policy.runSubRows > 0;
 	const ledger = finished === null ? null : ledgerTail(finished, row, provenance);
 	const local = call.excludeFromContext === true ? toolMeta(`${SEP}not sent to model`) : "";

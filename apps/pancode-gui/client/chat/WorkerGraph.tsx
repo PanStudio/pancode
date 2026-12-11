@@ -16,6 +16,7 @@ import { steeringAffordances } from "./composer-model.js";
 import { FleetRunPanel } from "./FleetRunPanel.js";
 import { RunSteer, type RunSteering } from "./FleetStrip.js";
 import {
+	FLEET_GLYPHS,
 	FLEET_STATE_LABELS,
 	FLEET_STATE_TONES,
 	fleetEvidence,
@@ -109,7 +110,11 @@ function RunNode({
 					<span className="agents-node__head">
 						<span className="agents-node__agent">{run.agentId}</span>
 						{/* A glyph and a word per run; the tree's root row carries the one moving mark. */}
-						<StatusMark tone={FLEET_STATE_TONES[run.state]} label={FLEET_STATE_LABELS[run.state]} />
+						<StatusMark
+							tone={FLEET_STATE_TONES[run.state]}
+							glyph={FLEET_GLYPHS[run.state]}
+							label={FLEET_STATE_LABELS[run.state]}
+						/>
 					</span>
 					<span className="agents-node__line">
 						<span className="agents-node__task">{run.taskPreview ?? "No task preview was reported."}</span>

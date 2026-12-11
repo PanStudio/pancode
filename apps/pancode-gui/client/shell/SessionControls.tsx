@@ -140,7 +140,7 @@ export function SessionControlNotice({ connected }: { connected: boolean }) {
 			}}
 		>
 			<div className="session-control-notice__message" role="status">
-				<StatusMark tone={view.tone} label={view.label} />
+				<StatusMark tone={view.tone} glyph={view.glyph} label={view.label} />
 				<span>{view.summary}</span>
 			</div>
 			<div className="session-control-notice__actions">

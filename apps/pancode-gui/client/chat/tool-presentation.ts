@@ -19,7 +19,7 @@ import { formatSize, TOOL_TITLE_MAX_BYTES, toolSubject } from "../../../../src/c
 import type { TimelineItem } from "../../contracts/sessions.js";
 import { formatDuration } from "../api/clock.js";
 import { finite as num, record, text as str } from "../api/narrow.js";
-import type { StatusTone } from "../design/status.js";
+import { STATUS_GLYPHS, type StatusTone } from "../design/status-model.js";
 import { hasStyle, stripAnsi } from "../render/ansi.js";
 import { type DiffPanel, diffCounts, diffPanel, type ProposalBaseline, refusalResult } from "./diff-model.js";
 import { type ChainStepStatus, readGateway, toolNameOf } from "./gateway-model.js";
@@ -113,6 +113,7 @@ export interface ToolPresentation {
 	readonly body: ToolBody;
 	readonly tone: StatusTone;
 	readonly statusLabel: string;
+	readonly glyph: string;
 	readonly settled: boolean;
 	/** The time the engine measured for a settled call, or null before it settles or when unreported. */
 	readonly took: string | null;
@@ -120,7 +121,7 @@ export interface ToolPresentation {
 	/**
 	 * The call ended without breaking: it was not approved, it delegated a run that was stopped, or it was a verify in a
 	 * workspace that declares no check.
-	 * Its row reads that outcome in the neutral tone with a dash, never as a failure.
+	 * Its row reads that outcome in the neutral tone.
 	 */
 	readonly ended: boolean;
 	readonly facts: readonly ToolFact[];
@@ -769,17 +770,33 @@ function headlineFor(name: string, input: Record<string, unknown>, fallback: str
 	}
 }
 
+const TOOL_GLYPHS: Readonly<Record<string, string>> = {
+	pending: STATUS_GLYPHS.queued,
+	in_progress: STATUS_GLYPHS.running,
+	escalated: STATUS_GLYPHS.warn,
+	completed: STATUS_GLYPHS.success,
+	cancelled: STATUS_GLYPHS.canceled,
+	failed: STATUS_GLYPHS.fail,
+	unknown: "?",
+	allowed: STATUS_GLYPHS.success,
+	rejected: STATUS_GLYPHS.fail,
+	expired: "–",
+};
+
+export const statusGlyph = (status: string): string => TOOL_GLYPHS[status] ?? STATUS_GLYPHS.neutral;
+
 const STATUS_LABEL: Readonly<Record<string, string>> = {
 	pending: "Queued",
 	in_progress: "Running",
+	escalated: "Waiting for approval",
 	completed: "Done",
 	failed: "Failed",
 	cancelled: "Canceled",
 	unknown: "Outcome not reported",
 };
 
-function toneFor(status: string, isError: boolean): StatusTone {
-	if (isError || status === "failed") return "fail";
+function toneFor(status: string): StatusTone {
+	if (status === "failed") return "fail";
 	if (status === "cancelled") return "neutral";
 	if (status === "completed") return "success";
 	if (status === "in_progress") return "running";
@@ -933,6 +950,9 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 	// last line of the refusal, which is an instruction to the model ("Do not retry the same call.").
 	const refused = notApproved(item, wire);
 	const stopped = stoppedRun(item, wire);
+	// Use the same state for the word, shape and color. A stopped dispatch can report failure,
+	// an approval can hold an in-progress call, and a completed frame can contain an error.
+	const status = stopped ? "cancelled" : awaiting ? "escalated" : failed ? "failed" : item.status;
 	// A chain's output is the model's JSON digest of its steps; the step that
 	// failed says more than that digest's last line.
 	const excerpt =
@@ -958,20 +978,13 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 		steps,
 		headline,
 		body: kind.body,
-		tone: refused || stopped || noChecks ? "neutral" : awaiting ? "warn" : toneFor(item.status, wire.isError),
-		// A result that reports an error is a failure even when its frame said completed.
+		tone: refused || noChecks ? "neutral" : toneFor(status),
+		glyph: refused || noChecks ? "–" : statusGlyph(status),
 		statusLabel: refused
 			? declinedLabel(options.decision)
-			: stopped
-				? "Canceled"
-				: noChecks
-					? "No checks declared"
-					: wire.isError && item.status === "completed"
-						? "Failed"
-						: // A call held for the operator's answer is not queued or running: it waits on them.
-							awaiting
-							? "Waiting for approval"
-							: (STATUS_LABEL[item.status] ?? item.status),
+			: noChecks
+				? "No checks declared"
+				: (STATUS_LABEL[status] ?? status),
 		settled,
 		took: settled && item.durationMs !== undefined ? formatDuration(item.durationMs) : null,
 		failed,

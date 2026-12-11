@@ -1,29 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { PancodePulse, PULSE_SIZE } from "../shell/PancodeMark.js";
-import type { StatusTone } from "./status-model.js";
+import { STATUS_GLYPHS, type StatusTone } from "./status-model.js";
 
 export type { StatusTone } from "./status-model.js";
-export { toneForOutcome } from "./status-model.js";
-
-/** One glyph per tone. Exported for compact marks that carry their words in an accessible name. */
-export const TONE_GLYPHS: Readonly<Record<StatusTone, string>> = {
-	neutral: "·",
-	running: "▸",
-	success: "●",
-	warn: "◐",
-	fail: "✕",
-	unverified: "◌",
-};
+export { STATUS_GLYPHS as TONE_GLYPHS, toneForOutcome } from "./status-model.js";
 
 export function StatusMark({
 	tone = "neutral",
+	glyph = STATUS_GLYPHS[tone],
 	label,
 	detail,
 	title,
 	live = false,
 }: {
 	tone?: StatusTone;
+	/** A more specific state can share a tone, as queued and canceled do. */
+	glyph?: string;
 	label: string;
 	detail?: string;
 	title?: string;
@@ -37,7 +30,7 @@ export function StatusMark({
 	return (
 		<span className="status-mark" data-tone={tone} data-live={live ? "yes" : undefined} title={title}>
 			<span className="status-mark__glyph" aria-hidden="true">
-				{live ? <PancodePulse size={PULSE_SIZE.inline} /> : TONE_GLYPHS[tone]}
+				{live ? <PancodePulse size={PULSE_SIZE.inline} /> : glyph}
 			</span>
 			{label}
 			{detail ? <span className="status-mark__detail">{detail}</span> : null}

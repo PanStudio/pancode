@@ -112,6 +112,7 @@ function LiveChip({ status, working }: { status: LiveStatus; working: boolean })
 			<StatusMark
 				live={working}
 				tone={LIVE_TONES[status.state]}
+				glyph={LIVE_GLYPHS[status.state]}
 				label={status.label}
 				{...(status.detail === null ? {} : { detail: status.detail })}
 			/>
