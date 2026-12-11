@@ -427,7 +427,6 @@ export async function runPancodeCommand(
 		existingHome = homeIsReturning();
 		initializePancodeHome();
 		installModule = await import("../domains/install/index.js");
-		installModule.repairSettingsAfterUpgrade();
 		// The user file remains a strict gate. Project layers retain their
 		// established best-effort diagnostics, but every subsequent boot phase
 		// consumes this same effective snapshot.

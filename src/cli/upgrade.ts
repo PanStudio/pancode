@@ -38,7 +38,7 @@ import {
 	launcherWinsOnPath,
 } from "../domains/install/install-plan.js";
 import { restoreConfiguredRuntimeComponents } from "../domains/install/runtime-components.js";
-import { readStateInfo, repairSettingsAfterUpgrade, takeSettingsRepairNote } from "../domains/install/state.js";
+import { readStateInfo } from "../domains/install/state.js";
 import { updateFingerprint } from "../domains/install/update-check.js";
 import { getVersionInfo } from "../domains/install/version.js";
 import { resolvePantermLocation } from "../lib/panterm/config.js";
@@ -384,13 +384,8 @@ async function runInstallerUpgrade(installation: Installation, invocation: Upgra
 	return inspectInstallation(join(installerPackageRoot(updated.current), "dist", "cli", "index.js"));
 }
 
-async function runDoctorFixAfterInstall(_installation: Installation, presenter: InstallPresenter): Promise<void> {
+async function runDoctorFixAfterInstall(): Promise<void> {
 	initializePancodeHome();
-	// The post-install is the new version's first boot: it removes the settings keys this version dropped, with the
-	// backup the interactive boot would keep, so the integrity check below reads the repaired file.
-	repairSettingsAfterUpgrade();
-	const repaired = takeSettingsRepairNote();
-	if (repaired !== null) presenter.completedStep(repaired);
 	const integrity = new Set([
 		"engine runtime",
 		"directory layout",
@@ -1248,7 +1243,7 @@ export async function runUpgradeCommand(
 		presenter.completedStep(`Refreshed ${refresh}`);
 	} else {
 		try {
-			await deps.runDoctorFixAfterInstall(installation, presenter);
+			await deps.runDoctorFixAfterInstall();
 			presenter.completedStep("Checked installation integrity and initialized local state");
 		} catch (err) {
 			presenter.fail("installation integrity check failed", err instanceof Error ? err.message : String(err));

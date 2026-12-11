@@ -6,7 +6,7 @@ import type { LoadResult } from "../../core/domain-loader.js";
 import { captureAdmits } from "../../core/telemetry/capture.js";
 import { registerResearchTraceSink } from "../../core/telemetry/research-trace.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
-import { describeUpgradeNotice, takeSettingsRepairNote, takeUpgradeNotice } from "../../domains/install/index.js";
+import { describeUpgradeNotice, takeUpgradeNotice } from "../../domains/install/index.js";
 import { isMemoryRecordExpired } from "../../domains/memory/index.js";
 import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
 import type { MiddlewareDomain } from "../../domains/middleware/extension.js";
@@ -141,7 +141,7 @@ export async function startBootSession(input: BootSessionInput) {
 	// the keyboard to tell, and the record is left unclaimed for the boot that does.
 	const upgrade = interactive ? takeUpgradeNotice() : null;
 	if (upgrade !== null) {
-		initialNotices.push(describeUpgradeNotice(upgrade, takeSettingsRepairNote()));
+		initialNotices.push(describeUpgradeNotice(upgrade));
 		// No network: the packaged changelog says whether this upgrade fixes something the operator reported (R-14).
 		const { takeFixedReportNotices } = await import("../../domains/report/index.js");
 		initialNotices.push(...takeFixedReportNotices(pancodeStateDir(), upgrade));

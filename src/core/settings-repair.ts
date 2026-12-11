@@ -5,22 +5,10 @@
  * blank lines and flow style stay byte for byte what the operator wrote.
  */
 
-import { randomUUID } from "node:crypto";
-import {
-	closeSync,
-	existsSync,
-	fsyncSync,
-	linkSync,
-	lstatSync,
-	openSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
-import { isMap, isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
+import { isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
 import type { PancodeSettings } from "./config.js";
 import {
 	settingsPath,
@@ -30,7 +18,7 @@ import {
 	withSettingsLock,
 } from "./config.js";
 import { SETTINGS_FILE_MODE } from "./defaults.js";
-import { fsyncDirectory, safeResourceWrite } from "./safe-resource-write.js";
+import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, findYamlTarget, readSettingsDocument } from "./settings-document.js";
 import type { SettingsIssue, SettingsScalarRepair } from "./settings-issues.js";
 import { projectSettingsPath } from "./settings-layers.js";
@@ -49,8 +37,6 @@ export interface UnknownSettingsKeyEntry {
 	path: string;
 	line?: number;
 	suggestedKey?: string;
-	/** Set when a doctor-owned key rename cannot be applied safely (e.g. destination exists); never deleted. */
-	blockedRenameTo?: string;
 }
 
 export interface UnknownSettingsKeyRename {
@@ -63,8 +49,6 @@ export interface UnknownSettingsKeyRepairResult {
 	removed: UnknownSettingsKeyEntry[];
 	renamed?: UnknownSettingsKeyRename[];
 	skipped: string[];
-	/** The upgrade repair's backup of the exact file before it, when one was written or reused. */
-	backup?: string;
 	/** Set when a previously trusted project surface changed concurrently and could not be re-trusted. */
 	trustNotice?: string;
 }
@@ -162,14 +146,6 @@ function scalarKeyText(key: unknown): string {
 	return isScalar(key) ? String(key.value) : String(key);
 }
 
-function mapValueByKey(node: unknown, key: string): unknown {
-	if (!isMap(node)) return undefined;
-	for (const pair of node.items) {
-		if (scalarKeyText(pair.key) === key) return pair.value;
-	}
-	return undefined;
-}
-
 function mapHasKey(map: YAMLMap<unknown, unknown>, key: string): boolean {
 	return map.items.some((pair) => scalarKeyText(pair.key) === key);
 }
@@ -187,54 +163,12 @@ function addParentTarget(
 	targets.add(leaf);
 }
 
-/**
- * Explicit settings-key renames that `pancode doctor --fix` applies in place instead of deleting as unknown.
- * Matches the parsed YAML parent map and key directly so dotted profile names (e.g. `gpu.prod`) resolve
- * cleanly without matching deeper nested `.node` keys. Never applied at load time.
- */
-function doctorKeyRenameTarget(
-	doc: ReturnType<typeof parseDocument>,
-	issuePath: string,
-	hit: { parent: YAMLMap<unknown, unknown>; pair: Pair<unknown, unknown> } | null,
-): string | undefined {
-	if (doc.errors.length === 0) {
-		const fleetNode = mapValueByKey(doc.contents, "fleet");
-		if (isMap(fleetNode)) {
-			const leaf = hit !== null && isScalar(hit.pair.key) ? String(hit.pair.key.value) : null;
-			if (hit !== null && hit.parent === fleetNode) {
-				if (leaf === "nodes") return "fleet.hosts";
-			}
-			if (hit !== null) return undefined;
-		}
-	}
-	if (hit === null) {
-		if (issuePath === "fleet.nodes") return "fleet.hosts";
-	}
-	return undefined;
-}
-
-function reserveDoctorRenameTargets(
-	doc: ReturnType<typeof parseDocument>,
-	unknowns: ReadonlyArray<SettingsIssue>,
-): Map<YAMLMap<unknown, unknown>, Set<string>> {
-	const reserved = new Map<YAMLMap<unknown, unknown>, Set<string>>();
-	if (doc.errors.length > 0) return reserved;
-	for (const issue of unknowns) {
-		const hit = findYamlTarget(doc.contents, issue.path)?.pair ?? null;
-		if (hit === null) continue;
-		const targetPath = doctorKeyRenameTarget(doc, issue.path, hit);
-		if (targetPath !== undefined) addParentTarget(reserved, hit.parent, keyLeafName(targetPath));
-	}
-	return reserved;
-}
-
 function claimRenameTarget(
 	issuePath: string,
 	suggestedKey: string | undefined,
 	hit: { parent: YAMLMap<unknown, unknown>; pair: Pair<unknown, unknown> } | null,
 	doc: ReturnType<typeof parseDocument>,
 	claimed: Map<YAMLMap<unknown, unknown>, Set<string>>,
-	reserved?: Map<YAMLMap<unknown, unknown>, Set<string>>,
 ): string | undefined {
 	if (
 		suggestedKey === undefined ||
@@ -248,11 +182,7 @@ function claimRenameTarget(
 		return undefined;
 	}
 	const targetLeaf = keyLeafName(suggestedKey);
-	if (
-		mapHasKey(hit.parent, targetLeaf) ||
-		claimed.get(hit.parent)?.has(targetLeaf) === true ||
-		reserved?.get(hit.parent)?.has(targetLeaf) === true
-	) {
+	if (mapHasKey(hit.parent, targetLeaf) || claimed.get(hit.parent)?.has(targetLeaf) === true) {
 		return undefined;
 	}
 	addParentTarget(claimed, hit.parent, targetLeaf);
@@ -268,22 +198,12 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	const unknowns = readIssuesForFile(file).filter((issue) => issue.unknownKey === true);
 	if (unknowns.length === 0) return { file, keys: [] };
 	const doc = parseDocument(readFileSync(file, "utf8"));
-	const reserved = reserveDoctorRenameTargets(doc, unknowns);
 	const claimed = new Map<YAMLMap<unknown, unknown>, Set<string>>();
 	return {
 		file,
 		keys: unknowns.map((issue) => {
 			const hit = doc.errors.length === 0 ? (findYamlTarget(doc.contents, issue.path)?.pair ?? null) : null;
-			const doctorTarget = doctorKeyRenameTarget(doc, issue.path, hit);
-			if (doctorTarget !== undefined) {
-				const suggestedKey = claimRenameTarget(issue.path, doctorTarget, hit, doc, claimed);
-				return {
-					path: issue.path,
-					...(issue.line !== undefined ? { line: issue.line } : {}),
-					...(suggestedKey !== undefined ? { suggestedKey } : { blockedRenameTo: doctorTarget }),
-				};
-			}
-			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, hit, doc, claimed, reserved);
+			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, hit, doc, claimed);
 			return {
 				path: issue.path,
 				...(issue.line !== undefined ? { line: issue.line } : {}),
@@ -392,11 +312,9 @@ function spliceUnknownKeyEdits(
 	text: string,
 	unknowns: ReadonlyArray<SettingsIssue>,
 	renameSuggested = false,
-	allUnknowns: ReadonlyArray<SettingsIssue> = unknowns,
 ): { next: string; removed: UnknownSettingsKeyEntry[]; renamed: UnknownSettingsKeyRename[]; skipped: string[] } | null {
 	const document = parseDocument(text);
 	if (document.errors.length > 0) return null;
-	const reserved = renameSuggested ? reserveDoctorRenameTargets(document, allUnknowns) : undefined;
 	const byParent = new Map<YAMLMap<unknown, unknown>, Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }>>();
 	const skipped: string[] = [];
 	for (const issue of unknowns) {
@@ -428,19 +346,12 @@ function spliceUnknownKeyEdits(
 		const removeEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }> = [];
 		for (const entry of entries) {
 			const hit = { parent, pair: entry.pair };
-			const doctorTarget = doctorKeyRenameTarget(document, entry.issue.path, hit);
-			const candidate = doctorTarget ?? entry.issue.suggestedKey;
 			const target = renameSuggested
-				? claimRenameTarget(entry.issue.path, candidate, hit, document, claimed, doctorTarget ? undefined : reserved)
+				? claimRenameTarget(entry.issue.path, entry.issue.suggestedKey, hit, document, claimed)
 				: undefined;
 			const keyNode = entry.pair.key;
 			if (target !== undefined && isScalar(keyNode) && Array.isArray(keyNode.range)) {
 				renameEntries.push({ ...entry, target, targetLeaf: keyLeafName(target) });
-				continue;
-			}
-			if (renameSuggested && doctorTarget !== undefined) {
-				// Occupied target or non-editable key for a doctor-owned rename: leave both values alone instead of deleting.
-				skipped.push(entry.issue.path);
 				continue;
 			}
 			removeEntries.push(entry);
@@ -533,43 +444,6 @@ function inheritedUserFleetHosts(): PancodeSettings["fleet"]["hosts"] {
 	return validateSettings({ fleet: { hosts: read.document.fleet.hosts } }).settings.fleet.hosts;
 }
 
-/**
- * Publishes the preimage `bytes` whole and durably at `base`, or at `base.1`, `base.2`, ... when an earlier
- * transition left a different file there; never replaces a file. A hard link of a fully written, fsynced
- * temporary fails with EEXIST instead of replacing. An existing name counts only when it is a regular file
- * holding exactly `bytes`. Returns the backup's path, or null when the repair must not proceed without its
- * preimage.
- */
-function publishExactBackup(base: string, bytes: Buffer, mode: number): string | null {
-	const temporary = `${base}.${randomUUID()}.tmp`;
-	try {
-		const fd = openSync(temporary, "wx", mode);
-		try {
-			writeFileSync(fd, bytes);
-			fsyncSync(fd);
-		} finally {
-			closeSync(fd);
-		}
-		for (let n = 0; n < 100; n += 1) {
-			const candidate = n === 0 ? base : `${base}.${n}`;
-			try {
-				linkSync(temporary, candidate);
-				fsyncDirectory(dirname(candidate));
-				return candidate;
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
-				// Only a regular file holds the preimage: a symlink (to settings.yaml itself, say) would not survive the replace.
-				if (lstatSync(candidate).isFile() && readFileSync(candidate).equals(bytes)) return candidate;
-			}
-		}
-		return null;
-	} catch {
-		return null;
-	} finally {
-		rmSync(temporary, { force: true });
-	}
-}
-
 function removeUnknownKeysFromText(
 	file: string,
 	text: string,
@@ -578,7 +452,6 @@ function removeUnknownKeysFromText(
 	onlyPaths?: ReadonlySet<string>,
 	renameSuggested = false,
 	validate: (doc: unknown) => ReturnType<typeof validateSettings> = validateSettings,
-	strictBackup?: { base: string; preimage: Buffer } | "dry-run",
 ): UnknownSettingsKeyRepairResult & { written?: string; settingsUnchanged?: boolean } {
 	let parsedBefore: unknown;
 	try {
@@ -592,7 +465,7 @@ function removeUnknownKeysFromText(
 	const allUnknowns = located.filter((issue) => issue.unknownKey === true);
 	const unknowns = onlyPaths === undefined ? allUnknowns : allUnknowns.filter((issue) => onlyPaths.has(issue.path));
 	if (unknowns.length === 0) return { removed: [], skipped: [] };
-	const spliced = spliceUnknownKeyEdits(text, unknowns, renameSuggested, allUnknowns);
+	const spliced = spliceUnknownKeyEdits(text, unknowns, renameSuggested);
 	if (spliced === null) return { removed: [], skipped: unknowns.map((issue) => issue.path) };
 	const { next, removed, renamed, skipped } = spliced;
 	if (removed.length === 0 && renamed.length === 0) return { removed: [], skipped };
@@ -620,44 +493,14 @@ function removeUnknownKeysFromText(
 	) {
 		return rejected;
 	}
-	let backup: string | null = null;
-	if (strictBackup !== undefined) {
-		// The upgrade repair commits only a file that then loads cleanly, after its raw preimage is on disk.
-		if (checked.issues.length > 0 || extraIssues.some((issue) => issue.unknownKey !== true)) return rejected;
-		if (strictBackup === "dry-run") return { removed, skipped };
-		backup = publishExactBackup(strictBackup.base, strictBackup.preimage, mode ?? SETTINGS_FILE_MODE);
-		if (backup === null) return rejected;
-	}
 	safeResourceWrite(file, next, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
 	return {
 		removed,
 		...(renamed.length > 0 ? { renamed } : {}),
 		skipped,
-		...(backup !== null ? { backup } : {}),
 		written: next,
 		settingsUnchanged,
 	};
-}
-
-/**
- * Whether the upgrade repair would remove every unknown key from user `settings.yaml` and leave a file that loads
- * cleanly. Reads only, without the settings lock, so a doctor probe leaves the home as it found it.
- */
-export function upgradeRepairWouldClean(): boolean {
-	const path = settingsPath();
-	if (!existsSync(path)) return false;
-	const extra = validateSettingsFile().issues.filter((issue) => issue.unknownKey !== true);
-	const result = removeUnknownKeysFromText(
-		path,
-		readFileSync(path, "utf8"),
-		extra,
-		undefined,
-		undefined,
-		false,
-		validateSettings,
-		"dry-run",
-	);
-	return result.removed.length > 0 && result.skipped.length === 0;
 }
 
 /**
@@ -667,14 +510,12 @@ export function upgradeRepairWouldClean(): boolean {
  */
 export function removeUnknownSettingsKeys(
 	onlyPaths?: ReadonlySet<string>,
-	options?: { renameSuggested?: boolean; strictBackup?: string },
+	options?: { renameSuggested?: boolean },
 ): UnknownSettingsKeyRepairResult {
 	const path = settingsPath();
 	if (!existsSync(path)) return { removed: [], skipped: [] };
 	return withSettingsLock(() => {
-		// One read: the backup keeps these raw bytes, and only the splice works on their decoding.
-		const raw = readFileSync(path);
-		const text = raw.toString("utf8");
+		const text = readFileSync(path, "utf8");
 		const extra = validateSettingsFile().issues.filter((issue) => issue.unknownKey !== true);
 		const {
 			written: _written,
@@ -688,7 +529,6 @@ export function removeUnknownSettingsKeys(
 			onlyPaths,
 			options?.renameSuggested === true,
 			validateSettings,
-			options?.strictBackup !== undefined ? { base: options.strictBackup, preimage: raw } : undefined,
 		);
 		return result;
 	});
