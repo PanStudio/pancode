@@ -984,6 +984,7 @@ for (const name of [
 	"redirect.js",
 	"hub.js",
 	"landing.js",
+	"hero.js",
 	...(analyticsId ? ["analytics.js"] : []),
 ])
 	await cp(join(root, "js", name), join(out, "js", name));
