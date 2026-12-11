@@ -1778,6 +1778,40 @@ reclaim_stale_install_lock() {
 	return 0
 }
 
+parent_pid_of() {
+	if [ -r "/proc/$1/stat" ]; then
+		# Strip through the last ')' so spaces or parentheses in comm never shift the ppid field.
+		sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $2}'
+	else
+		ps -o ppid= -p "$1" 2>/dev/null | tr -d ' \t\n'
+	fi
+}
+
+# True when $install_root/.install-lock is held by a live ancestor of this shell
+# on this host and pid namespace. Older installers (such as 0.9.8) hold the lock
+# across `pancode upgrade --post-install`, which invokes this script with
+# --panterm-only; inheriting the lock only from a verified ancestor keeps
+# genuinely concurrent installs locked out.
+install_lock_held_by_ancestor() {
+	lock="$install_root/.install-lock"
+	owner_pid="$(cat "$lock/pid" 2>/dev/null || true)"
+	owner_host="$(cat "$lock/host" 2>/dev/null || true)"
+	[ -n "$owner_host" ] && [ "$owner_host" = "$(install_lock_host)" ] || return 1
+	case "$owner_pid" in '' | *[!0-9]*) return 1 ;; esac
+	[ "$owner_pid" -gt 1 ] 2>/dev/null || return 1
+	cur="$$"
+	hops=0
+	while [ "$hops" -lt 32 ]; do
+		ppid="$(parent_pid_of "$cur")"
+		case "$ppid" in '' | *[!0-9]*) return 1 ;; esac
+		[ "$ppid" = "$owner_pid" ] && return 0
+		if [ "$ppid" -le 1 ] || [ "$ppid" = "$cur" ]; then return 1; fi
+		cur="$ppid"
+		hops=$((hops + 1))
+	done
+	return 1
+}
+
 acquire_install_lock() {
 	check_writable_dir "install dir" "$install_root" "--install-dir"
 	# The topmost directory this run creates; a run that ends with no installation removes it again.
@@ -1787,7 +1821,15 @@ acquire_install_lock() {
 		probe="$(dirname "$probe")"
 	done
 	mkdir -p "$install_root"
-	if ! mkdir "$install_root/.install-lock" 2>/dev/null && ! reclaim_stale_install_lock; then
+	if mkdir "$install_root/.install-lock" 2>/dev/null || reclaim_stale_install_lock; then
+		lock_owned=1
+		install_lock_host >"$install_root/.install-lock/host"
+		(uname -n 2>/dev/null || hostname 2>/dev/null || true) >"$install_root/.install-lock/hostname"
+		printf '%s\n' "$$" >"$install_root/.install-lock/pid"
+		touch "$install_root/.install-lock"
+	elif [ "${panterm_only:-0}" = 1 ] && install_lock_held_by_ancestor; then
+		lock_owned=0
+	else
 		# Only a lock directory that is there is another run's; any other mkdir failure is ours to report.
 		[ -d "$install_root/.install-lock" ] || fail "cannot create $install_root/.install-lock: $(mkdir "$install_root/.install-lock" 2>&1 | sed 's/^mkdir: //')"
 		# Exit 75 (EX_TEMPFAIL), not 1: a held lock is another run in progress
@@ -1796,11 +1838,6 @@ acquire_install_lock() {
 		printf '[install] error: %s\n' "installation locked at $install_root/.install-lock by pid $(cat "$install_root/.install-lock/pid" 2>/dev/null || echo '?') on $(cat "$install_root/.install-lock/hostname" 2>/dev/null || cat "$install_root/.install-lock/host" 2>/dev/null || echo 'an unrecorded host'). If that process has exited, remove only that lock directory and retry." >&2
 		exit 75
 	fi
-	lock_owned=1
-	install_lock_host >"$install_root/.install-lock/host"
-	(uname -n 2>/dev/null || hostname 2>/dev/null || true) >"$install_root/.install-lock/hostname"
-	printf '%s\n' "$$" >"$install_root/.install-lock/pid"
-	touch "$install_root/.install-lock"
 	trap cleanup EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM

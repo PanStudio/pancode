@@ -276,42 +276,69 @@ function Install-Pancode {
 	$lockPid = Join-Path $lock "pid"
 	$lockHost = Join-Path $lock "host"
 	$thisHost = [string]$env:COMPUTERNAME
+	$lockOwned = $true
 	try { New-Item -ItemType Directory -Path $lock -ErrorAction Stop | Out-Null }
 	catch {
 		$ownerPid = ([string](Get-Content -LiteralPath $lockPid -Raw -ErrorAction SilentlyContinue)).Trim()
 		$ownerHost = ([string](Get-Content -LiteralPath $lockHost -Raw -ErrorAction SilentlyContinue)).Trim()
 		$parsed = 0
 		$reclaimed = $false
-		if ($ownerHost -and $ownerHost -eq $thisHost -and [int]::TryParse($ownerPid, [ref]$parsed) -and
-			-not (Get-Process -Id $parsed -ErrorAction SilentlyContinue) -and
-			((Get-Date) - (Get-Item -LiteralPath $lock).LastWriteTime).TotalMinutes -gt 10) {
-			$claim = "$lockPid.reclaim.$PID"
-			try {
-				Move-Item -LiteralPath $lockPid -Destination $claim -ErrorAction Stop
-				if (([string](Get-Content -LiteralPath $claim -Raw)).Trim() -eq $ownerPid) {
-					Remove-Item -LiteralPath $claim -Force
-					Remove-Item -LiteralPath (Join-Path $installRoot "versions\.staging-$ownerPid") -Recurse -Force -ErrorAction SilentlyContinue
-					Warn "reclaimed stale installation lock $lock (pid $ownerPid on $ownerHost)"
-					$reclaimed = $true
-				} else {
-					# A slower reclaimer took the winner's fresh pid file; hand it back.
-					Move-Item -LiteralPath $claim -Destination $lockPid -ErrorAction SilentlyContinue
+		$inherited = $false
+		if ($Options.PantermOnly -and $ownerHost -and $ownerHost -eq $thisHost -and [int]::TryParse($ownerPid, [ref]$parsed) -and $parsed -gt 0) {
+			# Older installers (such as 0.9.8) hold .install-lock across `pancode upgrade --post-install`,
+			# which invokes this script with -PantermOnly. Walk ParentProcessId with creation-time ordering
+			# so a reused Windows PID never masquerades as a live ancestor.
+			$cur = $PID
+			$curProc = Get-CimInstance Win32_Process -Filter "ProcessId=$cur" -ErrorAction SilentlyContinue
+			for ($hop = 0; $hop -lt 32 -and $curProc; $hop++) {
+				$parent = [int]$curProc.ParentProcessId
+				if ($parent -le 0 -or $parent -eq $cur) { break }
+				$parentProc = Get-CimInstance Win32_Process -Filter "ProcessId=$parent" -ErrorAction SilentlyContinue
+				if (-not $parentProc -or $parentProc.CreationDate -gt $curProc.CreationDate) { break }
+				if ($parent -eq $parsed) {
+					$inherited = $true
+					break
 				}
-			} catch {
-				# Another reclaimer renamed the pid file first; this run stands down as locked.
+				$cur = $parent
+				$curProc = $parentProc
 			}
 		}
-		if (-not $reclaimed) {
-			$who = if ($ownerHost) { $ownerHost } else { "an unrecorded host" }
-			# Exit 75 (EX_TEMPFAIL), not 1: a held lock is another run or a recent
-			# crash, so a background update retries later instead of recording a failure.
-			[Console]::Error.WriteLine("[install] error: installation locked at $lock by pid $ownerPid on $who. If that process has exited, remove only that lock directory and retry.")
-			exit 75
+		if ($inherited) {
+			$lockOwned = $false
+		} else {
+			if ($ownerHost -and $ownerHost -eq $thisHost -and [int]::TryParse($ownerPid, [ref]$parsed) -and
+				-not (Get-Process -Id $parsed -ErrorAction SilentlyContinue) -and
+				((Get-Date) - (Get-Item -LiteralPath $lock).LastWriteTime).TotalMinutes -gt 10) {
+				$claim = "$lockPid.reclaim.$PID"
+				try {
+					Move-Item -LiteralPath $lockPid -Destination $claim -ErrorAction Stop
+					if (([string](Get-Content -LiteralPath $claim -Raw)).Trim() -eq $ownerPid) {
+						Remove-Item -LiteralPath $claim -Force
+						Remove-Item -LiteralPath (Join-Path $installRoot "versions\.staging-$ownerPid") -Recurse -Force -ErrorAction SilentlyContinue
+						Warn "reclaimed stale installation lock $lock (pid $ownerPid on $ownerHost)"
+						$reclaimed = $true
+					} else {
+						# A slower reclaimer took the winner's fresh pid file; hand it back.
+						Move-Item -LiteralPath $claim -Destination $lockPid -ErrorAction SilentlyContinue
+					}
+				} catch {
+					# Another reclaimer renamed the pid file first; this run stands down as locked.
+				}
+			}
+			if (-not $reclaimed) {
+				$who = if ($ownerHost) { $ownerHost } else { "an unrecorded host" }
+				# Exit 75 (EX_TEMPFAIL), not 1: a held lock is another run or a recent
+				# crash, so a background update retries later instead of recording a failure.
+				[Console]::Error.WriteLine("[install] error: installation locked at $lock by pid $ownerPid on $who. If that process has exited, remove only that lock directory and retry.")
+				exit 75
+			}
 		}
 	}
-	[IO.File]::WriteAllText($lockHost, $thisHost)
-	[IO.File]::WriteAllText($lockPid, [string]$PID)
-	(Get-Item -LiteralPath $lock).LastWriteTime = Get-Date
+	if ($lockOwned) {
+		[IO.File]::WriteAllText($lockHost, $thisHost)
+		[IO.File]::WriteAllText($lockPid, [string]$PID)
+		(Get-Item -LiteralPath $lock).LastWriteTime = Get-Date
+	}
 	$work = $null
 	$launchMode = $null
 	$preExistingChildren = @{}
@@ -986,14 +1013,16 @@ for (const entry of fs.readdirSync(parent)) {
 			while ($Top -and (Remove-IfEmpty $Path) -and $Path -ne $Top) { $Path = Split-Path -Parent $Path }
 		}
 		$unclaimed = -not (Test-Path -LiteralPath (Join-Path $installRoot "install.json"))
-		if ($unclaimed) {
-			if ($createdVersions) { Remove-IfEmpty (Join-Path $installRoot "versions") | Out-Null }
-			if ($createdOwner) { Remove-Item -LiteralPath (Join-Path $installRoot ".installer-owner") -Force -ErrorAction SilentlyContinue }
-		}
-		Remove-Item -LiteralPath $lock -Recurse -Force -ErrorAction SilentlyContinue
-		if ($unclaimed) {
-			Remove-CreatedChain $installRoot $createdRootTop
-			Remove-CreatedChain $binDir $createdBinTop
+		if ($lockOwned) {
+			if ($unclaimed) {
+				if ($createdVersions) { Remove-IfEmpty (Join-Path $installRoot "versions") | Out-Null }
+				if ($createdOwner) { Remove-Item -LiteralPath (Join-Path $installRoot ".installer-owner") -Force -ErrorAction SilentlyContinue }
+			}
+			Remove-Item -LiteralPath $lock -Recurse -Force -ErrorAction SilentlyContinue
+			if ($unclaimed) {
+				Remove-CreatedChain $installRoot $createdRootTop
+				Remove-CreatedChain $binDir $createdBinTop
+			}
 		}
 	}
 	if ($launchMode -eq "prompt") {
