@@ -653,7 +653,7 @@ function quotedFact(text: string, maxChars: number): string {
  * narrate another window's `git log` as "what we did last time", or confess
  * to claims made in sessions they cannot see.
  */
-export function sessionStartFacts(
+function sessionStartFacts(
 	cwd: string,
 	sessionId: string,
 	orientationCutoff: number,

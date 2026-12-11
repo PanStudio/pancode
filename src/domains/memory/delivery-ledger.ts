@@ -151,7 +151,7 @@ async function updateLedger(
 }
 
 /** Fold one turn into a recall-use map; returns a new map and leaves the input untouched. */
-export function foldRecallUseRecords(
+function foldRecallUseRecords(
 	priorRecords: Readonly<Record<string, RecallUseEntry>>,
 	turn: RecallUseTurn,
 ): Record<string, RecallUseEntry> {
