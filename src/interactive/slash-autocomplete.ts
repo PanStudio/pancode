@@ -237,9 +237,19 @@ const COMPLETION_SLOT_MANIFEST: Readonly<Record<string, CompletionSlotName>> = {
 	"model:pos:pattern": "models",
 	"routes/use:pos:name": "presets",
 	"thinking:pos:level": "thinking-levels",
+	"hub/import:pos:path-or-url": "paths",
 	"archive/export:pos:path": "paths",
 	"archive/import:pos:path": "paths",
 	"export:pos:path": "paths",
+};
+
+const HUB_SELECTOR_DESCRIPTIONS: Readonly<Record<string, string>> = {
+	skills: "Browse installable skill packages by domain",
+	plugins: "Browse installable plugin packages by domain",
+	extensions: "Browse installable extension packages by domain",
+	agents: "Inspect installed agent recipes to use",
+	prompts: "Inspect installed prompt templates to use",
+	playbooks: "Inspect installed playbooks to use",
 };
 
 function completionGrammar(command: string, args: CommandArgsSpec): CommandArgsSpec {
@@ -752,6 +762,7 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 			const effectDescription =
 				completion.description ??
 				ref.subcommandDescriptions?.[completion.token] ??
+				(ref.name === "hub" ? HUB_SELECTOR_DESCRIPTIONS[completion.token] : undefined) ??
 				(ref.name === "settings" ? SETTINGS_AREAS.find((area) => area.id === completion.token)?.label : undefined);
 			const isFlag = completion.token.startsWith("--");
 			const trail = [`/${ref.name}`, ...(selectedSubcommand ? [selectedSubcommand] : [])];

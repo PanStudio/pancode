@@ -22,7 +22,7 @@ export const hubRoutes = {
 		...get,
 		params: operationParams,
 		response: HubInventory,
-		summary: "Canonical packs, installed copies and recipe resources",
+		summary: "Canonical packages, installed copies and recipe resources",
 		...runtimeRoutes.hub,
 	}),
 	hubPlan: defineRoute({
