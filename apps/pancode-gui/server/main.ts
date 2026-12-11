@@ -61,14 +61,17 @@ export { openBrowser } from "./process-policy.js";
 
 declare const __PANCODE_GUI_BUNDLED__: boolean;
 const bundled = typeof __PANCODE_GUI_BUNDLED__ !== "undefined" && __PANCODE_GUI_BUNDLED__;
-const bundledLaunch = () => ({
-	node: process.env.PANCODE_DESKTOP_NODE || process.execPath,
-	entry: fileURLToPath(import.meta.url),
-	icon: join(resolvePackageRoot(), "dist/gui/client/icon-192.png"),
-});
 export async function inspectGuiBackground(fix: boolean) {
 	const { defaultBackgroundDir, inspectBackground } = await import("./launcher/background.js");
-	return inspectBackground(await defaultBackgroundDir(), bundledLaunch(), fix);
+	return inspectBackground(
+		await defaultBackgroundDir(),
+		{
+			node: process.execPath,
+			entry: fileURLToPath(import.meta.url),
+			icon: join(resolvePackageRoot(), "dist/gui/client/icon-192.png"),
+		},
+		fix,
+	);
 }
 
 let ownedPrivate: { child: ReturnType<typeof startPrivateGui>; port: number; token: string } | null = null;
@@ -76,49 +79,38 @@ export function closeOwnedGuiServer() {
 	ownedPrivate?.child.stdin.end();
 }
 /**
- * Reuse this home's background service, verified foreground GUI, or this process's parent-EOF private server for
- * `pagePath`, starting a new parent-EOF private server only when none is live. Mints a fresh single-use launch
- * ticket only when `mintTicket` is true.
+ * Reuse a verified running GUI in this home, or this process's parent-EOF private server for `pagePath`,
+ * starting a new parent-EOF private server only when none is live. Mints a fresh single-use launch ticket
+ * only when `mintTicket` is true.
  */
 export async function resolveGuiSessionLink(
 	pagePath: string,
 	mintTicket = true,
 ): Promise<{ url: string | null; plainUrl: string }> {
 	const { path } = serverOptions(["--path", pagePath]);
-	const background = await import("./launcher/background.js");
-	const directory = await background.defaultBackgroundDir();
-	const reused = await background.preferBackground(
-		directory,
-		resolvePackageRoot(),
-		undefined,
-		undefined,
-		process.platform,
-		getVersionInfo().pancode,
-		bundledLaunch(),
-	);
-	if (reused.kind === "open") {
-		const plainUrl = new URL(path, reused.url).href;
-		if (!mintTicket) return { url: null, plainUrl };
-		const url = await background.ticketUrl(directory, plainUrl);
-		if (!url.includes("#ticket=")) throw new Error("The running GUI issued no launch ticket.");
-		return { url, plainUrl };
-	}
 	const { discoverApp, appLinks } = await import("./launcher/foreground.js");
-	const running = await discoverApp("ssh").catch(() => null);
+	const running = await discoverApp("ssh");
 	if (running) {
 		const plainUrl = `http://127.0.0.1:${running.port}${path}`;
 		return { url: mintTicket ? await appLinks(running, path).local() : null, plainUrl };
 	}
 	const { launchTicket, remoteServerMeta } = await import("./local-server.js");
 	if (ownedPrivate) {
-		const plainUrl = `http://127.0.0.1:${ownedPrivate.port}${path}`;
+		const current = ownedPrivate;
+		const plainUrl = `http://127.0.0.1:${current.port}${path}`;
 		if (!mintTicket) {
-			if (await remoteServerMeta(ownedPrivate.port, ownedPrivate.port, ownedPrivate.token)) return { url: null, plainUrl };
+			if (await remoteServerMeta(current.port, current.port, current.token)) return { url: null, plainUrl };
 		} else {
-			const ticket = await launchTicket(ownedPrivate.port, ownedPrivate.token);
+			const ticket = await launchTicket(current.port, current.token);
 			if (ticket) return { url: `${plainUrl}#ticket=${ticket}`, plainUrl };
 		}
-		ownedPrivate = null;
+		if (current.child.exitCode === null && current.child.signalCode === null)
+			throw new Error(
+				mintTicket
+					? "The local web server did not issue a launch ticket."
+					: "The local web server did not answer.",
+			);
+		if (ownedPrivate === current) ownedPrivate = null;
 	}
 	const token = randomBytes(32).toString("base64url");
 	const child = startPrivateGui(fileURLToPath(import.meta.url), path, token, {
@@ -132,10 +124,12 @@ export async function resolveGuiSessionLink(
 	});
 	child.stdout.resume();
 	for (const handle of [child.stdin, child.stdout, child.stderr, child]) (handle as { unref?: () => void }).unref?.();
-	ownedPrivate = { child, port, token };
-	child.once("exit", () => {
-		if (ownedPrivate?.child === child) ownedPrivate = null;
-	});
+	if (child.exitCode === null && child.signalCode === null) {
+		ownedPrivate = { child, port, token };
+		child.once("exit", () => {
+			if (ownedPrivate?.child === child) ownedPrivate = null;
+		});
+	}
 	const plainUrl = `http://127.0.0.1:${port}${path}`;
 	if (!mintTicket) return { url: null, plainUrl };
 	const ticket = await launchTicket(port, token);
