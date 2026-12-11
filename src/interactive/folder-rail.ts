@@ -218,45 +218,57 @@ export function createFolderRail(deps: {
 		if (menu && menu.path !== selectedPath) menu = null;
 		const fit = (text: string): string =>
 			padAnsi(visibleWidth(text) > width ? truncateToWidth(text, width, GLYPH.ellipsis, false) : text, width);
-		/** Draw from row `from`; `shown` is false when the selected row or its open menu fell below the window. */
-		const draw = (from: number): { lines: string[]; hits: FolderHit[]; shown: boolean } => {
-			const lines: string[] = [];
-			const hits: FolderHit[] = [];
-			let shown = false;
-			for (let i = from; i < list.length && lines.length < height; i += 1) {
-				const node = list[i] as FolderNode;
-				const isSelected = i === index;
-				const { text, chevronEnd } = rowText(node, width, !menu && isSelected && (focused || hovering));
-				lines.push(text);
-				hits.push({ kind: "row", y: lines.length - 1, path: node.path, chevronEnd });
-				if (isSelected && menu) {
-					const entries = menu.items.map((item) => ({
-						label: `${item.key.padEnd(3)} ${item.label}${item.blocked ? ` (${item.blocked})` : ""}`,
-						enabled: item.blocked === undefined,
-					}));
-					for (const [row, line] of railPopup(entries, menu.index, width).entries()) {
-						if (row > 0 && row <= entries.length) hits.push({ kind: "menu", y: lines.length, index: row - 1 });
-						lines.push(line);
-					}
-				}
-				if (isSelected) shown = lines.length <= height;
-				const listed = node.children?.filter((child) => showHidden || !child.hidden).length ?? 1;
-				if (node.expanded && !node.loading && listed === 0) {
-					const pad = " ".repeat((node.root === "home" ? 0 : node.depth + 1) * 2 + 2);
-					const why = node.error !== null ? "unreadable" : node.children?.length ? "dot-folders only" : "no folders";
-					lines.push(fit(theme.fg("annotation", `${pad}${why}`)));
-				}
-				if (node.loading) lines.push(fit(theme.fg("annotation", `  Loading${GLYPH.ellipsis}`)));
-			}
-			return { lines: lines.slice(0, height), hits: hits.filter((hit) => hit.y < height), shown };
-		};
-		// Keep the selected row and its open menu inside the window; rows a note adds can push it down, so step on.
+		const hasEmptyNote = (node: FolderNode): boolean =>
+			node.expanded &&
+			!node.loading &&
+			node.children !== null &&
+			!node.children.some((child) => showHidden || !child.hidden);
+		const itemRows = (node: FolderNode): number => 1 + (hasEmptyNote(node) ? 1 : 0) + (node.loading ? 1 : 0);
+
+		// Keep the selected row and its open menu inside the window by walking back from `index`
+		// rather than re-drawing the viewport for every skipped row.
 		top = Math.max(0, Math.min(top, index));
-		let frame = draw(top);
-		while (!frame.shown && top < index) frame = draw(++top);
-		const { lines, hits } = frame;
-		while (lines.length < height) lines.push(" ".repeat(width));
-		return { lines, hits };
+		let used = 1 + (menu ? menu.items.length + 2 : 0);
+		let minTop = index;
+		while (minTop > top) {
+			const prev = list[minTop - 1];
+			if (prev === undefined) break;
+			const prevRows = itemRows(prev);
+			if (used + prevRows > height) break;
+			used += prevRows;
+			minTop -= 1;
+		}
+		if (minTop > top) top = minTop;
+
+		const lines: string[] = [];
+		const hits: FolderHit[] = [];
+		for (let i = top; i < list.length && lines.length < height; i += 1) {
+			const node = list[i] as FolderNode;
+			const isSelected = i === index;
+			const { text, chevronEnd } = rowText(node, width, !menu && isSelected && (focused || hovering));
+			lines.push(text);
+			hits.push({ kind: "row", y: lines.length - 1, path: node.path, chevronEnd });
+			if (isSelected && menu) {
+				const entries = menu.items.map((item) => ({
+					label: `${item.key.padEnd(3)} ${item.label}${item.blocked ? ` (${item.blocked})` : ""}`,
+					enabled: item.blocked === undefined,
+				}));
+				for (const [row, line] of railPopup(entries, menu.index, width).entries()) {
+					if (row > 0 && row <= entries.length) hits.push({ kind: "menu", y: lines.length, index: row - 1 });
+					lines.push(line);
+				}
+			}
+			if (hasEmptyNote(node)) {
+				const pad = " ".repeat((node.root === "home" ? 0 : node.depth + 1) * 2 + 2);
+				const why = node.error !== null ? "unreadable" : node.children?.length ? "dot-folders only" : "no folders";
+				lines.push(fit(theme.fg("annotation", `${pad}${why}`)));
+			}
+			if (node.loading) lines.push(fit(theme.fg("annotation", `  Loading${GLYPH.ellipsis}`)));
+		}
+		const visibleLines = lines.slice(0, height);
+		const visibleHits = hits.filter((hit) => hit.y < height);
+		while (visibleLines.length < height) visibleLines.push(" ".repeat(width));
+		return { lines: visibleLines, hits: visibleHits };
 	};
 
 	return {
