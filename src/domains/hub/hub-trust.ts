@@ -58,6 +58,7 @@ interface HubTrustRefusalRecord {
 	url: string;
 	reason: HubTrustRefusalReason;
 	message: string;
+	diagnostics?: ReadonlyArray<string>;
 }
 
 export type HubAssetFetch = (url: URL, limits: { maxBytes: number; timeoutMs: number }) => Promise<Uint8Array>;
@@ -233,15 +234,59 @@ function signingKeyId(envelope: Uint8Array, certificate: HubKeyCertificate, now:
 	return "unknown";
 }
 
+const MAX_REFUSAL_REFS = 4;
+const MAX_REFUSAL_REASON_CHARS = 180;
+
+function summarizeCatalogDiagnostics(diagnostics: ReadonlyArray<string>, detailPath: string): string {
+	const clip = (text: string): string =>
+		text.length <= MAX_REFUSAL_REASON_CHARS ? text : `${text.slice(0, MAX_REFUSAL_REASON_CHARS - 3)}...`;
+	const rowPattern = /^The hub index row dropped \(([^)]+)\): (.+)$/u;
+	const rowRefs: string[] = [];
+	let firstRowReason: string | undefined;
+	const other: string[] = [];
+	for (const diagnostic of diagnostics) {
+		const match = rowPattern.exec(diagnostic);
+		if (match?.[1] && match[2]) {
+			rowRefs.push(match[1]);
+			firstRowReason ??= match[2];
+		} else {
+			other.push(diagnostic);
+		}
+	}
+	const parts: string[] = [];
+	if (rowRefs.length === 1 && firstRowReason) {
+		parts.push(`1 row rejected (${rowRefs[0]}: ${clip(firstRowReason)})`);
+	} else if (rowRefs.length > 1) {
+		const sample = rowRefs.slice(0, MAX_REFUSAL_REFS).join(", ");
+		const overflow = rowRefs.length > MAX_REFUSAL_REFS ? `, and ${rowRefs.length - MAX_REFUSAL_REFS} more` : "";
+		const reason = firstRowReason ? `; e.g. ${clip(firstRowReason)}` : "";
+		parts.push(`${rowRefs.length} rows rejected (${sample}${overflow}${reason})`);
+	}
+	if (other.length === 1 && other[0]) {
+		parts.push(clip(other[0]));
+	} else if (other.length > 1 && other[0]) {
+		const label = rowRefs.length > 0 ? "other issues" : "issues";
+		parts.push(`${other.length} ${label} (first: ${clip(other[0])})`);
+	}
+	const summary = parts.length > 0 ? parts.join("; ") : "catalog validation failed";
+	return `index.yaml failed catalog validation: ${summary}; full list in ${detailPath}`;
+}
+
 function refuse(
 	stateDir: string,
 	url: string,
 	reason: HubTrustRefusalReason,
 	message: string,
 	now: Date,
-	httpStatus?: number,
+	extra: { httpStatus?: number; diagnostics?: ReadonlyArray<string> } = {},
 ): HubRefreshResult {
-	const record: HubTrustRefusalRecord = { at: now.toISOString(), url, reason, message };
+	const record: HubTrustRefusalRecord = {
+		at: now.toISOString(),
+		url,
+		reason,
+		message,
+		...(extra.diagnostics && extra.diagnostics.length > 0 ? { diagnostics: extra.diagnostics } : {}),
+	};
 	try {
 		safeResourceWrite(refusalPath(stateDir), `${JSON.stringify(record, null, 2)}\n`);
 	} catch {
@@ -253,7 +298,7 @@ function refuse(
 		message,
 		kept: readHubTrustState(stateDir),
 		...(url.length > 0 ? { url } : {}),
-		...(httpStatus !== undefined ? { httpStatus } : {}),
+		...(extra.httpStatus !== undefined ? { httpStatus: extra.httpStatus } : {}),
 	};
 }
 
@@ -286,7 +331,7 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 				"unreachable",
 				`could not read ${name}: ${err instanceof Error ? err.message : String(err)}`,
 				now,
-				httpStatus,
+				httpStatus !== undefined ? { httpStatus } : {},
 			);
 		}
 	}
@@ -365,8 +410,9 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 					stateDir,
 					url.href,
 					"malformed",
-					`index.yaml failed catalog validation: ${validated.diagnostics.join("; ")}`,
+					summarizeCatalogDiagnostics(validated.diagnostics, refusalPath(stateDir)),
 					now,
+					{ diagnostics: validated.diagnostics },
 				);
 			}
 			revoked = validated.revoked;
