@@ -31,6 +31,7 @@ const RELEASE_JOBS = new Set(["tested run", "publish"]);
 /** Gate jobs that every release-branch push run of ci.yml must run and pass. */
 const REQUIRED_JOBS = [
 	"check",
+	"build npm",
 	"test",
 	"panterm (macos)",
 	"panterm (linux, windows)",
