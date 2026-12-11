@@ -232,31 +232,100 @@ if (validationErrors.length > 0) {
 // ---------------------------------------------------------------------------
 // Editorial domain and lineage assignments for every bundled package, keyed by full ref.
 // Domain (`category`) is never derived from a skill folder path.
-// Lineage is pending the maintainer's attestation of adapted skills: bundled rows are
-// generated as `native` until that list lands.
+// Lineage follows the maintainer's 2026-12-11 skill attestation ledger:
+// - Removed: skill:credentials, skill:experiment-protocol, skill:scientific-debugging, skill:scientific-modernization
+// - Renamed: skill:coding-standards -> skill:ts-standards
+// - Pending attestation (unsure; no badge until answered): skill:ast-grep
 const NATIVE: HubLineage = { kind: "native" };
+const synthesized = (contribution: string, upstreams: string[] = []): HubLineage => ({
+	kind: "synthesized",
+	upstreams,
+	contribution,
+});
+const MATT_POCOCK_SKILLS = "https://github.com/mattpocock/skills";
+const MATT_POCOCK_REVISION = "5bcbabacf49c8158152a05ce361e0b5b846dd888";
+const VERCEL_SKILLS = "https://github.com/vercel-labs/skills";
+const VERCEL_SKILLS_REVISION = "d6a9216cb6f70efaec9906aa923dd4a3d4b1f5a3";
+
 const BUNDLED_CATALOG_ASSIGNMENTS: Readonly<Record<HubRequirementRef, { category: HubDomain; lineage: HubLineage }>> = {
-	// Developer tools (25)
-	"skill:ast-grep": { category: "developer-tools", lineage: NATIVE },
-	"skill:coding-standards": { category: "developer-tools", lineage: NATIVE },
-	"skill:prototype": { category: "developer-tools", lineage: NATIVE },
-	"skill:tdd": { category: "developer-tools", lineage: NATIVE },
+	// Developer tools (23 assigned; skill:ast-grep pending attestation, skill:credentials removed)
+	"skill:ts-standards": { category: "developer-tools", lineage: NATIVE },
+	"skill:prototype": {
+		category: "developer-tools",
+		lineage: {
+			kind: "curated",
+			upstream: `${MATT_POCOCK_SKILLS} (skills/engineering/prototype)`,
+			revision: MATT_POCOCK_REVISION,
+			license: "MIT",
+			adaptation: "Adapted for PanCode tools, disposable scratch prototypes, and cross-model execution.",
+		},
+	},
+	"skill:tdd": {
+		category: "developer-tools",
+		lineage: synthesized(
+			"Synthesized cross-model test-driven development workflow combining named and community patterns for PanCode verification across models.",
+			[MATT_POCOCK_SKILLS, "https://github.com/obra/superpowers"],
+		),
+	},
 	"skill:web-debug": { category: "developer-tools", lineage: NATIVE },
-	"skill:branch-closeout": { category: "developer-tools", lineage: NATIVE },
-	"skill:code-review": { category: "developer-tools", lineage: NATIVE },
-	"skill:file-ticket": { category: "developer-tools", lineage: NATIVE },
-	"skill:fix-issue": { category: "developer-tools", lineage: NATIVE },
-	"skill:resolve-merge-conflicts": { category: "developer-tools", lineage: NATIVE },
+	"skill:branch-closeout": {
+		category: "developer-tools",
+		lineage: synthesized(
+			"Synthesized cross-model branch verification, worktree cleanup, and ref audit workflow for PanCode.",
+		),
+	},
+	"skill:code-review": {
+		category: "developer-tools",
+		lineage: synthesized("Synthesized cross-model evidence-grounded read-only code review procedure for PanCode."),
+	},
+	"skill:file-ticket": {
+		category: "developer-tools",
+		lineage: {
+			kind: "curated",
+			upstream: MATT_POCOCK_SKILLS,
+			revision: MATT_POCOCK_REVISION,
+			license: "MIT",
+			adaptation: "Adapted for PanCode issue evidence capture, deduplication, confirmation, and gh tracker workflows.",
+		},
+	},
+	"skill:fix-issue": {
+		category: "developer-tools",
+		lineage: synthesized("Synthesized cross-model issue diagnosis, targeted fix, and verification workflow for PanCode."),
+	},
+	"skill:resolve-merge-conflicts": {
+		category: "developer-tools",
+		lineage: synthesized("Synthesized cross-model Git conflict resolution and verification workflow for PanCode."),
+	},
 	"skill:ship": { category: "developer-tools", lineage: NATIVE },
-	"skill:worktree-create": { category: "developer-tools", lineage: NATIVE },
-	"skill:worktree-merge": { category: "developer-tools", lineage: NATIVE },
-	"skill:credentials": { category: "developer-tools", lineage: NATIVE },
+	"skill:worktree-create": {
+		category: "developer-tools",
+		lineage: synthesized("Synthesized cross-model Git worktree creation and isolation workflow for PanCode."),
+	},
+	"skill:worktree-merge": {
+		category: "developer-tools",
+		lineage: synthesized("Synthesized cross-model Git worktree integration and verification workflow for PanCode."),
+	},
 	"skill:extension-authoring": { category: "developer-tools", lineage: NATIVE },
-	"skill:find-skills": { category: "developer-tools", lineage: NATIVE },
-	"skill:herdr-contained": { category: "developer-tools", lineage: NATIVE },
+	"skill:find-skills": {
+		category: "developer-tools",
+		lineage: {
+			kind: "curated",
+			upstream: `${VERCEL_SKILLS} (skills/find-skills)`,
+			revision: VERCEL_SKILLS_REVISION,
+			license: "MIT",
+			adaptation: "Adapted for PanHub catalog discovery and reviewed operator installation without unrequested installs.",
+		},
+	},
+	"skill:herdr-contained": {
+		category: "developer-tools",
+		lineage: synthesized("Synthesized cross-model contained terminal orchestration procedure for PanCode."),
+	},
 	"skill:pancode-dev": { category: "developer-tools", lineage: NATIVE },
 	"skill:pancode-test": { category: "developer-tools", lineage: NATIVE },
-	"skill:skill-authoring": { category: "developer-tools", lineage: NATIVE },
+	"skill:skill-authoring": {
+		category: "developer-tools",
+		lineage: synthesized("Synthesized cross-model Agent Skills authoring and validation workflow tailored for PanCode."),
+	},
 	"plugin:ts-simplify": { category: "developer-tools", lineage: NATIVE },
 	"extension:arena": { category: "developer-tools", lineage: NATIVE },
 	"extension:campaign": { category: "developer-tools", lineage: NATIVE },
@@ -264,31 +333,78 @@ const BUNDLED_CATALOG_ASSIGNMENTS: Readonly<Record<HubRequirementRef, { category
 	"extension:research": { category: "developer-tools", lineage: NATIVE },
 
 	// Planning, teamwork and learning (12)
-	"skill:architecture": { category: "planning-and-teamwork", lineage: NATIVE },
-	"skill:backlog": { category: "planning-and-teamwork", lineage: NATIVE },
-	"skill:map-codebase": { category: "planning-and-teamwork", lineage: NATIVE },
-	"skill:prd": { category: "planning-and-teamwork", lineage: NATIVE },
-	"skill:tech-spec": { category: "planning-and-teamwork", lineage: NATIVE },
-	"skill:context-handoff": { category: "planning-and-teamwork", lineage: NATIVE },
-	"skill:context-prime": { category: "planning-and-teamwork", lineage: NATIVE },
-	"skill:socratic-tutor": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:architecture": {
+		category: "planning-and-teamwork",
+		lineage: synthesized(
+			"Synthesized cross-model architecture trade-off investigation and decision workflow for PanCode.",
+		),
+	},
+	"skill:backlog": {
+		category: "planning-and-teamwork",
+		lineage: synthesized("Synthesized cross-model backlog decomposition and tracker creation workflow for PanCode."),
+	},
+	"skill:map-codebase": {
+		category: "planning-and-teamwork",
+		lineage: synthesized(
+			"Synthesized cross-model codebase exploration and mapping workflow using PanCode code navigation.",
+		),
+	},
+	"skill:prd": {
+		category: "planning-and-teamwork",
+		lineage: synthesized("Synthesized cross-model product requirements authoring workflow tailored for PanCode."),
+	},
+	"skill:tech-spec": {
+		category: "planning-and-teamwork",
+		lineage: synthesized("Synthesized cross-model typed technical specification workflow tailored for PanCode."),
+	},
+	"skill:context-handoff": {
+		category: "planning-and-teamwork",
+		lineage: synthesized(
+			"Synthesized cross-model session handoff workflow combining community handoff patterns with PanCode session and state practice.",
+		),
+	},
+	"skill:context-prime": {
+		category: "planning-and-teamwork",
+		lineage: synthesized(
+			"Synthesized cross-model context priming procedure tailored for PanCode code navigation and scoped context loading.",
+		),
+	},
+	"skill:socratic-tutor": {
+		category: "planning-and-teamwork",
+		lineage: synthesized("Synthesized cross-model interactive codebase tutoring workflow tailored for PanCode."),
+	},
 	"skill:design-council": { category: "planning-and-teamwork", lineage: NATIVE },
-	"skill:plan-interview": { category: "planning-and-teamwork", lineage: NATIVE },
-	"skill:sprint-plan": { category: "planning-and-teamwork", lineage: NATIVE },
+	"skill:plan-interview": {
+		category: "planning-and-teamwork",
+		lineage: {
+			kind: "curated",
+			upstream: `${MATT_POCOCK_SKILLS} (skills/productivity/grill-me)`,
+			revision: MATT_POCOCK_REVISION,
+			license: "MIT",
+			adaptation: "Adapted phased plan stress-testing interview for PanCode ask_user prompts and compact decision logs.",
+		},
+	},
+	"skill:sprint-plan": {
+		category: "planning-and-teamwork",
+		lineage: synthesized("Synthesized cross-model sprint slicing and task planning workflow tailored for PanCode."),
+	},
 	"skill:team-lead": { category: "planning-and-teamwork", lineage: NATIVE },
 
-	// Science and data (7)
+	// Science and data (4; experiment-protocol, scientific-debugging, scientific-modernization removed)
 	"plugin:data-analytics": { category: "science-and-data", lineage: NATIVE },
 	"plugin:science-data": { category: "science-and-data", lineage: NATIVE },
 	"plugin:hpc": { category: "science-and-data", lineage: NATIVE },
 	"plugin:life-science": { category: "science-and-data", lineage: NATIVE },
-	"skill:experiment-protocol": { category: "science-and-data", lineage: NATIVE },
-	"skill:scientific-debugging": { category: "science-and-data", lineage: NATIVE },
-	"skill:scientific-modernization": { category: "science-and-data", lineage: NATIVE },
 
 	// Documents and knowledge (2 bundled; autotldr and keepindex are external)
-	"skill:report-writing": { category: "documents-and-knowledge", lineage: NATIVE },
-	"skill:deep-research": { category: "documents-and-knowledge", lineage: NATIVE },
+	"skill:report-writing": {
+		category: "documents-and-knowledge",
+		lineage: synthesized("Synthesized cross-model narrative report drafting workflow tailored for PanCode."),
+	},
+	"skill:deep-research": {
+		category: "documents-and-knowledge",
+		lineage: synthesized("Synthesized cross-model decision-driven multi-source research workflow tailored for PanCode."),
+	},
 
 	// Papers, citations and writing (2 bundled; pancite and both panwrite refs are external)
 	"skill:arxiv-literature": { category: "papers-and-writing", lineage: NATIVE },
