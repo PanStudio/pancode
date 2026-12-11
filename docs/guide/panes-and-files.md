@@ -20,11 +20,17 @@ the tab strip visible even with one tab, and updates window and tab titles with
 the active thread or session name. Several sessions are separate tabs, splits
 or terminal windows, one PanCode in each.
 
-On Windows and WSL, closing the PanCode window while PanCode is running hides
-it in the notification area (with Open PanCode, New tab and Quit PanCode on its
-menu) instead of ending the session, and `Ctrl+V` pastes as `Ctrl+Shift+V` so
-dictation tools reach PanCode. On Linux under X11, the PanCode window requires
-`libxkbcommon.so.0`, `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` at runtime.
+On native Windows and WSL, when the notification-area tray icon is active and a
+tab still has a live process running, closing the PanCode window hides it to the
+notification area and keeps its sessions running (click the tray icon to open
+PanCode or a new tab, or choose Quit PanCode to end those sessions; a window
+with no live process closes as usual, and on Linux and macOS closing the window
+closes its sessions). On Windows and WSL, `Ctrl+V` and `Shift+Insert` paste
+alongside `Ctrl+Shift+V` (so dictation tools sending `Ctrl+V` reach PanCode),
+while `Ctrl+Backspace` and `Alt+Enter` pass through to PanCode (see
+[PanCode window shortcuts](keyboard-and-terminals.md#pancode-window-shortcuts)).
+On Linux under X11, the PanCode window requires `libxkbcommon.so.0`,
+`libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` at runtime.
 
 The Agents hub (`Alt+2`, `/fleet`) and the Board panel (`Alt+4`, `/board`) run
 inside PanCode in any terminal. See [The Board panel](#the-board-panel) and
@@ -32,9 +38,11 @@ inside PanCode in any terminal. See [The Board panel](#the-board-panel) and
 
 ## Panos at home
 
-Opening PanCode from your app launcher, Start Menu, `~/Applications/PanCode.app`
-or the installer's choice `1` opens the PanCode window, booting straight into a
-Panos session in your home folder ([pancode.ts](../../src/cli/pancode.ts)).
+When the PanCode window is available, opening PanCode from your app launcher,
+Start Menu, `~/Applications/PanCode.app` or the installer's choice `1` opens it
+straight into a Panos session in your home folder
+([pancode.ts](../../src/cli/pancode.ts)); without a window launcher, choice `1`
+and the launcher fall back to opening PanCode in your terminal.
 There is no pre-boot Home menu and no home-folder confirmation prompt there.
 New tabs opened with the tab bar's `+` button start independent home sessions,
 and `/restart` preserves the home session across restart
@@ -72,32 +80,43 @@ in the rail header:
   if that session already has an open tab, the PanCode window focuses the
   existing tab instead of duplicating it
   ([thread-tabs.ts](../../src/lib/panterm/thread-tabs.ts)). When the window
-  control channel is unavailable, rows show a fallback hint (`no tab`,
-  `opens here` or `no tab ctl`) and fall back to opening in place or printing
-  the shell command.
+  control channel is unavailable, window-only tab actions (**Open in new tab**
+  in **HOME**, **New thread** in **FOLDERS**, and **Focus tab**, **Open tab**
+  and **Close** on `agents` rows) are hidden rather than shown disabled, and
+  activating a row opens in place, messages a live session or inspects a worker
+  run, or prints the shell command to run there.
 - **THREADS** lists open goal threads ordered **Needs you**, **Active** and
   **Parked**, with **Settled** and **Archived** folded below, filtered to the
   current folder unless you switch to all folders. Each goal owns every session
   that advances it across forks, restarts and folder changes, and opens or
-  focuses its own tab. The thread header (`Ctrl+G` then `e`) shows the
-  goal, config chip, attached folders and sessions. Per-thread routes and
-  autonomy layer above `.pancode/settings.local.yaml`, and attached folders join
-  the sandbox writable roots for that thread's sessions and local workers. A
-  folderless goal starts in an owner-only scratch directory.
+  focuses its own tab. The thread header (`Ctrl+G` then `e`) shows the goal,
+  config chip, an **Open on the web** control (shown only where a browser can
+  open), attached folders and sessions (refreshing live when a session is
+  renamed). **Open on the web** and `/web` open this session in the local web
+  view, reusing a running web service or starting a private one that ends with
+  this PanCode; where no browser can open, `/web` prints the plain address and
+  `pancode gui --no-open --path /sessions/<id>` for a fresh signed-in link
+  ([thread-header.ts](../../src/interactive/thread-header.ts),
+  [web-open.ts](../../src/interactive/web-open.ts)). Per-thread routes and
+  autonomy layer above `.pancode/settings.local.yaml`, and attached folders
+  join the sandbox writable roots for that thread's sessions and local workers.
+  A folderless goal starts in an owner-only scratch directory.
 - **FOLDERS** browses your home folder and any extra roots in
   `interface.linkedFolders` (also offered in the Windows Start Menu Jump List),
   showing git branches on repository roots and keeping dot-folders behind `.`.
-  Its menu starts a thread in a folder, attaches a folder to the current thread,
-  creates a project, links or unlinks a root, and moves an unused project to
-  Trash after confirmation.
+  Its menu starts a thread in a folder (**New thread**, shown when tab control
+  is active), attaches a folder to the current thread, creates a project, links
+  or unlinks a root, and moves an unused project to Trash after confirmation.
 
 All three views support full mouse interaction (click, hover and scroll wheel)
 and keyboard navigation when focused: `↑`/`↓`, `j`/`k` and `PgUp`/`PgDn` move
 through rows, `Enter` activates the selected row, digits `1` to `9` quick-open
 entries in **HOME**, and `Esc` closes an open popup or returns focus to the
 composer. Right-clicking a row (or pressing `m`, Menu, `Shift+F10` or `→` while
-focused) opens its context menu; in **HOME**, row menus offer **Open in new
-tab**, **Open here** and **Copy path**.
+focused) opens its context menu; in **HOME**, project and session row menus
+offer **Open in new tab** (when tab control is active), **Open here** and
+**Copy path** (**Start here** offers **Open in new tab** when active and
+**Copy path**).
 
 ### First-run tour
 
@@ -109,10 +128,11 @@ onboarding tour after the first painted frame
 so it never repeats automatically. It never opens on `--resume`, the resume
 picker, a YOLO-at-boot hold card or a `/restart` handoff.
 
-In the PanCode window the tour has six anchored steps (**Meet Panos**, **The
-side rail**, **Projects and tabs**, **Models and routes**, **Approvals and
-autonomy**, and **Where to go next**); in another terminal it shows the four
-terminal steps (omitting **The side rail** and **Projects and tabs**). Navigate
+In the PanCode window with an active control channel, the tour has six anchored
+steps (**Meet Panos**, **The side rail**, **Projects and tabs**, **Models and
+routes**, **Approvals and autonomy**, and **Where to go next**); without a
+control channel **Projects and tabs** is hidden (leaving five steps when the
+side rail is available, or the four base steps without the rail). Navigate
 with mouse hover and clicks or with `→`/`Enter` (next), `←`/`Backspace` (back)
 and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
 send Panos `"Show me around PanCode"`. In screen-reader
@@ -124,7 +144,9 @@ interactive terminal with `/tour`.
 ## Agent tabs and panes
 
 In the PanCode window, Panos and the operator share one workspace of tabs and
-split panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down on macOS):
+split panes (splits open through the `terminal` tool on every OS, and with
+`Cmd+D` / `Cmd+Shift+D` or the Tab menu on macOS; see
+[PanCode window shortcuts](keyboard-and-terminals.md#pancode-window-shortcuts)):
 
 - **Rail `agents` section.** Under `THREADS` in the side rail, the `agents`
   section lists this session's creator, direct child sessions and running
@@ -132,9 +154,12 @@ split panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down on macOS):
   machine ([sidebar-agents.ts](../../src/interactive/sidebar-agents.ts),
   [sidebar-agent-tabs.ts](../../src/interactive/sidebar-agent-tabs.ts)). Live
   heartbeat states show as `!` (waiting on operator), `○ idle`, `◐` (working)
-  or ended. Right-clicking a row (or pressing `Enter` when focused) opens
-  actions to message the agent, focus or open its tab, or close an
-  owned session.
+  or ended. Right-clicking a row (or pressing `m`, Menu, `Shift+F10` or `→`
+  while focused) opens actions to message the agent, inspect a worker run, and
+  (when tab control is active) focus or open its tab or close an owned session;
+  pressing `Enter` runs the row's primary action (focusing or opening its tab
+  when tab control is active, or messaging a live session or inspecting a
+  worker run otherwise).
 - **Automatic worker lane tabs.** When Panos dispatches non-shadow workers from
   an attended PanCode window session with an active control channel, PanCode
   opens read-only `pancode fleet view <runId> --follow --all` lane tabs (up to 4
@@ -158,8 +183,8 @@ split panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down on macOS):
     Windows).
   - `list` and `title` events render stale split panes before reading them, so
     a background split peer's current title is reported without changing focus.
-  - Managing surfaces this session opened is free up to 8 open tabs; acting on
-    an unowned surface or opening past the cap asks operator confirmation.
+  - Managing surfaces this session opened is free up to 8 open surfaces; acting
+    on an unowned surface or opening past the cap asks operator confirmation.
 - **Cross-session agent mail.** Panos coordinates child sessions and workers
   through the one-hop [`agents` tool](tool-usage.md#agents-one-hop-cross-session-agent-mail)
   (`list`, `send`, `assign`, `status`, `reply`) rather than typing keystrokes
@@ -168,10 +193,11 @@ split panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down on macOS):
 
 ## The window folder hook
 
-When `install.sh` installs the PanCode window on Linux, macOS or WSL (unless
-`--no-modify-path` is passed), it appends a guarded prompt hook block to
-`~/.bashrc` and, when zsh is the login shell or `~/.zshrc` exists,
-`${ZDOTDIR:-~}/.zshrc` ([install.sh](../../scripts/install.sh)):
+When `install.sh` installs the PanCode window on Linux, macOS or WSL with PATH
+edits enabled (omitted under `--no-modify-path`), it appends a guarded prompt
+hook block to qualifying shell startup files: your login shell's `~/.bashrc` or
+`~/.zshrc` (or `$ZDOTDIR/.zshrc` when `ZDOTDIR` is an absolute path), plus the
+other file only when it already exists ([install.sh](../../scripts/install.sh)):
 
 ```sh
 # >>> pancode: window folder report >>>
@@ -216,8 +242,9 @@ session with `/attach`:
 
 `/attach` listens only on an owner-only Unix socket (`live/<id>.attach.sock`,
 mode `0600`) with no TCP listener ([host.ts](../../src/domains/attach/host.ts)).
-Bare `/attach` reports status, and `/attach off`, a session change or exit
-closes the socket.
+Native Windows has no Unix attach socket, so `/attach` (including `/attach pair`)
+is unavailable there; WSL sessions run on Linux and support it. Bare `/attach`
+reports status, and `/attach off`, a session change or exit closes the socket.
 
 Connect from another terminal (or over `ssh <host>`) with
 `pancode session attach`:
