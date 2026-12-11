@@ -25,7 +25,7 @@ rows:
       source: https://github.com/<owner>/<repo>
 ```
 
-`pnpm hub:pin` and the hub review job require independent maintainer enrollment of the publisher, authorized SSH signing key(s) (`allowedSigners`), and allowed repository URL(s) in `hub/community/publishers.yaml`, and verify that the pinned commit carries a valid SSH signature from an enrolled key. They fetch that exact commit, refuse a missing enrollment, unapproved repository, bad signature, or tree digest mismatch, and write the index row from the tree. Every field the row file states must hold at the commit. Hints such as `provides`, `requires`, `envelopeDigest` and `mcpDigest` are derived, so you may leave them out.
+Both `pnpm hub:pin` and the hub review job require independent maintainer enrollment of the publisher and its authorized SSH signing key(s) (`allowedSigners`) in `hub/community/publishers.yaml`, verify that the pinned commit carries a valid SSH signature from an enrolled key, and enforce the publisher's repository allowlist when one is configured. They fetch that exact commit and refuse a missing signer enrollment, disallowed repository, bad signature, or tree digest mismatch. Only `pnpm hub:pin` writes `hub/index.yaml`; the hub review job regenerates the expected row in memory, compares it against the submission, and prints its verdict. Every field the row file states must hold at the commit. Hints such as `provides`, `requires`, `envelopeDigest` and `mcpDigest` are derived, so you may leave them out.
 
 ## Submitting
 

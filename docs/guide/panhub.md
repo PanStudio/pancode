@@ -248,7 +248,7 @@ PanCode merges these indexes, a later one overriding an earlier row with the sam
 4. The project index, `.pancode/hub.yaml`.
 5. An index given with `--from`.
 
-Installed packages whose catalog row disappeared still appear in `hub list`, keeping their recorded receipt origin; only copies with no install receipt read as an unknown origin.
+Installed packages whose catalog row disappeared still appear in `hub list`. Delisting does not erase receipt provenance; the origin is unknown when the receipt is unavailable or its source cannot be classified.
 
 ### Rows
 
