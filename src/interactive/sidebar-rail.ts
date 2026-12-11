@@ -422,11 +422,7 @@ function renderPopupRows(
 	anchorY?: number,
 ): void {
 	const at = items.findIndex((item) => item.enabled && railActionKey(item.action) === band);
-	const entries = items.map((item) => ({
-		label: item.enabled ? item.label : `${item.label} (${item.disabledReason ?? "unavailable"})`,
-		enabled: item.enabled,
-	}));
-	const box = railPopup(entries, at >= 0 ? at : items.findIndex((item) => item.enabled), innerWidth);
+	const box = railPopup(items, at >= 0 ? at : items.findIndex((item) => item.enabled), innerWidth);
 	const preferred = anchorY !== undefined ? anchorY + 1 : lines.length;
 	const start = preferred + box.length <= limit ? preferred : Math.max(minRow, limit - box.length);
 	const end = Math.min(limit, start + box.length);

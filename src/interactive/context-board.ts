@@ -426,13 +426,15 @@ function paintWell(frame: Frame): string[] {
 }
 
 /** The cache figures the read model folded for the session, as /usage and the exit card state them. */
-function scoreRows(cache: CacheReportV1 | undefined): Array<[string, string]> {
+function scoreRows(cache: CacheReportV1 | undefined, inner: number): Array<[string, string]> {
 	const share = cache?.share;
 	const measured = share !== undefined && !("kind" in share.fact) && share.fact.coverage.measured > 0;
+	const rawHit = measured ? share.display : GLYPH.none;
+	const hit = visibleWidth(`cache hit ${rawHit}`) > inner ? rawHit.replace(/\s*\([^)]*\)$/u, "") : rawHit;
 	const breaks = cache ? `${cache.breaks.length}` : GLYPH.none;
 	const read = cache ? usageKnownAmount(cache.cacheRead) : null;
 	return [
-		["cache hit", measured ? share.display : GLYPH.none],
+		["cache hit", hit],
 		["from cache", read === null ? GLYPH.none : formatCount(read)],
 		[
 			"breaks",
@@ -722,7 +724,9 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			row(`${theme.fg("counter", used)} ${theme.fg("annotation", "used")}`),
 		];
 		const session = [
-			...scoreRows(score).map(([label, figure]) => row(`${theme.fg("annotation", label)} ${theme.fg("counter", figure)}`)),
+			...scoreRows(score, inner).map(([label, figure]) =>
+				row(`${theme.fg("annotation", label)} ${theme.fg("counter", figure)}`),
+			),
 			...[advice, adviceMore].map((text) => (text === "" ? "" : row(theme.fg(adviceToken, text)))),
 		];
 		const lines = [

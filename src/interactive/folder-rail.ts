@@ -250,7 +250,7 @@ export function createFolderRail(deps: {
 			hits.push({ kind: "row", y: lines.length - 1, path: node.path, chevronEnd });
 			if (isSelected && menu) {
 				const entries = menu.items.map((item) => ({
-					label: `${item.key.padEnd(3)} ${item.label}${item.blocked ? ` (${item.blocked})` : ""}`,
+					label: `${item.key.padEnd(3)} ${item.label}`,
 					enabled: item.blocked === undefined,
 				}));
 				for (const [row, line] of railPopup(entries, menu.index, width).entries()) {

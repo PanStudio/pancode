@@ -172,7 +172,7 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	funding:
 		"Optional user-owned fees, grants, payers and electricity facts for reports. Never grants spending authority.",
 	"interface.keybindings": "Custom key overrides layered on the defaults.",
-	"interface.optionAsAlt": "Which macOS Option key runs PanCode shortcuts in PanTerm and the graphical app.",
+	"interface.optionAsAlt": "Which macOS Option key runs PanCode shortcuts in the PanCode window and the graphical app.",
 	"interface.linkedFolders":
 		"Folders outside your home folder that the side rail lists as workspace roots and the Start menu offers.",
 	"integrations.externalAgents.entries": "Other coding agents you can call through /run.",

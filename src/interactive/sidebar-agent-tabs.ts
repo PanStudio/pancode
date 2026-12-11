@@ -88,13 +88,10 @@ function freeName(snapshot: TerminalSnapshot, base: string): string {
 
 type MatchResult = { readonly entry: TerminalEntry } | { readonly reason: string };
 
-function uniqueMatch(
-	matches: readonly TerminalEntry[],
-	label: string,
-): { readonly found: TerminalEntry } | { readonly ambiguous: string } | null {
-	if (matches.length === 1 && matches[0] !== undefined) return { found: matches[0] };
+function uniqueMatch(matches: readonly TerminalEntry[], label: string): MatchResult | null {
+	if (matches.length === 1 && matches[0] !== undefined) return { entry: matches[0] };
 	if (matches.length > 1)
-		return { ambiguous: `More than one PanTerm tab matches "${label}"; switch to it from PanTerm.` };
+		return { reason: `More than one tab matches "${label}"; switch to it from the PanCode window.` };
 	return null;
 }
 
@@ -111,7 +108,6 @@ async function matchSessionEntry(
 	}
 
 	const live = liveSessionView(sessionId);
-	let pidChecked = false;
 	if (live !== null && !live.stale && live.record.host === hostname()) {
 		const raw = await listPantermSurfaces();
 		if (raw.ok) {
@@ -119,8 +115,7 @@ async function matchSessionEntry(
 			for (const surface of raw.surfaces) {
 				if (surface.kind === "pane") paneById.set(surface.id, surface);
 			}
-			pidChecked = [...paneById.values()].some((pane) => pane.pid !== null);
-			if (pidChecked) {
+			if ([...paneById.values()].some((pane) => pane.pid !== null)) {
 				const withPane = candidates.filter((entry) => entry.paneId !== null);
 				const direct = withPane.find((entry) => paneById.get(entry.paneId as string)?.pid === live.record.pid);
 				if (direct !== undefined) return { entry: direct };
@@ -130,7 +125,7 @@ async function matchSessionEntry(
 					return pid !== null && pid !== undefined && ancestors.has(pid);
 				});
 				if (byAncestor !== undefined) return { entry: byAncestor };
-				return { reason: `No PanTerm tab found for "${agent.name}".` };
+				return { reason: `No tab found for "${agent.name}".` };
 			}
 			// Windows PanTerm reports no pid. The session's own pane names its tab once that pane reports the session's
 			// folder (OSC 7): an id alone may belong to another PanTerm, or to this one before it restarted.
@@ -153,27 +148,25 @@ async function matchSessionEntry(
 	const wantedCwd = canonicalDir(agent.cwd ?? live?.record.cwd);
 	const byTitle = liveCandidates.filter((entry) => pantermTabTitle(entry.title) === wantedTitle);
 	const titlePick = uniqueMatch(byTitle, agent.name);
-	if (titlePick !== null && "found" in titlePick) return { entry: titlePick.found };
+	if (titlePick !== null && "entry" in titlePick) return titlePick;
 	if (byTitle.length > 1 && wantedCwd !== null) {
 		const narrowed = uniqueMatch(
 			byTitle.filter((entry) => canonicalDir(entry.cwd) === wantedCwd),
 			agent.name,
 		);
-		if (narrowed !== null && "found" in narrowed) return { entry: narrowed.found };
-		if (narrowed !== null && "ambiguous" in narrowed) return { reason: narrowed.ambiguous };
+		if (narrowed !== null) return narrowed;
 	}
-	if (titlePick !== null && "ambiguous" in titlePick) return { reason: titlePick.ambiguous };
+	if (titlePick !== null) return titlePick;
 
 	if (wantedCwd !== null) {
 		const byCwd = uniqueMatch(
 			liveCandidates.filter((entry) => canonicalDir(entry.cwd) === wantedCwd),
 			agent.name,
 		);
-		if (byCwd !== null && "found" in byCwd) return { entry: byCwd.found };
-		if (byCwd !== null && "ambiguous" in byCwd) return { reason: byCwd.ambiguous };
+		if (byCwd !== null) return byCwd;
 	}
 
-	return { reason: `No PanTerm tab found for "${agent.name}".` };
+	return { reason: `No tab found for "${agent.name}".` };
 }
 
 function matchWorkerEntry(
@@ -196,18 +189,16 @@ function matchWorkerEntry(
 		),
 		agent.name,
 	);
-	if (byName !== null && "found" in byName) return { entry: byName.found };
-	if (byName !== null && "ambiguous" in byName) return { reason: byName.ambiguous };
+	if (byName !== null) return byName;
 
 	const wantedTitle = pantermTabTitle(agent.name);
 	const byTitle = uniqueMatch(
 		candidates.filter((entry) => entry.exited === undefined && pantermTabTitle(entry.title) === wantedTitle),
 		agent.name,
 	);
-	if (byTitle !== null && "found" in byTitle) return { entry: byTitle.found };
-	if (byTitle !== null && "ambiguous" in byTitle) return { reason: byTitle.ambiguous };
+	if (byTitle !== null) return byTitle;
 
-	return { reason: `No PanTerm tab is open for worker "${agent.name}"; choose Open tab.` };
+	return { reason: `No tab is open for worker "${agent.name}"; choose Open tab.` };
 }
 
 /** Build the rail's {@link AgentTabs} seam over L2's {@link TerminalHost}. */
@@ -305,13 +296,13 @@ export function createAgentTabs(host: TerminalHost, deps: AgentTabsDeps): AgentT
 			if (foreignTab || mixedTab) {
 				if (deps.confirm === undefined) {
 					return foreignTab
-						? "Only a PanTerm tab opened by this session closes from here."
-						: "That tab holds another pane this session did not open; close it from PanTerm.";
+						? "Only a tab opened by this session closes from here."
+						: "That tab holds another pane this session did not open; close it from the PanCode window.";
 				}
 				const label = clipPlain(sanitizeCallTargetText(agent.name), CONFIRM_NAME_CELLS);
 				const question = mixedTab
 					? `Close "${label}"? That tab also holds another pane this session did not open.`
-					: `Close "${label}"? This session did not open its PanTerm tab.`;
+					: `Close "${label}"? This session did not open its tab.`;
 				if (!(await deps.confirm(question, "Close tab"))) return null;
 			}
 			const closed = await host.close(entry);

@@ -140,10 +140,10 @@ export interface SidebarNavSnapshot {
 	appActions: ReadonlyArray<SidebarMenuItem>;
 }
 
-/** What the agents section is built from: the mail host's listing, and why tab entries are off (null once bound). */
+/** What the agents section is built from: the mail host's listing, and whether tab control is bound. */
 export interface SidebarAgentsInput {
 	listings: readonly AgentListing[];
-	tabsUnavailable: string | null;
+	hasTabControl: boolean;
 }
 
 export interface SidebarNavSnapshotInput {
@@ -419,11 +419,12 @@ function agentMark(state: AgentListing["state"]): RailMark {
 const AGENT_PREVIEW_MAX_CHARS = 80;
 const NOT_OWNED = "not owned";
 
-/** Message, then the tab verbs, then extras; each `off` names why that entry is disabled. */
+/** Message, then tab verbs when tab control is bound, then extras; each `off` names why an entry is disabled. */
 function agentMenu(
 	address: string,
 	name: string,
 	cwd: string | undefined,
+	hasTabControl: boolean,
 	off: Partial<Record<SidebarAgentOp, string | undefined>>,
 	extra: readonly SidebarMenuItem[] = [],
 ): SidebarMenuItem[] {
@@ -431,9 +432,7 @@ function agentMenu(
 		menuItem(`agent-${op}`, label, { kind: "agent", op, address, name, ...(cwd ? { cwd } : {}) }, off[op]);
 	return [
 		item("message", `Message${GLYPH.ellipsis}`),
-		item("focus", "Focus tab"),
-		item("open", "Open tab"),
-		item("close", "Close"),
+		...(hasTabControl ? [item("focus", "Focus tab"), item("open", "Open tab"), item("close", "Close")] : []),
 		...extra,
 	];
 }
@@ -451,7 +450,7 @@ type AgentNode = { item: Omit<SidebarAgentItem, "depth">; parent: string | undef
 function sessionNode(
 	listing: AgentListing,
 	members: ReadonlyMap<string, { meta: SessionMeta; title: string }>,
-	tabs: string | undefined,
+	hasTabControl: boolean,
 	selfAddress: string | undefined,
 ): AgentNode {
 	const id = listing.address.slice(listing.address.indexOf(":") + 1);
@@ -475,6 +474,7 @@ function sessionNode(
 					: `orphaned ${GLYPH.sep} ${MARK_WORDS[mark]}`
 				: MARK_WORDS[mark];
 	const cwdOpt = cwd || undefined;
+	const off = ended ? "ended" : undefined;
 	return {
 		parent: listing.createdBy ?? (listing.relation === "child" ? selfAddress : undefined),
 		item: {
@@ -485,18 +485,13 @@ function sessionNode(
 			subtitle: `${sanitizeCallTargetText(path.basename(cwd)) || "no folder"} ${GLYPH.sep} ${word}`,
 			primaryAction: {
 				kind: "agent",
-				op: ended ? "open" : "focus",
+				op: hasTabControl ? (ended ? "open" : "focus") : "message",
 				address: listing.address,
 				name: label,
 				...(cwdOpt ? { cwd: cwdOpt } : {}),
 			},
 			// The operator can focus, message and close any live session from the rail.
-			menu: agentMenu(listing.address, label, cwdOpt, {
-				message: ended ? "ended" : undefined,
-				focus: tabs ?? (ended ? "ended" : undefined),
-				open: tabs,
-				close: tabs ?? (ended ? "ended" : undefined),
-			}),
+			menu: agentMenu(listing.address, label, cwdOpt, hasTabControl, { message: off, focus: off, close: off }),
 		},
 	};
 }
@@ -505,7 +500,7 @@ function sessionNode(
 function runNode(
 	row: DispatchBoardRow,
 	input: SidebarNavSnapshotInput,
-	tabs: string | undefined,
+	hasTabControl: boolean,
 	currentId: string | undefined,
 ): AgentNode {
 	const needsInput = rowNeedsInput(row, input.needsInputRunIds);
@@ -533,17 +528,15 @@ function runNode(
 		...(row.plan
 			? { primaryAction: inspect.action, menu: [inspect] }
 			: {
-					// Its own verb, not the inspector, so a click opens the worker's view as an agent row's click does.
-					primaryAction: { kind: "agent", op: "open", address, name: label },
+					primaryAction: hasTabControl ? { kind: "agent", op: "open", address, name: label } : inspect.action,
 					menu: agentMenu(
 						address,
 						label,
 						undefined,
+						hasTabControl,
 						{
 							message: !mine ? NOT_OWNED : row.status === "running" ? undefined : "not running",
-							focus: tabs,
-							open: tabs,
-							close: mine ? tabs : NOT_OWNED,
+							close: mine ? undefined : NOT_OWNED,
 						},
 						[inspect],
 					),
@@ -561,7 +554,7 @@ function runNode(
  * where its own creator is listed.
  */
 function buildAgents(input: SidebarNavSnapshotInput): SidebarAgentItem[] {
-	const tabs = input.agents?.tabsUnavailable ?? undefined;
+	const hasTabControl = input.agents?.hasTabControl === true;
 	const currentId = input.currentSession?.id;
 	const selfAddress = currentId === undefined ? undefined : `session:${currentId}`;
 	const members = new Map<string, { meta: SessionMeta; title: string }>();
@@ -572,20 +565,17 @@ function buildAgents(input: SidebarNavSnapshotInput): SidebarAgentItem[] {
 			members.set(meta.id, { meta, title: memberTitle });
 		}
 	}
-	const listings = [...(input.agents?.listings ?? [])]
+	const listings = (input.agents?.listings ?? [])
 		.filter((listing) => listing.address !== selfAddress)
 		.sort((a, b) => AGENT_ORDER[a.relation] - AGENT_ORDER[b.relation]);
-	const above = (listing: AgentListing): boolean => AGENT_ORDER[listing.relation] === 0;
-	const lineage = listings.filter(above).map((listing) => sessionNode(listing, members, tabs, selfAddress));
-	const others = listings
-		.filter((listing) => !above(listing))
-		.map((listing) => sessionNode(listing, members, tabs, selfAddress));
+	const toNode = (listing: AgentListing) => sessionNode(listing, members, hasTabControl, selfAddress);
+	const nodes: AgentNode[] = listings.filter((listing) => listing.relation === "creator").map(toNode);
+	const others = listings.filter((listing) => listing.relation !== "creator").map(toNode);
 	const runs = input.rows
 		.filter((row) => !isTerminalStatus(row.status))
-		.map((row) => runNode(row, input, tabs, currentId));
-	const creator = listings.find((listing) => listing.relation === "creator")?.address;
-	const nodes: AgentNode[] = [...lineage];
-	const below = [...others, ...runs].some((node) => node.parent === selfAddress);
+		.map((row) => runNode(row, input, hasTabControl, currentId));
+	const creator = nodes[0]?.item.address;
+	const below = others.some((n) => n.parent === selfAddress) || runs.some((n) => n.parent === selfAddress);
 	if (selfAddress !== undefined && (creator !== undefined || below)) {
 		const meta = input.currentSession;
 		const title = (input.goals ?? []).find(({ row }) => row.current)?.row.title;
@@ -609,8 +599,7 @@ function buildAgents(input: SidebarNavSnapshotInput): SidebarAgentItem[] {
 			},
 		});
 	}
-	const owned = others.filter((node) => node.item.reachable);
-	nodes.push(...owned, ...runs, ...others.filter((node) => !node.item.reachable));
+	nodes.push(...others.filter((n) => n.item.reachable), ...runs, ...others.filter((n) => !n.item.reachable));
 	return treeOrder(
 		nodes,
 		(node) => node.item.address,

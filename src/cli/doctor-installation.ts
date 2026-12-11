@@ -13,7 +13,7 @@ import { resolvePancodeDirs } from "../core/xdg.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { inspectInstallation } from "../domains/install/install-method.js";
 import { deriveWslMountRoot, resolvePantermLocation, resolveWindowsPantermLocation } from "../lib/panterm/config.js";
-import { resolveWslManifestPanterm } from "../lib/panterm/control.js";
+import { isPantermControlAvailable, resolveWslManifestPanterm } from "../lib/panterm/control.js";
 import { inspectGuiBackground } from "./gui.js";
 
 function pathPresent(path: string): boolean {
@@ -450,7 +450,12 @@ function runnable(path: string): boolean {
  * isolated home never reaches the operator's own install, and doctor never probes Windows for one. Silent while it runs.
  */
 function wslPantermControlFindings(fix: boolean, platform: NodeJS.Platform): DoctorFinding[] {
-	if (platform !== "linux" || !(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)) return [];
+	if (
+		platform !== "linux" ||
+		!(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) ||
+		!isPantermControlAvailable(process.env)
+	)
+		return [];
 	const binary = resolveWslManifestPanterm(process.env).binary;
 	if (binary === null || runnable(binary)) return [];
 	const receipt = readStrictText(join(dirname(binary), "pancode-install.json"));
@@ -459,12 +464,12 @@ function wslPantermControlFindings(fix: boolean, platform: NodeJS.Platform): Doc
 	} catch {
 		return [];
 	}
-	const name = "PanTerm control";
+	const name = "PanCode window control";
 	const noexec: DoctorFinding = {
 		ok: true,
 		level: "warn",
 		name,
-		detail: `WSL cannot run ${binary} although it is executable, so its drive is likely mounted noexec; PanCode cannot open PanTerm tabs until its mount options allow programs`,
+		detail: `WSL cannot run ${binary} although it is executable, so its drive is likely mounted noexec; PanCode cannot open window tabs until its mount options allow programs`,
 	};
 	if (((statSync(binary, { throwIfNoEntry: false })?.mode ?? 0) & 0o111) !== 0) return [noexec];
 	if (!fix) {
@@ -473,7 +478,7 @@ function wslPantermControlFindings(fix: boolean, platform: NodeJS.Platform): Doc
 				ok: true,
 				level: "warn",
 				name,
-				detail: `${binary} is not executable from WSL, so PanCode cannot open PanTerm tabs; run \`pancode doctor --fix\``,
+				detail: `${binary} is not executable from WSL, so PanCode cannot open window tabs; run \`pancode doctor --fix\``,
 			},
 		];
 	}

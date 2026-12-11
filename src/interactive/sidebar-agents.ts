@@ -8,7 +8,7 @@
  * expanded, and the rail repaints only when it changed. Those beats also carry other processes' thread states to the
  * goal rows. Tab verbs go through {@link AgentTabs}, the terminal host's seam; without one they are off.
  */
-import type { AgentListing, MailHost, MailSendResult } from "../domains/agentives/index.js";
+import type { AgentListing, MailHost } from "../domains/agentives/index.js";
 import { mailHost } from "../domains/agentives/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { HEARTBEAT_INTERVAL_MS } from "../lib/heartbeat/heartbeat.js";
@@ -17,10 +17,6 @@ import { askOne } from "./sidebar-goals.js";
 import type { SidebarGoalActionResult } from "./sidebar-nav.js";
 import type { SidebarAgentsInput, SidebarMenuAction } from "./sidebar-nav-model.js";
 import { clipPlain } from "./sidebar-popup.js";
-
-/** The disabled tab entries' word, and what a row's click says, when no PanTerm control channel is bound. */
-const TABS_OFF = "no PanTerm";
-const TABS_OFF_REASON = "Tab control needs PanCode running directly inside PanTerm with its control channel.";
 
 /** An agent a tab verb names; the terminal host resolves it to its PanTerm surface. */
 export interface AgentTabTarget {
@@ -60,13 +56,6 @@ export interface AgentNav {
 
 const WORKER = "worker:";
 const NAME_CELLS = 40;
-
-function sendWords(name: string, result: MailSendResult): SidebarGoalActionResult | string {
-	if (result.status === "refused") return { status: "blocked", reason: `${name} refused the message: ${result.reason}` };
-	return result.status === "accepted"
-		? `${name} took the message.`
-		: `The message waits in the mailbox of ${name}; it has not answered yet.`;
-}
 
 function hasUnnamed(entries: readonly AgentListing[]): boolean {
 	return entries.some((entry) => entry.name === undefined);
@@ -131,10 +120,10 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 	};
 
 	const read = (rescan = false): SidebarAgentsInput => {
-		const tabsUnavailable = deps.tabs === null ? TABS_OFF : null;
+		const hasTabControl = deps.tabs !== null;
 		if (disposed || !deps.watching()) {
 			pause();
-			return { listings: [], tabsUnavailable };
+			return { listings: [], hasTabControl };
 		}
 		const beatTriggered = fromBeat;
 		fromBeat = false;
@@ -154,7 +143,7 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 			timer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
 			timer.unref();
 		}
-		return { listings: listed ?? [], tabsUnavailable };
+		return { listings: listed ?? [], hasTabControl };
 	};
 
 	const message = async (address: string, name: string): Promise<SidebarGoalActionResult> => {
@@ -166,13 +155,22 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 				deps.steer(address.slice(WORKER.length), answer.text);
 				outcome = `Message queued for ${name}; it reads it at its next turn boundary.`;
 			} catch (error) {
-				outcome = { status: "blocked", reason: `Could not message ${name}: ${errorText(error)}` };
+				outcome = {
+					status: "blocked",
+					reason: `Could not message ${name}: ${error instanceof Error ? error.message : String(error)}`,
+				};
 			}
 		} else {
 			const { host } = currentHost();
 			if (host === undefined) return { status: "unavailable", reason: "Agent mail is not running for this session." };
 			// The operator triggered this from the rail, so it reaches any live session on this machine.
-			outcome = sendWords(name, await host.operatorSend({ to: address, text: answer.text }));
+			const result = await host.operatorSend({ to: address, text: answer.text });
+			outcome =
+				result.status === "refused"
+					? { status: "blocked", reason: `${name} refused the message: ${result.reason}` }
+					: result.status === "accepted"
+						? `${name} took the message.`
+						: `The message waits in the mailbox of ${name}; it has not answered yet.`;
 		}
 		if (disposed) return { status: "cancelled" };
 		if (typeof outcome !== "string") return outcome;
@@ -194,23 +192,18 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 		const listing = isWorker ? undefined : sessionListing(action.address);
 		// A label can be a whole first message; the prompt and the notice name the agent in a few words.
 		const name = `"${clipPlain(sanitizeCallTargetText(action.name), NAME_CELLS)}"`;
-		if (action.op === "message") {
-			if (!isWorker) {
-				if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
-				if (listing.state === "ended") return { status: "blocked", reason: `${name} has already ended.` };
-			}
-			return message(action.address, name);
-		}
-		if (action.op === "close" && !isWorker) {
+		const sessionBlocked = (): SidebarGoalActionResult | null => {
+			if (isWorker) return null;
 			if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
-			if (listing.state === "ended") return { status: "blocked", reason: `${name} has already ended.` };
-		}
-		if (deps.tabs === null) return { status: "unavailable", reason: TABS_OFF_REASON };
-		if (!isWorker) {
-			if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
-			if (action.op === "focus" && listing.state === "ended")
+			if (action.op !== "open" && listing.state === "ended")
 				return { status: "blocked", reason: `${name} has already ended.` };
-		}
+			return null;
+		};
+		if (action.op === "message") return sessionBlocked() ?? message(action.address, name);
+		if (deps.tabs === null && action.op !== "close") return { status: "done" };
+		const blocked = sessionBlocked();
+		if (blocked !== null) return blocked;
+		if (deps.tabs === null) return { status: "done" };
 		const cwd = listing?.cwd ?? action.cwd;
 		const why = await deps.tabs[action.op]({
 			address: action.address,
@@ -234,8 +227,4 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 			pause();
 		},
 	};
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
