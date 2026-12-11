@@ -7,6 +7,45 @@ const closed = { additionalProperties: false };
 const record = Type.Record(Type.String(), Type.Unknown());
 const strings = Type.Array(Type.String());
 const nullable = Type.Union([Type.String(), Type.Null()]);
+const entryKind = Type.Union([Type.Literal("skill"), Type.Literal("plugin"), Type.Literal("extension")]);
+const hubDomain = Type.Union([
+	Type.Literal("developer-tools"),
+	Type.Literal("planning-and-teamwork"),
+	Type.Literal("science-and-data"),
+	Type.Literal("documents-and-knowledge"),
+	Type.Literal("papers-and-writing"),
+	Type.Literal("communications"),
+]);
+const hubTier = Type.Union([Type.Literal("core"), Type.Literal("verified"), Type.Literal("listed")]);
+export const HubLineage = Type.Union([
+	Type.Object({ kind: Type.Literal("native") }, closed),
+	Type.Object(
+		{
+			kind: Type.Literal("curated"),
+			upstream: Type.String(),
+			revision: Type.String(),
+			license: Type.String(),
+			adaptation: Type.String(),
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			kind: Type.Literal("synthesized"),
+			upstreams: strings,
+			contribution: Type.String(),
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			kind: Type.Literal("community"),
+			publisher: Type.String(),
+			source: Type.String(),
+		},
+		closed,
+	),
+]);
 export const HubComponent = Type.Object(
 	{
 		key: Type.String(),
@@ -38,9 +77,16 @@ export const HubInventory = Type.Object(
 			Type.Object(
 				{
 					ref: Type.String(),
-					kind: Type.String(),
+					kind: entryKind,
 					name: Type.String(),
 					description: Type.String(),
+					category: Type.Optional(hubDomain),
+					lineage: Type.Optional(HubLineage),
+					tier: Type.Optional(hubTier),
+					publisher: Type.Optional(Type.String()),
+					license: Type.Optional(Type.String()),
+					plugin: Type.Optional(Type.String()),
+					verbs: Type.Optional(strings),
 					version: Type.Optional(Type.String()),
 					sha256: Type.Optional(Type.String()),
 					sourceUrl: Type.String(),
@@ -180,8 +226,22 @@ export const HubPlan = Type.Object(
 					operation,
 					identity,
 					destination: Type.String(),
+					versions: Type.Optional(
+						Type.Object({ from: Type.Optional(Type.String()), to: Type.Optional(Type.String()) }, closed),
+					),
 					source: Type.Optional(
-						Type.Object({ sourceUrl: Type.String(), sha256: Type.String(), staged: Type.Boolean() }, closed),
+						Type.Object(
+							{
+								sourceUrl: Type.String(),
+								sha256: Type.String(),
+								staged: Type.Boolean(),
+								publisher: Type.Optional(Type.String()),
+								tier: Type.Optional(hubTier),
+								license: Type.Optional(Type.String()),
+								commit: Type.Optional(Type.String()),
+							},
+							closed,
+						),
 					),
 					content: Type.Optional(
 						Type.Object(
@@ -225,6 +285,7 @@ export const HubApplyResult = Type.Object(
 					status: Type.Union([Type.Literal("committed"), Type.Literal("failed"), Type.Literal("unattempted")]),
 					operation,
 					identity,
+					destination: Type.Optional(Type.String()),
 					verification: Type.Optional(
 						Type.Object(
 							{

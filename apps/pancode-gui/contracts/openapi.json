@@ -2722,7 +2722,7 @@
 		"/api/workspaces/{id}/hub": {
 			"get": {
 				"operationId": "hub",
-				"summary": "Canonical packs, installed copies and recipe resources",
+				"summary": "Canonical packages, installed copies and recipe resources",
 				"security": [
 					{
 						"bearer": []
@@ -2781,13 +2781,147 @@
 														"type": "string"
 													},
 													"kind": {
-														"type": "string"
+														"anyOf": [
+															{
+																"type": "string",
+																"const": "skill"
+															},
+															{
+																"type": "string",
+																"const": "plugin"
+															},
+															{
+																"type": "string",
+																"const": "extension"
+															}
+														]
 													},
 													"name": {
 														"type": "string"
 													},
 													"description": {
 														"type": "string"
+													},
+													"category": {
+														"anyOf": [
+															{
+																"type": "string",
+																"const": "developer-tools"
+															},
+															{
+																"type": "string",
+																"const": "planning-and-teamwork"
+															},
+															{
+																"type": "string",
+																"const": "science-and-data"
+															},
+															{
+																"type": "string",
+																"const": "documents-and-knowledge"
+															},
+															{
+																"type": "string",
+																"const": "papers-and-writing"
+															},
+															{
+																"type": "string",
+																"const": "communications"
+															}
+														]
+													},
+													"lineage": {
+														"anyOf": [
+															{
+																"type": "object",
+																"required": ["kind"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "native"
+																	}
+																},
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"required": ["kind", "upstream", "revision", "license", "adaptation"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "curated"
+																	},
+																	"upstream": {
+																		"type": "string"
+																	},
+																	"revision": {
+																		"type": "string"
+																	},
+																	"license": {
+																		"type": "string"
+																	},
+																	"adaptation": {
+																		"type": "string"
+																	}
+																},
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"required": ["kind", "upstreams", "contribution"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "synthesized"
+																	},
+																	"upstreams": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"contribution": {
+																		"type": "string"
+																	}
+																},
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"required": ["kind", "publisher", "source"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "community"
+																	},
+																	"publisher": {
+																		"type": "string"
+																	},
+																	"source": {
+																		"type": "string"
+																	}
+																},
+																"additionalProperties": false
+															}
+														]
+													},
+													"tier": {
+														"$ref": "#/components/schemas/Union_5c9cc794"
+													},
+													"publisher": {
+														"type": "string"
+													},
+													"license": {
+														"type": "string"
+													},
+													"plugin": {
+														"type": "string"
+													},
+													"verbs": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
 													},
 													"version": {
 														"type": "string"
@@ -3109,6 +3243,18 @@
 													"destination": {
 														"type": "string"
 													},
+													"versions": {
+														"type": "object",
+														"properties": {
+															"from": {
+																"type": "string"
+															},
+															"to": {
+																"type": "string"
+															}
+														},
+														"additionalProperties": false
+													},
 													"source": {
 														"type": "object",
 														"required": ["sourceUrl", "sha256", "staged"],
@@ -3121,6 +3267,18 @@
 															},
 															"staged": {
 																"type": "boolean"
+															},
+															"publisher": {
+																"type": "string"
+															},
+															"tier": {
+																"$ref": "#/components/schemas/Union_5c9cc794"
+															},
+															"license": {
+																"type": "string"
+															},
+															"commit": {
+																"type": "string"
 															}
 														},
 														"additionalProperties": false
@@ -3380,6 +3538,9 @@
 													},
 													"identity": {
 														"$ref": "#/components/schemas/Object_kind_name_ref_3e91e65b"
+													},
+													"destination": {
+														"type": "string"
 													},
 													"verification": {
 														"type": "object",
@@ -4231,13 +4392,147 @@
 														"type": "string"
 													},
 													"kind": {
-														"type": "string"
+														"anyOf": [
+															{
+																"type": "string",
+																"const": "skill"
+															},
+															{
+																"type": "string",
+																"const": "plugin"
+															},
+															{
+																"type": "string",
+																"const": "extension"
+															}
+														]
 													},
 													"name": {
 														"type": "string"
 													},
 													"description": {
 														"type": "string"
+													},
+													"category": {
+														"anyOf": [
+															{
+																"type": "string",
+																"const": "developer-tools"
+															},
+															{
+																"type": "string",
+																"const": "planning-and-teamwork"
+															},
+															{
+																"type": "string",
+																"const": "science-and-data"
+															},
+															{
+																"type": "string",
+																"const": "documents-and-knowledge"
+															},
+															{
+																"type": "string",
+																"const": "papers-and-writing"
+															},
+															{
+																"type": "string",
+																"const": "communications"
+															}
+														]
+													},
+													"lineage": {
+														"anyOf": [
+															{
+																"type": "object",
+																"required": ["kind"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "native"
+																	}
+																},
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"required": ["kind", "upstream", "revision", "license", "adaptation"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "curated"
+																	},
+																	"upstream": {
+																		"type": "string"
+																	},
+																	"revision": {
+																		"type": "string"
+																	},
+																	"license": {
+																		"type": "string"
+																	},
+																	"adaptation": {
+																		"type": "string"
+																	}
+																},
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"required": ["kind", "upstreams", "contribution"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "synthesized"
+																	},
+																	"upstreams": {
+																		"type": "array",
+																		"items": {
+																			"type": "string"
+																		}
+																	},
+																	"contribution": {
+																		"type": "string"
+																	}
+																},
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"required": ["kind", "publisher", "source"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "community"
+																	},
+																	"publisher": {
+																		"type": "string"
+																	},
+																	"source": {
+																		"type": "string"
+																	}
+																},
+																"additionalProperties": false
+															}
+														]
+													},
+													"tier": {
+														"$ref": "#/components/schemas/Union_5c9cc794"
+													},
+													"publisher": {
+														"type": "string"
+													},
+													"license": {
+														"type": "string"
+													},
+													"plugin": {
+														"type": "string"
+													},
+													"verbs": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
 													},
 													"version": {
 														"type": "string"
@@ -4550,6 +4845,18 @@
 													"destination": {
 														"type": "string"
 													},
+													"versions": {
+														"type": "object",
+														"properties": {
+															"from": {
+																"type": "string"
+															},
+															"to": {
+																"type": "string"
+															}
+														},
+														"additionalProperties": false
+													},
 													"source": {
 														"type": "object",
 														"required": ["sourceUrl", "sha256", "staged"],
@@ -4562,6 +4869,18 @@
 															},
 															"staged": {
 																"type": "boolean"
+															},
+															"publisher": {
+																"type": "string"
+															},
+															"tier": {
+																"$ref": "#/components/schemas/Union_5c9cc794"
+															},
+															"license": {
+																"type": "string"
+															},
+															"commit": {
+																"type": "string"
 															}
 														},
 														"additionalProperties": false
@@ -4812,6 +5131,9 @@
 													},
 													"identity": {
 														"$ref": "#/components/schemas/Object_kind_name_ref_3e91e65b"
+													},
+													"destination": {
+														"type": "string"
 													},
 													"verification": {
 														"type": "object",
@@ -48999,6 +49321,22 @@
 					{
 						"type": "string",
 						"const": "thinkingLevel"
+					}
+				]
+			},
+			"Union_5c9cc794": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "core"
+					},
+					{
+						"type": "string",
+						"const": "verified"
+					},
+					{
+						"type": "string",
+						"const": "listed"
 					}
 				]
 			},

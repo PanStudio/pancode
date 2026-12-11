@@ -26,11 +26,11 @@ export function packProblem(pack: "arena" | "research", stderr: string): AppProb
 			`${named} is not installed. Run pancode hub install extension:${pack} to install it.`,
 		);
 	if (status === "disabled")
-		return new AppProblem("unsupported", `${named} is disabled. Run pancode extensions enable ${pack} to enable it.`);
+		return new AppProblem("unsupported", `${named} is disabled. Run pancode hub enable extension:${pack} to enable it.`);
 	if (status === "load-failed")
 		return new AppProblem(
 			"unsupported",
-			`${named} is installed but did not load. Run pancode extensions list to see why.`,
+			`${named} is installed but did not load. Run pancode hub list --kind extension to see why.`,
 		);
 	return null;
 }
