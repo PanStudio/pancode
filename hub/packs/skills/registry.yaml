@@ -150,6 +150,10 @@ skills:
     path: workflow/design-council
     version: 0.7.0
     sha256: 71c0d0c6734b2f7c6b9ca72f4c288a9ef7fd43f2b1dc1bb6b4c7426f47332337
+  - name: panvoice
+    path: workflow/panvoice
+    version: 0.1.0
+    sha256: 67c17925eae8f5894d571d3d4001b2de75f59a752657ff90a6abe23232c5b496
   - name: plan-interview
     path: workflow/plan-interview
     version: 0.6.0

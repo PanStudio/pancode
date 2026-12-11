@@ -774,6 +774,30 @@ entries:
     provides:
       - kind: skill
         name: pancode-test
+  - kind: skill
+    publisher: pancode
+    name: panvoice
+    description: "Puts a PanCode session on the operator's phone with PanVoice:
+      installs the daemon, opens the phone line with /attach pair, and explains
+      what a call can do, including which approvals a spoken yes may answer. Not
+      for building a voice client; read references/attach-line.md for the attach
+      wire."
+    category: workflow
+    audit: pass
+    triggers:
+      - set up panvoice
+      - call panos from my phone
+      - voice line to this session
+      - phone approvals
+      - push notifications for approvals
+    version: 0.1.0
+    sourceUrl: packs/skills/workflow/panvoice
+    sha256: f780195a4dbc3ace13e835587a8c8cbc0cda10a5b0526ed2360ffef5c87d8aee
+    license: LicenseRef-PanCode-1.0
+    tier: core
+    provides:
+      - kind: skill
+        name: panvoice
   - kind: plugin
     publisher: panstudio
     name: panwrite

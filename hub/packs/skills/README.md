@@ -87,7 +87,7 @@ installed the skill.
 | `meta/` | Skill authoring and workflow capture, extension authoring, skill discovery, PanCode development, credentials and Herdr from a contained session |
 | `planning/` | Product requirements, architecture, technical specs, backlog and codebase maps |
 | `research/` | Literature, deep research, report writing, experiments, scientific debugging and modernization |
-| `workflow/` | Interviews, sprint planning, design review and team-lead orchestration |
+| `workflow/` | Interviews, sprint planning, design review, team-lead orchestration and PanVoice phone access |
 
 Each complete package contains `plugin.json`, `SKILL.md`, and any supporting
 files. Standalone skill manifests set
