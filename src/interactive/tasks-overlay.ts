@@ -250,12 +250,18 @@ interface TaskNote {
 	blocked: boolean;
 }
 
+const EMPTY_USER_TASKS_MAP: ReadonlyMap<string, UserTask> = new Map();
+
+function userTasksMap(userTasks: ReadonlyArray<UserTask>): Map<string, UserTask> {
+	return new Map(userTasks.map((item) => [item.id, item]));
+}
+
 /** Why a board row is blocked or dropped, what its done note says, or the newest line of its operator task's note. */
-function boardTaskNote(task: TaskBoardTask, userTasks: ReadonlyArray<UserTask>): TaskNote | null {
+function boardTaskNote(task: TaskBoardTask, userTasksById: ReadonlyMap<string, UserTask>): TaskNote | null {
 	if (task.status === "blocked") return task.reason ? { text: task.reason, blocked: true } : null;
 	if (task.status === "completed") return task.evidence ? { text: task.evidence, blocked: false } : null;
 	if (task.status === "cancelled") return task.reason ? { text: task.reason, blocked: false } : null;
-	const linked = task.userTaskId === undefined ? undefined : userTasks.find((item) => item.id === task.userTaskId);
+	const linked = task.userTaskId === undefined ? undefined : userTasksById.get(task.userTaskId);
 	return latestNote(linked?.note);
 }
 
@@ -292,7 +298,7 @@ function runRows(task: TaskBoardTask, width: number): string[] {
  */
 function boardTaskReceiptRows(
 	task: TaskBoardTask,
-	userTasks: ReadonlyArray<UserTask>,
+	userTasksById: ReadonlyMap<string, UserTask>,
 	width: number,
 	passedChecks: boolean,
 ): string[] {
@@ -300,7 +306,7 @@ function boardTaskReceiptRows(
 	const recorded = observedTaskChecks(task);
 	const noneRecorded =
 		recorded.passed.length === 0 && recorded.failed.length === 0 && unverifiedTaskChecks(task) === null;
-	const note = boardTaskNote(task, userTasks);
+	const note = boardTaskNote(task, userTasksById);
 	const rows: string[] = [];
 	if (task.status === "completed") {
 		rows.push(...checks);
@@ -332,7 +338,7 @@ function rowDetail(): RowDetail {
  */
 function boardTaskRows(
 	task: TaskBoardTask,
-	userTasks: ReadonlyArray<UserTask>,
+	userTasksById: ReadonlyMap<string, UserTask>,
 	width: number,
 	selected: boolean,
 	{ scope, passedChecks }: RowDetail,
@@ -347,24 +353,24 @@ function boardTaskRows(
 	);
 	const under =
 		scope === "all" || (scope === "selected" && selected)
-			? boardTaskReceiptRows(task, userTasks, width, passedChecks)
+			? boardTaskReceiptRows(task, userTasksById, width, passedChecks)
 			: [
-					...(scope !== "adverse" || live ? noteRows(boardTaskNote(task, userTasks), width, false) : []),
+					...(scope !== "adverse" || live ? noteRows(boardTaskNote(task, userTasksById), width, false) : []),
 					...observedCheckRows(task, width, false),
 					...owedCheckRows(task, width),
 				];
-	return [...row, ...(overrides ? overrideRows(task, userTasks, width) : []), ...under];
+	return [...row, ...(overrides ? overrideRows(task, userTasksById, width) : []), ...under];
 }
 
 /** An operator's call on a linked task that the agent's row has not caught up with: done or dropped while the row is still open. */
-function operatorOverride(task: TaskBoardTask, userTasks: ReadonlyArray<UserTask>): UserTask | null {
+function operatorOverride(task: TaskBoardTask, userTasksById: ReadonlyMap<string, UserTask>): UserTask | null {
 	if (!taskIsLive(task)) return null;
-	const linked = userTasks.find((item) => item.id === task.userTaskId);
+	const linked = task.userTaskId === undefined ? undefined : userTasksById.get(task.userTaskId);
 	return linked?.status === "done" || linked?.status === "dropped" ? linked : null;
 }
 
-function overrideRows(task: TaskBoardTask, userTasks: ReadonlyArray<UserTask>, width: number): string[] {
-	const override = operatorOverride(task, userTasks);
+function overrideRows(task: TaskBoardTask, userTasksById: ReadonlyMap<string, UserTask>, width: number): string[] {
+	const override = operatorOverride(task, userTasksById);
 	if (override === null) return [];
 	const words = `you marked ${override.id} ${override.status === "done" ? "done" : "dropped"}; this row is the agent's and stays open until it acts`;
 	return wrapTaskProse(
@@ -392,24 +398,19 @@ interface TasksOverlayLayout {
 	spans: TasksRowSpan[];
 }
 
-function formatTasksOverlayBodyLines(
-	board: TaskBoardSnapshot | null,
-	width: number,
-	selectedTaskId: string | null,
-	userTasks: ReadonlyArray<UserTask>,
-	page: boolean,
-): TasksOverlayLayout {
+function boardHeaderLines(board: TaskBoardSnapshot, width: number, page: boolean): string[] {
 	const theme = pancodeTheme();
-	if (!board || board.tasks.length === 0) {
-		return { lines: [], spans: [] };
-	}
 	const policy = tierPolicy();
 	const counts = taskBoardCounts(board);
-	const standingCount = (standing: ReturnType<typeof taskCompletionStanding>): number =>
-		board.tasks.filter((task) => taskCompletionStanding(task) === standing).length;
-	const unverifiedCount = standingCount("unverified");
-	const checkedCount = standingCount("checked");
-	const waitingCount = board.tasks.filter(taskIsWaiting).length;
+	let unverifiedCount = 0;
+	let checkedCount = 0;
+	let waitingCount = 0;
+	for (const task of board.tasks) {
+		const standing = taskCompletionStanding(task);
+		if (standing === "unverified") unverifiedCount += 1;
+		else if (standing === "checked") checkedCount += 1;
+		if (taskIsWaiting(task)) waitingCount += 1;
+	}
 	// Live work first, in the board's reading order, each count only when it is not zero; then what settled.
 	const chips = [
 		counts.active > waitingCount ? theme.fg("activity", `${counts.active - waitingCount} active`) : null,
@@ -432,27 +433,17 @@ function formatTasksOverlayBodyLines(
 		? headerSummary
 		: `${theme.style("sectionHeading", "Agent board", { bold: true })}${sep}${headerSummary}`;
 	// A tight width gives the title and counts their own rows, because a cut would hide the blocked one.
-	const lines: string[] =
-		visibleWidth(inlineHeading) <= width
-			? [fitRow(inlineHeading, width)]
-			: [
-					...(page ? [] : sectionHeading("Agent board", width)),
-					...(visibleWidth(headerSummary) + SECTION_GUTTER.length <= width
-						? [fitRow(`${SECTION_GUTTER}${headerSummary}`, width)]
-						: wrapTextWithAnsi(
-								policy.evidence ? `${theme.fg("sectionHeading", board.title)}\n${chipsText}` : chipsText,
-								Math.max(1, width - SECTION_GUTTER.length),
-							).map((line) => fitRow(`${SECTION_GUTTER}${line}`, width))),
-				];
-	const spans: TasksRowSpan[] = [];
-	const detail = rowDetail();
-	for (const task of tasksInReadingOrder(board.tasks)) {
-		const line = lines.length;
-		lines.push(...boardTaskRows(task, userTasks, width, selectedTaskId === task.id, detail, true));
-		// The first task carries the board's title, counts and proof above it.
-		spans.push({ line, start: spans.length === 0 ? 0 : line, end: lines.length });
-	}
-	return { lines, spans };
+	return visibleWidth(inlineHeading) <= width
+		? [fitRow(inlineHeading, width)]
+		: [
+				...(page ? [] : sectionHeading("Agent board", width)),
+				...(visibleWidth(headerSummary) + SECTION_GUTTER.length <= width
+					? [fitRow(`${SECTION_GUTTER}${headerSummary}`, width)]
+					: wrapTextWithAnsi(
+							policy.evidence ? `${theme.fg("sectionHeading", board.title)}\n${chipsText}` : chipsText,
+							Math.max(1, width - SECTION_GUTTER.length),
+						).map((line) => fitRow(`${SECTION_GUTTER}${line}`, width))),
+			];
 }
 
 type TasksOverlaySelection =
@@ -520,22 +511,33 @@ function operatorRows(tasks: ReadonlyArray<UserTask>, showSettled: boolean): Ope
 	return [...live, { kind: "settled" }, ...newest.map((task): OperatorRow => ({ kind: "user", task }))];
 }
 
-function selectableRows(state: CompositeTasksOverlayState): TasksOverlaySelection[] {
-	return [
-		...tasksInReadingOrder(state.board?.tasks ?? []).map((task) => ({
-			kind: "current" as const,
-			boardId: state.board?.boardId ?? "",
-			task,
-		})),
+interface ProjectedTasks {
+	orderedBoardTasks: TaskBoardTask[];
+	operatorList: OperatorRow[];
+	historyRows: ReadonlyArray<{ board: SessionTaskHistoryBoard; task: TaskBoardTask }>;
+	selectable: TasksOverlaySelection[];
+	userTasksById: ReadonlyMap<string, UserTask>;
+}
+
+function projectTasks(state: CompositeTasksOverlayState): ProjectedTasks {
+	const orderedBoardTasks = tasksInReadingOrder(state.board?.tasks ?? []);
+	const operatorList = operatorRows(state.userTasks, state.showSettled === true);
+	const historyRows = terminalHistoryRows(state.board, state.history);
+	const boardId = state.board?.boardId ?? "";
+	const selectable: TasksOverlaySelection[] = [
+		...orderedBoardTasks.map((task) => ({ kind: "current" as const, boardId, task })),
 		// Current work first, the agent's and then the operator's own, then what earlier boards and runs left.
-		...operatorRows(state.userTasks, state.showSettled === true),
-		...terminalHistoryRows(state.board, state.history).map(({ board, task }) => ({
-			kind: "history" as const,
-			board,
-			task,
-		})),
+		...operatorList,
+		...historyRows.map(({ board, task }) => ({ kind: "history" as const, board, task })),
 		...state.artifacts.map((artifact) => ({ kind: "artifact" as const, artifact })),
 	];
+	return {
+		orderedBoardTasks,
+		operatorList,
+		historyRows,
+		selectable,
+		userTasksById: userTasksMap(state.userTasks),
+	};
 }
 
 /**
@@ -592,13 +594,6 @@ function isSameSelection(left: TasksOverlaySelection | undefined, right: TasksOv
 	if (left.kind === "artifact" && right.kind === "artifact") return left.artifact.path === right.artifact.path;
 	if (left.kind === "settled") return true;
 	return left.kind === "user" && right.kind === "user" && left.task.id === right.task.id;
-}
-
-function displayArtifactPath(path: string, workspace: string): string {
-	const root = resolve(workspace);
-	const target = isAbsolute(path) ? resolve(path) : resolve(root, path);
-	const display = relative(root, target);
-	return display.length > 0 ? display : ".";
 }
 
 const USER_TASK_PRESENTATION: Record<UserTask["status"], { glyph: string; token: PancodeToken }> = {
@@ -779,103 +774,203 @@ function composeTaskSections(
 	return { lines, spans };
 }
 
-function formatTaskSections(
-	state: CompositeTasksOverlayState,
-	selected: TasksOverlaySelection | undefined,
+interface BaseSectionItem {
+	selectionIndex: number;
+	selection: TasksOverlaySelection;
+	prefixLines: string[];
+	unselectedLines: string[];
+}
+
+interface BaseTaskSection {
+	info: TaskSectionInfo;
+	summary?: string;
+	headerLines: string[];
+	items: BaseSectionItem[];
+}
+
+function formatArtifactRow(
+	artifact: SessionArtifact,
+	workspaceRoot: string,
+	selected: boolean,
 	width: number,
 	page: boolean,
-): TaskSection[] {
+): string[] {
 	const theme = pancodeTheme();
-	const currentSelected = selected?.kind === "current" ? selected.task.id : null;
-	const current = formatTasksOverlayBodyLines(state.board, width, currentSelected, state.userTasks, page);
-	const sections: TaskSection[] = [{ info: TASK_SECTIONS.current, ...current }];
-	const openSection = (info: TaskSectionInfo, summary?: string): TaskSection => {
-		const section: TaskSection = {
-			info,
-			...(summary ? { summary } : {}),
-			lines: summary && !page ? sectionHeading(info.label, width, summary) : [],
-			spans: [],
-		};
-		sections.push(section);
-		return section;
-	};
-	const pushRow = (section: TaskSection, rowLines: ReadonlyArray<string>, headingRows = 0): void => {
-		const start = section.lines.length;
-		section.lines.push(...rowLines);
-		section.spans.push({ line: start + headingRows, start: section.spans.length ? start : 0, end: section.lines.length });
-	};
+	const kind = artifact.artifactKind ? `:${artifact.artifactKind}` : "";
+	const target = isAbsolute(artifact.path) ? resolve(artifact.path) : resolve(workspaceRoot, artifact.path);
+	const display = relative(workspaceRoot, target) || ".";
+	return entryRows(
+		`${selectionMark(selected)} ${theme.fg("menuDescription", GLYPH.toolHeader)} `,
+		`${taskTitle(display, selected)} ${dim(`${GLYPH.sep} ${artifact.tool}${kind} ${GLYPH.sep} ${stampLocal(artifact.timestamp)}`)}`,
+		width,
+		page,
+	);
+}
 
-	const user = openSection(TASK_SECTIONS.user, userTasksSummary(state.userTasks));
+function formatSelectionRow(
+	selection: TasksOverlaySelection,
+	state: CompositeTasksOverlayState,
+	projected: ProjectedTasks,
+	workspaceRoot: string,
+	width: number,
+	page: boolean,
+	detail: RowDetail,
+	selected: boolean,
+): string[] {
+	switch (selection.kind) {
+		case "current":
+			return boardTaskRows(selection.task, projected.userTasksById, width, selected, detail, true);
+		case "settled":
+			return settledRow(state.userTasks, state.showSettled === true, selected, width);
+		case "user":
+			return userTaskRows(selection.task, width, selected, detail.scope);
+		case "history":
+			return boardTaskRows(selection.task, EMPTY_USER_TASKS_MAP, width, selected, detail, false);
+		case "artifact":
+			return formatArtifactRow(selection.artifact, workspaceRoot, selected, width, page);
+	}
+}
+
+function buildBaseTaskSections(
+	state: CompositeTasksOverlayState,
+	projected: ProjectedTasks,
+	width: number,
+	page: boolean,
+): BaseTaskSection[] {
+	const theme = pancodeTheme();
 	const detail = rowDetail();
-	const showSettled = state.showSettled === true;
-	for (const row of operatorRows(state.userTasks, showSettled)) {
-		const isSelected = isSameSelection(selected, row);
-		pushRow(
-			user,
-			row.kind === "settled"
-				? settledRow(state.userTasks, showSettled, isSelected, width)
-				: userTaskRows(row.task, width, isSelected, detail.scope),
-		);
+	const workspaceRoot = resolve(state.workspace ?? process.cwd());
+	let selectionIndex = 0;
+
+	const currentSection: BaseTaskSection = {
+		info: TASK_SECTIONS.current,
+		headerLines: state.board && state.board.tasks.length > 0 ? boardHeaderLines(state.board, width, page) : [],
+		items: [],
+	};
+	const boardId = state.board?.boardId ?? "";
+	for (const task of projected.orderedBoardTasks) {
+		const selection: TasksOverlaySelection = { kind: "current", boardId, task };
+		currentSection.items.push({
+			selectionIndex: selectionIndex++,
+			selection,
+			prefixLines: [],
+			unselectedLines: formatSelectionRow(selection, state, projected, workspaceRoot, width, page, detail, false),
+		});
 	}
 
-	const historyRows = terminalHistoryRows(state.board, state.history);
-	const boardCount = new Set(historyRows.map((row) => row.board.boardId)).size;
-	const history = openSection(TASK_SECTIONS.history, `${boardCount} settled ${boardCount === 1 ? "board" : "boards"}`);
-	// Each earlier board's tasks sit under that board's title once, rather than repeating it on every row.
+	const openBase = (info: TaskSectionInfo, summary?: string): BaseTaskSection => ({
+		info,
+		...(summary ? { summary } : {}),
+		headerLines: summary && !page ? sectionHeading(info.label, width, summary) : [],
+		items: [],
+	});
+
+	const userSection = openBase(TASK_SECTIONS.user, userTasksSummary(state.userTasks));
+	for (const row of projected.operatorList) {
+		userSection.items.push({
+			selectionIndex: selectionIndex++,
+			selection: row,
+			prefixLines: [],
+			unselectedLines: formatSelectionRow(row, state, projected, workspaceRoot, width, page, detail, false),
+		});
+	}
+
+	const boardCount = new Set(projected.historyRows.map((row) => row.board.boardId)).size;
+	const historySection = openBase(
+		TASK_SECTIONS.history,
+		`${boardCount} settled ${boardCount === 1 ? "board" : "boards"}`,
+	);
 	let lastBoard: SessionTaskHistoryBoard | null = null;
-	for (const row of historyRows) {
-		const rowSelection: TasksOverlaySelection = { kind: "history", board: row.board, task: row.task };
-		const isSelected = isSameSelection(selected, rowSelection);
+	for (const row of projected.historyRows) {
+		const selection: TasksOverlaySelection = { kind: "history", board: row.board, task: row.task };
 		const boardTitle =
 			row.board === lastBoard ? [] : entryRows(SECTION_GUTTER, theme.fg("sectionHeading", row.board.title), width, page);
 		lastBoard = row.board;
-		pushRow(
-			history,
-			[...boardTitle, ...boardTaskRows(row.task, [], width, isSelected, detail, false)],
-			boardTitle.length,
-		);
+		historySection.items.push({
+			selectionIndex: selectionIndex++,
+			selection,
+			prefixLines: boardTitle,
+			unselectedLines: formatSelectionRow(selection, state, projected, workspaceRoot, width, page, detail, false),
+		});
 	}
 
-	const artifacts = openSection(TASK_SECTIONS.artifact, `${state.artifacts.length} recorded`);
-	const workspace = state.workspace ?? process.cwd();
+	const artifactSection = openBase(TASK_SECTIONS.artifact, `${state.artifacts.length} recorded`);
 	for (const artifact of state.artifacts) {
-		const rowSelection: TasksOverlaySelection = { kind: "artifact", artifact };
-		const kind = artifact.artifactKind ? `:${artifact.artifactKind}` : "";
-		const isSelected = isSameSelection(selected, rowSelection);
-		pushRow(
-			artifacts,
-			entryRows(
-				`${selectionMark(isSelected)} ${theme.fg("menuDescription", GLYPH.toolHeader)} `,
-				`${taskTitle(displayArtifactPath(artifact.path, workspace), isSelected)} ${dim(`${GLYPH.sep} ${artifact.tool}${kind} ${GLYPH.sep} ${stampLocal(artifact.timestamp)}`)}`,
-				width,
-				page,
-			),
-		);
+		const selection: TasksOverlaySelection = { kind: "artifact", artifact };
+		artifactSection.items.push({
+			selectionIndex: selectionIndex++,
+			selection,
+			prefixLines: [],
+			unselectedLines: formatSelectionRow(selection, state, projected, workspaceRoot, width, page, detail, false),
+		});
 	}
 
-	return sections;
+	return [currentSection, userSection, historySection, artifactSection];
+}
+
+function materializeTaskSections(
+	baseSections: readonly BaseTaskSection[],
+	state: CompositeTasksOverlayState,
+	projected: ProjectedTasks,
+	selectedIndex: number,
+	width: number,
+	page: boolean,
+): TaskSection[] {
+	const detail = rowDetail();
+	const workspaceRoot = resolve(state.workspace ?? process.cwd());
+	return baseSections.map((base) => {
+		const lines: string[] = [...base.headerLines];
+		const spans: TasksRowSpan[] = [];
+		for (const item of base.items) {
+			const start = lines.length;
+			for (const line of item.prefixLines) lines.push(line);
+			const rowLines =
+				item.selectionIndex === selectedIndex
+					? formatSelectionRow(item.selection, state, projected, workspaceRoot, width, page, detail, true)
+					: item.unselectedLines;
+			for (const line of rowLines) lines.push(line);
+			spans.push({
+				line: start + item.prefixLines.length,
+				start: spans.length ? start : 0,
+				end: lines.length,
+			});
+		}
+		return {
+			info: base.info,
+			...(base.summary ? { summary: base.summary } : {}),
+			lines,
+			spans,
+		};
+	});
 }
 
 function layoutCompositeTasksOverlay(
 	state: CompositeTasksOverlayState,
+	projected: ProjectedTasks,
+	baseSections: readonly BaseTaskSection[],
 	contentWidth: number,
 	budget = 0,
 ): TasksOverlayLayout {
 	const width = Math.max(1, Math.floor(contentWidth));
 	const page = roomyWorkPage(width, budget);
-	const rows = selectableRows(state);
-	const selected = rows[Math.max(0, Math.min(state.selectedIndex ?? 0, rows.length - 1))];
+	const rows = projected.selectable;
+	const selectedIndex = rows.length === 0 ? -1 : Math.max(0, Math.min(state.selectedIndex ?? 0, rows.length - 1));
 	let layout: TasksOverlayLayout | undefined;
 	if (page && rows.length < budget) {
 		// Wrap first, including each full title, at the width between the two rails and pads.
-		const sections = formatTaskSections(state, selected, width - 4, true);
+		const boxedBase = buildBaseTaskSections(state, projected, width - 4, true);
+		const sections = materializeTaskSections(boxedBase, state, projected, selectedIndex, width - 4, true);
 		if (sections.reduce((count, section) => count + section.lines.length, 0) < budget) {
 			const boxed = composeTaskSections(sections, width, "boxed");
 			if (boxed.lines.length <= budget) layout = boxed;
 		}
 	}
 	// If the cards would force a scroll, reflow at the real unboxed width, spans included.
-	layout ??= composeTaskSections(formatTaskSections(state, selected, width, page), width, page ? "ruled" : "compact");
+	layout ??= composeTaskSections(
+		materializeTaskSections(baseSections, state, projected, selectedIndex, width, page),
+		width,
+		page ? "ruled" : "compact",
+	);
 	if (page && workPageTop(layout.lines.length, budget)) {
 		layout.lines.unshift("");
 		for (const span of layout.spans) {
@@ -1001,6 +1096,8 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	/** Set by a selection move; the next render, which knows the layout, scrolls to it. */
 	private followSelection = false;
 	private layout: TasksOverlayLayout | null = null;
+	private projectedMemo: { key: string; projected: ProjectedTasks } | null = null;
+	private baseSectionsMemo: { key: string; sections: BaseTaskSection[] } | null = null;
 	private renderMemo: { key: string; lines: string[] } | null = null;
 
 	constructor(
@@ -1018,10 +1115,33 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		return this.addInput !== null || this.armedDrop !== undefined;
 	}
 
+	private projectedFor(state: CompositeTasksOverlayState, boardKey: string): { key: string; projected: ProjectedTasks } {
+		const key = `${this.capturedEpoch}\0${this.showSettled ? 1 : 0}\0${boardKey}`;
+		if (this.projectedMemo?.key === key) return this.projectedMemo;
+		const projected = projectTasks(state);
+		this.projectedMemo = { key, projected };
+		return this.projectedMemo;
+	}
+
+	private baseSectionsFor(
+		state: CompositeTasksOverlayState,
+		projected: ProjectedTasks,
+		projKey: string,
+		width: number,
+		page: boolean,
+	): BaseTaskSection[] {
+		const key = `${width}\0${page ? 1 : 0}\0${skinEpoch()}\0${tierRevision()}\0${projKey}`;
+		if (this.baseSectionsMemo?.key === key) return this.baseSectionsMemo.sections;
+		const sections = buildBaseTaskSections(state, projected, width, page);
+		this.baseSectionsMemo = { key, sections };
+		return sections;
+	}
+
 	render(width: number): string[] {
 		const safeWidth = Math.max(1, Math.floor(width));
 		const state = this.state();
-		const boardKey = this.addInput === null ? boardRenderKey(state.board) : "";
+		const boardKey = boardRenderKey(state.board);
+		const { key: projKey, projected } = this.projectedFor(state, boardKey);
 		const cacheKey = (offset: number, followFlag: number): string =>
 			[
 				safeWidth,
@@ -1046,7 +1166,10 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			pinned.push(...this.addInput.render(safeWidth).map((line) => fitRow(line, safeWidth)));
 		}
 		if (this.status) pinned.push("", ...wrapTextWithAnsi(pancodeTheme().fg("warning", this.status), safeWidth));
-		const layout = layoutCompositeTasksOverlay(state, safeWidth, this.bodyRows - pinned.length);
+		const budget = this.bodyRows - pinned.length;
+		const page = roomyWorkPage(safeWidth, budget);
+		const baseSections = this.baseSectionsFor(state, projected, projKey, safeWidth, page);
+		const layout = layoutCompositeTasksOverlay(state, projected, baseSections, safeWidth, budget);
 		const follow = this.followSelection || this.layout === null;
 		this.layout = layout;
 		const total = layout.lines.length;
@@ -1128,7 +1251,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			return;
 		}
 		const state = this.state();
-		const rows = selectableRows(state);
+		const rows = this.projectedFor(state, boardRenderKey(state.board)).projected.selectable;
 		this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, Math.max(0, rows.length - 1)));
 		const verb = pageVerb(data);
 		if (verb === "pageUp" || verb === "pageDown") {
@@ -1149,6 +1272,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		const enter = verb === "select" || verb === "in" || data === "\n";
 		if (selected?.kind === "settled" && enter) {
 			this.showSettled = !this.showSettled;
+			this.projectedMemo = null;
 			this.followSelection = true;
 			this.requestRender();
 			return;
@@ -1190,13 +1314,22 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 
 	invalidate(): void {
 		this.renderMemo = null;
+		this.projectedMemo = null;
+		this.baseSectionsMemo = null;
 		this.addInput?.invalidate();
 	}
 
 	footerHint(): string {
 		if (this.addInput) return buildHint([{ key: "Enter", verb: "add" }], "back, keeps draft");
+		// Reuse the rows already projected by render() on this frame; only project on demand if render() has not run yet.
+		const rows =
+			this.projectedMemo?.projected.selectable ??
+			(() => {
+				const state = this.state();
+				return this.projectedFor(state, boardRenderKey(state.board)).projected.selectable;
+			})();
 		// Only the keys the selected row answers: Enter opens an artifact, and h, d and x act on operator tasks.
-		const selected = selectableRows(this.state())[this.selectedIndex];
+		const selected = rows[this.selectedIndex];
 		if ((selected?.kind === "user" || selected?.kind === "current") && isSameSelection(this.armedDrop, selected))
 			return buildHint(confirmOnceRail("x", "remove", selected.task.title));
 		const current = selected?.kind === "current" && this.options.onEditBoard ? selected.task : null;
@@ -1227,18 +1360,23 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 
 	/** The inbox changed under the open overlay: reread it, keep the selected row where it still exists, and repaint. */
 	reloadUserTasks(): void {
-		const before = selectableRows(this.state())[this.selectedIndex];
+		const beforeState = this.state();
+		const before = this.projectedFor(beforeState, boardRenderKey(beforeState.board)).projected.selectable[
+			this.selectedIndex
+		];
 		try {
 			this.userTasks = this.options.getUserTasks?.() ?? [];
 		} catch (error) {
 			this.status = error instanceof Error ? error.message : String(error);
 		}
-		const rows = selectableRows(this.state());
+		this.capturedEpoch += 1;
+		this.projectedMemo = null;
+		const afterState = this.state();
+		const rows = this.projectedFor(afterState, boardRenderKey(afterState.board)).projected.selectable;
 		const kept = before ? rows.findIndex((row) => isSameSelection(before, row)) : -1;
 		this.selectedIndex = kept >= 0 ? kept : Math.max(0, Math.min(this.selectedIndex, rows.length - 1));
 		const armed = this.armedDrop;
 		if (armed && !rows.some((row) => isSameSelection(armed, row))) this.armedDrop = undefined;
-		this.capturedEpoch += 1;
 		this.followSelection = true;
 		this.requestRender();
 	}
@@ -1301,12 +1439,14 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		}
 		this.status = errors.join("; ");
 		this.capturedEpoch += 1;
+		this.projectedMemo = null;
 	}
 
 	private refreshUserTasks(): void {
 		if (this.options.getUserTasks) {
 			this.userTasks = this.options.getUserTasks();
 			this.capturedEpoch += 1;
+			this.projectedMemo = null;
 		}
 	}
 
@@ -1315,6 +1455,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		const result = this.options.onEditBoard?.(mutation);
 		this.status =
 			result === undefined ? "Board edits are unavailable." : result.ok ? `${landed} The agent is told.` : result.message;
+		this.projectedMemo = null;
 		this.requestRender();
 		return result?.ok === true;
 	}
@@ -1370,7 +1511,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			mutation(id);
 			this.refreshUserTasks();
 			const linked = status === "handed" ? undefined : this.readBoard()?.tasks.find((task) => task.userTaskId === id);
-			const stillOpen = linked !== undefined && operatorOverride(linked, this.userTasks) !== null;
+			const stillOpen = linked !== undefined && operatorOverride(linked, userTasksMap(this.userTasks)) !== null;
 			this.status = `Operator task ${id} ${status}.${stillOpen ? ` ${linked.id} stays open on the agent's board, so steer the turn if it should stop.` : ""}`;
 		} catch (error) {
 			this.status = error instanceof Error ? error.message : String(error);
