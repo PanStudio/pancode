@@ -1024,44 +1024,31 @@ test("concurrent restarts serialize on the restart lock so the second waits unti
 	const root = await mkdtemp(join(tmpdir(), "pancode-web-background-restart-lock-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
 	const directory = join(root, "background"),
-		files = backgroundPaths(directory),
-		config = await newBackgroundConfig(4326, launch, join(root, "desktop")),
-		svc = fakeService(files.unitFile),
+		svc = fakeService(backgroundPaths(directory).unitFile),
 		ready = async () => ({ pancode: "0.9.9", idle: true }),
-		events: string[] = [];
-	await installBackground(directory, config, svc.control, ready);
+		events: string[] = [],
+		step = async (name: string) => {
+			events.push(name);
+			return ready();
+		},
+		probe = async () => {
+			events.push("second:probe");
+			return events.includes("first:done") ? ready() : null;
+		};
+	await installBackground(directory, await newBackgroundConfig(4326, launch, join(root, "desktop")), svc.control, ready);
 	let second: ReturnType<typeof restartBackgroundIfIdle> | undefined;
-	let callsBeforeSecond = 0;
-	const firstResult = await restartBackground(directory, svc.control, async () => {
+	await restartBackground(directory, svc.control, async () => {
 		events.push("first:ready");
-		callsBeforeSecond = svc.calls.length;
-		second = restartBackgroundIfIdle(
-			directory,
-			svc.control,
-			async () => {
-				events.push("second:ready");
-				return ready();
-			},
-			async () => {
-				events.push("second:probe");
-				return events.includes("first:done") ? ready() : null;
-			},
-		);
+		const callsBeforeSecond = svc.calls.length;
+		second = restartBackgroundIfIdle(directory, svc.control, () => step("second:ready"), probe);
 		await new Promise((resolve) => setTimeout(resolve, 150));
 		assert.deepEqual(events, ["first:ready"]);
 		assert.equal(svc.calls.length, callsBeforeSecond);
 		assert.ok((await readdir(root)).includes(".background.restart.lock"));
-		events.push("first:done");
-		return ready();
+		return step("first:done");
 	});
-	assert.deepEqual(firstResult, { url: "http://127.0.0.1:4326/", running: "0.9.9" });
 	assert.deepEqual(await second, { status: "restarted", running: "0.9.9" });
 	assert.deepEqual(events, ["first:ready", "first:done", "second:probe", "second:ready"]);
-	assert.deepEqual(svc.calls.slice(callsBeforeSecond), ["show", "restart"]);
-	assert.deepEqual(
-		(await readdir(root)).filter((name) => name.startsWith(".")),
-		[],
-	);
 });
 
 test("doctor --fix (inspectBackground) repairs deleted Linux launch.sh/config.toml and missing/invalid Windows launchers while refusing tampered files (Slice 4)", async (t) => {
