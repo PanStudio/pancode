@@ -1,29 +1,29 @@
-# PanTerm, panels, files and the Board
+# The PanCode window, panels, files and the Board
 
 The [TUI design contract](../architecture/tui-design.md) explains the layout and rendering rules behind these controls.
 
-This page covers PanTerm (PanCode's own terminal window), Panos at home, agent tabs and panes, the window folder hook, attaching to a running session, viewing files from the composer, and the Board panel.
+This page covers the PanCode window, Panos at home, agent tabs and panes, the window folder hook, attaching to a running session, viewing files from the composer, and the Board panel.
 
 ## The terminal PanCode runs in
 
 Bare `pancode` boots straight into the terminal it was started in. It starts no
-other program and installs nothing beyond PanCode itself. PanTerm (`0.5.32-7`,
-built on Rio `v0.5.32`) is the terminal window the installer places beside
-PanCode on Linux x64 (glibc 2.28 or newer), WSL, macOS and native Windows x64,
-and the app launcher, Start Menu or `~/Applications/PanCode.app` opens PanCode
-in it. In PanTerm, unless your settings set `interface.mode` or
+other program and installs nothing beyond PanCode itself. On Linux x64 (glibc
+2.28 or newer), WSL, macOS and native Windows x64, the installer places the
+PanCode window (`0.5.32-7`, built on Rio `v0.5.32`) beside PanCode, and the app
+launcher, Start Menu or `~/Applications/PanCode.app` opens PanCode in it. In
+the PanCode window, unless your settings set `interface.mode` or
 `interface.frameRate`, PanCode runs fullscreen with the side rail and draws at
 the refresh rate of the monitor its window is on, following the monitor when
-the window moves ([terminal-host.ts](../../src/core/terminal-host.ts)).
-PanTerm bundles its own font, follows system light and dark appearance, keeps
+the window moves ([terminal-host.ts](../../src/core/terminal-host.ts)). The
+window bundles its own font, follows system light and dark appearance, keeps
 the tab strip visible even with one tab, and updates window and tab titles with
-the active thread or session name. Several sessions are several terminal or
-PanTerm tabs, splits or windows, one PanCode in each.
+the active thread or session name. Several sessions are separate tabs, splits
+or terminal windows, one PanCode in each.
 
-On Windows and WSL, closing a PanTerm window while PanCode is running hides it
-in the notification area (with Open PanCode, New tab and Quit PanCode on its
+On Windows and WSL, closing the PanCode window while PanCode is running hides
+it in the notification area (with Open PanCode, New tab and Quit PanCode on its
 menu) instead of ending the session, and `Ctrl+V` pastes as `Ctrl+Shift+V` so
-dictation tools reach PanCode. On Linux under X11, PanTerm requires
+dictation tools reach PanCode. On Linux under X11, the PanCode window requires
 `libxkbcommon.so.0`, `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` at runtime.
 
 The Agents hub (`Alt+2`, `/fleet`) and the Board panel (`Alt+4`, `/board`) run
@@ -33,7 +33,7 @@ inside PanCode in any terminal. See [The Board panel](#the-board-panel) and
 ## Panos at home
 
 Opening PanCode from your app launcher, Start Menu, `~/Applications/PanCode.app`
-or the installer's choice `1` opens a PanTerm window that boots straight into a
+or the installer's choice `1` opens the PanCode window, booting straight into a
 Panos session in your home folder ([pancode.ts](../../src/cli/pancode.ts)).
 There is no pre-boot Home menu and no home-folder confirmation prompt there.
 New tabs opened with the tab bar's `+` button start independent home sessions,
@@ -51,7 +51,7 @@ and automatic focus relaunch after an upgrade activates a new build. Set
 `interface.home: off` in user settings to skip that pre-boot Home list in plain
 terminals and keep the startup folder confirmation prompt.
 
-Inside a fullscreen PanTerm window, the collapsible side rail sits beside the
+Inside a fullscreen PanCode window, the collapsible side rail sits beside the
 transcript and starts **expanded**
 ([interactive-surface.ts](../../src/entry/boot/interactive-surface.ts),
 [sidebar-rail.ts](../../src/interactive/sidebar-rail.ts)): on **HOME** in a
@@ -68,17 +68,18 @@ in the rail header:
   projects** (or discovered **Projects** when no recent session is recorded),
   **Resume a session** (the two newest sessions of each of the first three
   recent projects) and **Start** (**Open a folder…**, **New project…**, **Start
-  here**). Activating a project or resumed session opens it in a **new PanTerm
-  tab**; if that session already has an open tab, PanTerm focuses the existing
-  tab instead of duplicating it ([thread-tabs.ts](../../src/lib/panterm/thread-tabs.ts)).
-  When the PanTerm control channel is unavailable, rows show a fallback hint
-  (`no tab`, `opens here` or `no tab ctl`) and fall back to opening in place or
-  printing the shell command.
+  here**). Activating a project or resumed session opens it in a **new tab**;
+  if that session already has an open tab, the PanCode window focuses the
+  existing tab instead of duplicating it
+  ([thread-tabs.ts](../../src/lib/panterm/thread-tabs.ts)). When the window
+  control channel is unavailable, rows show a fallback hint (`no tab`,
+  `opens here` or `no tab ctl`) and fall back to opening in place or printing
+  the shell command.
 - **THREADS** lists open goal threads ordered **Needs you**, **Active** and
   **Parked**, with **Settled** and **Archived** folded below, filtered to the
   current folder unless you switch to all folders. Each goal owns every session
   that advances it across forks, restarts and folder changes, and opens or
-  focuses its own PanTerm tab. The thread header (`Ctrl+G` then `e`) shows the
+  focuses its own tab. The thread header (`Ctrl+G` then `e`) shows the
   goal, config chip, attached folders and sessions. Per-thread routes and
   autonomy layer above `.pancode/settings.local.yaml`, and attached folders join
   the sandbox writable roots for that thread's sessions and local workers. A
@@ -108,9 +109,9 @@ onboarding tour after the first painted frame
 so it never repeats automatically. It never opens on `--resume`, the resume
 picker, a YOLO-at-boot hold card or a `/restart` handoff.
 
-Inside PanTerm the tour has six anchored steps (**Meet Panos**, **The side
-rail**, **Projects and tabs**, **Models and routes**, **Approvals and
-autonomy**, and **Where to go next**); outside PanTerm it shows the four
+In the PanCode window the tour has six anchored steps (**Meet Panos**, **The
+side rail**, **Projects and tabs**, **Models and routes**, **Approvals and
+autonomy**, and **Where to go next**); in another terminal it shows the four
 terminal steps (omitting **The side rail** and **Projects and tabs**). Navigate
 with mouse hover and clicks or with `→`/`Enter` (next), `←`/`Backspace` (back)
 and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
@@ -122,8 +123,8 @@ interactive terminal with `/tour`.
 
 ## Agent tabs and panes
 
-Inside PanTerm, Panos and the operator share one workspace of tabs and split
-panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down on macOS):
+In the PanCode window, Panos and the operator share one workspace of tabs and
+split panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down on macOS):
 
 - **Rail `agents` section.** Under `THREADS` in the side rail, the `agents`
   section lists this session's creator, direct child sessions and running
@@ -132,17 +133,17 @@ panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down on macOS):
   [sidebar-agent-tabs.ts](../../src/interactive/sidebar-agent-tabs.ts)). Live
   heartbeat states show as `!` (waiting on operator), `○ idle`, `◐` (working)
   or ended. Right-clicking a row (or pressing `Enter` when focused) opens
-  actions to message the agent, focus or open its PanTerm tab, or close an
+  actions to message the agent, focus or open its tab, or close an
   owned session.
 - **Automatic worker lane tabs.** When Panos dispatches non-shadow workers from
-  an attended PanTerm session with an active control channel, PanCode opens
-  read-only `pancode fleet view <runId> --follow --all` lane tabs (up to 4
+  an attended PanCode window session with an active control channel, PanCode
+  opens read-only `pancode fleet view <runId> --follow --all` lane tabs (up to 4
   concurrent auto-opened tabs) and restores keyboard focus to Panos's tab so
   typing is uninterrupted
   ([panterm-lane-tabs.ts](../../src/interactive/panterm-lane-tabs.ts)).
-- **The `terminal` tool and `PANTERM_CONTROL`.** PanTerm `0.5.32-7` exposes a
-  local owner-only control channel (`PANTERM_CONTROL`) that Panos uses through
-  the [`terminal` tool](tool-usage.md#terminal-manage-panterm-tabs-and-panes-by-name)
+- **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window (`0.5.32-7`)
+  exposes a local owner-only control channel (`PANTERM_CONTROL`) that Panos uses
+  through the [`terminal` tool](tool-usage.md#terminal-manage-window-tabs-and-panes-by-name)
   to `list`, `open`, `focus`, `title`, `resize`, `close` and `send` keys to
   tabs and split panes by name ([terminal-surface.ts](../../src/tools/terminal-surface.ts)):
   - `open` creates tabs or splits (`where: "right"` or `"down"`) of kind
@@ -167,7 +168,7 @@ panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down on macOS):
 
 ## The window folder hook
 
-When `install.sh` installs PanTerm on Linux, macOS or WSL (unless
+When `install.sh` installs the PanCode window on Linux, macOS or WSL (unless
 `--no-modify-path` is passed), it appends a guarded prompt hook block to
 `~/.bashrc` and, when zsh is the login shell or `~/.zshrc` exists,
 `${ZDOTDIR:-~}/.zshrc` ([install.sh](../../scripts/install.sh)):
@@ -188,12 +189,13 @@ fi
 # <<< pancode: window folder report <<<
 ```
 
-The hook runs only inside a PanTerm pane (`PANTERM_PANE` set) and preserves the
-previous command's exit status. At every prompt it emits an OSC 7 working
-directory sequence (`kitty-shell-cwd://<host><cwd>`), so PanTerm always knows
-each pane's current folder, including inside WSL where Windows PanTerm cannot
-inspect Linux `/proc` directly, and so a folder reported by an exited PanCode
-session does not linger after returning to the shell.
+The hook runs only inside a PanCode window pane (`PANTERM_PANE` set) and
+preserves the previous command's exit status. At every prompt it emits an OSC 7
+working directory sequence (`kitty-shell-cwd://<host><cwd>`), so the PanCode
+window always knows each pane's current folder, including inside WSL where the
+window on Windows cannot inspect Linux `/proc` directly, and so a folder
+reported by an exited PanCode session does not linger after returning to the
+shell.
 
 `pancode uninstall` removes the block cleanly when it is unchanged, and leaves
 a block you edited in place while noting that in the uninstall summary
@@ -202,7 +204,7 @@ a block you edited in place while noting that in the uninstall summary
 ## Attach to a running session
 
 To observe, approve or pair with an interactive session from a second terminal,
-over SSH, or in another PanTerm pane, open an attach socket inside the running
+over SSH, or in another pane, open an attach socket inside the running
 session with `/attach`:
 
 ```text
@@ -235,7 +237,7 @@ A client holds the lower of `--role` (default `observer`) and the host's
 | `approve` (`approver`) | Everything in `observe`, plus answer approval cards (`:approve`, `:deny`), reply to forwarded `ask_user` rounds (`:reply`), ask side questions (`:ask`), receive `page_operator` push alerts (`page`/`page.ack`), and send `talk` check-ins through `routes.comms`. |
 | `pair` | Everything in `approve`, plus send operator-authored messages, steers and `:interrupt`. Compatible with `skill:panvoice` (`pancode hub install skill:panvoice`) for phone voice control over Tailscale. |
 
-Inside PanTerm, `terminal(action="open", kind="pancode-view", session="<id>")`
+In the PanCode window, `terminal(action="open", kind="pancode-view", session="<id>")`
 opens an attached view in a tab or split pane. It checks the target session id,
 platform and live attach socket up front, refusing immediately on Windows or
 when `/attach` is not open instead of opening a failing pane. See
@@ -293,9 +295,9 @@ Board views load in-process when first shown and on `r`. After a turn in which t
 
 | Key | Default | What it controls |
 | --- | --- | --- |
-| `interface.home` | `"auto"` | `auto` shows the pre-boot Home list when starting in a plain terminal in a home or system folder (PanTerm launcher windows boot straight into Panos at home with the HOME side rail); `off` skips the pre-boot list and keeps the startup folder prompt. |
+| `interface.home` | `"auto"` | `auto` shows the pre-boot Home list when starting in a plain terminal in a home or system folder (the PanCode window boots straight into Panos at home with the HOME side rail); `off` skips the pre-boot list and keeps the startup folder prompt. |
 | `interface.linkedFolders` | `[]` | Extra absolute workspace roots shown in the side rail's FOLDERS view and in the Windows Start Menu Jump List (user settings only). |
-| `interface.optionAsAlt` | `"auto"` | `auto`, `both` or `left`: which macOS Option key runs PanCode shortcuts in PanTerm and the desktop app (user settings only). |
+| `interface.optionAsAlt` | `"auto"` | `auto`, `both` or `left`: which macOS Option key runs PanCode shortcuts in the PanCode window and the desktop app (user settings only). |
 | `interface.keybindings."pancode.panel.board"` | `alt+4` | Rebind the board key. The leader entry `Ctrl+G` then `4` is fixed. |
 | `fleet.history.journal` | `true` | Whether dispatched runs write their display feed to `<stateDir>/runs/<runId>/feed.jsonl`, which the Agents panel's live stream and `fleet view` follow, and its structural projection to the run's telemetry journal. |
 
