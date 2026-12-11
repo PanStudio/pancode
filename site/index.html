@@ -176,10 +176,6 @@
     </ol>
   </section>
 
-  <section class="section page compact" id="cost" aria-labelledby="cost-title">
-    <div class="section-heading"><p class="eyebrow">License</p><h2 id="cost-title">Read every line.<br><em>Start free.</em></h2><p>PanCode is source-available under the <a href="https://github.com/PanStudio/pancode#license">PanCode License 1.0</a>. It is free for individuals, for organizations with fewer than 100 people and under $1M in revenue, and for noncommercial research and teaching. Anyone may evaluate it for a larger organization for 32 consecutive days. After that, ask about a <a href="mailto:license@pancode.dev">commercial license</a>.</p></div>
-  </section>
-
   <section class="section page faq" id="questions" aria-labelledby="faq-title">
     <div class="section-heading"><h2 id="faq-title">Questions</h2></div>
     <div class="faq-items">
@@ -191,7 +187,7 @@
       <details><summary>Does PanCode send anything home?</summary><p>No usage analytics, and no account. PanCode asks pancode.dev for the newest release number, and your prompts go to the models and agents you choose, on your own credentials and billing.</p></details>
       <details><summary>Is there a desktop app?</summary><p>A local browser interface ships in alpha via <code class="nobr">pancode gui --open</code>, with <code>--listen &lt;ip&gt;</code> for a private network and a machine switcher for SSH hosts. Everything on this page works in the terminal.</p></details>
       <details><summary>How does it update?</summary><p>An installer install updates itself at most once a day and switches over at your next start or on <code>/restart</code> (which keeps a home session). A plain-terminal pre-boot Home list also relaunches on focus. User-writable npm, pnpm, bun or Volta installs on Linux or macOS update after you quit. Set <code>interface.autoUpdate: false</code> for <code>pancode upgrade</code> only.</p></details>
-      <details><summary>Is it stable?</summary><p>PanCode is before 1.0, so commands and settings can change between releases. Read the <a href="https://github.com/PanStudio/pancode/blob/main/CHANGELOG.md">changelog</a> before you upgrade. Upgrading an earlier PanCode home backs up <code>settings.yaml</code> as <code>settings.yaml.&lt;previous version&gt;.bak</code> and removes retired keys once; run <code>pancode routes plan --apply</code> to fill your route table, or <code>pancode doctor --fix</code> for project files and copied configs.</p></details>
+      <details><summary>How is PanCode licensed?</summary><p>PanCode is source-available under the <a href="https://github.com/PanStudio/pancode#license">PanCode License 1.0</a>. It is free for individuals, for organizations with fewer than 100 people and under $1M in revenue, and for noncommercial research and teaching; larger organizations may evaluate it for 32 consecutive days before asking about a <a href="mailto:license@pancode.dev">commercial license</a>.</p></details>
       <details><summary>Where do I get help?</summary><p>Open a <a href="https://github.com/PanStudio/pancode/issues">GitHub issue</a>, or run <code>/report</code> in a session to draft a redacted report before anything leaves your machine.</p></details>
     </div>
   </section>
