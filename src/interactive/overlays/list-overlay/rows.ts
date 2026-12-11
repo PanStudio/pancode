@@ -19,7 +19,6 @@ import {
 	positionRow,
 	selectionRow,
 } from "../../theme/index.js";
-import { skinEpoch } from "../../theme/tokens.js";
 import type { ListOverlayItem, RenderedRow } from "../list-overlay-model.js";
 import { groupedByBestMatch, NARROW_ROW_WIDTH } from "../list-overlay-model.js";
 import { type DetailMemo, detailLines, padLine } from "./detail-pane.js";
@@ -43,20 +42,6 @@ export interface FilterMemo {
 	items: ReadonlyArray<ListOverlayItem>;
 }
 
-export interface RowsLayoutMemo {
-	renderedRows: RenderedRow[];
-	rowIndexByItem: Int32Array;
-	prefixItemCounts: Int32Array;
-}
-
-export interface ListMetricsMemo {
-	width: number;
-	skin: number;
-	lead: number;
-	metaColumn: number;
-	anyCut: boolean | null;
-}
-
 export interface SelectionReserve {
 	key: string;
 	rows: number;
@@ -76,8 +61,6 @@ export interface ListOverlayRowsState {
 	readonly filterText: string;
 	readonly selectedIndex: number;
 	filterMemo: FilterMemo | null;
-	rowsCache: WeakMap<ReadonlyArray<ListOverlayItem>, RowsLayoutMemo>;
-	metricsCache: WeakMap<ReadonlyArray<ListOverlayItem>, ListMetricsMemo>;
 	selectionReserve: SelectionReserve;
 	listScrollOffset: number;
 	listPage: number;
@@ -262,7 +245,7 @@ function reservedSelectionBlock(
 }
 
 /** The list's rows in draw order: each group header, then its items. */
-function renderedRowsFor(filteredItems: ReadonlyArray<ListOverlayItem>): RenderedRow[] {
+export function renderedRowsFor(filteredItems: ReadonlyArray<ListOverlayItem>): RenderedRow[] {
 	const uniqueGroups: string[] = [];
 	const seenGroups = new Set<string>();
 	// A search has already put the best group first; with no search this is the list's own order.
@@ -303,66 +286,16 @@ function renderedRowsFor(filteredItems: ReadonlyArray<ListOverlayItem>): Rendere
 	return renderedRows;
 }
 
-/** Memoized grouped rows plus O(1) item-index and prefix-count tables for `filtered`. */
-export function rowsLayoutFor(
-	ctx: Pick<ListOverlayRowsState, "rowsCache">,
-	filtered: ReadonlyArray<ListOverlayItem>,
-): RowsLayoutMemo {
-	const cached = ctx.rowsCache.get(filtered);
-	if (cached !== undefined) return cached;
-	const renderedRows = renderedRowsFor(filtered);
-	const rowIndexByItem = new Int32Array(filtered.length).fill(-1);
-	const prefixItemCounts = new Int32Array(renderedRows.length + 1);
-	let itemCount = 0;
-	for (let i = 0; i < renderedRows.length; i += 1) {
-		const row = renderedRows[i];
-		if (row?.type === "item" && row.itemIndex !== undefined) {
-			rowIndexByItem[row.itemIndex] = i;
-			itemCount += 1;
-		}
-		prefixItemCounts[i + 1] = itemCount;
-	}
-	const next: RowsLayoutMemo = {
-		renderedRows,
-		rowIndexByItem,
-		prefixItemCounts,
-	};
-	ctx.rowsCache.set(filtered, next);
-	return next;
-}
-
-function listMetricsFor(
-	ctx: Pick<ListOverlayRowsState, "metricsCache">,
-	filtered: ReadonlyArray<ListOverlayItem>,
-	width: number,
-): ListMetricsMemo {
-	const skin = skinEpoch();
-	const cached = ctx.metricsCache.get(filtered);
-	if (cached !== undefined && cached.width === width && cached.skin === skin) {
-		return cached;
-	}
-	const next: ListMetricsMemo = {
-		width,
-		skin,
-		lead: leadWidth(width - 2, filtered),
-		metaColumn: metaWidth(filtered),
-		anyCut: null,
-	};
-	ctx.metricsCache.set(filtered, next);
-	return next;
-}
-
 export function renderList(
 	ctx: ListOverlayRowsState,
 	width: number,
 	listMaxLines: number,
 	filteredItems: ReadonlyArray<ListOverlayItem>,
-	rowsLayout: RowsLayoutMemo,
+	renderedRows: ReadonlyArray<RenderedRow>,
 	focusLine = false,
 ): string[] {
 	const lines: string[] = [];
 	const allItems = ctx.items;
-	const renderedRows = rowsLayout.renderedRows;
 
 	if (filteredItems.length === 0) {
 		// A list with nothing in it and a filter that matched nothing are
@@ -389,15 +322,14 @@ export function renderList(
 			lines.push(padLine(`  ${wrapped}${cut ? ` ${GLYPH.ellipsis}` : ""}`, width));
 		}
 	} else {
-		const metrics = listMetricsFor(ctx, filteredItems, width);
-		const { lead, metaColumn } = metrics;
+		const lead = leadWidth(width - 2, filteredItems);
+		const metaColumn = metaWidth(filteredItems);
 		// With no detail pane, a two-column row the width cuts is stated whole under the list for the focused
 		// row. The rows are reserved whenever any row is cut, so moving the cursor never resizes the window.
-		let focus: string[] = [];
-		if (focusLine && listMaxLines >= FOCUS_LINE_MIN_LIST_ROWS) {
-			metrics.anyCut ??= anyRowCut(width - 2, filteredItems, lead);
-			if (metrics.anyCut) focus = focusLineRows(width, filteredItems[ctx.selectedIndex]);
-		}
+		let focus =
+			focusLine && listMaxLines >= FOCUS_LINE_MIN_LIST_ROWS && anyRowCut(width - 2, filteredItems, lead)
+				? focusLineRows(width, filteredItems[ctx.selectedIndex])
+				: [];
 		// With no pane the tier states the selection under the list, whether or not the width cut its text: the focus
 		// line restates the row, the block says what the row leaves out.
 		const block = focusLine ? reservedSelectionBlock(ctx, width, filteredItems) : [];
@@ -413,7 +345,7 @@ export function renderList(
 		while (blockRows > 0 && windowFor(blockRows).itemRows < listFloor) blockRows -= 1;
 		const scrollRows = windowFor(blockRows).scrollRows;
 		const itemRows = Math.max(1, windowFor(blockRows).itemRows);
-		const selectedRowIndex = rowsLayout.rowIndexByItem[ctx.selectedIndex] ?? -1;
+		const selectedRowIndex = renderedRows.findIndex((row) => row.type === "item" && row.itemIndex === ctx.selectedIndex);
 
 		if (selectedRowIndex !== -1) {
 			if (selectedRowIndex < ctx.listScrollOffset) {
@@ -426,10 +358,9 @@ export function renderList(
 		ctx.listScrollOffset = Math.max(0, Math.min(ctx.listScrollOffset, renderedRows.length - itemRows));
 		ctx.listPage = Math.max(1, itemRows);
 
-		const windowEnd = Math.min(renderedRows.length, ctx.listScrollOffset + itemRows);
-		for (let i = ctx.listScrollOffset; i < windowEnd; i += 1) {
-			const row = renderedRows[i];
-			if (!row) continue;
+		const visibleRows = renderedRows.slice(ctx.listScrollOffset, ctx.listScrollOffset + itemRows);
+
+		for (const row of visibleRows) {
 			if (row.type === "group") {
 				lines.push(padLine(listGroupHeader(pancodeTheme(), row.groupName ?? "", width), width));
 			} else {
@@ -461,9 +392,9 @@ export function renderList(
 		if (scrollRows > 0) {
 			// The position counts the rows a reader can select; a group header slides
 			// with the window but is not one of them. The unit says what the rows are.
-			const before = rowsLayout.prefixItemCounts[ctx.listScrollOffset] ?? 0;
-			const afterEnd = rowsLayout.prefixItemCounts[windowEnd] ?? before;
-			const total = rowsLayout.prefixItemCounts[renderedRows.length] ?? 0;
+			const before = renderedRows.slice(0, ctx.listScrollOffset).filter((row) => row.type === "item").length;
+			const shown = visibleRows.filter((row) => row.type === "item").length;
+			const total = renderedRows.filter((row) => row.type === "item").length;
 			const start = Math.min(before + 1, total);
 			lines.push(
 				padLine(
@@ -471,7 +402,7 @@ export function renderList(
 						pancodeTheme(),
 						{
 							start,
-							end: Math.max(start, afterEnd),
+							end: Math.max(start, before + shown),
 							total,
 							...(ctx.options.unit !== undefined ? { unit: ctx.options.unit } : {}),
 							...(ctx.detailPaneVisible() ? {} : { keys: ["PgUp/PgDn page"] }),
