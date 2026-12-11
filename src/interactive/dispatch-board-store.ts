@@ -24,6 +24,7 @@ function toRow(
 	now: number,
 	usage: DispatchRunUsage,
 	ttft: string | null,
+	taskSummary?: string,
 ): DispatchBoardRow {
 	const retry = entry.retry;
 	const progress = entry.progress;
@@ -44,7 +45,7 @@ function toRow(
 		connectionId: entry.connectionId ?? "-",
 		wireModelId: entry.modelId ?? "-",
 		...(entry.endpoint !== undefined ? { endpoint: { ...entry.endpoint } } : {}),
-		...(entry.taskSummary !== undefined ? { taskSummary: fleetNodeTaskBrief(entry.taskSummary) } : {}),
+		...(taskSummary !== undefined ? { taskSummary } : {}),
 		...(entry.budget !== undefined ? { budget: entry.budget } : {}),
 		status: entry.status,
 		startedAtMs: entry.startedAtMs,
@@ -197,6 +198,27 @@ function boardOrder(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {
 	});
 }
 
+function sameTuple(a: readonly unknown[], b: readonly unknown[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i += 1) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
+function createRowCache() {
+	let entry: { readonly key: readonly unknown[]; readonly rows: ReadonlyArray<DispatchBoardRow> } | null = null;
+	return {
+		get(key: readonly unknown[]): ReadonlyArray<DispatchBoardRow> | null {
+			return entry !== null && sameTuple(entry.key, key) ? entry.rows : null;
+		},
+		set(key: readonly unknown[], rows: ReadonlyArray<DispatchBoardRow>): ReadonlyArray<DispatchBoardRow> {
+			entry = { key, rows };
+			return rows;
+		},
+	};
+}
+
 /** The board keeps display order and reads every run fact from telemetry; tokens and cost from its read model. */
 export function createDispatchBoardStore(
 	projection: Pick<TelemetryContract, "snapshot" | "subscribe" | "reconcileRuns" | "setFleetPhase" | "read">,
@@ -228,42 +250,26 @@ export function createDispatchBoardStore(
 	unsubscribe(): void;
 } {
 	let current = projection.snapshot();
+	let storeRevision = 0;
 	const plans = createFleetPlanRuns(Date.now, readDurablePlans, currentSessionId);
 	const unsubscribe = projection.subscribe((snapshot) => {
 		current = snapshot;
+		storeRevision += 1;
 	});
 	// Settled workers from before this process, held once complete like the durable plans; until then a paint shows
 	// what has loaded. A run this process folds outranks its earlier row.
 	let earlierRuns: ReadonlyArray<DispatchBoardRow> | null = null;
-	const historyRows = (): ReadonlyArray<DispatchBoardRow> => {
-		let loaded = earlierRuns;
-		if (loaded === null) {
-			try {
-				const read = readDurableRuns?.() ?? { rows: [], complete: true };
-				loaded = read.rows;
-				if (read.complete) earlierRuns = loaded;
-			} catch {
-				// An unreadable ledger costs the history, never the board.
-				earlierRuns = loaded = [];
-			}
+	const loadEarlierRuns = (): { rows: ReadonlyArray<DispatchBoardRow>; complete: boolean } => {
+		if (earlierRuns !== null) return { rows: earlierRuns, complete: true };
+		try {
+			const read = readDurableRuns?.() ?? { rows: [], complete: true };
+			if (read.complete) earlierRuns = read.rows;
+			return read;
+		} catch {
+			// An unreadable ledger costs the history, never the board.
+			earlierRuns = [];
+			return { rows: earlierRuns, complete: true };
 		}
-		const live = new Set(current.runs.map((run) => run.runId));
-		const view = projection.read?.live() ?? null;
-		const activeSession = currentSessionId?.() ?? null;
-		return loaded
-			.filter((row) => !live.has(row.runId))
-			.map((row) => {
-				const telemetry = view?.run(row.runId) ?? null;
-				const enriched =
-					telemetry === null
-						? row
-						: { ...row, usage: dispatchRunUsage(view, row.runId), ttft: dispatchRunTtft(view, row.runId), telemetry };
-				if (activeSession !== null && enriched.sessionId === activeSession && enriched.earlier === true) {
-					const { earlier: _earlier, ...sameSession } = enriched;
-					return sameSession;
-				}
-				return enriched;
-			});
 	};
 	// Read once per settled run: its record no longer changes, and a repaint must not read the disk.
 	const recorded = new Map<string, DispatchRunUsage>();
@@ -281,10 +287,65 @@ export function createDispatchBoardStore(
 		}
 		return found.kind === "ready" ? found : usage;
 	};
-	const projectRows = (activeOnly: boolean): ReadonlyArray<DispatchBoardRow> => {
+	// A run's task prompt never changes while it runs; keep its stripped brief so repaints skip the regex.
+	const taskBriefs = new Map<string, { raw: string; brief: string }>();
+	const taskBriefOf = (runId: string, raw: string | undefined): string | undefined => {
+		if (raw === undefined) return undefined;
+		const cached = taskBriefs.get(runId);
+		if (cached !== undefined && cached.raw === raw) return cached.brief;
+		const brief = fleetNodeTaskBrief(raw);
+		taskBriefs.set(runId, { raw, brief });
+		return brief;
+	};
+
+	interface WorkerProjection {
+		storeRevision: number;
+		view: TelemetryView | null;
+		activeSession: string | null;
+		clockSecond: number;
+		all: ReadonlyArray<DispatchBoardRow>;
+		active: ReadonlyArray<DispatchBoardRow>;
+		byRun: ReadonlyMap<string, DispatchBoardRow>;
+		sessionWorkers?: ReadonlyArray<DispatchBoardRow>;
+	}
+	let workerCache: WorkerProjection | null = null;
+	const cacheWorkers = (
+		all: ReadonlyArray<DispatchBoardRow>,
+		view: TelemetryView | null,
+		activeSession: string | null,
+		clockSecond?: number,
+	): WorkerProjection => {
+		const active = all.filter((row) => !isTerminalStatus(row.status));
+		workerCache = {
+			storeRevision,
+			view,
+			activeSession,
+			clockSecond: clockSecond ?? (active.length > 0 ? Math.floor(Date.now() / 1_000) : 0),
+			all,
+			active,
+			byRun: new Map(all.map((row) => [row.runId, row])),
+		};
+		return workerCache;
+	};
+	const projectWorkers = (activeSession = currentSessionId?.() ?? null): WorkerProjection => {
 		const view = projection.read?.live() ?? null;
-		const activeSession = currentSessionId?.() ?? null;
-		return [...current.runs]
+		const cached = workerCache;
+		if (
+			cached !== null &&
+			cached.storeRevision === storeRevision &&
+			cached.view === view &&
+			cached.activeSession === activeSession
+		) {
+			if (cached.active.length === 0) return cached;
+			const nowSecond = Math.floor(Date.now() / 1_000);
+			if (cached.clockSecond === nowSecond) return cached;
+			// Only live runs have moving telemetry clocks; settled rows stay untouched across second ticks.
+			const all = cached.all.map((row) =>
+				isTerminalStatus(row.status) ? row : { ...row, telemetry: view?.run(row.runId) ?? null },
+			);
+			return cacheWorkers(all, view, activeSession, nowSecond);
+		}
+		const all = [...current.runs]
 			.reverse()
 			.sort(
 				(a, b) =>
@@ -294,7 +355,13 @@ export function createDispatchBoardStore(
 			.map((run) => {
 				const live = dispatchRunUsage(view, run.runId);
 				const usage = isTerminalStatus(run.status) ? settledUsage(run.runId, live) : live;
-				const row = toRow(run, current.generatedAt, usage, dispatchRunTtft(view, run.runId));
+				const row = toRow(
+					run,
+					current.generatedAt,
+					usage,
+					dispatchRunTtft(view, run.runId),
+					taskBriefOf(run.runId, run.taskSummary),
+				);
 				const fromEarlierSession =
 					activeSession !== null &&
 					isTerminalStatus(row.status) &&
@@ -308,9 +375,60 @@ export function createDispatchBoardStore(
 						? { routeFirstOutput: routeFirstOutput(view, row.connectionId, row.wireModelId, "worker") }
 						: {}),
 				};
-			})
-			.filter((row) => !activeOnly || !isTerminalStatus(row.status));
+			});
+		return cacheWorkers(all, view, activeSession);
 	};
+
+	let historyCache: {
+		view: TelemetryView | null;
+		activeSession: string | null;
+		enriched: ReadonlyArray<DispatchBoardRow>;
+		byRun: ReadonlyMap<string, DispatchBoardRow>;
+		rows: ReadonlyArray<DispatchBoardRow>;
+	} | null = null;
+	const historyRows = (workers: WorkerProjection): ReadonlyArray<DispatchBoardRow> => {
+		const { rows: loaded, complete } = loadEarlierRuns();
+		const reusable =
+			historyCache !== null && historyCache.view === workers.view && historyCache.activeSession === workers.activeSession
+				? historyCache
+				: null;
+		if (reusable !== null && reusable.byRun === workers.byRun) return reusable.rows;
+		const enriched =
+			reusable !== null
+				? reusable.enriched
+				: loaded.map((row) => {
+						const telemetry = workers.view?.run(row.runId) ?? null;
+						const next =
+							telemetry === null
+								? row
+								: {
+										...row,
+										usage: dispatchRunUsage(workers.view, row.runId),
+										ttft: dispatchRunTtft(workers.view, row.runId),
+										telemetry,
+									};
+						if (workers.activeSession !== null && next.sessionId === workers.activeSession && next.earlier === true) {
+							const { earlier: _earlier, ...sameSession } = next;
+							return sameSession;
+						}
+						return next;
+					});
+		const filtered =
+			workers.byRun.size === 0 || !enriched.some((row) => workers.byRun.has(row.runId))
+				? enriched
+				: enriched.filter((row) => !workers.byRun.has(row.runId));
+		if (complete) {
+			historyCache = {
+				view: workers.view,
+				activeSession: workers.activeSession,
+				enriched,
+				byRun: workers.byRun,
+				rows: filtered,
+			};
+		}
+		return filtered;
+	};
+
 	const orderedBySession = (rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] => {
 		const active: DispatchBoardRow[] = [];
 		const earlier: DispatchBoardRow[] = [];
@@ -322,16 +440,29 @@ export function createDispatchBoardStore(
 		row.earlier !== true &&
 		(activeSession === null || typeof row.sessionId !== "string" || row.sessionId === activeSession);
 	const emptyRows: ReadonlyArray<DispatchBoardRow> = [];
+
+	const rowsCache = createRowCache();
+	const workerRowsCache = createRowCache();
+	const liveRowsCache = createRowCache();
+	const allLiveRowsCache = createRowCache();
+
 	return {
 		plans,
 		rows() {
-			const workers = projectRows(false);
-			const byRun = new Map(workers.map((row) => [row.runId, row]));
-			const planRows = plans.runs().map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now()));
+			const workers = projectWorkers();
+			const history = historyRows(workers);
+			const planSecond = plans.live().length > 0 ? Math.floor(Date.now() / 1_000) : 0;
+			const cached = rowsCache.get([workers.all, history, plans.revision, planSecond]);
+			if (cached !== null) return cached;
+			const now = Date.now();
+			const planRows = plans.runs().map((plan) => fleetPlanRow(planWithWorkers(plan, workers.byRun), now));
 			// This session's runs (including resumed runs from the same session) lead; runs from earlier sessions follow.
-			return orderedBySession([...workers, ...planRows, ...historyRows()]);
+			return rowsCache.set(
+				[workers.all, history, plans.revision, planSecond],
+				orderedBySession([...workers.all, ...planRows, ...history]),
+			);
 		},
-		activeRows: () => (current.runs.length === 0 ? emptyRows : projectRows(true)),
+		activeRows: () => (current.runs.length === 0 ? emptyRows : projectWorkers().active),
 		liveRows: () => {
 			// Fast path when no runs or plans are active: avoids sorting and projecting on every keystroke.
 			const activeSession = currentSessionId?.() ?? null;
@@ -339,49 +470,68 @@ export function createDispatchBoardStore(
 				.live()
 				.filter((plan) => activeSession === null || typeof plan.sessionId !== "string" || plan.sessionId === activeSession);
 			if (current.runs.length === 0 && live.length === 0) return emptyRows;
+			const workers = projectWorkers(activeSession);
+			const key = [workers.all, plans.revision, live.length > 0 ? Math.floor(Date.now() / 1_000) : 0];
+			const cached = liveRowsCache.get(key);
+			if (cached !== null) return cached;
 			// One projection per frame: the active rows and their settled council siblings are both read from it,
 			// scoped to this session so cross-process runs in a shared state home do not crowd another session's band.
-			const all = projectRows(false).filter((row) => isSessionRow(row, activeSession));
-			const workers = withCouncilSiblings(
+			const all = workers.all.filter((row) => isSessionRow(row, activeSession));
+			const sessionWorkers = withCouncilSiblings(
 				all.filter((row) => !isTerminalStatus(row.status)),
 				all,
 			);
-			if (live.length === 0) return workers;
-			const byRun = new Map(all.map((row) => [row.runId, row]));
-			return [...live.map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now())), ...workers];
+			const now = Date.now();
+			return liveRowsCache.set(
+				key,
+				live.length === 0
+					? sessionWorkers
+					: [...live.map((plan) => fleetPlanRow(planWithWorkers(plan, workers.byRun), now)), ...sessionWorkers],
+			);
 		},
 		allLiveRows: () => {
 			const livePlans = plans.live();
 			if (current.runs.length === 0 && livePlans.length === 0) return emptyRows;
-			if (livePlans.length === 0) return projectRows(true);
-			const all = projectRows(false);
-			const byRun = new Map(all.map((row) => [row.runId, row]));
+			const workers = projectWorkers();
+			if (livePlans.length === 0) return workers.active;
+			const key = [workers.all, plans.revision, Math.floor(Date.now() / 1_000)];
+			const cached = allLiveRowsCache.get(key);
+			if (cached !== null) return cached;
 			const seen = new Set<string>();
 			const out: DispatchBoardRow[] = [];
+			const now = Date.now();
 			for (const plan of livePlans) {
-				const row = fleetPlanRow(planWithWorkers(plan, byRun), Date.now());
+				const row = fleetPlanRow(planWithWorkers(plan, workers.byRun), now);
 				seen.add(row.runId);
 				out.push(row);
 			}
-			for (const worker of all) {
-				if (isTerminalStatus(worker.status) || seen.has(worker.runId)) continue;
+			for (const worker of workers.active) {
+				if (seen.has(worker.runId)) continue;
 				seen.add(worker.runId);
 				out.push(worker);
 			}
-			return out;
+			return allLiveRowsCache.set(key, out);
 		},
-		workerRows: () => orderedBySession([...projectRows(false), ...historyRows()]),
+		workerRows: () => {
+			const workers = projectWorkers();
+			const history = historyRows(workers);
+			const key = [workers.all, history];
+			return workerRowsCache.get(key) ?? workerRowsCache.set(key, orderedBySession([...workers.all, ...history]));
+		},
 		sessionWorkerRows: () => {
-			const activeSession = currentSessionId?.() ?? null;
-			return boardOrder(projectRows(false).filter((row) => isSessionRow(row, activeSession)));
+			const workers = projectWorkers();
+			workers.sessionWorkers ??= boardOrder(workers.all.filter((row) => isSessionRow(row, workers.activeSession)));
+			return workers.sessionWorkers;
 		},
 		reconcile() {
 			projection.reconcileRuns();
 			current = projection.snapshot();
+			storeRevision += 1;
 		},
 		setFleetPhase(runId, phase) {
 			projection.setFleetPhase(runId, phase);
 			current = projection.snapshot();
+			storeRevision += 1;
 		},
 		unsubscribe,
 	};

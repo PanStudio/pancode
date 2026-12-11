@@ -64,6 +64,8 @@ export interface FleetPlanRunView {
 }
 
 export interface FleetPlanRuns {
+	/** Monotonic revision incremented on every plan mutation or hydration. */
+	readonly revision: number;
 	start(rootId: string, preview: FleetRunPreview, origin?: "model"): void;
 	stepDispatched(rootId: string, event: FleetRunStepEvent): void;
 	stepSettled(rootId: string, outcome: FleetRunStepOutcome): void;
@@ -104,6 +106,7 @@ export function createFleetPlanRuns(
 	const plans = new Map<string, FleetPlanRunView>();
 	const stops = new Map<string, () => void>();
 	let hydrated = false;
+	let revision = 0;
 	// A plan the operator stopped ends as cancelled, whatever the runner's own verdict on the steps it cut short.
 	const endState = (plan: FleetPlanRunView, verdict: "passed" | "failed"): FleetPlanRunView["state"] =>
 		plan.state === "cancelling" ? "cancelled" : verdict;
@@ -112,6 +115,7 @@ export function createFleetPlanRuns(
 		if (plan === undefined) return null;
 		const next = change(plan);
 		plans.set(rootId, next);
+		revision += 1;
 		return next;
 	};
 	const updateStep = (rootId: string, stepId: string, change: (step: FleetPlanStepView) => FleetPlanStepView): void => {
@@ -121,6 +125,9 @@ export function createFleetPlanRuns(
 		}));
 	};
 	return {
+		get revision() {
+			return revision;
+		},
 		start(rootId, preview, origin) {
 			const steps = preview.waves.flatMap((wave) =>
 				wave.steps.map(
@@ -149,6 +156,7 @@ export function createFleetPlanRuns(
 				...(sessionId !== null ? { sessionId } : {}),
 				...(origin !== undefined ? { origin } : {}),
 			});
+			revision += 1;
 		},
 		stepDispatched(rootId, event) {
 			updateStep(rootId, event.stepId, (step) => ({
@@ -192,7 +200,12 @@ export function createFleetPlanRuns(
 			// from its callbacks, which always outrank what the disk said earlier.
 			if (!hydrated) {
 				hydrated = true;
-				for (const plan of readDurable()) if (!plans.has(plan.rootId)) plans.set(plan.rootId, plan);
+				for (const plan of readDurable()) {
+					if (!plans.has(plan.rootId)) {
+						plans.set(plan.rootId, plan);
+						revision += 1;
+					}
+				}
 			}
 			const activeSession = currentSessionId?.() ?? null;
 			return [...plans.values()].map((plan) =>

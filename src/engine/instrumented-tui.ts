@@ -211,6 +211,7 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	}
 
 	override stop(options?: TuiStopOptions): void {
+		this.deferredAdmission.settled();
 		this.widthChanges.cancel();
 		this.invalidateFrameRows();
 		super.stop(options);
@@ -419,6 +420,7 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	}
 
 	override stop(options?: TuiStopOptions): void {
+		this.deferredAdmission.settled();
 		this.widthChanges.cancel();
 		super.stop(options);
 	}

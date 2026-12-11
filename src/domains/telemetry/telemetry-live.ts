@@ -165,15 +165,23 @@ export function telemetryView(
 			const verified = verifiedRuns.get(runId);
 			if (verified?.source === run) return verified.telemetry;
 			// A frame on an open run whose journal and scope are as its DTO read them advances only the clock, so a fleet
-			// card no longer refolds its run on every poll. Each view reads the scope once more: a seal another process
-			// lands publishes no record here, and the next view rebuild is where the card picks it up.
+			// card no longer refolds its run on every poll. A finished or sealed run has a fixed clock and reuses its DTO
+			// directly. Each view reads the scope once more: a seal another process lands publishes no record here, and
+			// the next view rebuild is where the card picks it up.
 			const open = openRuns.get(runId);
 			const quiet = open?.source === run ? open : undefined;
-			if (quiet && rechecked.has(runId)) return runTelemetryAt(runId, run, quiet.telemetry);
+			const reuseQuiet = (entry: OpenRun): RunTelemetryV1 => {
+				const terminal = run.records.at(-1);
+				if (entry.telemetry.settled !== null || terminal?.k === "run.sealed" || terminal?.k === "share.sealed") {
+					return entry.telemetry;
+				}
+				return runTelemetryAt(runId, run, entry.telemetry);
+			};
+			if (quiet && rechecked.has(runId)) return reuseQuiet(quiet);
 			rechecked.add(runId);
 			const files = scope(runId);
 			const shape = scopeShape(files);
-			if (quiet && sameScope(quiet.scope, shape)) return runTelemetryAt(runId, run, quiet.telemetry);
+			if (quiet && sameScope(quiet.scope, shape)) return reuseQuiet(quiet);
 			const telemetry = runTelemetry(runId, run, {}, files);
 			// A settled run is held like an open one until its seal verifies. Left out, every frame reread its scope from
 			// disk and refolded it, and runs settling together stalled the host that still had to seal them (#425).

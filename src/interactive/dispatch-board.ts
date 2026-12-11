@@ -937,18 +937,28 @@ export function createDispatchBoardView(
 		return displayedBodyRows > 0 ? displayedBodyRows : bodyRows;
 	};
 	const isTargetHeightTooShort = (): boolean => bodyRows > 0 && bodyRows <= 2;
-	const hasVisibleTarget = (): boolean => {
-		const currentRows = rows();
+	const hasVisibleTargetFor = (
+		currentRows: ReadonlyArray<DispatchBoardRow>,
+		selected: DispatchBoardRow | null,
+	): boolean => {
 		if (currentRows.length === 0) return false;
 		const shown = effectiveDisplayedRows();
 		if (shown > 0 && shown <= 2) return false;
 		// A clipped body needs the selected row drawn inside it; an unclipped one only rejects a row drawn below it.
 		const clipped = bodyRows > 0 && shown < bodyRows;
 		if (shown <= 0 || (!clipped && renderedSelectedLine === null)) return true;
-		const selected = normalizeSelection(currentRows);
 		if (selected === null || renderedSelectedLine === null) return false;
 		if (renderedSelectedLine.runId !== selected.runId) return !clipped;
 		return renderedSelectedLine.lineIndex >= 0 && renderedSelectedLine.lineIndex < shown;
+	};
+	const visibleSelected = (currentRows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow | null => {
+		if (currentRows.length === 0) return null;
+		const selected = normalizeSelection(currentRows);
+		return hasVisibleTargetFor(currentRows, selected) ? selected : null;
+	};
+	const hasVisibleTarget = (): boolean => {
+		const currentRows = rows();
+		return currentRows.length > 0 && hasVisibleTargetFor(currentRows, normalizeSelection(currentRows));
 	};
 	const detailExpanded = (): boolean => expanded && hasVisibleTarget();
 
@@ -959,17 +969,19 @@ export function createDispatchBoardView(
 		return match !== undefined && isDispatchBoardRowSteerable(match) ? match : null;
 	};
 
-	const canOpenInlineSteer = (): boolean =>
-		inlineSteer === null && hasVisibleTarget() && (displayedBodyRows === 0 || displayedBodyRows >= bodyRows);
+	const inlineSteerFits = (): boolean =>
+		inlineSteer === null && (displayedBodyRows === 0 || displayedBodyRows >= bodyRows);
+	const canOpenInlineSteer = (): boolean => inlineSteerFits() && hasVisibleTarget();
 
-	const canSubmitInlineSteer = (): boolean => {
+	const canSubmitInlineSteerFor = (currentRows: ReadonlyArray<DispatchBoardRow>): boolean => {
 		if (inlineSteer === null || inlineSteer.status !== "active") return false;
 		const shown = effectiveDisplayedRows();
 		if (shown > 0 && shown <= 2) return false;
 		if (shown > 0 && renderedInlineEndRow !== null && renderedInlineEndRow > shown) return false;
 		if (shown > 0 && bodyRows > 0 && shown < bodyRows && renderedInlineEndRow === null) return false;
-		return findLiveInlineTarget(rows()) !== null;
+		return findLiveInlineTarget(currentRows) !== null;
 	};
+	const canSubmitInlineSteer = (): boolean => inlineSteer?.status === "active" && canSubmitInlineSteerFor(rows());
 
 	/**
 	 * Lock an active inline draft into target-gone state without rebinding or releasing input ownership
@@ -1028,11 +1040,11 @@ export function createDispatchBoardView(
 	};
 
 	const moveSelection = (delta: -1 | 1 | "first" | "last"): void => {
-		if (!hasVisibleTarget()) return;
 		const currentRows = rows();
+		if (currentRows.length === 0) return;
 		const visibleRows = selectableBoardRows(currentRows);
 		const selected = normalizeSelection(currentRows, visibleRows);
-		if (!selected || visibleRows.length < 2) return;
+		if (selected === null || !hasVisibleTargetFor(currentRows, selected) || visibleRows.length < 2) return;
 		const index = visibleRows.findIndex((row) => row.runId === selected.runId);
 		const nextIndex =
 			delta === "first"
@@ -1050,7 +1062,7 @@ export function createDispatchBoardView(
 		render(width: number): string[] {
 			const currentRows = rows();
 			reconcileInlineTarget(currentRows);
-			normalizeSelection(currentRows);
+			const selected = normalizeSelection(currentRows);
 			const snapshot = telemetry();
 			const safeWidth = Math.max(1, width);
 			const budget = bodyRows > 0 ? bodyRows : DOCK_BODY_ROWS_MAX;
@@ -1102,15 +1114,31 @@ export function createDispatchBoardView(
 					.filter((run) => run.evidence)
 					.map((run) => run.runId)
 					.join(",") ?? "";
-			const entries = dispatchBoardHintEntries(view);
-			const esc = dispatchBoardEscapeEntry(view);
+			const visible = hasVisibleTargetFor(currentRows, selected);
+			const isExpanded = expanded && visible;
+			const hintBoard = {
+				selectedRow: () => selected,
+				detailExpanded: () => isExpanded,
+				cancelArmed: () => visible && selected !== null && armedCancelRunId === selected.runId,
+				offersCollectives: view.offersCollectives,
+				isInlineSteerOpen: view.isInlineSteerOpen,
+				isInlineSteerTargetGone: view.isInlineSteerTargetGone,
+				hasVisibleTarget: () => visible,
+				canOpenInlineSteer: () => visible && inlineSteerFits(),
+				canSubmitInlineSteer: () => canSubmitInlineSteerFor(currentRows),
+				takeoverActive: view.takeoverActive,
+				canTakeover: () => visible && takeover.canOpen(selected),
+				unreadFailures: view.unreadFailures,
+			};
+			const entries = dispatchBoardHintEntries(hintBoard);
+			const esc = dispatchBoardEscapeEntry(hintBoard);
 			const inlineRows = renderInlineSteerBarLines(inlineSteer, inlineInput, safeWidth);
 			const reservedRows = inlineRows.length;
 			const capKeyRows = (candidate: string[]): string[] =>
 				bodyRows > 0 ? candidate.slice(0, Math.max(0, budget - reservedRows - 1)) : candidate;
 			let keyRows = capKeyRows(droppedKeyRows(entries, safeWidth, esc));
 			const draftKey = inlineSteer?.status === "active" ? `:${inlineInput.getValue()}` : "";
-			const key = `${safeWidth}|${budget}|${selectedRunId}|${detailExpanded()}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}${draftKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
+			const key = `${safeWidth}|${budget}|${selectedRunId}|${isExpanded}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}${draftKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
 			// The reveal animation reuses a layout, so its detail can come into view without a new one. A review drops the
 			// layout, because the unread note is part of it.
 			if (memo?.key === key && review.shown(selectedRunId, review.detailLine, displayedBodyRows)) memo = null;
@@ -1131,7 +1159,7 @@ export function createDispatchBoardView(
 					Math.max(1, budget - rowsUsed - reservedRows),
 					snapshot,
 					selectedRunId,
-					detailExpanded(),
+					isExpanded,
 					bodyRows > 0,
 					detailWindow,
 					unread,
@@ -1226,10 +1254,9 @@ export function createDispatchBoardView(
 			normalizeSelection(rows());
 		},
 		toggleDetail(): void {
-			if (!hasVisibleTarget()) return;
-			const row = normalizeSelection(rows());
+			const row = visibleSelected(rows());
 			if (row === null) return;
-			expanded = !detailExpanded();
+			expanded = !expanded;
 			review.target = expanded ? row : null;
 			detailWindow.offset = 0;
 		},
@@ -1238,11 +1265,10 @@ export function createDispatchBoardView(
 		},
 		detailExpanded,
 		takeoverActive: () => takeover.active(),
-		canTakeover: () => hasVisibleTarget() && takeover.canOpen(normalizeSelection(rows())),
+		canTakeover: () => takeover.canOpen(visibleSelected(rows())),
 		openTakeover(): boolean {
-			if (!hasVisibleTarget()) return false;
-			const row = normalizeSelection(rows());
-			if (!takeover.open(row)) return false;
+			const row = visibleSelected(rows());
+			if (row === null || !takeover.open(row)) return false;
 			review.target = row;
 			memo = null;
 			return true;
@@ -1278,8 +1304,8 @@ export function createDispatchBoardView(
 		canOpenInlineSteer,
 		canSubmitInlineSteer,
 		openInlineSteer(): DispatchBoardRow | null {
-			if (!canOpenInlineSteer()) return null;
-			const row = normalizeSelection(rows());
+			if (!inlineSteerFits()) return null;
+			const row = visibleSelected(rows());
 			if (row === null || !isDispatchBoardRowSteerable(row)) return null;
 			inlineSteer = {
 				status: "active",
@@ -1298,7 +1324,8 @@ export function createDispatchBoardView(
 				closeInlineSteer();
 				return { kind: "cancel" };
 			}
-			reconcileInlineTarget(rows());
+			const currentRows = rows();
+			reconcileInlineTarget(currentRows);
 			if (inlineSteer.status === "target-gone") {
 				const alreadyNotified = inlineSteer.notified;
 				inlineSteer.notified = true;
@@ -1316,7 +1343,7 @@ export function createDispatchBoardView(
 				return { kind: "typing" };
 			}
 			if (matchesKey(data, "enter")) {
-				if (!canSubmitInlineSteer()) return { kind: "typing" };
+				if (!canSubmitInlineSteerFor(currentRows)) return { kind: "typing" };
 				const text = inlineInput.getValue().trim();
 				const row = inlineSteer.row;
 				closeInlineSteer();
@@ -1328,13 +1355,18 @@ export function createDispatchBoardView(
 			return { kind: "typing" };
 		},
 		cancelArmed(): boolean {
-			if (!hasVisibleTarget()) return false;
-			const row = normalizeSelection(rows());
+			const row = visibleSelected(rows());
 			return row !== null && armedCancelRunId === row.runId;
 		},
 		armCancel(on: boolean): void {
-			if (on && !hasVisibleTarget()) return;
-			const next = on ? (normalizeSelection(rows())?.runId ?? null) : null;
+			let next: string | null = null;
+			if (on) {
+				const currentRows = rows();
+				if (currentRows.length === 0) return;
+				const row = normalizeSelection(currentRows);
+				if (!hasVisibleTargetFor(currentRows, row)) return;
+				next = row?.runId ?? null;
+			}
 			if (next === armedCancelRunId) return;
 			armedCancelRunId = next;
 			memo = null;

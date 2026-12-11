@@ -188,10 +188,19 @@ export function analyzeRun(
 	reference?: TelemetryRecord,
 	enqueuedTurnId?: string,
 ): Run {
+	const ref = reference ?? null;
 	const turnId = reference?.ctx.turnId ?? enqueuedTurnId ?? null;
 	const cached = runAnalyses.get(source);
-	if (cached && cached.runId === runId && cached.reference === (reference ?? null) && cached.turnId === turnId)
-		return cached;
+	if (cached && cached.runId === runId) {
+		if (cached.reference === ref && cached.turnId === turnId) return cached;
+		return {
+			...cached,
+			reference: ref,
+			sessionId: source.records[0]?.ctx.sessionId ?? reference?.ctx.sessionId ?? null,
+			turnId,
+			referencedAt: reference?.t ?? null,
+		};
+	}
 	const fold = foldRunJournal(source.records, READ_MODEL_FOLD);
 	const attempts = attemptsOf(source.records, fold.calls.attempts);
 	let settled: Run["settled"] = null;

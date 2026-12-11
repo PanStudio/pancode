@@ -56,6 +56,8 @@ export type ApplicationInputTui = TUI & ApplicationInputHost;
 function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBase): TBase {
 	const baseDoRender = (Base.prototype as unknown as { doRender: () => void }).doRender;
 	abstract class FrameClockScreen extends Base {
+		private pendingForce = false;
+
 		readonly frameClock: FrameClock = (() => {
 			const clock = createFrameClock();
 			clock.setSink(() => {
@@ -65,10 +67,8 @@ function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBa
 		})();
 
 		override requestRender(force = false): void {
-			if (force) {
-				super.requestRender(true);
-				return;
-			}
+			if (this.stopped) return;
+			if (force) this.pendingForce = true;
 			this.contentChanged = true;
 			this.requestViewRender();
 		}
@@ -79,10 +79,17 @@ function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBa
 		}
 
 		protected override doRender(): void {
-			this.frameClock.runExternalFrame(() => baseDoRender.call(this));
+			this.frameClock.runExternalFrame(() => {
+				if (this.pendingForce) {
+					this.pendingForce = false;
+					this.resetRenderState();
+				}
+				baseDoRender.call(this);
+			});
 		}
 
 		override stop(options?: TuiStopOptions): void {
+			this.pendingForce = false;
 			this.frameClock.cancel();
 			super.stop(options);
 		}

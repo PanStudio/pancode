@@ -89,6 +89,7 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 	let secondStart = Number.NEGATIVE_INFINITY;
 	let secondFrames = 0;
 	let lastEmitAt = Number.NEGATIVE_INFINITY;
+	let lastEmitEndAt = Number.NEGATIVE_INFINITY;
 	let gridOrigin = 0;
 	let nextSlot = 1;
 	let scheduledDeadline = 0;
@@ -138,9 +139,10 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 			if (render) render();
 			else sink?.(nowMs);
 		} finally {
+			lastEmitEndAt = getNow();
 			phase = "idle";
 		}
-		if (pending) arm();
+		if (pending) arm(true);
 	};
 
 	const onTimer = (): void => {
@@ -160,32 +162,32 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 		nextTickQueued = false;
 		if (!pending) return;
 		const nowMs = getNow();
-		if (nowMs - lastEmitAt >= periodMs) {
+		if (nowMs - lastEmitEndAt >= periodMs) {
 			anchor(nowMs);
 			emit(nowMs);
 			return;
 		}
-		const deadline = slotDeadline();
-		if (nowMs < deadline) {
-			arm();
-			return;
-		}
-		advanceSlot(nowMs, deadline);
-		emit(nowMs);
+		arm();
 	};
 
-	const arm = (): void => {
+	const arm = (fromEmit = false): void => {
 		if (!pending || nextTickQueued || timer !== null) return;
 		const nowMs = getNow();
-		const deadline = slotDeadline();
-		if (nowMs - lastEmitAt >= periodMs || nowMs >= deadline) {
+		// Only an idle clock emits on nextTick; a frame that just finished or overran must yield to timers and I/O.
+		if (!fromEmit && nowMs - lastEmitEndAt >= periodMs) {
 			nextTickQueued = true;
 			scheduleNextTick(onNextTick);
 			return;
 		}
-		// deadline > nowMs here, so Math.ceil(deadline - nowMs) is an integer >= 1.
+		let deadline = slotDeadline();
+		if (nowMs >= deadline) {
+			const missed = Math.floor((nowMs - deadline) / periodMs) + 1;
+			overrunCount += missed;
+			nextSlot += missed;
+			deadline = slotDeadline();
+		}
 		scheduledDeadline = deadline;
-		timer = scheduleTimer(onTimer, Math.ceil(deadline - nowMs));
+		timer = scheduleTimer(onTimer, Math.max(TIMER_RESOLUTION_MS, Math.ceil(deadline - nowMs)));
 	};
 
 	return {
