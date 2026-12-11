@@ -80,11 +80,15 @@ export function createPresentationFooter(scope: PresentationScope) {
 		},
 		getKeyHintFacts: (snapshot) => {
 			const mechanism = (snapshot?.thinking ?? harnessFacts.thinking()).capability?.mechanism;
+			const livePlanRunning = (dispatchBoardStore.plans?.live().length ?? 0) > 0;
+			if (livePlanRunning) scope.sawFleetPlan = true;
 			const hasBoardRows =
 				(snapshot !== undefined
 					? snapshot.work.liveRows.length > 0 || snapshot.work.settledWorkerRows.length > 0
 					: dispatchBoardStore.activeRows().length > 0) ||
-				(dispatchBoardStore.plans?.runs().length ?? 0) > 0 ||
+				livePlanRunning ||
+				scope.sawFleetPlan === true ||
+				scope.panelsStage.hasDurablePlanHistory?.() === true ||
 				(dispatchBoardStore.workerRows?.() ?? dispatchBoardStore.rows()).length > 0;
 			return {
 				...(deps.getQueuedMessageCount ? { queued: deps.getQueuedMessageCount() } : {}),

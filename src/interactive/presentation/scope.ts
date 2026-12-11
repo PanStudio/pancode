@@ -35,6 +35,7 @@ export interface PresentationScope {
 	bumpFacts: (() => void) | undefined;
 	loopSnapshot: readonly JobRecord[];
 	fleetBandRef: FleetBand | undefined;
+	sawFleetPlan?: boolean;
 	tickersStopped: boolean;
 	footerToolErrors: number;
 	footerToolTruncatedResults: number;

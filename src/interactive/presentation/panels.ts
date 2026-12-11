@@ -19,7 +19,7 @@ import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { createAssistantGenerationTiming, liveThroughput } from "../../session-control/assistant-generation-timing.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
-import { readDurableFleetPlans } from "../fleet-plan-history.js";
+import { readDurableFleetPlanPresence, readDurableFleetPlans } from "../fleet-plan-history.js";
 import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js";
 import type { ToolTallySnapshot } from "../footer/widgets.js";
 import { getActiveRenderTrace } from "../interactive-shell.js";
@@ -190,13 +190,21 @@ export function createPresentationPanels(scope: PresentationScope) {
 		dispatchSnapshot: () => deps.dispatch.snapshot(),
 		...STATIC_RUN_READERS,
 	});
+	const notifyHistory = (): void => {
+		if (scope.tickersStopped) return;
+		scope.bumpFacts?.();
+		scope.footer?.refresh();
+		requestRender();
+	};
 	const dispatchBoardStore = factories.createDispatchBoardStore(
 		deps.telemetry,
 		() => readDurableFleetPlans(getCwd(), deps.getSettings?.().fleet.worktrees.root),
-		() => readDurableWorkerRuns(getCwd(), deps.getSettings?.().fleet.worktrees.root, requestRender),
+		() => readDurableWorkerRuns(getCwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory),
 		recordedRunUsage,
 		() => deps.chat.getSessionId(),
 	);
+	const hasDurablePlanHistory = (): boolean =>
+		readDurableFleetPlanPresence(getCwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory).present;
 	const contextActivityStore = factories.createContextActivityStore(deps.bus, () => deps.chat.getSessionId());
 
 	const footerToolCounts = new Map<string, number>();
@@ -259,6 +267,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		visitToolCounts,
 		getExtensionStats,
 		getLiveWorkspaceSnapshot,
+		hasDurablePlanHistory,
 		keybindings,
 		quotaSummary,
 		reasoningRoutes,
