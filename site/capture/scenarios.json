@@ -1450,6 +1450,130 @@
 			}
 		},
 		{
+			"id": "panterm-context-board",
+			"summary": "live multi-turn session inside PanTerm with the /context board open beside the transcript",
+			"title": "Live /context board in PanCode",
+			"live": true,
+			"model": "gemma-4-26b",
+			"settings": ["interface: { mode: fullscreen, home: off }"],
+			"stillsOnly": true,
+			"profile": "configured",
+			"repo": "bookshelf-api",
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"steps": [
+				{
+					"wait": "Ask Panos",
+					"timeout": 30
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"type": "/context board"
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "cached[\\s\\S]*prefill",
+					"timeout": 20
+				},
+				{
+					"pause": 0.6
+				},
+				{
+					"type": "Read README.md, package.json, src/books.ts, src/paginate.ts, src/server.ts, and test/books.test.ts. Summarize what each file does and why the last-page test fails. Do not edit files yet."
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"gone": "bookshelf-api \u00b7 idle",
+					"timeout": 30
+				},
+				{
+					"until": "bookshelf-api \u00b7 idle",
+					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"timeout": 240
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"type": "Fix the pagination bug in src/paginate.ts and run npm test to verify."
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"gone": "bookshelf-api \u00b7 idle",
+					"timeout": 30
+				},
+				{
+					"until": "bookshelf-api \u00b7 idle",
+					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"timeout": 240
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"type": "Add a unit test in test/books.test.ts checking that a page beyond the end returns 404, run npm test, and show git diff."
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"gone": "bookshelf-api \u00b7 idle",
+					"timeout": 30
+				},
+				{
+					"until": "bookshelf-api \u00b7 idle",
+					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"timeout": 240
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"type": "Without calling tools, write a thorough API reference for every route in src/server.ts with query parameters, validation rules, error responses, concrete curl examples, and a full checklist of edge cases covered by test/books.test.ts."
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"gone": "bookshelf-api \u00b7 idle",
+					"timeout": 30
+				},
+				{
+					"until": "bookshelf-api \u00b7 idle",
+					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"timeout": 240
+				},
+				{
+					"pause": 1.2
+				},
+				{
+					"shot": "panterm-context-board"
+				}
+			],
+			"shots": {
+				"panterm-context-board": {
+					"label": "/context board",
+					"alt": "PanCode 0.9.9 /context board open beside a multi-turn session on bookshelf-api inside PanTerm: shows the live context well with the compaction trigger line, colored blocks across system, tools, agents, skills, project, messages, and tool results, solid cached and hatched prefill cells, the category legend, and session cache totals.",
+					"caption": "/context board (Alt+K) draws the live context well, category breakdown, and cache state beside the transcript inside PanTerm."
+				}
+			},
+			"panterm": true,
+			"window": {
+				"width": 1360,
+				"height": 840,
+				"scale": 1.5
+			}
+		},
+		{
 			"id": "cli-doctor",
 			"summary": "doctor --fix sets up a fresh install's state, then doctor prints a compact report of the rows that need attention",
 			"title": "PanCode doctor on a fresh install",

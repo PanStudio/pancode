@@ -1,0 +1,45 @@
+Live /context board in PanCode
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
+
+== panterm-context-board
+
+home | threads | folders   │○ Read README.md, package.json, src/books.ts, src/paginate.ts, src/server.ts, and             ⚙ gemma-4-26b · default
+                           │▣ ~/projects/bookshelf-api (home)  + attach                                                               ◷ 380h live
+○ Read README.md, package… │  Example Request:                                                                      │ Context                 26%
+  bookshelf-api · idle     │                                                                                        │ ▕ · · · · · · · · · · · ·▏
+                           │  ╌╌ bash                                                                               │ ▕ · · · · · · · · · · · ·▏
+                           │    curl -X POST http://localhost:3000/books \                                          │ ▕╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌▏◂
+                           │      -H "Content-Type: application/json" \                                             │ ▕ · · · · · · · · · · · ·▏
+                           │      -d '{"title": "The Great Gatsby", "author": "F. Scott Fitzgerald", "year": 1925}' │ ▕ · · · · · · · · · · · ·▏
+                           │                                                                                        │ ▕ · · · · · · · · · · · ·▏
+                           │  ────────────────────────────────────────────────────────────────────────────────      │ ▕ · · · · · · · · · · · ·▏
+                           │                                                                                        │ ▕ · · · · · · · · · · · ·▏
+                           │  Test Coverage Checklist                                                               │ ▕ · · · · · · · · · · · ·▏
+                           │                                                                                        │ ▕ · · · · · · · · · · · ·▏
+                           │  The following edge cases and behaviors are verified by test/books.test.ts:            │ ▕ · · · · · · · · · · · ·▏
+                           │                                                                                        │ ▕██████████████████▒▒▒▒ ·▏
+                           │  - [x] Health Check: Verifies GET /health returns { ok: true }.                        │ ▕████████████████████████▏
+                           │  - [x] Default Pagination: Verifies GET /books defaults to page 1 with a limit of 10.  │ ▕████████████████████████▏
+                           │  - [x] Pagination Math (Total Count): Verifies total count is correctly reported.      │ ▕████████████████████████▏
+                           │  - [x] Last Page Contents: Verifies that the final page correctly contains the         │ ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                           │        remaining items (e.g., the last 5 items when total is 25 and limit is 10).      │ █ system               9.0k
+                           │  - [x] Pagination Bounds (Out-of-range): Verifies GET /books returns 404 when          │ █ tools                7.8k
+                           │        requesting a page number exceeding the total page count.                        │ █ agents               1.0k
+                           │  - [x] Parameter Validation (Limit): Verifies 400 Bad Request when the limit exceeds   │ █ skills                326
+                           │        100.                                                                            │ █ project               238
+                           │  - [x] Resource Lookup (Success): Verifies GET /books/:id returns the correct book for │ █ messages             7.7k
+                           │        a valid ID.                                                                     │ █ results              8.0k
+                           │  - [x] Resource Lookup (Missing): Verifies GET /books/:id returns 404 for a            │ █ cached ▒ prefill
+                           │        non-existent ID.                                                                │ ◆ pin    ◂ compact
+                           │  - [x] Resource Creation (Success): Verifies POST /books correctly adds a book and     │ 34.1k / 131k used
+                           │        returns 201 with the new ID.                                                    │ Session
+                           │  - [x] Resource Creation (Validation): Verifies 400 Bad Request when the title field   │ cache hit —
+                           │        is missing or empty.                                                            │ from cache 967k
+                           │                                                                                        │ breaks 0
+                           │✓ Done · 28s · out 1.2k · cached 32.6k · 06:04                                          │ /context explains it
+                           │                                                                                        │
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │ Ask Panos…
+new                   menu │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+───────────────────────────│ autonomy default · bookshelf-api · main*         ctx █▌▒─── 26% │ think on (this model always thinks) │ gemma-4-26b
+                         « │ ? keys · / commands · ↓ workers  → tasks  ← rail     Try /memory to inspect project notes │ PanCode │ Alt+U harness
