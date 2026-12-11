@@ -171,7 +171,8 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
 - **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window (`0.5.32-8`)
   exposes a local owner-only control channel (`PANTERM_CONTROL`; on Linux and
   macOS the socket lives at `<runtime dir>/pancode/control-<hash>.sock` when a
-  private runtime directory exists, else `<config-dir>/control.sock`) that Panos
+  private runtime directory exists and the path fits the Unix socket length
+  limit, else `<config-dir>/control.sock`) that Panos
   uses through the [`terminal` tool](tool-usage.md#terminal-manage-window-tabs-and-panes-by-name)
   to `list`, `open`, `focus`, `title`, `resize`, `close` and `send` keys to
   tabs and split panes by name ([terminal-surface.ts](../../src/tools/terminal-surface.ts)):

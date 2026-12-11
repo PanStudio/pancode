@@ -66,8 +66,8 @@
 - Linux: the `PanCode` app menu entry opens a PanCode window. Without one, it opens PanCode in your terminal emulator (`$TERMINAL`, then `xdg-terminal-exec`, `x-terminal-emulator` and other common terminals), and with no terminal found it says so in a desktop notification.
 - Linux: the entry's right-click actions are `New PanCode window`, `Open a folder…` (with `zenity` or `kdialog`) and up to five recent project folders.
 - macOS: `~/Applications/PanCode.app` opens a PanCode window, or Terminal.app running PanCode without one.
-- WSL: the Windows Start Menu `PanCode` entry opens a PanCode window running PanCode in your distribution, or the desktop app as before without one.
-- Native Windows: the Start Menu `PanCode` entry opens a PanCode window. When a WSL2 distribution has PanCode installed, the window runs that PanCode, and otherwise native PanCode. Without a PanCode window, the entry opens the desktop app as before.
+- WSL: the Windows Start Menu `PanCode` entry opens the PanCode window this build ships, running PanCode in your distribution, or PanCode in a console window when that window is not installed.
+- Native Windows: the Start Menu `PanCode` entry opens the PanCode window this build ships. When a WSL2 distribution has PanCode installed, the window runs that PanCode, and otherwise native PanCode. Without that window, the entry opens PanCode in a console window.
 - Windows and WSL: the Start Menu entry and the pinned taskbar icon have a Jump List with `New PanCode window`, `Open a folder…` and up to five recent project folders.
 - A recent folder that no longer exists opens PanCode in your home folder, and PanCode says so.
 - On Windows and WSL, `pancode doctor` has a `Start Menu launcher` row naming the entry's target, whether it opens a PanCode window, and the Jump List's entries. It warns when the target is gone or the files are incomplete or changed. `pancode doctor --fix` rewrites an entry that is missing, incomplete or written by an earlier build, and leaves files you edited in place.
