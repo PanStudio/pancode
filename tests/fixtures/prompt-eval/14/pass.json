@@ -3,7 +3,7 @@
 	"name": "greeting",
 	"profile": "v1",
 	"target": "litellm",
-	"model": "mini/qwen3.8-27b-iq4r-v4",
+	"model": "node-a/qwen3.8-27b-iq4r-v4",
 	"run": 0,
 	"surface": "headless",
 	"commit": "3d11e1757",
@@ -37,5 +37,5 @@
 		"prompt_tokens_first": 7602,
 		"cached_first": 4096
 	},
-	"source": "synthetic: reply without a question (from mini/qwen3.8-27b-iq4r-v4 v1)"
+	"source": "synthetic: reply without a question (from node-a/qwen3.8-27b-iq4r-v4 v1)"
 }

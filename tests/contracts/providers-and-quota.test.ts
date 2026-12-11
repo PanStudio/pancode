@@ -885,10 +885,10 @@ describe("provider transport", () => {
 			headers,
 		);
 	const helloContext = { messages: [{ role: "user", content: "hello", timestamp: 0 }] } as unknown as Context;
-	const bladeModel = (extra?: Record<string, unknown>) =>
+	const gatewayModel = (extra?: Record<string, unknown>) =>
 		litellmRuntime.synthesizeModel(
-			{ id: "blade", runtime: "litellm", url: "http://blade.example:4000", ...extra } as ConnectionDescriptor,
-			"dynamo/qwen3.8-27b",
+			{ id: "gateway", runtime: "litellm", url: "http://gateway.example:4000", ...extra } as ConnectionDescriptor,
+			"node-b/qwen3.8-27b",
 			null,
 		) as Model<"openai-completions">;
 	const inertOverlayHandle = (onHide?: () => void): OverlayHandle => ({
@@ -1195,8 +1195,8 @@ describe("provider transport", () => {
 		const gatewayOmitted = await runChunks(
 			reportedChunks,
 			litellmRuntime.synthesizeModel(
-				{ id: "blade", runtime: "litellm", url: "http://blade.example:4000" },
-				"mini/qwen4-35b-a3b",
+				{ id: "gateway", runtime: "litellm", url: "http://gateway.example:4000" },
+				"node-a/qwen4-35b-a3b",
 				null,
 			) as Model<"openai-completions">,
 		);
@@ -1224,8 +1224,8 @@ describe("provider transport", () => {
 		let requestHeaders = new Headers();
 		const events: AssistantMessageEvent[] = [];
 		for await (const event of openAICompletionsApiProvider.streamSimple(
-			bladeModel({
-				litellm: { request: { tags: ["homelab"], timeoutSeconds: 90, streamTimeoutSeconds: 180, numRetries: 1 } },
+			gatewayModel({
+				litellm: { request: { tags: ["lab"], timeoutSeconds: 90, streamTimeoutSeconds: 180, numRetries: 1 } },
 			}),
 			helloContext,
 			{
@@ -1235,9 +1235,9 @@ describe("provider transport", () => {
 					requestHeaders = new Headers(init?.headers);
 					return completionResponse("gateway-ok", {
 						"x-litellm-call-id": "call-1",
-						"x-litellm-model-group": "dynamo/qwen3.8-27b",
+						"x-litellm-model-group": "node-b/qwen3.8-27b",
 						"x-litellm-model-name": "openai/qwen3.8-27b",
-						"x-litellm-model-api-base": "http://user:secret@dynamo.example:1234/v1?token=secret",
+						"x-litellm-model-api-base": "http://user:secret@node-b.example:1234/v1?token=secret",
 						"x-litellm-model-id": "deployment-1",
 						"x-litellm-attempted-fallbacks": "0",
 						"x-litellm-attempted-retries": "0",
@@ -1255,16 +1255,16 @@ describe("provider transport", () => {
 				"x-litellm-stream-timeout",
 				"x-litellm-num-retries",
 			].map((h) => requestHeaders.get(h)),
-			["pancode,homelab", "session-stable-1234", "90", "180", "1"],
+			["pancode,lab", "session-stable-1234", "90", "180", "1"],
 		);
 		const done = events.find((e) => e.type === "done");
 		ok(done?.type === "done");
 		deepStrictEqual(done.message.gatewayRouting, {
 			gateway: "litellm",
 			callId: "call-1",
-			modelGroup: "dynamo/qwen3.8-27b",
+			modelGroup: "node-b/qwen3.8-27b",
 			modelName: "openai/qwen3.8-27b",
-			apiBaseHost: "dynamo.example:1234",
+			apiBaseHost: "node-b.example:1234",
 			deploymentId: "deployment-1",
 			attemptedFallbacks: 0,
 			attemptedRetries: 0,
@@ -1275,7 +1275,7 @@ describe("provider transport", () => {
 			let requests = 0;
 			let failure = "";
 			try {
-				for await (const ev of openAICompletionsApiProvider.streamSimple(bladeModel(), helloContext, {
+				for await (const ev of openAICompletionsApiProvider.streamSimple(gatewayModel(), helloContext, {
 					apiKey: "test-key",
 					fetch: async () => {
 						requests++;
@@ -1290,7 +1290,7 @@ describe("provider transport", () => {
 		};
 		const routeFail = await stream503("unavailable");
 		strictEqual(routeFail.requests, 1);
-		for (const needle of ["unavailable", "dynamo/qwen3.8-27b", "connection 'blade'", "/model", "did not substitute"])
+		for (const needle of ["unavailable", "node-b/qwen3.8-27b", "connection 'gateway'", "/model", "did not substitute"])
 			ok(routeFail.failure.includes(needle), routeFail.failure);
 
 		const detail = `${"x".repeat(20_000)}TAIL-EVIDENCE`;

@@ -17,7 +17,7 @@ import { startWorkerRun } from "../../src/engine/worker-runtime.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
-const modelId = "dynamo/qwen3.8-27b";
+const modelId = "node-b/qwen3.8-27b";
 const reasoning = "Private intermediate fixture result: coefficient = 0.002.";
 const usage = {
 	input: 12,
@@ -310,7 +310,7 @@ test("LiteLLM completion replay retains completed reasoning and tool calls", asy
 // Replaying the reasoning made Qwopus repeat the call it led to (12 of 18 as
 // sent, 0 of 18 without); the saved transcript keeps it.
 test("Qwopus tool turns replay without reasoning, and its interrupted thought survives", async () => {
-	const model = fixtureModel("dynamo/qwopus3.8-27b-flash-v2");
+	const model = fixtureModel("node-b/qwopus3.8-27b-flash-v2");
 	const id = "0123456789abcdef0123456789abcdef";
 	const context: Context = {
 		messages: [

@@ -103,9 +103,9 @@ test("the host proxy rewrites Host, Origin and bearer, strips browser credential
 			throw new Error("not under test");
 		},
 		route: (id) =>
-			id === "blade"
+			id === "node-a"
 				? { kind: "ready", port, remotePort: REMOTE_LISTENER_PORT, token: REMOTE_TOKEN }
-				: id === "mini"
+				: id === "node-b"
 					? { kind: "pending", state: "connecting" }
 					: null,
 		forget: () => {},
@@ -155,7 +155,7 @@ test("the host proxy rewrites Host, Origin and bearer, strips browser credential
 	const browser = await window("Window A");
 
 	// A GET with the browser's own bearer, cookie, origin and query token: all replaced or removed.
-	const meta = await request("/m/blade/api/meta?token=not-for-the-host&after=x", {
+	const meta = await request("/m/node-a/api/meta?token=not-for-the-host&after=x", {
 		headers: { Authorization: `Bearer ${browser}`, Cookie: "session=browser", Origin: ORIGIN, "X-Keep": "1" },
 	});
 	assert.equal(meta.status, 200);
@@ -181,7 +181,7 @@ test("the host proxy rewrites Host, Origin and bearer, strips browser credential
 	const ticketResponse = await command("/api/events/ticket", browser);
 	assert.equal(ticketResponse.status, 200);
 	const { ticket } = (await ticketResponse.json()) as { ticket: string };
-	const events = await request(`/m/blade/api/events?ticket=${ticket}&after=e-1:3`);
+	const events = await request(`/m/node-a/api/events?ticket=${ticket}&after=e-1:3`);
 	assert.equal(events.status, 200);
 	assert.equal(events.headers.get("content-type"), "text/event-stream");
 	assert.equal(await events.text(), "event: hello\ndata: {}\n\n");
@@ -192,10 +192,10 @@ test("the host proxy rewrites Host, Origin and bearer, strips browser credential
 	assert.equal(stream.client, echoed.client);
 	// Spent: the same ticket opens nothing a second time, here or at the host.
 	const before = seen.length;
-	assert.equal((await request(`/m/blade/api/events?ticket=${ticket}`)).status, 401);
+	assert.equal((await request(`/m/node-a/api/events?ticket=${ticket}`)).status, 401);
 
 	// A command body travels with its idempotency key and epoch.
-	const posted = await request("/m/blade/api/sessions", {
+	const posted = await request("/m/node-a/api/sessions", {
 		method: "POST",
 		headers: {
 			Authorization: `Bearer ${browser}`,
@@ -215,7 +215,7 @@ test("the host proxy rewrites Host, Origin and bearer, strips browser credential
 	// A second window is a second client at the host too, so the host can tell the two apart.
 	const other = await window("Window B");
 	const second = (await (
-		await request("/m/blade/api/meta", { headers: { Authorization: `Bearer ${other}` } })
+		await request("/m/node-a/api/meta", { headers: { Authorization: `Bearer ${other}` } })
 	).json()) as {
 		client: string;
 	};
@@ -223,25 +223,25 @@ test("the host proxy rewrites Host, Origin and bearer, strips browser credential
 
 	// Local auth still guards the prefix: neither a wrong bearer nor the launch token reaches the host.
 	const guarded = seen.length;
-	assert.equal((await request("/m/blade/api/meta", { headers: { Authorization: "Bearer wrong" } })).status, 401);
+	assert.equal((await request("/m/node-a/api/meta", { headers: { Authorization: "Bearer wrong" } })).status, 401);
 	assert.equal(
-		(await request("/m/blade/api/meta", { headers: { Authorization: `Bearer ${LOCAL_TOKEN}` } })).status,
+		(await request("/m/node-a/api/meta", { headers: { Authorization: `Bearer ${LOCAL_TOKEN}` } })).status,
 		401,
 	);
-	assert.equal((await request("/m/blade/api/meta")).status, 401);
+	assert.equal((await request("/m/node-a/api/meta")).status, 401);
 	// Credentials are this app's to issue; the prefix never forwards an exchange.
-	assert.equal((await command("/m/blade/api/auth/clients", browser)).status, 404);
-	assert.equal((await command("/m/blade/api/events/ticket", browser)).status, 404);
+	assert.equal((await command("/m/node-a/api/auth/clients", browser)).status, 404);
+	assert.equal((await command("/m/node-a/api/events/ticket", browser)).status, 404);
 	// Nor a sign-out, which would revoke this app's own credential at the host rather than the window's.
-	assert.equal((await command("/m/blade/api/auth/revoke", browser)).status, 404);
+	assert.equal((await command("/m/node-a/api/auth/revoke", browser)).status, 404);
 	// Matched as the host routes it: decoded, so an encoded name or a trailing slash forwards nothing.
-	assert.equal((await command("/m/blade/api/auth/%72otate", browser)).status, 404);
-	assert.equal((await command("/m/blade/api/auth/rotate/", browser)).status, 404);
-	assert.equal((await command("/m/blade/api/auth/%E0", browser)).status, 400);
+	assert.equal((await command("/m/node-a/api/auth/%72otate", browser)).status, 404);
+	assert.equal((await command("/m/node-a/api/auth/rotate/", browser)).status, 404);
+	assert.equal((await command("/m/node-a/api/auth/%E0", browser)).status, 400);
 	assert.equal(seen.length, guarded);
 
 	// A remote refusal is reported as the host being unavailable, never as this app's credential being refused.
-	for (const path of ["/m/blade/api/refuse401", "/m/blade/api/refuse421"]) {
+	for (const path of ["/m/node-a/api/refuse401", "/m/node-a/api/refuse421"]) {
 		const refused = await request(path, { headers: { Authorization: `Bearer ${browser}` } });
 		assert.equal(refused.status, 502, path);
 		assert.equal((await problem(refused)).code, "unavailable", path);
@@ -249,10 +249,10 @@ test("the host proxy rewrites Host, Origin and bearer, strips browser credential
 
 	// A host that is not attached, or not known, is refused before any socket opens.
 	const unrouted = seen.length;
-	const pending = await request("/m/mini/api/meta", { headers: { Authorization: `Bearer ${browser}` } });
+	const pending = await request("/m/node-b/api/meta", { headers: { Authorization: `Bearer ${browser}` } });
 	assert.equal(pending.status, 503);
 	assert.equal((await problem(pending)).code, "unavailable");
-	for (const id of ["dragon", "local"]) {
+	for (const id of ["node-c", "local"]) {
 		const unknown = await request(`/m/${id}/api/meta`, { headers: { Authorization: `Bearer ${browser}` } });
 		assert.equal(unknown.status, 404, id);
 		assert.equal((await problem(unknown)).code, "not_found", id);

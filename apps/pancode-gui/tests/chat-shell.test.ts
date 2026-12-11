@@ -158,11 +158,11 @@ test("responseAuthor prefers the delegated worker and never guesses an attributi
 			text: "hello",
 			provenance: [
 				{ version: 1, role: "orchestrator", agentId: "pancode" },
-				{ version: 1, role: "worker", agentId: "reviewer", host: "dragon" },
+				{ version: 1, role: "worker", agentId: "reviewer", host: "node-c" },
 			],
 		}),
 	]);
-	assert.deepEqual(responseAuthor(delegated), { name: "reviewer · dragon", delegated: true });
+	assert.deepEqual(responseAuthor(delegated), { name: "reviewer · node-c", delegated: true });
 });
 
 test("responseAuthor reads past an activity group to the narrative the name sits above", () => {

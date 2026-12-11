@@ -431,7 +431,7 @@ it("Alt+O cycles the tier from the plan review card and the card redraws at the 
 						agentId: "scout",
 						scope: "readonly",
 						writes: [],
-						route: { connectionId: "blade", wireModelId: "dynamo/qwopus", hostId: "local" },
+						route: { connectionId: "gateway", wireModelId: "node-b/qwopus", hostId: "local" },
 					},
 				],
 			},
@@ -456,7 +456,7 @@ it("Alt+O cycles the tier from the plan review card and the card redraws at the 
 		return stripTerminalSequences(f.terminal.output.slice(from));
 	};
 	const standard = frame();
-	assert.match(standard, /blade · dynamo\/qwopus/u, "no tier approves an unseen route");
+	assert.match(standard, /gateway · node-b\/qwopus/u, "no tier approves an unseen route");
 	assert.doesNotMatch(standard, /host local/u, "standard keeps the step facts off the card");
 	const order = ["standard"];
 	for (let press = 0; press < 3; press++) {

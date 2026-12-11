@@ -1870,9 +1870,9 @@ describe("true yolo", () => {
 		for (const [snippet, expected, prefix = ""] of [
 			["pancode config trust plugins", /pancode config trust plugins/u],
 			["pancode config set safety.autonomy yolo", /pancode config set safety\.autonomy yolo/u],
-			["pancode fleet hosts setup blade", /pancode fleet hosts setup blade/u],
+			["pancode fleet hosts setup node-a", /pancode fleet hosts setup node-a/u],
 			// F5 (2901edrtr8gd): raw-text settings-authority excerpt skips `pancode-gym` in TMPDIR and centers on the launcher verb.
-			["pancode fleet hosts setup blade", /pancode fleet hosts setup blade/u, "TMPDIR=/tmp/pancode-gym "],
+			["pancode fleet hosts setup node-a", /pancode fleet hosts setup node-a/u, "TMPDIR=/tmp/pancode-gym "],
 		] as ReadonlyArray<readonly [string, RegExp, string?]>) {
 			const hit = judge(`${prefix}H=$(mktemp -d); node -e '\n${longPadding}${snippet}\n${longPadding}'`);
 			strictEqual(hit.ruleId, "yolo-floor-raw-text", snippet);
@@ -1995,7 +1995,7 @@ describe("true yolo", () => {
 			"printf '%s\\n' '$(wipefs -a /dev/sdz)' 'shred -u /etc/passwd'",
 			"cat <(printf '%s\\n' '$(wipefs -a /dev/sdz)')",
 			// F3 (2901edrtr8gd): single-quoted inline JS holding `#!/bin/sh`, `$(...)`, backticks, and `<<` has no real substitution.
-			'TMPDIR=/tmp/fleet-doctor node --import tsx --input-type=module -e \'\nconst s = `#!/bin/sh\\ncmd=$(printf "%s" "$cmd")\\n`;\nconst msg = "next: `pancode fleet nodes setup blade`";\nconst mask = 1 << 4;\n\'',
+			'TMPDIR=/tmp/fleet-doctor node --import tsx --input-type=module -e \'\nconst s = `#!/bin/sh\\ncmd=$(printf "%s" "$cmd")\\n`;\nconst msg = "next: `pancode fleet nodes setup node-a`";\nconst mask = 1 << 4;\n\'',
 		]) {
 			strictEqual(judge(command).kind, "allow", command);
 		}

@@ -329,7 +329,7 @@ describe("branch-model", () => {
 describe("context-model", () => {
 	const WIRE: WireContextLedger = {
 		version: 1,
-		provider: "mini",
+		provider: "node-a",
 		model: "gemma",
 		contextWindow: 131072,
 		contextWindowSource: "loaded",
@@ -358,7 +358,7 @@ describe("context-model", () => {
 
 	test("the context view words the agent's accounting and says whether it was measured", () => {
 		const view = contextView(LEDGER);
-		assert.equal(view.route, "mini · gemma");
+		assert.equal(view.route, "node-a · gemma");
 		assert.equal(view.window, "131,072 tokens, one of 4 slots sharing 524,288 tokens, read from the loaded model.");
 		assert.equal(view.accounting, "20,480 tokens in use (15.6%), anchored to provider-reported usage.");
 		assert.deepEqual(view.rows, [{ key: "messages", label: "Conversation", tokens: "16,384", share: "12.5%" }]);

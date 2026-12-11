@@ -875,11 +875,11 @@ describe("session-overview", () => {
 
 	test("an active run is listed before a queued one, and a run that never named its agent says so", () => {
 		const workers = new SessionWorkers();
-		workers.observe({ type: "fleet.enqueued", payload: { runId: "waiting", host: "blade" } });
+		workers.observe({ type: "fleet.enqueued", payload: { runId: "waiting", host: "node-a" } });
 		workers.observe({ type: "fleet.started", payload: { runId: "working", agentId: "builder" } });
 		assert.deepEqual(workers.summary().runs, [
 			{ runId: "working", agentId: "builder", state: "active", host: null },
-			{ runId: "waiting", agentId: null, state: "queued", host: "blade" },
+			{ runId: "waiting", agentId: null, state: "queued", host: "node-a" },
 		]);
 	});
 

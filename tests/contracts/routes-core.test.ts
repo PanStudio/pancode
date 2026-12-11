@@ -52,10 +52,10 @@ function resolve(spec: RoleSpec, layers: RouteLayer[]): RouteResolution {
 const targets = (resolution: RouteResolution): string[] => resolution.targets.map(formatRouteTarget);
 
 const USER = {
-	main: "litellm/mini/qwen4:medium",
-	side: "litellm/dynamo/nemotron",
+	main: "litellm/node-a/qwen4:medium",
+	side: "litellm/node-b/nemotron",
 	reviewer: ["codex/gpt-5.5:high", "main"],
-	agents: { to: "claude/sonnet-5-5", host: ["dragon", "local"] },
+	agents: { to: "claude/sonnet-5-5", host: ["node-c", "local"] },
 	"task.review": "reviewer",
 };
 
@@ -69,8 +69,8 @@ describe("routes", () => {
 
 	it("prefers the role's own name to its groups inside one scope", () => {
 		deepStrictEqual(routeKeys(agentRole("scout", "fast")), ["scout", "agents.fast", "agents"]);
-		const user = layer("user", { ...USER, "agents.fast": "claude/haiku-5-5", scout: "litellm/dynamo/nemotron" });
-		deepStrictEqual(targets(resolve(agentRole("scout", "fast"), [user])), ["litellm/dynamo/nemotron"]);
+		const user = layer("user", { ...USER, "agents.fast": "claude/haiku-5-5", scout: "litellm/node-b/nemotron" });
+		deepStrictEqual(targets(resolve(agentRole("scout", "fast"), [user])), ["litellm/node-b/nemotron"]);
 		deepStrictEqual(targets(resolve(agentRole("verifier", "fast"), [user])), ["claude/haiku-5-5"]);
 		deepStrictEqual(targets(resolve(agentRole("coder", "balanced"), [user])), ["claude/sonnet-5-5"]);
 	});
@@ -105,7 +105,7 @@ describe("routes", () => {
 		deepStrictEqual(targets(resolution), ["claude/sonnet-5-5"]);
 		deepStrictEqual(explainRoute(resolution), [
 			"coder -> claude/sonnet-5-5 [user: agents]",
-			"  host dragon, then local [user: agents]",
+			"  host node-c, then local [user: agents]",
 			"  skipped user: coder -> lmstudio/local-only (connection lmstudio is not configured)",
 		]);
 		const unrouted = resolve(MAIN_ROLE, [layer("user", { main: ["main", "lmstudio/x"] })]);
@@ -119,16 +119,16 @@ describe("routes", () => {
 	it("adds the main route last only for a role the main turn waits on", () => {
 		const layers = [layer("user", USER)];
 		const judge = resolve(side("judge"), layers);
-		deepStrictEqual(targets(judge), ["litellm/dynamo/nemotron", "litellm/mini/qwen4"]);
+		deepStrictEqual(targets(judge), ["litellm/node-b/nemotron", "litellm/node-a/qwen4"]);
 		deepStrictEqual(explainRoute(judge), [
-			"judge -> litellm/dynamo/nemotron [user: side]",
-			"  then litellm/mini/qwen4 (the main turn waits on this role)",
+			"judge -> litellm/node-b/nemotron [user: side]",
+			"  then litellm/node-a/qwen4 (the main turn waits on this role)",
 		]);
-		deepStrictEqual(targets(resolve(side("memory"), layers)), ["litellm/dynamo/nemotron"]);
+		deepStrictEqual(targets(resolve(side("memory"), layers)), ["litellm/node-b/nemotron"]);
 		// A written `main` expands to the main route, and the same model is never listed twice.
 		deepStrictEqual(targets(resolve(agentRole("reviewer", "balanced"), layers)), [
 			"codex/gpt-5.5:high",
-			"litellm/mini/qwen4:medium",
+			"litellm/node-a/qwen4:medium",
 		]);
 		const compaction = layer("user", { main: "claude/opus-5-5", compaction: ["claude/opus-5-5", "main"] });
 		deepStrictEqual(targets(resolve(side("compaction"), [compaction])), ["claude/opus-5-5"]);
@@ -161,12 +161,12 @@ describe("routes", () => {
 		const session = layer("session", { reviewer: "codex/gpt-5.5" });
 		const resolution = resolve(agentRole("reviewer", "balanced"), [session, layer("user", USER)]);
 		deepStrictEqual(targets(resolution), ["codex/gpt-5.5"]);
-		deepStrictEqual(resolution.hosts, ["dragon", "local"]);
+		deepStrictEqual(resolution.hosts, ["node-c", "local"]);
 		deepStrictEqual(resolution.placedBy, { scope: "user", key: "agents" });
-		const placed = layer("session", { reviewer: { host: "zbook" } });
+		const placed = layer("session", { reviewer: { host: "node-d" } });
 		const moved = resolve(agentRole("reviewer", "balanced"), [placed, layer("user", USER)]);
-		deepStrictEqual(moved.hosts, ["zbook"]);
-		deepStrictEqual(targets(moved), ["codex/gpt-5.5:high", "litellm/mini/qwen4:medium"]);
+		deepStrictEqual(moved.hosts, ["node-d"]);
+		deepStrictEqual(targets(moved), ["codex/gpt-5.5:high", "litellm/node-a/qwen4:medium"]);
 	});
 
 	it("reports an entry that does not parse and leaves it out", () => {
@@ -178,14 +178,14 @@ describe("routes", () => {
 			use: 4,
 			"task.": "x",
 			constructor: "x/y",
-			e: { to: ["x/y:high", "main"], host: "dragon", order: "measured" },
+			e: { to: ["x/y:high", "main"], host: "node-c", order: "measured" },
 		});
 		deepStrictEqual(parsed.issues.map((issue) => issue.key).sort(), ["a", "b", "c", "constructor", "d", "task.", "use"]);
 		deepStrictEqual(parsed.table.routes, {
 			e: {
 				to: [{ connection: "x", model: "y", thinkingLevel: "high" }, "main"],
 				off: false,
-				hosts: ["dragon"],
+				hosts: ["node-c"],
 				order: "measured",
 			},
 		});
@@ -196,7 +196,7 @@ describe("routes", () => {
 
 	it("names the entries that still decide after a route write", () => {
 		const routeSets = { alt: { main: "codex/gpt-5.5" } };
-		const settings = { connections: [], routes: { main: "litellm/mini/qwen4", use: "alt" }, routeSets };
+		const settings = { connections: [], routes: { main: "litellm/node-a/qwen4", use: "alt" }, routeSets };
 		attachRouteLayers(settings, [
 			buildRouteLayer("user", settings.routes, routeSets),
 			buildRouteLayer("project.local", { main: "claude/opus" }, routeSets),
@@ -208,17 +208,17 @@ describe("routes", () => {
 	it("projects RouteRows in role order with origins, probe states, and session-only detection", () => {
 		const settings = {
 			connections: [
-				{ id: "litellm", defaultModel: "mini/qwen4" },
+				{ id: "litellm", defaultModel: "node-a/qwen4" },
 				{ id: "codex", defaultModel: "gpt-5.5" },
 			],
 			routes: {
-				main: "litellm/mini/qwen4",
-				side: "litellm/dynamo/gemma",
+				main: "litellm/node-a/qwen4",
+				side: "litellm/node-b/gemma",
 				use: "cloud",
 			},
 			routeSets: {
 				cloud: {
-					"agents.fast": "litellm/dynamo/gemma",
+					"agents.fast": "litellm/node-b/gemma",
 					"agents.balanced": "codex/gpt-5.5",
 				},
 			},
@@ -227,7 +227,7 @@ describe("routes", () => {
 		attachRouteLayers(settings, [userLayer]);
 		strictEqual(hasSessionOnlyRoute(settings, { agents: [{ id: "reviewer", wants: "balanced" }] }), false);
 
-		const sessionLayer = buildRouteLayer("session", { judge: "litellm/dynamo/gemma" }, settings.routeSets);
+		const sessionLayer = buildRouteLayer("session", { judge: "litellm/node-b/gemma" }, settings.routeSets);
 		attachRouteLayers(settings, [sessionLayer, userLayer]);
 		strictEqual(hasSessionOnlyRoute(settings, { agents: [{ id: "reviewer", wants: "balanced" }] }), true);
 
@@ -243,7 +243,7 @@ describe("routes", () => {
 						id: "litellm",
 						available: true,
 						healthStatus: "healthy",
-						modelStates: { "mini/qwen4": { state: "resident" }, "dynamo/gemma": { state: "unloaded" } },
+						modelStates: { "node-a/qwen4": { state: "resident" }, "node-b/gemma": { state: "unloaded" } },
 					},
 					{ id: "codex", available: false, healthStatus: "down" },
 				],
@@ -317,7 +317,7 @@ describe("routes", () => {
 			id: "litellm",
 			runtime: "litellm",
 			url: "http://127.0.0.1:4000",
-			defaultModel: "mini/qwen4-35b-a3b",
+			defaultModel: "node-a/qwen4-35b-a3b",
 		};
 		const antConn = { id: "ant", runtime: "anthropic", defaultModel: "claude-sonnet-5-5" };
 		const baseCaps = { chat: true, tools: true, vision: false, reasoning: false, fim: false, structuredOutputs: "none" };
@@ -332,8 +332,8 @@ describe("routes", () => {
 					health: { status: "healthy", lastCheckAt: "2026-12-10T00:00:00.000Z" },
 					capabilities: baseCaps,
 					probeModelCapabilities: {
-						"mini/qwen4-35b-a3b": {},
-						"dynamo/text-only": { vision: false },
+						"node-a/qwen4-35b-a3b": {},
+						"node-b/text-only": { vision: false },
 					},
 				},
 				{
@@ -348,13 +348,13 @@ describe("routes", () => {
 			getRuntime: (id: string) => (id === "litellm" ? litellmRt : id === "anthropic" ? antRt : null),
 			knowledgeBase: {
 				lookup: (modelId: string) =>
-					modelId === "mini/qwen4-35b-a3b" ? { entry: { capabilities: { vision: true } } } : null,
+					modelId === "node-a/qwen4-35b-a3b" ? { entry: { capabilities: { vision: true } } } : null,
 			},
 		};
 		const run = (visionRoute: string | string[]) => {
 			const settings = {
 				connections: [litellmConn, antConn],
-				routes: { main: "litellm/mini/qwen4-35b-a3b", vision: visionRoute },
+				routes: { main: "litellm/node-a/qwen4-35b-a3b", vision: visionRoute },
 			};
 			attachRouteLayers(settings, [buildRouteLayer("user", settings.routes)]);
 			return resolveSideRoute(providers as never, settings as never, "vision", { announce: false });
@@ -364,10 +364,10 @@ describe("routes", () => {
 		strictEqual(routed.status, "routed");
 		deepStrictEqual(
 			routed.targets.map((t) => `${t.target.connection}/${t.model}`),
-			["litellm/mini/qwen4-35b-a3b"],
+			["litellm/node-a/qwen4-35b-a3b"],
 		);
 
-		const textOnly = run("litellm/dynamo/text-only");
+		const textOnly = run("litellm/node-b/text-only");
 		strictEqual(textOnly.status, "unrouted");
 		ok(textOnly.resolution.steps.some((s) => s.skipped?.includes("does not support image input")));
 

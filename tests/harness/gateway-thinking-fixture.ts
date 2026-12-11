@@ -7,7 +7,7 @@ import { closeServer } from "./openai-compat-fixture.js";
 /** Controlled reproduction of LiteLLM filtering before an LM Studio upstream. */
 export async function startGatewayThinkingFixture(
 	runtime: string | undefined = "lm-studio",
-	modelId = "dynamo/qwen3.8-27b",
+	modelId = "node-b/qwen3.8-27b",
 	beforeMetadata?: () => Promise<void>,
 	responseText: string | ((request: Record<string, unknown>, index: number) => string) = "323",
 ) {

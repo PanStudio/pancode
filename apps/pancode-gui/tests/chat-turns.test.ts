@@ -381,9 +381,9 @@ test("row-level helpers: running item, status labels, kind labels, elapsed and w
 	assert.equal(
 		workerLabel([
 			{ version: 1, role: "orchestrator", agentId: "pancode" },
-			{ version: 1, role: "worker", agentId: "reviewer", host: "dragon" },
+			{ version: 1, role: "worker", agentId: "reviewer", host: "node-c" },
 		]),
-		"reviewer · dragon",
+		"reviewer · node-c",
 	);
 	assert.equal(
 		workerLabel([{ version: 1, role: "worker", agentId: "reviewer", host: null }]),

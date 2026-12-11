@@ -7,8 +7,8 @@ import { runUsageOf, telemetryViewOf } from "./telemetry-view.js";
 
 export function footerState(): FooterDashboardRenderState {
 	const ledger = buildContextLedger({
-		provider: "blade",
-		model: "dynamo/qwopus",
+		provider: "gateway",
+		model: "node-b/qwopus",
 		contextWindow: 262144,
 		systemPromptTokens: 3700,
 		toolSchemaTokens: 8200,
@@ -24,8 +24,8 @@ export function footerState(): FooterDashboardRenderState {
 		agentAudience: "shadow" as const,
 		runtimeKind: "http" as const,
 		runtimeId: "litellm",
-		connectionId: "blade",
-		wireModelId: "mini/qwopus",
+		connectionId: "gateway",
+		wireModelId: "node-a/qwopus",
 		taskSummary: "Explore the dispatch architecture and explain worker handoffs",
 		status: "running" as const,
 		elapsedMs: 12000,
@@ -43,7 +43,7 @@ export function footerState(): FooterDashboardRenderState {
 			remote: "PanStudio/pancode",
 		},
 		session: {
-			connection: "blade · dynamo/qwopus3.8-27b-flash@q4_k_m",
+			connection: "gateway · node-b/qwopus3.8-27b-flash@q4_k_m",
 		},
 		context: {
 			label: null,

@@ -126,7 +126,7 @@ describe("arena-model", () => {
 		reveal: reveal
 			? {
 					index: 1,
-					connection: "mini",
+					connection: "node-a",
 					model: "qwen",
 					durationMs: 1500,
 					sessionId: null,
@@ -140,7 +140,7 @@ describe("arena-model", () => {
 		const blind = entryFacts(entry("A", false)).map((fact) => fact.label);
 		for (const hidden of ["Contender", "Duration", "Tokens", "Cost"]) assert.equal(blind.includes(hidden), false);
 		const shown = Object.fromEntries(entryFacts(entry("A", true)).map((fact) => [fact.label, fact.value]));
-		assert.equal(shown.Contender, "mini/qwen");
+		assert.equal(shown.Contender, "node-a/qwen");
 		assert.equal(shown.Duration, "1.5 s");
 		assert.equal(shown.Cost, "not measured");
 		assert.equal(shown.Diff, "1 files, +1 -1");
@@ -165,7 +165,7 @@ describe("arena-model", () => {
 		const draft = {
 			prompt: "  fix the bug  ",
 			contenders: [
-				{ connection: "mini", model: "qwen3.8-27b-iq4r-v4" },
+				{ connection: "node-a", model: "qwen3.8-27b-iq4r-v4" },
 				{ connection: "copilot", model: "claude-haiku-5.5" },
 				{ connection: "", model: "" },
 			],
@@ -177,7 +177,7 @@ describe("arena-model", () => {
 			request: {
 				prompt: "fix the bug",
 				contenders: [
-					{ connection: "mini", model: "qwen3.8-27b-iq4r-v4" },
+					{ connection: "node-a", model: "qwen3.8-27b-iq4r-v4" },
 					{ connection: "copilot", model: "claude-haiku-5.5" },
 				],
 				timeoutSeconds: 300,
@@ -192,7 +192,7 @@ describe("arena-model", () => {
 				arenaRequest({
 					...draft,
 					contenders: [
-						{ connection: "mini", model: "-x" },
+						{ connection: "node-a", model: "-x" },
 						{ connection: "copilot", model: "claude-haiku-5.5" },
 					],
 				}),
@@ -246,7 +246,7 @@ describe("arena-model", () => {
 			request: {
 				prompt: "--help me",
 				contenders: [
-					{ connection: "mini", model: "qwen3.8-27b-iq4r-v4" },
+					{ connection: "node-a", model: "qwen3.8-27b-iq4r-v4" },
 					{ connection: "copilot", model: "claude-haiku-5.5" },
 				],
 				timeoutSeconds: 120,
@@ -260,7 +260,7 @@ describe("arena-model", () => {
 			"--timeout",
 			"120",
 			"--contender",
-			"mini/qwen3.8-27b-iq4r-v4",
+			"node-a/qwen3.8-27b-iq4r-v4",
 			"--contender",
 			"copilot/claude-haiku-5.5",
 			"--check",
@@ -901,7 +901,7 @@ describe("fleet-run-model", () => {
 							scope: "readonly",
 							agentId: "scout",
 							writes: null,
-							route: { connectionId: "mini", model: "gemma", hostId: "local" },
+							route: { connectionId: "node-a", model: "gemma", hostId: "local" },
 						},
 					],
 				},
@@ -917,7 +917,7 @@ describe("fleet-run-model", () => {
 		assert.deepEqual(
 			view.waves.map((wave) => [wave.label, wave.rows.map((row) => [row.who, row.where, row.notes])]),
 			[
-				["Wave 1", [["scout", "mini · gemma", ["Reads only"]]]],
+				["Wave 1", [["scout", "node-a · gemma", ["Reads only"]]]],
 				["Wave 2", [["command lint", "pnpm lint", ["May change the workspace", "Declares no writes"]]]],
 			],
 		);
@@ -1371,13 +1371,13 @@ describe("research-model", () => {
 			maxCostUsd: "2",
 			goal: "  make\n it   faster ",
 			connection: "litellm",
-			model: "mini/qwen3.8-27b-iq4r-v4",
+			model: "node-a/qwen3.8-27b-iq4r-v4",
 		});
 		assert.ok("request" in full);
 		// One glob per line: a comma belongs to a brace glob, never splits it.
 		assert.deepEqual(full.request.scope, ["src/**/*.{ts,tsx}", "lib/*.py"]);
 		assert.equal(full.request.goal, "make it faster");
-		assert.equal(full.request.model, "mini/qwen3.8-27b-iq4r-v4");
+		assert.equal(full.request.model, "node-a/qwen3.8-27b-iq4r-v4");
 
 		const refused: [Partial<typeof draft>, RegExp][] = [
 			[{ check: "" }, /Pick the check/],
@@ -1892,8 +1892,8 @@ describe("run-record-checks-model", () => {
 
 describe("ssh-model", () => {
 	const host: SshEndpoint = {
-		id: "blade",
-		host: "blade.lan",
+		id: "node-a",
+		host: "node-a.lan",
 		user: "ops",
 		port: 2222,
 		identityFile: "/home/me/.ssh/fleet",
@@ -1918,18 +1918,18 @@ describe("ssh-model", () => {
 			"/home/me/.ssh/fleet",
 			"-l",
 			"ops",
-			"blade.lan",
+			"node-a.lan",
 			"--",
 			"run me",
 		]);
-		assert.deepEqual(sshCommandArgs({ id: "mini", host: "mini" }, "x").slice(0, 4), [
+		assert.deepEqual(sshCommandArgs({ id: "node-b", host: "node-b" }, "x").slice(0, 4), [
 			"-o",
 			"BatchMode=yes",
 			"-o",
 			"ConnectTimeout=10",
 		]);
-		assert.deepEqual(sshCommandArgs({ id: "mini", host: "mini", user: "", port: null }, "x").slice(-3), [
-			"mini",
+		assert.deepEqual(sshCommandArgs({ id: "node-b", host: "node-b", user: "", port: null }, "x").slice(-3), [
+			"node-b",
 			"--",
 			"x",
 		]);
@@ -1965,7 +1965,7 @@ describe("ssh-model", () => {
 			"/home/me/.ssh/fleet",
 			"-l",
 			"ops",
-			"blade.lan",
+			"node-a.lan",
 		]);
 		assert.throws(() => sshForwardArgs(host, 0, 38211), /Local forward port/);
 		assert.throws(() => sshForwardArgs(host, 40001, 70000), /Remote PanCode port/);
@@ -1997,23 +1997,23 @@ describe("ssh-model", () => {
 	});
 
 	test("the version gate refuses a different package version or a different known build and names the install", () => {
-		assert.deepEqual(versionGate("blade", { pancode: "0.6.7", build: "b1" }, { pancode: "0.6.7", build: "b1" }), {
+		assert.deepEqual(versionGate("node-a", { pancode: "0.6.7", build: "b1" }, { pancode: "0.6.7", build: "b1" }), {
 			ok: true,
 		});
-		assert.deepEqual(versionGate("blade", { pancode: "0.6.7", build: null }, { pancode: "0.6.7", build: "b1" }), {
+		assert.deepEqual(versionGate("node-a", { pancode: "0.6.7", build: null }, { pancode: "0.6.7", build: "b1" }), {
 			ok: true,
 		});
-		assert.deepEqual(versionGate("blade", { pancode: "0.6.7", build: "b1" }, { pancode: "0.6.7", build: null }), {
+		assert.deepEqual(versionGate("node-a", { pancode: "0.6.7", build: "b1" }, { pancode: "0.6.7", build: null }), {
 			ok: true,
 		});
-		const version = versionGate("blade", { pancode: "0.6.7-dev", build: "b1" }, { pancode: "0.6.6", build: "b1" });
+		const version = versionGate("node-a", { pancode: "0.6.7-dev", build: "b1" }, { pancode: "0.6.6", build: "b1" });
 		assert.equal(version.ok, false);
 		assert.match(version.ok ? "" : version.detail, /0\.6\.6 and this machine runs 0\.6\.7-dev/);
-		assert.match(version.ok ? "" : version.detail, /pancode fleet hosts install blade --yes$/);
-		const build = versionGate("blade", { pancode: "0.6.7-dev", build: "b1" }, { pancode: "0.6.7-dev", build: "b2" });
+		assert.match(version.ok ? "" : version.detail, /pancode fleet hosts install node-a --yes$/);
+		const build = versionGate("node-a", { pancode: "0.6.7-dev", build: "b1" }, { pancode: "0.6.7-dev", build: "b2" });
 		assert.equal(build.ok, false);
 		assert.match(build.ok ? "" : build.detail, /different build of PanCode 0\.6\.7-dev \(b2, this machine runs b1\)/);
-		assert.match(build.ok ? "" : build.detail, /pancode fleet hosts install blade --yes$/);
+		assert.match(build.ok ? "" : build.detail, /pancode fleet hosts install node-a --yes$/);
 	});
 
 	test("reconnects back off from one second, double, and stop after the fifth failure", () => {

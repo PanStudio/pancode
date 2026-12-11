@@ -184,7 +184,7 @@ function emittedFilesContaining(packageRoot: string, marker: string | RegExp): S
 }
 
 async function assertInstalledReasoningReplay(bin: string, cwd: string, home: string): Promise<void> {
-	const modelId = "dynamo/qwen3.8-27b";
+	const modelId = "node-b/qwen3.8-27b";
 	const thought = "Private packaged fixture calculation: coefficient = 0.002.";
 	const requests: Array<{
 		messages: Array<{ role: string; content?: unknown; reasoning_content?: string }>;

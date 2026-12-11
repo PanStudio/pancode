@@ -328,7 +328,7 @@ it("the triage side round passes the cost ceiling under purpose triage, and the 
 
 	// The vision sidecar: one journaled call with the server's usage; no image, no call.
 	const visionConnection = {
-		id: "mini-vision",
+		id: "node-a-vision",
 		runtime: "llamacpp",
 		url: "http://127.0.0.1:8081",
 		defaultModel: "minicpm",

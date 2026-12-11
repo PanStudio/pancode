@@ -240,7 +240,7 @@ describe("contracts/auth storage durability", () => {
 				writeFileSync(save, Buffer.from(`credentials.yaml\r\n${dacl}\r\n`, "utf16le"));
 			}
 			calls.push([win32.basename(program), save === undefined ? [...args] : [args[0] ?? "", "/save", "<save>"]]);
-			return program.endsWith("whoami.exe") ? '"ZBOOK\\akougk","S-1-5-21-1-2-3-1001"\r\n' : "";
+			return program.endsWith("whoami.exe") ? '"WORKSTATION\\alice","S-1-5-21-1-2-3-1001"\r\n' : "";
 		};
 		new AuthStorage(new FileAuthStorageBackend(path, { platform: "win32", exec })).setApiKey(
 			"openai",
@@ -286,7 +286,7 @@ describe("contracts/auth storage durability", () => {
 			];
 			const calls: string[][] = [];
 			const exec = (program: string, args: readonly string[]): string => {
-				if (program.endsWith("whoami.exe")) return '"ZBOOK\\akougk","S-1-5-21-1-2-3-1001"\r\n';
+				if (program.endsWith("whoami.exe")) return '"WORKSTATION\\alice","S-1-5-21-1-2-3-1001"\r\n';
 				const [, op, ...rest] = args;
 				calls.push(op === "/save" ? [op, "<save>"] : args.slice(1));
 				if (op === "/save" && rest[0] !== undefined) {

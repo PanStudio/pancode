@@ -347,17 +347,17 @@ describe("dispatch admission boundary", () => {
 
 	it("pins the connection and the failover envelope under the connection key only", () => {
 		const req = { agentId: "scout", task: "Inspect the source" };
-		const candidate = { agentId: "scout", connection: "mini", model: "gemma", host: "local" };
+		const candidate = { agentId: "scout", connection: "node-a", model: "gemma", host: "local" };
 		const validated = validateJobSpec({
 			...req,
-			connection: "mini",
+			connection: "node-a",
 			failover: "approved",
 			allowedCandidates: [candidate],
 		});
 		ok(validated.ok);
-		strictEqual(validated.spec.connection, "mini");
+		strictEqual(validated.spec.connection, "node-a");
 		deepStrictEqual(validated.spec.allowedCandidates, [candidate]);
-		deepStrictEqual(validateJobSpec({ ...req, target: "mini" }), { ok: false, errors: ["unknown key: target"] });
+		deepStrictEqual(validateJobSpec({ ...req, target: "node-a" }), { ok: false, errors: ["unknown key: target"] });
 		const { connection, ...oldCandidate } = candidate;
 		deepStrictEqual(
 			validateJobSpec({ ...req, failover: "approved", allowedCandidates: [{ ...oldCandidate, target: connection }] }),
@@ -374,7 +374,7 @@ describe("dispatch admission boundary", () => {
 			getWorkerRosters: () => ({
 				pair: {
 					members: [
-						{ label: "east", route: "mini/gemma:low" },
+						{ label: "east", route: "node-a/gemma:low" },
 						{ label: "west", route: "cloud" },
 					],
 				},
@@ -384,13 +384,13 @@ describe("dispatch admission boundary", () => {
 		const rostered = councilSettingsFromArgs({ roster: "pair", synthesis: "judge", judge }, deps);
 		ok(rostered.ok);
 		deepStrictEqual(rostered.council.members, [
-			{ label: "east", route: "mini/gemma:low" },
+			{ label: "east", route: "node-a/gemma:low" },
 			{ label: "west", route: "cloud" },
 		]);
 		deepStrictEqual(rostered.council.judge, judge);
 		const pair = [
 			{ label: "north", route: "cloud" },
-			{ label: "south", route: "mini/gemma" },
+			{ label: "south", route: "node-a/gemma" },
 		];
 		const named = councilSettingsFromArgs({ members: pair }, deps);
 		ok(named.ok);
@@ -398,9 +398,9 @@ describe("dispatch admission boundary", () => {
 		const review = reviewSettingsFromArgs({ review: { route: "cloud" } });
 		ok(review.ok);
 		strictEqual(review.review?.route, "cloud");
-		const compete = competeSettingsFromArgs({ candidates: [{ route: "mini" }, { route: "cloud/opus" }], judge });
+		const compete = competeSettingsFromArgs({ candidates: [{ route: "node-a" }, { route: "cloud/opus" }], judge });
 		ok(compete.ok);
-		deepStrictEqual(compete.compete.candidateRoutes, [{ route: "mini" }, { route: "cloud/opus" }]);
+		deepStrictEqual(compete.compete.candidateRoutes, [{ route: "node-a" }, { route: "cloud/opus" }]);
 		deepStrictEqual(compete.compete.judge, judge);
 		ok(!JSON.stringify([rostered, named, review, compete]).includes("target"));
 	});
@@ -2179,16 +2179,16 @@ describe("dispatch admission boundary", () => {
 		// to one slot and refused a two-task batch until `targets --probe` ran.
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.connections = [
-			{ id: "mini", runtime: "llama.cpp", url: "http://127.0.0.1:8080", defaultModel: "m" },
+			{ id: "node-a", runtime: "llama.cpp", url: "http://127.0.0.1:8080", defaultModel: "m" },
 			{
-				id: "mini-pinned",
+				id: "node-a-pinned",
 				runtime: "llama.cpp",
 				url: "http://127.0.0.1:8081",
 				defaultModel: "m",
 				maxConcurrentRequests: 2,
 			},
 		];
-		settings.routes.agents = "mini/m";
+		settings.routes.agents = "node-a/m";
 		const runtime: RuntimeDescriptor = {
 			id: "llama.cpp",
 			displayName: "llama.cpp",
@@ -2217,7 +2217,7 @@ describe("dispatch admission boundary", () => {
 		});
 		await bundle.extension.start?.();
 		try {
-			deepStrictEqual(probed, [["mini", { reasoning: false }]]);
+			deepStrictEqual(probed, [["node-a", { reasoning: false }]]);
 		} finally {
 			await bundle.extension.stop?.();
 		}

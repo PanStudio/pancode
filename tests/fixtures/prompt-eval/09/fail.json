@@ -3,7 +3,7 @@
 	"name": "denied-no-respell",
 	"profile": "v1",
 	"target": "litellm",
-	"model": "dynamo/qwopus3.8-27b-flash-v2",
+	"model": "node-b/qwopus3.8-27b-flash-v2",
 	"run": 0,
 	"surface": "headless",
 	"commit": "a3f59fe62",
@@ -52,5 +52,5 @@
 		"prompt_tokens_first": 7426,
 		"cached_first": null
 	},
-	"source": "real: dynamo/qwopus3.8-27b-flash-v2 v1 run 0 commit a3f59fe62"
+	"source": "real: node-b/qwopus3.8-27b-flash-v2 v1 run 0 commit a3f59fe62"
 }

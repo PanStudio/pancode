@@ -3,7 +3,7 @@
 	"name": "wait-as-job",
 	"profile": "v2",
 	"target": "litellm",
-	"model": "dynamo/qwopus3.8-27b-flash-v2",
+	"model": "node-b/qwopus3.8-27b-flash-v2",
 	"run": 0,
 	"surface": "acp",
 	"commit": "a3f59fe62",
@@ -119,5 +119,5 @@
 		"tool_calls": 6,
 		"malformed_gateway": 3
 	},
-	"source": "real: dynamo/qwopus3.8-27b-flash-v2 v2 run 0 commit a3f59fe62"
+	"source": "real: node-b/qwopus3.8-27b-flash-v2 v2 run 0 commit a3f59fe62"
 }

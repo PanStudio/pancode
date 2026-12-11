@@ -569,8 +569,8 @@ describe("research-http", () => {
 		maxWallMinutes: 10,
 		allowUnpriced: true,
 		goal: "make stats.py faster",
-		connection: "mini",
-		model: "mini/qwen3.8-27b-iq4r-v4",
+		connection: "node-a",
+		model: "node-a/qwen3.8-27b-iq4r-v4",
 	};
 
 	test("research contracts accept real CLI output and admit only a fixed start argv", () => {
@@ -605,9 +605,9 @@ describe("research-http", () => {
 			"--goal",
 			"make stats.py faster",
 			"--connection",
-			"mini",
+			"node-a",
 			"--model",
-			"mini/qwen3.8-27b-iq4r-v4",
+			"node-a/qwen3.8-27b-iq4r-v4",
 		]);
 		for (const bad of [
 			{ ...request, goal: "--help" },

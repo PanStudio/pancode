@@ -210,25 +210,25 @@ describe("model role map and default routes", () => {
 			return t === undefined ? null : t === "main" ? "main" : formatRouteTarget(t);
 		};
 
-		// Rules a, b, d: local mini + dynamo single-model endpoints; shares already-loaded Dynamo model and never defaults main.
+		// Rules a, b, d: local node-a + node-b single-model endpoints; shares already-loaded node-b model and never defaults main.
 		const localInv: RouteInventory = {
 			connections: [
 				conn(
 					"litellm",
 					[
-						model("mini/qwen4-35b-a3b", "standard", "alibaba", {
-							endpoint: "http://192.168.86.141:8000",
+						model("node-a/qwen4-35b-a3b", "standard", "alibaba", {
+							endpoint: "http://10.0.0.1:8000",
 							singleModelEndpoint: true,
 							residency: "loaded",
 							images: true,
 						}),
-						model("dynamo/nemotron-30b", "standard", "nvidia", {
-							endpoint: "http://192.168.86.143:1234",
+						model("node-b/nemotron-30b", "standard", "nvidia", {
+							endpoint: "http://10.0.0.2:1234",
 							singleModelEndpoint: true,
 							residency: "loaded",
 						}),
-						model("dynamo/inkling-2-mini", "small", "unknown", {
-							endpoint: "http://192.168.86.143:1234",
+						model("node-b/inkling-2-mini", "small", "unknown", {
+							endpoint: "http://10.0.0.2:1234",
 							singleModelEndpoint: true,
 							residency: "unloaded",
 						}),
@@ -237,11 +237,11 @@ describe("model role map and default routes", () => {
 				),
 			],
 		};
-		const localMain = { connection: "litellm", model: "mini/qwen4-35b-a3b", thinkingLevel: null };
+		const localMain = { connection: "litellm", model: "node-a/qwen4-35b-a3b", thinkingLevel: null };
 		const localRes = defaultRoutes(localInv, localMain);
 		strictEqual(first(localRes, "main"), null);
 		for (const role of ["side", "agents.fast", "agents.balanced", "agents.deep"]) {
-			strictEqual(first(localRes, role), "litellm/dynamo/nemotron-30b", role);
+			strictEqual(first(localRes, role), "litellm/node-b/nemotron-30b", role);
 			ok(localRes.reasons[role]?.includes("already loaded"));
 		}
 		deepStrictEqual(defaultRoutes(localInv, localMain), localRes);
@@ -327,18 +327,18 @@ describe("model role map and default routes", () => {
 		// Single-model swap warnings trigger when concurrent roles target different models on one single-model endpoint.
 		const swaps = findSingleModelSwapWarnings(
 			[
-				{ role: "side", target: { connection: "litellm", model: "dynamo/inkling-2-mini", thinkingLevel: null } },
-				{ role: "agents.balanced", target: { connection: "litellm", model: "dynamo/nemotron-30b", thinkingLevel: null } },
+				{ role: "side", target: { connection: "litellm", model: "node-b/inkling-2-mini", thinkingLevel: null } },
+				{ role: "agents.balanced", target: { connection: "litellm", model: "node-b/nemotron-30b", thinkingLevel: null } },
 			],
 			localInv,
 		);
 		strictEqual(swaps.length, 1);
-		strictEqual(swaps[0]?.endpoint, "http://192.168.86.143:1234");
+		strictEqual(swaps[0]?.endpoint, "http://10.0.0.2:1234");
 		strictEqual(
 			findSingleModelSwapWarnings(
 				[
 					{ role: "main", target: localMain },
-					{ role: "side", target: { connection: "litellm", model: "dynamo/nemotron-30b", thinkingLevel: null } },
+					{ role: "side", target: { connection: "litellm", model: "node-b/nemotron-30b", thinkingLevel: null } },
 				],
 				localInv,
 			).length,
@@ -367,23 +367,23 @@ describe("model role map and default routes", () => {
 	});
 
 	it("planRoutes and offeredAsChatModel exclude embedding and rerank ids when a LiteLLM probe omits mode while keeping chat models eligible", () => {
-		strictEqual(offeredAsChatModel("dynamo/text-embedding-qwen3-embedding-0.6b", null), false);
-		strictEqual(offeredAsChatModel("dynamo/bge-reranker-v2-m3", null), false);
+		strictEqual(offeredAsChatModel("node-b/text-embedding-qwen3-embedding-0.6b", null), false);
+		strictEqual(offeredAsChatModel("node-b/bge-reranker-v2-m3", null), false);
 		strictEqual(
-			offeredAsChatModel("dynamo/text-embedding-qwen3-embedding-0.6b", { chat: true, embeddings: true }),
+			offeredAsChatModel("node-b/text-embedding-qwen3-embedding-0.6b", { chat: true, embeddings: true }),
 			false,
 		);
-		strictEqual(offeredAsChatModel("dynamo/custom-embed-chat", { chat: true }), true);
-		strictEqual(offeredAsChatModel("mini/qwen4-35b-a3b", null), true);
+		strictEqual(offeredAsChatModel("node-b/custom-embed-chat", { chat: true }), true);
+		strictEqual(offeredAsChatModel("node-a/qwen4-35b-a3b", null), true);
 
 		const plan = planRoutes({
 			settings: {
 				connections: [
-					{ id: "litellm", runtime: "litellm", url: "http://127.0.0.1:4000", defaultModel: "mini/qwen4-35b-a3b" },
+					{ id: "litellm", runtime: "litellm", url: "http://127.0.0.1:4000", defaultModel: "node-a/qwen4-35b-a3b" },
 				],
-				routes: { main: "litellm/mini/qwen4-35b-a3b" },
+				routes: { main: "litellm/node-a/qwen4-35b-a3b" },
 			},
-			main: { connection: "litellm", model: "mini/qwen4-35b-a3b", thinkingLevel: null },
+			main: { connection: "litellm", model: "node-a/qwen4-35b-a3b", thinkingLevel: null },
 			runtimeFor: (id) => (id === "litellm" ? litellmRuntime : null),
 			statuses: [
 				{
@@ -391,21 +391,21 @@ describe("model role map and default routes", () => {
 					available: true,
 					health: { status: "healthy" },
 					discoveredModels: [
-						"mini/qwen4-35b-a3b",
-						"dynamo/text-embedding-qwen3-embedding-0.6b",
-						"dynamo/bge-reranker-v2-m3",
-						"dynamo/gpt-oss-20b",
-						"dynamo/custom-embed-chat",
+						"node-a/qwen4-35b-a3b",
+						"node-b/text-embedding-qwen3-embedding-0.6b",
+						"node-b/bge-reranker-v2-m3",
+						"node-b/gpt-oss-20b",
+						"node-b/custom-embed-chat",
 					],
 					probeModelCapabilities: {
-						"dynamo/custom-embed-chat": { chat: true },
+						"node-b/custom-embed-chat": { chat: true },
 					},
 					discoveredModelEndpoints: {
-						"mini/qwen4-35b-a3b": "http://192.168.86.141:8000",
-						"dynamo/text-embedding-qwen3-embedding-0.6b": "http://192.168.86.143:1234",
-						"dynamo/bge-reranker-v2-m3": "http://192.168.86.143:1234",
-						"dynamo/gpt-oss-20b": "http://192.168.86.143:1234",
-						"dynamo/custom-embed-chat": "http://192.168.86.143:1234",
+						"node-a/qwen4-35b-a3b": "http://10.0.0.1:8000",
+						"node-b/text-embedding-qwen3-embedding-0.6b": "http://10.0.0.2:1234",
+						"node-b/bge-reranker-v2-m3": "http://10.0.0.2:1234",
+						"node-b/gpt-oss-20b": "http://10.0.0.2:1234",
+						"node-b/custom-embed-chat": "http://10.0.0.2:1234",
 					},
 				},
 			],
@@ -414,11 +414,11 @@ describe("model role map and default routes", () => {
 		const chatModels = new Set(
 			(plan.inventory.connections[0]?.models ?? []).filter((m) => m.verbs.includes("chat")).map((m) => m.id),
 		);
-		strictEqual(chatModels.has("dynamo/text-embedding-qwen3-embedding-0.6b"), false);
-		strictEqual(chatModels.has("dynamo/bge-reranker-v2-m3"), false);
-		strictEqual(chatModels.has("mini/qwen4-35b-a3b"), true);
-		strictEqual(chatModels.has("dynamo/gpt-oss-20b"), true);
-		strictEqual(chatModels.has("dynamo/custom-embed-chat"), true);
+		strictEqual(chatModels.has("node-b/text-embedding-qwen3-embedding-0.6b"), false);
+		strictEqual(chatModels.has("node-b/bge-reranker-v2-m3"), false);
+		strictEqual(chatModels.has("node-a/qwen4-35b-a3b"), true);
+		strictEqual(chatModels.has("node-b/gpt-oss-20b"), true);
+		strictEqual(chatModels.has("node-b/custom-embed-chat"), true);
 
 		for (const role of ["side", "agents.fast", "agents.balanced", "agents.deep"]) {
 			const target = plan.table.routes[role]?.to[0];
