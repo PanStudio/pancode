@@ -481,6 +481,9 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `interface.keybindings` | `{}` | immediately |
 | `interface.linkedFolders` | `[]` | immediately in the side rail's FOLDERS view; the Windows Start menu offers them after its next launcher write (`gui background install`); absolute folder paths shown as extra workspace roots beside the home folder, user settings only |
 | `interface.optionAsAlt` | `auto` | restart: the PanCode window applies it when its window config is next written (`gui background install`, a new window), the graphical app at its next settings read; `auto` \| `both` \| `left`; which macOS Option key runs shortcuts, user settings only |
+| `interface.launchTarget` | `home` | restart (next window); `home` \| `last-project`; what the first tab of a newly opened PanCode window opens (a missing or deleted last project falls back to Home), user settings only |
+| `interface.windowStartState` | `remembered` | restart (next window); `remembered` \| `maximized`; whether a newly opened PanCode window restores its saved size and position or opens maximized, user settings only |
+| `interface.openAtLogin` | `false` | restart: applied when launchers are written (`gui background install` or `doctor --fix`); open the PanCode window minimized at user login (owned per-OS login entry removed when turned off and by `pancode uninstall`), user settings only |
 
 ### Integrations
 
