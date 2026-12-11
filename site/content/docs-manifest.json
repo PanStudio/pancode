@@ -4,8 +4,8 @@
   "corpusPolicy": "site/public-docs.json",
   "source": {
     "version": "0.9.9",
-    "ref": "140a92e74cd62894cf3943f824b83fa95fb2cf51",
-    "commit": "140a92e74cd62894cf3943f824b83fa95fb2cf51",
+    "ref": "17628e52a0f24524af74e20d13116299ddfdd90b",
+    "commit": "17628e52a0f24524af74e20d13116299ddfdd90b",
     "mode": "repository"
   },
   "files": [
@@ -13,7 +13,7 @@
       "path": "README.md",
       "source": "README.md",
       "sha256": "bd9c944d9c578b82ec53b39308f5c017d96ba360ff5b67fcd48e2c72a437e68c",
-      "sourceSha256": "a79e5a00af5124ebfa03ed325ec5fa5646799352f55ea5fff86ad4ee454d104c"
+      "sourceSha256": "119dc2d7afa3e9e10ed4b0ed607d4d5163b2d9b5fbb1ca13d11bd80375d34202"
     },
     {
       "path": "guide/hpc-clusters.md",
@@ -25,7 +25,7 @@
       "path": "guide/configuration-and-connections.md",
       "source": "docs/guide/configuration-and-connections.md",
       "sha256": "6d1f8001f79967ef903fec752f2f591411eca97ad50618131918012aebb36558",
-      "sourceSha256": "9e1f772b2e41471a3f1e01aaa880cb204d8db8b4e2c86b32ebb9d88071ca4a11"
+      "sourceSha256": "f6f054a2d33a1069e330d3f32077bb8411bb820a328e5364fc10eb11514ea347"
     },
     {
       "path": "guide/show-me-around.md",
@@ -37,7 +37,7 @@
       "path": "guide/commands-and-modes.md",
       "source": "docs/guide/commands-and-modes.md",
       "sha256": "59b121e800817b3d710bde22f2c365c4b03e6960e7cb151e196115167e31c7e0",
-      "sourceSha256": "590263a3324896a4a6dffe50552310555efa92542d2e8d94ddef975190272cba"
+      "sourceSha256": "a818638bbe60a937d5976275ecf3efa42842d89944fe7ec63d8d01afcf3d9da3"
     },
     {
       "path": "guide/tool-usage.md",
@@ -49,7 +49,7 @@
       "path": "guide/sandbox-and-safety.md",
       "source": "docs/guide/sandbox-and-safety.md",
       "sha256": "73612b3446b5f3b327c88b322075a74959f4a303f5b9dbd5c5625480f3fc63a7",
-      "sourceSha256": "f22b4324dbc917fb777447b126372056a32bbb424b79dc2ad7a08ad54864d789"
+      "sourceSha256": "efee0e4c8e5d2650b69a3b3767c0e0c72863dc5a3107af671ab9daab2df9eb9c"
     },
     {
       "path": "guide/context-continuity.md",
@@ -109,7 +109,7 @@
       "path": "guide/harness-extensions.md",
       "source": "docs/guide/harness-extensions.md",
       "sha256": "de25da3fd4eb1cfdfe8560e5d6beaf7b46e0e2ce1207182484efd93368ac8375",
-      "sourceSha256": "a06d0cd4c9785f72639120fd889e076516025b63c09ad55b9625b0834a912883"
+      "sourceSha256": "957f447f90a92b7aa8caf1e9938404c33fc6057125098fd77be4fdea7d860cba"
     },
     {
       "path": "guide/sdk.md",
@@ -127,13 +127,13 @@
       "path": "guide/doctor.md",
       "source": "docs/guide/doctor.md",
       "sha256": "b00672363631e11c1dbc0fce4cd50fd6f3ca54f561ba83d8c5ebbc737fc3f633",
-      "sourceSha256": "6158a1f9f268387ff6e97bfd8dda46f8d5e8b332bf522a090d380351d536db23"
+      "sourceSha256": "9120a279d62d1f792a36c42dc04a5c88a94cff2b655fdf675e5c6551d53b3511"
     },
     {
       "path": "guide/troubleshooting.md",
       "source": "docs/guide/troubleshooting.md",
       "sha256": "b1222b191c447a833b7902497797dd6b0cbd84d73385c7b0d97d02c873851eb7",
-      "sourceSha256": "2fa9f1832b58538c68fae526d692590c80428ec10ee4129856f507ad56f760b7"
+      "sourceSha256": "757da557b0f52d229d528478be1285ae584d22fc0598b36bfb3a9c6104ee919b"
     },
     {
       "path": "guide/quality-policy.md",
@@ -145,7 +145,7 @@
       "path": "guide/research-and-arena.md",
       "source": "docs/guide/research-and-arena.md",
       "sha256": "690917e5adf3a14a9dfb03a6e73ddb5ec99ac6b65007c8147abdc6e68525ea66",
-      "sourceSha256": "d0ed2b72be9e5f36b9413b84198758c5f3e2934def593ac4c1be76e9a750a76b"
+      "sourceSha256": "05c44c274ceae6a546116cf1c3bb580c9e96e851a0edeeac24f8efb59bf3aec4"
     },
     {
       "path": "guide/exit-codes-and-output.md",
@@ -157,7 +157,7 @@
       "path": "guide/configuration-reference.md",
       "source": "docs/guide/configuration-reference.md",
       "sha256": "a6de3c44a2ce3a8307f1bc29b59aa0218c402d0bee93eaf107d7d25996af5a6f",
-      "sourceSha256": "c2da427192a43772547cfb737f8883987259c176317bf0295ba450d117477437"
+      "sourceSha256": "e250901ea00b0800740043b61d39b62986d906c4762e8755714c5a90def9ca8b"
     },
     {
       "path": "guide/environment-variables.md",
