@@ -5,7 +5,7 @@ import { type CacheMark, cacheMarksFact } from "../core/telemetry/cache-marks.js
 import type { CacheReportV1 } from "../core/telemetry/dto.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ContextPrunedPayload } from "../core/telemetry/live-events.js";
-import { usageFigure, usageKnownAmount, usageUnmeasured } from "../core/views/usage-words.js";
+import { stripUsageClause, usageFigure, usageKnownAmount, usageUnmeasured } from "../core/views/usage-words.js";
 import { estimateAgentMessageTokens } from "../domains/session/context-accounting.js";
 import type { ContextLedger, ContextLedgerCategory } from "../domains/session/context-ledger.js";
 import type { TelemetryReadModel, TelemetryView } from "../domains/telemetry/contract.js";
@@ -430,7 +430,7 @@ function scoreRows(cache: CacheReportV1 | undefined, inner: number): Array<[stri
 	const share = cache?.share;
 	const measured = share !== undefined && !("kind" in share.fact) && share.fact.coverage.measured > 0;
 	const rawHit = measured ? share.display : GLYPH.none;
-	const hit = visibleWidth(`cache hit ${rawHit}`) > inner ? rawHit.replace(/\s*\([^)]*\)$/u, "") : rawHit;
+	const hit = visibleWidth(`cache hit ${rawHit}`) > inner ? stripUsageClause(rawHit) : rawHit;
 	const breaks = cache ? `${cache.breaks.length}` : GLYPH.none;
 	const read = cache ? usageKnownAmount(cache.cacheRead) : null;
 	return [

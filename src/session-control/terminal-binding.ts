@@ -87,9 +87,7 @@ export async function bindTerminal(
 	platform: NodeJS.Platform = process.platform,
 ): Promise<TerminalBinding | { readonly unavailable: string }> {
 	if (process.stdout.isTTY !== true || !isPantermControlAvailable(env))
-		return {
-			unavailable: "this session is not running directly in the PanCode window, so it has no tabs or panes to manage",
-		};
+		return { unavailable: "tab and pane control is unavailable in this session" };
 	const controlOptions = { env, platform };
 	const client: PantermClient = {
 		list: () => listPantermSurfaces(controlOptions),

@@ -450,12 +450,9 @@ function runnable(path: string): boolean {
  * isolated home never reaches the operator's own install, and doctor never probes Windows for one. Silent while it runs.
  */
 function wslPantermControlFindings(fix: boolean, platform: NodeJS.Platform): DoctorFinding[] {
-	if (
-		platform !== "linux" ||
-		!(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) ||
-		!isPantermControlAvailable(process.env)
-	)
-		return [];
+	if (platform !== "linux" || !(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)) return [];
+	const inWindow = isPantermControlAvailable(process.env);
+	if (!inWindow && !fix) return [];
 	const binary = resolveWslManifestPanterm(process.env).binary;
 	if (binary === null || runnable(binary)) return [];
 	const receipt = readStrictText(join(dirname(binary), "pancode-install.json"));
@@ -471,7 +468,7 @@ function wslPantermControlFindings(fix: boolean, platform: NodeJS.Platform): Doc
 		name,
 		detail: `WSL cannot run ${binary} although it is executable, so its drive is likely mounted noexec; PanCode cannot open window tabs until its mount options allow programs`,
 	};
-	if (((statSync(binary, { throwIfNoEntry: false })?.mode ?? 0) & 0o111) !== 0) return [noexec];
+	if (((statSync(binary, { throwIfNoEntry: false })?.mode ?? 0) & 0o111) !== 0) return inWindow ? [noexec] : [];
 	if (!fix) {
 		return [
 			{
@@ -487,9 +484,8 @@ function wslPantermControlFindings(fix: boolean, platform: NodeJS.Platform): Doc
 	} catch (error) {
 		return [{ ok: false, name, detail: `${binary}: ${error instanceof Error ? error.message : String(error)}` }];
 	}
-	return runnable(binary)
-		? [{ ok: true, name, detail: `made ${binary} executable from WSL`, repaired: true }]
-		: [noexec];
+	if (runnable(binary)) return [{ ok: true, name, detail: `made ${binary} executable from WSL`, repaired: true }];
+	return inWindow ? [noexec] : [];
 }
 
 export async function installationFindings(fix: boolean): Promise<DoctorFinding[]> {

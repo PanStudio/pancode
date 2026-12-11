@@ -203,6 +203,7 @@ export function openHelpOverlay(
 	// Editor, selection and viewport primitives are tables inside two topics, and
 	// an action with no key and no menu letter is named in the keyboard topic.
 	const hasSideRail = isSidebarRailEligible(tui.mode);
+	const isActiveKey = (id: string): boolean => hasSideRail || id !== "pancode.sidebar.toggle";
 	const isUnbound = (id: Keybinding): boolean =>
 		manager.isDisabled(id) || (manager.getKeys(id).length === 0 && !manager.leaderTargets().some((t) => t.id === id));
 	const listedKeys = (unbound: boolean) =>
@@ -210,13 +211,14 @@ export function openHelpOverlay(
 			.hotkeyEntries()
 			.filter(
 				(row) =>
-					!/^tui\.(editor|input|select|altScreen)\./u.test(row.id) &&
-					(hasSideRail || row.id !== "pancode.sidebar.toggle") &&
-					isUnbound(row.id) === unbound,
+					!/^tui\.(editor|input|select|altScreen)\./u.test(row.id) && isActiveKey(row.id) && isUnbound(row.id) === unbound,
 			);
 
 	const keyItems = (): ListOverlayItem[] => {
-		const conflicts = manager.getConflicts();
+		const conflicts = manager
+			.getConflicts()
+			.map((entry) => ({ ...entry, keybindings: entry.keybindings.filter(isActiveKey) }))
+			.filter((entry) => entry.keybindings.length > 1);
 		return listedKeys(false).map((row): ListOverlayItem => {
 			const formattedKeys = formatKey(manager.fullActionLabel(row.id));
 			// A rebound key says so, and a key two actions share carries the warning

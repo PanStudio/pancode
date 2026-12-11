@@ -258,7 +258,7 @@ export const SETTINGS_HELP_BY_ID: Partial<Record<string, string>> = {
 	"chat.modelPicker.cycleSet":
 		"Choose connections or specific models. The model switch shortcut cycles through this list.",
 	"integrations.providerPackages": "Comma-separated package names, loaded at startup. Restart PanCode after changing.",
-	"interface.linkedFolders": "Comma-separated absolute paths. The side rail's Link project entry adds one.",
+	"interface.linkedFolders": "Comma-separated absolute paths. The side rail's Link entry adds one.",
 	"interface.desktopNotifications":
 		"Supported terminals show a brief desktop alert. Alerts never include your prompt, file paths, or model output.",
 	"safety.review.enabled":

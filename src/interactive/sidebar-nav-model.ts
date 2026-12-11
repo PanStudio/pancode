@@ -123,7 +123,8 @@ export interface SidebarAgentItem {
 	label: string;
 	/** `folder · state` (or `folder · <task> <state>`) for a session, `role · state` for a worker. */
 	subtitle: string;
-	primaryAction: SidebarMenuAction;
+	/** Absent on an informational row with no enabled primary verb. */
+	primaryAction?: SidebarMenuAction;
 	menu: readonly SidebarMenuItem[];
 }
 
@@ -475,6 +476,11 @@ function sessionNode(
 				: MARK_WORDS[mark];
 	const cwdOpt = cwd || undefined;
 	const off = ended ? "ended" : undefined;
+	const primaryOp = hasTabControl ? (ended ? "open" : "focus") : ended ? null : "message";
+	const primaryAction: SidebarMenuAction | undefined =
+		primaryOp !== null
+			? { kind: "agent", op: primaryOp, address: listing.address, name: label, ...(cwdOpt ? { cwd: cwdOpt } : {}) }
+			: undefined;
 	return {
 		parent: listing.createdBy ?? (listing.relation === "child" ? selfAddress : undefined),
 		item: {
@@ -483,13 +489,7 @@ function sessionNode(
 			mark,
 			label,
 			subtitle: `${sanitizeCallTargetText(path.basename(cwd)) || "no folder"} ${GLYPH.sep} ${word}`,
-			primaryAction: {
-				kind: "agent",
-				op: hasTabControl ? (ended ? "open" : "focus") : "message",
-				address: listing.address,
-				name: label,
-				...(cwdOpt ? { cwd: cwdOpt } : {}),
-			},
+			...(primaryAction !== undefined ? { primaryAction } : {}),
 			// The operator can focus, message and close any live session from the rail.
 			menu: agentMenu(listing.address, label, cwdOpt, hasTabControl, { message: off, focus: off, close: off }),
 		},
@@ -594,7 +594,9 @@ function buildAgents(input: SidebarNavSnapshotInput): SidebarAgentItem[] {
 				mark: "idle",
 				label,
 				subtitle: `${folder} ${GLYPH.sep} this session`,
-				primaryAction: { kind: "agent", op: "focus", address: selfAddress, name: label },
+				...(hasTabControl
+					? { primaryAction: { kind: "agent" as const, op: "focus" as const, address: selfAddress, name: label } }
+					: {}),
 				menu: [],
 			},
 		});

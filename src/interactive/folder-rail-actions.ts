@@ -182,7 +182,7 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 				? [
 						{
 							key: "n",
-							label: "New thread here",
+							label: "New thread",
 							...(isHome ? { blocked: "pick a folder inside ~" } : {}),
 							run: run(() => newThreadHere(node.path)),
 						},
@@ -190,7 +190,7 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 				: []),
 			{
 				key: "a",
-				label: "Attach to thread",
+				label: "Attach",
 				...(current === undefined
 					? { blocked: "no thread here" }
 					: attached
@@ -203,17 +203,17 @@ function folderMenu(tree: FolderTree, deps: FolderActionDeps): (node: FolderNode
 					if (result.status === "blocked" || result.status === "unavailable") deps.notify("info", result.reason);
 				}),
 			},
-			{ key: "@", label: "Mention in composer", run: run(() => deps.mention(mentionPath(node.path))) },
+			{ key: "@", label: "Mention", run: run(() => deps.mention(mentionPath(node.path))) },
 			{ key: "y", label: "Copy path", run: run(() => deps.copy(node.path)) },
-			{ key: "+", label: `New project inside${GLYPH.ellipsis}`, run: run(() => newProject(node)) },
+			{ key: "+", label: "New project", run: run(() => newProject(node)) },
 			node.root === "linked"
-				? { key: "l", label: "Unlink project", run: run(() => unlink(node.path)) }
-				: { key: "l", label: `Link project${GLYPH.ellipsis}`, run: run(link) },
+				? { key: "l", label: "Unlink", run: run(() => unlink(node.path)) }
+				: { key: "l", label: `Link${GLYPH.ellipsis}`, run: run(link) },
 			...(TRASH_SUPPORTED
 				? [
 						{
 							key: "Del",
-							label: `Delete project${GLYPH.ellipsis}`,
+							label: `Delete${GLYPH.ellipsis}`,
 							...(node.root ? { blocked: "rail root" } : {}),
 							run: run(() => trash(node)),
 						},

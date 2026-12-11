@@ -44,6 +44,7 @@ export interface HomeRowMenuItem {
 	readonly id: string;
 	readonly label: string;
 	readonly enabled: boolean;
+	readonly disabledReason?: string;
 	readonly action: HomeRailAction;
 }
 
@@ -252,22 +253,28 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 		const menu = (entry: HomeEntry, snap: HomeRailSnapshot): readonly HomeRowMenuItem[] => {
 			if (entry.kind === "open-folder" || entry.kind === "new-project") return [];
 			const key = homeEntryKey(entry);
-			const item = (op: "open-tab" | "open-here" | "copy-path", label: string, enabled = true): HomeRowMenuItem => ({
+			const item = (
+				op: "open-tab" | "open-here" | "copy-path",
+				label: string,
+				disabledReason?: string,
+			): HomeRowMenuItem => ({
 				id: op,
 				label,
-				enabled,
+				enabled: disabledReason === undefined,
+				...(disabledReason !== undefined ? { disabledReason } : {}),
 				action: { kind: "home-menu", key, op },
 			});
 			const isCurrent = entry.kind === "resume" && snap.currentSessionId === entry.id;
-			return [
-				...(snap.hasTabControl ? [item("open-tab", "Open in new tab", !isCurrent)] : []),
-				...(entry.kind === "project"
-					? [item("open-here", "Open here", entry.dir !== snap.cwd)]
-					: entry.kind === "resume"
-						? [item("open-here", "Open here", !isCurrent && entry.dir === snap.cwd)]
-						: []),
-				item("copy-path", "Copy path"),
-			];
+			const items: HomeRowMenuItem[] = [];
+			if (snap.hasTabControl) items.push(item("open-tab", "Open in new tab", isCurrent ? "already open" : undefined));
+			if (entry.kind === "project")
+				items.push(item("open-here", "Open here", entry.dir === snap.cwd ? "already here" : undefined));
+			else if (entry.kind === "resume")
+				items.push(
+					item("open-here", "Open here", isCurrent ? "already open" : entry.dir === snap.cwd ? undefined : "other folder"),
+				);
+			items.push(item("copy-path", "Copy path"));
+			return items;
 		};
 
 		return {

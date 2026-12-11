@@ -192,27 +192,21 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 		const listing = isWorker ? undefined : sessionListing(action.address);
 		// A label can be a whole first message; the prompt and the notice name the agent in a few words.
 		const name = `"${clipPlain(sanitizeCallTargetText(action.name), NAME_CELLS)}"`;
-		const sessionBlocked = (): SidebarGoalActionResult | null => {
-			if (isWorker) return null;
+		if (!isWorker) {
 			if (listing === undefined) return { status: "blocked", reason: `${name} is no longer listed.` };
 			if (action.op !== "open" && listing.state === "ended")
 				return { status: "blocked", reason: `${name} has already ended.` };
-			return null;
-		};
-		if (action.op === "message") return sessionBlocked() ?? message(action.address, name);
-		if (deps.tabs === null && action.op !== "close") return { status: "done" };
-		const blocked = sessionBlocked();
-		if (blocked !== null) return blocked;
-		if (deps.tabs === null) return { status: "done" };
+		}
+		if (action.op === "message") return message(action.address, name);
 		const cwd = listing?.cwd ?? action.cwd;
-		const why = await deps.tabs[action.op]({
+		const why = await deps.tabs?.[action.op]({
 			address: action.address,
 			name: action.name,
 			ended: listing?.state === "ended",
 			...(cwd !== undefined ? { cwd } : {}),
 		});
 		if (disposed) return { status: "cancelled" };
-		if (why !== null) return { status: "blocked", reason: why };
+		if (typeof why === "string") return { status: "blocked", reason: why };
 		listed = null;
 		deps.refresh(false);
 		return { status: "done" };

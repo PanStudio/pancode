@@ -827,18 +827,12 @@ describe("sidebar-rail-goals", () => {
 		strictEqual(byAddr.get("session:child-work")?.mark, "live");
 		strictEqual(byAddr.get("session:child-idle")?.mark, "idle");
 
-		// 2. Ended child gets the settled (check) mark and recovers folder/name from goal membership.
+		// 2. Ended child gets the settled (check) mark, recovers folder/name from goal membership, and stays informational offline.
 		const ended = byAddr.get("session:child-ended");
 		strictEqual(ended?.mark, "settled");
 		strictEqual(ended?.label, "Cleanup");
 		strictEqual(ended?.subtitle, "notes · ended");
-		deepStrictEqual(ended?.primaryAction, {
-			kind: "agent",
-			op: "message",
-			address: "session:child-ended",
-			name: "Cleanup",
-			cwd: "/workspace/notes",
-		});
+		strictEqual(ended?.primaryAction, undefined);
 
 		// 3. Foreign session is dimmed, placed after owned rows, and omits tab verbs without tab control.
 		const foreign = byAddr.get("session:foreign-1");
@@ -853,7 +847,7 @@ describe("sidebar-rail-goals", () => {
 		ok(worker !== undefined);
 		strictEqual(worker.reachable, true);
 		strictEqual(worker.depth, 1);
-		strictEqual(worker.primaryAction.kind, "inspect-run");
+		strictEqual(worker.primaryAction?.kind, "inspect-run");
 		strictEqual(worker.menu.find((item) => item.id === "agent-message")?.enabled, true);
 		ok(worker.menu.some((item) => item.id === "inspect-run" && item.enabled));
 		strictEqual(byAddr.get("worker:run-foreign")?.reachable, false);
