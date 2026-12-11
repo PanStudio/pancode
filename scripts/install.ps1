@@ -89,6 +89,26 @@ function Install-Pancode {
 	}
 	function Fail([string]$Text) { throw "[install] error: $Text" }
 
+	# Windows refuses to rename a directory while Defender or a just-exited node.exe holds a transient handle inside it.
+	# Use [System.IO.Directory]::Move rather than Move-Item: PowerShell 5.1 Move-Item falls back to copy-and-delete on
+	# access denied, leaving a partial destination directory that blocks retries with ERROR_ALREADY_EXISTS.
+	function Move-DirectoryWithRetry([string]$Source, [string]$Destination) {
+		$delaysMs = @(100, 200, 400, 800, 1000, 1500, 2000, 2000, 2000)
+		for ($attempt = 0; ; $attempt++) {
+			try {
+				[System.IO.Directory]::Move($Source, $Destination)
+				return
+			} catch {
+				$ex = if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }
+				$transient = ($ex -is [System.UnauthorizedAccessException]) -or (
+					($ex -is [System.IO.IOException]) -and ($ex.HResult -in @(-2147024864, -2147024863, -2147024891))
+				)
+				if (-not $transient -or $attempt -ge $delaysMs.Length) { throw }
+				Start-Sleep -Milliseconds $delaysMs[$attempt]
+			}
+		}
+	}
+
 	# file:// URLs are copied, so an airgapped mirror on a shared filesystem needs no web server.
 	function Get-File([string]$Url, [string]$Out) {
 		if ($Url.StartsWith("file://")) {
@@ -578,7 +598,7 @@ function Install-Pancode {
 			if ($pkg.name -ne $PackageName) { Fail "$bundleFile does not hold the $PackageName package" }
 			$final = Join-Path $installRoot "versions\$($pkg.version)"
 			if (Test-Path -LiteralPath $final) { $final = "$final-$(Get-Date -Format yyyyMMddHHmmss)-$PID" }
-			Move-Item -LiteralPath $staging -Destination $final
+			Move-DirectoryWithRetry $staging $final
 			Set-Content -LiteralPath (Join-Path $final ".pancode-bundle-sha256") -Value $bundleDigest
 		}
 		$node = Join-Path $final "node.exe"
