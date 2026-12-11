@@ -2,20 +2,21 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The hub browser's projection: one inventory read becomes the rows, the
- * status line and the detail panes the operator actually sees.
- *
- * The overlay owns the keyboard, the lifecycle port
- * owns the writes, and this module owns what is true on screen, so the wording
- * of an origin label or a disabled reason is testable without a terminal.
- *
- * Every pane answers the operator's question first: is this installed here,
- * is it usable, and which keys act on it. The facts follow as a table and the
- * description last, composed from the shared design primitives.
+ * status line and the detail panes the operator sees across two views:
+ * domain-first Browse (installable packages) and Installed (installed copies
+ * and usable components).
  */
 
 import { readLifecycleReceipts } from "../../core/hub-receipts.js";
 import { type PickerDetail, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
-import { hubCopyStateWords, hubOriginLabel } from "../../core/views/hub-words.js";
+import {
+	HUB_DOMAINS,
+	HUB_ENTRY_KINDS,
+	hubCopyStateWords,
+	hubDomainLabel,
+	hubLineageLabel,
+	hubOriginLabel,
+} from "../../core/views/hub-words.js";
 import {
 	describeHubPair,
 	type HubCategory,
@@ -24,12 +25,14 @@ import {
 	type HubCopy,
 	type HubCopyInspection,
 	type HubCopyUpdate,
+	type HubDomain,
 	type HubEntryKind,
 	type HubInventory,
+	type HubLineage,
+	type HubLineageKind,
 	type HubOrigin,
 	type HubPackRecord,
 	type HubPairs,
-	type HubProvidedResource,
 } from "../../domains/hub/index.js";
 import type { PluginScope } from "../../domains/plugins/types.js";
 import { wrapTextWithAnsi } from "../../engine/tui.js";
@@ -56,13 +59,18 @@ import { skinEpoch } from "../theme/tokens.js";
 import { refWords } from "./hub-words.js";
 import { type ListOverlayItem, markdownRows } from "./list-overlay-model.js";
 
-/** Browse lists install targets; Installed lists the copies and components that exist here. */
+/** Browse lists installable packages by domain; Installed lists copies on disk and usable components. */
 export type HubMode = "browse" | "installed";
 
 export interface HubView {
-	category: HubCategory;
 	mode: HubMode;
 	scope: PluginScope;
+	/** Optional direct selector: installable kind (`skill`, `plugin`, `extension`) or component kind. */
+	selector?: HubCategory | undefined;
+	/** Optional primary browse domain filter (Browse view). */
+	domain?: HubDomain | undefined;
+	/** Optional editorial provenance filter (Browse view). */
+	lineage?: HubLineageKind | undefined;
 	/** Set while drilled into one package's members. */
 	member?: { ref: string; scope?: PluginScope } | undefined;
 }
@@ -73,35 +81,43 @@ export type HubRowSubject =
 	| { kind: "copy"; copy: HubCopy }
 	| { kind: "component"; resource: HubComponent }
 	| { kind: "member"; owner: HubCopy; member: HubCopyInspection["resources"][number] }
-	| { kind: "hint"; record: HubPackRecord; hint: HubProvidedResource }
 	| { kind: "notice"; message: string };
 
-const HUB_GROUP_INSTALLED = "Installed";
-const HUB_GROUP_AVAILABLE = "Available";
+const HUB_GROUP_INSTALLED = "Installed packages";
 const HUB_GROUP_MEMBERS = "Members";
-const HUB_GROUP_UNMANAGED = "Not a pack";
+const HUB_GROUP_OTHER_DOMAIN = "Other";
 const HUB_GROUP_NOTICES = "Notices";
 
-/** Fact tables keep their label column at every width, the way the key detail does. */
+const COMPONENT_GROUPS: Readonly<Record<HubComponentKind, string>> = {
+	skill: "Skills",
+	agent: "Agents",
+	prompt: "Prompts",
+	playbook: "Playbooks",
+};
+
+const SELECTOR_LABELS: Readonly<Record<HubCategory, string>> = {
+	skill: "skills",
+	plugin: "plugins",
+	extension: "extensions",
+	agent: "agents",
+	prompt: "prompts",
+	playbook: "playbooks",
+};
+
+const KIND_ORDER: Readonly<Record<HubEntryKind, number>> = { plugin: 0, skill: 1, extension: 2 };
 const FACT_OPTIONS = { labelRole: "fieldName" as const, stack: "never" as const };
-
-/** External text is never trusted on a row: one line, controls neutralized. */
 const safe = sanitizeCallTargetText;
-
-/** Two facts of one origin on one value, joined the way the rest of the chrome joins facts. */
 const FACT_JOIN = ` ${GLYPH.sep} `;
 
-/**
- * A pane in two parts: the head the engine pins while the rest scrolls (the
- * name, the status chips, the keys and the reasons a key is absent), then the
- * facts and the prose.
- */
 interface DetailRows {
 	head: string[];
 	rest: string[];
 }
 
-/** The address behind the label: URL, path, catalog or marketplace, whichever the evidence carries. */
+function isEntryKind(value: HubCategory): value is HubEntryKind {
+	return (HUB_ENTRY_KINDS as readonly string[]).includes(value);
+}
+
 function hubOriginDetail(origin: HubOrigin): string | undefined {
 	switch (origin.kind) {
 		case "bundled":
@@ -119,23 +135,17 @@ function hubOriginDetail(origin: HubOrigin): string | undefined {
 	}
 }
 
-/** Vendor packaging format, which is neither a location nor a trust decision. */
 function hubFormatLabel(format: string | undefined): string {
 	if (format === "claude-code") return "Claude Code format";
 	if (format === "codex") return "Codex format";
-	if (format === "portable") return "Portable format";
+	if (format === "portable") return "Portable plugin format";
 	if (format === "agent-skill") return "Bare Agent Skills directory";
 	return "Format unknown";
 }
 
 const copyStateWords = (state: string): string => safe(hubCopyStateWords(state));
+const copyPhrase = (scope: string, state: string): string => `${scope}: ${copyStateWords(state)}`;
 
-/** Where a copy is and what it is doing there, as one phrase. */
-function copyPhrase(scope: string, state: string): string {
-	return `${scope}: ${copyStateWords(state)}`;
-}
-
-/** A copy state as the outcome glyph it carries, so a damaged copy reads as damaged without color. */
 function copyStateStatus(state: string): StatusKind {
 	if (state === "loadable") return "ok";
 	if (state === "disabled") return "warning";
@@ -150,16 +160,57 @@ function availabilityStatus(availability: HubComponent["availability"]): StatusK
 	return "error";
 }
 
-/**
- * The persistent mode/scope row, at the width it is drawn.
- *
- * Mode and scope survive every width, each with the key that changes it,
- * because they say what the action keys will do and the footer cannot always
- * hold those keys. The notices come next, since a notice is something to act
- * on, and the counts are what gets dropped first: they are useful, and they are
- * not the thing an operator would be wrong about. Chips are dropped whole, so a
- * narrow row never ends on a cut word.
- */
+function lineageChip(theme: PancodeTheme, lineage: HubLineage | undefined): string | null {
+	if (!lineage) return null;
+	return chip(
+		theme,
+		hubLineageLabel(lineage),
+		lineage.kind === "curated" || lineage.kind === "synthesized" ? "info" : "muted",
+	);
+}
+
+function lineageFacts(lineage: HubLineage | undefined, detailed: boolean): Fact[] {
+	if (!lineage) return [];
+	if (lineage.kind === "native") return [{ label: "Provenance", value: hubLineageLabel(lineage) }];
+	if (lineage.kind === "curated") {
+		if (!detailed) {
+			return [{ label: "Provenance", value: `${hubLineageLabel(lineage)} (${safe(lineage.upstream)})` }];
+		}
+		return [
+			{ label: "Provenance", value: hubLineageLabel(lineage) },
+			{ label: "Upstream", value: `${safe(lineage.upstream)} (${safe(lineage.revision)})`, tone: "muted" },
+			{ label: "Upstream license", value: safe(lineage.license), tone: "muted" },
+			{ label: "Adaptation", value: safe(lineage.adaptation), tone: "muted" },
+		];
+	}
+	if (lineage.kind === "synthesized") {
+		if (!detailed) {
+			return [
+				{
+					label: "Provenance",
+					value:
+						lineage.upstreams.length > 0
+							? `${hubLineageLabel(lineage)} (${lineage.upstreams.map(safe).join(", ")})`
+							: hubLineageLabel(lineage),
+				},
+			];
+		}
+		return [
+			{ label: "Provenance", value: hubLineageLabel(lineage) },
+			...(lineage.upstreams.length > 0
+				? [{ label: "Upstreams", value: lineage.upstreams.map(safe).join(", "), tone: "muted" as const }]
+				: []),
+			{ label: "Contribution", value: safe(lineage.contribution), tone: "muted" },
+		];
+	}
+	if (!detailed) return [{ label: "Provenance", value: `${hubLineageLabel(lineage)} (${safe(lineage.publisher)})` }];
+	return [
+		{ label: "Provenance", value: hubLineageLabel(lineage) },
+		{ label: "Community source", value: `${safe(lineage.publisher)}${FACT_JOIN}${safe(lineage.source)}`, tone: "muted" },
+	];
+}
+
+/** Persistent status row: active view, filters, scope, notices, and shortcut caps. */
 export function hubStatusLine(
 	view: HubView,
 	counts: { rows: number; notices: number; truncated: boolean },
@@ -168,9 +219,8 @@ export function hubStatusLine(
 	const theme = pancodeTheme();
 	const mode = view.mode === "browse" ? "Browse" : "Installed";
 	const scope = view.scope === "user" ? "User" : "Project";
-	const unit = view.member ? "member" : view.mode === "browse" ? "pack" : "entry";
-	const plural = unit === "entry" ? "entries" : `${unit}s`;
-	const total = `${counts.rows} ${counts.rows === 1 ? unit : plural}`;
+	const unit = view.member ? "member" : view.mode === "browse" ? "package" : "entry";
+	const total = `${counts.rows} ${counts.rows === 1 ? unit : unit === "entry" ? "entries" : `${unit}s`}`;
 	const wide = width >= 96;
 	const keyed = width >= 48;
 	const notices =
@@ -179,18 +229,25 @@ export function hubStatusLine(
 			: wide
 				? null
 				: `${keyCap(theme, "n")} ${theme.fg("annotation", "notices")}`;
-	// The current view and scope read as facts, and each key names where it goes, so
-	// "[b] Browse" cannot be read as "press b to browse" while browsing.
-	const otherMode = view.mode === "browse" ? (wide ? "installed only" : "Installed") : wide ? "browse all" : "Browse";
+	const activeFilters = [
+		view.mode === "browse" && view.domain ? hubDomainLabel(view.domain) : null,
+		view.selector ? SELECTOR_LABELS[view.selector] : null,
+		view.mode === "browse" && view.lineage ? hubLineageLabel(view.lineage) : null,
+	].filter((part): part is string => part !== null);
+	const filterChip = activeFilters.length > 0 ? chip(theme, activeFilters.join(FACT_JOIN), "info") : null;
+	const otherMode = view.mode === "browse" ? "Installed" : "Browse";
 	const otherScope = view.scope === "user" ? "Project" : "User";
 	const parts = keyed
 		? [
 				wide ? `${theme.fg("fieldValue", `${mode}:`)} ${theme.fg("annotation", total)}` : theme.fg("fieldValue", mode),
+				filterChip,
 				`${keyCap(theme, "b")} ${theme.fg("annotation", otherMode)}`,
 				wide ? `${theme.fg("annotation", "Scope")} ${theme.fg("fieldValue", scope)}` : theme.fg("fieldValue", scope),
-				// A notice is something to act on, so it outlasts the key that flips the scope.
 				notices,
 				`${keyCap(theme, "s")} ${theme.fg("annotation", otherScope)}`,
+				view.mode === "browse" ? `${keyCap(theme, "d")} ${theme.fg("annotation", "domain")}` : null,
+				`${keyCap(theme, "f")} ${theme.fg("annotation", "filter")}`,
+				view.mode === "browse" && wide ? `${keyCap(theme, "l")} ${theme.fg("annotation", "provenance")}` : null,
 				wide ? null : theme.fg("annotation", total),
 				counts.truncated ? statusChip(theme, "warning", wide ? "incomplete results" : "incomplete") : null,
 				view.member && wide
@@ -202,13 +259,12 @@ export function hubStatusLine(
 			]
 		: [
 				theme.fg("fieldValue", mode),
+				filterChip,
 				theme.fg("fieldValue", scope),
 				notices,
 				theme.fg("annotation", total),
 				counts.truncated ? statusChip(theme, "warning", "incomplete") : null,
 			];
-	// Whole chips are dropped from the right, with the dim ellipsis that says
-	// so, rather than a cut that lands inside a word.
 	return fitUnits(
 		theme,
 		"",
@@ -217,7 +273,6 @@ export function hubStatusLine(
 	);
 }
 
-/** One phrase for a copy its catalog row has moved past. */
 function hubUpdateLabel(update: HubCopyUpdate): string {
 	if (update.reason === "newer-version") return `update ${update.version} available`;
 	if (update.reason === "behind-bundled") return `bundled ${update.version} is newer`;
@@ -229,7 +284,6 @@ export function hubUseInvocation(kind: HubComponentKind, name: string): string |
 	if (kind === "skill") return `/skill ${name} `;
 	if (kind === "agent") return `/run ${name} `;
 	if (kind === "prompt") return `/${name} `;
-	// A playbook's use is its `/fleet run` approval preview, not composer text.
 	return null;
 }
 
@@ -241,7 +295,6 @@ export interface HubRowActions {
 	update: boolean;
 	use: boolean;
 	open: boolean;
-	/** One sentence per unavailable action, shown in the detail pane rather than as a dead key. */
 	reasons: string[];
 }
 
@@ -249,14 +302,6 @@ function ownerScopeOf(record: HubPackRecord, scope: PluginScope): { scope: Plugi
 	return record.copies.find((copy) => copy.scope === scope);
 }
 
-/**
- * A row's available actions, computed from the same records the row printed.
- *
- * Nothing here guesses. A core or loose component is not a package, so it offers
- * no package lifecycle at all and says so; an unavailable component offers no
- * `use`, because the invocation would fail; and a package with no copy in the
- * selected scope offers install rather than update.
- */
 export function hubRowActions(subject: HubRowSubject, view: HubView): HubRowActions {
 	const none: HubRowActions = {
 		install: false,
@@ -317,29 +362,16 @@ export function hubRowActions(subject: HubRowSubject, view: HubView): HubRowActi
 			reasons,
 		};
 	}
-	if (subject.kind === "hint") {
-		return {
-			install: !ownerScopeOf(subject.record, view.scope),
-			remove: !!ownerScopeOf(subject.record, view.scope),
-			enable: false,
-			update: false,
-			use: false,
-			open: false,
-			reasons: [
-				`A catalog hint from the ${refWords(subject.record.ref)}. It describes what that pack says it contains; nothing is loaded until it is installed and verified.`,
-			],
-		};
-	}
 	const resource = subject.resource;
 	const owner = resource.owner;
 	const usable = resource.availability === "available";
 	const reasons: string[] = [];
-	if (!usable) reasons.push(resource.reason ?? `This resource is ${resource.availability} and cannot be used.`);
+	if (!usable) reasons.push(resource.reason ?? `This component is ${resource.availability} and cannot be used.`);
 	if (!owner)
 		reasons.push(
 			resource.source.class === "core"
-				? "Core components ship with PanCode and have no pack to install, update or remove."
-				: "This file was found directly in a resource root, not installed as a pack, so pack lifecycle does not apply.",
+				? "Built-in components ship with PanCode and have no package to install, update or remove."
+				: "This file was found directly in a resource root, not installed as a package, so package lifecycle does not apply.",
 		);
 	const selected = owner?.scope === view.scope;
 	if (owner && !selected)
@@ -355,11 +387,6 @@ export function hubRowActions(subject: HubRowSubject, view: HubView): HubRowActi
 	};
 }
 
-/**
- * A row's status chips, worst first, so the chip a narrowing meta keeps is
- * the one that says something is wrong. Each is rendered when the meta is
- * read, so it repaints with the skin.
- */
 function worstFirst(chips: ReadonlyArray<readonly [StatusKind, string] | undefined>): Array<() => string> {
 	return chips
 		.filter((entry): entry is readonly [StatusKind, string] => entry !== undefined)
@@ -371,7 +398,6 @@ function worstFirst(chips: ReadonlyArray<readonly [StatusKind, string] | undefin
 		);
 }
 
-/** One fact per partner of a plugin or extension, or none when the package has no pair. */
 function pairFacts(subject: { kind: HubEntryKind; name: string; ref: string }, pairs: HubPairs | undefined): Fact[] {
 	return (pairs?.get(subject.ref as `${HubEntryKind}:${string}`) ?? []).map((pair) => ({
 		label: pair.role === "extension" ? "Extension" : "Plugin",
@@ -394,22 +420,14 @@ function lastReceiptFact(id: string, scope: string, kind: string): Fact[] {
 		: [];
 }
 
-/**
- * The keys this row answers to, as key caps with the verb each one really
- * performs: a management key opens a review, never a write. The same words the
- * footer uses, so the pane and the rail never disagree.
- */
 function actionKeyChips(theme: PancodeTheme, actions: HubRowActions): string[] {
 	const entry = (key: string, verb: string): string => `${keyCap(theme, key)} ${theme.fg("menuDescription", verb)}`;
-	// Enter opens a package's members and does nothing else, so it is named
-	// only where it opens something, with the footer's word for it.
 	const reviews: Array<[string, string]> = [
 		...(actions.install ? [["i", "install"] as [string, string]] : []),
 		...(actions.enable ? [["e", "enable/disable"] as [string, string]] : []),
 		...(actions.update ? [["u", "update"] as [string, string]] : []),
 		...(actions.remove ? [["x", "remove"] as [string, string]] : []),
 	];
-	// "review" is said once ahead of the keys it covers, so three reviews fit on one row.
 	const reviewChips =
 		reviews.length === 1
 			? reviews.map(([key, verb]) => entry(key, `review ${verb}`))
@@ -418,37 +436,31 @@ function actionKeyChips(theme: PancodeTheme, actions: HubRowActions): string[] {
 				);
 	return [
 		...(actions.use ? [entry("v", "use")] : []),
-		...(actions.open ? [entry("Enter", "detail")] : []),
+		...(actions.open ? [entry("Enter", "members")] : []),
 		...reviewChips,
 	];
 }
 
-/** Each reason an action is absent, right under the keys it explains, as an info chip on its own row. */
 function noteRows(theme: PancodeTheme, reasons: ReadonlyArray<string>, width: number): string[] {
-	// Plain dim prose: an info glyph here read as one more key beside the key caps above it.
 	return reasons.flatMap((reason) => wrapTextWithAnsi(theme.fg("annotation", safe(reason)), Math.max(1, width)));
 }
 
-/** The description last, rendered as Markdown at the pane's width so its code spans and emphasis keep their styling. */
 function proseRows(text: string | undefined, width: number): string[] {
 	if (!text) return [];
 	return ["", ...markdownRows(sanitizeMultilineDisplayText(text).text, width)];
 }
 
-/** The whole inventory behind a view, for the facts a filtered view no longer holds. */
 interface HubLookup {
-	/** Components the copy of `ref` in `scope` loaded. */
+	pack(ref: string): HubPackRecord | undefined;
 	components(ref: string, scope: PluginScope): HubComponent[];
-	/** The scopes `ref` has a copy in. */
 	copyScopes(ref: string): PluginScope[];
-	/** What the package `ref` requires, as its catalog record says. */
 	requires(ref: string): readonly string[];
-	/** The version on disk of the copy of `ref` in `scope`. */
 	version(ref: string, scope: PluginScope): string | undefined;
 }
 
 function lookupOf(inventory: () => HubInventory): HubLookup {
 	return {
+		pack: (ref) => inventory().packages.find((record) => record.ref === ref),
 		components: (ref, scope) =>
 			inventory().resources.filter((resource) => resource.owner?.ref === ref && resource.owner.scope === scope),
 		copyScopes: (ref) => inventory().copies.flatMap((copy) => (copy.ref === ref ? [copy.scope] : [])),
@@ -457,15 +469,10 @@ function lookupOf(inventory: () => HubInventory): HubLookup {
 	};
 }
 
-/** What stops or warns about the selection, in words at every tier: a blocker is never a detail. */
 function warningRows(theme: PancodeTheme, warnings: ReadonlyArray<string>, width: number): string[] {
 	return warnings.flatMap((warning) => wrapTextWithAnsi(theme.fg("warning", safe(warning)), Math.max(1, width)));
 }
 
-/**
- * The selection at compact: its name, its state and the keys it answers to on one row, dropped whole from the
- * right, then each warning in words.
- */
 function statusRows(
 	theme: PancodeTheme,
 	name: string,
@@ -482,12 +489,10 @@ function statusRows(
 	return { head: [fitUnits(theme, "", units, width), ...warningRows(theme, warnings, width)], rest: [] };
 }
 
-/** One fact per warning, so the facts tier states every warning the compact row did. */
 function warningFacts(warnings: ReadonlyArray<string>): Fact[] {
 	return warnings.map((warning) => ({ label: "Warning", value: safe(warning), tone: "warning" as const }));
 }
 
-/** What a package contains, every name grouped by kind, under a rule that says whether the names loaded or are hints. */
 function componentSection(
 	theme: PancodeTheme,
 	items: ReadonlyArray<{ kind: string; name: string; note?: string | undefined }>,
@@ -500,7 +505,7 @@ function componentSection(
 		byKind.set(item.kind, [...(byKind.get(item.kind) ?? []), item.note ? `${item.name} (${item.note})` : item.name]);
 	return [
 		"",
-		sectionRule(theme, width, "Components", { meta: `${items.length} ${source}` }),
+		sectionRule(theme, width, "Provides", { meta: `${items.length} ${source}` }),
 		...factRows(
 			theme,
 			[...byKind].map(([kind, names]) => ({ label: kind, value: names.map(safe).join(", ") })),
@@ -510,7 +515,6 @@ function componentSection(
 	];
 }
 
-/** Each requirement and whether a copy of it is installed, so install's extra writes are known before `i`. */
 function requirementSection(
 	theme: PancodeTheme,
 	requires: ReadonlyArray<string>,
@@ -539,12 +543,6 @@ function requirementSection(
 	];
 }
 
-/** A loaded component as a component-section entry, its availability named when it is not available. */
-/**
- * Where a component comes from, each word once: a core component ships with PanCode and has no package or scope
- * (`core (core), package scope` contradicted the `Not a package` group it sits in), and an id or scope that repeats
- * the class says nothing more.
- */
 function sourceWords(source: HubComponent["source"]): string {
 	if (source.class === "core") return "core (built-in)";
 	const id = source.id === source.class ? "" : ` (${safe(source.id)})`;
@@ -560,10 +558,6 @@ function loadedEntry(resource: HubComponent): { kind: string; name: string; note
 	};
 }
 
-/**
- * A package pane, bounded by `pickerDetail`: one status row at compact, the head and key facts at standard, and at
- * detailed every fact with the components the package contains and the packages it requires.
- */
 function packageDetail(
 	record: HubPackRecord,
 	view: HubView,
@@ -574,20 +568,18 @@ function packageDetail(
 	width: number,
 ): DetailRows {
 	const theme = pancodeTheme();
-	const provider = record.kind !== view.category;
-	const hints = (record.provides ?? []).filter((hint) => view.category === "plugin" || hint.kind === view.category);
+	const hints = record.provides ?? [];
 	const here = record.copies.find((copy) => copy.scope === view.scope);
-	const kindText = `${record.kind}${provider ? ` provider pack for ${view.category} components` : " pack"}`;
 	const status = [
 		here
 			? statusChip(theme, copyStateStatus(here.state), `installed in ${here.scope} scope, ${copyStateWords(here.state)}`)
 			: chip(theme, `not installed in ${view.scope} scope`, "muted", GLYPH.phaseWaiting),
+		lineageChip(theme, record.lineage),
 		here?.update ? statusChip(theme, "warning", hubUpdateLabel(here.update)) : null,
 		record.refusal ? statusChip(theme, "error", "cannot be installed") : null,
-		// A requirement changes what install will write, so it is said before i is pressed.
 		record.requires?.length ? chip(theme, `needs ${record.requires.map(refWords).join(", ")}`, "warning") : null,
 		record.copies.length > 0 && !here
-			? chip(theme, `${record.copies.map((copy) => copyPhrase(copy.scope, copy.state)).join(", ")}`, "muted")
+			? chip(theme, record.copies.map((copy) => copyPhrase(copy.scope, copy.state)).join(", "), "muted")
 			: null,
 	];
 	if (pick === "status")
@@ -597,9 +589,9 @@ function packageDetail(
 		loaded.length > 0
 			? `${loaded.length} loaded ${loaded.length === 1 ? "component" : "components"}`
 			: hints.length > 0
-				? `${hints.length} catalog ${hints.length === 1 ? "hint" : "hints"} (${view.category === "plugin" ? "all kinds" : view.category})`
+				? `${hints.length} catalog ${hints.length === 1 ? "hint" : "hints"}`
 				: record.provides === undefined && record.copies.length === 0
-					? "unknown until this pack is inspected or installed"
+					? "unknown until this package is inspected or installed"
 					: "none listed";
 	const copies: Fact = {
 		label: "Installed copies",
@@ -613,50 +605,60 @@ function packageDetail(
 						)
 						.join(", "),
 	};
-	const notes = [
-		...(provider
-			? [
-					"Catalog hints describe potential components, not loaded components; b switches to Installed, which lists what loaded.",
-				]
-			: []),
-		...(view.category !== "plugin" && (record.provides?.length ?? 0) > hints.length
-			? ["Other component kinds are listed in the Plugins category."]
-			: []),
-	].map((note) => theme.fg("annotation", note));
 	const head = [
-		// An installed copy's own version leads, so the title never names a version that is not on disk;
-		// with an update pending the catalog's version follows it as the one available.
 		titleRow(theme, safe(record.name), width, {
 			meta: here?.version
 				? `v${safe(here.version)} installed${here.update && record.version ? `, v${safe(record.version)} available` : ""}`
 				: record.version
-					? `v${safe(record.version)}`
-					: kindText,
+					? `v${safe(record.version)} ${GLYPH.sep} ${record.kind}`
+					: record.kind,
 		}),
 		...chipRows(theme, status, width),
 		...chipRows(theme, actionKeyChips(theme, actions), width),
 		...noteRows(theme, actions.reasons, width),
 	];
 	const origin: Fact = { label: "Origin", value: hubOriginLabel(record.origin) };
+	const domainFact: Fact[] = record.category ? [{ label: "Domain", value: hubDomainLabel(record.category) }] : [];
 	const contentsFact: Fact = { label: "Contents", value: contents };
-	// What the package is comes before how it is filed: the description is the
-	// first thing a reader looking at an unfamiliar name needs.
 	if (pick === "facts")
 		return {
 			head,
 			rest: [
 				...proseRows(record.description, width),
 				"",
-				...factRows(theme, [{ label: "Ref", value: safe(record.ref) }, origin, copies, contentsFact], width, FACT_OPTIONS),
-				...notes,
+				...factRows(
+					theme,
+					[
+						{ label: "Ref", value: safe(record.ref) },
+						...domainFact,
+						...lineageFacts(record.lineage, false),
+						origin,
+						copies,
+						contentsFact,
+						...pairFacts(record, pairs),
+					],
+					width,
+					FACT_OPTIONS,
+				),
 			],
 		};
-	const facts: Fact[] = [{ label: "Ref", value: safe(record.ref) }, { label: "Kind", value: kindText }, origin];
+	const facts: Fact[] = [
+		{ label: "Ref", value: safe(record.ref) },
+		{ label: "Kind", value: record.kind },
+		...domainFact,
+		...lineageFacts(record.lineage, true),
+		...(record.tier ? [{ label: "Review tier", value: safe(record.tier) }] : []),
+		...(record.publisher ? [{ label: "Publisher", value: safe(record.publisher) }] : []),
+		...(record.license ? [{ label: "License", value: safe(record.license), tone: "muted" as const }] : []),
+		origin,
+	];
 	const detail = hubOriginDetail(record.origin);
 	if (detail) facts.push({ label: "Source", value: safe(detail) });
 	facts.push({ label: "Format", value: hubFormatLabel(record.format) });
 	if (record.version) facts.push({ label: "Version", value: safe(record.version) });
 	if (record.sha256) facts.push({ label: "Recorded digest", value: record.sha256.slice(0, 12), tone: "muted" });
+	if (record.verbs?.length)
+		facts.push({ label: "CLI verbs", value: record.verbs.map((verb) => `pancode ${safe(verb)}`).join(", ") });
 	facts.push(copies, contentsFact, { label: "Selected scope", value: view.scope });
 	if (!record.requires?.length) facts.push({ label: "Requires", value: "none" });
 	facts.push(...pairFacts(record, pairs));
@@ -667,7 +669,6 @@ function packageDetail(
 			...proseRows(record.description, width),
 			"",
 			...factRows(theme, facts, width, FACT_OPTIONS),
-			...notes,
 			...(loaded.length > 0
 				? componentSection(theme, loaded.map(loadedEntry), "loaded", width)
 				: componentSection(theme, hints, hints.length === 1 ? "catalog hint" : "catalog hints", width)),
@@ -676,7 +677,6 @@ function packageDetail(
 	};
 }
 
-/** A copy's warnings in words: what overrides it, content that moved since install, and its diagnostics. */
 function copyWarnings(copy: HubCopy): string[] {
 	return [
 		...(copy.overriddenBy ? [`Overridden by the ${copy.overriddenBy} copy.`] : []),
@@ -699,6 +699,7 @@ function copyDetail(
 	width: number,
 ): DetailRows {
 	const theme = pancodeTheme();
+	const catalogRow = lookup.pack(copy.ref);
 	const flag = (name: string, on: boolean): string => statusChip(theme, on ? "ok" : "error", name);
 	const flags: Array<[string, boolean]> = [
 		["enabled", copy.enabled],
@@ -708,6 +709,7 @@ function copyDetail(
 	];
 	const state = [
 		statusChip(theme, copyStateStatus(copy.state), copyPhrase(copy.scope, copy.state)),
+		lineageChip(theme, catalogRow?.lineage),
 		copy.update ? statusChip(theme, "warning", hubUpdateLabel(copy.update)) : null,
 		copy.trust === "foreign" ? statusChip(theme, "warning", "foreign") : null,
 	];
@@ -716,7 +718,6 @@ function copyDetail(
 		return statusRows(
 			theme,
 			safe(copy.name),
-			// A flag that holds is the expected state; one that fails is the state.
 			[...state, ...flags.flatMap(([name, on]) => (on ? [] : [flag(name, false)]))],
 			actions,
 			warnings,
@@ -724,7 +725,7 @@ function copyDetail(
 		);
 	const head = [
 		titleRow(theme, safe(copy.name), width, {
-			meta: `${copy.scope} copy${copy.version ? `${FACT_JOIN}v${safe(copy.version)}` : ""}`,
+			meta: `${copy.scope} ${copy.kind}${copy.version ? `${FACT_JOIN}v${safe(copy.version)}` : ""}`,
 		}),
 		...chipRows(theme, state, width),
 		...chipRows(
@@ -746,9 +747,25 @@ function copyDetail(
 	if (pick === "facts")
 		return {
 			head,
-			rest: ["", ...factRows(theme, [ref, trust, origin, root, ...warningFacts(warnings)], width, FACT_OPTIONS)],
+			rest: [
+				"",
+				...factRows(
+					theme,
+					[ref, ...lineageFacts(catalogRow?.lineage, false), trust, origin, root, ...warningFacts(warnings)],
+					width,
+					FACT_OPTIONS,
+				),
+			],
 		};
-	const facts: Fact[] = [ref, { label: "Kind", value: `${copy.kind} copy` }, trust, origin];
+	const facts: Fact[] = [
+		ref,
+		{ label: "Kind", value: `${copy.kind} copy` },
+		...(catalogRow?.category ? [{ label: "Domain", value: hubDomainLabel(catalogRow.category) }] : []),
+		...lineageFacts(catalogRow?.lineage, true),
+		...(catalogRow?.tier ? [{ label: "Review tier", value: safe(catalogRow.tier) }] : []),
+		trust,
+		origin,
+	];
 	const detail = hubOriginDetail(copy.origin);
 	if (detail) facts.push({ label: "Source", value: safe(detail) });
 	facts.push({ label: "Format", value: hubFormatLabel(copy.format) });
@@ -818,10 +835,7 @@ function resourceDetail(
 		label: "Use",
 		value: resource.invocation ? theme.fg("inlineCode", safe(resource.invocation)) : "not invocable in this state",
 	};
-	const source: Fact = {
-		label: "Source",
-		value: sourceWords(resource.source),
-	};
+	const source: Fact = { label: "Source", value: sourceWords(resource.source) };
 	const owner: Fact | undefined = resource.owner
 		? {
 				label: "Owner",
@@ -933,11 +947,6 @@ function memberDetail(
 	};
 }
 
-/**
- * A notice pane: the message, then how to get back to the rows it is about.
- * Only a hub-wide discovery notice says it covers every category; a
- * package's companion file or an inspection diagnostic belongs to its package.
- */
 function noticeDetail(title: string, facts: Fact[], message: string, hubWide: boolean, width: number): DetailRows {
 	const theme = pancodeTheme();
 	return {
@@ -947,7 +956,7 @@ function noticeDetail(title: string, facts: Fact[], message: string, hubWide: bo
 			...(facts.length > 0 ? [""] : []),
 			theme.fg("body", safe(message)),
 			"",
-			...(hubWide ? [theme.fg("annotation", "Discovery notices cover all categories.")] : []),
+			...(hubWide ? [theme.fg("annotation", "Discovery notices cover the whole hub.")] : []),
 			theme.fg(
 				"annotation",
 				"From browse focus, n returns to resources. Esc clears a filter or leaves search focus before returning to the parent browser.",
@@ -956,7 +965,6 @@ function noticeDetail(title: string, facts: Fact[], message: string, hubWide: bo
 	};
 }
 
-/** The rows one view draws, with the subject behind each id. */
 export interface HubRowSet {
 	items: ListOverlayItem[];
 	subjects: Map<string, HubRowSubject>;
@@ -964,11 +972,8 @@ export interface HubRowSet {
 	truncated: boolean;
 }
 
-/**
- * A row's columns. The state leads at every tier; the scope and version columns join it from standard up. The state
- * names its scope itself only while the scope column is hidden, so a compact row still tells two copies apart.
- */
 interface RowColumns {
+	lead: string;
 	status: (withScope: boolean) => Array<() => string>;
 	scope: string;
 	version: string;
@@ -979,18 +984,10 @@ type RowSpec = Pick<ListOverlayItem, "label" | "meta" | "group" | "searchGroup">
 	detail: (pick: PickerDetail, width: number) => DetailRows;
 };
 
-/** Whether the current tier draws the scope and version columns. */
 function scopeColumns(): boolean {
 	return tierPolicy().pickerDetail !== "status";
 }
 
-/**
- * One row and its pane. The pane is built once per width, skin and tier and served to both the rows and the
- * pinned-head count, so a receipt read from disk happens once per frame width rather than twice. The row's cells and
- * meta are getters: spreading them evaluated every row's chips while the rows were built, for the seven tabs a switch
- * rebuilds and the thousands of rows no frame draws. The scope cell is padded to the widest scope of the set, so the
- * version cells start in one column.
- */
 function push(set: HubRowSet, id: string, subject: HubRowSubject, item: RowSpec, widths: { scope: number }): void {
 	set.subjects.set(id, subject);
 	let memo: { width: number; epoch: number; tier: number; rows: DetailRows } | null = null;
@@ -1007,7 +1004,7 @@ function push(set: HubRowSet, id: string, subject: HubRowSubject, item: RowSpec,
 		...(columns
 			? {
 					cells: {
-						lead: label,
+						lead: safe(columns.lead),
 						get text() {
 							const theme = pancodeTheme();
 							return columns
@@ -1024,7 +1021,6 @@ function push(set: HubRowSet, id: string, subject: HubRowSubject, item: RowSpec,
 			if (!columns) return item.meta ?? "";
 			if (!scopeColumns()) return "";
 			const theme = pancodeTheme();
-			// A row with no copy still fills the scope cell, so the version column never starts with a bare separator.
 			const scope = widths.scope > 0 ? theme.fg("annotation", (columns.scope || GLYPH.none).padEnd(widths.scope)) : "";
 			const version = columns.version ? theme.fg("annotation", columns.version) : "";
 			return scope && version ? `${scope}${dotSep(theme)}${version}` : scope || version;
@@ -1039,14 +1035,6 @@ function push(set: HubRowSet, id: string, subject: HubRowSubject, item: RowSpec,
 	if (columns) widths.scope = Math.max(widths.scope, (columns.scope || GLYPH.none).length);
 }
 
-/**
- * Display-safe copies by record identity.
- *
- * A tab switch rebuilds every tab's rows from the one cached read, so the deep
- * copy that neutralizes a record's text ran once per record per tab per
- * keystroke: two thirds of a 200 ms switch at 3,000 packages. A refresh reads
- * fresh records, so a copy keyed on the record it was made from is never stale.
- */
 const safeRecords = new WeakMap<object, object>();
 
 function safeRecord<T extends object>(record: T): T {
@@ -1066,106 +1054,97 @@ function safeInventory(inventory: HubInventory): HubInventory {
 	};
 }
 
-/**
- * Incomplete evidence, said out loud.
- *
- * A capped copy list cannot prove a package is absent, so the browser says the
- * results are incomplete and names the narrower reads that can answer, rather
- * than drawing an "available" row that means "we stopped looking".
- */
 function hubTruncationNotice(inventory: HubInventory): string | undefined {
 	const capped = [
-		inventory.truncated.packages ? "catalog packs" : undefined,
+		inventory.truncated.packages ? "catalog packages" : undefined,
 		inventory.truncated.copies ? "installed copies" : undefined,
 		inventory.truncated.resources ? "components" : undefined,
 	].filter((part): part is string => part !== undefined);
 	if (capped.length === 0) return undefined;
-	return `Incomplete results: ${capped.join(", ")} were capped, so an absent row does not prove a pack is not installed. Narrow with / search, switch category, or run pancode hub inspect <ref>.`;
+	return `Incomplete results: ${capped.join(", ")} were capped, so an absent row does not prove a package is not installed. Narrow with / search, filter by domain or kind, or run pancode hub inspect <ref>.`;
 }
 
-/**
- * Narrow one inventory read to the active category.
- *
- * The whole inventory is read once per rebuild rather than once per tab,
- * because the loaders enumerate their roots for precedence either way and five
- * filtered passes would repeat that work five times. Selection is therefore a
- * projection here rather than a `kinds` argument there.
- *
- * Browse keeps a package whose own kind matches or whose catalog hints mention
- * the category, so a bundle that contains the skill someone is looking for is
- * findable before it is installed. Installed keeps the category's components, plus
- * the copies of that package kind that produced no loadable resource, so a
- * damaged package stays reachable for repair instead of vanishing with the
- * components it failed to provide.
- */
-export function selectForCategory(inventory: HubInventory, view: Pick<HubView, "category" | "mode">): HubInventory {
-	if (view.mode === "browse")
-		return {
-			...inventory,
-			packages: inventory.packages.filter(
-				(record) => record.kind === view.category || (record.provides ?? []).some((hint) => hint.kind === view.category),
-			),
-			copies: [],
-			resources: [],
-		};
-	if (view.category === "plugin")
-		return {
-			...inventory,
-			packages: [],
-			copies: inventory.copies.filter((copy) => copy.kind === "plugin"),
-			resources: [],
-		};
-	const resources = inventory.resources.filter((resource) => resource.kind === view.category);
-	const provided = new Set(resources.map((resource) => resource.owner?.ref).filter(Boolean));
-	return {
-		...inventory,
-		packages: [],
-		copies: inventory.copies.filter((copy) => copy.kind === view.category && !provided.has(copy.ref)),
-		resources,
+function browsePackagesFor(inventory: HubInventory, view: HubView): HubPackRecord[] {
+	const domainRank = (domain: HubDomain | undefined): number => {
+		if (!domain) return HUB_DOMAINS.length;
+		const index = HUB_DOMAINS.indexOf(domain);
+		return index === -1 ? HUB_DOMAINS.length : index;
 	};
+	return inventory.packages
+		.filter((record) => {
+			if (view.domain && record.category !== view.domain) return false;
+			if (view.lineage && record.lineage?.kind !== view.lineage) return false;
+			if (view.selector) {
+				if (isEntryKind(view.selector)) {
+					if (record.kind !== view.selector) return false;
+				} else if (!(record.provides ?? []).some((hint) => hint.kind === view.selector)) {
+					return false;
+				}
+			}
+			return true;
+		})
+		.slice()
+		.sort(
+			(a, b) =>
+				domainRank(a.category) - domainRank(b.category) ||
+				a.name.localeCompare(b.name) ||
+				KIND_ORDER[a.kind] - KIND_ORDER[b.kind],
+		);
+}
+
+function installedSelectionFor(
+	inventory: HubInventory,
+	view: HubView,
+): { copies: HubCopy[]; resources: HubComponent[] } {
+	const selector = view.selector;
+	const copies = inventory.copies.filter((copy) => {
+		if (!selector) return true;
+		return isEntryKind(selector) ? copy.kind === selector : false;
+	});
+	const resources = inventory.resources.filter((resource) => {
+		if (!selector) return true;
+		return selector === "plugin" || selector === "extension" ? false : resource.kind === selector;
+	});
+	return { copies, resources };
 }
 
 export interface HubRowOptions {
 	inventory: HubInventory;
 	view: HubView;
-	/**
-	 * The whole read before `selectForCategory` narrowed it, for what a pane names beyond its own category: the
-	 * components a package loaded, its requirements, an owner's version. Absent, the narrowed read stands in.
-	 */
-	catalog?: HubInventory | undefined;
-	/** Members of the drilled-into copy, read explicitly rather than during listing. */
 	inspection?: HubCopyInspection | undefined;
-	/** A one-line problem the last read hit, drawn as a notice row rather than swallowed. */
 	failure?: string | undefined;
-	/** Plugin and extension partners by ref; absent means no pairing is shown. */
 	pairs?: HubPairs | undefined;
 }
 
-/** A copy state as a row's state chip, naming its scope while no scope column does. */
 function copyStateChip(scope: string, state: string, withScope: boolean): readonly [StatusKind, string] {
 	return [copyStateStatus(state), withScope ? copyPhrase(scope, state) : copyStateWords(state)];
 }
 
-/** A component's scope cell: the owning copy's scope, or where a loose or core file was found. */
 function componentScope(resource: HubComponent): string {
 	if (resource.owner) return resource.owner.scope;
 	return resource.source.class === "core" ? "core" : resource.source.scope;
 }
 
-/**
- * Build one view's rows.
- *
- * The two modes answer different questions and so they list different records.
- * Browse lists install targets, which is what an operator wanting something new
- * is looking at. Installed lists what this machine actually has, which is what
- * an operator repairing something is looking at. Every row is a name and its
- * state, worst first; from standard up it adds the scope holding a copy and the
- * version, each in its own column. The origin, the contents and the rest are the
- * pane's, bounded by the same tier.
- */
+function packageSearchLabel(record: HubPackRecord): string {
+	return [
+		record.name,
+		record.kind,
+		record.ref,
+		record.category ? hubDomainLabel(record.category) : undefined,
+		record.lineage ? hubLineageLabel(record.lineage) : undefined,
+		record.lineage?.kind === "curated" ? record.lineage.upstream : undefined,
+		...(record.lineage?.kind === "synthesized" ? [...record.lineage.upstreams, record.lineage.contribution] : []),
+		record.lineage?.kind === "community" ? record.lineage.publisher : undefined,
+		record.publisher,
+		...(record.provides ?? []).map((hint) => hint.name),
+		record.description,
+	]
+		.filter((part): part is string => typeof part === "string" && part.length > 0)
+		.join(" ");
+}
+
+/** Build one view's rows: domain-first Browse or separate Installed view. */
 export function buildHubRows(options: HubRowOptions): HubRowSet {
-	// Every record is neutralized for display once, here, so a field a row or a
-	// pane picks up later cannot carry a terminal control past this seam.
 	const inventory = safeInventory(options.inventory);
 	const inspection = options.inspection === undefined ? undefined : safeRecord(options.inspection);
 	const pairs = options.pairs === undefined ? undefined : safeRecord(options.pairs);
@@ -1174,57 +1153,11 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 	const theme = pancodeTheme();
 	const set: HubRowSet = { items: [], subjects: new Map(), notices: 0, truncated: false };
 	const widths = { scope: 0 };
-	// The whole read is neutralized only when a pane or a version cell first asks for it.
-	let everything: HubInventory | undefined;
-	const lookup = lookupOf(() => {
-		everything ??= options.catalog === undefined ? inventory : safeInventory(options.catalog);
-		return everything;
-	});
+	const lookup = lookupOf(() => inventory);
 	const version = (text: string | undefined): string => (text ? `v${text}` : "");
-
-	const packageRow = (record: HubPackRecord): void => {
-		const subject: HubRowSubject = { kind: "package", record };
-		const actions = hubRowActions(subject, view);
-		const here = record.copies.find((copy) => copy.scope === view.scope);
-		push(
-			set,
-			`pkg:${record.ref}`,
-			subject,
-			{
-				label: record.kind !== view.category ? `${record.name} [${record.kind}]` : record.name,
-				columns: {
-					status: (withScope) => [
-						...worstFirst([
-							here ? copyStateChip(here.scope, here.state, withScope) : undefined,
-							here?.update ? ["warning", hubUpdateLabel(here.update as HubCopyUpdate)] : undefined,
-							record.refusal ? ["error", "refused"] : undefined,
-						]),
-						// Not here is a fact about the selected scope, not a state of the package.
-						...(here
-							? []
-							: [() => chip(theme, record.copies.length > 0 ? `not in ${view.scope} scope` : "not installed", "muted")]),
-					],
-					scope: [...new Set(record.copies.map((copy) => copy.scope))].join(", "),
-					// The version on disk when there is a copy here; the update chip names the catalog's.
-					version: version(here?.version ?? record.version),
-				},
-				group:
-					record.kind !== view.category
-						? "Provider packs"
-						: record.copies.length > 0
-							? HUB_GROUP_INSTALLED
-							: HUB_GROUP_AVAILABLE,
-				detail: (pick, width) => packageDetail(record, view, actions, pairs, lookup, pick, width),
-			},
-			widths,
-		);
-	};
 
 	if (view.member && inspection) {
 		const owner = inspection.copy;
-		// The header names the copy, because two copies of one package list
-		// the same members and the status row drops the owner below 72 columns.
-		// The scope leads because a narrow row cuts the tail, and the ref is long.
 		const group = `${HUB_GROUP_MEMBERS} (${owner.scope}) of ${safe(owner.ref)}`;
 		for (const member of inspection.resources) {
 			const subject: HubRowSubject = { kind: "member", owner, member };
@@ -1234,8 +1167,9 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 				`mem:${owner.ref}@${owner.scope}#${member.kind}:${member.name}`,
 				subject,
 				{
-					label: member.name,
+					label: `${member.name} ${member.kind}`,
 					columns: {
+						lead: member.name,
 						status: () => worstFirst([member.valid ? ["ok", "valid"] : ["error", "invalid"]]),
 						scope: owner.scope,
 						version: version(owner.version),
@@ -1250,7 +1184,7 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 		for (const item of inspection.ancillary) {
 			const subject: HubRowSubject = {
 				kind: "notice",
-				message: `${item.kind} ${item.id} is declared pack metadata, not a component. It runs only on an explicit request.`,
+				message: `${item.kind} ${item.id} is declared package metadata, not a component. It runs only on an explicit request.`,
 			};
 			push(
 				set,
@@ -1297,24 +1231,73 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 			set.notices += 1;
 		}
 	} else if (view.mode === "browse") {
-		for (const record of inventory.packages) packageRow(record);
+		for (const record of browsePackagesFor(inventory, view)) {
+			const subject: HubRowSubject = { kind: "package", record };
+			const actions = hubRowActions(subject, view);
+			const here = record.copies.find((copy) => copy.scope === view.scope);
+			push(
+				set,
+				`pkg:${record.ref}`,
+				subject,
+				{
+					label: packageSearchLabel(record),
+					columns: {
+						lead: `${record.name} [${record.kind}]`,
+						status: (withScope) => [
+							...worstFirst([
+								here ? copyStateChip(here.scope, here.state, withScope) : undefined,
+								here?.update ? ["warning", hubUpdateLabel(here.update as HubCopyUpdate)] : undefined,
+								record.refusal ? ["error", "refused"] : undefined,
+							]),
+							...(here
+								? []
+								: [
+										() =>
+											chip(pancodeTheme(), record.copies.length > 0 ? `not in ${view.scope} scope` : "not installed", "muted"),
+									]),
+							...(record.lineage ? [() => lineageChip(pancodeTheme(), record.lineage) ?? ""] : []),
+						],
+						scope: [...new Set(record.copies.map((copy) => copy.scope))].join(", "),
+						version: version(here?.version ?? record.version),
+					},
+					group: record.category ? hubDomainLabel(record.category) : HUB_GROUP_OTHER_DOMAIN,
+					detail: (pick, width) => packageDetail(record, view, actions, pairs, lookup, pick, width),
+				},
+				widths,
+			);
+		}
 	} else {
-		for (const copy of inventory.copies) {
+		const { copies, resources } = installedSelectionFor(inventory, view);
+		for (const copy of copies) {
 			const subject: HubRowSubject = { kind: "copy", copy };
 			const actions = hubRowActions(subject, view);
+			const catalogRow = lookup.pack(copy.ref);
 			push(
 				set,
 				`copy:${copy.ref}@${copy.scope}`,
 				subject,
 				{
-					label: copy.name,
+					label: [
+						copy.name,
+						copy.kind,
+						copy.ref,
+						copy.scope,
+						copyStateWords(copy.state),
+						catalogRow?.category ? hubDomainLabel(catalogRow.category) : undefined,
+						catalogRow?.lineage ? hubLineageLabel(catalogRow.lineage) : undefined,
+					]
+						.filter(Boolean)
+						.join(" "),
 					columns: {
-						status: (withScope) =>
-							worstFirst([
+						lead: `${copy.name} [${copy.kind}]`,
+						status: (withScope) => [
+							...worstFirst([
 								copyStateChip(copy.scope, copy.state, withScope),
 								copy.update ? ["warning", hubUpdateLabel(copy.update as HubCopyUpdate)] : undefined,
 								copy.trust === "foreign" ? ["warning", "foreign"] : undefined,
 							]),
+							...(catalogRow?.lineage ? [() => lineageChip(pancodeTheme(), catalogRow.lineage) ?? ""] : []),
+						],
 						scope: copy.scope,
 						version: version(copy.version),
 					},
@@ -1324,7 +1307,7 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 				widths,
 			);
 		}
-		for (const resource of inventory.resources) {
+		for (const resource of resources) {
 			const subject: HubRowSubject = { kind: "component", resource };
 			const actions = hubRowActions(subject, view);
 			const owner = resource.owner;
@@ -1333,19 +1316,23 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 				`res:${resource.key}`,
 				subject,
 				{
-					label: resource.name,
+					label: `${resource.name} ${resource.kind} ${owner ? owner.ref : resource.source.class} ${resource.description}`,
 					columns: {
-						status: () =>
-							worstFirst([
+						lead: resource.name,
+						status: () => [
+							...worstFirst([
 								[availabilityStatus(resource.availability), resource.availability],
 								resource.trusted ? undefined : ["warning", "not trusted"],
 							]),
+							() =>
+								chip(pancodeTheme(), owner ? owner.ref : resource.source.class === "core" ? "built-in" : "loose file", "muted"),
+						],
 						scope: componentScope(resource),
 						get version() {
 							return owner ? version(lookup.version(owner.ref, owner.scope)) : "";
 						},
 					},
-					group: owner ? HUB_GROUP_INSTALLED : HUB_GROUP_UNMANAGED,
+					group: COMPONENT_GROUPS[resource.kind],
 					detail: (pick, width) => resourceDetail(resource, actions, lookup, pick, width),
 				},
 				widths,

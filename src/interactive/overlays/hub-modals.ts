@@ -43,7 +43,7 @@ export interface HubModalFlows {
 
 /** The typed reference a management key sends to the lifecycle, or why it cannot. */
 function requestRefFor(subject: HubRowSubject): { ref: string; reason?: string } {
-	if (subject.kind === "package" || subject.kind === "hint") return { ref: subject.record.ref };
+	if (subject.kind === "package") return { ref: subject.record.ref };
 	if (subject.kind === "copy") return { ref: subject.copy.ref };
 	if (subject.kind === "member") return { ref: subject.owner.ref };
 	if (subject.kind === "component")
@@ -53,10 +53,10 @@ function requestRefFor(subject: HubRowSubject): { ref: string; reason?: string }
 					ref: "",
 					reason:
 						subject.resource.source.class === "core"
-							? `${subject.resource.name} is a core component and has no pack to manage.`
-							: `${subject.resource.name} was found directly in a resource root, so there is no pack to manage.`,
+							? `${subject.resource.name} is a built-in component and has no package to manage.`
+							: `${subject.resource.name} was found directly in a resource root, so there is no package to manage.`,
 				};
-	return { ref: "", reason: "This row is a notice, not a pack." };
+	return { ref: "", reason: "This row is a notice, not a package." };
 }
 
 export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
@@ -83,7 +83,7 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 		if (busy) return;
 		const subject = ctx.selected(item);
 		if (!subject) {
-			ctx.notice("warn", "Select a row first; b, s, o and R work without one.");
+			ctx.notice("warn", "Select a row first; b, s, d, f, l, o and r work without one.");
 			return;
 		}
 		const actions = hubRowActions(subject, ctx.view);

@@ -1,26 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The hub: one full-screen browser over every component and package this
- * machine can see.
- *
- * Five categories, two modes and one selected scope. Browse lists install
- * targets, Installed lists what actually exists here, and the selected scope is
- * the copy every management key acts on. All three are drawn on a status row
- * that survives a narrow terminal, because they decide what the next keystroke
- * does and an operator should never have to remember them.
- *
- * The browser reads and reviews. It never writes: every managed change goes
- * through a plan the operator sees first, and the outcome that comes back
- * separates the write, the resources and the session refresh.
+ * The hub: one full-screen browser with a domain-first Browse view for
+ * installable packages and a separate Installed view for installed copies and
+ * usable components. Every lifecycle change goes through a plan review before
+ * anything is written.
  */
 
 import { onPresentationTierChange } from "../../core/presentation-tier.js";
+import { HUB_DOMAINS, HUB_LINEAGE_KINDS, hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import type {
 	HubCategory,
 	HubCopyInspection,
+	HubDomain,
 	HubInventory,
 	HubInventoryOptions,
+	HubLineageKind,
 	HubOperation,
 } from "../../domains/hub/index.js";
 import { type HubPairs, inspectHubCopy, readHubInventory, readHubPairs } from "../../domains/hub/index.js";
@@ -40,35 +35,39 @@ import {
 	hubRowActions,
 	hubStatusLine,
 	hubUseInvocation,
-	selectForCategory,
 } from "./hub-model.js";
 import type { openHubImportOverlay, openHubReviewOverlay } from "./hub-review.js";
-import { HUB_TABS, isHubTab } from "./hub-tabs.js";
 import { refWords } from "./hub-words.js";
 import { type ListOverlayHandle, openListOverlay } from "./list-overlay.js";
 import type { ListOverlayItem, ListOverlayTab } from "./list-overlay-model.js";
 
 const HUB_TITLE = "Hub";
+const SELECTOR_CYCLE: ReadonlyArray<HubCategory | undefined> = [
+	undefined,
+	"skill",
+	"plugin",
+	"extension",
+	"agent",
+	"prompt",
+	"playbook",
+];
 
-/** @internal exported for contract tests */
-const HUB_EMPTY_BROWSE =
-	"No installable packs of this kind. Components that are already loaded are listed under Installed.";
+const HUB_EMPTY_BROWSE = "No installable packages match the current filters.";
 const HUB_EMPTY_BROWSE_REMEDY =
-	"b shows loaded components in Installed. Register a pack with pancode hub register <path>, import one with /hub import <path>, or press o to adopt from another local agent.";
-/** @internal exported for contract tests */
-const HUB_EMPTY_INSTALLED = "Nothing of this kind is installed or loaded in this project or for your user.";
-const HUB_EMPTY_INSTALLED_REMEDY = "b shows installable packs.";
-const HUB_READ_FAILED_REMEDY = "R reads the hub again; n opens the notices.";
+	"Press d, f or l to adjust filters, b for Installed, register a local package with pancode hub register <path>, import one with /hub import <path>, or press o to adopt from another local agent.";
+const HUB_EMPTY_INSTALLED =
+	"Nothing matching the current filter is installed or loaded in this project or for your user.";
+const HUB_EMPTY_INSTALLED_REMEDY = "Press b to browse installable packages by domain, or f to adjust the filter.";
+const HUB_READ_FAILED_REMEDY = "Press r to read the hub again; n opens the notices.";
 
 export interface HubOverlayDeps {
-	/** The package lifecycle. Plans are reviewed before anything is written. */
 	lifecycle: HubActionPort;
 	setEditorText: (text: string) => void;
 	notice: (level: NoticeLevel, text: string) => void;
 	onClose: () => void;
-	/** Category the browser opens on. */
-	initialTab?: HubCategory;
 	initialMode?: HubMode;
+	initialSelector?: HubCategory;
+	initialDomain?: HubDomain;
 	initialScope?: PluginScope;
 	/** A package ref or resource key to select on open, from `/hub inspect <ref>`. */
 	focus?: string;
@@ -77,38 +76,19 @@ export interface HubOverlayDeps {
 	/** A path or URL to import, from `/hub import <path-or-url>`. */
 	importSource?: string;
 	cwd?: string;
-	/** Opens the `/fleet run` approval preview for an installed playbook. */
 	openFleetRun?: (name: string) => void;
-	/** Opens the local-agent discovery and adoption surface. Never called on open. */
 	openImport?: () => void;
-	/** Injectable for tests; defaults to the shared inventory read. */
 	readInventory?: (options: HubInventoryOptions) => HubInventory;
-	/** Injectable for tests; defaults to the shared explicit copy inspection. */
 	inspectCopy?: (ref: string, options: { cwd?: string; scope?: PluginScope }) => HubCopyInspection;
-	/** Injectable for tests; defaults to the framed review overlay. */
 	openReview?: typeof openHubReviewOverlay;
-	/** Injectable for tests; defaults to the live terminal width. */
 	columns?: () => number;
-	/** Injectable for tests; defaults to the framed import review. */
 	openImportReview?: typeof openHubImportOverlay;
-	/** Injectable for tests; defaults to the shared full-screen list overlay. */
 	openList?: typeof openListOverlay;
-	/** Injectable for tests; defaults to `planHubImport`. */
 	planImport?: typeof planHubImport;
-	/** Injectable for tests; defaults to `applyHubImport`. */
 	applyImport?: typeof applyHubImport;
-	/**
-	 * Injectable for tests; defaults to one microtask, so the host has assigned
-	 * this overlay's handle before an opening intent puts another one on screen.
-	 */
 	scheduleInitial?: (run: () => void) => void;
 }
 
-/**
- * Whether the copy `e` would act on is enabled, or undefined when the row has
- * no copy to act on. A browse row carries its copies' states, not their flags,
- * and a damaged state hides disabled, so the flag comes from the copy itself.
- */
 function subjectEnabled(
 	subject: HubRowSubject,
 	scope: PluginScope,
@@ -126,24 +106,27 @@ function subjectEnabled(
 	return undefined;
 }
 
-function pickScopeFrom(scopes: Iterable<string>): PluginScope | null {
-	const seen = new Set(scopes);
-	return seen.has("user") ? "user" : seen.has("project") ? "project" : null;
+function defaultHubScope(inv: HubInventory): PluginScope {
+	const scopes = new Set<string>([
+		...inv.copies.map((copy) => copy.scope),
+		...inv.resources.flatMap((resource) => (resource.owner ? [resource.owner.scope] : [])),
+	]);
+	return scopes.has("user") ? "user" : scopes.has("project") ? "project" : "user";
 }
 
-/**
- * Choose the initial scope when the caller did not pin one: if the opened
- * category only has copies in project scope, open on project instead of
- * defaulting to an empty user scope.
- */
-function defaultHubScope(inv: HubInventory, category: HubCategory): PluginScope {
-	const categoryPackages = selectForCategory(inv, { category, mode: "browse" }).packages;
-	return (
-		pickScopeFrom([
-			...categoryPackages.flatMap((record) => record.copies.map((copy) => copy.scope)),
-			...inv.resources.flatMap((resource) => (resource.kind === category && resource.owner ? [resource.owner.scope] : [])),
-		]) ?? "user"
-	);
+function cycleNext<T>(values: ReadonlyArray<T>, current: T): T {
+	const index = values.indexOf(current);
+	return values[(index + 1) % values.length] as T;
+}
+
+function findFocusRow(set: HubRowSet, focus: string): string | undefined {
+	const target = [...set.subjects.entries()].find(([id, subject]) => {
+		if (subject.kind === "component") return subject.resource.key === focus || subject.resource.name === focus;
+		if (subject.kind === "package") return subject.record.ref === focus || subject.record.name === focus;
+		if (subject.kind === "copy") return subject.copy.ref === focus || subject.copy.name === focus;
+		return id === focus;
+	});
+	return target?.[0];
 }
 
 export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
@@ -153,24 +136,18 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	const columns = deps.columns ?? (() => (typeof process.stdout.columns === "number" ? process.stdout.columns : 100));
 
 	const view: HubView = {
-		category: deps.initialTab ?? "plugin",
 		mode: deps.initialMode ?? "browse",
 		scope: deps.initialScope ?? "user",
+		...(deps.initialSelector ? { selector: deps.initialSelector } : {}),
+		...(deps.initialDomain ? { domain: deps.initialDomain } : {}),
 	};
 
 	let closed = false;
-
-	/**
-	 * One inventory read per rebuild, shared by all five tabs.
-	 *
-	 * The loaders enumerate their roots for collision precedence whichever kind
-	 * is asked for, so reading once and projecting per category costs one pass
-	 * instead of five.
-	 */
 	let inventoryCache: HubInventory | null = null;
 	let pairsCache: HubPairs | null | undefined;
 	let inspectionCache: { ref: string; scope?: PluginScope; inspection: HubCopyInspection } | null = null;
 	let failure: string | undefined;
+
 	const inventory = (): HubInventory => {
 		if (inventoryCache) return inventoryCache;
 		try {
@@ -192,7 +169,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		}
 		return inventoryCache;
 	};
-	/** Pairing is a hint beside the inventory; a read that fails shows no pairing rather than failing the list. */
+
 	const pairs = (): HubPairs | undefined => {
 		if (pairsCache === undefined) {
 			try {
@@ -203,6 +180,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		}
 		return pairsCache ?? undefined;
 	};
+
 	const invalidate = (): void => {
 		inventoryCache = null;
 		pairsCache = undefined;
@@ -210,7 +188,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	};
 
 	if (deps.initialScope === undefined && deps.intent !== "install" && deps.importSource === undefined) {
-		view.scope = defaultHubScope(inventory(), view.category);
+		view.scope = defaultHubScope(inventory());
 	}
 
 	const inspection = (): HubCopyInspection | undefined => {
@@ -223,55 +201,52 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			inspectionCache = { ref: member.ref, ...(member.scope ? { scope: member.scope } : {}), inspection: result };
 			return result;
 		} catch (error) {
-			// A failed inspection is this package's problem, said once as a notice;
-			// it is not a hub read failure, which would paint every empty tab red.
 			deps.notice("error", `${refWords(member.ref)}: ${error instanceof Error ? error.message : String(error)}`);
 			view.member = undefined;
 			return undefined;
 		}
 	};
 
-	/** Rows for one category, and the subjects behind them, rebuilt on demand. */
 	let rowSet: HubRowSet = { items: [], subjects: new Map(), notices: 0, truncated: false };
-	const rowsFor = (category: HubCategory): ListOverlayItem[] => {
-		const scoped: HubView = { ...view, category };
+	const rowsFor = (mode: HubMode): ListOverlayItem[] => {
+		const scoped: HubView = { ...view, mode, ...(mode !== view.mode ? { member: undefined } : {}) };
 		const set = buildHubRows({
-			inventory: selectForCategory(inventory(), scoped),
-			catalog: inventory(),
+			inventory: inventory(),
 			view: scoped,
 			pairs: pairs(),
-			...(scoped.category === view.category && view.member ? { inspection: inspection() } : {}),
+			...(mode === view.mode && view.member ? { inspection: inspection() } : {}),
 			...(failure ? { failure } : {}),
 		});
-		if (category === view.category) rowSet = set;
+		if (mode === view.mode) rowSet = set;
 		return set.items.filter((item) => set.subjects.get(item.id)?.kind !== "notice");
 	};
 
-	/** How many packages a tab lists outside any drill-in, the count its tab states while its rows are members. */
-	const packageCount = (category: HubCategory): number => {
-		const scoped: HubView = { ...view, category, member: undefined };
+	const baseCount = (mode: HubMode): number => {
 		const set = buildHubRows({
-			inventory: selectForCategory(inventory(), scoped),
-			catalog: inventory(),
-			view: scoped,
+			inventory: inventory(),
+			view: { ...view, mode, member: undefined },
 			pairs: pairs(),
 			...(failure ? { failure } : {}),
 		});
 		return set.items.length - set.notices;
 	};
 
-	const tabs: ListOverlayTab[] = HUB_TABS.map((tab) => ({
+	const tabs: ListOverlayTab[] = (
+		[
+			{ id: "browse", label: "Browse" },
+			{ id: "installed", label: "Installed" },
+		] as const
+	).map((tab) => ({
 		id: tab.id,
 		label: tab.label,
 		items: () => rowsFor(tab.id),
 		countLabel: (count) => {
-			const unit = view.member && tab.id === view.category ? "member" : view.mode === "browse" ? "pack" : "entry";
+			const unit = view.member && tab.id === view.mode ? "member" : tab.id === "browse" ? "package" : "entry";
 			return `${count} ${count === 1 ? unit : unit === "entry" ? "entries" : `${unit}s`}`;
 		},
-		count: (rows) => (view.member && tab.id === view.category ? packageCount(tab.id) : rows.length),
+		count: (rows) => (view.member && tab.id === view.mode ? baseCount(tab.id) : rows.length),
 	}));
 
-	// eslint-disable-next-line prefer-const -- the action closures need the handle they are opened from.
 	let handle: ListOverlayHandle;
 
 	const selected = (item: ListOverlayItem | undefined): HubRowSubject | undefined =>
@@ -304,12 +279,11 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	});
 	const { manage, importSource, openNotices } = modals;
 
-	/** Fill the composer, or open the surface a playbook's use actually leads to. */
 	const use = (item: ListOverlayItem | undefined): void => {
 		const subject = selected(item);
 		if (!subject) return;
 		if (subject.kind !== "component") {
-			deps.notice("info", "Only a loaded component has a use action; press Enter to open a pack's members.");
+			deps.notice("info", "Only a loaded component has a use action; press Enter to inspect a package's members.");
 			return;
 		}
 		const actions = hubRowActions(subject, view);
@@ -328,7 +302,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	};
 
 	const toldNotInstalled = new Set<string>();
-	/** Enter: open what this row contains. A package opens its members, never its own tab. */
 	const open = (item: ListOverlayItem): void => {
 		const subject = selected(item);
 		if (!subject) return;
@@ -336,8 +309,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			const here = subject.record.copies.find((copy) => copy.scope === view.scope) ?? subject.record.copies[0];
 			if (!here) {
 				handle.openDetail();
-				// Said once per package while the hub is open: a second Enter on the
-				// same row repeated the same line into the transcript and told nothing new.
 				if (!toldNotInstalled.has(subject.record.ref)) {
 					toldNotInstalled.add(subject.record.ref);
 					const next = hubRowActions(subject, view).install ? " Press i to review an install." : "";
@@ -365,22 +336,10 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			width,
 		);
 
-	/**
-	 * The keys the selected row actually offers.
-	 *
-	 * A footer is a promise. An available package that is not installed here has
-	 * nothing to remove, and advertising `r` on it while hiding `i` told the
-	 * operator the opposite of the truth. Each entry below is present only when
-	 * the row under the cursor would accept that key; the reasons for the absent
-	 * ones are in the detail pane.
-	 */
-	const hints = (selected: ListOverlayItem | undefined): Array<{ key: string; verb: string }> => {
-		const subject = selected ? rowSet.subjects.get(selected.id) : undefined;
+	const hints = (item: ListOverlayItem | undefined): Array<{ key: string; verb: string }> => {
+		const subject = item ? rowSet.subjects.get(item.id) : undefined;
 		if (!subject || subject.kind === "notice") return [];
 		const actions = hubRowActions(subject, view);
-		// A narrowing footer drops from the left, so the keys go up in value from
-		// left to right: the reviews first, then the key that opens the row, then
-		// use, which is what a component is for.
 		const entries: Array<{ key: string; verb: string }> = [];
 		if (actions.install) entries.push({ key: "i", verb: "install" });
 		if (actions.enable)
@@ -390,9 +349,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			});
 		if (actions.update) entries.push({ key: "u", verb: "update" });
 		if (actions.remove) entries.push({ key: "x", verb: "remove" });
-		// Enter is named only where it opens a package's members; a pane is Tab's,
-		// and at split width Enter on a component did nothing while the rail said detail.
-		if (actions.open) entries.push({ key: "Enter", verb: "detail" });
+		if (actions.open) entries.push({ key: "Enter", verb: "members" });
 		if (actions.use) entries.push({ key: "v", verb: "use" });
 		return entries;
 	};
@@ -402,13 +359,9 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		title: HUB_TITLE,
 		items: [],
 		tabs,
-		// Always explicit: the list defaults to its first tab, which is Skills, while
-		// this view's category defaults to Plugins. Letting those disagree drew one
-		// tab's rows under another tab's name and pointed every action at the wrong
-		// category.
-		activeTabId: view.category,
+		activeTabId: view.mode,
 		onTabChange: (tabId) => {
-			if (isHubTab(tabId)) view.category = tabId;
+			if (tabId === "browse" || tabId === "installed") view.mode = tabId;
 			view.member = undefined;
 			inspectionCache = null;
 		},
@@ -419,7 +372,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		emptyMessage: () => (view.mode === "browse" ? HUB_EMPTY_BROWSE : HUB_EMPTY_INSTALLED),
 		emptyRemedy: () =>
 			failure ? HUB_READ_FAILED_REMEDY : view.mode === "browse" ? HUB_EMPTY_BROWSE_REMEDY : HUB_EMPTY_INSTALLED_REMEDY,
-		// A read that failed is drawn as the error it is, not as an empty hub.
 		emptyError: () => failure,
 		status,
 		onBack: {
@@ -430,15 +382,13 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 				handle.refreshTabs();
 			},
 		},
-		// The status row names b, s and n with their key caps at every width from
-		// 48 columns, so the footer may give them up before a row's own keys.
 		globalHints: [
 			{ key: "b", verb: "browse/installed", short: "view" },
 			{ key: "s", verb: "user/project", short: "scope" },
+			{ key: "d", verb: "domain" },
+			{ key: "f", verb: "filter" },
+			{ key: "l", verb: "provenance" },
 			{ key: "n", verb: "notices" },
-			// `o` adopts from another local agent; a path is imported only by command, so a footer wide enough to spell
-			// every entry in full names that command too (FX-14). A narrowing footer spells every entry short, and there `o`
-			// takes no more room than the `[o] import` it replaced, so it drops where it always did.
 			{ key: "o", verb: `adopt ${GLYPH.sep} /hub import <path>`, short: "adopt" },
 			{ key: "r", verb: "refresh" },
 		],
@@ -447,12 +397,43 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			b: () => {
 				view.mode = view.mode === "browse" ? "installed" : "browse";
 				view.member = undefined;
-				redraw();
+				inspectionCache = null;
+				handle.setActiveTab(view.mode);
 			},
 			s: () => {
 				view.scope = view.scope === "user" ? "project" : "user";
 				deps.notice("info", `Hub actions now select ${view.scope} scope.`);
 				redraw();
+			},
+			d: () => {
+				if (view.mode !== "browse") {
+					deps.notice("info", "Domain filtering applies to Browse; press b to switch to Browse.");
+					return;
+				}
+				const available = HUB_DOMAINS.filter((domain) => inventory().packages.some((record) => record.category === domain));
+				view.domain = cycleNext<HubDomain | undefined>([undefined, ...available], view.domain);
+				deps.notice("info", view.domain ? `Domain filter: ${hubDomainLabel(view.domain)}.` : "Showing all domains.");
+				handle.refreshTabs();
+			},
+			f: () => {
+				view.selector = cycleNext(SELECTOR_CYCLE, view.selector);
+				deps.notice("info", view.selector ? `Filter: ${view.selector}.` : "Showing all kinds and components.");
+				handle.refreshTabs();
+			},
+			l: () => {
+				if (view.mode !== "browse") {
+					deps.notice("info", "Provenance filtering applies to Browse; press b to switch to Browse.");
+					return;
+				}
+				const available = HUB_LINEAGE_KINDS.filter((kind) =>
+					inventory().packages.some((record) => record.lineage?.kind === kind),
+				);
+				view.lineage = cycleNext<HubLineageKind | undefined>([undefined, ...available], view.lineage);
+				deps.notice(
+					"info",
+					view.lineage ? `Provenance filter: ${hubLineageLabel(view.lineage)}.` : "Showing all provenance.",
+				);
+				handle.refreshTabs();
 			},
 			o: () => {
 				if (!deps.openImport) {
@@ -485,49 +466,38 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		onClose: deps.onClose,
 	});
 
-	// The narrow layout opens with the selected inspector visible. Tab retains
-	// its existing toggle; wide layouts already draw detail beside the list.
 	handle.toggleDetail();
 
-	// The rows and the pane are bounded by the tier, so a tier change while
-	// the hub is open rebuilds them in place, keeping the cursor and the filter.
 	const unsubscribeTier = onPresentationTierChange(() => {
 		if (!closed) handle.refreshTabs();
 	});
 
-	/**
-	 * What `/hub <verb> <ref>` asked for, run after the caller has this
-	 * handle.
-	 *
-	 * A review opened during construction would be assigned to the host's
-	 * overlay slot and then immediately overwritten by the browser's own handle,
-	 * which is how a modal ends up on screen with nothing routing keys to it.
-	 * Deferring one turn keeps the two assignments in order.
-	 */
 	const start = (): void => {
 		if (closed) return;
 		if (deps.importSource) {
-			// `/hub import` asked for a review, not the browser: a source that cannot be planned closes the hub, so the
-			// error it printed is not covered by a browse screen nobody asked for (tui-verify 13).
 			if (!importSource(deps.importSource)) deps.onClose();
 			return;
 		}
 		if (!deps.focus) return;
-		const target = [...rowSet.subjects.entries()].find(([id, subject]) => {
-			if (subject.kind === "component") return subject.resource.key === deps.focus || subject.resource.name === deps.focus;
-			if (subject.kind === "package") return subject.record.ref === deps.focus || subject.record.name === deps.focus;
-			if (subject.kind === "copy") return subject.copy.ref === deps.focus || subject.copy.name === deps.focus;
-			return id === deps.focus;
-		});
-		if (!target) {
+		let targetId = findFocusRow(rowSet, deps.focus);
+		if (!targetId) {
+			const other: HubMode = view.mode === "browse" ? "installed" : "browse";
+			view.mode = other;
+			view.domain = undefined;
+			view.selector = undefined;
+			view.lineage = undefined;
+			handle.setActiveTab(other);
+			targetId = findFocusRow(rowSet, deps.focus);
+		}
+		if (!targetId) {
 			deps.notice(
 				"warn",
-				`${deps.focus} is not in this category. Use the arrow keys for another category, / to search, or a typed kind:name reference.`,
+				`${deps.focus} was not found in Browse or Installed. Use / to search or a typed kind:name reference.`,
 			);
 			return;
 		}
-		handle.selectById(target[0]);
-		if (deps.intent) manage(deps.intent, { id: target[0], label: "" });
+		handle.selectById(targetId);
+		if (deps.intent) manage(deps.intent, { id: targetId, label: "" });
 	};
 	(deps.scheduleInitial ?? queueMicrotask)(start);
 
@@ -536,8 +506,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		hide(): void {
 			closed = true;
 			unsubscribeTier();
-			// A pending review dies with the browser that opened it, and its staged
-			// source is released rather than left behind in the temp tree.
 			modals.releaseChild();
 			handle.hide();
 		},
