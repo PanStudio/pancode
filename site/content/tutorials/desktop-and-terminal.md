@@ -2,7 +2,7 @@ Open PanCode in PanTerm, its bundled terminal window, for the full agentic devel
 
 ## PanCode in PanTerm and the terminal
 
-Open PanCode from your app menu or Start Menu to launch PanTerm on the home screen, or open a repository in any terminal and launch PanCode:
+Open PanCode from your app menu or Start Menu to boot PanTerm straight into Panos at home, or open a repository in any terminal and launch PanCode:
 
 ```sh
 cd /path/to/your/project
@@ -13,9 +13,9 @@ pancode
 
 PanTerm ships on Linux x64, WSL, macOS and native Windows x64 with its own bundled font, system light and dark themes, monitor refresh-rate tracking, tabs and split panes (`Cmd+D` and `Cmd+Shift+D`).
 
-Inside PanTerm, fullscreen mode adds the `THREADS` and `FOLDERS` side rail (`Alt+H` or `Left` on an empty composer) and lets Panos open, focus and close agent tabs and panes. On Windows and WSL, closing a running PanTerm window hides it in the notification area instead of ending your session.
+Inside PanTerm, fullscreen mode adds a mouse-ready `HOME | THREADS | FOLDERS` side rail (`Alt+H` or `Left` on an empty composer) where projects and sessions open in new tabs, and lets Panos open, focus and close agent tabs and panes. On Windows and WSL, closing a running PanTerm window hides it in the notification area instead of ending your session.
 
-In every terminal, PanCode combines the conversation, tool calls, permissions, and five panels (`Alt+1` Chat, `Alt+2` Agents, `Alt+3` Tasks, `Alt+4` Board, `Alt+5` Views). Type `/help` to see commands, `/model` to switch models, `/routes` to inspect routes, or `Show me around PanCode` for a guided tour.
+In every terminal, PanCode combines the conversation, tool calls, permissions, and five panels (`Alt+1` Chat, `Alt+2` Agents, `Alt+3` Tasks, `Alt+4` Board, `Alt+5` Views). Type `/help` to see commands, `/model` to switch models, `/routes` to inspect routes, or `/tour` for a guided walkthrough.
 
 ![PanCode in the terminal changing one line of temperature.mjs to fix a failing test, then running the declared test check through verify with exit 0](/assets/tui-verify.webp)
 

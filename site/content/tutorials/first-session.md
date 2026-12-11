@@ -8,7 +8,7 @@ curl -fsSL https://pancode.dev/install.sh | sh
 
 ## 2. Connect a model and check your routes
 
-Open PanCode from your app menu or Start Menu to launch PanTerm on the home screen, or run `pancode` in a repository you know from any terminal:
+Open PanCode from your app menu or Start Menu to boot PanTerm straight into Panos at home, or run `pancode` in a repository you know from any terminal:
 
 ```sh
 cd /path/to/your/project
@@ -30,7 +30,7 @@ pancode doctor
 
 ## 3. Open a workspace
 
-In PanTerm, the home screen lists your recent projects and sessions alongside **Open a folder**, **New project** and **Start here**. Starting `pancode` inside a project opens Panos there directly. Prefer a browser? The [desktop walkthrough](/tutorials/desktop-and-terminal.html) covers the local desktop alpha.
+In PanTerm, the window opens straight into Panos at home beside the mouse-ready `HOME | THREADS | FOLDERS` side rail. Click or select a project or session from the rail to open it in a new tab, or run `/tour` for a first-run walkthrough. Starting `pancode` inside a project opens Panos there directly. Prefer a browser? The [desktop walkthrough](/tutorials/desktop-and-terminal.html) covers the local desktop alpha.
 
 ## 4. Ask a focused question
 
@@ -55,7 +55,7 @@ Use your project's real test name. Read the diff and the check output yourself b
 
 ## Keep going
 
-Quit and run `pancode --continue` to return to this conversation, or pick a goal thread in `/resume` or PanTerm's `THREADS` rail. Inside a session, `/model` switches models, `/routes` shows your route table, `Alt+1` to `Alt+5` switch panels, and `/help` lists commands. For a guided tour, ask [“Show me around PanCode”](/docs/guide/show-me-around.html).
+Quit and run `pancode --continue` to return to this conversation, or pick a goal thread in `/resume` or PanTerm's `HOME | THREADS | FOLDERS` rail. Inside a session, `/model` switches models, `/routes` shows your route table, `Alt+1` to `Alt+5` switch panels, and `/help` lists commands. For a guided tour, run `/tour` or ask [“Show me around PanCode”](/docs/guide/show-me-around.html).
 
 ::: next
 - [Let PanCode work without watching every call](/tutorials/let-it-work-with-containment-and-rewind.html)

@@ -82,6 +82,6 @@ Project layers never carry credentials. Keys such as `auth`, `apiKey`, `token`, 
 
 ::: next
 - [Settings layers and project trust](/docs/guide/configuration-and-connections.html)
-- [Terminal, files and the Board panel](/docs/guide/panes-and-files.html)
+- [PanTerm, panels, files and the Board](/docs/guide/panes-and-files.html)
 - [Connect PanCode on an HPC login node](/docs/guide/hpc-clusters.html)
 :::

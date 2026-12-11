@@ -11,13 +11,13 @@
 ::: compare
 | Mechanism | Source | Default / control |
 | --- | --- | --- |
-| Bounds | [Intent](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/intent.ts), [envelope](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/envelope.ts) | On; mode and connection |
-| Grading | [Obligation](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/obligation.ts), [grade](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/grading.ts) | On; `fleet.retry.maxRetries` |
-| Review | [Packet](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/evidence-packet.ts), [gate](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/gate-decisions.ts) | On request; review or compete |
-| Checks | [Verification](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/host-verification.ts) | With declared checks |
-| Retry | [Failure classification](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/failure-classification.ts) | On; `fleet.retry` |
-| Capacity | [Leases](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/capacity-lease.ts) | On; `fleet.concurrency` |
-| Stagger | [Prefix](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/prefix-stagger.ts) | On; `fleet.staggerSharedPrefix` |
+| Bounds | [Intent](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/intent.ts), [envelope](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/envelope.ts) | On; mode and connection |
+| Grading | [Obligation](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/obligation.ts), [grade](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/grading.ts) | On; `fleet.retry.maxRetries` |
+| Review | [Packet](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/evidence-packet.ts), [gate](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/gate-decisions.ts) | On request; review or compete |
+| Checks | [Verification](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/host-verification.ts) | With declared checks |
+| Retry | [Failure classification](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/failure-classification.ts) | On; `fleet.retry` |
+| Capacity | [Leases](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/capacity-lease.ts) | On; `fleet.concurrency` |
+| Stagger | [Prefix](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/prefix-stagger.ts) | On; `fleet.staggerSharedPrefix` |
 :::
 
 ## The question

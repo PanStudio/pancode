@@ -9,7 +9,7 @@
     <div class="hero-copy">
       <p class="hero-topline"><a class="release" href="<!-- version-source -->">v<!-- version --> · Source-available</a></p>
       <h1 id="hero-title">An agentic dev environment.<br><em>Every model. One session.</em></h1>
-      <p class="hero-lede">PanCode ships with PanTerm, its own terminal window with Panos at home, goal threads, side rails and agent panes. Bring any model, route each role, run workers locally or over SSH, and use the same engine in any terminal, scripts, ACP editors or the desktop app.</p>
+      <p class="hero-lede">PanCode ships with PanTerm, its own terminal window that boots straight into Panos at home, with a mouse-ready <code>HOME | THREADS | FOLDERS</code> side rail, project and session tabs, and agent panes. Bring any model, route each role, and run the same engine in any terminal, scripts, ACP editors or the desktop app.</p>
       <div class="hero-try">
         <!-- command: curl -fsSL https://pancode.dev/install.sh | sh -->
         <p class="hero-try-links"><a class="text-link" href="#first-five-minutes">First five minutes</a><a class="text-link" href="#start">All install options</a><a class="text-link" href="/compare.html">PanCode vs. one agent</a></p>
@@ -55,7 +55,7 @@
     <div class="section-heading">
       <p class="eyebrow">First five minutes</p>
       <h2 id="first-five-title">Install to checked fix.<br><em>Four steps.</em></h2>
-      <p>Start in PanTerm with Panos on the home screen, or run the same commands in your own terminal.</p>
+      <p>Open PanTerm straight into Panos at home, take the <code>/tour</code>, or run the same commands in your own terminal.</p>
     </div>
     <ol class="cards">
       <li class="card">
@@ -65,7 +65,7 @@
       </li>
       <li class="card">
         <h3>2. Connect a model</h3>
-        <p>Run <code>pancode</code> or <code>pancode configure</code>. It finds existing sign-ins, API keys and local servers, tests the model and opens Panos.</p>
+        <p>Run <code>pancode</code> or <code>pancode configure</code>. It finds existing sign-ins, API keys and local servers, tests the model and boots into Panos.</p>
         <p><a class="text-link" href="/docs/guide/configuration-and-connections.html">Connect a model</a></p>
       </li>
       <li class="card">
@@ -75,7 +75,7 @@
       </li>
       <li class="card">
         <h3>4. Finish a checked task</h3>
-        <p>Open a project from Home, ask Panos how its tests run, then fix one bug and verify it against your project's check.</p>
+        <p>Open a project in a new tab from the side rail, run <code>/tour</code> or ask Panos how tests run, then fix one bug and verify it.</p>
         <p><a class="text-link" href="/tutorials/first-session.html">Your first session</a></p>
       </li>
     </ol>
@@ -114,7 +114,7 @@
     </section>
 
     <section class="section split flip" id="delegate" data-pillar="delegate" aria-labelledby="agents-title">
-      <div class="section-heading"><p class="eyebrow"><span class="chapter">02</span> Agents &amp; panes</p><h2 id="agents-title">Panos, workers and panes.<br><em>One workspace.</em></h2><p>Inside PanTerm, Panos starts on the home screen beside <code>THREADS</code> and <code>FOLDERS</code> rails, opens and closes agent tabs and split panes, and sends one-hop agent mail between parent and child sessions. Dispatch native workers or Claude Code, Codex, OpenCode, Copilot CLI and Antigravity. Follow runs in <code>Alt+2</code> Agents and steer inline with <code>Space</code>.</p>
+      <div class="section-heading"><p class="eyebrow"><span class="chapter">02</span> Agents &amp; panes</p><h2 id="agents-title">Panos, workers and panes.<br><em>One workspace.</em></h2><p>Inside PanTerm, Panos boots straight at home beside a mouse-ready <code>HOME | THREADS | FOLDERS</code> rail where projects and sessions open in new tabs. Panos opens and closes agent tabs and split panes, sends one-hop agent mail, and dispatches native workers or Claude Code, Codex, OpenCode, Copilot CLI and Antigravity. Follow runs in <code>Alt+2</code> Agents and steer inline with <code>Space</code>.</p>
         <p class="cmd-line"><code class="cmd">/run acp:opencode Review the proposed parser change and its edge cases.</code></p>
       </div>
       <figure class="artifact">
@@ -231,7 +231,7 @@
   <section class="section page" id="anywhere" aria-labelledby="anywhere-title">
     <div class="section-heading"><p class="eyebrow">Four surfaces</p><h2 id="anywhere-title">PanTerm at home.<br><em>Same engine everywhere.</em></h2><p>Launch PanCode in its bundled PanTerm window on Linux, macOS, WSL or Windows, or use the exact same harness in any terminal, headless CI, an ACP editor or the desktop app.</p></div>
     <ol class="points">
-      <li><h3>PanTerm or any terminal</h3><p>Full ADE in PanTerm with home screen, rails and panes, or the TUI in tmux, SSH and editor terminals.</p><code class="cmd">pancode</code></li>
+      <li><h3>PanTerm or any terminal</h3><p>Full ADE in PanTerm with Panos at home, mouse-ready rails, tabs and panes, or the TUI in tmux, SSH and editor terminals.</p><code class="cmd">pancode</code></li>
       <li><h3>Scripts and CI</h3><p>Run one task headless with a route set, spending ceiling and required check.</p><code class="cmd">pancode run <span class="nobr">--verify "npm test"</span> <span class="nobr">--fail-on-verify</span> "&lt;task&gt;"</code></li>
       <li><h3>ACP editors and desktop</h3><p>Serve PanCode to any ACP editor, or open the local desktop app (alpha) with <code>pancode gui --open</code>.</p><code class="cmd">pancode acp</code></li>
     </ol>
@@ -245,7 +245,7 @@
     <div class="section-heading"><h2 id="faq-title">Questions</h2></div>
     <div class="faq-items">
       <details><summary>What do I need?</summary><p>Linux, macOS, WSL or native Windows, and a model that can call tools. The installer bundles Node.js and PanTerm on Linux x64, WSL, macOS and Windows x64; a Copilot, ChatGPT or Claude plan works, and so does a local server.</p></details>
-      <details><summary>What is PanTerm?</summary><p>PanTerm is PanCode's bundled terminal window. It ships its own font, follows your monitor refresh rate and system appearance, and adds tabs, split panes, the <code>THREADS</code> and <code>FOLDERS</code> side rail and agent pane control. PanCode also runs in any other terminal emulator.</p></details>
+      <details><summary>What is PanTerm?</summary><p>PanTerm is PanCode's bundled terminal window. It boots straight into Panos at home, ships its own font, follows your monitor refresh rate and system appearance, and adds a mouse-ready <code>HOME | THREADS | FOLDERS</code> side rail, project and session tabs, split panes and agent pane control. PanCode also runs in any other terminal emulator.</p></details>
       <details><summary>Can I keep my current agent?</summary><p>Yes. Claude Code, Codex, OpenCode, Copilot CLI and Antigravity CLI connect as workers. To see what PanCode would import from Claude Code, run <code>pancode interop adopt claude-code --dry-run</code>.</p></details>
       <details><summary>What runs outside the sandbox?</summary><p>External agents such as Claude Code run with their own permissions, and they need not follow PanCode's project policy. PanCode's own workers on an SSH host use that host's sandbox. Native Windows and WSL1 have no sandbox, and the macOS profile is unverified. Checks you declare with <code>--verify</code> run with your permissions.</p></details>
       <details><summary>Can I steer a session from my phone?</summary><p>Open an attach line with <code>/attach observe</code>, <code>/attach approve</code> or <code>/attach pair</code>, then connect from another terminal or install <code>skill:panvoice</code> for calls over Tailscale. Voice approvals cover only non-destructive classes; destructive actions always wait for a tap or terminal confirmation.</p></details>

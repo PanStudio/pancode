@@ -11,13 +11,13 @@
 ::: compare
 | Mechanism | Source | Default / control |
 | --- | --- | --- |
-| Eviction | [Policies](https://github.com/PanStudio/pancode/tree/v0.9.1/src/domains/context/working-set/policies) | On; `context.workingSet.policy` |
-| Cache price | [Policy](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/context/working-set/policies/cache-price.ts) | On; no switch |
-| Rearm | [Pressure](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/context/fold/pressure.ts) | On; `context.workingSet.rearmFraction` |
-| Recall | [Marker](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/context/working-set/marker.ts), [recall](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/context/working-set/recall.ts) | On; no switch |
-| Route rules | [Fold contract](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/context/fold/contract.ts) | On; `cache.retention` |
-| Summary | [Summary request](https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/in-prefix-summary.ts) | On; `routes.compaction` |
-| Exact facts | [Facts](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/session/compaction/exact-facts.ts), [edit guard](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/session/compaction/stale-edit-guard.ts) | On; no switch |
+| Eviction | [Policies](https://github.com/PanStudio/pancode/tree/main/src/domains/context/working-set/policies) | On; `context.workingSet.policy` |
+| Cache price | [Policy](https://github.com/PanStudio/pancode/blob/main/src/domains/context/working-set/policies/cache-price.ts) | On; no switch |
+| Rearm | [Pressure](https://github.com/PanStudio/pancode/blob/main/src/domains/context/fold/pressure.ts) | On; `context.workingSet.rearmFraction` |
+| Recall | [Marker](https://github.com/PanStudio/pancode/blob/main/src/domains/context/working-set/marker.ts), [recall](https://github.com/PanStudio/pancode/blob/main/src/domains/context/working-set/recall.ts) | On; no switch |
+| Route rules | [Fold contract](https://github.com/PanStudio/pancode/blob/main/src/domains/context/fold/contract.ts) | On; `cache.retention` |
+| Summary | [Summary request](https://github.com/PanStudio/pancode/blob/main/src/engine/in-prefix-summary.ts) | On; `routes.compaction` |
+| Exact facts | [Facts](https://github.com/PanStudio/pancode/blob/main/src/domains/session/compaction/exact-facts.ts), [edit guard](https://github.com/PanStudio/pancode/blob/main/src/domains/memory/compaction/stale-edit-guard.ts) | On; no switch |
 :::
 
 ## The question

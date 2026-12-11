@@ -44,7 +44,7 @@ Tool calls that really run, followed by an answer that matches your project. If 
 A local chat route does not by itself make the whole session local.
 
 - Memory and compaction stay on your local route unless `routes.memory`, `routes.compaction` or `routes.side` names another connection.
-- Decision routes (`routes.decide`) are off by default. A hosted route would send data out.
+- System One (`routes.decide`) is off by default. A hosted route would send data out.
 - Web tools, MCP servers, plugins, peers, and shell commands can still make network requests.
 
 To enforce a boundary for named files, use [information-flow rules](/tutorials/information-flow-rules.html).

@@ -46,9 +46,9 @@ The panel's footer shows the actions the selected run offers. Press `Space` to o
 
 ## Use the PanTerm side rail, context board and agent panes
 
-In fullscreen mode inside PanTerm, `Alt+H` (or `Left` on an empty composer) expands the side rail. `Tab` switches between `THREADS` (open goal threads and live child or sibling agents) and `FOLDERS` (browsing your home and linked folders with git branches).
+In PanTerm, the window boots straight into Panos at home. Press `Alt+H` (or `Left` on an empty composer) or click with the mouse to expand the side rail, where `Tab` or a click switches between `HOME`, `THREADS` and `FOLDERS`. Opening a project or session from the rail opens it in a new tab.
 
-Press `Alt+K` or run `/context board` to open the live context board beside the transcript, showing cached versus prefilled tokens and cache breakpoints as calls land. Inside PanTerm, Panos can also open, focus, resize and close agent tabs and split panes through its `terminal` tool, and coordinate child sessions with one-hop agent mail.
+Press `Alt+K` or run `/context board` to open the live context board beside the transcript, showing cached versus prefilled tokens and cache breakpoints as calls land. Inside PanTerm, Panos can also open, focus, resize and close agent tabs and split panes through its `terminal` tool, and coordinate child sessions with one-hop agent mail. Run `/tour` for a guided walkthrough.
 
 ## Look at a file without leaving the draft
 
@@ -79,7 +79,7 @@ Tab moves between views, and Enter opens a row one level down, such as one datas
 :::
 
 ::: next
-- [Terminal, files and the Board panel guide](/docs/guide/panes-and-files.html)
+- [PanTerm, panels, files and the Board](/docs/guide/panes-and-files.html)
 - [Data analytics with PanCode](/docs/guide/analytics.html)
 - [Coordinate the coding agents you already use](/tutorials/coordinate-your-coding-agents.html)
 :::
