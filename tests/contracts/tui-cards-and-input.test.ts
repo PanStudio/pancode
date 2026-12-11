@@ -1518,6 +1518,40 @@ describe("approval-card-arguments", () => {
 		});
 	});
 
+	describe("call target and action of a finish call", () => {
+		it("renders finish state and bounded summary fields while summarizing unlisted args", () => {
+			strictEqual(describeCallTarget(ToolNames.Finish, { state: "done" }), "done");
+			strictEqual(
+				describeCallTarget(ToolNames.Finish, { state: "done", limitations: [], unverified: [], remaining: [] }),
+				"done",
+			);
+			strictEqual(
+				describeCallTarget(ToolNames.Finish, {
+					state: "partly_done",
+					remaining: ["docs"],
+					unverified: ["macOS"],
+					limitations: [{ what: "no macOS host", why: "missing_access" }],
+				}),
+				"partly_done · remaining=docs · unverified=macOS · limitations=no macOS host",
+			);
+			const longSummary = describeCallTarget(ToolNames.Finish, {
+				state: "done",
+				summary: `shipped with token ghp_abcdefghij${"k".repeat(26)} ${"detail ".repeat(30)}`,
+			});
+			ok(longSummary.startsWith("done · summary=shipped with token "), longSummary);
+			ok(longSummary.length <= 120 && longSummary.includes("more characters"), longSummary);
+			doesNotMatch(longSummary, /ghp_abcdefghij/u);
+			strictEqual(
+				describeCallTarget(ToolNames.Finish, { state: "done", token: "secret-value" }),
+				"done · token=<string 12 bytes>",
+			);
+			deepStrictEqual(describeCallAction(ToolNames.Finish, { state: "partly_done" }), {
+				verb: "declaring",
+				object: "partly_done",
+			});
+		});
+	});
+
 	describe("CSI sanitization covers private parameters and intermediate bytes (C379)", () => {
 		it("strips SGR mouse, kitty keyboard, modifyOtherKeys, colon SGR, and intermediate-byte CSI sequences", () => {
 			const cases: ReadonlyArray<[string, string]> = [

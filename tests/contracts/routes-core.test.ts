@@ -21,6 +21,7 @@ import {
 	SIDE_ROLES,
 } from "../../src/core/routes.js";
 import { resolveSideRoute } from "../../src/domains/providers/cold-route.js";
+import { supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "../../src/domains/providers/image-input.js";
 
 function side(id: string): RoleSpec {
 	const spec = SIDE_ROLES.find((entry) => entry.id === id);
@@ -301,5 +302,77 @@ describe("routes", () => {
 			["mainc/big"],
 		);
 		ok(res.resolution.steps.some((s) => s.target === "sidec/tiny" && s.skipped?.includes("does not support tools")));
+	});
+
+	it("resolveSideRoute accepts vision on OpenAI-compatible gateways with vision capability and refuses text-only or unsupported runtimes", () => {
+		for (const runtime of ["llamacpp", "litellm", "openai-compat", "lmstudio", "vllm", "sglang", "lemonade"]) {
+			strictEqual(supportsVisionSidecarRuntime(runtime), true, runtime);
+		}
+		for (const runtime of ["anthropic", "ollama", "claude-code", "alcf"]) {
+			strictEqual(supportsVisionSidecarRuntime(runtime), false, runtime);
+		}
+		ok(visionSidecarRuntimeRefusal("ant", "anthropic").includes("OpenAI-compatible connection"));
+
+		const litellmConn = {
+			id: "litellm",
+			runtime: "litellm",
+			url: "http://127.0.0.1:4000",
+			defaultModel: "mini/qwen4-35b-a3b",
+		};
+		const antConn = { id: "ant", runtime: "anthropic", defaultModel: "claude-sonnet-5-5" };
+		const baseCaps = { chat: true, tools: true, vision: false, reasoning: false, fim: false, structuredOutputs: "none" };
+		const litellmRt = { id: "litellm", defaultCapabilities: baseCaps };
+		const antRt = { id: "anthropic", defaultCapabilities: { ...baseCaps, vision: true } };
+		const providers = {
+			list: () => [
+				{
+					connection: litellmConn,
+					runtime: litellmRt,
+					available: true,
+					health: { status: "healthy", lastCheckAt: "2026-12-10T00:00:00.000Z" },
+					capabilities: baseCaps,
+					probeModelCapabilities: {
+						"mini/qwen4-35b-a3b": {},
+						"dynamo/text-only": { vision: false },
+					},
+				},
+				{
+					connection: antConn,
+					runtime: antRt,
+					available: true,
+					health: { status: "healthy", lastCheckAt: "2026-12-10T00:00:00.000Z" },
+					capabilities: { ...baseCaps, vision: true },
+				},
+			],
+			getConnection: (id: string) => (id === "litellm" ? litellmConn : id === "ant" ? antConn : null),
+			getRuntime: (id: string) => (id === "litellm" ? litellmRt : id === "anthropic" ? antRt : null),
+			knowledgeBase: {
+				lookup: (modelId: string) =>
+					modelId === "mini/qwen4-35b-a3b" ? { entry: { capabilities: { vision: true } } } : null,
+			},
+		};
+		const run = (visionRoute: string | string[]) => {
+			const settings = {
+				connections: [litellmConn, antConn],
+				routes: { main: "litellm/mini/qwen4-35b-a3b", vision: visionRoute },
+			};
+			attachRouteLayers(settings, [buildRouteLayer("user", settings.routes)]);
+			return resolveSideRoute(providers as never, settings as never, "vision", { announce: false });
+		};
+
+		const routed = run("main");
+		strictEqual(routed.status, "routed");
+		deepStrictEqual(
+			routed.targets.map((t) => `${t.target.connection}/${t.model}`),
+			["litellm/mini/qwen4-35b-a3b"],
+		);
+
+		const textOnly = run("litellm/dynamo/text-only");
+		strictEqual(textOnly.status, "unrouted");
+		ok(textOnly.resolution.steps.some((s) => s.skipped?.includes("does not support image input")));
+
+		const unsupported = run("ant/claude-sonnet-5-5");
+		strictEqual(unsupported.status, "unrouted");
+		ok(unsupported.resolution.steps.some((s) => s.skipped?.includes("OpenAI-compatible connection")));
 	});
 });
