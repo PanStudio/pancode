@@ -212,7 +212,7 @@ function levenshtein(a: string, b: string): number {
 	return prev[n] ?? m;
 }
 
-function closestKnownKey(unknown: string, known: ReadonlyArray<string>): string | null {
+export function closestKnownKey(unknown: string, known: ReadonlyArray<string>): string | null {
 	const target = unknown.toLowerCase();
 	if (target.length < 2) return null;
 	const maxDistance = Math.max(2, Math.floor(target.length / 3));

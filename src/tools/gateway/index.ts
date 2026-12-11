@@ -93,7 +93,7 @@ export function gatewayCapabilityItems(
 	const admitted = (name: string): boolean => allowed === null || allowed.has(name);
 	const entries = new Map<string, string>();
 	for (const spec of registry.listAll()) {
-		if (surfaceSpecPlacement(spec, allowed) === "gateway" && admitted(spec.name))
+		if (surfaceSpecPlacement(spec, allowed) === "gateway" && admitted(spec.name) && spec.available?.() !== false)
 			entries.set(spec.name, spec.description);
 	}
 	for (const entry of mcp?.catalog().entries ?? []) {

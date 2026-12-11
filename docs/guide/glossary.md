@@ -10,7 +10,11 @@ The words you meet first, each in a sentence or two, with the guide that explain
 | --- | --- |
 | Session | One conversation with PanCode in a project. It is saved, so you can resume it later. See [Commands and modes](commands-and-modes.md). |
 | Connection | Saved model access: a provider account or a local model server that PanCode sends prompts to, with its default model. See [Configuration and connections](configuration-and-connections.md). |
-| Chat route | The connection and model your main conversation uses right now. |
+| Chat route | The connection, model and thinking level `routes.main` resolves to for your main conversation. |
+| Route | The target chain (`connection[/model][:thinking]`, `acp:<peerId>`, `main` or `off`), optional fleet `host` and optional agent `order` (`listed` or `measured`) bound to one role or role group under `routes`. See [Routes](configuration-and-connections.md#routes). |
+| Route set | A named route table under `routeSets` activated in one step via `routes.use`, `pancode routes use <set>`, `/routes use <set>` or `--routes <set>`. |
+| Agent mail | Same-machine structured messages and tasks exchanged between a boss session and its direct child sessions (one hop only) through the `agents` tool; the operator acts on any session from the side rail. See [Tool usage](tool-usage.md#agents-one-hop-cross-session-agent-mail). |
+| Attach | Joining a running interactive terminal session from another terminal over a local owner-only Unix socket (`/attach observe\|approve\|pair` and `pancode session attach`). Attach v2 adds `brief`, `ask_user` forwarding, `page_operator` alerts and `routes.comms` `talk`/`steer` with barge-in. |
 | Model tier | How much scaffolding a model needs: `small`, `standard` or `frontier`. PanCode guesses it from the model's window, size and catalog entry; `models.<id>.tier` sets it. Hooks and prompt templates read it. |
 | Autonomy level | How much PanCode may do without you: `default` asks for approval only when the safety judge cannot decide, `yolo` shows no approval cards and refuses such a call back to the agent instead. Both still ask you questions. See [Sandbox and safety](sandbox-and-safety.md). |
 | Sandbox | An operating-system wall around shell commands and some worker runtimes. Inside it a command can write only to the project and scratch folders, and known credential files and variables are hidden from it. Typed tools, external servers and model calls are checked by separate rules. |
@@ -99,11 +103,11 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `FleetHostSnapshot` in [cluster.ts](../../src/domains/scheduling/cluster.ts).
 
 ### 14. Route
-- **Definition**: The complete execution candidate evaluated by the route planner for capability fit, readiness, and cost. Its operational identity includes agent, execution role, connection, model, runtime, host, thinking level when present, tool and prompt composition, endpoint identity, and immutable spec/settings fingerprints.
-- **Owning Type**: `RouteCandidate` in [route-decision.ts](../../src/domains/dispatch/route-decision.ts).
+- **Definition**: The ordered target chain, optional fleet host placement and optional ordering (`listed` or `measured`) resolved for one role (`main`, a side role, or an agent) across seven scopes narrowest first (`call`, `session`, `thread`, `project.local`, `project`, `user`, `default`), together with every step taken and skipped.
+- **Owning Type**: `RouteEntry`, `RouteResolution` and `resolveRoute` in [routes.ts](../../src/core/routes.ts); layered lookup in [route-layers.ts](../../src/core/route-layers.ts).
 
 ### 15. Posture (Autonomy Level)
-- **Definition**: The operator-set dial, `default` or `yolo`. `default` contains the main session's shell work in an OS sandbox, runs snapshot-recoverable destructive work after a workspace snapshot, and sends what escapes containment to the safety judge before the operator is asked. `yolo` never waits for the operator. By default it is contained: it admits exactly as `default` does, with the sandbox, snapshots and the safety judge, and refuses back to the model any call that would wait for a person. Unconfined `yolo` (`safety.yoloConfinement: unconfined`, accepted once) asks nothing: only the yolo floor, operator rules in an approved `.pancode/safety.yaml` and the run's ceilings block. Dispatched workers inherit the level through their permit, resolve their own asks through `fleet.permissions.mode`, and a read-only dispatch restricts their tools. See the [safety model](../architecture/safety-model.md#autonomy). Routing postures (`quality`, `balanced`, `latency`, `economy`) under `fleet.adaptiveRouting.postures` are a different axis that ranks candidate routes.
+- **Definition**: The operator-set dial, `default` or `yolo`. `default` contains the main session's shell work in an OS sandbox, runs snapshot-recoverable destructive work after a workspace snapshot, and sends what escapes containment to the safety judge before the operator is asked. `yolo` never waits for the operator. By default it is contained: it admits exactly as `default` does, with the sandbox, snapshots and the safety judge, and refuses back to the model any call that would wait for a person. Unconfined `yolo` (`safety.yoloConfinement: unconfined`, accepted once) asks nothing: only the yolo floor, operator rules in an approved `.pancode/safety.yaml` and the run's ceilings block. Dispatched workers inherit the level through their permit, resolve their own asks through `fleet.permissions.mode`, and a read-only dispatch restricts their tools. See the [safety model](../architecture/safety-model.md#autonomy).
 - **Owning Type**: `AutonomyLevel` and `YoloConfinement` in [autonomy.ts](../../src/lib/autonomy/autonomy.ts).
 
 ### 16. Capability Class
@@ -247,7 +251,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `TRUST_STATE_WORDS` and `trustVerdict` in [trust-projection.ts](../../src/domains/evidence/trust-projection.ts); the axis states in `TRUST_STATUS_STATES` in [trust-status.ts](../../src/domains/evidence/trust-status.ts).
 
 ### 51. System One
-- **Definition**: An optional, experimental fast decision model, off until `systemOne.use` names a route. It answers typed questions (`noul`, `choice`, `score`) about one bounded, redacted state. Its callers are the `consult` tool, the judge screen and typed steering triage. It never answers the operator and never removes friction. See [System One](system-one.md).
+- **Definition**: An optional, experimental fast decision model, off until `routes.decide` names a route. It answers typed questions (`yesNo`, `pick`, `rate`) about one bounded, redacted state. `routes.decide` drives the `consult` tool and the judge screen; `routes.triage` drives steering triage when `chat.steering.triage.enabled` is true. It never answers the operator and never removes friction. See [System One](system-one.md).
 - **Owning Type**: `SystemOne` in [types.ts](../../src/domains/system-one/types.ts); built by `createSystemOne` in [factory.ts](../../src/domains/system-one/factory.ts).
 
 ### 52. Decision Point
@@ -262,16 +266,16 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Definition**: What an answer's number is, as the answering engine declares it. `categorical` is a label with no probability scale, which every LLM route returns. A readout is not an accuracy claim.
 - **Owning Type**: `ReadoutKind` in [contract.ts](../../src/domains/system-one/contract.ts).
 
-### 55. Route
-- **Definition**: One name in `systemOne.use`: `jev`, `memory`, `main`, a declared engine or a connection. Routes are tried in order, and one engine answers one ask.
-- **Owning Type**: `routeNames` and `resolveChoice` in [selection.ts](../../src/domains/system-one/selection.ts).
+### 55. Decide Route
+- **Definition**: One target or ordered failover list in `routes.decide` (or `routes.triage` for steering triage): a `connection[/model]`, `main`, or `off`. Connections on a `decide` runtime (`typesafe-jev`, `systemone`, `inception/mercury-decide`) run as `kind: systemone`, using any matching `systemOne.engines` profile; other chat connections run as `kind: llm`. Targets are tried in order, and one engine answers one ask.
+- **Owning Type**: `resolveDecideRoutes` and `DecideRouteResolution` in [selection.ts](../../src/domains/system-one/selection.ts).
 
 ### 56. Laya
 - **Definition**: The diffusion-model System One engine that serves the same `POST /v1/systemone` wire as the hosted engine, through `laya-serve` and the `systemone` runtime, under the `laya` capability profile. See [System One Architecture](../architecture/system-one.md).
 - **Owning Type**: `createSystemOneEngine` in [systemone.ts](../../src/domains/system-one/engines/systemone.ts).
 
 ### 57. Runtime
-- **Definition**: A registered adapter for one kind of inference backend. It fixes the runtime id a connection names, the kind (`http`, `sdk` or `subprocess`), the tier, the API family, the auth method, the default capabilities, and how to probe the backend and synthesize a model. Only `http` runtimes can drive the main agent; `sdk` and `subprocess` runtimes are worker-only. Built-in runtimes are in `BUILTIN_RUNTIMES`, and plugins add more. See [Configuration and connections](configuration-and-connections.md) and the [provider adapter cookbook](../architecture/provider-adapter-cookbook.md).
+- **Definition**: A registered adapter for one kind of inference backend. It fixes the runtime id a connection names, the kind (`http`, `sdk`, `subprocess` or `acp`), the tier, the API family, the auth method, the default capabilities, and how to probe the backend and synthesize a model. Only `http` runtimes can drive the main agent; `sdk`, `subprocess` and `acp` runtimes are worker-only. Built-in runtimes are in `BUILTIN_RUNTIMES`, and plugins add more. See [Configuration and connections](configuration-and-connections.md) and the [provider adapter cookbook](../architecture/provider-adapter-cookbook.md).
 - **Owning Type**: `RuntimeDescriptor` in [runtime-descriptor.ts](../../src/domains/providers/types/runtime-descriptor.ts).
 
 ### 58. Runtime Tier
@@ -290,16 +294,16 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Definition**: The priced cost of a call or run: `usd` is a `Fact<number>` (measured, estimated, unknown or absent, each naming its source or reason) and `pricedBy` says what priced it: `provider`, `connection-rates`, `catalog`, `free` or `none`. An unknown cost never reads as free; `free` is a measured local zero. Sums over many calls are a `FactSum` that keeps measured, estimated and unknown coverage apart. Every interface words these values through one renderer. Pricing is declared per connection. See [pricing and cost provenance](configuration-and-connections.md#pricing-and-cost-provenance) and [honest values](../architecture/telemetry.md#honest-values).
 - **Owning Type**: `PricingSchema` in [schemas.ts](../../src/core/telemetry/schemas.ts); `Fact` and `FactSum` in [fact.ts](../../src/core/telemetry/fact.ts); rendered by [render.ts](../../src/core/telemetry/render.ts).
 
-### 62. Chat Route
-- **Definition**: The connection, model and thinking level that answer the operator, saved as `chat.connection`, `chat.model` and `chat.thinkingLevel`. A session owns its live copy. When an existing home has no chat route, startup detects one from configured connections, environment keys, stored logins and loopback servers and saves it only when no chat route exists. A saved route that cannot be used is kept: a missing credential opens the session unavailable, and a connection with no model or a runtime that cannot drive the main agent exits 2. See [chat route detection](configuration-and-connections.md#chat-route-detection).
+### 62. Chat Route (`routes.main`)
+- **Definition**: The connection, model and thinking level that answer the operator, saved as `routes.main` (or supplied by `routes.use` / computed defaults). A session owns its live session-scope pins. When an existing home has no `routes.main`, startup detects one from configured connections, environment keys, stored logins and loopback servers and saves `routes.main` (with computed default routes) only when no saved main route exists. A saved route that cannot be used is kept: a missing credential opens the session unavailable, and a connection with no model or a runtime that cannot drive the main agent exits 2. See [chat route detection](configuration-and-connections.md#chat-route-detection).
 - **Owning Type**: `DetectedChatRoute` in [detect-chat-routes.ts](../../src/cli/detect-chat-routes.ts); the verdict is `DefaultConnectionVerdict` in [default-connection.ts](../../src/cli/default-connection.ts).
 
 ### 63. Route Provenance
-- **Definition**: Where each active model route comes from: the `chat`, `memory`, `compaction` and `fleet` routes each report `session`, `project`, `user`, `built-in`, or `chat` when the route is unset and follows the chat route. It is recomputed from live state on every read, so a compaction summary that dropped a session-only route cannot decide what PanCode says about it.
-- **Owning Type**: `RouteProvenance` in [route-layers.ts](../../src/core/route-layers.ts).
+- **Definition**: Where each resolved route comes from (`scope`, `key`, and optional route `set`): the Runtime block reports `main`, `side`, `agents` and any session-scope overrides by winning scope (`call`, `session`, `thread`, `project.local`, `project`, `user`, `default`), `off` or `unrouted`. It is recomputed from live route layers on every read, so a compaction summary that dropped a session-only route cannot decide what PanCode says about it.
+- **Owning Type**: `RouteOrigin` and `RouteResolution` in [routes.ts](../../src/core/routes.ts); layered stack in [route-layers.ts](../../src/core/route-layers.ts).
 
 ### 64. Settled
-- **Definition**: The outcome label every route history entry carries, from `routeSettledLabel` over the run's `run.settled`: `success`, else the run's most specific outcome code, else `permission_required`, else `failure` or the run's outcome. Route history is a fold over settled runs, so the label is computed on read and never stored. Adaptive routing reads quality labels and reliability and does not read `settled`.
+- **Definition**: The outcome label every route history entry carries, from `routeSettledLabel` over the run's `run.settled`: `success`, else the run's most specific outcome code, else `permission_required`, else `failure` or the run's outcome. Route history is a fold over settled runs, so the label is computed on read and never stored. Measured route ordering (`order: measured`) reads quality labels and reliability and does not read `settled`.
 - **Owning Type**: `routeSettledLabel` in [route-history.ts](../../src/domains/telemetry/route-history.ts).
 
 ### 65. Operator Notes

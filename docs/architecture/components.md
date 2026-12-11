@@ -13,7 +13,7 @@ PanCode reaches the packages under `packages/` through `openStoreBackend` in [st
 | The hub | The marketplace where packs are listed, reviewed, pinned and installed from. | An index (`hub/index.yaml`), a review process and the first-party packs under `hub/packs/`. It runs no service: installation, receipts and workspace trust stay in PanCode's engines. | `hub/` | `pancode hub` |
 | The extension API (unstable) | The contract for authoring extensions, packs, tools and MCP servers. | Wire types, manifest validators, limits, the tool definition format, a small stdio MCP server and a test host with injected services. Discovery, the sandbox and process supervision stay in the harness. | `packages/sdk` (`@pancode/sdk`) | imported as `pancode/sdk/<subpath>` |
 
-`packages/scidata` (`@pancode/scidata`) holds the scientific file readers (HDF5, NetCDF, Parquet, Zarr, ADIOS2 metadata, CSV, JSON) with their worker thread, timeout and pinned reader downloads. PanCode's `data` tool uses it.
+`packages/scidata` (`@pancode/scidata`) holds the scientific file readers (HDF5, NetCDF, Parquet, Zarr, ADIOS2 metadata, CSV, JSON) with their worker thread, timeout and pinned reader downloads. PanCode's `data` tool uses it. Under `apps/`, `apps/pancode-gui` holds the desktop application workspace package (bundled into `dist/gui/`), and `apps/panterm` holds PanTerm (`0.5.32-7`), PanCode's bundled terminal window built apart as a 14-patch Rust queue over Rio `v0.5.32` so Rust never enters PanCode's TypeScript build.
 
 The licences are each package's `license` field: `Apache-2.0` for `@pancode/sdk`, and `SEE LICENSE IN LICENSE` (the PanCode License 1.0 in the repository's `LICENSE`) for the others. A hub pack carries its own licence in its row.
 

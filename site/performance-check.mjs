@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -14,7 +15,7 @@ const { chromium } = require("playwright-core");
 const { values } = parseArgs({
 	options: {
 		url: { type: "string", default: "http://localhost:4321" },
-		out: { type: "string", default: "/tmp/pancode-site-review/performance.json" },
+		out: { type: "string", default: join(tmpdir(), "pancode-site-review", "performance.json") },
 		chrome: { type: "string" },
 		baseline: { type: "boolean", default: false },
 		// Extra routes, comma-separated, such as a guide with captures.

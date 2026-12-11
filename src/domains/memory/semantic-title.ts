@@ -170,7 +170,7 @@ export async function generateSemanticSessionTitle(
 	const prepared = prepareSemanticTitleInput(input);
 	try {
 		const response = await client.complete({
-			purpose: "memory.classify",
+			purpose: "title",
 			systemPrompt: TITLE_SYSTEM_PROMPT,
 			userPrompt: redactForMemoryRoute(prepared.userPrompt),
 			maxTokens: 48,

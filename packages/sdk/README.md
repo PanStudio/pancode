@@ -57,7 +57,7 @@ await host.dispose();
   can be replaced the same way through the third argument.
 
 ```bash
-pancode extensions init <id> [--template status|hook|panel|tool|workspace] [--dir <path>]
+pancode extensions init <id> [--template status|hook|panel|tool|workspace] [--out <path>]
 pancode extensions validate <path> [--json]
 pancode extensions test <path>
 ```

@@ -40,7 +40,7 @@ import { readConnectionModelSnapshot } from "./connection-model-cache.js";
 import type { ConnectionStatus } from "./contract.js";
 import { isFleetDefaultEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
 import { canonicalEndpointKey } from "./endpoint-capacity.js";
-import { acceptsImageInput } from "./image-input.js";
+import { acceptsImageInput, supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "./image-input.js";
 import { offeredAsChatModel } from "./model-discovery.js";
 import { modelLineage } from "./model-lineage.js";
 import {
@@ -364,16 +364,14 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 		reasons.comms = "follows main, the model the operator is talking to";
 	}
 
-	if (!side?.model.images) {
-		const vision = pick(
-			chatPool.filter((c) => c.model.images),
-			"fast",
-		);
+	const canServeVision = (c: Candidate): boolean => supportsVisionSidecarRuntime(c.conn.runtimeId) && c.model.images;
+	if (!(side && canServeVision(side))) {
+		const vision = pick(chatPool.filter(canServeVision), "fast");
 		if (vision) {
 			set("vision", targetOf(vision), `vision-capable model (${reasonFor("vision", "fast", vision)})`);
 		} else {
 			const mv = pick(
-				metered.filter((c) => c.conn.chatEligible && c.model.verbs.includes("chat") && c.model.images),
+				metered.filter((c) => c.conn.chatEligible && c.model.verbs.includes("chat") && canServeVision(c)),
 				"fast",
 			);
 			if (mv) {
@@ -387,7 +385,7 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 					reason: `only metered provider ${mv.conn.id} supports image input; proposed for confirmation`,
 				});
 			} else {
-				unrouted.push({ role: "vision", reason: "no available model supports image input" });
+				unrouted.push({ role: "vision", reason: "no available llama.cpp model supports image input" });
 			}
 		}
 	}
@@ -550,6 +548,9 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
 		}
 		if (role.group === "agents" && !conn.agentEligible)
 			return `connection ${target.connection} cannot serve agent ${role.id}`;
+		if (role.images && !supportsVisionSidecarRuntime(conn.runtimeId)) {
+			return visionSidecarRuntimeRefusal(target.connection, conn.runtimeId);
+		}
 		const model = target.model !== null ? conn.models.find((m) => m.id === target.model) : undefined;
 		if (model) {
 			if (role.verbs.length > 0 && !role.verbs.some((v) => model.verbs.includes(v))) {

@@ -334,7 +334,7 @@ export type SafetyJudgeCompletion = (request: {
 	schema: object;
 	maxTokens: number;
 	signal: AbortSignal;
-}) => Promise<{ text: string }>;
+}) => Promise<{ text: string; connectionId?: string; model?: string | null }>;
 
 /** A block or an escalation, for the session transcript. */
 export interface SafetyJudgeNote {
@@ -496,10 +496,14 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 			// How many operator messages the judge's prompt carried, once it is built, so
 			// the record shows whether the judge read the request the call serves.
 			let prompted: { operatorMessages?: number } = {};
-			const noVerdict = (cause: SafetyJudgeNoVerdictCause, detail?: string): SafetyJudgeOutcome => {
+			const noVerdict = (
+				cause: SafetyJudgeNoVerdictCause,
+				detail?: string,
+				answered: { base: typeof base; build: string } = { base, build },
+			): SafetyJudgeOutcome => {
 				const latencyMs = elapsed();
-				record({ ...base, ...prompted, verdict: "none", latencyMs, noVerdict: cause });
-				return { kind: "park", cause, gateReason: noVerdictReason(cause, detail), build, latencyMs };
+				record({ ...answered.base, ...prompted, verdict: "none", latencyMs, noVerdict: cause });
+				return { kind: "park", cause, gateReason: noVerdictReason(cause, detail), build: answered.build, latencyMs };
 			};
 			const connectionId = config.connection;
 			if (connectionId === null) return noVerdict("no-route", "no judge connection and no chat route");
@@ -598,14 +602,14 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 						// The same, for a reading that could not start.
 					}
 				}
-				let text: string;
+				let answer: Awaited<ReturnType<SafetyJudgeCompletion>>;
 				try {
 					// The port may not honor the signal; the race keeps the timeout binding either way.
 					const aborted = new Promise<never>((_resolve, reject) => {
 						controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
 					});
 					aborted.catch(() => undefined);
-					const answer = await Promise.race([
+					answer = await Promise.race([
 						deps.complete({
 							connectionId,
 							model: config.model,
@@ -618,7 +622,6 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 						}),
 						aborted,
 					]);
-					text = answer.text;
 				} catch (err) {
 					if (timedOut) return noVerdict("timeout", `no answer within ${Math.round(timeoutMs / 1000)} s`);
 					if (subject.signal?.aborted === true) return noVerdict("aborted");
@@ -628,8 +631,22 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 					subject.signal?.removeEventListener("abort", onAbort);
 					screening.abort(new Error("the safety judge has answered"));
 				}
-				const parsed = parseSafetyJudgeAnswer(text);
-				if (parsed === null) return noVerdict("unparsable", boundedLine(text, 120));
+				const answeredConnection = answer.connectionId ?? config.connection;
+				const answeredModel = answer.model !== undefined ? answer.model : config.model;
+				const { connection: _headConn, model: _headModel, ...baseWithoutRoute } = base;
+				const answeredBase: typeof base = {
+					...baseWithoutRoute,
+					...(answeredConnection !== null ? { connection: answeredConnection } : {}),
+					...(answeredModel !== null ? { model: answeredModel } : {}),
+				};
+				const answeredBuild = judgeBuild({ ...config, connection: answeredConnection, model: answeredModel });
+				const parsed = parseSafetyJudgeAnswer(answer.text);
+				if (parsed === null) {
+					return noVerdict("unparsable", boundedLine(answer.text, 120), {
+						base: answeredBase,
+						build: answeredBuild,
+					});
+				}
 
 				const withheldScripts = scripts.filter(
 					(script): script is Extract<ScriptFileRun, { withheld: string }> => "withheld" in script,
@@ -648,7 +665,7 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 					// The operator naming this action outranks what a page says: it is the one allow the judge read their words for.
 					const source = parsed.rule === OPERATOR_NAMED_RULE ? null : screened.source;
 					record({
-						...base,
+						...answeredBase,
 						...prompted,
 						verdict: "allow",
 						rule: parsed.rule,
@@ -656,16 +673,22 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 						...(source !== null ? { screened: "parked" as const } : {}),
 					});
 					if (source !== null) {
-						return { kind: "park", cause: "screened", gateReason: screenedReason(source), build, latencyMs };
+						return {
+							kind: "park",
+							cause: "screened",
+							gateReason: screenedReason(source),
+							build: answeredBuild,
+							latencyMs,
+						};
 					}
-					return { kind: "allow", rule: parsed.rule, reason, build, latencyMs };
+					return { kind: "allow", rule: parsed.rule, reason, build: answeredBuild, latencyMs };
 				}
 				// Only a rule new to the streak counts toward the pause: one call reworded under the same
 				// rule is the agent probing one boundary, not a run going off course (FX-36).
 				after.streakRules.add(parsed.rule);
 				after.consecutive = after.streakRules.size;
 				after.total += 1;
-				record({ ...base, ...prompted, verdict: "block", rule: parsed.rule, latencyMs });
+				record({ ...answeredBase, ...prompted, verdict: "block", rule: parsed.rule, latencyMs });
 				const counts = { consecutiveBlocks: after.consecutive, totalBlocks: after.total };
 				const position = {
 					...(subject.turnId !== undefined ? { turnId: subject.turnId } : {}),
@@ -682,7 +705,7 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 					kind: "block",
 					rule: parsed.rule,
 					reason,
-					build,
+					build: answeredBuild,
 					latencyMs,
 					refusal: safetyJudgeRefusal(subject.tool, { ...parsed, reason }, after.escalated, compound),
 					allowedBy:

@@ -66,7 +66,12 @@ export {
 	routerEndpointKey,
 } from "./endpoint-capacity.js";
 export { endpointThroughput, recordEndpointThroughput } from "./endpoint-throughput.js";
-export { acceptsImageInput } from "./image-input.js";
+export {
+	acceptsImageInput,
+	supportsVisionSidecarRuntime,
+	VISION_SIDECAR_RUNTIME_ID,
+	visionSidecarRuntimeRefusal,
+} from "./image-input.js";
 export {
 	applyModelCapabilityPatch,
 	probeCapabilitiesForModel,

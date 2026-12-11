@@ -9,6 +9,7 @@ import { connectionRequiresAuth } from "../domains/providers/auth/index.js";
 import { resolveSideRoute, walkSideRouteChain } from "../domains/providers/cold-route.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
+import { supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "../domains/providers/image-input.js";
 import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CallScope } from "../domains/telemetry/call-scope.js";
@@ -316,8 +317,8 @@ export function createVisionSidecar(input: {
 					}
 					const route = resolved.connection;
 					// Each of these is this target's fault, so the chain moves to its next one.
-					if (route.runtimeId !== "llamacpp")
-						throw markRouteRefusal(new Error("vision sidecar currently requires a llama.cpp connection"));
+					if (!supportsVisionSidecarRuntime(route.runtimeId))
+						throw markRouteRefusal(new Error(visionSidecarRuntimeRefusal(route.connectionId, route.runtimeId)));
 					if (!route.capabilityDecisions.vision)
 						throw markRouteRefusal(new Error("vision connection does not advertise image input"));
 					if (!route.connection.url) throw markRouteRefusal(new Error("vision connection has no URL"));

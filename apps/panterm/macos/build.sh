@@ -121,23 +121,24 @@ for cmd in git curl tar shasum codesign plutil lipo otool; do
 	command -v "$cmd" >/dev/null 2>&1 || die "required macOS host tool not found on PATH: $cmd"
 done
 
-# Locate Python 3.11+ (needed for stdlib tomllib). Xcode's /usr/bin/python3 may be 3.9.
+# Locate Python 3.11+ (needed for stdlib tomllib, lzma, bz2, and plistlib). Xcode's /usr/bin/python3 may be 3.9.
 PYTHON=""
 for candidate in \
 	"${PANTERM_PYTHON:-}" \
 	"$(command -v python3 2>/dev/null || true)" \
+	"$(command -v python3.14 2>/dev/null || true)" \
 	"$(command -v python3.13 2>/dev/null || true)" \
 	"$(command -v python3.12 2>/dev/null || true)" \
 	"$(command -v python3.11 2>/dev/null || true)" \
 	"/opt/homebrew/bin/python3" \
 	"/usr/local/bin/python3"; do
 	[[ -n "$candidate" && -x "$candidate" ]] || continue
-	if "$candidate" -BS -c 'import sys, tomllib; assert sys.version_info >= (3, 11)' >/dev/null 2>&1; then
+	if "$candidate" -BS -c 'import bz2, lzma, plistlib, sys, tomllib; assert sys.version_info >= (3, 11)' >/dev/null 2>&1; then
 		PYTHON="$candidate"
 		break
 	fi
 done
-[[ -n "$PYTHON" ]] || die "Python 3.11+ with stdlib tomllib not found (set PANTERM_PYTHON or install Python 3.11+)"
+[[ -n "$PYTHON" ]] || die "Python 3.11+ with stdlib tomllib/lzma/bz2/plistlib not found (set PANTERM_PYTHON or install Python 3.11+)"
 log "using Python: $PYTHON ($("$PYTHON" --version 2>&1))"
 
 # Canonicalize paths BEFORE mkdir so rejected paths never create directories.
@@ -249,8 +250,9 @@ mkdir -p "$TMPDIR" "$CARGO_HOME" "$XDG_CACHE_HOME" "$CARGO_TARGET_DIR" "$DL_DIR"
 # Unset git-hook / worktree env vars so cloning upstream operates cleanly.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
 # Never set global RUSTFLAGS: upstream's .cargo/config.toml sets target-specific flags
-# (including -Ctarget-cpu=apple-m1 for aarch64-apple-darwin).
-unset RUSTFLAGS
+# (including -Ctarget-cpu=apple-m1 for aarch64-apple-darwin). Clear inherited rustup and
+# onig_sys env overrides so builds always use the pinned toolchain and vendored static onig.
+unset RUSTFLAGS RUSTUP_TOOLCHAIN RUSTONIG_SYSTEM_LIBONIG RUSTONIG_DYNAMIC_LIBONIG
 
 sha256_of() {
 	shasum -a 256 "$1" | awk '{print $1}'
@@ -318,8 +320,10 @@ elif [[ -x "${HOME:-}/.cargo/bin/rustup" ]]; then
 	RUSTUP_BIN="$HOME/.cargo/bin/rustup"
 elif [[ -x "/opt/homebrew/bin/rustup" ]]; then
 	RUSTUP_BIN="/opt/homebrew/bin/rustup"
+elif [[ -x "/opt/homebrew/opt/rustup/bin/rustup" ]]; then
+	RUSTUP_BIN="/opt/homebrew/opt/rustup/bin/rustup"
 else
-	die "rustup not found on PATH, ~/.cargo/bin/rustup, or /opt/homebrew/bin/rustup"
+	die "rustup not found on PATH, ~/.cargo/bin/rustup, or Homebrew rustup paths"
 fi
 
 # 1. Verify committed brand icons match site/assets/brand/pancode-mark.png.
@@ -374,7 +378,7 @@ extract_tar_member "$DEJAVU_ARCHIVE" "$DEJAVU_SANS_MEMBER" "$FONT_STAGE/DejaVuSa
 # 5. Enforce zero gaps against PanCode's derived glyph repertoire.
 log "checking embedded font coverage against PanCode glyph repertoire"
 "$PYTHON" -BS "$PANTERM_DIR/scripts/check-glyphs.py" \
-	--repo "$REPO_ROOT" \
+	--repo-root "$REPO_ROOT" \
 	--font "$FONT_STAGE/JetBrainsMonoNerdFontMono-Regular.ttf" \
 	--font "$FONT_STAGE/DejaVuSansMono.ttf" \
 	--font "$FONT_STAGE/DejaVuSans.ttf"
@@ -656,7 +660,11 @@ for triple in "${BUILD_TARGETS[@]}"; do
 	verify_bundle_tree "$APP_DIR"
 
 	# Ad-hoc codesign PanTerm.app and verify strict signature integrity.
+	# Strip any Finder/resource xattrs before signing so codesign never fails on detritus.
 	log "ad-hoc codesigning $arch_label PanTerm.app"
+	if command -v xattr >/dev/null 2>&1; then
+		xattr -cr "$APP_DIR" >/dev/null 2>&1 || true
+	fi
 	codesign --remove-signature "$APP_DIR" >/dev/null 2>&1 || true
 	codesign --force --deep --sign - "$APP_DIR"
 	codesign --verify --deep --strict --verbose=2 "$APP_DIR"

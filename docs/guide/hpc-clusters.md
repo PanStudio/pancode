@@ -174,7 +174,9 @@ and makes it the chat and worker model.
    ```bash
    pancode configure --id lab --runtime openai-compat \
      --url https://llm.lab.example.org/v1 --model qwen3-coder-480b \
-     --api-key-env LAB_API_KEY --set-orchestrator --set-fleet-default
+     --api-key-env LAB_API_KEY
+   pancode routes set main lab/qwen3-coder-480b
+   pancode routes set agents lab/qwen3-coder-480b
    ```
 
    `pancode configure --list` names the runtimes (`vllm`, `llamacpp`,
@@ -196,7 +198,9 @@ vllm serve Qwen/Qwen3-Coder-30B-A3B-Instruct --port 8000
 # on the login node
 ssh -N -f -L 8000:localhost:8000 gpu-node-07
 pancode configure --id gpu --runtime vllm --url http://127.0.0.1:8000 \
-  --model Qwen/Qwen3-Coder-30B-A3B-Instruct --set-orchestrator --set-fleet-default
+  --model Qwen/Qwen3-Coder-30B-A3B-Instruct
+pancode routes set main gpu/Qwen/Qwen3-Coder-30B-A3B-Instruct
+pancode routes set agents gpu/Qwen/Qwen3-Coder-30B-A3B-Instruct
 ```
 
 A login node is shared, so pick a port other users are unlikely to take, and

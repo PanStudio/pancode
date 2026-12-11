@@ -126,6 +126,12 @@ export interface ToolSpec {
 	 */
 	placement?: ToolPlacement;
 	/**
+	 * Optional live availability check for a registered gateway capability whose backing route can change
+	 * mid-session. When false, prompt compilation and gateway discovery omit the tool while direct calls still
+	 * reach `run`, and a later route change exposes it without restarting.
+	 */
+	available?: () => boolean;
+	/**
 	 * TypeBox schema advertised to the model so it knows which named
 	 * parameters the tool accepts. Must be a Type.Object(...). Runtime
 	 * validation still happens inside `run()`, so the schema is advisory

@@ -26,6 +26,7 @@ import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory
 import type { InteropContract } from "../../src/domains/interop/contract.js";
 import type { InteropAgentRecord } from "../../src/domains/interop/types.js";
 import type { MiddlewareToolChoiceControl } from "../../src/domains/middleware/index.js";
+import { isBareSignOff } from "../../src/domains/middleware/index.js";
 import type {
 	CompiledSessionPrompt,
 	CompileInputs,
@@ -45,6 +46,7 @@ import {
 	withVoiceRegister,
 	withVoiceRegisterForOrigin,
 } from "../../src/domains/prompts/index.js";
+import { modelGuidanceFragmentId } from "../../src/domains/prompts/model-guidance.js";
 import { guidanceForDocs, guidanceForSettings } from "../../src/domains/prompts/runtime-guidance.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
@@ -2426,5 +2428,17 @@ describe("voice register selection by origin", () => {
 		strictEqual(voiceRegisterForOrigin("attach pair c1 (panvoice)", framed), "");
 		strictEqual(withVoiceRegister(framed), framed, "withVoiceRegister must be idempotent");
 		strictEqual(withVoiceRegisterForOrigin(framed, "attach pair c1 (panvoice)"), framed);
+	});
+
+	it("selects model.qwen4 for qwen4 models and detects only unambiguous bare sign-offs", () => {
+		strictEqual(modelGuidanceFragmentId("mini/qwen4-35b-a3b"), "model.qwen4");
+		strictEqual(modelGuidanceFragmentId("Qwen/Qwen4-35B-A3B"), "model.qwen4");
+		strictEqual(modelGuidanceFragmentId("mini/qwen3.8-27b"), null);
+		for (const yes of ["thanks", "thanks, that's all for now", "ok cool", "cool, thanks!", "bye"]) {
+			strictEqual(isBareSignOff(yes), true, `expected bare sign-off: ${yes}`);
+		}
+		for (const no of ["ok", "yes", "go ahead", "sounds good", "thanks, can you check git status?", "Read README.md"]) {
+			strictEqual(isBareSignOff(no), false, `must not match as bare sign-off: ${no}`);
+		}
 	});
 });

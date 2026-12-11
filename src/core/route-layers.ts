@@ -362,6 +362,13 @@ function normalizeWriteValue(key: string, entry: RouteWriteValue): RouteEntryVal
 	return serialized;
 }
 
+export function validateRouteWriteEntry(key: string, entry: RouteWriteValue): RouteEntryValue | null {
+	if (key === "" || key !== key.trim() || /\s/u.test(key) || FORBIDDEN_ROUTE_KEYS.has(key)) {
+		throw new Error(`invalid route key '${key}'`);
+	}
+	return normalizeWriteValue(key, entry);
+}
+
 /**
  * Write or clear (`null`) one route key (`main`, a side role, an agent/group, `use`, or `task.<job>`) at `scope`.
  * Validates every non-null value through `parseRouteTable` before delegating to the scope's writer.
@@ -372,10 +379,7 @@ export function setRoute(
 	entry: RouteWriteValue,
 	options: SetRouteOptions = {},
 ): void {
-	if (key === "" || key !== key.trim() || /\s/u.test(key) || FORBIDDEN_ROUTE_KEYS.has(key)) {
-		throw new Error(`invalid route key '${key}'`);
-	}
-	const value = normalizeWriteValue(key, entry);
+	const value = validateRouteWriteEntry(key, entry);
 	if (scope === "session") {
 		const writer = activeWriter("session", options.writers);
 		if (writer === undefined) throw new Error("session route scope is only available inside a running session");

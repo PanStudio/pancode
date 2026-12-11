@@ -277,6 +277,40 @@ describe("thinking off reaches the wire", () => {
 		});
 		strictEqual(lightningResolved.request.chatTemplateKwargs?.force_nonempty_content, true);
 	});
+
+	it("maps qwen4-35b-a3b native levels, medium->high, max->xhigh, and off wire controls", () => {
+		const kb = packagedModelCatalog();
+		const qwen4 = kb.lookup("mini/qwen4-35b-a3b", "litellm");
+		strictEqual(qwen4?.entry.family, "qwen4-35b-a3b");
+		const resolve = (level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") =>
+			resolveModelRuntimeCapabilities({
+				runtimeId: "litellm",
+				modelId: "mini/qwen4-35b-a3b",
+				capabilities: {
+					...EMPTY_CAPABILITIES,
+					chat: true,
+					tools: true,
+					reasoning: true,
+					thinkingControlRuntime: "llamacpp",
+					allowedOpenAIParams: ["reasoning_effort"],
+				},
+				kbHit: qwen4,
+				configuredThinkingLevel: level,
+			});
+		const off = resolve("off");
+		deepStrictEqual(off.thinking.supportedLevels, ["off", "low", "high", "xhigh"]);
+		strictEqual(off.thinking.thinkingActive, false);
+		strictEqual(off.wireTranslation.wire.reasoningEffort, "none");
+		deepStrictEqual(off.wireTranslation.wire.chatTemplateKwargs, {
+			reasoning_effort: "off",
+			enable_thinking: false,
+		});
+		strictEqual(resolve("medium").thinking.effectiveLevel, "high");
+		strictEqual(resolve("medium").wireTranslation.wire.reasoningEffort, "high");
+		strictEqual(resolve("max").thinking.effectiveLevel, "xhigh");
+		strictEqual(resolve("max").wireTranslation.wire.reasoningEffort, "xhigh");
+		strictEqual(resolve("minimal").thinking.effectiveLevel, "low");
+	});
 });
 
 describe("System One's thinking switch reaches the wire", () => {

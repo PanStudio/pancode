@@ -14,15 +14,21 @@
  * sampler check in src/session-control/drafts.ts.
  */
 const CLAUDE_GENERATION = /claude-(?:opus|sonnet|haiku)-(\d+)(?:[-.](\d{1,2}))?(?!\d)/u;
+const QWEN4_MODEL = /(?:^|\/)qwen4(?:[-._]|$)/u;
 
 const ANTHROPIC_5_5_FRAGMENT_ID = "model.anthropic-5-5";
+const QWEN4_FRAGMENT_ID = "model.qwen4";
 
 /** The model fragment id for a wire model id, or null when none applies. */
 export function modelGuidanceFragmentId(modelId: string | null | undefined): string | null {
 	if (!modelId) return null;
-	const match = CLAUDE_GENERATION.exec(modelId.toLowerCase());
-	if (!match) return null;
-	return Number(match[1]) === 5 && Number(match[2] ?? 0) === 5 ? ANTHROPIC_5_5_FRAGMENT_ID : null;
+	const lower = modelId.toLowerCase();
+	const claude = CLAUDE_GENERATION.exec(lower);
+	if (claude) {
+		return Number(claude[1]) === 5 && Number(claude[2] ?? 0) === 5 ? ANTHROPIC_5_5_FRAGMENT_ID : null;
+	}
+	if (QWEN4_MODEL.test(lower)) return QWEN4_FRAGMENT_ID;
+	return null;
 }
 
 const COPILOT_CLAUDE_FRAGMENT_ID = "model.copilot-claude";

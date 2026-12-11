@@ -27,9 +27,9 @@ import {
 	inferPlanMain,
 	type RouteRow,
 } from "../core/route-rows.js";
-import { formatRouteTarget, parseRouteTable } from "../core/routes.js";
+import { formatRouteTarget, parseRouteTable, ROLE_WANTS, SIDE_ROLES } from "../core/routes.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
-import { SettingsValidationError } from "../core/settings-issues.js";
+import { closestKnownKey, SettingsValidationError } from "../core/settings-issues.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { withStateFileLockSync } from "../core/state-file-lock.js";
@@ -40,6 +40,7 @@ import {
 	recordProjectSurfaceTrust,
 } from "../core/workspace-trust.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
+import { discoverAgentRecipes } from "../domains/agents/index.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { isUserVisibleAgent } from "../domains/agents/spec.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
@@ -271,6 +272,30 @@ function parseScoped<const D extends FlagDeclarations>(
 	};
 }
 
+const KNOWN_STATIC_ROUTE_KEYS: ReadonlyArray<string> = [
+	"main",
+	"side",
+	"agents",
+	...ROLE_WANTS.map((want) => `agents.${want}`),
+	...SIDE_ROLES.map((spec) => spec.id),
+];
+
+function unknownRouteKeyWarning(
+	key: string,
+	settings: ReturnType<typeof readStrictLayeredSettings>["settings"],
+	cwd: string,
+): string | null {
+	if (key === "use" || key.startsWith("task.")) return null;
+	const known = new Set<string>(KNOWN_STATIC_ROUTE_KEYS);
+	for (const recipe of discoverAgentRecipes(loadSkills, cwd)) known.add(recipe.id);
+	for (const peer of settings.integrations.externalAgents?.entries ?? []) known.add(peer.id);
+	if (known.has(key)) return null;
+	const suggestion = closestKnownKey(key, [...known]);
+	return suggestion !== null
+		? `Warning: '${key}' is not a known role or agent id (did you mean '${suggestion}'?).`
+		: `Warning: '${key}' is not a known role or agent id.`;
+}
+
 function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<string>, cwd: string): number {
 	const path = ["routes", sub];
 	const parsed = parseScoped(
@@ -361,13 +386,24 @@ function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<st
 
 	try {
 		writeRouteAtScope(scope, key, value, cwd);
-		const shadows = value === null ? [] : routeWriteShadows(readStrictLayeredSettings(cwd).settings, scope, key);
-		if (json)
-			writeJson(process.stdout, jsonDocument({ ...payload, ...(shadows.length > 0 ? { shadowedBy: shadows } : {}) }));
-		else
-			process.stdout.write(
-				shadows.length > 0 ? `${summary}\nOverridden here by ${shadows.join(", ")}.\n` : `${summary}\n`,
+		const afterSettings = readStrictLayeredSettings(cwd).settings;
+		const shadows = value === null ? [] : routeWriteShadows(afterSettings, scope, key);
+		const warning = sub === "set" ? unknownRouteKeyWarning(key, afterSettings, cwd) : null;
+		if (json) {
+			writeJson(
+				process.stdout,
+				jsonDocument({
+					...payload,
+					...(shadows.length > 0 ? { shadowedBy: shadows } : {}),
+					...(warning !== null ? { warning } : {}),
+				}),
 			);
+		} else {
+			const lines = [summary];
+			if (shadows.length > 0) lines.push(`Overridden here by ${shadows.join(", ")}.`);
+			if (warning !== null) lines.push(warning);
+			process.stdout.write(`${lines.join("\n")}\n`);
+		}
 		return EXIT_CODES.success;
 	} catch (error) {
 		return fail(path, "usage", describeError(error), json, EXIT_CODES.notStarted);

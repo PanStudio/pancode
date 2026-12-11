@@ -9,7 +9,7 @@ One commit, built once, published to four places:
 | Where | What |
 | --- | --- |
 | npm | `@panstudio/pancode@<version>`, for people who bring their own Node.js |
-| GitHub release `v<version>` | One bundle per platform (`pancode-<version>-<target>.tar.gz`), the npm tarball, `install.sh`, `install.ps1`, `install.cmd` and `SHA256SUMS` over all of them |
+| GitHub release `v<version>` | One bundle per platform (`pancode-<version>-<target>.tar.gz`), PanTerm archives (`panterm-<panterm-version>-linux-x64.tar.gz`, `win-x64.zip`, `darwin-arm64.tar.gz`, `darwin-x64.tar.gz`), the npm tarball, `install.sh`, `install.ps1`, `install.cmd` and `SHA256SUMS` over all of them |
 | `main` | Fast-forwarded to the released commit (stable releases) |
 | `gh-pages` | The website (stable releases) and `channel/latest` and `channel/beta`, one line each naming a version |
 
@@ -21,14 +21,16 @@ A version with no suffix (`0.9.0`) is stable: npm `latest` and `beta`, a GitHub 
 
 ## The pipeline
 
-`.github/workflows/ci.yml` is the only pipeline. It runs on every push to a version branch, on every pull request, and when dispatched. A pull request runs `check`, `build-npm`, `ci (22)` and `ci (24)`. A version-branch push, or a dispatch without `release`, also runs `test`, `build` and the `install` jobs:
+`.github/workflows/ci.yml` is the only pipeline. It runs on every push to a version branch, on every pull request, and when dispatched. A pull request runs `check`, `build-npm`, `ci (22)` and `ci (24)`. A version-branch push, or a dispatch without `release`, also runs `test`, `panterm (macos)`, `panterm (linux, windows)`, `build` and the `install` jobs:
 
 | Job | What it proves |
 | --- | --- |
 | `check` | Typecheck, lint, GUI check and hub check |
 | `build-npm` | `scripts/release/build.mjs --npm-only` builds `dist/`, packs and audits the npm tarball once, and uploads it as `npm-tarball` so the test jobs start without waiting for platform bundles or the website |
 | `test` | The core and GUI test tiers on Node 24 against the `dist/` inside `npm-tarball`. Version-branch pushes only; the release requires it |
-| `build` | `scripts/release/build.mjs --from-npm` builds every bundle, the installers and the website from `npm-tarball`, and uploads them as the `release` artifact, kept for 14 days |
+| `panterm (macos)` | `apps/panterm/macos/build.sh --target all` builds, ad-hoc signs and checks `darwin-arm64` and `darwin-x64` PanTerm archives and uploads them as `panterm-macos` |
+| `panterm (linux, windows)` | `apps/panterm/build.sh` and `apps/panterm/scripts/pack-archive.py` build, verify and pack `linux-x64` and `win-x64` PanTerm archives and upload them as `panterm-linux-win` |
+| `build` | `scripts/release/build.mjs --from-npm` builds every bundle, ingests the `panterm-macos` and `panterm-linux-win` artifacts via `--panterm-dir`, writes the installers, `SHA256SUMS` and the website from `npm-tarball`, and uploads them as the `release` artifact, kept for 14 days |
 | `ci (22)`, `ci (24)` | The package tier and the packed npm install of `npm-tarball` on Node 22 and Node 24. They run even when `build-npm` fails and fail first in that case, because GitHub counts a skipped required check as passed. These are the branch-protection check names |
 | `install (<target>)` | `scripts/release/smoke.mjs` installs that target's bundle with the release's own installer in a throwaway home, runs the three commands, upgrades to a next version through `pancode upgrade`, rolls back and uninstalls. It runs on Linux x64 and arm64, Alpine (musl) x64 and arm64, CentOS 7 (glibc 2.17), macOS arm64 and x64, and Windows x64 and arm64 |
 
@@ -52,7 +54,7 @@ Node 22 runs only the package tier in CI; the core and GUI tiers run on Node 24.
 5. Dispatch the release from the version branch, at the commit that run built:
 
    ```bash
-   gh workflow run ci.yml --repo PanStudio/pancode --ref v090 -f release=true
+   gh workflow run ci.yml --repo PanStudio/pancode --ref v099 -f release=true
    ```
 
 6. `tested run` checks the push run's files in about a minute, then `publish` waits. Approve the `release` environment in the run's page. That approval is the release decision; nothing else in the pipeline can publish.
