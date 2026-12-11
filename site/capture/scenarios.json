@@ -1459,6 +1459,7 @@
 			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "bookshelf-api",
+			"fixture": "bookshelf-workspace",
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
@@ -1484,73 +1485,73 @@
 					"pause": 0.6
 				},
 				{
-					"type": "Read README.md, package.json, src/books.ts, src/paginate.ts, src/server.ts, and test/books.test.ts. Summarize what each file does and why the last-page test fails. Do not edit files yet."
+					"type": "Read src/paginate.ts, docs/openapi.yaml, and logs/staging-requests.ndjson. Summarize the 404 pattern in the staging logs and its root cause. Do not edit files yet."
 				},
 				{
 					"keys": ["Enter"]
 				},
 				{
-					"gone": "bookshelf-api \u00b7 idle",
+					"wait": "Esc cancels",
 					"timeout": 30
 				},
 				{
 					"until": "bookshelf-api \u00b7 idle",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240
+					"timeout": 360
 				},
 				{
 					"pause": 0.8
 				},
 				{
-					"type": "Fix the pagination bug in src/paginate.ts and run npm test to verify."
+					"type": "Read docs/migration-notes.md and data/catalog-seed.json one at a time, then fix the pagination bug in src/paginate.ts and run npm test."
 				},
 				{
 					"keys": ["Enter"]
 				},
 				{
-					"gone": "bookshelf-api \u00b7 idle",
+					"wait": "Esc cancels",
 					"timeout": 30
 				},
 				{
 					"until": "bookshelf-api \u00b7 idle",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240
+					"timeout": 360
 				},
 				{
 					"pause": 0.8
 				},
 				{
-					"type": "Add a unit test in test/books.test.ts checking that a page beyond the end returns 404, run npm test, and show git diff."
+					"type": "Read test/books.test.ts and add a unit test checking that page 4 returns 404 when there are 25 books, then run npm test."
 				},
 				{
 					"keys": ["Enter"]
 				},
 				{
-					"gone": "bookshelf-api \u00b7 idle",
+					"wait": "Esc cancels",
 					"timeout": 30
 				},
 				{
 					"until": "bookshelf-api \u00b7 idle",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240
+					"timeout": 360
 				},
 				{
 					"pause": 0.8
 				},
 				{
-					"type": "Without calling tools, write a thorough API reference for every route in src/server.ts with query parameters, validation rules, error responses, concrete curl examples, and a full checklist of edge cases covered by test/books.test.ts."
+					"type": "Read logs/verification-cases.ndjson in full and confirm our fixed pagination handles every case listed there, then write a concise changelog entry and test summary."
 				},
 				{
 					"keys": ["Enter"]
 				},
 				{
-					"gone": "bookshelf-api \u00b7 idle",
+					"wait": "Esc cancels",
 					"timeout": 30
 				},
 				{
 					"until": "bookshelf-api \u00b7 idle",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240
+					"timeout": 360
 				},
 				{
 					"pause": 1.2
@@ -1562,7 +1563,7 @@
 			"shots": {
 				"panterm-context-board": {
 					"label": "/context board",
-					"alt": "PanCode 0.9.9 /context board open beside a multi-turn session on bookshelf-api inside PanTerm: shows the live context well with the compaction trigger line, colored blocks across system, tools, agents, skills, project, messages, and tool results, solid cached and hatched prefill cells, the category legend, and session cache totals.",
+					"alt": "PanCode 0.9.9 /context board open beside a multi-turn session on bookshelf-api inside PanTerm: shows the live context well filled below the compaction trigger line with colored blocks across system, tools, agents, skills, project, messages, and tool results, solid cached and hatched prefill cells, the category legend, and session cache totals.",
 					"caption": "/context board (Alt+K) draws the live context well, category breakdown, and cache state beside the transcript inside PanTerm."
 				}
 			},

@@ -252,25 +252,25 @@
   "assets/guides/panterm-context-board.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "a3bb2aad7f52833364bd05c129bd4ab8c8f10f9500d7b5cd4029a81f531613a9",
+    "sha256": "b4ce143b6601d1e6b4296e2bde0e41f5d4ccba9b624f9c310bb3addff233b6ac",
     "variants": [
       {
         "path": "assets/responsive/panterm-context-board-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "f75d11af757feeea0dd6187fe1cc14821fbe4e5000b5acc0574f9502471f8873"
+        "sha256": "2286e26afc19133107b867db3b3dcce6cb2928ff9ada483a9781796adfa50ad5"
       },
       {
         "path": "assets/responsive/panterm-context-board-1024.webp",
         "width": 1024,
         "height": 632,
-        "sha256": "bf3e39a0969d630dcb0df1b3cadbc71a9686cedc69a880e52abd47d58c12448b"
+        "sha256": "8a7fc027e9fad253cb674b9919036ee7a977c9939c623917eae0d1dfbe2d0062"
       },
       {
         "path": "assets/responsive/panterm-context-board-1600.webp",
         "width": 1600,
         "height": 988,
-        "sha256": "caf22fa04e4063442f33d5a9726e1b40a7351c5e678e100656aec9040a4842d9"
+        "sha256": "08b0d9dc9e56818b1e71064dd1911c27690074a11061be1029ebcc4dc53a5437"
       }
     ]
   },
