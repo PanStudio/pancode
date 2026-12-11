@@ -1232,19 +1232,19 @@ function markedPathBlock(text: ReadonlyArray<string>, binDirs: ReadonlyArray<str
  * shell in a PanTerm pane reports its folder at every prompt. Removed only while every line is as written.
  */
 const PANTERM_FOLDER_BLOCK = [
-	"# >>> pancode: PanTerm folder report >>>",
+	"# >>> pancode: window folder report >>>",
 	`if [ -n "\${PANTERM_PANE:-}" ]; then`,
-	`\t__pancode_panterm_folder() { local __rc=$?; printf '\\033]7;kitty-shell-cwd://%s%s\\033\\\\' "\${HOSTNAME:-\${HOST:-}}" "$PWD"; return "$__rc"; }`,
+	`\t__pancode_window_folder() { local __rc=$?; printf '\\033]7;kitty-shell-cwd://%s%s\\033\\\\' "\${HOSTNAME:-\${HOST:-}}" "$PWD"; return "$__rc"; }`,
 	`\tif [ -n "\${ZSH_VERSION:-}" ]; then`,
-	"\t\tautoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_panterm_folder",
+	"\t\tautoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_window_folder",
 	`\telif [ -n "\${BASH_VERSION:-}" ]; then`,
 	`\t\tcase ";\${PROMPT_COMMAND:-};" in`,
-	'\t\t\t*";__pancode_panterm_folder;"*) ;;',
-	`\t\t\t*) PROMPT_COMMAND="__pancode_panterm_folder\${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;`,
+	'\t\t\t*";__pancode_window_folder;"*) ;;',
+	`\t\t\t*) PROMPT_COMMAND="__pancode_window_folder\${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;`,
 	"\t\tesac",
 	"\tfi",
 	"fi",
-	"# <<< pancode: PanTerm folder report <<<",
+	"# <<< pancode: window folder report <<<",
 ] as const;
 
 /** The 0-based index of the PanTerm folder block's first line, when the whole block is still exactly as written. */
@@ -1733,7 +1733,7 @@ function planUninstall(
 	for (const { file, lines, block, folderBlock } of shellEdits) {
 		if (folderBlock)
 			items.push({
-				label: "PanTerm folder report",
+				label: "Window folder report",
 				path: file,
 				status: removeFolderBlocks ? "remove" : "skip",
 				detail: removeFolderBlocks
@@ -2127,15 +2127,15 @@ export async function runUninstallCommand(
 				if (!folderBlock) continue;
 				try {
 					if (removeMarkedBlock(file, PANTERM_FOLDER_BLOCK.length, markedFolderBlock))
-						presenter.completedStep(`Removed the PanTerm folder report from ${shortenPath(file)}`);
+						presenter.completedStep(`Removed the window folder report from ${shortenPath(file)}`);
 					else {
-						stayed.add(`PanTerm folder report|${file}`);
-						kept.push(`PanTerm folder report: ${shortenPath(file)} (it changed since the listing, so it was left alone)`);
+						stayed.add(`Window folder report|${file}`);
+						kept.push(`Window folder report: ${shortenPath(file)} (it changed since the listing, so it was left alone)`);
 					}
 				} catch (error) {
-					stayed.add(`PanTerm folder report|${file}`);
+					stayed.add(`Window folder report|${file}`);
 					kept.push(
-						`PanTerm folder report: ${shortenPath(file)} (${error instanceof Error ? error.message : String(error)})`,
+						`Window folder report: ${shortenPath(file)} (${error instanceof Error ? error.message : String(error)})`,
 					);
 				}
 			}

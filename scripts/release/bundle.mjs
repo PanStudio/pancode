@@ -138,7 +138,7 @@ function exited(name, child) {
 	});
 }
 
-/** One reproducible archive of several trees: sorted names, no owner, one timestamp. Resolves once the file is closed. */
+/** One reproducible archive of several trees: sorted names, no owner, one timestamp, no hard links. Resolves once the file is closed. */
 async function archive(file, trees, mtime) {
 	const tar = spawn(
 		"tar",
@@ -148,6 +148,9 @@ async function archive(file, trees, mtime) {
 			"--group=0",
 			"--numeric-owner",
 			`--mtime=@${mtime}`,
+			// pnpm deploy populates node_modules via hard links from its store; dereferencing keeps bundles
+			// extractable by Windows tar.exe on non-NTFS/UNC targets and independent of the store import method.
+			"--hard-dereference",
 			"-cf",
 			"-",
 			...trees.flatMap((tree) => ["-C", tree, "."]),

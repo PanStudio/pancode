@@ -409,8 +409,9 @@ function Install-Pancode {
 				$cleanLine = $line.TrimEnd("`r")
 				if ($cleanLine -match '^(\S+)\s+\*?(panterm-[0-9A-Za-z][0-9A-Za-z._-]*-win-x64\.zip)$') {
 					$rawSha = $Matches[1].ToLowerInvariant()
+					$rawAsset = $Matches[2]
 					if ($rawSha -notmatch '^[0-9a-f]{64}$') { Fail "a PanCode component failed verification; nothing was installed" }
-					$ptMatches += [pscustomobject]@{ Sha = $rawSha; Asset = $Matches[2] }
+					$ptMatches += [pscustomobject]@{ Sha = $rawSha; Asset = $rawAsset }
 				}
 			}
 			if ($ptMatches.Count -eq 0) {
