@@ -12,7 +12,7 @@ import {
 	utimesSync,
 	writeSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { makeDirectorySync } from "./make-directory.js";
@@ -84,12 +84,10 @@ interface LockOwner extends OwnerIdentity {
 	note?: string;
 }
 
-/**
- * Per-acquire token created by this process whose critical section exited and whose `release` unlink failed (for
- * example after the state directory turned read-only). Only this released token is reclaimable by this same live
- * process once permissions return; active locks and locks held by other live processes are never reclaimed.
- */
-const unreleasedOwnToken = new Map<string, string>();
+/** Per-module-instance nonce and active acquire tokens; an inactive token under this nonce is our own unreleased lock. */
+const LOCK_INSTANCE_PREFIX = `${randomBytes(12).toString("hex")}:`;
+let nextAcquireToken = 0;
+const activeTokens = new Set<string>();
 
 /** Who holds a lock, as its record states. A null `host` is this machine. */
 interface StateFileLockHolder {
@@ -115,9 +113,9 @@ function lockHolder(lockPath: string): StateFileLockHolder | null {
 	};
 }
 
-function parseLockOwner(raw: string): LockOwner | null {
+function readLockOwner(lockPath: string): LockOwner | null {
 	try {
-		const record = JSON.parse(raw) as Record<string, unknown>;
+		const record = JSON.parse(readFileSync(lockPath, "utf8")) as Record<string, unknown>;
 		const { host, env, pid, birthToken, pidNs, bootId, token, note } = record;
 		if (typeof host !== "string" || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
 		return {
@@ -135,14 +133,6 @@ function parseLockOwner(raw: string): LockOwner | null {
 	}
 }
 
-function readLockOwner(lockPath: string): LockOwner | null {
-	try {
-		return parseLockOwner(readFileSync(lockPath, "utf8"));
-	} catch {
-		return null;
-	}
-}
-
 function lockfileAgeMs(lockPath: string): number | null {
 	try {
 		return Date.now() - statSync(lockPath).mtimeMs;
@@ -151,9 +141,9 @@ function lockfileAgeMs(lockPath: string): number | null {
 	}
 }
 
-/** Create the lock file exclusively; returns its per-acquire token, or null when it already exists. */
+/** Create the lock file exclusively; returns its active acquire token, or null when it already exists. */
 function createLock(lockPath: string, note?: string): string | null {
-	const token = randomBytes(12).toString("hex");
+	const token = `${LOCK_INSTANCE_PREFIX}${++nextAcquireToken}`;
 	try {
 		const fd = openSync(lockPath, "wx", 0o600);
 		try {
@@ -168,7 +158,7 @@ function createLock(lockPath: string, note?: string): string | null {
 			throw err;
 		}
 		closeSync(fd);
-		unreleasedOwnToken.delete(resolve(lockPath));
+		activeTokens.add(token);
 		return token;
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
@@ -182,12 +172,7 @@ function createLock(lockPath: string, note?: string): string | null {
  */
 export function stateLockIsAbandoned(lockPath: string, foreignExpiresMs?: number): boolean {
 	const owner = readLockOwner(lockPath);
-	if (
-		owner?.token !== undefined &&
-		ownerIsThisProcess(owner) &&
-		unreleasedOwnToken.get(resolve(lockPath)) === owner.token
-	)
-		return true;
+	if (owner?.token?.startsWith(LOCK_INSTANCE_PREFIX)) return !activeTokens.has(owner.token);
 	if (owner !== null && foreignExpiresMs !== undefined && !ownerInSameEnvironment(owner)) {
 		const ageMs = lockfileAgeMs(lockPath);
 		return ageMs !== null && ageMs > foreignExpiresMs;
@@ -210,10 +195,9 @@ export function clearAbandonedStateLock(lockPath: string, foreignExpiresMs?: num
 function removeLockFile(lockPath: string): void {
 	try {
 		unlinkSync(lockPath);
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") return;
+	} catch {
+		// Already gone, or temporarily unwritable; callers treat unlink failure as non-fatal.
 	}
-	unreleasedOwnToken.delete(resolve(lockPath));
 }
 
 /**
@@ -305,16 +289,12 @@ function backoffMs(attempt: number): number {
 }
 
 function release(lockPath: string, token: string): void {
-	try {
-		const owner = parseLockOwner(readFileSync(lockPath, "utf8"));
-		// Only unlink a lock we still own. If ours was reclaimed as abandoned and a
-		// sibling now holds a fresh one, deleting here would open their section.
-		if (owner === null || !ownerIsThisProcess(owner) || (owner.token !== undefined && owner.token !== token)) return;
-		unlinkSync(lockPath);
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
-		unreleasedOwnToken.set(resolve(lockPath), token);
-	}
+	activeTokens.delete(token);
+	// Only unlink a lock carrying this acquire's exact token. If ours was replaced
+	// (including by a legacy tokenless record), deleting here would open another holder's section.
+	// A failed unlink (e.g. unwritable dir) stays recoverable because `token` is already inactive.
+	if (readLockOwner(lockPath)?.token !== token) return;
+	removeLockFile(lockPath);
 }
 
 /**
