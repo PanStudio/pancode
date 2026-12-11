@@ -4,8 +4,8 @@
   "corpusPolicy": "site/public-docs.json",
   "source": {
     "version": "0.9.9-rc.1",
-    "ref": "cf30d65358e9ddeefce68a4646c9a920221fbd0d",
-    "commit": "cf30d65358e9ddeefce68a4646c9a920221fbd0d",
+    "ref": "9693eadeb34c48325efe98b34432c8aef81b252e",
+    "commit": "9693eadeb34c48325efe98b34432c8aef81b252e",
     "mode": "repository"
   },
   "files": [
@@ -37,7 +37,7 @@
       "path": "guide/commands-and-modes.md",
       "source": "docs/guide/commands-and-modes.md",
       "sha256": "8e5925a344579740764b03ceb0c9eeaed56124fb259764e2ea2c6a953529d57e",
-      "sourceSha256": "e7a2246ec86eccd5cd0a01cb2197a022db64edfb17a8598727121664f1998400"
+      "sourceSha256": "7a4e9cb8e3d6c377247603c884552d2b663de8384252ec254cf36706e9313edc"
     },
     {
       "path": "guide/tool-usage.md",
@@ -66,8 +66,8 @@
     {
       "path": "guide/panes-and-files.md",
       "source": "docs/guide/panes-and-files.md",
-      "sha256": "8f49ed618ccdf63d676a71db70ff51da6fb724e2d64203f5a996554f1c044888",
-      "sourceSha256": "4fb455bb64440482d4c79b82657302eaf90c8d9ed3f729b16f3e963515c6f7e1"
+      "sha256": "afd18f902ffafe490a0e7ebaeafac8226e84a0999be4306b170fb0b83a22e73d",
+      "sourceSha256": "c806d12ea9441ffc2f96b25995da51dbc0f80d6ebe8d50cc847fc79fda2d6805"
     },
     {
       "path": "guide/gui.md",
@@ -97,7 +97,7 @@
       "path": "guide/fleet-dispatch.md",
       "source": "docs/guide/fleet-dispatch.md",
       "sha256": "5f3b252fe62088d42668297055c6c275cf85957ac087e028c5d300b291068424",
-      "sourceSha256": "f79d9ed99928f79c3688bb757d030709c8889754b4ce9a3f75f2737cc50fed25"
+      "sourceSha256": "4ab3b6d91252b34fe0100a27a95208f02b1593c689579fd1cfb6e61426c10d42"
     },
     {
       "path": "guide/plugins.md",
@@ -168,8 +168,8 @@
     {
       "path": "guide/system-one.md",
       "source": "docs/guide/system-one.md",
-      "sha256": "37c1089e750348d897f31c924d3d240e606fe97f52125dd378c3c3a3fa5cdb2d",
-      "sourceSha256": "ca64e46bc94591677db560b6353c3c842650aeb7683d729a8562b5daa003c668"
+      "sha256": "0423bdf18a3852e38b69a4ebec2689291cbd31c49c541a21e14053d3ce46c4d4",
+      "sourceSha256": "18c2587c5375203f8fe3171ba999b11ed00aa83cdda45d521e204c7e904094b2"
     },
     {
       "path": "guide/information-flow.md",
