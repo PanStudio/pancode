@@ -141,11 +141,7 @@ export async function sameInstallation(left: string, right: string) {
  * `publish` keeps concurrent token rotations from interleaving renames;
  * `restart` serializes watcher and upgrade restarts so neither probes mid-boot.
  */
-async function withBackgroundLock<T>(
-	directory: string,
-	kind: "publish" | "restart",
-	fn: () => Promise<T>,
-): Promise<T> {
+async function withBackgroundLock<T>(directory: string, kind: "publish" | "restart", fn: () => Promise<T>): Promise<T> {
 	const target = join(dirname(directory), `.${basename(directory)}.${kind}`);
 	const timeoutMs = kind === "publish" ? 10_000 : 60_000;
 	const note = kind === "publish" ? "publishing the background setup" : "restarting the background app";
