@@ -162,11 +162,12 @@ The startup flags `--api-key`, `--no-context-files` (`-nc`), `--no-skills`, `--n
 ### Launch
 
 Bare `pancode` in an interactive terminal boots straight into that terminal.
-Several sessions are several terminal or PanTerm tabs, and a second terminal
-can inspect the same durable run ledger, journals and display feeds directly
-(`pancode fleet view`) or join a running session with `pancode session attach`.
-Started from a pane of the operator's own herdr, it reports its state and
-session to that herdr. See [The terminal PanCode runs in](panes-and-files.md#the-terminal-pancode-runs-in).
+Inside PanTerm, PanCode's own terminal window, it runs fullscreen with the home
+screen, side rail, and agent tabs and panes. Several sessions are several
+terminal or PanTerm tabs, and a second terminal can inspect the same durable
+run ledger, journals and display feeds directly (`pancode fleet view`) or join
+a running session with `pancode session attach`. See
+[The terminal PanCode runs in](panes-and-files.md#the-terminal-pancode-runs-in).
 
 ### Desktop app
 
@@ -844,7 +845,7 @@ the prompt cannot allow a card unread; the `[Enter] allow` row is dimmed until
 then, in the same words. Legacy LF/Ctrl+J is indistinguishable from Enter in
 these single-line scopes.
 
-**Mouse wheel.** In fullscreen the wheel scrolls the transcript and follows its speed: one row for a single notch, up to six on a fast spin, and five times that with Alt held. While any overlay is open the wheel still scrolls the transcript and never moves a list choice; choices move on keys only (`src/engine/application-input-tui.ts`). Pointer movement and window focus never count as keys, so a nudge of the mouse between two `Ctrl+C` presses does not cancel the exit, and the key card, the action menu and overlays do not react to it. Inside Herdr, tmux, zellij and screen, PanCode tracks the mouse only while a button is held. An interview (an `ask_user` round) also turns off mouse tracking and alternate-scroll mode 1007 while it is visible, so the terminal selects and copies text natively and does not turn the wheel into arrow keys that would move the interview's choice. Mode 1007 and mouse tracking return when the interview closes or is hidden (`src/engine/instrumented-tui.ts`).
+**Mouse wheel.** In fullscreen the wheel scrolls the transcript and follows its speed: one row for a single notch, up to six on a fast spin, and five times that with Alt held. While any overlay is open the wheel still scrolls the transcript and never moves a list choice; choices move on keys only (`src/engine/application-input-tui.ts`). Pointer movement and window focus never count as keys, so a nudge of the mouse between two `Ctrl+C` presses does not cancel the exit, and the key card, the action menu and overlays do not react to it. Inside tmux, zellij and screen, PanCode tracks the mouse only while a button is held. An interview (an `ask_user` round) also turns off mouse tracking and alternate-scroll mode 1007 while it is visible, so the terminal selects and copies text natively and does not turn the wheel into arrow keys that would move the interview's choice. Mode 1007 and mouse tracking return when the interview closes or is hidden (`src/engine/instrumented-tui.ts`).
 
 **Selecting and copying in fullscreen.** A mouse selection in the transcript copies what was written, not the screen. A wrapped paragraph, list item or prompt line comes out as one line and a wrapped code line as its source line, and the turn glyph, the gutter, the prompt bar, the code indent and the `↪` wrap mark stay out. Tables copy as drawn, and a tab copies as three spaces. Wrapped Chinese, Japanese and Korean text copies with no space added at the wrap and with the spaces between Korean words kept; Korean wrapped within a few characters of bold or code markup can still gain a space inside a word. You can select and copy while transcript search is focused or an overlay is open, and click the search box's buttons. A selection in the transcript beside an overlay copies as written too, and a drag over the overlay's own cells copies its screen rows without moving or confirming a choice. A selection is dropped when the terminal's width changes, because the text re-wraps, and when the transcript scrolls under an overlay. A resize keeps a scrolled-up view near its place in the transcript. While the transcript is scrolled up, a `↓ latest` marker sits on its last row; click it to return to the live edge, also with an overlay open. Search matches use the theme's colors. Regular mode leaves selection and copying to the terminal.
 

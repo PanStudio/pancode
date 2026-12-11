@@ -859,7 +859,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		: [
 				"$runPtArgs=$ptArgs",
 				"$runFallbackArgs=$fallbackArgs",
-				"$workDir=$null",
+				"$workDir=[Environment]::GetFolderPath('UserProfile')",
 				"if($targetDir){ if(Test-Path -LiteralPath $targetDir -PathType Container){ $workDir=$targetDir; $runPtArgs=$ptArgs + ' --working-dir ' + (Quote-WinArg $targetDir) } else { $notice='Folder no longer exists: ' + $targetDir + ' -- opening PanCode in your default folder.'; [Console]::Error.WriteLine($notice); $env:PANCODE_LAUNCHER_NOTICE=$notice } }",
 			];
 	const script = [
