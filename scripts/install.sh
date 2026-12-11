@@ -585,10 +585,10 @@ print_next_steps() {
 	if ! "$node_bin" "$entry" setup --next </dev/null 2>/dev/null; then
 		printf 'Run: pancode\n'
 	fi
-	[ "$install_gui" = 0 ] || printf 'Desktop app: pancode gui\n'
+	[ "$install_gui" = 0 ] || printf 'Web view: pancode gui (or /web inside a session)\n'
 }
 
-# Sets up the desktop app's background service and PanCode's platform launcher on a desktop
+# Sets up the background web service and PanCode's platform launcher on a desktop
 # session (or whenever --gui is passed). Truthful per-platform status names where
 # PanCode lives; macOS uses ~/Applications/PanCode.app.
 offer_gui() {
@@ -596,7 +596,7 @@ offer_gui() {
 	gui_os="$(uname -s 2>/dev/null)"
 	if [ "$gui_os" != Linux ] && [ "$gui_os" != Darwin ]; then
 		# Asked for by name, it gets an answer; the default stays quiet where there is nothing to offer.
-		if [ "$install_gui" = 1 ]; then warn "the background service runs on Linux, macOS and Windows only; start the desktop app here with: pancode gui"; fi
+		if [ "$install_gui" = 1 ]; then warn "the background service runs on Linux, macOS and Windows only; start the web view here with: pancode gui"; fi
 		return 0
 	fi
 	if [ "$install_gui" = ask ]; then
@@ -615,11 +615,11 @@ offer_gui() {
 		gui_report="$("$node_bin" -e 'try{const r=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")),w=r?.windows,ws=[...new Set([r?.warning,w?.warning].filter(s=>typeof s==="string"&&s.trim()))];if(w?.status==="installed")process.stdout.write("1"+ws.join(" "));else if(w?.status==="failed")process.stdout.write("0"+["Windows desktop setup failed: "+String(w.reason||"unknown error")+"; run pancode doctor --fix",...ws].join(" "));else process.stdout.write("0"+ws.join(" "))}catch{process.stdout.write("0Could not read the desktop setup report; run pancode doctor")}' "$work/gui.out")"
 		gui_windows="${gui_report%"${gui_report#?}"}"
 		gui_warning="${gui_report#?}"
-		ok "background service ready; PanCode is in $(app_location); desktop app in your browser: pancode gui"
+		ok "background service ready; PanCode is in $(app_location); web view: pancode gui (or /web inside a session)"
 		[ -z "$gui_warning" ] || warn "$gui_warning"
-		log "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
+		log "the web view uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 	elif grep -q "belongs to another installation" "$work/gui.err" 2>/dev/null; then
-		warn "the desktop app runs from another installation and was left as it is; move it to this one with: $launcher gui background install --handover"
+		warn "the background service runs from another installation and was left as it is; move it to this one with: $launcher gui background install --handover"
 	else
 		cat "$work/gui.err" >&2
 		warn "the background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
@@ -633,11 +633,11 @@ finish_install() {
 		return 0
 	fi
 	report_path
-	printf '\nHow would you like to start PanCode?\n  1) PanCode (default)\n  2) Desktop app in your browser\n  3) Later\nChoice [1]: '
+	printf '\nStart PanCode now?\n  1) PanCode (default)\n  2) Later\nChoice [1]: '
 	choice=""
-	read -r choice </dev/tty || choice=3
+	read -r choice </dev/tty || choice=2
 	case "$choice" in
-		"" | 1 | [Pp]* | [Tt]*)
+		"" | 1 | [Pp]* | [Yy]*)
 			log "next time, open PanCode from $(app_location)."
 			window_opened=0
 			if [ "$gui_windows" = 1 ]; then
@@ -676,10 +676,6 @@ finish_install() {
 			if [ "$window_opened" != 1 ]; then
 				PATH="$bin_dir:$PATH" "$launcher" </dev/tty
 			fi
-			;;
-		2 | [Gg]* | [Dd]*)
-			"$node_bin" "$entry" gui background open </dev/null ||
-				warn "could not open the desktop app right now; run: pancode gui"
 			;;
 		*)
 			if path_contains_dir "$bin_dir" || should_modify_path; then printf 'Run: pancode\n'; else printf 'Run: %s\n' "$launcher"; fi
