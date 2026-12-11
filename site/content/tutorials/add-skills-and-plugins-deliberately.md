@@ -74,13 +74,12 @@ A PanHub plugin groups related skills, prompts, agents, playbooks, and supportin
 ```sh
 pancode hub list --kind plugin
 pancode hub install plugin:hpc --dry-run
-pancode hub validate
 ```
 
 ::: capture cli-hub-list-plugin
 :::
 
-Review the bundle before installing it, and add `--project` when it should belong to the workspace. Local bundles use the same review flow; the [plugin guide](/docs/guide/plugins.html) covers structure and lifecycle.
+Review the bundle before installing it, and add `--project` when it should belong to the workspace. Local bundles use the same review flow and can be checked with `pancode hub validate <path>`; the [plugin guide](/docs/guide/plugins.html) covers structure and lifecycle.
 
 Installation records a pin over the complete package tree, and drifted content is blocked from loading. Verifying a pin is not a way to approve arbitrary edits to an installed package; use the documented update and review workflow.
 

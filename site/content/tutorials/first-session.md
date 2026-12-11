@@ -1,6 +1,6 @@
 ## 1. Install PanCode
 
-Run this in a Linux, macOS or WSL terminal. The installer bundles Node.js and PanTerm, PanCode's own terminal window, and needs no root. For PowerShell, npm or bun, see [Install PanCode](/docs.html).
+Run this in a Linux, macOS or WSL terminal. The installer bundles Node.js, needs no root, and sets up PanTerm (PanCode's own terminal window) on Linux x64 (glibc 2.28 or newer), macOS (arm64 and x64) and WSL x64. For PowerShell (with PanTerm on Windows x64), npm or bun, see [Install PanCode](/docs.html).
 
 ```sh
 curl -fsSL https://pancode.dev/install.sh | sh
@@ -8,7 +8,7 @@ curl -fsSL https://pancode.dev/install.sh | sh
 
 ## 2. Connect a model and check your routes
 
-Open PanCode from your app menu or Start Menu to boot PanTerm straight into Panos at home, or run `pancode` in a repository you know from any terminal:
+Choose `1` at the installer's start prompt, or open PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`, to boot PanTerm straight into Panos at home. Bare `pancode` in any terminal opens directly in that terminal:
 
 ```sh
 cd /path/to/your/project
@@ -30,7 +30,9 @@ pancode doctor
 
 ## 3. Open a workspace
 
-In PanTerm, the window opens straight into Panos at home beside the mouse-ready `HOME | THREADS | FOLDERS` side rail. Click or select a project or session from the rail to open it in a new tab, or run `/tour` for a first-run walkthrough. Starting `pancode` inside a project opens Panos there directly. Prefer a browser? The [desktop walkthrough](/tutorials/desktop-and-terminal.html) covers the local desktop alpha.
+In PanTerm, a launcher window boots straight into Panos at home beside the expanded, mouse-ready `HOME | THREADS | FOLDERS` side rail. Click or select a project or session in `HOME` to open it in a new tab (an open session tab is focused instead of duplicated).
+
+On your first run, PanCode opens a guided tour (six steps in PanTerm, four outside; replay any time with `/tour`). Starting bare `pancode` inside a project opens Panos there directly, while starting it in `~` shows the pre-boot Home list. Prefer a browser? The [desktop walkthrough](/tutorials/desktop-and-terminal.html) covers the local desktop alpha.
 
 ## 4. Ask a focused question
 
