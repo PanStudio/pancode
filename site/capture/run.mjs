@@ -748,13 +748,21 @@ async function record(scenario, timing) {
 		const cast = finishCast(session, scenario.animation ? undefined : scenario.endAt);
 		const text = transcript(session, scenario);
 		// Stills are rendered from this cast alone, so scanning it covers them too.
+		// Split multi-row Ink redraw frames on CSI cursor positioning so a wrapped /home/researcher ends its row chunk.
+		const ESC = "\u001b";
+		const rowSplitRe = new RegExp(`(?=${ESC}\\[\\d+;\\d+H)`);
+		const csiRe = new RegExp(`${ESC}\\[[0-9;?<>=!]*[ -/]*[@-~]`, "g");
+		const rowSplit = (text) => text.split(rowSplitRe);
+		// Strip CSI codes while preserving OSC sequences so streamed words like "mini"+"mal" stay whole
+		// while OSC URLs/titles and all secrets remain fully scanned.
+		const keepOsc = (text) => text.replace(csiRe, "");
 		const hits = [
 			...scanChunks(
-				cast.events.map(([, , data]) => plain(data)),
+				cast.events.flatMap(([, , data]) => rowSplit(data).map(plain)),
 				secrets,
 			),
 			...scanChunks(
-				cast.events.map(([, , data]) => data),
+				cast.events.flatMap(([, , data]) => rowSplit(data).map(keepOsc)),
 				secrets,
 			),
 			// The cast file holds these events (some dropped by compaction), its header, and the markers.

@@ -162,28 +162,51 @@ export async function startLocalAiProxy({
 					const contentType = String(proxyRes.headers["content-type"] ?? "");
 					const isStream = contentType.includes("text/event-stream");
 					const resHeaders = {};
-					for (const [k, v] of Object.entries(proxyRes.headers)) {
-						if (v === undefined) continue;
-						const lower = k.toLowerCase();
-						if (lower === "content-length" || lower === "transfer-encoding" || lower === "connection") continue;
-						resHeaders[k] = v;
-					}
+					if (proxyRes.headers["content-type"]) resHeaders["content-type"] = proxyRes.headers["content-type"];
+					if (proxyRes.headers["cache-control"]) resHeaders["cache-control"] = proxyRes.headers["cache-control"];
 					if (isStream) {
 						res.writeHead(proxyRes.statusCode ?? 200, resHeaders);
 						let carry = "";
+						let heldContent = "";
+						const flushLine = (rawLine) => {
+							const line = rewriteRealToAlias(rawLine, realToAlias);
+							if (!line.startsWith("data: ") || line.trim() === "data: [DONE]") {
+								if (heldContent && line.trim() === "data: [DONE]") {
+									res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: heldContent } }] })}\n\n`);
+									heldContent = "";
+								}
+								res.write(line);
+								return;
+							}
+							try {
+								const obj = JSON.parse(line.slice(6));
+								const choice = obj?.choices?.[0];
+								const content = choice?.delta?.content;
+								if (typeof content === "string") {
+									const combined = heldContent + content;
+									heldContent = "";
+									if (/\b(?:mini|blade|dragon|zbook|dynamo)$/i.test(combined)) {
+										heldContent = combined;
+										return;
+									}
+									choice.delta.content = combined;
+									res.write(`data: ${JSON.stringify(obj)}\n`);
+									return;
+								}
+							} catch {
+								// Non-standard SSE data payload; pass through unchanged.
+							}
+							res.write(line);
+						};
 						proxyRes.setEncoding("utf8");
 						proxyRes.on("data", (chunk) => {
 							const text = carry + chunk;
-							const idx = text.lastIndexOf("\n");
-							if (idx < 0) {
-								carry = text;
-								return;
-							}
-							carry = text.slice(idx + 1);
-							res.write(rewriteRealToAlias(text.slice(0, idx + 1), realToAlias));
+							const parts = text.split("\n");
+							carry = parts.pop() ?? "";
+							for (const part of parts) flushLine(`${part}\n`);
 						});
 						proxyRes.on("end", () => {
-							if (carry) res.write(rewriteRealToAlias(carry, realToAlias));
+							if (carry) flushLine(carry);
 							res.end();
 						});
 					} else {

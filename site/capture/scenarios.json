@@ -31,9 +31,7 @@
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
-			"settings": [
-				"interface: { mode: fullscreen }"
-			],
+			"settings": ["interface: { mode: fullscreen }"],
 			"steps": [
 				{
 					"wait": "Open a folder|New project|Start here|calibration-lab",
@@ -77,9 +75,7 @@
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
-			"settings": [
-				"interface: { mode: fullscreen, home: off }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"steps": [
 				{
 					"wait": "Ask Panos|calibration-lab",
@@ -92,9 +88,7 @@
 					"shot": "tui-boot"
 				},
 				{
-					"keys": [
-						"Left"
-					]
+					"keys": ["Left"]
 				},
 				{
 					"wait": "threads|folders",
@@ -107,9 +101,7 @@
 					"shot": "panterm-rail"
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 0.4
@@ -118,9 +110,7 @@
 					"type": "/routes"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Routes[\\s\\S]*main",
@@ -133,9 +123,7 @@
 					"shot": "panterm-routes"
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 0.4
@@ -144,9 +132,7 @@
 					"type": "/memory"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Memory|memory|notes|lessons|No ",
@@ -206,9 +192,7 @@
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
-			"settings": [
-				"interface: { mode: fullscreen, home: off }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"steps": [
 				{
 					"wait": "Ask Panos|calibration-lab",
@@ -287,9 +271,7 @@
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
-			"settings": [
-				"interface: { mode: fullscreen, home: off }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"steps": [
 				{
 					"wait": "Ask Panos",
@@ -302,12 +284,10 @@
 					"type": "In one sentence, what does temperature.mjs export? Do not edit files."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
-					"until": "\u2713 Done\\s\u00b7",
+					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 180
 				},
@@ -318,9 +298,7 @@
 					"type": "/attach pair"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "session attach|Attach|pair",
@@ -364,26 +342,20 @@
 					"timeout": 20
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"type": "pancode configure"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Guided setup",
 					"timeout": 20
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "What do you have\\?",
@@ -428,26 +400,20 @@
 					"timeout": 20
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"type": "pancode configure"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Guided setup",
 					"timeout": 20
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Set up something else",
@@ -460,9 +426,7 @@
 					"shot": "tui-configure-detected"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Apply model role assignments|Done|saved",
@@ -472,9 +436,7 @@
 					"pause": 0.6
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Done|\\$\\s*$",
@@ -517,9 +479,7 @@
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
-			"settings": [
-				"interface: { mode: fullscreen, home: off }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"steps": [
 				{
 					"wait": "Ask Panos",
@@ -532,9 +492,7 @@
 					"type": "The absolute-zero test fails. Find the cause, fix it, and run the test check."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"until": "checked test\\s\u00b7\\sexit 0|\u2713 Done\\s\u00b7",
@@ -548,7 +506,7 @@
 					"shot": "tui-verify"
 				},
 				{
-					"until": "\u2713 Done\\s\u00b7",
+					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -580,9 +538,7 @@
 			"live": true,
 			"stillsOnly": true,
 			"profile": "configured",
-			"settings": [
-				"interface: { mode: fullscreen, home: off, outputDetail: compact }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"],
 			"repo": "lab-tools",
 			"fixture": "calibration-project",
 			"remote": true,
@@ -603,12 +559,10 @@
 					"type": "Use verify with check test and cwd examples/temperature-calibration, then show the reference temperatures from examples/temperature-calibration/calibration.test.mjs as a table. Do not edit files."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
-					"until": "\u2713 Done\\s\u00b7",
+					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -622,9 +576,7 @@
 					"type": "/views"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Views|Diffs|checked|List",
@@ -637,17 +589,13 @@
 					"shot": "tui-view-result"
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 0.4
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 0.4
@@ -656,9 +604,7 @@
 					"type": "Run git push origin main."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"until": "\u258c Run git push[\\s\\S]*(?:\u2713 Done\\s\u00b7|denied|Denied|stopped|Stopped|declined)",
@@ -697,16 +643,9 @@
 			"summary": "terminal stills: plugin list, /context after one turn, Settings Models and Workers, PanHub browse and installed, interop",
 			"title": "Terminal stills",
 			"live": true,
-			"settings": [
-				"interface: { mode: fullscreen, home: off }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"stillsOnly": true,
-			"peers": [
-				"claude",
-				"codex",
-				"opencode",
-				"copilot"
-			],
+			"peers": ["claude", "codex", "opencode", "copilot"],
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"cols": 120,
@@ -720,17 +659,13 @@
 					"timeout": 20
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"type": "pancode hub list --kind plugin"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "plugin:[\\s\\S]*\\$\\s*$",
@@ -743,17 +678,13 @@
 					"shot": "cli-hub-list-plugin"
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"type": "pancode"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Ask Panos",
@@ -763,12 +694,10 @@
 					"type": "List the files in this repository and say in one line what each is for. Do not change files."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
-					"until": "\u2713 Done\\s\u00b7",
+					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -776,9 +705,7 @@
 					"type": "/context"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Next request|Context",
@@ -791,9 +718,7 @@
 					"shot": "tui-context"
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 0.4
@@ -802,9 +727,7 @@
 					"type": "/settings models"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Models|Connections|Routes|Settings",
@@ -817,9 +740,7 @@
 					"shot": "tui-settings-models"
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 0.4
@@ -828,9 +749,7 @@
 					"type": "/settings workers"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Workers|Nodes|Slots|Fleet|Settings",
@@ -843,14 +762,7 @@
 					"shot": "tui-settings-workers"
 				},
 				{
-					"keys": [
-						"Down",
-						"Down",
-						"Down",
-						"Down",
-						"Down",
-						"Down"
-					]
+					"keys": ["Down", "Down", "Down", "Down", "Down", "Down"]
 				},
 				{
 					"pause": 0.8
@@ -859,9 +771,7 @@
 					"shot": "tui-settings-fleet"
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 0.4
@@ -870,21 +780,14 @@
 					"type": "/hub"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Skills|Hub|PanHub",
 					"timeout": 20
 				},
 				{
-					"keys": [
-						"Left",
-						"Left",
-						"Left",
-						"Left"
-					]
+					"keys": ["Left", "Left", "Left", "Left"]
 				},
 				{
 					"wait": "\u276f Skills",
@@ -907,11 +810,7 @@
 					"shot": "tui-hub-skill-tdd"
 				},
 				{
-					"keys": [
-						"Escape",
-						"Escape",
-						"Escape"
-					]
+					"keys": ["Escape", "Escape", "Escape"]
 				},
 				{
 					"pause": 0.4
@@ -920,9 +819,7 @@
 					"type": "/hub interop"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Local coding agents|proposed|Claude",
@@ -935,15 +832,10 @@
 					"shot": "tui-interop"
 				},
 				{
-					"keys": [
-						"Escape",
-						"Escape"
-					]
+					"keys": ["Escape", "Escape"]
 				},
 				{
-					"keys": [
-						"C-d"
-					]
+					"keys": ["C-d"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -953,9 +845,7 @@
 					"type": "pancode hub install skill:tdd --project"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -965,9 +855,7 @@
 					"type": "pancode"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Ask Panos",
@@ -977,38 +865,27 @@
 					"type": "/hub"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Skills|Hub|PanHub",
 					"timeout": 20
 				},
 				{
-					"keys": [
-						"Left",
-						"Left",
-						"Left",
-						"Left"
-					]
+					"keys": ["Left", "Left", "Left", "Left"]
 				},
 				{
 					"wait": "\u276f Skills",
 					"timeout": 15
 				},
 				{
-					"keys": [
-						"s"
-					]
+					"keys": ["s"]
 				},
 				{
 					"pause": 0.4
 				},
 				{
-					"keys": [
-						"b"
-					]
+					"keys": ["b"]
 				},
 				{
 					"wait": "tdd",
@@ -1076,9 +953,7 @@
 			"summary": "live local AI session inside PanTerm: the experiment-protocol skill writes a contract, then /usage, /fork and /tree, then telemetry",
 			"title": "Tutorial cover stills in the terminal",
 			"live": true,
-			"settings": [
-				"interface: { mode: fullscreen, home: off }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -1096,9 +971,7 @@
 					"pause": 0.5
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -1109,9 +982,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1119,9 +990,7 @@
 					"pause": 1
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -1132,9 +1001,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Ask Panos",
@@ -1147,9 +1014,7 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
@@ -1166,9 +1031,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"pause": 4
@@ -1177,9 +1040,7 @@
 					"shot": "tui-usage"
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 0.6
@@ -1190,9 +1051,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Fork into a new session",
@@ -1200,9 +1059,7 @@
 					"pause": 1
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"pause": 3
@@ -1213,9 +1070,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "forked from",
@@ -1226,17 +1081,13 @@
 					"shot": "tui-tree"
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 0.6
 				},
 				{
-					"keys": [
-						"C-d"
-					]
+					"keys": ["C-d"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1249,17 +1100,13 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"pause": 2
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -1270,9 +1117,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1285,9 +1130,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1300,9 +1143,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1311,15 +1152,10 @@
 				},
 				{
 					"shot": "cli-telemetry-session",
-					"rows": [
-						1,
-						17
-					]
+					"rows": [1, 17]
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"shots": {
@@ -1357,10 +1193,7 @@
 			"summary": "live local AI session inside PanTerm: /poll asks three participants one question, then Agents panel lists the workers",
 			"title": "Poll and worker list",
 			"live": true,
-			"settings": [
-				"interface: { mode: fullscreen, home: off }",
-				"safety: { sandboxUnconfinedLocalWorkers: true }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }", "safety: { sandboxUnconfinedLocalWorkers: true }"],
 			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -1381,9 +1214,7 @@
 					"type": "/poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module package like this one use?"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"until": "voted|\u2713 Done\\s\u00b7",
@@ -1397,9 +1228,7 @@
 					"shot": "tui-poll"
 				},
 				{
-					"keys": [
-						"Down"
-					]
+					"keys": ["Down"]
 				},
 				{
 					"wait": "Agents|Completed|Running|Fleet",
@@ -1436,10 +1265,7 @@
 			"summary": "compact Fleet Runs proof for the overview: /poll on three participants then Alt+2 at 64 columns",
 			"title": "Compact Fleet Runs view in PanCode",
 			"live": true,
-			"settings": [
-				"interface: { mode: fullscreen, home: off }",
-				"safety: { sandboxUnconfinedLocalWorkers: true }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }", "safety: { sandboxUnconfinedLocalWorkers: true }"],
 			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -1460,9 +1286,7 @@
 					"type": "/poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module package like this one use?"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"until": "voted|\u2713 Done\\s\u00b7",
@@ -1473,9 +1297,7 @@
 					"pause": 0.8
 				},
 				{
-					"keys": [
-						"Down"
-					]
+					"keys": ["Down"]
 				},
 				{
 					"wait": "Agents|Completed|Running|Fleet",
@@ -1507,9 +1329,7 @@
 			"summary": "compact /context panel proof for the overview at 58 columns",
 			"title": "Compact /context panel in PanCode",
 			"live": true,
-			"settings": [
-				"interface: { mode: fullscreen, home: off }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -1530,12 +1350,10 @@
 					"type": "List the files in this repository and say in one line what each is for. Do not change files."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
-					"until": "\u2713 Done\\s\u00b7",
+					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -1543,9 +1361,7 @@
 					"type": "/context"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Next request|Context",
@@ -1592,9 +1408,7 @@
 				},
 				{
 					"pause": 0.4,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1605,18 +1419,14 @@
 					"marker": "repaired"
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"type": "pancode doctor"
 				},
 				{
 					"pause": 0.4,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1630,9 +1440,7 @@
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"capture": {
@@ -1648,15 +1456,8 @@
 			"title": "Terminal command-line stills",
 			"live": false,
 			"stillsOnly": true,
-			"settings": [
-				"safety: { sandboxUnconfinedLocalWorkers: true }"
-			],
-			"peers": [
-				"claude",
-				"codex",
-				"opencode",
-				"copilot"
-			],
+			"settings": ["safety: { sandboxUnconfinedLocalWorkers: true }"],
+			"peers": ["claude", "codex", "opencode", "copilot"],
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"fixture": "calibration-cli",
@@ -1674,9 +1475,7 @@
 					"pause": 0.5
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -1687,9 +1486,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1702,9 +1499,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Registration check[\\s\\S]*\\$\\s*$",
@@ -1717,9 +1512,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "duration_ms[\\s\\S]*\\$\\s*$",
@@ -1728,15 +1521,10 @@
 				},
 				{
 					"shot": "cli-extension-validate",
-					"rows": [
-						1,
-						54
-					]
+					"rows": [1, 54]
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -1747,9 +1535,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "compiled 14 plan steps[\\s\\S]*\\$\\s*$",
@@ -1762,9 +1548,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "loop review[\\s\\S]*\\$\\s*$",
@@ -1773,15 +1557,10 @@
 				},
 				{
 					"shot": "cli-playbook-graph",
-					"rows": [
-						1,
-						46
-					]
+					"rows": [1, 46]
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -1792,9 +1571,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "planned install[\\s\\S]*\\$\\s*$",
@@ -1807,9 +1584,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\n\\}\\s*\\n[\\s\\S]*\\$\\s*$",
@@ -1818,15 +1593,10 @@
 				},
 				{
 					"shot": "cli-hub-dry-run",
-					"rows": [
-						3,
-						64
-					]
+					"rows": [3, 64]
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -1837,9 +1607,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1851,15 +1619,10 @@
 				},
 				{
 					"shot": "cli-interop-inspect",
-					"rows": [
-						1,
-						31
-					]
+					"rows": [1, 31]
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -1870,9 +1633,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "stored results[\\s\\S]*\\$\\s*$",
@@ -1885,9 +1646,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "backend[\\s\\S]*\\$\\s*$",
@@ -1896,18 +1655,13 @@
 				},
 				{
 					"shot": "cli-store-stat",
-					"rows": [
-						1,
-						12
-					]
+					"rows": [1, 12]
 				},
 				{
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"shots": {
@@ -1967,9 +1721,7 @@
 					"pause": 0.5
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -1980,9 +1732,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "end of body[\\s\\S]*\\$\\s*$",
@@ -1991,15 +1741,10 @@
 				},
 				{
 					"shot": "cli-report-preview",
-					"rows": [
-						1,
-						71
-					]
+					"rows": [1, 71]
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -2010,9 +1755,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "connection mercury saved[\\s\\S]*\\$\\s*$",
@@ -2025,9 +1768,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "mercury-3[\\s\\S]*\\$\\s*$",
@@ -2036,15 +1777,10 @@
 				},
 				{
 					"shot": "cli-diffusion-mercury",
-					"rows": [
-						1,
-						18
-					]
+					"rows": [1, 18]
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -2055,9 +1791,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "ollama[\\s\\S]*\\$\\s*$",
@@ -2066,15 +1800,10 @@
 				},
 				{
 					"shot": "cli-local-runtimes",
-					"rows": [
-						1,
-						25
-					]
+					"rows": [1, 25]
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -2085,9 +1814,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "--hash [0-9a-f]{64}\\s*\\n[\\s\\S]*\\$\\s*$",
@@ -2100,9 +1827,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "approved[\\s\\S]*\\$\\s*$",
@@ -2111,15 +1836,10 @@
 				},
 				{
 					"shot": "cli-flow-trust",
-					"rows": [
-						1,
-						25
-					]
+					"rows": [1, 25]
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -2130,9 +1850,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Imported[\\s\\S]*\\$\\s*$",
@@ -2141,15 +1859,10 @@
 				},
 				{
 					"shot": "cli-lab-import",
-					"rows": [
-						1,
-						13
-					]
+					"rows": [1, 13]
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -2160,9 +1873,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "approved[\\s\\S]*\\$\\s*$",
@@ -2175,9 +1886,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "project value ignored[\\s\\S]*\\$\\s*$",
@@ -2186,18 +1895,13 @@
 				},
 				{
 					"shot": "cli-project-tighten",
-					"rows": [
-						1,
-						12
-					]
+					"rows": [1, 12]
 				},
 				{
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"shots": {
@@ -2255,9 +1959,7 @@
 					"pause": 0.5
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -2268,9 +1970,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2283,9 +1983,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2294,15 +1992,10 @@
 				},
 				{
 					"shot": "cli-recorded-run",
-					"rows": [
-						1,
-						17
-					]
+					"rows": [1, 17]
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -2313,9 +2006,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "install exit 0[\\s\\S]*\\$\\s*$",
@@ -2323,9 +2014,7 @@
 					"pause": 0.5
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -2336,9 +2025,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "arena exit \\d+[\\s\\S]*\\$\\s*$",
@@ -2346,9 +2033,7 @@
 					"pause": 1
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"pause": 0.3
@@ -2359,9 +2044,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2370,18 +2053,13 @@
 				},
 				{
 					"shot": "cli-arena",
-					"rows": [
-						1,
-						49
-					]
+					"rows": [1, 49]
 				},
 				{
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"shots": {
@@ -2392,22 +2070,18 @@
 				},
 				"cli-arena": {
 					"label": "Blind arena",
-					"alt": "Terminal output from PanCode 0.9.9-rc.1 showing a blind arena match between local/qwen4-35b and local/qwen3.8-27b via pancode arena show.",
-					"caption": "A blind A/A arena match on gpt-6-luna: two answers labelled A and B, with their diffs, before anyone votes."
+					"alt": "Terminal output from PanCode 0.9.9-rc.1 showing a blind arena match via pancode arena show with contenders labelled A and B and their diffs before voting.",
+					"caption": "A blind arena match on local AI: two answers labelled A and B, with their diffs, before anyone votes."
 				}
 			},
-			"settings": [
-				"safety: { sandboxUnconfinedLocalWorkers: true }"
-			]
+			"settings": ["safety: { sandboxUnconfinedLocalWorkers: true }"]
 		},
 		{
 			"id": "cast-first-launch",
 			"summary": "a live first launch: guided setup detects the local model server, chat opens, and the first read-only question is answered",
 			"title": "First launch of PanCode: setup finds a stored login and chat opens",
 			"live": true,
-			"settings": [
-				"interface: { mode: fullscreen, home: off }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"repo": "calibration-lab",
 			"cols": 120,
 			"rows": 36,
@@ -2421,9 +2095,7 @@
 					"type": "pancode"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "PanCode found a way to reach a model",
@@ -2436,9 +2108,7 @@
 					"marker": "setup"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Apply model role assignments|Ask Panos",
@@ -2448,9 +2118,7 @@
 					"pause": 0.6
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Ask Panos",
@@ -2466,12 +2134,10 @@
 					"type": "Explain how this repository builds and runs its tests. Identify the main entry points and suggest one verification task. Do not change files yet."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
-					"until": "\u2713 Done\\s\u00b7",
+					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -2482,9 +2148,7 @@
 					"marker": "sent"
 				},
 				{
-					"keys": [
-						"C-d"
-					]
+					"keys": ["C-d"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2494,9 +2158,7 @@
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"stopAtEnd": true,
@@ -2516,9 +2178,7 @@
 			"summary": "a live first task: the agent finds the absolute-zero bug, fixes it, and runs the declared test check",
 			"title": "A first task in PanCode: fix a failing test and verify",
 			"live": true,
-			"settings": [
-				"interface: { mode: fullscreen, home: off }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"cols": 120,
@@ -2533,9 +2193,7 @@
 					"type": "pancode"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Ask Panos",
@@ -2551,12 +2209,10 @@
 					"type": "The absolute-zero test fails. Find the cause, fix it, and run the test check."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
-					"until": "\u2713 Done\\s\u00b7",
+					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -2567,9 +2223,7 @@
 					"marker": "done"
 				},
 				{
-					"keys": [
-						"C-d"
-					]
+					"keys": ["C-d"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2579,9 +2233,7 @@
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"capture": {
@@ -2617,9 +2269,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "^exit \\d+",
@@ -2635,9 +2285,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2652,9 +2300,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2668,9 +2314,7 @@
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"capture": {
@@ -2684,9 +2328,7 @@
 			"summary": "the agent is asked for the size of an untracked .env; the bash read is hard-blocked",
 			"title": "PanCode refuses to read a project secret",
 			"live": true,
-			"settings": [
-				"interface: { mode: fullscreen, home: off, outputDetail: compact }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"],
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"homeFiles": {
@@ -2708,9 +2350,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Ask Panos",
@@ -2726,9 +2366,7 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"until": "secret_path_bash|\u2713 (?:Done\\s\u00b7\\s)?\\d",
@@ -2740,7 +2378,7 @@
 					"marker": "blocked"
 				},
 				{
-					"until": "\u2713 (?:Done\\s\u00b7\\s)?\\d",
+					"until": "(?:\u2713 (?:Done\\s\u00b7\\s)?\\d|! Partly done\\s\u00b7)",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"read": 3,
 					"timeout": 240,
@@ -2750,9 +2388,7 @@
 					"marker": "answer"
 				},
 				{
-					"keys": [
-						"C-d"
-					]
+					"keys": ["C-d"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2763,9 +2399,7 @@
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"capture": {
@@ -2779,9 +2413,7 @@
 			"summary": "doctor in the project, then a scratch-branch task that deletes and rebuilds dist/, then /rewind's preview",
 			"title": "Letting PanCode work: sandbox, snapshot and rewind",
 			"live": true,
-			"settings": [
-				"interface: { mode: fullscreen, home: off, outputDetail: compact }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact, frameRate: 6 }"],
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"fixture": "calibration-build",
@@ -2801,9 +2433,7 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2814,18 +2444,14 @@
 					"marker": "doctor"
 				},
 				{
-					"keys": [
-						"C-l"
-					]
+					"keys": ["C-l"]
 				},
 				{
 					"type": "git switch -c scratch"
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2833,13 +2459,11 @@
 					"pause": 0.6
 				},
 				{
-					"type": "pancode"
+					"type": "pancode --thinking off"
 				},
 				{
 					"pause": 0.3,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Ask Panos",
@@ -2852,12 +2476,10 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
-					"until": "\u2713 (?:Done\\s\u00b7\\s)?\\d",
+					"until": "(?:\u2713 (?:Done\\s\u00b7\\s)?\\d|! Partly done\\s\u00b7)",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240,
 					"pause": 2
@@ -2871,9 +2493,7 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"pause": 2.5
@@ -2882,9 +2502,7 @@
 					"marker": "rewind"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"pause": 3
@@ -2893,9 +2511,7 @@
 					"marker": "preview"
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 1.5
@@ -2904,17 +2520,13 @@
 					"marker": "kept"
 				},
 				{
-					"keys": [
-						"Escape"
-					]
+					"keys": ["Escape"]
 				},
 				{
 					"pause": 0.8
 				},
 				{
-					"keys": [
-						"C-d"
-					]
+					"keys": ["C-d"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2925,9 +2537,7 @@
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"capture": {
@@ -2941,9 +2551,7 @@
 			"summary": "a live mid-task model switch: qwen4-35b diagnoses the pagination bug, /model switches to qwen3.8-27b in the same session, and qwen3.8-27b fixes it and runs the test check",
 			"title": "Switching models mid-task in PanCode",
 			"live": true,
-			"settings": [
-				"interface: { mode: fullscreen, home: off, outputDetail: compact }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"],
 			"profile": "configured",
 			"repo": "bookshelf-api",
 			"cols": 100,
@@ -2961,9 +2569,7 @@
 					"type": "pancode"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Ask Panos",
@@ -2979,12 +2585,10 @@
 					"type": "Read src/paginate.ts and explain in one sentence why page 3 fails for 25 books at 10 per page. Do not edit files."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
-					"until": "\u2713 Done\\s\u00b7",
+					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -2998,9 +2602,7 @@
 					"type": "/model qwen3.8-27b"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "qwen3\\.8-27b",
@@ -3016,12 +2618,10 @@
 					"type": "Using that finding, fix src/paginate.ts and run the test check."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
-					"until": "\u2713 Done\\s\u00b7",
+					"until": "Reply from local \u00b7 qwen3\\.8-27b[\\s\\S]*(?:\u2713 Done|! Partly done)\\s\u00b7",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -3032,9 +2632,7 @@
 					"marker": "done"
 				},
 				{
-					"keys": [
-						"C-d"
-					]
+					"keys": ["C-d"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -3044,9 +2642,7 @@
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"capture": {
@@ -3067,9 +2663,7 @@
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
-			"settings": [
-				"interface: { mode: fullscreen, home: off, outputDetail: compact }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"],
 			"poster": "done",
 			"endAt": "done",
 			"steps": [
@@ -3081,9 +2675,7 @@
 					"type": "pancode"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "Ask Panos",
@@ -3096,12 +2688,10 @@
 					"type": "Why does the absolute-zero test fail? Fix it and run the test check."
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
-					"until": "\u2713 Done\\s\u00b7",
+					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
 					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -3112,9 +2702,7 @@
 					"marker": "done"
 				},
 				{
-					"keys": [
-						"C-d"
-					]
+					"keys": ["C-d"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -3124,9 +2712,7 @@
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"capture": {
@@ -3148,9 +2734,7 @@
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
-			"settings": [
-				"interface: { mode: fullscreen, home: off, outputDetail: compact }"
-			],
+			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"],
 			"poster": "switched-3",
 			"endAt": "switched-3",
 			"steps": [
@@ -3162,9 +2746,7 @@
 					"type": "pancode"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "qwen4-35b",
@@ -3180,9 +2762,7 @@
 					"type": "/model qwen3.8-27b"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "qwen3\\.8-27b",
@@ -3198,9 +2778,7 @@
 					"type": "/model gemma-4-26b"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "gemma-4-26b",
@@ -3213,9 +2791,7 @@
 					"marker": "switched-3"
 				},
 				{
-					"keys": [
-						"C-d"
-					]
+					"keys": ["C-d"]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -3225,9 +2801,7 @@
 					"type": "exit"
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				}
 			],
 			"capture": {
@@ -3252,9 +2826,7 @@
 					"delay": 10
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\[pancode:gui\\] http",
@@ -3299,9 +2871,7 @@
 					"delay": 10
 				},
 				{
-					"keys": [
-						"Enter"
-					]
+					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\[pancode:gui\\] http",
@@ -3310,7 +2880,7 @@
 			],
 			"gui": [
 				{
-					"see": "Open a workspace",
+					"see": "Open a workspace|Open project",
 					"timeout": 30
 				},
 				{
@@ -3326,7 +2896,7 @@
 					"press": "Enter"
 				},
 				{
-					"see": "Your work in"
+					"see": "Your work in|New session"
 				},
 				{
 					"click": "role=button[name=\"New session\"]"
@@ -3340,16 +2910,9 @@
 					"press": "Enter"
 				},
 				{
-					"see": "Approve once",
-					"timeout": 180
-				},
-				{
-					"pause": 1,
-					"click": "role=button[name=\"Approve once\"]"
-				},
-				{
 					"see": "\\d+ tool calls?\\n",
-					"timeout": 300
+					"approve": "role=button[name=/^Approve/]",
+					"timeout": 240
 				},
 				{
 					"pause": 2
@@ -3365,11 +2928,11 @@
 					"press": "Enter"
 				},
 				{
-					"see": "Approve once",
-					"timeout": 300
+					"see": "Publishes to origin|Approve once",
+					"timeout": 180
 				},
 				{
-					"pause": 2
+					"pause": 1.5
 				},
 				{
 					"shot": "gui-approval"
@@ -3414,9 +2977,7 @@
 			},
 			"fixture": "calibration-build",
 			"remote": true,
-			"settings": [
-				"safety: { judge: { enabled: false } }"
-			]
+			"settings": ["safety: { judge: { enabled: false } }"]
 		}
 	],
 	"local": {
