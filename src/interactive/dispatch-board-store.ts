@@ -228,42 +228,26 @@ export function createDispatchBoardStore(
 	unsubscribe(): void;
 } {
 	let current = projection.snapshot();
+	let storeRevision = 0;
 	const plans = createFleetPlanRuns(Date.now, readDurablePlans, currentSessionId);
 	const unsubscribe = projection.subscribe((snapshot) => {
 		current = snapshot;
+		storeRevision += 1;
 	});
 	// Settled workers from before this process, held once complete like the durable plans; until then a paint shows
 	// what has loaded. A run this process folds outranks its earlier row.
 	let earlierRuns: ReadonlyArray<DispatchBoardRow> | null = null;
-	const historyRows = (): ReadonlyArray<DispatchBoardRow> => {
-		let loaded = earlierRuns;
-		if (loaded === null) {
-			try {
-				const read = readDurableRuns?.() ?? { rows: [], complete: true };
-				loaded = read.rows;
-				if (read.complete) earlierRuns = loaded;
-			} catch {
-				// An unreadable ledger costs the history, never the board.
-				earlierRuns = loaded = [];
-			}
+	const loadEarlierRuns = (): ReadonlyArray<DispatchBoardRow> => {
+		if (earlierRuns !== null) return earlierRuns;
+		try {
+			const read = readDurableRuns?.() ?? { rows: [], complete: true };
+			if (read.complete) earlierRuns = read.rows;
+			return read.rows;
+		} catch {
+			// An unreadable ledger costs the history, never the board.
+			earlierRuns = [];
+			return earlierRuns;
 		}
-		const live = new Set(current.runs.map((run) => run.runId));
-		const view = projection.read?.live() ?? null;
-		const activeSession = currentSessionId?.() ?? null;
-		return loaded
-			.filter((row) => !live.has(row.runId))
-			.map((row) => {
-				const telemetry = view?.run(row.runId) ?? null;
-				const enriched =
-					telemetry === null
-						? row
-						: { ...row, usage: dispatchRunUsage(view, row.runId), ttft: dispatchRunTtft(view, row.runId), telemetry };
-				if (activeSession !== null && enriched.sessionId === activeSession && enriched.earlier === true) {
-					const { earlier: _earlier, ...sameSession } = enriched;
-					return sameSession;
-				}
-				return enriched;
-			});
 	};
 	// Read once per settled run: its record no longer changes, and a repaint must not read the disk.
 	const recorded = new Map<string, DispatchRunUsage>();
@@ -281,10 +265,68 @@ export function createDispatchBoardStore(
 		}
 		return found.kind === "ready" ? found : usage;
 	};
-	const projectRows = (activeOnly: boolean): ReadonlyArray<DispatchBoardRow> => {
+
+	interface ProjectionMemo {
+		storeRevision: number;
+		view: TelemetryView | null;
+		activeSession: string | null;
+		plansRevision: number;
+		historyLoaded: ReadonlyArray<DispatchBoardRow> | null;
+		historyLength: number;
+		clockSecond: number;
+		all: ReadonlyArray<DispatchBoardRow>;
+		active: ReadonlyArray<DispatchBoardRow>;
+		byRun: ReadonlyMap<string, DispatchBoardRow>;
+		historyEnriched?: ReadonlyArray<DispatchBoardRow> | undefined;
+		rows?: ReadonlyArray<DispatchBoardRow> | undefined;
+		workerRows?: ReadonlyArray<DispatchBoardRow> | undefined;
+		sessionWorkerRows?: ReadonlyArray<DispatchBoardRow> | undefined;
+		liveRows?: ReadonlyArray<DispatchBoardRow> | undefined;
+		allLiveRows?: ReadonlyArray<DispatchBoardRow> | undefined;
+	}
+	let memo: ProjectionMemo | null = null;
+
+	const ensureProjection = (includeHistory: boolean, activeSession = currentSessionId?.() ?? null): ProjectionMemo => {
 		const view = projection.read?.live() ?? null;
-		const activeSession = currentSessionId?.() ?? null;
-		return [...current.runs]
+		const plansRevision = plans.revision;
+		const history = includeHistory ? loadEarlierRuns() : null;
+		const prev = memo;
+		if (
+			prev !== null &&
+			prev.storeRevision === storeRevision &&
+			prev.view === view &&
+			prev.activeSession === activeSession
+		) {
+			const hasLive = prev.active.length > 0 || plans.live().length > 0;
+			const nowSecond = hasLive ? Math.floor(Date.now() / 1_000) : 0;
+			if (prev.clockSecond !== nowSecond || prev.plansRevision !== plansRevision) {
+				const ticked = prev.clockSecond !== nowSecond;
+				prev.clockSecond = nowSecond;
+				prev.plansRevision = plansRevision;
+				prev.rows = undefined;
+				prev.liveRows = undefined;
+				prev.allLiveRows = undefined;
+				if (ticked && prev.active.length > 0) {
+					// Only live runs have moving telemetry clocks; settled workers and enriched history stay untouched.
+					prev.all = prev.all.map((row) =>
+						isTerminalStatus(row.status) ? row : { ...row, telemetry: view?.run(row.runId) ?? null },
+					);
+					prev.active = prev.all.filter((row) => !isTerminalStatus(row.status));
+					prev.byRun = new Map(prev.all.map((row) => [row.runId, row]));
+					prev.workerRows = undefined;
+					prev.sessionWorkerRows = undefined;
+				}
+			}
+			if (history !== null && (prev.historyLoaded !== history || prev.historyLength !== history.length)) {
+				prev.historyLoaded = history;
+				prev.historyLength = history.length;
+				prev.historyEnriched = undefined;
+				prev.rows = undefined;
+				prev.workerRows = undefined;
+			}
+			return prev;
+		}
+		const all = [...current.runs]
 			.reverse()
 			.sort(
 				(a, b) =>
@@ -308,9 +350,54 @@ export function createDispatchBoardStore(
 						? { routeFirstOutput: routeFirstOutput(view, row.connectionId, row.wireModelId, "worker") }
 						: {}),
 				};
-			})
-			.filter((row) => !activeOnly || !isTerminalStatus(row.status));
+			});
+		const active = all.filter((row) => !isTerminalStatus(row.status));
+		const reuseHistory =
+			prev !== null &&
+			prev.view === view &&
+			prev.activeSession === activeSession &&
+			prev.historyEnriched !== undefined &&
+			(history === null || (prev.historyLoaded === history && prev.historyLength === history.length));
+		memo = {
+			storeRevision,
+			view,
+			activeSession,
+			plansRevision,
+			historyLoaded: history ?? (reuseHistory ? prev.historyLoaded : null),
+			historyLength: history !== null ? history.length : reuseHistory ? prev.historyLength : -1,
+			clockSecond: active.length > 0 || plans.live().length > 0 ? Math.floor(Date.now() / 1_000) : 0,
+			all,
+			active,
+			byRun: new Map(all.map((row) => [row.runId, row])),
+			...(reuseHistory && prev.historyEnriched !== undefined ? { historyEnriched: prev.historyEnriched } : {}),
+		};
+		return memo;
 	};
+
+	const historyRows = (target: ProjectionMemo): ReadonlyArray<DispatchBoardRow> => {
+		target.historyEnriched ??= (target.historyLoaded ?? []).map((row) => {
+			const telemetry = target.view?.run(row.runId) ?? null;
+			const next =
+				telemetry === null
+					? row
+					: {
+							...row,
+							usage: dispatchRunUsage(target.view, row.runId),
+							ttft: dispatchRunTtft(target.view, row.runId),
+							telemetry,
+						};
+			if (target.activeSession !== null && next.sessionId === target.activeSession && next.earlier === true) {
+				const { earlier: _earlier, ...sameSession } = next;
+				return sameSession;
+			}
+			return next;
+		});
+		const enriched = target.historyEnriched;
+		return target.byRun.size === 0 || !enriched.some((row) => target.byRun.has(row.runId))
+			? enriched
+			: enriched.filter((row) => !target.byRun.has(row.runId));
+	};
+
 	const orderedBySession = (rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] => {
 		const active: DispatchBoardRow[] = [];
 		const earlier: DispatchBoardRow[] = [];
@@ -322,16 +409,20 @@ export function createDispatchBoardStore(
 		row.earlier !== true &&
 		(activeSession === null || typeof row.sessionId !== "string" || row.sessionId === activeSession);
 	const emptyRows: ReadonlyArray<DispatchBoardRow> = [];
+
 	return {
 		plans,
 		rows() {
-			const workers = projectRows(false);
-			const byRun = new Map(workers.map((row) => [row.runId, row]));
-			const planRows = plans.runs().map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now()));
+			const target = ensureProjection(true);
+			if (target.rows !== undefined) return target.rows;
+			const now = Date.now();
+			const planRows = plans.runs().map((plan) => fleetPlanRow(planWithWorkers(plan, target.byRun), now));
+			target.plansRevision = plans.revision;
 			// This session's runs (including resumed runs from the same session) lead; runs from earlier sessions follow.
-			return orderedBySession([...workers, ...planRows, ...historyRows()]);
+			target.rows = orderedBySession([...target.all, ...planRows, ...historyRows(target)]);
+			return target.rows;
 		},
-		activeRows: () => (current.runs.length === 0 ? emptyRows : projectRows(true)),
+		activeRows: () => (current.runs.length === 0 ? emptyRows : ensureProjection(false).active),
 		liveRows: () => {
 			// Fast path when no runs or plans are active: avoids sorting and projecting on every keystroke.
 			const activeSession = currentSessionId?.() ?? null;
@@ -339,49 +430,65 @@ export function createDispatchBoardStore(
 				.live()
 				.filter((plan) => activeSession === null || typeof plan.sessionId !== "string" || plan.sessionId === activeSession);
 			if (current.runs.length === 0 && live.length === 0) return emptyRows;
+			const target = ensureProjection(false, activeSession);
+			if (target.liveRows !== undefined) return target.liveRows;
 			// One projection per frame: the active rows and their settled council siblings are both read from it,
 			// scoped to this session so cross-process runs in a shared state home do not crowd another session's band.
-			const all = projectRows(false).filter((row) => isSessionRow(row, activeSession));
-			const workers = withCouncilSiblings(
+			const all = target.all.filter((row) => isSessionRow(row, activeSession));
+			const sessionWorkers = withCouncilSiblings(
 				all.filter((row) => !isTerminalStatus(row.status)),
 				all,
 			);
-			if (live.length === 0) return workers;
-			const byRun = new Map(all.map((row) => [row.runId, row]));
-			return [...live.map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now())), ...workers];
+			if (live.length === 0) {
+				target.liveRows = sessionWorkers;
+				return sessionWorkers;
+			}
+			const bySessionRun = new Map(all.map((row) => [row.runId, row]));
+			const now = Date.now();
+			target.liveRows = [...live.map((plan) => fleetPlanRow(planWithWorkers(plan, bySessionRun), now)), ...sessionWorkers];
+			return target.liveRows;
 		},
 		allLiveRows: () => {
 			const livePlans = plans.live();
 			if (current.runs.length === 0 && livePlans.length === 0) return emptyRows;
-			if (livePlans.length === 0) return projectRows(true);
-			const all = projectRows(false);
-			const byRun = new Map(all.map((row) => [row.runId, row]));
+			const target = ensureProjection(false);
+			if (livePlans.length === 0) return target.active;
+			if (target.allLiveRows !== undefined) return target.allLiveRows;
 			const seen = new Set<string>();
 			const out: DispatchBoardRow[] = [];
+			const now = Date.now();
 			for (const plan of livePlans) {
-				const row = fleetPlanRow(planWithWorkers(plan, byRun), Date.now());
+				const row = fleetPlanRow(planWithWorkers(plan, target.byRun), now);
 				seen.add(row.runId);
 				out.push(row);
 			}
-			for (const worker of all) {
-				if (isTerminalStatus(worker.status) || seen.has(worker.runId)) continue;
+			for (const worker of target.active) {
+				if (seen.has(worker.runId)) continue;
 				seen.add(worker.runId);
 				out.push(worker);
 			}
+			target.allLiveRows = out;
 			return out;
 		},
-		workerRows: () => orderedBySession([...projectRows(false), ...historyRows()]),
+		workerRows: () => {
+			const target = ensureProjection(true);
+			target.workerRows ??= orderedBySession([...target.all, ...historyRows(target)]);
+			return target.workerRows;
+		},
 		sessionWorkerRows: () => {
-			const activeSession = currentSessionId?.() ?? null;
-			return boardOrder(projectRows(false).filter((row) => isSessionRow(row, activeSession)));
+			const target = ensureProjection(false);
+			target.sessionWorkerRows ??= boardOrder(target.all.filter((row) => isSessionRow(row, target.activeSession)));
+			return target.sessionWorkerRows;
 		},
 		reconcile() {
 			projection.reconcileRuns();
 			current = projection.snapshot();
+			storeRevision += 1;
 		},
 		setFleetPhase(runId, phase) {
 			projection.setFleetPhase(runId, phase);
 			current = projection.snapshot();
+			storeRevision += 1;
 		},
 		unsubscribe,
 	};

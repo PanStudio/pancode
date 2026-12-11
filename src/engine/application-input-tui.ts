@@ -56,19 +56,23 @@ export type ApplicationInputTui = TUI & ApplicationInputHost;
 function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBase): TBase {
 	const baseDoRender = (Base.prototype as unknown as { doRender: () => void }).doRender;
 	abstract class FrameClockScreen extends Base {
+		private pendingForce = false;
+
 		readonly frameClock: FrameClock = (() => {
 			const clock = createFrameClock();
 			clock.setSink(() => {
-				if (!this.stopped) this.doRender();
+				if (!this.stopped) this.renderScheduledFrame();
 			});
 			return clock;
 		})();
 
+		protected renderScheduledFrame(): void {
+			this.doRender();
+		}
+
 		override requestRender(force = false): void {
-			if (force) {
-				super.requestRender(true);
-				return;
-			}
+			if (this.stopped) return;
+			if (force) this.pendingForce = true;
 			this.contentChanged = true;
 			this.requestViewRender();
 		}
@@ -79,10 +83,17 @@ function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBa
 		}
 
 		protected override doRender(): void {
-			this.frameClock.runExternalFrame(() => baseDoRender.call(this));
+			this.frameClock.runExternalFrame(() => {
+				if (this.pendingForce) {
+					this.pendingForce = false;
+					this.resetRenderState();
+				}
+				baseDoRender.call(this);
+			});
 		}
 
 		override stop(options?: TuiStopOptions): void {
+			this.pendingForce = false;
 			this.frameClock.cancel();
 			super.stop(options);
 		}
@@ -165,6 +176,10 @@ export class ApplicationInputTuiAltScreen extends withFrameClock(TuiAltScreen) i
 	constructor(...args: ConstructorParameters<typeof TuiAltScreen>) {
 		super(...args);
 		this.overlayWheel = new WheelScrollAccelerator(args[3]?.wheelScrollLines ?? 1);
+	}
+
+	protected renderScheduledFrame(): void {
+		this.doRender();
 	}
 
 	override setWheelScrollLines(lines: WheelScrollLines): void {
@@ -270,6 +285,10 @@ export class ApplicationInputTuiMainScreen extends withFrameClock(TuiMainScreen)
 		super(...args);
 		// TuiMainScreen registers no listener of its own, so the first one is ours.
 		gateFor(this, (gateListener) => super.addInputListener(gateListener));
+	}
+
+	protected renderScheduledFrame(): void {
+		this.doRender();
 	}
 
 	setApplicationInputPolicy(policy: ApplicationInputPolicy): () => void {

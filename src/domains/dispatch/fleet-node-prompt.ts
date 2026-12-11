@@ -36,7 +36,9 @@ function fleetNodeAnswerDirective(kind: ResultContract["kind"], contract?: Resul
  * unchanged.
  */
 export function fleetNodeTaskBrief(task: string): string {
-	const chain = task.search(/\s+Your step in this chain is `[^`]*`\. Do that step now\./u);
+	const chain = task.includes("Your step in this chain is `")
+		? task.search(/\s+Your step in this chain is `[^`]*`\. Do that step now\./u)
+		: -1;
 	const brief = chain > 0 ? task.slice(0, chain).trimEnd() : task;
 	const ballot = brief.indexOf(`\n\n${COUNCIL_VOTE_DIRECTIVE_OPENING}`);
 	return ballot > 0 ? brief.slice(0, ballot).trimEnd() : brief;
