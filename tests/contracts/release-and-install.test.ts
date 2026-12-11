@@ -34,7 +34,7 @@ import {
 } from "../../src/cli/uninstall.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { incompleteInstallationAcpAdvice } from "../../src/core/incomplete-installation.js";
-import { resolvePackageRoot } from "../../src/core/package-root.js";
+import { readPantermVersion, resolvePackageRoot } from "../../src/core/package-root.js";
 import { relaunchScript } from "../../src/core/relaunch-script.js";
 import { relaunchCurrentProcess, resolveRestartTarget, restartPreflight } from "../../src/core/restart-handoff.js";
 import { activatedNativeSwitch } from "../../src/core/running-build.js";
@@ -802,8 +802,10 @@ describe("panterm installer provisioning and resolution", () => {
 		chmodSync(strayGh, 0o755);
 		strictEqual(resolveProgramBinary("gh").source, "none");
 
+		const shipped = readPantermVersion();
+
 		// Operator PANCODE_PROGRAMS_DIR fallback when own data dir has no PanTerm.
-		const opBin = join(opToolsDir, "panterm", "0.5.32-1", binName);
+		const opBin = join(opToolsDir, "panterm", shipped, binName);
 		mkdirSync(dirname(opBin), { recursive: true });
 		writeFileSync(opBin, "#!/bin/sh\n");
 		chmodSync(opBin, 0o755);
@@ -811,24 +813,24 @@ describe("panterm installer provisioning and resolution", () => {
 		const fromOp = resolveProgramBinary("panterm");
 		strictEqual(fromOp.source, "vendored");
 		strictEqual(fromOp.binaryPath, opBin);
-		strictEqual(fromOp.version, "0.5.32-1");
+		strictEqual(fromOp.version, shipped);
 		strictEqual(findPanterm(), opBin);
 
-		// Own <data>/tools/panterm/<version> beats operator root and picks highest version, ignoring dot dirs.
-		const v1 = join(dataDir, "tools", "panterm", "0.5.32-1", binName);
-		const v10 = join(dataDir, "tools", "panterm", "0.5.32-10", binName);
+		// Own <data>/tools/panterm/<shipped> beats operator root; other versions and dot dirs are ignored.
+		const wrongVer = join(dataDir, "tools", "panterm", "0.5.32-1", binName);
+		const ownShipped = join(dataDir, "tools", "panterm", shipped, binName);
 		const dotStaging = join(dataDir, "tools", "panterm", ".0.5.99-1.incomplete-1", binName);
-		for (const file of [v1, v10, dotStaging]) {
+		for (const file of [wrongVer, ownShipped, dotStaging]) {
 			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(file, "#!/bin/sh\n");
 			chmodSync(file, 0o755);
 		}
 		const fromOwn = resolveProgramBinary("panterm");
 		strictEqual(fromOwn.source, "vendored");
-		strictEqual(fromOwn.binaryPath, v10);
-		strictEqual(fromOwn.version, "0.5.32-10");
+		strictEqual(fromOwn.binaryPath, ownShipped);
+		strictEqual(fromOwn.version, shipped);
 		delete process.env.PANCODE_PROGRAMS_DIR;
-		strictEqual(findPanterm(), v10);
+		strictEqual(findPanterm(), ownShipped);
 
 		// PATH wins over vendored while keeping vendoredPath populated.
 		const pathBin = join(pathDir, binName);
@@ -837,7 +839,7 @@ describe("panterm installer provisioning and resolution", () => {
 		const fromPath = resolveProgramBinary("panterm");
 		strictEqual(fromPath.source, "path");
 		strictEqual(fromPath.binaryPath, pathBin);
-		strictEqual(fromPath.vendoredPath, v10);
+		strictEqual(fromPath.vendoredPath, ownShipped);
 	});
 
 	if (process.platform === "linux" && process.arch === "x64") {

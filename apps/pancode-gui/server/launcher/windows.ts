@@ -12,6 +12,7 @@ import {
 	pantermConfigFiles,
 	pantermShell,
 	psSingleQuoted,
+	readPantermVersion,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
 	withStateFileLock,
@@ -789,12 +790,12 @@ export type WindowsEmbeddedLaunchSpec = {
 };
 
 /**
- * Stable Windows PowerShell 5.1 launcher script that `PanCode.lnk` and Jump List items invoke so a PanTerm version
- * bump, prune, or removal never breaks the Start Menu entry, pinned taskbar shortcuts, or right-click actions
- * (I-7 / I-6 e). Accepts optional `-NewWindow`, `-PickFolder`, and `-Directory <path>` parameters, resolves
- * `panterm.exe` dynamically at launch time in contract precedence, and falls back to `conhost.exe` running PanCode.
- * `-NewWindow` passes this process's directory as `--working-dir`, which makes a running PanTerm open a new window
- * instead of showing its existing ones (0009-tray.patch).
+ * Stable Windows PowerShell 5.1 launcher script that `PanCode.lnk` and Jump List items invoke so a PanTerm prune or
+ * removal never breaks the Start Menu entry, pinned taskbar shortcuts, or right-click actions (I-7 / I-6 e). Accepts
+ * optional `-NewWindow`, `-PickFolder`, and `-Directory <path>` parameters, resolves `panterm.exe` at launch time in
+ * contract precedence, and falls back to `conhost.exe` running PanCode. `-NewWindow` passes this process's directory
+ * as `--working-dir`, which makes a running PanTerm open a new window instead of showing its existing ones
+ * (0009-tray.patch).
  */
 export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): string {
 	const literal = (value: string) => {
@@ -810,22 +811,18 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		: [...spec.fallbackCommand];
 	const ptArgs = nativePantermArguments(spec.pantermDir);
 	const fallbackArgs = fallbackArgv.map(windowsArgument).join(" ");
-	const resolveLines =
-		spec.mode === "win32"
+	const resolveLines = [
+		"$pt=Find-InRoot $env:PANCODE_PROGRAMS_DIR",
+		...(spec.mode === "win32"
 			? [
-					"$pt=Find-InRoot $env:PANCODE_PROGRAMS_DIR",
 					"if(-not $pt -and $env:PANCODE_DATA_DIR){$pt=Find-InRoot (Join-Path $env:PANCODE_DATA_DIR 'tools')}",
 					...(spec.dataToolsDir ? [`if(-not $pt){$pt=Find-InRoot ${literal(spec.dataToolsDir)}}`] : []),
-					"if(-not $pt){$pt=Find-AtContract $env:LOCALAPPDATA}",
-					`if(-not $pt){$pt=Find-AtContract ${literal(spec.localAppData)}}`,
-					"if(-not $pt){$cmd=Get-Command 'panterm.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if($cmd -and (Test-Exe $cmd.Source)){$pt=$cmd.Source}}",
 				]
-			: [
-					"$pt=Find-InRoot $env:PANCODE_PROGRAMS_DIR",
-					"if(-not $pt){$pt=Find-AtContract $env:LOCALAPPDATA}",
-					`if(-not $pt){$pt=Find-AtContract ${literal(spec.localAppData)}}`,
-					"if(-not $pt){$cmd=Get-Command 'panterm.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if($cmd -and (Test-Exe $cmd.Source)){$pt=$cmd.Source}}",
-				];
+			: []),
+		"if(-not $pt){$pt=Find-AtContract $env:LOCALAPPDATA}",
+		`if(-not $pt){$pt=Find-AtContract ${literal(spec.localAppData)}}`,
+		"if(-not $pt){$cmd=Get-Command 'panterm.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if($cmd -and (Test-Exe $cmd.Source)){$pt=$cmd.Source}}",
+	];
 	const wslExeWin = win32.join(sysRoot, "System32", "wsl.exe");
 	const dirLines = spec.wslShell
 		? [
@@ -867,7 +864,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		"$ErrorActionPreference='Stop'",
 		"function Test-Exe([string]$p){ if(-not $p -or -not (Test-Path -LiteralPath $p -PathType Leaf)){return $false}; $it=Get-Item -LiteralPath $p -ErrorAction SilentlyContinue; return ($null -ne $it -and $it.Length -gt 0) }",
 		"function Quote-WinArg([string]$v){ if($v -eq ''){return '\"\"'}; if($v -match '^[\\w@%+=:,./~-]+$'){return $v}; $e=[regex]::Replace($v,'(\\\\*)\\\"','$1$1\\\"'); $e=[regex]::Replace($e,'(\\\\+)$','$1$1'); return '\"' + $e + '\"' }",
-		"function Find-InRoot([string]$r){ if(-not $r -or -not [IO.Path]::IsPathRooted($r)){return $null}; $pd=Join-Path $r 'panterm'; if(Test-Path -LiteralPath $pd -PathType Container){ $dirs=Get-ChildItem -LiteralPath $pd -Directory -ErrorAction SilentlyContinue | Where-Object {-not $_.Name.StartsWith('.')} | Sort-Object {[regex]::Replace($_.Name,'\\d+',[System.Text.RegularExpressions.MatchEvaluator]{param($m)$m.Value.PadLeft(10,'0')})} -Descending; foreach($d in $dirs){ $c=Join-Path $d.FullName 'panterm.exe'; if(Test-Exe $c){return $c} } }; foreach($c in @((Join-Path $pd 'panterm.exe'),(Join-Path $r 'panterm.exe'))){ if(Test-Exe $c){return $c} }; return $null }",
+		`function Find-InRoot([string]$r){ if(-not $r -or -not [IO.Path]::IsPathRooted($r)){return $null}; $c=Join-Path $r ${literal(`panterm\\${readPantermVersion()}\\panterm.exe`)}; if(Test-Exe $c){return $c}; return $null }`,
 		"function Find-AtContract([string]$l){ if(-not $l -or -not [IO.Path]::IsPathRooted($l)){return $null}; $c=Join-Path $l 'PanCode\\PanTerm\\panterm.exe'; if(Test-Exe $c){return $c}; return $null }",
 		"try {",
 		"Remove-Item Env:PANCODE_LAUNCHER_NOTICE -ErrorAction Ignore",

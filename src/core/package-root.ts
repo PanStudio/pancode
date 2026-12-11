@@ -4,11 +4,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+/** Injected by tsup (`define`) from `apps/panterm/upstream.lock`; source runs under tsx read the lock directly. */
+declare const __PANCODE_PANTERM_VERSION__: string | undefined;
+
 /** The name PanCode is published under on npm. The command, and the package directory inside a bundle, are `pancode`. */
 export const PACKAGE_NAME = "@panstudio/pancode";
 
 let cached: string | null = null;
 let cachedPancodeVersion: string | null = null;
+let cachedPantermVersion: string | null = null;
 
 export function resolvePackageRoot(metaUrl = import.meta.url): string {
 	if (cached) return cached;
@@ -31,20 +35,22 @@ export function resolvePackageRoot(metaUrl = import.meta.url): string {
 	}
 }
 
-interface PartialPackageJson {
-	version?: string;
-	dependencies?: Record<string, string>;
-}
-
-function readPackageJson(): PartialPackageJson {
-	const root = resolvePackageRoot();
-	const raw = readFileSync(join(root, "package.json"), "utf8");
-	return JSON.parse(raw) as PartialPackageJson;
-}
-
 export function readPancodeVersion(): string {
 	if (cachedPancodeVersion) return cachedPancodeVersion;
-	const pkg = readPackageJson();
+	const pkg = JSON.parse(readFileSync(join(resolvePackageRoot(), "package.json"), "utf8")) as { version?: string };
 	cachedPancodeVersion = pkg.version ?? "0.0.0";
 	return cachedPancodeVersion;
+}
+
+/** The PanTerm window version this build ships, from `apps/panterm/upstream.lock`. */
+export function readPantermVersion(): string {
+	if (typeof __PANCODE_PANTERM_VERSION__ === "string" && __PANCODE_PANTERM_VERSION__.length > 0) {
+		return __PANCODE_PANTERM_VERSION__;
+	}
+	if (cachedPantermVersion) return cachedPantermVersion;
+	const lock = readFileSync(fileURLToPath(new URL("../../apps/panterm/upstream.lock", import.meta.url)), "utf8");
+	const version = /^\[panterm\]\r?\n(?:(?!\[)[^\r\n]*\r?\n)*version\s*=\s*"([^"]+)"/mu.exec(lock)?.[1]?.trim();
+	if (!version) throw new Error("Missing [panterm].version in apps/panterm/upstream.lock");
+	cachedPantermVersion = version;
+	return version;
 }

@@ -32,6 +32,7 @@ import {
 	findPanterm,
 	findWindowsPanterm,
 	pantermShell,
+	readPantermVersion,
 	withStateFileLock,
 	writePantermConfig,
 } from "../server/pancode/http-shims.js";
@@ -580,8 +581,9 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 
 	// Explicit PANCODE_PROGRAMS_DIR ladder override ranks ahead of the %LOCALAPPDATA% contract.
 	const overrideRoot = join(root, "programs-override");
-	const overridePanterm = join(overrideRoot, "panterm", "0.5.32-1", "panterm.exe");
-	await mkdir(join(overrideRoot, "panterm", "0.5.32-1"), { recursive: true });
+	const overridePantermDir = join(overrideRoot, "panterm", readPantermVersion());
+	const overridePanterm = join(overridePantermDir, "panterm.exe");
+	await mkdir(overridePantermDir, { recursive: true });
 	await writeFile(overridePanterm, "pe-override");
 	assert.equal(
 		findPanterm({ platform: "win32", env: { ...env, PANCODE_PROGRAMS_DIR: overrideRoot }, localAppData: local }),

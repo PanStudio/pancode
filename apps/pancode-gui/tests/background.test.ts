@@ -54,7 +54,7 @@ import {
 } from "../server/launcher/windows.js";
 import { findLocalServer } from "../server/local-server.js";
 import { serverOptions } from "../server/options.js";
-import { ownerIdentity } from "../server/pancode/http-shims.js";
+import { ownerIdentity, readPantermVersion } from "../server/pancode/http-shims.js";
 import { autoOpenBrowser, type controlService, serviceCommand } from "../server/process-policy.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "./harness/scratch-home.js";
 
@@ -421,7 +421,7 @@ test("Linux background install selects stable embedded-terminal launcher (I-6 d)
 	);
 	const dataDir = process.env.PANCODE_DATA_DIR;
 	assert.ok(dataDir, "PANCODE_DATA_DIR must be set to an isolated scratch directory");
-	const vendoredPanterm = join(dataDir, "tools", "panterm", "0.5.32-1", "panterm");
+	const vendoredPanterm = join(dataDir, "tools", "panterm", readPantermVersion(), "panterm");
 	await mkdir(join(vendoredPanterm, ".."), { recursive: true });
 	t.after(() => rm(join(dataDir, "tools", "panterm"), { recursive: true, force: true }));
 	await writeFile(vendoredPanterm, '#!/bin/sh\nprintf \'panterm|%s\\n\' "$*" > "$LAUNCH_LOG"\n', { mode: 0o755 });

@@ -12,9 +12,10 @@
  * generated `themes/pancode-dark.toml` and `themes/pancode-light.toml` files built from `src/core/theme-token-hex.ts`.
  */
 
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { readUserOptionAsAlt } from "../../core/option-as-alt.js";
+import { readPantermVersion } from "../../core/package-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { LAUNCHER_WINDOW_ENV } from "../../core/terminal-host.js";
 import {
@@ -105,7 +106,7 @@ type PantermKeyOs = "linux" | "win32" | "darwin";
 
 /**
  * Window-owned key allowlist per OS (read by both config generation and the build-time TUI collision check in
- * `scripts/ci/check-hygiene.ts`). Every other default binding of PanTerm 0.5.32-7 is unbound via `ReceiveChar` so the
+ * `scripts/ci/check-hygiene.ts`). Every other default binding of PanTerm 0.5.32-8 is unbound via `ReceiveChar` so the
  * key reaches PanCode.
  */
 export const PANTERM_KEY_ALLOWLIST = {
@@ -157,23 +158,9 @@ export const PANTERM_KEY_ALLOWLIST = {
 		action: "ToggleFullscreen",
 		keys: { linux: ["f11"], win32: ["f11"], darwin: ["ctrl+super+f"] },
 	},
-	// macOS Tab menu items synthesize Cmd+D and Cmd+Shift+D via dispatch_hook; keep bound so menu clicks work.
-	splitRight: {
-		action: "SplitRight",
-		keys: { linux: [], win32: [], darwin: ["super+d"] },
-	},
-	splitDown: {
-		action: "SplitDown",
-		keys: { linux: [], win32: [], darwin: ["super+shift+d"] },
-	},
-	// macOS OS-owned AppKit menu exceptions (terminate:, hide:, hideOtherApplications: run in NSApplication before rioterm).
-	macosOsExceptions: {
-		action: null,
-		keys: { linux: [], win32: [], darwin: ["super+q", "super+h", "super+alt+h"] },
-	},
 } as const satisfies Record<
 	string,
-	{ readonly action: string | null; readonly keys: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>> }
+	{ readonly action: string; readonly keys: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>> }
 >;
 
 const COMMON_UNBOUND_DEFAULTS: ReadonlyArray<string> = [
@@ -194,6 +181,11 @@ const OS_UNBOUND_DEFAULTS: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>>
 	linux: ["shift+insert"],
 	win32: ["ctrl+backspace"],
 	darwin: [
+		"super+d",
+		"super+shift+d",
+		"super+q",
+		"super+h",
+		"super+alt+h",
 		"super+k",
 		"super+a",
 		"super+m",
@@ -225,7 +217,6 @@ function formatPantermBinding(keySpec: string, action: string): string {
 function renderPantermBindingsSection(os: PantermKeyOs): string[] {
 	const entries: string[] = [];
 	for (const { action, keys } of Object.values(PANTERM_KEY_ALLOWLIST)) {
-		if (action === null) continue;
 		for (const key of keys[os]) entries.push(formatPantermBinding(key, action));
 	}
 	for (const key of COMMON_UNBOUND_DEFAULTS) entries.push(formatPantermBinding(key, "ReceiveChar"));
@@ -247,24 +238,8 @@ function pantermTargetOs(shell: PantermShell, platform: NodeJS.Platform | undefi
 	return "linux";
 }
 
-/** The first PanTerm whose macOS build resolves `option-as-alt = "auto"` from the active keyboard layout (patch 0011). */
-const OPTION_AS_ALT_AUTO_SINCE = "0.5.32-4";
-
-/**
- * macOS writes the operator's `interface.optionAsAlt`, except that `auto` falls back to `both` unless the installed
- * PanTerm understands it. Every other host keeps `both`: it has no Option key, and WSL's PanTerm runs on Windows.
- */
-function pantermOptionAsAlt(targetOs: PantermKeyOs): string {
-	if (targetOs !== "darwin") return "both";
-	const value = readUserOptionAsAlt().value;
-	if (value !== "auto") return value;
-	const version = /([^/\\]+)[/\\]bundle\.noindex[/\\]/u.exec(
-		resolvePantermLocation({ platform: "darwin" })?.path ?? "",
-	)?.[1];
-	return version !== undefined && comparePantermVersionDesc(version, OPTION_AS_ALT_AUTO_SINCE) <= 0 ? "auto" : "both";
-}
-
-function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs, optionAsAlt: string): string {
+function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs): string {
+	const optionAsAlt = targetOs === "darwin" ? readUserOptionAsAlt().value : "both";
 	const shellSection = stringifyTomlDocument({ shell: { program: shell.program, args: shell.args } }).trimEnd();
 	return [
 		"# Managed by PanCode (src/lib/panterm/config.ts); omitted keys such as target-fps inherit PanTerm defaults.",
@@ -351,7 +326,7 @@ function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs, op
 export function pantermConfigFiles(shell: PantermShell, options: PantermConfigOptions = {}): Record<string, string> {
 	const targetOs = pantermTargetOs(shell, options.platform);
 	return {
-		"config.toml": renderPantermConfigToml(shell, targetOs, pantermOptionAsAlt(targetOs)),
+		"config.toml": renderPantermConfigToml(shell, targetOs),
 		[join("themes", `${THEME_NAMES.dark}.toml`)]: stringifyTomlDocument({ colors: themeColors("dark") }),
 		[join("themes", `${THEME_NAMES.light}.toml`)]: stringifyTomlDocument({ colors: themeColors("light") }),
 	};
@@ -393,84 +368,30 @@ function isExecutableCandidate(filePath: string, platform: NodeJS.Platform): boo
 	return platform === "win32" ? info.size > 0 : (info.mode & 0o111) !== 0;
 }
 
-const PANTERM_VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-(\d+))?$/u;
-const DARWIN_BUNDLE_REL = join("bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm");
-
-function comparePantermVersionDesc(left: string, right: string): number {
-	const a = PANTERM_VERSION_RE.exec(left);
-	const b = PANTERM_VERSION_RE.exec(right);
-	if (a && b) {
-		const aParts = [Number(a[1]), Number(a[2]), Number(a[3]), a[4] ? Number(a[4]) : 0];
-		const bParts = [Number(b[1]), Number(b[2]), Number(b[3]), b[4] ? Number(b[4]) : 0];
-		for (let i = 0; i < 4; i++) {
-			const diff = (bParts[i] ?? 0) - (aParts[i] ?? 0);
-			if (diff !== 0) return diff;
-		}
-		return 0;
-	}
-	return right.localeCompare(left, undefined, { numeric: true });
-}
-
-function hasInstallReceipt(versionDir: string): boolean {
-	try {
-		const info = lstatSync(join(versionDir, "pancode-install.json"));
-		return info.isFile() && !info.isSymbolicLink();
-	} catch {
-		/* Missing or unreadable receipt means the directory is incomplete. */
-		return false;
-	}
-}
-
 function findInProgramsDir(rootDir: string | undefined, platform: NodeJS.Platform): string | null {
 	const root = rootDir?.trim();
 	if (!root || (!isAbsolute(root) && !/^[A-Za-z]:[\\/]/u.test(root))) return null;
-	const pantermDir = join(root, "panterm");
+	const versionDir = join(root, "panterm", readPantermVersion());
 	if (platform === "darwin") {
 		if (!isAbsolute(root)) return null;
 		try {
-			const versions = readdirSync(pantermDir)
-				.filter((entry) => PANTERM_VERSION_RE.test(entry))
-				.sort(comparePantermVersionDesc);
-			for (const version of versions) {
-				const versionDir = join(pantermDir, version);
-				try {
-					const dirInfo = lstatSync(versionDir);
-					if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) continue;
-				} catch {
-					continue;
-				}
-				if (!hasInstallReceipt(versionDir)) continue;
-				const candidate = join(versionDir, DARWIN_BUNDLE_REL);
-				if (isExecutableCandidate(candidate, "darwin")) return candidate;
-			}
+			const dirInfo = lstatSync(versionDir);
+			if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) return null;
+			const receiptInfo = lstatSync(join(versionDir, "pancode-install.json"));
+			if (!receiptInfo.isFile() || receiptInfo.isSymbolicLink()) return null;
 		} catch {
-			/* No versioned macOS bundle directory under this root. */
+			return null;
 		}
-		return null;
+		const candidate = join(versionDir, "bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm");
+		return isExecutableCandidate(candidate, "darwin") ? candidate : null;
 	}
-	const binary = platform === "win32" ? "panterm.exe" : "panterm";
-	try {
-		const versions = readdirSync(pantermDir)
-			.filter((entry) => entry.length > 0 && !entry.startsWith("."))
-			.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-		for (const version of versions) {
-			const candidate = join(pantermDir, version, binary);
-			if (isExecutableCandidate(candidate, platform)) return candidate;
-		}
-	} catch {
-		// No versioned panterm directory under the override root; fall through to direct candidates.
-	}
-	for (const candidate of [join(pantermDir, binary), join(root, binary)]) {
-		if (isExecutableCandidate(candidate, platform)) return candidate;
-	}
-	return null;
+	const candidate = join(versionDir, platform === "win32" ? "panterm.exe" : "panterm");
+	return isExecutableCandidate(candidate, platform) ? candidate : null;
 }
-
-type PantermLocationSource = "programs-dir" | "vendored" | "contract" | "path";
 
 interface PantermLocation {
 	path: string;
-	source: PantermLocationSource;
+	source: "programs-dir" | "vendored" | "contract" | "path";
 }
 
 function parseWindowsDrivePath(value: string): { drive: string; rest: string } | null {
@@ -536,8 +457,7 @@ export function resolvePantermLocation(options?: {
 			const contract = join(local, "PanCode", "PanTerm", "panterm.exe");
 			if (isExecutableCandidate(contract, "win32")) return { path: contract, source: "contract" };
 		}
-		if (ladder?.binaryPath)
-			return { path: ladder.binaryPath, source: ladder.source === "vendored" ? "vendored" : "path" };
+		if (ladder?.binaryPath) return { path: ladder.binaryPath, source: "path" };
 		const onPath = findExecutableOnPath("panterm", { platform: "win32", env });
 		return onPath === null ? null : { path: onPath, source: "path" };
 	}
