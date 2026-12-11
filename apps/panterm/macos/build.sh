@@ -133,12 +133,12 @@ for candidate in \
 	"/opt/homebrew/bin/python3" \
 	"/usr/local/bin/python3"; do
 	[[ -n "$candidate" && -x "$candidate" ]] || continue
-	if "$candidate" -BS -c 'import bz2, lzma, plistlib, sys, tomllib; assert sys.version_info >= (3, 11)' >/dev/null 2>&1; then
+	if "$candidate" -BS -c 'import bz2, decimal, lzma, plistlib, sys, tomllib; assert sys.version_info >= (3, 11)' >/dev/null 2>&1; then
 		PYTHON="$candidate"
 		break
 	fi
 done
-[[ -n "$PYTHON" ]] || die "Python 3.11+ with stdlib tomllib/lzma/bz2/plistlib not found (set PANTERM_PYTHON or install Python 3.11+)"
+[[ -n "$PYTHON" ]] || die "Python 3.11+ with stdlib tomllib/lzma/bz2/plistlib/decimal not found (set PANTERM_PYTHON or install Python 3.11+)"
 log "using Python: $PYTHON ($("$PYTHON" --version 2>&1))"
 
 # Canonicalize paths BEFORE mkdir so rejected paths never create directories.

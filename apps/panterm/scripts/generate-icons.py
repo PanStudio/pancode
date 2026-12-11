@@ -22,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import decimal
 import hashlib
 import math
 import struct
@@ -297,6 +298,42 @@ def verify_png_matches(actual_bytes: bytes, expected_rgba: bytes | bytearray) ->
     return None
 
 
+_SIN_CACHE: dict[float, float] = {}
+
+
+def _sin_exact(x: float) -> float:
+    """Compute sin(x) deterministically to IEEE-754 double precision without host libm.
+
+    Host C libm sin() can differ by 1 ULP across OS and architecture (for example
+    Linux glibc x86_64 vs macOS libSystem arm64), which flips half-integer
+    rounding boundaries when Lanczos-3 downsamples crisp icon edges. Evaluating
+    the Taylor series with stdlib decimal (bundled libmpdec, identical across
+    platforms) at 50 digits produces the exact nearest-even IEEE-754 double on
+    every host for all kernel arguments in [0, 3*pi).
+    """
+    cached = _SIN_CACHE.get(x)
+    if cached is not None:
+        return cached
+    with decimal.localcontext() as ctx:
+        ctx.prec = 50
+        ctx.rounding = decimal.ROUND_HALF_EVEN
+        xd = decimal.Decimal.from_float(x)
+        term = xd
+        total = xd
+        x2 = xd * xd
+        k = 1
+        while True:
+            term = -term * x2 / decimal.Decimal((2 * k) * (2 * k + 1))
+            new_total = total + term
+            if new_total == total:
+                break
+            total = new_total
+            k += 1
+        result = float(total)
+    _SIN_CACHE[x] = result
+    return result
+
+
 def _lanczos3_weights(src_len: int, dst_len: int) -> list[tuple[int, list[float]]]:
     """Precompute normalized Lanczos-3 1D resampling kernels (start_idx, weights) per output coordinate."""
     scale = src_len / dst_len
@@ -304,7 +341,7 @@ def _lanczos3_weights(src_len: int, dst_len: int) -> list[tuple[int, list[float]
     radius = 3.0 * filter_scale
     inv_scale = 1.0 / filter_scale
     pi = math.pi
-    sin = math.sin
+    sin = _sin_exact
 
     kernels: list[tuple[int, list[float]]] = []
     for out_i in range(dst_len):
