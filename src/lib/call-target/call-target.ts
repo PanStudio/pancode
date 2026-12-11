@@ -216,6 +216,7 @@ const CALL_ACTION_VOCABULARY: Readonly<Record<string, { verb: string; field: str
 	terminal: { verb: "terminal", field: "action" },
 	dispatch: { verb: "dispatching", field: "agent" },
 	limitation: { verb: "recording", field: "scope" },
+	finish: { verb: "declaring", field: "state" },
 	// ACP tool kinds. A peer names its own argument fields, so these rely on
 	// the shared allowlist below rather than on a field this side can predict.
 	execute: { verb: "running", field: "command" },
@@ -296,6 +297,7 @@ const CALL_TARGET_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
 	pancode_hub: ["query", "kind", "ref", "limit", "offset"],
 	data: ["op", "path", "format", "offset", "limit", "columns", "pointer", "sample_rows", "max_rows"],
 	ask_user: ["action", "mode", "max_rounds", "exposure"],
+	finish: ["state", "summary", "remaining", "unverified"],
 	artifact: ["kind", "path", "title"],
 	gateway: ["op", "capability", "query"],
 	// ACP tool kinds use only fields whose meaning the protocol defines.
@@ -474,6 +476,18 @@ function dispatchTaskNames(value: ReadonlyArray<unknown>): string[] {
 	return names;
 }
 
+/** Limitation summaries from a `finish` declaration, scrubbed and bounded like other allowed fields. */
+function finishLimitationLabels(value: ReadonlyArray<unknown>): string[] {
+	const labels: string[] = [];
+	for (const item of value) {
+		const what = typeof item === "object" && item !== null ? (item as { what?: unknown }).what : undefined;
+		if (typeof what !== "string") continue;
+		const rendered = renderAllowedTargetValue(what);
+		if (rendered !== null) labels.push(rendered);
+	}
+	return labels;
+}
+
 /** Longest string argument of an uncurated tool that the card shows whole. */
 const UNLISTED_STRING_MAX_CHARS = 96;
 
@@ -639,6 +653,14 @@ export function describeCallTarget(
 			continue;
 		}
 		const value = args[field];
+		if (
+			tool === ToolNames.Finish &&
+			(field === "remaining" || field === "unverified") &&
+			Array.isArray(value) &&
+			value.length === 0
+		) {
+			continue;
+		}
 		if (tool === ToolNames.Verify && field === "args" && isStringList(value)) {
 			const argv = renderCommandLine(value);
 			// The resolved command already ends with the arguments it passes on.
@@ -664,6 +686,18 @@ export function describeCallTarget(
 		// An edit's replacements are the call itself, and the mutation row counts them too; `<array 1 item>` said neither.
 		if (tool === "edit" && field === "edits" && Array.isArray(value)) {
 			parts.push(countLabel(value.length, "replacement", "replacements"));
+			continue;
+		}
+		if (tool === ToolNames.Finish && field === "limitations" && Array.isArray(value)) {
+			if (value.length === 0) continue;
+			const labels = finishLimitationLabels(value);
+			if (labels.length > 0) {
+				const shown = labels.slice(0, TARGET_LIST_ITEMS_SHOWN).join(", ");
+				const more = value.length - TARGET_LIST_ITEMS_SHOWN;
+				parts.push(`limitations=${shown}${more > 0 ? ` (+${more} more)` : ""}`);
+			} else {
+				parts.push(countLabel(value.length, "limitation", "limitations"));
+			}
 			continue;
 		}
 		if (tool === ToolNames.Gateway && field === "args") {

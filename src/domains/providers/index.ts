@@ -69,7 +69,7 @@ export { endpointThroughput, recordEndpointThroughput } from "./endpoint-through
 export {
 	acceptsImageInput,
 	supportsVisionSidecarRuntime,
-	VISION_SIDECAR_RUNTIME_ID,
+	VISION_SIDECAR_RUNTIME_IDS,
 	visionSidecarRuntimeRefusal,
 } from "./image-input.js";
 export {
