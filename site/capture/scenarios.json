@@ -1513,21 +1513,7 @@
 					"timeout": 30
 				},
 				{
-					"until": "bookshelf-api \u00b7 idle",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 360
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"type": "Read test/books.test.ts and add a unit test checking that page 4 returns 404 when there are 25 books, then run npm test."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Esc cancels",
+					"gone": "bookshelf-api \u00b7 idle",
 					"timeout": 30
 				},
 				{
@@ -1539,13 +1525,39 @@
 					"pause": 0.8
 				},
 				{
-					"type": "Read logs/verification-cases.ndjson in full and confirm our fixed pagination handles every case listed there, then write a concise changelog entry and test summary."
+					"type": "Read test/books.test.ts and logs/verification-cases.ndjson, add a unit test in test/books.test.ts checking that page 4 returns 404 when there are 25 books, and run npm test."
 				},
 				{
 					"keys": ["Enter"]
 				},
 				{
 					"wait": "Esc cancels",
+					"timeout": 30
+				},
+				{
+					"gone": "bookshelf-api \u00b7 idle",
+					"timeout": 30
+				},
+				{
+					"until": "bookshelf-api \u00b7 idle",
+					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"timeout": 360
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"type": "Read src/server.ts and src/books.ts, then write a complete route-by-route reference covering every endpoint, query parameter check, validation rule, JSON shape, and HTTP status code."
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "Esc cancels",
+					"timeout": 30
+				},
+				{
+					"gone": "bookshelf-api \u00b7 idle",
 					"timeout": 30
 				},
 				{
