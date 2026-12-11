@@ -121,18 +121,6 @@ export function hubEntryPublisher(entry: Pick<HubEntry, "publisher" | "sourceUrl
 	return owner && HUB_PUBLISHER_PATTERN.test(owner) ? owner : "local";
 }
 
-function hubEntryIndexKind(entry: Pick<HubEntry, "origin" | "index">): "bundled" | "remote" | "operator" {
-	if (entry.origin === "index") return "operator";
-	if (entry.index) {
-		try {
-			if (canonicalizeExistingPath(entry.index) === canonicalizeExistingPath(bundledHubIndexPath())) return "bundled";
-		} catch {
-			// Bundled index path unavailable; fall through to verified remote index.
-		}
-	}
-	return "remote";
-}
-
 /** True only when a catalog row's identity, recorded catalog index and source, publisher, and digest all match the installed copy. */
 export function catalogMatchesCopy(
 	entry: HubEntry | undefined,
@@ -144,9 +132,8 @@ export function catalogMatchesCopy(
 	if (!copy.publisher || copy.publisher !== hubEntryPublisher(entry)) return false;
 	const origin = copy.record.origin;
 	if (typeof origin !== "object" || origin.kind !== "catalog" || origin.index === undefined) return false;
-	const expected = hubEntryIndexKind(entry);
 	const matchesIndex =
-		expected === "operator" ? origin.index === "operator" : origin.index === "bundled" || origin.index === "remote";
+		entry.origin === "index" ? origin.index === "operator" : origin.index === "bundled" || origin.index === "remote";
 	if (!matchesIndex) return false;
 	if (entry.source) return origin.source === entry.sourceUrl && origin.commit === entry.source.commit;
 	return origin.source === hubEntryRef(entry) || origin.source === entry.sourceUrl;
@@ -192,7 +179,6 @@ export function searchHubCatalog(options: {
 	];
 	const query = options.query ?? "";
 	const entries = discovery.entries.flatMap((entry) => {
-		if (entry.origin === "installed") return [];
 		if (options.kind && entry.kind !== options.kind) return [];
 		if (options.domain && entry.category !== options.domain) return [];
 		if (options.lineage && entry.lineage?.kind !== options.lineage) return [];
@@ -281,7 +267,7 @@ export function discoverHub(
 	const entries = [...byRef.values()];
 	for (const entry of entries) {
 		try {
-			resolveHubRequirements(entry, [...byRef.values()]);
+			resolveHubRequirements(entry, entries);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			refusals[hubEntryRef(entry)] = message;
@@ -597,22 +583,20 @@ interface HubInstallResult {
 export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult {
 	const revocation = revokedHubDigests().get(plan.sha256);
 	if (revocation) throw new Error(packRevokedMessage(plan.entry.name, revocation));
-	const hasRecord = (() => {
+	if (!plan.force && existsSync(plan.path)) {
+		let hasRecord = true;
 		try {
-			return (
+			hasRecord =
 				readHubInstallRecord(
 					plan.entry.name,
 					{ ...(plan.cwd ? { cwd: plan.cwd } : {}), scope: plan.scope ?? "user" },
 					plan.entry.kind,
-				) !== undefined
-			);
+				) !== undefined;
 		} catch {
 			// Corrupt install state must still refuse unforced replacement; let the locked writer report it.
-			return true;
 		}
-	})();
-	if (existsSync(plan.path) && hasRecord && !plan.force)
-		throw new Error(`The hub destination already exists: ${plan.path}`);
+		if (hasRecord) throw new Error(`The hub destination already exists: ${plan.path}`);
+	}
 	if (!plan.sourceRoot) throw new Error("plugin install plan has no staged source");
 	if (plan.expectedInstalledDigest && pluginContentDigest(plan.path) !== plan.expectedInstalledDigest)
 		throw new Error(`plugin_destination_changed: ${plan.entry.name}`);
@@ -678,32 +662,40 @@ function hubPlanOrigin(
 ):
 	| { kind: "local" | "github"; source: string; commit?: string }
 	| { kind: "catalog"; source: string; commit?: string; index: "bundled" | "remote" | "operator" } {
+	const commit = plan.commit ? { commit: plan.commit } : {};
 	if (plan.entry.origin === "catalog" || plan.entry.origin === "index") {
+		let index: "bundled" | "remote" | "operator" = plan.entry.origin === "index" ? "operator" : "remote";
+		if (index === "remote" && plan.entry.index) {
+			try {
+				if (canonicalizeExistingPath(plan.entry.index) === canonicalizeExistingPath(bundledHubIndexPath()))
+					index = "bundled";
+			} catch {
+				// Bundled index path unavailable; fall through to verified remote index.
+			}
+		}
 		return {
 			kind: "catalog",
 			source: /^[a-z][a-z0-9+.-]*:\/\//iu.test(plan.entry.sourceUrl) ? plan.entry.sourceUrl : hubEntryRef(plan.entry),
-			index: hubEntryIndexKind(plan.entry),
-			...(plan.commit ? { commit: plan.commit } : {}),
+			index,
+			...commit,
 		};
 	}
 	return {
 		kind: parsePluginGithubSource(plan.entry.sourceUrl) ? "github" : "local",
 		source: plan.entry.sourceUrl,
-		...(plan.commit ? { commit: plan.commit } : {}),
+		...commit,
 	};
 }
 
 export function installHubPlan(plan: HubInstallPlan): HubInstallResult {
-	let recovery: HubInstallResult["recovery"];
 	try {
 		const result = commitHubInstallPlan(plan);
 		if (!result.plugin || result.diagnostics.some((item) => item.type === "error"))
 			throw new Error(
 				`${result.diagnostics.map((item) => item.message).join("; ") || "plugin install failed"}${result.recovery ? `; recovery: ${JSON.stringify(result.recovery)}` : ""}`,
 			);
-		recovery = result.recovery;
 		return {
-			...(recovery ? { recovery } : {}),
+			...(result.recovery ? { recovery: result.recovery } : {}),
 			...(result.contentDigest !== undefined ? { contentDigest: result.contentDigest } : {}),
 		};
 	} finally {
@@ -798,16 +790,16 @@ export function observeHubDrift(target: {
 	record?: Pick<PluginInstallRecord, "contentDigest" | "source">;
 }): { status: "clean" | "changed" | "missing" | "unpinned"; expected?: string; observed?: string; sourceUrl?: string } {
 	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(target.id)) throw new Error(`invalid hub entry name: ${target.id}`);
-	const pin = target.record ? { sha256: target.record.contentDigest, sourceUrl: target.record.source } : undefined;
+	const { record } = target;
 	if (!existsSync(target.root))
-		return { status: "missing", ...(pin ? { expected: pin.sha256, sourceUrl: pin.sourceUrl } : {}) };
-	if (!pin) return { status: "unpinned" };
+		return { status: "missing", ...(record ? { expected: record.contentDigest, sourceUrl: record.source } : {}) };
+	if (!record) return { status: "unpinned" };
 	const observed = pluginContentDigest(target.root);
 	return {
-		status: observed === pin.sha256 ? "clean" : "changed",
-		expected: pin.sha256,
+		status: observed === record.contentDigest ? "clean" : "changed",
+		expected: record.contentDigest,
 		observed,
-		sourceUrl: pin.sourceUrl,
+		sourceUrl: record.source,
 	};
 }
 

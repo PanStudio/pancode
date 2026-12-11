@@ -8,7 +8,7 @@ import { discoveryScore, discoveryTermsMatch } from "../../core/harness-discover
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
-import { isSameOrDescendant } from "../../core/path-containment.js";
+import { isSameOrDescendant, relativeWithin } from "../../core/path-containment.js";
 import { hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { listPlaybooks, playbookPromptVariables } from "../agents/playbook.js";
@@ -283,10 +283,8 @@ interface KeyAnchors {
 
 function relativeTo(anchor: string | undefined, filePath: string): string | undefined {
 	if (!anchor) return undefined;
-	const canonAnchor = canonicalizeExistingPath(anchor);
-	const canonFile = canonicalizeExistingPath(filePath);
-	const relative = path.relative(canonAnchor, canonFile);
-	return isSameOrDescendant(canonFile, canonAnchor) ? relative.split(path.sep).join("/") : undefined;
+	const relative = relativeWithin(canonicalizeExistingPath(filePath), canonicalizeExistingPath(anchor));
+	return relative !== null ? relative.split(path.sep).join("/") : undefined;
 }
 
 function keyPath(anchors: KeyAnchors, sourceId: string, filePath: string, owner: HubCopy | undefined): string {
@@ -303,18 +301,16 @@ function keyPath(anchors: KeyAnchors, sourceId: string, filePath: string, owner:
 // Origin classification
 // ---------------------------------------------------------------------------
 
-function bundledHubDir(): string | undefined {
-	try {
-		return path.join(resolvePackageRoot(), "hub");
-	} catch {
-		return undefined;
-	}
-}
-
 function underBundledHub(candidate: string): boolean {
-	const dir = bundledHubDir();
-	if (!dir || !path.isAbsolute(candidate)) return false;
-	return isSameOrDescendant(canonicalizeExistingPath(candidate), canonicalizeExistingPath(dir));
+	if (!path.isAbsolute(candidate)) return false;
+	try {
+		return isSameOrDescendant(
+			canonicalizeExistingPath(candidate),
+			canonicalizeExistingPath(path.join(resolvePackageRoot(), "hub")),
+		);
+	} catch {
+		return false;
+	}
 }
 
 function bundledIndex(): string | undefined {
@@ -340,7 +336,7 @@ function formatForHost(host: string | undefined): ForeignPackFormat | undefined 
 
 type HubOriginEvidence =
 	| { kind: "catalog-row"; entry: HubPackEntry }
-	| { kind: "install-record"; record: PluginInstallRecord | undefined; rootPath: string }
+	| { kind: "install-record"; record: PluginInstallRecord | undefined }
 	| { kind: "resource-root"; sourceId: string; path: string };
 
 const REMOTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//iu;
@@ -377,18 +373,11 @@ export function classifyHubOrigin(evidence: HubOriginEvidence): {
 			case "catalog": {
 				const catalog = origin.index === "bundled" ? (bundledIndex() ?? "bundled") : origin.index;
 				if (REMOTE_URL_RE.test(origin.source) || parsePluginGithubSource(origin.source))
-					return {
-						origin: { kind: "remote", url: origin.source, ...(catalog ? { catalog } : {}) },
-						format: "portable",
-					};
-				if (origin.index === "bundled" || origin.index === "remote")
-					return { origin: { kind: "bundled", catalog: catalog as string }, format: "portable" };
+					return { origin: { kind: "remote", url: origin.source, ...(catalog ? { catalog } : {}) }, format: "portable" };
 				if (origin.index === "operator")
 					return { origin: { kind: "local", path: origin.source, catalog: "operator" }, format: "portable" };
-				return {
-					origin: { kind: "unknown", detail: `unconfirmed catalog origin: ${origin.source}` },
-					format: "portable",
-				};
+				if (catalog) return { origin: { kind: "bundled", catalog }, format: "portable" };
+				return { origin: { kind: "unknown", detail: `unconfirmed catalog origin: ${origin.source}` }, format: "portable" };
 			}
 			case "github":
 				return { origin: { kind: "remote", url: origin.source }, format: "portable" };
@@ -459,7 +448,7 @@ export function projectHubCopyBase(
 		.map((item) => clip(item.message, HUB_INVENTORY_LIMITS.message)),
 ): HubCopy {
 	const kind = plugin.kind ?? "plugin";
-	const classified = classifyHubOrigin({ kind: "install-record", record, rootPath: plugin.rootPath });
+	const classified = classifyHubOrigin({ kind: "install-record", record });
 	return {
 		ref: `${kind}:${plugin.id}`,
 		kind,

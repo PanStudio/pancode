@@ -105,15 +105,8 @@ function validatePackServers(
 			kind: "mcp",
 		});
 	}
-	for (const server of loaded.servers) {
-		resources.push({
-			kind: "mcp",
-			name: server.id,
-			path: "mcp.json",
-			valid: true,
-			diagnostics: [],
-		});
-	}
+	for (const server of loaded.servers)
+		resources.push({ kind: "mcp", name: server.id, path: "mcp.json", valid: true, diagnostics: [] });
 }
 
 type DeclaredPackResources = NonNullable<PluginManifest["pancode"]["resources"]>;
@@ -716,12 +709,11 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 	validateDeclaredComponents(resolved, declaredResources, declaredComponents, contentDiagnostics, resources);
 
 	const contentValid = !contentDiagnostics.some((d) => d.severity === "error");
-	const valid = true && contentValid;
 
 	return {
 		...candidate,
 		manifestValid: true,
-		valid,
+		valid: contentValid,
 		validation: {
 			contentValid,
 			resources,

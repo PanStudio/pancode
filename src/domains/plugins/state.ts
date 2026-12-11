@@ -128,7 +128,6 @@ function readState(scope: PluginScope, cwd: string) {
 }
 
 const FOREIGN_FORMATS: ReadonlySet<string> = new Set(FOREIGN_PACKAGE_FORMATS);
-const CATALOG_INDEXES: ReadonlySet<string> = new Set(["bundled", "remote", "operator"]);
 /** Persisted provenance is validated on every read so a hand-edited record cannot invent an origin. */
 function validOrigin(origin: unknown): boolean {
 	if (!isRecord(origin) || typeof origin.source !== "string") return false;
@@ -136,7 +135,8 @@ function validOrigin(origin: unknown): boolean {
 		return false;
 	if (
 		origin.index !== undefined &&
-		(origin.kind !== "catalog" || typeof origin.index !== "string" || !CATALOG_INDEXES.has(origin.index))
+		(origin.kind !== "catalog" ||
+			(origin.index !== "bundled" && origin.index !== "remote" && origin.index !== "operator"))
 	)
 		return false;
 	const optional =

@@ -100,13 +100,10 @@ function readOrigin(value: unknown): ExtensionOrigin | undefined {
 	if (value.commit !== undefined && (typeof value.commit !== "string" || !/^[a-f0-9]{40}$/u.test(value.commit)))
 		return undefined;
 	const commit = typeof value.commit === "string" ? { commit: value.commit } : {};
-	if (value.kind === "catalog") {
-		if (value.index !== undefined && value.index !== "bundled" && value.index !== "remote" && value.index !== "operator")
-			return undefined;
-		return { kind: "catalog", source, ...commit, ...(value.index ? { index: value.index } : {}) };
-	}
-	if (value.index !== undefined) return undefined;
-	return { kind: value.kind, source, ...commit };
+	if (value.kind !== "catalog") return value.index === undefined ? { kind: value.kind, source, ...commit } : undefined;
+	if (value.index !== undefined && value.index !== "bundled" && value.index !== "remote" && value.index !== "operator")
+		return undefined;
+	return { kind: "catalog", source, ...commit, ...(value.index ? { index: value.index } : {}) };
 }
 
 function readModelAssignment(value: unknown): ExtensionModelAssignment | undefined {

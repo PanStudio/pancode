@@ -83,10 +83,6 @@ type HubRefreshResult =
 			httpStatus?: number;
 	  };
 
-function stateDirOf(options: { stateDir?: string }): string {
-	return options.stateDir ?? pancodeStateDir();
-}
-
 function hubTrustStatePath(stateDir?: string): string {
 	return path.join(stateDir ?? pancodeStateDir(), "hub-trust.json");
 }
@@ -243,26 +239,25 @@ function refuse(
 	extra: { httpStatus?: number; diagnostics?: ReadonlyArray<string> } = {},
 ): HubRefreshResult {
 	const file = refusalPath(stateDir);
-	const hasDiagnostics = extra.diagnostics !== undefined && extra.diagnostics.length > 0;
-	const savedMessage = hasDiagnostics ? `${message}; full list in ${file}` : message;
+	const diagnostics = extra.diagnostics?.length ? extra.diagnostics : undefined;
+	let reported = diagnostics ? `${message}; full list in ${file}` : message;
 	const record: HubTrustRefusalRecord = {
 		at: now.toISOString(),
 		url,
 		reason,
-		message: savedMessage,
-		...(hasDiagnostics ? { diagnostics: extra.diagnostics } : {}),
+		message: reported,
+		...(diagnostics ? { diagnostics } : {}),
 	};
-	let saved = false;
 	try {
 		safeResourceWrite(file, `${JSON.stringify(record, null, 2)}\n`);
-		saved = true;
 	} catch {
 		// Status loses the note; the kept index is untouched either way.
+		if (diagnostics) reported = `${message}; full list could not be saved`;
 	}
 	return {
 		ok: false,
 		reason,
-		message: hasDiagnostics ? (saved ? savedMessage : `${message}; full list could not be saved`) : message,
+		message: reported,
 		kept: readHubTrustState(stateDir),
 		...(url.length > 0 ? { url } : {}),
 		...(extra.httpStatus !== undefined ? { httpStatus: extra.httpStatus } : {}),
@@ -271,7 +266,7 @@ function refuse(
 
 /** Fetch, verify and keep the remote index. Never touches the kept copy unless every check passes. */
 export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise<HubRefreshResult> {
-	const stateDir = stateDirOf(options);
+	const stateDir = options.stateDir ?? pancodeStateDir();
 	const now = (options.now ?? (() => new Date()))();
 	const base = options.url ?? configuredHubIndexUrl();
 	if (base === "")
@@ -376,11 +371,10 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 				const count = validated.diagnostics.length;
 				const first = validated.diagnostics[0] ?? "catalog validation failed";
 				const clipped = first.length <= 180 ? first : `${first.slice(0, 177)}...`;
-				const summary =
-					count <= 1
-						? `index.yaml failed catalog validation: 1 problem; ${clipped}`
-						: `index.yaml failed catalog validation: ${count} problems; first: ${clipped}`;
-				return refuse(stateDir, url.href, "malformed", summary, now, { diagnostics: validated.diagnostics });
+				const detail = count <= 1 ? `1 problem; ${clipped}` : `${count} problems; first: ${clipped}`;
+				return refuse(stateDir, url.href, "malformed", `index.yaml failed catalog validation: ${detail}`, now, {
+					diagnostics: validated.diagnostics,
+				});
 			}
 			revoked = validated.revoked;
 		} catch (err) {
@@ -473,7 +467,7 @@ function readVerifiedIndexBytes(stateDir: string, expectedSha256: string): Buffe
 /** Whether `hub install`, `update` or `list` should refresh first. A refusal also counts as a recent attempt. */
 function hubIndexNeedsRefresh(options: { now?: () => Date; stateDir?: string } = {}): boolean {
 	const now = (options.now ?? (() => new Date()))().getTime();
-	const stateDir = stateDirOf(options);
+	const stateDir = options.stateDir ?? pancodeStateDir();
 	const last = Math.max(
 		Date.parse(readHubTrustState(stateDir)?.verifiedAt ?? "") || 0,
 		Date.parse(readHubTrustRefusal(stateDir)?.at ?? "") || 0,
@@ -515,7 +509,7 @@ export function remoteIndexRows(
 	options: { now?: () => Date; stateDir?: string; packsRoot: string; url?: string },
 ): { rows: HubPackEntry[]; status: RemoteIndexStatus; state?: HubTrustState } {
 	if ((options.url ?? configuredHubIndexUrl()) === "") return { rows: [], status: "off" };
-	const stateDir = stateDirOf(options);
+	const stateDir = options.stateDir ?? pancodeStateDir();
 	const state = readHubTrustState(stateDir);
 	if (!state) return { rows: [], status: "none" };
 	const now = (options.now ?? (() => new Date()))().getTime();

@@ -80,7 +80,6 @@ import {
 	type HubComponentKind,
 	type HubEntryKind,
 	type HubProvidedResource,
-	type HubTier,
 	isHubComponentKind,
 	isHubKind,
 } from "../domains/plugins/hub-types.js";
@@ -122,14 +121,14 @@ Trust & sync: refresh verifies signed remote indexes (auto-refreshed after 6h
   integrations.hub.sync and hub remote confirm <url>.
 `;
 /** Publisher, tier and licence; a licence outside the verified allowlist is labelled so it reads as a fact to check. */
-function trustLabel(facts: { publisher?: string; tier?: HubTier; license?: string }): string {
+function trustLabel(facts: Pick<HubEntry, "publisher" | "tier" | "license" | "sourceUrl" | "source">): string {
 	const licence =
 		facts.license === undefined
 			? undefined
 			: facts.tier !== "core" && !HUB_VERIFIED_LICENSES.has(facts.license)
 				? `licence: ${facts.license}`
 				: facts.license;
-	return [facts.publisher ?? "local", facts.tier, licence].filter((part) => part !== undefined).join(" ");
+	return [hubEntryPublisher(facts), facts.tier, licence].filter((part) => part !== undefined).join(" ");
 }
 
 /** One short operator label per origin; details stay in the JSON record. */
@@ -234,9 +233,7 @@ function parse(args: ReadonlyArray<string>): Parsed {
 	return out;
 }
 
-function validateParsed(p: Parsed): void {
-	const c = p.command;
-	if (!c) return;
+function validateParsed(p: Parsed, c: string): void {
 	if (p.kind !== undefined) {
 		if (c === "components" && !isHubComponentKind(p.kind))
 			throw new Error("hub components --kind requires skill, agent, prompt, or playbook");
@@ -256,10 +253,6 @@ function validateParsed(p: Parsed): void {
 
 /** Every `pancode hub` subcommand, derived from the canonical leaf specs; `inventory` and `import` route before parsing. */
 const HUB_COMMANDS: ReadonlyArray<string> = [...new Set(hubLeaves.map((leaf) => leaf.path[1] as string))];
-
-function verb(operation: HubOperation): string {
-	return operation === "install" ? "installed" : operation === "update" ? "updated" : `${operation}d`;
-}
 
 function updateLabel(update: HubCopyUpdate): string {
 	if (update.reason === "newer-version") return `update ${update.version} available`;
@@ -567,13 +560,14 @@ async function runLifecycleStep(
 			);
 			const where = `${outcome.identity.ref} (${outcome.identity.scope})`;
 			const because = step?.requiredBy?.length ? `; required by ${step.requiredBy.join(", ")}` : "";
-			if (outcome.status === "committed")
+			if (outcome.status === "committed") {
+				const past = operation === "install" ? "installed" : operation === "update" ? "updated" : `${operation}d`;
 				printOk(
-					`${verb(operation)} ${where}${step?.source ? ` at ${step.destination} (sha256 ${step.source.sha256})` : ""}${
+					`${past} ${where}${step?.source ? ` at ${step.destination} (sha256 ${step.source.sha256})` : ""}${
 						outcome.recovery?.packageBackup ? `; recovery ${outcome.recovery.packageBackup}` : ""
 					}${because}${outcome.error ? `; verification: ${outcome.error.message}` : ""}`,
 				);
-			else if (outcome.status === "unattempted") {
+			} else if (outcome.status === "unattempted") {
 				// A dry run of a refused step says it would be refused, in the same CLI words as the real run.
 				const state = !parsed.dryRun ? "unattempted" : step?.refusal ? "would refuse" : "planned";
 				process.stdout.write(`${state} ${operation} ${where}${step?.refusal ? `: ${step.refusal}` : because}\n`);
@@ -930,11 +924,11 @@ function runHubInspect(
 	const allCopies = listOperatorCopies({ cwd: options.cwd, all: true, catalogByRef: catalog.byRef });
 	const allPacks = allCopies.map((c) => c.pack);
 	const pairsByRef = hubPairsFrom(catalog.entries, allPacks);
-	const scopedCopies = parsed.scope ? allCopies.filter((c) => c.scope === parsed.scope) : allCopies;
-	const installed = installedCopiesNamed(
-		scopedCopies.map((c) => ({ id: c.name, kind: c.kind, scope: c.scope, copy: c })),
+	const matched = installedCopiesNamed(
+		parsed.scope ? allPacks.filter((p) => p.scope === parsed.scope) : allPacks,
 		ref,
-	)[0]?.copy;
+	)[0];
+	const installed = matched ? allCopies.find((c) => c.pack === matched) : undefined;
 	if (installed) {
 		const catalogEntry = catalog.byRef.get(installed.ref);
 		const inspection = inspectHubCopy(ref, {
@@ -948,10 +942,8 @@ function runHubInspect(
 		const ok = installed.valid && inspection.valid;
 		const verified = catalogMatchesCopy(catalogEntry, installed) ? catalogEntry : undefined;
 		const catalogAlt = catalogEntry && !verified ? catalogEntry : undefined;
-		const pairs = verified
-			? (pairsByRef.get(installed.ref) ?? [])
-			: (hubPairsFrom([], allPacks).get(installed.ref) ?? []);
-		const altPairs = catalogAlt ? (pairsByRef.get(installed.ref) ?? []) : [];
+		const catalogPairs = pairsByRef.get(installed.ref) ?? [];
+		const pairs = verified ? catalogPairs : (hubPairsFrom([], allPacks).get(installed.ref) ?? []);
 		const envelope = installed.kind === "extension" ? reviewExtensionEnvelope(installed.root) : null;
 		const projection = { valid: ok, trust: installed.trust, ...(installed.trustBlocked ? { trustBlocked: true } : {}) };
 		const altLabel =
@@ -959,7 +951,7 @@ function runHubInspect(
 				? "catalog offer (unconfirmed origin)"
 				: "catalog offer (different bytes or source)";
 		const altText = catalogAlt
-			? `${hubEntryRef(catalogAlt)}${catalogAlt.version ? ` ${catalogAlt.version}` : ""} (${trustLabel({ ...catalogAlt, publisher: hubEntryPublisher(catalogAlt) })}${catalogAlt.lineage ? `, ${hubLineageLabel(catalogAlt.lineage)}` : ""})${altPairs.length > 0 ? `; partner ${altPairs.map((p) => p.ref).join(", ")}` : ""}`
+			? `${hubEntryRef(catalogAlt)}${catalogAlt.version ? ` ${catalogAlt.version}` : ""} (${trustLabel(catalogAlt)}${catalogAlt.lineage ? `, ${hubLineageLabel(catalogAlt.lineage)}` : ""})${catalogPairs.length > 0 ? `; partner ${catalogPairs.map((p) => p.ref).join(", ")}` : ""}`
 			: undefined;
 		return finish(
 			ok,
@@ -971,7 +963,12 @@ function runHubInspect(
 					copy: { ...copy, ...projection },
 					...(verified ? catalogFacts(verified) : {}),
 					...(catalogAlt
-						? { catalogAlternative: { ...catalogFacts(catalogAlt), ...(altPairs.length > 0 ? { pairs: altPairs } : {}) } }
+						? {
+								catalogAlternative: {
+									...catalogFacts(catalogAlt),
+									...(catalogPairs.length > 0 ? { pairs: catalogPairs } : {}),
+								},
+							}
 						: {}),
 					...(pairs.length > 0 ? { pairs } : {}),
 					...(envelope ? { envelope: envelope.envelope, envelopeDigest: envelope.digest } : {}),
@@ -1000,7 +997,7 @@ function runHubInspect(
 					],
 					["domain", verified?.category ? hubDomainLabel(verified.category) : undefined],
 					["lineage", formatLineage(verified?.lineage)],
-					["review", verified ? trustLabel({ ...verified, publisher: hubEntryPublisher(verified) }) : undefined],
+					["review", verified ? trustLabel(verified) : undefined],
 					[altLabel, altText],
 					...partnerFacts({ kind: copy.kind, name: copy.name }, pairs),
 					...originFacts(copy.origin, copy.format),
@@ -1052,25 +1049,22 @@ function runHubInspect(
 	const pinMatches =
 		v === undefined || entry.sha256 === undefined || (observed !== undefined && observed === entry.sha256);
 	const m = v?.manifest;
-	const extraErrors = [
-		...(!pinMatches && entry.sha256
-			? [`local source differs from catalog pin (pinned ${entry.sha256}, observed ${observed ?? "unreadable"})`]
-			: []),
-		...(m
-			? [
-					...((m.pancode.kind ?? "plugin") !== entry.kind
-						? [`catalog kind mismatch: expected ${entry.kind}, found ${m.pancode.kind ?? "plugin"}`]
-						: []),
-					...(m.name !== entry.name ? [`catalog identity mismatch: expected ${entry.name}, found ${m.name}`] : []),
-					...(entry.version && m.version !== entry.version
-						? [`catalog version mismatch: expected ${entry.version}, found ${m.version ?? "none"}`]
-						: []),
-					...(JSON.stringify([...(m.pancode.requires ?? [])].sort()) !== JSON.stringify([...(entry.requires ?? [])].sort())
-						? [`catalog requirement mismatch: ${entry.name}; index and manifest must declare the same requirements`]
-						: []),
-				]
-			: []),
-	];
+	const extraErrors: string[] = [];
+	if (!pinMatches && entry.sha256)
+		extraErrors.push(
+			`local source differs from catalog pin (pinned ${entry.sha256}, observed ${observed ?? "unreadable"})`,
+		);
+	if (m) {
+		const mKind = m.pancode.kind ?? "plugin";
+		if (mKind !== entry.kind) extraErrors.push(`catalog kind mismatch: expected ${entry.kind}, found ${mKind}`);
+		if (m.name !== entry.name) extraErrors.push(`catalog identity mismatch: expected ${entry.name}, found ${m.name}`);
+		if (entry.version && m.version !== entry.version)
+			extraErrors.push(`catalog version mismatch: expected ${entry.version}, found ${m.version ?? "none"}`);
+		if (JSON.stringify([...(m.pancode.requires ?? [])].sort()) !== JSON.stringify([...(entry.requires ?? [])].sort()))
+			extraErrors.push(
+				`catalog requirement mismatch: ${entry.name}; index and manifest must declare the same requirements`,
+			);
+	}
 	const ok = (v?.valid ?? true) && pinMatches && extraErrors.length === 0;
 	const envelope =
 		localSource !== undefined && entry.kind === "extension" && existsSync(localSource)
@@ -1126,7 +1120,7 @@ function runHubInspect(
 				["lineage", formatLineage(entry.lineage)],
 				...partnerFacts(entry, pairs),
 				...originFacts(origin.origin, origin.format),
-				["trust", trustLabel({ ...entry, publisher: hubEntryPublisher(entry) })],
+				["trust", trustLabel(entry)],
 				[
 					"source",
 					entry.source ? `${entry.source.repo}@${entry.source.commit.slice(0, 12)} (${entry.source.subdir})` : undefined,
@@ -1217,32 +1211,27 @@ async function executeHubCommand(
 		let parsed: Parsed;
 		try {
 			parsed = parse(args);
+			if (parsed.help) {
+				process.stdout.write(HELP);
+				return 0;
+			}
+			// A bare group is a usage error (C2): its help goes to stderr with the exit.
+			if (!parsed.command) {
+				process.stderr.write(HELP);
+				return 2;
+			}
+			// An unknown subcommand is a usage error, never a package reference to resolve (CLI audit 1).
+			if (!HUB_COMMANDS.includes(parsed.command)) {
+				const message = `unknown subcommand: ${parsed.command}${didYouMean(parsed.command, HUB_COMMANDS)}`;
+				writeCliFailure({ path: ["hub"], slug: "unknown_command", message, json: parsed.json });
+				return 2;
+			}
+			validateParsed(parsed, parsed.command);
 		} catch (error) {
 			printError(error instanceof Error ? error.message : String(error));
 			return 2;
 		}
 		json = parsed.json;
-		if (parsed.help) {
-			process.stdout.write(HELP);
-			return 0;
-		}
-		// A bare group is a usage error (C2): its help goes to stderr with the exit.
-		if (!parsed.command) {
-			process.stderr.write(HELP);
-			return 2;
-		}
-		// An unknown subcommand is a usage error, never a package reference to resolve (CLI audit 1).
-		if (!HUB_COMMANDS.includes(parsed.command)) {
-			const message = `unknown subcommand: ${parsed.command}${didYouMean(parsed.command, HUB_COMMANDS)}`;
-			writeCliFailure({ path: ["hub"], slug: "unknown_command", message, json: parsed.json });
-			return 2;
-		}
-		try {
-			validateParsed(parsed);
-		} catch (error) {
-			printError(error instanceof Error ? error.message : String(error));
-			return 2;
-		}
 		const installTarget =
 			parsed.command === "install" && parsed.positional.length === 1 ? parsed.positional[0] : undefined;
 		const localInstall =

@@ -254,12 +254,7 @@ export function listOperatorCopies(options: {
 			);
 			const trustBlocked = pack.trustBlocked === true;
 			const tools = ext
-				? [
-						...new Set([
-							...(ext.capabilities?.tools.map((t) => t.name) ?? []),
-							...(ext.runtimeV2?.tools.map((t) => t.name) ?? []),
-						]),
-					]
+				? [...new Set([...(ext.capabilities?.tools ?? []), ...(ext.runtimeV2?.tools ?? [])].map((t) => t.name))]
 				: [];
 			const fromCatalog = typeof record?.origin === "object" && record.origin.kind === "catalog";
 			const update = options.catalogByRef
@@ -303,18 +298,14 @@ export function listHubDriftTargets(cwd: string, scope?: PluginScope) {
 	}> = [];
 	for (const s of scope ? [scope] : (["user", "project"] as const)) {
 		for (const ns of ["plugin", "extension"] as const) {
-			const base = ns === "extension" ? extensionBaseDir(s, cwd) : pluginBaseDir(s, cwd);
+			const base = hubPackBaseDir(ns, s, cwd);
 			const ids = new Set(
 				Object.keys((ns === "extension" ? ledgers.extension[s] : ledgers.plugin[s])?.state.installed ?? {}),
 			);
 			if (existsSync(base)) {
 				try {
-					if (ns === "extension") {
-						for (const e of readdirSync(base, { withFileTypes: true }))
-							if (e.isDirectory() && !e.name.startsWith(".")) ids.add(e.name);
-					} else {
-						for (const name of readdirSync(base)) if (isPluginId(name)) ids.add(name);
-					}
+					for (const e of readdirSync(base, { withFileTypes: true }))
+						if (ns === "extension" ? e.isDirectory() && !e.name.startsWith(".") : isPluginId(e.name)) ids.add(e.name);
 				} catch (error) {
 					diagnostics.push(`${s} ${ns} directory unreadable: ${error instanceof Error ? error.message : String(error)}`);
 				}
