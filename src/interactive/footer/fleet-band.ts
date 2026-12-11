@@ -503,47 +503,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 	const acknowledged = new Set<string>();
 	let memo: FleetBandMemo | null = null;
 	let feed: { key: string | null; runs: DispatchBoardRow[]; foldedUnread: number } | null = null;
-	let settledMemo: { revision: number; rows: ReadonlyArray<DispatchBoardRow> } | null = null;
 	let unreadMemo: { revision: number; count: number } | null = null;
-
-	const readSettledRows = (): ReadonlyArray<DispatchBoardRow> => {
-		const revision = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
-		if (revision !== undefined && settledMemo?.revision === revision) return settledMemo.rows;
-		const rows =
-			deps.facts?.settledWorkerRows !== undefined
-				? deps.facts.settledWorkerRows()
-				: (deps.facts?.work().settledWorkerRows ?? deps.getRows?.() ?? []);
-		if (revision !== undefined) settledMemo = { revision, rows };
-		return rows;
-	};
-
-	const readFeedInputs = (): {
-		live: ReadonlyArray<DispatchBoardRow>;
-		settled: ReadonlyArray<DispatchBoardRow>;
-		lastCleanTurnSettledAt: number | null;
-	} => {
-		const facts = deps.facts;
-		if (
-			facts !== undefined &&
-			facts.liveDispatchRows !== undefined &&
-			facts.settledWorkerRows !== undefined &&
-			facts.lastCleanTurnSettledAt !== undefined
-		) {
-			const live = deps.getRows?.() ?? facts.liveDispatchRows();
-			return {
-				live,
-				settled: readSettledRows(),
-				lastCleanTurnSettledAt: facts.lastCleanTurnSettledAt(),
-			};
-		}
-		const work = facts?.work();
-		const live = deps.getRows?.() ?? work?.liveRows ?? [];
-		return {
-			live,
-			settled: work?.settledWorkerRows ?? live,
-			lastCleanTurnSettledAt: work?.lastCleanTurnSettledAt ?? null,
-		};
-	};
 
 	// One feed per facts revision and second serves isVisible and render in a frame; the second is in the key because a
 	// live plan row's elapsed time is read from the clock, which no revision follows, nor does a `getRows` band's input.
@@ -551,10 +511,23 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		const revision = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
 		const key = revision === undefined ? null : `${revision}|${Math.floor((deps.now?.() ?? Date.now()) / 1000)}`;
 		if (key !== null && feed?.key === key) return feed;
-		const inputs = readFeedInputs();
-		const live = inputs.live.filter(isOwnBandRow);
-		const settled = inputs.settled.filter((row) => isOwnBandRow(row) && !acknowledged.has(row.runId));
-		const { unresolved, earlierFailureCount } = classifySettledFailures(live, settled, inputs.lastCleanTurnSettledAt);
+		const facts = deps.facts;
+		let rawLive: ReadonlyArray<DispatchBoardRow>;
+		let rawSettled: ReadonlyArray<DispatchBoardRow>;
+		let lastCleanTurnSettledAt: number | null;
+		if (facts?.liveDispatchRows && facts.settledWorkerRows && facts.lastCleanTurnSettledAt) {
+			rawLive = deps.getRows?.() ?? facts.liveDispatchRows();
+			rawSettled = facts.settledWorkerRows();
+			lastCleanTurnSettledAt = facts.lastCleanTurnSettledAt();
+		} else {
+			const work = facts?.work();
+			rawLive = deps.getRows?.() ?? work?.liveRows ?? [];
+			rawSettled = work?.settledWorkerRows ?? rawLive;
+			lastCleanTurnSettledAt = work?.lastCleanTurnSettledAt ?? null;
+		}
+		const live = rawLive.filter(isOwnBandRow);
+		const settled = rawSettled.filter((row) => isOwnBandRow(row) && !acknowledged.has(row.runId));
+		const { unresolved, earlierFailureCount } = classifySettledFailures(live, settled, lastCleanTurnSettledAt);
 		// The live council feed includes settled siblings. Their failures follow the same review and quieting rules.
 		const listed = live.filter((row) => !settledFailure(row));
 		const listedIds = new Set(listed.map((row) => row.runId));
@@ -579,7 +552,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		unreadFailureCount() {
 			const revision = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
 			if (revision !== undefined && unreadMemo?.revision === revision) return unreadMemo.count;
-			const rows = readSettledRows();
+			const rows = deps.facts?.settledWorkerRows?.() ?? deps.facts?.work().settledWorkerRows ?? deps.getRows?.() ?? [];
 			let count = 0;
 			for (const row of rows) {
 				if (isOwnBandRow(row) && settledFailure(row) && !acknowledged.has(row.runId)) count += 1;
@@ -641,6 +614,8 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		},
 		invalidate() {
 			memo = null;
+			feed = null;
+			unreadMemo = null;
 		},
 	};
 }

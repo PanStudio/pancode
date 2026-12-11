@@ -93,11 +93,13 @@ export function createPresentationTickers(
 	const unsubscribeShimmerStatus =
 		typeof statusController.subscribe === "function" ? statusController.subscribe(() => syncShimmer()) : () => {};
 	syncShimmer();
-	const hasRunningWorker = (): boolean => dispatchBoardStore.activeRows().some((row) => row.status === "running");
+	const hasRunningDispatch = (): boolean =>
+		dispatchBoardStore.plans?.live().some((plan) => plan.state === "running") === true ||
+		dispatchBoardStore.activeRows().some((row) => row.status === "running");
 	// Below truecolor, activityMark is static; wake at 480 ms only when a low-color braille spinner is actually visible.
-	const presentationInterval = (runningWorker?: boolean): number => {
+	const presentationInterval = (runningDispatch?: boolean): number => {
 		if (!continuousMotionAllowed() || shouldShimmer()) return 1_000;
-		const lowColorSpinner = contextActivityStore.active() || (runningWorker ?? hasRunningWorker());
+		const lowColorSpinner = contextActivityStore.active() || (runningDispatch ?? hasRunningDispatch());
 		return lowColorSpinner ? ACTIVITY_STEP_MS : 1_000;
 	};
 	let tickerInterval = presentationInterval();
@@ -115,13 +117,13 @@ export function createPresentationTickers(
 	const tickPresentation = (): void => {
 		if (scope.tickersStopped) return;
 		syncShimmer();
-		let cachedRunningWorker: boolean | undefined;
-		const isWorkerRunning = (): boolean => {
-			cachedRunningWorker ??= hasRunningWorker();
-			return cachedRunningWorker;
+		let cachedRunningDispatch: boolean | undefined;
+		const isDispatchRunning = (): boolean => {
+			cachedRunningDispatch ??= hasRunningDispatch();
+			return cachedRunningDispatch;
 		};
 		const nextInterval = presentationInterval(
-			!continuousMotionAllowed() || shouldShimmer() || contextActivityStore.active() ? false : isWorkerRunning(),
+			!continuousMotionAllowed() || shouldShimmer() || contextActivityStore.active() ? false : isDispatchRunning(),
 		);
 		if (nextInterval !== tickerInterval) {
 			clearScheduledInterval(footerTicker);
@@ -138,7 +140,7 @@ export function createPresentationTickers(
 				!["idle", "ended"].includes(statusController.current().phase) ||
 				scope.localBashStartedAt !== null ||
 				backgroundCalls.active().length > 0 ||
-				isWorkerRunning();
+				isDispatchRunning();
 			const nextLoopTickKey = loopRailTickerKey(scope.loopSnapshot, deps.now?.() ?? Date.now());
 			const loopChanged = nextLoopTickKey !== lastLoopTickKey;
 			lastLoopTickKey = nextLoopTickKey;

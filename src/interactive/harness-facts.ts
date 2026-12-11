@@ -829,7 +829,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			lastCleanTurnSettledAt: syncCleanTurnSettledAt(),
 			loops: producers.getLoops?.() ?? [],
 			taskBoard: producers.getTaskBoard?.() ?? null,
-			localCapacity: liveRows.length > 0 ? (producers.getLocalCapacity?.() ?? null) : null,
+			localCapacity: dispatchRows.length > 0 ? (producers.getLocalCapacity?.() ?? null) : null,
 			operatorInboxWaiting: producers.getOperatorInboxWaiting?.() ?? 0,
 		};
 	};
