@@ -49,19 +49,22 @@ export interface ThreadHeaderDeps {
 	resume(sessionId: string): Promise<string | null>;
 	/** Show the folder in the rail's FOLDERS view; false when the rail cannot. */
 	revealFolder?: (path: string) => boolean;
+	/** Open the current session on the web; absent where this process cannot open a browser. */
+	openWeb?: () => Promise<void> | void;
 	/** True while no modal, prompt or menu owns the screen. */
 	canInteract(): boolean;
 	/** This process's own turn: a wait on the operator reads as needs you, a turn in flight as working. */
 	turnState(): "waiting" | "live" | "idle";
 	notify(text: string): void;
 	requestRender(): void;
-	subscribe(listener: () => void): () => void;
+	subscribe(listener: (rescan?: boolean) => void): () => void;
 	/** The header took or gave back the keyboard, or its selection moved: what the footer names has changed. */
 	onFocusChange?: () => void;
 }
 
 type HeaderAction =
 	| { kind: "config" }
+	| { kind: "web" }
 	| { kind: "folder"; path: string }
 	| { kind: "attach" }
 	| { kind: "session"; sessionId: string };
@@ -130,6 +133,8 @@ function enterWord(action: HeaderAction | undefined, currentId: string | undefin
 	switch (action.kind) {
 		case "config":
 			return "config";
+		case "web":
+			return "open on web";
 		case "folder":
 			return "open";
 		case "attach":
@@ -185,15 +190,19 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		}
 		deps.requestRender();
 	};
-	const schedule = (): void => {
+	let pendingRescan = false;
+	const schedule = (rescan = true): void => {
+		if (rescan) pendingRescan = true;
 		if (pending !== undefined || disposed) return;
 		pending = setImmediate(() => {
 			pending = undefined;
-			reload(false);
+			const next = pendingRescan;
+			pendingRescan = false;
+			reload(next);
 		});
 	};
 	const unsubscribe = deps.subscribe(schedule);
-	schedule();
+	schedule(false);
 
 	const ask = async (header: string, question: string, options: string[], text = false) => {
 		const result = await deps.ask([
@@ -307,6 +316,9 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			switch (action.kind) {
 				case "config":
 					return await editConfig(thread);
+				case "web":
+					if (button === "left") await deps.openWeb?.();
+					return;
 				case "folder":
 					// The rail takes the keyboard to show the folder, so the header lets go of it.
 					if (button === "left" && deps.revealFolder?.(action.path)) return blur();
@@ -375,28 +387,27 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		].join(` ${GLYPH.sep} `);
 		const chip = banded("config", theme.fg(configured ? "accent" : "metadata", chipText));
 		const chipWidth = visibleWidth(chipText);
+		const webLabel = deps.openWeb ? "Open on the web" : "";
+		const right1Width = chipWidth + (webLabel ? 2 + webLabel.length : 0);
 		const mark = RAIL_MARKS[goalMark(row, deps.turnState())];
 		const glyphWidth = visibleWidth(mark.glyph);
 		const glyph = `${banded("state", theme.fg(mark.tone, mark.glyph))} `;
-		const goalRoom = Math.max(1, width - glyphWidth - 1 - chipWidth - 2);
+		const goalRoom = Math.max(1, width - glyphWidth - 1 - right1Width - 2);
 		const goalText = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom);
 		const goalWidth = visibleWidth(goalText);
 		const left1 = `${glyph}${banded("goal", goalText)}`;
 		const left1Width = visibleWidth(left1);
-		const gap1 = Math.max(1, width - left1Width - chipWidth);
+		const gap1 = Math.max(1, width - left1Width - right1Width);
 		const chipStart = left1Width + gap1;
 		stops.push({ key: "state", y: 0, start: 0, end: glyphWidth });
 		stops.push({ key: "goal", y: 0, start: glyphWidth + 1, end: glyphWidth + 1 + goalWidth });
-		if (chipStart < width) {
-			stops.push({
-				key: "config",
-				y: 0,
-				start: chipStart,
-				end: Math.min(width, chipStart + chipWidth),
-				action: { kind: "config" },
-			});
-		}
-		const row1 = truncateToWidth(`${left1}${" ".repeat(gap1)}${chip}`, width);
+		const pushRow1 = (key: "config" | "web", start: number, span: number) => {
+			if (start < width) stops.push({ key, y: 0, start, end: Math.min(width, start + span), action: { kind: key } });
+		};
+		pushRow1("config", chipStart, chipWidth);
+		if (webLabel) pushRow1("web", chipStart + chipWidth + 2, webLabel.length);
+		const webChip = webLabel ? `  ${banded("web", theme.fg("commandHint", webLabel))}` : "";
+		const row1 = truncateToWidth(`${left1}${" ".repeat(gap1)}${chip}${webChip}`, width);
 
 		const folders = thread.thread.resources?.folders ?? [];
 		const members = [...row.members].sort((a, b) => activity(b).localeCompare(activity(a)));

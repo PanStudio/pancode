@@ -174,6 +174,18 @@ export function startSshForward(
 	return { child, birthToken: child.pid ? processBirthToken(child.pid) : "" };
 }
 
+/** Parent-owned private GUI server: reads its launch token on stdin and shuts down on parent stdin EOF. */
+export function startPrivateGui(entry: string, pagePath: string, token: string, env: NodeJS.ProcessEnv = process.env) {
+	const child = spawn(
+		process.execPath,
+		[entry, "--foreground", "--no-open", "--port", "0", "--token-stdin", "--path", pagePath],
+		{ env, shell: false, stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+	);
+	child.stdin.on("error", () => {});
+	child.stdin.write(`${token}\n`);
+	return child;
+}
+
 /**
  * Asks an upgraded PanCode to restart the idle background app it now owns. The child is detached so it
  * outlives the server it restarts, and drops the old PANCODE_PACKAGE_ROOT so it runs from its own package.

@@ -155,6 +155,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 			return result;
 		},
 		...(deps.openBoard ? { openBoard: deps.openBoard } : {}),
+		...(deps.openWeb ? { openWeb: deps.openWeb } : {}),
 		openView: deps.openView,
 		...(deps.attach ? { attach: deps.attach } : {}),
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
