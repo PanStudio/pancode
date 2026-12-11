@@ -22,9 +22,12 @@ or terminal windows, one PanCode in each.
 
 On Windows and WSL, closing the PanCode window while PanCode is running hides
 it in the notification area (with Open PanCode, New tab and Quit PanCode on its
-menu) instead of ending the session, and `Ctrl+V` pastes as `Ctrl+Shift+V` so
-dictation tools reach PanCode. On Linux under X11, the PanCode window requires
-`libxkbcommon.so.0`, `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` at runtime.
+menu) instead of ending the session; `Ctrl+V` and `Shift+Insert` paste
+alongside `Ctrl+Shift+V` (so dictation tools sending `Ctrl+V` reach PanCode),
+while `Ctrl+Backspace` and `Alt+Enter` pass through to PanCode (see
+[PanCode window shortcuts](keyboard-and-terminals.md#pancode-window-shortcuts)).
+On Linux under X11, the PanCode window requires `libxkbcommon.so.0`,
+`libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` at runtime.
 
 The Agents hub (`Alt+2`, `/fleet`) and the Board panel (`Alt+4`, `/board`) run
 inside PanCode in any terminal. See [The Board panel](#the-board-panel) and
@@ -128,8 +131,9 @@ interactive terminal with `/tour`.
 ## Agent tabs and panes
 
 In the PanCode window, Panos and the operator share one workspace of tabs and
-split panes (see [PanCode window shortcuts](keyboard-and-terminals.md#pancode-window-shortcuts)
-for the ten shortcuts the window keeps; splits open through the `terminal` tool):
+split panes (splits open through the `terminal` tool on every OS, and with
+`Cmd+D` / `Cmd+Shift+D` or the Tab menu on macOS; see
+[PanCode window shortcuts](keyboard-and-terminals.md#pancode-window-shortcuts)):
 
 - **Rail `agents` section.** Under `THREADS` in the side rail, the `agents`
   section lists this session's creator, direct child sessions and running

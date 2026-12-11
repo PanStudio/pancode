@@ -42,20 +42,24 @@ At interactive startup, PanCode inspects environment variables and the host plat
 
 ## PanCode window shortcuts
 
-In the PanCode window, the managed window configuration keeps only ten window-owned actions per OS and unbinds every other terminal default (including macOS `Cmd+D` and `Cmd+Shift+D`, `Alt+Enter`, `Shift+Insert`, `Shift+Home`/`End`/`PgUp`/`PgDn`, `Ctrl+Shift+PgUp`/`PgDn` and `Cmd+1` through `Cmd+9`) so those keys reach PanCode. A build-time hygiene check (`check-hygiene`) refuses any collision between this allowlist and PanCode's TUI keybinding registry.
+In the PanCode window, the managed window configuration keeps only the allowlisted window actions below and unbinds every other terminal default (such as `Alt+Enter`, `Shift+Home`/`End`/`PgUp`/`PgDn`, `Ctrl+Shift+PgUp`/`PgDn`, `Shift+Insert` on Linux, `Ctrl+Backspace` on Windows and WSL, and `Cmd+1` through `Cmd+9` on macOS) so those keys reach PanCode. A build-time hygiene check (`check-hygiene`) refuses any collision between this allowlist and PanCode's TUI keybinding registry.
 
 | Action | Linux | Windows and WSL | macOS |
 | --- | --- | --- | --- |
 | Copy | `Ctrl+Shift+C` | `Ctrl+Shift+C` | `Cmd+C` |
-| Paste | `Ctrl+Shift+V` | `Ctrl+Shift+V`, `Ctrl+V` | `Cmd+V` |
+| Paste | `Ctrl+Shift+V` | `Ctrl+Shift+V`, `Ctrl+V`, `Shift+Insert` | `Cmd+V` |
 | New tab | `Ctrl+Shift+T` | `Ctrl+Shift+T` | `Cmd+T` |
-| Close tab | `Ctrl+Shift+W` | `Ctrl+Shift+W` | `Cmd+W` |
+| Close tab (closes the tab) | `Ctrl+Shift+W` | `Ctrl+Shift+W` | `Cmd+W` |
 | Next tab | `Ctrl+Tab`, `Ctrl+Shift+]` | `Ctrl+Tab`, `Ctrl+Shift+]` | `Ctrl+Tab`, `Cmd+Shift+]` |
 | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+Shift+[` | `Ctrl+Shift+Tab`, `Ctrl+Shift+[` | `Ctrl+Shift+Tab`, `Cmd+Shift+[` |
 | Font size up | `Ctrl+=`, `Ctrl++` | `Ctrl+=`, `Ctrl++` | `Cmd+=`, `Cmd++` |
 | Font size down | `Ctrl+-` | `Ctrl+-` | `Cmd+-` |
 | Font size reset | `Ctrl+0` | `Ctrl+0` | `Cmd+0` |
 | Fullscreen | `F11` | `F11` | `Ctrl+Cmd+F` |
+| Split right | | | `Cmd+D` |
+| Split down | | | `Cmd+Shift+D` |
+
+On Windows and WSL, `Ctrl+Backspace` and `Alt+Enter` pass through to PanCode instead of being consumed by the window. On macOS, `Cmd+D` and `Cmd+Shift+D` stay bound for split panes (and the Tab menu), and `Cmd+Q`, `Cmd+H` and `Cmd+Option+H` stay with macOS.
 
 ## Per-terminal reference
 
