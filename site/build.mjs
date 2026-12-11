@@ -1471,6 +1471,10 @@ for (const collection of collections) {
 				)
 			: "";
 	// Research: the five subsystems in order, then the open questions under the subsystem each belongs to.
+	if (collection.id === "research") {
+		await writeFile(join(out, "css/research-hero.css"), minifyCss(await read("css/research-hero.css")));
+		await cp(join(root, "js/research-hero.js"), join(out, "js/research-hero.js"));
+	}
 	const subsystems = collection.id === "research" ? listed.slice(0, 5) : [];
 	const researchTask = {
 		drivers: "Route",
