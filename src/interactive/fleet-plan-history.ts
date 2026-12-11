@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderPricingSum } from "../core/telemetry/render.js";
+import { pancodeStateDir } from "../core/xdg.js";
 import { readFleetEventJournal } from "../domains/dispatch/fleet-event-journal.js";
 import { inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
@@ -179,4 +180,52 @@ export function readDurableFleetPlans(cwd: string, worktreeRoot?: string): Fleet
 		}
 	}
 	return plans;
+}
+
+async function idleTurn(): Promise<void> {
+	await new Promise<void>((resolve) => setImmediate(resolve).unref());
+	await new Promise<void>((resolve) => setImmediate(resolve).unref());
+}
+
+let primedPlans: {
+	stateDir: string;
+	cwd: string;
+	worktreeRoot: string | undefined;
+	present: boolean;
+} | null = null;
+
+/**
+ * Whether this project has at least one validated durable fleet plan on disk, probed off the caller's
+ * turn via `readDurableFleetPlans` so presence matches the board's exact record validation and projection.
+ */
+export function primeDurableFleetPlans(
+	cwd: string,
+	worktreeRoot?: string,
+	onArrive?: () => void,
+	nextTurn: () => Promise<void> = idleTurn,
+): boolean {
+	const stateDir = pancodeStateDir();
+	const current = primedPlans;
+	if (
+		current !== null &&
+		current.stateDir === stateDir &&
+		current.cwd === cwd &&
+		current.worktreeRoot === worktreeRoot
+	) {
+		return current.present;
+	}
+	const load = { stateDir, cwd, worktreeRoot, present: false };
+	primedPlans = load;
+	void (async () => {
+		try {
+			await nextTurn();
+			if (primedPlans !== load) return;
+			load.present = readDurableFleetPlans(cwd, worktreeRoot).length > 0;
+		} catch {
+			// Absent or unreadable fleet-runs directory means no durable plans.
+		}
+		if (primedPlans !== load) return;
+		if (load.present) onArrive?.();
+	})();
+	return false;
 }

@@ -401,9 +401,13 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const folders = thread.thread.resources?.folders ?? [];
 		const members = [...row.members].sort((a, b) => activity(b).localeCompare(activity(a)));
 		const currentId = deps.current()?.id;
-		const sessionSegments: Segment[] = [{ text: theme.fg("metadata", `${GLYPH.threadSessions} `) }];
-		for (const [index, meta] of members.slice(0, SESSION_CHIPS).entries()) {
-			const word = `${short(meta.id)}${live.has(meta.id) ? " live" : ""}`;
+		const shownMembers = members.slice(0, SESSION_CHIPS);
+		const sessionSegments: Segment[] =
+			shownMembers.length > 0
+				? [{ text: theme.fg("metadata", shownMembers.length === 1 ? "session " : "sessions ") }]
+				: [];
+		for (const [index, meta] of shownMembers.entries()) {
+			const word = `#${short(meta.id)}${live.has(meta.id) ? " live" : ""}`;
 			const key = `session:${meta.id}`;
 			if (index > 0) sessionSegments.push({ text: theme.fg("separator", ` ${GLYPH.sep} `) });
 			sessionSegments.push({
@@ -412,8 +416,10 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			});
 		}
 		const runs = row.activeRuns + row.completedRuns;
-		if (runs > 0)
-			sessionSegments.push({ text: theme.fg("metadata", ` ${GLYPH.sep} ${runs} run${runs === 1 ? "" : "s"}`) });
+		if (runs > 0) {
+			const sep = sessionSegments.length > 0 ? ` ${GLYPH.sep} ` : "";
+			sessionSegments.push({ text: theme.fg("metadata", `${sep}${runs} run${runs === 1 ? "" : "s"}`) });
+		}
 		const sessionsWidth = sessionSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
 		const folderRoom = Math.max(0, width - sessionsWidth - 2);
 		const folderSegments: Segment[] = [];

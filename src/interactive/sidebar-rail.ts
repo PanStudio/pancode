@@ -198,9 +198,6 @@ type RailHitTarget =
 			readonly hit: FolderHit;
 	  };
 
-/** A hit target before the row it lands on is known. */
-type RowHit = { [K in RailHitTarget["kind"]]: Omit<Extract<RailHitTarget, { kind: K }>, "y"> }[RailHitTarget["kind"]];
-
 /** This session's own mark in the agents tree, from this process's turn as the current thread's is. */
 function turnMark(turn: TurnState): RailMark {
 	return turn === "waiting" ? "needs" : turn === "live" ? "live" : "idle";
@@ -271,11 +268,47 @@ function meter(steps: { readonly done: number; readonly total: number }): string
 	return `${GLYPH.meterFull.repeat(filled)}${GLYPH.meterEmpty.repeat(4 - filled)}`;
 }
 
+/** Deterministic key for a rail action, avoiding per-row `JSON.stringify` allocations. */
+function railActionKey(action: RailAction): string {
+	switch (action.kind) {
+		case "home-activate":
+			return `ha:${action.key}`;
+		case "home-menu":
+			return `hm:${action.op}:${action.key}`;
+		case "inspect-run":
+			return `ir:${action.runId}`;
+		case "resume-thread":
+			return `rt:${action.sessionId}`;
+		case "open-settings":
+			return `os:${action.area ?? ""}`;
+		case "open-goal":
+			return `og:${action.threadId}`;
+		case "toggle-goal":
+			return `tg:${action.threadId}`;
+		case "goal-filter":
+			return `gf:${action.scope}`;
+		case "goal-section":
+			return `gs:${action.section}`;
+		case "goal-edit":
+			return `ge:${action.member.sessionId}:${action.member.threadId}:${action.edit}`;
+		case "goal-move":
+			return `gm:${action.member.sessionId}:${action.member.threadId}`;
+		case "goal-continue":
+			return `gc:${action.member.sessionId}:${action.member.threadId}`;
+		case "goal-link":
+			return `gl:${action.member.sessionId}:${action.member.threadId}:${action.link}`;
+		case "goal-unlink":
+			return `gu:${action.member.sessionId}:${action.member.threadId}:${action.link}`;
+		case "agent":
+			return `ag:${action.op}:${action.address}`;
+	}
+}
+
 /** The selection key of a hit Up and Down can stop on, or null for one they pass over. */
 function stopKey(hit: RailHitTarget): string | null {
 	if (hit.kind === "toggle" || hit.kind === "plus") return hit.kind;
 	if (hit.kind === "menu-trigger") return `menu:${menuTargetKey(hit.target)}`;
-	return hit.kind === "action" ? JSON.stringify(hit.action) : null;
+	return hit.kind === "action" ? railActionKey(hit.action) : null;
 }
 
 /** The stub: an amber `!n` on top while something waits on the operator, `»` at the bottom; any row expands. */
@@ -388,7 +421,7 @@ function renderPopupRows(
 	hits: RailHitTarget[],
 	anchorY?: number,
 ): void {
-	const at = items.findIndex((item) => item.enabled && JSON.stringify(item.action) === band);
+	const at = items.findIndex((item) => item.enabled && railActionKey(item.action) === band);
 	const entries = items.map((item) => ({
 		label: item.enabled ? item.label : `${item.label} (${item.disabledReason ?? "unavailable"})`,
 		enabled: item.enabled,
@@ -434,71 +467,97 @@ interface ScrollableRenderResult {
 	allBodyHits: RailHitTarget[];
 }
 
-/** Shared scrollable frame assembly for HOME and THREADS: header, sliced body, row popup, rail menu, and footer. */
+interface ScrollableWindow {
+	readonly headerRows: number;
+	readonly hasFooter: boolean;
+	readonly footerStart: number;
+	readonly railRows: number;
+	readonly bodyLimit: number;
+	readonly bodyHeight: number;
+	readonly clampedScroll: number;
+	readonly visibleEnd: number;
+}
+
+function scrollableWindow(frame: RailFrame, totalLines: number, scrollTop: number): ScrollableWindow {
+	const headerRows = 2;
+	const hasFooter = frame.height >= MIN_FOOTER_HEIGHT;
+	const footerStart = frame.height - (hasFooter ? FOOTER_ROWS : 0);
+	const railRows = railMenuRows(frame);
+	const bodyLimit = Math.max(headerRows, footerStart - railRows);
+	const bodyHeight = Math.max(0, bodyLimit - headerRows);
+	const clampedScroll = Math.max(0, Math.min(scrollTop, Math.max(0, totalLines - bodyHeight)));
+	return {
+		headerRows,
+		hasFooter,
+		footerStart,
+		railRows,
+		bodyLimit,
+		bodyHeight,
+		clampedScroll,
+		visibleEnd: clampedScroll + bodyHeight,
+	};
+}
+
+/** Shared scrollable frame assembly for HOME and THREADS: header, visible body slice, row popup, rail menu, and footer. */
 function finishScrollableRail(
 	frame: RailFrame,
 	view: "home" | "threads",
-	bodyLines: readonly string[],
+	win: ScrollableWindow,
+	totalLines: number,
+	visibleLines: readonly (string | undefined)[],
 	bodyHits: RailHitTarget[],
 	openRowPopup: { readonly anchorVirtualY: number; readonly items: ReadonlyArray<RailMenuItem> } | null,
-	scrollTop: number,
 ): ScrollableRenderResult {
 	const border = pancodeTheme().fg("border", GLYPH.rail);
 	const innerWidth = Math.max(1, frame.width - 1);
 	const lines: string[] = [];
 	const hits: RailHitTarget[] = [];
 	renderHeader(innerWidth, border, frame.views, view, frame.hoverView, lines, hits);
-	const headerRows = lines.length;
-	const hasFooter = frame.height >= MIN_FOOTER_HEIGHT;
-	const footerStart = frame.height - (hasFooter ? FOOTER_ROWS : 0);
-	const railRows = railMenuRows(frame);
-	const bodyLimit = Math.max(headerRows, footerStart - railRows);
-	const bodyHeight = Math.max(0, bodyLimit - headerRows);
-	const clampedScroll = Math.max(0, Math.min(scrollTop, Math.max(0, bodyLines.length - bodyHeight)));
-	for (let i = 0; i < bodyHeight; i += 1) {
-		lines.push(bodyLines[clampedScroll + i] ?? frameRow("", innerWidth, border));
+	const emptyRow = frameRow("", innerWidth, border);
+	for (let i = 0; i < win.bodyHeight; i += 1) {
+		lines.push(visibleLines[i] ?? emptyRow);
 	}
 	for (const hit of bodyHits) {
-		const visibleY = hit.y - clampedScroll;
-		if (visibleY >= 0 && visibleY < bodyHeight) hits.push({ ...hit, y: headerRows + visibleY });
+		const visibleY = hit.y - win.clampedScroll;
+		if (visibleY >= 0 && visibleY < win.bodyHeight) hits.push({ ...hit, y: win.headerRows + visibleY });
 	}
 	if (openRowPopup !== null) {
 		const visibleAnchor = Math.max(
-			headerRows,
-			Math.min(bodyLimit - 1, headerRows + openRowPopup.anchorVirtualY - clampedScroll),
+			win.headerRows,
+			Math.min(win.bodyLimit - 1, win.headerRows + openRowPopup.anchorVirtualY - win.clampedScroll),
 		);
 		renderPopupRows(
 			openRowPopup.items,
 			innerWidth,
 			border,
 			frame.band,
-			headerRows,
-			bodyLimit,
+			win.headerRows,
+			win.bodyLimit,
 			lines,
 			hits,
 			visibleAnchor,
 		);
 	}
-	if (railRows > 0) {
+	if (win.railRows > 0) {
 		renderPopupRows(
 			frame.snapshot?.appActions ?? [],
 			innerWidth,
 			border,
 			frame.band,
-			headerRows,
-			footerStart,
+			win.headerRows,
+			win.footerStart,
 			lines,
 			hits,
-			footerStart - railRows - 1,
+			win.footerStart - win.railRows - 1,
 		);
 	}
-	if (hasFooter) renderFooter(innerWidth, border, frame.band, lines, hits);
+	if (win.hasFooter) renderFooter(innerWidth, border, frame.band, lines, hits);
 	return {
 		lines: lines.slice(0, frame.height),
 		hits,
-		scrollTop: clampedScroll,
-		totalLines: bodyLines.length,
-		bodyHeight,
+		scrollTop: win.clampedScroll,
+		totalLines,
+		bodyHeight: win.bodyHeight,
 		allBodyHits: bodyHits,
 	};
 }
@@ -519,48 +578,84 @@ function renderHomeRail(
 	const border = theme.fg("border", GLYPH.rail);
 	const innerWidth = Math.max(1, frame.width - 1);
 	const textWidth = Math.max(1, innerWidth - 2);
-	const whole = { startX: 0, endX: innerWidth } as const;
-	const bodyLines: string[] = [];
 	const bodyHits: RailHitTarget[] = [];
-	let openRowPopup: { anchorVirtualY: number; items: ReadonlyArray<RailMenuItem> } | null = null;
-	const pushBody = (content: string, banded: boolean, ...rowHits: readonly RowHit[]): void => {
-		const y = bodyLines.length;
-		for (const hit of rowHits) bodyHits.push({ ...hit, y });
-		bodyLines.push(frameRow(content, innerWidth, border, banded));
-	};
 	if (homeSnap === null) {
-		pushBody(theme.fg("annotation", `Loading${GLYPH.ellipsis}`), false);
-		return finishScrollableRail(frame, "home", bodyLines, bodyHits, null, frame.scrollTop);
+		const win = scrollableWindow(frame, 1, frame.scrollTop);
+		const visible =
+			win.clampedScroll === 0 && win.bodyHeight > 0
+				? [frameRow(theme.fg("annotation", `Loading${GLYPH.ellipsis}`), innerWidth, border, false)]
+				: [];
+		return finishScrollableRail(frame, "home", win, 1, visible, bodyHits, null);
 	}
+	let totalLines = 0;
+	for (let s = 0; s < homeSnap.sections.length; s += 1) {
+		if (s > 0) totalLines += 1;
+		totalLines += 1 + (homeSnap.sections[s]?.entries.length ?? 0) * 2;
+	}
+	const win = scrollableWindow(frame, totalLines, frame.scrollTop);
+	const visibleLines: (string | undefined)[] = new Array(win.bodyHeight);
+	let openRowPopup: { anchorVirtualY: number; items: ReadonlyArray<RailMenuItem> } | null = null;
+	let y = 0;
+	const paintAt = (rowY: number, content: string, banded: boolean): void => {
+		if (rowY >= win.clampedScroll && rowY < win.visibleEnd) {
+			visibleLines[rowY - win.clampedScroll] = frameRow(content, innerWidth, border, banded);
+		}
+	};
 	const now = Date.now();
 	let flat = 0;
 	for (let s = 0; s < homeSnap.sections.length; s += 1) {
 		const section = homeSnap.sections[s] as (typeof homeSnap.sections)[number];
-		if (s > 0) pushBody("", false);
-		pushBody(theme.style("sectionHeading", clipPlain(section.title, innerWidth), { bold: true }), false);
+		if (s > 0) y += 1;
+		if (y >= win.clampedScroll && y < win.visibleEnd) {
+			paintAt(y, theme.style("sectionHeading", clipPlain(section.title, innerWidth), { bold: true }), false);
+		}
+		y += 1;
 		for (const entry of section.entries) {
 			const key = homeEntryKey(entry);
 			const action: HomeRailAction = { kind: "home-activate", key };
 			const target: SidebarRailMenuTarget = { kind: "home", id: key };
-			const banded = frame.openMenu === null && frame.band === JSON.stringify(action);
-			const items = source.menu(entry, homeSnap);
-			const rowHits: RowHit[] = [
-				{ kind: "action", ...whole, action },
-				...(items.length > 0 ? ([{ kind: "row-context", ...whole, target }] as const) : []),
-			];
-			const digit = flat < 9 ? `${flat + 1} ` : "  ";
-			const label = clipPlain(sanitizeCallTargetText(entry.label), textWidth);
-			const title = `${theme.fg("annotation", digit)}${theme.style(banded ? "selectedOption" : "body", label, { bold: true })}`;
-			const sub = `  ${theme.fg("annotation", clipPlain(homeEntrySubtitle(entry, homeSnap, now, textWidth), textWidth))}`;
-			pushBody(title, banded, ...rowHits);
-			pushBody(sub, banded, ...rowHits);
-			if (sameMenuTarget(frame.openMenu, target) && items.length > 0) {
-				openRowPopup = { anchorVirtualY: bodyLines.length - 1, items };
+			const row0 = y;
+			const row1 = y + 1;
+			y += 2;
+			bodyHits.push(
+				{ kind: "action", startX: 0, endX: innerWidth, y: row0, action },
+				{ kind: "action", startX: 0, endX: innerWidth, y: row1, action },
+			);
+			const inWindow = row1 >= win.clampedScroll && row0 < win.visibleEnd;
+			const isOpenMenu = sameMenuTarget(frame.openMenu, target);
+			if (inWindow || isOpenMenu) {
+				const items = source.menu(entry, homeSnap);
+				if (items.length > 0) {
+					bodyHits.push(
+						{ kind: "row-context", startX: 0, endX: innerWidth, y: row0, target },
+						{ kind: "row-context", startX: 0, endX: innerWidth, y: row1, target },
+					);
+					if (isOpenMenu) openRowPopup = { anchorVirtualY: row1, items };
+				}
+			}
+			if (inWindow) {
+				const banded = frame.openMenu === null && frame.band === railActionKey(action);
+				if (row0 >= win.clampedScroll && row0 < win.visibleEnd) {
+					const digit = flat < 9 ? `${flat + 1} ` : "  ";
+					const label = clipPlain(sanitizeCallTargetText(entry.label), textWidth);
+					paintAt(
+						row0,
+						`${theme.fg("annotation", digit)}${theme.style(banded ? "selectedOption" : "body", label, { bold: true })}`,
+						banded,
+					);
+				}
+				if (row1 >= win.clampedScroll && row1 < win.visibleEnd) {
+					paintAt(
+						row1,
+						`  ${theme.fg("annotation", clipPlain(homeEntrySubtitle(entry, homeSnap, now, textWidth), textWidth))}`,
+						banded,
+					);
+				}
 			}
 			flat += 1;
 		}
 	}
-	return finishScrollableRail(frame, "home", bodyLines, bodyHits, openRowPopup, frame.scrollTop);
+	return finishScrollableRail(frame, "home", win, totalLines, visibleLines, bodyHits, openRowPopup);
 }
 
 /** The FOLDERS view between the header and the footer. */
@@ -590,6 +685,16 @@ function renderFoldersRail(
 	return { lines: lines.slice(0, frame.height), hits };
 }
 
+function goalHasFacts(goal: SidebarGoalItem): boolean {
+	return (
+		goal.folderCount > 1 ||
+		Boolean(goal.progress) ||
+		(Boolean(goal.row.steps) && goal.progress !== null) ||
+		goal.row.activeRuns > 0 ||
+		goal.row.completedRuns > 0
+	);
+}
+
 /** The THREADS view: scrollable threads, then the agents tree, the rail menu's popup when open, and the footer. */
 function renderExpandedRail(
 	frame: RailFrame & { readonly loading: boolean; readonly turn: TurnState; readonly scrollTop: number },
@@ -599,135 +704,162 @@ function renderExpandedRail(
 	const border = theme.fg("border", GLYPH.rail);
 	const innerWidth = Math.max(1, frame.width - 1);
 	const textWidth = Math.max(1, innerWidth - 3);
+	const goals = snapshot?.goals ?? [];
 	const agents = snapshot?.agents ?? [];
-	const bodyLines: string[] = [];
+
+	let totalLines = snapshot === null && frame.loading ? 1 : 0;
+	for (const goal of goals) {
+		totalLines += 2;
+		if (!goal.expanded) continue;
+		if (goalHasFacts(goal)) totalLines += 1;
+		for (const member of goal.members) totalLines += member.usage ? 2 : 1;
+	}
+	if (agents.length > 0) totalLines += 2 + agents.length * 2;
+
+	const win = scrollableWindow(frame, totalLines, frame.scrollTop);
+	const visibleLines: (string | undefined)[] = new Array(win.bodyHeight);
 	const bodyHits: RailHitTarget[] = [];
 	let openRowPopup: { anchorVirtualY: number; items: ReadonlyArray<RailMenuItem> } | null = null;
-	const pushBody = (content: string, banded: boolean, ...rowHits: readonly RowHit[]): void => {
-		const y = bodyLines.length;
-		for (const hit of rowHits) bodyHits.push({ ...hit, y });
-		bodyLines.push(frameRow(content, innerWidth, border, banded));
+	let y = 0;
+	const inView = (rowY: number): boolean => rowY >= win.clampedScroll && rowY < win.visibleEnd;
+	const paintAt = (rowY: number, content: string, banded: boolean): void => {
+		if (inView(rowY)) visibleLines[rowY - win.clampedScroll] = frameRow(content, innerWidth, border, banded);
 	};
-	const on = (action: RailAction): boolean => openMenu === null && band === JSON.stringify(action);
+	const on = (action: RailAction): boolean => openMenu === null && band === railActionKey(action);
 	const whole = { startX: 0, endX: innerWidth } as const;
-	/** A thread or agent: its mark and bold title, then its quiet subtitle, one band and one set of targets. */
-	const pair = (
-		mark: string,
-		title: string,
-		subtitle: string,
-		banded: boolean,
-		indent: string,
-		...rowHits: RowHit[]
-	): number => {
-		pushBody(`${indent}${mark} ${title}`, banded, ...rowHits);
-		pushBody(
-			`${indent}  ${theme.fg("annotation", clipPlain(subtitle, Math.max(1, textWidth - indent.length)))}`,
-			banded,
-			...rowHits,
-		);
-		return bodyLines.length - 1;
-	};
 
-	if (snapshot === null && frame.loading) pushBody(theme.fg("annotation", `Loading${GLYPH.ellipsis}`), false);
-	for (const goal of snapshot?.goals ?? []) renderGoal(goal);
+	if (snapshot === null && frame.loading) {
+		paintAt(y, theme.fg("annotation", `Loading${GLYPH.ellipsis}`), false);
+		y += 1;
+	}
 
-	function renderGoal(goal: SidebarGoalItem): void {
+	for (const goal of goals) {
 		const target: SidebarRailMenuTarget = { kind: "goal", id: goal.row.id };
-		const mark = goal.row.current ? goalMark(goal.row, frame.turn) : goal.mark;
-		const { glyph, tone } = RAIL_MARKS[mark];
-		const quiet = goal.row.state === "Settled" || goal.row.state === "Archived";
-		const title = theme.style(quiet ? "secondaryDescription" : "body", clipPlain(goal.label, textWidth), {
-			bold: true,
-		});
-		const anchorY = pair(
-			theme.fg(tone, glyph),
-			title,
-			goalSubtitle(goal, mark),
-			on(goal.primaryAction),
-			"",
-			{ kind: "action", ...whole, action: goal.primaryAction },
-			{ kind: "row-context", ...whole, target },
+		const row0 = y;
+		const row1 = y + 1;
+		y += 2;
+		bodyHits.push(
+			{ kind: "action", ...whole, y: row0, action: goal.primaryAction },
+			{ kind: "row-context", ...whole, y: row0, target },
+			{ kind: "action", ...whole, y: row1, action: goal.primaryAction },
+			{ kind: "row-context", ...whole, y: row1, target },
 		);
-		if (sameMenuTarget(openMenu, target)) openRowPopup = { anchorVirtualY: anchorY, items: goal.menu };
-		if (!goal.expanded) return;
-		const facts = [
-			goal.folderCount > 1 ? `${goal.folderCount} folders` : "",
-			goal.row.steps && goal.progress !== null ? meter(goal.row.steps) : "",
-			goal.progress ?? "",
-			goal.row.activeRuns > 0 ? `${goal.row.activeRuns} running` : "",
-			goal.row.completedRuns > 0 ? `${goal.row.completedRuns} done` : "",
-		].filter((fact) => fact.length > 0);
-		if (facts.length > 0) {
-			pushBody(`  ${theme.fg("attention", clipPlain(facts.join(" "), textWidth))}`, on(goal.toggleAction), {
-				kind: "action",
-				...whole,
-				action: goal.toggleAction,
-			});
+		if (sameMenuTarget(openMenu, target)) openRowPopup = { anchorVirtualY: row1, items: goal.menu };
+		if (row1 >= win.clampedScroll && row0 < win.visibleEnd) {
+			const mark = goal.row.current ? goalMark(goal.row, frame.turn) : goal.mark;
+			const { glyph, tone } = RAIL_MARKS[mark];
+			const banded = on(goal.primaryAction);
+			if (inView(row0)) {
+				const quiet = goal.row.state === "Settled" || goal.row.state === "Archived";
+				const title = theme.style(quiet ? "secondaryDescription" : "body", clipPlain(goal.label, textWidth), {
+					bold: true,
+				});
+				paintAt(row0, `${theme.fg(tone, glyph)} ${title}`, banded);
+			}
+			if (inView(row1)) {
+				paintAt(row1, `  ${theme.fg("annotation", clipPlain(goalSubtitle(goal, mark), textWidth))}`, banded);
+			}
+		}
+		if (!goal.expanded) continue;
+		if (goalHasFacts(goal)) {
+			const factY = y++;
+			bodyHits.push({ kind: "action", ...whole, y: factY, action: goal.toggleAction });
+			if (inView(factY)) {
+				const facts = [
+					goal.folderCount > 1 ? `${goal.folderCount} folders` : "",
+					goal.row.steps && goal.progress !== null ? meter(goal.row.steps) : "",
+					goal.progress ?? "",
+					goal.row.activeRuns > 0 ? `${goal.row.activeRuns} running` : "",
+					goal.row.completedRuns > 0 ? `${goal.row.completedRuns} done` : "",
+				].filter((fact) => fact.length > 0);
+				paintAt(factY, `  ${theme.fg("attention", clipPlain(facts.join(" "), textWidth))}`, on(goal.toggleAction));
+			}
 		}
 		for (const member of goal.members) {
 			const memberTarget: SidebarRailMenuTarget = { kind: "member", id: member.sessionId };
-			const marker = theme.fg(
-				member.current ? "selectedOption" : "annotation",
-				member.current ? GLYPH.running : GLYPH.sep,
+			const memberY = y++;
+			bodyHits.push(
+				{ kind: "action", ...whole, y: memberY, action: member.action },
+				{ kind: "row-context", ...whole, y: memberY, target: memberTarget },
 			);
-			const text = clipPlain(
-				member.folder ? `${member.label} ${GLYPH.sep} ${member.folder}` : member.label,
-				textWidth - 2,
-			);
-			pushBody(
-				`  ${marker} ${theme.fg(member.current ? "body" : "secondaryDescription", text)}`,
-				on(member.action),
-				{ kind: "action", ...whole, action: member.action },
-				{ kind: "row-context", ...whole, target: memberTarget },
-			);
-			if (sameMenuTarget(openMenu, memberTarget)) {
-				openRowPopup = { anchorVirtualY: bodyLines.length - 1, items: member.menu };
+			if (sameMenuTarget(openMenu, memberTarget)) openRowPopup = { anchorVirtualY: memberY, items: member.menu };
+			if (inView(memberY)) {
+				const marker = theme.fg(
+					member.current ? "selectedOption" : "annotation",
+					member.current ? GLYPH.running : GLYPH.sep,
+				);
+				const text = clipPlain(
+					member.folder ? `${member.label} ${GLYPH.sep} ${member.folder}` : member.label,
+					textWidth - 2,
+				);
+				paintAt(
+					memberY,
+					`  ${marker} ${theme.fg(member.current ? "body" : "secondaryDescription", text)}`,
+					on(member.action),
+				);
 			}
-			if (member.usage) pushBody(`    ${theme.fg("annotation", clipPlain(member.usage, textWidth - 2))}`, false);
+			if (member.usage) {
+				const usageY = y++;
+				if (inView(usageY)) paintAt(usageY, `    ${theme.fg("annotation", clipPlain(member.usage, textWidth - 2))}`, false);
+			}
 		}
 	}
 
-	/** A blank row, then `word` with the live count flush right, amber while one of them waits on the operator. */
-	const heading = (word: string, live: number, waiting: boolean): void => {
-		pushBody("", false);
-		const count = live > 0 ? `${theme.fg(waiting ? "warning" : "annotation", String(live))} ` : "";
-		pushBody(withRight(theme.style("sectionHeading", word, { bold: true }), count, innerWidth), false);
-	};
-	/** An agent's row pair, indented under its creator. */
-	const agentRows = (agent: SidebarAgentItem): void => {
-		const indent = "  ".repeat(Math.min(agent.depth, MAX_AGENT_INDENT));
-		const width = Math.max(1, textWidth - indent.length);
-		const markKey = agent.self === true ? turnMark(frame.turn) : agent.mark;
-		const { glyph, tone } = RAIL_MARKS[markKey];
-		const label = clipPlain(agent.label, width);
-		const title = agent.reachable
-			? theme.style(markKey === "settled" ? "secondaryDescription" : "body", label, { bold: true })
-			: theme.fg("annotation", label);
-		const mark = theme.fg(agent.reachable ? tone : "annotation", glyph);
-		const target = agentTarget(agent);
-		const action = agent.primaryAction;
-		const context: RowHit[] = agent.menu.length > 0 ? [{ kind: "row-context", ...whole, target }] : [];
-		const anchorY = pair(
-			mark,
-			title,
-			agent.subtitle,
-			on(action),
-			indent,
-			{ kind: "action", ...whole, action },
-			...context,
-		);
-		if (sameMenuTarget(openMenu, target)) openRowPopup = { anchorVirtualY: anchorY, items: agent.menu };
-	};
-
 	// Agents: one tree; the count is the live and waiting agents of this session's own, never itself or a stranger.
 	if (agents.length > 0) {
-		const counted = agents.filter((agent) => agent.reachable && agent.self !== true);
-		const waiting = counted.filter((agent) => agent.mark === "needs").length;
-		heading("agents", waiting + counted.filter((agent) => agent.mark === "live").length, waiting > 0);
-		for (const agent of agents) agentRows(agent);
+		y += 1; // blank separator row
+		const headY = y++;
+		if (inView(headY)) {
+			let live = 0;
+			let waiting = 0;
+			for (const agent of agents) {
+				if (!agent.reachable || agent.self === true) continue;
+				if (agent.mark === "needs") waiting += 1;
+				else if (agent.mark === "live") live += 1;
+			}
+			const total = waiting + live;
+			const count = total > 0 ? `${theme.fg(waiting > 0 ? "warning" : "annotation", String(total))} ` : "";
+			paintAt(headY, withRight(theme.style("sectionHeading", "agents", { bold: true }), count, innerWidth), false);
+		}
+		for (const agent of agents) {
+			const target = agentTarget(agent);
+			const action = agent.primaryAction;
+			const row0 = y;
+			const row1 = y + 1;
+			y += 2;
+			bodyHits.push({ kind: "action", ...whole, y: row0, action });
+			bodyHits.push({ kind: "action", ...whole, y: row1, action });
+			if (agent.menu.length > 0) {
+				bodyHits.push({ kind: "row-context", ...whole, y: row0, target });
+				bodyHits.push({ kind: "row-context", ...whole, y: row1, target });
+			}
+			if (sameMenuTarget(openMenu, target)) openRowPopup = { anchorVirtualY: row1, items: agent.menu };
+			if (row1 >= win.clampedScroll && row0 < win.visibleEnd) {
+				const indent = "  ".repeat(Math.min(agent.depth, MAX_AGENT_INDENT));
+				const banded = on(action);
+				if (inView(row0)) {
+					const width = Math.max(1, textWidth - indent.length);
+					const markKey = agent.self === true ? turnMark(frame.turn) : agent.mark;
+					const { glyph, tone } = RAIL_MARKS[markKey];
+					const label = clipPlain(agent.label, width);
+					const title = agent.reachable
+						? theme.style(markKey === "settled" ? "secondaryDescription" : "body", label, { bold: true })
+						: theme.fg("annotation", label);
+					const mark = theme.fg(agent.reachable ? tone : "annotation", glyph);
+					paintAt(row0, `${indent}${mark} ${title}`, banded);
+				}
+				if (inView(row1)) {
+					paintAt(
+						row1,
+						`${indent}  ${theme.fg("annotation", clipPlain(agent.subtitle, Math.max(1, textWidth - indent.length)))}`,
+						banded,
+					);
+				}
+			}
+		}
 	}
 
-	return finishScrollableRail(frame, "threads", bodyLines, bodyHits, openRowPopup, frame.scrollTop);
+	return finishScrollableRail(frame, "threads", win, totalLines, visibleLines, bodyHits, openRowPopup);
 }
 
 /** One keyboard stop: a target a click reaches, keyed by what it does so a refresh keeps the selection. */
@@ -979,7 +1111,7 @@ function threadsKey(data: string, ctx: ThreadsKeyContext): boolean {
 		const key = ctx.homeOrder[Number(data) - 1];
 		if (key === undefined) return false;
 		const action: HomeRailAction = { kind: "home-activate", key };
-		const match = ctx.stops().find((candidate) => candidate.key === JSON.stringify(action));
+		const match = ctx.stops().find((candidate) => candidate.key === railActionKey(action));
 		if (match !== undefined) ctx.select(match);
 		ctx.trigger(action);
 		return true;
@@ -1317,6 +1449,19 @@ function createRailData(deps: {
 	};
 }
 
+/** Resolve a HOME row's context menu target lazily so off-screen HOME entries skip `source.menu()`. */
+function homeContextTarget(
+	stop: FocusStop,
+	snap: HomeRailSnapshot | null,
+	source: HomeRailSource | null,
+): SidebarRailMenuTarget | null {
+	if (stop.hit.kind !== "action" || stop.hit.action.kind !== "home-activate") return null;
+	const entry = snap?.entries.get(stop.hit.action.key);
+	return snap && entry && source && source.menu(entry, snap).length > 0
+		? { kind: "home", id: stop.hit.action.key }
+		: null;
+}
+
 /**
  * Create the managed-window Home/Threads/Folders side rail controller and MouseRegion component.
  * Defaults to collapsed (`false`) unless the caller explicitly passes `initialExpanded`.
@@ -1557,13 +1702,14 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		if (hoverKey !== null) return hoverKey;
 		if (keyedStops()) return selectedKey;
 		const current = view === "threads" ? data.snapshot()?.goals.find((goal) => goal.row.current) : undefined;
-		return current ? JSON.stringify(current.primaryAction) : null;
+		return current ? railActionKey(current.primaryAction) : null;
 	};
 
 	const selectedStop = (): FocusStop | undefined => stops().find((stop) => stop.key === selectedKey);
 
 	const contextTargetFor = (stop: FocusStop | undefined): SidebarRailMenuTarget | null => {
 		if (stop === undefined || openMenuTarget !== null) return null;
+		if (view === "home") return homeContextTarget(stop, data.homeSnap(), data.ensureHomeSource());
 		const source = view === "folders" ? hitTargets : bodyHits;
 		const hit = source.find((candidate) => candidate.kind === "row-context" && candidate.y === stop.y);
 		return hit?.kind === "row-context" ? hit.target : null;

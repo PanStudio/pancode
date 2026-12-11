@@ -78,11 +78,18 @@ export function createPresentationFooter(scope: PresentationScope) {
 				? "recover"
 				: context;
 		},
-		getKeyHintFacts: () => {
-			const mechanism = harnessFacts.thinking().capability?.mechanism;
+		getKeyHintFacts: (snapshot) => {
+			const mechanism = (snapshot?.thinking ?? harnessFacts.thinking()).capability?.mechanism;
+			const hasBoardRows =
+				(snapshot !== undefined
+					? snapshot.work.liveRows.length > 0 || snapshot.work.settledWorkerRows.length > 0
+					: dispatchBoardStore.activeRows().length > 0) ||
+				(dispatchBoardStore.plans?.live().length ?? 0) > 0 ||
+				scope.panelsStage.hasPlanHistory?.() === true ||
+				(dispatchBoardStore.workerRows?.() ?? dispatchBoardStore.rows()).length > 0;
 			return {
 				...(deps.getQueuedMessageCount ? { queued: deps.getQueuedMessageCount() } : {}),
-				workers: dispatchBoardStore.rows().length,
+				workers: hasBoardRows ? 1 : 0,
 				thinkingCycles: mechanism === "effort-levels" || mechanism === "budget-tokens",
 				learned: (feature: string) => (peekHarnessProfile().profile.features[feature] ?? 0) > 0,
 				...railFacts(),
