@@ -69,26 +69,14 @@ html[data-theme="light"] .lh-hero[data-lh-facet="verify"] {
 	z-index: -1;
 	pointer-events: none;
 	background:
-		radial-gradient(
-			42rem 30rem at 76% 24%,
-			color-mix(in srgb, var(--lh-stone-glow) 13%, transparent),
-			transparent 70%
-		),
-		radial-gradient(
-			34rem 24rem at 66% 30%,
-			color-mix(in srgb, var(--spectrum-3) 9%, transparent),
-			transparent 72%
-		),
+		radial-gradient(42rem 30rem at 76% 24%, color-mix(in srgb, var(--lh-stone-glow) 13%, transparent), transparent 70%),
+		radial-gradient(34rem 24rem at 66% 30%, color-mix(in srgb, var(--spectrum-3) 9%, transparent), transparent 72%),
 		linear-gradient(180deg, transparent 80%, var(--paper) 100%);
 	transition: opacity var(--motion-entry) var(--motion-ease);
 }
 html[data-theme="light"] .lh-atmosphere {
 	background:
-		radial-gradient(
-			40rem 28rem at 76% 24%,
-			color-mix(in srgb, var(--lh-stone-glow) 6%, transparent),
-			transparent 68%
-		),
+		radial-gradient(40rem 28rem at 76% 24%, color-mix(in srgb, var(--lh-stone-glow) 6%, transparent), transparent 68%),
 		linear-gradient(180deg, transparent 84%, var(--paper) 100%);
 }
 
@@ -190,11 +178,7 @@ html[data-theme="light"] .lh-atmosphere {
 	transition: opacity var(--motion-base) var(--motion-ease);
 }
 html[data-theme="light"] .lh-stone-stage::before {
-	background: radial-gradient(
-		circle,
-		color-mix(in srgb, var(--lh-stone-glow) 11%, transparent) 0%,
-		transparent 68%
-	);
+	background: radial-gradient(circle, color-mix(in srgb, var(--lh-stone-glow) 11%, transparent) 0%, transparent 68%);
 	opacity: 0.72;
 }
 .lh-stone-svg {

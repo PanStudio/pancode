@@ -70,7 +70,10 @@
 		};
 		dark = root.dataset.theme !== "light";
 		colors = Object.fromEntries(
-			["core-a", "core-b", "ray-pan", "ray-mid", "ray-code", "ray-warm", "mote"].map((name) => [name, rgb(`--hero-${name}`)]),
+			["core-a", "core-b", "ray-pan", "ray-mid", "ray-code", "ray-warm", "mote"].map((name) => [
+				name,
+				rgb(`--hero-${name}`),
+			]),
 		);
 	};
 	const tone = ([r, g, b], alpha) => `rgba(${r},${g},${b},${alpha})`;
@@ -377,8 +380,7 @@
 		const C = { x: from.x + (target.x - from.x) * travel, y: from.y + (target.y - from.y) * travel };
 		const S = base.size * k;
 		const u = S / 56;
-		stone.style.transform =
-			mode === "live" ? `translate(${C.x - base.x}px, ${C.y - base.y}px) scale(${k})` : "";
+		stone.style.transform = mode === "live" ? `translate(${C.x - base.x}px, ${C.y - base.y}px) scale(${k})` : "";
 
 		// Where the light is aimed: the focused control, the pointer, or a slow drift when nobody is near.
 		const rect = stage.getBoundingClientRect();

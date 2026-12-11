@@ -35,18 +35,10 @@
 	const parseHex = (value) => {
 		const clean = value.trim().replace(/^#/, "");
 		if (clean.length === 3) {
-			return [
-				parseInt(clean[0] + clean[0], 16),
-				parseInt(clean[1] + clean[1], 16),
-				parseInt(clean[2] + clean[2], 16),
-			];
+			return [parseInt(clean[0] + clean[0], 16), parseInt(clean[1] + clean[1], 16), parseInt(clean[2] + clean[2], 16)];
 		}
 		if (clean.length >= 6) {
-			return [
-				parseInt(clean.slice(0, 2), 16),
-				parseInt(clean.slice(2, 4), 16),
-				parseInt(clean.slice(4, 6), 16),
-			];
+			return [parseInt(clean.slice(0, 2), 16), parseInt(clean.slice(2, 4), 16), parseInt(clean.slice(4, 6), 16)];
 		}
 		return [128, 128, 128];
 	};
@@ -291,13 +283,7 @@
 				const baseAngle = Math.abs(dx) < stoneR * 0.45 && y < stoneY ? 0 : dx < 0 ? LEFT_ANGLE : RIGHT_ANGLE;
 				const seed = Math.abs(Math.sin(c * 12.9898 + r * 78.233) * 43758.5453) % 1;
 				const readingMask =
-					width >= 840
-						? x < width * 0.56 && y < stoneY + stoneR * 1.4
-							? 0.34
-							: 1
-						: y > stoneY + stoneR * 1.15
-							? 0.28
-							: 1;
+					width >= 840 ? (x < width * 0.56 && y < stoneY + stoneR * 1.4 ? 0.34 : 1) : y > stoneY + stoneR * 1.15 ? 0.28 : 1;
 				const verticalFade = Math.max(0, 1 - Math.max(0, y - height * 0.68) / Math.max(140, height * 0.34));
 				cells.push({
 					x,
@@ -611,14 +597,7 @@
 
 		// 7. Subtle amber core pulse behind the stone apex on dark theme.
 		if (!isLight && coreFlash > 0.02) {
-			const g = ctx.createRadialGradient(
-				stoneX,
-				stoneY + stoneR * 0.14,
-				2,
-				stoneX,
-				stoneY + stoneR * 0.14,
-				stoneR * 1.15,
-			);
+			const g = ctx.createRadialGradient(stoneX, stoneY + stoneR * 0.14, 2, stoneX, stoneY + stoneR * 0.14, stoneR * 1.15);
 			g.addColorStop(0, rgba(currentPal.amber, coreFlash * 0.24));
 			g.addColorStop(0.5, rgba(accentRgb, coreFlash * 0.08));
 			g.addColorStop(1, rgba(currentPal.amber, 0));
