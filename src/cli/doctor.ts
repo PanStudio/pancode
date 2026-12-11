@@ -785,7 +785,7 @@ async function repairUnknownKeysForDoctor(
 		"settings.yaml unknown keys",
 		listUnknownSettingsKeys(),
 		options.confirm,
-		(paths) => removeUnknownSettingsKeys(paths, { renameSuggested: true }),
+		(paths) => removeUnknownSettingsKeys(paths),
 	);
 	const projectFile = projectSettingsPath(workspaceRoot);
 	const projectFindings = await repairUnknownKeysInFile(

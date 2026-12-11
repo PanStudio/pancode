@@ -99,10 +99,10 @@ export type SessionEntryInput = SessionEntry extends infer T
 
 export interface DeleteSessionOptions {
 	/**
-	 * When true, retain current.jsonl + tree.json on disk and only tombstone
-	 * the meta.json (renamed to meta.deleted.json) so `history()` drops the
-	 * session from listings without destroying the transcript. Default false
-	 * wipes the entire session directory.
+	 * When true, retain current.jsonl on disk and only tombstone meta.json
+	 * (renamed to meta.deleted.json) so `history()` drops the session from
+	 * listings without destroying the transcript. Default false wipes the
+	 * entire session directory.
 	 */
 	keepFiles?: boolean;
 }
@@ -145,7 +145,7 @@ export interface SessionContract {
 	 * committed request does not carry them, so no receipt is filed.
 	 */
 	recordHostSkillActivation(activation: SkillActivation, turnId: string, body: string): SkillActivation | null;
-	/** Write atomic checkpoint (current.jsonl flush, tree.json persist, meta update). */
+	/** Write atomic checkpoint (flush current.jsonl appends and update meta.json). */
 	checkpoint(reason?: string): Promise<void>;
 	/** Synchronously make current.jsonl appends durable; used by write-ahead safety journals. */
 	flushAppends?(): void;
@@ -173,8 +173,9 @@ export interface SessionContract {
 	nameSession(name: string): void;
 	/**
 	 * Return a serializable snapshot of the tree for a given session (defaults
-	 * to the current session). Built from `tree.json` + resolved labels via
-	 * `tree/navigator.ts`; the underlying on-disk artifacts stay engine-owned.
+	 * to the current session). Rebuilt from rows in `current.jsonl` with state
+	 * in `meta.json` and resolved labels via `tree/navigator.ts`; the
+	 * underlying on-disk artifacts stay engine-owned.
 	 */
 	tree(sessionId?: string): TreeSnapshot;
 	/**

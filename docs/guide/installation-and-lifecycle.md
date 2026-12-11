@@ -835,6 +835,17 @@ different installation is refused: `reset` and `uninstall` stop with
 `Background service belongs to another installation; PanCode state was left unchanged.`
 and exit 1, and `gui` will not take it over.
 
+On Linux, when no background service is installed in the default location,
+`pancode upgrade` and `pancode upgrade --rollback` refresh an existing standalone
+`dev.pancode.PanCode.desktop` entry owned by this installation in the default XDG
+applications directory (`$XDG_DATA_HOME/applications` or
+`~/.local/share/applications`) so it follows the active version, and
+`pancode gui launcher install` refreshes a standalone entry owned by the same
+native installation in place. Only the default background service directory is
+tracked automatically; a background app started from a custom directory
+(`--directory <dir>`) keeps its version across upgrades and rollbacks until you
+restart it with `pancode gui background restart --if-idle --directory <dir>`.
+
 An incomplete post-install step makes the bootstrap installer exit nonzero and
 print `pancode upgrade --post-install` as the retry command. The package remains
 installed and the previous version stays available through `--rollback`.
@@ -923,8 +934,11 @@ terms as a terminal session; the same variables turn it off.
 #### The first boot after an upgrade
 
 When the chat route needs an SDK component the new version installs separately,
-the first interactive launch after the version changes installs it instead of
-stopping.
+the first interactive launch after the version changes tries to install it once
+instead of stopping. That automatic restore does not run for `--bundle` installs
+or when `PANCODE_AUTO_UPDATE=0` disables background updates, and skips components
+managed externally through `PANCODE_OPERATOR_COMPONENTS_DIR` or
+`PANCODE_CLAUDE_SDK_DIR`.
 
 #### Background updates
 

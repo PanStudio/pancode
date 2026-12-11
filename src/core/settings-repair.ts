@@ -473,14 +473,11 @@ function removeUnknownKeysFromText(
 }
 
 /**
- * Remove every unknown key from user `settings.yaml` by splicing only the removed pairs' text ranges.
- * Re-validates before writing so an edit that breaks an alias, introduces a new schema issue, or alters
- * validated settings writes nothing.
+ * Remove every unknown key from user `settings.yaml` by splicing only the removed pairs' text ranges,
+ * renaming unambiguous typo suggestions in place. Re-validates before writing so an edit that breaks an
+ * alias, introduces a new schema issue, or alters validated settings writes nothing.
  */
-export function removeUnknownSettingsKeys(
-	onlyPaths?: ReadonlySet<string>,
-	options?: { renameSuggested?: boolean },
-): UnknownSettingsKeyRepairResult {
+export function removeUnknownSettingsKeys(onlyPaths?: ReadonlySet<string>): UnknownSettingsKeyRepairResult {
 	const path = settingsPath();
 	if (!existsSync(path)) return { removed: [], skipped: [] };
 	return withSettingsLock(() => {
@@ -490,15 +487,7 @@ export function removeUnknownSettingsKeys(
 			written: _written,
 			settingsUnchanged: _unchanged,
 			...result
-		} = removeUnknownKeysFromText(
-			path,
-			text,
-			extra,
-			SETTINGS_FILE_MODE,
-			onlyPaths,
-			options?.renameSuggested === true,
-			validateSettings,
-		);
+		} = removeUnknownKeysFromText(path, text, extra, SETTINGS_FILE_MODE, onlyPaths, true, validateSettings);
 		return result;
 	});
 }
