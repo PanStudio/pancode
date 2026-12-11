@@ -1,95 +1,9 @@
-PanCode inside PanTerm: Panos session, side rail, /routes, and /memory
+PanCode inside PanTerm: /routes and /memory overlays
 Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
-
-== tui-boot
-
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │   ██████  ██    ██ ███   ██
-  │   ██   ██ ████████ ████  ██
-  │   ██████  ██    ██ ██ ██ ██
-  │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
-  │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
-  │                                     last here  no earlier session here
-  │ ██████  ██████  ██████  ███████
-  │██      ██    ██ ██   ██ ██          Try: "Show me around PanCode"
-  │██      ██    ██ ██   ██ █████
-  │██      ██    ██ ██   ██ ██
-  │ ██████  ██████  ██████  ███████
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │ Ask Panos…
-  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │ i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.                                      Ctrl+G X dismiss
-  │ autonomy default · ~/…/calibration-lab · main                                                            ctx 262k window │ local · qwen4-35b
-» │ ? keys · / commands · ↓ workers  → tasks  ← rail                             Try /run to dispatch parallel workers │ PanCode │ Alt+U harness
-
-== panterm-rail
-
-threads            folders │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │   ██████  ██    ██ ███   ██
-                           │   ██   ██ ████████ ████  ██
-                           │   ██████  ██    ██ ██ ██ ██
-                           │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
-                           │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
-                           │                                     last here  no earlier session here
-                           │ ██████  ██████  ██████  ███████
-                           │██      ██    ██ ██   ██ ██          Try: "Show me around PanCode"
-                           │██      ██    ██ ██   ██ █████
-                           │██      ██    ██ ██   ██ ██
-                           │ ██████  ██████  ██████  ███████
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-                           │ Ask Panos…
-                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-new                   menu │ i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.             Ctrl+G X dismiss
-───────────────────────────│ autonomy default · ~/…/calibration-lab · main                                   ctx 262k window │ local · qwen4-35b
-                         « │ Threads rail · ↑↓ move · Enter new · Tab folders · Esc composer                                       Alt+U harness
 
 == panterm-routes
 
-threads            folders │
+home | threads | folders   │
                            │
                            │
                            │
@@ -132,7 +46,7 @@ new                   menu │  main -> local/qwen4-35b [user: main]
 
 == panterm-memory
 
-threads            folders │
+home | threads | folders   │
                            │
                            │
                            │

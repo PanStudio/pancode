@@ -13,28 +13,28 @@
 			"path": "assets/social/cast-headless-run.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "b4a61d2f24f85996bf80b513a14374ea91c0e1faaa3aeb3a0b510e7efef3f64e"
+			"sha256": "32f344bd3fc19948f47be7241613bb540f3b5494f610c499a5a070c56b2017da"
 		},
 		"cast-let-it-work": {
 			"source": "assets/guides/cast-let-it-work.png",
 			"path": "assets/social/cast-let-it-work.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "ea1a2c48bed7ebc345fa572fb890715333dbbf733d9cf50c9adce6444f610bc5"
+			"sha256": "0339a1a9788297d3868efcaad562d6b59aa1871404e0468f07909dc530b1364b"
 		},
 		"cli-arena": {
 			"source": "assets/guides/cli-arena.png",
 			"path": "assets/social/cli-arena.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "4afe15a6be488f79a97d3f63efbd9067c340dcde5ab685f2240f9dcab4615ab0"
+			"sha256": "6c5f627efb6d922adea2c0dd324c34d0c494a51584ac2a131c4814ee544957c1"
 		},
 		"cli-diffusion-mercury": {
 			"source": "assets/guides/cli-diffusion-mercury.png",
 			"path": "assets/social/cli-diffusion-mercury.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "3a55a365aaa46ab63984ba2a08b5c36f352da07a48fbcfd2adba3affe86ffa19"
+			"sha256": "0e856e0502bca38d569c268b4a6b9025f14746daf02bcc9ab44aa0ece2e8902c"
 		},
 		"cli-extension-validate": {
 			"source": "assets/guides/cli-extension-validate.png",
@@ -83,7 +83,7 @@
 			"path": "assets/social/cli-recorded-run.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "bd2b65703835b898726e3bd7e575bd40f90e1c82d4d3addd14fb9305bd5cba30"
+			"sha256": "fb57ecd4ea9c2ebdcf9dd8639ca400d999b6a88508b7a59fe7c3c35d2a4acc5c"
 		},
 		"cli-report-preview": {
 			"source": "assets/guides/cli-report-preview.png",
@@ -97,21 +97,21 @@
 			"path": "assets/social/cli-store-stat.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "48c0063b59e7959cf9b9f4cb6129f18b79898c07a3289d3b9830c11062445389"
+			"sha256": "282cf70e366db14f7f2af01ccab0bbfab875cb79bdc5f516071337207e2d3b42"
 		},
 		"gui-task": {
 			"source": "assets/gui-task.png",
 			"path": "assets/social/gui-task.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "0b0c82a1b7ccf90f0e236f304190424000f84b7e0c0e903a4c5a8bb5df329a7d"
+			"sha256": "5bce3e153f03cab14180072bddf41cd8c29023cddbb5ebddbcba8fa168afd744"
 		},
 		"tui-configure-saved": {
 			"source": "assets/guides/tui-configure-saved.png",
 			"path": "assets/social/tui-configure-saved.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "1ef4de741b139df552c3ed022c802dc3cb62df951ebaab4b02141294f18f7999"
+			"sha256": "921ac44ce497781a30977c2fcd119d53a37f9e0a91fe46f881833a9c435b2df8"
 		},
 		"tui-configure-source": {
 			"source": "assets/guides/tui-configure-source.png",
@@ -125,77 +125,77 @@
 			"path": "assets/social/tui-context.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "7b36bcf68d7310e68cb0f55c0c2b8c90466cc2517bec980a3950a6578de8f789"
+			"sha256": "3d223dcdf5c647e960c06ccff8e79a466bd24cf8961b00ff54acd897ead8d648"
 		},
 		"tui-experiment-contract": {
 			"source": "assets/guides/tui-experiment-contract.png",
 			"path": "assets/social/tui-experiment-contract.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "2cc198a919d1f2a2a31f330139c345435ecb7ec1c4ca1d1bce08e009150ff0d0"
+			"sha256": "776b45b2a76dda386463821dc9bcc2f1644634857a228d4bddbd0211d65c65cb"
 		},
 		"tui-hub-installed": {
 			"source": "assets/guides/tui-hub-installed.png",
 			"path": "assets/social/tui-hub-installed.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "4fed8e81f2188f3c5f2e8fbf81f7df068e82d20f13a839e172c171c8fd67016e"
+			"sha256": "072498dae56f92338dfdc461733b6b2e1efbbb4ce49aae95ab19672519109772"
 		},
 		"tui-interop": {
 			"source": "assets/guides/tui-interop.png",
 			"path": "assets/social/tui-interop.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "482724b995f93e87b45bf36f56d75a209d02aac5a722db7700156459f0137de2"
+			"sha256": "3ee8bbd1177896476f5071a7fe1fd3e1bffda1831cf41d8213f58e656da9563e"
 		},
 		"tui-poll": {
 			"source": "assets/guides/tui-poll.png",
 			"path": "assets/social/tui-poll.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "e56406be411961efeeecea10f4d5586b975bb06ec991210825c27dff9e918efe"
+			"sha256": "41c46a45daf4518f186b5f39c97eb44e855b3ce7cdfb58a4a1d1b2429369c933"
 		},
 		"tui-settings-fleet": {
 			"source": "assets/guides/tui-settings-fleet.png",
 			"path": "assets/social/tui-settings-fleet.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "e51bc070419f3b6340d80aae2ed516fe2bb604184dcd886ab37b7ab62bfbcb22"
+			"sha256": "659c7db99a3e671931f0df52549e7623307c9fe18af36e9dd5dac2d16c96a2e4"
 		},
 		"tui-settings-models": {
 			"source": "assets/guides/tui-settings-models.png",
 			"path": "assets/social/tui-settings-models.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "74e6b944fe5f0f69118e4a5abce61abec29fa38b301cddec2f814e8e1882bad2"
+			"sha256": "a5d5b3c923d339fc1295ba8bbc692ec89202c612345d00df8b6f40f739eb153f"
 		},
 		"tui-usage": {
 			"source": "assets/guides/tui-usage.png",
 			"path": "assets/social/tui-usage.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "ed1add035faeeefb986b7fd58db9a7d80a6d9b91c063211a2e9fef105d474a71"
+			"sha256": "259b771ce1d45bd520bbea7d247c5756e02b4eb094da2a1a35b5ac0d59547117"
 		},
 		"tui-verify-result": {
 			"source": "assets/guides/tui-verify-result.png",
 			"path": "assets/social/tui-verify-result.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "28593e8d2dc915b7c00f65007b3611ec2c01486d30ed20f2b3c74af70ecd5173"
+			"sha256": "5c00ddca9c1eaf1dd407cc6dcbee17857adb0a14834c57d626c8027b6d79ce61"
 		},
 		"tui-view-result": {
 			"source": "assets/guides/tui-view-result.png",
 			"path": "assets/social/tui-view-result.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "2fc3240525c671165eca9b1809eec9a9c60deb2113b40f1d6d8949b460552031"
+			"sha256": "dd91153188d131f0c08cdca79e2352f6a3c0e223997565d70c6d24e54fa3ecda"
 		},
 		"tui-worker-list": {
 			"source": "assets/guides/tui-worker-list.png",
 			"path": "assets/social/tui-worker-list.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "544049c3e789d18d4b9445c0240171318c485b3b41124971ed59ae0ef74d947e"
+			"sha256": "fabfabdac5d874f8b9853fe69434c45b8db2a5cc4fd828636466bfed6080a860"
 		}
 	}
 }

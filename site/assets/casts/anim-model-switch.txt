@@ -15,7 +15,7 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
    ████  ██ ██ ██ ██
    ██    ██ ██ ██  █
    ██     ███  ██  █      ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
-                          Try: "Show me around PanCode"
+                          Run /tour or ask "Show me around PanCode"
  ████  ███  ████  █████
 ██    ██ ██ ██ ██ ██
 ██    ██ ██ ██ ██ ████

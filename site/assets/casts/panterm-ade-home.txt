@@ -1,18 +1,214 @@
-PanCode home screen in PanTerm
+PanCode home boot inside PanTerm: HOME rail, row menu, threads and folders, and project tab
 Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+
+== tui-boot
+
+home | threads | folders   │
+                           │
+Projects                   │
+1 bookshelf-api            │
+  ~/projects/bookshelf-api │
+2 calibration-lab          │
+  ~/projects/calibration-l…│
+3 lab-tools                │
+  ~/projects/lab-tools     │
+                           │
+Start                      │
+4 Open a folder…           │
+  pick a folder            │   ██████  ██    ██ ███   ██
+5 New project…             │   ██   ██ ████████ ████  ██
+  create a folder          │   ██████  ██    ██ ██ ██ ██
+6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+  your home folder         │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
+                           │                                     last here  no earlier session here
+                           │ ██████  ██████  ██████  ███████
+                           │██      ██    ██ ██   ██ ██          Run /tour or ask "Show me around PanCode"
+                           │██      ██    ██ ██   ██ █████
+                           │██      ██    ██ ██   ██ ██
+                           │ ██████  ██████  ██████  ███████
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │ Ask Panos…
+new                   menu │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+───────────────────────────│ autonomy default · ~                                                            ctx 262k window │ local · qwen4-35b
+                         « │ ? keys · / commands · ↓ workers  → tasks  ← rail    Try /run to dispatch parallel workers │ PanCode │ Alt+U harness
 
 == panterm-home
 
+home | threads | folders   │
+                           │
+Projects                   │
+1 bookshelf-api            │
+  ~/projects/bookshelf-api │
+2 calibration-lab          │
+  ~/projects/calibration-l…│
+3 lab-tools                │
+  ~/projects/lab-tools     │
+                           │
+Start                      │
+4 Open a folder…           │
+  pick a folder            │   ██████  ██    ██ ███   ██
+5 New project…             │   ██   ██ ████████ ████  ██
+  create a folder          │   ██████  ██    ██ ██ ██ ██
+6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+  your home folder         │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
+                           │                                     last here  no earlier session here
+                           │ ██████  ██████  ██████  ███████
+                           │██      ██    ██ ██   ██ ██          Run /tour or ask "Show me around PanCode"
+                           │██      ██    ██ ██   ██ █████
+                           │██      ██    ██ ██   ██ ██
+                           │ ██████  ██████  ██████  ███████
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │ Ask Panos…
+new                   menu │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+───────────────────────────│ autonomy default · ~                                                            ctx 262k window │ local · qwen4-35b
+                         « │ ? keys · / commands · ↓ workers  → tasks  ← rail    Try /run to dispatch parallel workers │ PanCode │ Alt+U harness
 
-PanCode                                             ~/projects/calibration-lab
+== panterm-home-menu
 
-Projects
-❯ bookshelf-api    ~/projects/bookshelf-api  git repository
-  calibration-lab  ~/projects/calibration-lab  git repository
+home | threads | folders   │
+                           │
+Projects                   │
+1 bookshelf-api            │
+  ~/projects/bookshelf-api │
+╭─────────────────────────╮│
+│ Open in new tab         ││
+│ Open here               ││
+│ Copy path               ││
+╰─────────────────────────╯│
+Start                      │
+4 Open a folder…           │
+  pick a folder            │   ██████  ██    ██ ███   ██
+5 New project…             │   ██   ██ ████████ ████  ██
+  create a folder          │   ██████  ██    ██ ██ ██ ██
+6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+  your home folder         │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
+                           │                                     last here  no earlier session here
+                           │ ██████  ██████  ██████  ███████
+                           │██      ██    ██ ██   ██ ██          Run /tour or ask "Show me around PanCode"
+                           │██      ██    ██ ██   ██ █████
+                           │██      ██    ██ ██   ██ ██
+                           │ ██████  ██████  ██████  ███████
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │ Ask Panos…
+new                   menu │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+───────────────────────────│ autonomy default · ~                                                            ctx 262k window │ local · qwen4-35b
+                         « │ Home rail · ↑↓ move · Enter choose · Esc back                                                         Alt+U harness
 
-Start
-  Open a folder…   pick a folder and start a new session there
-  New project…     create a folder and start there
-  Start here       new session in ~/projects/calibration-lab
+== panterm-rail
 
-↑↓ move · Enter select · Esc close window · q quit
+home | threads | folders   │
+                           │
+~                          │
+▾ projects/                │
+  ▸ bookshelf-api/  ⎇ main │
+  ▸ calibration-lab/       │
+  ▸ lab-tools/      ⎇ main │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │   ██████  ██    ██ ███   ██
+                           │   ██   ██ ████████ ████  ██
+                           │   ██████  ██    ██ ██ ██ ██
+                           │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+                           │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
+                           │                                     last here  no earlier session here
+                           │ ██████  ██████  ██████  ███████
+                           │██      ██    ██ ██   ██ ██          Run /tour or ask "Show me around PanCode"
+                           │██      ██    ██ ██   ██ █████
+                           │██      ██    ██ ██   ██ ██
+                           │ ██████  ██████  ██████  ███████
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │ Ask Panos…
+new                   menu │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+───────────────────────────│ autonomy default · ~                                                            ctx 262k window │ local · qwen4-35b
+                         « │ Folders rail · ↑↓ move · Enter collapse · Tab home · m menu · . show dot-folders · Esc composer       Alt+U harness
+
+== panterm-tabs-panes
+
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │████  ██ ██ ██  █    ████  ███  ████  █████
+  │██ ██ █████ ███ █   ██    ██ ██ ██ ██ ██
+  │████  ██ ██ ██ ██   ██    ██ ██ ██ ██ ████
+  │██    ██ ██ ██  █   ██    ██ ██ ██ ██ ██
+  │██     ███  ██  █    ████  ███  ████  █████
+  │
+  │PanCode 0.9.9-rc.1 · Systems software for coding agents
+  │  awareness  not indexed yet · /context init
+  │  last here  no earlier session here
+  │
+  │  Ask Panos to explain code before you change it.
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ Ask Panos…
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ ~                                    ctx 262k window │ qwen4-35b
+» │ ? keys · / commands · ↓ workers  → tasks           Alt+U harness

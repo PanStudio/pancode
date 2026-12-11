@@ -268,6 +268,12 @@ function prepareHome(dir, scenario) {
 	);
 	writeFileSync(join(dir, "group"), `root:x:0:\nresearcher:x:${gid}:\n`);
 	writeFileSync(join(home, ".npmrc"), "update-notifier=false\nfund=false\n");
+	// Mark the first-run onboarding tour as seen for every capture except the dedicated tour scenario,
+	// so the tour overlay never covers another shot.
+	if (!scenario.showTour) {
+		mkdirSync(join(home, ".local/state/pancode/welcome"), { recursive: true });
+		writeFileSync(join(home, ".local/state/pancode/welcome/tour-seen"), "");
+	}
 	if (scenario.repo) seedRepo(join(home, "projects", scenario.repo), scenario.fixture ?? scenario.repo, scenario);
 	for (const extra of scenario.extraRepos ?? []) {
 		seedRepo(join(home, "projects", extra.repo), extra.fixture ?? extra.repo, extra);
@@ -448,7 +454,7 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 			? {
 					TERM_PROGRAM: "PanTerm",
 					PANCODE_LAUNCHER_WINDOW: "1",
-					PANTERM_CONTROL: "/tmp/panterm-cfg/control.sock",
+					PANTERM_CONTROL: "/tmp/panterm-cfg/p.sock",
 				}
 			: {}),
 		...(scenario.env ?? {}),
@@ -503,6 +509,25 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 	const quoted = args.map((arg) => (arg === "$PT_TAB" || arg === "$PT_PANE" ? `"${arg}"` : quote(arg)));
 	const prefix = pantermCfgDir ? `PT_TAB="$` + `{PANTERM_TAB:-1}"\nPT_PANE="$` + `{PANTERM_PANE:-1}"\n` : "";
 	writeFileSync(script, `#!/bin/sh\n${prefix}exec ${quoted.join(" ")}\n`, { mode: 0o700 });
+	if (pantermCfgDir) {
+		// Tab/pane launcher invoked by PanTerm when PanCode opens a project tab or worker lane via control.sock.
+		const chdirIdx = args.indexOf("--chdir");
+		const baseArgs = args.slice(0, chdirIdx);
+		const tabQuoted = baseArgs.map((arg) => (arg === "$PT_TAB" || arg === "$PT_PANE" ? `"${arg}"` : quote(arg)));
+		const tabScript = join(dir, "sandbox-tab.sh");
+		writeFileSync(
+			tabScript,
+			[
+				"#!/bin/sh",
+				prefix.trimEnd(),
+				`TARGET_DIR="$` + `{1:-/home/researcher}"`,
+				'if [ "$#" -gt 0 ]; then shift; fi',
+				`exec ${tabQuoted.join(" ")} --chdir "$TARGET_DIR" /home/researcher/.local/bin/pancode "$@"`,
+				"",
+			].join("\n"),
+			{ mode: 0o700 },
+		);
+	}
 	return script;
 }
 
@@ -784,7 +809,7 @@ async function record(scenario, timing) {
 }
 
 async function recordPanterm(scenario, dir, outDir, timing) {
-	const cfgDir = join(dir, "panterm-cfg");
+	const cfgDir = join(dirname(dir), "_pt");
 	mkdirSync(cfgDir, { recursive: true });
 	const script = sandboxScript(dir, scenario, { pantermCfgDir: cfgDir });
 	const session = new PantermSession({
@@ -793,6 +818,7 @@ async function recordPanterm(scenario, dir, outDir, timing) {
 		pantermBin,
 		x11LibDir,
 		sandboxScript: script,
+		tabLauncher: join(dir, "sandbox-tab.sh"),
 		outDir,
 	});
 	console.log(`${scenario.id}: recording in PanTerm (Xvfb)`);

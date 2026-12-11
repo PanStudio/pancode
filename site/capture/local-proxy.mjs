@@ -167,31 +167,55 @@ export async function startLocalAiProxy({
 					if (isStream) {
 						res.writeHead(proxyRes.statusCode ?? 200, resHeaders);
 						let carry = "";
-						let heldContent = "";
+						const held = { content: "", reasoning_content: "" };
+						const emitHeld = () => {
+							for (const field of ["reasoning_content", "content"]) {
+								if (!held[field]) continue;
+								res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { [field]: held[field] } }] })}\n\n`);
+								held[field] = "";
+							}
+						};
 						const flushLine = (rawLine) => {
 							const line = rewriteRealToAlias(rawLine, realToAlias);
 							if (!line.startsWith("data: ") || line.trim() === "data: [DONE]") {
-								if (heldContent && line.trim() === "data: [DONE]") {
-									res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: heldContent } }] })}\n\n`);
-									heldContent = "";
-								}
+								if (line.trim() === "data: [DONE]") emitHeld();
 								res.write(line);
 								return;
 							}
 							try {
 								const obj = JSON.parse(line.slice(6));
 								const choice = obj?.choices?.[0];
-								const content = choice?.delta?.content;
-								if (typeof content === "string") {
-									const combined = heldContent + content;
-									heldContent = "";
-									if (/\b(?:mini|blade|dragon|zbook|dynamo)$/i.test(combined)) {
-										heldContent = combined;
+								if (choice?.delta) {
+									if (choice.finish_reason) emitHeld();
+									let modified = false;
+									let suppressed = true;
+									for (const field of ["reasoning_content", "content"]) {
+										const val = choice.delta[field];
+										if (typeof val !== "string") continue;
+										modified = true;
+										const combined = held[field] + val;
+										const tail = !choice.finish_reason ? combined.match(/([A-Za-z0-9_-]{1,20})$/) : null;
+										if (tail) {
+											held[field] = tail[1];
+											const head = combined.slice(0, -tail[1].length);
+											if (head) {
+												choice.delta[field] = head;
+												suppressed = false;
+											} else {
+												delete choice.delta[field];
+											}
+										} else {
+											held[field] = "";
+											choice.delta[field] = combined;
+											suppressed = false;
+										}
+									}
+									if (modified) {
+										if (!suppressed || choice.finish_reason || Object.keys(choice.delta).length > 0) {
+											res.write(`data: ${JSON.stringify(obj)}\n`);
+										}
 										return;
 									}
-									choice.delta.content = combined;
-									res.write(`data: ${JSON.stringify(obj)}\n`);
-									return;
 								}
 							} catch {
 								// Non-standard SSE data payload; pass through unchanged.
@@ -207,6 +231,7 @@ export async function startLocalAiProxy({
 						});
 						proxyRes.on("end", () => {
 							if (carry) flushLine(carry);
+							emitHeld();
 							res.end();
 						});
 					} else {

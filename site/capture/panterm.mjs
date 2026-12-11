@@ -6,8 +6,8 @@
 // captures real window screenshots with ImageMagick `import`.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { createConnection, createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -228,17 +228,117 @@ export function keyToBytes(key) {
 	return key;
 }
 
+function decodeControlFields(payload) {
+	if (payload.byteLength === 0 || payload[payload.byteLength - 1] !== 0) return null;
+	return payload
+		.subarray(0, payload.byteLength - 1)
+		.toString("utf8")
+		.split("\0");
+}
+
+function rewriteSandboxControlFrame(fields, tabLauncher) {
+	const verb = fields[0];
+	if (verb === "open-tab" && fields.length >= 5) {
+		const [_, cwd, title, tag, nStr, ...rest] = fields;
+		const n = Number.parseInt(nStr, 10) || 0;
+		const envFields = rest.slice(0, n);
+		const progArgs = rest.slice(n);
+		// Rewrite sandbox /opt/pancode launches (or empty default shell) through the host bwrap tab launcher.
+		const cliArgs = extractPancodeArgs(progArgs);
+		return [
+			"open-tab",
+			"",
+			title,
+			tag,
+			String(envFields.length),
+			...envFields,
+			tabLauncher,
+			cwd || "/home/researcher",
+			...cliArgs,
+		];
+	}
+	if (verb === "open-pane" && fields.length >= 7) {
+		const [_, target, dir, ratio, cwd, tag, nStr, ...rest] = fields;
+		const n = Number.parseInt(nStr, 10) || 0;
+		const envFields = rest.slice(0, n);
+		const progArgs = rest.slice(n);
+		const cliArgs = extractPancodeArgs(progArgs);
+		return [
+			"open-pane",
+			target,
+			dir,
+			ratio,
+			"",
+			tag,
+			String(envFields.length),
+			...envFields,
+			tabLauncher,
+			cwd || "/home/researcher",
+			...cliArgs,
+		];
+	}
+	return fields;
+}
+
+function extractPancodeArgs(progArgs) {
+	if (!progArgs.length) return [];
+	// [node, .../dist/cli/index.js, ...cliArgs] or [pancode, ...cliArgs]
+	if (progArgs.length >= 2 && progArgs[1].endsWith("/dist/cli/index.js")) return progArgs.slice(2);
+	if (progArgs[0].endsWith("/pancode") || progArgs[0] === "pancode") return progArgs.slice(1);
+	return progArgs.slice(1);
+}
+
+function startControlProxy(realSock, proxySock, tabLauncher) {
+	if (existsSync(proxySock)) unlinkSync(proxySock);
+	const server = createServer((client) => {
+		const upstream = createConnection({ path: realSock });
+		let buf = Buffer.alloc(0);
+		client.on("data", (chunk) => {
+			buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
+			while (buf.length >= 4) {
+				const len = buf.readUInt32LE(0);
+				if (buf.length < 4 + len) return;
+				const payload = buf.subarray(4, 4 + len);
+				buf = buf.subarray(4 + len);
+				const fields = decodeControlFields(payload);
+				if (fields) {
+					const rewritten = rewriteSandboxControlFrame(fields, tabLauncher);
+					upstream.write(encodeControlFrame(rewritten));
+				}
+			}
+		});
+		upstream.on("data", (chunk) => {
+			if (!client.destroyed) client.write(chunk);
+		});
+		const closeBoth = () => {
+			if (!client.destroyed) client.end();
+			if (!upstream.destroyed) upstream.end();
+		};
+		client.on("error", closeBoth);
+		upstream.on("error", closeBoth);
+		client.on("end", () => upstream.end());
+		upstream.on("end", () => client.end());
+	});
+	return new Promise((resolveServer, rejectServer) => {
+		server.once("error", rejectServer);
+		server.listen(proxySock, () => resolveServer(server));
+	});
+}
+
 export class PantermSession {
-	constructor({ dir, scenario, pantermBin, x11LibDir, sandboxScript, outDir }) {
+	constructor({ dir, scenario, pantermBin, x11LibDir, sandboxScript, tabLauncher, outDir }) {
 		this.dir = dir;
 		this.id = scenario.id;
 		this.scenario = scenario;
 		this.pantermBin = pantermBin;
 		this.x11LibDir = x11LibDir;
 		this.sandboxScript = sandboxScript;
+		this.tabLauncher = tabLauncher ?? sandboxScript;
 		this.outDir = outDir;
-		this.cfgDir = join(dir, "panterm-cfg");
+		this.cfgDir = join(dirname(dir), "_pt");
 		this.sockPath = join(this.cfgDir, "control.sock");
+		this.proxySockPath = join(this.cfgDir, "p.sock");
+		this.controlProxy = null;
 		this.tapLog = join(dir, "panterm.raw");
 		this.tapSize = join(dir, "winsize.txt");
 		this.mirrorSocket = join(dir, "mirror.sock");
@@ -352,6 +452,9 @@ export class PantermSession {
 			env.LD_LIBRARY_PATH = env.LD_LIBRARY_PATH ? `${this.x11LibDir}:${env.LD_LIBRARY_PATH}` : this.x11LibDir;
 		}
 		this.xEnv = env;
+
+		// Start control.sock proxy before PanTerm spawns so PanCode sees sandbox-control.sock immediately on boot.
+		this.controlProxy = await startControlProxy(this.sockPath, this.proxySockPath, this.tabLauncher);
 
 		this.pt = spawn(this.pantermBin, ["--config-dir", this.cfgDir], {
 			env,
@@ -591,6 +694,10 @@ export class PantermSession {
 			spawnSync("tmux", ["-S", this.mirrorSocket, "kill-server"], { env: { ...process.env, TMUX: "" } });
 		} catch {
 			// ignore
+		}
+		if (this.controlProxy) {
+			await new Promise((done) => this.controlProxy.close(() => done()));
+			this.controlProxy = null;
 		}
 		if (this.pt && this.pt.exitCode === null) {
 			this.pt.kill("SIGTERM");

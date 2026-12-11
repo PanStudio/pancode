@@ -3,34 +3,34 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 
 == tui-worker-list-home
 
-  │○ Untitled goal                                                                          ⚙ qwen4-35b · default
-  │▣ ~/projects/calibration-lab (home)  + attach                                                      ◷ 3g37 live
-  │
-  │━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │    state   agent         time  in  out  now · task
-  │  ╌╌ Completed · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  │  ❯ ✓ done  council of 3  3.4s           You are one participant in an opinion poll. Answer from your own j…
-  │  council of 3 · You are one participant in an opinion poll. Answer from your own judgment, indep… ─── 3.4s
-  │  ❯ p1                                p2                                  p3
-  │  local · qwen4-35b                   local · qwen4-35b                   local · qwen4-35b
-  │  ✓ answered, not verified · 3.0s ·…  ✓ answered, not verified · 3.4s ·…  ✓ answered, not verified · 2.8s ·…
-  │  │ node:test: node:test.             │ node:test: node:test, because     │ node:test: node:test.
-  │  │ package.json declares "type":     │ the package is already built for  │ package.json declares no
-  │  │ "module" with zero dependencies   │ it: package.json declares         │ dependencies at all ("type":
-  │  │ and `"test": "node --test         │ "type": "module" with the script  │ "module", scripts.test = "node
-  │  │ … 19 more in /views dispatch:18…  │ … 27 more in /views dispatch:lt…  │ … 18 more in /views dispatch:1r…
-  │  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  │  synthesis
-  │  local · qwen4-35b
-  │  ✓ answered, not verified · 0ms
-  │  │ vote: node:test 3–0
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Enter] detail · [Esc] close ━
-» │ autonomy default · calibration-lab · main                                        ctx 262k window │ qwen4-35b
+home | threads | folders   │○ Untitled goal                                                 ⚙ qwen4-35b · default
+                           │▣ ~/projects/calibration-lab (home)  + attach                             ◷ ccuw live
+○ Untitled goal            │
+  calibration-lab · idle   │━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │    state   agent         time  in  out  now · task
+                           │  ╌╌ Completed · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+                           │  ❯ ✓ done  council of 3  2.9s           You are one participant in an opinion pol…
+                           │  council of 3 · You are one participant in an opinion poll. Answer from… ─── 2.9s
+                           │  ❯ p1 · ✓ answered, not verified · 2.6s · 172 out · node:test: The package is alr…
+                           │    p2 · ✓ answered, not verified · 2.9s · 209 out · node:test: The package alread…
+                           │    p3 · ✓ answered, not verified · 2.9s · 198 out · node:test: The package alread…
+                           │    synthesis · ✓ answered, not verified · 0ms · vote: node:test 3–0
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+new                   menu │
+───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Enter] detail · [Esc] close ━
+                         « │ calibration-lab · main                                  ctx 262k window │ qwen4-35b

@@ -45,7 +45,7 @@ SHA-256: e1c73d4d0ee21b99cdc317ddf04705b1f5c949fae749e9e57c052f5fe9dd8bf5
 Registration check: passed
 Registration check executes the package's startup code in a private copy under its declared Node permissions, inside the OS sandbox when one is available (network blocked unless declared). Permissions are a seat belt, not a boundary against hostile code. No activation or handler invocation occurs.
 ~/projects/calibration-lab $ pancode extensions test .pancode/dev/extensions/lint-status
-✔ lint-status status behavior (23.130302ms)
+✔ lint-status status behavior (15.634121ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -53,7 +53,7 @@ Registration check executes the package's startup code in a private copy under i
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 192.335412
+ℹ duration_ms 162.262231
 ~/projects/calibration-lab $
 
 == cli-playbook-graph
@@ -115,8 +115,8 @@ planned install skill:tdd (project)
   "ok": true,
   "plan": {
     "version": 1,
-    "id": "718fff1d3acde0e6",
-    "createdAt": "2026-12-11T02:45:54.478Z",
+    "id": "78203817abfc4814",
+    "createdAt": "2026-12-11T03:51:32.856Z",
     "cwd": "/home/researcher/projects/calibration-lab",
     "request": {
       "operation": "install",
@@ -189,7 +189,7 @@ planned install skill:tdd (project)
     "diagnostics": []
   },
   "apply": {
-    "planId": "718fff1d3acde0e6",
+    "planId": "78203817abfc4814",
     "dryRun": true,
     "outcomes": [
       {
@@ -259,7 +259,7 @@ stored results:run-042.csv (42 B) from /home/researcher/projects/calibration-lab
 ref       results:run-042.csv
 path      /home/researcher/.cache/pancode/store/7e80b71a546b499d/results/run-042.csv
 bytes     42
-modified  2026-12-11 02:46:03Z
+modified  2026-12-11 03:51:40Z
 drift     none
 sha256    e04f3f7a5c4bc0bfc01b7b59ed571a18e0a0bdb0b4c958c96662fb4d71a556a5
 generated no producing run on record

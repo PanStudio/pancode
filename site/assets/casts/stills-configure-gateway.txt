@@ -32,7 +32,7 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 │
 │  Testing litellm / qwen4-35b ...
 │
-◇  Testing litellm / qwen4-35b ... answered in 0.3 s.
+◇  Testing litellm / qwen4-35b ... answered in 0.2 s.
 ◇  connection litellm saved, runtime litellm
 ◇  chat runs on litellm, model qwen4-35b
 ◇  fleet default is litellm
@@ -43,8 +43,8 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 │  (saved) side -> litellm/qwen4-35b (only capable model available for side) comms -> main (follows main, the model the operator is talking to)
 │  agents.fast -> litellm/qwen4-35b (only capable model available for agents.fast) agents.balanced -> litellm/qwen4-35b (only capable model
 │  available for agents.balanced) agents.deep -> litellm/qwen4-35b (only capable model available for agents.deep) vision: unrouted (no available
-│  llama.cpp model supports image input) decide: unrouted (no configured connection implements decide) embed: unrouted (no configured connection
-│  implements embed)
+│  OpenAI-compatible model supports image input) decide: unrouted (no configured connection implements decide) embed: unrouted (no configured
+│  connection implements embed)
 │
 │  Start PanCode:
 ●    pancode

@@ -31,301 +31,301 @@ plugin:zulipchat       0.8.3    available  bundled  panstudio verified MIT
 
 == tui-context
 
-  │○ Listing and describing repository files                                                                                ⚙ qwen4-35b · default
-  │▣ ~/projects/calibration-lab (home)  + attach                                                                                      ◷ 2dc9 live
-  │
-  │▸ inspected 4 files                                                                                                                         ✓
-  │  │ read README.md                                                                                                  lines 1-24 of 24 · 827B ✓
-  │  │ read package.json                                                                                                 lines 1-9 of 9 · 160B ✓
-  │  │ read temperature.mjs                                                                                           lines 1-41 of 41 · 1.3KB ✓
-  │  │ read calibration.test.mjs                                                                                      lines 1-67 of 67 · 2.9KB ✓
-  │
-  ││ Thinking · Simple listing and explanation. The repository has 4 files.
-  │
-  │✦ The repo has four files (plus the .git directory), all read just now; nothing was changed.
-  │
-  │  - README.md — Project readme describing the temperature conversion example, its file layout, and how to run the tests with npm test.
-  │  - package.json — npm manifest for the private temperature-calibration package; declares "type": "module" and the test script that runs node
-  │    --test calibration.test.mjs.
-  │  - temperature.mjs — The source module exporting four conversion functions (celsiusToKelvin, kelvinToCelsius, celsiusToFahrenheit,
-  │    fahrenheitToCelsius) that validate input with TypeError and reject sub-absolute-zero temperatures with RangeError.
-  │  - calibration.test.mjs — Test suite using node:test and node:assert/strict covering freezing/boiling points, absolute zero, round trips
-  │    within 1e-10, and the TypeError/RangeError cases.
-  │
-  │  One note: the README says to run cd temperature-calibration && npm test, but the checkout root here is calibration-lab itself, so the
-  │  command works without the cd.
-  │
-  │✓ Done · 4.7s work · 1.6s waiting on you · 3 calls · new in 4.9k · out 517 · cached 53.2k · 20:39
-  │
-  │━ Context window ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │  ████████████████████████──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  │  ───────────────────────────────────────────────────────────────────────────────────▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
-  │  21.1k / 262k tokens · 8.0%
-  │  █ System prompt                             9.2k    3.5%    █ Messages                                   862    0.3%
-  │  █ Tool definitions                          7.8k    3.0%    █ Tool results                              1.8k    0.7%
-  │  █ Agent fleet                               1.0k    0.4%    ─ Free space                                189k   72.0%
-  │  █ Skills                                     229    0.1%    ▒ Autocompact reserve                      52.4k   20.0%
-  │  █ Project context                            238    0.1%
-  │  autocompact at 80% (auto) · 18 active tools
-  │  Next request ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── normal
-  │  input 21.1k · output reserve 20.5k · window left 221k
-  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [/compact] trim history · [/context refresh] re-index · [Esc] close ━
-» │ autonomy default · ~/…/calibration-lab · main                        ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
+home | threads | folders   │○ Listing and describing repository files                                                       ⚙ qwen4-35b · default
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                             ◷ 1tlj live
+○ Listing and describing … │  │ › allowed by you · default autonomy
+  calibration-lab · idle   │  │ ./README.md
+                           │  │ ./calibration.test.mjs
+                           │  │ ./package.json
+                           │  │ ./temperature.mjs
+                           │
+                           │▸ inspected 4 files                                                                                                ✓
+                           │  │ read README.md                                                                         lines 1-24 of 24 · 827B ✓
+                           │  │ read package.json                                                                        lines 1-9 of 9 · 160B ✓
+                           │  │ read temperature.mjs                                                                  lines 1-41 of 41 · 1.3KB ✓
+                           │  │ read calibration.test.mjs                                                             lines 1-67 of 67 · 2.9KB ✓
+                           │
+                           │✦ This repository has four files:
+                           │
+                           │  - README.md — Project overview and documentation describing the temperature conversion functions and how to run
+                           │    the tests.
+                           │  - package.json — Node.js package manifest (version 1.0.0, ES modules, npm test script that runs the test file).
+                           │  - temperature.mjs — The conversion module exporting four functions (celsiusToKelvin, kelvinToCelsius,
+                           │    celsiusToFahrenheit, fahrenheitToCelsius) with validation for type and absolute zero limits.
+                           │  - calibration.test.mjs — Test suite using Node's built-in test runner, covering freezing/boiling points, absolute
+                           │    zero, round-trip precision, and error handling for invalid inputs.
+                           │
+                           │✓ Done · 4.0s work · 1.6s waiting on you · 3 calls · new in 4.5k · out 456 · cached 53.2k · 21:48
+                           │
+                           │━ Context window ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │  ████████████████████─────────────────────────────────────────────────────────────────────────────────────────────
+                           │  ────────────────────────────────────────────────────────────────────▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
+                           │  20.7k / 262k tokens · 7.9%
+                           │  █ System prompt                           9.2k    3.5%    █ Messages                                 621    0.2%
+                           │  █ Tool definitions                        7.8k    3.0%    █ Tool results                            1.7k    0.6%
+                           │  █ Agent fleet                             1.0k    0.4%    ─ Free space                              189k   72.1%
+                           │  █ Skills                                   229    0.1%    ▒ Autocompact reserve                    52.4k   20.0%
+                           │  █ Project context                          238    0.1%
+                           │  autocompact at 80% (auto) · 18 active tools
+                           │  Next request ──────────────────────────────────────────────────────────────────────────────────────────── normal
+new                   menu │  input 20.7k · output reserve 20.5k · window left 221k
+───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [/compact] trim history · [/context refresh] re-index · [Esc] close ━
+                         « │ autonomy default · calibration-lab · main   ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
 
 == tui-settings-models
 
-  │○ Listing and describing repository files                                                                                ⚙ qwen4-35b · default
-  │▣ ~/projects/calibration-lab (home)  + attach                                                                                      ◷ 2dc9 live
-  │  │ read calibration.test.mjs                                                                                      lines 1-67 of 67 · 2.9KB ✓
-  │
-  ││ Thinking · Simple listing and explanation. The repository has 4 files.
-  │
-  │✦ The repo has four files (plus the .git directory), all read just now; nothing was changed.
-  │
-  │  - README.md — Project readme describing the temperature conversion example, its file layout, and how to run the tests with npm test.
-  │  - package.json — npm manifest for the private temperature-calibration package; declares "type": "module" and the test script that runs node
-  │    --test calibration.test.mjs.
-  │  - temperature.mjs — The source module exporting four conversion functions (celsiusToKelvin, kelvinToCelsius, celsiusToFahrenheit,
-  │    fahrenheitToCelsius) that validate input with TypeError and reject sub-absolute-zero temperatures with RangeError.
-  │  - calibration.test.mjs — Test suite using node:test and node:assert/strict covering freezing/boiling points, absolute zero, round trips
-  │    within 1e-10, and the TypeError/RangeError cases.
-  │
-  │  One note: the README says to run cd temperature-calibration && npm test, but the checkout root here is calibration-lab itself, so the
-  │  command works without the cd.
-  │
-  │✓ Done · 4.7s work · 1.6s waiting on you · 3 calls · new in 4.9k · out 517 · cached 53.2k · 20:39
-  │
-  │━ Settings ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │    Sections           [←] │ ▶ Models ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4 entries │ local
-  │    Everyday settings      │    Health     Connection  Used by             Type     Latency    │
-  │  › Models                 │ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌    │ URL: http://127.0.0.1:4000 · Default model:
-  │    Chat and display    *1 │ ❯  ● healthy  local       main+agents+memory  litellm     3 ms    │ qwen4-35b
-  │    Workers                │   Add a connection         Open connection wizard                 │
-  │    Context and memory     │   Maximum answer length    Model limit                    default │ Last probe: 20:39:58
-  │    Safety and limits      │   More options                                                    │
-  │    Workspace              │                                                                   │
-  │    Advanced               │                                                                   │
-  │                           │                                                                   │
-  │                           │                                                                   │
-  │                           │                                                                   │
-  │                           │                                                                   │
-  │                           │                                                                   │ Enter: use, connect, probe, edit, remove ·
-  │                           │                                                                   │ nothing changes until an action is
-  │                           │                                                                   │ confirmed
-  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] open · [←] to sections · [Tab] next section · [↑↓] select · [type] filter · [Esc] close settings ━
-» │ autonomy default · ~/…/calibration-lab · main                        ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
+home | threads | folders   │○ Listing and describing repository files                                                       ⚙ qwen4-35b · default
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                             ◷ 1tlj live
+○ Listing and describing … │
+  calibration-lab · idle   │▸ inspected 4 files                                                                                                ✓
+                           │  │ read README.md                                                                         lines 1-24 of 24 · 827B ✓
+                           │  │ read package.json                                                                        lines 1-9 of 9 · 160B ✓
+                           │  │ read temperature.mjs                                                                  lines 1-41 of 41 · 1.3KB ✓
+                           │  │ read calibration.test.mjs                                                             lines 1-67 of 67 · 2.9KB ✓
+                           │
+                           │✦ This repository has four files:
+                           │
+                           │  - README.md — Project overview and documentation describing the temperature conversion functions and how to run
+                           │    the tests.
+                           │  - package.json — Node.js package manifest (version 1.0.0, ES modules, npm test script that runs the test file).
+                           │  - temperature.mjs — The conversion module exporting four functions (celsiusToKelvin, kelvinToCelsius,
+                           │    celsiusToFahrenheit, fahrenheitToCelsius) with validation for type and absolute zero limits.
+                           │  - calibration.test.mjs — Test suite using Node's built-in test runner, covering freezing/boiling points, absolute
+                           │    zero, round-trip precision, and error handling for invalid inputs.
+                           │
+                           │✓ Done · 4.0s work · 1.6s waiting on you · 3 calls · new in 4.5k · out 456 · cached 53.2k · 21:48
+                           │
+                           │━ Settings ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │    Sections           [←] │ ▶ Models ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4 entries │ local
+                           │    Everyday settings      │    Health     Connection  Latency                  │
+                           │  › Models                 │ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌                  │ URL: http://127.0.0.1:4000 ·
+                           │    Chat and display    *1 │ ❯  ● healthy  local          3 ms                  │ Default model: qwen4-35b
+                           │    Workers                │   Add a connection         Open connection wizard  │
+                           │    Context and memory     │   Maximum answer length    Model limit     default │ Last probe: 21:48:28
+                           │    Safety and limits      │   More options                                     │
+                           │    Workspace              │                                                    │
+                           │    Advanced               │                                                    │
+                           │                           │                                                    │
+                           │                           │                                                    │
+                           │                           │                                                    │
+                           │                           │                                                    │
+                           │                           │                                                    │ Enter: use, connect, probe, edit,
+                           │                           │                                                    │ remove · nothing changes until an
+new                   menu │                           │                                                    │ action is confirmed
+───────────────────────────│━━━━━━━━━━ [Enter] open · [←] to sections · [Tab] next section · [↑↓] select · [type] filter · [Esc] close settings ━
+                         « │ autonomy default · calibration-lab · main   ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
 
 == tui-settings-workers
 
-  │○ Listing and describing repository files                                                                                ⚙ qwen4-35b · default
-  │▣ ~/projects/calibration-lab (home)  + attach                                                                                      ◷ 2dc9 live
-  │  │ read calibration.test.mjs                                                                                      lines 1-67 of 67 · 2.9KB ✓
-  │
-  ││ Thinking · Simple listing and explanation. The repository has 4 files.
-  │
-  │✦ The repo has four files (plus the .git directory), all read just now; nothing was changed.
-  │
-  │  - README.md — Project readme describing the temperature conversion example, its file layout, and how to run the tests with npm test.
-  │  - package.json — npm manifest for the private temperature-calibration package; declares "type": "module" and the test script that runs node
-  │    --test calibration.test.mjs.
-  │  - temperature.mjs — The source module exporting four conversion functions (celsiusToKelvin, kelvinToCelsius, celsiusToFahrenheit,
-  │    fahrenheitToCelsius) that validate input with TypeError and reject sub-absolute-zero temperatures with RangeError.
-  │  - calibration.test.mjs — Test suite using node:test and node:assert/strict covering freezing/boiling points, absolute zero, round trips
-  │    within 1e-10, and the TypeError/RangeError cases.
-  │
-  │  One note: the README says to run cd temperature-calibration && npm test, but the checkout root here is calibration-lab itself, so the
-  │  command works without the cd.
-  │
-  │✓ Done · 4.7s work · 1.6s waiting on you · 3 calls · new in 4.9k · out 517 · cached 53.2k · 20:39
-  │
-  │━ Settings ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │    Sections           [←] │ ▶ Workers ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2 entries │ Workers at once
-  │    Everyday settings      │ ❯ Workers at once    Automatic                            default │
-  │    Models                 │   More options                                                    │ Maximum number of workers running at the
-  │    Chat and display    *1 │                                                                   │ same time.
-  │  › Workers                │                                                                   │
-  │    Context and memory     │                                                                   │ Automatic chooses a limit from available
-  │    Safety and limits      │                                                                   │ CPU and memory, up to eight workers. Choose
-  │    Workspace              │                                                                   │ a number to set a fixed limit.
-  │    Advanced               │                                                                   │
-  │                           │                                                                   │ Default  Automatic
-  │                           │                                                                   │ From     default · not set in any file
-  │                           │                                                                   │
-  │                           │                                                                   │
-  │                           │                                                                   │
-  │                           │                                                                   │ Saved to settings.yaml and applied after a
-  │                           │                                                                   │ restart · * pins
-  │━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] open · [←] to sections · [Tab] next section · [↑↓] select · [*] pin · [type] filter · [Esc] close settings ━
-» │ autonomy default · ~/…/calibration-lab · main                        ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
+home | threads | folders   │○ Listing and describing repository files                                                       ⚙ qwen4-35b · default
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                             ◷ 1tlj live
+○ Listing and describing … │
+  calibration-lab · idle   │▸ inspected 4 files                                                                                                ✓
+                           │  │ read README.md                                                                         lines 1-24 of 24 · 827B ✓
+                           │  │ read package.json                                                                        lines 1-9 of 9 · 160B ✓
+                           │  │ read temperature.mjs                                                                  lines 1-41 of 41 · 1.3KB ✓
+                           │  │ read calibration.test.mjs                                                             lines 1-67 of 67 · 2.9KB ✓
+                           │
+                           │✦ This repository has four files:
+                           │
+                           │  - README.md — Project overview and documentation describing the temperature conversion functions and how to run
+                           │    the tests.
+                           │  - package.json — Node.js package manifest (version 1.0.0, ES modules, npm test script that runs the test file).
+                           │  - temperature.mjs — The conversion module exporting four functions (celsiusToKelvin, kelvinToCelsius,
+                           │    celsiusToFahrenheit, fahrenheitToCelsius) with validation for type and absolute zero limits.
+                           │  - calibration.test.mjs — Test suite using Node's built-in test runner, covering freezing/boiling points, absolute
+                           │    zero, round-trip precision, and error handling for invalid inputs.
+                           │
+                           │✓ Done · 4.0s work · 1.6s waiting on you · 3 calls · new in 4.5k · out 456 · cached 53.2k · 21:48
+                           │
+                           │━ Settings ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │    Sections           [←] │ ▶ Workers ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2 entries │ Workers at once
+                           │    Everyday settings      │ ❯ Workers at once    Automatic             default │
+                           │    Models                 │   More options                                     │ Maximum number of workers running
+                           │    Chat and display    *1 │                                                    │ at the same time.
+                           │  › Workers                │                                                    │
+                           │    Context and memory     │                                                    │ Automatic chooses a limit from
+                           │    Safety and limits      │                                                    │ available CPU and memory, up to
+                           │    Workspace              │                                                    │ eight workers. Choose a number to
+                           │    Advanced               │                                                    │ set a fixed limit.
+                           │                           │                                                    │
+                           │                           │                                                    │ Default  Automatic
+                           │                           │                                                    │ From     default · not set in any
+                           │                           │                                                    │          file
+                           │                           │                                                    │
+                           │                           │                                                    │ Saved to settings.yaml and
+new                   menu │                           │                                                    │ applied after a restart · * pins
+───────────────────────────│━━━━━━━━ [Enter] open · [←] sections · [Tab] section · [↑↓] select · [*] pin · [type] filter · [Esc] close settings ━
+                         « │ autonomy default · calibration-lab · main   ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
 
 == tui-settings-fleet
 
-  │○ Listing and describing repository files                                                                                ⚙ qwen4-35b · default
-  │▣ ~/projects/calibration-lab (home)  + attach                                                                                      ◷ 2dc9 live
-  │  │ read calibration.test.mjs                                                                                      lines 1-67 of 67 · 2.9KB ✓
-  │
-  ││ Thinking · Simple listing and explanation. The repository has 4 files.
-  │
-  │✦ The repo has four files (plus the .git directory), all read just now; nothing was changed.
-  │
-  │  - README.md — Project readme describing the temperature conversion example, its file layout, and how to run the tests with npm test.
-  │  - package.json — npm manifest for the private temperature-calibration package; declares "type": "module" and the test script that runs node
-  │    --test calibration.test.mjs.
-  │  - temperature.mjs — The source module exporting four conversion functions (celsiusToKelvin, kelvinToCelsius, celsiusToFahrenheit,
-  │    fahrenheitToCelsius) that validate input with TypeError and reject sub-absolute-zero temperatures with RangeError.
-  │  - calibration.test.mjs — Test suite using node:test and node:assert/strict covering freezing/boiling points, absolute zero, round trips
-  │    within 1e-10, and the TypeError/RangeError cases.
-  │
-  │  One note: the README says to run cd temperature-calibration && npm test, but the checkout root here is calibration-lab itself, so the
-  │  command works without the cd.
-  │
-  │✓ Done · 4.7s work · 1.6s waiting on you · 3 calls · new in 4.9k · out 517 · cached 53.2k · 20:39
-  │
-  │━ Settings ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │    Sections           [←] │ ▶ Workers ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2 entries │ Workers at once
-  │    Everyday settings      │ ❯ Workers at once    Automatic                            default │
-  │    Models                 │   More options                                                    │ Maximum number of workers running at the
-  │    Chat and display    *1 │                                                                   │ same time.
-  │  › Workers                │                                                                   │
-  │    Context and memory     │                                                                   │ Automatic chooses a limit from available
-  │    Safety and limits      │                                                                   │ CPU and memory, up to eight workers. Choose
-  │    Workspace              │                                                                   │ a number to set a fixed limit.
-  │    Advanced               │                                                                   │
-  │                           │                                                                   │ Default  Automatic
-  │                           │                                                                   │ From     default · not set in any file
-  │                           │                                                                   │
-  │                           │                                                                   │
-  │                           │                                                                   │
-  │                           │                                                                   │ Saved to settings.yaml and applied after a
-  │                           │                                                                   │ restart · * pins
-  │━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] open · [←] to sections · [Tab] next section · [↑↓] select · [*] pin · [type] filter · [Esc] close settings ━
-» │ autonomy default · ~/…/calibration-lab · main                        ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
+home | threads | folders   │○ Listing and describing repository files                                                       ⚙ qwen4-35b · default
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                             ◷ 1tlj live
+○ Listing and describing … │
+  calibration-lab · idle   │▸ inspected 4 files                                                                                                ✓
+                           │  │ read README.md                                                                         lines 1-24 of 24 · 827B ✓
+                           │  │ read package.json                                                                        lines 1-9 of 9 · 160B ✓
+                           │  │ read temperature.mjs                                                                  lines 1-41 of 41 · 1.3KB ✓
+                           │  │ read calibration.test.mjs                                                             lines 1-67 of 67 · 2.9KB ✓
+                           │
+                           │✦ This repository has four files:
+                           │
+                           │  - README.md — Project overview and documentation describing the temperature conversion functions and how to run
+                           │    the tests.
+                           │  - package.json — Node.js package manifest (version 1.0.0, ES modules, npm test script that runs the test file).
+                           │  - temperature.mjs — The conversion module exporting four functions (celsiusToKelvin, kelvinToCelsius,
+                           │    celsiusToFahrenheit, fahrenheitToCelsius) with validation for type and absolute zero limits.
+                           │  - calibration.test.mjs — Test suite using Node's built-in test runner, covering freezing/boiling points, absolute
+                           │    zero, round-trip precision, and error handling for invalid inputs.
+                           │
+                           │✓ Done · 4.0s work · 1.6s waiting on you · 3 calls · new in 4.5k · out 456 · cached 53.2k · 21:48
+                           │
+                           │━ Settings ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │    Sections           [←] │ ▶ Workers ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2 entries │ Workers at once
+                           │    Everyday settings      │ ❯ Workers at once    Automatic             default │
+                           │    Models                 │   More options                                     │ Maximum number of workers running
+                           │    Chat and display    *1 │                                                    │ at the same time.
+                           │  › Workers                │                                                    │
+                           │    Context and memory     │                                                    │ Automatic chooses a limit from
+                           │    Safety and limits      │                                                    │ available CPU and memory, up to
+                           │    Workspace              │                                                    │ eight workers. Choose a number to
+                           │    Advanced               │                                                    │ set a fixed limit.
+                           │                           │                                                    │
+                           │                           │                                                    │ Default  Automatic
+                           │                           │                                                    │ From     default · not set in any
+                           │                           │                                                    │          file
+                           │                           │                                                    │
+                           │                           │                                                    │ Saved to settings.yaml and
+new                   menu │                           │                                                    │ applied after a restart · * pins
+───────────────────────────│━━━━━━━━ [Enter] open · [←] sections · [Tab] section · [↑↓] select · [*] pin · [type] filter · [Esc] close settings ━
+                         « │ autonomy default · calibration-lab · main   ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
 
 == tui-hub-skill-tdd
 
-  │○ Listing and describing repository files                                                                                ⚙ qwen4-35b · default
-  │▣ ~/projects/calibration-lab (home)  + attach                                                                                      ◷ 2dc9 live
-  │  │ read calibration.test.mjs                                                                                      lines 1-67 of 67 · 2.9KB ✓
-  │
-  ││ Thinking · Simple listing and explanation. The repository has 4 files.
-  │
-  │✦ The repo has four files (plus the .git directory), all read just now; nothing was changed.
-  │
-  │  - README.md — Project readme describing the temperature conversion example, its file layout, and how to run the tests with npm test.
-  │  - package.json — npm manifest for the private temperature-calibration package; declares "type": "module" and the test script that runs node
-  │    --test calibration.test.mjs.
-  │  - temperature.mjs — The source module exporting four conversion functions (celsiusToKelvin, kelvinToCelsius, celsiusToFahrenheit,
-  │    fahrenheitToCelsius) that validate input with TypeError and reject sub-absolute-zero temperatures with RangeError.
-  │  - calibration.test.mjs — Test suite using node:test and node:assert/strict covering freezing/boiling points, absolute zero, round trips
-  │    within 1e-10, and the TypeError/RangeError cases.
-  │
-  │  One note: the README says to run cd temperature-calibration && npm test, but the checkout root here is calibration-lab itself, so the
-  │  command works without the cd.
-  │
-  │✓ Done · 4.7s work · 1.6s waiting on you · 3 calls · new in 4.9k · out 517 · cached 53.2k · 20:39
-  │
-  │━ Hub · Skills ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │  ❯ Skills 48 │   Agents 3 │   Prompts 1 │   Playbooks 1 │   Plugins 11 │   Extensions 5
-  │  Browse: 48 packs · [b] installed only · Scope User · [s] Project
-  │  > tdd
-  │  Available ──────────────────────────────────────────────────────────────── │ tdd                                                    v0.5.0
-  │  ❯ tdd               not installed                               — · v0.5.0 │ ◔ not installed in user scope
-  │    coding-standards  not installed                               — · v0.5.0 │ [i] review install
-  │                                                                             │ Not in user scope yet, so there is nothing to update or
-  │                                                                             │ remove; s switches scope.
-  │                                                                             │ ─────────────────────────────────────────────────────────────
-  │                                                                             │ Builds a feature or fix test-first, red to green at
-  │                                                                             │ pre-agreed public seams, one vertical slice at a time. Not
-  │                                                                             │ for designing benchmark criteria; use experiment-protocol.
-  │                                                                             │
-  │                                                                             │ Ref               skill:tdd
-  │                                                                             │ Origin            Bundled with PanCode
-  │                                                                             │ 1–6 of 8 rows · PgUp/PgDn scroll
-  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] back to list · [Esc] clear filter ━
-» │ autonomy default · ~/…/calibration-lab · main                        ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
+home | threads | folders   │○ Listing and describing repository files                                                       ⚙ qwen4-35b · default
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                             ◷ 1tlj live
+○ Listing and describing … │
+  calibration-lab · idle   │▸ inspected 4 files                                                                                                ✓
+                           │  │ read README.md                                                                         lines 1-24 of 24 · 827B ✓
+                           │  │ read package.json                                                                        lines 1-9 of 9 · 160B ✓
+                           │  │ read temperature.mjs                                                                  lines 1-41 of 41 · 1.3KB ✓
+                           │  │ read calibration.test.mjs                                                             lines 1-67 of 67 · 2.9KB ✓
+                           │
+                           │✦ This repository has four files:
+                           │
+                           │  - README.md — Project overview and documentation describing the temperature conversion functions and how to run
+                           │    the tests.
+                           │  - package.json — Node.js package manifest (version 1.0.0, ES modules, npm test script that runs the test file).
+                           │  - temperature.mjs — The conversion module exporting four functions (celsiusToKelvin, kelvinToCelsius,
+                           │    celsiusToFahrenheit, fahrenheitToCelsius) with validation for type and absolute zero limits.
+                           │  - calibration.test.mjs — Test suite using Node's built-in test runner, covering freezing/boiling points, absolute
+                           │    zero, round-trip precision, and error handling for invalid inputs.
+                           │
+                           │✓ Done · 4.0s work · 1.6s waiting on you · 3 calls · new in 4.5k · out 456 · cached 53.2k · 21:48
+                           │
+                           │━ Hub · Skills ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │  ❯ Skills 48 │   Agents 3 │   Prompts 1 │   Playbooks 1 │   Plugins 11 │   Extensions 5
+                           │  Browse: 48 packs · [b] installed only · Scope User · [s] Project
+                           │  > tdd
+                           │  Available ─────────────────────────────────────────────────── │ tdd                                        v0.5.0
+                           │  ❯ tdd               not installed                  — · v0.5.0 │ ◔ not installed in user scope
+                           │    coding-standards  not installed                  — · v0.5.0 │ [i] review install
+                           │                                                                │ Not in user scope yet, so there is nothing to
+                           │                                                                │ update or remove; s switches scope.
+                           │                                                                │ ─────────────────────────────────────────────────
+                           │                                                                │ Builds a feature or fix test-first, red to green
+                           │                                                                │ at pre-agreed public seams, one vertical slice at
+                           │                                                                │ a time. Not for designing benchmark criteria; use
+                           │                                                                │ experiment-protocol.
+                           │                                                                │
+                           │                                                                │ Ref               skill:tdd
+new                   menu │                                                                │ 1–6 of 9 rows · PgUp/PgDn scroll
+───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] back to list · [Esc] clear filter ━
+                         « │ autonomy default · calibration-lab · main   ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
 
 == tui-interop
 
-  │○ Listing and describing repository files                                                                                ⚙ qwen4-35b · default
-  │▣ ~/projects/calibration-lab (home)  + attach                                                                                      ◷ 2dc9 live
-  │  │ read temperature.mjs                                                                                           lines 1-41 of 41 · 1.3KB ✓
-  │  │ read calibration.test.mjs                                                                                      lines 1-67 of 67 · 2.9KB ✓
-  │
-  ││ Thinking · Simple listing and explanation. The repository has 4 files.
-  │
-  │✦ The repo has four files (plus the .git directory), all read just now; nothing was changed.
-  │
-  │  - README.md — Project readme describing the temperature conversion example, its file layout, and how to run the tests with npm test.
-  │  - package.json — npm manifest for the private temperature-calibration package; declares "type": "module" and the test script that runs node
-  │    --test calibration.test.mjs.
-  │  - temperature.mjs — The source module exporting four conversion functions (celsiusToKelvin, kelvinToCelsius, celsiusToFahrenheit,
-  │    fahrenheitToCelsius) that validate input with TypeError and reject sub-absolute-zero temperatures with RangeError.
-  │  - calibration.test.mjs — Test suite using node:test and node:assert/strict covering freezing/boiling points, absolute zero, round trips
-  │    within 1e-10, and the TypeError/RangeError cases.
-  │
-  │  One note: the README says to run cd temperature-calibration && npm test, but the checkout root here is calibration-lab itself, so the
-  │  command works without the cd.
-  │
-  │✓ Done · 4.7s work · 1.6s waiting on you · 3 calls · new in 4.9k · out 517 · cached 53.2k · 20:39
-  │
-  │━ Local coding agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │  Adopts into user [s] project · [c] all kinds · 0 proposed · 0 connected · 5 inventories
-  │  >   type to filter
-  │  Detected ───────────────────────────────────────────────────────────────── │ Claude Code                                          detected
-  │  ❯ Claude Code      2.1.345                                     ✓ present   │ ✓ present · version 2.1.345
-  │    Codex            0.163.0                                     ✓ present   │ /home/researcher/.local/bin/claude
-  │    OpenCode         1.18.32                                     ✓ present   │ acp       ✗ unavailable ACP delegation agent is not
-  │    GitHub Copilot   1.0.123                                     ✓ present   │           configured. Next: Run pancode configure --interop
-  │  Inventory ──────────────────────────────────────────────────────────────── │ headless  ✗ unavailable No connection uses the claude-code
-  │    Claude Code      nothing adoptable                           0 resources │           runtime. Next: Configure a connection with runtime
-  │    Codex            nothing adoptable                           0 resources │           claude-code
-  │    OpenCode         nothing adoptable                           0 resources │
-  │    GitHub Copilot   nothing adoptable                           0 resources │
-  │    Antigravity CLI  nothing adoptable                           0 resources │
-  │  Not installed ──────────────────────────────────────────────────────────── │
-  │    Antigravity CLI  not on PATH                                 ✗ absent    │
-  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [PgUp/PgDn] scroll detail · [/] filter · [s] adopt into user/project · [c] kinds · [Esc] close ━
-» │ autonomy default · ~/…/calibration-lab · main                        ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
+home | threads | folders   │○ Listing and describing repository files                                                       ⚙ qwen4-35b · default
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                             ◷ 1tlj live
+○ Listing and describing … │  │ ./temperature.mjs
+  calibration-lab · idle   │
+                           │▸ inspected 4 files                                                                                                ✓
+                           │  │ read README.md                                                                         lines 1-24 of 24 · 827B ✓
+                           │  │ read package.json                                                                        lines 1-9 of 9 · 160B ✓
+                           │  │ read temperature.mjs                                                                  lines 1-41 of 41 · 1.3KB ✓
+                           │  │ read calibration.test.mjs                                                             lines 1-67 of 67 · 2.9KB ✓
+                           │
+                           │✦ This repository has four files:
+                           │
+                           │  - README.md — Project overview and documentation describing the temperature conversion functions and how to run
+                           │    the tests.
+                           │  - package.json — Node.js package manifest (version 1.0.0, ES modules, npm test script that runs the test file).
+                           │  - temperature.mjs — The conversion module exporting four functions (celsiusToKelvin, kelvinToCelsius,
+                           │    celsiusToFahrenheit, fahrenheitToCelsius) with validation for type and absolute zero limits.
+                           │  - calibration.test.mjs — Test suite using Node's built-in test runner, covering freezing/boiling points, absolute
+                           │    zero, round-trip precision, and error handling for invalid inputs.
+                           │
+                           │✓ Done · 4.0s work · 1.6s waiting on you · 3 calls · new in 4.5k · out 456 · cached 53.2k · 21:48
+                           │
+                           │━ Local coding agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │  Adopts into user [s] project · [c] all kinds · 0 proposed · 0 connected · 5 inventories
+                           │  >   type to filter
+                           │  Detected ──────────────────────────────────────────────────── │ Claude Code                              detected
+                           │  ❯ Claude Code      2.1.345                        ✓ present   │ ✓ present · version 2.1.345
+                           │    Codex            0.163.0                        ✓ present   │ /home/researcher/.local/bin/claude
+                           │    OpenCode         1.18.32                        ✓ present   │ acp       ✗ unavailable ACP delegation agent is
+                           │    GitHub Copilot   1.0.123                        ✓ present   │           not configured. Next: Run pancode
+                           │  Inventory ─────────────────────────────────────────────────── │           configure --interop
+                           │    Claude Code      nothing adoptable              0 resources │ headless  ✗ unavailable No connection uses the
+                           │    Codex            nothing adoptable              0 resources │           claude-code runtime. Next: Configure a
+                           │    OpenCode         nothing adoptable              0 resources │           connection with runtime claude-code
+                           │    GitHub Copilot   nothing adoptable              0 resources │
+                           │    Antigravity CLI  nothing adoptable              0 resources │
+                           │  Not installed ─────────────────────────────────────────────── │
+new                   menu │    Antigravity CLI  not on PATH                    ✗ absent    │
+───────────────────────────│━━━━━━ [↑↓] select · [PgUp/PgDn] scroll detail · [/] filter · [s] adopt into user/project · [c] kinds · [Esc] close ━
+                         « │ autonomy default · calibration-lab · main   ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
 
 == tui-hub-installed
 
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │
-  │◥▼◤ PanCode 0.9.9-rc.1
-  │
-  │i Hub actions now select project scope.
-  │
-  │━ Hub · Skills ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │  ❯ Skills 3 │   Agents 10 │   Prompts 0 │   Playbooks 16 │   Plugins 0 │   Extensions 0
-  │  Installed: 3 entries · [b] browse all · Scope Project · [s] User
-  │  >   type to filter
-  │  Not a pack ─────────────────────────────────────────────────────────────── │ pancode-dev                                             skill
-  │  ❯ pancode-dev   ✓ available                               package          │ ✓ available · ✓ trusted · compat component
-  │    pancode-test  ✓ available                               package          │ [v] use
-  │  Installed ──────────────────────────────────────────────────────────────── │ This file was found directly in a resource root, not
-  │    tdd           ✓ available                               project · v0.5.0 │ installed as a pack, so pack lifecycle does not apply.
-  │                                                                             │ ─────────────────────────────────────────────────────────────
-  │                                                                             │ Use     /skill pancode-dev
-  │                                                                             │ Source  compat (bundled), package scope
-  │                                                                             │ Origin  Local
-  │                                                                             │ Path    /opt/pancode/lib/node_modules/pancode/hub/packs/
-  │                                                                             │         skills/meta/pancode-dev/SKILL.md
-  │                                                                             │ 1–5 of 9 rows · PgUp/PgDn scroll
-  │  [←→] tab · 3 entries · [↑↓] select
-  │━━━━━━━━━━━━━━ [/] filter · [PgUp/PgDn] scroll detail · [b] view · [s] scope · [n] notices · [o] adopt · [r] refresh · [v] use · [Esc] close ━
-» │ autonomy default · ~/…/calibration-lab · main                                                            ctx 262k window │ local · qwen4-35b
+home | threads | folders   │
+                           │
+○ Listing and describing … │
+  calibration-lab · parked │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │◥▼◤ PanCode 0.9.9-rc.1
+                           │
+                           │i Hub actions now select project scope.
+                           │
+                           │━ Hub · Skills ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │  ❯ Skills 3 │   Agents 10 │   Prompts 0 │   Playbooks 16 │   Plugins 0 │   Extensions 0
+                           │  Installed: 3 entries · [b] browse all · Scope Project · [s] User
+                           │  >   type to filter
+                           │  Not a pack ────────────────────────────────────────────────── │ pancode-dev                                 skill
+                           │  ❯ pancode-dev   ✓ available                  package          │ ✓ available · ✓ trusted · compat component
+                           │    pancode-test  ✓ available                  package          │ [v] use
+                           │  Installed ─────────────────────────────────────────────────── │ This file was found directly in a resource root,
+                           │    tdd           ✓ available                  project · v0.5.0 │ not installed as a pack, so pack lifecycle does
+                           │                                                                │ not apply.
+                           │                                                                │ ─────────────────────────────────────────────────
+                           │                                                                │ Use     /skill pancode-dev
+                           │                                                                │ Source  compat (bundled), package scope
+                           │                                                                │ Origin  Local
+                           │                                                                │ Path    /opt/pancode/lib/node_modules/pancode/
+                           │                                                                │ 1–4 of 11 rows · PgUp/PgDn scroll
+new                   menu │  [←→] tab · 3 entries · [↑↓] select
+───────────────────────────│━━━━━━━━━━━━━━━━━ [/] filter · [b] view · [s] scope · [n] notices · [o] adopt · [r] refresh · [v] use · [Esc] close ━
+                         « │ autonomy default · ~/…/calibration-lab · main                                   ctx 262k window │ local · qwen4-35b

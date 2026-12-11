@@ -3,36 +3,36 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 
 == tui-context-home
 
-  │○ Listing and describing repository files                                        ⚙ qwen4-35b · default
-  │▣ ~/projects/calibration-lab (home)  + attach                                              ◷ 3mny live
-  │  │ read package.json                                                         lines 1-9 of 9 · 160B ✓
-  │  │ read temperature.mjs                                                   lines 1-41 of 41 · 1.3KB ✓
-  │  │ read calibration.test.mjs                                              lines 1-67 of 67 · 2.9KB ✓
-  │
-  │✦ The repository is a tiny temperature-calibration example: four files plus .git.
-  │
-  │  - temperature.mjs — conversion functions (Celsius↔Kelvin, Celsius↔Fahrenheit) with validation:
-  │    TypeError for non-numeric or non-finite inputs, RangeError for below-absolute-zero.
-  │  - calibration.test.mjs — node:test suite covering freezing/boiling points, absolute zero, round
-  │    trips within 1e-10, and invalid-input rejection.
-  │  - package.json — project metadata; the only script is test: node --test calibration.test.mjs.
-  │  - README.md — describes the example, its files and how to run the tests.
-  │
-  │  No files were changed.
-  │
-  │✓ Done · 4.5s · 3 calls · new in 4.8k · out 373 · cached 53.2k · 20:23
-  │
-  │━ Context window ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  │  ██████████████████────────────────────────────────────────────────────────────────────────────────
-  │  ───────────────────────────────────────────────────────────▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
-  │  20.9k / 262k tokens · 8.0%
-  │  █ System prompt                    9.2k    3.5%    █ Messages                          740    0.3%
-  │  █ Tool definitions                 7.8k    3.0%    █ Tool results                     1.7k    0.7%
-  │  █ Agent fleet                      1.0k    0.4%    ─ Free space                       189k   72.0%
-  │  █ Skills                            229    0.1%    ▒ Autocompact reserve             52.4k   20.0%
-  │  █ Project context                   238    0.1%
-  │  autocompact at 80% (auto) · 18 active tools
-  │  Next request ───────────────────────────────────────────────────────────────────────────── normal
-  │  input 20.9k · output reserve 20.5k · window left 221k
-  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [/compact] trim history · [/context refresh] re-index · [Esc] close ━
-» │ calibration-lab · main               ctx ▌▒──── 8% │ think on (this model always thinks) │ qwen4-35b
+home | threads | folders │○ Listing and describing repository files                 ⚙ qwen4-35b · default
+                         │▣ ~/projects/calibration-lab (home)  + attach                       ◷ 2uoc live
+○ Listing and describin… │  - package.json — npm manifest for the private temperature-calibration
+  calibration-lab · idle │    package; its only script is test → node --test calibration.test.mjs.
+                         │  - temperature.mjs — the source: four conversion functions
+                         │    (Celsius/Kelvin/Fahrenheit) that throw TypeError for non-finite input and
+                         │    RangeError below absolute zero.
+                         │  - calibration.test.mjs — the test suite (node:test), covering
+                         │    freezing/boiling points, absolute zero, round trips within 1e-10, and
+                         │    invalid-input rejection.
+                         │
+                         │  No files were changed.
+                         │
+                         │✓ Done · 3.6s work · 1.7s waiting on you · new in 4.5k · out 391 · … · 21:50
+                         │
+                         │━ Context window ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                         │  ███████████████────────────────────────────────────────────────────────────
+                         │  ─────────────────────────────────────────────▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
+                         │  20.8k / 262k tokens · 7.9%
+                         │  █ System prompt                             9.2k    3.5%
+                         │  █ Tool definitions                          7.8k    3.0%
+                         │  █ Agent fleet                               1.0k    0.4%
+                         │  █ Skills                                     229    0.1%
+                         │  █ Project context                            238    0.1%
+                         │  █ Messages                                   674    0.3%
+                         │  █ Tool results                              1.7k    0.6%
+                         │  ─ Free space                                189k   72.1%
+                         │  ▒ Autocompact reserve                      52.4k   20.0%
+                         │  autocompact at 80% (auto) · 18 active tools
+                         │  Next request ────────────────────────────────────────────────────── normal
+new                 menu │  input 20.8k · output reserve 20.5k · window left 221k
+─────────────────────────│━━━━━━━━━ [/compact] trim history · [/context refresh] re-index · [Esc] close ━
+                       « │ calibration-lab · main                              ctx ▌▒──── 8% │ qwen4-35b

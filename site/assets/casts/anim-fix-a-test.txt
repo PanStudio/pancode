@@ -4,30 +4,30 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 == done
 
 ○ Fixing absolute zero test failure                                            ⚙ qwen4-35b · default
-▣ ~/projects/calibration-lab (home)  + attach                                            ◷ 1rly live
-
-│ Thinking
-
-✦ The guard in kelvinToCelsius is rejecting 0 K, but 0 K is absolute zero itself and the test
-  expects it to convert to -273.15. Let me confirm with the test run first.
-
-$ checked test                                                                       1.7KB ✗ failed
-  │ › allowed by you · session test-runner consent
-  │ … 30 earlier lines · /views
-  │ ℹ pass 6
-  │ ℹ fail 1
+▣ ~/projects/calibration-lab (home)  + attach                                            ◷ 2qa5 live
   │       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
 
-│ Thinking
+✦ The failure is a boundary-check bug in kelvinToCelsius. It uses kelvin <= 0 instead of kelvin <
+  0, so it rejects 0 K as below absolute zero, but 0 K is absolute zero. The other functions use <
+  ABSOLUTE_ZERO_C or < ABSOLUTE_ZERO_F, which correctly allow the absolute-zero value itself.
 
 ± edited temperature.mjs                                                                    +1 -1 ✓
 $ checked test                                                                  exit 0 · 19 lines ✓
 
-✦ The guard in kelvinToCelsius was kelvin <= 0, which rejected 0 K itself even though absolute zero
-  is a valid temperature. Changed it to kelvin < 0 so 0 K converts to -273.15°C; the other guards
-  already used <. Test check now passes 7/7.
+│ Thinking
 
-✓ Done · 6.4s work · 13s waiting on you · 21:20
+? declared done                                                                                   ✓
+
+│ Thinking
+
+✦ The bug was in kelvinToCelsius (temperature.mjs:22): it rejected inputs with kelvin <= 0, so the
+  test's kelvinToCelsius(0) threw RangeError: Kelvin temperature 0 is below absolute zero (0 K).
+  But 0 K is absolute zero, not below it; the other converters already got this right by using a
+  strict < against the zero constant. I changed the guard to kelvin < 0 and reran the test check
+  (you approved the run): all 7 tests pass now, including the absolute-zero one, and the rejects
+  below absolute zero test still passes since -0.001 and -1 remain below the new bound.
+
+✓ Done · 9.0s work · 13s waiting on you · 21:57
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands

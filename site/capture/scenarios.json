@@ -10,17 +10,25 @@
 	"scenarios": [
 		{
 			"id": "panterm-ade-home",
-			"title": "PanCode home screen in PanTerm",
-			"summary": "PanCode opens on the home screen inside its own PanTerm window with recent projects and launch actions",
+			"title": "PanCode home boot inside PanTerm: HOME rail, row menu, threads and folders, and project tab",
+			"summary": "Launcher-window boot into Panos at home inside PanTerm with HOME | THREADS | FOLDERS expanded by default, HOME rail row menu, folders view, and a project tab opened from the rail",
 			"panterm": true,
 			"stillsOnly": true,
 			"profile": "configured",
 			"live": false,
-			"repo": "calibration-lab",
+			"repo": null,
 			"extraRepos": [
 				{
 					"repo": "bookshelf-api",
 					"fixture": "bookshelf-api"
+				},
+				{
+					"repo": "calibration-lab",
+					"fixture": "calibration-lab"
+				},
+				{
+					"repo": "lab-tools",
+					"fixture": "calibration-project"
 				}
 			],
 			"window": {
@@ -34,28 +42,195 @@
 			"settings": ["interface: { mode: fullscreen }"],
 			"steps": [
 				{
-					"wait": "Open a folder|New project|Start here|calibration-lab",
+					"wait": "calibration-lab[\\s\\S]*Ask Panos",
 					"timeout": 30
 				},
 				{
-					"pause": 1.2
+					"pause": 1.5
+				},
+				{
+					"shot": "tui-boot"
 				},
 				{
 					"shot": "panterm-home"
+				},
+				{
+					"keys": ["Left"]
+				},
+				{
+					"pause": 0.6
+				},
+				{
+					"keys": ["m"]
+				},
+				{
+					"wait": "Open in new tab",
+					"timeout": 15
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"shot": "panterm-home-menu"
+				},
+				{
+					"keys": ["Escape"]
+				},
+				{
+					"pause": 0.4
+				},
+				{
+					"keys": ["Tab"]
+				},
+				{
+					"pause": 0.5
+				},
+				{
+					"keys": ["Tab"]
+				},
+				{
+					"wait": "projects/",
+					"timeout": 15
+				},
+				{
+					"keys": ["Down", "Enter"]
+				},
+				{
+					"wait": "calibration-lab",
+					"timeout": 15
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"shot": "panterm-rail"
+				},
+				{
+					"keys": ["Tab"]
+				},
+				{
+					"wait": "1 bookshelf-api",
+					"timeout": 15
+				},
+				{
+					"pause": 0.5
+				},
+				{
+					"keys": ["Down", "Enter"]
+				},
+				{
+					"pause": 4.5
+				},
+				{
+					"panterm": {
+						"op": "open-pane",
+						"direction": "right",
+						"ratio": 0.48
+					}
+				},
+				{
+					"pause": 4.0
+				},
+				{
+					"shot": "panterm-tabs-panes"
 				}
 			],
 			"shots": {
+				"tui-boot": {
+					"image": "assets/tui-boot.webp",
+					"label": "Home boot",
+					"alt": "PanCode 0.9.9-rc.1 launcher-window home boot inside PanTerm: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.",
+					"caption": "PanCode opens directly into Panos at home inside PanTerm, with the HOME, THREADS, and FOLDERS side rail expanded beside the composer."
+				},
 				"panterm-home": {
 					"label": "PanTerm home",
-					"alt": "PanCode 0.9.9-rc.1 home screen inside PanTerm: the tab strip at the top, the PanCode mark and version, project entries for calibration-lab and launch actions to open a folder, create a new project, or start in the current folder.",
-					"caption": "PanCode opens on its home screen inside PanTerm, with recent projects and folder actions ready."
+					"alt": "PanCode 0.9.9-rc.1 home boot inside PanTerm: the tab strip at the top, the expanded HOME, THREADS, and FOLDERS rail listing bookshelf-api, calibration-lab, and lab-tools, and Panos ready at home in the main workspace.",
+					"caption": "PanCode boots into Panos at home inside PanTerm, with the HOME rail listing demo projects and folder actions."
+				},
+				"panterm-home-menu": {
+					"label": "HOME menu",
+					"alt": "PanCode 0.9.9-rc.1 inside PanTerm with the HOME side rail row context menu open on a project entry, offering actions to open the project in a new PanTerm tab or copy its path.",
+					"caption": "Right-clicking or pressing m on a HOME rail row opens its context menu to launch a project tab or copy its path."
+				},
+				"panterm-rail": {
+					"label": "Side rail",
+					"alt": "PanCode 0.9.9-rc.1 inside PanTerm with the HOME, THREADS, and FOLDERS side rail switched to FOLDERS, browsing home project repositories with git branches beside the Panos session.",
+					"caption": "The side rail switches between HOME, THREADS, and FOLDERS without leaving the PanTerm window."
+				},
+				"panterm-tabs-panes": {
+					"label": "Tabs & panes",
+					"alt": "PanCode 0.9.9-rc.1 inside PanTerm after opening a project tab from the HOME rail: the top tab strip holds the Home tab alongside the new project tab, with PanCode panes split side by side inside the active tab.",
+					"caption": "Selecting a project from the HOME rail opens a dedicated PanTerm tab while the Home tab stays open beside it, with split panes ready."
+				}
+			}
+		},
+		{
+			"id": "panterm-ade-tour",
+			"title": "First-run onboarding tour inside PanTerm",
+			"summary": "PanCode first-run walkthrough (/tour) inside PanTerm on step 2 (The side rail) anchored beside the expanded HOME | THREADS | FOLDERS rail",
+			"panterm": true,
+			"stillsOnly": true,
+			"showTour": true,
+			"profile": "configured",
+			"live": false,
+			"repo": null,
+			"extraRepos": [
+				{
+					"repo": "bookshelf-api",
+					"fixture": "bookshelf-api"
+				},
+				{
+					"repo": "calibration-lab",
+					"fixture": "calibration-lab"
+				},
+				{
+					"repo": "lab-tools",
+					"fixture": "calibration-project"
+				}
+			],
+			"window": {
+				"width": 1360,
+				"height": 840,
+				"scale": 1.5
+			},
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"settings": ["interface: { mode: fullscreen }"],
+			"steps": [
+				{
+					"wait": "Meet Panos",
+					"timeout": 30
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"keys": ["Right"]
+				},
+				{
+					"wait": "The side rail",
+					"timeout": 15
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"shot": "panterm-tour"
+				}
+			],
+			"shots": {
+				"panterm-tour": {
+					"label": "/tour",
+					"alt": "PanCode 0.9.9-rc.1 inside PanTerm showing step 2 of the first-run /tour overlay titled The side rail (2/6), anchored beside the expanded HOME, THREADS, and FOLDERS rail with Back, Next, and Esc Skip controls.",
+					"caption": "The first-run /tour walkthrough (step 2 of 6) highlights the HOME, THREADS, and FOLDERS side rail inside PanTerm."
 				}
 			}
 		},
 		{
 			"id": "still-tui-boot",
-			"title": "PanCode inside PanTerm: Panos session, side rail, /routes, and /memory",
-			"summary": "A PanCode session inside PanTerm showing the ready workspace, expanded threads and folders side rail, /routes overlay, and /memory panel",
+			"title": "PanCode inside PanTerm: /routes and /memory overlays",
+			"summary": "A PanCode workspace session inside PanTerm showing the /routes overlay and /memory panel",
 			"panterm": true,
 			"stillsOnly": true,
 			"profile": "configured",
@@ -65,6 +240,10 @@
 				{
 					"repo": "bookshelf-api",
 					"fixture": "bookshelf-api"
+				},
+				{
+					"repo": "lab-tools",
+					"fixture": "calibration-project"
 				}
 			],
 			"window": {
@@ -78,33 +257,11 @@
 			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"steps": [
 				{
-					"wait": "Ask Panos|calibration-lab",
+					"wait": "Ask Panos",
 					"timeout": 30
 				},
 				{
-					"pause": 1.5
-				},
-				{
-					"shot": "tui-boot"
-				},
-				{
-					"keys": ["Left"]
-				},
-				{
-					"wait": "threads|folders",
-					"timeout": 15
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "panterm-rail"
-				},
-				{
-					"keys": ["Escape"]
-				},
-				{
-					"pause": 0.4
+					"pause": 1.0
 				},
 				{
 					"type": "/routes"
@@ -146,17 +303,6 @@
 				}
 			],
 			"shots": {
-				"tui-boot": {
-					"image": "assets/tui-boot.webp",
-					"label": "PanTerm",
-					"alt": "PanCode 0.9.9-rc.1 running inside PanTerm on calibration-lab: the top tab strip, the PanCode mark and wordmark, workspace awareness status, the Ask Panos composer, and the status bar showing default autonomy, branch main, context window, and the local qwen4-35b route.",
-					"caption": "PanCode inside its own PanTerm window: Panos ready in the workspace with the tab strip, collapsed side rail, and active route."
-				},
-				"panterm-rail": {
-					"label": "Side rail",
-					"alt": "PanCode 0.9.9-rc.1 inside PanTerm with the left side rail expanded: threads and folders tabs at the top, actions to start a new thread or open the rail menu at the bottom, and the calibration-lab workspace beside it.",
-					"caption": "The threads and folders side rail inside PanTerm expands from the left edge without leaving the session."
-				},
 				"panterm-routes": {
 					"label": "/routes",
 					"alt": "PanCode 0.9.9-rc.1 /routes overlay inside PanTerm showing the scoped role routes table: main routed to local/qwen4-35b, memory, triage, and title routed to local/gemma-4-26b, compaction and comms routed by default, and keys to edit, clear, explain, use a route set, or plan.",
@@ -166,91 +312,6 @@
 					"label": "/memory",
 					"alt": "PanCode 0.9.9-rc.1 /memory panel inside PanTerm displaying project memory notes, observations, and controls to inspect or manage remembered workspace context.",
 					"caption": "/memory inside PanTerm inspects project notes and observations stored for the workspace."
-				}
-			}
-		},
-		{
-			"id": "panterm-tabs-panes",
-			"title": "PanTerm agent tabs and split panes",
-			"summary": "PanCode inside PanTerm with multiple workspace tabs in the top strip and side-by-side split panes",
-			"panterm": true,
-			"stillsOnly": true,
-			"profile": "configured",
-			"live": false,
-			"repo": "calibration-lab",
-			"extraRepos": [
-				{
-					"repo": "bookshelf-api",
-					"fixture": "bookshelf-api"
-				}
-			],
-			"window": {
-				"width": 1360,
-				"height": 840,
-				"scale": 1.5
-			},
-			"env": {
-				"PANCODE_REDUCE_MOTION": "1"
-			},
-			"settings": ["interface: { mode: fullscreen, home: off }"],
-			"steps": [
-				{
-					"wait": "Ask Panos|calibration-lab",
-					"timeout": 30
-				},
-				{
-					"pause": 1.0
-				},
-				{
-					"panterm": {
-						"op": "title",
-						"text": "calibration-lab \u00b7 Panos"
-					}
-				},
-				{
-					"panterm": {
-						"op": "open-tab",
-						"title": "bookshelf-api \u00b7 coder"
-					}
-				},
-				{
-					"pause": 2.0
-				},
-				{
-					"panterm": {
-						"op": "focus-main"
-					}
-				},
-				{
-					"pause": 0.6
-				},
-				{
-					"panterm": {
-						"op": "open-pane",
-						"direction": "right",
-						"ratio": 0.48
-					}
-				},
-				{
-					"pause": 3.5
-				},
-				{
-					"panterm": {
-						"op": "focus-main"
-					}
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "panterm-tabs-panes"
-				}
-			],
-			"shots": {
-				"panterm-tabs-panes": {
-					"label": "Tabs & panes",
-					"alt": "PanCode 0.9.9-rc.1 inside PanTerm with two tabs in the top tab strip (calibration-lab \u00b7 Panos and bookshelf-api \u00b7 coder) and two PanCode panes split side by side inside the active tab.",
-					"caption": "PanTerm hosts separate sessions as tabs and splits panes side by side under PanCode's control channel."
 				}
 			}
 		},

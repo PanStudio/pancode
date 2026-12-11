@@ -43,7 +43,7 @@ nothing listed
 
 ```pancode-report
 v: 1
-id: rpt_01M9HFWVY1KNKYYGM4N37V6PRN
+id: rpt_01M9HKN0088SNVG436SSMB1H39
 kind: bug
 area: none
 surface: headless
@@ -80,7 +80,7 @@ dry run: nothing sent
 saved connection mercury (runtime=inception)
   model      mercury-3
   apiKeyEnv  INCEPTION_API_KEY
-  probe ok (8ms) 1 model
+  probe ok (6ms) 1 model
 
 settings written to /home/researcher/.config/pancode/settings.yaml
 warning: INCEPTION_API_KEY is not set in this shell; export it before using connection mercury

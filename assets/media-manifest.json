@@ -94,9 +94,7 @@
 			],
 			"altTextSeed": "A PanCode terminal session showing a failing numerical test, diagnosis, a two-line solver edit, and the passing test run.",
 			"representation": "real-product-capture",
-			"copies": [
-				"site/assets/session.png"
-			]
+			"copies": []
 		},
 		{
 			"id": "terminal-session-webp",
@@ -113,18 +111,16 @@
 			],
 			"altTextSeed": "A PanCode terminal session showing a failing numerical test, diagnosis, a two-line solver edit, and the passing test run.",
 			"representation": "real-product-capture",
-			"copies": [
-				"site/assets/session.webp"
-			]
+			"copies": []
 		},
 		{
 			"id": "tui-boot-png",
 			"source": "assets/screenshots/tui-boot.png",
-			"sha256": "ef8275dd0513c711d73a25f561b6ad05de0a4d351de7e353ff149e8193a8f2f7",
-			"provenance": "PanCode 0.9.6 installed with npm install -g, recorded by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile: home /home/researcher, host lab, 120x30 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen, demo: true, outputDetail: detailed }. Chat: Gemini 4 Carbon through GitHub Copilot (connection copilot, runtime copilot-sdk). Still at the \"tui-boot\" marker, rendered by the site's player at 2x.",
+			"sha256": "d41b4a2ea1689b84de61b66e0ed35c9f6d8f5b0b59cb4e2fd2b0cbf7c59f576b",
+			"provenance": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step.",
 			"dimensions": {
-				"width": 2268,
-				"height": 1308
+				"width": 2040,
+				"height": 1260
 			},
 			"role": "Terminal at start with the workspace, its Git state, the selected model, and the composer",
 			"channels": [
@@ -136,16 +132,16 @@
 			"copies": [
 				"site/assets/tui-boot.png"
 			],
-			"capturedVersion": "0.9.6"
+			"capturedVersion": "0.9.9-rc.1"
 		},
 		{
 			"id": "tui-boot-webp",
 			"source": "assets/screenshots/tui-boot.webp",
-			"sha256": "fc812cd31a2130e8fc2a822ca5c5291e013c4ed98d3ef0c2799320f7b8f462ba",
-			"provenance": "PanCode 0.9.6 installed with npm install -g, recorded by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile: home /home/researcher, host lab, 120x30 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen, demo: true, outputDetail: detailed }. Chat: Gemini 4 Carbon through GitHub Copilot (connection copilot, runtime copilot-sdk). Still at the \"tui-boot\" marker, rendered by the site's player at 2x.",
+			"sha256": "982dbe57d8c7f06d47a1487c8e031a1afbb2bbd98e9484e0709dae76a09aa95f",
+			"provenance": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step.",
 			"dimensions": {
-				"width": 2268,
-				"height": 1308
+				"width": 2040,
+				"height": 1260
 			},
 			"role": "Terminal at start with the workspace, its Git state, the selected model, and the composer",
 			"channels": [
@@ -157,7 +153,7 @@
 			"copies": [
 				"site/assets/tui-boot.webp"
 			],
-			"capturedVersion": "0.9.6"
+			"capturedVersion": "0.9.9-rc.1"
 		},
 		{
 			"id": "gui-conversation-png",

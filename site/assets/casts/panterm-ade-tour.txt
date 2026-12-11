@@ -1,0 +1,45 @@
+First-run onboarding tour inside PanTerm
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+
+== panterm-tour
+
+home | threads | folders   │
+                           │ ┌─ The side rail (2/6) ──────────────────────────────────────┐
+Projects                   │ │ Left rail: HOME (projects, sessions, open folder),         │
+1 bookshelf-api            │ │ THREADS, and FOLDERS. Click or Alt+H; right-click rows.    │
+  ~/projects/bookshelf-api │ │                                                            │
+2 calibration-lab          │ │ [ ← Back ]  [ Next → ]                        [ Esc Skip ] │
+  ~/projects/calibration-l…│ └────────────────────────────────────────────────────────────┘
+3 lab-tools                │
+  ~/projects/lab-tools     │
+                           │
+Start                      │
+4 Open a folder…           │
+  pick a folder            │   ██████  ██    ██ ███   ██
+5 New project…             │   ██   ██ ████████ ████  ██
+  create a folder          │   ██████  ██    ██ ██ ██ ██
+6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+  your home folder         │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
+                           │                                     last here  no earlier session here
+                           │ ██████  ██████  ██████  ███████
+                           │██      ██    ██ ██   ██ ██          Run /tour or ask "Show me around PanCode"
+                           │██      ██    ██ ██   ██ █████
+                           │██      ██    ██ ██   ██ ██
+                           │ ██████  ██████  ██████  ███████
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │ Ask Panos…
+new                   menu │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+───────────────────────────│ autonomy default · ~                                                            ctx 262k window │ local · qwen4-35b
+                         « │ ? keys · / commands                                 Try /run to dispatch parallel workers │ PanCode │ Alt+U harness
