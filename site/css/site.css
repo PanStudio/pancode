@@ -2388,6 +2388,13 @@
 		margin: 0;
 		padding: 0.45rem 0.75rem;
 	}
+	/* Keep the dry run on the same lines while site.js wires up Copy. */
+	@media (scripting: enabled) {
+		.hub-head-preview .copy[hidden] {
+			display: block;
+			visibility: hidden;
+		}
+	}
 	.hub-head-preview .command-line code {
 		overflow-wrap: anywhere;
 		font-size: 0.78rem;
