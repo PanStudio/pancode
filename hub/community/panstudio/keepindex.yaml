@@ -9,7 +9,7 @@ rows:
       cites; KeepIndex retrieves.
     source:
       repo: https://github.com/PanStudio/keepindex
-      commit: 51bb183f45f318ed244eac31e3dc1e21a011e750
+      commit: b72b1f9e13a095cf1138308dd301c3cf90cae998
       subdir: pancode
     sha256: a733389700c12ff43bb16d364844b71eca5ade988dea7c39dd15c6fb07e9fd51
     license: Apache-2.0
