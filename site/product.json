@@ -1,8 +1,8 @@
 {
 	"name": "PanCode",
-	"tagline": "A terminal coding agent for local and cloud models",
-	"summary": "Switch models mid-task without losing your session. Delegate work to Claude Code or Codex and run your project checks before accepting a change.",
-	"description": "PanCode is a coding agent for your terminal, scripts and CI, and ACP editors. Connect a GitHub Copilot, ChatGPT or Claude plan, an API key or a local model server, and switch models mid-task. Hand work to Claude Code, Codex, OpenCode or Copilot CLI as workers, grade their results, see which declared checks ran and how they ended, run eligible shell commands in an OS sandbox and resume sessions. Install without root, including on HPC login nodes.",
+	"tagline": "Every model and coding agent in one terminal window",
+	"summary": "PanCode opens in its own terminal window. Connect any model, delegate to Claude Code or Codex, and verify every change against your tests.",
+	"description": "PanCode opens in PanTerm, its own terminal window, and runs the same engine in any terminal, scripts and CI, ACP editors, and the desktop app. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.",
 	"version": "0.9.9",
 	"origin": "https://pancode.dev",
 	"repository": "https://github.com/PanStudio/pancode",
@@ -17,12 +17,12 @@
 	"pages": {
 		"/compare.html": {
 			"title": "PanCode vs. a standalone coding agent: what changes",
-			"description": "Keep the coding agents you use. Compare model switching, worker delegation, sandbox permissions, project checks and session memory in one terminal.",
+			"description": "Keep the coding agents you use. Compare PanTerm, route tables, worker delegation, sandbox boundaries, declared checks and goal threads in one workspace.",
 			"preview": "tui-interop"
 		},
 		"/learn.html": {
 			"title": "PanCode tutorials: from first prompt to checked change",
-			"description": "Start with a question about your repository. Follow a path for coding agents, local models or cluster work, or jump to a task you need today.",
+			"description": "Start with a question about your repository. Follow a path for coding agents, local models or cluster work, or jump straight to a task.",
 			"preview": "cast-first-launch"
 		},
 		"/research.html": {

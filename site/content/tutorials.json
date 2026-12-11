@@ -19,7 +19,7 @@
   {
     "slug": "desktop-and-terminal",
     "title": "Desktop or terminal: find your workspace",
-    "description": "Open a project in the terminal or the local browser app. Find the shared model settings and the controls that belong to each interface.",
+    "description": "Open PanCode in PanTerm, any terminal or the local browser app. Find the shared model routes and the controls that belong to each interface.",
     "category": "Getting started",
     "time": "4 min",
     "author": "Anthony Kougkas",
@@ -165,7 +165,7 @@
   {
     "slug": "coordinate-your-coding-agents",
     "title": "Coordinate the coding agents you already use",
-    "description": "Give an installed coding agent a piece of the task. Choose a managed run or an interactive handoff, then inspect the returned change.",
+    "description": "Give an installed coding agent one part of a task. Run it over ACP or headless dispatch, inspect the sealed run record and review its diff.",
     "category": "Models and agents",
     "time": "6 min",
     "author": "Anthony Kougkas",
@@ -246,7 +246,7 @@
   {
     "slug": "run-work-overnight-on-a-remote-host",
     "title": "Run work overnight on a remote host",
-    "description": "Send long work to a host, detach PanCode and close the laptop, then rejoin the session in the morning and land what the host finished.",
+    "description": "Start a background worker on an SSH host and close your laptop. Collect what it finished in the same session and land its branch in the morning.",
     "category": "Workers and fleets",
     "time": "6 min",
     "author": "Anthony Kougkas",

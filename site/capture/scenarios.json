@@ -977,13 +977,13 @@
 				},
 				"tui-settings-workers": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.9 Settings opened on Workers inside PanTerm showing worker routing, concurrency settings, and node configuration.",
+					"alt": "PanCode 0.9.9 Settings opened on Workers inside PanTerm showing worker routing, concurrency settings, and host configuration.",
 					"caption": "Settings: the default worker's connection, model and thinking level, under Workers."
 				},
 				"tui-settings-fleet": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.9 Settings scrolled down Workers inside PanTerm showing local and SSH worker nodes, slot limits, and fleet retries.",
-					"caption": "Settings: worker routing, nodes, and limits under Workers."
+					"alt": "PanCode 0.9.9 Settings scrolled down Workers inside PanTerm showing local and SSH worker hosts, slot limits, and fleet retries.",
+					"caption": "Settings: worker routing, hosts, and limits under Workers."
 				},
 				"tui-hub-skill-tdd": {
 					"label": "Browse",
@@ -1373,7 +1373,7 @@
 			],
 			"shots": {
 				"tui-worker-list-home": {
-					"label": "Fleet Runs",
+					"label": "Agents",
 					"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 inside PanTerm after a three-participant poll on local AI: lists the completed council run and its participants.",
 					"caption": "Agents panel (Alt+2) after a three-worker poll inside PanTerm."
 				}
