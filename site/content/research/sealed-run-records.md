@@ -43,17 +43,15 @@ pancode telemetry verify run.tar.gz
 
 Nothing uploads. Read the dry run; `pancode telemetry import run.tar.gz` verifies and places the archive. For more content, enable `telemetry.mode: research`, choose `telemetry.research` flags and run `pancode telemetry consent --project <dir>`. The 256 MiB session cap leaves a gap on refusal.
 
-## First experiment
+## Planned evaluation
 
-Proposed, not yet run.
+Planned, not yet run.
 
-Fix a testable task, baseline commit, model, route and PanCode version. Run ten clean checkouts; set `--temperature 0` where supported and optionally repeat without it. Report median and range for calls, tokens, cost, duration and test results, with stop reasons.
+We plan to run repeated clean-checkout trials on fixed testable tasks across temperature settings and publish the spread in calls, tokens, cost, duration, and pass rates alongside `content-free` share archives so independent readers can verify what the archive format establishes offline.
 
-Give a colleague two `content-free` archives and the table. Record what verifies and what needs trust. A local route avoids API spend; a second machine tests the archive.
+## Build on it
 
-## How to join
-
-Share methods and the small sample in a [GitHub issue](https://github.com/PanStudio/pancode/issues). Read [Contributing](../../../CONTRIBUTING.md). Never attach someone else's content without agreement.
+Use `pancode telemetry share` and the sealed journal format as a common artifact layer for your own evaluation scripts or analysis tools, and share feedback in a [GitHub issue](https://github.com/PanStudio/pancode/issues). Read [Contributing](../../../CONTRIBUTING.md). Never attach someone else's content without agreement.
 
 ::: next
 - [Inspect a run](/tutorials/see-what-a-session-cost-and-what-a-run-did.html)

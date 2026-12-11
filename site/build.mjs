@@ -1293,29 +1293,55 @@ for (const collection of collections) {
 					.join("\n")}</div>`
 			: "";
 	// An index lists guides in groups, one row each: a link, a description and the reading time.
+	// Groups without published guides yet may carry honest "Coming soon" rows without links.
 	const indexGroups = (groups, description) =>
 		groups
 			.map(
 				([name, items]) =>
 					`<div class="index-group"><h2>${escapeHtml(name)}</h2><ul class="index-rows">${items
-						.map(
-							(item) =>
-								`<li><a href="${item.url}">${escapeHtml(item.title)}</a><span class="index-desc">${description(item)}</span><span class="caption">${escapeHtml(item.time)}</span></li>`,
+						.map((item) =>
+							item.comingSoon
+								? `<li class="index-coming"><span class="index-coming-title">${escapeHtml(item.title)}</span><span class="index-desc">${escapeHtml(item.description)}</span><span class="caption">Coming soon</span></li>`
+								: `<li><a href="${item.url}">${escapeHtml(item.title)}</a><span class="index-desc">${description(item)}</span><span class="caption">${escapeHtml(item.time)}</span></li>`,
 						)
 						.join("")}</ul></div>`,
 			)
 			.join("\n");
-	// The tutorial index groups follow this order; a tutorial in any other category fails the build.
+	// The tutorial index follows a four-rung scaling ladder; a tutorial in any other category fails the build.
 	const tutorialCategories = [
-		"Getting started",
-		"Models and agents",
-		"Checks and records",
-		"Safety and autonomy",
-		"Workers and fleets",
-		"Context and memory",
-		"Scientific software",
-		"Extend and share",
+		"First coding tasks",
+		"Everyday software engineering",
+		"The whole system",
+		"Knowledge work",
 	];
+	const comingSoonByCategory = {
+		"Knowledge work": [
+			{
+				comingSoon: true,
+				title: "Inspect and check web pages with the browser tool",
+				description:
+					"Drive a hermetic headless browser session to inspect pages, read console and network errors, and verify web apps.",
+			},
+			{
+				comingSoon: true,
+				title: "Read PDFs, notebooks, and archives alongside code",
+				description:
+					"Extract paginated PDF text through poppler, read Jupyter notebooks, and inspect zip or tar archives directly with read.",
+			},
+			{
+				comingSoon: true,
+				title: "Analyze screenshots and diagrams with a vision route",
+				description:
+					"Send PNG, JPEG, GIF, or WebP files or recent image attachments to a separately configured vision model sidecar.",
+			},
+			{
+				comingSoon: true,
+				title: "Dictate prompts with local audio transcription",
+				description:
+					"Capture microphone audio with Ctrl+Space and transcribe locally into the composer for review before sending.",
+			},
+		],
+	};
 	if (collection.id === "tutorials")
 		for (const item of listed)
 			if (!tutorialCategories.includes(item.category))
@@ -1323,7 +1349,10 @@ for (const collection of collections) {
 	const tutorialIndex =
 		collection.id === "tutorials"
 			? indexGroups(
-					tutorialCategories.map((category) => [category, listed.filter((item) => item.category === category)]),
+					tutorialCategories.map((category) => {
+						const items = listed.filter((item) => item.category === category);
+						return [category, items.length ? items : (comingSoonByCategory[category] ?? [])];
+					}),
 					(item) =>
 						`${escapeHtml(item.description)}${item.status ? ` <span class="chapter index-status">${escapeHtml(item.status)}</span>` : ""}`,
 				)

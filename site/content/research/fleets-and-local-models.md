@@ -23,19 +23,19 @@ pancode doctor
 
 `--route`, `--routes` and `--model` override one run. Name rosters in settings, then try `/council --synthesis judge <task>` or `/poll --models workstation,lab --options yes|no --rationale 4 Is this patch safe to merge?`.
 
-## First experiment
+## Planned evaluation
 
-Proposed, not yet run.
+Planned, not yet run.
 
-Commit one seeded bug in a repository with tests. On one local model and version, run five clean trials each for a single agent and two competing candidates. Grade unchanged tests; report tokens, elapsed time, hardware and small sample. No GPU, keys or extra host are required if your local model supports tools.
+We plan to run paired trials comparing a single agent, reviewed builders, and competing candidates across local and cloud models on fixed repositories with independent test suites, publishing pass rates, elapsed time, and token cost once those runs finish.
 
 ## Directions to work on
 
-Compare checked tasks across one agent, compete and council. Map failures in tool use, context and multi-file edits. Change worker routes via `routes` and `fleet.concurrency`; slots are not scheduler allocations. Compare similarly priced or timed diffusion and autoregressive models.
+Compare checked tasks across one agent, compete, and council. Map failures in tool use, context, and multi-file edits. Experiment with worker routing via `routes` and `fleet.concurrency`, or compare similarly priced diffusion and autoregressive models.
 
-## How to join
+## Build on it
 
-Post scope, methods and outcomes via [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
+Use PanCode's dispatch, arena, and fleet layers as a skeleton for multi-agent scheduling or local-model orchestration research, and share ideas in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
 
 ::: next
 - [Connect a local model](/tutorials/run-on-a-local-model.html)

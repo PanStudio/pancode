@@ -293,7 +293,7 @@ try {
 	assert.equal(await page.locator('[data-media="zoom"]').getAttribute("aria-pressed"), "true");
 	await page.locator('[data-media="zoom"]').click();
 	await page.keyboard.press("ArrowRight");
-	assert.match(await page.locator("#media-caption").innerText(), /\/context panel/);
+	assert.match(await page.locator("#media-caption").innerText(), /\/context board/);
 	await page.keyboard.press("ArrowRight");
 	await page.keyboard.press("Escape");
 	assert.equal(await page.locator(".media-dialog").evaluate((el) => el.open), false);

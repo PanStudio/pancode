@@ -1,0 +1,45 @@
+Live /context board in PanCode
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
+
+== panterm-context-board
+
+home | threads | folders   │○ Read src/paginate.ts, docs/openapi.yaml, and logs/staging-requests.ndjson.                  ⚙ gemma-4-26b · default
+                           │▣ ~/projects/bookshelf-api (home)  + attach                                                               ◷ 35g5 live
+○ Read src/paginate.ts, d… │                                                                                        │ Context                 62%
+  bookshelf-api · idle     │  ### GET /books/:id                                                                    │ ▕ · · · · · · · · · · · ·▏
+                           │                                                                                        │ ▕ · · · · · · · · · · · ·▏
+                           │  - Status Codes:                                                                       │ ▕╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌▏◂
+                           │      - 200: Success.                                                                   │ ▕ · · · · · · · · · · · ·▏
+                           │      - 404: Book not found or path mismatch.                                           │ ▕ · · · · · · · · · · · ·▏
+                           │  - Response Shape:                                                                     │ ▕██▒▒▒▒▒▒ · · · · · · · ·▏
+                           │      - 200: { id: number, title: string, author: string, year: number }                │ ▕████████████████████████▏
+                           │      - 404: { error: "no such book" } (or { error: "not found" } for general path      │ ▕████████████████████████▏
+                           │        mismatch)                                                                       │ ▕████████████████████████▏
+                           │  - Validation Rules: id must be a numeric segment in the path.                         │ ▕████████████████████████▏
+                           │                                                                                        │ ▕████████████████████████▏
+                           │  ### POST /books                                                                       │ ▕████████████████████████▏
+                           │                                                                                        │ ▕████████████████████████▏
+                           │  - Status Codes:                                                                       │ ▕████████████████████████▏
+                           │      - 201: Success.                                                                   │ ▕████████████████████████▏
+                           │      - 400: Validation failure.                                                        │ ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+                           │  - Response Shape:                                                                     │ █ system               9.0k
+                           │      - 201: { id: number, title: string, author: string, year: number }                │ █ tools                7.8k
+                           │      - 400: { error: string }                                                          │ █ agents               1.0k
+                           │  - Validation Rules:                                                                   │ █ skills                229
+                           │      - Body must be a JSON object.                                                     │ █ project               319
+                           │      - title: Required, must be a non-empty string.                                    │ █ messages            21.4k
+                           │      - author: Required, must be a non-empty string.                                   │ █ results             42.1k
+                           │      - year: Must be a whole number (integer).                                         │ █ cached ▒ prefill
+                           │                                                                                        │ ◆ pin    ◂ compact
+                           │  ### Catch-all (Not Found)                                                             │ 81.9k / 131k used
+                           │                                                                                        │ Session
+                           │  - Status Code: 404                                                                    │ cache hit —
+                           │  - Response Shape: { error: "not found" }                                              │ from cache 1.2M
+                           │                                                                                        │ breaks 0
+                           │✓ Done · 44s · 2 calls · out 609 · cached 158k · 08:50                                  │ /context explains it
+                           │                                                                                        │
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │ Ask Panos…
+new                   menu │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+───────────────────────────│ autonomy default · ~/projects/bookshelf-api · main*                            ctx ███▊▒─ 62% │ local · gemma-4-26b
+                         « │ ? keys · / commands · ↓ workers  → tasks  ← rail           Try /tasks for agent and operator boards │ Alt+U harness

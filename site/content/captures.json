@@ -719,6 +719,19 @@
 			"capturedAt": "2026-12-11",
 			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario home-remember) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 980x700 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-context-home\" step."
 		},
+		"panterm-context-board": {
+			"image": "assets/guides/panterm-context-board.webp",
+			"original": "assets/guides/panterm-context-board.png",
+			"width": 2040,
+			"height": 1260,
+			"label": "/context board",
+			"alt": "PanCode 0.9.9 /context board open beside a multi-turn session on bookshelf-api inside PanTerm: shows the live context well filled below the compaction trigger line with colored blocks across system, tools, agents, skills, project, messages, and tool results, solid cached and hatched prefill cells, the category legend, and session cache totals.",
+			"caption": "/context board (Alt+K) draws the live context well, category breakdown, and cache state beside the transcript inside PanTerm.",
+			"interface": "PanTerm",
+			"version": "0.9.9",
+			"capturedAt": "2026-12-11",
+			"source": "PanCode 0.9.9-rc.1 (commit 3345f3d, displayed as 0.9.9) installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-context-board) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Gemma 4 26B on local AI (connection local, runtime litellm). Window capture at the \"panterm-context-board\" step."
+		},
 		"panterm-home": {
 			"image": "assets/guides/panterm-home.webp",
 			"original": "assets/guides/panterm-home.png",

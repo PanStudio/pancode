@@ -21,13 +21,13 @@
 			"preview": "tui-interop"
 		},
 		"/learn.html": {
-			"title": "PanCode tutorials: from first prompt to checked change",
-			"description": "Start with a question about your repository. Follow a path for coding agents, local models or cluster work, or jump straight to a task.",
+			"title": "PanCode tutorials: from first coding tasks to the whole system",
+			"description": "Scale from a first checked fix to everyday software engineering, multi-agent fleets across remote hosts, and browser, PDF, vision, and dictation workflows.",
 			"preview": "cast-first-launch"
 		},
 		"/research.html": {
-			"title": "Inside the PanCode harness: designs and open questions",
-			"description": "Trace how PanCode routes a request, keeps context, assigns work and checks a change. Each design note links to the code and a question you can test.",
+			"title": "PanCode Open Research: architecture and planned studies",
+			"description": "Explore PanCode's five harness subsystems, build new ideas on the source skeleton, and follow the evaluations planned as the system evolves.",
 			"preview": "tui-context"
 		},
 		"/docs.html": {

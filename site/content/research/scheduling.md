@@ -40,16 +40,16 @@ pancode config set fleet.retry.maxRetries 0
 
 [Run a playbook](/tutorials/run-a-playbook-and-land-it.html) or [connect existing agents](/tutorials/coordinate-your-coding-agents.html).
 
-## First experiment
+## Planned evaluation
 
-Proposed, not yet run.
+Planned, not yet run.
 
-Run ten hidden-check tasks with one builder, one reviewed builder and judged competition. Include difficult tasks. Track passes, false success and tokens per pass. Vary reviewer lineage next.
+We intend to evaluate single-agent runs, reviewed builders, and judged competition against standalone coding agents on shared task suites with independent checks, measuring passes, false completion claims, and token cost per passing patch. Results will be published here once those runs complete.
 
 ## Open questions
 
 [When do several agents or small models pay off?](/research/fleets-and-local-models.html)
 
-## How to join
+## Build on it
 
-Share outcomes via [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
+Use the dispatch envelope, obligation grading, and review-packet modules to prototype new routing policies, multi-agent topologies, or custom judges on PanCode, or discuss the planned study in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).

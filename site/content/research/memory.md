@@ -39,16 +39,16 @@ pancode telemetry tokens --session <id> --by-source --json
 
 [Keep a long task on track](/tutorials/keep-long-coding-tasks-on-track.html).
 
-## First experiment
+## Planned evaluation
 
-Proposed, not yet run.
+Planned, not yet run.
 
-Repeat one task long enough to trigger several reductions (at least forty turns), three times per arm on one model: structural, age-only and no working set. Record fresh input, cache rewrites, summaries and check results. Pricing itself still needs an on/off switch.
+We plan to compare structural eviction, age-only eviction, and no working-set eviction on multi-turn tasks long enough to trigger repeated reductions, tracking fresh input, cache rewrites, summary size, and task pass rates. Adding a toggle for cache-price weighting is part of making this layer easier to plug into and evolve.
 
 ## Open questions
 
 [Context fidelity](/research/context-and-retrieval.html) and [memory effects](/research/proactive-memory.html).
 
-## How to join
+## Build on it
 
-Post methods and outcomes in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
+Use the working-set and compaction modules as a skeleton to implement custom eviction policies or summary formats, or join the discussion in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).

@@ -26,17 +26,15 @@ To record redacted content, use `telemetry.mode: research`, `telemetry.research.
 pancode telemetry consent --project <dir>
 ```
 
-## First experiment
+## Planned evaluation
 
-Proposed, not yet run.
+Planned, not yet run.
 
-Seed a repository where the obvious test fails and a documented command works. Commit the baseline. Teach it once, approve the proposed lesson if any, and report if none appears.
+We plan to compare paired clean sessions with approved repository lessons enabled versus memory disabled on repositories with non-obvious test and build conventions, measuring repeated failures, tool calls, and token cost as we refine the lesson extraction and promotion gates.
 
-Run five clean sessions per arm on a fixed model and version: lesson available versus memory disabled. Compare repeated failures, calls and `pancode telemetry cost <session-id> --json`. Use isolated `PANCODE_HOME`; a local route avoids API spend.
+## Build on it
 
-## How to join
-
-Share methods, the lesson and the small sample via [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
+Build custom memory extractors, approval gates, or retrieval hooks on PanCode's memory store, or discuss the planned study in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
 
 ::: next
 - [Keep a long task on track](/tutorials/keep-long-coding-tasks-on-track.html)

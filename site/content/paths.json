@@ -1,41 +1,41 @@
 {
   "paths": [
     {
-      "id": "path-agents",
-      "label": "Coding agents",
-      "title": "Put your agents to work",
-      "summary": "Give an installed agent a task, check its patch and set limits before you step away.",
+      "id": "path-start",
+      "label": "First coding tasks",
+      "title": "Start with one checked fix",
+      "summary": "Open a repository, connect a model, verify a change against your tests, and set containment and rewind.",
       "steps": [
         "first-session",
-        "let-it-work-with-containment-and-rewind",
-        "check-a-change-against-your-repository",
-        "coordinate-your-coding-agents",
-        "run-it-unattended-within-limits"
-      ]
-    },
-    {
-      "id": "path-hpc",
-      "label": "Science and HPC",
-      "title": "Check a numerical change",
-      "summary": "Check a floating-point tolerance, test a speed-up against a baseline and send work to a cluster over SSH.",
-      "steps": [
-        "first-session",
-        "temperature-calibration",
-        "run-a-research-campaign-and-a-blind-arena",
-        "run-workers-on-another-machine"
-      ]
-    },
-    {
-      "id": "path-local",
-      "label": "Local models",
-      "title": "Build a local model fleet",
-      "summary": "Connect your server, choose a model for each job and compare their answers without seeing their names.",
-      "steps": [
-        "run-on-a-local-model",
         "choose-model-for-your-project",
-        "see-what-a-session-cost-and-what-a-run-did",
+        "check-a-change-against-your-repository",
+        "let-it-work-with-containment-and-rewind"
+      ]
+    },
+    {
+      "id": "path-everyday",
+      "label": "Everyday engineering",
+      "title": "Scale across models, CI and long tasks",
+      "summary": "Switch models with route sets, manage context across long work, automate headless CI steps, and inspect sealed run records.",
+      "steps": [
+        "switch-models-with-route-sets",
         "keep-long-coding-tasks-on-track",
-        "run-a-research-campaign-and-a-blind-arena"
+        "script-pancode-in-ci",
+        "run-it-unattended-within-limits",
+        "see-what-a-session-cost-and-what-a-run-did"
+      ]
+    },
+    {
+      "id": "path-system",
+      "label": "The whole system",
+      "title": "Fleets, remote hosts and agent teams",
+      "summary": "Delegate across installed coding agents, convene councils, run multi-stage playbooks, and dispatch workers to remote SSH hosts.",
+      "steps": [
+        "coordinate-your-coding-agents",
+        "ask-several-agents-at-once",
+        "run-a-playbook-and-land-it",
+        "run-workers-on-another-machine",
+        "run-work-overnight-on-a-remote-host"
       ]
     }
   ]

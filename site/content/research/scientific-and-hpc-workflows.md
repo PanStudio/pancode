@@ -25,19 +25,19 @@ pancode store verify results
 
 Run `/skill experiment-protocol` to pin tolerances before comparing against reference output. Store verification exits `1` for changed or missing files.
 
-## First experiment
+## Planned evaluation
 
-Proposed, not yet run.
+Planned, not yet run.
 
-Take a kernel with trusted published output. Pre-register tolerances and commit them. Ask for a port or refactor; record the verdict, cost and test edits. Separately inject a subtle numerical error and record what catches it. The comparison needs no cluster; choose checks with a domain expert.
+We plan to evaluate staged ports and refactors on numerical kernels with pre-registered reference outputs and tolerances, measuring verdict accuracy, subtle numerical regression detection, and token cost across local and cluster environments.
 
 ## Directions to work on
 
-Compare evidence with and without independent reference checks. Track stage costs, failures and maintainers' judgments. On a cluster, count submissions, resubmissions and useful allocation. Follow local access and data policies.
+Compare evidence with and without independent reference checks. Track stage costs, failures, and domain maintainers' judgments. On shared clusters, measure submission overhead and useful allocation.
 
-## How to join
+## Build on it
 
-Post methods, tolerances and domain review in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md). Do not publish material you cannot share.
+Build domain-specific verification skills, tolerance checkers, or PanStore provenance workflows on top of PanCode, and share methods or proposals in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md). Do not publish material you cannot share.
 
 ::: next
 - [Pre-register a check](/tutorials/pre-register-a-benchmark.html)

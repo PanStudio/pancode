@@ -27,6 +27,7 @@ INPUTS = {
     "assets/guides/panterm-tabs-panes.webp": [640, 1024, 1600],
     "assets/guides/panterm-attach.webp": [640, 1024, 1600],
     "assets/guides/panterm-tour.webp": [640, 1024, 1600],
+    "assets/guides/panterm-context-board.webp": [640, 1024, 1600],
     "assets/guides/tui-configure-source.webp": [640, 1024, 1600],
     "assets/guides/tui-configure-detected.webp": [640, 1024, 1600],
     "assets/guides/tui-configure-saved.webp": [640, 1024, 1600],
