@@ -817,7 +817,7 @@ describe("sidebar-rail-goals", () => {
 				baseRun({ runId: "run-other-session", sessionId: "someone-else" }),
 			],
 			goals: [openIdleGoal, parkedGoal, endedGoal],
-			agents: { listings, tabsUnavailable: "not yet" },
+			agents: { listings, hasTabControl: false },
 		});
 
 		const byAddr = new Map(snap.agents.map((agent) => [agent.address, agent]));
@@ -827,35 +827,27 @@ describe("sidebar-rail-goals", () => {
 		strictEqual(byAddr.get("session:child-work")?.mark, "live");
 		strictEqual(byAddr.get("session:child-idle")?.mark, "idle");
 
-		// 2. Ended child gets the settled (check) mark and recovers folder/name from goal membership.
+		// 2. Ended child gets the settled (check) mark, recovers folder/name from goal membership, and stays informational offline.
 		const ended = byAddr.get("session:child-ended");
 		strictEqual(ended?.mark, "settled");
 		strictEqual(ended?.label, "Cleanup");
 		strictEqual(ended?.subtitle, "notes · ended");
-		deepStrictEqual(ended?.primaryAction, {
-			kind: "agent",
-			op: "open",
-			address: "session:child-ended",
-			name: "Cleanup",
-			cwd: "/workspace/notes",
-		});
+		strictEqual(ended?.primaryAction, undefined);
 
-		// 3. Foreign session is dimmed, placed after owned rows, and offers operator rail actions (tabs gated on PanTerm).
+		// 3. Foreign session is dimmed, placed after owned rows, and omits tab verbs without tab control.
 		const foreign = byAddr.get("session:foreign-1");
 		strictEqual(foreign?.reachable, false);
 		strictEqual(snap.agents.at(-1)?.address, "session:foreign-1");
 		const foreignMsg = foreign?.menu.find((item) => item.id === "agent-message");
-		const foreignClose = foreign?.menu.find((item) => item.id === "agent-close");
 		deepStrictEqual([foreignMsg?.enabled, foreignMsg?.disabledReason], [true, undefined]);
-		deepStrictEqual([foreignClose?.enabled, foreignClose?.disabledReason], [false, "not yet"]);
+		ok(!foreign?.menu.some((item) => item.id === "agent-close"));
 
-		// 4. Owned live worker appears under agents with its own verb and inspect-run; other live runs stay unreachable.
+		// 4. Owned live worker appears under agents with inspect-run when tab control is off; other live runs stay unreachable.
 		const worker = byAddr.get("worker:run-own");
 		ok(worker !== undefined);
 		strictEqual(worker.reachable, true);
 		strictEqual(worker.depth, 1);
-		strictEqual(worker.primaryAction.kind, "agent");
-		strictEqual(worker.primaryAction.op, "open");
+		strictEqual(worker.primaryAction?.kind, "inspect-run");
 		strictEqual(worker.menu.find((item) => item.id === "agent-message")?.enabled, true);
 		ok(worker.menu.some((item) => item.id === "inspect-run" && item.enabled));
 		strictEqual(byAddr.get("worker:run-foreign")?.reachable, false);
@@ -900,7 +892,7 @@ describe("sidebar-rail-goals", () => {
 			});
 			const popupLines = plain(rail.component.render(28));
 			ok(popupLines.some((line) => line.includes("Message…")));
-			ok(popupLines.some((line) => line.includes("Close (not yet)")));
+			ok(!popupLines.some((line) => line.includes("Close")));
 		} finally {
 			rail.dispose();
 		}
@@ -1034,8 +1026,10 @@ describe("sidebar-rail-goals", () => {
 			const offline = plain(rail.component.render(28));
 			const offY = offline.findIndex((l) => l.includes("2 proj-2"));
 			hit(offY, { button: "right" });
-			ok(offline.some((l) => l.includes("no tab")));
-			ok(plain(rail.component.render(28)).some((l) => l.includes("Open in new tab (no")));
+			const offlinePopup = plain(rail.component.render(28));
+			ok(!offline.some((l) => l.includes("no tab")));
+			ok(!offlinePopup.some((l) => l.includes("Open in new tab")));
+			ok(["Open here", "Copy path"].every((s) => offlinePopup.some((l) => l.includes(s))));
 		} finally {
 			projectRail.dispose();
 			rail.dispose();

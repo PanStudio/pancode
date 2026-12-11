@@ -179,7 +179,7 @@ async function findLiveSessionTab(
 export async function openThreadTab(request: ThreadTabRequest, deps: ThreadTabDeps = {}): Promise<ThreadTabResult> {
 	const host = deps.host ?? processHost();
 	const options = { env: host.env, platform: host.platform };
-	let listError = "PanTerm did not answer its control channel.";
+	let listError = "The PanCode window did not answer its control channel.";
 	const listTabs =
 		deps.listTabs ??
 		(async () => {
