@@ -34,6 +34,7 @@ import {
 	skillCard,
 	tabAfterKey,
 } from "./hub-model.js";
+import { browseDiscoveryCount } from "./hub-plan.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 import "./settings.css";
 
@@ -243,7 +244,8 @@ export function HubPage({
 	const source = activeView === "Browse" ? inventory : reads[hubSource(activeSection)];
 	const showResources = activeView === "Installed" && activeSection !== "Packages";
 	const visible = showResources ? hubVisible(activeSection, entries, filter) : [];
-	const installedCount = inventory.data?.packages.filter((pkg) => pkg.copies.length > 0).length;
+	const browseCount = inventory.data ? browseDiscoveryCount(inventory.data.packages) : undefined;
+	const installedCount = inventory.data?.copies.length;
 	const tabs = useRef(new Map<HubViewTab, HTMLButtonElement>());
 	const onTabKey = (event: KeyboardEvent) => {
 		const next = tabAfterKey(HUB_VIEWS, activeView, event.key);
@@ -278,7 +280,7 @@ export function HubPage({
 							{
 								loaded: !!inventory.data,
 								failed: inventory.isError,
-								totalPackages: inventory.data?.packages.length,
+								totalPackages: browseCount,
 								installedPackages: installedCount,
 							},
 							resolved,
@@ -374,6 +376,7 @@ export function HubPage({
 						client={client}
 						workspaceId={id || null}
 						packages={inventory.data.packages}
+						copies={inventory.data.copies}
 						filter={filter}
 						mode="installed"
 						compact={compact}
