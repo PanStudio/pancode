@@ -22,7 +22,6 @@ import {
 import { HUB_INDEX_MAX_BYTES } from "../../src/domains/plugins/hub-types.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 import {
-	assertSnapshotByteIdentical,
 	assetMapFetch,
 	encodeEnvelope,
 	makePairedCatalogDoc,
@@ -50,7 +49,14 @@ function must<T>(value: T | undefined, label: string): T {
 
 function runTool(script: string, args: ReadonlyArray<string>, cwd: string): { status: number; out: string } {
 	const result = spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8", timeout: 30_000 });
-	return { status: result.status ?? 1, out: `${result.stdout}${result.stderr}` };
+	const out = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+	if (result.error) throw new Error(`${path.basename(script)} failed to start: ${result.error.message}\n${out}`);
+	if (result.signal !== null || result.status === null) {
+		throw new Error(
+			`${path.basename(script)} exited abnormally (status=${String(result.status)}, signal=${String(result.signal)})\n${out}`,
+		);
+	}
+	return { status: result.status, out };
 }
 
 const makeBaseCatalogDoc = () =>
@@ -627,7 +633,11 @@ test("PanHub publication and refresh gate accepts verified signed indexes and re
 					strictEqual(res.kept?.indexSequence, 5);
 					strictEqual(res.kept?.indexSha256, keptStateBefore.indexSha256);
 				}
-				assertSnapshotByteIdentical(stateDir, operatorSentinelPath, keptBaseline, name);
+				deepStrictEqual(
+					readKeptSnapshot(stateDir, operatorSentinelPath),
+					keptBaseline,
+					`${name}: kept snapshot bytes changed`,
+				);
 				strictEqual(existsSync(path.join(stateDir, "hub-index/.pending")), false, `${name}: .pending left behind`);
 				assertCurrentDeskVersion(stateDir, packsRoot, "https://hub.fixture.test/hub-index/", "1.0.0", now, name);
 				ok(revokedHubDigests().has(REVOKED_A), `${name}: kept revocation tombstone must remain active`);

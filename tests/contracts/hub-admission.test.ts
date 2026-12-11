@@ -9,7 +9,6 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -21,7 +20,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stringify as stringifyYaml } from "yaml";
 import { type ChangedFile, reviewHubChanges } from "../../scripts/hub/hub-review.js";
 import {
-	buildRegistryRow,
 	type CommunityFetchDeps,
 	type CommunityRowFile,
 	mergeCommunityRows,
@@ -73,7 +71,7 @@ const F_DESK = "hub/community/acme/desk.yaml";
 const F_RIVAL = "hub/community/rival/rival-tool.yaml";
 const REQUIRED_FIELDS_RE = /requires name, description, source or sourceUrl, version, and full-tree sha256/u;
 const BAD_PAIR_RE = /not a linked same-publisher plugin\/extension pair/u;
-const DUP_REF_RE = /second row with the same kind and name|duplicate/u;
+const DUP_REF_RE = /a second row with the same kind and name|duplicate install name/u;
 const CURATED_CLAIM = {
 	kind: "curated" as const,
 	upstream: "https://github.com/example/shared-lib",
@@ -180,7 +178,12 @@ function runPinHub(checkoutDir: string, args: ReadonlyArray<string>): { status: 
 			timeout: 60_000,
 		},
 	);
-	return { status: res.status ?? 1, out: `${res.stdout}${res.stderr}` };
+	const out = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+	if (res.error) throw new Error(`pin-hub failed to start: ${res.error.message}\n${out}`);
+	if (res.signal !== null || res.status === null) {
+		throw new Error(`pin-hub exited abnormally (status=${String(res.status)}, signal=${String(res.signal)})\n${out}`);
+	}
+	return { status: res.status, out };
 }
 
 function snapshotOutputs(checkoutDir: string, relPaths: ReadonlyArray<string>): Map<string, Buffer | undefined> {
@@ -212,24 +215,6 @@ function buildPinCheckout(root: string) {
 	for (const sub of ["scripts/hub", "hub", ".claude-plugin"])
 		cpSync(path.join(REPO_ROOT, sub), path.join(dir, sub), { recursive: true });
 	rmSync(path.join(dir, "hub/community/panstudio"), { recursive: true, force: true });
-	// Align pre-hub2c bundled skill dirs inside the disposable copy only when still present.
-	const oldCoding = path.join(dir, "hub/packs/skills/coding/coding-standards");
-	const newCoding = path.join(dir, "hub/packs/skills/coding/ts-standards");
-	if (existsSync(oldCoding) && !existsSync(newCoding)) {
-		renameSync(oldCoding, newCoding);
-		for (const file of ["plugin.json", "SKILL.md"]) {
-			const target = path.join(newCoding, file);
-			writeFileSync(target, readFileSync(target, "utf8").replaceAll("coding-standards", "ts-standards"), "utf8");
-		}
-	}
-	for (const rel of [
-		"meta/credentials",
-		"research/experiment-protocol",
-		"research/scientific-debugging",
-		"research/scientific-modernization",
-	]) {
-		rmSync(path.join(dir, "hub/packs/skills", rel), { recursive: true, force: true });
-	}
 	runGit(dir, ["init", "-q", "-b", "main"]);
 	const initialPin = runPinHub(dir, []);
 	strictEqual(initialPin.status, 0, `disposable pin-checkout bootstrap failed: ${initialPin.out}`);
@@ -348,7 +333,7 @@ function buildAdmissionFixture(root: string) {
 	const monoFiles = {
 		...pluginFiles("tools/alpha", "mono-alpha", "1.0.0"),
 		...pluginFiles("tools/beta", "mono-beta", "1.0.0"),
-		...pluginFiles("clash", "clash", "1.0.0"),
+		...pluginFiles("clash", "clash", "1.0.0", { body: "Acme clash procedure.\n" }),
 	};
 	const monoV1 = commitTree(monoRepo, monoFiles, {
 		message: "mono 1.0.0",
@@ -378,7 +363,7 @@ function buildAdmissionFixture(root: string) {
 			...extensionFiles("ext", "desk", sentinelPath, "desk"),
 			...pluginFiles("listed", "rival-listed", "1.0.0"),
 			...pluginFiles("tool", "rival-tool", "1.0.0"),
-			...pluginFiles("clash", "clash", "1.0.0"),
+			...pluginFiles("clash", "clash", "1.0.0", { body: "Rival clash procedure.\n" }),
 		},
 		{ message: "rival", signer: rival, subdirs: ["desk", "mono-alpha", "ext", "listed", "tool", "clash"] },
 	);
@@ -666,7 +651,7 @@ type AdmissionRow =
 			name: string;
 			pattern: RegExp;
 			gate: "real-pin";
-			mode: "failed-pin-no-output" | "published-baseline-beats-tag" | "native-without-attestation";
+			mode: "failed-pin-no-output" | "published-baseline-beats-tag" | "unassigned-bundled-ref";
 	  };
 
 const cat = (
@@ -806,6 +791,12 @@ const ADMISSION_ROWS: ReadonlyArray<AdmissionRow> = [
 	rep(
 		"lineage-curated-missing-license",
 		"skill:curated-one",
+		{ lineageDrop: ["license"] },
+		/curated lineage requires a valid nonblank SPDX license/u,
+	),
+	rep(
+		"lineage-curated-blank-license",
+		"skill:curated-one",
 		{ lineageSet: { license: "   " } },
 		/curated lineage requires a valid nonblank SPDX license/u,
 	),
@@ -834,9 +825,9 @@ const ADMISSION_ROWS: ReadonlyArray<AdmissionRow> = [
 		/community lineage requires an external pinned source/u,
 	),
 	{
-		name: "lineage-native-without-attestation",
+		name: "pin-unassigned-bundled-ref",
 		gate: "real-pin",
-		mode: "native-without-attestation",
+		mode: "unassigned-bundled-ref",
 		pattern: /missing domain and lineage assignment in BUNDLED_CATALOG_ASSIGNMENTS/u,
 	},
 
@@ -1390,20 +1381,9 @@ test("PanHub admission gate accepts a valid catalog with pair and multi-package 
 			);
 			strictEqual(review.ok, true, review.failures.map((f) => f.message).join("\n"));
 
-			const extRow = must(fx.rows.deskExtension, "deskExtension");
-			const fetchedExt = fx.deps.fetchPluginCommit(extRow.source);
-			try {
-				const built = buildRegistryRow(
-					fetchedExt.root,
-					validateHubPack(fetchedExt.root),
-					{ source: extRow.source },
-					{ category: extRow.category, lineage: extRow.lineage },
-					{ publisher: extRow.publisher, tier: extRow.tier, license: "MIT" },
-				);
-				ok(typeof built.envelopeDigest === "string" && built.envelopeDigest.length === 64);
-			} finally {
-				fetchedExt.cleanup();
-			}
+			const extDigest = idxOf(fx, "deskExtension").envelopeDigest;
+			ok(typeof extDigest === "string" && /^[a-f0-9]{64}$/u.test(extDigest));
+			ok(rowOf(fx, "acmeClash").sha256 !== rowOf(fx, "rivalClash").sha256, "clash fixtures must have distinct trees");
 			strictEqual(existsSync(fx.sentinelPath), false, "static admission must never execute extension code");
 		});
 

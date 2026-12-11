@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { ok } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,13 +15,12 @@ import { pluginContentDigest } from "../../src/domains/plugins/integrity.js";
 
 const DAY_MS = 86_400_000;
 const GIT_STRIP = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"];
-const SNAPSHOT_KEYS = ["certificate", "envelope", "index", "trustState", "operatorSentinel"] as const;
 
 type Rec = Record<string, unknown>;
 type PStr<K extends string> = Partial<Record<K, string>>;
 export type SshKeyPair = Record<"privateKeyPath" | "publicKey", string>;
 export type RepoHandle = Record<"canonical" | "url" | "bareDir" | "workDir", string>;
-export type KeptSnapshot = Record<(typeof SNAPSHOT_KEYS)[number], Buffer>;
+export type KeptSnapshot = Record<"certificate" | "envelope" | "index" | "trustState" | "operatorSentinel", Buffer>;
 export type SigningFixture = ReturnType<typeof createSigningFixture>;
 type StmtOpts = { sequence: number } & PStr<"commit" | "generatedAt" | "expires" | "indexPath" | "indexSha256">;
 type CommitOpts = { message: string; signer?: SshKeyPair; subdirs: readonly string[] } & PStr<"branch" | "resetFrom">;
@@ -211,9 +209,4 @@ export function readKeptSnapshot(stateDir: string, sentinel: string): KeptSnapsh
 	const [certificate, envelope, index] = assets.map((f) => readFileSync(path.join(dir, f))) as [Buffer, Buffer, Buffer];
 	const trustState = readFileSync(path.join(stateDir, "hub-trust.json"));
 	return { certificate, envelope, index, trustState, operatorSentinel: readFileSync(sentinel) };
-}
-
-export function assertSnapshotByteIdentical(stateDir: string, sentinel: string, exp: KeptSnapshot, label: string) {
-	const actual = readKeptSnapshot(stateDir, sentinel);
-	for (const key of SNAPSHOT_KEYS) ok(actual[key].equals(exp[key]), `${label}: kept ${key} bytes changed`);
 }

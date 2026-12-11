@@ -57,7 +57,6 @@ import {
 } from "../../src/domains/plugins/index.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 import {
-	assertSnapshotByteIdentical,
 	assetMapFetch,
 	commitTree,
 	createSigningFixture,
@@ -146,11 +145,11 @@ const buildPluginTree = (dir: string, overrides?: Parameters<typeof pluginTreeFi
 const buildExtensionTree = (dir: string, overrides?: Parameters<typeof extensionTreeFiles>[0]): void =>
 	writeFiles(dir, extensionTreeFiles(overrides));
 
-function writeLocalCatalog(file: string, pluginDir: string, extensionDir: string, publisher = "acme"): void {
+function writeLocalCatalog(file: string, pluginDir: string, extensionDir: string, publisher = "acme") {
 	const pluginSha = pluginContentDigest(pluginDir);
 	const extensionSha = pluginContentDigest(extensionDir);
-	const mcpDigest = hubMcpDigest(pluginDir, pluginSha);
-	const envelopeDigest = hubEnvelopeDigest(extensionDir);
+	const pluginMcpDigest = hubMcpDigest(pluginDir, pluginSha);
+	const extensionEnvelopeDigest = hubEnvelopeDigest(extensionDir);
 	writeFileSync(
 		file,
 		stringifyYaml({
@@ -164,7 +163,7 @@ function writeLocalCatalog(file: string, pluginDir: string, extensionDir: string
 					sourceUrl: pluginDir,
 					sha256: pluginSha,
 					license: "MIT",
-					...(mcpDigest ? { mcpDigest } : {}),
+					...(pluginMcpDigest ? { mcpDigest: pluginMcpDigest } : {}),
 				},
 				{
 					kind: "extension",
@@ -176,12 +175,13 @@ function writeLocalCatalog(file: string, pluginDir: string, extensionDir: string
 					sha256: extensionSha,
 					license: "MIT",
 					plugin: "acme-desk",
-					...(envelopeDigest ? { envelopeDigest } : {}),
+					...(extensionEnvelopeDigest ? { envelopeDigest: extensionEnvelopeDigest } : {}),
 				},
 			],
 		}),
 		"utf8",
 	);
+	return { pluginSha, extensionSha, pluginMcpDigest, extensionEnvelopeDigest };
 }
 
 async function setupFixture(t: TestContext): Promise<PairFixture> {
@@ -199,11 +199,11 @@ async function setupFixture(t: TestContext): Promise<PairFixture> {
 	buildPluginTree(pluginSource);
 	buildExtensionTree(extensionSource);
 	const catalogPath = join(isolated.dir, "catalog.yaml");
-	writeLocalCatalog(catalogPath, pluginSource, extensionSource);
-	const pluginSha = pluginContentDigest(pluginSource);
-	const extensionSha = pluginContentDigest(extensionSource);
-	const pluginMcpDigest = hubMcpDigest(pluginSource, pluginSha);
-	const extensionEnvelopeDigest = hubEnvelopeDigest(extensionSource);
+	const { pluginSha, extensionSha, pluginMcpDigest, extensionEnvelopeDigest } = writeLocalCatalog(
+		catalogPath,
+		pluginSource,
+		extensionSource,
+	);
 	ok(pluginMcpDigest);
 	ok(extensionEnvelopeDigest);
 	return {
@@ -730,7 +730,11 @@ const GATE_CASES: ReadonlyArray<GateCase> = [
 				throws(() => commitHubInstallPlan(preStagedExtension), /pack_revoked/u);
 				assertNoTargetOrStateWritten("plugin", "acme-desk", "project", fx.cwd);
 				assertNoTargetOrStateWritten("extension", "acme-desk", "project", fx.cwd);
-				assertSnapshotByteIdentical(pancodeStateDir(), fx.notePath, keptSeq2, "post-revocation refusals");
+				deepStrictEqual(
+					readKeptSnapshot(pancodeStateDir(), fx.notePath),
+					keptSeq2,
+					"post-revocation refusals: kept snapshot bytes changed",
+				);
 				equal(pluginContentDigest(pluginRoot), pluginTreeBefore);
 				equal(pluginContentDigest(extRoot), extTreeBefore);
 				deepStrictEqual(readOptionalBytes(pluginStatePath("user", fx.cwd)), pluginStateBefore);
