@@ -15,9 +15,9 @@
 
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { createConnection } from "node:net";
-import { join, win32 } from "node:path";
+import { join } from "node:path";
 import { readBoundedFileSync } from "../../core/bounded-file.js";
 import { terminalHost } from "../../core/terminal-host.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
@@ -55,8 +55,7 @@ const RECORD_FIELDS = 9;
 
 const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
 // The channel belongs to the PanTerm process, so a missing one means that PanTerm has exited.
-const CHANNEL_GONE = "PanTerm is no longer running";
-const OUTDATED = "the running PanTerm is older than this PanCode; restart PanTerm to load the installed one";
+const CHANNEL_GONE = "the PanCode window is no longer running";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 const NUL_BYTE = Buffer.from([0]);
 
@@ -70,7 +69,7 @@ export interface PantermControlOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly timeoutMs?: number;
 	readonly platform?: NodeJS.Platform;
-	/** Override for the `panterm.exe` that relays from WSL. */
+	/** Explicit override naming the `panterm.exe` relay binary; the only bypass of exact-version resolution. */
 	readonly binaryPath?: string;
 }
 
@@ -105,7 +104,7 @@ function encodeFrame(fields: ReadonlyArray<string>, maxBytes: number): Buffer {
 		const encoded = Buffer.from(field.replaceAll("\0", ""), "utf8");
 		payloadBytes += encoded.byteLength + 1;
 		if (payloadBytes > maxBytes) {
-			throw new RangeError(`PanTerm control frame exceeds ${maxBytes} bytes`);
+			throw new RangeError(`window control frame exceeds ${maxBytes} bytes`);
 		}
 		parts.push(encoded, NUL_BYTE);
 	}
@@ -131,13 +130,12 @@ export function decodeControlFields(payload: Uint8Array): string[] | null {
 	}
 }
 
-/** Reply fields as a result: `ok` and its values, or PanTerm's `error` message (`outdated` for an unknown verb). */
+/** Reply fields as a result: `ok` and its values, or PanTerm's `error` message. */
 export function parseControlReply(fields: ReadonlyArray<string> | null): PantermControlResult<{ value: string[] }> {
 	const [status, ...rest] = fields ?? [];
 	if (status === "ok") return { ok: true, value: rest };
-	if (status !== "error") return failure("failed", "malformed PanTerm control reply");
-	const message = rest[0]?.trim() || "PanTerm control error";
-	return message.startsWith("unknown request") ? failure("outdated", OUTDATED) : failure("refused", message);
+	if (status !== "error") return failure("failed", "malformed window control reply");
+	return failure("refused", rest[0]?.trim() || "window control error");
 }
 
 /** Feed stream chunks; calls `onFrame` with each complete frame's fields, `onError` once on a bad frame. */
@@ -155,7 +153,7 @@ function frameReader(
 			const length = buffered.readUInt32LE(0);
 			if (length === 0 || length > maxBytes) {
 				broken = true;
-				onError(`malformed PanTerm control frame length (${length})`);
+				onError(`malformed window control frame length (${length})`);
 				return;
 			}
 			if (buffered.byteLength < 4 + length) return;
@@ -163,7 +161,7 @@ function frameReader(
 			buffered = buffered.byteLength === 4 + length ? Buffer.alloc(0) : buffered.subarray(4 + length);
 			if (decoded === null) {
 				broken = true;
-				onError("malformed PanTerm control frame");
+				onError("malformed window control frame");
 				return;
 			}
 			onFrame(decoded);
@@ -190,7 +188,7 @@ interface OpenRequest {
 function socketGone(error: NodeJS.ErrnoException): PantermControlFailure {
 	return error.code === "ENOENT" || error.code === "ECONNREFUSED"
 		? failure("not-running", CHANNEL_GONE)
-		: failure("failed", error.message || "PanTerm control socket error");
+		: failure("failed", error.message || "window control socket error");
 }
 
 /** One connection to the socket or pipe carrying `frame`; every reply frame goes to `sink` until it closes. */
@@ -214,7 +212,7 @@ function openSocketRequest(channel: string, frame: Buffer, sink: ReplySink, pass
 	socket.on("connect", () => socket.write(frame));
 	socket.on("data", read);
 	socket.on("error", (error: NodeJS.ErrnoException) => end(socketGone(error)));
-	socket.on("close", () => end(failure("failed", "PanTerm closed the control connection")));
+	socket.on("close", () => end(failure("failed", "the PanCode window closed the control connection")));
 	return {
 		close: () => {
 			ended = true;
@@ -223,14 +221,7 @@ function openSocketRequest(channel: string, frame: Buffer, sink: ReplySink, pass
 	};
 }
 
-function windowsPathToWslMount(windowsPath: string, mountRoot = "/mnt"): string | null {
-	const match = /^([A-Za-z]):[\\/](.+)$/u.exec(windowsPath.trim());
-	if (!match?.[1] || !match[2]) return null;
-	const root = mountRoot.replace(/\/+$/u, "");
-	return `${root}/${match[1].toLowerCase()}/${match[2].replaceAll("\\", "/")}`;
-}
-
-let cachedWslWindowsPanterm: string | null | undefined;
+let cachedWslLocalAppData: string | null | undefined;
 
 function wslInteropEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 	const interop = env.WSL_INTEROP?.trim() || process.env.WSL_INTEROP?.trim();
@@ -251,26 +242,6 @@ async function probeWslLocalAppData(env: NodeJS.ProcessEnv): Promise<string | nu
 	return value.length > 0 && !value.includes("%LOCALAPPDATA%") ? value : null;
 }
 
-function scanWslMountedPanterm(env: NodeJS.ProcessEnv): string | null {
-	const usersRoot = "/mnt/c/Users";
-	let entries: string[];
-	try {
-		entries = readdirSync(usersRoot);
-	} catch {
-		return null;
-	}
-	const linuxUser = env.USER?.trim().toLowerCase();
-	const candidates: string[] = [];
-	for (const userDir of entries) {
-		const candidate = `${usersRoot}/${userDir}/AppData/Local/PanCode/PanTerm/panterm.exe`;
-		const stat = statOrNull(candidate);
-		if (!stat?.isFile() || stat.size <= 0) continue;
-		if (linuxUser && userDir.toLowerCase() === linuxUser) return candidate;
-		candidates.push(candidate);
-	}
-	return candidates.length === 1 ? (candidates[0] ?? null) : null;
-}
-
 const MAX_WINDOWS_MANIFEST_BYTES = 1_048_576;
 
 interface WslManifestResolution {
@@ -278,12 +249,15 @@ interface WslManifestResolution {
 	readonly binary: string | null;
 }
 
-function existingNonEmptyFile(filePath: string): string | null {
-	const stat = statOrNull(filePath);
-	return stat?.isFile() && stat.size > 0 ? filePath : null;
+function wslContractPanterm(env: NodeJS.ProcessEnv, localAppData?: string, mountRoot = "/mnt"): string | null {
+	const location = resolveWindowsPantermLocation(env, localAppData, mountRoot);
+	const match = location === null ? null : /^([A-Za-z]):[\\/](.+)$/u.exec(location.path);
+	return match?.[1] && match[2]
+		? `${mountRoot.replace(/\/+$/u, "")}/${match[1].toLowerCase()}/${match[2].replaceAll("\\", "/")}`
+		: null;
 }
 
-/** The panterm.exe the state dir's Windows launcher manifest names, read without probing Windows. */
+/** The shipped-version panterm.exe in the LocalAppData recorded by `windows.json`, read without probing Windows. */
 export function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestResolution {
 	const manifestPath = join(resolvePancodeDirs().state, "gui", "background", "windows.json");
 	let raw: string;
@@ -301,7 +275,6 @@ export function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestRe
 	let parsed: {
 		owner?: unknown;
 		mode?: unknown;
-		target?: unknown;
 		appDirectory?: unknown;
 		appLocalDirectory?: unknown;
 		folders?: unknown;
@@ -319,22 +292,13 @@ export function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestRe
 		return { present: true, binary: null };
 	}
 	const mountRoot = deriveWslMountRoot(parsed.appDirectory, parsed.appLocalDirectory);
-	if (typeof parsed.target === "string" && win32.basename(parsed.target).toLowerCase() === "panterm.exe") {
-		const targetPath = windowsPathToWslMount(parsed.target, mountRoot);
-		const found = targetPath === null ? null : existingNonEmptyFile(targetPath);
-		if (found !== null) return { present: true, binary: found };
-	}
 	const localAppData =
 		Array.isArray(parsed.folders) && typeof parsed.folders[2] === "string" ? parsed.folders[2] : undefined;
-	if (localAppData !== undefined && localAppData.trim().length > 0) {
-		const fromManifest = resolveWindowsPantermLocation(env, localAppData, mountRoot);
-		if (fromManifest !== null) {
-			const wslPath = windowsPathToWslMount(fromManifest.path, mountRoot);
-			const found = wslPath === null ? null : existingNonEmptyFile(wslPath);
-			if (found !== null) return { present: true, binary: found };
-		}
-	}
-	return { present: true, binary: null };
+	const binary =
+		localAppData !== undefined && localAppData.trim().length > 0
+			? wslContractPanterm(env, localAppData, mountRoot)
+			: null;
+	return { present: true, binary };
 }
 
 async function resolveNamedPipeClientBinary(
@@ -342,40 +306,20 @@ async function resolveNamedPipeClientBinary(
 	platform: NodeJS.Platform,
 	explicitBinary: string | undefined,
 ): Promise<string | null> {
+	// Explicit caller/operator override naming a window binary; the only bypass of exact-version resolution.
 	if (explicitBinary && explicitBinary.trim().length > 0) return explicitBinary.trim();
 	if (platform === "win32") return findPanterm({ platform: "win32", env });
 	const manifest = resolveWslManifestPanterm(env);
 	if (manifest.binary !== null) return manifest.binary;
-	const winLocation = resolveWindowsPantermLocation(env);
-	if (winLocation !== null) {
-		const wslPath = windowsPathToWslMount(winLocation.path);
-		const found = wslPath === null ? null : existingNonEmptyFile(wslPath);
-		if (found !== null) return found;
-	}
-	const onPath = findExecutableOnPath("panterm.exe", { platform: "linux", env });
-	if (onPath !== null) return onPath;
-	// Keep cmd.exe %LOCALAPPDATA% probe + /mnt/c/Users/* scan only as a fallback when windows.json is absent
-	// (--no-gui and manual installs omit windows.json).
+	const fromEnv = wslContractPanterm(env);
+	if (fromEnv !== null) return fromEnv;
+	// Keep cmd.exe %LOCALAPPDATA% probe only when windows.json is absent (--no-gui and manual installs omit it).
 	if (manifest.present) return null;
-	if (cachedWslWindowsPanterm !== undefined) {
-		if (cachedWslWindowsPanterm !== null && statOrNull(cachedWslWindowsPanterm)?.isFile()) {
-			return cachedWslWindowsPanterm;
-		}
-		cachedWslWindowsPanterm = undefined;
+	if (cachedWslLocalAppData === undefined) {
+		cachedWslLocalAppData = await probeWslLocalAppData(env);
 	}
-	const localAppData = await probeWslLocalAppData(env);
-	if (localAppData !== null) {
-		const probed = resolveWindowsPantermLocation(env, localAppData);
-		const wslPath = probed !== null ? windowsPathToWslMount(probed.path) : null;
-		if (wslPath !== null && statOrNull(wslPath)?.isFile()) {
-			cachedWslWindowsPanterm = wslPath;
-			return wslPath;
-		}
-	}
-	const scanned = scanWslMountedPanterm(env);
-	cachedWslWindowsPanterm = scanned;
-	// Never fall back to a Linux ELF panterm binary for a Windows named pipe.
-	return scanned;
+	// Never fall back to PATH, profile scans, or a Linux ELF panterm binary for a Windows named pipe.
+	return cachedWslLocalAppData !== null ? wslContractPanterm(env, cachedWslLocalAppData) : null;
 }
 
 // EACCES from WSL is a panterm.exe left 0644 on a drvfs `metadata` mount, which doctor --fix and the installer
@@ -425,7 +369,7 @@ function holdWhileAwaiting(relay: Relay): void {
 function unreachable(message: string | undefined): PantermControlFailure {
 	return /\(os error (?:2|61|111)\)/u.test(message ?? "")
 		? failure("not-running", CHANNEL_GONE)
-		: failure("failed", message?.trim() || "PanTerm control channel unreachable");
+		: failure("failed", message?.trim() || "window control channel unreachable");
 }
 
 async function relayFor(
@@ -480,7 +424,7 @@ async function relayFor(
 			if (sink === undefined) return;
 			if (reply[0] === "unreachable") sink.onEnd(unreachable(reply[1]));
 			else if (reply.length > 0) sink.onFrame(reply);
-			else sink.onEnd(failure("failed", "PanTerm closed the control connection"));
+			else sink.onEnd(failure("failed", "the PanCode window closed the control connection"));
 		},
 		(message) => die(failure("failed", message)),
 	);
@@ -494,10 +438,7 @@ async function relayFor(
 	child.on("error", (error) => die(spawnFailure(error, binary, platform)));
 	child.on("close", (code) => {
 		const text = relay.stderr.trim();
-		const why = /unexpected argument ['"]--control-relay['"]/u.test(text)
-			? failure("outdated", OUTDATED)
-			: failure("failed", text || `panterm.exe --control-relay exited with code ${code}`);
-		die(why);
+		die(failure("failed", text || `panterm.exe --control-relay exited with code ${code}`));
 	});
 	holdWhileAwaiting(relay);
 	return { ok: true, key, relay };
@@ -550,7 +491,7 @@ async function connectTransport(
 	options: PantermControlOptions,
 ): Promise<{ readonly ok: true; readonly transport: Transport } | PantermControlFailure> {
 	const env = options.env ?? process.env;
-	if (!isPantermControlAvailable(env)) return failure("unavailable", "PanTerm control channel is unavailable");
+	if (!isPantermControlAvailable(env)) return failure("unavailable", "window control channel is unavailable");
 	const channel = (env[PANTERM_CONTROL_ENV] ?? "").trim();
 	const platform = options.platform ?? process.platform;
 	if (isWindowsNamedPipeChannel(channel) && platform !== "win32") {
@@ -606,7 +547,7 @@ export async function sendPantermControl(
 				request?.close();
 				resolve(result);
 			};
-			const timer = setTimeout(() => settle(failure("timeout", "PanTerm control request timed out")), timeoutMs);
+			const timer = setTimeout(() => settle(failure("timeout", "window control request timed out")), timeoutMs);
 			timer.unref();
 			request = connected.transport.open(
 				fields,
@@ -650,15 +591,6 @@ function parseSurfaces(values: ReadonlyArray<string>): PantermSurface[] | null {
 	return surfaces;
 }
 
-/** 0010's `list`: id, selected and title per tab. */
-function isControlV1List(values: ReadonlyArray<string>): boolean {
-	if (values.length === 0 || values.length % 3 !== 0) return false;
-	for (let at = 0; at < values.length; at += 3) {
-		if (!/^\d+$/u.test(values[at] ?? "") || (values[at + 1] !== "0" && values[at + 1] !== "1")) return false;
-	}
-	return true;
-}
-
 function parseEvent(fields: ReadonlyArray<string>): PantermEvent | null {
 	const [type, ...rest] = fields;
 	if (type === "opened") {
@@ -684,10 +616,7 @@ export async function listPantermSurfaces(
 	const reply = await sendPantermControl(["list"], options);
 	if (!reply.ok) return reply;
 	const surfaces = parseSurfaces(reply.value);
-	if (surfaces !== null) return { ok: true, surfaces };
-	return isControlV1List(reply.value)
-		? failure("outdated", OUTDATED)
-		: failure("failed", "malformed PanTerm control reply");
+	return surfaces !== null ? { ok: true, surfaces } : failure("failed", "malformed window control reply");
 }
 
 /** Every open PanTerm tab in tab order across windows, or why the channel could not list them. */
@@ -719,7 +648,7 @@ function launchFields(
 		}
 		const upper = name.toUpperCase();
 		if (upper.startsWith("PANTERM_") || upper === "WSLENV") {
-			return failure("refused", `${name} is set by PanTerm`);
+			return failure("refused", `${name} is set by the PanCode window`);
 		}
 		env.push(`${name}=${value}`);
 	}
@@ -740,7 +669,7 @@ export async function openPantermTab(
 	);
 	if (!reply.ok) return reply;
 	const [tabId, paneId] = reply.value;
-	if (!tabId || !paneId) return failure("failed", "PanTerm control reply omitted the tab id");
+	if (!tabId || !paneId) return failure("failed", "window control reply omitted the tab id");
 	return { ok: true, tabId, paneId };
 }
 
@@ -765,7 +694,7 @@ export async function splitPantermPane(
 	);
 	if (!reply.ok) return reply;
 	const [paneId] = reply.value;
-	return paneId ? { ok: true, paneId } : failure("failed", "PanTerm control reply omitted the pane id");
+	return paneId ? { ok: true, paneId } : failure("failed", "window control reply omitted the pane id");
 }
 
 async function sendSurfaceRequest(
@@ -775,7 +704,7 @@ async function sendSurfaceRequest(
 	options: PantermControlOptions,
 ): Promise<PantermControlResult> {
 	const trimmed = id.trim();
-	if (trimmed.length === 0) return failure("failed", "a PanTerm tab or pane id is required");
+	if (trimmed.length === 0) return failure("failed", "a window tab or pane id is required");
 	const reply = await sendPantermControl([verb, trimmed, ...rest], options);
 	return reply.ok ? { ok: true } : reply;
 }
@@ -874,7 +803,7 @@ function openEventStream(transport: Transport, timeoutMs: number): EventStream {
 		}
 	};
 	// Unlike the stream, this timer holds the event loop, so a caller awaiting the subscription gets its answer.
-	const timer = setTimeout(() => end(failure("timeout", "PanTerm did not open its event stream")), timeoutMs);
+	const timer = setTimeout(() => end(failure("timeout", "the PanCode window did not open its event stream")), timeoutMs);
 	request = transport.open(
 		["events"],
 		{
@@ -936,7 +865,7 @@ export async function subscribePantermEvents(
 		}
 		if (stream.ended) {
 			stream.subscribers.delete(subscriber);
-			return stream.endReason ?? failure("failed", "PanTerm closed the control connection");
+			return stream.endReason ?? failure("failed", "the PanCode window closed the control connection");
 		}
 		subscriber.confirmed = true;
 		const joined = stream;

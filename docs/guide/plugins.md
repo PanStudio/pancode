@@ -40,7 +40,7 @@ The hub distributes three package kinds. The two content kinds, `plugin` and `sk
 | `skill` | One skill. |
 | `extension` | Code that runs in its own process; see [Extensions](harness-extensions.md). |
 
-User plugins install under `<configDir>/plugins/<name>/` and project plugins under `.pancode/plugins/<name>/`; extensions install under `<configDir>/extensions/<id>/` and `.pancode/extensions/<id>/`. A valid project copy wins over the user copy, and a disabled project copy still suppresses it. A project copy loads only while the operator has approved the workspace's `.pancode/plugins/state.json` (or `.pancode/extensions/state.json` for an extension); an unapproved project copy neither loads nor suppresses the user copy. See [Scopes and installed state](panhub.md#scopes-and-installed-state).
+User plugins install under `<configDir>/plugins/<name>/` and project plugins under `.pancode/plugins/<name>/`; extensions install under `<configDir>/extensions/<id>/` and `.pancode/extensions/<id>/`. Each scope's `state.json` install receipt requires structured provenance (including the catalog `index`: `bundled`, `remote` or `operator`, for catalog installs) and a SHA-256 content digest, refusing receipts without them as invalid. A valid project copy wins over the user copy, and a disabled project copy still suppresses it. A project copy loads only while the operator has approved the workspace's `.pancode/plugins/state.json` (or `.pancode/extensions/state.json` for an extension); an unapproved project copy neither loads nor suppresses the user copy. See [Scopes and installed state](panhub.md#scopes-and-installed-state).
 
 ## Plugins, extensions, loose resources, and share archives
 

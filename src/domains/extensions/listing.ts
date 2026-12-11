@@ -96,11 +96,13 @@ function readOrigin(value: unknown): ExtensionOrigin | undefined {
 	if (!isRecord(value) || (value.kind !== "local" && value.kind !== "catalog" && value.kind !== "github"))
 		return undefined;
 	const source = trimString(value.source);
+	if (!source) return undefined;
 	if (value.commit !== undefined && (typeof value.commit !== "string" || !/^[a-f0-9]{40}$/u.test(value.commit)))
 		return undefined;
-	return source
-		? { kind: value.kind, source, ...(typeof value.commit === "string" ? { commit: value.commit } : {}) }
-		: undefined;
+	const commit = typeof value.commit === "string" ? { commit: value.commit } : {};
+	if (value.kind !== "catalog") return value.index === undefined ? { kind: value.kind, source, ...commit } : undefined;
+	if (value.index !== "bundled" && value.index !== "remote" && value.index !== "operator") return undefined;
+	return { kind: "catalog", source, index: value.index, ...commit };
 }
 
 function readModelAssignment(value: unknown): ExtensionModelAssignment | undefined {
@@ -131,23 +133,23 @@ function readInstallRecord(raw: unknown): ExtensionInstallRecord {
 	if (!isRecord(raw)) throw new Error("the record must be an object");
 	const installedAt = trimString(raw.installedAt);
 	if (!installedAt) throw new Error("installedAt must be a non-empty string");
-	const source = raw.source === undefined ? undefined : trimString(raw.source);
-	if (raw.source !== undefined && !source) throw new Error("source must be a non-empty string");
-	const contentDigest = raw.contentDigest === undefined ? undefined : trimString(raw.contentDigest);
-	if (raw.contentDigest !== undefined && (!contentDigest || !/^[a-f0-9]{64}$/u.test(contentDigest)))
+	const source = trimString(raw.source);
+	if (!source) throw new Error("source must be a non-empty string");
+	const contentDigest = trimString(raw.contentDigest);
+	if (!contentDigest || !/^[a-f0-9]{64}$/u.test(contentDigest))
 		throw new Error("contentDigest must be a SHA-256 digest");
 	const envelopeDigest = raw.envelopeDigest === undefined ? undefined : trimString(raw.envelopeDigest);
 	if (raw.envelopeDigest !== undefined && (!envelopeDigest || !/^[a-f0-9]{64}$/u.test(envelopeDigest)))
 		throw new Error("envelopeDigest must be a SHA-256 digest");
-	const origin = raw.origin === undefined ? undefined : readOrigin(raw.origin);
-	if (raw.origin !== undefined && !origin) throw new Error("origin is not a valid origin");
+	const origin = readOrigin(raw.origin);
+	if (!origin) throw new Error("origin is not a valid origin");
 	const model = raw.services === undefined ? undefined : readModelAssignment(raw.services);
 	const publisher = readPublisher(raw.publisher);
 	return {
 		installedAt,
-		...(source ? { source } : {}),
-		...(origin ? { origin } : {}),
-		...(contentDigest ? { contentDigest } : {}),
+		source,
+		origin,
+		contentDigest,
 		...(envelopeDigest ? { envelopeDigest } : {}),
 		...(model ? { services: { model } } : {}),
 		publisher,
@@ -160,11 +162,12 @@ function installedFromRoot(
 	stateResult: StateReadResult,
 	cwd: string,
 	fallbackId: string,
-): InstalledExtensionRecord | null {
+): InstalledExtensionRecord {
 	const candidate = loadManifestFromRoot(root);
 	const manifest = candidate.manifest;
 	const diagnostics = [...candidate.diagnostics];
 	const id = manifest?.id ?? fallbackId;
+	const manifestName = candidate.manifestPath ? path.basename(candidate.manifestPath) : undefined;
 	const provenance = stateResult.state.installed[id];
 	const expectedDigest = provenance?.contentDigest;
 	let observedDigest: string | undefined;
@@ -191,15 +194,8 @@ function installedFromRoot(
 				: `extension ${id} is not recorded in install state; reinstall with --force`,
 			path: statePath(scope, cwd),
 		});
-	} else if (!expectedDigest) {
-		diagnostics.push({
-			type: "error",
-			message: `extension ${id} install provenance has no content digest; reinstall with --force`,
-			path: statePath(scope, cwd),
-		});
 	} else {
 		try {
-			const manifestName = candidate.manifestPath ? path.basename(candidate.manifestPath) : undefined;
 			const digestResult = extensionContentDigestWithCapture(root, {
 				capture: [...(manifestName ? [manifestName] : []), "hooks.yaml"],
 			});
@@ -245,17 +241,16 @@ function installedFromRoot(
 	}
 	const pancodeRange = manifest?.compatibility?.pancode;
 	const compatible = pancodeRange === undefined || evaluatePancodeCompatibility(pancodeRange).satisfied;
-	const manifestName = candidate.manifestPath ? path.basename(candidate.manifestPath) : undefined;
 	const manifestBytes = manifestName ? captured?.get(manifestName) : undefined;
 	const extensionProvenance =
-		contentVerified && expectedDigest && manifestBytes
+		provenance && contentVerified && manifestBytes
 			? {
 					id,
 					scope,
-					...(provenance?.source ? { sourcePath: provenance.source } : {}),
+					sourcePath: provenance.source,
 					canonicalRoot: realpathSync(root),
 					manifestDigest: sha256Hex(manifestBytes),
-					contentDigest: expectedDigest,
+					contentDigest: provenance.contentDigest,
 				}
 			: undefined;
 	const entry: InstalledExtension = {
@@ -313,8 +308,7 @@ function listScope(scope: ExtensionScope, cwd = process.cwd()): InstalledExtensi
 	for (const entry of readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
 		if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
 		const root = path.join(base, entry.name);
-		const installed = installedFromRoot(root, scope, state, cwd, entry.name);
-		if (installed) out.push(installed);
+		out.push(installedFromRoot(root, scope, state, cwd, entry.name));
 	}
 	return out;
 }

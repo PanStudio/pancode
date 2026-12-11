@@ -17,7 +17,7 @@ import { HARNESS_SLASH_COMMANDS } from "./slash-handlers/harness.js";
 import { MEMORY_SLASH_COMMANDS } from "./slash-handlers/memory.js";
 import { MODEL_SLASH_COMMANDS } from "./slash-handlers/model.js";
 import { SESSION_SLASH_COMMANDS } from "./slash-handlers/session.js";
-import { usageError } from "./slash-handlers/usage-error.js";
+import { fromArgsOrUsage, usageError } from "./slash-handlers/usage-error.js";
 import { WORK_SLASH_COMMANDS } from "./slash-handlers/work.js";
 import { matchFromSpec, type ParsedArgs, usageLine } from "./slash-spec.js";
 
@@ -154,6 +154,20 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			} else if (result.status === "closed" && (command.action === "hide" || command.action === "close")) {
 				ctx.notice("info", "Board panel closed.");
 			}
+		},
+	},
+	{
+		name: "web",
+		rank: 2,
+		acp: false,
+		description: "Open this session on the web (or print its URL where no browser can open)",
+		group: "PanCode",
+		kinds: ["web"],
+		args: {},
+		fromArgs: fromArgsOrUsage("web", { kind: "web" }),
+		handle(_command, ctx) {
+			if (ctx.openWeb) void ctx.openWeb();
+			else ctx.notice("info", "/web is only available in interactive mode; run `pancode gui`");
 		},
 	},
 ];

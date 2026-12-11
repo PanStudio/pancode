@@ -175,7 +175,7 @@ const SURFACE_UNAVAILABLE: Readonly<Record<"run" | "acp", string>> = {
 	run: "a headless pancode run draws into no terminal, so it has no tabs or panes to manage",
 	acp: "an ACP session's client owns the screen, so PanCode has no tabs or panes to manage there",
 };
-const NO_CLIENT = "this PanCode build carries no PanTerm control v2 client";
+const NO_CLIENT = "this PanCode build carries no window control client";
 const TASK_TITLE_MAX = 200;
 /** How long a Panos launch waits for its child to claim the launch, so the caller can name it. */
 const LAUNCH_CHECK_IN_MS = 10_000;
@@ -229,7 +229,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (disposed) return failure("unavailable", "the session this terminal host served has ended");
 		bound ??= (options.bind ?? (async () => (await import("./terminal-binding.js")).bindTerminal()))().catch(
 			(error: unknown) => ({
-				unavailable: `PanTerm control did not load: ${error instanceof Error ? error.message : String(error)}`,
+				unavailable: `window control did not load: ${error instanceof Error ? error.message : String(error)}`,
 			}),
 		);
 		const binding = await bound;
@@ -248,13 +248,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			(ended) => {
 				stopEvents = null;
 				// A stream PanTerm refused or that is gone stays off; a transient drop reconnects on the next snapshot.
-				if (
-					ended !== null &&
-					(ended.kind === "unavailable" ||
-						ended.kind === "refused" ||
-						ended.kind === "not-running" ||
-						ended.kind === "outdated")
-				)
+				if (ended !== null && (ended.kind === "unavailable" || ended.kind === "refused" || ended.kind === "not-running"))
 					eventsBroken = true;
 			},
 		);
@@ -428,7 +422,10 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const refreshed = await snapshot();
 		const entry = refreshed.ok ? refreshed.snapshot.entries.find((item) => item.id === openedId) : undefined;
 		if (entry === undefined)
-			return failure("failed", `'${plan.name}' opened but PanTerm no longer lists it; its program may have exited`);
+			return failure(
+				"failed",
+				`'${plan.name}' opened but the PanCode window no longer lists it; its program may have exited`,
+			);
 		return {
 			ok: true,
 			entry,

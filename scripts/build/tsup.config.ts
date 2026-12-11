@@ -25,6 +25,7 @@ import {
 	GRAMMAR_ASSETS,
 	type GrammarAssetSource,
 } from "../../src/domains/context/codewiki/grammar-assets.js";
+import { readPantermLockVersion } from "../release/panterm.mjs";
 import { artifactBytes, buildVerbose, reportBuildStage } from "./build-output.js";
 import { chunkMergePlugin } from "./chunk-merge.js";
 
@@ -342,7 +343,11 @@ const entries = {
 
 export default defineConfig({
 	entry: entries,
-	define: { __PANCODE_GUI_BUNDLED__: "true", ...buildProvenanceDefines() },
+	define: {
+		__PANCODE_GUI_BUNDLED__: "true",
+		__PANCODE_PANTERM_VERSION__: JSON.stringify(readPantermLockVersion()),
+		...buildProvenanceDefines(),
+	},
 	// The merge rewrites the build result, so it runs before the build id plugin reads the output list. It adds
 	// about eight seconds, so a watch rebuild skips it and keeps esbuild's chunks: same code, slower module loading.
 	esbuildPlugins: [

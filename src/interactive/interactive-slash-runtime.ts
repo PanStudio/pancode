@@ -213,6 +213,7 @@ export interface InteractiveSlashRuntimeDeps {
 	openMemory: () => void;
 	seedTaskMemory?: () => TaskMemorySeedCommandResult;
 	openBoard?: SlashCommandContext["openBoard"];
+	openWeb?: SlashCommandContext["openWeb"];
 	openView: (filter?: string) => void;
 	/** The attach socket behind `/attach`. Absent outside the interactive terminal. */
 	attach?: AttachOperations;

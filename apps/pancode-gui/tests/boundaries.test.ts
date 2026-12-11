@@ -43,7 +43,7 @@ const httpModules = new Map([
 	["src/core/xdg.ts", new Set(["resolvePancodeDirs", "xdgBaseDir"])],
 	["src/core/duration.ts", new Set(["parseDuration"])],
 	["src/core/timers.ts", new Set(["MAX_TIMER_DELAY_MS"])],
-	["src/core/package-root.ts", new Set(["resolvePackageRoot"])],
+	["src/core/package-root.ts", new Set(["readPantermVersion", "resolvePackageRoot"])],
 	["src/core/path-containment.ts", new Set(["relativePathEscapes"])],
 	["src/core/context-operation.ts", new Set(["ACP_CONTEXT_STATUS_METHOD"])],
 	[

@@ -40,6 +40,25 @@ At interactive startup, PanCode inspects environment variables and the host plat
 - **Customising bindings:** Open `/settings` › **Chat and display** › **Keyboard** (`interface.keybindings`) to edit the key map for the session, the project (`.pancode/settings.local.yaml`), or your user settings. Edits reload live. An explicit user binding for `pancode.leader` overrides the host default; setting `pancode.leader: []` disables the actions menu.
 - **Checking your current host:** Run `pancode doctor --verbose` (or `/doctor`; see [Doctor](doctor.md)) and read the `keys` row to see the detected host stack, active leader, whether `Alt` is native or routed through the menu, CSI-u support, and the setting hint for your terminal.
 
+## PanCode window shortcuts
+
+In the PanCode window, the managed window configuration keeps only the ten allowlisted window actions below and unbinds every other terminal default (such as `Alt+Enter`, `Shift+Home`/`End`/`PgUp`/`PgDn`, `Ctrl+Shift+PgUp`/`PgDn`, `Shift+Insert` on Linux, `Ctrl+Backspace` on Windows and WSL, and `Cmd+Q`, `Cmd+H`, `Cmd+Option+H`, `Cmd+D`, `Cmd+Shift+D`, and `Cmd+1` through `Cmd+9` on macOS) so those keys reach PanCode. A build-time hygiene check (`check-hygiene`) refuses any collision between this allowlist and PanCode's TUI keybinding registry.
+
+| Action | Linux | Windows and WSL | macOS |
+| --- | --- | --- | --- |
+| Copy | `Ctrl+Shift+C` | `Ctrl+Shift+C` | `Cmd+C` |
+| Paste | `Ctrl+Shift+V` | `Ctrl+Shift+V`, `Ctrl+V`, `Shift+Insert` | `Cmd+V` |
+| New tab | `Ctrl+Shift+T` | `Ctrl+Shift+T` | `Cmd+T` |
+| Close tab (closes the tab) | `Ctrl+Shift+W` | `Ctrl+Shift+W` | `Cmd+W` |
+| Next tab | `Ctrl+Tab`, `Ctrl+Shift+]` | `Ctrl+Tab`, `Ctrl+Shift+]` | `Ctrl+Tab`, `Cmd+Shift+]` |
+| Previous tab | `Ctrl+Shift+Tab`, `Ctrl+Shift+[` | `Ctrl+Shift+Tab`, `Ctrl+Shift+[` | `Ctrl+Shift+Tab`, `Cmd+Shift+[` |
+| Font size up | `Ctrl+=`, `Ctrl++` | `Ctrl+=`, `Ctrl++` | `Cmd+=`, `Cmd++` |
+| Font size down | `Ctrl+-` | `Ctrl+-` | `Cmd+-` |
+| Font size reset | `Ctrl+0` | `Ctrl+0` | `Cmd+0` |
+| Fullscreen | `F11` | `F11` | `Ctrl+Cmd+F` |
+
+On Windows and WSL, `Ctrl+Backspace` and `Alt+Enter` pass through to PanCode instead of being consumed by the window. On macOS, the window owns the same ten actions as elsewhere: `Cmd+Q`, `Cmd+H`, `Cmd+Option+H`, `Cmd+D` and `Cmd+Shift+D` pass through to PanCode, while Quit, Hide, Hide Others, Split Right and Split Down stay clickable in the menus.
+
 ## Per-terminal reference
 
 | Host | Detection signal | What the host takes | What PanCode does | Setting to change |
@@ -96,5 +115,5 @@ On macOS hosts where Option composes characters by default (Terminal.app, iTerm2
 ## Known limits
 
 - **Reattached multiplexer sessions:** A tmux, screen, zellij, or herdr session reattached from another terminal inherits the environment variables of the terminal where the session started. Host detection reflects that original terminal until the multiplexer's environment is updated.
-- **`Cmd` shortcuts on macOS:** Command (`⌘`) chords are handled by macOS and the terminal emulator and never reach the TUI.
+- **`Cmd` shortcuts on macOS:** In most terminal emulators, Command (`⌘`) chords are handled by macOS and the terminal and never reach the TUI. In the PanCode window, only the ten allowlisted actions above stay with the window; unbound `Cmd` chords (including `Cmd+Q`, `Cmd+H`, `Cmd+Option+H`, `Cmd+D` and `Cmd+Shift+D`) pass through to PanCode.
 - **Remote SSH sessions:** Most terminals do not forward `TERM_PROGRAM` over SSH (iTerm2 forwards `LC_TERMINAL=iTerm2`). When the outer terminal cannot be identified, PanCode falls back to `Ctrl+G` and native `Alt+<letter>`.

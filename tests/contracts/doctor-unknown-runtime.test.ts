@@ -9,6 +9,7 @@ import { collectDoctorFindings } from "../../src/cli/doctor.js";
 import { installationFindings } from "../../src/cli/doctor-installation.js";
 import { runPancodeRun } from "../../src/cli/run.js";
 import { readSettings } from "../../src/core/config.js";
+import { readPantermVersion } from "../../src/core/package-root.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import { probeTerminalBackground, probeTerminalHost } from "../../src/core/terminal-background.js";
 import {
@@ -272,6 +273,10 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	const contractPanterm = join(local, "PanCode", "PanTerm", "panterm.exe");
 	mkdirSync(dirname(contractPanterm), { recursive: true });
 	writeFileSync(contractPanterm, "pe-contract");
+	writeFileSync(
+		join(dirname(contractPanterm), "pancode-install.json"),
+		JSON.stringify({ schema: 1, owner: "pancode", id: "panterm", version: readPantermVersion() }),
+	);
 	process.env.LOCALAPPDATA = local;
 	const appDir = join(local, "pancode", "gui", "0123456789abcdef");
 	mkdirSync(join(appDir, "panterm"), { recursive: true });
@@ -334,6 +339,10 @@ test("doctor reports Start Menu launcher target and PanTerm source, and warns wh
 	mkdirSync(dirname(wslConhost), { recursive: true });
 	mkdirSync(dirname(wslMenu), { recursive: true });
 	writeFileSync(wslPanterm, "pe-contract");
+	writeFileSync(
+		join(dirname(wslPanterm), "pancode-install.json"),
+		JSON.stringify({ schema: 1, owner: "pancode", id: "panterm", version: readPantermVersion() }),
+	);
 	writeFileSync(wslConhost, "conhost-exe");
 	writeFileSync(join(wslAppLocal, "launch.ps1"), "# launcher\n");
 	const identityBytes = Buffer.from("// identity\n");

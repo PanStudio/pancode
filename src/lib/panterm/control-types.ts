@@ -47,8 +47,7 @@
  * Errors carry PanTerm's message: an unknown id (`no surface <id>`), a malformed field, the last-tab refusal, a
  * pane that is not split, a surface that did not start, an unknown request. A change to a request's fields renames
  * its verb (0012's `open` and `split` became `open-tab` and `open-pane` in 0013), so a running PanTerm older than
- * this client answers it as unknown instead of reading a shifted field as the program. A PanTerm older than v2
- * (0010 alone) also lists three fields per tab. The client reports both as `outdated` rather than misreading them.
+ * this client answers it as unknown instead of reading a shifted field as the program.
  *
  * WSL cannot open a Windows named pipe, so PanCode keeps one `panterm.exe --control-relay` open. Its stdin and
  * stdout carry the same frames with a leading sequence field: the client writes `seq, request...`; for every
@@ -124,7 +123,6 @@ export type PantermEvent =
  * - `not-executable`: WSL sees panterm.exe without exec bits (`pancode doctor --fix` repairs it).
  * - `noexec`: the drive holding panterm.exe is mounted noexec.
  * - `refused`: PanTerm answered `error` (unknown id, bad field, last tab).
- * - `outdated`: the running PanTerm is older than this client's protocol; restarting PanTerm loads the installed one.
  * - `failed`: anything else (malformed frame, relay died, spawn error).
  */
 export type PantermControlErrorKind =
@@ -135,7 +133,6 @@ export type PantermControlErrorKind =
 	| "not-executable"
 	| "noexec"
 	| "refused"
-	| "outdated"
 	| "failed";
 
 export interface PantermControlFailure {

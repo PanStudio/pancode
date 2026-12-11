@@ -270,7 +270,7 @@ lock, which exits 75. `--help` exits 0.
 
 `install.cmd` has no options of its own. It passes its arguments to
 `install.ps1`, so a CMD user writes PowerShell parameter names such as
-`-Version 0.9.0`. On an interactive desktop session where the graphical app is ready (and neither `--yes`/`-Yes` nor `--no-gui`/`-NoGui` was given), both installers ask `How would you like to start PanCode?` with `1) PanCode (default)`, `2) Desktop app in your browser`, and `3) Later`. Otherwise both end with the next step for this home, then `Desktop app: pancode gui` (omitted under `--no-gui`/`-NoGui`).
+`-Version 0.9.0`. On an interactive desktop session where the background service is ready (and neither `--yes`/`-Yes` nor `--no-gui`/`-NoGui` was given), both installers ask `Start PanCode now?` with `1) PanCode (default)` and `2) Later`. Otherwise both end with the next step for this home, then `Web view: pancode gui (or /web inside a session)` (omitted under `--no-gui`/`-NoGui`).
 The next step is `PanCode <version> is installed.`, `Next:  cd <your project> && pancode` (on Windows `cd <your project>; pancode`, which Windows PowerShell 5.1 accepts) and one line
 about the first launch, such as `The first launch sets up a model and starts a short tour. Found: ANTHROPIC_API_KEY.` or
 `Chat uses <connection> / <model>.` While the launcher
@@ -388,15 +388,15 @@ the `connection <id>` row, and probes nothing for that connection. A bare
 
 ### Graphical app setup
 
-After a successful install on Linux (WSL included), macOS or Windows, `install.sh` and `install.ps1` set up the graphical background service and platform launcher automatically during an interactive desktop session (not over SSH, CI or a background update), or whenever `--gui`/`-Gui` or `PANCODE_INSTALL_GUI=1` is passed. `--no-gui`/`-NoGui` or `PANCODE_INSTALL_GUI=0` skips it. In the default mode, the installer checks `gui background status` first and verifies that `server.json` points inside this install root's `versions/` directory before treating the service as already ready.
+After a successful install on Linux (WSL included), macOS or Windows, `install.sh` and `install.ps1` attempt to set up the graphical background service and platform launcher automatically during an interactive desktop session (on Linux and WSL, the background service also requires a running systemd user session; skipped over SSH, CI or a background update), or whenever `--gui`/`-Gui` or `PANCODE_INSTALL_GUI=1` is passed. `--no-gui`/`-NoGui` or `PANCODE_INSTALL_GUI=0` skips it. In the default mode, the installer checks `gui background status` first and verifies that `server.json` points inside this install root's `versions/` directory before treating the service as already ready.
 
-The installer runs `pancode gui background install --json` and never passes `--handover`: if the background app belongs to another installation, it is left in place and the installer warns `the desktop app runs from another installation and was left as it is; move it to this one with: <launcher> gui background install --handover`. Any other failure is a warning, not an installer failure: `the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)`.
+The installer runs `pancode gui background install --json` and never passes `--handover`: if the background service belongs to another installation, it is left in place and the installer warns `the background service runs from another installation and was left as it is; move it to this one with: <launcher> gui background install --handover`. Any other failure is a warning, not an installer failure: `the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)`.
 
-The installer does not echo the command's JSON report. After a successful setup it prints two lines: `background service ready; PanCode is in <location>; desktop app in your browser: pancode gui` (where `<location>` is `Finder > Applications > PanCode (~/Applications/PanCode.app)` on macOS, `your app launcher (PanCode)` on Linux, `the Windows Start Menu (PanCode) or your app launcher` under WSL only when the Windows shortcut succeeded, or `the Start Menu (PanCode)` on native Windows), followed by `the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>`. The `origin` in the report from `gui background install` names the port the app listens on, which is `7373` while another program holds `4343`.
+The installer does not echo the command's JSON report. After a successful setup it prints two lines: `background service ready; PanCode is in <location>; web view: pancode gui (or /web inside a session)` (where `<location>` is `Finder > Applications > PanCode (~/Applications/PanCode.app)` on macOS, `your app launcher (PanCode)` on Linux, `the Windows Start Menu (PanCode) or your app launcher` under WSL only when the Windows shortcut succeeded, or `the Start Menu (PanCode)` on native Windows), followed by `the web view uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>`. The `origin` in the report from `gui background install` names the port the app listens on, which is `7373` while another program holds `4343`.
 
-On Linux the background app starts at login and appears in the app menu; under WSL it also adds a Start Menu shortcut and a sign-in entry on Windows. On macOS it installs a LaunchAgent linked to `~/Applications/PanCode.app` (`AssociatedBundleIdentifiers`). On native Windows it installs a Task Scheduler logon task and a Start Menu shortcut. Elsewhere the default is quiet, and an explicit `--gui` (or `PANCODE_INSTALL_GUI=1`) warns `the graphical background service runs on Linux, macOS and Windows only; start it here with: pancode gui`.
+On Linux the background app starts at login and appears in the app menu; under WSL it also adds a Start Menu shortcut and a sign-in entry on Windows. On macOS it installs a LaunchAgent linked to `~/Applications/PanCode.app` (`AssociatedBundleIdentifiers`). On native Windows it installs a Task Scheduler logon task and a Start Menu shortcut. Elsewhere the default is quiet, and an explicit `--gui` (or `PANCODE_INSTALL_GUI=1`) warns `the background service runs on Linux, macOS and Windows only; start the web view here with: pancode gui`.
 
-Once setup finishes on an interactive desktop session with a ready graphical app (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer asks `How would you like to start PanCode?` with `1) PanCode (default)`, `2) Desktop app in your browser`, and `3) Later`. Choosing 1 says where to open PanCode next time and opens the PanCode window when a desktop session and window launcher are present (via `launch.ps1` on Windows/WSL, `~/Applications/PanCode.app` on macOS, or the installed desktop launcher on Linux), falling back to starting `pancode` in this terminal otherwise; choosing 2 runs `gui background open`; choosing 3 prints `Run: pancode` (or the launcher path when not on `PATH`). [The desktop app](gui.md) covers the app itself.
+Once setup finishes on an interactive desktop session with a ready background service (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer asks `Start PanCode now?` with `1) PanCode (default)` and `2) Later`. Choosing 1 says where to open PanCode next time and opens the PanCode window when a desktop session and window launcher are present (via `launch.ps1` on Windows/WSL, `~/Applications/PanCode.app` on macOS, or the installed desktop launcher on Linux), falling back to starting `pancode` in this terminal otherwise; choosing 2 prints the next step (or the launcher path when not on `PATH`) and `Web view: pancode gui (or /web inside a session)`. [The desktop app](gui.md) covers the web view itself.
 
 ### Start, change settings, or recover
 
@@ -532,7 +532,7 @@ The core files are created automatically during the first run. `settings.yaml` a
 | **State** | `home.json` | Install metadata: PanCode version, node, platform, `installedAt` (written once at first install) or `repairedAt` (when metadata is reconstructed over a preexisting config, data, or state root), `upgradedAt` and `upgradedFrom` (stamped on a version change), `noticedVersion` (the version whose one-time upgrade notice the interactive launch has shown), and `containedYoloNoticedAt` (when the one-time contained-yolo notice was shown; the notice never writes `settings.yaml`). | `0o600` (rw-------) | Removed by uninstall / `reset --state`. |
 | **Data** | `memory/records.json` | Long-term learning memories (up to 500 records) proposed/approved from runs. At the cap a write evicts undecided proposals first; a record this build cannot read is dropped at the next store write. A store of another version is never touched and reads as an error. `doctor` names a partly unreadable store, and `doctor --fix` rewrites it without the records this build cannot read. | `0o600` (rw-------) | Removed by uninstall / `reset --data`. |
 | **Data** | `tools/<id>/<version>/` | One pinned external program PanCode downloaded on request (`pancode programs install <id>`), with its upstream license text and a `pancode-install.json` recording url, sha256, platform and install time. Binaries `0o755`, documents `0o644`. Only the pinned version is kept: a successful install prunes the versions it supersedes. | `0o755` dir | `pancode programs remove <id>` deletes every version of one tool; removed by uninstall / `reset --data`. |
-| **Data** | `tools/panterm/<version>/` | The PanCode window (`0.5.32-7`), placed beside PanCode by the installers on Linux x64 with glibc 2.28 or newer (requiring `libxkbcommon.so.0`, plus `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` on X11), macOS (under `bundle.noindex/PanTerm.app`) and native Windows, with its license files and a `pancode-install.json`. Under WSL the installer places the Windows build under `%LOCALAPPDATA%\PanCode\PanTerm\` instead. The app launcher's PanCode entry opens PanCode in it. | `0o755` dir | Removed by uninstall. |
+| **Data** | `tools/panterm/<version>/` | The PanCode window (`0.5.32-8`), placed beside PanCode by the installers on Linux x64 with glibc 2.28 or newer (requiring `libxkbcommon.so.0`, plus `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` on X11), macOS (under `bundle.noindex/PanTerm.app`) and native Windows, with its license files and a `pancode-install.json`. Each PanCode build runs only the exact window version it ships. Under WSL the installer places the Windows build under `%LOCALAPPDATA%\PanCode\PanTerm\` instead. The app launcher's PanCode entry opens PanCode in it. | `0o755` dir | Removed by uninstall. |
 | **State** | `telemetry/{process,sessions,runs}/<id>/` | One telemetry scope per process, session and run: its hash-chained `journal.jsonl` segments (safety decisions, approvals and tool facts included), content-addressed `objects/`, and `bundle.json` once sealed. Beside them, `telemetry/consent.json` (research content consent) and `telemetry/install.json` (this installation's random id). See [Layout](../architecture/telemetry.md#layout). | `0o600` (rw-------) for journals, objects, seals and consent | `pancode telemetry prune --apply` applies retention; removed by uninstall / `reset --state`. |
 | **State** | `sessions/<cwdHash>/<id>/` | Session details: `meta.json` and the `current.jsonl` ledger, from which the fork hierarchy is derived, with spilled tool output beside them. | `0o700` directories, `0o600` files | Removed by uninstall / `reset --state`. |
 
@@ -578,7 +578,7 @@ The script ends with `Verify the install you just made:` and the launcher it
 linked, named by path (`<link path> --version`), because a bare `pancode` can
 answer for an older install earlier on `PATH`. A `hash -r` or `rehash` hint
 follows, then two closing lines: `Run: pancode` and
-`Desktop app: pancode gui`.
+`Web view: pancode gui (or /web inside a session)`.
 
 On a machine where PanCode has never run, plain `pancode doctor` prints one
 `WARN installation  not set up yet` row, exits 0, and creates nothing (it is a
@@ -846,17 +846,22 @@ three transitions automatically ([upgrade.ts](../../src/cli/upgrade.ts),
 [install.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/launcher/install.ts)):
 
 - **PanCode window provisioning.** During `--post-install` on an online
-  installer upgrade, if the PanCode window is not yet installed, PanCode invokes
-  the new release's installer with `--panterm-only` (`-PantermOnly` on Windows)
-  to install it, and adds the window folder report prompt hook when a shell
-  startup file already contains `# added by pancode install.sh`.
+  installer upgrade on a supported target (`linux-x64` glibc 2.28+, `win-x64`,
+  WSL x64, `darwin-arm64` or `darwin-x64`; skipped on offline `--bundle`
+  installs), if the PanCode window is not yet installed, PanCode invokes the new
+  release's installer with `--panterm-only` (`-PantermOnly` on Windows) to
+  install it, and adds the window folder report prompt hook when a qualifying
+  shell startup file already contains `# added by pancode install.sh`.
 - **Desktop launcher follows upgrade and rollback.** On Linux,
   `pancode gui launcher install` refreshes a standalone
   `dev.pancode.PanCode.desktop` entry belonging to the same native installer
-  root, and both `pancode upgrade` and `pancode upgrade --rollback` update that
-  desktop launcher to point at the active or rolled-back version (removing the
-  newer entry first on rollback so an older version such as 0.9.8 recreates its
-  own entry cleanly).
+  root in the default XDG applications directory (`$XDG_DATA_HOME/applications`
+  or `~/.local/share/applications`), and both `pancode upgrade` and
+  `pancode upgrade --rollback` update that launcher to point at the active or
+  rolled-back version (removing the newer entry first on rollback so an older
+  version such as 0.9.8 recreates its own entry cleanly). A background service
+  installed outside the default directory (`--directory`) is not moved
+  automatically and keeps its version until restarted with `--directory <dir>`.
 - **Retired routing keys and `pancode routes plan --apply`.** Settings from
   0.9.8 that still hold retired routing keys (`presets`, `chat.connection`,
   `chat.model`, `chat.thinkingLevel`, `fleet.default`, `fleet.defaultHost`,

@@ -195,12 +195,10 @@ export interface ExtensionListOptions {
 }
 
 /** Where an installed extension came from, kept so a later update resolves the durable source and not a staging path. */
-export interface ExtensionOrigin {
-	kind: "local" | "catalog" | "github";
-	source: string;
-	/** The exact commit a remote source was fetched at. */
-	commit?: string;
-}
+export type ExtensionOrigin = (
+	| { kind: "local" | "github" }
+	| { kind: "catalog"; index: "bundled" | "remote" | "operator" }
+) & { source: string; commit?: string };
 
 export interface ExtensionInstallOptions extends ExtensionListOptions {
 	force?: boolean;
@@ -243,9 +241,9 @@ export interface ExtensionState {
 		string,
 		{
 			installedAt: string;
-			source?: string;
-			origin?: ExtensionOrigin;
-			contentDigest?: string;
+			source: string;
+			origin: ExtensionOrigin;
+			contentDigest: string;
 			/** Digest of the capability envelope the operator reviewed at install; absent for a package with no api 2 runtime. */
 			envelopeDigest?: string;
 			/** The operator's choices for the host services the envelope declares. */
