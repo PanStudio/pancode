@@ -35,8 +35,7 @@ import { ingestPantermAssets, resolvePantermDirs } from "./panterm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const INSTALLERS = ["install.sh", "install.ps1", "install.cmd"];
-const STABLE = /^\d+\.\d+\.\d+$/u;
-const PRERELEASE = /^\d+\.\d+\.\d+-rc\.\d+$/u;
+const PUBLISHABLE = /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/u;
 
 const run = (command, args, options = {}) => execFileSync(command, args, { cwd: root, stdio: "inherit", ...options });
 const read = (command, args, options = {}) =>
@@ -45,9 +44,7 @@ const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest(
 
 /** The channel a version publishes to, or null for a development version, which is built and tested but never published. */
 export function releaseChannel(version) {
-	if (STABLE.test(version)) return "latest";
-	if (PRERELEASE.test(version)) return "beta";
-	return null;
+	return PUBLISHABLE.test(version) ? "latest" : null;
 }
 
 /** The first CHANGELOG.md section's body: the notes of the version being built. */
@@ -68,9 +65,10 @@ function buildSite(out, commit, version) {
 		const site = join(checkout, "site");
 		const product = JSON.parse(readFileSync(join(site, "product.json"), "utf8"));
 		const siteVersion = version.replace(/-(?:rc\.\d+|dev(?:[.+].*)?)$/u, "");
+		const publishedVersion = releaseChannel(version) ? version : siteVersion;
 		writeFileSync(
 			join(site, "product.json"),
-			`${JSON.stringify({ ...product, version: siteVersion, publishedVersion: siteVersion }, null, "\t")}\n`,
+			`${JSON.stringify({ ...product, version: siteVersion, publishedVersion }, null, "\t")}\n`,
 		);
 		run("python3", ["site/sync-docs.py", "--snapshot-ref", commit], { cwd: checkout });
 		run(process.execPath, ["site/deployment-check.mjs"], { cwd: checkout });

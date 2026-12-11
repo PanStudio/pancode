@@ -48,20 +48,17 @@ export function releaseVersionErrors({ version, changelog, releaseContext }) {
 /**
  * A development tree with Unreleased notes may advance its package version
  * before a tag exists. Its installation instructions still name the latest
- * dated stable release. Once the release is named, instructions pin that version.
+ * dated release. Once the release is named, instructions pin that version.
  * Before the first dated release there is nothing to pin, and the answer is null.
  * @param {{ version: string, changelog: string }} input
  * @returns {string | null}
  */
 export function readmeInstallVersion({ version, changelog }) {
 	const headings = changelog.split(/\r?\n/).filter((line) => line.startsWith("## "));
-	if (headings[0]?.trim() !== "## Unreleased" && !RC_VERSION.test(version)) return version;
+	if (headings[0]?.trim() !== "## Unreleased") return version;
 	for (const heading of headings) {
-		const released = /^## (\d+\.\d+\.\d+) - \d{4}-\d{2}-\d{2}$/.exec(heading.trim());
+		const released = /^## (\d+\.\d+\.\d+(?:-rc\.\d+)?) - \d{4}-\d{2}-\d{2}$/.exec(heading.trim());
 		if (released?.[1] !== undefined) return released[1];
 	}
 	return null;
 }
-
-/** Published channel versions; checkout -dev versions never enter npm. */
-const RC_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-rc\.(0|[1-9]\d*)$/;

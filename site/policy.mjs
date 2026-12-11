@@ -155,8 +155,8 @@ export async function checkPolicy() {
 	}
 	const product = JSON.parse(await readFile(join(root, "product.json"), "utf8"));
 	const rcSuffix = /\b\d+\.\d+\.\d+-rc\.\d+\b/i;
-	if (rcSuffix.test(product.version ?? "") || rcSuffix.test(product.publishedVersion ?? ""))
-		errors.push("product.json must name the release line (e.g. 0.9.9), never an -rc.N prerelease");
+	if (rcSuffix.test(product.version ?? ""))
+		errors.push("product.json version must name the release line (e.g. 0.9.9), never an -rc.N prerelease");
 	for (const file of templates) {
 		const text = await readFile(join(root, file), "utf8");
 		if (rcSuffix.test(text))

@@ -8,16 +8,16 @@ One commit, built once, published to four places:
 
 | Where | What |
 | --- | --- |
-| npm | `@panstudio/pancode@<version>`, for people who bring their own Node.js |
-| GitHub release `v<version>` | One bundle per platform (`pancode-<version>-<target>.tar.gz`), PanTerm archives (`panterm-<panterm-version>-linux-x64.tar.gz`, `win-x64.zip`, `darwin-arm64.tar.gz`, `darwin-x64.tar.gz`), the npm tarball, `install.sh`, `install.ps1`, `install.cmd` and `SHA256SUMS` over all of them |
-| `main` | Fast-forwarded to the released commit (stable releases) |
-| `gh-pages` | The website (stable releases) and `channel/latest` and `channel/beta`, one line each naming a version |
+| npm | `@panstudio/pancode@<version>` under both `latest` and `beta`, for people who bring their own Node.js |
+| GitHub release `v<version>` | Marked Latest; one bundle per platform (`pancode-<version>-<target>.tar.gz`), PanTerm archives (`panterm-<panterm-version>-linux-x64.tar.gz`, `win-x64.zip`, `darwin-arm64.tar.gz`, `darwin-x64.tar.gz`), the npm tarball, `install.sh`, `install.ps1`, `install.cmd` and `SHA256SUMS` over all of them |
+| `main` | Fast-forwarded to the released commit |
+| `gh-pages` | The website (including the hosted installers) and `channel/latest` and `channel/beta`, one line each naming the released version |
 
 A bundle is the Node.js pinned in `scripts/release/node-runtime.json`, npm, and the packed package with the production dependencies `pnpm-lock.yaml` names. The installers and `pancode upgrade` read a channel file, check the bundle against `SHA256SUMS` and unpack it; they resolve nothing from a package registry. Published tags, npm versions and release assets never change.
 
 The package carries two prebuilt native binaries, so neither a checkout nor a release build needs a C compiler: the Windows launchers in `assets/windows-launcher/` and the Linux egress setup helpers in `assets/egress-setup/linux-x64/` and `linux-arm64/`, which every bundle carries. The x64 helper serves the `linux-x64`, `linux-x64-glibc-217` and `linux-x64-musl` targets, and the arm64 helper serves `linux-arm64` and `linux-arm64-musl`; it is static and links no C library. Each is pinned by SHA-256 in its directory's `pins.json` and rebuilds byte for byte with the zig pinned in `scripts/build/pinned-zig.mjs` (`node scripts/build/build-egress-setup.mjs --check` and `node scripts/build/build-windows-launcher.mjs --check`, which the `build` job runs, with the zig archive cached in `$TMPDIR/pancode-zig-cache` and checked against its pin on every use). `build.mjs` stops when a committed helper is not its pinned bytes or not executable, and records both pins in `release.json` as `egressSetup`. `check-release.mjs` requires both helpers to be `-rwxr-xr-x` in the tarball. `SHA256SUMS` covers the tarball and bundles that carry them.
 
-A version with no suffix (`0.9.0`) is stable: npm `latest` and `beta`, a GitHub release marked Latest, `main`, the website and both channel files. A version ending in `-rc.N` is a pre-release: npm `beta`, a GitHub pre-release and `channel/beta` only. Any other version, such as `0.9.1-dev`, is a development version: it is built and tested on every push and never published.
+A version with no suffix (`0.9.9`) or ending in `-rc.N` (`0.9.9-rc.2`) publishes the same way everywhere: npm `latest` and `beta`, a GitHub release marked Latest (never pre-release), `main`, the website and both channel files. Any other version, such as `0.9.10-dev`, is a development version: it is built and tested on every push and never published.
 
 ## The pipeline
 
@@ -47,7 +47,7 @@ Node 22 runs only the package tier in CI; the core and GUI tiers run on Node 24.
 
 ## Cutting a release
 
-1. Set the version in `package.json`, `apps/pancode-gui/package.json`, `assets/acp-registry/agent.json` (both `version` and `distribution.npx.package`) and every `packages/*/package.json`; the build refuses manifests that disagree. For a stable release also set `version` and `publishedVersion` in `site/product.json` and the `--branch v<version>` pin in `README.md`.
+1. Set the version in `package.json`, `apps/pancode-gui/package.json`, `assets/acp-registry/agent.json` (both `version` and `distribution.npx.package`) and every `packages/*/package.json`; the build refuses manifests that disagree. Also set `version` (the release line, such as `0.9.9`) and `publishedVersion` (the exact version, such as `0.9.9-rc.2` or `0.9.9`) in `site/product.json`, and update the `--branch v<version>` pin in `README.md`.
 2. Retitle the first `CHANGELOG.md` section `## <version> - YYYY-MM-DD`. Its body becomes the GitHub release notes. To credit issue reporters, run `node scripts/maint/report-credits.mjs --since v<previous> --until v<version> --until-rev HEAD --champions`: it rewrites `CHAMPIONS.md` and prints the `### Thanks` section to paste into the changelog section.
 3. Commit on the version branch, then commit the docs snapshot of that commit: `python3 site/sync-docs.py --snapshot-ref <release commit>`.
 4. Push the version branch and let the push run of `ci.yml` pass. That run is the release's build, its core and GUI tests and its install smokes; the release publishes its `release` artifact, which it keeps for 14 days.
@@ -63,7 +63,7 @@ If `tested run` fails, its log names the reason. A push run that is still going:
 
 `publish` then runs in this order: npm, the GitHub release and its tag, `main`, `gh-pages`. The channel file moves last, so no installer or update check hears about a version before its bundle can be downloaded. Each step first reads what is already published. If the job fails, fix the cause and rerun it with `gh run rerun <run id> --failed --repo PanStudio/pancode`; it asks for approval again, downloads the same artifact and completes only the open steps. Bytes that differ from what an earlier run published stop it.
 
-After a stable release, create the next version branch from `main` and set the next development version.
+After finishing a release line, create the next version branch from `main` and set the next development version.
 
 ### The first release of a package name
 
@@ -116,7 +116,7 @@ Configured once on `PanStudio/pancode`, a repository of the GitHub organization 
 npm trust github @panstudio/pancode --file ci.yml --repo PanStudio/pancode --env release --allow-publish
 ```
 
-On the trusted publisher's settings on npmjs.com, tick Allow npm dist-tag, for which `npm trust github` has no flag: a stable release moves npm `beta` to its version with `npm dist-tag`, which needs that permission and npm 11.21.0 or later. Then set the package to require two-factor authentication and disallow tokens. No workflow holds an npm token; `publish` authenticates with the run's OIDC identity, which npm accepts only from `ci.yml` in the `release` environment.
+On the trusted publisher's settings on npmjs.com, tick Allow npm dist-tag, for which `npm trust github` has no flag: every release moves npm `beta` to its version with `npm dist-tag`, which needs that permission and npm 11.21.0 or later. Then set the package to require two-factor authentication and disallow tokens. No workflow holds an npm token; `publish` authenticates with the run's OIDC identity, which npm accepts only from `ci.yml` in the `release` environment.
 
 **The `release` environment** has the owner as required reviewer and admits a Tag rule `v*` and a Branch rule `v[0-9][0-9][0-9]`, so only a version branch reaches the approval. It holds the variable `RELEASE_APP_ID` and the secret `RELEASE_APP_PRIVATE_KEY`. On the GitHub Free and Team plans, GitHub enforces required reviewers only for a public repository. Leave Prevent self-review unchecked, because the owner also dispatches releases.
 
@@ -128,7 +128,7 @@ On the trusted publisher's settings on npmjs.com, tick Allow npm dist-tag, for w
 
 **Release immutability** (Settings, Releases) seals a published release's tag and assets. `publish` attaches every asset to a draft and then publishes it, which is the order immutability needs.
 
-**Pages** serves `gh-pages` with the custom domain `pancode.dev`. The first stable release creates the branch; point Pages at it once.
+**Pages** serves `gh-pages` with the custom domain `pancode.dev`. The first release creates the branch; point Pages at it once.
 
 The first release of a repository starts with the version branch as the default branch. Make `main` the default after it exists.
 
