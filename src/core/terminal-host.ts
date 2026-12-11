@@ -32,6 +32,8 @@ export interface TerminalHost {
 	readonly panterm: string | null;
 	/** How herdr was recognized, or null outside a herdr pane. */
 	readonly herdr: string | null;
+	/** True when this process booted straight into Panos at the home folder in a PanTerm launcher window. */
+	readonly homeSession: boolean;
 }
 
 /** The image protocols pi-tui draws with; null draws pictures as text. */
@@ -56,7 +58,13 @@ export const PANTERM_REFRESH_MODE = 7701;
 
 let reportedVersion: string | null = null;
 let reportedRefreshMilliHertz: number | null = null;
+let homeSessionActive = false;
 const hostInterfaceListeners = new Set<() => void>();
+
+/** Record whether this process booted directly into Panos at the home folder (PanTerm launcher window). */
+export function reportHomeSession(active: boolean): void {
+	homeSessionActive = active;
+}
 
 /** Record the terminal's XTVERSION reply (`<name> <version>`), as the startup probe read it. */
 export function reportTerminalVersion(text: string): void {
@@ -111,12 +119,8 @@ export function withHostInterface(
 	isSet: (path: string) => boolean,
 	env: Env = process.env,
 ): PancodeSettings {
-	const values = hostInterfaceValues(isSet, env);
-	const mode = values["interface.mode"];
-	const frameRate = values["interface.frameRate"];
-	if (mode === undefined && frameRate === undefined) {
-		return settings;
-	}
+	const { "interface.mode": mode, "interface.frameRate": frameRate } = hostInterfaceValues(isSet, env);
+	if (mode === undefined && frameRate === undefined) return settings;
 	return {
 		...settings,
 		interface: {
@@ -146,7 +150,8 @@ function pantermSignal(env: Env, insideHerdr: boolean): string | null {
 
 export function terminalHost(env: Env = process.env): TerminalHost {
 	const herdr = herdrSignal(env);
-	return { herdr, panterm: pantermSignal(env, herdr !== null) };
+	const panterm = pantermSignal(env, herdr !== null);
+	return { herdr, panterm, homeSession: panterm !== null && homeSessionActive };
 }
 
 /** Whether `env` runs inside a herdr pane (`TERM_PROGRAM=herdr` or truthy `HERDR_ENV`). */
@@ -166,6 +171,18 @@ export function outerHerdrCoords(env: Env = process.env): OuterHerdrCoords | nul
 	const paneId = env.HERDR_PANE_ID;
 	return env.HERDR_ENV === "1" && socketPath && paneId ? { socketPath, paneId } : null;
 }
+
+const NON_KITTY_ENV = ["VSCODE_INJECTION", "VSCODE_IPC_HOOK_CLI", "WT_SESSION", "WT_PROFILE_ID"] as const;
+const KITTY_ENV = [
+	"KITTY_WINDOW_ID",
+	"KITTY_INSTALLATION_DIR",
+	"KITTY_PID",
+	"GHOSTTY_RESOURCES_DIR",
+	"WEZTERM_PANE",
+	"WEZTERM_EXECUTABLE",
+	"WARP_SESSION_ID",
+	"WARP_TERMINAL_SESSION_UUID",
+] as const;
 
 /**
  * Whether this PanCode was started directly by PanCode's window launcher: carries the one-launch
@@ -192,10 +209,6 @@ export function consumeLauncherWindowMarker(env: NodeJS.ProcessEnv = process.env
 	return active;
 }
 
-function hasEnvValue(value: string | undefined): boolean {
-	return typeof value === "string" && value.trim().length > 0;
-}
-
 /**
  * Whether the terminal hosting herdr is known to display Kitty graphics forwarded from a pane. herdr's embedded
  * `libghostty` answers Kitty queries itself, while herdr only forwards placements to outer terminals that speak Kitty;
@@ -208,26 +221,9 @@ function hasEnvValue(value: string | undefined): boolean {
 function herdrOuterTerminalSupportsKitty(env: Env): boolean {
 	// The SSH check `open-browser.ts` `isSshSession` makes, inlined: this module runs before the first frame and
 	// stays off that module's process-spawning import closure.
-	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return false;
-	if (detectEditorTerminal(env) !== null) return false;
-	if (
-		hasEnvValue(env.VSCODE_INJECTION) ||
-		hasEnvValue(env.VSCODE_IPC_HOOK_CLI) ||
-		hasEnvValue(env.WT_SESSION) ||
-		hasEnvValue(env.WT_PROFILE_ID)
-	) {
-		return false;
-	}
-	return (
-		hasEnvValue(env.KITTY_WINDOW_ID) ||
-		hasEnvValue(env.KITTY_INSTALLATION_DIR) ||
-		hasEnvValue(env.KITTY_PID) ||
-		hasEnvValue(env.GHOSTTY_RESOURCES_DIR) ||
-		hasEnvValue(env.WEZTERM_PANE) ||
-		hasEnvValue(env.WEZTERM_EXECUTABLE) ||
-		hasEnvValue(env.WARP_SESSION_ID) ||
-		hasEnvValue(env.WARP_TERMINAL_SESSION_UUID)
-	);
+	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT || detectEditorTerminal(env) !== null) return false;
+	if (NON_KITTY_ENV.some((key) => Boolean(env[key]?.trim()))) return false;
+	return KITTY_ENV.some((key) => Boolean(env[key]?.trim()));
 }
 
 /**

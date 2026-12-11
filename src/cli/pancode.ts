@@ -14,7 +14,7 @@ import { applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { withRunOverrides } from "../core/run-overrides.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
 import { readLayeredSettings, readStrictLayeredSettings, type SettingsOrigin } from "../core/settings-layers.js";
-import { consumeLauncherWindowMarker } from "../core/terminal-host.js";
+import { consumeLauncherWindowMarker, reportHomeSession, terminalHost } from "../core/terminal-host.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import type { BootOptions } from "../entry/boot-options.js";
 import {
@@ -276,9 +276,11 @@ export async function runPancodeCommand(
 	dependencies: Partial<PancodeCommandDependencies> = {},
 ): Promise<number> {
 	const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
+	reportHomeSession(false);
 	// Consume and delete the one-launch window marker and launcher notice unconditionally so no child pane, tool,
 	// subshell, or restart handoff ever inherits them.
 	const launcherWindow = consumeLauncherWindowMarker(process.env);
+	const pantermHost = terminalHost(process.env).panterm !== null;
 	let pendingLauncherNotice = consumeLauncherNotice(process.env);
 	const launchCwd = process.cwd();
 	let options = requested;
@@ -350,6 +352,7 @@ export async function runPancodeCommand(
 	let concern: "home" | "system" | null = null;
 	let deferWorkspaceCheck = false;
 	let deferHomeCheck = false;
+	let pantermHomeBoot = false;
 	if (!options.headless && !options.acp) {
 		const [{ realpathSync }, { homedir }, { workspaceConcern }] = await Promise.all([
 			import("node:fs"),
@@ -359,9 +362,19 @@ export async function runPancodeCommand(
 		canonicalCwd = realpathSync(launchCwd);
 		canonicalHome = realpathSync(homedir());
 		concern = workspaceConcern(canonicalCwd, canonicalHome);
+		// A PanTerm launcher window in the home folder boots straight into Panos at home with no pre-boot menu and no
+		// confirmation card (tabs opened for a project folder or a resume are never treated as launcher windows).
+		pantermHomeBoot =
+			interactive &&
+			launcherWindow &&
+			pantermHost &&
+			options.resume === undefined &&
+			!restartHandoff &&
+			canonicalCwd === canonicalHome;
+		if (pantermHomeBoot) reportHomeSession(true);
 		// Plain project folders (`concern === null`) skip pre-setup settings reads, select.js, and workspace confirmation.
 		// Broad folders (`home`/`system`) defer when Home, first-run setup, or a live `/restart` handoff handles them.
-		if (concern !== null && !restartHandoff) {
+		if (concern !== null && !restartHandoff && !pantermHomeBoot) {
 			const mayOpenHome = interactive && options.resume === undefined && (await import("./select.js")).canSelect();
 			deferHomeCheck = mayOpenHome && !homeSettingOff();
 			deferWorkspaceCheck =
@@ -419,14 +432,19 @@ export async function runPancodeCommand(
 		// consumes this same effective snapshot.
 		routeState.startupSettings = readStartupSettings();
 		const homeSetting = routeState.startupSettings.interface.home;
-		// Decide from cheap inputs first: plain project launches skip select.js, home-entries.js, and home-screen.js.
+		// Inside PanTerm, PanTerm's process env keeps PANCODE_LAUNCHER_WINDOW=1 so user-opened tabs (`tab +`) also
+		// boot Panos at home; a tab opened via the control channel for a project folder or a resume inherits that env
+		// and must not be treated as a launcher window.
+		const effectiveLauncherWindow = pantermHost ? false : launcherWindow;
+		// Decide from cheap inputs first: plain project launches and PanTerm home boots skip select.js and home-screen.js.
 		if (
+			!pantermHomeBoot &&
 			options.resume === undefined &&
 			!restartHandoff &&
 			homeSetting !== "off" &&
 			canonicalCwd !== undefined &&
 			canonicalHome !== undefined &&
-			(launcherWindow || concern !== null)
+			(effectiveLauncherWindow || concern !== null)
 		) {
 			const { canSelect } = await import("./select.js");
 			if (canSelect()) {
@@ -438,7 +456,7 @@ export async function runPancodeCommand(
 					canSelect: true,
 					resume: false,
 					restartHandoff: false,
-					launcherWindow,
+					launcherWindow: effectiveLauncherWindow,
 					setting: homeSetting,
 					env: process.env,
 					cwd: canonicalCwd,
@@ -535,7 +553,13 @@ export async function runPancodeCommand(
 			options = { ...options, resume: { kind: "id", id: outcome.id } };
 		}
 	}
-	if (!homeHandled && !restartHandoff && concern !== null && (deferWorkspaceCheck || deferHomeCheck)) {
+	if (
+		!homeHandled &&
+		!restartHandoff &&
+		!pantermHomeBoot &&
+		concern !== null &&
+		(deferWorkspaceCheck || deferHomeCheck)
+	) {
 		const beforeWorkspaceCheck = process.cwd();
 		const [{ confirmStartupWorkspace }, { workspaceConcern }] = await Promise.all([
 			import("./workspace-check.js"),
