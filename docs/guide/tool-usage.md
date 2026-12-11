@@ -33,7 +33,7 @@ the tool:
 | Read and search the workspace | [`read`](#read-page-through-a-file-with-offset-limit-and-tail), [`grep`](#grep-search-file-contents-with-ripgrep), [`find`](#find-locate-files-and-directories-by-glob-pattern), [`ls`](#ls-list-one-directory), [`count`](#count-words-lines-and-bytes-of-one-file), [`code_nav`](#codenav-navigate-the-codemap) |
 | Change the workspace | [`edit`](#edit-exact-text-replacements-in-one-file), [`write`](#write-create-or-overwrite-a-whole-file), [`bash`](#bash-run-a-shell-command), [`run_script`](#runscript-stream-a-scientific-processing-step-to-disk), [`store`](#store-keep-results-and-datasets-outside-the-working-tree) |
 | Prove something works | [`verify`](#verify-run-declared-verification-checks), [`evidence`](#evidence-inspect-canonical-evidence-and-trust-status), [`limitation`](#limitation-record-what-a-turn-could-not-verify), [`finish`](#finish-declare-how-the-turn-ended) |
-| Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-inspect-dispatched-runs), [`steer`](#steer-guide-cancel-or-approve-a-running-worker), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries), [`agents`](#agents-one-hop-cross-session-agent-mail), [`terminal`](#terminal-manage-panterm-tabs-and-panes-by-name) |
+| Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-inspect-dispatched-runs), [`steer`](#steer-guide-cancel-or-approve-a-running-worker), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries), [`agents`](#agents-one-hop-cross-session-agent-mail), [`terminal`](#terminal-manage-window-tabs-and-panes-by-name) |
 | Track and record decisions | [`tasks`](#tasks-the-session-task-board), [`decide`](#decide-record-a-design-decision), [`artifact`](#artifact-plans-reviews-and-reports), [`memory_note`](#memorynote-keep-a-note-for-later-sessions) |
 | Look things up | [`gateway`](#gateway-discover-and-call-secondary-capabilities), [`pancode_docs`](#pancodedocs-retrieve-bundled-documentation-through-the-gateway), [`pancode_hub`](#pancodehub-inspect-the-component-catalog-through-the-gateway), [`context`](#context-workspace-skill-activation-and-recall), [`git`](#git-typed-inspection-staging-and-commits), [`data`](#data-inspect-structured-files-through-the-gateway) |
 | Reach outside the machine | [`web_read` and `web_fetch`](#webread-and-webfetch-read-web-pages-or-make-full-http-requests), [`credential_present`](#credentialpresent-check-environment-or-file-for-a-credential-key), [`fleet_transfer`](#fleettransfer-copy-files-between-fleet-hosts) |
@@ -239,7 +239,7 @@ Every name in `ToolNames` ([tool-names.ts](../../src/core/tool-names.ts)) has on
 | `steer` | direct | direct | orchestrate | dispatch | sequential |
 | `tasks` | direct | direct | orchestrate | read | sequential |
 | `ledger` | direct | gateway | orchestrate | read | sequential |
-| `terminal` | direct | direct in TUI; gateway in headless/ACP (available only in PanTerm TUI) | orchestrate | read; `command` and `send` project to unsandboxed bash | sequential |
+| `terminal` | direct | direct in TUI; gateway in headless/ACP (available only in the PanCode window) | orchestrate | read; `command` and `send` project to unsandboxed bash | sequential |
 | `agents` | gateway | gateway | orchestrate | dispatch | sequential |
 | `limitation` | direct | gateway | orchestrate | read | parallel |
 | `finish` | direct | direct | orchestrate | read | sequential |
@@ -1316,9 +1316,9 @@ attached tool set does not change. Workers never receive it.
 gateway(op="call", capability="detail", args={ref: "xd_0123456789abcdef", offset: 12000})
 ```
 
-## terminal: manage PanTerm tabs and panes by name
+## terminal: manage window tabs and panes by name
 
-Manages PanTerm tabs and panes by name when PanCode runs directly inside PanTerm. Source: [terminal-surface.ts](../../src/tools/terminal-surface.ts) and [terminal-host.ts](../../src/session-control/terminal-host.ts). Orchestrate plane, read base class (commands and typed keys project to unsandboxed bash), sequential. Attached directly in an interactive TUI coordinator; headless `run` and ACP keep it behind the gateway where every action reports unavailable, and workers never receive it.
+Manages tabs and split panes by name when PanCode runs directly in the PanCode window. Source: [terminal-surface.ts](../../src/tools/terminal-surface.ts) and [terminal-host.ts](../../src/session-control/terminal-host.ts). Orchestrate plane, read base class (commands and typed keys project to unsandboxed bash), sequential. Attached directly in an interactive TUI coordinator; headless `run` and ACP keep it behind the gateway where every action reports unavailable, and workers never receive it.
 
 | Argument | Contract |
 | --- | --- |

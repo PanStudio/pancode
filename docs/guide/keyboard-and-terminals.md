@@ -89,9 +89,9 @@ Uppercase Greek letters fold to lowercase before lookup.
 
 On macOS hosts where Option composes characters by default (Terminal.app, iTerm2, Ghostty, kitty, Alacritty, VS Code, JetBrains, Zed, and Warp), an Option chord reaches PanCode as the character it typed, such as `µ`, `@` or `#`. PanCode keeps that character as text on the composer, on a permission prompt and in its steer field. A composed character carries no modifier, cannot tell left Option from right, and may be pasted or be a plain letter on another layout, so PanCode never runs a shortcut from one. Use the actions menu (`Ctrl+G <letter>`, or `Ctrl+\ <letter>` in VS Code and zellij), which also accepts Greek letters, or turn on Option as Meta with the setting in the table above.
 
-### Option as Alt in PanTerm and the graphical app (macOS)
+### Option as Alt in the PanCode window and the graphical app (macOS)
 
-`interface.optionAsAlt` in your user settings decides which Option key runs PanCode shortcuts. `auto` (the default) makes both Option keys Alt on layouts like US, and only left Option where right Option types characters the layout needs, such as `@` on German or `#` on UK. `both` makes either Option key Alt; `left` keeps right Option for typing. A project's settings cannot change it. PanTerm applies a change when its window config is next written (`pancode gui background install`, or a new PanCode window); the graphical app applies it at its next settings read. Other terminals keep their own Option setting from the table above.
+`interface.optionAsAlt` in your user settings decides which Option key runs PanCode shortcuts. `auto` (the default) makes both Option keys Alt on layouts like US, and only left Option where right Option types characters the layout needs, such as `@` on German or `#` on UK. `both` makes either Option key Alt; `left` keeps right Option for typing. A project's settings cannot change it. The PanCode window applies a change when its window config is next written (`pancode gui background install`, or a new PanCode window); the graphical app applies it at its next settings read. Other terminals keep their own Option setting from the table above.
 
 ## Known limits
 
