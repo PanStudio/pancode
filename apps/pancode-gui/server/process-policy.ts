@@ -186,7 +186,7 @@ export function spawnBackgroundRestart(
 ): ChildProcess {
 	if (!isAbsolute(node) || !isAbsolute(entry) || !isAbsolute(directory))
 		throw new Error("A background restart needs absolute node, entry and directory paths.");
-	const cleanEnv: NodeJS.ProcessEnv = { ...env };
+	const cleanEnv: NodeJS.ProcessEnv = { ...env, PANCODE_GUI_WATCH_RESTART: "1" };
 	delete cleanEnv.PANCODE_PACKAGE_ROOT;
 	const child = spawn(node, [entry, "gui", "background", "restart", "--if-idle", "--directory", directory], {
 		env: cleanEnv,

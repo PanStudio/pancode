@@ -151,6 +151,23 @@ async function withPublishLock<T>(directory: string, publish: () => Promise<T>):
 		throw error;
 	}
 }
+/**
+ * Serializes background restarts across processes so a watcher-triggered
+ * `restart --if-idle` and an explicit `pancode upgrade` restart never overlap:
+ * otherwise one caller probes while the other is mid-restart, sees an active
+ * service that cannot yet answer, and returns `unproven` before the new version
+ * finishes booting.
+ */
+async function withRestartLock<T>(directory: string, restart: () => Promise<T>): Promise<T> {
+	const target = join(dirname(directory), `.${basename(directory)}.restart`);
+	try {
+		return await withStateFileLock(target, restart, { timeoutMs: 30_000, note: "restarting the background app" });
+	} catch (error) {
+		if (error instanceof StateFileLockTimeoutError)
+			throw new Error(`Another process is restarting the background app (${target}.lock).`);
+		throw error;
+	}
+}
 async function publishOwned(
 	directory: string,
 	config: BackgroundConfig,
@@ -847,16 +864,20 @@ export async function restartBackground(
 	launch?: LaunchPaths,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	let state = await owned(directory, true, platform);
-	if (state.status !== "installed")
+	if ((await owned(directory, true, platform)).status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
-	let warning: string | undefined;
-	if (launch) {
-		const pinned = await pinCurrentLaunch(state, directory, launch, control, platform);
-		state = pinned.state;
-		warning = pinned.warning;
-	}
-	return { ...publicStart(await startOwned(state, control, ready, "restart")), ...(warning ? { warning } : {}) };
+	return withRestartLock(directory, async () => {
+		let state = await owned(directory, true, platform);
+		if (state.status !== "installed")
+			throw new Error("Background service is not installed. Run pancode gui background install first.");
+		let warning: string | undefined;
+		if (launch) {
+			const pinned = await pinCurrentLaunch(state, directory, launch, control, platform);
+			state = pinned.state;
+			warning = pinned.warning;
+		}
+		return { ...publicStart(await startOwned(state, control, ready, "restart")), ...(warning ? { warning } : {}) };
+	});
 }
 
 export type BackgroundPreference =
@@ -927,16 +948,54 @@ export async function restartBackgroundIfIdle(
 	windowsFolders?: WindowsFolders,
 	env?: NodeJS.ProcessEnv,
 	wslOptions?: { mountRoot?: string; wsl?: boolean },
+	onlyIfStale = false,
 ) {
-	let state = await owned(directory, true, platform);
-	if (state.status === "absent") return { status: "absent" as const };
-	const report = serverReport(await probe(state.config.port, state.config.token));
-	if (report.running === null) {
-		// A service whose app cannot answer this launcher's proof is never stopped unproven.
-		const active = (await serviceState(state.files, control)).ActiveState === "active";
-		// A stopped service starts the upgraded version at its next start, so its launch paths move now.
+	if ((await owned(directory, true, platform)).status === "absent") return { status: "absent" as const };
+	return withRestartLock(directory, async () => {
+		let state = await owned(directory, true, platform);
+		if (state.status === "absent") return { status: "absent" as const };
+		const report = serverReport(await probe(state.config.port, state.config.token));
+		if (report.running === null) {
+			// A service whose app cannot answer this launcher's proof is never stopped unproven.
+			const active = (await serviceState(state.files, control)).ActiveState === "active";
+			// A stopped service starts the upgraded version at its next start, so its launch paths move now.
+			let warning: string | undefined;
+			if (!active && launch) {
+				const pinned = await pinCurrentLaunch(
+					state,
+					directory,
+					launch,
+					control,
+					platform,
+					runPs,
+					windowsFolders,
+					env,
+					wslOptions,
+				);
+				warning = pinned.warning;
+			}
+			return {
+				status: "left" as const,
+				reason: active ? ("unproven" as const) : ("stopped" as const),
+				running: null,
+				...(warning ? { warning } : {}),
+			};
+		}
+		if (onlyIfStale && !isStaleServer(report)) {
+			return {
+				status: "left" as const,
+				reason: "current" as const,
+				running: report.running,
+			};
+		}
+		if (report.idle !== true)
+			return {
+				status: "left" as const,
+				reason: report.idle === false ? ("busy" as const) : ("unknown" as const),
+				running: report.running,
+			};
 		let warning: string | undefined;
-		if (!active && launch) {
+		if (launch) {
 			const pinned = await pinCurrentLaunch(
 				state,
 				directory,
@@ -948,39 +1007,12 @@ export async function restartBackgroundIfIdle(
 				env,
 				wslOptions,
 			);
+			state = pinned.state;
 			warning = pinned.warning;
 		}
-		return {
-			status: "left" as const,
-			reason: active ? ("unproven" as const) : ("stopped" as const),
-			running: null,
-			...(warning ? { warning } : {}),
-		};
-	}
-	if (report.idle !== true)
-		return {
-			status: "left" as const,
-			reason: report.idle === false ? ("busy" as const) : ("unknown" as const),
-			running: report.running,
-		};
-	let warning: string | undefined;
-	if (launch) {
-		const pinned = await pinCurrentLaunch(
-			state,
-			directory,
-			launch,
-			control,
-			platform,
-			runPs,
-			windowsFolders,
-			env,
-			wslOptions,
-		);
-		state = pinned.state;
-		warning = pinned.warning;
-	}
-	const restarted = await startOwned(state, control, ready, "restart");
-	return { status: "restarted" as const, running: restarted.running, ...(warning ? { warning } : {}) };
+		const restarted = await startOwned(state, control, ready, "restart");
+		return { status: "restarted" as const, running: restarted.running, ...(warning ? { warning } : {}) };
+	});
 }
 
 async function reuseRefusal(
@@ -1360,20 +1392,34 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 	}
 	if (command === "restart") {
 		if (values["if-idle"]) {
-			const result = await restartBackgroundIfIdle(directory, undefined, undefined, undefined, launch, hostPlatform);
+			const result = await restartBackgroundIfIdle(
+				directory,
+				undefined,
+				undefined,
+				undefined,
+				launch,
+				hostPlatform,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				process.env.PANCODE_GUI_WATCH_RESTART === "1",
+			);
 			if ("warning" in result && result.warning) console.warn(`Warning: ${result.warning}`);
 			const line =
 				result.status === "absent"
 					? "PanCode background app is not installed."
 					: result.status === "restarted"
 						? "PanCode background app restarted."
-						: result.reason === "busy"
-							? "PanCode background app was left running because it is busy."
-							: result.reason === "unknown"
-								? "PanCode background app was left running because it does not report whether it is idle."
-								: result.reason === "unproven"
-									? "PanCode background app is running but did not prove it is this installation's app, so it was left running. See pancode gui background status."
-									: "PanCode background app was left stopped.";
+						: result.reason === "current"
+							? "PanCode background app is already running the installed version."
+							: result.reason === "busy"
+								? "PanCode background app was left running because it is busy."
+								: result.reason === "unknown"
+									? "PanCode background app was left running because it does not report whether it is idle."
+									: result.reason === "unproven"
+										? "PanCode background app is running but did not prove it is this installation's app, so it was left running. See pancode gui background status."
+										: "PanCode background app was left stopped.";
 			console.log(line);
 			return;
 		}
