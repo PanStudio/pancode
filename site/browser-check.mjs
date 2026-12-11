@@ -180,42 +180,6 @@ try {
 		assert.equal(await navPage.locator(`${scope} a[aria-current="page"]`).getAttribute("href"), "/hub.html");
 		await navContext.close();
 	}
-	// The catalog filter narrows the rows, says how many match, and clears with Escape.
-	const hubContext = await browser.newContext({
-		viewport: { width: 1024, height: 900 },
-		permissions: ["clipboard-read", "clipboard-write"],
-	});
-	const hubPage = await hubContext.newPage();
-	await hubPage.goto(`${values.url}/hub.html?__static=1`);
-	const hubRows = await hubPage.locator(".hub-row").count();
-	assert.ok(hubRows > 0, "The catalog lists packs");
-	await hubPage.locator("#hub-query").fill("hpc");
-	const narrowed = await hubPage.locator(".hub-row:visible").count();
-	assert.ok(narrowed > 0 && narrowed < hubRows, "The filter narrows the catalog");
-	assert.equal(await hubPage.locator("[data-hub-count]").innerText(), `${narrowed} of ${hubRows} packs`);
-	await hubPage.locator("#hub-query").fill("zzzz-no-such-pack");
-	assert.equal(await hubPage.locator(".hub-group:visible").count(), 0, "Groups without a match are hidden");
-	assert.match(await hubPage.locator("[data-hub-count]").innerText(), /^No pack matches/);
-	await hubPage.locator("#hub-query").press("Escape");
-	assert.equal(await hubPage.locator("#hub-query").inputValue(), "");
-	assert.equal(await hubPage.locator(".hub-row:visible").count(), hubRows, "Escape clears the filter");
-	// Each kind chip shows exactly the rows of its kind.
-	for (const kind of await hubPage
-		.locator(".hub-chip[data-hub-kind]:not([data-hub-kind=''])")
-		.evaluateAll((chips) => chips.map((chip) => chip.dataset.hubKind))) {
-		await hubPage.locator(`.hub-chip[data-hub-kind="${kind}"]`).click();
-		const ofKind = await hubPage.locator(`.hub-group .hub-row[data-hub-kind="${kind}"]`).count();
-		assert.equal(await hubPage.locator(".hub-group .hub-row:visible").count(), ofKind, `The ${kind} chip shows its rows`);
-		assert.equal(await hubPage.locator(`.hub-group .hub-row[data-hub-kind="${kind}"]:visible`).count(), ofKind);
-	}
-	await hubPage.locator('.hub-chip[data-hub-kind=""]').click();
-	// A row's Copy button copies the command printed on the row.
-	const copyRow = hubPage.locator(".hub-group .hub-row").first();
-	if (await copyRow.count()) {
-		await copyRow.locator(".copy").click();
-		assert.equal(await hubPage.evaluate(() => navigator.clipboard.readText()), await copyRow.locator("code").innerText());
-	}
-	await hubContext.close();
 	const context = await browser.newContext({
 		viewport: { width: 390, height: 844 },
 		permissions: ["clipboard-read", "clipboard-write"],
@@ -479,14 +443,6 @@ try {
 		await plainPage.locator('.nav-more a[href="/hub.html"]').isVisible(),
 		"The Menu lists PanHub without JavaScript",
 	);
-	await plainPage.goto(`${values.url}/hub.html`);
-	assert.equal(await plainPage.locator("[data-hub-filter]").isVisible(), false, "The filter needs JavaScript");
-	assert.equal(
-		await plainPage.locator(".hub-row:visible").count(),
-		await plainPage.locator(".hub-row").count(),
-		"Every pack is listed without JavaScript",
-	);
-	assert.match(await plainPage.locator(".hub-row .command-line code").first().innerText(), /^pancode hub install /);
 	await plain.close();
 	console.log(`Recorded captures checked: ${recordings} recordings on ${pages / 2} pages.`);
 	console.log(

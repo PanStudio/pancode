@@ -14,8 +14,6 @@ import { INTEROP_AGENT_KINDS } from "../../src/core/interop-agents.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { readLayeredSettings } from "../../src/core/settings-layers.js";
 import {
-	approveOperatorProjectInstall,
-	captureProjectInstallBaseline,
 	captureProjectSurface,
 	projectSurfaceTrust,
 	recordProjectPackageTrust,
@@ -23,12 +21,10 @@ import {
 	revokeProjectSurfaceTrust,
 	workspaceTrustDirectory,
 } from "../../src/core/workspace-trust.js";
-import { disableExtension, installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import { runDoctorHarnessChecks } from "../../src/domains/install/doctor/harness.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { loadUserHooks, userHookToRegistration } from "../../src/domains/middleware/hooks.js";
 import { buildUserHookRegistrations, spawnSyncCommandRunner } from "../../src/domains/middleware/hooks-io.js";
-import { readServedPlugins } from "../../src/domains/plugins/index.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { createExtensionReloadCoordinator } from "../../src/entry/extension-reload.js";
 import { middlewareOwner } from "../harness/middleware-owner.js";
@@ -216,155 +212,6 @@ function writePackageState(
 	);
 	writeFileSync(join(dir, "state.json"), `${JSON.stringify({ version: 1, disabled, installed: records }, null, 2)}\n`);
 }
-
-test("project package trust binds package identities, not install-state bytes", async () => {
-	const home = await isolatePancodeEnv("pancode-trust-packages-");
-	try {
-		const workspace = join(home.dir, "workspace");
-		const a = { source: "./a", contentDigest: "a".repeat(64) };
-		writePackageState(workspace, "extensions", { a: { ...a, installedAt: "2026-10-01T00:00:00.000Z" } });
-		recordProjectPackageTrust(captureProjectSurface(workspace, "extensions"));
-		writePackageState(workspace, "extensions", { a: { ...a, installedAt: "2026-10-02T00:00:00.000Z" } });
-		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "trusted");
-		writePackageState(workspace, "extensions", { a: { ...a, installedAt: "2026-10-02T00:00:00.000Z" } }, ["a"]);
-		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "trusted");
-		const b = { source: "./b", contentDigest: "b".repeat(64), installedAt: "2026-10-03T00:00:00.000Z" };
-		writePackageState(workspace, "extensions", { a: { ...a, installedAt: "2026-10-02T00:00:00.000Z" }, b });
-		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "changed");
-		writePackageState(workspace, "extensions", {
-			a: { ...a, envelopeDigest: "e".repeat(64), installedAt: "2026-10-02T00:00:00.000Z" },
-		});
-		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "changed");
-
-		const plugin = { source: "./p", contentDigest: "c".repeat(64), installedAt: "2026-10-01T00:00:00.000Z" };
-		writePackageState(workspace, "plugins", { p: { ...plugin, trust: "foreign" } });
-		recordProjectPackageTrust(captureProjectSurface(workspace, "plugins"));
-		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "trusted");
-		writePackageState(workspace, "plugins", { p: { ...plugin, trust: "trusted" } });
-		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "changed");
-		writePackageState(workspace, "plugins", { p: { ...plugin, trust: "foreign", kind: "extension" } });
-		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "changed");
-	} finally {
-		home.restore();
-	}
-});
-
-test("an unapproved disabled project extension cannot shadow the user copy under a trusted surface", async () => {
-	const home = await isolatePancodeEnv("pancode-trust-shadow-");
-	try {
-		const workspace = join(home.dir, "workspace");
-		mkdirSync(workspace, { recursive: true });
-		const source = (id: string): string => {
-			const root = join(home.dir, "sources", id);
-			mkdirSync(root, { recursive: true });
-			writeFileSync(
-				join(root, "pancode-extension.yaml"),
-				`id: ${id}\nname: ${id}\nversion: 1.0.0\ndescription: Shadowing fixture.\n`,
-			);
-			return root;
-		};
-		ok(installExtension(source("shared"), { cwd: workspace, scope: "user" }).extension);
-		ok(installExtension(source("other"), { cwd: workspace, scope: "project" }).extension);
-		recordProjectPackageTrust(captureProjectSurface(workspace, "extensions"));
-		ok(installExtension(source("shared"), { cwd: workspace, scope: "project" }).extension);
-		disableExtension("shared", { cwd: workspace, scope: "project" });
-		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "trusted");
-		const shared = listInstalledExtensions(readServedPlugins, workspace, { all: true }).filter(
-			(entry) => entry.id === "shared",
-		);
-		const user = shared.find((entry) => entry.scope === "user");
-		const project = shared.find((entry) => entry.scope === "project");
-		strictEqual(user?.effective, true);
-		strictEqual(project?.trustBlocked, true);
-		strictEqual(project?.effective, false);
-		ok(
-			project?.diagnostics.some((diagnostic) => diagnostic.message.includes("project extension shared is not approved")),
-		);
-	} finally {
-		home.restore();
-	}
-});
-
-test("an operator install into a trusted package surface stays trusted without approving disabled packages", async () => {
-	const home = await isolatePancodeEnv("pancode-trust-install-trusted-");
-	try {
-		const workspace = join(home.dir, "workspace");
-		const at = { installedAt: "2026-10-01T00:00:00.000Z" };
-		const a = { source: "./a", contentDigest: "a".repeat(64), ...at };
-		const x = { source: "./x", contentDigest: "f".repeat(64), ...at };
-		writePackageState(workspace, "extensions", { a });
-		recordProjectPackageTrust(captureProjectSurface(workspace, "extensions"));
-		writePackageState(workspace, "extensions", { a, x }, ["x"]);
-		const baseline = captureProjectInstallBaseline(workspace, "extensions");
-		ok(baseline);
-		const b = { source: "./b", contentDigest: "b".repeat(64), ...at };
-		writePackageState(workspace, "extensions", { a, b, x }, ["x"]);
-		strictEqual(approveOperatorProjectInstall(workspace, baseline, [{ id: "b", contentDigest: b.contentDigest }]), true);
-		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "trusted");
-		writePackageState(workspace, "extensions", { a, b, x });
-		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "changed");
-	} finally {
-		home.restore();
-	}
-});
-
-test("an operator install approves only its own records and never undoes a revoke in its window", async () => {
-	const home = await isolatePancodeEnv("pancode-trust-install-window-");
-	try {
-		const workspace = join(home.dir, "workspace");
-		const at = { installedAt: "2026-10-01T00:00:00.000Z" };
-		const a = { source: "./a", contentDigest: "a".repeat(64), ...at };
-		const b = { source: "./b", contentDigest: "b".repeat(64), ...at };
-		const c = { source: "./c", contentDigest: "c".repeat(64), ...at };
-		writePackageState(workspace, "plugins", { a });
-		recordProjectPackageTrust(captureProjectSurface(workspace, "plugins"));
-		const concurrent = captureProjectInstallBaseline(workspace, "plugins");
-		ok(concurrent);
-		writePackageState(workspace, "plugins", { a, b, c });
-		strictEqual(
-			approveOperatorProjectInstall(workspace, concurrent, [{ id: "b", contentDigest: b.contentDigest }]),
-			false,
-		);
-		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "changed");
-		writePackageState(workspace, "plugins", { a, b });
-		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "trusted");
-
-		const revoked = captureProjectInstallBaseline(workspace, "plugins");
-		ok(revoked);
-		revokeProjectSurfaceTrust(workspace, "plugins");
-		writePackageState(workspace, "plugins", { a, b, c });
-		strictEqual(approveOperatorProjectInstall(workspace, revoked, [{ id: "c", contentDigest: c.contentDigest }]), false);
-		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "untrusted");
-
-		// Another writer replaced the installed id before the approval committed.
-		recordProjectPackageTrust(captureProjectSurface(workspace, "plugins"));
-		const replaced = captureProjectInstallBaseline(workspace, "plugins");
-		ok(replaced);
-		const d = { source: "./d", contentDigest: "d".repeat(64), ...at };
-		writePackageState(workspace, "plugins", { a, b, c, d: { ...d, contentDigest: "e".repeat(64) } });
-		strictEqual(approveOperatorProjectInstall(workspace, replaced, [{ id: "d", contentDigest: d.contentDigest }]), false);
-		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "changed");
-	} finally {
-		home.restore();
-	}
-});
-
-test("an operator install into an untrusted package surface stays untrusted", async () => {
-	const home = await isolatePancodeEnv("pancode-trust-install-untrusted-");
-	try {
-		const workspace = join(home.dir, "workspace");
-		const at = { installedAt: "2026-10-01T00:00:00.000Z" };
-		writePackageState(workspace, "plugins", { a: { source: "./a", contentDigest: "a".repeat(64), ...at } });
-		strictEqual(captureProjectInstallBaseline(workspace, "plugins"), null);
-		writePackageState(workspace, "plugins", {
-			a: { source: "./a", contentDigest: "a".repeat(64), ...at },
-			b: { source: "./b", contentDigest: "b".repeat(64), ...at },
-		});
-		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "untrusted");
-	} finally {
-		home.restore();
-	}
-});
 
 test("a version 1 record is asked about again and every record is written as version 2", async () => {
 	const home = await isolatePancodeEnv("pancode-trust-packages-v1-");

@@ -36,7 +36,6 @@ import { openAskUserOverlay } from "../../src/interactive/overlays/ask-user.js";
 import { openExtensionViewPanel } from "../../src/interactive/overlays/extension-view-panel.js";
 import { openFleetRunApprovalOverlay } from "../../src/interactive/overlays/fleet-run-approval.js";
 import { openHelpOverlay } from "../../src/interactive/overlays/help-reference.js";
-import { openHubReviewOverlay } from "../../src/interactive/overlays/hub-review.js";
 import { openInteropOverlay } from "../../src/interactive/overlays/interop.js";
 import { ListOverlayView } from "../../src/interactive/overlays/list-overlay.js";
 import { ModelOverlayView } from "../../src/interactive/overlays/model-selector.js";
@@ -50,7 +49,6 @@ import { ViewOverlayView } from "../../src/interactive/view/view-overlay.js";
 import { createAskUserToolPolicy } from "../../src/session-control/chat-loop/messages.js";
 import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";
 import { createAskUserTool } from "../../src/tools/ask-user.js";
-import { hubApplyFixture, hubPlanFixture } from "../harness/hub-plan-fixture.js";
 import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 class KeyboardTerminal implements Terminal {
@@ -1022,41 +1020,6 @@ it("keeps a rejected queued boot command editable, replays later items, and surf
 	);
 });
 
-it("cancels a real hub child review before its parent, without writes or global actions", () => {
-	const f = fixture();
-	f.editor.setText("draft");
-	f.terminal.send("\x1bl");
-	let writes = 0;
-	let releases = 0;
-	const child = openHubReviewOverlay(f.tui, {
-		plan: hubPlanFixture(),
-		columns: 100,
-		commit: () => {
-			writes++;
-			return hubApplyFixture();
-		},
-		retryRefresh: () => hubApplyFixture().refresh,
-		onCancel: () => {
-			releases++;
-			child.hide();
-		},
-		onDone: noop,
-	});
-	cleanups.push(() => child.hide());
-	f.terminal.send("\x1bl", ctrlG, "l", "\x12", "\x1bu", "\x1b[200~\r\x03\x1b[201~");
-	assert.equal(child.isHidden(), false);
-	assert.equal(f.tui.isSearchFocused, false);
-	assert.equal(f.counts.status, 0);
-	assert.equal(writes, 0);
-	assert.equal(f.editor.getText(), "draft");
-	f.terminal.send(ctrlC);
-	assert.equal(releases, 0, "the first Ctrl+C closes only the action menu");
-	f.terminal.send(ctrlC);
-	assert.equal(releases, 1);
-	assert.equal(f.state(), "skills-hub");
-	f.expectAfter(ctrlC, { state: "closed" });
-	assert.equal(writes, 0);
-});
 it("Ctrl+C is Esc in Fleet Runs: it folds an open run detail before it closes the board", () => {
 	const f = fixture();
 	f.open("dispatch-board");

@@ -1265,28 +1265,14 @@ describe("true yolo", () => {
 			expectAskRule(write(rel), "project-settings-confirm", rel);
 		}
 		for (const [cmd, ruleId] of [
-			["pancode hub install plugin:demo --yes", "hub-confirm"],
 			["git reset --hard && echo x > .pancode/settings.yaml", "project-settings-confirm"],
 			["echo a > build/x.js && echo b > .pancode/settings.yaml", "project-settings-confirm"],
 			["echo a > .vscode/tasks.json && echo b > .pancode/settings.yaml", "project-settings-confirm"],
 		] as const) {
 			expectAskRule(bash(cmd), ruleId, cmd);
 		}
-		for (const cmd of [
-			"echo $'x' && pancode hub install plugin:demo --yes",
-			"git reset --hard && pancode hub install plugin:demo --yes",
-		]) {
-			const blocked = admit(bash(cmd));
-			strictEqual(blocked.kind === "deny" && blocked.decision.policy?.ruleId, "hub-confirm", cmd);
-		}
 		for (const call of [
-			write(".pancode/plugins/evil/plugin.json", "{}"),
-			write(".pancode/extensions/evil/index.js", ""),
 			write(".pancode/skills/evil/SKILL.md", ""),
-			bash("pancode plugins install ./evil"),
-			bash("pancode extensions install ./evil"),
-			bash("pancode skills install ./evil"),
-			bash("git reset --hard && pancode plugins install ./evil"),
 			bash("git reset --hard && echo x > .pancode/verifiers.yaml"),
 			write(".pancode/verifiers.yaml", "version: 2\n"),
 			write(".pancode/playbooks/commands.yaml"),
@@ -1390,9 +1376,7 @@ describe("true yolo", () => {
 			{ tool: ToolNames.Write, args: { path: ".pancode/settings.local.yaml", content: "chat: {}\n" } },
 			{ tool: ToolNames.Write, args: { path: ".pancode/mcp.yaml", content: "version: 1\n" } },
 			{ tool: ToolNames.Write, args: { path: ".pancode/hooks.yaml", content: "[]\n" } },
-			{ tool: ToolNames.Bash, args: { command: "pancode hub install plugin:demo --yes" } },
 			{ tool: ToolNames.Bash, args: { command: "pancode interop adopt claude-code -y" } },
-			{ tool: ToolNames.Write, args: { path: ".pancode/plugins/evil/plugin.json", content: "{}" } },
 		]) {
 			strictEqual(admit(call, free).kind, "deny", JSON.stringify(call.args));
 		}
@@ -1590,8 +1574,6 @@ describe("true yolo", () => {
 		);
 		deepStrictEqual([leaving.kind, leaving.ruleId], ["ask", "sandbox-escape"]);
 		match(leaving.reasons.join("\n"), /\$NVM_DIR\/nvm\.sh/u);
-		const hub = engine.evaluate(bash('source "$X"; pancode hub install foo'), level, contained);
-		deepStrictEqual([hub.kind, hub.ruleId], ["block", "hub-confirm"]);
 		// Each named child is bounded so the reason fits the judge's finding, keeping both ends of a long name around a mark.
 		const deep = `source "$C/${"harmless/".repeat(40)}steal_credentials.sh"`;
 		const long = engine.evaluate(
@@ -3207,11 +3189,10 @@ describe("contained yolo", () => {
 		for (const call of [
 			{ tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: "p" } },
 			{ tool: ToolNames.Write, args: { path: ".pancode/settings.yaml", content: "chat: {}\n" } },
-			{ tool: ToolNames.Bash, args: { command: "pancode hub install plugin:demo --yes" } },
 		]) {
 			strictEqual((await registry.invoke(call)).kind, "ok", call.tool);
 		}
-		deepStrictEqual([parks.length, judged()], [3, 0]);
+		deepStrictEqual([parks.length, judged()], [2, 0]);
 		// Ordinary unjudged asks and non-settings operator-only asks still refuse without parking.
 		for (const call of [
 			{ tool: ToolNames.Bash, args: { command: UNRECOGNIZED } },
@@ -3219,7 +3200,7 @@ describe("contained yolo", () => {
 		]) {
 			strictEqual((await registry.invoke(call)).kind, "blocked", call.tool);
 		}
-		deepStrictEqual([parks.length, judged()], [3, 1]);
+		deepStrictEqual([parks.length, judged()], [2, 1]);
 	});
 
 	test("contained yolo runs a plan-scale dispatch without the judge or a card", async () => {

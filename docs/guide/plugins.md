@@ -9,8 +9,7 @@ lifecycle is in `src/domains/hub/hub.ts`, `src/domains/hub/hub-actions.ts` and
 in `src/domains/plugins/state.ts`, `src/domains/plugins/integrity.ts`, and
 `src/domains/plugins/verified-tree.ts`; plugin MCP declaration and trust are in
 `src/domains/mcp/` and `src/cli/mcp.ts`. Tests:
-`tests/extended/extension-resources.test.ts` and
-`tests/extended/plugin-resource-loading.test.ts`. The digest check proves which bytes
+`tests/extended/extension-resources.test.ts`. The digest check proves which bytes
 PanCode installed and read; it does not make a script that a tool later runs
 harmless.
 

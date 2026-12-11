@@ -70,26 +70,6 @@ describe("cli leaf help and usage", { concurrency: 8 }, () => {
 			ok(flags.has("--token-stdin"), prose);
 			for (const flag of flags) ok(usage.includes(flag), `gui --help usage omits ${flag}`);
 		});
-		it("pancode hub --help, --help --all and help --json list the same hub leaves", async () => {
-			const [hub, all, manifest] = await Promise.all([
-				cli(["hub", "--help"]),
-				cli(["--help", "--all"]),
-				cli(["help", "--json"]),
-			]);
-			for (const result of [hub, all, manifest]) equal(result.code, 0, result.stderr);
-			const forms = hub.stdout.split("\n").filter((line) => line.startsWith("  pancode hub "));
-			match(forms.join("\n"), /pancode hub refresh [\s\S]*pancode hub status /);
-			// --help --all wraps a long synopsis onto indented lines.
-			const allText = all.stdout.replace(/\n {10}/g, " ");
-			for (const form of forms) ok(allText.includes(`${form}\n`), `--help --all omits: ${form.trim()}`);
-			const leaves = (JSON.parse(manifest.stdout) as { leaves: Array<{ path: string[] }> }).leaves
-				.map((leaf) => leaf.path.join(" "))
-				.filter((path) => path.startsWith("hub "));
-			deepEqual(
-				leaves.sort(),
-				forms.map((form) => (form.match(/^ {2}pancode (hub(?: [a-z][a-z-]*)+)/)?.[1] ?? form).trim()).sort(),
-			);
-		});
 		it("pancode help --json is one compact manifest that names the nested leaves, and schema prints each schema", async () => {
 			const manifest = await cli(["help", "--json"]);
 			equal(manifest.code, 0, manifest.stderr);

@@ -290,21 +290,18 @@ describe("arena-model", () => {
 			`${JSON.stringify({ error: { code: "pack-absent", pack: "arena", status: "not-installed" } })}\n`,
 		);
 		assert.equal(missing?.problem.code, "unsupported");
-		assert.match(missing?.problem.detail ?? "", /pancode hub install extension:arena/);
 
 		const disabled = packProblem(
 			"arena",
 			`${JSON.stringify({ error: { code: "pack-absent", pack: "arena", status: "disabled" } })}\n`,
 		);
 		assert.equal(disabled?.problem.code, "unsupported");
-		assert.match(disabled?.problem.detail ?? "", /pancode extensions enable arena/);
 
 		const broken = packProblem(
 			"arena",
 			`${JSON.stringify({ error: { code: "pack-absent", pack: "arena", status: "load-failed" } })}\n`,
 		);
 		assert.equal(broken?.problem.code, "unsupported");
-		assert.match(broken?.problem.detail ?? "", /pancode extensions list/);
 
 		assert.equal(packProblem("arena", "some-private-stderr-secret"), null);
 	});

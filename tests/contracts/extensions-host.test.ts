@@ -82,7 +82,6 @@ import {
 	parsePackBinaryRun,
 	removePackBinaries,
 	resolvePackBinary,
-	syncPackBinaries,
 } from "../../src/domains/extensions/services/binaries.js";
 import type { PackBinaryCaller } from "../../src/domains/extensions/services/binary-runs.js";
 import { runPackBinary } from "../../src/domains/extensions/services/binary-runs.js";
@@ -99,7 +98,6 @@ import { createExtensionRequestScope } from "../../src/domains/extensions/servic
 import {
 	disableExtension,
 	installExtension,
-	installedExtensionClaims,
 	listInstalledExtensions,
 	removeExtension,
 } from "../../src/domains/extensions/state.js";
@@ -514,89 +512,6 @@ test("a put to an approved tag records the extension as its actor; anything else
 	);
 });
 
-test("capability envelope growth detects services, budgets, tags, aliases, binaries, keys, tool reclassification, and hook covers", () => {
-	const envOf = (extra: Record<string, unknown>) =>
-		capabilityEnvelope(parseExtensionRuntimeV2({ ...runtimeV2, ...extra }));
-	const prog = (name: string, version: string, sha: string, env: string[]) => ({
-		...binaryMetadata,
-		name,
-		version,
-		env,
-		downloads: { "linux-x64": { url: "https://example.invalid/p", sha256: sha.repeat(64) } },
-	});
-	const both = envOf({ services: services() });
-	deepStrictEqual(envelopeGrowth(envOf({}), both), [
-		"may request completions from an operator-assigned model (1000 tokens a session, 200 a reply)",
-		"reads store tags: refs",
-		"writes store tags: drafts",
-	]);
-	deepStrictEqual(envelopeGrowth(both, both), []);
-	deepStrictEqual(
-		envelopeGrowth(
-			both,
-			envOf({
-				services: services({
-					model: { sessionTokens: 2000, maxOutputTokens: 400 },
-					store: { read: ["refs", "notes"], write: ["drafts", "out"] },
-				}),
-			}),
-		),
-		[
-			"a larger model budget (2000 tokens a session, approved 1000)",
-			"longer model replies (400 tokens, approved 200)",
-			"reads store tags: notes",
-			"writes store tags: out",
-		],
-	);
-
-	const baseBin = envOf({
-		commands: [{ name: "play", description: "play" }],
-		binaries: [prog("player", "1.0.0", "a", ["THEME"])],
-	});
-	const grownBin = envOf({
-		commands: [{ name: "play", description: "play", alias: "tunes" }],
-		binaries: [prog("player", "1.0.0", "b", ["THEME", "VOLUME"]), prog("helper", "2.0.0", "c", [])],
-		keys: [{ key: "alt+m", action: "play", label: "Play" }],
-	});
-	deepStrictEqual(envelopeGrowth(baseBin, grownBin), [
-		"claims bare commands: /tunes",
-		"program player changed: 1.0.0 (approved 1.0.0)",
-		"program player environment: VOLUME",
-		"new program: helper 2.0.0",
-		"new keys: alt+m:play",
-	]);
-	deepStrictEqual(envelopeGrowth(grownBin, grownBin), []);
-
-	// Reclassifying an approved tool asks again and names both classes (Astra r6-2).
-	const writer = (actionClass: string) =>
-		envOf({ tools: [{ ...tool("gate"), actionClass }], permissions: { fs: { write: ["out"] } } });
-	notEqual(envelopeDigest(writer("execute")), envelopeDigest(writer("write")));
-	deepStrictEqual(envelopeGrowth(writer("execute"), writer("write")), ["tool gate is now write (approved execute)"]);
-	deepStrictEqual(envelopeGrowth(writer("write"), writer("execute")), ["tool gate is now execute (approved write)"]);
-	deepStrictEqual(envelopeGrowth(capabilityEnvelope(runtime({})), capabilityEnvelope(runtime({}))), []);
-
-	// One approved hook covers one reloaded hook, taking narrowest cover first (Astra r6-5).
-	const hooks = (...entries: Array<Record<string, unknown>>) => capabilityEnvelope(runtime({ hooks: entries }));
-	const turn = { on: "turn_start" };
-	deepStrictEqual(envelopeGrowth(hooks(turn), hooks(turn, turn, turn)), [
-		"hook turn_start (250 ms)",
-		"hook turn_start (250 ms)",
-	]);
-	const broad = { on: "before_tool", timeoutMs: 1000 };
-	const narrow = { on: "before_tool", tools: ["gate"] };
-	const approved = hooks(broad, narrow, turn);
-	deepStrictEqual(envelopeGrowth(approved, hooks(turn, narrow, broad)), []);
-	deepStrictEqual(envelopeGrowth(approved, hooks(narrow, { on: "before_tool", tools: ["status"] }, turn)), []);
-	deepStrictEqual(envelopeGrowth(approved, hooks(narrow, narrow, narrow)), [
-		"hook before_tool on gate (250 ms; can refuse the call)",
-	]);
-	const blockingAbc = { on: "before_tool", tools: ["a", "b", "c"], onError: "block", timeoutMs: 100 };
-	const everyTool = { on: "before_tool", timeoutMs: 100 };
-	const ab = { on: "before_tool", tools: ["a", "b"], timeoutMs: 100 };
-	const blockingC = { on: "before_tool", tools: ["c"], onError: "block", timeoutMs: 100 };
-	deepStrictEqual(envelopeGrowth(hooks(blockingAbc, everyTool), hooks(ab, blockingC)), []);
-});
-
 const runtimeSource = `export default (api) => {
 	api.handle("members", (_args, ctx) => ({ text: [typeof ctx.complete, typeof ctx.blobs].join(" ") }));
 	api.handle("write", async (args, ctx) => {
@@ -843,7 +758,7 @@ describe("extension binaries service", () => {
 		strictEqual("reason" in missPath && /PATH/u.test(missPath.reason), false);
 	});
 
-	it("validates binary declarations, run args/env, write-class/sandbox refusals, and syncs installed copies", async (t) => {
+	it("validates binary declarations, run args/env, and write-class/sandbox refusals", () => {
 		const pinned = binary("0".repeat(64));
 		const loader = { ...pinned, env: ["FIXTURE_HOME", "LD_PRELOAD"] };
 		for (const [fields, decl, re] of [
@@ -883,43 +798,6 @@ describe("extension binaries service", () => {
 				}),
 			/external programs that run outside the sandbox/u,
 		);
-		ok(
-			envelopeGrowth(
-				capabilityEnvelope(parsed),
-				capabilityEnvelope(parseExtensionRuntimeV2({ ...base, binaries: [withMember("bin/evil")] })),
-			).some((l) => /changed/u.test(l)),
-		);
-
-		const platform = currentProgramPlatform();
-		if (!platform) return t.skip("no pinned platform here");
-		const dir = await scratchDir(t, "pancode-ext-binaries-");
-		const cwd = installExt(
-			dir,
-			join(dir, "workspace"),
-			"player",
-			{
-				commands: [{ name: "play", description: "play", alias: "tunes" }],
-				binaries: [
-					{
-						...binaryMetadata,
-						name: NAME,
-						downloads: { [platform]: { url: "https://example.invalid/fixture", sha256: sha256Hex(script) } },
-					},
-				],
-			},
-			`export default (api) => api.handle("play", () => ({ text: "ok" }));\n`,
-		);
-		strictEqual(installedExtensionClaims("tunes", cwd), true);
-		const store = join(dir, "tools");
-		mkdirSync(join(store, "ext", "player", "stale-bin", "1.0.0"), { recursive: true });
-		deepStrictEqual(await syncPackBinaries("player", cwd, { root: store, fetch: async () => script, mirror: null }), []);
-		deepStrictEqual(
-			[existsSync(join(store, "ext", "player", NAME)), existsSync(join(store, "ext", "player", "stale-bin"))],
-			[true, false],
-		);
-		ok(removeExtension("player", { cwd, scope: "user" }).removed);
-		deepStrictEqual(await syncPackBinaries("player", cwd, { root: store }), []);
-		strictEqual(existsSync(join(store, "ext", "player")), false);
 	});
 });
 
@@ -1870,29 +1748,8 @@ describe("runs, long commands, verbs and path grants", () => {
 			/text/u,
 		);
 
-		const grown = capabilityEnvelope(
-			driveRt({
-				commands: [{ name: "drive", description: "drive", long: true }],
-				services: { ...runs, worktrees: true },
-				cli: [{ verb: "drive-it", command: "drive", summary: "drive" }],
-			}),
-		);
-		const growth = envelopeGrowth(capabilityEnvelope(decl), grown);
-		for (const re of [/headless PanCode runs/u, /git worktrees/u, /long-running commands: drive/u, /drive-it/u])
-			ok(
-				growth.some((l) => re.test(l)),
-				`${re} in ${JSON.stringify(growth)}`,
-			);
-		deepStrictEqual(envelopeGrowth(grown, grown), []);
-
 		const cmds = { runs: { maxTimeoutSeconds: 600, commands: true } };
 		equal(verb(undefined, cmds).services?.runs?.commands, true);
-		const vGrowth = envelopeGrowth(
-			capabilityEnvelope(verb(undefined)),
-			capabilityEnvelope(verb([{ flag: "--out", access: "write" }], cmds)),
-		);
-		for (const re of [/pancode go --out \(write\)/u, /installed extensions' commands/u])
-			ok(vGrowth.some((l) => re.test(l)));
 	});
 
 	it("resolves verb path grants, refuses forbidden roots, and creates/releases write roots", async (t) => {

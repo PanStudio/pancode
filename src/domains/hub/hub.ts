@@ -347,7 +347,7 @@ function installedPlugin(entry: Pick<HubEntry, "kind" | "name">, options: HubSco
 		.sort((left, right) => Number(right.scope === "project") - Number(left.scope === "project"))[0];
 }
 
-export function hubInstallPath(entry: Pick<HubEntry, "kind" | "name">, options: HubScopeOptions = {}): string {
+function hubInstallPath(entry: Pick<HubEntry, "kind" | "name">, options: HubScopeOptions = {}): string {
 	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(entry.name)) throw new Error(`invalid hub entry name: ${entry.name}`);
 	return (
 		installedPlugin(entry, options)?.rootPath ??

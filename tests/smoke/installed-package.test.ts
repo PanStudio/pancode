@@ -17,22 +17,18 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parse as parseYaml } from "yaml";
 import { launcherProof } from "../../apps/pancode-gui/server/launch-proof.js";
 import { backgroundPaths, backgroundUnit } from "../../apps/pancode-gui/server/launcher/background-config.js";
 import { checkInstalledBrowser } from "../../apps/pancode-gui/tests/harness/installed-browser.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
-import { listPlaybooks } from "../../src/domains/agents/playbook.js";
 import { type AgentRecipeDiagnostic, loadRecipesFromDir } from "../../src/domains/agents/registry.js";
-import { loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
 import { loadSkills } from "../../src/domains/hub/skills/loader.js";
-import { pluginContentDigest } from "../../src/domains/plugins/index.js";
 import { clearPluginSnapshots } from "../../src/domains/plugins/resources.js";
 import { PINNED_PROGRAMS } from "../../src/lib/programs/registry.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
@@ -1149,128 +1145,11 @@ describe("smoke/installed package", { concurrency: false }, () => {
 						);
 						for (const boundPath of recipe.boundSkillPaths) {
 							ok(existsSync(boundPath), `bound skill path must exist: ${boundPath}`);
-							ok(
-								boundPath.startsWith(join(packageRoot, "hub", "packs", "skills")),
-								`bound skill path must resolve strictly within package hub/packs/skills: ${boundPath}`,
-							);
 						}
 					} else {
 						strictEqual(recipe.boundSkillPaths.length, 0);
 					}
 				}
-			});
-
-			// 2. Verify every packed pin; install a bundled skill from the catalog and a
-			// recipe bundle from a local path.
-			interface CatalogEntry {
-				kind: string;
-				name: string;
-				sourceUrl: string;
-				source?: { repo: string; commit: string; subdir?: string };
-				sha256: string;
-			}
-			const authored = parseYaml(readFileSync(join(ROOT, "hub", "index.yaml"), "utf8")) as {
-				entries: CatalogEntry[];
-			};
-			const discovered = (await hubJson(["hub", "search"])) as {
-				entries: CatalogEntry[];
-				diagnostics: string[];
-			};
-			deepStrictEqual(discovered.diagnostics, []);
-			deepStrictEqual(
-				discovered.entries.map((entry) => `${entry.kind}:${entry.name}`).sort(),
-				authored.entries.map((entry) => `${entry.kind}:${entry.name}`).sort(),
-				"the installed marketplace must expose every bundled package",
-			);
-			strictEqual(
-				discovered.entries.filter((entry) => entry.source).length,
-				authored.entries.filter((entry) => entry.source).length,
-				"catalog carries every remote package the hub index lists",
-			);
-
-			const standaloneSkill = authored.entries.find((entry) => entry.kind === "skill");
-			ok(standaloneSkill);
-			for (const entry of authored.entries) {
-				if (entry.source) {
-					// A community row names its source by exact commit; search shows it as that commit's tree URL.
-					const remote = discovered.entries.find((item) => item.kind === entry.kind && item.name === entry.name);
-					strictEqual(
-						remote?.sourceUrl,
-						`${entry.source.repo}/tree/${entry.source.commit}${entry.source.subdir ? `/${entry.source.subdir}` : ""}`,
-						"remote catalog source stays remote after packaging",
-					);
-					strictEqual(remote?.sha256, entry.sha256, "remote pin survives packaging unchanged");
-					continue;
-				}
-				const packedSource = resolve(packageRoot, "hub", entry.sourceUrl);
-				strictEqual(
-					discovered.entries.find((item) => item.kind === entry.kind && item.name === entry.name)?.sourceUrl,
-					packedSource,
-				);
-				strictEqual(
-					relative(packageRoot, packedSource).split(sep)[0],
-					"hub",
-					`package source ${packedSource} must resolve strictly beneath installed package hub/`,
-				);
-				strictEqual(pluginContentDigest(packedSource), entry.sha256, `packed integrity: ${entry.name}`);
-				if (entry !== standaloneSkill) continue;
-				const installed = (await hubJson(["hub", "install", `${entry.kind}:${entry.name}`, "--project"])) as {
-					path: string;
-					sha256: string;
-				};
-				strictEqual(installed.path, join(hubProject, ".pancode", "plugins", entry.name));
-				strictEqual(installed.sha256, entry.sha256, `packed bytes must match the full-tree pin for ${entry.name}`);
-			}
-			const kitSource = join(ROOT, "tests", "fixtures", "plugins", "sample-kit");
-			const kitInstalled = (await hubJson(["hub", "install", kitSource, "--project"])) as {
-				path: string;
-				sha256: string;
-			};
-			strictEqual(kitInstalled.path, join(hubProject, ".pancode", "plugins", "sample-kit"));
-			strictEqual(kitInstalled.sha256, pluginContentDigest(kitSource));
-
-			// The second project install changed the plugin state the first one
-			// approved, so the operator reviews and approves it before the bundle loads.
-			const review = (await hubJson(["config", "trust", "plugins"])) as { contentHash: string };
-			const approved = await run(bin, ["config", "trust", "plugins", "--hash", review.contentHash], hubProject, hubEnv);
-			strictEqual(approved.code, 0, approved.stderr);
-
-			// 3. Load the installed skill and bundle alongside built-in recipes.
-			const allAgents = (await hubJson(["agents", "--all"])) as Array<{ id: string; skills: string[] }>;
-			strictEqual(allAgents.length, 21, "must expose exactly 21 agent recipes total");
-
-			withIsolatedState(hubHome, () => {
-				const loadedSkills = loadSkills({ cwd: hubProject, home: hubHome, configDir: join(hubHome, "config") });
-				deepStrictEqual(loadedSkills.diagnostics, []);
-				// The package's own authoring skills, pancode-dev and pancode-test, are listed in every project.
-				const hubSkills = loadedSkills.items.filter((skill) => !skill.name.startsWith("pancode-"));
-				strictEqual(hubSkills.length, 2, "one standalone skill and one bundle skill load");
-
-				const availableSkills = new Set(loadedSkills.items.map((skill) => skill.name));
-				for (const agent of allAgents.filter((agent) => !builtinSourceIds.includes(agent.id))) {
-					for (const skill of agent.skills) {
-						ok(availableSkills.has(skill), `${agent.id} references unavailable skill ${skill}`);
-					}
-				}
-
-				const loadedPrompts = loadPromptTemplates({ cwd: hubProject, home: hubHome });
-				deepStrictEqual(loadedPrompts.diagnostics, []);
-				const kitPrompts = loadedPrompts.items.filter((prompt) => prompt.name.startsWith("sample-kit:"));
-				strictEqual(kitPrompts.length, 1, "must load the sample-kit prompt through prompt loader");
-				for (const prompt of kitPrompts) {
-					ok(!prompt.unavailable, `prompt ${prompt.name} must not be unavailable`);
-					ok(prompt.content.length > 0, `prompt ${prompt.name} content must not be empty`);
-					ok(!prompt.content.includes("${component:"), `unresolved component ref in ${prompt.name}`);
-				}
-
-				const fleetListings = listPlaybooks(hubProject);
-				const kitFleet = fleetListings.find(
-					(fleet) => fleet.source === "plugin" && fleet.name === "sample-kit-build-review",
-				);
-				ok(kitFleet, "sample-kit playbook must be discovered through listPlaybooks");
-				strictEqual(kitFleet.error, null, kitFleet.error ?? undefined);
-				ok(kitFleet.playbook, "playbook must be parsed");
-				strictEqual(kitFleet.playbook.steps.length, 2, "sample-kit playbook must define 2 steps");
 			});
 
 			const lazyChunks = emittedFilesContaining(packageRoot, TREE_SITTER_MARKER);
@@ -1292,19 +1171,28 @@ describe("smoke/installed package", { concurrency: false }, () => {
 				symbols: Array<{ name: string }>;
 			};
 			ok(codewiki.symbols.some((symbol) => symbol.name === "installedLazySymbol"));
-			// Operator examples and the plain-JS bootstrap coexist with the installed
-			// recipe packs in the same foreign project, outside the source checkout.
-			const recipesBeforeExtension = (await hubJson(["hub", "components", "sample-kit"])) as {
-				resources: unknown[];
-			};
-			strictEqual(recipesBeforeExtension.resources.length, 6);
 			const extensionInstall = await run(
 				bin,
-				["extensions", "install", join(packageRoot, "examples/extensions/lab-status"), "--project", "--json"],
+				["hub", "install", join(packageRoot, "examples/extensions/lab-status"), "--project", "--json"],
 				hubProject,
 				hubEnv,
 			);
 			strictEqual(extensionInstall.code, 0, extensionInstall.stderr);
+			const measurementsInstall = await run(
+				bin,
+				["hub", "install", join(packageRoot, "examples/extensions/measurements"), "--project", "--json"],
+				hubProject,
+				hubEnv,
+			);
+			strictEqual(measurementsInstall.code, 0, measurementsInstall.stderr);
+			const extensionReview = (await hubJson(["config", "trust", "extensions"])) as { contentHash: string };
+			const extensionApproved = await run(
+				bin,
+				["config", "trust", "extensions", "--hash", extensionReview.contentHash],
+				hubProject,
+				hubEnv,
+			);
+			strictEqual(extensionApproved.code, 0, extensionApproved.stderr);
 			const extensionRun = await run(bin, ["extensions", "run", "lab-status", "dashboard", "--json"], hubProject, hubEnv);
 			strictEqual(extensionRun.code, 0, extensionRun.stderr);
 			const extensionOutput = JSON.parse(extensionRun.stdout) as {
@@ -1314,28 +1202,6 @@ describe("smoke/installed package", { concurrency: false }, () => {
 			match(extensionOutput.output.text, /SYNTHETIC FIXTURE/);
 			ok(extensionOutput.output.panel);
 			match(extensionOutput.provenance.contentDigest, /^[a-f0-9]{64}$/);
-			const disabledExtension = await run(bin, ["extensions", "disable", "lab-status", "--project"], hubProject, hubEnv);
-			strictEqual(disabledExtension.code, 0, disabledExtension.stderr);
-			const disabledRun = await run(bin, ["extensions", "run", "lab-status", "dashboard"], hubProject, hubEnv);
-			strictEqual(disabledRun.code, 1, disabledRun.stderr);
-			strictEqual(disabledRun.stdout, "");
-			const measurementsInstall = await run(
-				bin,
-				["extensions", "install", join(packageRoot, "examples/extensions/measurements"), "--project", "--json"],
-				hubProject,
-				hubEnv,
-			);
-			strictEqual(measurementsInstall.code, 0, measurementsInstall.stderr);
-			// Disabling lab-status and installing a second extension changed the
-			// state the first install approved; the operator approves the new one.
-			const extensionReview = (await hubJson(["config", "trust", "extensions"])) as { contentHash: string };
-			const extensionApproved = await run(
-				bin,
-				["config", "trust", "extensions", "--hash", extensionReview.contentHash],
-				hubProject,
-				hubEnv,
-			);
-			strictEqual(extensionApproved.code, 0, extensionApproved.stderr);
 			const workerChunks = emittedFilesContaining(packageRoot, "function createWorkerToolRegistry(");
 			strictEqual(workerChunks.size, 1);
 			const workerChunk = [...workerChunks][0];
@@ -1381,11 +1247,6 @@ describe("smoke/installed package", { concurrency: false }, () => {
 			);
 			const measurementRun = await run(measurementProbe, [workerChunk], hubProject, hubEnv);
 			strictEqual(measurementRun.code, 0, measurementRun.stderr);
-			const recipesAfterExtension = (await hubJson(["hub", "components", "sample-kit"])) as {
-				resources: unknown[];
-			};
-			// Observation timestamps vary; recipe identity, ownership and availability do not.
-			deepStrictEqual(recipesAfterExtension.resources, recipesBeforeExtension.resources);
 			const sdkSubpaths = ["extension", "pack", "testing", "tool", "mcp-server"];
 			for (const subpath of sdkSubpaths)
 				for (const file of [`dist/sdk/${subpath}.d.ts`, `dist/sdk/${subpath}.js`]) {

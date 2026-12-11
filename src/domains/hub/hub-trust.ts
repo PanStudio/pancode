@@ -84,11 +84,11 @@ function stateDirOf(options: { stateDir?: string }): string {
 	return options.stateDir ?? pancodeStateDir();
 }
 
-export function hubTrustStatePath(stateDir?: string): string {
+function hubTrustStatePath(stateDir?: string): string {
 	return path.join(stateDir ?? pancodeStateDir(), "hub-trust.json");
 }
 
-export function hubIndexDir(stateDir?: string): string {
+function hubIndexDir(stateDir?: string): string {
 	return path.join(stateDir ?? pancodeStateDir(), "hub-index");
 }
 
