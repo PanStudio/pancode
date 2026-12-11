@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { randomUUID } from "node:crypto";
-import { chmod, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
 	makeDirectory,
 	pantermConfigDir,
 	pantermConfigFiles,
 	pantermShell,
+	readPantermVersion,
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	writePantermConfig,
 } from "../pancode/http-shims.js";
 import type { LaunchPaths } from "./desktop-entry.js";
 import { missing, sha256Hex } from "./fs-util.js";
-import { resolveStableLauncher } from "./macos-app.js";
+import { posixShellQuote, publishFile, resolveStableLauncher } from "./macos-app.js";
 import { recentProjectFolders } from "./recent-folders.js";
 
 /**
@@ -30,12 +30,6 @@ export async function terminalCommand(launch: LaunchPaths): Promise<string[] | n
 		() => false,
 	);
 	return built ? [await realpath(launch.node), cli] : null;
-}
-
-function posixShellQuote(value: string): string {
-	if ([...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
-		throw new Error("Launcher paths cannot contain control characters.");
-	return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 /** Canonicalize a path's existing prefix so symlinked temp/home roots match `realpath` without requiring the leaf yet. */
@@ -57,8 +51,8 @@ export async function canonicalizePrefix(path: string): Promise<string> {
 }
 
 /**
- * Stable POSIX `/bin/sh` launcher for the Linux desktop entry: resolves the embedded terminal dynamically at launch
- * time (`PANCODE_PROGRAMS_DIR`, `PATH`, `<data>/tools/panterm/<version>/panterm`), so version bumps and prunes never
+ * Stable POSIX `/bin/sh` launcher for the Linux desktop entry: resolves this build's embedded terminal at launch
+ * time (`PANCODE_PROGRAMS_DIR`, `<data>/tools/panterm/<version>/panterm`, never `PATH`), so prunes or removal never
  * break the entry, and falls back to the user's default terminal emulator running PanCode when the embedded terminal
  * is absent, unsupported, or removed (I-6 d/e) without reinstalling.
  */
@@ -71,6 +65,7 @@ export function linuxPantermLauncherScript(
 	if (command.length === 0) throw new Error("The embedded terminal needs a PanCode command to run.");
 	const quotedConfig = posixShellQuote(configDir);
 	const quotedTools = posixShellQuote(dataToolsDir);
+	const quotedPantermRel = posixShellQuote(`panterm/${readPantermVersion()}/panterm`);
 	const quotedCommand = command.map(posixShellQuote).join(" ");
 	return `${[
 		"#!/bin/sh",
@@ -79,40 +74,8 @@ export function linuxPantermLauncherScript(
 		'  root="$1"',
 		'  [ -n "$root" ] || return 1',
 		'  case "$root" in /*) ;; *) return 1 ;; esac',
-		'  if [ -d "$root/panterm" ]; then',
-		"    found=$(",
-		'      ls -1 "$root/panterm" 2>/dev/null | while IFS= read -r v; do',
-		'        case "$v" in ""|.*|*[!0-9A-Za-z._-]*) continue ;; esac',
-		'        case "$v" in',
-		"          [0-9]*)",
-		'            old_ifs="$IFS"',
-		"            IFS='.-'",
-		"            set -f",
-		"            set -- $v",
-		"            set +f",
-		'            IFS="$old_ifs"',
-		`            printf '%s.%s.%s.%s.:%s\\n' "\${1:-0}" "\${2:-0}" "\${3:-0}" "\${4:-0}" "$v"`,
-		"            ;;",
-		"        esac",
-		"      done | sort -t. -k1,1nr -k2,2nr -k3,3nr -k4,4nr | while IFS=: read -r _ v; do",
-		'        cand="$root/panterm/$v/panterm"',
-		'        if [ -f "$cand" ] && [ -x "$cand" ]; then',
-		"          printf '%s\\n' \"$cand\"",
-		"          break",
-		"        fi",
-		"      done",
-		"    )",
-		'    if [ -n "$found" ]; then',
-		"      printf '%s\\n' \"$found\"",
-		"      return 0",
-		"    fi",
-		"  fi",
-		'  for c in "$root/panterm/panterm" "$root/panterm"; do',
-		'    if [ -f "$c" ] && [ -x "$c" ]; then',
-		"      printf '%s\\n' \"$c\"",
-		"      return 0",
-		"    fi",
-		"  done",
+		`  cand="$root/"${quotedPantermRel}`,
+		'  [ -f "$cand" ] && [ -x "$cand" ] && printf \'%s\\n\' "$cand" && return 0',
 		"  return 1",
 		"}",
 		"run_terminal() {",
@@ -196,12 +159,6 @@ export function linuxPantermLauncherScript(
 		`if [ -n "\${PANCODE_PROGRAMS_DIR:-}" ]; then`,
 		'  pt=$(find_in_root "$PANCODE_PROGRAMS_DIR" || true)',
 		"fi",
-		'if [ -z "$pt" ]; then',
-		"  cand=$(command -v panterm 2>/dev/null || true)",
-		'  if [ -n "$cand" ] && [ -f "$cand" ] && [ -x "$cand" ]; then',
-		'    pt="$cand"',
-		"  fi",
-		"fi",
 		`if [ -z "$pt" ] && [ -n "\${PANCODE_DATA_DIR:-}" ]; then`,
 		'  pt=$(find_in_root "$PANCODE_DATA_DIR/tools" || true)',
 		"fi",
@@ -247,25 +204,6 @@ export function linuxPantermLauncherScript(
 		"fi",
 		"exit 127",
 	].join("\n")}\n`;
-}
-
-async function writeLinuxPantermLauncher(
-	scriptPath: string,
-	configDir: string,
-	command: readonly string[],
-	dataToolsDir: string,
-): Promise<void> {
-	const dir = dirname(scriptPath);
-	await makeDirectory(dir);
-	const content = linuxPantermLauncherScript(configDir, command, dataToolsDir);
-	const temp = join(dir, `.${basename(scriptPath)}.${randomUUID()}.tmp`);
-	try {
-		await writeFile(temp, content, { flag: "wx", mode: 0o755 });
-		await chmod(temp, 0o755);
-		await rename(temp, scriptPath);
-	} finally {
-		await rm(temp, { force: true });
-	}
 }
 
 /** One managed file written alongside a Linux desktop entry when publishing launcher targets. */
@@ -330,7 +268,8 @@ export async function linuxDesktopEntryConfig(
 	const publish: PublishTargets = Object.assign(
 		async () => {
 			writePantermConfig(configDir, shell);
-			await writeLinuxPantermLauncher(launcherScript, configDir, command, dataToolsDir);
+			await makeDirectory(configDir);
+			await publishFile(launcherScript, launcherContent, 0o755);
 		},
 		{ targets },
 	);

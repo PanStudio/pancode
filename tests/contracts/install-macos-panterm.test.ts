@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
+import { readPantermVersion } from "../../src/core/package-root.js";
 import { findPanterm } from "../../src/lib/panterm/config.js";
 
 const REPO_ROOT = process.cwd();
@@ -279,17 +280,18 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		mkdirSync(releaseDir, { recursive: true });
 
 		const target = "darwin-arm64";
+		const ptVersion = readPantermVersion();
 		const bundle = makeFakeBundle(root, "0.9.9", target);
-		const panterm = makeFakePantermArchive(root, "0.5.32-1", target, "v1");
+		const panterm = makeFakePantermArchive(root, ptVersion, target, "v1");
 		const archiveSha = sha256File(panterm.archive);
 		copyFileSync(bundle, join(releaseDir, `pancode-0.9.9-${target}.tar.gz`));
-		copyFileSync(panterm.archive, join(releaseDir, `panterm-0.5.32-1-${target}.tar.gz`));
+		copyFileSync(panterm.archive, join(releaseDir, `panterm-${ptVersion}-${target}.tar.gz`));
 		writeFileSync(join(mirror, "channel/latest"), "0.9.9\n");
 		writeFileSync(
 			join(releaseDir, "SHA256SUMS"),
 			[
 				`${sha256File(bundle)}  pancode-0.9.9-${target}.tar.gz`,
-				`${archiveSha}  panterm-0.5.32-1-${target}.tar.gz`,
+				`${archiveSha}  panterm-${ptVersion}-${target}.tar.gz`,
 				"",
 			].join("\n"),
 		);
@@ -349,7 +351,7 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		const superseded = join(ptParent, "0.5.31-1");
 		const unownedSibling = join(ptParent, "custom-user-copy");
 		const staleStaging = join(ptParent, ".0.5.30-1.replaced-stale");
-		const freshStaging = join(ptParent, ".0.5.32-1.incomplete-fresh");
+		const freshStaging = join(ptParent, `.${ptVersion}.incomplete-fresh`);
 		for (const dir of [superseded, unownedSibling, staleStaging, freshStaging]) mkdirSync(dir, { recursive: true });
 		writeFileSync(
 			join(superseded, "pancode-install.json"),
@@ -364,7 +366,7 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
 		assertNoInternalJargon(first, "first install");
 		assert.equal(existsSync(join(home, "Applications/PanTerm.app")), false);
-		const verDir = join(ptParent, "0.5.32-1");
+		const verDir = join(ptParent, ptVersion);
 		const appDir = join(verDir, "bundle.noindex/PanTerm.app");
 		const installedBin = join(appDir, "Contents/MacOS/panterm");
 		const installedPlist = join(appDir, "Contents/Info.plist");
@@ -383,9 +385,9 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		assert.equal(receipt.schema, 1);
 		assert.equal(receipt.owner, "pancode");
 		assert.equal(receipt.id, "panterm");
-		assert.equal(receipt.version, "0.5.32-1");
+		assert.equal(receipt.version, ptVersion);
 		assert.equal(receipt.target, target);
-		assert.equal(receipt.archive, `panterm-0.5.32-1-${target}.tar.gz`);
+		assert.equal(receipt.archive, `panterm-${ptVersion}-${target}.tar.gz`);
 		assert.equal(receipt.archiveSha256, archiveSha);
 		assert.equal(receipt.binary, "bundle.noindex/PanTerm.app/Contents/MacOS/panterm");
 		assert.equal(receipt.binarySha256, panterm.binarySha256);
@@ -413,7 +415,7 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 
 		// An existing unowned <ver> dir (no pancode-install.json receipt) is preserved without --force, replaced with --force.
 		const unownedData = join(root, "data-unowned-ver");
-		const unownedVer = join(unownedData, "tools/panterm/0.5.32-1");
+		const unownedVer = join(unownedData, `tools/panterm/${ptVersion}`);
 		mkdirSync(unownedVer, { recursive: true });
 		writeFileSync(join(unownedVer, "marker.txt"), "foreign-copy\n");
 		const refusedSwap = runInstall(
@@ -461,7 +463,7 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		// When --gui runs, install_panterm places the hidden bundle BEFORE gui background install executes.
 		const guiData = join(root, "data-gui");
 		const guiLog = join(root, "gui-order.jsonl");
-		const expectedGuiBin = join(guiData, "tools/panterm/0.5.32-1/bundle.noindex/PanTerm.app/Contents/MacOS/panterm");
+		const expectedGuiBin = join(guiData, `tools/panterm/${ptVersion}/bundle.noindex/PanTerm.app/Contents/MacOS/panterm`);
 		const guiRes = runInstall(
 			[
 				"--install-dir",

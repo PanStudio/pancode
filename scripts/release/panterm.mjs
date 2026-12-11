@@ -15,23 +15,43 @@
  * PanTerm version across all targets, and copies the verified bytes into the
  * release's assets/ directory without modifying source files.
  */
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, join, posix, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { crc32, gunzipSync, inflateRawSync } from "node:zlib";
 
+const PANTERM_LOCK_PATH = fileURLToPath(new URL("../../apps/panterm/upstream.lock", import.meta.url));
+
+/** Read `[panterm].version` from `apps/panterm/upstream.lock`, the single tracked source of truth. */
+export function readPantermLockVersion(lockPath = PANTERM_LOCK_PATH) {
+	const text = readFileSync(lockPath, "utf8");
+	const version = /^\[panterm\]\r?\n(?:(?!\[)[^\r\n]*\r?\n)*version\s*=\s*"([^"]+)"/mu.exec(text)?.[1]?.trim();
+	if (!version) throw new Error(`Missing [panterm].version in ${lockPath}`);
+	return version;
+}
+
 const PANTERM_ARCHIVE_SPECS = {
-	"linux-x64": { ext: "tar.gz", format: "tar.gz", root: "panterm", binary: "panterm/panterm", magic: "elf" },
-	"win-x64": { ext: "zip", format: "zip", root: "panterm", binary: "panterm/panterm.exe", magic: "pe" },
+	"linux-x64": { format: "tar.gz", root: "panterm", binary: "panterm/panterm", magic: "elf" },
+	"win-x64": { format: "zip", root: "panterm", binary: "panterm/panterm.exe", magic: "pe" },
 	"darwin-arm64": {
-		ext: "tar.gz",
 		format: "tar.gz",
 		root: "PanTerm.app",
 		binary: "PanTerm.app/Contents/MacOS/panterm",
 		magic: "macho",
 	},
 	"darwin-x64": {
-		ext: "tar.gz",
 		format: "tar.gz",
 		root: "PanTerm.app",
 		binary: "PanTerm.app/Contents/MacOS/panterm",
@@ -364,6 +384,32 @@ function readZipEntries(buf, spec, archiveLabel) {
 	return files;
 }
 
+function verifyLinuxBinaryVersion(binBytes, expectedVersion, archiveLabel) {
+	if (process.platform !== "linux" || process.arch !== "x64") return;
+	const probeDir = mkdtempSync(join(tmpdir(), "pancode-panterm-ver-"));
+	try {
+		const binPath = join(probeDir, "panterm");
+		writeFileSync(binPath, binBytes, { mode: 0o700 });
+		const res = spawnSync(binPath, ["--version"], { encoding: "utf8", timeout: 10_000 });
+		if (res.error) {
+			throw new Error(`${archiveLabel}: failed to execute panterm --version: ${res.error.message}`);
+		}
+		if (res.status !== 0) {
+			const detail = (res.stderr || res.stdout || "").trim();
+			throw new Error(`${archiveLabel}: panterm --version exited ${res.status}${detail ? `: ${detail}` : ""}`);
+		}
+		const line = (res.stdout ?? "").split(/\r?\n/u)[0]?.trim() ?? "";
+		const reported = /^panterm\s+(\S+)$/u.exec(line)?.[1];
+		if (reported !== expectedVersion) {
+			throw new Error(
+				`${archiveLabel}: panterm --version reported ${reported ?? JSON.stringify(line)}, expected ${expectedVersion}`,
+			);
+		}
+	} finally {
+		rmSync(probeDir, { recursive: true, force: true });
+	}
+}
+
 function validatePantermArchive(bytes, target, archiveLabel) {
 	const spec = PANTERM_ARCHIVE_SPECS[target];
 	const files =
@@ -376,23 +422,25 @@ function validatePantermArchive(bytes, target, archiveLabel) {
 		throw new Error(`${archiveLabel}: ${spec.binary} is not executable (mode 0${bin.mode.toString(8)})`);
 	}
 	checkMagicBytes(bin.data, spec.magic, `${archiveLabel} (${spec.binary})`);
-	if (spec.root === "panterm") {
-		for (const required of ["panterm/LICENSE", "panterm/README.md"]) {
-			if (!files.has(required)) throw new Error(`${archiveLabel}: missing required file ${required}`);
-		}
-	} else {
-		for (const required of ["PanTerm.app/Contents/Info.plist", "PanTerm.app/Contents/MacOS/panterm"]) {
-			if (!files.has(required)) throw new Error(`${archiveLabel}: missing required file ${required}`);
-		}
+	const requiredFiles =
+		spec.root === "panterm" ? ["panterm/LICENSE", "panterm/README.md"] : ["PanTerm.app/Contents/Info.plist"];
+	for (const required of requiredFiles) {
+		if (!files.has(required)) throw new Error(`${archiveLabel}: missing required file ${required}`);
 	}
-	return { binarySha256: sha256Buffer(bin.data), memberCount: files.size };
+	return { binarySha256: sha256Buffer(bin.data), binaryData: bin.data };
 }
 
 /**
  * Ingest verified PanTerm archives from local directories into `assetsDir`.
  * Returns null when no PanTerm targets are required and none were found.
  */
-export function ingestPantermAssets({ pantermDirs, bundleTargets, assetsDir }) {
+export function ingestPantermAssets({
+	pantermDirs,
+	bundleTargets,
+	assetsDir,
+	expectedVersion = readPantermLockVersion(),
+	verifyBinary = true,
+}) {
 	const required = requiredPantermTargets(bundleTargets);
 	const found = new Map();
 
@@ -415,13 +463,14 @@ export function ingestPantermAssets({ pantermDirs, bundleTargets, assetsDir }) {
 			const bytes = readFileSync(fullPath);
 			const sha256 = sha256Buffer(bytes);
 			verifySidecarChecksums(dir, entry, sha256, dirSums);
-			const { binarySha256 } = validatePantermArchive(bytes, parsed.target, fullPath);
+			const { binarySha256, binaryData } = validatePantermArchive(bytes, parsed.target, fullPath);
 			found.set(parsed.target, {
 				...parsed,
 				sourcePath: fullPath,
 				bytes,
 				sha256,
 				binarySha256,
+				binaryData,
 			});
 		}
 	}
@@ -442,6 +491,13 @@ export function ingestPantermAssets({ pantermDirs, bundleTargets, assetsDir }) {
 		throw new Error(`PanTerm release archives disagree on version: ${detail}`);
 	}
 	const [version] = versions;
+	if (expectedVersion && version !== expectedVersion) {
+		throw new Error(`PanTerm release archives have version ${version}, expected ${expectedVersion}`);
+	}
+	const linuxItem = found.get("linux-x64");
+	if (linuxItem && verifyBinary && expectedVersion) {
+		verifyLinuxBinaryVersion(linuxItem.binaryData, expectedVersion, linuxItem.sourcePath);
+	}
 
 	const assets = {};
 	const files = [];

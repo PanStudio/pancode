@@ -31,6 +31,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { hostTarget } from "./bundle.mjs";
+import { readPantermLockVersion } from "./panterm.mjs";
 import { DEV_VERSION } from "./release-version-policy.mjs";
 
 const windows = process.platform === "win32";
@@ -281,6 +282,8 @@ function resolveWslLocalAppData(targetEnv = env) {
 	return null;
 }
 
+const expectedPantermVersion = readPantermLockVersion();
+
 function resolveEmbeddedTerminalSpec(targetEnv = env) {
 	// Match the exact platform, arch, glibc and placement gates install.sh / install.ps1 apply.
 	if (linux && isWslHost && process.arch === "x64" && target === "linux-x64") {
@@ -293,11 +296,12 @@ function resolveEmbeddedTerminalSpec(targetEnv = env) {
 				suffix: "-win-x64.zip",
 				expectedTarget: "win-x64",
 				bin: "panterm.exe",
-				dir: () => join(localAppData, "PanCode", "PanTerm"),
+				dir: join(localAppData, "PanCode", "PanTerm"),
 			},
 			skipReason: null,
 		};
 	}
+	const vendoredDir = join(targetEnv.PANCODE_HOME, "data", "tools", "panterm", expectedPantermVersion);
 	if (linux && !isWslHost && process.arch === "x64" && target === "linux-x64") {
 		if (!linuxGlibcSupported) {
 			return {
@@ -310,7 +314,7 @@ function resolveEmbeddedTerminalSpec(targetEnv = env) {
 				suffix: "-linux-x64.tar.gz",
 				expectedTarget: "linux-x64",
 				bin: "panterm",
-				dir: (ptVersion) => join(targetEnv.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+				dir: vendoredDir,
 			},
 			skipReason: null,
 		};
@@ -321,7 +325,7 @@ function resolveEmbeddedTerminalSpec(targetEnv = env) {
 				suffix: "-win-x64.zip",
 				expectedTarget: "win-x64",
 				bin: "panterm.exe",
-				dir: (ptVersion) => join(targetEnv.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+				dir: vendoredDir,
 			},
 			skipReason: null,
 		};
@@ -332,7 +336,7 @@ function resolveEmbeddedTerminalSpec(targetEnv = env) {
 				suffix: `-${target}.tar.gz`,
 				expectedTarget: target,
 				bin: join("bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm"),
-				dir: (ptVersion) => join(targetEnv.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+				dir: vendoredDir,
 			},
 			skipReason: null,
 		};
@@ -350,18 +354,17 @@ function verifyEmbeddedTerminalInstalled(targetEnv = env) {
 		}
 		return;
 	}
-	const asset = pantermFiles.find((name) => name.endsWith(spec.suffix));
-	if (!asset) throw new Error(`missing embedded terminal archive (*${spec.suffix}) in ${assets} for ${target}`);
-	const ptVersion = asset.slice("panterm-".length, -spec.suffix.length);
-	const ptDir = spec.dir(ptVersion);
-	const receiptPath = join(ptDir, "pancode-install.json");
+	const asset = `panterm-${expectedPantermVersion}${spec.suffix}`;
+	if (!pantermFiles.includes(asset))
+		throw new Error(`missing embedded terminal archive (${asset}) in ${assets} for ${target}`);
+	const receiptPath = join(spec.dir, "pancode-install.json");
 	if (!existsSync(receiptPath)) throw new Error(`missing embedded terminal receipt at ${receiptPath}`);
 	const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
 	if (receipt.owner !== "pancode" || receipt.id !== "panterm" || receipt.target !== spec.expectedTarget)
 		throw new Error(`unexpected embedded terminal receipt at ${receiptPath}: ${JSON.stringify(receipt)}`);
-	if (receipt.version !== ptVersion)
-		throw new Error(`embedded terminal receipt version ${receipt.version} != ${ptVersion}`);
-	const binPath = join(ptDir, spec.bin);
+	if (receipt.version !== expectedPantermVersion)
+		throw new Error(`embedded terminal receipt version ${receipt.version} != ${expectedPantermVersion}`);
+	const binPath = join(spec.dir, spec.bin);
 	if (!existsSync(binPath)) throw new Error(`missing embedded terminal binary at ${binPath}`);
 	const binStat = statSync(binPath);
 	if (binStat.size <= 0) throw new Error(`empty embedded terminal binary at ${binPath}`);
@@ -378,12 +381,8 @@ function verifyEmbeddedTerminalInstalled(targetEnv = env) {
 function verifyEmbeddedTerminalRemoved() {
 	const { spec } = resolveEmbeddedTerminalSpec();
 	if (spec === null) return;
-	const asset = pantermFiles.find((name) => name.endsWith(spec.suffix));
-	if (!asset) return;
-	const ptVersion = asset.slice("panterm-".length, -spec.suffix.length);
-	const ptDir = spec.dir(ptVersion);
-	if (existsSync(ptDir)) {
-		throw new Error(`uninstall left embedded terminal directory at ${ptDir}`);
+	if (existsSync(spec.dir)) {
+		throw new Error(`uninstall left embedded terminal directory at ${spec.dir}`);
 	}
 }
 
