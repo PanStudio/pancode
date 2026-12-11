@@ -73,6 +73,8 @@
 - Under WSL, `pancode uninstall` removes the Windows copy of the PanCode window that this distribution placed and leaves one another distribution owns. Without Windows interop it says to delete `%LOCALAPPDATA%\PanCode` from Windows.
 - On native Windows, when an open PanCode window still holds its files, `pancode uninstall` says data is removed once the command and any open PanCode window exit, and finishes the removal then.
 - On native Windows, install and uninstall summaries print full Windows paths instead of shortening them with `~`.
+- `install.sh` and `pancode uninstall` use `PanCode window` and `Window folder report` wording (with the `# >>> pancode: window folder report >>>` shell prompt-hook block) instead of internal terminal names in install notices, uninstall summaries and WSL warnings.
+- `install.ps1` captures the PanCode window archive name before checking its SHA-256 digest so native Windows installs verify and unpack the window archive cleanly.
 
 ### Desktop app
 
@@ -86,6 +88,8 @@
 - The Hosts page separates `Open its PanCode` from `Workers for this project`, which says whether the host is ready for this project or why not.
 - `Review` beside an unsent draft in General settings opens the `Report a problem` dialog on that saved draft. An agent's draft opens there too, and `Send report` sends it once you have reviewed its masked text.
 - Every control's accessible name contains its visible label.
+- Editing a route in the desktop app compares against the snapshot opened for editing and shows a conflict alert (`Reload latest` or `Save anyway`) if the route changed while the form was open, instead of silently overwriting it.
+- During a cold start, the desktop app's `WorkerHost` holds one cold-arriving foreground request per co-booting read lane until sibling lanes listen, so the first lane does not drain the startup batch sequentially; once any lane is ready, new requests run immediately.
 
 ### Terminal pages and panels
 
@@ -146,7 +150,7 @@
 - The deck also has budget, loop, YOLO and task rows, the last turn, and the session's tool counts with time spent in tools. Detailed adds a trace row with session tokens and cost against the ceiling.
 - On a terminal smaller than 44 columns or 20 rows, `Alt+U` shows a one-line note saying how much room the deck needs.
 - After `/resume` or a branch switch, the deck's session row counts the whole session's tool calls and errors. The exit summary counts only this visit's.
-- When `routes.title` resolves to a route, PanCode names each session in 4 to 7 words from your prompts and active tasks, keeping title generation ahead of history mining. The name shows in the footer, the deck header, the terminal tab title, `/resume`, ACP clients and the desktop app. A name you set with `/rename` always wins.
+- When `routes.title` resolves to a route, PanCode names each session in 4 to 7 words from your prompts and active tasks, keeping title generation ahead of history mining. The name shows in the footer, the deck header, the terminal tab title, `/resume`, ACP clients and the desktop app. A name you set with `/rename` always wins. Title calls are journaled under their own `title` side surface and stay exempt from the automatic memory side-share cap.
 - Transcript verbs are colored by category, and the falling-blocks context well and settled tool-row checks stay aligned with `/context`.
 - From 80 columns, the idle footer shows the session name on its second row and ends that row with the PanCode wordmark. Operator tasks waiting in this project lead its right side as `Inbox N`.
 - The status line names a running tool by what it does, such as `running shell`, `reading files` or `searching code`. The full command stays in the transcript and `/views`.
@@ -210,12 +214,17 @@
 - `pancode --routes <set>`, `pancode run --routes <set>` and `--route <role=target>` override routes for one launch. `/model` writes at session, thread, project-local or user scope and marks session-only overrides in the footer; session route pins end when a new session starts.
 - Side roles walk their fallback chain on route failures: blocking roles (`compaction`, `judge`) fall back to `main` once with a notice, background roles (`memory`, `triage`, `title`, `comms`) stop instead of taking `main`'s slot, and `embed` and `decide` answer only to their own route names.
 - Side roles can send calls to unloaded models on `pancode-managed` connections and stop or fall back when a load fails. `pancode doctor` checks the resolved route table and model residency, and LiteLLM LM Studio aliases read residency from the LM Studio server behind the gateway without forwarding the gateway credential.
+- `pancode routes` and `pancode routes --why` refresh live provider catalogs before printing the route table (falling back to cached or static statuses if a probe times out), and print full target and source columns without 80-column truncation when stdout is piped or redirected. `pancode routes set` warns on an unknown role or agent id and suggests the closest known name when one exists.
+- `pancode routes plan` and route inventory resolution apply model-profile capability hints and exclude embedding and rerank models from chat roles, including on gateways whose runtime defaults declare chat support or whose model names omit `embed` or `rerank`.
+- `routes.vision` and the vision sidecar work on OpenAI-compatible gateways and servers (`llamacpp`, `litellm`, `openai-compat`, `lmstudio`, `vllm`, `sglang` and `lemonade`) instead of `llamacpp` alone, using each runtime's structured-output dialect and checking model-profile and per-model probe vision metadata. The `vision` tool stays registered with live route availability, so setting or clearing `routes.vision` takes effect in a running session without restarting.
 - The turn-end watchdog (`safety.review`) dispatches its verifier on the verifier's resolved route.
 
 ### Reasoning and thinking control
 
 - On OpenAI-compatible routes, PanCode sends a thinking control only in a form that reaches the backend. It reads a LiteLLM route's reasoning metadata (`supported_reasoning_efforts`, `default_reasoning_effort`, `reasoning_off_reachable`, `allowed_openai_params`) and leaves out a control the route would ignore or has rejected.
 - A requested thinking level that a route does not list runs at the nearest level it does list.
+- The Qwen4 profile (`Qwen/Qwen4-35B-A3B`) uses its native thinking levels (`off`, `low`, `high` and `xhigh`), carries 1M native context and vision capability metadata, and maps `medium` up to `high` instead of down to `low` on model families that offer `low` and `high` without `medium`.
+- Side calls forced to thinking `off` (including `routes.comms` replies and side questions) apply the route's probed thinking-control capabilities and strip stray `reasoning` options so `off` reaches the backend the same way as main turns.
 - When route metadata or a cached probe shows that thinking `off` does not stop reasoning on a route, `off` is no longer offered for it and PanCode says once per session and model that thinking is always on.
 - A LiteLLM route whose output limit equals its context window, or that publishes `output_limit_source: shared-context-ceiling`, no longer has that value applied as its per-request output limit.
 - On a reasoning model, side questions, drafts, judge verdicts and System One calls made with thinking off keep room in their output cap for reasoning, unless `off` is verified to stop reasoning on that route.
@@ -267,6 +276,7 @@
 - Panos's Voice is rewritten around one reader and locked. A reply opens with its point as a claim you could dispute, names the file, number or command each claim rests on, and makes one recommendation with the strongest argument against it. A handbook, profile, skill or request can add preferences such as language or format, but cannot replace the Voice.
 - The Extensions and sharing guide explains how to layer style on Panos's voice: the user handbook for standing preferences, and skills for switchable styles.
 - The harness prompt tells the model that `[middleware:*]` lines and `<system-reminder>` blocks come from PanCode itself and are not prompt injections.
+- On an unambiguous bare sign-off or acknowledgement with no task (such as `thanks`, `ok cool` or `bye`), PanCode locks tools so `finish` and other tools do not run and prompts a brief direct reply, while ambiguous go-aheads (`ok`, `yes`, `sounds good`) keep full tools. Qwen4 models also receive a model note to speak directly without preamble or calling `finish` on greetings and sign-offs.
 - Seven built-in recipes gain a rule that belongs to their job. `architect` states when its recommendation would be wrong, `coder` finds out why odd-looking code exists before changing it, `debugger` rules out the strongest competing cause, `documenter` opens with what the reader can do, `researcher` and `world-knowledge` count sources that trace to one origin once, and `tester` adds a passing control case beside a regression test.
 
 ### Steering
@@ -281,6 +291,8 @@
 - A comms manager (`routes.comms` side role) answers `talk` and `talk.cancel` over attach v2 beside the main turn, streaming spoken clauses (`talk.delta` and `talk.done`) before tool calls finish, handling barge-in and single-flight replies, and steering the main loop without blocking it.
 - The `page_operator` tool (registered only in terminal sessions with attach open for `approver` or `pair`) sends bounded operator pages over attach v2 with acknowledgement, replay on reconnect and a session ledger note.
 - Panos uses concise voice-register framing when replying to voice attach origins.
+- Messages and steers sent over an attach `pair` line count as operator-authored, so approval cards show over the pair line and the safety judge reads them as the operator's words; non-pair attach roles are refused from messaging the session.
+- Attach tracks published transcript blocks by stable ledger identity rather than array position, so each block is published once without duplicating or skipping blocks across refreshes, tool-chain expansions, compaction or branch switches.
 - Tap or hold `Ctrl+Space` in the terminal composer to dictate through the optional `transcribe.cpp` engine and streaming English model; transcripts land in the draft for review and are never sent automatically.
 
 ### Cross-session agent mail and PanTerm terminal control
@@ -288,6 +300,7 @@
 - Cross-session agent mail and the `agents` tool let a main session list related sessions, send messages, assign tasks with `dependsOn` gates and deadlines, and receive status receipts, strictly enforced to one-hop parent/child reach (never keystrokes or approval cards; refuses non-owned or operator-started targets with the reason).
 - Mail-started sessions take their title from the task or message subject, and a task deadline stops only the timed-out task while returning sibling tasks from that turn to the mailbox.
 - The `terminal` tool (direct on the terminal UI coordinator, behind the gateway in headless and ACP runs, matching `decide`) lists, opens, focuses, retitles, resizes, closes and types into PanTerm tabs and panes by name, asking operator confirmation past 8 open tabs or for unowned surfaces and running sandbox-escape checks for command panes.
+- `terminal(action="open", kind="pancode-view")` checks the target session id, platform and live attach socket up front, refusing immediately when the target session has no attach socket open (naming `/attach observe`, `/attach approve` or `/attach pair`) or on Windows instead of opening a failing pane.
 
 ### Memory
 
@@ -299,6 +312,7 @@
 
 - All hub skills adopt the Agent Skills frontmatter contract (`pancode-*` fields under `metadata`, package version only in `plugin.json`, top-level `disable-model-invocation`), enforced by `pancode hub validate` and `pnpm run hub:check`.
 - Curated skills add `skill:code-review`, `skill:socratic-tutor` and `skill:team-lead`; `product-intent` merges into `prd` and `workflow-capture` merges into `skill-authoring`.
+- `skill:panvoice` (`pancode hub install skill:panvoice`) joins the workflow skill packs, covering PanVoice daemon setup over Tailscale, opening `/attach pair` for phone access, and which approval action classes a spoken yes may answer.
 
 - `skill:deep-research` runs structured research: decision framing, pass criteria set before the evidence, source vetting, competing explanations and switching values.
 - `skill:report-writing` structures reports, briefs, memos, visual summaries and slide decks around one reader.
@@ -338,6 +352,7 @@
 - A loop or scheduled job's notices (a matched condition, a pause, the end of the job) reach ACP clients as `session_info_update` notices marked `_meta["pancode/notice"]`, without subscribing to `job.changed`.
 - A prompt that a YOLO cap stops ends with stop reason `max_turn_requests`. Send a new message to continue.
 - Opening or switching to a long session over ACP replays it at the pace the client reads, instead of closing the connection with `ACP output buffer exceeded byte limit`.
+- `finish` tool calls report structured call targets (`state`, `summary`, `remaining`, `unverified` and scrubbed `limitations`) with the action verb `declaring` for ACP clients, approval cards and transcript views.
 
 ### Sessions
 
@@ -370,6 +385,8 @@
 - With `safety.sandboxUnixSockets: block`, the default, a contained command that fails because it was refused a Unix socket gets a hint naming the refused socket and the `unsandboxed: true` rerun, instead of advice about writable roots.
 - On Linux, a desktop app directory installed with `pancode gui background install --directory` outside the state directory is hidden from contained commands, as the default location is, so they cannot read its launch token.
 - A PanCode started from another PanCode's shell removes from `PATH` only the git shim directories PanCode wrote, on Windows too. `bash` checks sourced names against the same `PATH` the command runs with.
+- Mutating `pancode routes` commands (`set`, `clear`, `unset`, `use`, `plan --apply`) are classified as home or project settings mutations by the safety guard.
+- Safety judge audit records attribute verdicts to the connection and model that actually answered when `routes.judge` falls back along its chain.
 
 ### Terminal motion and rendering
 
