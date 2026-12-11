@@ -31,12 +31,7 @@ export function initialRouteDraft(row: AcpRouteRow, hasWorkspace: boolean): Rout
 }
 
 export function routeDraftsEqual(a: RouteEditDraft, b: RouteEditDraft): boolean {
-	return (
-		a.targetsText === b.targetsText &&
-		a.hostsText === b.hostsText &&
-		a.order === b.order &&
-		a.scope === b.scope
-	);
+	return a.targetsText === b.targetsText && a.hostsText === b.hostsText && a.order === b.order && a.scope === b.scope;
 }
 
 /** False for an untouched draft: it holds the resolved route, and saving it would pin a default at the draft's scope. */
@@ -63,7 +58,10 @@ export function resolveRouteDraftSubmit(
 ): RouteEditSubmitAction {
 	if (routeDraftsEqual(draft, opening)) return { kind: "close" };
 	const latest = initialRouteDraft(currentRow, hasWorkspace);
-	if (!routeDraftsEqual(opening, latest) && (acknowledgedLatest === null || !routeDraftsEqual(acknowledgedLatest, latest))) {
+	if (
+		!routeDraftsEqual(opening, latest) &&
+		(acknowledgedLatest === null || !routeDraftsEqual(acknowledgedLatest, latest))
+	) {
 		return { kind: "conflict", latest };
 	}
 	return { kind: "save", payload: routeSetPayload(draft) };

@@ -359,8 +359,8 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 																	{conflictActive && latestDraft && (
 																		<div className="settings-refresh" role="alert">
 																			<span>
-																				This route changed while you were editing it. Reload the latest values, or save again to
-																				overwrite it.
+																				This route changed while you were editing it. Reload the latest values, or save again to overwrite
+																				it.
 																			</span>
 																			<button
 																				type="button"
