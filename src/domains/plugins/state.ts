@@ -115,6 +115,11 @@ function readInstallRecord(id: string, entry: unknown): PluginInstallRecord {
 	return entry as unknown as PluginInstallRecord;
 }
 
+/** Read one scope's plugin install ledger with corrupt/invalid status preserved for drift and diagnostics. */
+export function readPluginInstallState(scope: PluginScope, cwd = process.cwd()) {
+	return readInstallState(PLUGIN_STATE, scope, cwd);
+}
+
 /** Throws only when the file itself cannot be read; an invalid record is left out and named in `invalid`. */
 function readState(scope: PluginScope, cwd: string) {
 	const read = readInstallState(PLUGIN_STATE, scope, cwd);

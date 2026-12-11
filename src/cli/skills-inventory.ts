@@ -4,16 +4,15 @@ import { readSettings } from "../core/config.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
 /** Skill admission report: human table by default (`--all` adds unmanaged/inactive); `--json` emits the bounded v1 snapshot. */
 
+import { listOperatorCopies } from "../domains/hub/hub-packs.js";
 import {
 	defaultSkillRoots,
 	type HubAuditState,
 	inactiveCopyRemedy,
-	inactiveHubCopies,
 	isHubAuditState,
 	loadSkills,
 	modelVisibleSkills,
 	type ResourceDiagnostic,
-	readHubInventory,
 	type Skill,
 	type SkillCatalogInvalidReason,
 	skillCatalogValidity,
@@ -189,16 +188,24 @@ function printHumanInventory(all: boolean): number {
 	});
 	const skills = all ? list.items : modelVisibleSkills(list.items);
 	// A damaged, disabled or untrusted package loads no skills, so the rows above
-	// cannot mention it; --all promises everything installed, loadable or not.
+	// cannot mention it; --all enumerates every installed inactive copy without the JSON cap.
 	const inactive = all
-		? inactiveHubCopies(
-				readHubInventory({ cwd: process.cwd(), include: { packages: false, resources: false } }).copies,
-			).filter((copy) => copy.kind === "skill" || copy.kind === "plugin")
+		? listOperatorCopies({ cwd: process.cwd(), all: true }).filter(
+				(copy) =>
+					(copy.kind === "skill" || copy.kind === "plugin") && copy.state !== "loadable" && copy.state !== "shadowed",
+			)
 		: [];
 	process.stdout.write(
 		formatSkillTable(
 			skills,
-			inactive.map((copy) => [copy.name, copy.scope, "plugin", copy.state, "inactive", inactiveCopyRemedy(copy)]),
+			inactive.map((copy) => [
+				copy.name,
+				copy.scope,
+				"plugin",
+				copy.state,
+				"inactive",
+				copy.remedy ?? inactiveCopyRemedy(copy),
+			]),
 		),
 	);
 	for (const diagnostic of diagnostics) process.stderr.write(`${diagnostic.type}: ${diagnostic.message}\n`);

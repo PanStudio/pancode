@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
@@ -12,10 +12,10 @@ import {
 	listInstalledExtensions,
 	loadManifestFromRoot,
 	readExtensionInstallRecord,
+	readExtensionInstallState,
 } from "../extensions/index.js";
 import type { HubEntryKind, HubPackEntry, HubRequirementRef } from "../plugins/hub-types.js";
 import {
-	bundledPluginCatalog,
 	type InstalledPlugin,
 	listInstalledPlugins,
 	observePluginCopy,
@@ -28,6 +28,7 @@ import {
 	pluginBaseDir,
 	pluginContentDigest,
 	readPluginInstallRecord,
+	readPluginInstallState,
 	readPluginManifest,
 	readServedPlugins,
 	withPluginDiscoveryPass,
@@ -35,9 +36,8 @@ import {
 } from "../plugins/index.js";
 import type { ForeignPackFormat } from "../plugins/types.js";
 import {
+	copyAvailableUpdate,
 	type HubCopy,
-	type HubCopyState,
-	type HubCopyUpdate,
 	type HubOrigin,
 	hubCopyState,
 	inactiveCopyRemedy,
@@ -171,24 +171,7 @@ export function withHubScopeLock<T>(kind: HubEntryKind, scope: PluginScope, cwd:
 // Unbounded operator listings and receipt-aware drift enumeration
 // ---------------------------------------------------------------------------
 
-const SEMVER_RE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u;
 const REMOTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//iu;
-
-function isNewerSemVer(candidate: string, current: string): boolean {
-	const [a, b] = [SEMVER_RE.exec(candidate), SEMVER_RE.exec(current)];
-	if (!a || !b) return false;
-	for (let i = 1; i <= 3; i += 1) if (a[i] !== b[i]) return Number(a[i]) > Number(b[i]);
-	if (!a[4] || !b[4]) return !a[4] && !!b[4];
-	const [ap, bp] = [a[4].split("."), b[4].split(".")];
-	for (let i = 0; i < Math.max(ap.length, bp.length); i += 1) {
-		const [x, y] = [ap[i], bp[i]];
-		if (x === y) continue;
-		if (x === undefined || y === undefined) return y === undefined;
-		const [xn, yn] = [/^\d+$/u.test(x), /^\d+$/u.test(y)];
-		return xn && yn ? Number(x) > Number(y) : xn !== yn ? !xn : x > y;
-	}
-	return false;
-}
 
 function canonicalExisting(target: string): string {
 	try {
@@ -261,21 +244,6 @@ function classifyRecordOrigin(record: PluginInstallRecord | undefined): {
 	return { origin: { kind: "unknown", detail: "unrecognized origin record" } };
 }
 
-/** Operator remedy for an inactive or untrusted copy; distinguishes `config trust extensions` from `plugins`. */
-function operatorCopyRemedy(copy: {
-	ref: HubRequirementRef;
-	kind: HubEntryKind;
-	scope: PluginScope;
-	state: HubCopyState;
-	trustBlocked?: boolean;
-}): string | undefined {
-	if (copy.trustBlocked || copy.state === "untrusted")
-		return copy.kind === "extension"
-			? "approve with /trust in a session, or pancode config trust extensions and then /reload"
-			: "approve with /trust in a session, or pancode config trust plugins and then /reload hub";
-	return copy.state === "loadable" || copy.state === "shadowed" ? undefined : inactiveCopyRemedy(copy);
-}
-
 /** Complete unbounded operator view of one installed copy, built in one discovery pass. */
 export interface OperatorHubCopy extends Omit<HubCopy, "trust"> {
 	description: string;
@@ -291,30 +259,6 @@ export interface OperatorHubCopy extends Omit<HubCopy, "trust"> {
 	record?: PluginInstallRecord;
 }
 
-function copyUpdateOf(
-	ref: string,
-	version: string,
-	record: PluginInstallRecord | undefined,
-	catalogEntry: HubPackEntry | undefined,
-	bundledByRef: ReadonlyMap<string, HubPackEntry>,
-): HubCopyUpdate | undefined {
-	const fromCatalog = typeof record?.origin === "object" && record.origin.kind === "catalog";
-	if (fromCatalog && catalogEntry && catalogEntry.origin !== "installed" && catalogEntry.version) {
-		if (isNewerSemVer(catalogEntry.version, version)) return { version: catalogEntry.version, reason: "newer-version" };
-		if (
-			catalogEntry.version === version &&
-			catalogEntry.sha256 &&
-			record?.contentDigest &&
-			catalogEntry.sha256 !== record.contentDigest
-		)
-			return { version: catalogEntry.version, reason: "changed-content" };
-	}
-	const bundled = bundledByRef.get(ref);
-	return bundled?.version && isNewerSemVer(bundled.version, version)
-		? { version: bundled.version, reason: fromCatalog ? "newer-version" : "behind-bundled" }
-		: undefined;
-}
-
 /** Enumerate every installed copy for operator commands in one discovery pass, with no row cap. */
 export function listOperatorCopies(options: {
 	cwd: string;
@@ -324,9 +268,6 @@ export function listOperatorCopies(options: {
 	catalogByRef?: ReadonlyMap<string, HubPackEntry>;
 }): OperatorHubCopy[] {
 	return withPluginDiscoveryPass(() => {
-		const bundledByRef = options.catalogByRef
-			? new Map(bundledPluginCatalog([]).map((entry) => [`${entry.kind}:${entry.name}`, entry]))
-			: undefined;
 		const packs: Array<{ pack: HubInstalledPack; ext?: InstalledExtension }> = [
 			...(options.kind === "extension" ? [] : listInstalledPlugins(options.cwd, { all: true }).map((pack) => ({ pack }))),
 			...(!options.kind || options.kind === "extension"
@@ -359,10 +300,24 @@ export function listOperatorCopies(options: {
 						]),
 					]
 				: [];
-			const update = bundledByRef
-				? copyUpdateOf(ref, pack.version, record, options.catalogByRef?.get(ref), bundledByRef)
+			const fromCatalog = typeof record?.origin === "object" && record.origin.kind === "catalog";
+			const update = options.catalogByRef
+				? copyAvailableUpdate(
+						{
+							kind,
+							name: pack.id,
+							version: pack.version,
+							...(record?.contentDigest ? { recordedDigest: record.contentDigest } : {}),
+						},
+						options.catalogByRef.get(ref),
+						fromCatalog,
+					)
 				: undefined;
-			const remedy = operatorCopyRemedy({ ref, kind, scope: pack.scope, state, trustBlocked });
+			const remedy = trustBlocked
+				? inactiveCopyRemedy({ ref, scope: pack.scope, state: "untrusted" })
+				: state === "loadable" || state === "shadowed"
+					? undefined
+					: inactiveCopyRemedy({ ref, scope: pack.scope, state });
 			copies.push({
 				ref,
 				kind,
@@ -401,47 +356,34 @@ export function listOperatorCopies(options: {
 	});
 }
 
-function recordedIds(stateFile: string): string[] {
-	try {
-		const stat = lstatSync(stateFile);
-		if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) return [];
-		const parsed = JSON.parse(readFileSync(stateFile, "utf8")) as { installed?: unknown };
-		return parsed?.installed && typeof parsed.installed === "object" && !Array.isArray(parsed.installed)
-			? Object.keys(parsed.installed)
-			: [];
-	} catch {
-		return [];
-	}
-}
-
-/** Every installed tree AND every valid install receipt, so drift catches missing directories too. */
+/** Every installed tree AND every valid install receipt, plus scoped ledger diagnostics for corrupt/invalid state. */
 export function listHubDriftTargets(
 	cwd: string,
 	scope?: PluginScope,
-): Array<{ id: string; kind: HubEntryKind; scope: PluginScope }> {
+): { targets: Array<{ id: string; kind: HubEntryKind; scope: PluginScope }>; diagnostics: string[] } {
 	const byKey = new Map<string, { id: string; kind: HubEntryKind; scope: PluginScope }>();
+	const diagnostics: string[] = [];
 	const add = (id: string, kind: HubEntryKind, itemScope: PluginScope) =>
 		byKey.set(`${kind}:${id}@${itemScope}`, { id, kind, scope: itemScope });
 	for (const item of listInstalledHubPacks(cwd, { ...(scope ? { scope } : {}), all: true }))
 		add(item.id, item.kind ?? "plugin", item.scope);
 	for (const s of scope ? [scope] : (["user", "project"] as const)) {
-		for (const id of recordedIds(path.join(pluginBaseDir(s, cwd), "state.json"))) {
-			try {
-				const rec = readPluginInstallRecord(id, { cwd, scope: s });
-				if (rec) add(id, rec.kind ?? "plugin", s);
-			} catch {
-				// Corrupt plugin state is reported by doctor/listing; skip unreadable entries.
-			}
-		}
-		for (const id of recordedIds(path.join(extensionBaseDir(s, cwd), "state.json"))) {
-			try {
-				if (readExtensionInstallRecord(id, { cwd, scope: s })) add(id, "extension", s);
-			} catch {
-				// Corrupt extension state is reported by doctor/listing; skip unreadable entries.
+		for (const [label, read, kindOf] of [
+			["plugin", readPluginInstallState(s, cwd), (r: PluginInstallRecord) => r.kind ?? ("plugin" as const)],
+			["extension", readExtensionInstallState(s, cwd), () => "extension" as const],
+		] as const) {
+			if (read.status === "corrupt") diagnostics.push(`${s} ${label} install state unreadable: ${read.message}`);
+			else {
+				for (const [id, rec] of Object.entries(read.state.installed)) add(id, kindOf(rec as PluginInstallRecord), s);
+				for (const bad of read.invalid)
+					diagnostics.push(`${s} ${label} install record ${bad.pack} is invalid: ${bad.reason}`);
 			}
 		}
 	}
-	return [...byKey.values()].sort(
-		(a, b) => `${a.kind}:${a.id}`.localeCompare(`${b.kind}:${b.id}`) || a.scope.localeCompare(b.scope),
-	);
+	return {
+		targets: [...byKey.values()].sort(
+			(a, b) => `${a.kind}:${a.id}`.localeCompare(`${b.kind}:${b.id}`) || a.scope.localeCompare(b.scope),
+		),
+		diagnostics,
+	};
 }

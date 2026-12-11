@@ -927,17 +927,24 @@ function runHubInspect(
 	if (installed) {
 		const inspection = inspectHubCopy(ref, { ...options, scope: installed.scope });
 		const copy = inspection.copy;
+		const fullValid = installed.valid && inspection.valid;
 		const catalogEntry = catalogByRef.get(installed.ref);
 		const verified = catalogMatchesCopy(catalogEntry, installed) ? catalogEntry : undefined;
 		const catalogAlt = catalogEntry && !verified ? catalogEntry : undefined;
 		const pairs = pairsByRef.get(installed.ref) ?? [];
 		const envelope = installed.kind === "extension" ? reviewExtensionEnvelope(installed.root) : null;
-		if (parsed.json)
+		if (parsed.json) {
+			const projection = {
+				valid: fullValid,
+				trust: installed.trust,
+				...(installed.trustBlocked ? { trustBlocked: true } : {}),
+			};
 			emit({
 				...installed.pack,
+				...projection,
 				hub: {
 					...inspection,
-					copy: { ...inspection.copy, trust: installed.trust, ...(installed.trustBlocked ? { trustBlocked: true } : {}) },
+					copy: { ...inspection.copy, ...projection },
 					...(verified ? catalogFacts(verified) : {}),
 					...(catalogAlt ? { catalogAlternative: catalogFacts(catalogAlt) } : {}),
 					...(pairs.length > 0 ? { pairs } : {}),
@@ -945,7 +952,7 @@ function runHubInspect(
 					...(installed.remedy ? { remedy: installed.remedy } : {}),
 				},
 			});
-		else {
+		} else {
 			const state = [
 				`${copy.state} in ${copy.scope} scope`,
 				...(copy.overriddenBy ? [`the ${copy.overriddenBy} copy wins`] : []),
@@ -1007,7 +1014,7 @@ function runHubInspect(
 				],
 			});
 		}
-		return installed.valid ? 0 : 1;
+		return fullValid ? 0 : 1;
 	}
 	const entry = resolveHubPack(ref, { ...options, catalogOnly: true });
 	const entryRef = hubEntryRef(entry);
@@ -1021,15 +1028,32 @@ function runHubInspect(
 	const observed = v?.contentDigest;
 	const pinMatches =
 		v === undefined || entry.sha256 === undefined || (observed !== undefined && observed === entry.sha256);
-	const valid = (v?.valid ?? true) && pinMatches;
+	const m = v?.manifest;
+	const identityErrors = m
+		? [
+				...((m.pancode.kind ?? "plugin") !== entry.kind
+					? [`catalog kind mismatch: expected ${entry.kind}, found ${m.pancode.kind ?? "plugin"}`]
+					: []),
+				...(m.name !== entry.name ? [`catalog identity mismatch: expected ${entry.name}, found ${m.name}`] : []),
+				...(entry.version && m.version !== entry.version
+					? [`catalog version mismatch: expected ${entry.version}, found ${m.version ?? "none"}`]
+					: []),
+				...(JSON.stringify([...(m.pancode.requires ?? [])].sort()) !== JSON.stringify([...(entry.requires ?? [])].sort())
+					? [`catalog requirement mismatch: ${entry.name}; index and manifest must declare the same requirements`]
+					: []),
+			]
+		: [];
+	const valid = (v?.valid ?? true) && pinMatches && identityErrors.length === 0;
 	const envelope =
 		localSource !== undefined && entry.kind === "extension" && existsSync(localSource)
 			? reviewExtensionEnvelope(localSource)
 			: null;
-	const pinMsg =
-		!pinMatches && entry.sha256
-			? `local source differs from catalog pin (pinned ${entry.sha256}, observed ${observed ?? "unreadable"})`
-			: undefined;
+	const extraErrors = [
+		...(!pinMatches && entry.sha256
+			? [`local source differs from catalog pin (pinned ${entry.sha256}, observed ${observed ?? "unreadable"})`]
+			: []),
+		...identityErrors,
+	];
 	if (!parsed.json) {
 		const useObserved = v !== undefined && (!pinMatches || !entry.provides?.length);
 		printInspection({
@@ -1041,7 +1065,9 @@ function runHubInspect(
 					"state",
 					valid
 						? `not installed; install with pancode hub install ${entryRef}`
-						: "not installed (invalid or drifted from catalog pin)",
+						: pinMatches
+							? "not installed (invalid or disagrees with catalog row)"
+							: "not installed (invalid or drifted from catalog pin)",
 				],
 				["domain", entry.category ? hubDomainLabel(entry.category) : undefined],
 				["lineage", formatLineage(entry.lineage)],
@@ -1079,7 +1105,7 @@ function runHubInspect(
 						name: h.name,
 						description: h.description,
 					})),
-			diagnostics: [...(v ? validationDiagnostics(v) : []), ...(pinMsg ? [`error: ${pinMsg}`] : [])],
+			diagnostics: [...(v ? validationDiagnostics(v) : []), ...extraErrors.map((e) => `error: ${e}`)],
 		});
 		return valid ? 0 : 1;
 	}
@@ -1103,7 +1129,7 @@ function runHubInspect(
 					diagnostics: [
 						...v.diagnostics,
 						...v.validation.diagnostics,
-						...(pinMsg ? [{ type: "error" as const, message: pinMsg, path: localSource }] : []),
+						...extraErrors.map((message) => ({ type: "error" as const, message, path: localSource })),
 					],
 					hub: hubMeta,
 				}
@@ -1291,16 +1317,20 @@ async function executeHubCommand(
 			return await updateEveryCopy(parsed, options, emit);
 		}
 		if (parsed.command === "drift" && !ref) {
-			const results = listHubDriftTargets(options.cwd, parsed.scope).map((item) => ({
+			const { targets, diagnostics } = listHubDriftTargets(options.cwd, parsed.scope);
+			const results = targets.map((item) => ({
 				id: item.id,
 				kind: item.kind,
 				scope: item.scope,
 				...hubEntryDrift({ kind: item.kind, name: item.id }, { ...options, scope: item.scope }),
 			}));
-			if (parsed.json) emit({ results });
-			else if (results.length === 0) process.stdout.write("no installed packages\n");
-			else for (const item of results) printDrift(`${item.kind}:${item.id} (${item.scope})`, item);
-			return results.some((item) => item.status !== "clean") ? 1 : 0;
+			if (parsed.json) emit({ results, ...(diagnostics.length > 0 ? { diagnostics } : {}) });
+			else {
+				if (results.length === 0 && diagnostics.length === 0) process.stdout.write("no installed packages\n");
+				for (const item of results) printDrift(`${item.kind}:${item.id} (${item.scope})`, item);
+				for (const diagnostic of diagnostics) printError(diagnostic);
+			}
+			return results.some((item) => item.status !== "clean") || diagnostics.length > 0 ? 1 : 0;
 		}
 		if (!ref || parsed.positional.length !== 1)
 			throw new Error(`hub ${parsed.command} requires one path or package reference`);
@@ -1350,12 +1380,18 @@ async function executeHubCommand(
 			return commandOk ? 0 : 1;
 		}
 		if (parsed.command === "drift") {
-			const target = installedCopiesNamed(listHubDriftTargets(options.cwd, parsed.scope), ref)[0];
-			if (!target) throw new Error(`package not installed: ${ref}`);
+			const { targets, diagnostics } = listHubDriftTargets(options.cwd, parsed.scope);
+			const target = installedCopiesNamed(targets, ref)[0];
+			if (!target) throw new Error(diagnostics.length > 0 ? diagnostics.join("; ") : `package not installed: ${ref}`);
 			const result = hubEntryDrift({ kind: target.kind, name: target.id }, { ...options, scope: target.scope });
-			if (parsed.json) emit(result);
-			else printDrift(`${target.kind}:${target.id} (${target.scope})`, result);
-			return result.status === "clean" ? 0 : 1;
+			const prefix = `${target.scope} ${target.kind === "extension" ? "extension" : "plugin"} `;
+			const ledgerDiags = diagnostics.filter((d) => d.startsWith(prefix));
+			if (parsed.json) emit({ ...result, ...(ledgerDiags.length > 0 ? { diagnostics: ledgerDiags } : {}) });
+			else {
+				printDrift(`${target.kind}:${target.id} (${target.scope})`, result);
+				for (const d of ledgerDiags) printError(d);
+			}
+			return result.status === "clean" && ledgerDiags.length === 0 ? 0 : 1;
 		}
 		throw new Error(`unknown hub command: ${parsed.command}`);
 	} catch (error) {

@@ -547,17 +547,17 @@ export function bundledPackBehindNotice(pack: {
  * source, so a matching catalog version says nothing about it. An older catalog
  * version is not an update either, because a downgrade is an explicit install.
  */
-function catalogCopyUpdate(copy: HubCopy, entry: HubPackEntry): HubCopyUpdate | undefined {
+function catalogCopyUpdate(copy: Pick<HubCopy, "version" | "recordedDigest">, entry: HubPackEntry) {
 	if (entry.origin === "installed" || !entry.version) return undefined;
 	if (isSemanticVersion(copy.version) && satisfiesSemVerRange(entry.version, `>${copy.version}`))
-		return { version: entry.version, reason: "newer-version" };
+		return { version: entry.version, reason: "newer-version" as const };
 	if (entry.version === copy.version && entry.sha256 && copy.recordedDigest && entry.sha256 !== copy.recordedDigest)
-		return { version: entry.version, reason: "changed-content" };
+		return { version: entry.version, reason: "changed-content" as const };
 	return undefined;
 }
 
-function copyAvailableUpdate(
-	copy: HubCopy,
+export function copyAvailableUpdate(
+	copy: Pick<HubCopy, "kind" | "name" | "version" | "recordedDigest">,
 	entry: HubPackEntry | undefined,
 	fromCatalog: boolean,
 ): HubCopyUpdate | undefined {
@@ -595,7 +595,9 @@ export function inactiveCopyRemedy(copy: Pick<HubCopy, "ref" | "scope" | "state"
 		case "disabled":
 			return `enable with pancode hub enable ${copy.ref} --${copy.scope}`;
 		case "untrusted":
-			return "approve with /trust in a session, or pancode config trust plugins and then /reload hub";
+			return copy.ref.startsWith("extension:")
+				? "approve with /trust in a session, or pancode config trust extensions and then /reload"
+				: "approve with /trust in a session, or pancode config trust plugins and then /reload hub";
 		default:
 			return `inspect with pancode hub inspect ${copy.ref} --${copy.scope}`;
 	}
@@ -1254,6 +1256,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 
 export interface HubCopyInspection {
 	copy: HubCopy;
+	valid: boolean;
 	resources: Array<{
 		kind: HubComponentKind;
 		name: string;
@@ -1294,7 +1297,7 @@ export function inspectHubCopy(
 	const update = copyAvailableUpdate(copy, catalogEntry, fromCatalog);
 	if (update) copy.update = update;
 	if (!existsSync(plugin.rootPath))
-		return { copy, resources: [], ancillary: [], prerequisites: [], diagnostics: ["pack root is missing"] };
+		return { copy, valid: false, resources: [], ancillary: [], prerequisites: [], diagnostics: ["pack root is missing"] };
 	const result = validateHubPack(plugin.rootPath, { cwd });
 	const components = new Map(
 		(result.manifest?.pancode.components ?? []).map((component) => [`${component.kind}:${component.id}`, component.id]),
@@ -1319,6 +1322,7 @@ export function inspectHubCopy(
 	const onCopy = new Set(copy.diagnostics);
 	return {
 		copy,
+		valid: copy.valid && result.valid,
 		resources,
 		ancillary,
 		prerequisites: result.validation.prerequisites,
