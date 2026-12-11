@@ -29,9 +29,6 @@
 # PANCODE_RELEASE_MIRROR names a mirror laid out as
 # <base>/channel/<latest|beta> and <base>/v<version>/<release asset>.
 #
-# Native Windows is best effort for PanCode; Linux, macOS and WSL are the
-# primary platforms.
-#
 # Everything runs inside Install-Pancode, called on the last line, so a
 # truncated download fails to parse and runs nothing.
 [CmdletBinding()]
@@ -648,7 +645,7 @@ function Install-Pancode {
 
 		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before post-install and GUI
 		# background/Start Menu setup so both find and target PanTerm (I-6 d/e).
-		if ($pantermSupported -and -not $pantermReused -and $pantermArchive) {
+		if ($pantermSupported -and ($pantermReused -or $pantermArchive)) {
 			$ptScript = Join-Path $work "install-panterm.cjs"
 			$ptCode = @'
 const fs = require("node:fs");
@@ -656,8 +653,62 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const zlib = require("node:zlib");
 
-const [archivePath, destDir, version, asset, archiveSha256, dataRoot] = process.argv.slice(2);
+const [archivePath, destDir, version, asset, archiveSha256, dataRoot, installRoot, reusedFlag] = process.argv.slice(2);
 const binName = "panterm.exe";
+
+function recordAndPrunePantermVersions(parent) {
+	const keep = new Set([version]);
+	if (installRoot) {
+		const versionsDir = path.join(installRoot, "versions");
+		const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+		try {
+			const rec = JSON.parse(fs.readFileSync(path.join(installRoot, "install.json"), "utf8"));
+			const cur = typeof rec?.current === "string" && rec.current ? real(rec.current) : "";
+			if (cur && cur.toLowerCase().startsWith((real(versionsDir) + path.sep).toLowerCase()) && fs.lstatSync(cur).isDirectory()) {
+				fs.writeFileSync(path.join(cur, ".pancode-panterm-version"), version + "\n");
+			}
+		} catch {}
+		try {
+			for (const name of fs.readdirSync(versionsDir)) {
+				if (name.startsWith(".")) continue;
+				const prefix = path.join(versionsDir, name);
+				try {
+					if (fs.existsSync(path.join(prefix, ".pancode-refused-candidate"))) continue;
+					const v = fs.readFileSync(path.join(prefix, ".pancode-panterm-version"), "utf8").trim();
+					if (v) keep.add(v);
+				} catch {}
+			}
+		} catch {}
+	}
+	const now = Date.now();
+	let entries;
+	try { entries = fs.readdirSync(parent); } catch { return; }
+	for (const entry of entries) {
+		if (keep.has(entry)) continue;
+		const full = path.join(parent, entry);
+		let st;
+		try { st = fs.lstatSync(full); } catch { continue; }
+		if (!st.isDirectory()) continue;
+		if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
+			if (now - st.mtimeMs >= 3600000) {
+				try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
+			}
+			continue;
+		}
+		if (entry.startsWith(".")) continue;
+		try {
+			const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
+			if (siblingReceipt && siblingReceipt.owner === "pancode") {
+				fs.rmSync(full, { recursive: true, force: true });
+			}
+		} catch {}
+	}
+}
+
+if (reusedFlag === "1") {
+	recordAndPrunePantermVersions(path.dirname(destDir));
+	process.exit(0);
+}
 
 function sha256(buf) {
 	return crypto.createHash("sha256").update(buf).digest("hex");
@@ -875,41 +926,20 @@ if (fallbackInPlace) {
 	fs.rmSync(staging, { recursive: true, force: true });
 	installInPlace();
 }
-const STALE_MS = 3600000;
-const now = Date.now();
-for (const entry of fs.readdirSync(parent)) {
-	if (entry === version) continue;
-	const full = path.join(parent, entry);
-	let st;
-	try { st = fs.lstatSync(full); } catch { continue; }
-	if (!st.isDirectory()) continue;
-	if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
-		if (now - st.mtimeMs >= STALE_MS) {
-			try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
-		}
-		continue;
-	}
-	if (entry.startsWith(".")) continue;
-	try {
-		const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
-		if (siblingReceipt && siblingReceipt.owner === "pancode") {
-			fs.rmSync(full, { recursive: true, force: true });
-		}
-	} catch {}
-}
+recordAndPrunePantermVersions(parent);
 '@
-			$ptRerun = if ($Options.Bundle) { "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle '$bundleSource'" } else { "irm https://pancode.dev/install.ps1 | iex" }
-			try {
+			$ptOk = try {
 				[IO.File]::WriteAllText($ptScript, $ptCode, [Text.UTF8Encoding]::new($false))
-				$ptResult = Invoke-NativeCapture $node @($ptScript, $pantermArchive, $pantermInstallDir, $pantermVersion, $pantermAsset, $pantermExpectedSha, $pantermDataRoot)
-				$installedPantermBin = Join-Path $pantermInstallDir "panterm.exe"
-				if ($ptResult.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $installedPantermBin)) {
-					Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
-				} else {
+				$ptResult = Invoke-NativeCapture $node @($ptScript, $(if ($pantermArchive) { $pantermArchive } else { "" }), $pantermInstallDir, $pantermVersion, $pantermAsset, $pantermExpectedSha, $pantermDataRoot, $installRoot, $(if ($pantermReused) { "1" } else { "0" }))
+				(-not $pantermReused) -and ($ptResult.ExitCode -eq 0) -and (Test-Path -LiteralPath (Join-Path $pantermInstallDir "panterm.exe"))
+			} catch { $false }
+			if (-not $pantermReused) {
+				if ($ptOk) {
 					$pantermChanged = $true
+				} else {
+					$ptRerun = if ($Options.Bundle) { "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle '$bundleSource'" } else { "irm https://pancode.dev/install.ps1 | iex" }
+					Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
 				}
-			} catch {
-				Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
 			}
 		}
 		if ($Options.PantermOnly) { return }
@@ -988,11 +1018,11 @@ for (const entry of fs.readdirSync(parent)) {
 					} catch {
 						# Non-JSON desktop report still leaves the service ready; warning parsing is best-effort.
 					}
-					Ok "background service ready; PanCode is in the Start Menu (PanCode); desktop app in your browser: pancode gui"
+					Ok "background service ready; PanCode is in the Start Menu (PanCode); web view: pancode gui (or /web inside a session)"
 					foreach ($w in ($guiWarnings | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique)) { Warn $w }
-					Say "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
+					Say "the web view uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 				} elseif ($guiErrText -match "belongs to another installation") {
-					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
+					Warn "the background service runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
 				} elseif ($guiErrText -match "A shortcut at .* already exists and cannot be verified as PanCode's") {
 					if ($guiErrText) {
 						[Console]::Error.Write($guiErrText)
@@ -1049,10 +1079,10 @@ for (const entry of fs.readdirSync(parent)) {
 		}
 	}
 	if ($launchMode -eq "prompt") {
-		Write-Host "`nHow would you like to start PanCode?`n  1) PanCode (default)`n  2) Desktop app in your browser`n  3) Later"
+		Write-Host "`nStart PanCode now?`n  1) PanCode (default)`n  2) Later"
 		$choice = Read-Host "Choice [1]"
-		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
-		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[PpTt]") {
+		$choice = if ($null -eq $choice) { "2" } else { $choice.Trim() }
+		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[PpYy]") {
 			Say "next time, open PanCode from the Start Menu (PanCode)."
 			$windowOpened = $false
 			$ptStateDir = if ($env:PANCODE_STATE_DIR -and $env:PANCODE_STATE_DIR.Trim()) {
@@ -1088,16 +1118,6 @@ for (const entry of fs.readdirSync(parent)) {
 			if (-not $windowOpened) {
 				& $launcher
 			}
-		} elseif ($choice -eq "2" -or $choice -match "^[GgDd]") {
-			$opened = try { Invoke-NativeCapture $node @($entry, "gui", "background", "open") } catch { $null }
-			if ($opened -and $opened.StdOut) { [Console]::Out.Write($opened.StdOut) }
-			if ($opened -and $opened.StdErr) {
-				[Console]::Error.Write($opened.StdErr)
-				if (-not $opened.StdErr.EndsWith("`n")) { [Console]::Error.WriteLine() }
-			}
-			if (-not $opened -or $opened.ExitCode -ne 0) {
-				Warn "could not open the desktop app right now; run: pancode gui"
-			}
 		} else {
 			Write-Host "Run: $run"
 		}
@@ -1107,7 +1127,7 @@ for (const entry of fs.readdirSync(parent)) {
 		if ($next -and $next.ExitCode -eq 0 -and $next.StdOut) {
 			Write-Host ($next.StdOut.TrimEnd([char[]]"`r`n"))
 		} else { Write-Host "Run: $run" }
-		if ($installGui -ne "0") { Write-Host "Desktop app: $run gui" }
+		if ($installGui -ne "0") { Write-Host "Web view: $run gui (or /web inside a session)" }
 		# Last, so the command a user copies from the bottom is one that runs as printed.
 		if (-not $onCurrentPath) { Write-Host "$binDir is not on this terminal's PATH. Until it is, run: $run" }
 	}

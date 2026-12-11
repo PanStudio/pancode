@@ -585,10 +585,10 @@ print_next_steps() {
 	if ! "$node_bin" "$entry" setup --next </dev/null 2>/dev/null; then
 		printf 'Run: pancode\n'
 	fi
-	[ "$install_gui" = 0 ] || printf 'Desktop app: pancode gui\n'
+	[ "$install_gui" = 0 ] || printf 'Web view: pancode gui (or /web inside a session)\n'
 }
 
-# Sets up the desktop app's background service and PanCode's platform launcher on a desktop
+# Sets up the background web service and PanCode's platform launcher on a desktop
 # session (or whenever --gui is passed). Truthful per-platform status names where
 # PanCode lives; macOS uses ~/Applications/PanCode.app.
 offer_gui() {
@@ -596,7 +596,7 @@ offer_gui() {
 	gui_os="$(uname -s 2>/dev/null)"
 	if [ "$gui_os" != Linux ] && [ "$gui_os" != Darwin ]; then
 		# Asked for by name, it gets an answer; the default stays quiet where there is nothing to offer.
-		if [ "$install_gui" = 1 ]; then warn "the background service runs on Linux, macOS and Windows only; start the desktop app here with: pancode gui"; fi
+		if [ "$install_gui" = 1 ]; then warn "the background service runs on Linux, macOS and Windows only; start the web view here with: pancode gui"; fi
 		return 0
 	fi
 	if [ "$install_gui" = ask ]; then
@@ -615,11 +615,11 @@ offer_gui() {
 		gui_report="$("$node_bin" -e 'try{const r=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")),w=r?.windows,ws=[...new Set([r?.warning,w?.warning].filter(s=>typeof s==="string"&&s.trim()))];if(w?.status==="installed")process.stdout.write("1"+ws.join(" "));else if(w?.status==="failed")process.stdout.write("0"+["Windows desktop setup failed: "+String(w.reason||"unknown error")+"; run pancode doctor --fix",...ws].join(" "));else process.stdout.write("0"+ws.join(" "))}catch{process.stdout.write("0Could not read the desktop setup report; run pancode doctor")}' "$work/gui.out")"
 		gui_windows="${gui_report%"${gui_report#?}"}"
 		gui_warning="${gui_report#?}"
-		ok "background service ready; PanCode is in $(app_location); desktop app in your browser: pancode gui"
+		ok "background service ready; PanCode is in $(app_location); web view: pancode gui (or /web inside a session)"
 		[ -z "$gui_warning" ] || warn "$gui_warning"
-		log "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
+		log "the web view uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 	elif grep -q "belongs to another installation" "$work/gui.err" 2>/dev/null; then
-		warn "the desktop app runs from another installation and was left as it is; move it to this one with: $launcher gui background install --handover"
+		warn "the background service runs from another installation and was left as it is; move it to this one with: $launcher gui background install --handover"
 	else
 		cat "$work/gui.err" >&2
 		warn "the background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
@@ -633,11 +633,11 @@ finish_install() {
 		return 0
 	fi
 	report_path
-	printf '\nHow would you like to start PanCode?\n  1) PanCode (default)\n  2) Desktop app in your browser\n  3) Later\nChoice [1]: '
+	printf '\nStart PanCode now?\n  1) PanCode (default)\n  2) Later\nChoice [1]: '
 	choice=""
-	read -r choice </dev/tty || choice=3
+	read -r choice </dev/tty || choice=2
 	case "$choice" in
-		"" | 1 | [Pp]* | [Tt]*)
+		"" | 1 | [Pp]* | [Yy]*)
 			log "next time, open PanCode from $(app_location)."
 			window_opened=0
 			if [ "$gui_windows" = 1 ]; then
@@ -676,10 +676,6 @@ finish_install() {
 			if [ "$window_opened" != 1 ]; then
 				PATH="$bin_dir:$PATH" "$launcher" </dev/tty
 			fi
-			;;
-		2 | [Gg]* | [Dd]*)
-			"$node_bin" "$entry" gui background open </dev/null ||
-				warn "could not open the desktop app right now; run: pancode gui"
 			;;
 		*)
 			if path_contains_dir "$bin_dir" || should_modify_path; then printf 'Run: pancode\n'; else printf 'Run: %s\n' "$launcher"; fi
@@ -1042,11 +1038,13 @@ install_panterm() {
 	esac
 	if [ "$panterm_reused" = 1 ]; then
 		panterm_wsl_exec_bit
-		return 0
+		[ "$panterm_mode" != wsl ] || return 0
+	else
+		[ -n "$panterm_archive" ] || return 0
 	fi
-	[ -n "$panterm_archive" ] || return 0
 	pt_data_root="$(default_data_dir)"
-	if "$node_bin" -e '
+	pt_status=0
+	"$node_bin" -e '
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -1055,9 +1053,63 @@ const { execFileSync } = require("node:child_process");
 
 const [
 	mode, archivePath, destDir, workDir, version, target, asset,
-	archiveSha256, binName, distro, forceFlag, dataRoot,
+	archiveSha256, binName, distro, forceFlag, dataRoot, installRoot, reusedFlag,
 ] = process.argv.slice(1);
 const force = forceFlag === "1";
+
+function recordAndPrunePantermVersions(parent) {
+	const keep = new Set([version]);
+	if (installRoot) {
+		const versionsDir = path.join(installRoot, "versions");
+		const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+		try {
+			const rec = JSON.parse(fs.readFileSync(path.join(installRoot, "install.json"), "utf8"));
+			const cur = typeof rec?.current === "string" && rec.current ? real(rec.current) : "";
+			if (cur && cur.startsWith(real(versionsDir) + path.sep) && fs.lstatSync(cur).isDirectory()) {
+				fs.writeFileSync(path.join(cur, ".pancode-panterm-version"), version + "\n");
+			}
+		} catch {}
+		try {
+			for (const name of fs.readdirSync(versionsDir)) {
+				if (name.startsWith(".")) continue;
+				const prefix = path.join(versionsDir, name);
+				try {
+					if (fs.existsSync(path.join(prefix, ".pancode-refused-candidate"))) continue;
+					const v = fs.readFileSync(path.join(prefix, ".pancode-panterm-version"), "utf8").trim();
+					if (v) keep.add(v);
+				} catch {}
+			}
+		} catch {}
+	}
+	const now = Date.now();
+	let entries;
+	try { entries = fs.readdirSync(parent); } catch { return; }
+	for (const entry of entries) {
+		if (keep.has(entry)) continue;
+		const full = path.join(parent, entry);
+		let st;
+		try { st = fs.lstatSync(full); } catch { continue; }
+		if (!st.isDirectory()) continue;
+		if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
+			if (now - st.mtimeMs >= 3600000) {
+				try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
+			}
+			continue;
+		}
+		if (entry.startsWith(".")) continue;
+		try {
+			const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
+			if (siblingReceipt && siblingReceipt.owner === "pancode") {
+				fs.rmSync(full, { recursive: true, force: true });
+			}
+		} catch {}
+	}
+}
+
+if (reusedFlag === "1") {
+	recordAndPrunePantermVersions(path.dirname(destDir));
+	process.exit(0);
+}
 
 function sha256(buf) {
 	return crypto.createHash("sha256").update(buf).digest("hex");
@@ -1421,28 +1473,7 @@ function swapAndPruneVersionDir(staging, destDir, parent, version, dataRoot) {
 		}
 		throw err;
 	}
-	const STALE_MS = 3600000;
-	const now = Date.now();
-	for (const entry of fs.readdirSync(parent)) {
-		if (entry === version) continue;
-		const full = path.join(parent, entry);
-		let st;
-		try { st = fs.lstatSync(full); } catch { continue; }
-		if (!st.isDirectory()) continue;
-		if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
-			if (now - st.mtimeMs >= STALE_MS) {
-				try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
-			}
-			continue;
-		}
-		if (entry.startsWith(".")) continue;
-		try {
-			const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
-			if (siblingReceipt && siblingReceipt.owner === "pancode") {
-				fs.rmSync(full, { recursive: true, force: true });
-			}
-		} catch {}
-	}
+	recordAndPrunePantermVersions(parent);
 }
 
 if (mode === "darwin") {
@@ -1597,28 +1628,7 @@ if (mode === "linux") {
 		}
 		throw err;
 	}
-	const STALE_MS = 3600000;
-	const now = Date.now();
-	for (const entry of fs.readdirSync(parent)) {
-		if (entry === version) continue;
-		const full = path.join(parent, entry);
-		let st;
-		try { st = fs.lstatSync(full); } catch { continue; }
-		if (!st.isDirectory()) continue;
-		if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
-			if (now - st.mtimeMs >= STALE_MS) {
-				try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
-			}
-			continue;
-		}
-		if (entry.startsWith(".")) continue;
-		try {
-			const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
-			if (siblingReceipt && siblingReceipt.owner === "pancode") {
-				fs.rmSync(full, { recursive: true, force: true });
-			}
-		} catch {}
-	}
+	recordAndPrunePantermVersions(parent);
 } else {
 	const existingReceiptPath = path.join(destDir, "pancode-install.json");
 	let existingReceipt = null;
@@ -1683,15 +1693,9 @@ if (mode === "linux") {
 	}
 	writeAtomicWin(existingReceiptPath, Buffer.from(receiptJson, "utf8"));
 }
-' "$panterm_mode" "$panterm_archive" "$panterm_install_dir" "$work" "$panterm_version" "$panterm_target" "$panterm_asset" "$panterm_expected_sha" "$panterm_bin_name" "${WSL_DISTRO_NAME:-}" "$force" "$pt_data_root" </dev/null >/dev/null 2>&1; then
-		:
-	else
-		pt_rerun="curl -fsSL https://pancode.dev/install.sh | sh"
-		[ -z "$bundle_arg" ] || pt_rerun="sh install.sh --bundle $bundle_file"
-		warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $pt_rerun"
-		return 0
-	fi
-	if [ ! -f "$panterm_install_dir/$panterm_bin_name" ]; then
+' "$panterm_mode" "$panterm_archive" "$panterm_install_dir" "$work" "$panterm_version" "$panterm_target" "$panterm_asset" "$panterm_expected_sha" "$panterm_bin_name" "${WSL_DISTRO_NAME:-}" "$force" "$pt_data_root" "$install_root" "$panterm_reused" </dev/null >/dev/null 2>&1 || pt_status=$?
+	[ "$panterm_reused" != 1 ] || return 0
+	if [ "$pt_status" != 0 ] || [ ! -f "$panterm_install_dir/$panterm_bin_name" ]; then
 		pt_rerun="curl -fsSL https://pancode.dev/install.sh | sh"
 		[ -z "$bundle_arg" ] || pt_rerun="sh install.sh --bundle $bundle_file"
 		warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $pt_rerun"
