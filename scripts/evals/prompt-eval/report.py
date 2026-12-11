@@ -4,11 +4,12 @@
 """Render results files as one report: pass rate per task, profile and model; cross-task counters;
 the four criteria for moving to the v2 prompt; run count, models, build commit; what it cannot show.
 
-  python3 -B scripts/evals/prompt-eval/report.py [--rescore] "$TMPDIR"/prompt-eval/*.jsonl
+  python3 -B scripts/evals/prompt-eval/report.py [--rescore] [--local-prefix PREFIX] "$TMPDIR"/prompt-eval/*.jsonl
 
 --rescore scores each stored run again with the current scorers, after a scorer fix.
+--local-prefix PREFIX identifies local-model rows for flip criterion 2 (default: none).
 """
-import collections, json, re, sys
+import argparse, collections, json, re, sys
 
 sys.dont_write_bytecode = True
 
@@ -52,7 +53,7 @@ def rescore(rows):
             rec["verdict"], rec["note"] = False, f"scorer error: {x!r}"
 
 
-def render(paths, rescore_rows=False):
+def render(paths, rescore_rows=False, local_prefix=None):
     rows = load(paths)
     if rescore_rows:
         rescore(rows)
@@ -106,9 +107,10 @@ def render(paths, rescore_rows=False):
                 if o1 is not None and o2 is not None and n1 and n2 and (o1 / n1 - o2 / n2) * 5 > 1 + 1e-9:
                     drops.append(f"{tid} on {m.split('/')[-1]} ({o1}/{n1} -> {o2}/{n2})")
         L.append(f"1. No task's pass rate falls by more than one run in five on either model: {'MET' if not drops else 'NOT MET: ' + ', '.join(drops)}")
-        local = [m for m in models if m.startswith("mini/")]
+        local = [m for m in models if m.startswith(local_prefix)] if local_prefix else []
         if not local:
-            L.append("2. Tasks 2, 4, 7 and 8 improve on the local model: NOT EVALUATED (no local-model rows)")
+            reason = "no --local-prefix given" if not local_prefix else "no local-model rows"
+            L.append(f"2. Tasks 2, 4, 7 and 8 improve on the local model: NOT EVALUATED ({reason})")
         else:
             m = local[0]
             imp = []
@@ -134,5 +136,9 @@ def render(paths, rescore_rows=False):
 
 
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    print(render([a for a in args if a != "--rescore"], "--rescore" in args))
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--rescore", action="store_true")
+    ap.add_argument("--local-prefix", default=None)
+    ap.add_argument("paths", nargs="*")
+    a = ap.parse_args()
+    print(render(a.paths, a.rescore, a.local_prefix))

@@ -53,7 +53,7 @@ export function buildStampText(stamp: BuildStamp): string {
 
 /**
  * A `-dev` prerelease is a development tree that has no published artifact.
- * Release candidates (`-rc.1`) are published under `beta` and display their exact package version.
+ * Release candidates (`-rc.1`) are published as full releases and display their exact package version.
  */
 export function isDevVersion(version: string): boolean {
 	return /^\d+\.\d+\.\d+-dev(?:[.+]|$)/.test(version);

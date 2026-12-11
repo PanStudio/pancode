@@ -218,10 +218,10 @@ describe("release-plan", () => {
 	const gateEnvModule = "../../scripts/ci/gate-env.mjs";
 
 	describe("release decisions", () => {
-		it("publishes a stable version to latest, an rc to beta, and a development version nowhere", async () => {
+		it("publishes stable and rc versions to latest, and a development version nowhere", async () => {
 			const { releaseChannel } = await import(buildModule);
 			strictEqual(releaseChannel("0.9.0"), "latest");
-			strictEqual(releaseChannel("0.9.1-rc.2"), "beta");
+			strictEqual(releaseChannel("0.9.1-rc.2"), "latest");
 			for (const version of ["0.9.1-dev", "0.9.1-dev.3", "0.9.1-beta.1", "0.9", "v0.9.0"])
 				strictEqual(releaseChannel(version), null, version);
 		});

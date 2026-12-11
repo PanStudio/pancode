@@ -250,10 +250,12 @@ const repository = product.repository.replace(/\/$/, "");
 // The badge's release-notes link: the CHANGELOG section of this version, by GitHub's heading anchor. A changelog
 // without that section leaves the badge without the link.
 const changelog = await readFile(join(root, "..", "CHANGELOG.md"), "utf8");
-const releaseHeading = changelog
-	.split("\n")
-	.find((line) => line.startsWith(`## ${product.version} `))
-	?.slice(3);
+const changelogLines = changelog.split("\n");
+const releaseHeading = (
+	(product.publishedVersion
+		? changelogLines.find((line) => line.startsWith(`## ${product.publishedVersion} `))
+		: undefined) ?? changelogLines.find((line) => line.startsWith(`## ${product.version} `))
+)?.slice(3);
 const releaseNotes =
 	releaseHeading &&
 	`${repository}/blob/${ref}/CHANGELOG.md#${releaseHeading

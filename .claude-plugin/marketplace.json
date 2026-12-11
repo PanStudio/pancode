@@ -292,7 +292,7 @@
 			"name": "ship",
 			"source": "./hub/packs/skills/git/ship",
 			"description": "Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue.",
-			"version": "0.6.0",
+			"version": "0.6.1",
 			"category": "git",
 			"license": "LicenseRef-PanCode-1.0"
 		},

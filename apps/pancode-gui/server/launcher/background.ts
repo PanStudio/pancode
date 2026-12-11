@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { lstat, mkdtemp, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -21,6 +21,7 @@ import {
 	getVersionInfo,
 	makeDirectory,
 	pendingInstalledVersion,
+	processAlive,
 	readInstallerRecord,
 	resolvePackageRoot,
 	resolvePancodeDirs,
@@ -136,18 +137,23 @@ export async function sameInstallation(left: string, right: string) {
 	return root !== null && root === nativeInstallRoot(current);
 }
 /**
- * Holds an exclusive lock beside the background directory while `publish` runs. Two app starts
- * that rotate the token at once otherwise interleave their renames, and the manifest one of them
- * moves last blesses the other's launch file, so every later start refuses the setup. A lock whose
- * holder has exited is taken over.
+ * Holds an exclusive sibling state-file lock beside the background directory:
+ * `publish` keeps concurrent token rotations from interleaving renames;
+ * `restart` serializes watcher and upgrade restarts so neither probes mid-boot.
  */
-async function withPublishLock<T>(directory: string, publish: () => Promise<T>): Promise<T> {
-	const target = join(dirname(directory), `.${basename(directory)}.publish`);
+async function withBackgroundLock<T>(directory: string, kind: "publish" | "restart", fn: () => Promise<T>): Promise<T> {
+	const target = join(dirname(directory), `.${basename(directory)}.${kind}`);
+	const timeoutMs = kind === "publish" ? 10_000 : 60_000;
+	const note = kind === "publish" ? "publishing the background setup" : "restarting the background app";
 	try {
-		return await withStateFileLock(target, publish, { timeoutMs: 10_000, note: "publishing the background setup" });
+		return await withStateFileLock(target, fn, { timeoutMs, note });
 	} catch (error) {
 		if (error instanceof StateFileLockTimeoutError)
-			throw new Error(`Another process is changing the background setup (${target}.lock). No files were changed.`);
+			throw new Error(
+				kind === "publish"
+					? `Another process is changing the background setup (${target}.lock). No files were changed.`
+					: `Another process is restarting the background app (${target}.lock).`,
+			);
 		throw error;
 	}
 }
@@ -159,7 +165,7 @@ async function publishOwned(
 	rewriteUnit = true,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	return withPublishLock(directory, async () => {
+	return withBackgroundLock(directory, "publish", async () => {
 		const configText = `${JSON.stringify(config, null, 2)}\n`;
 		const unit = backgroundUnit(config, directory, platform);
 		const unitName = basename(files.unitFile);
@@ -847,16 +853,20 @@ export async function restartBackground(
 	launch?: LaunchPaths,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	let state = await owned(directory, true, platform);
-	if (state.status !== "installed")
+	if ((await owned(directory, true, platform)).status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
-	let warning: string | undefined;
-	if (launch) {
-		const pinned = await pinCurrentLaunch(state, directory, launch, control, platform);
-		state = pinned.state;
-		warning = pinned.warning;
-	}
-	return { ...publicStart(await startOwned(state, control, ready, "restart")), ...(warning ? { warning } : {}) };
+	return withBackgroundLock(directory, "restart", async () => {
+		let state = await owned(directory, true, platform);
+		if (state.status !== "installed")
+			throw new Error("Background service is not installed. Run pancode gui background install first.");
+		let warning: string | undefined;
+		if (launch) {
+			const pinned = await pinCurrentLaunch(state, directory, launch, control, platform);
+			state = pinned.state;
+			warning = pinned.warning;
+		}
+		return { ...publicStart(await startOwned(state, control, ready, "restart")), ...(warning ? { warning } : {}) };
+	});
 }
 
 export type BackgroundPreference =
@@ -927,60 +937,49 @@ export async function restartBackgroundIfIdle(
 	windowsFolders?: WindowsFolders,
 	env?: NodeJS.ProcessEnv,
 	wslOptions?: { mountRoot?: string; wsl?: boolean },
+	onlyIfStale = false,
 ) {
-	let state = await owned(directory, true, platform);
-	if (state.status === "absent") return { status: "absent" as const };
-	const report = serverReport(await probe(state.config.port, state.config.token));
-	if (report.running === null) {
-		// A service whose app cannot answer this launcher's proof is never stopped unproven.
-		const active = (await serviceState(state.files, control)).ActiveState === "active";
-		// A stopped service starts the upgraded version at its next start, so its launch paths move now.
+	if ((await owned(directory, true, platform)).status === "absent") return { status: "absent" as const };
+	const pin = (current: Installed, target: LaunchPaths) =>
+		pinCurrentLaunch(current, directory, target, control, platform, runPs, windowsFolders, env, wslOptions);
+	return withBackgroundLock(directory, "restart", async () => {
+		let state = await owned(directory, true, platform);
+		if (state.status === "absent") return { status: "absent" as const };
+		const report = serverReport(await probe(state.config.port, state.config.token));
+		if (report.running === null) {
+			// A service whose app cannot answer this launcher's proof is never stopped unproven.
+			const activeState = (await serviceState(state.files, control)).ActiveState;
+			const active =
+				activeState === "active" ||
+				activeState === "activating" ||
+				activeState === "deactivating" ||
+				activeState === "reloading";
+			// A stopped service starts the upgraded version at its next start, so its launch paths move now.
+			const warning = !active && launch ? (await pin(state, launch)).warning : undefined;
+			return {
+				status: "left" as const,
+				reason: active ? ("unproven" as const) : ("stopped" as const),
+				running: null,
+				...(warning ? { warning } : {}),
+			};
+		}
+		if (onlyIfStale && !isStaleServer(report))
+			return { status: "left" as const, reason: "current" as const, running: report.running };
+		if (report.idle !== true)
+			return {
+				status: "left" as const,
+				reason: report.idle === false ? ("busy" as const) : ("unknown" as const),
+				running: report.running,
+			};
 		let warning: string | undefined;
-		if (!active && launch) {
-			const pinned = await pinCurrentLaunch(
-				state,
-				directory,
-				launch,
-				control,
-				platform,
-				runPs,
-				windowsFolders,
-				env,
-				wslOptions,
-			);
+		if (launch) {
+			const pinned = await pin(state, launch);
+			state = pinned.state;
 			warning = pinned.warning;
 		}
-		return {
-			status: "left" as const,
-			reason: active ? ("unproven" as const) : ("stopped" as const),
-			running: null,
-			...(warning ? { warning } : {}),
-		};
-	}
-	if (report.idle !== true)
-		return {
-			status: "left" as const,
-			reason: report.idle === false ? ("busy" as const) : ("unknown" as const),
-			running: report.running,
-		};
-	let warning: string | undefined;
-	if (launch) {
-		const pinned = await pinCurrentLaunch(
-			state,
-			directory,
-			launch,
-			control,
-			platform,
-			runPs,
-			windowsFolders,
-			env,
-			wslOptions,
-		);
-		state = pinned.state;
-		warning = pinned.warning;
-	}
-	const restarted = await startOwned(state, control, ready, "restart");
-	return { status: "restarted" as const, running: restarted.running, ...(warning ? { warning } : {}) };
+		const restarted = await startOwned(state, control, ready, "restart");
+		return { status: "restarted" as const, running: restarted.running, ...(warning ? { warning } : {}) };
+	});
 }
 
 async function reuseRefusal(
@@ -1136,6 +1135,22 @@ async function startCurrentOwned(
 /** How an idle background app moves to the package now installed: a detached restart, or exiting for launchd. */
 type RestartTarget = { mode: "spawn"; node: string; entry: string } | { mode: "exit-restart" };
 
+function installInFlight(installRoot: string): boolean {
+	const lock = join(installRoot, ".install-lock");
+	if (!existsSync(lock)) return false;
+	try {
+		const pid = Number(readFileSync(join(lock, "pid"), "utf8").trim());
+		if (Number.isInteger(pid) && pid > 0) return processAlive(pid);
+	} catch {
+		// The pid file may not be written yet right after mkdir; fall through to the mtime check.
+	}
+	try {
+		return Date.now() - statSync(lock).mtimeMs < 60_000;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * The restart that moves this background app to a newer installed PanCode, or null when nothing newer is
  * installed or it cannot be reached. Inside a macOS LaunchAgent a native install leaves the restart to the
@@ -1150,6 +1165,7 @@ function pendingRestartCommand(
 	const installRoot = nativeInstallRoot(root);
 	if (installRoot !== null) {
 		if (platform === "darwin") return null;
+		if (installInFlight(installRoot)) return null;
 		const record = readInstallerRecord(installRoot);
 		if (record === null) return null;
 		const entry = join(record.current, NATIVE_PACKAGE_SUFFIX, "dist", "cli", "index.js");
@@ -1360,20 +1376,36 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 	}
 	if (command === "restart") {
 		if (values["if-idle"]) {
-			const result = await restartBackgroundIfIdle(directory, undefined, undefined, undefined, launch, hostPlatform);
+			const onlyIfStale = process.env.PANCODE_GUI_WATCH_RESTART === "1";
+			delete process.env.PANCODE_GUI_WATCH_RESTART;
+			const result = await restartBackgroundIfIdle(
+				directory,
+				undefined,
+				undefined,
+				undefined,
+				launch,
+				hostPlatform,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				onlyIfStale,
+			);
 			if ("warning" in result && result.warning) console.warn(`Warning: ${result.warning}`);
 			const line =
 				result.status === "absent"
 					? "PanCode background app is not installed."
 					: result.status === "restarted"
 						? "PanCode background app restarted."
-						: result.reason === "busy"
-							? "PanCode background app was left running because it is busy."
-							: result.reason === "unknown"
-								? "PanCode background app was left running because it does not report whether it is idle."
-								: result.reason === "unproven"
-									? "PanCode background app is running but did not prove it is this installation's app, so it was left running. See pancode gui background status."
-									: "PanCode background app was left stopped.";
+						: result.reason === "current"
+							? "PanCode background app is already running the installed version."
+							: result.reason === "busy"
+								? "PanCode background app was left running because it is busy."
+								: result.reason === "unknown"
+									? "PanCode background app was left running because it does not report whether it is idle."
+									: result.reason === "unproven"
+										? "PanCode background app is running but did not prove it is this installation's app, so it was left running. See pancode gui background status."
+										: "PanCode background app was left stopped.";
 			console.log(line);
 			return;
 		}

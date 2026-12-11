@@ -60,7 +60,7 @@ skills:
     sha256: 799fe758d049ffcbf908b150fe300d85b2896ca60f4c76af93c6002de2a75f84
   - name: ship
     path: git/ship
-    version: 0.6.0
+    version: 0.6.1
     sha256: 1f249edac6d8f08da56c07fa58fc49f4603b157e5d964c5f63111809884f1757
   - name: worktree-create
     path: git/worktree-create

@@ -7,7 +7,7 @@ This reference covers remote classification, branch policies, and publication ga
 Never assume a remote named `origin` is the contributor's fork or the canonical repository. Different developer setups configure remotes differently:
 - **Contributor fork model**: `origin` frequently points to the contributor's fork, while `upstream` points to the canonical organization repository.
 - **Direct checkout model**: `origin` points directly to the canonical repository.
-- **Custom remote names**: remotes may be named after usernames (e.g. `akougkas`, `upstream`, `github`).
+- **Custom remote names**: remotes may be named after roles, hosts, or usernames (e.g. `fork`, `upstream`, `github`).
 
 ### Deterministic Detection
 1. Query the canonical repository via GitHub CLI:
