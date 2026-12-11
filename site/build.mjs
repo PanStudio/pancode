@@ -1311,15 +1311,24 @@ const hubRow = (row, pairRole) => {
 	const facts = hubFactsLine(row, { pairedInDomain: Boolean(pairRole), providesGroups });
 	return `<${tag} class="${classes}" id="${escapeHtml(id)}" data-hub-ref="${escapeHtml(row.ref)}" data-hub-text="${escapeHtml(text)}" data-hub-kind="${escapeHtml(row.kind)}" data-hub-lineage="${escapeHtml(row.lineage.kind)}"><div class="hub-row-head">${companionLabel}<div class="hub-row-title"><h3>${escapeHtml(row.name)}</h3><span class="hub-version">v${escapeHtml(row.version)}</span></div><div class="hub-badges"><span class="tag hub-kind" data-kind="${escapeHtml(row.kind)}">${escapeHtml(row.kind)}</span><span class="tag hub-lineage" data-lineage="${escapeHtml(row.lineage.kind)}">${escapeHtml(lineageLabel)}</span></div></div><div class="hub-row-body"><details class="hub-row-more"><summary><span class="hub-summary-text">${escapeHtml(row.description)}</span></summary><dl class="hub-meta">${meta}</dl></details>${facts ? `<p class="hub-facts-line">${escapeHtml(facts)}</p>` : ""}</div><div class="command-line"><code>${escapeHtml(row.install)}</code><button type="button" class="copy" hidden data-copy="${escapeHtml(row.install)}" aria-label="Copy the install command for ${escapeHtml(row.ref)}">Copy</button></div></${tag}>`;
 };
+const hubDomainDescriptions = {
+	"developer-tools": "TDD, code review, git worktrees, AST search, debugging and model benchmarks.",
+	"planning-and-teamwork": "PRDs, architecture specs, sprint plans, handoffs, codebase maps and tutoring.",
+	"science-and-data": "Data analytics, HPC clusters, HDF5 and NetCDF datasets, and life-science APIs.",
+	"documents-and-knowledge": "Structured research, report writing, summaries and private KeepIndex search.",
+	"papers-and-writing": "arXiv surveys, PanCite references, BibTeX export and PanWrite authoring.",
+	communications: "Phone voice calls with PanVoice and Zulip messaging and bot hand-offs.",
+};
 const hubDomainRows = hubCatalog.domains.map((domain) => [
 	domain,
 	hubCatalog.rows.filter((row) => row.domain === domain.id),
 ]);
-const hubDomainNav = `<nav class="hub-domains" aria-label="Browse domains"><ol>${hubDomainRows
-	.map(
-		([domain, rows]) =>
-			`<li><a href="#domain-${escapeHtml(domain.id)}">${escapeHtml(domain.label)} <span class="hub-domain-count">${rows.length}</span></a></li>`,
-	)
+const hubDomainNav = `<nav class="hub-domains" aria-label="Browse by domain"><ol>${hubDomainRows
+	.map(([domain, rows]) => {
+		const desc = domain.description ?? hubDomainDescriptions[domain.id] ?? "";
+		const count = `${rows.length} ${rows.length === 1 ? "package" : "packages"}`;
+		return `<li><a class="hub-domain-card" href="#domain-${escapeHtml(domain.id)}"><span class="hub-domain-head"><span class="hub-domain-name">${escapeHtml(domain.label)}</span><span class="hub-domain-count">${count}</span></span>${desc ? `<span class="hub-domain-desc">${escapeHtml(desc)}</span>` : ""}</a></li>`;
+	})
 	.join("")}</ol></nav>`;
 const hubChip = (facet, value, text) =>
 	`<button type="button" class="hub-chip" data-hub-facet="${facet}" data-hub-value="${escapeHtml(value)}" aria-pressed="${!value}">${escapeHtml(text)}</button>`;
@@ -1358,7 +1367,7 @@ const hubAt = hubCommit
 const hubSlots = {
 	"hub-count": String(hubCatalog.rows.length),
 	"hub-domains": hubDomainNav,
-	"hub-filter": `<div class="hub-filter" data-hub-filter hidden><div class="hub-filter-search"><label for="hub-query">Filter catalog</label><input id="hub-query" type="search" autocomplete="off" spellcheck="false" placeholder="Name, component, domain, publisher or description"></div>${hubFilterRows}<p class="hub-filter-count" aria-live="polite" data-hub-count>${hubCatalog.rows.length} of ${hubCatalog.rows.length} packages</p></div>`,
+	"hub-filter": `<div class="hub-filter" data-hub-filter hidden><div class="hub-filter-search"><label class="sr-only" for="hub-query">Filter catalog</label><input id="hub-query" type="search" autocomplete="off" spellcheck="false" placeholder="Filter by name, component, domain, publisher or description"><p class="hub-filter-count" aria-live="polite" data-hub-count>${hubCatalog.rows.length} of ${hubCatalog.rows.length} packages</p></div><div class="hub-filter-facets">${hubFilterRows}</div></div>`,
 	"hub-groups": hubGroups,
 	"hub-source": `Bundled with PanCode v${escapeHtml(product.version)}: ${hubIndexLink} at ${hubAt}, sha256 <code class="hub-sha" data-hub-sha256>${hubCatalog.source.sha256}</code>.`,
 };
