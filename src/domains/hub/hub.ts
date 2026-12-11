@@ -11,6 +11,7 @@ import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocation
 import { gitVia } from "../../core/internal-git-run.js";
 import { publisherCollision } from "../../core/package-publisher.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
+import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -24,6 +25,7 @@ import {
 	reviewExtensionEnvelope,
 } from "../extensions/index.js";
 import {
+	bundledHubIndexPath,
 	bundledPluginCatalog,
 	fetchPluginCommit,
 	fetchPluginSource,
@@ -38,21 +40,22 @@ import type { HubComponentKind, HubPackEntry, HubRequirementRef } from "../plugi
 import {
 	installPlugin,
 	type PluginExpectedState,
+	type PluginInstallRecord,
 	type PluginMutationResult,
 	type PluginScope,
 	pluginContentDigest,
 	readPluginInstallRecord,
 } from "../plugins/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
-import { hubQueryMatches } from "./hub-inventory.js";
+import { classifyHubOrigin, hubQueryMatches } from "./hub-inventory.js";
 import {
-	classifyCatalogOrigin,
 	extensionHubCopy,
 	hubPackBaseDir,
 	installedCopiesNamed,
 	listInstalledHubPacks as listInstalledPlugins,
 	listOperatorCopies,
 	type OperatorHubCopy,
+	readHubInstallLedgers,
 	readHubInstallRecord,
 } from "./hub-packs.js";
 import { remoteIndexRows } from "./hub-trust.js";
@@ -89,17 +92,6 @@ function parseCatalog(filePath: string, diagnostics: string[]): HubEntry[] {
 	return readPluginCatalog(filePath, diagnostics).map((entry) => ({ ...entry, origin: "index" }));
 }
 
-/** Discovery retains damaged copies even when their provenance record cannot be read. */
-function displayInstallRecord(id: string, options: HubScopeOptions, diagnostics: string[], kind?: HubEntry["kind"]) {
-	try {
-		return readHubInstallRecord(id, options, kind);
-	} catch (error) {
-		const message = `pack state unavailable (${options.scope}:${id}): ${error instanceof Error ? error.message : String(error)}`;
-		if (!diagnostics.includes(message)) diagnostics.push(message);
-		return undefined;
-	}
-}
-
 export function hubEntryRef(entry: Pick<HubEntry, "kind" | "name">): HubRequirementRef {
 	return `${entry.kind}:${entry.name}`;
 }
@@ -129,7 +121,7 @@ export function hubEntryPublisher(entry: Pick<HubEntry, "publisher" | "sourceUrl
 	return owner && HUB_PUBLISHER_PATTERN.test(owner) ? owner : "local";
 }
 
-/** True only when a catalog row's identity, recorded catalog source, publisher, and digest all match the installed copy. */
+/** True only when a catalog row's identity, recorded catalog index and source, publisher, and digest all match the installed copy. */
 export function catalogMatchesCopy(
 	entry: HubEntry | undefined,
 	copy: Pick<OperatorHubCopy, "kind" | "name" | "publisher" | "recordedDigest" | "observedDigest" | "record">,
@@ -137,9 +129,10 @@ export function catalogMatchesCopy(
 	if (!entry || entry.origin === "installed" || !copy.record) return false;
 	if (entry.kind !== copy.kind || entry.name !== copy.name) return false;
 	if (!entry.sha256 || copy.recordedDigest !== entry.sha256 || copy.observedDigest !== entry.sha256) return false;
-	if (!copy.publisher || copy.publisher !== hubEntryPublisher(entry)) return false;
+	if (copy.publisher !== hubEntryPublisher(entry)) return false;
 	const origin = copy.record.origin;
-	if (typeof origin !== "object" || origin.kind !== "catalog") return false;
+	if (origin.kind !== "catalog") return false;
+	if ((entry.origin === "index") !== (origin.index === "operator")) return false;
 	if (entry.source) return origin.source === entry.sourceUrl && origin.commit === entry.source.commit;
 	return origin.source === hubEntryRef(entry) || origin.source === entry.sourceUrl;
 }
@@ -184,7 +177,6 @@ export function searchHubCatalog(options: {
 	];
 	const query = options.query ?? "";
 	const entries = discovery.entries.flatMap((entry) => {
-		if (entry.origin === "installed") return [];
 		if (options.kind && entry.kind !== options.kind) return [];
 		if (options.domain && entry.category !== options.domain) return [];
 		if (options.lineage && entry.lineage?.kind !== options.lineage) return [];
@@ -197,7 +189,7 @@ export function searchHubCatalog(options: {
 		)
 			return [];
 		if (query && !hubQueryMatches(query, entry.name, ...haystack(entry))) return [];
-		const classified = classifyCatalogOrigin(entry);
+		const classified = classifyHubOrigin({ kind: "catalog-row", entry });
 		return [
 			{
 				...entry,
@@ -249,17 +241,17 @@ export function discoverHub(
 		byRef.set(hubEntryRef(entry), entry);
 	}
 	if (options.includeInstalled !== false) {
-		for (const plugin of listInstalledPlugins(options.cwd ?? process.cwd(), { all: true })) {
-			const ref = `${plugin.kind ?? "plugin"}:${plugin.id}`;
+		const cwd = options.cwd ?? process.cwd();
+		const installed = listInstalledPlugins(cwd, { all: true });
+		const ledgers = installed.length > 0 ? readHubInstallLedgers(cwd) : undefined;
+		for (const message of ledgers?.corrupt ?? []) if (!diagnostics.includes(message)) diagnostics.push(message);
+		for (const plugin of installed) {
+			const kind = plugin.kind ?? "plugin";
+			const ref = `${kind}:${plugin.id}`;
 			if (byRef.has(ref)) continue;
-			const record = displayInstallRecord(
-				plugin.id,
-				{ ...(options.cwd ? { cwd: options.cwd } : {}), scope: plugin.scope },
-				diagnostics,
-				plugin.kind,
-			);
+			const record = ledgers?.record(plugin.scope, kind, plugin.id);
 			byRef.set(ref, {
-				kind: plugin.kind ?? "plugin",
+				kind,
 				name: plugin.id,
 				version: plugin.version,
 				description: plugin.description,
@@ -273,7 +265,7 @@ export function discoverHub(
 	const entries = [...byRef.values()];
 	for (const entry of entries) {
 		try {
-			resolveHubRequirements(entry, [...byRef.values()]);
+			resolveHubRequirements(entry, entries);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			refusals[hubEntryRef(entry)] = message;
@@ -422,23 +414,6 @@ export function registerHubPack(source: string, options: HubScopeOptions & { for
 	return entry;
 }
 
-function installedPlugin(entry: Pick<HubEntry, "kind" | "name">, options: HubScopeOptions = {}) {
-	return listInstalledPlugins(options.cwd ?? process.cwd(), {
-		all: true,
-		...(options.scope ? { scope: options.scope } : {}),
-	})
-		.filter((plugin) => plugin.id === entry.name && (plugin.kind ?? "plugin") === entry.kind)
-		.sort((left, right) => Number(right.scope === "project") - Number(left.scope === "project"))[0];
-}
-
-function hubInstallPath(entry: Pick<HubEntry, "kind" | "name">, options: HubScopeOptions = {}): string {
-	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(entry.name)) throw new Error(`invalid hub entry name: ${entry.name}`);
-	return (
-		installedPlugin(entry, options)?.rootPath ??
-		path.join(hubPackBaseDir(entry.kind, options.scope ?? "user", options.cwd ?? process.cwd()), entry.name)
-	);
-}
-
 interface HubRequirementStatus {
 	ordered: HubEntry[];
 	satisfied: HubEntry[];
@@ -447,20 +422,6 @@ interface HubRequirementStatus {
 	inactive?: HubEntry[];
 	/** Subset of `inactive` blocked by missing workspace trust. */
 	untrusted?: HubEntry[];
-}
-
-/**
- * The pin recorded for this entry, or undefined when nothing pinned it. A
- * destination can exist without a pin, which is why this is a separate question
- * from `hubEntryInstalled`.
- */
-function hubEntryPin(
-	entry: Pick<HubEntry, "kind" | "name">,
-	options: HubScopeOptions = {},
-): { sha256: string; sourceUrl: string } | undefined {
-	const scope = installedPlugin(entry, options)?.scope ?? options.scope;
-	const record = displayInstallRecord(entry.name, { ...options, ...(scope ? { scope } : {}) }, [], entry.kind);
-	return record ? { sha256: record.contentDigest, sourceUrl: record.source } : undefined;
 }
 
 export function classifyHubRequirements(
@@ -611,22 +572,20 @@ interface HubInstallResult {
 export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult {
 	const revocation = revokedHubDigests().get(plan.sha256);
 	if (revocation) throw new Error(packRevokedMessage(plan.entry.name, revocation));
-	const hasRecord = (() => {
+	if (!plan.force && existsSync(plan.path)) {
+		let hasRecord = true;
 		try {
-			return (
+			hasRecord =
 				readHubInstallRecord(
 					plan.entry.name,
 					{ ...(plan.cwd ? { cwd: plan.cwd } : {}), scope: plan.scope ?? "user" },
 					plan.entry.kind,
-				) !== undefined
-			);
+				) !== undefined;
 		} catch {
 			// Corrupt install state must still refuse unforced replacement; let the locked writer report it.
-			return true;
 		}
-	})();
-	if (existsSync(plan.path) && hasRecord && !plan.force)
-		throw new Error(`The hub destination already exists: ${plan.path}`);
+		if (hasRecord) throw new Error(`The hub destination already exists: ${plan.path}`);
+	}
 	if (!plan.sourceRoot) throw new Error("plugin install plan has no staged source");
 	if (plan.expectedInstalledDigest && pluginContentDigest(plan.path) !== plan.expectedInstalledDigest)
 		throw new Error(`plugin_destination_changed: ${plan.entry.name}`);
@@ -645,6 +604,7 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 					],
 				}
 			: undefined);
+	const origin = hubPlanOrigin(plan);
 	if (plan.entry.kind === "extension") {
 		const result = installExtension(plan.sourceRoot, {
 			...(plan.cwd ? { cwd: plan.cwd } : {}),
@@ -656,8 +616,8 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 			...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
 			...(plan.expectedEnvelopeDigest !== undefined ? { expectedEnvelopeDigest: plan.expectedEnvelopeDigest } : {}),
 			// The staged root is a working copy; the record keeps the catalog ref or local source an update resolves.
-			source: hubPlanOrigin(plan).source,
-			origin: hubPlanOrigin(plan),
+			source: origin.source,
+			origin,
 			publisher: hubEntryPublisher(plan.entry),
 		});
 		return { ...result, ...(result.extension ? { plugin: extensionHubCopy(result.extension) } : {}) };
@@ -672,7 +632,7 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 		expectedKind: plan.entry.kind,
 		...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
 		...(expect ? { expect } : {}),
-		origin: hubPlanOrigin(plan),
+		origin,
 		publisher: hubEntryPublisher(plan.entry),
 		// The tier is honoured only on rows from PanCode's own indexes; other rows keep the writer's default.
 		...(plan.entry.tier ? { trust: plan.entry.tier === "listed" ? ("foreign" as const) : ("trusted" as const) } : {}),
@@ -686,31 +646,45 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
  * that path: an update resolves the catalog again, and a project's state then
  * holds no path of the machine that installed it. A URL source stays as is.
  */
-function hubPlanOrigin(plan: HubInstallPlan): {
-	kind: "catalog" | "github" | "local";
-	source: string;
-	commit?: string;
-} {
-	const catalog = plan.entry.origin === "catalog" || plan.entry.origin === "index";
+function hubPlanOrigin(
+	plan: HubInstallPlan,
+):
+	| { kind: "local" | "github"; source: string; commit?: string }
+	| { kind: "catalog"; source: string; commit?: string; index: "bundled" | "remote" | "operator" } {
+	const commit = plan.commit ? { commit: plan.commit } : {};
+	if (plan.entry.origin === "catalog" || plan.entry.origin === "index") {
+		let index: "bundled" | "remote" | "operator" = plan.entry.origin === "index" ? "operator" : "remote";
+		if (index === "remote" && plan.entry.index) {
+			try {
+				if (canonicalizeExistingPath(plan.entry.index) === canonicalizeExistingPath(bundledHubIndexPath()))
+					index = "bundled";
+			} catch {
+				// Bundled index path unavailable; fall through to verified remote index.
+			}
+		}
+		return {
+			kind: "catalog",
+			source: /^[a-z][a-z0-9+.-]*:\/\//iu.test(plan.entry.sourceUrl) ? plan.entry.sourceUrl : hubEntryRef(plan.entry),
+			index,
+			...commit,
+		};
+	}
 	return {
-		kind: catalog ? "catalog" : parsePluginGithubSource(plan.entry.sourceUrl) ? "github" : "local",
-		source:
-			catalog && !/^[a-z][a-z0-9+.-]*:\/\//iu.test(plan.entry.sourceUrl) ? hubEntryRef(plan.entry) : plan.entry.sourceUrl,
-		...(plan.commit ? { commit: plan.commit } : {}),
+		kind: parsePluginGithubSource(plan.entry.sourceUrl) ? "github" : "local",
+		source: plan.entry.sourceUrl,
+		...commit,
 	};
 }
 
 export function installHubPlan(plan: HubInstallPlan): HubInstallResult {
-	let recovery: HubInstallResult["recovery"];
 	try {
 		const result = commitHubInstallPlan(plan);
 		if (!result.plugin || result.diagnostics.some((item) => item.type === "error"))
 			throw new Error(
 				`${result.diagnostics.map((item) => item.message).join("; ") || "plugin install failed"}${result.recovery ? `; recovery: ${JSON.stringify(result.recovery)}` : ""}`,
 			);
-		recovery = result.recovery;
 		return {
-			...(recovery ? { recovery } : {}),
+			...(result.recovery ? { recovery: result.recovery } : {}),
 			...(result.contentDigest !== undefined ? { contentDigest: result.contentDigest } : {}),
 		};
 	} finally {
@@ -721,7 +695,7 @@ export function installHubPlan(plan: HubInstallPlan): HubInstallResult {
 /** Existing paths beat catalog IDs, including a directory named like a curated plugin. */
 export function resolveHubPack(
 	source: string,
-	options: { cwd?: string; catalog?: string; catalogOnly?: boolean } = {},
+	options: { cwd?: string; catalog?: string; catalogOnly?: boolean; entries?: ReadonlyArray<HubEntry> } = {},
 ): PluginCatalogEntry {
 	const local = pluginLocalPath(source, options.cwd);
 	if (!options.catalogOnly && existsSync(local)) {
@@ -741,7 +715,7 @@ export function resolveHubPack(
 			origin: "installed",
 		};
 	}
-	const matches = discoverHub(options).entries.filter(
+	const matches = (options.entries ?? discoverHub(options).entries).filter(
 		(item) =>
 			(!options.catalogOnly || item.origin !== "installed") &&
 			(source.includes(":") ? hubEntryRef(item) === source : item.name === source),
@@ -763,30 +737,30 @@ export function planHubUpdate(
 	id: string,
 	options: { cwd?: string; scope?: PluginScope; force?: boolean; catalog?: string } = {},
 ): HubInstallPlan {
-	const identity = resolveInstalledHubEntry(id, options);
-	const plugin = installedPlugin(identity, options);
-	if (!plugin) throw new Error(`plugin not installed: ${id}`);
-	const pin = hubEntryPin(identity, { ...options, scope: plugin.scope });
-	if (!options.force && pin && pluginContentDigest(plugin.rootPath) !== pin.sha256)
+	const plugin = installedCopiesNamed(
+		listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true }),
+		id,
+	)[0];
+	if (!plugin) throw new Error(`pack not installed: ${id}`);
+	const kind = plugin.kind ?? "plugin";
+	const record = readHubInstallRecord(plugin.id, { ...options, scope: plugin.scope }, kind);
+	if (!options.force && record && pluginContentDigest(plugin.rootPath) !== record.contentDigest)
 		throw new Error(`plugin_local_changes: ${id}; use --force to replace local changes`);
-	const record = readHubInstallRecord(identity.name, { ...options, scope: plugin.scope }, identity.kind);
-	if (typeof record?.origin === "object" && record.origin.kind === "interop")
+	if (record?.origin.kind === "interop")
 		throw new Error("interop packs require a new reviewed adoption; remove the installed copy and adopt it again");
-	const catalogOrigin = record?.origin && typeof record.origin === "object" && record.origin.kind === "catalog";
+	const catalogOrigin = record?.origin.kind === "catalog";
 	const discovery = discoverHub(options);
 	const catalog = catalogOrigin
-		? discovery.entries.find(
-				(entry) => entry.kind === identity.kind && entry.name === identity.name && entry.origin !== "installed",
-			)
+		? discovery.entries.find((entry) => entry.kind === kind && entry.name === plugin.id && entry.origin !== "installed")
 		: undefined;
 	if (catalogOrigin && !catalog) {
 		throw new Error(
 			`plugin catalog source unavailable: ${id}; restore its pinned catalog entry or explicitly install a new source`,
 		);
 	}
-	const entry = catalog ?? (pin ? resolveHubPack(pin.sourceUrl, options) : undefined);
+	const entry = catalog ?? (record?.source ? resolveHubPack(record.source, options) : undefined);
 	if (!entry) throw new Error(`plugin has no update source: ${id}`);
-	if (entry.name !== identity.name || entry.kind !== identity.kind)
+	if (entry.name !== plugin.id || entry.kind !== kind)
 		throw new Error(`pack identity mismatch: expected ${id}, found ${hubEntryRef(entry)}`);
 	const requirements = classifyHubRequirements(entry, discovery.entries, options);
 	if (requirements.inactive?.length) throw new Error(formatInactiveRequirementRefusal(requirements, plugin.scope));
@@ -799,21 +773,23 @@ export function planHubUpdate(
 	return plan;
 }
 
-export function hubEntryDrift(
-	entry: Pick<HubEntry, "kind" | "name">,
-	options: HubScopeOptions = {},
-): { status: "clean" | "changed" | "missing" | "unpinned"; expected?: string; observed?: string; sourceUrl?: string } {
-	const installed = hubInstallPath(entry, options);
-	const pin = hubEntryPin(entry, options);
-	if (!existsSync(installed))
-		return { status: "missing", ...(pin ? { expected: pin.sha256, sourceUrl: pin.sourceUrl } : {}) };
-	if (!pin) return { status: "unpinned" };
-	const observed = pluginContentDigest(installed);
+/** Observe drift for one target given its validated receipt and package root, without re-enumerating installs. */
+export function observeHubDrift(target: {
+	id: string;
+	root: string;
+	record?: Pick<PluginInstallRecord, "contentDigest" | "source">;
+}): { status: "clean" | "changed" | "missing" | "unpinned"; expected?: string; observed?: string; sourceUrl?: string } {
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(target.id)) throw new Error(`invalid hub entry name: ${target.id}`);
+	const { record } = target;
+	if (!existsSync(target.root))
+		return { status: "missing", ...(record ? { expected: record.contentDigest, sourceUrl: record.source } : {}) };
+	if (!record) return { status: "unpinned" };
+	const observed = pluginContentDigest(target.root);
 	return {
-		status: observed === pin.sha256 ? "clean" : "changed",
-		expected: pin.sha256,
+		status: observed === record.contentDigest ? "clean" : "changed",
+		expected: record.contentDigest,
 		observed,
-		sourceUrl: pin.sourceUrl,
+		sourceUrl: record.source,
 	};
 }
 

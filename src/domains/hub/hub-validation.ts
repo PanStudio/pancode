@@ -81,8 +81,13 @@ interface HubValidationOptions {
 }
 
 /** Validate a plugin's `mcp.json` using the same loader that declares it at runtime. */
-function validatePackServers(root: string, manifest: PluginManifest): HubValidationDiagnostic[] {
-	if (!existsSync(path.join(root, "mcp.json"))) return [];
+function validatePackServers(
+	root: string,
+	manifest: PluginManifest,
+	contentDiagnostics: HubValidationDiagnostic[],
+	resources: HubComponentValidationRecord[],
+): void {
+	if (!existsSync(path.join(root, "mcp.json"))) return;
 	const loaded = loadPluginMcpFile({
 		id: manifest.name,
 		scope: "user",
@@ -90,15 +95,18 @@ function validatePackServers(root: string, manifest: PluginManifest): HubValidat
 		contentDigest: "",
 		workspaceRoot: root,
 	});
-	return loaded.diagnostics
-		.filter((diagnostic) => diagnostic.severity !== "warning")
-		.map((diagnostic) => ({
+	for (const diagnostic of loaded.diagnostics) {
+		if (diagnostic.severity === "warning") continue;
+		contentDiagnostics.push({
 			severity: "error",
 			code: "ERR_SERVER",
 			message: `mcp.json: ${diagnostic.message}`,
 			path: diagnostic.path,
-			kind: "server",
-		}));
+			kind: "mcp",
+		});
+	}
+	for (const server of loaded.servers)
+		resources.push({ kind: "mcp", name: server.id, path: "mcp.json", valid: true, diagnostics: [] });
 }
 
 type DeclaredPackResources = NonNullable<PluginManifest["pancode"]["resources"]>;
@@ -686,7 +694,7 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 	const prerequisites: HubValidationPrerequisite[] = [];
 
 	validatePackExtension(resolved, packageKind, contentDiagnostics, resources);
-	contentDiagnostics.push(...validatePackServers(resolved, manifest));
+	validatePackServers(resolved, manifest, contentDiagnostics, resources);
 	const { loadedSkills, skillRootDir } = validatePackSkills(
 		resolved,
 		packageKind,
@@ -701,12 +709,11 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 	validateDeclaredComponents(resolved, declaredResources, declaredComponents, contentDiagnostics, resources);
 
 	const contentValid = !contentDiagnostics.some((d) => d.severity === "error");
-	const valid = true && contentValid;
 
 	return {
 		...candidate,
 		manifestValid: true,
-		valid,
+		valid: contentValid,
 		validation: {
 			contentValid,
 			resources,
