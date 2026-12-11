@@ -254,7 +254,7 @@ function deriveRoute(
 ): { route: WelcomeRouteState; routeReason: string | null } {
 	// A route needs both halves. A configured connection with no model and no default
 	// model cannot answer a prompt, so it is unset rather than ready: the previous
-	// header advertised `dynamo · no model · ready`, which was never true.
+	// header advertised `local · no model · ready`, which was never true.
 	if (connectionLabel === null || modelLabel === null) return { route: "unset", routeReason: null };
 	// A connection id that matches no listed connection is a real misconfiguration, not an
 	// unprobed one.

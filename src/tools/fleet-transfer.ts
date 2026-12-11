@@ -41,7 +41,7 @@ export function createFleetTransferTool(): ToolSpec {
 		description:
 			'Copy a file or directory between this machine and a registered fleet host, or straight from one host to another, with rsync over SSH. from and to are "<host>:<path>" with a registered host id ("local:<path>" or a bare path is this machine); "<host>:" as to keeps the source path, and a relative host path is relative to the SSH user\'s home. Host to host, rsync runs on the source host so the bytes never pass through this machine; when the source cannot reach the destination over SSH the copy is refused. A destination that is an existing directory or ends in / receives the source under its own name. Reports bytes, files and time after checking the destination.',
 		parameters: Type.Object({
-			from: Type.String({ description: 'Source as "<host>:<path>", e.g. "dragon:/data/run1"' }),
+			from: Type.String({ description: 'Source as "<host>:<path>", e.g. "gpu-01:/data/run1"' }),
 			to: Type.String({ description: 'Destination as "<host>:<path>", or "<host>:" for the same path' }),
 		}),
 		baseActionClass: "execute",

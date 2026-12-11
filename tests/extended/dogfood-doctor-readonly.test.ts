@@ -224,7 +224,7 @@ describe("contracts/DOG-001 doctor credential reads", () => {
 			detail: `${file}; removed BUILTIN\\Users from its ACL`,
 		});
 		strictEqual(
-			windowsCredentialsFinding(file, { dacl: owned }, { name: "akougk", sid: null }).level,
+			windowsCredentialsFinding(file, { dacl: owned }, { name: "alice", sid: null }).level,
 			"warn",
 			"without the account's SID the DACL cannot be checked",
 		);

@@ -46,7 +46,7 @@ const ANTHROPIC_CACHE_WRITE_WEIGHT = 1.25;
 const OPENAI_CACHE_READ_WEIGHT = 0.5;
 /**
  * A slot cache reuses a prefix only up to its last saved checkpoint, then prefills the rest again. Measured through
- * LiteLLM on llama-server (mini/qwen3.8-27b-iq4r-v4, 2026-11-06): an unchanged prefix reused 10,240 of 12,454 prompt
+ * LiteLLM on llama-server (qwen3.8-27b-iq4r-v4, 2026-11-06): an unchanged prefix reused 10,240 of 12,454 prompt
  * tokens and 49,152 of 53,054, so up to this many cached tokens are counted as prefilled again.
  */
 const SLOT_RESTORE_SLACK_TOKENS = 4096;

@@ -435,7 +435,7 @@ export type ConnectionSelectionRole = "chat" | "fleet" | "memory";
  * A role flag scopes `connections use` to the roles it names, and `--model` is only
  * the fallback for a selected role that has no model flag of its own. When no
  * selected role falls back to it, it would be dropped without a word, so the
- * call is refused instead. `connections use blade --model X --fleet-connection Y
+ * call is refused instead. `connections use gateway --model X --fleet-connection Y
  * --fleet-model Z` changed fleet alone and left chat where it was.
  */
 function unusedSharedModelReason(connectionId: string, options: UseConnectionOptions): string | null {

@@ -40,7 +40,7 @@ export type ConnectionLifecycle = "user-managed" | "pancode-managed";
  * Load-time settings PanCode sends to LM Studio's `POST /api/v1/models/load`. Each maps
  * one-to-one onto the load body key of the same name in snake case. `parallel` and
  * `speculativeDraftMaxTokens` are absent from LM Studio's published load reference, but
- * the server validates keys strictly and applies both (measured on dynamo, 2026-09-24).
+ * the server validates keys strictly and applies both (measured on LM Studio, 2026-09-24).
  */
 export interface LmStudioLoadSettings {
 	contextLength?: number;

@@ -3,8 +3,8 @@
 /**
  * Model routers that route every model to its own backend deployment. Behind one of
  * these the scheduler that owns a request's slot is that model's backend, not
- * the router URL: live, the main agent streaming qwopus (dynamo) through the
- * same `litellm` connection marked memory's ornith (mini) busy and dropped 12 of
+ * the router URL: live, the main agent streaming qwopus on one backend through the
+ * same `litellm` connection marked memory's ornith on another backend busy and dropped 12 of
  * its steps per run. A generic protocol endpoint (`openai-compat`) is often a
  * single local server that answers any model name, so it keeps one key.
  *

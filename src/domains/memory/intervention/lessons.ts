@@ -48,7 +48,7 @@ export function offerLessonsForTask(scope: InterventionScope, task: string, carr
  * Show an earlier session's approved lessons next to the action they are about.
  *
  * The prompt's memory section already lists approved lessons, and a live
- * Dynamo session still rediscovered the validator its approved lesson named,
+ * local-model session still rediscovered the validator its approved lesson named,
  * step for step: the decision about how to validate is made right after an
  * edit, far from the system prompt. So the first workspace change of a
  * session surfaces, once, the approved repository lessons whose recommended

@@ -643,7 +643,7 @@ function resolveThinkingCapability(
 /**
  * Runtimes whose OpenAI-compatible surface ignores `chat_template_kwargs`
  * and reads every thinking control from `reasoning_effort`. Measured against
- * dynamo (LM Studio) on 2026-08-11 with `nvidia-nemotron-3.5-lightning-30b-a3b`
+ * LM Studio on 2026-08-11 with `nvidia-nemotron-3.5-lightning-30b-a3b`
  * and again on 2026-09-02 across three mechanisms: `enable_thinking: false`
  * left 26 reasoning tokens on qwen3.8-27b (effort-levels), 52 on
  * gemma-4-26b-a4b-it (on-off) and 105 on nemotron-3.5-lightning (on-off),

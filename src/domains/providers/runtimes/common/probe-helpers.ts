@@ -465,7 +465,7 @@ function llamaCppRequestContextWindow(flags: LlamaCppServerFlags): LlamaCppReque
  * selection never finds a resident prefix and the next request restores its
  * prompt from RAM. At commit c841aee that restore runs on the server's single
  * task thread, and when the cells it lands on are not contiguous it copies one
- * row per cell per layer. On mini (Qwen3.8-27B hybrid, four slots, 12k-token
+ * row per cell per layer. On Qwen3.8-27B hybrid (four slots, 12k-token
  * prompts) it stalled every slot for 9 to 10 s while the prompt itself
  * reported a 4-token, 270 ms re-evaluation. Only the router's argv shows these
  * flags; a fixed-model server's `/props` reports neither, and an environment

@@ -175,11 +175,11 @@ routeSets:
     agents.deep: copilot/claude-opus-5.5
     vision: copilot/claude-sonnet-5.5
   local:
-    main: litellm/mini/qwen4-35b-a3b
-    side: litellm/zbook-lemonade/Gemma-4-26B-A4B-it-MTP-GGUF
-    judge: litellm/dynamo/thinkingcap-qwen3.8-27b
-    agents.fast: litellm/mini/qwen4-35b-a3b
-    agents.deep: litellm/dynamo/thinkingcap-qwen3.8-27b
+    main: litellm/gpu-01/qwen4-35b-a3b
+    side: litellm/gpu-02/gemma-4-26b-a4b-it
+    judge: litellm/gpu-02/qwen3.8-27b
+    agents.fast: litellm/gpu-01/qwen4-35b-a3b
+    agents.deep: litellm/gpu-02/qwen3.8-27b
 ```
 
 ### Roles, groups and lookup order

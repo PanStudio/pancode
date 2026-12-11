@@ -7,7 +7,7 @@
  * it, because a gateway answers two questions the generic protocol cannot.
  *
  * First, capability discovery. A gateway may publish aliases or truthful
- * physical names such as `dynamo/qwen3.8-27b`. LiteLLM's `/v1/models` is the
+ * physical names such as `node-b/qwen3.8-27b`. LiteLLM's `/v1/models` is the
  * plain OpenAI listing, so every row flattens to a bare id and the context
  * window, tool support, and modality of the model behind it are all erased.
  * Reached over
@@ -21,7 +21,7 @@
  * the schema dialect on runtime id and not on api family, since a generic
  * OpenAI-compatible gateway answers HTTP 200 to a `response_format` spelling it
  * does not implement and returns unconstrained JSON. LiteLLM earns its entry in
- * that table by measurement rather than by assumption: against the homelab
+ * that table by measurement rather than by assumption: against a local LiteLLM
  * gateway on 2026-08-30, `{"type":"json_schema", json_schema:{...}}` was
  * grammar-enforced end to end on both a llama.cpp upstream and an LM Studio
  * upstream, `{"type":"json_object", schema:{...}}` was enforced on llama.cpp

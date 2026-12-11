@@ -94,9 +94,9 @@ export function releaseSpaces(row: string): string {
 
 /**
  * Cells an abbreviated wire id may use. Gateway routes carry their quant as a
- * suffix (`mini/nemotron3-30b-moe-omni-udq4km`, 34 cells), and at 24 cells
- * `mini/qwopus3.6-27b-dense-q4km` and `mini/qwopus3.8-27b-dense-q4km` read as the
- * same model. 34 keeps every mini route whole and no two blade routes alike.
+ * suffix (`node/nemotron3-30b-moe-omni-udq4km`, 34 cells), and at 24 cells
+ * `node/qwopus3.6-27b-dense-q4km` and `node/qwopus3.8-27b-dense-q4km` read as the
+ * same model. 34 keeps every prefixed route whole and no two gateway routes alike.
  */
 export const MODEL_ID_LABEL_WIDTH = 34;
 

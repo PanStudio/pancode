@@ -507,7 +507,7 @@ interface CarriedInvariant {
 
 /**
  * Sections of the replaced handbook, cut to the blocks that name a check the
- * repository still defines and whose citations still ground. A rewrite on mini
+ * repository still defines and whose citations still ground. A local-model rewrite
  * dropped Docs and prose, the section documentation workers receive, while its
  * documentation-links, product-namespace and prompts checks all still existed.
  * A block is grounded like model text, so its sentences that name CI are cut.

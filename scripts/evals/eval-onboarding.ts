@@ -13,7 +13,7 @@
  * Live model only; never part of CI. Example:
  *   TMPDIR=<scratch> LITELLM_API_KEY=... pnpm run eval:onboarding -- \
  *     --home-template <dir with config/settings.yaml> --connection litellm \
- *     --model mini/qwen3.8-27b-iq4r-v4 --out <dir> --repeat 3
+ *     --model node-a/qwen3.8-27b-iq4r-v4 --out <dir> --repeat 3
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";

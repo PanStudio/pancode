@@ -114,7 +114,7 @@ const llamacppRuntime: RuntimeDescriptor = {
 		// --models-max 1 that evicts whatever is resident: every probe of a
 		// fleet connection's default model unloaded the chat model, so the next turn
 		// prefilled from zero (11,601 tokens, cache_n 0, on the round-3 resume
-		// run on mini). The router's model list already carries the worker's
+		// run on llama-server). The router's model list already carries the worker's
 		// flags (--parallel, --ctx-size) for an unloaded model, so the worker is
 		// asked only when it is resident.
 		const resident = status.loadState === undefined || status.loadState === "loaded";

@@ -8,7 +8,7 @@
  * corroborates less than agreement across families does.
  *
  * Read from the model id alone: gateway prefixes (`openrouter/`, a LiteLLM
- * alias group such as `mini/`) are looked through, and an id that names no
+ * alias group such as `node-a/`) are looked through, and an id that names no
  * known family is `unknown`, never guessed. An alias a gateway invents
  * (`smart`, `fast`) is therefore unknown, and unknown never counts as
  * independent.

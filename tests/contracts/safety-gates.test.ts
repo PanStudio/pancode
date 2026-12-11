@@ -1519,7 +1519,7 @@ describe("safety gate boundary", () => {
 		writeInspectionFixture();
 		const policy = engine();
 		for (const command of [
-			"cat ~akougkas/.ssh/id_rsa",
+			"cat ~alice/.ssh/id_rsa",
 			"cat {~,x}/.aws/credentials",
 			"cat $'\\x2fetc/passwd'",
 			"cat .e*",

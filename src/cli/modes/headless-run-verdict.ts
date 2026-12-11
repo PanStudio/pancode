@@ -87,7 +87,7 @@ export function currentPlacementChangedPaths(result: unknown): string[] {
 	});
 }
 
-/** Distinct paths the run's successful calls wrote, an edit or a shell redirect alike (rcsmoke mini N2), less its report. */
+/** Distinct paths the run's successful calls wrote, an edit or a shell redirect alike (rcsmoke N2), less its report. */
 export function writtenPaths(stats: HeadlessMainAgentRunStats): number {
 	return [...stats.runEffects.snapshot().mutatedPaths].filter((target) => !stats.reportPaths.has(target)).length;
 }
