@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "b84adc2df7d16dc695a7f523fb013f2ade964d135d20f95e1cb83dd2f3efdce6",
+		"sha256": "30718b7a8f5b7fe3cc74ca3134c1bff2e032efee12b1068c19ad5d5f61b538e9",
 		"rows": 54,
 		"revoked": 0
 	},
@@ -33,7 +33,7 @@
 			"source": {
 				"path": "hub/packs/extensions/campaign"
 			},
-			"sha256": "fa567eb7c92a2e21849414a105a0a7e12743832ad17e45f5594cc3a81475bfa1",
+			"sha256": "373af931b6decd55e809a7535f814b9954ff55d72b3d2de6a6d02b0c6668c7fb",
 			"install": "pancode hub install extension:campaign"
 		},
 		{
@@ -558,7 +558,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-dev"
 			},
-			"sha256": "590148d1cdcdf32fe00fc8ec5c7570b27a9d1bb0cc7687c726ce4d708f894780",
+			"sha256": "854f2e3a0a237d044fb3e69a086d59b0c4e85d4e5ae6a9c35636288721f2781d",
 			"install": "pancode hub install skill:pancode-dev"
 		},
 		{
@@ -573,7 +573,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-test"
 			},
-			"sha256": "92592b68caf648f1d6c3c8c2b95cb61627c6f993c88a45dcf0a5a4a0a74a4862",
+			"sha256": "47d1f1f6e9d899fa510eb0f312d034ae829128ff835b2bfd03d604dce602fc03",
 			"install": "pancode hub install skill:pancode-test"
 		},
 		{
