@@ -81,34 +81,42 @@ in the rail header:
   existing tab instead of duplicating it
   ([thread-tabs.ts](../../src/lib/panterm/thread-tabs.ts)). When the window
   control channel is unavailable, window-only tab actions (**Open in new tab**
-  in **HOME**, **New thread here** in **FOLDERS**, and **Focus tab**, **Open
-  tab** and **Close** on `agents` rows) are hidden rather than shown disabled,
-  and activating a row opens in place or prints the shell command to run there.
+  in **HOME**, **New thread** in **FOLDERS**, and **Focus tab**, **Open tab**
+  and **Close** on `agents` rows) are hidden rather than shown disabled, and
+  activating a row opens in place, messages a live session or inspects a worker
+  run, or prints the shell command to run there.
 - **THREADS** lists open goal threads ordered **Needs you**, **Active** and
   **Parked**, with **Settled** and **Archived** folded below, filtered to the
   current folder unless you switch to all folders. Each goal owns every session
   that advances it across forks, restarts and folder changes, and opens or
   focuses its own tab. The thread header (`Ctrl+G` then `e`) shows the goal,
-  config chip, an **Open on the web** control when a browser can open (starting
-  the local web server if needed and opening the current session), attached
-  folders and sessions (refreshing live when a session is renamed). Per-thread
-  routes and autonomy layer above `.pancode/settings.local.yaml`, and attached
-  folders join the sandbox writable roots for that thread's sessions and local
-  workers. A folderless goal starts in an owner-only scratch directory.
+  config chip, an **Open on the web** control (shown only where a browser can
+  open), attached folders and sessions (refreshing live when a session is
+  renamed). **Open on the web** and `/web` open this session in the local web
+  view, reusing a running web service or starting a private one that ends with
+  this PanCode; where no browser can open, `/web` prints the plain address and
+  `pancode gui --no-open --path /sessions/<id>` for a fresh signed-in link
+  ([thread-header.ts](../../src/interactive/thread-header.ts),
+  [web-open.ts](../../src/interactive/web-open.ts)). Per-thread routes and
+  autonomy layer above `.pancode/settings.local.yaml`, and attached folders
+  join the sandbox writable roots for that thread's sessions and local workers.
+  A folderless goal starts in an owner-only scratch directory.
 - **FOLDERS** browses your home folder and any extra roots in
   `interface.linkedFolders` (also offered in the Windows Start Menu Jump List),
   showing git branches on repository roots and keeping dot-folders behind `.`.
-  Its menu starts a thread in a folder, attaches a folder to the current thread,
-  creates a project, links or unlinks a root, and moves an unused project to
-  Trash after confirmation.
+  Its menu starts a thread in a folder (**New thread**, shown when tab control
+  is active), attaches a folder to the current thread, creates a project, links
+  or unlinks a root, and moves an unused project to Trash after confirmation.
 
 All three views support full mouse interaction (click, hover and scroll wheel)
 and keyboard navigation when focused: `↑`/`↓`, `j`/`k` and `PgUp`/`PgDn` move
 through rows, `Enter` activates the selected row, digits `1` to `9` quick-open
 entries in **HOME**, and `Esc` closes an open popup or returns focus to the
 composer. Right-clicking a row (or pressing `m`, Menu, `Shift+F10` or `→` while
-focused) opens its context menu; in **HOME**, row menus offer **Open in new
-tab** (when tab control is active), **Open here** and **Copy path**.
+focused) opens its context menu; in **HOME**, project and session row menus
+offer **Open in new tab** (when tab control is active), **Open here** and
+**Copy path** (**Start here** offers **Open in new tab** when active and
+**Copy path**).
 
 ### First-run tour
 
@@ -146,9 +154,12 @@ split panes (splits open through the `terminal` tool on every OS, and with
   machine ([sidebar-agents.ts](../../src/interactive/sidebar-agents.ts),
   [sidebar-agent-tabs.ts](../../src/interactive/sidebar-agent-tabs.ts)). Live
   heartbeat states show as `!` (waiting on operator), `○ idle`, `◐` (working)
-  or ended. Right-clicking a row (or pressing `Enter` when focused) opens
-  actions to message the agent, focus or open its tab, or close an
-  owned session.
+  or ended. Right-clicking a row (or pressing `m`, Menu, `Shift+F10` or `→`
+  while focused) opens actions to message the agent, inspect a worker run, and
+  (when tab control is active) focus or open its tab or close an owned session;
+  pressing `Enter` runs the row's primary action (focusing or opening its tab
+  when tab control is active, or messaging a live session or inspecting a
+  worker run otherwise).
 - **Automatic worker lane tabs.** When Panos dispatches non-shadow workers from
   an attended PanCode window session with an active control channel, PanCode
   opens read-only `pancode fleet view <runId> --follow --all` lane tabs (up to 4
