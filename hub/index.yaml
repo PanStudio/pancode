@@ -1315,9 +1315,9 @@ entries:
       - commit and open the PR
       - push and open a pull request
       - get this up for review
-    version: 0.6.0
+    version: 0.6.1
     sourceUrl: packs/skills/git/ship
-    sha256: 282a0dc3f5fbafa4f36174723e15f9a8b12aa7e9b6c997395588821fcd4844ff
+    sha256: 26ba4754477c4305bf75f1bca56f2d7c98bdeb47494209f9067d42a3366573a0
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

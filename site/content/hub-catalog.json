@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "a223ebcafcc868be3726f3ba1f5a3a50bf18b9e412019c0d18849c2b082e4ac0",
+		"sha256": "cdb7694958dd43ca7ea6c37179598cc3ec6e75617a8106eef2dacf0e0fde08c0",
 		"rows": 55,
 		"revoked": 0
 	},
@@ -700,7 +700,7 @@
 			"kind": "skill",
 			"name": "ship",
 			"publisher": "pancode",
-			"version": "0.6.0",
+			"version": "0.6.1",
 			"description": "Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue.",
 			"category": "git",
 			"tier": "core",
@@ -708,7 +708,7 @@
 			"source": {
 				"path": "hub/packs/skills/git/ship"
 			},
-			"sha256": "282a0dc3f5fbafa4f36174723e15f9a8b12aa7e9b6c997395588821fcd4844ff",
+			"sha256": "26ba4754477c4305bf75f1bca56f2d7c98bdeb47494209f9067d42a3366573a0",
 			"install": "pancode hub install skill:ship"
 		},
 		{
