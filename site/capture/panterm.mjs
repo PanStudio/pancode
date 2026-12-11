@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs PanCode inside the real Linux PanTerm window under Xvfb, drives input
-// through PanTerm's control channel v2 (control.sock), mirrors terminal text
+// through PanTerm's control channel v2 (PANTERM_CONTROL), mirrors terminal text
 // through a detached tmux mirror for wait/transcript/privacy checks, and
 // captures real window screenshots with ImageMagick `import`.
 
@@ -301,9 +301,14 @@ function extractPancodeArgs(progArgs) {
 	return progArgs.slice(1);
 }
 
-function startControlProxy(realSock, proxySock, tabLauncher) {
+function startControlProxy(getRealSock, proxySock, tabLauncher) {
 	if (existsSync(proxySock)) unlinkSync(proxySock);
 	const server = createServer((client) => {
+		const realSock = getRealSock();
+		if (!realSock) {
+			client.end();
+			return;
+		}
 		const upstream = createConnection({ path: realSock });
 		let buf = Buffer.alloc(0);
 		client.on("data", (chunk) => {
@@ -349,7 +354,8 @@ export class PantermSession {
 		this.tabLauncher = tabLauncher ?? sandboxScript;
 		this.outDir = outDir;
 		this.cfgDir = join(dirname(dir), "_pt");
-		this.sockPath = join(this.cfgDir, "control.sock");
+		this.sockPath = null;
+		this.controlSockFile = join(this.dir, "control-sock.txt");
 		this.proxySockPath = join(this.cfgDir, "p.sock");
 		this.controlProxy = null;
 		this.tapLog = join(dir, "panterm.raw");
@@ -377,6 +383,7 @@ export class PantermSession {
 			`version = 1\nmaximized = false\nwidth = ${this.window.width}\nheight = ${this.window.height}\n`,
 		);
 		writeFileSync(this.tapLog, "");
+		rmSync(this.controlSockFile, { force: true });
 
 		// Shell launcher script that PanTerm runs for the initial pane (and any default tab/split).
 		const tapScript = join(here, "pty-tap.py");
@@ -385,6 +392,7 @@ export class PantermSession {
 			shellLauncher,
 			[
 				"#!/bin/sh",
+				`if [ -n "$PANTERM_CONTROL" ]; then printf '%s\\n' "$PANTERM_CONTROL" > '${this.controlSockFile}.tmp' && mv '${this.controlSockFile}.tmp' '${this.controlSockFile}'; fi`,
 				`export PANCODE_TAP_LOG='${this.tapLog}'`,
 				`export PANCODE_TAP_SIZE='${this.tapSize}'`,
 				`exec python3 '${tapScript}' '${this.sandboxScript}'`,
@@ -457,6 +465,9 @@ export class PantermSession {
 
 		const env = { ...process.env };
 		delete env.WAYLAND_DISPLAY;
+		delete env.PANTERM_CONTROL;
+		delete env.PANTERM_TAB;
+		delete env.PANTERM_PANE;
 		env.DISPLAY = this.display;
 		env.XDG_SESSION_TYPE = "x11";
 		env.WINIT_UNIX_BACKEND = "x11";
@@ -466,8 +477,15 @@ export class PantermSession {
 		}
 		this.xEnv = env;
 
-		// Start control.sock proxy before PanTerm spawns so PanCode sees sandbox-control.sock immediately on boot.
-		this.controlProxy = await startControlProxy(this.sockPath, this.proxySockPath, this.tabLauncher);
+		// Start the control proxy before PanTerm spawns so PanCode sees p.sock immediately on boot.
+		const readControlSock = () => {
+			if (!this.sockPath && existsSync(this.controlSockFile)) {
+				const advertised = readFileSync(this.controlSockFile, "utf8").trim();
+				if (advertised) this.sockPath = advertised;
+			}
+			return this.sockPath;
+		};
+		this.controlProxy = await startControlProxy(readControlSock, this.proxySockPath, this.tabLauncher);
 
 		this.pt = spawn(this.pantermBin, ["--config-dir", this.cfgDir], {
 			env,
@@ -478,15 +496,16 @@ export class PantermSession {
 			this.ptStderr += d.toString("utf8");
 		});
 
-		// Wait for control.sock + X11 window + winsize.txt
+		// Wait for advertised PANTERM_CONTROL + X11 window + winsize.txt
 		const deadline = Date.now() + 20_000;
 		while (Date.now() < deadline) {
 			if (this.pt.exitCode !== null) {
 				throw new Error(`${this.id}: PanTerm exited early (${this.pt.exitCode}): ${this.ptStderr}`);
 			}
-			if (existsSync(this.sockPath) && existsSync(this.tapSize)) {
+			const sockPath = readControlSock();
+			if (sockPath && existsSync(sockPath) && existsSync(this.tapSize)) {
 				try {
-					const reply = await pantermControl(this.sockPath, ["list"]);
+					const reply = await pantermControl(sockPath, ["list"]);
 					const surfaces = parseSurfaces(reply);
 					const pane = surfaces.find((s) => s.kind === "pane");
 					if (pane) this.paneId = pane.id;
@@ -717,6 +736,7 @@ export class PantermSession {
 			await sleep(300);
 			if (this.pt.exitCode === null) this.pt.kill("SIGKILL");
 		}
+		if (this.sockPath) rmSync(this.sockPath, { force: true });
 		if (this.xvfb && this.xvfb.exitCode === null) {
 			this.xvfb.kill("SIGTERM");
 			await sleep(200);
