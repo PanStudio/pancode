@@ -919,7 +919,8 @@
 		display: block;
 		margin-block-start: var(--space-1);
 	}
-	.index-rows a {
+	.index-rows a,
+	.index-coming-title {
 		font-weight: 600;
 		color: var(--ink);
 		text-decoration: none;
