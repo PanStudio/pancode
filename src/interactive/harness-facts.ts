@@ -342,6 +342,9 @@ export interface HarnessFactsSource {
 	contextOccupancy(): ContextOccupancyFacts;
 	loops(): ReadonlyArray<JobRecord>;
 	taskBoard(): TaskBoardSnapshot | null;
+	liveDispatchRows(): ReadonlyArray<DispatchBoardRow>;
+	settledWorkerRows(): ReadonlyArray<DispatchBoardRow>;
+	lastCleanTurnSettledAt(): number | null;
 	/** Lightweight O(1) stamp of the current connection's availability/health for idle chrome memoization. */
 	connectionHealthKey(): string;
 	route(): HarnessRouteFacts;
@@ -809,16 +812,24 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		return lastCleanTurnSettledAt;
 	};
 
+	const liveDispatchRows = (): ReadonlyArray<DispatchBoardRow> =>
+		producers.getLiveDispatchRows?.() ?? producers.getDispatchRows?.() ?? [];
+	const settledWorkerRows = (): ReadonlyArray<DispatchBoardRow> => producers.getSettledWorkerRows?.() ?? [];
+
 	const work = (): HarnessWorkFacts => {
-		const dispatchRows = producers.getDispatchRows?.() ?? [];
+		const liveRows = liveDispatchRows();
+		const dispatchRows =
+			producers.getDispatchRows !== undefined && producers.getLiveDispatchRows !== undefined
+				? producers.getDispatchRows()
+				: liveRows;
 		return {
 			dispatchRows,
-			liveRows: producers.getLiveDispatchRows?.() ?? dispatchRows,
-			settledWorkerRows: producers.getSettledWorkerRows?.() ?? [],
+			liveRows,
+			settledWorkerRows: settledWorkerRows(),
 			lastCleanTurnSettledAt: syncCleanTurnSettledAt(),
 			loops: producers.getLoops?.() ?? [],
 			taskBoard: producers.getTaskBoard?.() ?? null,
-			localCapacity: dispatchRows.length > 0 ? (producers.getLocalCapacity?.() ?? null) : null,
+			localCapacity: liveRows.length > 0 ? (producers.getLocalCapacity?.() ?? null) : null,
 			operatorInboxWaiting: producers.getOperatorInboxWaiting?.() ?? 0,
 		};
 	};
@@ -921,6 +932,9 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		contextOccupancy,
 		loops,
 		taskBoard,
+		liveDispatchRows,
+		settledWorkerRows,
+		lastCleanTurnSettledAt: syncCleanTurnSettledAt,
 		connectionHealthKey,
 		route,
 		thinking,

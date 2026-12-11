@@ -53,7 +53,8 @@ const TELEMETRY_WIDE_COLS = 112;
 
 export interface FleetBandDeps {
 	/** Shared harness facts source; when supplied, work rows and loops read from it. */
-	facts?: Pick<HarnessFactsSource, "work" | "currentRevision">;
+	facts?: Pick<HarnessFactsSource, "work" | "currentRevision"> &
+		Partial<Pick<HarnessFactsSource, "liveDispatchRows" | "settledWorkerRows" | "lastCleanTurnSettledAt">>;
 	getRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getLoops?: () => ReadonlyArray<JobRecord>;
 	/** True while the Alt+U deck drawer is open. Kept for callers; loops no longer ride the band. */
@@ -116,12 +117,44 @@ function workItemIdentity(row: DispatchBoardRow): string | null {
 	return row.assignmentScope === "single" ? `single:${row.assignmentId}` : null;
 }
 
-function isProvenRetry(failed: DispatchBoardRow, candidate: DispatchBoardRow): boolean {
-	const failedWork = workItemIdentity(failed);
-	if (failedWork === null || failedWork !== workItemIdentity(candidate)) return false;
-	return (
-		typeof failed.attempt === "number" && typeof candidate.attempt === "number" && candidate.attempt > failed.attempt
-	);
+/**
+ * Highest and second-highest attempt per work-item identity (with distinct `runId`) so checking
+ * whether another run has a strictly higher attempt is O(1) instead of O(N) per failure.
+ */
+interface RetryPeak {
+	maxAttempt: number;
+	maxRunId: string;
+	secondAttempt: number;
+}
+
+function indexRetryAttempts(rows: ReadonlyArray<DispatchBoardRow>): Map<string, RetryPeak> {
+	const index = new Map<string, RetryPeak>();
+	for (const row of rows) {
+		if (typeof row.attempt !== "number") continue;
+		const work = workItemIdentity(row);
+		if (work === null) continue;
+		const peak = index.get(work);
+		if (peak === undefined) {
+			index.set(work, { maxAttempt: row.attempt, maxRunId: row.runId, secondAttempt: Number.NEGATIVE_INFINITY });
+		} else if (row.runId === peak.maxRunId) {
+			if (row.attempt > peak.maxAttempt) peak.maxAttempt = row.attempt;
+		} else if (row.attempt > peak.maxAttempt) {
+			peak.secondAttempt = peak.maxAttempt;
+			peak.maxAttempt = row.attempt;
+			peak.maxRunId = row.runId;
+		} else if (row.attempt > peak.secondAttempt) {
+			peak.secondAttempt = row.attempt;
+		}
+	}
+	return index;
+}
+
+function hasProvenRetry(index: ReadonlyMap<string, RetryPeak>, work: string | null, failed: DispatchBoardRow): boolean {
+	if (work === null || typeof failed.attempt !== "number") return false;
+	const peak = index.get(work);
+	if (peak === undefined) return false;
+	const bestOther = peak.maxRunId !== failed.runId ? peak.maxAttempt : peak.secondAttempt;
+	return bestOther > failed.attempt;
 }
 
 export interface SettledFailureClassification {
@@ -153,8 +186,10 @@ export function classifySettledFailures(
 		return { unresolved: [], succeededRetryCount: 0, retryingCount: 0, earlierFailureCount: 0 };
 	}
 
-	const succeeded = settledRows.filter((row) => row.status === "completed" && !settledFailure(row));
-	const active = liveRows.filter((row) => !isTerminal(row));
+	const succeededIndex = indexRetryAttempts(
+		settledRows.filter((row) => row.status === "completed" && !settledFailure(row)),
+	);
+	const activeIndex = indexRetryAttempts(liveRows.filter((row) => !isTerminal(row)));
 	const unresolved: DispatchBoardRow[] = [];
 	let succeededRetryCount = 0;
 	let retryingCount = 0;
@@ -162,9 +197,10 @@ export function classifySettledFailures(
 
 	for (const row of failed) {
 		const failedAt = row.settledAtMs ?? 0;
-		if (succeeded.some((other) => other.runId !== row.runId && isProvenRetry(row, other))) {
+		const work = workItemIdentity(row);
+		if (hasProvenRetry(succeededIndex, work, row)) {
 			succeededRetryCount += 1;
-		} else if (active.some((other) => other.runId !== row.runId && isProvenRetry(row, other))) {
+		} else if (hasProvenRetry(activeIndex, work, row)) {
 			retryingCount += 1;
 		} else if (lastCleanTurnSettledAt !== null && failedAt > 0 && lastCleanTurnSettledAt > failedAt) {
 			earlierFailureCount += 1;
@@ -467,6 +503,47 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 	const acknowledged = new Set<string>();
 	let memo: FleetBandMemo | null = null;
 	let feed: { key: string | null; runs: DispatchBoardRow[]; foldedUnread: number } | null = null;
+	let settledMemo: { revision: number; rows: ReadonlyArray<DispatchBoardRow> } | null = null;
+	let unreadMemo: { revision: number; count: number } | null = null;
+
+	const readSettledRows = (): ReadonlyArray<DispatchBoardRow> => {
+		const revision = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
+		if (revision !== undefined && settledMemo?.revision === revision) return settledMemo.rows;
+		const rows =
+			deps.facts?.settledWorkerRows !== undefined
+				? deps.facts.settledWorkerRows()
+				: (deps.facts?.work().settledWorkerRows ?? deps.getRows?.() ?? []);
+		if (revision !== undefined) settledMemo = { revision, rows };
+		return rows;
+	};
+
+	const readFeedInputs = (): {
+		live: ReadonlyArray<DispatchBoardRow>;
+		settled: ReadonlyArray<DispatchBoardRow>;
+		lastCleanTurnSettledAt: number | null;
+	} => {
+		const facts = deps.facts;
+		if (
+			facts !== undefined &&
+			facts.liveDispatchRows !== undefined &&
+			facts.settledWorkerRows !== undefined &&
+			facts.lastCleanTurnSettledAt !== undefined
+		) {
+			const live = deps.getRows?.() ?? facts.liveDispatchRows();
+			return {
+				live,
+				settled: readSettledRows(),
+				lastCleanTurnSettledAt: facts.lastCleanTurnSettledAt(),
+			};
+		}
+		const work = facts?.work();
+		const live = deps.getRows?.() ?? work?.liveRows ?? [];
+		return {
+			live,
+			settled: work?.settledWorkerRows ?? live,
+			lastCleanTurnSettledAt: work?.lastCleanTurnSettledAt ?? null,
+		};
+	};
 
 	// One feed per facts revision and second serves isVisible and render in a frame; the second is in the key because a
 	// live plan row's elapsed time is read from the clock, which no revision follows, nor does a `getRows` band's input.
@@ -474,14 +551,10 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		const revision = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
 		const key = revision === undefined ? null : `${revision}|${Math.floor((deps.now?.() ?? Date.now()) / 1000)}`;
 		if (key !== null && feed?.key === key) return feed;
-		const work = deps.facts?.work();
-		const live = (deps.getRows?.() ?? work?.liveRows ?? []).filter(isOwnBandRow);
-		const settled = (work?.settledWorkerRows ?? live).filter((row) => isOwnBandRow(row) && !acknowledged.has(row.runId));
-		const { unresolved, earlierFailureCount } = classifySettledFailures(
-			live,
-			settled,
-			work?.lastCleanTurnSettledAt ?? null,
-		);
+		const inputs = readFeedInputs();
+		const live = inputs.live.filter(isOwnBandRow);
+		const settled = inputs.settled.filter((row) => isOwnBandRow(row) && !acknowledged.has(row.runId));
+		const { unresolved, earlierFailureCount } = classifySettledFailures(live, settled, inputs.lastCleanTurnSettledAt);
 		// The live council feed includes settled siblings. Their failures follow the same review and quieting rules.
 		const listed = live.filter((row) => !settledFailure(row));
 		const listedIds = new Set(listed.map((row) => row.runId));
@@ -504,14 +577,22 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 	return {
 		isVisible,
 		unreadFailureCount() {
-			const rows = deps.facts?.work().settledWorkerRows ?? deps.getRows?.() ?? [];
-			return rows.filter((row) => isOwnBandRow(row) && settledFailure(row) && !acknowledged.has(row.runId)).length;
+			const revision = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
+			if (revision !== undefined && unreadMemo?.revision === revision) return unreadMemo.count;
+			const rows = readSettledRows();
+			let count = 0;
+			for (const row of rows) {
+				if (isOwnBandRow(row) && settledFailure(row) && !acknowledged.has(row.runId)) count += 1;
+			}
+			if (revision !== undefined) unreadMemo = { revision, count };
+			return count;
 		},
 		acknowledgeFailure(row) {
 			if (isOwnBandRow(row) && settledFailure(row)) {
 				acknowledged.add(row.runId);
 				memo = null;
 				feed = null;
+				unreadMemo = null;
 			}
 		},
 		render(width) {

@@ -148,7 +148,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 			? { getContextState: () => deps.getContextState?.(getCwd()) ?? { pancodeMd: "none", memoryCount: 0 } }
 			: {}),
 		getContextActivity: () => contextActivityStore.current(),
-		getDispatchRows: () => dispatchBoardStore.rows(),
 		getLiveDispatchRows: () => dispatchBoardStore.liveRows?.() ?? dispatchBoardStore.activeRows(),
 		// A failure an earlier PanCode recorded is history for /fleet, never a live alarm in the band (fleet finding 14).
 		getSettledWorkerRows: () => dispatchBoardStore.sessionWorkerRows?.() ?? [],

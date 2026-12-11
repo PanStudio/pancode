@@ -110,7 +110,7 @@ export interface FooterDashboardDeps {
 	getBackgroundCalls?: () => ReadonlyArray<BackgroundCall>;
 	/** Who answers the keyboard right now; the hint row follows it. Absent reads as the idle composer. */
 	getKeyContext?: () => ComposerKeyContext;
-	getKeyHintFacts?: () => KeyHintFacts;
+	getKeyHintFacts?: (snapshot?: HarnessFactsSnapshot) => KeyHintFacts;
 	/** Whether the Ctrl+G leader is armed and waiting for its next key. */
 	getLeaderArmed?: () => boolean;
 	/** Whether a Ctrl+C armed the double tap and its window is still open. */
@@ -512,7 +512,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			...(extensionFacts.length > 0 ? { extensionFacts } : {}),
 			...(workspace ? { workspaceLine: workspace } : {}),
 			...(keyContext ? { keyContext } : {}),
-			...(deps.getKeyHintFacts ? { keyHintFacts: deps.getKeyHintFacts() } : {}),
+			...(deps.getKeyHintFacts ? { keyHintFacts: deps.getKeyHintFacts(snapshot) } : {}),
 		});
 		const baseState = deps.isApprovalDocked?.() === true ? { ...projected, approvalDocked: true } : projected;
 		const moment = !deckOpen ? selectContextualMoment(baseState, width, profile.lessons, activeMoment?.id ?? null) : null;

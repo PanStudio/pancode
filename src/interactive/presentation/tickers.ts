@@ -93,11 +93,13 @@ export function createPresentationTickers(
 	const unsubscribeShimmerStatus =
 		typeof statusController.subscribe === "function" ? statusController.subscribe(() => syncShimmer()) : () => {};
 	syncShimmer();
+	const hasRunningWorker = (): boolean => dispatchBoardStore.activeRows().some((row) => row.status === "running");
 	// Below truecolor, activityMark is static; wake at 480 ms only when a low-color braille spinner is actually visible.
-	const hasLowColorSpinner = (): boolean =>
-		contextActivityStore.active() || dispatchBoardStore.rows().some((row) => row.status === "running");
-	const presentationInterval = (): number =>
-		continuousMotionAllowed() && !shouldShimmer() && hasLowColorSpinner() ? ACTIVITY_STEP_MS : 1_000;
+	const presentationInterval = (runningWorker?: boolean): number => {
+		if (!continuousMotionAllowed() || shouldShimmer()) return 1_000;
+		const lowColorSpinner = contextActivityStore.active() || (runningWorker ?? hasRunningWorker());
+		return lowColorSpinner ? ACTIVITY_STEP_MS : 1_000;
+	};
 	let tickerInterval = presentationInterval();
 	// A minute of silence on a model call earns a transcript row that outlives the rail's escalation (F8).
 	const silenceRow = createSilenceTranscriptRow({
@@ -113,7 +115,14 @@ export function createPresentationTickers(
 	const tickPresentation = (): void => {
 		if (scope.tickersStopped) return;
 		syncShimmer();
-		const nextInterval = presentationInterval();
+		let cachedRunningWorker: boolean | undefined;
+		const isWorkerRunning = (): boolean => {
+			cachedRunningWorker ??= hasRunningWorker();
+			return cachedRunningWorker;
+		};
+		const nextInterval = presentationInterval(
+			!continuousMotionAllowed() || shouldShimmer() || contextActivityStore.active() ? false : isWorkerRunning(),
+		);
 		if (nextInterval !== tickerInterval) {
 			clearScheduledInterval(footerTicker);
 			tickerInterval = nextInterval;
@@ -129,7 +138,7 @@ export function createPresentationTickers(
 				!["idle", "ended"].includes(statusController.current().phase) ||
 				scope.localBashStartedAt !== null ||
 				backgroundCalls.active().length > 0 ||
-				dispatchBoardStore.rows().some((row) => row.status === "running");
+				isWorkerRunning();
 			const nextLoopTickKey = loopRailTickerKey(scope.loopSnapshot, deps.now?.() ?? Date.now());
 			const loopChanged = nextLoopTickKey !== lastLoopTickKey;
 			lastLoopTickKey = nextLoopTickKey;
