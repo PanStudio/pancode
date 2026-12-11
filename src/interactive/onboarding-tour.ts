@@ -12,7 +12,6 @@ import {
 	type OverlayHandle,
 	type OverlayOptions,
 	type TUI,
-	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
@@ -56,9 +55,9 @@ const STEPS: readonly StepRow[] = [
 		"The footer shows your active model and connection. Use /routes for roles, /model to switch, /config for settings.",
 	],
 	[
-		"Approvals and autonomy",
+		"Approvals",
 		"bottom-center",
-		"Approval cards open above the composer. Press Enter to allow, Esc to deny, type to steer, or use /autonomy.",
+		"Press Enter to allow or Esc to deny. Type to steer. Set autonomy in /settings safety.",
 	],
 	[
 		"Where to go next",
@@ -67,9 +66,9 @@ const STEPS: readonly StepRow[] = [
 	],
 ];
 
-function chip(label: string, state: "disabled" | "active" | "primary" | "default" = "default"): string {
+function chip(label: string, state: "disabled" | "active" | "primary" | "default", compact = false): string {
 	const theme = pancodeTheme();
-	const text = `[ ${label} ]`;
+	const text = compact ? `[${label}]` : `[ ${label} ]`;
 	if (state === "disabled") return theme.fg("annotation", text);
 	if (state === "active") return railBand(theme.style("selectedOption", text, { bold: true }), visibleWidth(text));
 	return state === "primary" ? theme.style("accent", text, { bold: true }) : theme.fg("body", text);
@@ -108,7 +107,9 @@ export function launchOnboardingTour(
 			Math.max(24, tui.terminal.columns),
 			tui.mode === "fullscreen" ? 1 : 0,
 		];
-		const bottom = Math.min(Math.max(5, rows - dockCanvasRows(tui) - 3), Math.max(0, rows - top - 7));
+		// On short terminals let the tour cover the composer before the frame drops its controls.
+		const tourRows = cols < 32 ? 14 : cols < 44 ? 10 : 8;
+		const bottom = Math.min(Math.max(5, rows - dockCanvasRows(tui) - 3), Math.max(0, rows - top - tourRows));
 		const rail = options.getRailWidth?.() ?? 0;
 		const left = Math.min(rail > 0 ? rail + 1 : 2, Math.max(1, cols - 32));
 		return { top, bottom, left, maxHeight: Math.max(6, rows - top - bottom) };
@@ -137,19 +138,27 @@ export function launchOnboardingTour(
 			const nextHits: typeof hits = [];
 			const isLast = index === steps.length - 1;
 			if (isLast) {
-				const btn = chip(
-					truncateToWidth(`Enter  ${STARTER_PROMPT}`, Math.max(10, width - 4), GLYPH.ellipsis, false),
-					hovered === "prompt" ? "active" : "primary",
-				);
+				const prompt = `Enter  ${STARTER_PROMPT}`;
+				const split = visibleWidth(prompt) + 4 > width;
+				if (split) lines.push(...wrapTextWithAnsi(pancodeTheme().fg("accent", STARTER_PROMPT), width));
+				const btn = chip(split ? "Enter  Send" : prompt, hovered === "prompt" ? "active" : "primary", split);
 				nextHits.push(["prompt", lines.length + 1, 2, 2 + visibleWidth(btn)]);
 				lines.push(btn);
 			} else {
 				lines.push("");
 			}
 			const y = lines.length + 1;
-			const back = chip(`${GLYPH.left} Back`, index === 0 ? "disabled" : hovered === "back" ? "active" : "default");
-			const next = isLast ? "" : chip(`Next ${GLYPH.right}`, hovered === "next" ? "active" : "primary");
-			const skip = chip("Esc Skip", hovered === "skip" ? "active" : "default");
+			// Full chips take 35 cells with both gaps. Keep the keys and Skip together on a narrow row.
+			const compact = width < 35;
+			const back = chip(
+				compact ? GLYPH.left : `${GLYPH.left} Back`,
+				index === 0 ? "disabled" : hovered === "back" ? "active" : "default",
+				compact,
+			);
+			const next = isLast
+				? ""
+				: chip(width < 24 ? GLYPH.right : `Next ${GLYPH.right}`, hovered === "next" ? "active" : "primary", compact);
+			const skip = chip(width < 19 ? "Esc" : "Esc Skip", hovered === "skip" ? "active" : "default", compact);
 			const [backW, nextW, skipW] = [visibleWidth(back), isLast ? 0 : visibleWidth(next), visibleWidth(skip)];
 			if (index > 0) nextHits.push(["back", y, 2, 2 + backW]);
 			if (!isLast) nextHits.push(["next", y, 4 + backW, 4 + backW + nextW]);
