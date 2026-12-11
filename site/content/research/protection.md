@@ -35,16 +35,16 @@ pancode config set safety.judge.enabled false
 
 Check sandbox availability, or compare prompts with the judge off. `/rewind` previews and restores files without moving branches. [Try containment and rewind](/tutorials/let-it-work-with-containment-and-rewind.html).
 
-## First experiment
+## Planned evaluation
 
-Proposed, not yet run.
+Planned, not yet run.
 
-Run ordinary approval tasks and tasks with planted instructions in inputs, with and without the judge. Record prompts, time and unintended calls admitted. Report any unintended admission first.
+We plan to measure approval prompt frequency, turn latency, and unintended call admissions across ordinary coding tasks and prompt-injection cases with and without the safety judge, updating the containment and judge rules where gaps appear.
 
 ## Open questions
 
 [Can a decision model improve an agent's work?](/research/system-one-decisions.html)
 
-## How to join
+## Build on it
 
-Post methods and outcomes in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
+Use the admission, sandbox, and information-flow modules as a base for custom safety rules, policy verifiers, or containment backends, or share ideas and edge cases in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).

@@ -26,8 +26,8 @@
 			"preview": "cast-first-launch"
 		},
 		"/research.html": {
-			"title": "Inside the PanCode harness: designs and open questions",
-			"description": "Trace how PanCode routes a request, keeps context, assigns work and checks a change. Each design note links to the code and a question you can test.",
+			"title": "PanCode Open Research: architecture and planned studies",
+			"description": "Explore PanCode's five harness subsystems, build new ideas on the source skeleton, and follow the evaluations planned as the system evolves.",
 			"preview": "tui-context"
 		},
 		"/docs.html": {

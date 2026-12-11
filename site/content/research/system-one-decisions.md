@@ -47,21 +47,15 @@ Jev needs `TYPESAFE_API_KEY`; use your own declared engine for local control. `m
 Hosted engines receive file digests and heads, snippets of results, web and MCP text, and queued messages. Redaction is best effort. The deterministic rules and judge still decide; the screen can only tighten. A filter miss, especially with `carried.partial`, proves nothing about absence.
 :::
 
-## First experiment
+## Planned evaluation
 
-Proposed, not yet run.
+Planned, not yet run.
 
-Label twelve queries on a known repository, half about purpose and half about behavior. Keep the candidate set within 256 and each match list within 32. Prompt `consult` directly so adoption does not confound the filter:
+We plan to evaluate `consult` on labeled purpose and behavior file-filter queries (measuring recall, precision, and partial-carry behavior) and then pair fixed tasks and models with `routes.decide` on and off to measure end-to-end accepted output, rounds, and cost.
 
-```sh
-pancode run --route decide=jev "Call consult with a files filter over src/**. Criterion: <query>. Use limit 32. Report the matches and do nothing else."
-```
+## Build on it
 
-Score recall and precision separately; record digest versus head, `carried.partial`, language, build and sample size. Next, pair fixed tasks and models with System One (`routes.decide`) on and off, grade accepted outputs mechanically and repeat for uncertainty.
-
-## How to join
-
-Share methods, null results or replications through [GitHub Issues](https://github.com/PanStudio/pancode/issues) or see [Contributing](../../../CONTRIBUTING.md). Leave out private material.
+Bring your own `POST /v1/systemone` engine or collaborate on the planned evaluation through [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md). Leave out private material.
 
 ::: next
 - [System One guide](/docs/guide/system-one.html)
