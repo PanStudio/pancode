@@ -88,9 +88,31 @@ function resultText(result: unknown): string {
  * gateway, and a chain's settled steps follow its aggregate result as their own
  * call and result. The ledger keeps the wire record; only the reading changes.
  */
-export function transcriptBlocks(input: TranscriptExportInput): { blocks: TranscriptBlock[]; turns: number } {
+export function transcriptBlocks(input: TranscriptExportInput): {
+	blocks: TranscriptBlock[];
+	keys: string[];
+	turns: number;
+} {
 	const blocks: TranscriptBlock[] = [];
+	const keys: string[] = [];
 	let turns = 0;
+	const seenKeys = new Map<string, number>();
+	const nextKey = (base: string): string => {
+		const count = seenKeys.get(base) ?? 0;
+		seenKeys.set(base, count + 1);
+		return count === 0 ? base : `${base}#${count}`;
+	};
+	const insertBlock = (block: TranscriptBlock, baseKey: string, after?: TranscriptBlock): void => {
+		const key = nextKey(baseKey);
+		const at = after === undefined ? -1 : blocks.lastIndexOf(after);
+		if (at < 0) {
+			blocks.push(block);
+			keys.push(key);
+		} else {
+			blocks.splice(at + 1, 0, block);
+			keys.splice(at + 1, 0, key);
+		}
+	};
 	// A refused capability's result carries no capability name of its own, so
 	// a result takes the name its call was shown under.
 	const shownCalls = new Map<string, { name: string; viaGateway: boolean }>();
@@ -101,31 +123,43 @@ export function transcriptBlocks(input: TranscriptExportInput): { blocks: Transc
 	const recorded = new Set<SessionEntry>(branch);
 	for (const entry of expandChainMessages(branch)) {
 		if (entry.kind === "compactionSummary") {
-			blocks.push({ kind: "note", title: "Earlier turns were compacted", text: entry.summary });
+			insertBlock(
+				{ kind: "note", title: "Earlier turns were compacted", text: entry.summary },
+				`${entry.turnId}:compaction`,
+			);
 			continue;
 		}
 		if (entry.kind === "custom") {
 			const custom = entry as SessionEntry & { customType?: string; data?: unknown };
 			if (custom.customType === HANDOFF_SEED_CUSTOM_TYPE && isHandoffSeedData(custom.data))
-				blocks.push({
-					kind: "note",
-					title: `Handed off from session ${custom.data.fromSessionId}`,
-					text: custom.data.document,
-				});
+				insertBlock(
+					{
+						kind: "note",
+						title: `Handed off from session ${custom.data.fromSessionId}`,
+						text: custom.data.document,
+					},
+					`${entry.turnId}:handoff-seed`,
+				);
 			if (custom.customType === HANDOFF_NOTE_CUSTOM_TYPE && isHandoffNoteData(custom.data))
-				blocks.push({
-					kind: "note",
-					title: "Handed off",
-					text: `The work continued in session ${custom.data.toSessionId}: ${custom.data.goal}`,
-				});
+				insertBlock(
+					{
+						kind: "note",
+						title: "Handed off",
+						text: `The work continued in session ${custom.data.toSessionId}: ${custom.data.goal}`,
+					},
+					`${entry.turnId}:handoff-note`,
+				);
 			continue;
 		}
 		if (entry.kind === "modelChange") {
-			blocks.push({
-				kind: "note",
-				title: "Model changed",
-				text: `${entry.connection ? `${entry.connection} · ` : ""}${entry.provider} · ${entry.modelId}`,
-			});
+			insertBlock(
+				{
+					kind: "note",
+					title: "Model changed",
+					text: `${entry.connection ? `${entry.connection} · ` : ""}${entry.provider} · ${entry.modelId}`,
+				},
+				`${entry.turnId}:model`,
+			);
 			continue;
 		}
 		if (entry.kind !== "message") continue;
@@ -134,13 +168,14 @@ export function transcriptBlocks(input: TranscriptExportInput): { blocks: Transc
 			// Middleware continuations are provider context, not the operator's words.
 			if (payload?.synthetic === true) continue;
 			turns += 1;
-			blocks.push({ kind: "request", text: messageText(entry).text, at: entry.timestamp });
+			insertBlock({ kind: "request", text: messageText(entry).text, at: entry.timestamp }, `${entry.turnId}:request`);
 			continue;
 		}
 		if (entry.role === "assistant") {
 			const { text, reasoning } = messageText(entry);
 			const model = assistantModelLabel(entry.payload);
-			if (text.trim().length > 0 || reasoning || model !== null) blocks.push({ kind: "response", text, reasoning, model });
+			if (text.trim().length > 0 || reasoning || model !== null)
+				insertBlock({ kind: "response", text, reasoning, model }, `${entry.turnId}:response`);
 			continue;
 		}
 		const toolCallId = typeof payload?.toolCallId === "string" ? payload.toolCallId : null;
@@ -169,7 +204,7 @@ export function transcriptBlocks(input: TranscriptExportInput): { blocks: Transc
 				shownCalls.set(toolCallId, shown);
 				callTail.set(toolCallId, block);
 			}
-			blocks.push(block);
+			insertBlock(block, chainStep ? `${entry.turnId}:chain-tool:${toolCallId ?? ""}` : `${entry.turnId}:tool`);
 			continue;
 		}
 		if (entry.role === "tool_result") {
@@ -188,13 +223,11 @@ export function transcriptBlocks(input: TranscriptExportInput): { blocks: Transc
 				failed,
 			};
 			const tail = toolCallId === null ? undefined : callTail.get(toolCallId);
-			const at = tail === undefined ? -1 : blocks.lastIndexOf(tail);
-			if (at < 0) blocks.push(block);
-			else blocks.splice(at + 1, 0, block);
+			insertBlock(block, chainStep ? `${entry.turnId}:chain-result:${toolCallId ?? ""}` : `${entry.turnId}:result`, tail);
 			if (toolCallId !== null) callTail.set(toolCallId, block);
 		}
 	}
-	return { blocks, turns };
+	return { blocks, keys, turns };
 }
 
 function longestBacktickRun(text: string): number {
