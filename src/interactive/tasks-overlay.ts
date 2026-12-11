@@ -250,12 +250,27 @@ interface TaskNote {
 	blocked: boolean;
 }
 
+/** One operator-task ID index per captured inbox snapshot so linked board rows never scan O(N*M). */
+const USER_TASKS_BY_ID = new WeakMap<ReadonlyArray<UserTask>, ReadonlyMap<string, UserTask>>();
+
+function userTaskById(userTasks: ReadonlyArray<UserTask>, id: string | undefined): UserTask | undefined {
+	if (id === undefined || userTasks.length === 0) return undefined;
+	let index = USER_TASKS_BY_ID.get(userTasks);
+	if (index === undefined) {
+		const built = new Map<string, UserTask>();
+		for (const item of userTasks) built.set(item.id, item);
+		USER_TASKS_BY_ID.set(userTasks, built);
+		index = built;
+	}
+	return index.get(id);
+}
+
 /** Why a board row is blocked or dropped, what its done note says, or the newest line of its operator task's note. */
 function boardTaskNote(task: TaskBoardTask, userTasks: ReadonlyArray<UserTask>): TaskNote | null {
 	if (task.status === "blocked") return task.reason ? { text: task.reason, blocked: true } : null;
 	if (task.status === "completed") return task.evidence ? { text: task.evidence, blocked: false } : null;
 	if (task.status === "cancelled") return task.reason ? { text: task.reason, blocked: false } : null;
-	const linked = task.userTaskId === undefined ? undefined : userTasks.find((item) => item.id === task.userTaskId);
+	const linked = userTaskById(userTasks, task.userTaskId);
 	return latestNote(linked?.note);
 }
 
@@ -358,8 +373,8 @@ function boardTaskRows(
 
 /** An operator's call on a linked task that the agent's row has not caught up with: done or dropped while the row is still open. */
 function operatorOverride(task: TaskBoardTask, userTasks: ReadonlyArray<UserTask>): UserTask | null {
-	if (!taskIsLive(task) || task.userTaskId === undefined) return null;
-	const linked = userTasks.find((item) => item.id === task.userTaskId);
+	if (!taskIsLive(task)) return null;
+	const linked = userTaskById(userTasks, task.userTaskId);
 	return linked?.status === "done" || linked?.status === "dropped" ? linked : null;
 }
 
@@ -1044,10 +1059,13 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	} | null = null;
 	private baseSectionsMemo: {
 		rows: TasksOverlaySelection[];
+		viewportWidth: number;
 		skin: number;
 		tier: number;
 		dayZone: string;
-		byLayout: Map<string, BaseTaskSection[]>;
+		boxed: BaseTaskSection[] | null;
+		unboxed: BaseTaskSection[] | null;
+		unboxedPage: boolean;
 	} | null = null;
 	private renderMemo: {
 		board: TaskBoardSnapshot | null;
@@ -1089,7 +1107,8 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	private baseSectionsFor(
 		state: CompositeTasksOverlayState,
 		rows: TasksOverlaySelection[],
-		width: number,
+		viewportWidth: number,
+		sectionWidth: number,
 		page: boolean,
 		skin: number,
 		tier: number,
@@ -1098,18 +1117,32 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		if (
 			this.baseSectionsMemo === null ||
 			this.baseSectionsMemo.rows !== rows ||
+			this.baseSectionsMemo.viewportWidth !== viewportWidth ||
 			this.baseSectionsMemo.skin !== skin ||
 			this.baseSectionsMemo.tier !== tier ||
 			this.baseSectionsMemo.dayZone !== dayZone
 		) {
-			this.baseSectionsMemo = { rows, skin, tier, dayZone, byLayout: new Map() };
+			this.baseSectionsMemo = {
+				rows,
+				viewportWidth,
+				skin,
+				tier,
+				dayZone,
+				boxed: null,
+				unboxed: null,
+				unboxedPage: page,
+			};
 		}
-		const layoutKey = `${width}:${page ? 1 : 0}`;
-		const existing = this.baseSectionsMemo.byLayout.get(layoutKey);
-		if (existing !== undefined) return existing;
-		const sections = buildBaseTaskSections(state, rows, width, page);
-		this.baseSectionsMemo.byLayout.set(layoutKey, sections);
-		return sections;
+		const boxed = sectionWidth !== viewportWidth;
+		if (boxed) {
+			this.baseSectionsMemo.boxed ??= buildBaseTaskSections(state, rows, sectionWidth, page);
+			return this.baseSectionsMemo.boxed;
+		}
+		if (this.baseSectionsMemo.unboxed === null || this.baseSectionsMemo.unboxedPage !== page) {
+			this.baseSectionsMemo.unboxed = buildBaseTaskSections(state, rows, sectionWidth, page);
+			this.baseSectionsMemo.unboxedPage = page;
+		}
+		return this.baseSectionsMemo.unboxed;
 	}
 
 	render(width: number): string[] {
@@ -1142,7 +1175,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		const layout = layoutCompositeTasksOverlay(
 			state,
 			rows,
-			(sectionWidth, page) => this.baseSectionsFor(state, rows, sectionWidth, page, skin, tier, dayZone),
+			(sectionWidth, page) => this.baseSectionsFor(state, rows, safeWidth, sectionWidth, page, skin, tier, dayZone),
 			safeWidth,
 			budget,
 		);
@@ -1340,7 +1373,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	reloadUserTasks(): void {
 		const before = this.rowsFor(this.state())[this.selectedIndex];
 		try {
-			this.userTasks = this.options.getUserTasks?.() ?? [];
+			this.userTasks = [...(this.options.getUserTasks?.() ?? [])];
 		} catch (error) {
 			this.status = error instanceof Error ? error.message : String(error);
 		}
@@ -1407,7 +1440,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			errors.push(error instanceof Error ? error.message : String(error));
 		}
 		try {
-			this.userTasks = this.options.getUserTasks?.() ?? [];
+			this.userTasks = [...(this.options.getUserTasks?.() ?? [])];
 		} catch (error) {
 			errors.push(error instanceof Error ? error.message : String(error));
 		}
@@ -1418,7 +1451,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 
 	private refreshUserTasks(): void {
 		if (this.options.getUserTasks) {
-			this.userTasks = this.options.getUserTasks();
+			this.userTasks = [...this.options.getUserTasks()];
 			this.capturedEpoch += 1;
 			this.rowsMemo = null;
 		}
