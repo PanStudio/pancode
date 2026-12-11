@@ -5,86 +5,25 @@
 <a class="skip" href="#content">Skip to content</a>
 <!-- site-header -->
 <main id="content">
-  <section class="hero landing-hero" id="top" aria-labelledby="hero-title" data-hero-root data-hero-facet="panos">
-    <canvas class="hero-field" data-hero-canvas aria-hidden="true"></canvas>
-    <div class="hero-atmosphere" aria-hidden="true"></div>
-    <div class="page hero-inner">
-      <div class="hero-chamber">
-        <div class="hero-copy">
-          <p class="hero-topline"><span class="hero-forall-badge" aria-hidden="true">∀</span><a class="release" href="<!-- version-source -->">v<!-- version --><!-- version-badge --> <span aria-hidden="true">·</span> Source-available</a></p>
-          <h1 id="hero-title">Every model. Every agent.<br><em>One workspace.</em></h1>
-          <p class="hero-lede">PanCode opens in its own window with Panos at home. Route any model, delegate to any coding agent, and verify every change against your tests.</p>
-          <div class="hero-install" data-hero-install>
-            <!-- command: curl -fsSL https://pancode.dev/install.sh | sh -->
-            <p class="installer-note">No root, no account. Bundles Node.js, plus the PanCode window on Linux x64 (glibc 2.28+), Windows x64 (native and WSL), and macOS arm64 and x64.</p>
-          </div>
-          <p class="hero-try-links"><a class="text-link" href="#start">All install options</a><a class="text-link" href="/compare.html">Compare</a><a class="text-link hero-jump" href="#hero-highlights">Panos highlights <span aria-hidden="true">↓</span></a></p>
-        </div>
-
-        <div class="hero-stone-box" aria-hidden="true">
-          <div class="hero-stone-stage" data-hero-stone>
-            <!-- art:hero-stone -->
-          </div>
-        </div>
-
-        <div class="hero-resonance">
-          <div class="hero-facet-bar" role="group" aria-label="Explore the four facets of the PanCode mark" data-hero-facets>
-            <button type="button" class="hero-facet-btn" data-hero-select="panos" aria-pressed="true"><span class="hero-swatch hero-swatch-panos" aria-hidden="true"></span>Panos</button>
-            <button type="button" class="hero-facet-btn" data-hero-select="models" aria-pressed="false"><span class="hero-swatch hero-swatch-models" aria-hidden="true"></span>Models</button>
-            <button type="button" class="hero-facet-btn" data-hero-select="agents" aria-pressed="false"><span class="hero-swatch hero-swatch-agents" aria-hidden="true"></span>Agents</button>
-            <button type="button" class="hero-facet-btn" data-hero-select="workspace" aria-pressed="false"><span class="hero-swatch hero-swatch-workspace" aria-hidden="true"></span>Verified</button>
-          </div>
-          <p class="hero-whisper" data-hero-whisper aria-live="polite"><span class="hero-whisper-sign" aria-hidden="true">∀</span><span data-hero-whisper-text>Panos opens at home with projects, threads and checks ready.</span></p>
-        </div>
+  <section class="hero page landing-hero" id="top" aria-labelledby="hero-title">
+    <div class="hero-top">
+      <div class="hero-copy">
+        <p class="hero-topline"><a class="release" href="<!-- version-source -->">v<!-- version --><!-- version-badge --> <span aria-hidden="true">·</span> Source-available</a></p>
+        <h1 id="hero-title">Every model. Every agent.<br><em>One workspace.</em></h1>
       </div>
-
-      <div class="hero-conduit" aria-hidden="true">
-        <span class="hero-conduit-line"></span>
-        <span class="hero-conduit-glyph">∀</span>
-        <span class="hero-conduit-line"></span>
-      </div>
-
-      <div class="hero-highlights" id="hero-highlights" data-hero-highlights>
-        <div class="hero-deck-head">
-          <div class="hero-deck-intro">
-            <p class="hero-deck-kicker"><span class="hero-forall-badge" aria-hidden="true">∀</span> Panos in the PanCode window</p>
-            <p class="hero-deck-summary" data-hero-summary>Panos ready at home beside your projects, threads, and folders rail.</p>
-          </div>
-          <div class="hero-deck-tabs" role="tablist" aria-label="Panos workspace highlights" data-hero-tabs>
-            <button type="button" role="tab" class="hero-deck-tab" id="hero-tab-panos" aria-selected="true" aria-controls="hero-panel-panos" data-hero-tab="panos" tabindex="0"><span class="hero-swatch hero-swatch-panos" aria-hidden="true"></span>Panos at home</button>
-            <button type="button" role="tab" class="hero-deck-tab" id="hero-tab-models" aria-selected="false" aria-controls="hero-panel-models" data-hero-tab="models" tabindex="-1"><span class="hero-swatch hero-swatch-models" aria-hidden="true"></span>Scoped routes</button>
-            <button type="button" role="tab" class="hero-deck-tab" id="hero-tab-agents" aria-selected="false" aria-controls="hero-panel-agents" data-hero-tab="agents" tabindex="-1"><span class="hero-swatch hero-swatch-agents" aria-hidden="true"></span>Local agents</button>
-            <button type="button" role="tab" class="hero-deck-tab" id="hero-tab-workspace" aria-selected="false" aria-controls="hero-panel-workspace" data-hero-tab="workspace" tabindex="-1"><span class="hero-swatch hero-swatch-workspace" aria-hidden="true"></span>Verified fix</button>
-          </div>
-        </div>
-        <div class="hero-deck-viewport" data-hero-viewport>
-          <div class="hero-panel" role="tabpanel" id="hero-panel-panos" aria-labelledby="hero-tab-panos" data-hero-panel="panos" data-active="true">
-            <figure class="artifact hero-window">
-              <div class="artifact-body"><a href="/assets/tui-boot.png"><img src="/assets/tui-boot.webp" sizes="(max-width: 599px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1248px" width="2040" height="1260" fetchpriority="high" decoding="async" alt="PanCode 0.9.9 home boot in the PanCode window: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b."></a></div>
-              <figcaption>PanCode in its own window: tabs, the HOME | THREADS | FOLDERS rail, and Panos ready at home.</figcaption>
-            </figure>
-          </div>
-          <div class="hero-panel" role="tabpanel" id="hero-panel-models" aria-labelledby="hero-tab-models" data-hero-panel="models" data-active="false">
-            <figure class="artifact hero-window">
-              <div class="artifact-body"><a href="/assets/guides/tui-settings-models.png"><img src="/assets/guides/tui-settings-models.webp" sizes="(max-width: 599px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1248px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 Settings opened on Models in the PanCode window showing configured connections, active model routes, and controls to add a connection."></a></div>
-              <figcaption>Model connections and active routes under Settings → Models in the PanCode window.</figcaption>
-            </figure>
-          </div>
-          <div class="hero-panel" role="tabpanel" id="hero-panel-agents" aria-labelledby="hero-tab-agents" data-hero-panel="agents" data-active="false">
-            <figure class="artifact hero-window">
-              <div class="artifact-body"><a href="/assets/guides/tui-interop.png"><img src="/assets/guides/tui-interop.webp" sizes="(max-width: 599px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1248px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 /hub interop panel in the PanCode window listing detected local coding agents with their launch commands and connect or decline actions."></a></div>
-              <figcaption>Local coding agents detected automatically: wire Claude Code, Codex, OpenCode, and Copilot beside built-in workers.</figcaption>
-            </figure>
-          </div>
-          <div class="hero-panel" role="tabpanel" id="hero-panel-workspace" aria-labelledby="hero-tab-workspace" data-hero-panel="workspace" data-active="false">
-            <figure class="artifact hero-window">
-              <div class="artifact-body"><a href="/assets/tui-verify.png"><img src="/assets/tui-verify.webp" sizes="(max-width: 599px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1248px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0."></a></div>
-              <figcaption>Verified fix in one view: Panos reads the file, edits the boundary check, and passes the declared test suite.</figcaption>
-            </figure>
-          </div>
+      <div class="hero-try">
+        <p class="hero-lede">PanCode opens in its own window with your projects, threads and models in one place. Delegate to any agent and verify every change against your tests.</p>
+        <!-- command: curl -fsSL https://pancode.dev/install.sh | sh -->
+        <div class="hero-foot">
+          <p class="installer-note">No root, no account. Includes Node.js and the PanCode window.</p>
+          <p class="hero-try-links"><a class="text-link" href="#start">All install options</a><a class="text-link" href="/compare.html">Compare</a></p>
         </div>
       </div>
     </div>
+    <figure class="artifact hero-window">
+      <div class="artifact-body"><a href="/assets/tui-boot.png"><img src="/assets/tui-boot.webp" sizes="(max-width: 599px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1248px" width="2040" height="1260" fetchpriority="high" decoding="async" alt="PanCode 0.9.9 home boot in the PanCode window: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b."></a></div>
+      <figcaption>PanCode in its own window: tabs, the HOME | THREADS | FOLDERS rail, and Panos ready at home.</figcaption>
+    </figure>
   </section>
 
   <div class="page pillars" id="what">
@@ -308,6 +247,5 @@
 </main>
 <!-- site-footer -->
 <script src="/js/site.js" defer></script>
-<script src="/js/landing.js" defer></script>
 </body>
 </html>
