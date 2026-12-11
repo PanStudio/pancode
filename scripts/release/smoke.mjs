@@ -554,8 +554,8 @@ async function fetchPreviousStableInstaller(prevVersion, dir) {
 	return dest;
 }
 
-// pancode.dev serves the previous stable release's installer until the next stable ships. Verify that installer
-// can install this release and provision PanTerm via post-install while holding .install-lock.
+// pancode.dev serves the previous release's installer until the next release ships. Verify that installer
+// can install this release from channel/latest and provision PanTerm via post-install while holding .install-lock.
 const prevStable = resolveEmbeddedTerminalSpec().spec !== null ? previousStableVersion(version) : null;
 
 let activeGuiUnit = null;
@@ -577,7 +577,7 @@ try {
 				PANCODE_HOME: join(prevHome, "pancode"),
 				PATH: windows ? [prevBin, process.env.PATH].join(";") : (process.env.PATH ?? ""),
 			};
-			const prevChannel = version.includes("-rc.") ? "beta" : "latest";
+			const prevChannel = "latest";
 			const output = windows
 				? runWithOutput(
 						"powershell.exe",

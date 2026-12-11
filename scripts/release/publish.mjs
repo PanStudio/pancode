@@ -4,14 +4,15 @@
 /*
  * Publishes what scripts/release/build.mjs wrote, in this order, and nothing else:
  *
- *   1. npm: the tarball, under the version's dist-tag; a stable release also moves `beta` to it
- *   2. GitHub: the tag and a release holding every asset
- *   3. main: fast-forwarded to the released commit (stable only)
- *   4. gh-pages: the website (stable only) and the channel file the installers read
+ *   1. npm: the tarball under `latest`, then `beta` moved to it
+ *   2. GitHub: the tag and a Latest release holding every asset
+ *   3. main: fast-forwarded to the released commit
+ *   4. gh-pages: the website and both channel files (`channel/latest` and `channel/beta`)
  *
- * The channel file moves last, so no installer or update check is told about a version before its bundle
- * can be downloaded. Every step first reads what is already published: a rerun after a failure completes
- * the open steps, and bytes that differ from what an earlier run published stop it.
+ * Every publishable release (`x.y.z` and `x.y.z-rc.N`) publishes to all four places. The channel files move
+ * last, so no installer or update check is told about a version before its bundle can be downloaded. Every
+ * step first reads what is already published: a rerun after a failure completes the open steps, and bytes
+ * that differ from what an earlier run published stop it.
  *
  * It runs in the `publish` job of .github/workflows/ci.yml after the owner approves the `release`
  * environment. `--registry` and `--remote` point it at a loopback registry and a local repository for a
@@ -55,6 +56,8 @@ export function readRelease(directory, commit, changelog = readFileSync(join(roo
 	const problems = [];
 	if (release.channel === null)
 		problems.push(`${release.version} is a development version; only x.y.z and x.y.z-rc.N are published`);
+	else if (release.channel !== "latest")
+		problems.push(`unexpected release channel ${JSON.stringify(release.channel)}; every publishable release uses latest`);
 	if (release.dirty) problems.push("the release was built from a checkout with uncommitted changes");
 	if (commit && commit !== release.commit)
 		problems.push(`the release was built from ${release.commit}, not this run's commit ${commit}`);
@@ -92,12 +95,12 @@ export function readRelease(directory, commit, changelog = readFileSync(join(roo
 
 async function publishNpm(release, directory, registry) {
 	const spec = `${release.name}@${release.version}`;
-	if (release.channel === "latest") {
+	if (registry === REGISTRY) {
 		const npm = capture("npm", ["--version"]);
 		const [major, minor] = npm.split(".").map(Number);
 		if (major < 11 || (major === 11 && minor < 21))
 			throw new Error(
-				`npm ${npm} cannot move the beta dist-tag through trusted publishing; a stable release needs npm 11.21.0 or later`,
+				`npm ${npm} cannot move the beta dist-tag through trusted publishing; publishing needs npm 11.21.0 or later`,
 			);
 	}
 	const served = () =>
@@ -114,7 +117,7 @@ async function publishNpm(release, directory, registry) {
 			"publish",
 			join(directory, "assets", release.tarball),
 			"--tag",
-			release.channel,
+			"latest",
 			"--access",
 			"public",
 			"--registry",
@@ -125,7 +128,7 @@ async function publishNpm(release, directory, registry) {
 	// npm took 13 minutes to serve 0.9.0 and 16 to serve 0.9.1 after accepting them.
 	for (let attempt = 0; attempt < 180; attempt++) {
 		if (served() === release.integrity) {
-			console.log(`npm: published ${spec} under ${release.channel}`);
+			console.log(`npm: published ${spec} under latest`);
 			return moveNpmBeta(release, registry);
 		}
 		await sleep(10_000);
@@ -134,11 +137,10 @@ async function publishNpm(release, directory, registry) {
 }
 
 /**
- * A stable release is newer than every pre-release before it, so npm `beta` follows it as `channel/beta` does.
+ * Every published release moves npm `beta` alongside `latest`, matching `channel/beta` and `channel/latest`.
  * `npm dist-tag` reads the registry's uncached dist-tags endpoint, where `npm view` can answer from a stale cache.
  */
 function moveNpmBeta(release, registry) {
-	if (release.channel !== "latest") return;
 	const beta = () =>
 		capture("npm", ["dist-tag", "ls", release.name, "--registry", registry])
 			.split("\n")
@@ -170,7 +172,6 @@ function publishGitHubRelease(release, directory) {
 		}
 		return console.log(`GitHub: release ${tag} is already published with these assets`);
 	}
-	const kind = release.channel === "latest" ? ["--latest"] : ["--prerelease", "--latest=false"];
 	if (!existing)
 		gh(
 			"release",
@@ -185,7 +186,7 @@ function publishGitHubRelease(release, directory) {
 			`PanCode ${release.version}`,
 			"--notes-file",
 			join(directory, "release-notes.md"),
-			...kind,
+			"--latest",
 		);
 	gh(
 		"release",
@@ -197,7 +198,7 @@ function publishGitHubRelease(release, directory) {
 		...release.assets.map((name) => join(directory, "assets", name)),
 	);
 	// Publishing the draft creates the tag at the target commit and, with release immutability on, seals the assets.
-	gh("release", "edit", tag, "--repo", REPOSITORY, "--draft=false", ...kind);
+	gh("release", "edit", tag, "--repo", REPOSITORY, "--draft=false", "--latest");
 	const tagged = JSON.parse(gh("api", `repos/${REPOSITORY}/git/ref/tags/${tag}`)).object.sha;
 	if (tagged !== release.commit)
 		throw new Error(`tag ${tag} is at ${tagged}, not the released commit ${release.commit}`);
@@ -214,9 +215,8 @@ function promoteMain(release, remote) {
 
 /**
  * gh-pages holds the website, `channel/<latest|beta>` (one line each naming a version) and `hub-index/`
- * (the signed hub index hub-index.yml publishes). A stable release replaces the site, keeps `hub-index/`
- * and moves both channels, since it is newer than every pre-release before it; a pre-release moves only
- * `channel/beta` and leaves the site and `hub-index/` as they are.
+ * (the signed hub index hub-index.yml publishes). Every release replaces the site, keeps `hub-index/`
+ * and moves both channels.
  */
 function deployPages(release, directory, remote) {
 	const scratch = mkdtempSync(join(tmpdir(), "pancode-pages-"));
@@ -227,15 +227,11 @@ function deployPages(release, directory, remote) {
 			git("fetch", "--quiet", "--depth=1", remote, "gh-pages");
 			git("reset", "--quiet", "--hard", "FETCH_HEAD");
 		}
-		const stable = release.channel === "latest";
-		if (stable) {
-			for (const name of readdirSync(scratch))
-				if (name !== ".git" && name !== "hub-index") rmSync(join(scratch, name), { recursive: true, force: true });
-			cpSync(join(directory, "site"), scratch, { recursive: true });
-		}
+		for (const name of readdirSync(scratch))
+			if (name !== ".git" && name !== "hub-index") rmSync(join(scratch, name), { recursive: true, force: true });
+		cpSync(join(directory, "site"), scratch, { recursive: true });
 		mkdirSync(join(scratch, "channel"), { recursive: true });
-		for (const channel of stable ? ["latest", "beta"] : ["beta"])
-			writeFileSync(join(scratch, "channel", channel), `${release.version}\n`);
+		for (const channel of ["latest", "beta"]) writeFileSync(join(scratch, "channel", channel), `${release.version}\n`);
 		git("add", "--all");
 		if (!git("status", "--porcelain")) return console.log("gh-pages: already serves this release");
 		git(
@@ -249,9 +245,7 @@ function deployPages(release, directory, remote) {
 			`deploy: PanCode ${release.version} from ${release.commit.slice(0, 12)}`,
 		);
 		execFileSync("git", ["-C", scratch, "push", "--quiet", remote, "HEAD:refs/heads/gh-pages"], { stdio: "inherit" });
-		console.log(
-			`gh-pages: ${stable ? "deployed the website and " : ""}moved channel ${stable ? "latest and beta" : "beta"} to ${release.version}`,
-		);
+		console.log(`gh-pages: deployed the website and moved channel latest and beta to ${release.version}`);
 	} finally {
 		rmSync(scratch, { recursive: true, force: true });
 	}
@@ -284,10 +278,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		await publishNpm(release, directory, values.registry ?? REGISTRY);
 		if (rehearsal)
 			console.log(
-				`GitHub: skipped in a rehearsal (would publish release v${release.version} with ${release.assets.length} assets)`,
+				`GitHub: skipped in a rehearsal (would publish release v${release.version} as Latest with ${release.assets.length} assets)`,
 			);
 		else publishGitHubRelease(release, directory);
-		if (release.channel === "latest") promoteMain(release, remote);
+		promoteMain(release, remote);
 		deployPages(release, directory, remote);
 		console.log(`Published PanCode ${release.version}.`);
 	} catch (error) {

@@ -43,7 +43,7 @@ export const UPDATE_NOTICE_INTERVAL_MS = 7 * UPDATE_CHECK_INTERVAL_MS;
 /** The installer's own cap plus a grace minute; a lease never outlives a possible run. */
 const INSTALL_LEASE_MS = NATIVE_UPDATE_TIMEOUT_MS + 60_000;
 
-/** Dist-tags a check may consult. Pre-releases are published under `beta`, never `latest`. */
+/** Dist-tags a check may consult. Every published release updates both `latest` and `beta`. */
 type ReleaseTag = "latest" | "beta";
 
 interface UpdateCache {
@@ -344,8 +344,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 				? readInstallerRecord(installation.installer.root)
 				: null;
 		if (native?.versionPin) return null;
-		// A pre-release install also reads `beta`, so an rc learns about the next rc
-		// as well as the final release. Stable installs never see pre-releases.
+		// A pre-release or beta-channel install also reads `beta` alongside `latest` so it follows whichever tag moved first.
 		const tags: ReleaseTag[] =
 			native && ["latest", "beta"].includes(native.channel)
 				? (releaseChannelTags(native.channel) as ReleaseTag[])
