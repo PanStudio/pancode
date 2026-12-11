@@ -645,7 +645,7 @@ function Install-Pancode {
 
 		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before post-install and GUI
 		# background/Start Menu setup so both find and target PanTerm (I-6 d/e).
-		if ($pantermSupported -and ($pantermReused -or $pantermArchive)) {
+		if ($pantermSupported -and -not $pantermReused -and $pantermArchive) {
 			$ptScript = Join-Path $work "install-panterm.cjs"
 			$ptCode = @'
 const fs = require("node:fs");
@@ -653,62 +653,8 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const zlib = require("node:zlib");
 
-const [archivePath, destDir, version, asset, archiveSha256, dataRoot, installRoot, reusedFlag] = process.argv.slice(2);
+const [archivePath, destDir, version, asset, archiveSha256, dataRoot] = process.argv.slice(2);
 const binName = "panterm.exe";
-
-function recordAndPrunePantermVersions(parent) {
-	const keep = new Set([version]);
-	if (installRoot) {
-		const versionsDir = path.join(installRoot, "versions");
-		const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-		try {
-			const rec = JSON.parse(fs.readFileSync(path.join(installRoot, "install.json"), "utf8"));
-			const cur = typeof rec?.current === "string" && rec.current ? real(rec.current) : "";
-			if (cur && cur.toLowerCase().startsWith((real(versionsDir) + path.sep).toLowerCase()) && fs.lstatSync(cur).isDirectory()) {
-				fs.writeFileSync(path.join(cur, ".pancode-panterm-version"), version + "\n");
-			}
-		} catch {}
-		try {
-			for (const name of fs.readdirSync(versionsDir)) {
-				if (name.startsWith(".")) continue;
-				const prefix = path.join(versionsDir, name);
-				try {
-					if (fs.existsSync(path.join(prefix, ".pancode-refused-candidate"))) continue;
-					const v = fs.readFileSync(path.join(prefix, ".pancode-panterm-version"), "utf8").trim();
-					if (v) keep.add(v);
-				} catch {}
-			}
-		} catch {}
-	}
-	const now = Date.now();
-	let entries;
-	try { entries = fs.readdirSync(parent); } catch { return; }
-	for (const entry of entries) {
-		if (keep.has(entry)) continue;
-		const full = path.join(parent, entry);
-		let st;
-		try { st = fs.lstatSync(full); } catch { continue; }
-		if (!st.isDirectory()) continue;
-		if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
-			if (now - st.mtimeMs >= 3600000) {
-				try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
-			}
-			continue;
-		}
-		if (entry.startsWith(".")) continue;
-		try {
-			const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
-			if (siblingReceipt && siblingReceipt.owner === "pancode") {
-				fs.rmSync(full, { recursive: true, force: true });
-			}
-		} catch {}
-	}
-}
-
-if (reusedFlag === "1") {
-	recordAndPrunePantermVersions(path.dirname(destDir));
-	process.exit(0);
-}
 
 function sha256(buf) {
 	return crypto.createHash("sha256").update(buf).digest("hex");
@@ -926,20 +872,41 @@ if (fallbackInPlace) {
 	fs.rmSync(staging, { recursive: true, force: true });
 	installInPlace();
 }
-recordAndPrunePantermVersions(parent);
+const STALE_MS = 3600000;
+const now = Date.now();
+for (const entry of fs.readdirSync(parent)) {
+	if (entry === version) continue;
+	const full = path.join(parent, entry);
+	let st;
+	try { st = fs.lstatSync(full); } catch { continue; }
+	if (!st.isDirectory()) continue;
+	if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
+		if (now - st.mtimeMs >= STALE_MS) {
+			try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
+		}
+		continue;
+	}
+	if (entry.startsWith(".")) continue;
+	try {
+		const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
+		if (siblingReceipt && siblingReceipt.owner === "pancode") {
+			fs.rmSync(full, { recursive: true, force: true });
+		}
+	} catch {}
+}
 '@
-			$ptOk = try {
+			$ptRerun = if ($Options.Bundle) { "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle '$bundleSource'" } else { "irm https://pancode.dev/install.ps1 | iex" }
+			try {
 				[IO.File]::WriteAllText($ptScript, $ptCode, [Text.UTF8Encoding]::new($false))
-				$ptResult = Invoke-NativeCapture $node @($ptScript, $(if ($pantermArchive) { $pantermArchive } else { "" }), $pantermInstallDir, $pantermVersion, $pantermAsset, $pantermExpectedSha, $pantermDataRoot, $installRoot, $(if ($pantermReused) { "1" } else { "0" }))
-				(-not $pantermReused) -and ($ptResult.ExitCode -eq 0) -and (Test-Path -LiteralPath (Join-Path $pantermInstallDir "panterm.exe"))
-			} catch { $false }
-			if (-not $pantermReused) {
-				if ($ptOk) {
-					$pantermChanged = $true
-				} else {
-					$ptRerun = if ($Options.Bundle) { "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle '$bundleSource'" } else { "irm https://pancode.dev/install.ps1 | iex" }
+				$ptResult = Invoke-NativeCapture $node @($ptScript, $pantermArchive, $pantermInstallDir, $pantermVersion, $pantermAsset, $pantermExpectedSha, $pantermDataRoot)
+				$installedPantermBin = Join-Path $pantermInstallDir "panterm.exe"
+				if ($ptResult.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $installedPantermBin)) {
 					Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
+				} else {
+					$pantermChanged = $true
 				}
+			} catch {
+				Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
 			}
 		}
 		if ($Options.PantermOnly) { return }
