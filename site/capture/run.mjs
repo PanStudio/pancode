@@ -131,10 +131,24 @@ const installMs = values.release ? installRelease(values.release, values.package
 
 // The build under capture, bound read-only at /opt/pancode inside the sandbox.
 const pancode = resolvePancode(values.release ? releasePrefix(values.release) : values.pancode);
-const pancodeVersion = JSON.parse(readFileSync(join(pancode.root, pancode.packageDir, "package.json"), "utf8")).version;
+const pancodePackagePath = join(pancode.root, pancode.packageDir, "package.json");
+const pancodePackage = JSON.parse(readFileSync(pancodePackagePath, "utf8"));
+const pancodeVersion = pancodePackage.version;
 if (values.release && pancodeVersion !== values.release)
 	throw new Error(`${values.package ?? "the npm package"} is ${pancodeVersion}, not ${values.release}.`);
 const releaseVersion = pancodeVersion.replace(/-(?:rc\.\d+|dev(?:[.+].*)?)$/u, "");
+const pancodeCommit = resolvePancodeCommit(pancode);
+// Stamp the sandboxed package.json to the x.y.z release line so captures show x.y.z in banners,
+// doctor output and footers while provenance below records the real build version and commit.
+const stampedPackagePath = join(scratch, "stamped-package.json");
+writeFileSync(stampedPackagePath, `${JSON.stringify({ ...pancodePackage, version: releaseVersion }, null, "\t")}\n`);
+const sandboxPackagePath =
+	pancode.packageDir === "." ? "/opt/pancode/package.json" : `/opt/pancode/${pancode.packageDir}/package.json`;
+const buildNote = [
+	...(pancodeCommit ? [`commit ${pancodeCommit}`] : []),
+	...(pancodeVersion !== releaseVersion ? [`displayed as ${releaseVersion}`] : []),
+	...(values["build-note"] ? [values["build-note"]] : []),
+].join(", ");
 // A version literal after the product's name (x.y.z or x.y.z-pre.n) in alt and
 // caption names the release line shown to visitors; provenance keeps pancodeVersion.
 const versionLiteral =
@@ -198,6 +212,28 @@ function resolveInstalledFromPath() {
 					nodeBin: "/opt/pancode/bin/node",
 				};
 			}
+		}
+	}
+	return null;
+}
+
+function resolvePancodeCommit(build) {
+	const hostNode = build.nodeBin ? join(build.root, "bin/node") : process.execPath;
+	const probe = spawnSync(hostNode, [join(build.root, build.packageDir, "dist/cli/index.js"), "version", "--json"], {
+		encoding: "utf8",
+		env: { ...process.env, PANCODE_AUTO_UPDATE: "0" },
+	});
+	if (probe.status === 0) {
+		try {
+			const info = JSON.parse(probe.stdout);
+			if (typeof info.commit === "string" && info.commit.length > 0) return `${info.commit}${info.dirty ? "-dirty" : ""}`;
+		} catch {}
+	}
+	if (build.kind === "checkout") {
+		const head = spawnSync("git", ["-C", build.root, "rev-parse", "--short", "HEAD"], { encoding: "utf8" });
+		if (head.status === 0 && head.stdout.trim()) {
+			const dirty = spawnSync("git", ["-C", build.root, "status", "--porcelain"], { encoding: "utf8" }).stdout.trim();
+			return `${head.stdout.trim()}${dirty ? "-dirty" : ""}`;
 		}
 	}
 	return null;
@@ -500,6 +536,9 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 		"--ro-bind",
 		pancode.root,
 		"/opt/pancode",
+		"--ro-bind",
+		stampedPackagePath,
+		sandboxPackagePath,
 		...(scenario.privateNet ? ["--unshare-net", "--unshare-pid"] : []),
 		...[...(scenario.peers ?? []), ...(scenario.hostTools ?? [])].flatMap((name) => [
 			"--ro-bind",
@@ -751,7 +790,7 @@ function transcript(session, scenario) {
 		while (lines.length && !lines.at(-1)) lines.pop();
 		return `== ${label}\n\n${lines.join("\n")}`;
 	});
-	return `${scenario.title}\nRecorded with PanCode ${pancodeVersion}. Each section is the ${scenario.gui ? "page text" : "terminal screen"} at that moment.\n\n${chapters.join("\n\n")}\n`;
+	return `${scenario.title}\nRecorded with PanCode ${releaseVersion}. Each section is the ${scenario.gui ? "page text" : "terminal screen"} at that moment.\n\n${chapters.join("\n\n")}\n`;
 }
 
 function pngSize(path) {
@@ -815,7 +854,14 @@ async function record(scenario, timing) {
 		writeFileSync(join(outDir, `${scenario.id}.cast`), cast.text);
 		writeFileSync(join(outDir, `${scenario.id}.txt`), text);
 		if (hits.length) throw new Error(`${scenario.id}: privacy scan failed: ${[...new Set(hits)].join("; ")}`);
-		const take = { version: pancodeVersion, cols: session.cols, rows: session.rows, markers: cast.markers };
+		const take = {
+			version: pancodeVersion,
+			displayVersion: releaseVersion,
+			commit: pancodeCommit,
+			cols: session.cols,
+			rows: session.rows,
+			markers: cast.markers,
+		};
 		writeFileSync(join(dir, "take.json"), `${JSON.stringify(take)}\n`);
 		return { scenario, outDir, session: { cols: session.cols, rows: session.rows }, cast, timing };
 	} finally {
@@ -977,7 +1023,7 @@ async function render(take) {
 			still.path,
 			still.path.replace(/\.png$/, ".webp"),
 		]);
-	const source = `PanCode ${pancodeVersion}${values["build-note"] ? ` (${values["build-note"]})` : ""} ${installed} recorded by site/capture/run.mjs (scenario ${scenario.id}) in a fresh profile: home /home/researcher, host lab, ${session.cols}x${session.rows} terminal, asciinema v2, idle capped at ${spec.idleCap}s.${
+	const source = `PanCode ${pancodeVersion}${buildNote ? ` (${buildNote})` : ""} ${installed} recorded by site/capture/run.mjs (scenario ${scenario.id}) in a fresh profile: home /home/researcher, host lab, ${session.cols}x${session.rows} terminal, asciinema v2, idle capped at ${spec.idleCap}s.${
 		scenario.env
 			? ` Environment: ${Object.entries(scenario.env)
 					.map(([key, value]) => `${key}=${value}`)
@@ -1034,7 +1080,7 @@ function renderPanterm({ scenario, outDir, pantermShots }) {
 		const meta = scenario.shots?.[shot.id];
 		if (!meta) throw new Error(`${scenario.id}: PanTerm shot ${shot.id} has no caption in scenarios.json`);
 		const win = shot.window ?? { width: 1360, height: 840, scale: 1.5 };
-		const source = `PanCode ${pancodeVersion}${values["build-note"] ? ` (${values["build-note"]})` : ""} ${installed} captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario ${scenario.id}) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window ${win.width}x${win.height} at ${win.scale ?? 1.5}x scale, dark theme and reduced motion.${
+		const source = `PanCode ${pancodeVersion}${buildNote ? ` (${buildNote})` : ""} ${installed} captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario ${scenario.id}) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window ${win.width}x${win.height} at ${win.scale ?? 1.5}x scale, dark theme and reduced motion.${
 			scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""
 		}${scenario.live ? ` Chat: ${modelOf(scenario).source}.` : " No model."}${
 			scenario.peers ? ` Peer agent CLIs (${scenario.peers.join(", ")}) bound read-only, with no credentials.` : ""
@@ -1067,7 +1113,7 @@ function renderGui({ scenario, outDir, shots }) {
 		const meta = scenario.shots?.[shot.id];
 		if (!meta) throw new Error(`${scenario.id}: shot ${shot.id} has no caption in scenarios.json`);
 		const vp = shot.viewport ?? scenario.viewport ?? { width: 1440, height: 960 };
-		const source = `PanCode ${pancodeVersion}${values["build-note"] ? ` (${values["build-note"]})` : ""} ${installed} recorded by site/capture/run.mjs (scenario ${scenario.id}): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at ${vp.width}x${vp.height}, device scale 2, dark theme and reduced motion.${
+		const source = `PanCode ${pancodeVersion}${buildNote ? ` (${buildNote})` : ""} ${installed} recorded by site/capture/run.mjs (scenario ${scenario.id}): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at ${vp.width}x${vp.height}, device scale 2, dark theme and reduced motion.${
 			scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""
 		}${scenario.live ? ` Chat: ${modelOf(scenario).source}.` : " No model."}${
 			scenario.sourceNote ? ` ${scenario.sourceNote}` : ""
@@ -1135,6 +1181,8 @@ try {
 	const seconds = (ms) => Math.round(ms / 100) / 10;
 	const report = {
 		version: pancodeVersion,
+		displayVersion: releaseVersion,
+		commit: pancodeCommit,
 		release: values.release ?? null,
 		installSeconds: seconds(installMs),
 		wallSeconds: seconds(Date.now() - startedAt),
