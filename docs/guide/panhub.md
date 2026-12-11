@@ -15,7 +15,7 @@ PanHub distributes three installable package kinds: `skill`, `plugin`, and `exte
 Every official catalog row carries two editorial classifications alongside its review tier:
 
 - **Browse domain (`category`):** one of six primary work areas across all three kinds: `developer-tools` (Developer tools), `planning-and-teamwork` (Planning, teamwork and learning), `science-and-data` (Science and data), `documents-and-knowledge` (Documents and knowledge), `papers-and-writing` (Papers, citations and writing), and `communications` (Communications).
-- **Lineage (`lineage`):** editorial authorship, independent of byte origin and review tier: `native` (Native, authored and maintained by PanStudio), `curated` (Curated by PanStudio, naming upstream, immutable revision, licence and adaptation), `synthesized` (Synthesized by PanStudio), or `community` (Community, naming an independent publisher and repository). Operator and private indexes cannot confer official badges.
+- **Lineage (`lineage`):** editorial authorship carried on official catalog offers, independent of byte origin and review tier: `native` (Native, authored and maintained by PanStudio), `curated` (Curated by PanStudio, naming upstream, immutable revision, licence and adaptation), `synthesized` (Synthesized by PanStudio), or `community` (Community, naming an independent publisher and repository). Operator and private indexes cannot confer official badges, and local, modified or unverifiable installed copies never inherit an offer's badge.
 
 The hub has three parts:
 
@@ -56,7 +56,7 @@ pancode hub push [--json]
 
 Exit codes: 0 for success; 1 for an operational failure, an invalid package, a refused plan, a refused refresh, or a `drift` report that is not clean; 2 for a usage error such as an unknown subcommand or flag, both scope flags, or a bare `pancode hub`.
 
-Each lifecycle mutation builds one reviewed plan, rechecks it inside the scope lock, refuses to break enabled dependents, and reports per-package outcomes with disk, component-admission and host-refresh facts kept apart. `--dry-run` prints the plan and does not install or change a package. A CLI never refreshes a running session: after a committed change, plain output ends on stderr with `A running session picks this up after /reload hub.`, or `A running session loads this extension and its hooks after /reload.` when the change includes an extension. A failed step prints `<operation> <ref> (<scope>) failed: <message>`. With `--json`, failures print `{ok: false, error}`.
+Each lifecycle mutation builds one reviewed plan, rechecks it inside the scope lock, refuses to break enabled dependents, and reports per-package outcomes with disk, component-admission and host-refresh facts kept apart. `--dry-run` prints the plan and does not install or change a package. A CLI never refreshes a running session: after a committed change, plain output ends on stderr with `A running session picks this up after /reload hub.`, or `A running session stops the old extension runtime until /reload.` (with `/trust` when project extension code changed) when the change includes an extension. A failed step prints `<operation> <ref> (<scope>) failed: <message>`. With `--json`, failures print `{ok: false, error}`.
 
 ### Install a package
 
@@ -168,7 +168,7 @@ pancode hub install plugin:lab-workflow --project
 | `f` | Cycle kind or component selector filter |
 | `l` | Cycle editorial provenance (`lineage`) filter (Browse) |
 | `s` | Switch user/project action scope |
-| `Enter` | Open an installed package's members |
+| `Enter` | Open an installed package's members (on an uninstalled catalog offer, shows its catalog hints; other rows do not open inspection) |
 | `c` | On a paired plugin with one companion extension, review installing that extension or focus it in Installed |
 | `Tab` | Show or hide the detail pane when the layout is too narrow to keep it beside the list |
 | `v` | Use the selected component: prepare its invocation in the composer; a playbook opens its `/fleet run` approval preview |
@@ -187,7 +187,7 @@ The review shows dependencies, affected dependents, fallback behaviour and recov
 
 ## Scopes and installed state
 
-Skills and plugins install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` records kind, source, origin, trust, publisher, install time and verified digest. A catalog install records its catalog reference (`plugin:<name>` or `skill:<name>`) as the source, even when the index row resolved to a directory on this machine, so an update resolves the catalog again and a project's state file holds no path of the machine that installed it; a URL source is recorded as given. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` that also records its approved envelope digest.
+Skills and plugins install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` requires kind, source, structured origin, trust, publisher, install time and verified SHA-256 digest on every install receipt (`readInstallRecord` in [state.ts](../../src/domains/plugins/state.ts)). A catalog install records its catalog reference (`plugin:<name>` or `skill:<name>`) as the source, even when the index row resolved to a directory on this machine, so an update resolves the catalog again and a project's state file holds no path of the machine that installed it; a URL source is recorded as given. Every catalog install receipt records the catalog `index` (`bundled`, `remote` or `operator`) on `origin` (and non-catalog origins must omit `index`); a receipt without that `index` or any other required field is refused as invalid. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` enforcing the same required source, structured origin (with catalog `index`), publisher, install time and SHA-256 content digest plus its approved envelope digest (`readInstallRecord` in [listing.ts](../../src/domains/extensions/listing.ts)).
 
 `hub list` lists installed copies across skills, plugins and extensions (including copies whose catalog row disappeared), printing `package`, `scope`, `version`, `state`, `trust` and `origin`; pass `--all` to include healthy shadowed copies. `hub list --json` returns `{copies, diagnostics}` with one installed copy per row (`ref`, `kind`, `name`, `scope`, `root`, `version`, `description`, `state`, `enabled`, `valid`, `compatible`, `effective`, `loadable`, `trust`, structured `origin`, `format`, `publisher`, `recordedDigest`, `observedDigest`, `installedAt`, `diagnostics`, plus `plugin` and `tools` for extensions and `remedy` when inactive; abridged example for a catalog-installed project `plugin:hpc`):
 
@@ -208,7 +208,7 @@ Skills and plugins install beneath `<configDir>/plugins/<name>/` at user scope o
       "effective": true,
       "loadable": true,
       "trust": "trusted",
-      "origin": { "kind": "local", "path": "plugin:hpc" },
+      "origin": { "kind": "bundled", "catalog": "<packageRoot>/hub/index.yaml" },
       "format": "portable",
       "publisher": "pancode",
       "diagnostics": []
@@ -224,7 +224,7 @@ Disabling a package adds it to the `disabled` list and deletes no files. Resourc
 
 ## Workspace trust for project packages
 
-A project copy installs from the repository's own `.pancode/plugins/state.json`, so its digest check proves integrity, not consent. Project skills and plugins load only after the operator approves that file for the workspace, which is the `plugins` surface of workspace trust. Project extensions use their own workspace-trust surface (`pancode config trust extensions`). User copies are unaffected.
+Project skills and plugins install under `.pancode/plugins/` with state in `.pancode/plugins/state.json`, so their digest check proves integrity, not consent. They load only after the operator approves that file for the workspace (`pancode config trust plugins`) and reload with `/reload hub`. Project extensions install separately under `.pancode/extensions/` with state in `.pancode/extensions/state.json`, approve through their own workspace-trust surface (`pancode config trust extensions`), and reload with `/reload extensions` or `/reload`. User copies are unaffected.
 
 ```bash
 pancode config trust plugins                  # review package identities (read-only)
@@ -248,7 +248,7 @@ PanCode merges these indexes, a later one overriding an earlier row with the sam
 4. The project index, `.pancode/hub.yaml`.
 5. An index given with `--from`.
 
-Installed packages whose catalog row disappeared still appear in `hub list`. Delisting does not erase receipt provenance; the origin is unknown when the receipt is unavailable or its source cannot be classified.
+Installed packages whose catalog row disappeared still appear in `hub list`. Delisting does not erase receipt provenance; the origin reads `unknown` only when no valid install receipt is available (an install receipt missing required fields such as a catalog origin's `index` is refused as invalid).
 
 ### Rows
 

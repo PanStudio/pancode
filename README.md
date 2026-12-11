@@ -44,13 +44,14 @@ On Windows, PanCode supports two equal paths: run
 
 The installer puts the launcher at `~/.local/bin/pancode` and adds it to
 `PATH` by default on interactive installs (pass `--no-modify-path` or
-`-NoModifyPath` to skip). On an interactive desktop session it also adds a
-PanCode entry to your app launcher, the Start Menu on Windows and WSL, or
-`~/Applications/PanCode.app` on macOS, and sets up the desktop app (pass
-`--no-gui` or `-NoGui` to skip both). On native Linux x64 with glibc 2.28 or
-newer, macOS, native Windows x64 and WSL x64 the entry opens PanCode in its own
-window, which the installer places beside PanCode; elsewhere PanCode runs in
-your terminal.
+`-NoModifyPath` to skip). On an interactive desktop session it also attempts to
+add a PanCode entry to your app launcher, the Start Menu on Windows and WSL, or
+`~/Applications/PanCode.app` on macOS, and to set up the background web service
+(on Linux and WSL, the background service also requires a running systemd user
+session; pass `--no-gui` or `-NoGui` to skip both). On native Linux x64 with
+glibc 2.28 or newer, macOS, native Windows x64 and WSL x64 the entry opens
+PanCode in its own window when available, which the installer places beside
+PanCode; elsewhere PanCode runs in your terminal.
 
 If your shell cannot find `pancode`, open a new shell or follow the
 installer's `PATH` instruction, then run
@@ -122,8 +123,8 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 
 - **Terminal and desktop.** The terminal is the primary interface: bare
   `pancode` runs in the terminal you start it from, or opens in the PanCode
-  window from your app launcher, with one set of keys for Agents, Tasks, the
-  Board and Views. `pancode gui` serves a desktop app (alpha) from your machine on the
+  window from your app launcher when available, with one set of keys for
+  Agents, Tasks, the Board and Views. `pancode gui` serves a desktop app (alpha) from your machine on the
   same runtime, settings and sessions, with background login services on
   Linux, macOS and Windows. [Commands and modes](docs/guide/commands-and-modes.md) · [Desktop](docs/guide/gui.md)
 - **Panos and fleets of workers.** Panos dispatches bounded workers on this
