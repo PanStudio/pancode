@@ -11,7 +11,7 @@ import { desktopArgument, desktopEntry, launcherId } from "../server/launcher/de
 import { installLauncher, launcherStatus, uninstallLauncher } from "../server/launcher/install.js";
 import { linuxDesktopEntryConfig, linuxPantermLauncherScript } from "../server/launcher/panterm.js";
 import { formatFolderActionLabel, recentProjectFolders } from "../server/launcher/recent-folders.js";
-import { findPanterm, pantermConfigDir, resolvePancodeDirs } from "../server/pancode/http-shims.js";
+import { findPanterm, pantermConfigDir, readPantermVersion, resolvePancodeDirs } from "../server/pancode/http-shims.js";
 import { isolatePancodeEnv } from "./harness/scratch-home.js";
 
 let envIsolated = false;
@@ -137,7 +137,7 @@ test("macOS launcher creates a hash-verified PanCode.app bundle and falls back t
 	await assert.rejects(uninstallLauncher(appsDir, "darwin", stateDir), /ownership/);
 });
 
-test("macOS launcher selects highest complete bundle.noindex version numerically, exports home env, falls back to Terminal.app, and warns cleanly on config error", async (t) => {
+test("macOS launcher resolves the shipped bundle.noindex version, exports home env, falls back to Terminal.app, and warns cleanly on config error", async (t) => {
 	const root = await mkdtemp(join(tmpdir(), "pancode-macos-panterm-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
 	const appsDir = join(root, "Applications");
@@ -232,28 +232,26 @@ test("macOS launcher selects highest complete bundle.noindex version numerically
 	// Finder launches without PANCODE_DATA_DIR in env; the script exports the install-time home env.
 	const finderEnv = { HOME: fakeHome, TMPDIR: `${root}/`, PATH: `${fakeBin}:/usr/bin:/bin` };
 
-	// Populate multiple versions, a half-installed higher version (no receipt), a plain non-.noindex bundle,
-	// and a malformed directory name: both findPanterm and the launcher script must pick 0.5.32-10.
-	await makeHiddenBundle(toolsPanterm, "0.5.9-1", "0.5.9-1", true, true);
-	await makeHiddenBundle(toolsPanterm, "0.5.32-1", "0.5.32-1", true, true);
-	await makeHiddenBundle(toolsPanterm, "0.5.32-2", "0.5.32-2", true, true);
-	const expectedBin = await makeHiddenBundle(toolsPanterm, "0.5.32-10", "0.5.32-10", true, true);
-	await makeHiddenBundle(toolsPanterm, "0.9.0-1", "half-installed", false, true);
-	await makeHiddenBundle(toolsPanterm, "0.8.0-1", "plain-layout", true, false);
-	await makeHiddenBundle(toolsPanterm, "0.99.0.extra", "bad-name", true, true);
+	const shipped = readPantermVersion();
 
+	// Only the shipped version with a receipt under bundle.noindex resolves; other versions and layouts are ignored.
+	await makeHiddenBundle(toolsPanterm, "0.5.9-1", "0.5.9-1", true, true);
+	await makeHiddenBundle(toolsPanterm, "0.9.0-1", "newer", true, true);
+	await makeHiddenBundle(toolsPanterm, "0.8.0-1", "plain-layout", true, false);
+
+	const expectedBin = await makeHiddenBundle(toolsPanterm, shipped, shipped, true, true);
 	assert.equal(findPanterm({ platform: "darwin", env: darwinEnv }), expectedBin);
 
-	const runMulti = spawnSync(appExec, ["-psn_0_12345"], { cwd: "/", env: finderEnv, encoding: "utf8" });
-	assert.equal(runMulti.status, 0, runMulti.stderr);
+	const runShipped = spawnSync(appExec, ["-psn_0_12345"], { cwd: "/", env: finderEnv, encoding: "utf8" });
+	assert.equal(runShipped.status, 0, runShipped.stderr);
 	assert.equal(
 		await readFile(pantermLog, "utf8"),
-		`TAG=0.5.32-10 CWD=${fakeHome} HOME_ENV=${homeOverride} DATA=${dataDir} ARGS=--config-dir ${defaultConfigDir}\n`,
+		`TAG=${shipped} CWD=${fakeHome} HOME_ENV=${homeOverride} DATA=${dataDir} ARGS=--config-dir ${defaultConfigDir}\n`,
 	);
 
 	// Relative PANCODE_PROGRAMS_DIR is ignored; absolute PANCODE_PROGRAMS_DIR wins.
 	const overrideRoot = join(root, "override tools");
-	const overrideBin = await makeHiddenBundle(join(overrideRoot, "panterm"), "0.5.32-1", "override", true, true);
+	const overrideBin = await makeHiddenBundle(join(overrideRoot, "panterm"), shipped, "override", true, true);
 	assert.equal(
 		findPanterm({ platform: "darwin", env: { ...darwinEnv, PANCODE_PROGRAMS_DIR: "rel/tools" } }),
 		expectedBin,
@@ -269,7 +267,7 @@ test("macOS launcher selects highest complete bundle.noindex version numerically
 		encoding: "utf8",
 	});
 	assert.equal(runRelOverride.status, 0, runRelOverride.stderr);
-	assert.match(await readFile(pantermLog, "utf8"), /^TAG=0\.5\.32-10 /);
+	assert.equal((await readFile(pantermLog, "utf8")).startsWith(`TAG=${shipped} `), true);
 
 	const runAbsOverride = spawnSync(appExec, [], {
 		cwd: "/",
@@ -408,7 +406,7 @@ test("concurrent desktop installs leave one owned entry and give a useful retry 
 	assert.equal((await launcherStatus(prefix)).status, "installed");
 });
 
-test("Linux stable launcher runs embedded terminal across version bumps and falls back to default terminal on removal (I-6 e)", async (t) => {
+test("Linux stable launcher runs the shipped embedded terminal and falls back to default terminal on removal (I-6 e)", async (t) => {
 	const root = await mkdtemp(join(tmpdir(), "pancode-linux-fallback-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
 	const cfgDir = join(root, "state", "panterm");
@@ -428,30 +426,25 @@ test("Linux stable launcher runs embedded terminal across version bumps and fall
 		await writeFile(file, `#!/bin/sh\nprintf '%s|%s\\n' '${label}' "$*" > "$LAUNCH_LOG"\n`, { mode: 0o755 });
 		await chmod(file, 0o755);
 	};
-	const v1 = join(toolsDir, "panterm", "0.5.9", "panterm");
-	const v2 = join(toolsDir, "panterm", "0.5.32", "panterm");
-	await writeStub(v1, "panterm-0.5.9");
-	await writeStub(v2, "panterm-0.5.32");
+	const shipped = readPantermVersion();
+	const wrongVer = join(toolsDir, "panterm", "0.5.9", "panterm");
+	await writeStub(wrongVer, "panterm-wrong");
 	const fakeTerm = join(binDir, "xdg-terminal-exec");
 	await writeStub(fakeTerm, "xdg-term");
 	const env = { PATH: `${binDir}:/usr/bin:/bin`, LAUNCH_LOG: logFile };
 
-	// 1. Portable numeric version sort picks 0.5.32 over coexisting 0.5.9 (no sort -V / lexicographic regression).
+	// 1. Only this build's exact shipped version runs; a mismatched version falls back to the default terminal.
 	let run = spawnSync("/bin/sh", [scriptPath], { env, encoding: "utf8" });
 	assert.equal(run.status, 0, run.stderr);
-	assert.equal((await readFile(logFile, "utf8")).trim(), `panterm-0.5.32|--config-dir ${cfgDir}`);
+	assert.equal((await readFile(logFile, "utf8")).trim(), `xdg-term|-- ${pancodeCmd[0]}`);
 
-	// 2. Version bump with hyphen revision (0.5.32-10 over coexisting 0.5.32-2) + prune works without reinstalling.
-	const v2rev2 = join(toolsDir, "panterm", "0.5.32-2", "panterm");
-	const v2rev10 = join(toolsDir, "panterm", "0.5.32-10", "panterm");
-	await writeStub(v2rev2, "panterm-v2");
-	await writeStub(v2rev10, "panterm-v10");
-	await rm(join(toolsDir, "panterm", "0.5.9"), { recursive: true, force: true });
+	const shippedBin = join(toolsDir, "panterm", shipped, "panterm");
+	await writeStub(shippedBin, `panterm-${shipped}`);
 	run = spawnSync("/bin/sh", [scriptPath], { env, encoding: "utf8" });
 	assert.equal(run.status, 0, run.stderr);
-	assert.equal((await readFile(logFile, "utf8")).trim(), `panterm-v10|--config-dir ${cfgDir}`);
+	assert.equal((await readFile(logFile, "utf8")).trim(), `panterm-${shipped}|--config-dir ${cfgDir}`);
 
-	// 3. Removing embedded terminal completely falls back to the default terminal running PanCode, no reinstall (I-6 e).
+	// 2. Removing embedded terminal falls back to the default terminal running PanCode, no reinstall (I-6 e).
 	await rm(join(toolsDir, "panterm"), { recursive: true, force: true });
 	run = spawnSync("/bin/sh", [scriptPath], { env, encoding: "utf8" });
 	assert.equal(run.status, 0, run.stderr);
@@ -621,16 +614,17 @@ test("Linux Desktop Actions register New PanCode window, Open a folder…, and r
 	const toolsDir = join(root, "pt-tools");
 	const binDir = join(root, "fake-bin");
 	const logFile = join(root, "action.log");
-	await mkdir(join(toolsDir, "panterm", "0.5.32"), { recursive: true });
+	const shippedPantermDir = join(toolsDir, "panterm", readPantermVersion());
+	await mkdir(shippedPantermDir, { recursive: true });
 	await mkdir(cfgDir, { recursive: true });
 	await mkdir(binDir, { recursive: true });
 	await writeFile(join(cfgDir, "config.toml"), 'theme = "pancode-dark"\n');
 	await writeFile(
-		join(toolsDir, "panterm", "0.5.32", "panterm"),
+		join(shippedPantermDir, "panterm"),
 		`#!/bin/sh\nprintf 'PWD=%s|ARGS=%s\\n' "$PWD" "$*" > "$LAUNCH_LOG"\n`,
 		{ mode: 0o755 },
 	);
-	await chmod(join(toolsDir, "panterm", "0.5.32", "panterm"), 0o755);
+	await chmod(join(shippedPantermDir, "panterm"), 0o755);
 	const launchSh = join(cfgDir, "launch.sh");
 	await writeFile(launchSh, linuxPantermLauncherScript(cfgDir, [stableBin], toolsDir), { mode: 0o755 });
 	await chmod(launchSh, 0o755);

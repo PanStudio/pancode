@@ -31,7 +31,7 @@ import { parseArgs } from "node:util";
 import { egressSetupPinProblems, egressSetupPins } from "../build/build-egress-setup.mjs";
 import { pnpmArgv } from "../ci/pnpm.mjs";
 import { buildBundles, hostTarget, runtime, TARGETS } from "./bundle.mjs";
-import { ingestPantermAssets, resolvePantermDirs } from "./panterm.mjs";
+import { ingestPantermAssets, readPantermLockVersion, resolvePantermDirs } from "./panterm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const INSTALLERS = ["install.sh", "install.ps1", "install.cmd"];
@@ -201,6 +201,7 @@ export async function buildRelease({ out, targets, site, fromNpm, pantermDirs })
 		pantermDirs: resolvePantermDirs({ cliDirs: pantermDirs ?? [] }),
 		bundleTargets: targets,
 		assetsDir: assets,
+		expectedVersion: readPantermLockVersion(),
 	});
 
 	const names = [tarballName, ...bundles, ...(panterm ? panterm.files : []), ...INSTALLERS].sort();

@@ -6,12 +6,11 @@ import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
 import {
 	deriveWslMountRoot,
-	findPanterm,
-	findWindowsPanterm,
 	makeDirectory,
 	pantermConfigFiles,
 	pantermShell,
 	psSingleQuoted,
+	readPantermVersion,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
 	withStateFileLock,
@@ -46,8 +45,6 @@ const menuOwnerFileName = "menu-owner.json";
 const jumpListFileName = "jump-list.json";
 /** WScript.Shell window style 7, minimized without focus, for a shortcut whose target is a hidden script host. */
 const hiddenHostStyle = "7";
-/** PanTerm is the window itself, so an entry that opens it directly starts it normal, not minimized like a console host. */
-const pantermWindowStyle = "1";
 
 export type RunWindowsPowerShell = typeof runWindowsPowerShell;
 
@@ -122,12 +119,10 @@ const menuShortcutLines = [
 	"$a.WindowStyle=[int]$env:PANCODE_WIN_MENU_STYLE",
 	"$a.Save()",
 ];
-const nativeShortcutScript = menuShortcutLines.join("; ");
 /**
- * The native entry that opens the embedded terminal also carries PanCode's app id so Windows groups windows,
- * notifications, and the Jump List under one entry. It is written to a staged path and moved into place only after
- * the app id is set, so a failure leaves no half-made shortcut. Native fallback keeps pure WScript.Shell (`nativeShortcutScript`)
- * so hosts where Add-Type/C# compilation is disallowed still get a working fallback launcher.
+ * The native Start Menu entry carries PanCode's app id so Windows groups windows, notifications, and the Jump List
+ * under one entry. It is written to a staged path and moved into place only after the app id is set, so a failure
+ * leaves no half-made shortcut.
  */
 const nativePantermShortcutScript = [
 	...menuShortcutLines,
@@ -594,26 +589,6 @@ export function windowsArgument(value: string) {
 	if (/^[\w@%+=:,./~-]+$/.test(value)) return value;
 	return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }
-export function nativeWindowsLaunchArguments(
-	launch: LaunchPaths,
-	directory: string,
-	launcher: string | null = null,
-	options: { newWindow?: boolean } = {},
-) {
-	return [
-		"--headless",
-		...(launcher
-			? [launcher, "gui"]
-			: [launch.node, ...(launch.loader ? ["--import", launch.loader] : []), launch.entry]),
-		"background",
-		"open",
-		"--directory",
-		directory,
-		...(options.newWindow ? ["--new-window"] : []),
-	]
-		.map(windowsArgument)
-		.join(" ");
-}
 export function wslLaunchArguments(
 	distro: string,
 	user: string,
@@ -711,58 +686,46 @@ export interface WindowsJumpListSpec {
 
 /**
  * Builds the PanCode Jump List payload registered for `appId` (Start Menu entry and pinned taskbar icon):
- * "New PanCode window", and (when `launchScriptWin` is available) "Open a folder…" plus up to five recent project folders
- * and up to five linked folders (`interface.linkedFolders`) not already among them.
+ * "New PanCode window", "Open a folder…", plus up to five recent project folders and up to five linked folders
+ * (`interface.linkedFolders`) not already among them.
  */
 export function windowsJumpListSpec(options: {
 	appId: string;
 	target: string;
 	iconWin: string;
-	launchScriptWin?: string;
-	fallbackLaunch?: { target: string; args: string };
+	launchScriptWin: string;
 	recentFolders?: readonly string[];
 	linkedFolders?: readonly string[];
 	env?: NodeJS.ProcessEnv;
 }): WindowsJumpListSpec {
 	const env = options.env ?? {};
-	const tasks: WindowsJumpListItem[] = [];
-	if (options.fallbackLaunch !== undefined) {
-		tasks.push({
-			title: "New PanCode window",
-			target: options.fallbackLaunch.target,
-			args: options.fallbackLaunch.args,
-			description: "Open a new PanCode window",
-			icon: options.iconWin,
-		});
-	} else if (options.launchScriptWin !== undefined) {
-		tasks.push({
+	const tasks: WindowsJumpListItem[] = [
+		{
 			title: "New PanCode window",
 			target: options.target,
 			args: headlessPowerShellArguments(options.launchScriptWin, env, ["-NewWindow"]),
 			description: "Open a new PanCode window",
 			icon: options.iconWin,
-		});
-	}
-	const validRecent: Array<{ folder: string; args: string }> = [];
-	if (options.launchScriptWin !== undefined) {
-		tasks.push({
+		},
+		{
 			title: "Open a folder\u2026",
 			target: options.target,
 			args: headlessPowerShellArguments(options.launchScriptWin, env, ["-PickFolder"], { sta: true }),
 			description: "Choose a folder to open in PanCode",
 			icon: options.iconWin,
-		});
-		for (const folders of [options.recentFolders ?? [], options.linkedFolders ?? []]) {
-			const limit = validRecent.length + RECENT_LAUNCHER_LIMIT;
-			for (const folder of folders) {
-				if (validRecent.length >= limit) break;
-				if (!folder || validRecent.some((entry) => entry.folder === folder)) continue;
-				try {
-					const args = headlessPowerShellArguments(options.launchScriptWin, env, ["-Directory", folder]);
-					validRecent.push({ folder, args });
-				} catch {
-					/* Skip folders with control characters or paths that exceed the 1023-char Windows shortcut limit. */
-				}
+		},
+	];
+	const validRecent: Array<{ folder: string; args: string }> = [];
+	for (const folders of [options.recentFolders ?? [], options.linkedFolders ?? []]) {
+		const limit = validRecent.length + RECENT_LAUNCHER_LIMIT;
+		for (const folder of folders) {
+			if (validRecent.length >= limit) break;
+			if (!folder || validRecent.some((entry) => entry.folder === folder)) continue;
+			try {
+				const args = headlessPowerShellArguments(options.launchScriptWin, env, ["-Directory", folder]);
+				validRecent.push({ folder, args });
+			} catch {
+				/* Skip folders with control characters or paths that exceed the 1023-char Windows shortcut limit. */
 			}
 		}
 	}
@@ -789,12 +752,12 @@ export type WindowsEmbeddedLaunchSpec = {
 };
 
 /**
- * Stable Windows PowerShell 5.1 launcher script that `PanCode.lnk` and Jump List items invoke so a PanTerm version
- * bump, prune, or removal never breaks the Start Menu entry, pinned taskbar shortcuts, or right-click actions
- * (I-7 / I-6 e). Accepts optional `-NewWindow`, `-PickFolder`, and `-Directory <path>` parameters, resolves
- * `panterm.exe` dynamically at launch time in contract precedence, and falls back to `conhost.exe` running PanCode.
- * `-NewWindow` passes this process's directory as `--working-dir`, which makes a running PanTerm open a new window
- * instead of showing its existing ones (0009-tray.patch).
+ * Stable Windows PowerShell 5.1 launcher script that `PanCode.lnk` and Jump List items invoke so a PanTerm prune or
+ * removal never breaks the Start Menu entry, pinned taskbar shortcuts, or right-click actions (I-7 / I-6 e). Accepts
+ * optional `-NewWindow`, `-PickFolder`, and `-Directory <path>` parameters, resolves `panterm.exe` at launch time in
+ * contract precedence, and falls back to `conhost.exe` running PanCode. `-NewWindow` passes this process's directory
+ * as `--working-dir`, which makes a running PanTerm open a new window instead of showing its existing ones
+ * (0009-tray.patch).
  */
 export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): string {
 	const literal = (value: string) => {
@@ -810,22 +773,18 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		: [...spec.fallbackCommand];
 	const ptArgs = nativePantermArguments(spec.pantermDir);
 	const fallbackArgs = fallbackArgv.map(windowsArgument).join(" ");
-	const resolveLines =
-		spec.mode === "win32"
+	const pantermVersion = readPantermVersion();
+	const resolveLines = [
+		"$pt=Find-InRoot $env:PANCODE_PROGRAMS_DIR",
+		...(spec.mode === "win32"
 			? [
-					"$pt=Find-InRoot $env:PANCODE_PROGRAMS_DIR",
 					"if(-not $pt -and $env:PANCODE_DATA_DIR){$pt=Find-InRoot (Join-Path $env:PANCODE_DATA_DIR 'tools')}",
 					...(spec.dataToolsDir ? [`if(-not $pt){$pt=Find-InRoot ${literal(spec.dataToolsDir)}}`] : []),
-					"if(-not $pt){$pt=Find-AtContract $env:LOCALAPPDATA}",
-					`if(-not $pt){$pt=Find-AtContract ${literal(spec.localAppData)}}`,
-					"if(-not $pt){$cmd=Get-Command 'panterm.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if($cmd -and (Test-Exe $cmd.Source)){$pt=$cmd.Source}}",
 				]
-			: [
-					"$pt=Find-InRoot $env:PANCODE_PROGRAMS_DIR",
-					"if(-not $pt){$pt=Find-AtContract $env:LOCALAPPDATA}",
-					`if(-not $pt){$pt=Find-AtContract ${literal(spec.localAppData)}}`,
-					"if(-not $pt){$cmd=Get-Command 'panterm.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if($cmd -and (Test-Exe $cmd.Source)){$pt=$cmd.Source}}",
-				];
+			: []),
+		"if(-not $pt){$pt=Find-AtContract $env:LOCALAPPDATA}",
+		`if(-not $pt){$pt=Find-AtContract ${literal(spec.localAppData)}}`,
+	];
 	const wslExeWin = win32.join(sysRoot, "System32", "wsl.exe");
 	const dirLines = spec.wslShell
 		? [
@@ -867,8 +826,8 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		"$ErrorActionPreference='Stop'",
 		"function Test-Exe([string]$p){ if(-not $p -or -not (Test-Path -LiteralPath $p -PathType Leaf)){return $false}; $it=Get-Item -LiteralPath $p -ErrorAction SilentlyContinue; return ($null -ne $it -and $it.Length -gt 0) }",
 		"function Quote-WinArg([string]$v){ if($v -eq ''){return '\"\"'}; if($v -match '^[\\w@%+=:,./~-]+$'){return $v}; $e=[regex]::Replace($v,'(\\\\*)\\\"','$1$1\\\"'); $e=[regex]::Replace($e,'(\\\\+)$','$1$1'); return '\"' + $e + '\"' }",
-		"function Find-InRoot([string]$r){ if(-not $r -or -not [IO.Path]::IsPathRooted($r)){return $null}; $pd=Join-Path $r 'panterm'; if(Test-Path -LiteralPath $pd -PathType Container){ $dirs=Get-ChildItem -LiteralPath $pd -Directory -ErrorAction SilentlyContinue | Where-Object {-not $_.Name.StartsWith('.')} | Sort-Object {[regex]::Replace($_.Name,'\\d+',[System.Text.RegularExpressions.MatchEvaluator]{param($m)$m.Value.PadLeft(10,'0')})} -Descending; foreach($d in $dirs){ $c=Join-Path $d.FullName 'panterm.exe'; if(Test-Exe $c){return $c} } }; foreach($c in @((Join-Path $pd 'panterm.exe'),(Join-Path $r 'panterm.exe'))){ if(Test-Exe $c){return $c} }; return $null }",
-		"function Find-AtContract([string]$l){ if(-not $l -or -not [IO.Path]::IsPathRooted($l)){return $null}; $c=Join-Path $l 'PanCode\\PanTerm\\panterm.exe'; if(Test-Exe $c){return $c}; return $null }",
+		`function Find-InRoot([string]$r){ if(-not $r -or -not [IO.Path]::IsPathRooted($r)){return $null}; $c=Join-Path $r ${literal(`panterm\\${pantermVersion}\\panterm.exe`)}; if(Test-Exe $c){return $c}; return $null }`,
+		`function Find-AtContract([string]$l){ if(-not $l -or -not [IO.Path]::IsPathRooted($l)){return $null}; $d=Join-Path $l 'PanCode\\PanTerm'; $c=Join-Path $d 'panterm.exe'; $r=Join-Path $d 'pancode-install.json'; if(-not (Test-Exe $c) -or -not (Test-Path -LiteralPath $r -PathType Leaf)){return $null}; if(((Get-Item -LiteralPath $r -Force -ErrorAction SilentlyContinue).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $null}; try { $j=Get-Content -LiteralPath $r -Raw -Encoding UTF8 | ConvertFrom-Json; if($j.owner -eq 'pancode' -and $j.id -eq 'panterm' -and $j.version -eq ${literal(pantermVersion)}){return $c} } catch {}; return $null }`,
 		"try {",
 		"Remove-Item Env:PANCODE_LAUNCHER_NOTICE -ErrorAction Ignore",
 		"$targetDir=$Directory",
@@ -1243,7 +1202,6 @@ async function wslLauncherCurrent(
 				windowsDirectory: manifest.appDirectory,
 				local: manifest.folders[2],
 				startup: manifest.folders[1],
-				mountRoot: deriveWslMountRoot(manifest.appDirectory, manifest.appLocalDirectory),
 			},
 			env,
 		);
@@ -1252,7 +1210,7 @@ async function wslLauncherCurrent(
 		return false;
 	}
 	const recorded = new Map(manifest.files.map((file) => [file.path, file.sha256]));
-	const panterm = content.pantermShell === null ? {} : pantermConfigFiles(content.pantermShell, { platform: "win32" });
+	const panterm = pantermConfigFiles(content.pantermShell, { platform: "win32" });
 	const expected = [
 		...Object.entries(content.scripts).map(([name, text]) => [join(appDir, name), text] as const),
 		...Object.entries(panterm).map(([relative, text]) => [join(appDir, "panterm", relative), text] as const),
@@ -1484,7 +1442,6 @@ function nativeMenuMatcher(
 	directory: string,
 	appDirectory: string,
 	pantermDirectory: string,
-	panterm: string | null,
 	env: NodeJS.ProcessEnv,
 ): RepairShortcutMatcher {
 	const host = nativeWindowsHostTarget(env).toLowerCase();
@@ -1492,15 +1449,13 @@ function nativeMenuMatcher(
 	const headlessLaunchArgs = headlessPowerShellArguments(join(appDirectory, "launch.ps1"), env);
 	const legacyPsLaunchArgs = visibleWslArguments(join(appDirectory, "launch.ps1"));
 	const tail = nativeBackgroundOpenTail(directory);
-	const pantermTarget = panterm?.toLowerCase() ?? null;
 	const pantermArgs = nativePantermArguments(pantermDirectory);
 	return (actual) => {
 		const target = actual.target.toLowerCase();
-		const isPantermExe = (pantermTarget !== null && target === pantermTarget) || win32.basename(target) === "panterm.exe";
 		return (
 			(target === host && (actual.args.endsWith(tail) || actual.args === headlessLaunchArgs)) ||
 			(target === psTarget && actual.args === legacyPsLaunchArgs) ||
-			(isPantermExe && actual.args === pantermArgs)
+			(win32.basename(target) === "panterm.exe" && actual.args === pantermArgs)
 		);
 	};
 }
@@ -1708,14 +1663,13 @@ export async function assertWindowsLauncherInstallable(
 	}
 	if (repairing) {
 		const pantermDirectory = join(appDirectory, "panterm");
-		const panterm = findPanterm({ platform: "win32", env, localAppData: local });
 		if ((await bytes(menu)) !== null && !(await isSelfMenuClaim(menu, guiRoot, selfId))) {
 			const sibling = await checkSiblingPancodeShortcut(menu, menu, guiRoot, selfId, env, runPs);
 			if (sibling === null)
 				await assertRepairableShortcut(
 					menu,
 					menu,
-					nativeMenuMatcher(directory, appDirectory, pantermDirectory, panterm, env),
+					nativeMenuMatcher(directory, appDirectory, pantermDirectory, env),
 					runPs,
 				);
 		}
@@ -1742,53 +1696,43 @@ async function installNativeWindowsLauncher(
 	const appDirectory = nativeAppDirectory(existing, folders, local, directory);
 	const guiRoot = dirname(appDirectory);
 	const selfId = basename(appDirectory);
-	const target = nativeWindowsHostTarget(env);
 	const systemRoot = env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows";
-	const launcher = await resolveStableLauncher(launch.entry);
-	// With PanTerm installed, the Start Menu entry points at a stable PowerShell launcher (`launch.ps1`) that runs the
-	// latest embedded terminal (WSL2 PanCode when installed in a WSL2 distro, else native PanCode) and falls back to a
-	// native Windows console if the embedded terminal is later removed, surviving version bumps and prunes without reinstall.
-	const panterm = findPanterm({ platform: "win32", env, localAppData: local });
-	const wslTarget = panterm === null ? null : await detectWslPancode(runPs);
-	const terminal = wslTarget !== null ? null : await terminalCommand(launch);
-	const shell =
-		panterm === null
-			? null
-			: wslTarget !== null
-				? pantermShell({ kind: "wsl", distro: wslTarget.distro, user: wslTarget.user, command: [wslTarget.command] })
-				: terminal !== null
-					? pantermShell({ kind: "host", command: terminal })
-					: null;
-	const fallbackCommand =
-		wslTarget !== null
-			? [
-					win32.join(systemRoot, "System32", "wsl.exe"),
-					"-d",
-					wslTarget.distro,
-					"-u",
-					wslTarget.user,
-					"--cd",
-					"~",
-					"--exec",
-					wslTarget.command,
-				]
-			: terminal;
-	const viaPanterm =
-		panterm !== null && shell !== null && fallbackCommand !== null ? { panterm, shell, fallbackCommand } : null;
+	// The Start Menu entry always points at `conhost.exe --headless` running `launch.ps1`, which opens this build's
+	// shipped window when installed (WSL2 PanCode when installed in a WSL2 distro, else native PanCode) and falls back
+	// to `conhost.exe` running terminal PanCode when the exact window is missing.
 	const pantermDirectory = join(appDirectory, "panterm");
 	const launchScript = join(appDirectory, "launch.ps1");
-	const menuTarget = target;
-	const menuArgs =
-		viaPanterm === null
-			? nativeWindowsLaunchArguments(launch, directory, launcher)
-			: headlessPowerShellArguments(launchScript, env);
-	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
-	const matcher = nativeMenuMatcher(directory, appDirectory, pantermDirectory, panterm, env);
+	const menuTarget = nativeWindowsHostTarget(env);
+	const menuArgs = headlessPowerShellArguments(launchScript, env);
+	const matcher = nativeMenuMatcher(directory, appDirectory, pantermDirectory, env);
 	const manifestFile = join(directory, manifestName);
 	let committed = false;
 	return withMenuOwnerLock(
 		guiRoot,
 		async () => {
+			const wslTarget = await detectWslPancode(runPs);
+			const fallbackCommand =
+				wslTarget !== null
+					? [
+							win32.join(systemRoot, "System32", "wsl.exe"),
+							"-d",
+							wslTarget.distro,
+							"-u",
+							wslTarget.user,
+							"--cd",
+							"~",
+							"--exec",
+							wslTarget.command,
+						]
+					: await terminalCommand(launch);
+			if (fallbackCommand === null) {
+				throw new Error("PanCode CLI binary not found; cannot create a terminal launcher.");
+			}
+			const shell = pantermShell(
+				wslTarget !== null
+					? { kind: "wsl", distro: wslTarget.distro, user: wslTarget.user, command: [wslTarget.command] }
+					: { kind: "host", command: fallbackCommand },
+			);
 			const appDirectoryExisted = await isDirectoryPresent(appDirectory);
 			const pantermDirectoryExisted = await isDirectoryPresent(pantermDirectory);
 			const pantermThemesExisted = await isDirectoryPresent(join(pantermDirectory, "themes"));
@@ -1825,50 +1769,34 @@ async function installNativeWindowsLauncher(
 					: env.PANCODE_HOME?.trim()
 						? join(env.PANCODE_HOME.trim(), "state")
 						: undefined;
-				const hasActionScript = viaPanterm !== null || fallbackCommand !== null;
-				const resolvedRecent = hasActionScript
-					? (recentFoldersOption ??
-						(await recentProjectFolders(stateDirFromEnv ? { stateDir: stateDirFromEnv } : undefined)))
-					: [];
+				const resolvedRecent =
+					recentFoldersOption ?? (await recentProjectFolders(stateDirFromEnv ? { stateDir: stateDirFromEnv } : undefined));
 				const jumpListPayload = windowsJumpListSpec({
 					appId: launcherId,
 					target: menuTarget,
 					iconWin: icon,
-					...(hasActionScript ? { launchScriptWin: launchScript } : {}),
-					...(viaPanterm === null
-						? {
-								fallbackLaunch: {
-									target: menuTarget,
-									args: nativeWindowsLaunchArguments(launch, directory, launcher, { newWindow: true }),
-								},
-							}
-						: {}),
+					launchScriptWin: launchScript,
 					recentFolders: resolvedRecent,
-					...(hasActionScript ? { linkedFolders: linkedLauncherFolders(env) } : {}),
+					linkedFolders: linkedLauncherFolders(env),
 					env,
 				});
-				const extraFiles: string[] = [identitySource, jumpListFile];
+				const extraFiles: string[] = [identitySource, jumpListFile, launchScript];
 				await rollback.publish(identitySource, windowsIdentitySource);
-				if (viaPanterm !== null) {
-					extraFiles.push(...(await writeTrackedPantermConfig(pantermDirectory, viaPanterm.shell, rollback)));
-				}
-				if (hasActionScript && fallbackCommand !== null) {
-					extraFiles.push(launchScript);
-					await rollback.publish(
-						launchScript,
-						windowsEmbeddedLaunchScript({
-							mode: "win32",
-							pantermDir: pantermDirectory,
-							localAppData: local,
-							dataToolsDir,
-							systemRoot,
-							fallbackCommand,
-							...(wslTarget !== null
-								? { wslShell: { distro: wslTarget.distro, user: wslTarget.user, command: [wslTarget.command] } }
-								: {}),
-						}),
-					);
-				}
+				extraFiles.push(...(await writeTrackedPantermConfig(pantermDirectory, shell, rollback)));
+				await rollback.publish(
+					launchScript,
+					windowsEmbeddedLaunchScript({
+						mode: "win32",
+						pantermDir: pantermDirectory,
+						localAppData: local,
+						dataToolsDir,
+						systemRoot,
+						fallbackCommand,
+						...(wslTarget !== null
+							? { wslShell: { distro: wslTarget.distro, user: wslTarget.user, command: [wslTarget.command] } }
+							: {}),
+					}),
+				);
 				await rollback.publish(jumpListFile, `${JSON.stringify(jumpListPayload, null, 2)}\n`);
 				const jumpListRecord: JumpListRecord = {
 					appId: launcherId,
@@ -1891,13 +1819,14 @@ async function installNativeWindowsLauncher(
 				// WScript.Shell names a shortcut by its .lnk extension, so the staged entry keeps it.
 				const staged = join(dirname(menu), `${basename(menu, ".lnk")}.${randomUUID()}.lnk`);
 				try {
-					await runPs(viaPanterm === null ? nativeShortcutScript : nativePantermShortcutScript, {
+					await runPs(nativePantermShortcutScript, {
 						PANCODE_WIN_MENU_PATH: staged,
 						PANCODE_WIN_TARGET: menuTarget,
 						PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
 						PANCODE_WIN_MENU_ARGS: menuArgs,
 						PANCODE_WIN_ICON: `${icon},0`,
-						...(viaPanterm === null ? {} : { PANCODE_WIN_IDENTITY_SOURCE: identitySource, PANCODE_WIN_APP_ID: launcherId }),
+						PANCODE_WIN_IDENTITY_SOURCE: identitySource,
+						PANCODE_WIN_APP_ID: launcherId,
 					});
 				} finally {
 					rollback.recordMaybeMutated(staged, null, "staged Start Menu shortcut");
@@ -1943,7 +1872,8 @@ async function installNativeWindowsLauncher(
 										PANCODE_WIN_ALT_PREVIOUS_ARGS: altPreviousTarget.args,
 									}
 								: {}),
-							...(viaPanterm === null ? {} : { PANCODE_WIN_IDENTITY_SOURCE: identitySource, PANCODE_WIN_APP_ID: launcherId }),
+							PANCODE_WIN_IDENTITY_SOURCE: identitySource,
+							PANCODE_WIN_APP_ID: launcherId,
 						},
 						runPs,
 						rollback,
@@ -1994,12 +1924,8 @@ async function installNativeWindowsLauncher(
 			} catch (error) {
 				if (!committed) {
 					const rollbackErrors = await rollback.restore([
-						...(viaPanterm !== null && !pantermThemesExisted
-							? [{ path: join(pantermDirectory, "themes"), label: "terminal theme folder" }]
-							: []),
-						...(viaPanterm !== null && !pantermDirectoryExisted
-							? [{ path: pantermDirectory, label: "terminal settings folder" }]
-							: []),
+						...(!pantermThemesExisted ? [{ path: join(pantermDirectory, "themes"), label: "terminal theme folder" }] : []),
+						...(!pantermDirectoryExisted ? [{ path: pantermDirectory, label: "terminal settings folder" }] : []),
 						...(appDirectoryExisted ? [] : [{ path: appDirectory, label: "launcher folder" }]),
 					]);
 					throw combineRollbackError(error, rollbackErrors);
@@ -2019,62 +1945,64 @@ async function installNativeWindowsLauncher(
 async function wslLauncherContent(
 	directory: string,
 	launch: LaunchPaths,
-	place: { distro: string; user: string; windowsDirectory: string; local: string; startup: string; mountRoot: string },
+	place: { distro: string; user: string; windowsDirectory: string; local: string; startup: string },
 	env: NodeJS.ProcessEnv,
 ) {
-	const { distro, user, windowsDirectory, local, startup, mountRoot } = place;
+	const { distro, user, windowsDirectory, local, startup } = place;
 	const launcher = await resolveStableLauncher(launch.entry);
 	const { iconName } = await windowsIcon(launch.icon);
 	const appId = `${launcherId}.${win32.basename(windowsDirectory)}`;
-	const target = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-	// With PanTerm at the Windows install-location contract (or Windows PATH as fallback), the Start Menu entry opens that
-	// panterm.exe on this launcher's settings, without a PowerShell start; without PanTerm it opens the console launcher.
-	// Jump List items keep `launch.ps1`. The PanTerm path is a shortcut field, so PanTerm installed, moved or removed
-	// since reads stale and an upgrade or doctor --fix retargets the entry; the Startup entry still wakes WSL.
-	const panterm = findWindowsPanterm(env, local, mountRoot);
+	const psTarget = nativeWindowsPowerShellTarget(env);
+	const menuTarget = nativeWindowsHostTarget(env);
 	const terminal = await terminalCommand(launch);
-	const viaPanterm = panterm !== null && terminal !== null ? { panterm, terminal } : null;
+	if (terminal === null) {
+		throw new Error("PanCode CLI binary not found; cannot create a terminal launcher.");
+	}
+	const pantermDir = `${windowsDirectory}\\panterm`;
+	const launchScriptWin = `${windowsDirectory}\\launch.ps1`;
+	// The Start Menu entry always points at `conhost.exe --headless` running `launch.ps1`, which resolves this build's
+	// shipped `panterm.exe` at launch time and falls back to `conhost.exe` running WSL terminal PanCode when absent.
+	// Sign-in starts the background service and launches `panterm.exe --hidden` only if the shipped receipt matches.
+	const startHiddenPanterm = `${[
+		`$ptDir=Join-Path ${psSingleQuoted(local)} 'PanCode\\PanTerm'`,
+		"$ptBin=Join-Path $ptDir 'panterm.exe'",
+		"$ptRec=Join-Path $ptDir 'pancode-install.json'",
+		"if((Test-Path -LiteralPath $ptBin -PathType Leaf) -and (Test-Path -LiteralPath $ptRec -PathType Leaf) -and (((Get-Item -LiteralPath $ptRec -Force -ErrorAction SilentlyContinue).Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)){",
+		`  try { $j=Get-Content -LiteralPath $ptRec -Raw -Encoding UTF8 | ConvertFrom-Json; if($j.owner -eq 'pancode' -and $j.id -eq 'panterm' -and $j.version -eq ${psSingleQuoted(readPantermVersion())}){ Start-Process -FilePath $ptBin -ArgumentList ${psSingleQuoted(`${nativePantermArguments(pantermDir)} --hidden`)} } } catch {}`,
+		"}",
+	].join("; ")}\n`;
 	const scripts: Record<string, string> = {
 		"open.ps1": visibleWslScript(wslLaunchArguments(distro, user, launch, directory, "open", launcher)),
 		"start.ps1": visibleWslScript(
 			wslLaunchArguments(distro, user, launch, directory, "start", launcher),
-			// Sign-in also starts PanTerm hidden in the tray (`--hidden`, PanTerm 0.5.32-2), so Panos is at Home before the
-			// first Start Menu click, which shows that window.
-			viaPanterm === null
-				? ""
-				: `Start-Process -FilePath ${psSingleQuoted(viaPanterm.panterm)} -ArgumentList ${psSingleQuoted(`${nativePantermArguments(`${windowsDirectory}\\panterm`)} --hidden`)}\n`,
+			startHiddenPanterm,
 		),
+		"launch.ps1": windowsEmbeddedLaunchScript({
+			mode: "wsl",
+			pantermDir,
+			localAppData: local,
+			fallbackCommand: ["C:\\Windows\\System32\\wsl.exe", "-d", distro, "-u", user, "--cd", "~", "--exec", ...terminal],
+			wslShell: { distro, user, command: terminal },
+		}),
 		"identity.cs": windowsIdentitySource,
 		"app.ps1": `\uFEFF${windowsAppScript}`,
 		"app-id": appId,
 	};
-	if (terminal !== null)
-		scripts["launch.ps1"] = windowsEmbeddedLaunchScript({
-			mode: "wsl",
-			pantermDir: `${windowsDirectory}\\panterm`,
-			localAppData: local,
-			fallbackCommand: ["C:\\Windows\\System32\\wsl.exe", "-d", distro, "-u", user, "--cd", "~", "--exec", ...terminal],
-			wslShell: { distro, user, command: terminal },
-		});
 	const shortcut = {
 		PANCODE_WIN_STARTUP_PATH: `${startup}\\${startupName}`,
-		PANCODE_WIN_TARGET: viaPanterm === null ? target : viaPanterm.panterm,
-		PANCODE_WIN_MENU_STYLE: viaPanterm === null ? hiddenHostStyle : pantermWindowStyle,
-		PANCODE_WIN_STARTUP_TARGET: target,
+		PANCODE_WIN_TARGET: menuTarget,
+		PANCODE_WIN_MENU_STYLE: hiddenHostStyle,
+		PANCODE_WIN_STARTUP_TARGET: psTarget,
 		PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
-		PANCODE_WIN_APP_ID: viaPanterm === null ? appId : launcherId,
-		PANCODE_WIN_MENU_ARGS:
-			viaPanterm === null
-				? visibleWslArguments(`${windowsDirectory}\\open.ps1`)
-				: nativePantermArguments(`${windowsDirectory}\\panterm`),
+		PANCODE_WIN_APP_ID: launcherId,
+		PANCODE_WIN_MENU_ARGS: headlessPowerShellArguments(launchScriptWin, env),
 		PANCODE_WIN_STARTUP_ARGS: visibleWslArguments(`${windowsDirectory}\\start.ps1`),
 		PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
 	};
 	return {
 		appId,
-		terminal,
 		scripts,
-		pantermShell: viaPanterm === null ? null : pantermShell({ kind: "wsl", distro, user, command: viaPanterm.terminal }),
+		pantermShell: pantermShell({ kind: "wsl", distro, user, command: terminal }),
 		shortcut,
 		launchKey: sha256Hex(JSON.stringify([wslShortcutScript, shortcut])),
 	};
@@ -2111,14 +2039,8 @@ export async function installWindowsLauncher(
 		throw new Error(
 			"The Windows app path is too long for the shell relaunch command; use a shorter Windows profile path.",
 		);
-	const content = await wslLauncherContent(
-		directory,
-		launch,
-		{ distro, user, windowsDirectory, local, startup, mountRoot },
-		env,
-	);
-	const { terminal, shortcut, appId } = content;
-	const viaPanterm = content.pantermShell;
+	const content = await wslLauncherContent(directory, launch, { distro, user, windowsDirectory, local, startup }, env);
+	const { shortcut, appId, pantermShell: wslPantermShell } = content;
 	const {
 		PANCODE_WIN_TARGET: menuTarget,
 		PANCODE_WIN_MENU_ARGS: menuArgs,
@@ -2194,31 +2116,22 @@ export async function installWindowsLauncher(
 					: env.PANCODE_HOME?.trim()
 						? join(env.PANCODE_HOME.trim(), "state")
 						: undefined;
-				const hasActionScript = terminal !== null;
-				const resolvedRecent = hasActionScript
-					? (wslOptions?.recentFolders ??
-						(await recentProjectFolders(stateDirFromEnv ? { stateDir: stateDirFromEnv } : undefined)))
-					: [];
+				const resolvedRecent =
+					wslOptions?.recentFolders ??
+					(await recentProjectFolders(stateDirFromEnv ? { stateDir: stateDirFromEnv } : undefined));
 				const jumpListPayload = windowsJumpListSpec({
 					appId: jumpListAppId,
-					target: nativeWindowsHostTarget(env),
+					target: menuTarget,
 					iconWin: `${windowsDirectory}\\${iconName}`,
-					...(hasActionScript ? { launchScriptWin: `${windowsDirectory}\\launch.ps1` } : {}),
-					...(viaPanterm === null
-						? {
-								fallbackLaunch: {
-									target: menuTarget,
-									args: visibleWslArguments(`${windowsDirectory}\\open.ps1`, ["-NewWindow"]),
-								},
-							}
-						: {}),
+					launchScriptWin: `${windowsDirectory}\\launch.ps1`,
 					recentFolders: resolvedRecent,
-					...(hasActionScript ? { linkedFolders: linkedLauncherFolders(env) } : {}),
+					linkedFolders: linkedLauncherFolders(env),
 					env,
 				});
-				const extraFiles: string[] = [jumpListFile];
-				if (viaPanterm !== null)
-					extraFiles.push(...(await writeTrackedPantermConfig(localPantermDirectory, viaPanterm, rollback)));
+				const extraFiles: string[] = [
+					jumpListFile,
+					...(await writeTrackedPantermConfig(localPantermDirectory, wslPantermShell, rollback)),
+				];
 				await rollback.publish(jumpListFile, `${JSON.stringify(jumpListPayload, null, 2)}\n`);
 				const jumpListRecord: JumpListRecord = {
 					appId: jumpListAppId,
@@ -2344,12 +2257,10 @@ export async function installWindowsLauncher(
 			} catch (error) {
 				if (!committed) {
 					const rollbackErrors = await rollback.restore([
-						...(viaPanterm !== null && !localPantermThemesExisted
+						...(!localPantermThemesExisted
 							? [{ path: join(localPantermDirectory, "themes"), label: "terminal theme folder" }]
 							: []),
-						...(viaPanterm !== null && !localPantermDirectoryExisted
-							? [{ path: localPantermDirectory, label: "terminal settings folder" }]
-							: []),
+						...(!localPantermDirectoryExisted ? [{ path: localPantermDirectory, label: "terminal settings folder" }] : []),
 						...(localAppDirectoryExisted ? [] : [{ path: localAppDirectory, label: "launcher folder" }]),
 					]);
 					throw combineRollbackError(error, rollbackErrors);

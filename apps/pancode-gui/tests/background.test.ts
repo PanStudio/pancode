@@ -54,7 +54,7 @@ import {
 } from "../server/launcher/windows.js";
 import { findLocalServer } from "../server/local-server.js";
 import { serverOptions } from "../server/options.js";
-import { ownerIdentity } from "../server/pancode/http-shims.js";
+import { ownerIdentity, readPantermVersion } from "../server/pancode/http-shims.js";
 import { autoOpenBrowser, type controlService, serviceCommand } from "../server/process-policy.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "./harness/scratch-home.js";
 
@@ -421,7 +421,7 @@ test("Linux background install selects stable embedded-terminal launcher (I-6 d)
 	);
 	const dataDir = process.env.PANCODE_DATA_DIR;
 	assert.ok(dataDir, "PANCODE_DATA_DIR must be set to an isolated scratch directory");
-	const vendoredPanterm = join(dataDir, "tools", "panterm", "0.5.32-1", "panterm");
+	const vendoredPanterm = join(dataDir, "tools", "panterm", readPantermVersion(), "panterm");
 	await mkdir(join(vendoredPanterm, ".."), { recursive: true });
 	t.after(() => rm(join(dataDir, "tools", "panterm"), { recursive: true, force: true }));
 	await writeFile(vendoredPanterm, '#!/bin/sh\nprintf \'panterm|%s\\n\' "$*" > "$LAUNCH_LOG"\n', { mode: 0o755 });
@@ -813,7 +813,7 @@ test("Windows background lifecycle creates Start Menu entry and scheduled task, 
 	assert.equal(installed.status, "installed");
 	assert.match(installed.unit, /^pancode-gui-[a-f0-9]{12}$/);
 	const written = JSON.parse(await readFile(shortcut, "utf8")) as { target: string; args: string };
-	assert.ok(written.target.endsWith("conhost.exe") && written.args.includes("background open --directory"));
+	assert.ok(written.target.endsWith("conhost.exe") && written.args.includes("launch.ps1"));
 	assert.equal((await backgroundStatus(directory, svc.control, ready, "win32")).desktop, "installed");
 	const upgradedEntry = join(root, "upgraded-server.js");
 	await writeFile(upgradedEntry, "export {};\n");
@@ -831,7 +831,7 @@ test("Windows background lifecycle creates Start Menu entry and scheduled task, 
 		).status,
 		"restarted",
 	);
-	assert.ok(JSON.parse(await readFile(shortcut, "utf8")).args.includes(upgradedEntry));
+	assert.ok(JSON.parse(await readFile(shortcut, "utf8")).args.includes("launch.ps1"));
 	assert.equal((await uninstallBackground(directory, svc.control, "win32", runPs)).status, "absent");
 	await assert.rejects(stat(shortcut), { code: "ENOENT" });
 	await assert.rejects(stat(directory), { code: "ENOENT" });
@@ -1645,6 +1645,10 @@ test("upgrade and doctor --fix rewrite a WSL Start Menu launcher this build woul
 	for (const d of ["Programs", "Startup", join("Local", "PanCode", "PanTerm")])
 		await mkdir(join(user, d), { recursive: true });
 	await writeFile(join(user, "Local", "PanCode", "PanTerm", "panterm.exe"), "MZ-panterm");
+	await writeFile(
+		join(user, "Local", "PanCode", "PanTerm", "pancode-install.json"),
+		JSON.stringify({ schema: 1, owner: "pancode", id: "panterm", version: readPantermVersion() }),
+	);
 	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
 	const wslLaunch = { node: nodeBin, entry, icon };
 	const wslDir = join(root, "wsl-bg");
@@ -1711,9 +1715,9 @@ test("upgrade and doctor --fix rewrite a WSL Start Menu launcher this build woul
 	};
 	const assertCurrent = async () => {
 		const shortcut = JSON.parse(await readFile(menu, "utf8")) as Record<string, string>;
-		assert.equal(shortcut.target, "C:\\Users\\dev\\Local\\PanCode\\PanTerm\\panterm.exe");
-		assert.equal(shortcut.args?.replaceAll('"', ""), `--config-dir ${manifest.appDirectory}\\panterm`);
-		assert.equal(shortcut.style, "1");
+		assert.equal(shortcut.target, "C:\\Windows\\System32\\conhost.exe");
+		assert.ok(shortcut.args?.includes(`${manifest.appDirectory}\\launch.ps1`));
+		assert.equal(shortcut.style, "7");
 		assert.equal(shortcut.appId, "dev.pancode.PanCode");
 		assert.match(shortcut.icon ?? "", /^C:\\Users\\dev\\Local\\pancode\\gui\\[a-f0-9]{16}\\pancode-[a-f0-9]{8}\.ico,0$/u);
 		assert.equal(await readFile(cfg, "utf8"), currentCfg);

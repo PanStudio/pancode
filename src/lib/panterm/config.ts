@@ -12,9 +12,10 @@
  * generated `themes/pancode-dark.toml` and `themes/pancode-light.toml` files built from `src/core/theme-token-hex.ts`.
  */
 
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { readUserOptionAsAlt } from "../../core/option-as-alt.js";
+import { readPantermVersion } from "../../core/package-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { LAUNCHER_WINDOW_ENV } from "../../core/terminal-host.js";
 import {
@@ -26,7 +27,7 @@ import {
 import { stringifyTomlDocument } from "../../core/toml.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { OPERATOR_PROGRAMS_ENV, programsRoot, statOrNull } from "../programs/paths.js";
-import { findExecutableOnPath, resolveProgramBinary } from "../programs/resolve.js";
+import { resolveProgramBinary } from "../programs/resolve.js";
 
 /** The program PanTerm starts in each window or tab, and its arguments. */
 export interface PantermShell {
@@ -105,7 +106,7 @@ type PantermKeyOs = "linux" | "win32" | "darwin";
 
 /**
  * Window-owned key allowlist per OS (read by both config generation and the build-time TUI collision check in
- * `scripts/ci/check-hygiene.ts`). Every other default binding of PanTerm 0.5.32-7 is unbound via `ReceiveChar` so the
+ * `scripts/ci/check-hygiene.ts`). Every other default binding of PanTerm 0.5.32-8 is unbound via `ReceiveChar` so the
  * key reaches PanCode.
  */
 export const PANTERM_KEY_ALLOWLIST = {
@@ -157,23 +158,9 @@ export const PANTERM_KEY_ALLOWLIST = {
 		action: "ToggleFullscreen",
 		keys: { linux: ["f11"], win32: ["f11"], darwin: ["ctrl+super+f"] },
 	},
-	// macOS Tab menu items synthesize Cmd+D and Cmd+Shift+D via dispatch_hook; keep bound so menu clicks work.
-	splitRight: {
-		action: "SplitRight",
-		keys: { linux: [], win32: [], darwin: ["super+d"] },
-	},
-	splitDown: {
-		action: "SplitDown",
-		keys: { linux: [], win32: [], darwin: ["super+shift+d"] },
-	},
-	// macOS OS-owned AppKit menu exceptions (terminate:, hide:, hideOtherApplications: run in NSApplication before rioterm).
-	macosOsExceptions: {
-		action: null,
-		keys: { linux: [], win32: [], darwin: ["super+q", "super+h", "super+alt+h"] },
-	},
 } as const satisfies Record<
 	string,
-	{ readonly action: string | null; readonly keys: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>> }
+	{ readonly action: string; readonly keys: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>> }
 >;
 
 const COMMON_UNBOUND_DEFAULTS: ReadonlyArray<string> = [
@@ -194,6 +181,11 @@ const OS_UNBOUND_DEFAULTS: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>>
 	linux: ["shift+insert"],
 	win32: ["ctrl+backspace"],
 	darwin: [
+		"super+d",
+		"super+shift+d",
+		"super+q",
+		"super+h",
+		"super+alt+h",
 		"super+k",
 		"super+a",
 		"super+m",
@@ -225,7 +217,6 @@ function formatPantermBinding(keySpec: string, action: string): string {
 function renderPantermBindingsSection(os: PantermKeyOs): string[] {
 	const entries: string[] = [];
 	for (const { action, keys } of Object.values(PANTERM_KEY_ALLOWLIST)) {
-		if (action === null) continue;
 		for (const key of keys[os]) entries.push(formatPantermBinding(key, action));
 	}
 	for (const key of COMMON_UNBOUND_DEFAULTS) entries.push(formatPantermBinding(key, "ReceiveChar"));
@@ -247,24 +238,8 @@ function pantermTargetOs(shell: PantermShell, platform: NodeJS.Platform | undefi
 	return "linux";
 }
 
-/** The first PanTerm whose macOS build resolves `option-as-alt = "auto"` from the active keyboard layout (patch 0011). */
-const OPTION_AS_ALT_AUTO_SINCE = "0.5.32-4";
-
-/**
- * macOS writes the operator's `interface.optionAsAlt`, except that `auto` falls back to `both` unless the installed
- * PanTerm understands it. Every other host keeps `both`: it has no Option key, and WSL's PanTerm runs on Windows.
- */
-function pantermOptionAsAlt(targetOs: PantermKeyOs): string {
-	if (targetOs !== "darwin") return "both";
-	const value = readUserOptionAsAlt().value;
-	if (value !== "auto") return value;
-	const version = /([^/\\]+)[/\\]bundle\.noindex[/\\]/u.exec(
-		resolvePantermLocation({ platform: "darwin" })?.path ?? "",
-	)?.[1];
-	return version !== undefined && comparePantermVersionDesc(version, OPTION_AS_ALT_AUTO_SINCE) <= 0 ? "auto" : "both";
-}
-
-function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs, optionAsAlt: string): string {
+function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs): string {
+	const optionAsAlt = targetOs === "darwin" ? readUserOptionAsAlt().value : "both";
 	const shellSection = stringifyTomlDocument({ shell: { program: shell.program, args: shell.args } }).trimEnd();
 	return [
 		"# Managed by PanCode (src/lib/panterm/config.ts); omitted keys such as target-fps inherit PanTerm defaults.",
@@ -351,7 +326,7 @@ function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs, op
 export function pantermConfigFiles(shell: PantermShell, options: PantermConfigOptions = {}): Record<string, string> {
 	const targetOs = pantermTargetOs(shell, options.platform);
 	return {
-		"config.toml": renderPantermConfigToml(shell, targetOs, pantermOptionAsAlt(targetOs)),
+		"config.toml": renderPantermConfigToml(shell, targetOs),
 		[join("themes", `${THEME_NAMES.dark}.toml`)]: stringifyTomlDocument({ colors: themeColors("dark") }),
 		[join("themes", `${THEME_NAMES.light}.toml`)]: stringifyTomlDocument({ colors: themeColors("light") }),
 	};
@@ -393,84 +368,46 @@ function isExecutableCandidate(filePath: string, platform: NodeJS.Platform): boo
 	return platform === "win32" ? info.size > 0 : (info.mode & 0o111) !== 0;
 }
 
-const PANTERM_VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-(\d+))?$/u;
-const DARWIN_BUNDLE_REL = join("bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm");
-
-function comparePantermVersionDesc(left: string, right: string): number {
-	const a = PANTERM_VERSION_RE.exec(left);
-	const b = PANTERM_VERSION_RE.exec(right);
-	if (a && b) {
-		const aParts = [Number(a[1]), Number(a[2]), Number(a[3]), a[4] ? Number(a[4]) : 0];
-		const bParts = [Number(b[1]), Number(b[2]), Number(b[3]), b[4] ? Number(b[4]) : 0];
-		for (let i = 0; i < 4; i++) {
-			const diff = (bParts[i] ?? 0) - (aParts[i] ?? 0);
-			if (diff !== 0) return diff;
+function findInProgramsDir(rootDir: string | undefined, platform: NodeJS.Platform): string | null {
+	const root = rootDir?.trim();
+	if (!root || (!isAbsolute(root) && !/^[A-Za-z]:[\\/]/u.test(root))) return null;
+	const versionDir = join(root, "panterm", readPantermVersion());
+	if (platform === "darwin") {
+		if (!isAbsolute(root)) return null;
+		try {
+			const dirInfo = lstatSync(versionDir);
+			if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) return null;
+			const receiptInfo = lstatSync(join(versionDir, "pancode-install.json"));
+			if (!receiptInfo.isFile() || receiptInfo.isSymbolicLink()) return null;
+		} catch {
+			return null;
 		}
-		return 0;
+		const candidate = join(versionDir, "bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm");
+		return isExecutableCandidate(candidate, "darwin") ? candidate : null;
 	}
-	return right.localeCompare(left, undefined, { numeric: true });
+	const candidate = join(versionDir, platform === "win32" ? "panterm.exe" : "panterm");
+	return isExecutableCandidate(candidate, platform) ? candidate : null;
 }
 
-function hasInstallReceipt(versionDir: string): boolean {
+function hasMatchingPantermReceipt(dir: string): boolean {
 	try {
-		const info = lstatSync(join(versionDir, "pancode-install.json"));
-		return info.isFile() && !info.isSymbolicLink();
+		const receiptPath = join(dir, "pancode-install.json");
+		const info = lstatSync(receiptPath);
+		if (!info.isFile() || info.isSymbolicLink() || info.size > 65_536) return false;
+		const parsed = JSON.parse(readFileSync(receiptPath, "utf8")) as {
+			owner?: unknown;
+			id?: unknown;
+			version?: unknown;
+		};
+		return parsed.owner === "pancode" && parsed.id === "panterm" && parsed.version === readPantermVersion();
 	} catch {
-		/* Missing or unreadable receipt means the directory is incomplete. */
 		return false;
 	}
 }
 
-function findInProgramsDir(rootDir: string | undefined, platform: NodeJS.Platform): string | null {
-	const root = rootDir?.trim();
-	if (!root || (!isAbsolute(root) && !/^[A-Za-z]:[\\/]/u.test(root))) return null;
-	const pantermDir = join(root, "panterm");
-	if (platform === "darwin") {
-		if (!isAbsolute(root)) return null;
-		try {
-			const versions = readdirSync(pantermDir)
-				.filter((entry) => PANTERM_VERSION_RE.test(entry))
-				.sort(comparePantermVersionDesc);
-			for (const version of versions) {
-				const versionDir = join(pantermDir, version);
-				try {
-					const dirInfo = lstatSync(versionDir);
-					if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) continue;
-				} catch {
-					continue;
-				}
-				if (!hasInstallReceipt(versionDir)) continue;
-				const candidate = join(versionDir, DARWIN_BUNDLE_REL);
-				if (isExecutableCandidate(candidate, "darwin")) return candidate;
-			}
-		} catch {
-			/* No versioned macOS bundle directory under this root. */
-		}
-		return null;
-	}
-	const binary = platform === "win32" ? "panterm.exe" : "panterm";
-	try {
-		const versions = readdirSync(pantermDir)
-			.filter((entry) => entry.length > 0 && !entry.startsWith("."))
-			.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-		for (const version of versions) {
-			const candidate = join(pantermDir, version, binary);
-			if (isExecutableCandidate(candidate, platform)) return candidate;
-		}
-	} catch {
-		// No versioned panterm directory under the override root; fall through to direct candidates.
-	}
-	for (const candidate of [join(pantermDir, binary), join(root, binary)]) {
-		if (isExecutableCandidate(candidate, platform)) return candidate;
-	}
-	return null;
-}
-
-type PantermLocationSource = "programs-dir" | "vendored" | "contract" | "path";
-
 interface PantermLocation {
 	path: string;
-	source: PantermLocationSource;
+	source: "programs-dir" | "vendored" | "contract";
 }
 
 function parseWindowsDrivePath(value: string): { drive: string; rest: string } | null {
@@ -481,18 +418,16 @@ function parseWindowsDrivePath(value: string): { drive: string; rest: string } |
 }
 
 /**
- * Resolve PanTerm together with where it was found; null when none is installed.
+ * Resolve this build's exact shipped PanTerm version together with where it was found; null when absent.
+ * Never falls back to PATH.
  *
  * Precedence on Windows:
- * 1. Explicit programs-dir override (`PANCODE_PROGRAMS_DIR`),
- * 2. Vendored copy under `<data>/tools/panterm/<version>/panterm.exe` (or `resolveProgramBinary("panterm").vendoredPath`),
- * 3. Install-location contract (`%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe`),
- * 4. PATH fallback.
+ * 1. Explicit programs-dir override (`PANCODE_PROGRAMS_DIR/panterm/<version>/panterm.exe`),
+ * 2. Vendored copy under `<data>/tools/panterm/<version>/panterm.exe`,
+ * 3. Install-location contract (`%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe`) with a matching `pancode-install.json`.
  *
- * On Linux, checks an explicit `PANCODE_PROGRAMS_DIR` override first, then the programs ladder
- * (`resolveProgramBinary("panterm")`) and `<data>/tools/panterm/<version>/panterm`.
- * On macOS, checks only `PANCODE_PROGRAMS_DIR/panterm/<version>/bundle.noindex/PanTerm.app/Contents/MacOS/panterm`
- * and `<data>/tools/panterm/<version>/bundle.noindex/PanTerm.app/Contents/MacOS/panterm` with a receipt, never PATH.
+ * On Linux, checks `PANCODE_PROGRAMS_DIR` and `<data>/tools/panterm/<version>/panterm`.
+ * On macOS, checks `PANCODE_PROGRAMS_DIR` and `<data>/tools/panterm/<version>/bundle.noindex/PanTerm.app/...` with a receipt.
  */
 export function resolvePantermLocation(options?: {
 	platform?: NodeJS.Platform;
@@ -526,31 +461,23 @@ export function resolvePantermLocation(options?: {
 				: platform === "linux" && env.HOME?.trim()
 					? join(env.HOME.trim(), ".local", "share", "pancode", "tools")
 					: undefined;
-	if (platform === "win32") {
-		const ladder = useProcessLadder ? resolveProgramBinary("panterm") : null;
-		if (ladder?.vendoredPath) return { path: ladder.vendoredPath, source: "vendored" };
-		const fromDataTools = findInProgramsDir(dataToolsDir, "win32");
-		if (fromDataTools !== null) return { path: fromDataTools, source: "vendored" };
-		const local = (options?.localAppData ?? env.LOCALAPPDATA)?.trim();
-		if (local) {
-			const contract = join(local, "PanCode", "PanTerm", "panterm.exe");
-			if (isExecutableCandidate(contract, "win32")) return { path: contract, source: "contract" };
-		}
-		if (ladder?.binaryPath)
-			return { path: ladder.binaryPath, source: ladder.source === "vendored" ? "vendored" : "path" };
-		const onPath = findExecutableOnPath("panterm", { platform: "win32", env });
-		return onPath === null ? null : { path: onPath, source: "path" };
-	}
 	if (useProcessLadder) {
 		const ladder = resolveProgramBinary("panterm");
-		if (ladder.binaryPath !== null) {
-			return { path: ladder.binaryPath, source: ladder.source === "vendored" ? "vendored" : "path" };
+		if (ladder.vendoredPath !== null) return { path: ladder.vendoredPath, source: "vendored" };
+	}
+	const fromDataTools = findInProgramsDir(dataToolsDir, platform);
+	if (fromDataTools !== null) return { path: fromDataTools, source: "vendored" };
+	if (platform === "win32") {
+		const local = (options?.localAppData ?? env.LOCALAPPDATA)?.trim();
+		if (local) {
+			const contractDir = join(local, "PanCode", "PanTerm");
+			const contract = join(contractDir, "panterm.exe");
+			if (isExecutableCandidate(contract, "win32") && hasMatchingPantermReceipt(contractDir)) {
+				return { path: contract, source: "contract" };
+			}
 		}
 	}
-	const onPath = findExecutableOnPath("panterm", { platform, env });
-	if (onPath !== null) return { path: onPath, source: "path" };
-	const fromDataTools = findInProgramsDir(dataToolsDir, platform);
-	return fromDataTools === null ? null : { path: fromDataTools, source: "vendored" };
+	return null;
 }
 
 /** The PanTerm executable PanCode's desktop entry starts; null when none is installed. */
@@ -563,8 +490,8 @@ export function findPanterm(options?: {
 }
 
 /**
- * Under WSL, resolve Windows PanTerm together with where it was found (`contract` at
- * `%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe` via WSL's drive mount before Windows `PATH`).
+ * Under WSL, resolve Windows PanTerm at `%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe` via WSL's drive mount,
+ * accepting it only when its `pancode-install.json` receipt names this build's shipped window version. Never checks PATH.
  */
 export function resolveWindowsPantermLocation(
 	env: NodeJS.ProcessEnv = process.env,
@@ -573,27 +500,19 @@ export function resolveWindowsPantermLocation(
 ): PantermLocation | null {
 	const root = mountRoot.replace(/\/+$/u, "");
 	const local = (localAppData ?? env.LOCALAPPDATA)?.trim();
-	if (local) {
-		const parsed = parseWindowsDrivePath(local);
-		if (parsed !== null) {
-			const rel =
-				parsed.rest.length > 0 ? `${parsed.rest}\\PanCode\\PanTerm\\panterm.exe` : "PanCode\\PanTerm\\panterm.exe";
-			const wslPath = `${root}/${parsed.drive.toLowerCase()}/${rel.replaceAll("\\", "/")}`;
-			if (isExecutableCandidate(wslPath, "win32")) return { path: `${parsed.drive}:\\${rel}`, source: "contract" };
-		}
-	}
-	const found = findExecutableOnPath("panterm.exe", { platform: "linux", env });
-	if (found === null || !found.startsWith(`${root}/`)) return null;
-	const mounted = /^([a-zA-Z])\/(.+)$/u.exec(found.slice(root.length + 1));
-	return mounted?.[1] && mounted[2]
-		? { path: `${mounted[1].toUpperCase()}:\\${mounted[2].replaceAll("/", "\\")}`, source: "path" }
-		: null;
+	if (!local) return null;
+	const parsed = parseWindowsDrivePath(local);
+	if (parsed === null) return null;
+	const relDir = parsed.rest.length > 0 ? `${parsed.rest}\\PanCode\\PanTerm` : "PanCode\\PanTerm";
+	const wslDir = `${root}/${parsed.drive.toLowerCase()}/${relDir.replaceAll("\\", "/")}`;
+	const wslPath = `${wslDir}/panterm.exe`;
+	if (!isExecutableCandidate(wslPath, "win32") || !hasMatchingPantermReceipt(wslDir)) return null;
+	return { path: `${parsed.drive}:\\${relDir}\\panterm.exe`, source: "contract" };
 }
 
 /**
- * Under WSL, the Windows PanTerm as a Windows path: checks the install-location contract
- * (`%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe`) first via WSL's drive mount, then falls back to `panterm.exe` on the
- * Windows PATH that WSL appends to its own. Null when none is installed or it lies outside a drive WSL mounts.
+ * Under WSL, the Windows PanTerm as a Windows path from `%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe` when its install
+ * receipt matches this build's shipped window version. Null when missing, unreceipted, or mismatched.
  */
 export function findWindowsPanterm(
 	env: NodeJS.ProcessEnv = process.env,
