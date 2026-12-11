@@ -676,7 +676,7 @@ function launchpadFacts(
 	return [...header, ...blockerRows, ...body];
 }
 
-export function buildWelcomeDashboardLines(
+function buildWelcomeDashboardLines(
 	stats: WelcomeDashboardStats,
 	versionLabel: string,
 	width: number,

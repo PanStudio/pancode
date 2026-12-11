@@ -180,7 +180,7 @@ function personalOrder(
 const REFUSED_DURING_TURN_REASON = `a turn is running ${GLYPH.sep} Esc stops it first`;
 
 /** No dynamic values for any slot; the default when a caller supplies no sources. */
-export function emptyCompletionSources(): CompletionSources {
+function emptyCompletionSources(): CompletionSources {
 	const sources = {} as Record<CompletionSlotName, CompletionSource>;
 	for (const slot of COMPLETION_SLOT_NAMES) sources[slot] = async () => [];
 	return sources;

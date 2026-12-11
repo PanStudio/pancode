@@ -211,7 +211,7 @@ async function evaluateInteractiveRouteGate(
 	return null;
 }
 
-export async function runHomeWithFocusRelaunch(
+async function runHomeWithFocusRelaunch(
 	homeOptions: RunHomeScreenOptions,
 	launcherWindow: boolean,
 	hooks: {

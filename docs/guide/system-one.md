@@ -5,8 +5,7 @@ System One is an experimental way to bring a fast decision model to PanCode. You
 Source: [factory.ts](../../src/domains/system-one/factory.ts),
 [runner.ts](../../src/domains/system-one/runner.ts),
 [consult.ts](../../src/tools/consult.ts) and
-[safety-judge-host.ts](../../src/entry/safety-judge-host.ts). Tests:
-`tests/extended/judge-screen.test.ts`.
+[safety-judge-host.ts](../../src/entry/safety-judge-host.ts).
 
 Experimental means that the keys and the tool may change between releases. Every surface that shows System One says so.
 

@@ -295,7 +295,7 @@ export function createSafetyJudgeCompletion(deps: {
  * behind a reading nobody waits on. The same connection always does; two connections do when
  * they resolve to one slot key.
  */
-export function onJudgeDestination(
+function onJudgeDestination(
 	providers: Pick<ProvidersContract, "getConnection">,
 	judge: { connectionId: string; model: string | null },
 	destination: EngineDestination,

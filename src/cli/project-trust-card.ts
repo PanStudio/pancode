@@ -88,7 +88,7 @@ function settingsSummary(snapshot: ProjectSurfaceSnapshot): string[] {
  * Project layers carry no credentials, only the name of a connection's key variable, so every key named here is the
  * member's own.
  */
-export function projectConnectionNeeds(cwd: string, settings: Readonly<PancodeSettings>): string[] {
+function projectConnectionNeeds(cwd: string, settings: Readonly<PancodeSettings>): string[] {
 	const ids = new Set<string>();
 	for (const blob of parsedFiles(captureProjectSurface(cwd, "settings"))) {
 		const connections = (blob as { connections?: unknown } | null)?.connections;
@@ -231,7 +231,7 @@ export function buildProjectTrustCard(cwd: string): ProjectTrustCardModel | null
 	return { workspaceRoot, surfaces, ...(untrustedMcp.length > 0 ? { untrustedMcp } : {}) };
 }
 
-export function renderProjectTrustCard(model: ProjectTrustCardModel): string[] {
+function renderProjectTrustCard(model: ProjectTrustCardModel): string[] {
 	const lines = ["", "This project has its own PanCode configuration.", `  ${clean(model.workspaceRoot)}`, ""];
 	for (const item of model.surfaces) {
 		lines.push(`  ${item.surface}${item.changed ? " (changed since you trusted it)" : ""}`);
@@ -407,7 +407,7 @@ type ProjectTrustCardOutcome =
 type CardChoice = "review" | "trust" | "skip";
 
 /** `q` and Ctrl+C quit as the card's legend says; Esc keeps opening without the configuration. */
-export function projectTrustCardChoice(result: SelectResult<CardChoice>): CardChoice | "quit" {
+function projectTrustCardChoice(result: SelectResult<CardChoice>): CardChoice | "quit" {
 	if (result.kind === "selected") return result.value;
 	return result.kind === "quit" ? "quit" : "skip";
 }
