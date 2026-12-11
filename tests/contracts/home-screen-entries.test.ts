@@ -24,7 +24,7 @@ import {
 	homeScreenEligible,
 } from "../../src/cli/home-entries.js";
 import { runHomeScreen } from "../../src/cli/home-screen.js";
-import { runHomeWithFocusRelaunch } from "../../src/cli/pancode.js";
+import { runHomeWithFocusRelaunch, runPancodeCommand } from "../../src/cli/pancode.js";
 import {
 	promptSelect,
 	type SelectChoice,
@@ -37,7 +37,15 @@ import { displayWidth } from "../../src/cli/text-layout.js";
 import { expandFolderInput, validateFolderPath, workspaceConcern } from "../../src/cli/workspace-check.js";
 import { cwdHash } from "../../src/core/cwd-hash.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { consumeLauncherWindowMarker, isLauncherWindow, LAUNCHER_WINDOW_ENV } from "../../src/core/terminal-host.js";
+import { armRestartHandoff } from "../../src/core/restart-handoff.js";
+import { writeRestartIntent } from "../../src/core/restart-intent.js";
+import {
+	consumeLauncherWindowMarker,
+	isLauncherWindow,
+	LAUNCHER_WINDOW_ENV,
+	reportHomeSession,
+	terminalHost,
+} from "../../src/core/terminal-host.js";
 import type { SessionMeta } from "../../src/domains/session/contract.js";
 import {
 	listRecentSessionWorkspaces,
@@ -1013,5 +1021,78 @@ test("runHomeWithFocusRelaunch enables DEC 1004, latches failed versions, return
 		strictEqual(ttyPlain.writes.join("").includes("\u001B[?1004h"), false);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("runPancodeCommand PanTerm home boot preserves homeSession across /restart and excludes project, resume, and mail-launch tabs", async () => {
+	const scope = await isolatePancodeEnv("pancode-panterm-boot-");
+	const [home, proj, state] = [join(scope.dir, "home"), join(scope.dir, "proj"), join(scope.dir, "state")];
+	for (const d of [home, proj, join(scope.dir, "config"), state]) mkdirSync(d, { recursive: true });
+	writeFileSync(
+		join(scope.dir, "config", "settings.yaml"),
+		"connections:\n  - id: l\n    runtime: ollama\n    url: http://127.0.0.1:11434\nroutes:\n  main: l/m\n",
+	);
+	const [origCwd, origIn, origOut] = [process.cwd(), process.stdin.isTTY, process.stdout.isTTY];
+	const setTty = (i: boolean | undefined, o: boolean | undefined) => {
+		Object.defineProperty(process.stdin, "isTTY", { value: i, configurable: true });
+		Object.defineProperty(process.stdout, "isTTY", { value: o, configurable: true });
+	};
+	let last: { cwd: string; homeSession: boolean } | undefined;
+	const boot = (dir: string, extra: Record<string, string>, opts = {}, tty = true) => {
+		delete process.env.PANCODE_MAIL_LAUNCH;
+		delete process.env.PANCODE_RESTART_EXEC_PID;
+		Object.assign(process.env, extra);
+		setTty(tty, tty);
+		process.chdir(dir);
+		return runPancodeCommand(opts, {
+			bootOrchestrator: async () => {
+				last = { cwd: realpathSync(process.cwd()), homeSession: terminalHost().homeSession };
+				return { exitCode: 0, bootTimeMs: 0 };
+			},
+		});
+	};
+	try {
+		for (const k of Object.keys(process.env))
+			if (/^(?:HERDR_|TMUX|ZELLIJ|STY|SSH_|VSCODE_|PANCODE_MAIL_LAUNCH)/u.test(k)) delete process.env[k];
+		Object.assign(process.env, {
+			HOME: home,
+			PANCODE_INTERACTIVE: "1",
+			PANCODE_INSTANT_SHELL: "0",
+			TERM: "dumb",
+			TERM_PROGRAM: "PanTerm",
+		});
+		strictEqual(await boot(home, { [LAUNCHER_WINDOW_ENV]: "1" }), 0);
+		deepStrictEqual(last, { cwd: realpathSync(home), homeSession: true });
+		strictEqual(process.env[LAUNCHER_WINDOW_ENV], undefined);
+		const handoffs: Array<() => Promise<number>> = [];
+		let execEnv: NodeJS.ProcessEnv | undefined;
+		type Term = Parameters<typeof armRestartHandoff>[1];
+		const target = { root: scope.dir, probeScript: undefined, script: "x", execPath: "/x", switched: false };
+		const term = { setExitHandoff: (fn: () => Promise<number>) => handoffs.push(fn) } as unknown as Term;
+		armRestartHandoff(
+			state,
+			term,
+			(_f, _a, env) => {
+				execEnv = env;
+				throw new Error("stop");
+			},
+			target,
+		);
+		await handoffs[0]?.();
+		if (process.platform !== "win32") strictEqual(execEnv?.[LAUNCHER_WINDOW_ENV], "1");
+		writeRestartIntent(state, "sess-home");
+		strictEqual(await boot(home, { [LAUNCHER_WINDOW_ENV]: "1", PANCODE_RESTART_EXEC_PID: String(process.pid) }), 0);
+		deepStrictEqual(last, { cwd: realpathSync(home), homeSession: true });
+		strictEqual(await boot(proj, { [LAUNCHER_WINDOW_ENV]: "1" }), 0);
+		deepStrictEqual(last, { cwd: realpathSync(proj), homeSession: false });
+		strictEqual(await boot(home, { [LAUNCHER_WINDOW_ENV]: "1" }, { resume: { kind: "id", id: "missing-id" } }), 2);
+		strictEqual(terminalHost().homeSession, false);
+		await boot(home, { [LAUNCHER_WINDOW_ENV]: "1", PANCODE_MAIL_LAUNCH: "tok" }, {}, false);
+		strictEqual(terminalHost().homeSession, false);
+	} finally {
+		reportHomeSession(false);
+		process.chdir(origCwd);
+		setTty(origIn, origOut);
+		scope.restore();
 	}
 });
