@@ -1183,17 +1183,38 @@ for (const item of articles) {
 	});
 }
 
-const fact = (label, value) => `<div><dt class="eyebrow">${label}</dt><dd>${value}</dd></div>`;
-
 // The PanHub catalog: the rows of the bundled hub/index.yaml as hub-catalog.mjs
-// validated them, so the page lists exactly what this release installs.
+// validated them, grouped by browse domain with lineage badges and pairings.
 const hubCommit = source.commit ?? values.revision ?? null;
-const hubKinds = ["plugin", "extension", "skill"];
-const hubPlural = {
+const hubKindPlural = {
+	skill: "Skills",
 	plugin: "Plugins",
 	extension: "Extensions",
-	skill: "Skills",
 };
+const hubDomainLabels = new Map(hubCatalog.domains.map((item) => [item.id, item.label]));
+const hubLineageLabels = new Map(hubCatalog.lineages.map((item) => [item.id, item.label]));
+const hubShortUpstream = (text) => text.replace(/^https:\/\/github\.com\//, "");
+const hubProvidesGroups = (row) => {
+	if (!row.provides?.length) return [];
+	const order = [
+		["skill", "skill", "skills"],
+		["agent", "agent", "agents"],
+		["playbook", "playbook", "playbooks"],
+		["prompt", "prompt", "prompts"],
+		["mcp", "MCP server", "MCP servers"],
+	];
+	return order
+		.map(([kind, one, many]) => {
+			const names = row.provides.filter((item) => item.kind === kind).map((item) => item.name);
+			return names.length ? { kind, one, many, names } : null;
+		})
+		.filter(Boolean)
+		.filter((group) => !(row.kind === "skill" && group.kind === "skill" && group.names.length === 1));
+};
+const hubProvidesSummary = (row) =>
+	hubProvidesGroups(row)
+		.map((group) => `${group.names.length} ${group.names.length === 1 ? group.one : group.many}`)
+		.join(" · ");
 const hubSource = (row) => {
 	if (row.source.repository) {
 		const repo = row.source.repository.replace(/\.git$/, "").replace(/\/$/, "");
@@ -1203,43 +1224,144 @@ const hubSource = (row) => {
 	}
 	return `<a href="${repository}/tree/${ref}/${row.source.path.split("/").map(encodeURIComponent).join("/")}">${escapeHtml(row.source.path)}</a>`;
 };
-const hubRow = (row) => {
+const hubRefLink = (targetRef) =>
+	`<a href="#${escapeHtml(targetRef.replace(":", "-"))}"><code>${escapeHtml(targetRef)}</code></a>`;
+const hubFactsLine = (row, { pairedInDomain = false } = {}) => {
+	const parts = [];
+	const summary = hubProvidesSummary(row);
+	if (summary) parts.push(summary);
+	if (row.kind === "plugin" && row.paired) parts.push("Installs without the extension");
+	if (row.kind === "extension" && row.paired) {
+		parts.push(pairedInDomain ? `Serves ${row.paired}` : `Optional extension for ${row.paired}`);
+	}
+	if (row.requires?.length) parts.push(`Requires ${row.requires.join(", ")}`);
+	if (row.verbs?.length) parts.push(`CLI: ${row.verbs.map((verb) => `pancode ${verb}`).join(", ")}`);
+	else if (row.kind === "extension") parts.push("Runs code; requires capability review");
+	if (row.envelopeDigest) parts.push(`Envelope ${row.envelopeDigest.slice(0, 12)}`);
+	if (row.mcpDigest)
+		parts.push(`${row.tier === "core" ? "Pinned MCP" : "Explicit MCP trust"} ${row.mcpDigest.slice(0, 12)}`);
+	if (row.lineage.kind === "curated")
+		parts.push(`Adapted from ${hubShortUpstream(row.lineage.upstream)} (${row.lineage.license})`);
+	else if (row.lineage.kind === "synthesized" && row.lineage.upstreams?.length)
+		parts.push(`Credited: ${row.lineage.upstreams.map(hubShortUpstream).join(", ")}`);
+	else if (row.lineage.kind === "community") parts.push(`Independent publisher ${row.lineage.publisher}`);
+	return parts.join(" · ");
+};
+const hubCommand = (row) =>
+	`<div class="command-line"><code>${escapeHtml(row.install)}</code><button type="button" class="copy" hidden data-copy="${escapeHtml(row.install)}" aria-label="Copy the install command for ${escapeHtml(row.ref)}">Copy</button></div>`;
+const hubRow = (row, { tag = "li", roleClass = "", companion = false, pairedInDomain = false } = {}) => {
 	const id = `${row.kind}-${row.name}`;
-	// The filter text keeps its case, so a product name is never printed as a lowercase command; hub.js folds case.
-	const text = [row.kind, row.name, row.publisher, row.tier, row.licence, row.category ?? "", row.description].join(" ");
+	const lineageLabel = hubLineageLabels.get(row.lineage.kind) ?? row.lineage.kind;
+	const domainLabel = hubDomainLabels.get(row.domain) ?? row.domain;
+	const providesGroups = hubProvidesGroups(row);
+	// Filter text keeps case; hub.js folds case. Includes components, domain, lineage and credits.
+	const text = [
+		row.ref,
+		row.kind,
+		row.name,
+		row.publisher,
+		row.tier,
+		row.licence ?? "",
+		row.domain,
+		domainLabel,
+		row.lineage.kind,
+		lineageLabel,
+		row.lineage.upstream ?? "",
+		...(row.lineage.upstreams ?? []),
+		row.lineage.adaptation ?? "",
+		row.lineage.contribution ?? "",
+		row.paired ?? "",
+		...(row.verbs ?? []),
+		...(row.provides?.map((item) => item.name) ?? []),
+		row.description,
+	].join(" ");
 	const meta = [
+		...providesGroups.map((group) => [
+			`${group.many.charAt(0).toUpperCase()}${group.many.slice(1)} (${group.names.length})`,
+			group.names.map((name) => `<code>${escapeHtml(name)}</code>`).join(", "),
+		]),
+		...(row.paired ? [[row.kind === "plugin" ? "Optional extension" : "Serves plugin", hubRefLink(row.paired)]] : []),
+		...(row.requires?.length ? [["Requires", row.requires.map(hubRefLink).join(", ")]] : []),
+		...(row.verbs?.length
+			? [["CLI verbs", row.verbs.map((verb) => `<code>pancode ${escapeHtml(verb)}</code>`).join(", ")]]
+			: []),
+		...(row.lineage.kind === "curated"
+			? [
+					["Upstream", escapeHtml(row.lineage.upstream)],
+					["Revision", `<code>${escapeHtml(row.lineage.revision)}</code>`],
+					["Upstream licence", escapeHtml(row.lineage.license)],
+					["Adaptation", escapeHtml(row.lineage.adaptation)],
+				]
+			: []),
+		...(row.lineage.kind === "synthesized"
+			? [
+					...(row.lineage.upstreams?.length
+						? [["Credited upstreams", row.lineage.upstreams.map(escapeHtml).join("; ")]]
+						: []),
+					["Synthesis", escapeHtml(row.lineage.contribution)],
+				]
+			: []),
+		...(row.lineage.kind === "community" ? [["Independent source", escapeHtml(row.lineage.source)]] : []),
 		["Publisher", escapeHtml(row.publisher)],
-		["Licence", escapeHtml(row.licence)],
-		...(row.category ? [["Category", escapeHtml(row.category)]] : []),
-		...(row.requires ? [["Requires", row.requires.map(escapeHtml).join(", ")]] : []),
+		["Review tier", escapeHtml(row.tier)],
+		...(row.licence ? [["Licence", escapeHtml(row.licence)]] : []),
+		...(row.envelopeDigest ? [["Envelope digest", `<code>${escapeHtml(row.envelopeDigest)}</code>`]] : []),
+		...(row.mcpDigest ? [["MCP digest", `<code>${escapeHtml(row.mcpDigest)}</code>`]] : []),
+		["Tree digest", `<code>${escapeHtml(row.sha256)}</code>`],
 		["Source", hubSource(row)],
 	]
 		.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`)
 		.join("");
-	return `<li class="hub-row" id="${escapeHtml(id)}" data-hub-text="${escapeHtml(text)}" data-hub-kind="${escapeHtml(row.kind)}"><div class="hub-row-head"><h3>${escapeHtml(row.name)}</h3><span class="tag">v${escapeHtml(row.version)}</span><span class="tag hub-tier" data-tier="${escapeHtml(row.tier)}">${escapeHtml(row.tier)}</span></div><details class="hub-row-more"><summary>${escapeHtml(row.description)}</summary><dl class="hub-meta">${meta}</dl></details>${hubCommand(row)}</li>`;
+	const facts = hubFactsLine(row, { pairedInDomain });
+	const classes = ["hub-row", roleClass].filter(Boolean).join(" ");
+	const companionLabel = companion ? '<p class="hub-companion-label">Optional extension</p>' : "";
+	return `<${tag} class="${classes}" id="${escapeHtml(id)}" data-hub-ref="${escapeHtml(row.ref)}" data-hub-text="${escapeHtml(text)}" data-hub-kind="${escapeHtml(row.kind)}" data-hub-lineage="${escapeHtml(row.lineage.kind)}"><div class="hub-row-head">${companionLabel}<div class="hub-row-title"><h3>${escapeHtml(row.name)}</h3><span class="hub-version">v${escapeHtml(row.version)}</span></div><div class="hub-badges"><span class="tag hub-kind" data-kind="${escapeHtml(row.kind)}">${escapeHtml(row.kind)}</span><span class="tag hub-lineage" data-lineage="${escapeHtml(row.lineage.kind)}">${escapeHtml(lineageLabel)}</span></div></div><div class="hub-row-body"><details class="hub-row-more"><summary><span class="hub-summary-text">${escapeHtml(row.description)}</span></summary><dl class="hub-meta">${meta}</dl></details>${facts ? `<p class="hub-facts-line">${escapeHtml(facts)}</p>` : ""}</div>${hubCommand(row)}</${tag}>`;
 };
-const hubCommand = (row) =>
-	`<div class="command-line"><code>${escapeHtml(row.install)}</code><button type="button" class="copy" hidden data-copy="${escapeHtml(row.install)}" aria-label="Copy the install command for ${escapeHtml(`${row.kind}:${row.name}`)}">Copy</button></div>`;
-// The packs a newcomer starts with, in hub-featured.json order, above the full catalog.
-const hubFeatured = JSON.parse(await read("hub-featured.json")).map((key) => {
-	const row = hubCatalog.rows.find((item) => `${item.kind}:${item.name}` === key);
-	if (!row) throw new Error(`hub-featured.json names ${key}, which is not in the PanHub catalog.`);
-	return `<li class="hub-featured-row"><div class="hub-row-head"><h3><a href="#${escapeHtml(`${row.kind}-${row.name}`)}">${escapeHtml(row.name)}</a></h3><span class="tag">${escapeHtml(row.kind)}</span><span class="tag hub-tier" data-tier="${escapeHtml(row.tier)}">${escapeHtml(row.tier)}</span></div><p>${escapeHtml(row.description)}</p>${hubCommand(row)}</li>`;
-});
-const hubKindRows = [...hubKinds, ...new Set(hubCatalog.rows.map((row) => row.kind))]
-	.filter((kind, i, all) => all.indexOf(kind) === i)
-	.map((kind) => [kind, hubCatalog.rows.filter((row) => row.kind === kind)])
-	.filter(([, rows]) => rows.length);
-const hubChips = hubKindRows
+const hubDomainItems = (rows) => {
+	const byRef = new Map(rows.map((row) => [row.ref, row]));
+	const pairedExtensions = new Set();
+	for (const row of rows)
+		if (row.kind === "plugin" && row.paired && byRef.has(row.paired)) pairedExtensions.add(row.paired);
+	const items = [];
+	for (const row of rows) {
+		if (pairedExtensions.has(row.ref)) continue;
+		if (row.kind === "plugin" && row.paired && byRef.has(row.paired)) {
+			const companion = byRef.get(row.paired);
+			items.push(
+				`<li class="hub-pair" data-hub-pair>${hubRow(row, { tag: "div", roleClass: "hub-row-primary", pairedInDomain: true })}${hubRow(companion, { tag: "div", roleClass: "hub-row-companion", companion: true, pairedInDomain: true })}</li>`,
+			);
+			continue;
+		}
+		items.push(hubRow(row));
+	}
+	return items.join("");
+};
+const hubDomainRows = hubCatalog.domains.map((domain) => [
+	domain,
+	hubCatalog.rows.filter((row) => row.domain === domain.id),
+]);
+const hubDomainNav = `<nav class="hub-domains" aria-label="Browse domains"><ol>${hubDomainRows
 	.map(
-		([kind]) =>
-			`<button type="button" class="hub-chip" data-hub-kind="${escapeHtml(kind)}" aria-pressed="false">${hubPlural[kind] ?? escapeHtml(kind)}</button>`,
+		([domain, rows]) =>
+			`<li><a href="#domain-${escapeHtml(domain.id)}">${escapeHtml(domain.label)} <span class="hub-domain-count">${rows.length}</span></a></li>`,
+	)
+	.join("")}</ol></nav>`;
+const hubKindChips = hubCatalog.kinds
+	.map(
+		(kind) =>
+			`<button type="button" class="hub-chip" data-hub-facet="kind" data-hub-value="${escapeHtml(kind)}" aria-pressed="false">${escapeHtml(hubKindPlural[kind] ?? kind)}</button>`,
 	)
 	.join("");
-const hubGroups = hubKindRows
+const hubLineageChips = hubCatalog.lineages
 	.map(
-		([kind, rows]) =>
-			`<section class="hub-group" aria-labelledby="hub-${kind}" data-hub-group><h2 id="hub-${kind}">${hubPlural[kind] ?? escapeHtml(kind)} <span class="hub-group-count" data-hub-group-count>${rows.length}</span></h2><ul class="hub-rows">${rows.map(hubRow).join("")}</ul></section>`,
+		(lineage) =>
+			`<button type="button" class="hub-chip" data-hub-facet="lineage" data-hub-value="${escapeHtml(lineage.id)}" aria-pressed="false">${escapeHtml(lineage.label)}</button>`,
+	)
+	.join("");
+const hubGroups = hubDomainRows
+	.map(
+		([domain, rows]) =>
+			`<section class="hub-group" id="domain-${escapeHtml(domain.id)}" aria-labelledby="hub-domain-${escapeHtml(domain.id)}" data-hub-group data-hub-domain="${escapeHtml(domain.id)}"><h2 id="hub-domain-${escapeHtml(domain.id)}">${escapeHtml(domain.label)} <span class="hub-group-count" data-hub-group-count>${rows.length}</span></h2><ul class="hub-rows">${hubDomainItems(rows)}</ul></section>`,
 	)
 	.join("\n");
 const hubIndexLink = `<a href="${repository}/blob/${hubCommit ?? ref}/${hubCatalog.source.path}"><code>${escapeHtml(hubCatalog.source.path)}</code></a>`;
@@ -1248,20 +1370,15 @@ const hubAt = hubCommit
 	: `<code>${escapeHtml(decodeURIComponent(ref))}</code>`;
 const hubSlots = {
 	"hub-count": String(hubCatalog.rows.length),
-	"hub-facts": [
-		fact("Ships in", `<code>pancode</code> v${escapeHtml(product.version)}`),
-		fact("Command", "<code>pancode hub</code>"),
-		fact("Packs", String(hubCatalog.rows.length)),
-	].join(""),
-	"hub-filter": `<div class="hub-filter" data-hub-filter hidden><label for="hub-query">Filter packs</label><input id="hub-query" type="search" autocomplete="off" spellcheck="false" placeholder="Name, publisher, licence or words from the description"><div class="hub-chips" role="group" aria-label="Kind"><button type="button" class="hub-chip" data-hub-kind="" aria-pressed="true">All</button>${hubChips}</div><p class="hub-filter-count" aria-live="polite" data-hub-count>${hubCatalog.rows.length} of ${hubCatalog.rows.length} packs</p></div>`,
-	"hub-featured": `<section class="hub-featured" aria-labelledby="hub-featured-title" data-hub-featured><h2 id="hub-featured-title">Start with these</h2><ul class="hub-featured-rows">${hubFeatured.join("")}</ul></section>`,
+	"hub-domains": hubDomainNav,
+	"hub-filter": `<div class="hub-filter" data-hub-filter hidden><div class="hub-filter-search"><label for="hub-query">Filter catalog</label><input id="hub-query" type="search" autocomplete="off" spellcheck="false" placeholder="Name, component, domain, publisher or description"></div><div class="hub-filter-row"><span class="hub-filter-label" id="hub-kind-label">Kind</span><div class="hub-chips" role="group" aria-labelledby="hub-kind-label"><button type="button" class="hub-chip" data-hub-facet="kind" data-hub-value="" aria-pressed="true">All</button>${hubKindChips}</div></div><div class="hub-filter-row"><span class="hub-filter-label" id="hub-lineage-label">Origin</span><div class="hub-chips" role="group" aria-labelledby="hub-lineage-label"><button type="button" class="hub-chip" data-hub-facet="lineage" data-hub-value="" aria-pressed="true">All</button>${hubLineageChips}</div></div><p class="hub-filter-count" aria-live="polite" data-hub-count>${hubCatalog.rows.length} of ${hubCatalog.rows.length} packages</p></div>`,
 	"hub-groups": hubGroups,
 	"hub-source": `Bundled with PanCode v${escapeHtml(product.version)}: ${hubIndexLink} at ${hubAt}, sha256 <code class="hub-sha" data-hub-sha256>${hubCatalog.source.sha256}</code>.`,
 };
 let hubHtml = await read("hub.html");
 for (const [name, value] of Object.entries(hubSlots)) hubHtml = hubHtml.replaceAll(`<!-- ${name} -->`, value);
 await writePage("/hub.html", hubHtml, product.hub.title, product.hub.description, "WebPage", {
-	sources: ["content/hub-catalog.json", "hub-featured.json", "hub.html", "product.json"],
+	sources: ["content/hub-catalog.json", "hub.html", "product.json"],
 });
 
 for (const collection of collections) {
@@ -1582,13 +1699,17 @@ PanCode is a product of ${publisher.name}. It needs no account and no root, and 
 - ${product.publishedVersion ? `Current release: v${product.version}${isReleaseCandidate ? " (release candidate)" : ""}.` : "Not released yet."} Source: ${repository}. License: PanCode License 1.0.`;
 const hubMarkdown = () =>
 	[
-		`The ${hubCatalog.rows.length} packs listed in the index bundled with PanCode v${product.version}, from \`${hubCatalog.source.path}\` (sha256 ${hubCatalog.source.sha256}). A skill, plugin or extension installs with the command on its row, for your user; add \`--project\` to install it into the current project. A listing at any tier is not an endorsement.`,
-		hubCatalog.rows
-			.map(
-				(row) =>
-					`- \`${row.kind}:${row.name}\` v${row.version}, ${row.tier}, ${row.publisher}, ${row.licence}: ${row.description} Install: \`${row.install}\``,
-			)
-			.join("\n"),
+		`The ${hubCatalog.rows.length} installable packages listed in the index bundled with PanCode v${product.version}, from \`${hubCatalog.source.path}\` (sha256 ${hubCatalog.source.sha256}). A skill, plugin or extension installs with the command on its row, for your user; add \`--project\` to install it into the current project. A listing at any tier is not an endorsement.`,
+		...hubDomainRows.map(
+			([domain, rows]) =>
+				`## ${domain.label}\n\n${rows
+					.map((row) => {
+						const lineage = hubLineageLabels.get(row.lineage.kind) ?? row.lineage.kind;
+						const facts = hubFactsLine(row);
+						return `- \`${row.ref}\` v${row.version}, ${lineage}, ${row.tier}, ${row.publisher}, ${row.licence}: ${row.description}${facts ? ` (${facts})` : ""} Install: \`${row.install}\``;
+					})
+					.join("\n")}`,
+		),
 	].join("\n\n");
 const llmsLink = (title, url, note) => `- [${title}](${absolute(url)})${note ? `: ${note}` : ""}`;
 await writeFile(

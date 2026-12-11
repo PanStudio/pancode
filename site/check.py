@@ -492,6 +492,24 @@ for file in sorted(root.rglob('*')):
 catalog_check = subprocess.run(['node', str(site / 'hub-catalog.mjs'), '--check'], capture_output=True, text=True)
 if catalog_check.returncode:
     errors.append(f'hub-catalog.json is not what hub/index.yaml yields: {(catalog_check.stderr or catalog_check.stdout).strip()}')
+catalog = json.loads((site / 'content/hub-catalog.json').read_text())
+hub_page = (root / 'hub.html').read_text() if (root / 'hub.html').is_file() else ''
+expected_domains = [item['id'] for item in catalog['domains']]
+rendered_domains = re.findall(r'<section class="hub-group"[^>]*data-hub-domain="([^"]+)"', hub_page)
+if rendered_domains != expected_domains:
+    errors.append(f'/hub.html domain sections {rendered_domains} do not match catalog order {expected_domains}')
+listed = re.findall(r'data-hub-ref="([^"]+)"[\s\S]*?<div class="command-line"><code>([^<]+)</code><button', hub_page)
+expected_rows = [(row['ref'], row['install']) for row in catalog['rows']]
+if listed != expected_rows:
+    errors.append(f"/hub.html does not list exactly the {len(catalog['rows'])} rows of hub-catalog.json with their commands")
+kind_chips = re.findall(r'data-hub-facet="kind" data-hub-value="([^"]+)"', hub_page)
+if kind_chips != catalog['kinds']:
+    errors.append('/hub.html needs one kind filter chip per installable kind')
+lineage_chips = re.findall(r'data-hub-facet="lineage" data-hub-value="([^"]+)"', hub_page)
+if lineage_chips != [item['id'] for item in catalog['lineages']]:
+    errors.append('/hub.html needs one lineage filter chip per editorial lineage')
+if f'<code class="hub-sha" data-hub-sha256>{catalog["source"]["sha256"]}</code>' not in hub_page:
+    errors.append('/hub.html does not show the sha256 of the bundled hub/index.yaml')
 # MCP sign-in presents this document as its client id, so it must be the URL and loopback URI the CLI sends.
 oauth_source = (site.parent / 'src/domains/mcp/oauth.ts').read_text()
 client_url = re.search(r'PANCODE_CLIENT_METADATA_URL = "([^"]+)"', oauth_source).group(1)

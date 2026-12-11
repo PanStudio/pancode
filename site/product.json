@@ -12,7 +12,7 @@
 	},
 	"hub": {
 		"title": "PanHub: add skills, plugins and extensions to PanCode",
-		"description": "Find a pack for your project, preview what it installs and copy its command. Browse the skills, plugins and extensions in PanCode's bundled index."
+		"description": "Browse skills, plugins and extensions by domain, check their origin and contents, preview what they install, and copy the exact command."
 	},
 	"pages": {
 		"/compare.html": {
@@ -37,7 +37,7 @@
 		},
 		"/hub.html": {
 			"title": "PanHub: add skills, plugins and extensions to PanCode",
-			"description": "Find a pack for your project, preview what it installs and copy its command. Browse the skills, plugins and extensions in PanCode's bundled index.",
+			"description": "Browse skills, plugins and extensions by domain, check their origin and contents, preview what they install, and copy the exact command.",
 			"preview": "tui-hub-installed"
 		},
 		"/privacy.html": {

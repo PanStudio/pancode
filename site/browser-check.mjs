@@ -180,6 +180,72 @@ try {
 		assert.equal(await navPage.locator(`${scope} a[aria-current="page"]`).getAttribute("href"), "/hub.html");
 		await navContext.close();
 	}
+	// The PanHub catalog groups by domain, pairs PanWrite's plugin and optional extension,
+	// and filters by text, kind and lineage.
+	const hubCatalog = JSON.parse(await readFile(join(site, "content/hub-catalog.json"), "utf8"));
+	const hubContext = await browser.newContext({
+		viewport: { width: 1024, height: 900 },
+		permissions: ["clipboard-read", "clipboard-write"],
+	});
+	const hubPage = await hubContext.newPage();
+	await hubPage.goto(`${values.url}/hub.html?__static=1`);
+	const renderedDomains = await hubPage
+		.locator("[data-hub-group]")
+		.evaluateAll((groups) => groups.map((group) => group.dataset.hubDomain));
+	assert.deepEqual(
+		renderedDomains,
+		hubCatalog.domains.map((domain) => domain.id),
+		"PanHub groups packages in the catalog domain order",
+	);
+	const hubTotal = await hubPage.locator("[data-hub-ref]").count();
+	assert.equal(hubTotal, hubCatalog.rows.length, "PanHub renders every catalog ref");
+	// PanWrite acceptance: one paired result under Papers with independent plugin and extension commands + digest.
+	const panwritePair = hubPage.locator("#domain-papers-and-writing [data-hub-pair]");
+	assert.equal(await panwritePair.count(), 1, "PanWrite renders as one paired result under Papers");
+	assert.equal(
+		await panwritePair.locator("#plugin-panwrite .command-line code").innerText(),
+		"pancode hub install plugin:panwrite",
+	);
+	assert.equal(
+		await panwritePair.locator("#extension-panwrite .command-line code").innerText(),
+		"pancode hub install extension:panwrite",
+	);
+	const panwriteExt = hubCatalog.rows.find((row) => row.ref === "extension:panwrite");
+	assert.ok(
+		(await panwritePair.locator("#extension-panwrite").innerText()).includes(panwriteExt.envelopeDigest.slice(0, 12)),
+		"PanWrite optional extension shows its capability envelope digest",
+	);
+	await hubPage.locator("#hub-query").fill("panwrite");
+	assert.equal(await hubPage.locator("[data-hub-group]:visible").count(), 1);
+	assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), 2);
+	assert.equal(await hubPage.locator("[data-hub-count]").innerText(), `2 of ${hubTotal} packages`);
+	await hubPage.locator("#hub-query").fill("zzzz-no-such-package");
+	assert.equal(await hubPage.locator("[data-hub-group]:visible").count(), 0, "Empty domain groups hide");
+	assert.match(await hubPage.locator("[data-hub-count]").innerText(), /^No package matches/);
+	await hubPage.locator("#hub-query").press("Escape");
+	assert.equal(await hubPage.locator("#hub-query").inputValue(), "");
+	assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), hubTotal, "Escape clears the filter");
+	for (const kind of hubCatalog.kinds) {
+		await hubPage.locator(`.hub-chip[data-hub-facet="kind"][data-hub-value="${kind}"]`).click();
+		const ofKind = await hubPage.locator(`[data-hub-ref][data-hub-kind="${kind}"]`).count();
+		assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), ofKind, `Kind ${kind} shows its rows`);
+		assert.equal(await hubPage.locator(`[data-hub-ref][data-hub-kind="${kind}"]:visible`).count(), ofKind);
+	}
+	await hubPage.locator('.hub-chip[data-hub-facet="kind"][data-hub-value=""]').click();
+	for (const lineage of hubCatalog.lineages.map((item) => item.id)) {
+		await hubPage.locator(`.hub-chip[data-hub-facet="lineage"][data-hub-value="${lineage}"]`).click();
+		const ofLineage = await hubPage.locator(`[data-hub-ref][data-hub-lineage="${lineage}"]`).count();
+		assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), ofLineage, `Lineage ${lineage} shows its rows`);
+		assert.equal(await hubPage.locator(`[data-hub-ref][data-hub-lineage="${lineage}"]:visible`).count(), ofLineage);
+	}
+	await hubPage.locator('.hub-chip[data-hub-facet="lineage"][data-hub-value=""]').click();
+	const copyRow = hubPage.locator("[data-hub-ref]").first();
+	await copyRow.locator(".copy").click();
+	assert.equal(
+		await hubPage.evaluate(() => navigator.clipboard.readText()),
+		await copyRow.locator(".command-line code").innerText(),
+	);
+	await hubContext.close();
 	const context = await browser.newContext({
 		viewport: { width: 390, height: 844 },
 		permissions: ["clipboard-read", "clipboard-write"],
@@ -442,6 +508,22 @@ try {
 	assert.ok(
 		await plainPage.locator('.nav-more a[href="/hub.html"]').isVisible(),
 		"The Menu lists PanHub without JavaScript",
+	);
+	await plainPage.goto(`${values.url}/hub.html`);
+	assert.equal(await plainPage.locator("[data-hub-filter]").isVisible(), false, "The filter needs JavaScript");
+	assert.equal(
+		await plainPage.locator("[data-hub-ref]:visible").count(),
+		hubCatalog.rows.length,
+		"Every installable ref is discoverable without JavaScript",
+	);
+	assert.equal(
+		await plainPage.locator("[data-hub-group]:visible").count(),
+		hubCatalog.domains.length,
+		"Every domain section is visible without JavaScript",
+	);
+	assert.match(
+		await plainPage.locator("[data-hub-ref] .command-line code").first().innerText(),
+		/^pancode hub install /,
 	);
 	await plain.close();
 	console.log(`Recorded captures checked: ${recordings} recordings on ${pages / 2} pages.`);
