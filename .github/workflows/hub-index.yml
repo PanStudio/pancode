@@ -45,31 +45,44 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - name: Fetch last published hub index baseline
+        id: baseline
+        env:
+          HUB_INDEX_BOOTSTRAP: ${{ vars.HUB_INDEX_BOOTSTRAP }}
         run: |
           set -euo pipefail
           remote="https://github.com/${GITHUB_REPOSITORY}.git"
           baseline="$RUNNER_TEMP/published-baseline.yaml"
           rm -f "$baseline"
-          if git ls-remote --exit-code "$remote" refs/heads/gh-pages >/dev/null 2>&1; then
+          # Fail closed on network or lookup outages: ls-remote without --exit-code exits 0 only when GitHub answers.
+          ref=$(git ls-remote "$remote" refs/heads/gh-pages)
+          if [ -n "$ref" ]; then
             git fetch --quiet --depth=1 "$remote" refs/heads/gh-pages:refs/remotes/origin/gh-pages
-            if git show refs/remotes/origin/gh-pages:hub-index/index.yaml > "$baseline" 2>/dev/null; then
+            if git cat-file -e refs/remotes/origin/gh-pages:hub-index/index.yaml 2>/dev/null; then
+              git show refs/remotes/origin/gh-pages:hub-index/index.yaml > "$baseline"
+              echo "mode=baseline" >> "$GITHUB_OUTPUT"
               echo "baseline: gh-pages:hub-index/index.yaml"
-            else
-              rm -f "$baseline"
+              exit 0
             fi
           fi
-          if [ ! -s "$baseline" ]; then
-            tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
-            git show "${tag}:hub/index.yaml" > "$baseline"
-            echo "baseline: ${tag}:hub/index.yaml"
+          if [ "$HUB_INDEX_BOOTSTRAP" = "true" ]; then
+            echo "mode=bootstrap" >> "$GITHUB_OUTPUT"
+            echo "baseline: explicit bootstrap (HUB_INDEX_BOOTSTRAP=true)"
+            exit 0
           fi
-      # Before any secret is exposed: the index must match the pinned pack trees, baseline immutability,
-      # tombstone retention, and unchanged remote rows.
+          echo "refused: no published gh-pages:hub-index/index.yaml found; set repository variable HUB_INDEX_BOOTSTRAP=true only for confirmed initial publication" >&2
+          exit 1
+      # Before any secret is exposed: enforce current publisher enrollment, connected verification of any new or
+      # changed remote declarations, baseline immutability, tombstone retention, and exact pin/catalog rules.
       - name: Check the index
-        run: >-
-          node --import tsx scripts/hub/pin-hub.ts --check
-          --baseline-file "$RUNNER_TEMP/published-baseline.yaml"
-          --require-baseline
+        env:
+          BASELINE_MODE: ${{ steps.baseline.outputs.mode }}
+        run: |
+          set -euo pipefail
+          if [ "$BASELINE_MODE" = "bootstrap" ]; then
+            node --import tsx scripts/hub/pin-hub.ts --check --verify-changed --bootstrap
+          else
+            node --import tsx scripts/hub/pin-hub.ts --check --verify-changed --baseline-file "$RUNNER_TEMP/published-baseline.yaml" --require-baseline
+          fi
       - name: Record validated index digest
         id: digest
         run: |

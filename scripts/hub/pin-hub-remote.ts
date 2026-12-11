@@ -562,18 +562,22 @@ export function mergeCommunityRows(
 	files: ReadonlyArray<CommunityRowFile>,
 	options: {
 		committedRows: ReadonlyMap<string, RegistryRow>;
-		/** Exact rows from the protected accepted baseline; required in check mode to detect generated-only tampering. */
+		/** Exact rows from the protected accepted baseline; required in check mode unless `bootstrap` is explicit. */
 		baselineRows?: ReadonlyMap<string, RegistryRow>;
 		/** Identities already taken by first-party rows; extended with the community rows. */
 		identities: Set<string>;
 		check: boolean;
+		/** When true in check mode (protected promotion), connected-verify every new or changed remote row against its signed commit. */
+		verifyChanged?: boolean;
+		/** Explicit initial-publication override when no prior published baseline exists. */
+		bootstrap?: boolean;
 		publishers?: PublisherRegistry;
 		deps?: CommunityFetchDeps;
 	},
 ): CommunityMergeResult {
 	const result: CommunityMergeResult = { entries: [], errors: [], failures: [], fetched: 0 };
 	const hasCommunityRows = files.some((file) => file.rows.length > 0);
-	if (options.check && hasCommunityRows && options.baselineRows === undefined) {
+	if (options.check && hasCommunityRows && options.baselineRows === undefined && !options.bootstrap) {
 		result.errors.push("offline check requires an accepted baseline to verify unchanged remote rows");
 		return result;
 	}
@@ -586,22 +590,47 @@ export function mergeCommunityRows(
 			}
 			options.identities.add(identity);
 			const ref = `${row.kind}:${row.name}`;
+			const source = row.source as HubRowSource;
 			const committed = options.committedRows.get(ref);
 			const baseline = options.baselineRows?.get(ref);
 			if (options.check) {
-				if (committed && indexRowMatches(row, committed)) {
-					// For an unchanged row file (its stated fields still equal the protected baseline), generated fields
-					// in hub/index.yaml must equal the protected baseline row byte for byte so a PR cannot tamper with provides/digests.
-					if (baseline && indexRowMatches(row, baseline) && !sameValue(committed, baseline)) {
+				// Enforce current publisher enrollment on every checked remote row, including unchanged rows.
+				const auth = authorizePublisherSource(options.publishers, row.publisher as string, source.repo);
+				if (!auth.ok) {
+					result.errors.push(`${file.file}: ${ref}: ${auth.error}`);
+					continue;
+				}
+				if (!committed || !indexRowMatches(row, committed)) {
+					result.errors.push(`${file.file}: hub/index.yaml does not hold the ${ref} row this file states`);
+					continue;
+				}
+				if (baseline && indexRowMatches(row, baseline)) {
+					if (!sameValue(committed, baseline)) {
 						result.errors.push(
 							`${file.file}: unchanged remote row ${ref} in hub/index.yaml differs from the accepted baseline`,
 						);
 						continue;
 					}
 					result.entries.push(committed);
-				} else {
-					result.errors.push(`${file.file}: hub/index.yaml does not hold the ${ref} row this file states`);
+					continue;
 				}
+				if (options.verifyChanged) {
+					const refreshed = refreshCommunityRow(row, options.deps, {
+						...(options.publishers ? { publishers: options.publishers } : {}),
+					});
+					if (!refreshed.ok) {
+						result.failures.push(`${file.file} ${ref} at ${source.commit}: ${refreshed.error}`);
+						continue;
+					}
+					result.fetched++;
+					if (!sameValue(committed, refreshed.row)) {
+						result.errors.push(
+							`${file.file}: changed remote row ${ref} in hub/index.yaml does not match the complete regenerated row from ${source.commit}`,
+						);
+						continue;
+					}
+				}
+				result.entries.push(committed);
 				continue;
 			}
 			const refreshed = refreshCommunityRow(row, options.deps, {
@@ -612,8 +641,7 @@ export function mergeCommunityRows(
 				result.entries.push(refreshed.row);
 				continue;
 			}
-			const commit = (row.source as { commit?: unknown } | undefined)?.commit;
-			result.failures.push(`${file.file} ${ref} at ${String(commit)}: ${refreshed.error}`);
+			result.failures.push(`${file.file} ${ref} at ${source.commit}: ${refreshed.error}`);
 		}
 	}
 	return result;

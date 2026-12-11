@@ -954,13 +954,14 @@ function packageMatches(
 	if (options.kinds?.length && !options.kinds.includes(record.kind)) return false;
 	if (options.domains?.length && (!record.category || !options.domains.includes(record.category))) return false;
 	if (options.lineages?.length && (!record.lineage || !options.lineages.includes(record.lineage.kind))) return false;
-	if (
-		options.provides?.length &&
-		!record.provides?.some(
-			(hint) => (isHubComponentKind(hint.kind) || hint.kind === "mcp") && options.provides?.includes(hint.kind),
-		)
-	)
-		return false;
+	if (options.provides?.length) {
+		const providesMatch =
+			record.provides?.some(
+				(hint) => (isHubComponentKind(hint.kind) || hint.kind === "mcp") && options.provides?.includes(hint.kind),
+			) ||
+			(record.kind === "skill" && options.provides.includes("skill"));
+		if (!providesMatch) return false;
+	}
 	return matchesQuery(
 		options,
 		record.name,
@@ -998,6 +999,7 @@ function resourceMatches(
 	if (selection.name && resource.name !== selection.name) return false;
 	if (selection.resourceKey && !keyMatches(resource.key, selection.resourceKey)) return false;
 	if (options.kinds?.length && !options.kinds.includes(resource.kind)) return false;
+	if (!options.kinds?.length && options.provides?.length && !options.provides.includes(resource.kind)) return false;
 	if (options.sources?.length && !options.sources.includes(resource.source.class)) return false;
 	return matchesQuery(options, resource.name, resource.description, ...triggers);
 }
@@ -1049,7 +1051,8 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 		const text = clip(message, HUB_INVENTORY_LIMITS.message);
 		if (!diagnostics.items.includes(text)) diagnostics.push(text);
 	};
-	const wants = (kind: HubComponentKind): boolean => !options.kinds?.length || options.kinds.includes(kind);
+	const wants = (kind: HubComponentKind): boolean =>
+		options.kinds?.length ? options.kinds.includes(kind) : !options.provides?.length || options.provides.includes(kind);
 
 	// Copies underpin package state and resource ownership, so they are read
 	// whenever either of those is requested. The package engine enumerates every

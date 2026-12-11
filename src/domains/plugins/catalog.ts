@@ -328,6 +328,11 @@ const SPDX = /^[A-Za-z0-9.+:() -]{1,128}$/u;
 const FIRST_PARTY_PUBLISHERS: ReadonlySet<string> = new Set(["pancode", "panstudio"]);
 const SHA1_OR_SHA256 = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
+/** Non-blank SPDX expression with no leading or trailing whitespace. */
+function isSpdxLicense(value: unknown): value is string {
+	return typeof value === "string" && value.trim().length > 0 && value.trim() === value && SPDX.test(value);
+}
+
 /** True only for a real Gregorian calendar date in `YYYY-MM-DD` form (refuses `2026-02-31` and non-leap `2026-02-29`). */
 export function isCalendarDate(value: string): boolean {
 	const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(value);
@@ -385,8 +390,7 @@ function parseHubLineage(value: unknown, item: Record<string, unknown>, mode: Hu
 		const revision = boundedText(record.revision, HUB_LINEAGE_LIMITS.revision);
 		if (!revision || !isImmutableRevision(revision))
 			return "curated lineage requires an immutable commit SHA, exact SemVer version, or calendar date";
-		if (typeof record.license !== "string" || !SPDX.test(record.license))
-			return "curated lineage requires a valid SPDX license";
+		if (!isSpdxLicense(record.license)) return "curated lineage requires a valid nonblank SPDX license";
 		const adaptation = boundedText(record.adaptation, HUB_LINEAGE_LIMITS.adaptation);
 		if (!adaptation) return `curated lineage requires adaptation (1..${HUB_LINEAGE_LIMITS.adaptation} chars)`;
 		return { kind: "curated", upstream, revision, license: record.license, adaptation };
@@ -471,8 +475,8 @@ function hubRowProblems(item: Record<string, unknown>, mode: HubIndexMode): stri
 		(typeof item.publisher !== "string" || !HUB_PUBLISHER_PATTERN.test(item.publisher))
 	)
 		problems.push("publisher must be a lowercase GitHub owner name");
-	if (item.license !== undefined && (typeof item.license !== "string" || !SPDX.test(item.license)))
-		problems.push("license must be an SPDX expression of at most 128 characters");
+	if (item.license !== undefined && !isSpdxLicense(item.license))
+		problems.push("license must be a nonblank SPDX expression of at most 128 characters");
 	if (item.tier !== undefined && !HUB_TIERS.includes(item.tier as HubTier))
 		problems.push("tier must be core, verified or listed");
 	for (const field of ["envelopeDigest", "mcpDigest"] as const)
@@ -491,7 +495,7 @@ function hubRowProblems(item: Record<string, unknown>, mode: HubIndexMode): stri
 	}
 	if (typeof item.publisher !== "string") problems.push("publisher is required");
 	if (item.tier === undefined) problems.push("tier is required");
-	if (typeof item.license !== "string") problems.push("license is required");
+	if (!isSpdxLicense(item.license)) problems.push("license is required");
 	if (hasUrl && typeof item.sourceUrl === "string") {
 		const url = item.sourceUrl;
 		if (/^(?:[a-z][a-z0-9+.-]*:\/\/|git@)/i.test(url) || path.isAbsolute(url) || path.win32.isAbsolute(url))

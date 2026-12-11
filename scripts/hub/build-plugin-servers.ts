@@ -42,6 +42,8 @@ interface PluginServerBuild {
 interface PluginServerResult {
 	/** Files written (pin) or differing from what was committed (check). */
 	changed: string[];
+	/** Staged output bytes for changed files, keyed by repository-relative path. */
+	outputs: Array<{ path: string; content: string }>;
 	errors: string[];
 }
 
@@ -147,10 +149,16 @@ async function buildOne(root: string, directory: string): Promise<PluginServerBu
 	};
 }
 
-/** Builds every plugin server; `check` writes nothing and reports each committed file that differs. */
-export async function buildPluginServers(options: { root: string; check: boolean }): Promise<PluginServerResult> {
+/** Builds every plugin server; `check` or `write: false` writes nothing and returns staged outputs. */
+export async function buildPluginServers(options: {
+	root: string;
+	check: boolean;
+	write?: boolean;
+}): Promise<PluginServerResult> {
 	const changed: string[] = [];
+	const outputs: Array<{ path: string; content: string }> = [];
 	const errors: string[] = [];
+	const shouldWrite = options.write ?? !options.check;
 	for (const directory of pluginDirectories(options.root)) {
 		let built: PluginServerBuild;
 		try {
@@ -164,8 +172,9 @@ export async function buildPluginServers(options: { root: string; check: boolean
 			const current = existsSync(absolute) ? readFileSync(absolute, "utf8") : null;
 			if (current === file.content) continue;
 			changed.push(file.path);
-			if (!options.check) writeFileSync(absolute, file.content);
+			outputs.push(file);
+			if (shouldWrite) writeFileSync(absolute, file.content);
 		}
 	}
-	return { changed, errors };
+	return { changed, outputs, errors };
 }

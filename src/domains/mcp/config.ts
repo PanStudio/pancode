@@ -1337,22 +1337,26 @@ export function loadPluginMcpFile(plugin: {
 			`${location}.cwd`,
 		);
 		if (resolved instanceof Error) return fail(resolved.message);
-		// A package tree hash only attests packaged bytes, not remote packages downloaded at launch by uvx/npx/pipx/pnpx/bunx or HTTP endpoints.
-		const launcherBase =
-			"url" in fields
-				? ""
-				: path
-						.basename(fields.command)
-						.toLowerCase()
-						.replace(/\.(?:cmd|exe|bat)$/u, "");
-		const unboundExecutable =
-			"url" in fields ||
-			launcherBase === "uvx" ||
-			launcherBase === "npx" ||
-			launcherBase === "pipx" ||
-			launcherBase === "pnpx" ||
-			launcherBase === "bunx";
-		const coreTrusted = plugin.core === true && !unboundExecutable;
+		// Automatic core trust applies only to positively recognized tree-bound launch shapes: `node ${PLUGIN_ROOT}/<file>`
+		// with no interpreter flags ahead of the script, where `<file>` is an existing regular file strictly inside the
+		// hashed plugin root (`command` never expands `${PLUGIN_ROOT}`).
+		const realRoot = realpathSync(rootPath);
+		const insidePluginRoot = (spec: string | undefined): boolean => {
+			if (!spec?.startsWith(`\${PLUGIN_ROOT}/`)) return false;
+			const rel = spec.slice(`\${PLUGIN_ROOT}/`.length);
+			if (rel.length === 0 || rel.includes("\\") || rel.includes("\0") || rel.split("/").some((p) => p === ".."))
+				return false;
+			const target = path.resolve(realRoot, rel);
+			if (!isStrictDescendant(target, realRoot) || !existsSync(target)) return false;
+			try {
+				const realTarget = realpathSync(target);
+				return isStrictDescendant(realTarget, realRoot) && statSync(realTarget).isFile();
+			} catch {
+				return false;
+			}
+		};
+		const coreTrusted =
+			plugin.core === true && !("url" in fields) && fields.command === "node" && insidePluginRoot(fields.args[0]);
 		const shared = {
 			...baseDeclaration(fields, "plugin", filePath, resolved, false),
 			digest: mcpServerDigest({ ...fields, envVars, pluginContentDigest: plugin.contentDigest }),

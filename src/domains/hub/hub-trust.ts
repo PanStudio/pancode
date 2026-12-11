@@ -316,6 +316,7 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 	let keptEntries: ReadonlyArray<{ kind: string; name: string; version?: string; sha256?: string }> | undefined;
 	if (kept) {
 		const keptFile = path.join(hubIndexDir(stateDir), HUB_INDEX_ASSET);
+		let keptVerified = false;
 		try {
 			const keptBytes = readFileSync(keptFile);
 			if (sha256Hex(keptBytes) === kept.indexSha256) {
@@ -328,10 +329,20 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 							typeof (entry as { kind?: unknown }).kind === "string" &&
 							typeof (entry as { name?: unknown }).name === "string",
 					);
+					keptVerified = true;
 				}
 			}
 		} catch {
-			// Kept index unreadable; revocation baseline from hub-trust.json still applies.
+			// Handled below: repair is allowed for the known digest; advancing to different bytes requires a verified baseline.
+		}
+		if (!keptVerified && statement.value.indexSha256 !== kept.indexSha256) {
+			return refuse(
+				stateDir,
+				url.href,
+				"malformed",
+				`kept hub index at sequence ${kept.indexSequence} (${kept.indexSha256}) is missing or damaged; cannot verify version immutability before advancing to ${statement.value.indexSha256}`,
+				now,
+			);
 		}
 	}
 	let revoked: HubRevocation[];

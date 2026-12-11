@@ -391,7 +391,7 @@ export async function runHubScope(
 			cwd: deps.getCwd(),
 			audience: "model",
 			include: { packages: true, copies: false, resources: wantsResources },
-			...(kind !== undefined ? { kinds: [kind] } : {}),
+			...(kind === "plugin" ? { kinds: ["plugin"] } : kind !== undefined ? { provides: [kind] } : {}),
 			...(query.length > 0 ? { query } : {}),
 			...(ref.length > 0 ? { ref } : {}),
 			...(deps.skillLoaderOptions?.trustProjectCompatRoots !== undefined

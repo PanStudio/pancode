@@ -38,7 +38,6 @@ import {
 	packLicense,
 	parsePublisherRegistry,
 	type RegistryRow,
-	readPublisherRegistry,
 	requiredDigestProblems,
 	rowFileProblems,
 	unpinnedLaunches,
@@ -406,8 +405,8 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 
 	// If the PR also edits hub/index.yaml, verify changed remote rows match the complete regenerated row and
 	// unchanged remote rows match base byte for byte (a PR editing only generated provides/tier/digests fails).
+	const proposedIndex = indexChange?.content !== undefined ? parseCatalogContent(indexChange.content) : undefined;
 	if (indexChange?.content !== undefined) {
-		const proposedIndex = parseCatalogContent(indexChange.content);
 		const baseIndex = parseCatalogContent(indexChange.baseContent) ?? baseCatalog;
 		if (!proposedIndex) {
 			failures.push({ file: "hub/index.yaml", message: "hub/index.yaml could not be parsed as a catalog" });
@@ -438,17 +437,22 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 		}
 	}
 
-	// Run the single strict catalog-wide validator across the proposed catalog (duplicate name/content/upstream,
-	// lineage/domain, dependencies, revocations, tombstones, and version-bytes immutability).
-	if (baseCatalog || regeneratedByRef.size > 0) {
-		const proposedEntries: RegistryRow[] = [
-			...baseEntries.filter(
-				(entry) => !replacedRefs.has(`${entry.kind}:${entry.name}`) && !regeneratedByRef.has(`${entry.kind}:${entry.name}`),
-			),
-			...regeneratedByRef.values(),
-		];
+	// Run the single strict catalog-wide validator across the proposed candidate catalog (bundled rows from the
+	// candidate hub/index.yaml when changed, unchanged remote rows from base, changed remote rows regenerated).
+	// Base entries and revocations serve only as the comparison baseline.
+	if (baseCatalog || proposedIndex || regeneratedByRef.size > 0) {
+		const candidateBundled = proposedIndex
+			? proposedIndex.entries.filter((entry) => entry.source === undefined)
+			: baseEntries.filter((entry) => entry.source === undefined);
+		const candidateRemote = baseEntries.filter(
+			(entry) =>
+				entry.source !== undefined &&
+				!replacedRefs.has(`${entry.kind}:${entry.name}`) &&
+				!regeneratedByRef.has(`${entry.kind}:${entry.name}`),
+		);
+		const proposedEntries: RegistryRow[] = [...candidateBundled, ...candidateRemote, ...regeneratedByRef.values()];
 		const revokedChange = changed.find((item) => item.file === "hub/revoked.yaml");
-		let proposedRevoked: unknown = baseRevoked;
+		let proposedRevoked: unknown = proposedIndex?.revoked ?? baseRevoked;
 		if (revokedChange?.content !== undefined) {
 			try {
 				proposedRevoked = (parse(revokedChange.content) as { revoked?: unknown } | null)?.revoked;
@@ -458,7 +462,7 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 		}
 		const validated = validateHubCatalog({ entries: proposedEntries, revoked: proposedRevoked }, "hub/index.yaml", {
 			mode: "remote",
-			...(baseCatalog ? {} : { allowExternalRequires: true }),
+			...(baseCatalog || proposedIndex ? {} : { allowExternalRequires: true }),
 			baseline: { label: "base", entries: baseEntries, revoked: baseRevoked },
 		});
 		for (const message of validated.diagnostics) {
@@ -523,7 +527,11 @@ function baseCatalogAt(root: string, base: string): HubReviewBaseCatalog | undef
 	return shown.status === 0 ? parseCatalogContent(shown.stdout) : undefined;
 }
 
-function basePublishersAt(root: string, base: string, submission: boolean): PublisherRegistry {
+/**
+ * Publisher enrollment authority comes ONLY from the protected base ref. A candidate PR cannot establish its own
+ * signing authority by adding or editing `hub/community/publishers.yaml` in the same change that submits rows.
+ */
+function basePublishersAt(root: string, base: string): PublisherRegistry {
 	const mergeBase = git(root, ["merge-base", base, "HEAD"]).trim();
 	const shown = spawnSync("git", ["show", `${mergeBase}:${PUBLISHERS_FILE}`], { cwd: root, encoding: "utf8" });
 	if (shown.status === 0) {
@@ -537,8 +545,7 @@ function basePublishersAt(root: string, base: string, submission: boolean): Publ
 			};
 		}
 	}
-	// A submission PR never supplies its own publisher registry; a maintainer PR may read the local checkout.
-	return submission ? { present: false, publishers: new Map(), problems: [] } : readPublisherRegistry(root);
+	return { present: false, publishers: new Map(), problems: [] };
 }
 
 function main(argv: string[]): number {
@@ -562,7 +569,7 @@ function main(argv: string[]): number {
 	}
 	const root = path.resolve(import.meta.dirname, "../..");
 	const baseCatalog = baseCatalogAt(root, base);
-	const publishers = basePublishersAt(root, base, submission);
+	const publishers = basePublishersAt(root, base);
 	const result = reviewHubChanges(changedSince(root, base), {
 		submission,
 		...(baseCatalog ? { baseCatalog } : {}),

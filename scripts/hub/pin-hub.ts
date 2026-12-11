@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse, stringify } from "yaml";
 import type { HubRevocation } from "../../src/core/hub-revocations.js";
@@ -28,6 +29,8 @@ const root = path.resolve(import.meta.dirname, "../..");
 const destination = path.join(root, "hub", "index.yaml");
 const checkMode = process.argv.includes("--check");
 const requireBaseline = process.argv.includes("--require-baseline");
+const verifyChanged = process.argv.includes("--verify-changed");
+const bootstrapMode = process.argv.includes("--bootstrap");
 const baselineFlagIndex = process.argv.indexOf("--baseline");
 const explicitBaselineRef = baselineFlagIndex >= 0 ? process.argv[baselineFlagIndex + 1] : undefined;
 if (baselineFlagIndex >= 0 && (!explicitBaselineRef || explicitBaselineRef.startsWith("-"))) {
@@ -41,14 +44,127 @@ if (baselineFileFlagIndex >= 0 && (!explicitBaselineFile || explicitBaselineFile
 	process.exit(2);
 }
 
+interface ParsedBaseline {
+	label: string;
+	entries: RegistryRow[];
+	rowsByRef: Map<string, RegistryRow>;
+	revoked: HubRevocation[];
+}
+
+const BASELINE_SHA256 = /^[a-f0-9]{64}$/u;
+
+function parseBaselineYaml(label: string, text: string): ParsedBaseline {
+	let parsed: unknown;
+	try {
+		parsed = parse(text);
+	} catch (error) {
+		throw new Error(`baseline ${label} is not valid YAML: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+		throw new Error(`baseline ${label} must be a mapping containing an entries list`);
+	const doc = parsed as { entries?: unknown; revoked?: unknown };
+	if (!Array.isArray(doc.entries)) throw new Error(`baseline ${label} is missing an entries list`);
+	for (const [index, row] of doc.entries.entries()) {
+		if (
+			!row ||
+			typeof row !== "object" ||
+			typeof (row as { kind?: unknown }).kind !== "string" ||
+			typeof (row as { name?: unknown }).name !== "string"
+		) {
+			throw new Error(`baseline ${label}: entries[${index}] must name kind and name`);
+		}
+	}
+	if (doc.revoked !== undefined && !Array.isArray(doc.revoked))
+		throw new Error(`baseline ${label}: revoked must be a list`);
+	const revoked: HubRevocation[] = [];
+	for (const [index, item] of (doc.revoked ?? []).entries()) {
+		const record = item as { sha256?: unknown; reason?: unknown; date?: unknown } | null;
+		if (
+			!record ||
+			typeof record !== "object" ||
+			typeof record.sha256 !== "string" ||
+			!BASELINE_SHA256.test(record.sha256)
+		)
+			throw new Error(`baseline ${label}: revoked[${index}] must carry a valid sha256 digest`);
+		revoked.push({
+			sha256: record.sha256,
+			reason: typeof record.reason === "string" ? record.reason : "",
+			date: typeof record.date === "string" ? record.date : "",
+		});
+	}
+	const entries = doc.entries as RegistryRow[];
+	return {
+		label,
+		entries,
+		rowsByRef: new Map(entries.map((row) => [`${row.kind}:${row.name}`, row])),
+		revoked,
+	};
+}
+
+function readGitIndexBaseline(ref: string): ParsedBaseline | null {
+	const shown = spawnSync("git", ["show", `${ref}:hub/index.yaml`], {
+		cwd: root,
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+	});
+	if (shown.status !== 0) return null;
+	return parseBaselineYaml(ref, shown.stdout);
+}
+
+function readFileIndexBaseline(file: string): ParsedBaseline | null {
+	if (!existsSync(file)) return null;
+	return parseBaselineYaml(file, readFileSync(file, "utf8"));
+}
+
+function lastReleaseBaseline(): ParsedBaseline | null {
+	const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"], {
+		cwd: root,
+		encoding: "utf8",
+	});
+	if (tag.status !== 0) return null;
+	return readGitIndexBaseline(tag.stdout.trim());
+}
+
+const baselines: ParsedBaseline[] = [];
+let releaseBaseline: ParsedBaseline | null = null;
+let explicitBaseline: ParsedBaseline | null = null;
+try {
+	releaseBaseline = lastReleaseBaseline();
+	if (releaseBaseline) baselines.push(releaseBaseline);
+	if (explicitBaselineFile) {
+		explicitBaseline = readFileIndexBaseline(explicitBaselineFile);
+		if (!explicitBaseline) throw new Error(`could not read --baseline-file ${explicitBaselineFile}`);
+		baselines.push(explicitBaseline);
+	} else if (explicitBaselineRef) {
+		explicitBaseline = readGitIndexBaseline(explicitBaselineRef);
+		if (!explicitBaseline) throw new Error(`could not read hub/index.yaml at --baseline ${explicitBaselineRef}`);
+		baselines.push(explicitBaseline);
+	}
+} catch (error) {
+	process.stderr.write(
+		`hub:${checkMode ? "check" : "pin"}: ${error instanceof Error ? error.message : String(error)}\n`,
+	);
+	process.exit(1);
+}
+const acceptedBaseline = explicitBaseline ?? releaseBaseline;
+if (requireBaseline && !acceptedBaseline && !bootstrapMode) {
+	process.stderr.write(
+		`hub:${checkMode ? "check" : "pin"}: --require-baseline set but no published baseline was found (pass --bootstrap only for initial publication)\n`,
+	);
+	process.exit(1);
+}
+
 // ---------------------------------------------------------------------------
-// 0. Build each plugin's MCP server from its src/ into server.mjs and mcp.json,
-// then its Claude Code .mcp.json from that mcp.json. They are package files,
-// so they must be current before the pins below hash the tree.
+// 0. Stage each plugin's MCP server (`server.mjs`, `mcp.json`) and Claude Code
+// `.mcp.json` in memory without writing into the repository. Staged copies are
+// validated and hashed below; nothing is promoted to disk until every gate passes.
 // ---------------------------------------------------------------------------
-const servers = await buildPluginServers({ root, check: checkMode });
+const servers = await buildPluginServers({ root, check: checkMode, write: false });
+const stagedServerMap = new Map(servers.outputs.map((file) => [file.path, file.content]));
 const claudeForms =
-	servers.errors.length > 0 ? { changed: [], errors: [] } : generateClaudeMcpFiles({ root, check: checkMode });
+	servers.errors.length > 0
+		? { changed: [], outputs: [], errors: [] }
+		: generateClaudeMcpFiles({ root, check: checkMode, write: false, stagedFiles: stagedServerMap });
 const buildErrors = [...servers.errors, ...claudeForms.errors];
 if (buildErrors.length > 0) {
 	for (const error of buildErrors) process.stderr.write(`hub plugin server error: ${error}\n`);
@@ -59,6 +175,26 @@ if (checkMode && servers.changed.length + claudeForms.changed.length > 0) {
 		process.stderr.write(`hub:check: ${file} does not match what its plugin's src/ builds\n`);
 	process.stderr.write("Run `pnpm hub:pin` and commit the result.\n");
 	process.exit(1);
+}
+const stagedPackageOutputs = [...servers.outputs, ...claudeForms.outputs];
+const stagedDirs = new Map<string, string>();
+if (!checkMode && stagedPackageOutputs.length > 0) {
+	const stageRoot = mkdtempSync(path.join(tmpdir(), "pancode-hub-pin-stage-"));
+	process.on("exit", () => rmSync(stageRoot, { recursive: true, force: true }));
+	const byDir = new Map<string, Array<{ rel: string; content: string }>>();
+	for (const output of stagedPackageOutputs) {
+		const absolute = path.join(root, output.path);
+		const dir = path.dirname(absolute);
+		const list = byDir.get(dir) ?? [];
+		list.push({ rel: path.basename(absolute), content: output.content });
+		byDir.set(dir, list);
+	}
+	for (const [realDir, files] of byDir) {
+		const copyDir = path.join(stageRoot, path.basename(realDir));
+		cpSync(realDir, copyDir, { recursive: true, verbatimSymlinks: true });
+		for (const file of files) writeFileSync(path.join(copyDir, file.rel), file.content);
+		stagedDirs.set(realDir, copyDir);
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -196,9 +332,10 @@ function reportAuthoringWarnings(result: ReturnType<typeof validateHubPack>): vo
 				process.stderr.write(`hub warning: ${path.relative(root, diag.path ?? resource.path)}: ${diag.message}\n`);
 }
 for (const target of packages) {
-	const result = validateHubPack(target.directory, { authoring: { knownSkills } });
+	const effectiveDir = stagedDirs.get(target.directory) ?? target.directory;
+	const result = validateHubPack(effectiveDir, { authoring: { knownSkills } });
 	reportAuthoringWarnings(result);
-	const launcherErrors = unpinnedLaunches(target.directory);
+	const launcherErrors = unpinnedLaunches(effectiveDir);
 	if (!result.valid || launcherErrors.length > 0) {
 		const msgs = [
 			...result.diagnostics.map((d) => d.message),
@@ -450,9 +587,10 @@ const localEntries: RegistryRow[] = validatedPackages.flatMap(({ directory, expe
 		return [];
 	}
 	assignedRefs.add(ref);
+	const effectiveDir = stagedDirs.get(directory) ?? directory;
 	const sourceUrl = path.relative(path.dirname(destination), directory).split(path.sep).join("/");
-	const row = buildRegistryRow(directory, result, { sourceUrl }, assignment);
-	for (const digestError of requiredDigestProblems(directory, row)) assignmentErrors.push(`${ref}: ${digestError}`);
+	const row = buildRegistryRow(effectiveDir, result, { sourceUrl }, assignment);
+	for (const digestError of requiredDigestProblems(effectiveDir, row)) assignmentErrors.push(`${ref}: ${digestError}`);
 	return [row];
 });
 for (const ref of Object.keys(BUNDLED_CATALOG_ASSIGNMENTS)) {
@@ -493,96 +631,11 @@ for (const ref of defaultRefs as string[]) {
 }
 
 // ---------------------------------------------------------------------------
-// Read baseline index state (last release tag and any explicit --baseline ref)
-// for version-bytes immutability across ALL rows (bundled and external) and
-// revocation-tombstone retention.
-// ---------------------------------------------------------------------------
-interface ParsedBaseline {
-	label: string;
-	entries: RegistryRow[];
-	rowsByRef: Map<string, RegistryRow>;
-	revoked: HubRevocation[];
-}
-
-function parseBaselineYaml(label: string, text: string): ParsedBaseline {
-	const parsed = parse(text) as {
-		entries?: RegistryRow[];
-		revoked?: Array<{ sha256?: unknown; reason?: unknown; date?: unknown }>;
-	} | null;
-	const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
-	const revoked: HubRevocation[] = (Array.isArray(parsed?.revoked) ? parsed.revoked : [])
-		.filter((item): item is { sha256: string; reason: string; date: string } => typeof item?.sha256 === "string")
-		.map((item) => ({
-			sha256: item.sha256,
-			reason: typeof item.reason === "string" ? item.reason : "",
-			date: typeof item.date === "string" ? item.date : "",
-		}));
-	return {
-		label,
-		entries,
-		rowsByRef: new Map(entries.map((row) => [`${row.kind}:${row.name}`, row])),
-		revoked,
-	};
-}
-
-function readGitIndexBaseline(ref: string): ParsedBaseline | null {
-	const shown = spawnSync("git", ["show", `${ref}:hub/index.yaml`], {
-		cwd: root,
-		encoding: "utf8",
-		maxBuffer: 64 * 1024 * 1024,
-	});
-	if (shown.status !== 0) return null;
-	return parseBaselineYaml(ref, shown.stdout);
-}
-
-function readFileIndexBaseline(file: string): ParsedBaseline | null {
-	if (!existsSync(file)) return null;
-	return parseBaselineYaml(file, readFileSync(file, "utf8"));
-}
-
-function lastReleaseBaseline(): ParsedBaseline | null {
-	const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"], {
-		cwd: root,
-		encoding: "utf8",
-	});
-	if (tag.status !== 0) return null;
-	return readGitIndexBaseline(tag.stdout.trim());
-}
-
-const baselines: ParsedBaseline[] = [];
-const releaseBaseline = lastReleaseBaseline();
-if (releaseBaseline) baselines.push(releaseBaseline);
-let explicitBaseline: ParsedBaseline | null = null;
-if (explicitBaselineFile) {
-	explicitBaseline = readFileIndexBaseline(explicitBaselineFile);
-	if (!explicitBaseline) {
-		process.stderr.write(`hub:${checkMode ? "check" : "pin"}: could not read --baseline-file ${explicitBaselineFile}\n`);
-		process.exit(1);
-	}
-	baselines.push(explicitBaseline);
-} else if (explicitBaselineRef) {
-	explicitBaseline = readGitIndexBaseline(explicitBaselineRef);
-	if (!explicitBaseline) {
-		process.stderr.write(
-			`hub:${checkMode ? "check" : "pin"}: could not read hub/index.yaml at --baseline ${explicitBaselineRef}\n`,
-		);
-		process.exit(1);
-	}
-	baselines.push(explicitBaseline);
-}
-const acceptedBaseline = explicitBaseline ?? releaseBaseline;
-if (requireBaseline && !acceptedBaseline) {
-	process.stderr.write(
-		`hub:${checkMode ? "check" : "pin"}: --require-baseline set but no published baseline was found\n`,
-	);
-	process.exit(1);
-}
-
-// ---------------------------------------------------------------------------
 // 3a. Community rows. hub:pin fetches each row file's exact commit with
 // enrolled publisher signature verification and regenerates its index row from
-// the tree. Any failure aborts BEFORE writing any generated file. hub:check
-// runs offline against the accepted baseline so generated-only tampering fails.
+// the tree. hub:check enforces current publisher enrollment, requires the
+// accepted baseline (unless --bootstrap), and with --verify-changed runs
+// connected verification on new or changed remote declarations.
 // ---------------------------------------------------------------------------
 const community = readCommunityRowFiles(root);
 const publishers = readPublisherRegistry(root);
@@ -598,24 +651,23 @@ const merged = mergeCommunityRows(community.files, {
 	...(acceptedBaseline ? { baselineRows: acceptedBaseline.rowsByRef } : {}),
 	identities: names,
 	check: checkMode,
+	verifyChanged,
+	bootstrap: bootstrapMode,
 	publishers,
 });
 const communityEntries = merged.entries;
 const fetchFailures = merged.failures.length;
 const fetchedRows = merged.fetched;
 communityErrors.push(...merged.errors);
-for (const failure of merged.failures) process.stderr.write(`hub:pin: ${failure}\n`);
-if (checkMode && communityErrors.length > 0) {
-	for (const error of communityErrors) process.stderr.write(`hub community error: ${error}\n`);
-	process.stderr.write(`hub:check: ${communityErrors.length} community row violation(s); run pnpm hub:pin\n`);
-	process.exit(1);
-}
-if (!checkMode && (communityErrors.length > 0 || fetchFailures > 0)) {
+for (const failure of merged.failures) process.stderr.write(`hub:${checkMode ? "check" : "pin"}: ${failure}\n`);
+if (communityErrors.length > 0 || fetchFailures > 0) {
 	for (const error of communityErrors) process.stderr.write(`hub community error: ${error}\n`);
 	if (fetchFailures > 0) {
 		process.stderr.write(
-			`hub:pin: ${fetchFailures} community row(s) failed verification; refusing to write generated files\n`,
+			`hub:${checkMode ? "check" : "pin"}: ${fetchFailures} community row(s) failed verification; refusing without writing generated files\n`,
 		);
+	} else if (checkMode) {
+		process.stderr.write(`hub:check: ${communityErrors.length} community row violation(s); run pnpm hub:pin\n`);
 	}
 	process.exit(1);
 }
@@ -628,10 +680,7 @@ const entries: RegistryRow[] = [...localEntries, ...communityEntries].sort(
 const content = `# Generated by pnpm hub:pin. SHA-256 covers every package file.\n${stringify({ entries, revoked: revokedList.revoked })}`;
 
 // ---------------------------------------------------------------------------
-// 3b. Run the single strict catalog-wide validator (4 MiB limit, schema,
-// lineage/domain, duplicate name/content/upstream, requirements DAG,
-// revocations, tombstone retention, and version-bytes immutability across all
-// rows) BEFORE writing or accepting any generated file.
+// 3b. Run the single strict catalog-wide validator BEFORE promoting any output.
 // ---------------------------------------------------------------------------
 const contentBytes = Buffer.from(content, "utf8");
 const parsedCandidate = parse(content) as unknown;
@@ -658,9 +707,10 @@ if (catalogErrors.length > 0) {
 }
 
 // ---------------------------------------------------------------------------
-// 3c. Refresh/check normalized skill evidence only after every catalog gate passed.
+// 3c. Validate normalized skill pins and marketplace projection in memory
+// BEFORE promoting any generated file to disk.
 // ---------------------------------------------------------------------------
-const skillResult = pinSkillsCatalog({ check: checkMode });
+const skillResult = pinSkillsCatalog({ check: checkMode, write: false });
 if (!skillResult.ok) {
 	if (skillResult.errors.length > 0) {
 		for (const err of skillResult.errors) process.stderr.write(`pin-skills: ${err}\n`);
@@ -677,20 +727,13 @@ if (!skillResult.ok) {
 	process.exit(1);
 }
 
-if (checkMode) {
-	if (!existsSync(destination) || readFileSync(destination, "utf8") !== content) {
-		process.stderr.write("The hub pins are stale; run pnpm hub:pin.\n");
-		process.exit(1);
-	}
-} else {
-	mkdirSync(path.dirname(destination), { recursive: true });
-	writeFileSync(destination, content);
-}
-
-// ---------------------------------------------------------------------------
-// 4. Project the pinned packages into the Claude Code repository marketplace
-// ---------------------------------------------------------------------------
-const marketplace = generateHubMarketplace({ root, check: checkMode });
+const marketplace = generateHubMarketplace({
+	root,
+	check: checkMode,
+	write: false,
+	indexContent: content,
+	stagedDirs,
+});
 for (const skip of marketplace.excluded) {
 	process.stdout.write(
 		`not published to Claude Code: ${skip.name} (${REMOTE_SOURCE_URL.test(skip.sourceUrl) ? skip.sourceUrl : `hub/${skip.sourceUrl}`}) — ${skip.reason}\n`,
@@ -707,10 +750,25 @@ if (!marketplace.ok) {
 }
 
 if (checkMode) {
+	if (!existsSync(destination) || readFileSync(destination, "utf8") !== content) {
+		process.stderr.write("The hub pins are stale; run pnpm hub:pin.\n");
+		process.exit(1);
+	}
 	process.stdout.write(
 		`Verified ${templateTargets.length} authoring templates, ${skillResult.entries.length} normalized skills, ${localEntries.length} full-tree hub pack pins, ${communityEntries.length} community rows against their row files, ${revokedList.revoked.length} revocations, and ${marketplace.entries.length} of ${entries.length} packages published as Claude Code marketplace entries.\n`,
 	);
 } else {
+	// Promote all staged outputs only after every validation and projection succeeded.
+	for (const file of stagedPackageOutputs) {
+		const target = path.join(root, file.path);
+		mkdirSync(path.dirname(target), { recursive: true });
+		writeFileSync(target, file.content);
+	}
+	writeFileSync(skillResult.manifestPath, skillResult.manifest, "utf8");
+	mkdirSync(path.dirname(destination), { recursive: true });
+	writeFileSync(destination, content);
+	mkdirSync(path.dirname(marketplace.path), { recursive: true });
+	writeFileSync(marketplace.path, marketplace.content);
 	process.stdout.write(
 		`Validated ${templateTargets.length} templates, refreshed ${skillResult.entries.length} skills, pinned ${entries.length} packs (${fetchedRows} community rows fetched by commit), and published ${marketplace.entries.length} of ${entries.length} as Claude Code marketplace entries.\n`,
 	);
