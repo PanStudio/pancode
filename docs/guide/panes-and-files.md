@@ -9,8 +9,9 @@ This page covers the PanCode window, Panos at home, agent tabs and panes, the wi
 Bare `pancode` boots straight into the terminal it was started in. It starts no
 other program and installs nothing beyond PanCode itself. On Linux x64 (glibc
 2.28 or newer), WSL, macOS and native Windows x64, the installer places the
-PanCode window (`0.5.32-7`, built on Rio `v0.5.32`) beside PanCode, and the app
-launcher, Start Menu or `~/Applications/PanCode.app` opens PanCode in it. In
+PanCode window (`0.5.32-8`, built on Rio `v0.5.32`) beside PanCode, and the app
+launcher, Start Menu or `~/Applications/PanCode.app` opens PanCode in the exact
+window version this build ships. In
 the PanCode window, unless your settings set `interface.mode` or
 `interface.frameRate`, PanCode runs fullscreen with the side rail and draws at
 the refresh rate of the monitor its window is on, following the monitor when
@@ -144,8 +145,9 @@ interactive terminal with `/tour`.
 ## Agent tabs and panes
 
 In the PanCode window, Panos and the operator share one workspace of tabs and
-split panes (splits open through the `terminal` tool on every OS, and with
-`Cmd+D` / `Cmd+Shift+D` or the Tab menu on macOS; see
+split panes (splits open through the `terminal` tool on every OS, and from
+Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
+`Cmd+Shift+D` pass through to PanCode; see
 [PanCode window shortcuts](keyboard-and-terminals.md#pancode-window-shortcuts)):
 
 - **Rail `agents` section.** Under `THREADS` in the side rail, the `agents`
@@ -166,9 +168,11 @@ split panes (splits open through the `terminal` tool on every OS, and with
   concurrent auto-opened tabs) and restores keyboard focus to Panos's tab so
   typing is uninterrupted
   ([panterm-lane-tabs.ts](../../src/interactive/panterm-lane-tabs.ts)).
-- **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window (`0.5.32-7`)
-  exposes a local owner-only control channel (`PANTERM_CONTROL`) that Panos uses
-  through the [`terminal` tool](tool-usage.md#terminal-manage-window-tabs-and-panes-by-name)
+- **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window (`0.5.32-8`)
+  exposes a local owner-only control channel (`PANTERM_CONTROL`; on Linux and
+  macOS the socket lives at `<runtime dir>/pancode/control-<hash>.sock` when a
+  private runtime directory exists, else `<config-dir>/control.sock`) that Panos
+  uses through the [`terminal` tool](tool-usage.md#terminal-manage-window-tabs-and-panes-by-name)
   to `list`, `open`, `focus`, `title`, `resize`, `close` and `send` keys to
   tabs and split panes by name ([terminal-surface.ts](../../src/tools/terminal-surface.ts)):
   - `open` creates tabs or splits (`where: "right"` or `"down"`) of kind
