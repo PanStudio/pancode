@@ -25,14 +25,13 @@ rows:
       source: https://github.com/<owner>/<repo>
 ```
 
-`pnpm hub:pin` fetches that exact commit, refuses a tree whose digest differs from `sha256`, and writes the index
-row from the tree. Every field the row file states must hold at the commit. Hints such as `provides`, `requires`,
-`envelopeDigest` and `mcpDigest` are derived, so you may leave them out.
+`pnpm hub:pin` and the hub review job require independent maintainer enrollment of the publisher, authorized SSH signing key(s) (`allowedSigners`), and allowed repository URL(s) in `hub/community/publishers.yaml`, and verify that the pinned commit carries a valid SSH signature from an enrolled key. They fetch that exact commit, refuse a missing enrollment, unapproved repository, bad signature, or tree digest mismatch, and write the index row from the tree. Every field the row file states must hold at the commit. Hints such as `provides`, `requires`, `envelopeDigest` and `mcpDigest` are derived, so you may leave them out.
 
 ## Submitting
 
+- First obtain independent maintainer enrollment in `hub/community/publishers.yaml` for your publisher name, SSH signing key(s) (`allowedSigners`), and canonical repository URL(s); a pull request cannot enroll its own key.
+- Push an SSH-signed commit signed by an enrolled key, never a branch or tag. A new version is a new signed commit and a new `sha256`.
 - Change one row file and nothing else. The hub review job fails a pull request from a fork that touches more.
-- Name a commit, never a branch or tag. A new version is a new commit and a new `sha256`.
 - State a licence, primary browse domain (`category`), and `lineage` (`kind: community` with your `publisher` and
   `source`). `native`, `curated` and `synthesized` lineage are reserved for PanStudio maintainers.
 - Start at `tier: listed`. A listed pack installs with foreign trust: its MCP servers and skills stay held until
