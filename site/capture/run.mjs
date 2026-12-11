@@ -49,7 +49,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, hostname, userInfo } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -144,6 +144,27 @@ const stampedPackagePath = join(scratch, "stamped-package.json");
 writeFileSync(stampedPackagePath, `${JSON.stringify({ ...pancodePackage, version: releaseVersion }, null, "\t")}\n`);
 const sandboxPackagePath =
 	pancode.packageDir === "." ? "/opt/pancode/package.json" : `/opt/pancode/${pancode.packageDir}/package.json`;
+// Stamp GUI client bundles carrying the pre-release version so the web client matches the stamped server.
+const stampedGuiBinds = [];
+if (pancodeVersion !== releaseVersion) {
+	const guiAssetsHost = join(pancode.root, pancode.packageDir, "dist/gui/client/assets");
+	const guiAssetsSandbox =
+		pancode.packageDir === "."
+			? "/opt/pancode/dist/gui/client/assets"
+			: `/opt/pancode/${pancode.packageDir}/dist/gui/client/assets`;
+	if (existsSync(guiAssetsHost)) {
+		const stampedGuiDir = join(scratch, "stamped-gui-assets");
+		mkdirSync(stampedGuiDir, { recursive: true });
+		for (const file of readdirSync(guiAssetsHost)) {
+			if (!file.endsWith(".js")) continue;
+			const raw = readFileSync(join(guiAssetsHost, file), "utf8");
+			if (!raw.includes(pancodeVersion)) continue;
+			const dest = join(stampedGuiDir, file);
+			writeFileSync(dest, raw.replaceAll(pancodeVersion, releaseVersion));
+			stampedGuiBinds.push("--ro-bind", dest, `${guiAssetsSandbox}/${file}`);
+		}
+	}
+}
 const buildNote = [
 	...(pancodeCommit ? [`commit ${pancodeCommit}`] : []),
 	...(pancodeVersion !== releaseVersion ? [`displayed as ${releaseVersion}`] : []),
@@ -541,6 +562,7 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 		"--ro-bind",
 		stampedPackagePath,
 		sandboxPackagePath,
+		...stampedGuiBinds,
 		...(scenario.privateNet ? ["--unshare-net", "--unshare-pid"] : []),
 		...[...(scenario.peers ?? []), ...(scenario.hostTools ?? [])].flatMap((name) => [
 			"--ro-bind",

@@ -844,15 +844,11 @@
 					"keys": ["Enter"]
 				},
 				{
-					"wait": "Skills|Hub|PanHub",
+					"wait": "Browse.*Installed|PanHub|Hub",
 					"timeout": 20
 				},
 				{
-					"keys": ["Left", "Left", "Left", "Left"]
-				},
-				{
-					"wait": "❯ Skills",
-					"timeout": 15
+					"pause": 0.4
 				},
 				{
 					"type": "/"
@@ -883,7 +879,7 @@
 					"keys": ["Enter"]
 				},
 				{
-					"wait": "Local coding agents|proposed|Claude",
+					"wait": "Claude Code",
 					"timeout": 20
 				},
 				{
@@ -929,18 +925,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"wait": "Skills|Hub|PanHub",
+					"wait": "Browse.*Installed|PanHub|Hub",
 					"timeout": 20
-				},
-				{
-					"keys": ["Left", "Left", "Left", "Left"]
-				},
-				{
-					"wait": "❯ Skills",
-					"timeout": 15
-				},
-				{
-					"keys": ["s"]
 				},
 				{
 					"pause": 0.4
@@ -3035,7 +3021,7 @@
 		{
 			"id": "gui-desktop",
 			"summary": "the desktop app on the calibration-lab project: a finished build-and-test task, the approval card for git push, then the Start a session page",
-			"title": "PanCode desktop app on GitHub Copilot",
+			"title": "PanCode desktop app",
 			"live": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -3090,7 +3076,7 @@
 				},
 				{
 					"see": "\\d+ tool calls?\\n",
-					"approve": "role=button[name=/^Approve/]",
+					"approve": "role=button[name=/^(?:Confirm: )?Approve/]",
 					"timeout": 240
 				},
 				{

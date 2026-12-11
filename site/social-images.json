@@ -104,7 +104,7 @@
 			"path": "assets/social/gui-task.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "5bce3e153f03cab14180072bddf41cd8c29023cddbb5ebddbcba8fa168afd744"
+			"sha256": "ece1a408a0d24dd2af3fd71386007cefa4ecd47185251eaf3b4db2861b31e2fa"
 		},
 		"tui-configure-saved": {
 			"source": "assets/guides/tui-configure-saved.png",
@@ -125,63 +125,63 @@
 			"path": "assets/social/tui-context.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "3d223dcdf5c647e960c06ccff8e79a466bd24cf8961b00ff54acd897ead8d648"
+			"sha256": "aa48bb5f5de32a92eb7f9bff6e710c37c48b621d8f517534a14f035b60038855"
 		},
 		"tui-experiment-contract": {
 			"source": "assets/guides/tui-experiment-contract.png",
 			"path": "assets/social/tui-experiment-contract.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "776b45b2a76dda386463821dc9bcc2f1644634857a228d4bddbd0211d65c65cb"
+			"sha256": "5c57e8aed5df13e5688ab0ee8e4b9867f7e723af8f0e4c8c98c676ffc3c3d6ca"
 		},
 		"tui-hub-installed": {
 			"source": "assets/guides/tui-hub-installed.png",
 			"path": "assets/social/tui-hub-installed.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "072498dae56f92338dfdc461733b6b2e1efbbb4ce49aae95ab19672519109772"
+			"sha256": "1d4e2a2ef399dc6304f0d1318469f1ad677d6d0eb35ef736412cb1053d7ff78b"
 		},
 		"tui-interop": {
 			"source": "assets/guides/tui-interop.png",
 			"path": "assets/social/tui-interop.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "3ee8bbd1177896476f5071a7fe1fd3e1bffda1831cf41d8213f58e656da9563e"
+			"sha256": "41921db3958d8ba7629d6dcae28f4f6fa4068fc924c863888b162162079e25bd"
 		},
 		"tui-poll": {
 			"source": "assets/guides/tui-poll.png",
 			"path": "assets/social/tui-poll.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "41c46a45daf4518f186b5f39c97eb44e855b3ce7cdfb58a4a1d1b2429369c933"
+			"sha256": "75aaf7aaf7dde2d5ddc84f689264cf5c86e17d156b760f83298388c0e5315c38"
 		},
 		"tui-settings-fleet": {
 			"source": "assets/guides/tui-settings-fleet.png",
 			"path": "assets/social/tui-settings-fleet.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "659c7db99a3e671931f0df52549e7623307c9fe18af36e9dd5dac2d16c96a2e4"
+			"sha256": "ab025411d9b35ff2a10e68e69f5bb1b3b11d83eb0f95798a5232b2235f3ef325"
 		},
 		"tui-settings-models": {
 			"source": "assets/guides/tui-settings-models.png",
 			"path": "assets/social/tui-settings-models.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "a5d5b3c923d339fc1295ba8bbc692ec89202c612345d00df8b6f40f739eb153f"
+			"sha256": "116b9609a325c78c7772322b13d3aa2a03263efbcdf94b991f33c1b814e26aba"
 		},
 		"tui-usage": {
 			"source": "assets/guides/tui-usage.png",
 			"path": "assets/social/tui-usage.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "259b771ce1d45bd520bbea7d247c5756e02b4eb094da2a1a35b5ac0d59547117"
+			"sha256": "982fd07d4592a77695885b58abcec1c54e2ef4561efa681ed473883e563b1660"
 		},
 		"tui-verify-result": {
 			"source": "assets/guides/tui-verify-result.png",
 			"path": "assets/social/tui-verify-result.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "5c00ddca9c1eaf1dd407cc6dcbee17857adb0a14834c57d626c8027b6d79ce61"
+			"sha256": "a8e335abe90a12d3f4ba64865c4b1d22184df6e7747f36fb7a98e9622e6fa4ea"
 		},
 		"tui-view-result": {
 			"source": "assets/guides/tui-view-result.png",
@@ -195,7 +195,7 @@
 			"path": "assets/social/tui-worker-list.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "fabfabdac5d874f8b9853fe69434c45b8db2a5cc4fd828636466bfed6080a860"
+			"sha256": "0ab79cc8dd8a254991e95b262be17ed7cfea339b60add2f6e49dabd71fb280dd"
 		}
 	}
 }

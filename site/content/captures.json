@@ -13,7 +13,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step."
 		},
 		"tui-verify": {
 			"image": "assets/tui-verify.webp",
@@ -26,7 +26,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify\" step."
 		},
 		"tui-verify-result": {
 			"image": "assets/guides/tui-verify-result.webp",
@@ -39,7 +39,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify-result\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify-result\" step."
 		},
 		"tui-view-result": {
 			"image": "assets/guides/tui-view-result.webp",
@@ -78,7 +78,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-context\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-context\" step."
 		},
 		"tui-tree": {
 			"image": "assets/guides/tui-tree.webp",
@@ -91,7 +91,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-tree\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-tree\" step."
 		},
 		"tui-settings-models": {
 			"image": "assets/guides/tui-settings-models.webp",
@@ -104,7 +104,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-models\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-models\" step."
 		},
 		"tui-settings-fleet": {
 			"image": "assets/guides/tui-settings-fleet.webp",
@@ -117,7 +117,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-fleet\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-fleet\" step."
 		},
 		"tui-configure-source": {
 			"image": "assets/guides/tui-configure-source.webp",
@@ -143,7 +143,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-interop\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-interop\" step."
 		},
 		"cli-interop-inspect": {
 			"image": "assets/guides/cli-interop-inspect.webp",
@@ -169,13 +169,13 @@
 			"interface": "Terminal",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario cli-doctor) in a fresh profile: home /home/researcher, host lab, 120x10 terminal, asciinema v2, idle capped at 1s. No model.",
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario cli-doctor) in a fresh profile: home /home/researcher, host lab, 120x10 terminal, asciinema v2, idle capped at 1s. No model.",
 			"cast": "assets/casts/cli-doctor.cast",
 			"transcript": "assets/casts/cli-doctor.txt",
 			"cols": 120,
 			"rows": 10,
-			"duration": 6.6,
-			"posterAt": 5.481
+			"duration": 6.7,
+			"posterAt": 5.506
 		},
 		"gui-task": {
 			"image": "assets/gui-task.webp",
@@ -188,7 +188,7 @@
 			"interface": "Desktop (alpha)",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario gui-desktop): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion. Settings: safety: { judge: { enabled: false } }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Screen at the \"gui-task\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario gui-desktop): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion. Settings: safety: { judge: { enabled: false } }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Screen at the \"gui-task\" step."
 		},
 		"gui-home": {
 			"image": "assets/guides/gui-home.webp",
@@ -201,7 +201,7 @@
 			"interface": "Desktop (alpha)",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario gui-desktop): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion. Settings: safety: { judge: { enabled: false } }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Screen at the \"gui-home\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario gui-desktop): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion. Settings: safety: { judge: { enabled: false } }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Screen at the \"gui-home\" step."
 		},
 		"gui-approval": {
 			"image": "assets/guides/gui-approval.webp",
@@ -214,7 +214,7 @@
 			"interface": "Desktop (alpha)",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario gui-desktop): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion. Settings: safety: { judge: { enabled: false } }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Screen at the \"gui-approval\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario gui-desktop): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion. Settings: safety: { judge: { enabled: false } }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Screen at the \"gui-approval\" step."
 		},
 		"gui-setup": {
 			"image": "assets/guides/gui-setup.webp",
@@ -253,7 +253,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"cli-telemetry-session\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"cli-telemetry-session\" step."
 		},
 		"cli-extension-validate": {
 			"image": "assets/guides/cli-extension-validate.webp",
@@ -387,7 +387,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-workers\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-workers\" step."
 		},
 		"tui-configure-detected": {
 			"image": "assets/guides/tui-configure-detected.webp",
@@ -458,13 +458,13 @@
 			"interface": "Terminal",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario anim-model-switch) in a fresh profile: home /home/researcher, host lab, 100x30 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. No model.",
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario anim-model-switch) in a fresh profile: home /home/researcher, host lab, 100x30 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. No model.",
 			"cast": "assets/casts/anim-model-switch.cast",
 			"transcript": "assets/casts/anim-model-switch.txt",
 			"cols": 100,
 			"rows": 30,
 			"duration": 5.2,
-			"posterAt": 5.234
+			"posterAt": 5.223
 		},
 		"cli-report-preview": {
 			"image": "assets/guides/cli-report-preview.webp",
@@ -477,7 +477,7 @@
 			"interface": "Terminal",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-report-preview\" marker, rows 1-71, rendered by the site's player at 2x."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-report-preview\" marker, rows 1-71, rendered by the site's player at 2x."
 		},
 		"cli-diffusion-mercury": {
 			"image": "assets/guides/cli-diffusion-mercury.webp",
@@ -490,7 +490,7 @@
 			"interface": "Terminal",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-diffusion-mercury\" marker, rows 1-18, rendered by the site's player at 2x."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-diffusion-mercury\" marker, rows 1-18, rendered by the site's player at 2x."
 		},
 		"cli-local-runtimes": {
 			"image": "assets/guides/cli-local-runtimes.webp",
@@ -503,7 +503,7 @@
 			"interface": "Terminal",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-local-runtimes\" marker, rows 1-25, rendered by the site's player at 2x."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-local-runtimes\" marker, rows 1-25, rendered by the site's player at 2x."
 		},
 		"cli-flow-trust": {
 			"image": "assets/guides/cli-flow-trust.webp",
@@ -516,7 +516,7 @@
 			"interface": "Terminal",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-flow-trust\" marker, rows 1-25, rendered by the site's player at 2x."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-flow-trust\" marker, rows 1-25, rendered by the site's player at 2x."
 		},
 		"cli-lab-import": {
 			"image": "assets/guides/cli-lab-import.webp",
@@ -529,7 +529,7 @@
 			"interface": "Terminal",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-lab-import\" marker, rows 1-13, rendered by the site's player at 2x."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-lab-import\" marker, rows 1-13, rendered by the site's player at 2x."
 		},
 		"cli-project-tighten": {
 			"image": "assets/guides/cli-project-tighten.webp",
@@ -542,7 +542,7 @@
 			"interface": "Terminal",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-project-tighten\" marker, rows 1-12, rendered by the site's player at 2x."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-project-tighten\" marker, rows 1-12, rendered by the site's player at 2x."
 		},
 		"tui-experiment-contract": {
 			"image": "assets/guides/tui-experiment-contract.webp",
@@ -555,7 +555,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-experiment-contract\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-experiment-contract\" step."
 		},
 		"tui-usage": {
 			"image": "assets/guides/tui-usage.webp",
@@ -568,7 +568,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-usage\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-usage\" step."
 		},
 		"tui-poll": {
 			"image": "assets/guides/tui-poll.webp",
@@ -581,7 +581,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-poll) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-poll\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-poll) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-poll\" step."
 		},
 		"tui-worker-list": {
 			"image": "assets/guides/tui-worker-list.webp",
@@ -594,7 +594,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-poll) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-worker-list\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-poll) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-worker-list\" step."
 		},
 		"cli-recorded-run": {
 			"image": "assets/guides/cli-recorded-run.webp",
@@ -628,12 +628,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Plugins",
-			"alt": "PanCode 0.9.9 in the PanCode window showing the bundled plugins and their versions without installing them.",
+			"alt": "PanCode 0.9.9 in the PanCode window showing pancode hub search --kind plugin with the available plugins and versions.",
 			"caption": "The bundled plugins, listed without installing them.",
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"cli-hub-list-plugin\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"cli-hub-list-plugin\" step."
 		},
 		"tui-hub-skill-tdd": {
 			"image": "assets/guides/tui-hub-skill-tdd.webp",
@@ -646,7 +646,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-hub-skill-tdd\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-hub-skill-tdd\" step."
 		},
 		"tui-hub-installed": {
 			"image": "assets/guides/tui-hub-installed.webp",
@@ -659,7 +659,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-hub-installed\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-hub-installed\" step."
 		},
 		"cli-hub-dry-run": {
 			"image": "assets/guides/cli-hub-dry-run.webp",
@@ -743,7 +743,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home\" step."
 		},
 		"panterm-rail": {
 			"image": "assets/guides/panterm-rail.webp",
@@ -756,7 +756,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-rail\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-rail\" step."
 		},
 		"panterm-routes": {
 			"image": "assets/guides/panterm-routes.webp",
@@ -769,7 +769,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-routes\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-routes\" step."
 		},
 		"panterm-memory": {
 			"image": "assets/guides/panterm-memory.webp",
@@ -782,7 +782,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-memory\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-memory\" step."
 		},
 		"panterm-tabs-panes": {
 			"image": "assets/guides/panterm-tabs-panes.webp",
@@ -795,7 +795,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tabs-panes\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tabs-panes\" step."
 		},
 		"panterm-attach": {
 			"image": "assets/guides/panterm-attach.webp",
@@ -808,7 +808,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-attach) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"panterm-attach\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-attach) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"panterm-attach\" step."
 		},
 		"panterm-home-menu": {
 			"image": "assets/guides/panterm-home-menu.webp",
@@ -821,7 +821,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home-menu\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home-menu\" step."
 		},
 		"panterm-tour": {
 			"image": "assets/guides/panterm-tour.webp",
@@ -834,7 +834,7 @@
 			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-tour) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tour\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-tour) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tour\" step."
 		}
 	}
 }

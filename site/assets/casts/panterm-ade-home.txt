@@ -1,5 +1,5 @@
-PanCode home boot inside PanTerm: HOME rail, row menu, threads and folders, and project tab
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+PanCode home boot in the PanCode window: HOME rail, row menu, threads and folders, and project tab
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 == tui-boot
 
@@ -18,7 +18,7 @@ Start                      │
   pick a folder            │   ██████  ██    ██ ███   ██
 5 New project…             │   ██   ██ ████████ ████  ██
   create a folder          │   ██████  ██    ██ ██ ██ ██
-6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9 · Systems software for coding agents
   your home folder         │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
                            │                                     last here  no earlier session here
                            │ ██████  ██████  ██████  ███████
@@ -61,7 +61,7 @@ Start                      │
   pick a folder            │   ██████  ██    ██ ███   ██
 5 New project…             │   ██   ██ ████████ ████  ██
   create a folder          │   ██████  ██    ██ ██ ██ ██
-6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9 · Systems software for coding agents
   your home folder         │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
                            │                                     last here  no earlier session here
                            │ ██████  ██████  ██████  ███████
@@ -104,7 +104,7 @@ Start                      │
   pick a folder            │   ██████  ██    ██ ███   ██
 5 New project…             │   ██   ██ ████████ ████  ██
   create a folder          │   ██████  ██    ██ ██ ██ ██
-6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9 · Systems software for coding agents
   your home folder         │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
                            │                                     last here  no earlier session here
                            │ ██████  ██████  ██████  ███████
@@ -147,7 +147,7 @@ home | threads | folders   │
                            │   ██████  ██    ██ ███   ██
                            │   ██   ██ ████████ ████  ██
                            │   ██████  ██    ██ ██ ██ ██
-                           │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+                           │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9 · Systems software for coding agents
                            │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
                            │                                     last here  no earlier session here
                            │ ██████  ██████  ██████  ███████
@@ -193,11 +193,11 @@ new                   menu │━━━━━━━━━━━━━━━━�
   │██    ██ ██ ██  █   ██    ██ ██ ██ ██ ██
   │██     ███  ██  █    ████  ███  ████  █████
   │
-  │PanCode 0.9.9-rc.1 · Systems software for coding agents
+  │PanCode 0.9.9 · Systems software for coding agents
   │  awareness  not indexed yet · /context init
   │  last here  no earlier session here
   │
-  │  Ask Panos to explain code before you change it.
+  │  Run /tour or ask "Show me around PanCode"
   │
   │
   │

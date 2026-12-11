@@ -1,5 +1,5 @@
-PanCode inside PanTerm: /routes and /memory overlays
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+PanCode in the PanCode window: /routes and /memory overlays
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 == panterm-routes
 
@@ -13,7 +13,7 @@ home | threads | folders   │
                            │
                            │
                            │
-                           │◥▼◤ PanCode 0.9.9-rc.1
+                           │◥▼◤ PanCode 0.9.9
                            │
                            │
                            │
@@ -61,7 +61,7 @@ home | threads | folders   │
                            │
                            │
                            │
-                           │◥▼◤ PanCode 0.9.9-rc.1
+                           │◥▼◤ PanCode 0.9.9
                            │
                            │
                            │

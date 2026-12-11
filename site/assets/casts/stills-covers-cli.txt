@@ -1,5 +1,5 @@
 Tutorial cover stills
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 == cli-report-preview
 
@@ -33,7 +33,7 @@ nothing listed
 
 ### Environment
 
-- PanCode: 0.9.9-rc.1
+- PanCode: 0.9.9
 - Platform: linux-x64
 - Node: 24.22
 - Install: local
@@ -43,11 +43,11 @@ nothing listed
 
 ```pancode-report
 v: 1
-id: rpt_01M9HKN0088SNVG436SSMB1H39
+id: rpt_01M9K948EBY1GFY1K3THE16M10
 kind: bug
 area: none
 surface: headless
-version: 0.9.9-rc.1
+version: 0.9.9
 os: linux
 install: local
 trigger: operator

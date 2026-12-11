@@ -25,7 +25,7 @@ const patterns = [
 	[/\b10\.\d+\.\d+\.\d+\b/, "a private address"],
 	[/\b(?:sk|ghp|gho|github_pat|xox[bp]|AKIA)[-_][A-Za-z0-9_-]{12,}/, "a key shape"],
 	[
-		/\b[a-z][a-z0-9+.-]*:\/\/(?!(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|\b)|(?:[a-z0-9-]+\.)*pancode\.dev\b|github\.com\/panstudio\/pancode\b|lab\/home\/researcher(?:\/|\b))\S+/i,
+		/\b[a-z][a-z0-9+.-]*:\/\/(?!(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|\b)|(?:[a-z0-9-]+\.)*pancode\.dev\b|github\.com\/(?:panstudio\/pancode\b|mattpocock\/(?:skills\b)?|obra\/superpowers\b)|lab\/home\/researcher(?:\/|\b))\S+/i,
 		"a URL",
 	],
 ];

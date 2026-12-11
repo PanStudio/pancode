@@ -1,5 +1,5 @@
 PanCode doctor on a fresh install
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 == repaired
 
@@ -12,7 +12,7 @@ chat is not set up: run `pancode configure`
 
 == healthy
 
-OK   PanCode version        0.9.9-rc.1
+OK   PanCode version        0.9.9
 WARN OS sandbox             setting auto; backend missing (no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root); WSL2; main shell not sandboxed (approval rails only); local native workers refused; next: `pancode config inspect --json`
 WARN shell sandbox          not sandboxed: no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root; contained yolo runs commands as default does and refuses what would ask; default-autonomy shell commands run uncontained and keep the approval rails; next: `pancode config inspect --json`
 chat is not set up: run `pancode configure`
