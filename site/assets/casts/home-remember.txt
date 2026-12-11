@@ -1,35 +1,38 @@
 Compact /context panel in PanCode
-Recorded with PanCode 0.9.8. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
 
 == tui-context-home
 
-    freezing and boiling points, absolute zero, round
-    trips, and invalid inputs.
-
-  I listed tracked files with git ls-files and read the
-  four files, so the descriptions come from their
-  contents. I did not run the tests, and I changed
-  nothing.
-
-✓ Done · 7.1s · 3 calls · new in 8 · out 719 · … · 08:38
-
- ✓ ready
-━ Context window ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▒▒▒▒▒▒▒▒
-  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
-  27.6k / 936k tokens · 2.9%
-  ▰ System prompt                           8.3k    0.9%
-  ▰ Tool definitions                        6.5k    0.7%
-  ▰ Agent fleet                             1.0k    0.1%
-  ▰ Project context                          238    0.0%
-  ▰ Messages                                9.5k    1.0%
-  ▰ Tool results                            1.8k    0.2%
-  ▰ Assistant output                         324    0.0%
-  ▱ Free space                              372k   39.8%
-  ▒ Autocompact reserve                     536k   57.3%
-  autocompact at 43% (auto)
-  cleanup ceiling 400k tokens · 16 active tools
-  Next request ───────────────────────────────── normal
-  input 27.6k · output reserve 32.8k · window left 876k
-━━━━━━━━━━━━━━ [/context refresh] re-index · [Esc] close ━
- ▐∀▌ calibration-lab · main     ctx 3% │ claude-haiku-5.5
+  │○ Listing and describing repository files                                        ⚙ qwen4-35b · default
+  │▣ ~/projects/calibration-lab (home)  + attach                                              ◷ 3mny live
+  │  │ read package.json                                                         lines 1-9 of 9 · 160B ✓
+  │  │ read temperature.mjs                                                   lines 1-41 of 41 · 1.3KB ✓
+  │  │ read calibration.test.mjs                                              lines 1-67 of 67 · 2.9KB ✓
+  │
+  │✦ The repository is a tiny temperature-calibration example: four files plus .git.
+  │
+  │  - temperature.mjs — conversion functions (Celsius↔Kelvin, Celsius↔Fahrenheit) with validation:
+  │    TypeError for non-numeric or non-finite inputs, RangeError for below-absolute-zero.
+  │  - calibration.test.mjs — node:test suite covering freezing/boiling points, absolute zero, round
+  │    trips within 1e-10, and invalid-input rejection.
+  │  - package.json — project metadata; the only script is test: node --test calibration.test.mjs.
+  │  - README.md — describes the example, its files and how to run the tests.
+  │
+  │  No files were changed.
+  │
+  │✓ Done · 4.5s · 3 calls · new in 4.8k · out 373 · cached 53.2k · 20:23
+  │
+  │━ Context window ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │  ██████████████████────────────────────────────────────────────────────────────────────────────────
+  │  ───────────────────────────────────────────────────────────▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
+  │  20.9k / 262k tokens · 8.0%
+  │  █ System prompt                    9.2k    3.5%    █ Messages                          740    0.3%
+  │  █ Tool definitions                 7.8k    3.0%    █ Tool results                     1.7k    0.7%
+  │  █ Agent fleet                      1.0k    0.4%    ─ Free space                       189k   72.0%
+  │  █ Skills                            229    0.1%    ▒ Autocompact reserve             52.4k   20.0%
+  │  █ Project context                   238    0.1%
+  │  autocompact at 80% (auto) · 18 active tools
+  │  Next request ───────────────────────────────────────────────────────────────────────────── normal
+  │  input 20.9k · output reserve 20.5k · window left 221k
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [/compact] trim history · [/context refresh] re-index · [Esc] close ━
+» │ calibration-lab · main               ctx ▌▒──── 8% │ think on (this model always thinks) │ qwen4-35b

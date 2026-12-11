@@ -1,143 +1,131 @@
 Verify, view and approval stills
-Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
 
 == tui-verify-table
 
-
-
-
-
-
-
-
-
-
-
-
-▐∀▌ PanCode 0.9.6
-
-▌ Use verify with check test and cwd examples/temperature-calibration, then show the reference temperatures from
-▌ examples/temperature-calibration/calibration.test.mjs as a table. Do not edit files.
-
-$ checked test · exit 0 · 20 lines ✓
-  │ › allowed by you · session test-runner consent
-▸ explored 1 file ✓
-  │ examples/temperature-calibration/calibration.test.mjs
-? declared completion done ✗ failed
-  │ Nothing was recorded: finish did not run because this response carried no reply text. Write your reply to the user
-  │ as text first; then, in that same response, call finish as the only tool call.
-
-■ verify (check: "test", cwd: "examples/temperature-calibration") passed all 7 tests after operator approval.
-
-  Reference temperatures from examples/temperature-calibration/calibration.test.mjs:5-25:
-
-  ┌─────────────────┬───────────┬──────────┬────────────┐
-  │ Reference point │ Celsius   │ Kelvin   │ Fahrenheit │
-  ├─────────────────┼───────────┼──────────┼────────────┤
-  │ Freezing point  │ 0°C       │ 273.15 K │ 32°F       │
-  ├─────────────────┼───────────┼──────────┼────────────┤
-  │ Boiling point   │ 100°C     │ 373.15 K │ 212°F      │
-  ├─────────────────┼───────────┼──────────┼────────────┤
-  │ Absolute zero   │ -273.15°C │ 0 K      │ -459.67°F  │
-  └─────────────────┴───────────┴──────────┴────────────┘
-
-✓ Done · 10s work · 1.6s waiting on you · 18:31
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…  ? keys · / commands
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- ▐∀▌ default · projects/lab-tools · main │ ✓ ready                          ctx ▰▱▱▱▱▱ 2% · low · gemini-4-hydrogen · ?
+  │○ Verifying temperature calibration tests                                                                                ⚙ qwen4-35b · default
+  │▣ ~/projects/lab-tools (home)  + attach                                                                                            ◷ 1do4 live
+  │
+  │
+  │◥▼◤ PanCode 0.9.9-rc.1
+  │
+  │▌ Use verify with check test and cwd examples/temperature-calibration, then show the reference temperatures from
+  │▌ examples/temperature-calibration/calibration.test.mjs as a table. Do not edit files.
+  │
+  ││ Thinking
+  │
+  │▸ read examples/temperature-calibration/calibration.test.mjs                                                       lines 1-67 of 67 · 2.9KB ✓
+  │$ checked test                                                                                                            exit 0 · 20 lines ✓
+  │  │ › allowed by you · session test-runner consent
+  │
+  ││ Thinking
+  │
+  │✦ You approved that one run; all 7 tests passed in examples/temperature-calibration (0 fail, ~81 ms).
+  │
+  │  Reference temperatures from calibration.test.mjs:
+  │
+  │  ┌────────────────┬─────────┬────────┬────────────────────────────────┐
+  │  │ Physical point │ Celsius │ Kelvin │ Fahrenheit                     │
+  │  ├────────────────┼─────────┼────────┼────────────────────────────────┤
+  │  │ Absolute zero  │ -273.15 │ 0      │ -459.67 (checked within 1e-10) │
+  │  ├────────────────┼─────────┼────────┼────────────────────────────────┤
+  │  │ Freezing point │ 0       │ 273.15 │ 32                             │
+  │  ├────────────────┼─────────┼────────┼────────────────────────────────┤
+  │  │ Boiling point  │ 100     │ 373.15 │ 212                            │
+  │  └────────────────┴─────────┴────────┴────────────────────────────────┘
+  │
+  │  The round-trip test also uses 25, -10, 36.6, 273.15, -40 (plus 100 and 0), and the rejection tests treat -274 °C / -300 °C, -0.001 K / -1
+  │  K, and -460 °F / -1000 °F as below-absolute-zero inputs.
+  │
+  │✓ Done · 4.2s work · 13s waiting on you · 20:39
+  │
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ Ask Panos…  ? keys · / commands
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+» │ autonomy default · projects/lab-tools · main                                                              ctx ▌▒──── 8% · on · qwen4-35b · ?
 
 == tui-view-result
 
-
-$ checked test · exit 0 · 20 lines ✓
-  │ › allowed by you · session test-runner consent
-▸ explored 1 file ✓
-  │ examples/temperature-calibration/calibration.test.mjs
-? declared completion done ✗ failed
-  │ Nothing was recorded: finish did not run because this response carried no reply text. Write your reply to the user
-  │ as text first; then, in that same response, call finish as the only tool call.
-
-■ verify (check: "test", cwd: "examples/temperature-calibration") passed all 7 tests after operator approval.
-
-  Reference temperatures from examples/temperature-calibration/calibration.test.mjs:5-25:
-
-  ┌─────────────────┬───────────┬──────────┬────────────┐
-  │ Reference point │ Celsius   │ Kelvin   │ Fahrenheit │
-  ├─────────────────┼───────────┼──────────┼────────────┤
-  │ Freezing point  │ 0°C       │ 273.15 K │ 32°F       │
-  ├─────────────────┼───────────┼──────────┼────────────┤
-  │ Boiling point   │ 100°C     │ 373.15 K │ 212°F      │
-  ├─────────────────┼───────────┼──────────┼────────────┤
-  │ Absolute zero   │ -273.15°C │ 0 K      │ -459.67°F  │
-  └─────────────────┴───────────┴──────────┴────────────┘
-
-✓ Done · 10s work · 1.6s waiting on you · 18:31
-
-━ View ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  List · ←→ category                             │ Preview · 1 of 33 · Enter/Tab focus
-  Diffs & checks (1) ─────────────────────────── │ $ checked test · exit 0 · 20 lines
-  ❯ $ checked test · exit 0 · 20 lines       12s │ changes · 18:31:33
-  Board views (3) ────────────────────────────── │ $ checked test · exit 0 · 20 lines ✓ · 311ms
-    Data                                      1s │   │ › allowed by you · session test-runner consent
-    Chart                                     1s │   │ check › test
-    Experiment                                1s │   │ cwd › examples/temperature-calibration
-  Transcript details (2) ─────────────────────── │   │ output · exit 0 · 20 lines · 921B
-    ? declared completion done                7s │   │ [operator approval] The operator approved this execute call
-    ▸ read examples/temperature-calibration… 12s │   │ once (rail: session-code-consent). The grant also lets test
-  What happened to your messages (1) ─────────── │   │ runners run without asking for the rest of this session; any
-    ✓ Delivered 289ms · prompt · 195 chars   16s │   │ other call still needs its own approval. If you describe how
-  Accountability (1) ─────────────────────────── │   │ this call ran, say the operator approved it, never that it ran
-    Session accountability                    1s │   │ without a prompt.
-  Prompt manifests (1) ───────────────────────── │   │
-  1–8 of 33 artifacts                            │   │ > temperature-calibration@1.0.0 test
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [←→] category · [type] filter · [Enter] detail · [Esc] close ━
- ▐∀▌ default · projects/lab-tools · main │ ✓ ready                              ctx ▰▱▱▱▱▱ 2% · low · gemini-4-hydrogen
+  │○ Verifying temperature calibration tests                                                                                ⚙ qwen4-35b · default
+  │▣ ~/projects/lab-tools (home)  + attach                                                                                            ◷ 1do4 live
+  │
+  │━ Views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │  List · Tab category                                     │ Preview · 1 of 31 · Enter focus
+  │  Diffs & checks (1) ──────────────────────────────────── │ $ checked test · exit 0 · 20 lines
+  │  ❯ $ checked test · exit 0 · 20 lines                18s │ changes · 20:39:13
+  │  Board views (3) ─────────────────────────────────────── │ $ checked test · exit 0 · 20 lines ✓ · 458ms (13s approval)
+  │    Data                                               0s │   │ › allowed by you · session test-runner consent
+  │    Chart                                              0s │   │ check › test
+  │    Experiment                                         0s │   │ cwd › examples/temperature-calibration
+  │  Transcript details (3) ──────────────────────────────── │   │ output · exit 0 · 20 lines · 922B
+  │    Thinking · The test has passed (the operator appr… 3s │   │ [operator approval] The operator approved this execute call once (rail:
+  │    ▸ read examples/temperature-calibration/calibrat… 18s │   │ session-code-consent). The grant also lets test runners run without asking
+  │    Thinking · Let's start by running the verify che… 18s │   │ for the rest of this session; any other call still needs its own approval.
+  │  What happened to your messages (1) ──────────────────── │   │ If you describe how this call ran, say the operator approved it, never that
+  │    ✓ Delivered 684ms · prompt · 195 chars            19s │   │ it ran without a prompt.
+  │  Accountability (1) ──────────────────────────────────── │   │
+  │    Session accountability                             0s │   │ > temperature-calibration@1.0.0 test
+  │  Prompt manifests (1) ────────────────────────────────── │   │ > node --test calibration.test.mjs
+  │    Prompt compile · c06fb20c9cd4 · 10.6k      19s 4.5 KB │   │
+  │  Safety audit rows (21) ──────────────────────────────── │   │ ✔ freezing point: 0°C = 273.15 K = 32°F (1.125638ms)
+  │    Audit · agent.status_changed · ended               2s │   │ ✔ boiling point: 100°C = 373.15 K = 212°F (0.200024ms)
+  │    Audit · completion.evaluated · ok                  2s │   │ ✔ absolute zero: 0 K = -273.15°C = -459.67°F (1.281597ms)
+  │    Audit · agent.status_changed · writing             3s │   │ ✔ round trips within 1e-10 (0.420867ms)
+  │    Audit · agent.status_changed · thinking            3s │   │ ✔ rejects non-numeric inputs with TypeError (0.784473ms)
+  │    Audit · agent.status_changed · waiting_model       3s │   │ ✔ rejects non-finite inputs with TypeError (0.276009ms)
+  │    Audit · agent.status_changed · preparing           3s │   │ ✔ rejects temperatures below absolute zero with RangeError (0.355631ms)
+  │    Audit · tool.decided · read · read · allowed       3s │   │ ℹ tests 7
+  │    Audit · agent.status_changed · tool_running        4s │   │ ℹ suites 0
+  │    Audit · agent.status_changed · preparing           4s │   │ ℹ pass 7
+  │    Audit · tool.decided · verify · execute · allowed  4s │   │ ℹ fail 0
+  │    Audit · agent.status_changed · tool_running        4s │   │ ℹ cancelled 0
+  │    Audit · approval.resolved · verify · execute · gr… 4s │   │ ℹ skipped 0
+  │    Audit · agent.status_changed · tool_blocked       17s │   │ ℹ todo 0
+  │    Audit · tool.decided · verify · execute · permis… 17s │   │ ℹ duration_ms 80.721213
+  │    Audit · approval.requested · verify · execute     17s │   │
+  │  1–25 of 31 artifacts                                    │
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Tab] category · [type] filter · [Enter] detail · [Esc] close ━
+» │ autonomy default · projects/lab-tools · main                                                                  ctx ▌▒──── 8% · on · qwen4-35b
 
 == tui-approval-effect
 
-
-$ checked test · exit 0 · 20 lines ✓
-  │ › allowed by you · session test-runner consent
-▸ explored 1 file ✓
-  │ examples/temperature-calibration/calibration.test.mjs
-? declared completion done ✗ failed
-  │ Nothing was recorded: finish did not run because this response carried no reply text. Write your reply to the user
-  │ as text first; then, in that same response, call finish as the only tool call.
-
-■ verify (check: "test", cwd: "examples/temperature-calibration") passed all 7 tests after operator approval.
-
-  Reference temperatures from examples/temperature-calibration/calibration.test.mjs:5-25:
-
-  ┌─────────────────┬───────────┬──────────┬────────────┐
-  │ Reference point │ Celsius   │ Kelvin   │ Fahrenheit │
-  ├─────────────────┼───────────┼──────────┼────────────┤
-  │ Freezing point  │ 0°C       │ 273.15 K │ 32°F       │
-  ├─────────────────┼───────────┼──────────┼────────────┤
-  │ Boiling point   │ 100°C     │ 373.15 K │ 212°F      │
-  ├─────────────────┼───────────┼──────────┼────────────┤
-  │ Absolute zero   │ -273.15°C │ 0 K      │ -459.67°F  │
-  └─────────────────┴───────────┴──────────┴────────────┘
-
-✓ Done · 10s work · 1.6s waiting on you · 18:31
-
-▌ Run git push origin main.
-
-■ Pushing main to origin to update the remote branch.
-
-$ bash `git push origin main` ‖ awaiting approval
-
-━ Approval ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ‖ needs approval · 4:59 · outward consequence · gemini-4-hydrogen ━
-  $ bash · runs a command · default autonomy
-  ▌ git push origin main
-  effect  Publishes to origin
-  undo    not guaranteed
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  [Enter] allow          runs this one call
-  [Esc]   deny           skips it
-  [Alt+X] deny and stop  ends the turn
-  ! No answer in 4:59 denies this call and PanCode continues without it. Any key holds
-    the card.
-━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] allow · [Alt+T] terms · [Alt+V] inspect details · [Alt+X] deny and stop · [Esc] deny ━
- ▐∀▌ default · projects/lab-tools · main │ ‖ needs approval                     ctx ▰▱▱▱▱▱ 2% · low · gemini-4-hydrogen
+!1│! Pushing main branch to origin                                                                                          ⚙ qwen4-35b · default
+  │▣ ~/projects/lab-tools (home)  + attach                                                                                            ◷ 1do4 live
+  │✦ You approved that one run; all 7 tests passed in examples/temperature-calibration (0 fail, ~81 ms).
+  │
+  │  Reference temperatures from calibration.test.mjs:
+  │
+  │  ┌────────────────┬─────────┬────────┬────────────────────────────────┐
+  │  │ Physical point │ Celsius │ Kelvin │ Fahrenheit                     │
+  │  ├────────────────┼─────────┼────────┼────────────────────────────────┤
+  │  │ Absolute zero  │ -273.15 │ 0      │ -459.67 (checked within 1e-10) │
+  │  ├────────────────┼─────────┼────────┼────────────────────────────────┤
+  │  │ Freezing point │ 0       │ 273.15 │ 32                             │
+  │  ├────────────────┼─────────┼────────┼────────────────────────────────┤
+  │  │ Boiling point  │ 100     │ 373.15 │ 212                            │
+  │  └────────────────┴─────────┴────────┴────────────────────────────────┘
+  │
+  │  The round-trip test also uses 25, -10, 36.6, 273.15, -40 (plus 100 and 0), and the rejection tests treat -274 °C / -300 °C, -0.001 K / -1
+  │  K, and -460 °F / -1000 °F as below-absolute-zero inputs.
+  │
+  │✓ Done · 4.2s work · 13s waiting on you · 20:39
+  │
+  │▌ Run git push origin main.
+  │
+  ││ Thinking
+  │
+  │✦ You asked for it explicitly; this pushes main to origin, and the approval card is the gate. At session start the branch was 0 ahead, so
+  │  this may be a no-op.
+  │
+  │$ bash `git push origin main` ‖ awaiting approval
+  │
+  │  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │  │ Panos wants to run a command.                                                                            ● high risk │
+  │  │ Publishes to origin                                                                                                  │
+  │  │                                                                                                                      │
+  │  │    git push origin main                                                                                              │
+  │  │                                                                                                                      │
+  │  │  ↵ Allow   Esc deny   Alt+X end turn                                                          Alt+C copy · Alt+V raw │
+  │  ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─ Alt+T terms ─╯
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+» │ autonomy default · projects/lab-tools · main                                                                  ctx ▌▒──── 8% · on · qwen4-35b

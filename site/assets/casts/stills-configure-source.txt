@@ -1,5 +1,5 @@
-Guided setup stills
-Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
+Guided setup: choose how to connect
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
 
 == tui-configure-source
 
@@ -8,8 +8,8 @@ Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 │
 │  Choose what you already use. PanCode checks the endpoint and model list when the provider allows it.
 │  Before saving, PanCode sends the model one short test message (a few tokens; paid providers bill it).
-│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode
-│  settings only after the test message, except a browser sign-in you complete.
+│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode settings only after the test
+│  message, except a browser sign-in you complete.
 │
 │  What do you have?
 │

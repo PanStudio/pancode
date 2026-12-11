@@ -25,7 +25,7 @@ const patterns = [
 	[/\b10\.\d+\.\d+\.\d+\b/, "a private address"],
 	[/\b(?:sk|ghp|gho|github_pat|xox[bp]|AKIA)[-_][A-Za-z0-9_-]{12,}/, "a key shape"],
 	[
-		/\b[a-z][a-z0-9+.-]*:\/\/(?!(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|\b)|(?:[a-z0-9-]+\.)*pancode\.dev\b|github\.com\/panstudio\/pancode\b)\S+/i,
+		/\b[a-z][a-z0-9+.-]*:\/\/(?!(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/|\b)|(?:[a-z0-9-]+\.)*pancode\.dev\b|github\.com\/panstudio\/pancode\b|lab\/home\/researcher(?:\/|\b))\S+/i,
 		"a URL",
 	],
 ];
@@ -50,8 +50,8 @@ export function privacyHits(text, secrets = [], ends = new Set()) {
 		const word = text.slice(match.index).match(/^\/home\/[\w.-]*/)[0];
 		const end = match.index + word.length;
 		const preparing = plain(text.slice(end, end + 120)).startsWith(" ◌");
-		// A clipped code span in a tool row ("/home/resear`") also ends mid-name.
-		const clipped = text[end] === "`";
+		// A clipped code span in a tool row ("/home/resear`" or "/home/research…`") also ends mid-name.
+		const clipped = text[end] === "`" || text[end] === "\u2026";
 		if (word.length < HOME.length && HOME.startsWith(word) && (endsChunk(end) || preparing || clipped)) continue;
 		hits.push(`a home path (${JSON.stringify(word.slice(0, 40))})`);
 		break;

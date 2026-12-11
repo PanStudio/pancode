@@ -1,80 +1,86 @@
 Poll and worker list
-Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
 
 == tui-poll
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-▐∀▌ PanCode 0.9.6
-
-▌ /poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module
-▌ package like this one use?
-
-↳ council · round 1
-  ✓ ◇ ↳ p2 · copilot · gpt-6-luna   3.3s  node:test: The package is a small ES module with no dependencies, and its te…
-  ✓ ◇ ↳ p1 · copilot · gpt-6-luna   3.2s  node:test: The package is a dependency-free ES module and already uses Node’…
-  ✓ ◇ ↳ p3 · copilot · gpt-6-luna   3.6s  node:test: This package is dependency-free, uses ES modules, and already tes…
-  ✓ ◇ council of 3                        vote: node:test 3–0 · run 1ks1rhijbphi
-
-i poll · 2 entries
-  │ poll       3 of 3 voted; majority: node:test
-  │ node:test  ### 3 (100%)
-
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready                       ctx 272k │ low ● ○ ○ ○ │ copilot · gpt-6-luna
- ? keys · / commands                                              Try /run to dispatch parallel workers │ Alt+U details
+  │○ Untitled goal                                                                                                          ⚙ qwen4-35b · default
+  │▣ ~/projects/calibration-lab (home)  + attach                                                                                      ◷ za2z live
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │◥▼◤ PanCode 0.9.9-rc.1
+  │
+  │▌ /poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module package like this one use?
+  │
+  │↳ council · round 1
+  │  ✓ ◇ ↳ p2 · local · qwen4-35b   3.4s  node:test: node:test. The package already is the answer to this question: package.json declares "type…
+  │  ✓ ◇ ↳ p3 · local · qwen4-35b   3.2s  node:test: node:test. package.json declares no dependencies at all and runs `"test": "node --test cal…
+  │  ✓ ◇ ↳ p1 · local · qwen4-35b   3.7s  node:test: The package already is a node:test suite: package.json declares "type": "module" with the …
+  │  ✓ ◇ council of 3                     vote: node:test 3–0 · run x50xcp0tvoea
+  │    │ vote: node:test 3–0
+  │    │ members p1: /views dispatch:1hz31rxft9oq · p2: /views dispatch:kg7jqybyzqtm · p3: /views dispatch:ivhc6pqxl9gb
+  │
+  │i poll · 2 entries
+  │  │ poll       3 of 3 voted; majority: node:test
+  │  │ node:test  ### 3 (100%)
+  │
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ Ask Panos…
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ ! Could not open a lane tab: the tab did not start                                                                          Ctrl+G X dismiss
+  │ autonomy default · ~/…/calibration-lab · main                                                            ctx 262k window │ local · qwen4-35b
+» │ ? keys · / commands · ↓ workers  → tasks  ← rail                             Try /run to dispatch parallel workers │ PanCode │ Alt+U harness
 
 == tui-worker-list
 
-
-
-
-
-
-
-
-
-
-
-
-▐∀▌ PanCode 0.9.6
-
-▌ /poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module
-▌ package like this one use?
-
-↳ council · round 1
-  ✓ ◇ ↳ p2 · copilot · gpt-6-luna   3.3s  node:test: The package is a small ES module with no dependencies, and its te…
-  ✓ ◇ ↳ p1 · copilot · gpt-6-luna   3.2s  node:test: The package is a dependency-free ES module and already uses Node’…
-  ✓ ◇ ↳ p3 · copilot · gpt-6-luna   3.6s  node:test: This package is dependency-free, uses ES modules, and already tes…
-  ✓ ◇ council of 3                        vote: node:test 3–0 · run 1ks1rhijbphi
-
-i poll · 2 entries
-  │ poll       3 of 3 voted; majority: node:test
-  │ node:test  ### 3 (100%)
-
-━ Fleet Runs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    state   agent         time  in  out  now · task
-  ❯ ✓ done  council of 3  3.6s           You are one participant in an opinion poll. Answer from your own judgment, i…
-  council of 3 · You are one participant in an opinion poll. Answer from your own judgment, independently; … ─── 3.6s
-  ❯ p1 · ✓ done · 3.2s · 95 out · node:test: The package is a dependency-free ES module and already uses Node’s built…
-    p2 · ✓ done · 3.3s · 108 out · node:test: The package is a small ES module with no dependencies, and its tests al…
-    p3 · ✓ done · 3.6s · 132 out · node:test: This package is dependency-free, uses ES modules, and already tests wit…
-    synthesis · ✓ done · 0ms · vote: node:test 3–0
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Enter] detail · [Esc] close ━
- ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready                       ctx 272k │ low ● ○ ○ ○ │ copilot · gpt-6-luna
+  │○ Untitled goal                                                                                                          ⚙ qwen4-35b · default
+  │▣ ~/projects/calibration-lab (home)  + attach                                                                                      ◷ za2z live
+  │
+  │━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │
+  │  ┌─ Run list ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 1 entry ─┐
+  │  │   state   agent         time  in  out  now · task                                                                                      │
+  │  │ ╌╌ Completed · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ │
+  │  │ ❯ ✓ done  council of 3  3.7s           You are one participant in an opinion poll. Answer from your own judgment, independently; do n… │
+  │  └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  │
+  │  ┌─ Selected run ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  │ council of 3 · You are one participant in an opinion poll. Answer from your own judgment, independently; do not search the … ─── 3.7s  │
+  │  │ ❯ p1                                         p2                                           p3                                           │
+  │  │ local · qwen4-35b                            local · qwen4-35b                            local · qwen4-35b                            │
+  │  │ ✓ answered, not verified · 3.7s · 261 out    ✓ answered, not verified · 3.4s · 209 out    ✓ answered, not verified · 3.2s · 184 out    │
+  │  │ │ node:test: The package already is a        │ node:test: node:test. The package already  │ node:test: node:test. package.json         │
+  │  │ │ node:test suite: package.json declares     │ is the answer to this question:            │ declares no dependencies at all and runs   │
+  │  │ │ "type": "module" with the script "test":   │ package.json declares "type": "module"     │ `"test": "node --test                      │
+  │  │ │ "node --test calibration.test.mjs", and    │ with zero dependencies and "test": "node   │ calibration.test.mjs"`, and                │
+  │  │ │ … 18 more in /views dispatch:1hz31rxft9oq  │ … 14 more in /views dispatch:kg7jqybyzqtm  │ … 10 more in /views dispatch:ivhc6pqxl9gb  │
+  │  │ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ │
+  │  │ synthesis                                                                                                                              │
+  │  │ local · qwen4-35b                                                                                                                      │
+  │  │ ✓ answered, not verified · 0ms                                                                                                         │
+  │  │ │ vote: node:test 3–0                                                                                                                  │
+  │  └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Enter] detail · [Esc] close ━
+» │ autonomy default · ~/…/calibration-lab · main                                                            ctx 262k window │ local · qwen4-35b

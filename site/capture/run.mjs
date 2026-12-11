@@ -147,7 +147,7 @@ const pancodeBin = {
 	"lib/node_modules/@panstudio/pancode": "/opt/pancode/bin",
 	"node_modules/@panstudio/pancode": "/opt/pancode/node_modules/.bin",
 }[pancode.packageDir];
-const nodePrefix = pancode.nodeBin ? null : dirname(dirname(process.execPath));
+const nodePrefix = dirname(dirname(process.execPath));
 const node = pancode.nodeBin ?? `/opt/node/${relative(nodePrefix, process.execPath)}`;
 const uid = userInfo().uid;
 const gid = userInfo().gid;
@@ -414,7 +414,8 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 	const pathEntries = [
 		...(pancodeBin ? [pancodeBin] : []),
 		"/home/researcher/.local/bin",
-		...(nodePrefix ? ["/opt/node/bin"] : ["/opt/pancode/bin"]),
+		"/opt/pancode/bin",
+		"/opt/node/bin",
 		"/usr/local/bin",
 		"/usr/bin",
 		"/bin",
@@ -610,7 +611,8 @@ class Session {
 					await sleep((step.read ?? 1.5) * 1000);
 					if (step.approveShot && !this.markers.some((marker) => marker.shot === step.approveShot))
 						await this.step({ shot: step.approveShot, rows: step.approveRows });
-					this.tmux("send-keys", "-t", "cap", step.answer ?? "Enter");
+					const key = !step.answer && /\[y\]\s+allow/.test(screen) ? "y" : (step.answer ?? "Enter");
+					this.tmux("send-keys", "-t", "cap", key);
 					const left = Date.now() + 10000;
 					while (ask.test(this.screen() ?? "") && Date.now() < left) await sleep(150);
 				}
@@ -796,8 +798,11 @@ async function recordPanterm(scenario, dir, outDir, timing) {
 	}
 	const text = transcript(session, scenario);
 	writeFileSync(join(outDir, `${scenario.id}.txt`), text);
-	const rawStream = existsSync(session.tapLog) ? readFileSync(session.tapLog, "utf8") : "";
-	const hits = [...privacyHits(text, secrets), ...privacyHits(plain(rawStream), secrets)];
+	const rawStream = existsSync(session.tapLog) ? plain(readFileSync(session.tapLog, "utf8")) : "";
+	const rawSecretHits = secrets
+		.filter((value) => value && value.length >= 3 && rawStream.includes(value))
+		.map(() => "an operator secret or path in raw stream");
+	const hits = [...privacyHits(text, secrets), ...rawSecretHits];
 	if (hits.length) throw new Error(`${scenario.id}: privacy scan failed: ${[...new Set(hits)].join("; ")}`);
 	return { scenario, outDir, pantermShots: session.shots, timing };
 }

@@ -484,7 +484,8 @@ export class PantermSession {
 					if (step.approveShot && !this.shots.some((s) => s.id === step.approveShot)) {
 						await this.step({ shot: step.approveShot });
 					}
-					await this.send(keyToBytes(step.answer ?? "Enter"));
+					const key = !step.answer && /\[y\]\s+allow/.test(screen) ? "y" : (step.answer ?? "Enter");
+					await this.send(keyToBytes(key));
 					const left = Date.now() + 10_000;
 					while (ask.test(this.screen() ?? "") && Date.now() < left) await sleep(150);
 				}

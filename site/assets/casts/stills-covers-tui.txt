@@ -1,138 +1,151 @@
 Tutorial cover stills in the terminal
-Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
 
 == tui-experiment-contract
 
-
-? noted limitation: Validation of the newly written .pancode/validation.yaml contract syntax ✗ failed
-  │ reason › The requested workflow stops after writing the pre-registration contract; no YAML parser or verification
-  │ check was run. No experiment measurements were taken.
-  │ limitation: reason "The requested workflow stops after writing the pre-registration contract; no YAML parser or
-  │ verification check was run. No experiment measurements were taken." is not a reason value and nothing was recorded.
-  │ The reason must be one of: no-runner (no runner exists or no project check applies to this change); blocked (a gat…
-  │ … full line · /view
-
-? noted limitation: YAML syntax parsing of .pancode/validation.yaml was not run because the requested workflow exp… ✓
-  │ scope › YAML syntax parsing of .pancode/validation.yaml was not run because the requested workflow explicitly stops
-  │ after writing the contract; no experiment measurements were taken.
-
-? finish completion done · loop detected: finish was called 3 times with identical arguments… ✗ blocked
-  │ unverified › YAML syntax parsing was not run; the requested scope ended after writing the contract. · No experiment
-  │ measurements were taken.
-  │ loop detected: finish was called 3 times with identical arguments among this turn's recent tool calls. Repeating
-  │ the exact call is blocked.
-  │ The identical call failed earlier with:
-  │ … 3 more lines · /view
-
-! [loop-guard] blocked finish: identical call repeated 3x in window (block 1/3 this turn).
-
-■ The contract is written. YAML parsing was not run because the requested scope ended after writing it; that limitation
-  is recorded. No measurements were taken.
-
-✓ Done · 22s · 14 calls · in 42 · out 1.8k · cached 206k · cache write 18.2k · 18:36
-
-§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash · /skill off
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- i nudged the model to continue: the change has no validation evidence yet                             Ctrl+G X dismiss
- ▐∀▌ default · ~/…/calibration-lab · main* │ ✓ ready                 ctx ▰▱▱▱▱▱ 7% │ low ● ○ ○ ○ │ copilot · gpt-6-luna
- /view inspects recorded tool calls and full outputs                                                      Alt+U details
+  │○ Benchmarking Kelvin conversion methods                                                                                 ⚙ qwen4-35b · default
+  │▣ ~/projects/calibration-lab (home)  + attach                                                                                      ◷ 1thx live
+  │
+  ││ Thinking · … 26 rows
+  ││ 0 in headless mode, but here there is an operator and an explicit stop instruction. Explicit instructions take priority. Ending with text.
+  ││ Keep the reply concise: what I wrote, key defaults/assumptions, one flagged placeholder, and that I've stopped.
+  │
+  │✦ Contract is written to .pancode/validation.yaml and stops there, per your request. It parses under the version-1 schema (I verified with a
+  │  YAML load; notes are 1501 bytes, under the 16 KiB cap), and no measurement has been taken yet.
+  │
+  │  What I committed to, since you didn't pin thresholds — these are defaults you can revise before the baseline runs:
+  │
+  │  - Outcome: a lookup-table celsiusToKelvin on a 1e9-sample grid (celsius from -273.15 in 0.01 steps, fixed seed).
+  │  - Accuracy: bit-exact, absolute, 0 ULP vs the arithmetic version. Any single differing bit is REFUTED. This is the strictest defensible
+  │    default; a table storing doubles precomputed with the same add can meet it.
+  │  - Runtime: minimum 1.5x speedup, target 2.0x, stretch 3.0x; below 1.5x is REFUTED. Honest caveat: replacing one double add with a table
+  │    lookup is memory-bound and will plausibly lose, so REFUTED plus a dead-ends ledger entry is a realistic outcome — that's still a
+  │    successful pre-registered experiment.
+  │  - Environment pin: node v24.22.3 on lab, run with --predictable, plus the sha256 of temperature.mjs and calibration.test.mjs recorded in
+  │    the contract.
+  │  - Verdicts: CONFIRMED at ≥1.5x and 0 ULP; REFUTED below 1.5x with variance ≤10% CV or any bit mismatch; INCONCLUSIVE if CV exceeds 10%
+  │    after 40 repetitions.
+  │
+  │  One placeholder to note: the grid script doesn't exist yet, so its checksum line reads <to be filled before baseline, never after> — I'll
+  │  fill it the moment the grid script is written, before any timing run, and never touch the rest of the contract afterward.
+  │
+  │  Review it at .pancode/validation.yaml; changing any threshold, tolerance or verdict now is free, changing them after the first measurement
+  │  is exactly what this protocol forbids.
+  │
+  │✓ Done · 31s work · 3.3s waiting on you · 7 calls · new in 8.1k · out 4.7k · cached 146k · 20:41
+  │
+  │§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash, run_script, finish, limitation, tasks, monitor,
+  │  ask_user, job, gateway · /skill off
+  │
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ Ask Panos…
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ ! PanCode changed files but ran no check on them afterwards                                                                 Ctrl+G X dismiss
+  │ autonomy default · ~/…/calibration-lab · main*                      ctx ▋▒──── 10% │ think on (this model always thinks) │ local · qwen4-35b
+» │ /views inspects recorded tool calls and full outputs                                                                           Alt+U harness
 
 == tui-usage
 
-  │ limitation: reason "The requested workflow stops after writing the pre-registration contract; no YAML parser or
-  │ verification check was run. No experiment measurements were taken." is not a reason value and nothing was recorded.
-  │ The reason must be one of: no-runner (no runner exists or no project check applies to this change); blocked (a gat…
-  │ … full line · /view
-
-? noted limitation: YAML syntax parsing of .pancode/validation.yaml was not run because the requested workflow exp… ✓
-  │ scope › YAML syntax parsing of .pancode/validation.yaml was not run because the requested workflow explicitly stops
-  │ after writing the contract; no experiment measurements were taken.
-
-? finish completion done · loop detected: finish was called 3 times with identical arguments… ✗ blocked
-  │ unverified › YAML syntax parsing was not run; the requested scope ended after writing the contract. · No experiment
-  │ measurements were taken.
-  │ loop detected: finish was called 3 times with identical arguments among this turn's recent tool calls. Repeating
-  │ the exact call is blocked.
-  │ The identical call failed earlier with:
-  │ … 3 more lines · /view
-
-! [loop-guard] blocked finish: identical call repeated 3x in window (block 1/3 this turn).
-
-■ The contract is written. YAML parsing was not run because the requested scope ended after writing it; that limitation
-  is recorded. No measurements were taken.
-
-✓ Done · 22s · 14 calls · in 42 · out 1.8k · cached 206k · cache write 18.2k · 18:36
-
-§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash · /skill off
-
-━ Usage ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ❯ 1 Activity   2 Accounts   3 Session   4 Models   5 Workers   6 Health
-  26 weeks  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█  1 session in this workspace
-  changes   +0 -0 · 0 files
-  session   28s so far · 0.5224 credits · 19,985 fresh + 206,047 cached tokens
-  usage     7 calls had no reasoning figure
-  plan      no subscription window reported
-  receipt   0.5224 credits
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [1–6/Tab] view · [Esc] close ━
- ▐∀▌ default · ~/…/calibration-lab · main* │ ✓ ready                 ctx ▰▱▱▱▱▱ 7% │ low ● ○ ○ ○ │ copilot · gpt-6-luna
+  │○ Benchmarking Kelvin conversion methods                                                                                 ⚙ qwen4-35b · default
+  │▣ ~/projects/calibration-lab (home)  + attach                                                                                      ◷ 1thx live
+  ││ Keep the reply concise: what I wrote, key defaults/assumptions, one flagged placeholder, and that I've stopped.
+  │
+  │✦ Contract is written to .pancode/validation.yaml and stops there, per your request. It parses under the version-1 schema (I verified with a
+  │  YAML load; notes are 1501 bytes, under the 16 KiB cap), and no measurement has been taken yet.
+  │
+  │  What I committed to, since you didn't pin thresholds — these are defaults you can revise before the baseline runs:
+  │
+  │  - Outcome: a lookup-table celsiusToKelvin on a 1e9-sample grid (celsius from -273.15 in 0.01 steps, fixed seed).
+  │  - Accuracy: bit-exact, absolute, 0 ULP vs the arithmetic version. Any single differing bit is REFUTED. This is the strictest defensible
+  │    default; a table storing doubles precomputed with the same add can meet it.
+  │  - Runtime: minimum 1.5x speedup, target 2.0x, stretch 3.0x; below 1.5x is REFUTED. Honest caveat: replacing one double add with a table
+  │    lookup is memory-bound and will plausibly lose, so REFUTED plus a dead-ends ledger entry is a realistic outcome — that's still a
+  │    successful pre-registered experiment.
+  │  - Environment pin: node v24.22.3 on lab, run with --predictable, plus the sha256 of temperature.mjs and calibration.test.mjs recorded in
+  │    the contract.
+  │  - Verdicts: CONFIRMED at ≥1.5x and 0 ULP; REFUTED below 1.5x with variance ≤10% CV or any bit mismatch; INCONCLUSIVE if CV exceeds 10%
+  │    after 40 repetitions.
+  │
+  │  One placeholder to note: the grid script doesn't exist yet, so its checksum line reads <to be filled before baseline, never after> — I'll
+  │  fill it the moment the grid script is written, before any timing run, and never touch the rest of the contract afterward.
+  │
+  │  Review it at .pancode/validation.yaml; changing any threshold, tolerance or verdict now is free, changing them after the first measurement
+  │  is exactly what this protocol forbids.
+  │
+  │✓ Done · 31s work · 3.3s waiting on you · 7 calls · new in 8.1k · out 4.7k · cached 146k · 20:41
+  │
+  │§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash, run_script, finish, limitation, tasks, monitor,
+  │  ask_user, job, gateway · /skill off
+  │
+  │━ Usage ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │  ❯ 1 Activity   2 Accounts   3 Session   4 Models   5 Workers   6 Health
+  │  26 weeks  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█  1 session in this workspace
+  │  changes   +0 -0 · 0 files
+  │  session   40s so far · 12,842 fresh + 146,082 cached tokens · cost not measured
+  │  usage     no reasoning data · 1 call had no usage data
+  │  plan      no subscription window reported
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [1–6/Tab] view · [Esc] close ━
+» │ autonomy default · ~/…/calibration-lab · main*                      ctx ▋▒──── 10% │ think on (this model always thinks) │ local · qwen4-35b
 
 == tui-tree
 
-  │ unverified › YAML syntax parsing was not run; the requested scope ended after writing the contract. · No experiment
-  │ measurements were taken.
-  │ loop detected: finish was called 3 times with identical arguments among this turn's recent tool calls. Repeating
-  │ the exact call is blocked.
-  │ The identical call failed earlier with:
-  │ … 3 more lines · /view
-
-■ The contract is written. YAML parsing was not run because the requested scope ended after writing it; that limitation
-  is recorded. No measurements were taken.
-
-✓ Done · 22s · 14 calls · in 42 · out 1.8k · cached 206k · cache write 18.2k · 18:36
-
-§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash · /skill off
-
-i Conversation forked into new session pxnamb0gleoy; the original 2bhyjrfnucb9 is unchanged and /resume opens it.
-  Workspace files were not rewound; existing edits remain.
-
-━ Session tree ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ↰ forked from 2bhyjrfnucb9 at 1fb847 · /resume it to reach the turns left behind
-  ◉ is where your next message goes and ● ends another branch. Enter on an earlier turn continues from there; later
-  turns stay as a branch.
-  ❯ ○ You         /skill experiment-protocol Compare a lookup-table version o…
-    ○ Panos       (tool calls) context
-    ○ Tool call   context("skills")
-    ○ Tool result [ok] Pending skill request name: experiment-protocol source…
-    ○ Panos       (tool calls) read
-    ○ Tool call   read(".pancode/plugins/experiment-protocol/references/val…")
-    ○ Tool result [ok] # Validation contract The harness reads the contract f…
-    ○ Panos       (tool calls) code_nav
-    ○ Tool call   code_nav("project")
-    ○ Tool result [ok] {"observedAt":"2026-12-02T00:35:52.391Z","orientation"…
-  1–10 of 47 turns
-  turn   a7ed99 · You · 2026-12-01 18:35:49
-  place  Enter continues from here; later turns stay as a branch
-━━━━━━━━━━━━━━━━ [Enter] continue · [e] label · [p] folder: all · [o] order: tree · [Shift+T] times: off · [Esc] close ━
- ▐∀▌ default · ~/…/calibration-lab · main* │ ✓ ready                ctx ▰▱▱▱▱▱ ≈7% │ low ● ○ ○ ○ │ copilot · gpt-6-luna
+  │○ Benchmarking Kelvin conversion methods                                                                                 ⚙ qwen4-35b · default
+  │▣ ~/projects/calibration-lab (home)  + attach                                                                               ◷ 13rg live · 1thx
+  │  - Environment pin: node v24.22.3 on lab, run with --predictable, plus the sha256 of temperature.mjs and calibration.test.mjs recorded in
+  │    the contract.
+  │  - Verdicts: CONFIRMED at ≥1.5x and 0 ULP; REFUTED below 1.5x with variance ≤10% CV or any bit mismatch; INCONCLUSIVE if CV exceeds 10%
+  │    after 40 repetitions.
+  │
+  │  One placeholder to note: the grid script doesn't exist yet, so its checksum line reads <to be filled before baseline, never after> — I'll
+  │  fill it the moment the grid script is written, before any timing run, and never touch the rest of the contract afterward.
+  │
+  │  Review it at .pancode/validation.yaml; changing any threshold, tolerance or verdict now is free, changing them after the first measurement
+  │  is exactly what this protocol forbids.
+  │
+  │✓ Done · 31s work · 3.3s waiting on you · 7 calls · new in 8.1k · out 4.7k · cached 146k · 20:41
+  │
+  │§ experiment-protocol armed · read, write, grep, ls, find, git, context, code_nav, bash, run_script, finish, limitation, tasks, monitor,
+  │  ask_user, job, gateway · /skill off
+  │
+  │i Conversation forked into new session 13rgqbiveznh; the original 1thxgogm0w3i is unchanged and /resume opens it. Workspace files were not
+  │  rewound; existing edits remain.
+  │
+  │━ Session tree ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │  ↰ forked from 1thxgogm0w3i at f02ca6 · /resume it to reach the turns left behind
+  │  ◉ is where your next message goes and ● ends another branch. Enter on an earlier turn continues from there; later turns stay as a branch.
+  │  ❯ ○ You         /skill experiment-protocol Compare a lookup-table version o…
+  │    ○ Panos       (tool calls) context, read
+  │    ○ Tool call   context("skills")
+  │    ○ Tool call   read("temperature.mjs")
+  │    ○ Tool result [ok] Pending skill request name: experiment-protocol source…
+  │    ○ Tool result [ok] const CELSIUS_KELVIN_OFFSET = 273.15; const ABSOLUTE_Z…
+  │    ○ Panos       (tool calls) read, bash
+  │    ○ Tool call   read("/home/researcher/projects/calibration-lab/.pancode/…")
+  │    ○ Tool result [ok] # Validation contract The harness reads the contract f…
+  │    ○ Tool call   bash("ls -la . .pancode 2>/dev/null; cat package.json 2>/…")
+  │    ○ Tool result [ok] [operator approval] The operator approved this execute…
+  │  1–11 of 24 turns
+  │  turn   4a9f46 · You · 2026-12-10 20:40:31
+  │  place  Enter continues from here; later turns stay as a branch
+  │━━━━━━━━━━━━━━ [Enter] continue from here · [↑↓] select · [e] label · [p] folder: all · [o] order: tree · [Shift+T] times: off · [Esc] close ━
+» │ autonomy default · ~/…/calibration-lab · main*                     ctx ▋▒──── ≈10% │ think on (this model always thinks) │ local · qwen4-35b
 
 == cli-telemetry-session
 
 ~/projects/calibration-lab $ pancode telemetry why-stopped $SID
-session 2bhyjrfnucb9: closed
+session 1thxgogm0w3i: closed
   The last turn ended normally (stop).
-  The session closed at 2026-12-02T00:36:19.835Z (fork).
-  Spend: not measured over 226,032 tokens.
-  Re-prefilled tokens: up to 39; cache-break bill: not measured.
+  The session closed at 2026-12-11T02:41:15.600Z (fork).
+  Spend: not measured over 158,924 tokens.
+  Re-prefilled tokens: ≥713 (1 call unknown); cache-break bill: not measured.
 ~/projects/calibration-lab $ pancode telemetry verify $SID
-verified session 2bhyjrfnucb9: sealed 2026-12-02T00:36:19.886Z, 164 lines in 1 segment(s), 3 object(s), head d0d17a2c78146411978f75a2c123de3ea4198786c772d01ff6b4a09e70570b24
+verified session 1thxgogm0w3i: sealed 2026-12-11T02:41:15.657Z, 99 lines in 1 segment(s), 3 object(s), head d531003546fe9c3129051f0a1cefa7d2b61cfc2833772f0adf5c604723d832c9
 ~/projects/calibration-lab $ pancode telemetry cost $SID --by turn
-session 2bhyjrfnucb9 · 14 calls · 226,032 tokens · not measured
+session 1thxgogm0w3i · 8 calls · 158,924 tokens · not measured
 
 turn                                  calls  tokens   cost
-b26ad001-7fe9-4620-9b83-71aa97a7ed99  14     226,032  not measured
+-                                     1      237      not measured
+acf2f210-f7c5-4480-b6b7-c479344a9f46  7      158,687  not measured
 
-economy: seat 0.5224 credits
+economy: not measured
 ~/projects/calibration-lab $

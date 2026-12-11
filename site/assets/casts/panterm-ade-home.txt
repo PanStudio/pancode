@@ -1,0 +1,18 @@
+PanCode home screen in PanTerm
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+
+== panterm-home
+
+
+PanCode                                             ~/projects/calibration-lab
+
+Projects
+❯ bookshelf-api    ~/projects/bookshelf-api  git repository
+  calibration-lab  ~/projects/calibration-lab  git repository
+
+Start
+  Open a folder…   pick a folder and start a new session there
+  New project…     create a folder and start there
+  Start here       new session in ~/projects/calibration-lab
+
+↑↓ move · Enter select · Esc close window · q quit

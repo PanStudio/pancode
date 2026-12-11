@@ -1,5 +1,5 @@
 PanCode desktop setup on a fresh profile
-Recorded with PanCode 0.9.6. Each section is the page text at that moment.
+Recorded with PanCode 0.9.9-rc.1. Each section is the page text at that moment.
 
 == gui-setup
 

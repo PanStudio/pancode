@@ -98,6 +98,23 @@ export async function startLocalAiProxy({
 			res.end(body);
 			return;
 		}
+		if (req.method === "GET" && (path === "/model/info" || path === "/v1/model/info")) {
+			const body = JSON.stringify({
+				data: Object.entries(LOCAL_MODELS).map(([id, info]) => ({
+					model_name: id,
+					litellm_params: { model: `openai/${id}`, api_base: "http://127.0.0.1:4000/v1" },
+					model_info: {
+						id,
+						max_input_tokens: info.contextWindow,
+						max_output_tokens: 16384,
+						supports_function_calling: true,
+					},
+				})),
+			});
+			res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+			res.end(body);
+			return;
+		}
 		if (req.method === "GET" && (path === "/health" || path === "/health/liveliness" || path === "/v1/health")) {
 			const body = JSON.stringify({ status: "ok" });
 			res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });

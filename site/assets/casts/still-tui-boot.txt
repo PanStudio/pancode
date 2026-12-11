@@ -1,35 +1,174 @@
-Terminal at start
-Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
+PanCode inside PanTerm: Panos session, side rail, /routes, and /memory
+Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
 
 == tui-boot
 
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │   ██████  ██    ██ ███   ██
+  │   ██   ██ ████████ ████  ██
+  │   ██████  ██    ██ ██ ██ ██
+  │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+  │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
+  │                                     last here  no earlier session here
+  │ ██████  ██████  ██████  ███████
+  │██      ██    ██ ██   ██ ██          Try: "Show me around PanCode"
+  │██      ██    ██ ██   ██ █████
+  │██      ██    ██ ██   ██ ██
+  │ ██████  ██████  ██████  ███████
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ Ask Panos…
+  │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  │ i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.                                      Ctrl+G X dismiss
+  │ autonomy default · ~/…/calibration-lab · main                                                            ctx 262k window │ local · qwen4-35b
+» │ ? keys · / commands · ↓ workers  → tasks  ← rail                             Try /run to dispatch parallel workers │ PanCode │ Alt+U harness
 
+== panterm-rail
 
+threads            folders │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │   ██████  ██    ██ ███   ██
+                           │   ██   ██ ████████ ████  ██
+                           │   ██████  ██    ██ ██ ██ ██
+                           │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+                           │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
+                           │                                     last here  no earlier session here
+                           │ ██████  ██████  ██████  ███████
+                           │██      ██    ██ ██   ██ ██          Try: "Show me around PanCode"
+                           │██      ██    ██ ██   ██ █████
+                           │██      ██    ██ ██   ██ ██
+                           │ ██████  ██████  ██████  ███████
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │ Ask Panos…
+                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+new                   menu │ i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.             Ctrl+G X dismiss
+───────────────────────────│ autonomy default · ~/…/calibration-lab · main                                   ctx 262k window │ local · qwen4-35b
+                         « │ Threads rail · ↑↓ move · Enter new · Tab folders · Esc composer                                       Alt+U harness
 
+== panterm-routes
 
+threads            folders │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │◥▼◤ PanCode 0.9.9-rc.1
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │━ Routes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │  20 roles
+                           │  Role          Target             Source          State
+                           │  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+                           │  ❯ main        local/qwen4-35b    user: main
+                           │    memory      local/gemma-4-26b  user: memory
+                           │    compaction  local/qwen4-35b    default: side
+                           │    judge       off                user: judge
+                           │    triage      local/gemma-4-26b  user: triage
+                           │    title       local/gemma-4-26b  user: title
+                           │    vision      (unrouted)                         unavailable
+                           │    decide      (unrouted)
+                           │    embed       (unrouted)
+                           │    comms       local/qwen4-35b    default: comms
+                           │  1–10 of 20 roles
+                           │
+new                   menu │  main -> local/qwen4-35b [user: main]
+───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] edit · [c] clear · [w] why · [u] use set · [p] plan · [Esc] close ━
+                         « │ autonomy default · ~/…/calibration-lab · main                                   ctx 262k window │ local · qwen4-35b
 
+== panterm-memory
 
-   ██████  ██    ██ ███   ██
-   ██   ██ ████████ ████  ██
-   ██████  ██    ██ ██ ██ ██       ▐∀▌ PanCode 0.9.6 · Systems software for coding agents
-   ██      ██    ██ ██  ████         health     ✓ ready · copilot connection healthy
-   ██       ██████  ██   ███         sandbox    auto edits
-                                     awareness  not indexed yet · /context init
- ██████  ██████  ██████  ███████     last here  no earlier session here
-██      ██    ██ ██   ██ ██
-██      ██    ██ ██   ██ █████       Try: "Take a 2-minute tour with Panos"
-██      ██    ██ ██   ██ ██
- ██████  ██████  ██████  ███████
-
-
-
-
-
-
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.                Ctrl+G X dismiss
- ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready                  ctx 200k │ low ● ○ ○ ○ │ copilot · gemini-4-carbon
- ? keys · / commands                                              Try /run to dispatch parallel workers │ Alt+U details
+threads            folders │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │◥▼◤ PanCode 0.9.9-rc.1
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │
+                           │━ Memory · inspection ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                           │  lessons for this project · ✓ background on · 0 entries
+                           │  ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                           │  ❯ Lessons 0 │   This task 0 │   Review 0 │   Forgotten 0 │   Diagnostics 4
+                           │  >   type to filter
+                           │    No saved lessons apply here yet. PanCode proposes lessons from what worked or failed in earlier tasks, and they
+new                   menu │    wait under Review until they are approved or kept. Opening this view changes nothing.
+───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [←→] tab · 0 lessons · [Esc] close ━
+                         « │ autonomy default · ~/…/calibration-lab · main                                   ctx 262k window │ local · qwen4-35b
