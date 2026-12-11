@@ -398,40 +398,60 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 		[HUB_ENVELOPE_ASSET, envelopeBytes],
 		[HUB_INDEX_ASSET, indexBytes],
 	];
-	// Stage the new generation beside the active files so a failed hub-trust.json write leaves the prior
-	// verified generation intact; a crash after hub-trust.json lands still finds the verified digest under .pending/.
+	const committedPending =
+		kept?.indexSha256 === state.indexSha256 &&
+		generationFiles.every(
+			([name, bytes]) => readVerifiedFileBytes(path.join(pendingGen, name), sha256Hex(bytes)) !== undefined,
+		);
+	if (committedPending) {
+		// Committed generation is immutable: promote directly, then refresh hub-trust.json metadata.
+		for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
+		fsyncDirectory(dir);
+		removePendingGen(pendingGen, pendingRoot);
+		safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
+		return { ok: true, changed, state };
+	}
+	const ownedPending = !existsSync(pendingGen);
+	// Stage beside active files so a failed hub-trust.json write preserves the prior verified generation;
+	// cleanup on failure removes only storage created by this attempt.
 	try {
 		for (const [name, bytes] of generationFiles) safeResourceWrite(path.join(pendingGen, name), bytes);
 		safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
 	} catch (err) {
-		rmSync(pendingGen, { recursive: true, force: true });
-		try {
-			rmdirSync(pendingRoot);
-		} catch {
-			// Preserve an older pending generation if one exists.
-		}
+		if (ownedPending) removePendingGen(pendingGen, pendingRoot);
 		throw err;
 	}
 	for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
 	fsyncDirectory(dir);
-	rmSync(pendingRoot, { recursive: true, force: true });
+	removePendingGen(pendingGen, pendingRoot);
 	return { ok: true, changed, state };
+}
+
+function removePendingGen(pendingGen: string, pendingRoot: string): void {
+	rmSync(pendingGen, { recursive: true, force: true });
+	try {
+		rmdirSync(pendingRoot);
+	} catch {
+		// Keep .pending while another generation or writer has entries there.
+	}
+}
+
+function readVerifiedFileBytes(filePath: string, expectedSha256: string): Buffer | undefined {
+	try {
+		const bytes = readFileSync(filePath);
+		if (sha256Hex(bytes) === expectedSha256) return bytes;
+	} catch {
+		// Missing or unreadable candidate.
+	}
+	return undefined;
 }
 
 function readVerifiedIndexBytes(stateDir: string, expectedSha256: string): Buffer | undefined {
 	const dir = hubIndexDir(stateDir);
-	for (const candidate of [
-		path.join(dir, HUB_INDEX_ASSET),
-		path.join(dir, ".pending", expectedSha256, HUB_INDEX_ASSET),
-	]) {
-		try {
-			const bytes = readFileSync(candidate);
-			if (sha256Hex(bytes) === expectedSha256) return bytes;
-		} catch {
-			// Fall through to the next candidate generation.
-		}
-	}
-	return undefined;
+	return (
+		readVerifiedFileBytes(path.join(dir, HUB_INDEX_ASSET), expectedSha256) ??
+		readVerifiedFileBytes(path.join(dir, ".pending", expectedSha256, HUB_INDEX_ASSET), expectedSha256)
+	);
 }
 
 /** Whether `hub install`, `update` or `list` should refresh first. A refusal also counts as a recent attempt. */

@@ -822,8 +822,10 @@ function commitStagedOutputs(outputs: ReadonlyArray<{ target: string; content: s
 			try {
 				if (item.previous === null) rmSync(item.target, { force: true });
 				else safeResourceWrite(item.target, item.previous, item.mode !== undefined ? { mode: item.mode } : {});
-			} catch {
-				// Continue rolling back the remaining files in the output set.
+			} catch (rollbackError) {
+				process.stderr.write(
+					`hub:pin: rollback failed for ${path.relative(root, item.target)}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}\n`,
+				);
 			}
 		}
 		throw error;
