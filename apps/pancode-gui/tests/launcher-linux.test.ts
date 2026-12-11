@@ -745,3 +745,67 @@ test("Linux Desktop Actions register New PanCode window, Open a folder…, and r
 	if (desktopCfg.paths.pantermLauncher)
 		await assert.rejects(readFile(desktopCfg.paths.pantermLauncher), { code: "ENOENT" });
 });
+
+test(
+	"Linux launcher refreshes a verified desktop entry across versions of the same native install root",
+	{ skip: process.platform !== "linux" },
+	async (t) => {
+		const root = await mkdtemp(join(tmpdir(), "pancode-launcher-native-refresh-"));
+		t.after(() => rm(root, { recursive: true, force: true }));
+		const prefix = join(root, "xdg-data");
+		const makeNativeVersion = async (installRoot: string, version: string) => {
+			const verDir = join(installRoot, "versions", version);
+			const node = join(verDir, "bin", "node");
+			const entry = join(verDir, "lib", "node_modules", "pancode", "dist", "gui", "server.js");
+			await mkdir(join(verDir, "bin"), { recursive: true });
+			await mkdir(join(verDir, "lib", "node_modules", "pancode", "dist", "gui"), { recursive: true });
+			await writeFile(node, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			await writeFile(entry, "// stub\n");
+			return { verDir, node, entry };
+		};
+
+		const installRoot = join(root, "pancode-install");
+		const v098 = await makeNativeVersion(installRoot, "0.9.8");
+		const v099 = await makeNativeVersion(installRoot, "0.9.9-rc.1");
+		await writeFile(
+			join(installRoot, "install.json"),
+			`${JSON.stringify({
+				schema: 3,
+				kind: "pancode-installer",
+				node: v099.node,
+				nodeVersion: "24.22.3",
+				nodeBuild: "linux-x64",
+				current: v099.verDir,
+				previous: v098.verDir,
+				launcher: join(root, "bin", "pancode"),
+				channel: "beta",
+			})}\n`,
+		);
+
+		const installed = await installLauncher(prefix, { node: v098.node, entry: v098.entry }, "linux");
+		assert.equal(installed.status, "installed");
+		assert.match(await readFile(installed.entry, "utf8"), /versions\/0\.9\.8/);
+
+		const refreshed = await installLauncher(prefix, { node: v099.node, entry: v099.entry }, "linux");
+		assert.equal(refreshed.status, "installed");
+		assert.match(await readFile(refreshed.entry, "utf8"), /versions\/0\.9\.9-rc\.1/);
+
+		const otherRoot = join(root, "other-install");
+		const foreign = await makeNativeVersion(otherRoot, "0.9.9-rc.1");
+		await writeFile(
+			join(otherRoot, "install.json"),
+			`${JSON.stringify({
+				schema: 3,
+				kind: "pancode-installer",
+				node: foreign.node,
+				nodeVersion: "24.22.3",
+				nodeBuild: "linux-x64",
+				current: foreign.verDir,
+				previous: "",
+				launcher: join(root, "other-bin", "pancode"),
+				channel: "beta",
+			})}\n`,
+		);
+		await assert.rejects(installLauncher(prefix, { node: foreign.node, entry: foreign.entry }, "linux"));
+	},
+);
