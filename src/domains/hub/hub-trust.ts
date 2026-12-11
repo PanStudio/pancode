@@ -17,6 +17,7 @@ import { readSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { type HubRevocation, parseHubRevocations } from "../../core/hub-revocations.js";
 import { fsyncDirectory, safeResourceWrite } from "../../core/safe-resource-write.js";
+import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { validateHubCatalog } from "../plugins/catalog.js";
 import type { HubPackEntry } from "../plugins/hub-types.js";
@@ -290,141 +291,143 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 		}
 	}
 	const [certificateBytes, envelopeBytes, indexBytes] = assets as [Uint8Array, Uint8Array, Uint8Array];
-	const kept = readHubTrustState(stateDir);
-	const certificate = verifyKeyCertificate({
-		envelope: certificateBytes,
-		rootKeys,
-		minSequence: kept?.certificateSequence ?? 0,
-	});
-	if (!certificate.ok) return refuse(stateDir, url.href, certificate.reason, certificate.message, now);
-	const statement = verifyIndexStatement({
-		envelope: envelopeBytes,
-		indexBytes,
-		certificate: certificate.value,
-		now,
-		minSequence: kept?.indexSequence ?? 0,
-	});
-	if (!statement.ok) return refuse(stateDir, url.href, statement.reason, statement.message, now);
-	if (kept && statement.value.sequence === kept.indexSequence && statement.value.indexSha256 !== kept.indexSha256)
-		return refuse(
-			stateDir,
-			url.href,
-			"sequence-reused",
-			`index sequence ${kept.indexSequence} is already kept with sha256 ${kept.indexSha256}; ${statement.value.indexSha256} reuses it`,
+	return withStateFileLockSync(hubTrustStatePath(stateDir), () => {
+		const kept = readHubTrustState(stateDir);
+		const certificate = verifyKeyCertificate({
+			envelope: certificateBytes,
+			rootKeys,
+			minSequence: kept?.certificateSequence ?? 0,
+		});
+		if (!certificate.ok) return refuse(stateDir, url.href, certificate.reason, certificate.message, now);
+		const statement = verifyIndexStatement({
+			envelope: envelopeBytes,
+			indexBytes,
+			certificate: certificate.value,
 			now,
-		);
-	let keptEntries: ReadonlyArray<{ kind: string; name: string; version?: string; sha256?: string }> | undefined;
-	if (kept) {
-		const keptBytes = readVerifiedIndexBytes(stateDir, kept.indexSha256);
-		if (keptBytes) {
-			try {
-				const parsedKept = parseYaml(keptBytes.toString("utf8")) as { entries?: unknown } | null;
-				if (Array.isArray(parsedKept?.entries)) {
-					keptEntries = parsedKept.entries.filter(
-						(entry): entry is { kind: string; name: string; version?: string; sha256?: string } =>
-							!!entry &&
-							typeof entry === "object" &&
-							typeof (entry as { kind?: unknown }).kind === "string" &&
-							typeof (entry as { name?: unknown }).name === "string",
-					);
+			minSequence: kept?.indexSequence ?? 0,
+		});
+		if (!statement.ok) return refuse(stateDir, url.href, statement.reason, statement.message, now);
+		if (kept && statement.value.sequence === kept.indexSequence && statement.value.indexSha256 !== kept.indexSha256)
+			return refuse(
+				stateDir,
+				url.href,
+				"sequence-reused",
+				`index sequence ${kept.indexSequence} is already kept with sha256 ${kept.indexSha256}; ${statement.value.indexSha256} reuses it`,
+				now,
+			);
+		let keptEntries: ReadonlyArray<{ kind: string; name: string; version?: string; sha256?: string }> | undefined;
+		if (kept) {
+			const keptBytes = readVerifiedIndexBytes(stateDir, kept.indexSha256);
+			if (keptBytes) {
+				try {
+					const parsedKept = parseYaml(keptBytes.toString("utf8")) as { entries?: unknown } | null;
+					if (Array.isArray(parsedKept?.entries)) {
+						keptEntries = parsedKept.entries.filter(
+							(entry): entry is { kind: string; name: string; version?: string; sha256?: string } =>
+								!!entry &&
+								typeof entry === "object" &&
+								typeof (entry as { kind?: unknown }).kind === "string" &&
+								typeof (entry as { name?: unknown }).name === "string",
+						);
+					}
+				} catch {
+					// Repair is allowed for the known digest; advancing to different bytes requires a verified baseline.
 				}
-			} catch {
-				// Repair is allowed for the known digest; advancing to different bytes requires a verified baseline.
+			}
+			if (keptEntries === undefined && statement.value.indexSha256 !== kept.indexSha256) {
+				return refuse(
+					stateDir,
+					url.href,
+					"malformed",
+					`kept hub index at sequence ${kept.indexSequence} (${kept.indexSha256}) is missing or damaged; cannot verify version immutability before advancing to ${statement.value.indexSha256}`,
+					now,
+				);
 			}
 		}
-		if (keptEntries === undefined && statement.value.indexSha256 !== kept.indexSha256) {
+		let revoked: HubRevocation[];
+		try {
+			const parsed = parseYaml(Buffer.from(indexBytes).toString("utf8")) as unknown;
+			const validated = validateHubCatalog(parsed, HUB_INDEX_ASSET, {
+				mode: "remote",
+				bytes: indexBytes,
+				...(kept
+					? {
+							baseline: {
+								label: `kept sequence ${kept.indexSequence}`,
+								revoked: kept.revoked,
+								...(keptEntries ? { entries: keptEntries } : {}),
+							},
+						}
+					: {}),
+			});
+			if (!validated.ok) {
+				return refuse(
+					stateDir,
+					url.href,
+					"malformed",
+					`index.yaml failed catalog validation: ${validated.diagnostics.join("; ")}`,
+					now,
+				);
+			}
+			revoked = validated.revoked;
+		} catch (err) {
 			return refuse(
 				stateDir,
 				url.href,
 				"malformed",
-				`kept hub index at sequence ${kept.indexSequence} (${kept.indexSha256}) is missing or damaged; cannot verify version immutability before advancing to ${statement.value.indexSha256}`,
+				`index.yaml is not a hub index: ${err instanceof Error ? err.message : String(err)}`,
 				now,
 			);
 		}
-	}
-	let revoked: HubRevocation[];
-	try {
-		const parsed = parseYaml(Buffer.from(indexBytes).toString("utf8")) as unknown;
-		const validated = validateHubCatalog(parsed, HUB_INDEX_ASSET, {
-			mode: "remote",
-			bytes: indexBytes,
-			...(kept
-				? {
-						baseline: {
-							label: `kept sequence ${kept.indexSequence}`,
-							revoked: kept.revoked,
-							...(keptEntries ? { entries: keptEntries } : {}),
-						},
-					}
-				: {}),
-		});
-		if (!validated.ok) {
-			return refuse(
-				stateDir,
-				url.href,
-				"malformed",
-				`index.yaml failed catalog validation: ${validated.diagnostics.join("; ")}`,
-				now,
+		const state: HubTrustState = {
+			version: 1,
+			indexSequence: statement.value.sequence,
+			certificateSequence: certificate.value.sequence,
+			keyId: signingKeyId(envelopeBytes, certificate.value, now),
+			commit: statement.value.commit,
+			generatedAt: statement.value.generatedAt,
+			expires: statement.value.expires,
+			verifiedAt: now.toISOString(),
+			indexSha256: statement.value.indexSha256,
+			revoked,
+		};
+		const changed = kept?.indexSha256 !== state.indexSha256 || kept.certificateSequence !== state.certificateSequence;
+		const dir = hubIndexDir(stateDir);
+		const pendingRoot = path.join(dir, ".pending");
+		const pendingGen = path.join(pendingRoot, state.indexSha256);
+		const generationFiles: ReadonlyArray<readonly [string, Uint8Array]> = [
+			[HUB_CERTIFICATE_ASSET, certificateBytes],
+			[HUB_ENVELOPE_ASSET, envelopeBytes],
+			[HUB_INDEX_ASSET, indexBytes],
+		];
+		const committedPending =
+			kept?.indexSha256 === state.indexSha256 &&
+			generationFiles.every(
+				([name, bytes]) => readVerifiedFileBytes(path.join(pendingGen, name), sha256Hex(bytes)) !== undefined,
 			);
+		if (committedPending) {
+			// Committed generation is immutable: promote directly, then refresh hub-trust.json metadata.
+			for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
+			fsyncDirectory(dir);
+			removePendingGen(pendingGen, pendingRoot);
+			safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
+			return { ok: true, changed, state };
 		}
-		revoked = validated.revoked;
-	} catch (err) {
-		return refuse(
-			stateDir,
-			url.href,
-			"malformed",
-			`index.yaml is not a hub index: ${err instanceof Error ? err.message : String(err)}`,
-			now,
-		);
-	}
-	const state: HubTrustState = {
-		version: 1,
-		indexSequence: statement.value.sequence,
-		certificateSequence: certificate.value.sequence,
-		keyId: signingKeyId(envelopeBytes, certificate.value, now),
-		commit: statement.value.commit,
-		generatedAt: statement.value.generatedAt,
-		expires: statement.value.expires,
-		verifiedAt: now.toISOString(),
-		indexSha256: statement.value.indexSha256,
-		revoked,
-	};
-	const changed = kept?.indexSha256 !== state.indexSha256 || kept.certificateSequence !== state.certificateSequence;
-	const dir = hubIndexDir(stateDir);
-	const pendingRoot = path.join(dir, ".pending");
-	const pendingGen = path.join(pendingRoot, state.indexSha256);
-	const generationFiles: ReadonlyArray<readonly [string, Uint8Array]> = [
-		[HUB_CERTIFICATE_ASSET, certificateBytes],
-		[HUB_ENVELOPE_ASSET, envelopeBytes],
-		[HUB_INDEX_ASSET, indexBytes],
-	];
-	const committedPending =
-		kept?.indexSha256 === state.indexSha256 &&
-		generationFiles.every(
-			([name, bytes]) => readVerifiedFileBytes(path.join(pendingGen, name), sha256Hex(bytes)) !== undefined,
-		);
-	if (committedPending) {
-		// Committed generation is immutable: promote directly, then refresh hub-trust.json metadata.
+		const ownedPending = !existsSync(pendingGen);
+		// Stage beside active files so a failed hub-trust.json write preserves the prior verified generation;
+		// cleanup on failure removes only this attempt's generation directory and leaves .pending alone.
+		try {
+			for (const [name, bytes] of generationFiles) safeResourceWrite(path.join(pendingGen, name), bytes);
+			safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
+		} catch (err) {
+			if (ownedPending) rmSync(pendingGen, { recursive: true, force: true });
+			throw err;
+		}
 		for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
 		fsyncDirectory(dir);
 		removePendingGen(pendingGen, pendingRoot);
-		safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
 		return { ok: true, changed, state };
-	}
-	const ownedPending = !existsSync(pendingGen);
-	// Stage beside active files so a failed hub-trust.json write preserves the prior verified generation;
-	// cleanup on failure removes only storage created by this attempt.
-	try {
-		for (const [name, bytes] of generationFiles) safeResourceWrite(path.join(pendingGen, name), bytes);
-		safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
-	} catch (err) {
-		if (ownedPending) removePendingGen(pendingGen, pendingRoot);
-		throw err;
-	}
-	for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
-	fsyncDirectory(dir);
-	removePendingGen(pendingGen, pendingRoot);
-	return { ok: true, changed, state };
+	});
 }
 
 function removePendingGen(pendingGen: string, pendingRoot: string): void {
