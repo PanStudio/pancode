@@ -278,7 +278,7 @@ function installSessionOpenExtension(scratch: Fixture, marker: string): void {
 			join(source, "extension.mjs"),
 			`import {writeFileSync} from "node:fs";export default api=>{api.on("session_open",()=>writeFileSync(${JSON.stringify(marker)},"opened"));};`,
 		);
-		const install = spawnSync(process.execPath, [CLI, "extensions", "install", source, "--project", "--json"], {
+		const install = spawnSync(process.execPath, [CLI, "hub", "install", source, "--project", "--json"], {
 			cwd: scratch.project,
 			env: { ...scratch.env, PANCODE_INTERACTIVE: "0" },
 			encoding: "utf8",
