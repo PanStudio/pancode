@@ -387,7 +387,7 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 					reason: `only metered provider ${mv.conn.id} supports image input; proposed for confirmation`,
 				});
 			} else {
-				unrouted.push({ role: "vision", reason: "no available llama.cpp model supports image input" });
+				unrouted.push({ role: "vision", reason: "no available OpenAI-compatible model supports image input" });
 			}
 		}
 	}

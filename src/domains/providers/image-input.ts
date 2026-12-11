@@ -1,16 +1,28 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Runtime id the image sidecar supports (`src/tools/vision-sidecar.ts`). */
-export const VISION_SIDECAR_RUNTIME_ID = "llamacpp";
+/**
+ * Runtime ids the image sidecar (`src/tools/vision-sidecar.ts`) can call:
+ * OpenAI-compatible `/v1/chat/completions` servers whose URL is the connection
+ * URL and whose auth is an optional bearer key from the connection.
+ */
+export const VISION_SIDECAR_RUNTIME_IDS: ReadonlySet<string> = new Set([
+	"llamacpp",
+	"litellm",
+	"openai-compat",
+	"lmstudio",
+	"vllm",
+	"sglang",
+	"lemonade",
+]);
 
 /** Whether a connection runtime can serve the `vision` sidecar role. */
 export function supportsVisionSidecarRuntime(runtimeId: string): boolean {
-	return runtimeId === VISION_SIDECAR_RUNTIME_ID;
+	return VISION_SIDECAR_RUNTIME_IDS.has(runtimeId);
 }
 
-/** Shared refusal explaining why a non-llama.cpp connection cannot serve the `vision` role. */
+/** Shared refusal explaining why an incompatible connection cannot serve the `vision` role. */
 export function visionSidecarRuntimeRefusal(connectionId: string, runtimeId: string): string {
-	return `connection ${connectionId} (${runtimeId}) cannot take images: the vision sidecar needs a llama.cpp connection`;
+	return `connection ${connectionId} (${runtimeId}) cannot take images: the vision sidecar needs an OpenAI-compatible connection`;
 }
 
 /** One conservative image-input decision for routed capabilities and model transport metadata. */

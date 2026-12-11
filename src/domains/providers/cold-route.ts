@@ -39,7 +39,7 @@ import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import { declareRuntimeNoticeProducer } from "../../engine/apis/residency.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
-import { mergeCapabilities } from "./capabilities.js";
+import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { acceptsImageInput, supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "./image-input.js";
@@ -85,7 +85,7 @@ const emitColdRouteNotice = declareRuntimeNoticeProducer("cold-route", [
 ]);
 
 type ColdRouteProviders = Pick<ProvidersContract, "list" | "probeConnection">;
-type SideRouteProviders = Partial<Pick<ProvidersContract, "list" | "getConnection" | "getRuntime">>;
+type SideRouteProviders = Partial<Pick<ProvidersContract, "list" | "getConnection" | "getRuntime" | "knowledgeBase">>;
 
 const slotKey = (connectionId: string, modelId: string): string => `${connectionId}\u0000${modelId}`;
 const runtimeIdFor = (providers: Pick<ProvidersContract, "list">, connectionId: string): string =>
@@ -211,7 +211,6 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 			}
 		}
 		if (role.images) {
-			// The image sidecar speaks llama.cpp's multimodal endpoint and nothing else.
 			if (!supportsVisionSidecarRuntime(connection.runtime)) {
 				return visionSidecarRuntimeRefusal(target.connection, connection.runtime);
 			}
@@ -223,14 +222,24 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 			if (probeCaps?.vision === false) return `model ${wireModel} does not support image input`;
 			const probed =
 				status !== undefined && status.health?.lastCheckAt !== null && status.health?.lastCheckAt !== undefined;
+			const kbVision =
+				wireModel !== null && providers?.knowledgeBase
+					? hintCapabilities(providers.knowledgeBase.lookup(wireModel, runtime?.id ?? connection.runtime)?.entry)?.vision
+					: undefined;
+			if (kbVision === false && probeCaps?.vision !== true && connection.capabilities?.vision !== true) {
+				return `model ${wireModel} does not support image input`;
+			}
+			const sameModelStatus =
+				wireModel === null || wireModel === (status?.probeModelId ?? connection.defaultModel ?? null);
 			const explicitVision =
 				connection.capabilities?.vision === true ||
 				probeCaps?.vision === true ||
-				(probed && status.capabilities?.vision === true);
+				kbVision === true ||
+				(probed && sameModelStatus && status.capabilities?.vision === true);
 			if (!explicitVision) {
 				const catalogModel =
 					runtime !== null && wireModel !== null ? getCatalogModelForRuntime(runtime.id, wireModel) : undefined;
-				const vision = probed && status.capabilities?.vision === false ? false : undefined;
+				const vision = probed && sameModelStatus && status.capabilities?.vision === false ? false : undefined;
 				if (
 					!acceptsImageInput({
 						vision,

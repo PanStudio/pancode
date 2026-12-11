@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Image perception on a separately configured llama.cpp connection. */
+/** Image perception on a separately configured OpenAI-compatible connection. */
 
 import { markColdRouteFailure, markRouteRefusal } from "../core/call-failure.js";
 import type { PancodeSettings } from "../core/config.js";
+import { responseFormatFor, responseSchemaDialectFor } from "../core/response-schema.js";
 import { pricingBasisFields } from "../core/telemetry/pricing.js";
 import { connectionRequiresAuth } from "../domains/providers/auth/index.js";
 import { resolveSideRoute, walkSideRouteChain } from "../domains/providers/cold-route.js";
@@ -19,6 +20,7 @@ import type { ImageContent } from "../engine/types.js";
 
 interface VisionBinding {
 	connectionId: string;
+	runtimeId: string;
 	model: string;
 	url: string;
 	apiKey?: string;
@@ -201,6 +203,8 @@ async function analyzeVision(
 		...images.map((image) => ({ type: "image_url", image_url: { url: `data:${image.mimeType};base64,${image.data}` } })),
 	];
 	const url = completionUrl(binding.url);
+	const dialect = responseSchemaDialectFor(binding.runtimeId);
+	const responseFormat = dialect !== null ? responseFormatFor(dialect, RESPONSE_SCHEMA, "vision_analysis") : undefined;
 	// A request cancelled before it leaves is no call at all, not one sent and left unsettled.
 	signal.throwIfAborted();
 	options.call?.startAttempt();
@@ -221,7 +225,7 @@ async function analyzeVision(
 				stream: false,
 				temperature: 0,
 				max_tokens: 1_024,
-				response_format: { type: "json_object", schema: RESPONSE_SCHEMA },
+				...(responseFormat !== undefined ? { response_format: responseFormat } : {}),
 			}),
 			signal,
 		});
@@ -335,6 +339,7 @@ export function createVisionSidecar(input: {
 						);
 					const binding: VisionBinding = {
 						connectionId: route.connectionId,
+						runtimeId: route.runtimeId,
 						model: route.wireModelId,
 						url: route.connection.url,
 						...(credential?.apiKey ? { apiKey: credential.apiKey } : {}),
