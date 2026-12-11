@@ -203,8 +203,8 @@ const NON_CHAT_MODEL_NAME = /embed|rerank/iu;
  */
 export function offeredAsChatModel(id: string, caps?: Partial<CapabilityFlags> | null): boolean {
 	if (caps?.chat === false) return false;
-	if (caps?.chat === true) return true;
 	if (caps?.embeddings === true || caps?.rerank === true) return false;
+	if (caps?.chat === true) return true;
 	return !NON_CHAT_MODEL_NAME.test(id);
 }
 

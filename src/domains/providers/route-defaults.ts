@@ -694,9 +694,10 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 			const caps = baseCaps
 				? mergeCapabilities(baseCaps, hintCapabilities(kbHit?.entry), probeCaps, conn.capabilities ?? null)
 				: null;
-			const supportsChat = caps
-				? caps.chat !== false && offeredAsChatModel(modelId, caps)
-				: connVerbs.includes("chat") && offeredAsChatModel(modelId);
+			// Pass model-level probe metadata to offeredAsChatModel, not merged runtime defaults whose `chat: true` masks unnamed embedding/rerank models.
+			const supportsChat =
+				(caps ? caps.chat !== false && caps.embeddings !== true && caps.rerank !== true : connVerbs.includes("chat")) &&
+				offeredAsChatModel(modelId, probeCaps);
 			const verbs: RoleVerb[] = [];
 			if (supportsChat && connVerbs.includes("chat")) verbs.push("chat");
 			if (connVerbs.includes("decide")) verbs.push("decide");
