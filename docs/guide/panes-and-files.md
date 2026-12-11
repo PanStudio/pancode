@@ -57,7 +57,7 @@ transcript and starts **expanded**
 [sidebar-rail.ts](../../src/interactive/sidebar-rail.ts)): on **HOME** in a
 home-folder session and on **THREADS** in a project session. Toggle it with
 `Alt+H` (`Ctrl+G` then `h`) or by clicking its edge, and focus it with `←` on
-an empty composer or **Focus left rail** in `Ctrl+G`.
+an empty composer (expanding it if collapsed) or **Focus left rail** in `Ctrl+G`.
 
 The side rail has three views (**HOME**, **THREADS** and **FOLDERS**). Switch
 between them with `Tab`, `Shift+Tab`, `h`, `t`, `f` or by clicking a view tab
