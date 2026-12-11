@@ -60,6 +60,7 @@ import type { AgentRuntime, ChatLoopConnection, TurnPersistenceState } from "./t
 interface QueuedInjection {
 	kind: QueuedMessageKind;
 	origin?: string;
+	operatorAuthored?: boolean;
 	displayText?: string;
 	queuedMembers?: ReadonlyArray<QueuedMemberView>;
 }
@@ -378,11 +379,12 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			if (text.trim().length === 0) return;
 			const queued = deps.removeQueuedMirrorEntry(message, text);
 			const origin = queued?.origin;
+			const operatorAuthored = origin !== undefined && queued?.operatorAuthored === true;
 			// FX-40: the handed-over message starts its sender's turn, so a continuation or job run it lands in is attended
 			// from here when the operator sent it; a peer's message keeps its own origin.
 			const template = state.currentTurnOrigin?.template;
 			state.currentTurnOrigin = {
-				origin: origin === undefined ? "operator" : "peer",
+				origin: origin === undefined || operatorAuthored ? "operator" : "peer",
 				...(template !== undefined ? { template } : {}),
 			};
 			state.finishOutputRefused = false;
@@ -407,6 +409,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 				payload: {
 					text,
 					...(origin !== undefined ? { origin } : {}),
+					...(operatorAuthored ? { operatorAuthored: true } : {}),
 					...(queued !== undefined ? { queued: queued.kind } : {}),
 					...(queued?.displayText !== undefined ? { displayText: queued.displayText } : {}),
 					...(queued?.queuedMembers !== undefined && queued.queuedMembers.length > 0

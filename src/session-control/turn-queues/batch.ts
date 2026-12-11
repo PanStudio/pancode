@@ -95,6 +95,7 @@ export function withdrawnView(entry: QueuedChatMessage): QueuedChatMessage {
 export function singleResubmitOptions(first: QueuedChatMessage): {
 	workingContextPaths?: ReadonlyArray<string>;
 	origin?: string;
+	operatorAuthored?: boolean;
 	constraints?: NonNullable<QueuedChatMessage["constraints"]>;
 	display?: NonNullable<QueuedChatMessage["display"]>;
 	queued: QueuedChatMessage;
@@ -102,6 +103,9 @@ export function singleResubmitOptions(first: QueuedChatMessage): {
 	return {
 		...(first.referencedPaths && first.referencedPaths.length > 0 ? { workingContextPaths: first.referencedPaths } : {}),
 		...(first.origin !== undefined ? { origin: first.origin } : {}),
+		...(first.origin !== undefined && first.operatorAuthored === true
+			? { operatorAuthored: true, ...(first.display ? { display: first.display } : {}) }
+			: {}),
 		// A template's turn starts as the operator typed it, so prompt_submit
 		// hooks read the invocation and its limits bound the turn.
 		...(first.constraints !== undefined

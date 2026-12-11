@@ -216,6 +216,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 
 	/** A pair's words into the session: a steer while a run is going, a turn when idle, refused while a card is open. */
 	const say = (text: string, by: AttachActor, voice: boolean): AttachSayOutcome | Promise<AttachSayOutcome> => {
+		if (by.role !== "pair") return { status: "refused", detail: "only a pair client can message the session" };
 		const origin = `attach pair ${by.clientId}${by.label !== undefined ? ` (${by.label})` : ""}`;
 		if (deps.cards().cardOnScreen() !== null)
 			return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
@@ -230,7 +231,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			return { status: "accepted", via, ...(turnId !== null ? { turnId } : {}) };
 		};
 		if (running()) {
-			return deps.chat.steer(sent, { text, note: origin }, origin)
+			return deps.chat.steer(sent, { text, note: origin }, origin, { operatorAuthored: true })
 				? taken("steer")
 				: { status: "refused", detail: "the session is between runs; send it again in a moment" };
 		}
@@ -246,6 +247,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				.submit(sent, {
 					display: { text, note: origin },
 					origin,
+					operatorAuthored: true,
 					isAdmissionCurrent: () => open === at && !disposed,
 					onAdmitted: () => {
 						if (settled) return;
