@@ -239,10 +239,9 @@ if (validationErrors.length > 0) {
 // ---------------------------------------------------------------------------
 // Editorial domain and lineage assignments for every bundled package, keyed by full ref.
 // Domain (`category`) is never derived from a skill folder path.
-// Lineage follows the maintainer's 2026-12-11 skill attestation ledger:
+// Lineage follows the maintainer's 2026-12-11 skill attestation ledger (lines 1-40):
 // - Removed: skill:credentials, skill:experiment-protocol, skill:scientific-debugging, skill:scientific-modernization
 // - Renamed: skill:coding-standards -> skill:ts-standards
-// - Pending attestation (unsure; no badge until answered): skill:ast-grep
 const NATIVE: HubLineage = { kind: "native" };
 const synthesized = (contribution: string, upstreams: string[] = []): HubLineage => ({
 	kind: "synthesized",
@@ -255,7 +254,14 @@ const VERCEL_SKILLS = "https://github.com/vercel-labs/skills";
 const VERCEL_SKILLS_REVISION = "d6a9216cb6f70efaec9906aa923dd4a3d4b1f5a3";
 
 const BUNDLED_CATALOG_ASSIGNMENTS: Readonly<Record<HubRequirementRef, { category: HubDomain; lineage: HubLineage }>> = {
-	// Developer tools (23 assigned; skill:ast-grep pending attestation, skill:credentials removed)
+	// Developer tools (24; skill:credentials removed)
+	"skill:ast-grep": {
+		category: "developer-tools",
+		lineage: synthesized(
+			"Synthesized cross-model structural search workflow with PanCode scratch fixtures and safety constraints.",
+			["https://github.com/ast-grep/agent-skill @ eeaf83b410 (MIT)"],
+		),
+	},
 	"skill:ts-standards": { category: "developer-tools", lineage: NATIVE },
 	"skill:prototype": {
 		category: "developer-tools",
