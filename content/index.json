@@ -6,9 +6,8 @@
     "excerpt": "Install, update, and launch PanCode on your machine.",
     "headings": [
       "Install",
-      "macOS, Linux and WSL",
-      "PowerShell",
-      "CMD",
+      "Linux and macOS",
+      "Windows",
       "npm",
       "bun",
       "Confirm the installation",
@@ -42,7 +41,8 @@
     "headings": [
       "Connect the way you already work",
       "Use a local model server",
-      "Settings Center",
+      "Routes and route sets",
+      "Settings",
       "Check the connection",
       "Servers without a built-in runtime"
     ],
@@ -133,13 +133,18 @@
   },
   {
     "path": "guide/panes-and-files.md",
-    "title": "Files and terminal panes",
+    "title": "The PanCode window, panels, files and the Board",
     "group": "Everyday use",
-    "excerpt": "Attach files and open companion terminal panes.",
+    "excerpt": "Use the PanCode window with Home, side rails, agent tabs, attach, files and the Board.",
     "headings": [
-      "Add a file browser or companion shell",
-      "Use the files pane",
-      "Docks hide instead of closing"
+      "The PanCode window",
+      "Panos at home and the side rail",
+      "Agent tabs and panes",
+      "The window folder hook",
+      "Attach to a running session",
+      "Move between panels",
+      "Look at a file from the composer",
+      "Follow results on the Board"
     ],
     "url": "/docs/guide/panes-and-files.html"
   },
@@ -149,7 +154,7 @@
     "group": "Everyday use",
     "excerpt": "Open the desktop alpha, keep tasks in one window, and read the Session column.",
     "headings": [
-      "Open the desktop app",
+      "Open PanCode on the web",
       "One window, many tasks",
       "Read the Session column",
       "Approvals"
@@ -173,7 +178,7 @@
   {
     "path": "guide/panstore.md",
     "title": "Keep results in PanStore",
-    "group": "Store and hub",
+    "group": "Everyday use",
     "excerpt": "Keep datasets and results outside the working tree, with a record of where each came from.",
     "headings": [
       "Keep results out of your working tree",
@@ -187,14 +192,14 @@
   {
     "path": "guide/panhub.md",
     "title": "Packs from PanHub",
-    "group": "Store and hub",
+    "group": "Working with PanHub",
     "excerpt": "Find, install and manage skills, plugins, extensions and other packs.",
     "headings": [
       "Find a useful skill",
       "Write your own prompts and skills",
       "Command reference",
       "Review before installing",
-      "Trust project packs",
+      "Trust project packages",
       "Refresh a running session"
     ],
     "url": "/docs/guide/panhub.html"

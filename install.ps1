@@ -8,8 +8,8 @@
 #
 # -Bundle (or PANCODE_BUNDLE) installs that archive and makes no network call:
 # SDK components configured connections need are not restored (-IncludeClaudeSdk
-# is refused), and terminal panes are set up only
-# from a pane host already installed or a local PANCODE_PROGRAMS_MIRROR directory.
+# is refused), and any sibling desktop component archive verified by SHA256SUMS
+# or a .sha256 sidecar next to the bundle is installed.
 #
 # The Windows counterpart of scripts/install.sh, with the same layout so
 # `pancode doctor`, `upgrade` and `uninstall` read both the same way:
@@ -28,9 +28,6 @@
 # unchanged unless -ModifyPath (or PANCODE_MODIFY_PATH=1).
 # PANCODE_RELEASE_MIRROR names a mirror laid out as
 # <base>/channel/<latest|beta> and <base>/v<version>/<release asset>.
-#
-# Native Windows is best effort for PanCode; Linux, macOS and WSL are the
-# primary platforms.
 #
 # Everything runs inside Install-Pancode, called on the last line, so a
 # truncated download fails to parse and runs nothing.
@@ -72,7 +69,41 @@ function Install-Pancode {
 	function Say([string]$Text) { Write-Host "[install] $Text" }
 	function Ok([string]$Text) { Write-Host "[install] ok: $Text" }
 	function Warn([string]$Text) { Write-Warning $Text }
+	# Optional-setup notices stay non-fatal even when the caller ran with -WarningAction Stop.
+	function WarnOptional([string]$Text) {
+		try {
+			Write-Warning $Text -WarningAction Continue
+		} catch {
+			Write-Host "[install] warning: $Text"
+		}
+	}
+	function Get-JsonProp($Obj, [string]$Name) {
+		if ($null -eq $Obj) { return $null }
+		$prop = $Obj.PSObject.Properties[$Name]
+		if ($null -eq $prop) { return $null }
+		return $prop.Value
+	}
 	function Fail([string]$Text) { throw "[install] error: $Text" }
+
+	# Windows refuses to rename a directory while Defender or a just-exited node.exe holds a transient handle inside it.
+	# Use [System.IO.Directory]::Move rather than Move-Item: PowerShell 5.1 Move-Item falls back to copy-and-delete on
+	# access denied, leaving a partial destination directory that blocks retries with ERROR_ALREADY_EXISTS.
+	function Move-DirectoryWithRetry([string]$Source, [string]$Destination) {
+		$delaysMs = @(100, 200, 400, 800, 1000, 1500, 2000, 2000, 2000)
+		for ($attempt = 0; ; $attempt++) {
+			try {
+				[System.IO.Directory]::Move($Source, $Destination)
+				return
+			} catch {
+				$ex = if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }
+				$transient = ($ex -is [System.UnauthorizedAccessException]) -or (
+					($ex -is [System.IO.IOException]) -and ($ex.HResult -in @(-2147024864, -2147024863, -2147024891))
+				)
+				if (-not $transient -or $attempt -ge $delaysMs.Length) { throw }
+				Start-Sleep -Milliseconds $delaysMs[$attempt]
+			}
+		}
+	}
 
 	# file:// URLs are copied, so an airgapped mirror on a shared filesystem needs no web server.
 	function Get-File([string]$Url, [string]$Out) {
@@ -94,10 +125,38 @@ function Install-Pancode {
 		return ([string]$e.Message).Trim()
 	}
 
-	function Invoke-Soft([scriptblock]$Body) {
-		$saved = $ErrorActionPreference
-		$ErrorActionPreference = "Continue"
-		try { & $Body } finally { $ErrorActionPreference = $saved }
+	# Run a native command directly via .NET Process so PowerShell 5.1 does not wrap stderr lines
+	# in formatted ErrorRecord blocks ("At line:... NativeCommandError") when capturing them.
+	function Invoke-NativeCapture([string]$FilePath, [string[]]$ArgumentList) {
+		$quote = {
+			param([string]$a)
+			if ($a -eq "") { return '""' }
+			if ($a -notmatch '[\s"]') { return $a }
+			'"' + (($a -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+		}
+		$p = New-Object System.Diagnostics.Process
+		try {
+			$p.StartInfo.FileName = $FilePath
+			$p.StartInfo.Arguments = (@($ArgumentList | ForEach-Object { & $quote $_ }) -join " ")
+			$p.StartInfo.UseShellExecute = $false
+			$p.StartInfo.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+			$p.StartInfo.CreateNoWindow = $true
+			$p.StartInfo.RedirectStandardOutput = $true
+			$p.StartInfo.RedirectStandardError = $true
+			$p.StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
+			$p.StartInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
+			[void]$p.Start()
+			$outTask = $p.StandardOutput.ReadToEndAsync()
+			$errTask = $p.StandardError.ReadToEndAsync()
+			$p.WaitForExit()
+			[pscustomobject]@{
+				ExitCode = $p.ExitCode
+				StdOut   = $outTask.GetAwaiter().GetResult()
+				StdErr   = $errTask.GetAwaiter().GetResult()
+			}
+		} finally {
+			$p.Dispose()
+		}
 	}
 	function Test-InteractiveTerminal {
 		if ($env:CI -or $env:PANCODE_BACKGROUND_UPDATE -eq "1" -or $env:PANCODE_UPGRADE_PARENT -eq "1" -or -not [Environment]::UserInteractive) { return $false }
@@ -139,6 +198,37 @@ function Install-Pancode {
 	}
 	$installRoot = Get-AbsolutePath $installRoot
 	$binDir = Get-AbsolutePath $binDir
+	function Get-PancodeDataDir {
+		if ($env:PANCODE_DATA_DIR -and $env:PANCODE_DATA_DIR.Trim()) { return (Get-AbsolutePath $env:PANCODE_DATA_DIR.Trim()) }
+		if ($env:PANCODE_HOME -and $env:PANCODE_HOME.Trim()) { return (Get-AbsolutePath (Join-Path $env:PANCODE_HOME.Trim() "data")) }
+		$appData = if ($env:APPDATA -and $env:APPDATA.Trim()) { $env:APPDATA.Trim() } else { Join-Path $env:USERPROFILE "AppData\Roaming" }
+		return (Get-AbsolutePath (Join-Path $appData "pancode\data"))
+	}
+	$pantermSupported = ($build -eq "win-x64")
+	$pantermDataRoot = Get-PancodeDataDir
+	function Test-PantermAlreadyInstalled([string]$Dir, [string]$BinName, [string]$ExpectedArchiveSha) {
+		$receiptPath = Join-Path $Dir "pancode-install.json"
+		$binPath = Join-Path $Dir $BinName
+		if (-not (Test-Path -LiteralPath $receiptPath) -or -not (Test-Path -LiteralPath $binPath)) { return $false }
+		try {
+			$receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+			if (-not $receipt -or [int]$receipt.schema -ne 1 -or $receipt.owner -ne "pancode" -or $receipt.id -ne "panterm") { return $false }
+			if ([string]$receipt.archiveSha256 -ne $ExpectedArchiveSha) { return $false }
+			if (-not $receipt.binarySha256) { return $false }
+			$binSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $binPath).Hash.ToLowerInvariant()
+			return $binSha -eq ([string]$receipt.binarySha256).ToLowerInvariant()
+		} catch {
+			return $false
+		}
+	}
+	function Get-PantermVersionFromAsset([string]$AssetName) {
+		if ($AssetName -notmatch '^panterm-([0-9A-Za-z][0-9A-Za-z._-]*)-win-x64\.zip$') {
+			Fail "a PanCode component failed verification; nothing was installed"
+		}
+		$ver = $Matches[1]
+		if ($ver.Contains("..")) { Fail "a PanCode component failed verification; nothing was installed" }
+		return $ver
+	}
 	if (($installRoot + $binDir) -match '[%\r\n"]') { Fail "Windows installer paths cannot contain percent, newline or quote characters" }
 	# The helper is given the .cmd path, the launcher where no native exe is built, and installs pancode.exe beside it.
 	$launcher = Join-Path $binDir "pancode.cmd"
@@ -169,10 +259,8 @@ function Install-Pancode {
 		}
 		Say "would unpack the bundle into $installRoot\versions\<version>"
 		Say "would run pancode upgrade --post-install (which restores any SDK components configured connections need)"
-		if ($Options.Bundle) {
-			Say "would then set up PanCode's terminal pane host without a download: pancode panes install"
-		} else {
-			Say "would then install PanCode's terminal pane host: pancode panes install"
+		if (-not $pantermSupported) {
+			Say "PanCode will open in your terminal"
 		}
 		if ($modifyPath) {
 			Say "would add $binDir to your user PATH if not already present (use -NoModifyPath or PANCODE_MODIFY_PATH=0 to skip)"
@@ -246,6 +334,9 @@ function Install-Pancode {
 	Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" -ErrorAction SilentlyContinue |
 		ForEach-Object { $preExistingChildren[[int]$_.ProcessId] = $true }
 	try {
+	if ((Test-Path -LiteralPath $manifestFile) -and [int](Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json).schema -ne 3) {
+		Fail "$installRoot holds an installation this installer cannot read. Remove that directory (your settings and sessions live elsewhere and stay), or choose another -InstallDir, then rerun."
+	}
 	if ($Options.Rollback) {
 		$old = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
 		$helper = Join-Path $old.current "lib\node_modules\pancode\scripts\native-install.cjs"
@@ -256,9 +347,6 @@ function Install-Pancode {
 	$owner = Join-Path $installRoot ".installer-owner"
 	if (-not (Test-Path -LiteralPath (Join-Path $installRoot "install.json")) -and -not (Test-Path -LiteralPath $owner)) {
 		if (Test-Path -LiteralPath (Join-Path $installRoot "versions")) { Fail "refusing to claim an existing versions directory without installer ownership" }
-	}
-	if ((Test-Path -LiteralPath $manifestFile) -and [int](Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json).schema -ne 3) {
-		Fail "$installRoot holds an installation this installer cannot read. Remove that directory (your settings and sessions live elsewhere and stay), or choose another -InstallDir, then rerun."
 	}
 	$createdOwner = -not (Test-Path -LiteralPath $owner)
 	[IO.File]::WriteAllText($owner, "pancode-installer")
@@ -320,6 +408,107 @@ function Install-Pancode {
 			if ($actual -ne $expected) { Fail "$asset has SHA-256 $actual, but the release lists $expected; nothing was installed" }
 			Ok "verified $asset (sha256 $expected)"
 		}
+
+		# Fetch (or locate beside -Bundle) and verify PanTerm before activating PanCode,
+		# so a missing or corrupted release asset fails before the active PanCode install moves.
+		$pantermArchive = $null
+		$pantermAsset = $null
+		$pantermVersion = $null
+		$pantermExpectedSha = $null
+		$pantermInstallDir = $null
+		$pantermReused = $false
+		$pantermChanged = $false
+		if (-not $pantermSupported) {
+			Say "PanCode will open in your terminal"
+		} elseif (-not $Options.Bundle) {
+			$ptMatches = @()
+			foreach ($line in Get-Content -LiteralPath $sums) {
+				$cleanLine = $line.TrimEnd("`r")
+				if ($cleanLine -match '^(\S+)\s+\*?(panterm-[0-9A-Za-z][0-9A-Za-z._-]*-win-x64\.zip)$') {
+					$rawSha = $Matches[1].ToLowerInvariant()
+					$rawAsset = $Matches[2]
+					if ($rawSha -notmatch '^[0-9a-f]{64}$') { Fail "a PanCode component failed verification; nothing was installed" }
+					$ptMatches += [pscustomobject]@{ Sha = $rawSha; Asset = $rawAsset }
+				}
+			}
+			if ($ptMatches.Count -eq 0) {
+				Fail "a PanCode component is missing from the release for $resolved; nothing was installed"
+			} elseif ($ptMatches.Count -gt 1) {
+				Fail "a PanCode component failed verification; nothing was installed"
+			} else {
+				$pantermExpectedSha = $ptMatches[0].Sha
+				$pantermAsset = $ptMatches[0].Asset
+				$pantermVersion = Get-PantermVersionFromAsset $pantermAsset
+				$pantermInstallDir = Join-Path $pantermDataRoot "tools\panterm\$pantermVersion"
+				if (Test-PantermAlreadyInstalled $pantermInstallDir "panterm.exe" $pantermExpectedSha) {
+					$pantermReused = $true
+				} else {
+					$pantermArchive = Join-Path $work $pantermAsset
+					try { Get-File "$ReleaseBase/v$resolved/$pantermAsset" $pantermArchive } catch { Fail "could not download a PanCode component ($(Get-DownloadFailure $_)); nothing was installed" }
+					$ptActual = (Get-FileHash -Algorithm SHA256 -LiteralPath $pantermArchive).Hash.ToLowerInvariant()
+					if ($ptActual -ne $pantermExpectedSha) { Fail "a PanCode component failed verification; nothing was installed" }
+				}
+			}
+		} else {
+			$bundleDir = Split-Path -Parent $bundleSource
+			$ptCandidates = @(Get-ChildItem -LiteralPath $bundleDir -File -Filter "panterm-*-win-x64.zip" -ErrorAction SilentlyContinue)
+			if ($ptCandidates.Count -gt 1) {
+				Fail "multiple copies of an optional PanCode component were found beside $bundleSource; keep only one and rerun"
+			} elseif ($ptCandidates.Count -eq 0) {
+				Say "PanCode will open in your terminal"
+			} else {
+				$pantermArchive = $ptCandidates[0].FullName
+				$pantermAsset = $ptCandidates[0].Name
+				$pantermVersion = Get-PantermVersionFromAsset $pantermAsset
+				$ptActual = (Get-FileHash -Algorithm SHA256 -LiteralPath $pantermArchive).Hash.ToLowerInvariant()
+				$bundleSums = Join-Path $bundleDir "SHA256SUMS"
+				$ptSidecar = "$pantermArchive.sha256"
+				$ptSumsSha = $null
+				$ptSidecarSha = $null
+				if (Test-Path -LiteralPath $bundleSums) {
+					foreach ($line in Get-Content -LiteralPath $bundleSums) {
+						$cleanLine = $line.TrimEnd("`r")
+						if ($cleanLine -match "^(\S+)\s+\*?$([regex]::Escape($pantermAsset))$") {
+							$rawSha = $Matches[1].ToLowerInvariant()
+							if ($rawSha -notmatch '^[0-9a-f]{64}$') { Fail "a PanCode component failed verification; nothing was installed" }
+							$ptSumsSha = $rawSha
+							break
+						}
+					}
+				}
+				if (Test-Path -LiteralPath $ptSidecar) {
+					$sidecarLine = (Get-Content -LiteralPath $ptSidecar | Where-Object { $_.Trim() } | Select-Object -First 1)
+					if (-not $sidecarLine -or $sidecarLine.TrimEnd("`r") -notmatch '^([0-9A-Fa-f]{64})(?:\s+\*?(.+))?$') {
+						Fail "a PanCode component failed verification; nothing was installed"
+					}
+					$ptSidecarSha = $Matches[1].ToLowerInvariant()
+					$sidecarName = if ($Matches[2]) { $Matches[2].Trim() } else { "" }
+					if ($sidecarName -and $sidecarName -ne $pantermAsset) {
+						Fail "a PanCode component failed verification; nothing was installed"
+					}
+				}
+				if ($ptSumsSha -and $ptSidecarSha -and $ptSumsSha -ne $ptSidecarSha) {
+					Fail "a PanCode component failed verification; nothing was installed"
+				}
+				$ptExpected = $null
+				if ($ptSumsSha) {
+					$ptExpected = $ptSumsSha
+				} elseif ($ptSidecarSha) {
+					$ptExpected = $ptSidecarSha
+				} else {
+					Warn "skipped an unverified optional PanCode component beside $bundleSource; PanCode will open in your terminal"
+					$pantermArchive = $null
+				}
+				if ($pantermArchive) {
+					if ($ptActual -ne $ptExpected) { Fail "a PanCode component failed verification; nothing was installed" }
+					$pantermExpectedSha = $ptActual
+					$pantermInstallDir = Join-Path $pantermDataRoot "tools\panterm\$pantermVersion"
+					if (Test-PantermAlreadyInstalled $pantermInstallDir "panterm.exe" $pantermExpectedSha) {
+						$pantermReused = $true
+					}
+				}
+			}
+		}
 		# Each version prefix records the digest of the bundle it came from, so reinstalling that bundle
 		# activates the prefix again instead of unpacking a second copy beside it.
 		$bundleDigest = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundleFile).Hash.ToLowerInvariant()
@@ -363,7 +552,7 @@ function Install-Pancode {
 			if ($pkg.name -ne $PackageName) { Fail "$bundleFile does not hold the $PackageName package" }
 			$final = Join-Path $installRoot "versions\$($pkg.version)"
 			if (Test-Path -LiteralPath $final) { $final = "$final-$(Get-Date -Format yyyyMMddHHmmss)-$PID" }
-			Move-Item -LiteralPath $staging -Destination $final
+			Move-DirectoryWithRetry $staging $final
 			Set-Content -LiteralPath (Join-Path $final ".pancode-bundle-sha256") -Value $bundleDigest
 		}
 		$node = Join-Path $final "node.exe"
@@ -394,22 +583,8 @@ function Install-Pancode {
 			if ($activeVersion -and [version](($pkg.version -split '-')[0]) -lt [version](($activeVersion -split '-')[0])) {
 				Fail "candidate checks failed; previous install remains active. PanCode $($pkg.version) is older than the active $activeVersion, and doctor --fix cannot make it read settings a newer version wrote, whatever the lines above advise. To use $($pkg.version), remove the keys named above from settings.yaml, then rerun this installer."
 			}
-			$repair = "& '" + $node.Replace("'", "''") + "' '" + $entry.Replace("'", "''") + "' doctor --fix"
+			$repair = "& '" + $node.Replace("'", "''") + "' '" + $entry.Replace("'", "''") + "' doctor --fix --yes"
 			Fail "candidate checks failed; previous install remains active. Repair with the new version itself, then rerun this installer: $repair"
-		}
-		if (-not $Options.NoPostInstall) {
-			$savedInstallGui = $env:PANCODE_INSTALL_GUI
-			$savedBundle = $env:PANCODE_BUNDLE
-			$env:PANCODE_INSTALL_GUI = $installGui
-			# A bundle install makes no network call, so the post-install restores no SDK component from npm.
-			if ($Options.Bundle) { $env:PANCODE_BUNDLE = $bundleSource } else { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue }
-			try {
-				& $node $entry upgrade --post-install
-			} finally {
-				if ($null -eq $savedInstallGui) { Remove-Item Env:PANCODE_INSTALL_GUI -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_GUI = $savedInstallGui }
-				if ($null -eq $savedBundle) { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue } else { $env:PANCODE_BUNDLE = $savedBundle }
-			}
-			if ($LASTEXITCODE -ne 0) { Fail "PanCode is installed, but local initialization needs attention. Run pancode upgrade --post-install; the previous version remains available with: pancode upgrade --rollback" }
 		}
 		# When the candidate's helper installed pancode.cmd as the launcher, an exe left beside it would run first.
 		$activeLauncher = ""
@@ -424,34 +599,284 @@ function Install-Pancode {
 		if ($LASTEXITCODE -ne 0) { Fail "active CLI failed version check" }
 		Ok "$reported"
 
-		# PanCode hosts its terminal panes in a private copy of herdr, pinned by sha256 and fetched from
-		# herdr's releases or PANCODE_PROGRAMS_MIRROR. It is part of the install, but never fails it:
-		# PanCode runs in the plain terminal, says so once, and never downloads on first launch.
-		# A bundle install makes no network call, as in install.sh: `panes install` keeps a pinned pane
-		# host already in the data directory and reads a local mirror directory from disk, so upstream
-		# and a URL mirror are swapped for an empty local directory and a missing pin fails at once.
-		$savedPaneMirror = $env:PANCODE_PROGRAMS_MIRROR
-		$paneOffline = $false
-		if ($Options.Bundle) {
-			$paneMirror = ([string]$savedPaneMirror).Trim()
-			if (-not $paneMirror -or ($paneMirror -match "^[a-z][a-z0-9+.-]*://" -and $paneMirror -notmatch "^file:")) {
-				$env:PANCODE_PROGRAMS_MIRROR = Join-Path $work "no-network"
-				$paneOffline = $true
+		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before post-install and GUI
+		# background/Start Menu setup so both find and target PanTerm (I-6 d/e).
+		if ($pantermSupported -and -not $pantermReused -and $pantermArchive) {
+			$ptScript = Join-Path $work "install-panterm.cjs"
+			$ptCode = @'
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const zlib = require("node:zlib");
+
+const [archivePath, destDir, version, asset, archiveSha256, dataRoot] = process.argv.slice(2);
+const binName = "panterm.exe";
+
+function sha256(buf) {
+	return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+function cleanArchiveRel(raw) {
+	if (!raw || raw.includes("\0") || raw.includes("\\")) throw new Error("unsafe archive member: " + raw);
+	const norm = raw.replace(/^\.\//, "");
+	if (norm.startsWith("/") || /^[A-Za-z]:/.test(norm)) throw new Error("absolute archive member: " + raw);
+	const parts = norm.split("/");
+	if (parts.some((p) => p === ".." || p === ".")) throw new Error("traversal archive member: " + raw);
+	if (parts[0] !== "panterm") throw new Error("unexpected archive root: " + raw);
+	const rel = parts.slice(1).join("/");
+	if (!rel) return null;
+	if (parts.slice(1).some((p) => !p)) throw new Error("malformed archive member: " + raw);
+	return rel;
+}
+
+function readZip(file) {
+	const buf = fs.readFileSync(file);
+	const minEnd = Math.max(0, buf.length - 22 - 65535);
+	let eocd = -1;
+	for (let i = buf.length - 22; i >= minEnd; i--) {
+		if (buf.readUInt32LE(i) === 0x06054b50) {
+			const commentLen = buf.readUInt16LE(i + 20);
+			if (i + 22 + commentLen === buf.length) { eocd = i; break; }
+		}
+	}
+	if (eocd < 0) throw new Error("invalid zip archive (missing EOCD): " + file);
+	const entryCount = buf.readUInt16LE(eocd + 10);
+	const cdSize = buf.readUInt32LE(eocd + 12);
+	const cdOffset = buf.readUInt32LE(eocd + 16);
+	if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+		throw new Error("ZIP64 archives are not supported");
+	}
+	const files = new Map();
+	let pos = cdOffset;
+	for (let i = 0; i < entryCount; i++) {
+		if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
+			throw new Error("corrupt zip central directory: " + file);
+		}
+		const flags = buf.readUInt16LE(pos + 8);
+		const method = buf.readUInt16LE(pos + 10);
+		const crc = buf.readUInt32LE(pos + 16);
+		const compSize = buf.readUInt32LE(pos + 20);
+		const uncompSize = buf.readUInt32LE(pos + 24);
+		const nameLen = buf.readUInt16LE(pos + 28);
+		const extraLen = buf.readUInt16LE(pos + 30);
+		const commentLen = buf.readUInt16LE(pos + 32);
+		const extAttr = buf.readUInt32LE(pos + 38);
+		const localOffset = buf.readUInt32LE(pos + 42);
+		const rawName = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+		pos += 46 + nameLen + extraLen + commentLen;
+		if ((flags & 1) !== 0) throw new Error("encrypted zip entry unsupported: " + rawName);
+		const unixType = (extAttr >>> 16) & 0o170000;
+		if (unixType === 0o120000) throw new Error("symlink entry refused in zip: " + rawName);
+		if (rawName.endsWith("/")) {
+			const trimmed = rawName.replace(/^\.\//, "").replace(/\/+$/, "");
+			if (trimmed && trimmed !== ".") cleanArchiveRel(trimmed);
+			continue;
+		}
+		const rel = cleanArchiveRel(rawName);
+		if (!rel) continue;
+		if (files.has(rel)) throw new Error("duplicate archive entry: " + rel);
+		if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
+			throw new Error("corrupt zip local header for: " + rawName);
+		}
+		const lNameLen = buf.readUInt16LE(localOffset + 26);
+		const lExtraLen = buf.readUInt16LE(localOffset + 28);
+		const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+		if (dataStart + compSize > buf.length) throw new Error("truncated zip entry: " + rawName);
+		const comp = buf.subarray(dataStart, dataStart + compSize);
+		let data;
+		if (method === 0) data = Buffer.from(comp);
+		else if (method === 8) data = zlib.inflateRawSync(comp);
+		else throw new Error("unsupported zip compression method " + method + " for " + rawName);
+		if (data.length !== uncompSize) throw new Error("size mismatch in zip entry: " + rawName);
+		if ((zlib.crc32(data) >>> 0) !== crc) throw new Error("CRC32 mismatch in zip entry: " + rawName);
+		files.set(rel, data);
+	}
+	return files;
+}
+
+const files = readZip(archivePath);
+const binBytes = files.get(binName);
+if (!binBytes || binBytes.length === 0) {
+	throw new Error("archive is missing required executable");
+}
+const binarySha256 = sha256(binBytes);
+const sortedRel = [...files.keys()].sort();
+const fileSha256 = Object.fromEntries(sortedRel.map((rel) => [rel, sha256(files.get(rel))]));
+const receipt = {
+	schema: 1,
+	owner: "pancode",
+	id: "panterm",
+	version,
+	target: "win-x64",
+	archive: asset,
+	archiveSha256,
+	binary: binName,
+	binarySha256,
+	files: sortedRel,
+	fileSha256,
+	installedAt: new Date().toISOString(),
+};
+const receiptJson = JSON.stringify(receipt, null, 2) + "\n";
+
+if (!fs.existsSync(dataRoot)) {
+	fs.mkdirSync(dataRoot, { recursive: true });
+	try { fs.writeFileSync(path.join(dataRoot, ".pancode-root"), "data\n", { flag: "wx" }); } catch {}
+}
+const parent = path.dirname(destDir);
+fs.mkdirSync(parent, { recursive: true });
+
+const sweepOld = (dir) => {
+	for (const entry of fs.readdirSync(dir)) {
+		const full = path.join(dir, entry);
+		let st;
+		try { st = fs.lstatSync(full); } catch { continue; }
+		if (st.isDirectory()) sweepOld(full);
+		else if (/\.old$/i.test(entry)) {
+			try { fs.rmSync(full, { force: true }); } catch {}
+		}
+	}
+};
+
+const writeAtomicWin = (targetFile, data) => {
+	fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+	const tmp = targetFile + "." + process.pid + ".tmp";
+	try {
+		fs.writeFileSync(tmp, data);
+		try {
+			fs.renameSync(tmp, targetFile);
+		} catch (err) {
+			if (!["EBUSY", "EPERM", "EACCES"].includes(err && err.code) || !fs.existsSync(targetFile)) throw err;
+			const aside = targetFile + "." + process.pid + ".old";
+			fs.renameSync(targetFile, aside);
+			try {
+				fs.renameSync(tmp, targetFile);
+			} catch (err2) {
+				try { fs.renameSync(aside, targetFile); } catch {}
+				throw err2;
 			}
 		}
+	} finally {
+		fs.rmSync(tmp, { force: true });
+	}
+};
+
+const installInPlace = () => {
+	const existingReceiptPath = path.join(destDir, "pancode-install.json");
+	let existingReceipt = null;
+	if (fs.existsSync(existingReceiptPath)) {
 		try {
-			$panes = Invoke-Soft { try { (& $node $entry panes install --json 2>$null | Out-String) | ConvertFrom-Json } catch { $null } }
-		} finally {
-			if ($null -eq $savedPaneMirror) { Remove-Item Env:PANCODE_PROGRAMS_MIRROR -ErrorAction SilentlyContinue } else { $env:PANCODE_PROGRAMS_MIRROR = $savedPaneMirror }
+			const parsed = JSON.parse(fs.readFileSync(existingReceiptPath, "utf8"));
+			if (parsed && parsed.schema === 1 && parsed.owner === "pancode" && parsed.id === "panterm") existingReceipt = parsed;
+		} catch {}
+	}
+	fs.mkdirSync(destDir, { recursive: true });
+	sweepOld(destDir);
+	for (const rel of sortedRel) {
+		writeAtomicWin(path.join(destDir, ...rel.split("/")), files.get(rel));
+	}
+	if (existingReceipt && Array.isArray(existingReceipt.files)) {
+		const nextSet = new Set(sortedRel);
+		for (const prev of existingReceipt.files) {
+			if (typeof prev !== "string" || !prev || nextSet.has(prev) || prev.includes("..") || prev.startsWith("/")) continue;
+			try { fs.rmSync(path.join(destDir, ...prev.split("/")), { force: true }); } catch {}
 		}
-		if ($panes -and $panes.ok) {
-			if ($panes.message) { Ok $panes.message } else { Ok "terminal panes ready" }
-		} elseif ($paneOffline) {
-			Warn "terminal panes were not set up because a bundle install makes no network call; run 'pancode panes install' when online. PanCode runs in the plain terminal until then"
-		} elseif ($panes -and $panes.message) {
-			Warn "$($panes.message). PanCode runs in the plain terminal until it is installed"
-		} else {
-			Warn "terminal panes are not set up yet. PanCode runs in the plain terminal until you run: pancode panes install"
+	}
+	writeAtomicWin(existingReceiptPath, Buffer.from(receiptJson, "utf8"));
+};
+
+const stamp = process.pid + "-" + Date.now().toString(36);
+const staging = path.join(parent, "." + version + ".incomplete-" + stamp);
+const retired = path.join(parent, "." + version + ".replaced-" + stamp);
+let retiredOld = false;
+let fallbackInPlace = false;
+try {
+	fs.mkdirSync(staging, { recursive: true });
+	for (const rel of sortedRel) {
+		const out = path.join(staging, ...rel.split("/"));
+		fs.mkdirSync(path.dirname(out), { recursive: true });
+		fs.writeFileSync(out, files.get(rel));
+	}
+	fs.writeFileSync(path.join(staging, "pancode-install.json"), receiptJson);
+	if (fs.existsSync(destDir)) {
+		try {
+			fs.renameSync(destDir, retired);
+			retiredOld = true;
+		} catch (err) {
+			if (["EBUSY", "EPERM", "EACCES"].includes(err && err.code)) {
+				fallbackInPlace = true;
+			} else {
+				throw err;
+			}
+		}
+	}
+	if (!fallbackInPlace) {
+		fs.renameSync(staging, destDir);
+		if (retiredOld) {
+			try { fs.rmSync(retired, { recursive: true, force: true }); } catch {}
+			retiredOld = false;
+		}
+	}
+} catch (err) {
+	fs.rmSync(staging, { recursive: true, force: true });
+	if (retiredOld && !fs.existsSync(destDir)) {
+		try { fs.renameSync(retired, destDir); } catch {}
+	}
+	throw err;
+}
+if (fallbackInPlace) {
+	fs.rmSync(staging, { recursive: true, force: true });
+	installInPlace();
+}
+const STALE_MS = 3600000;
+const now = Date.now();
+for (const entry of fs.readdirSync(parent)) {
+	if (entry === version) continue;
+	const full = path.join(parent, entry);
+	let st;
+	try { st = fs.lstatSync(full); } catch { continue; }
+	if (!st.isDirectory()) continue;
+	if (/^\..+\.(?:replaced|incomplete)-/.test(entry)) {
+		if (now - st.mtimeMs >= STALE_MS) {
+			try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
+		}
+		continue;
+	}
+	if (entry.startsWith(".")) continue;
+	try {
+		const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
+		if (siblingReceipt && siblingReceipt.schema === 1 && siblingReceipt.owner === "pancode" && siblingReceipt.id === "panterm") {
+			fs.rmSync(full, { recursive: true, force: true });
+		}
+	} catch {}
+}
+'@
+			$ptRerun = if ($Options.Bundle) { "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Bundle '$bundleSource'" } else { "irm https://pancode.dev/install.ps1 | iex" }
+			try {
+				[IO.File]::WriteAllText($ptScript, $ptCode, [Text.UTF8Encoding]::new($false))
+				$ptResult = Invoke-NativeCapture $node @($ptScript, $pantermArchive, $pantermInstallDir, $pantermVersion, $pantermAsset, $pantermExpectedSha, $pantermDataRoot)
+				$installedPantermBin = Join-Path $pantermInstallDir "panterm.exe"
+				if ($ptResult.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $installedPantermBin)) {
+					Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
+				} else {
+					$pantermChanged = $true
+				}
+			} catch {
+				Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
+			}
+		}
+		if (-not $Options.NoPostInstall) {
+			$savedInstallGui = $env:PANCODE_INSTALL_GUI
+			$savedBundle = $env:PANCODE_BUNDLE
+			$env:PANCODE_INSTALL_GUI = $installGui
+			# A bundle install makes no network call, so the post-install restores no SDK component from npm.
+			if ($Options.Bundle) { $env:PANCODE_BUNDLE = $bundleSource } else { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue }
+			try {
+				& $node $entry upgrade --post-install
+			} finally {
+				if ($null -eq $savedInstallGui) { Remove-Item Env:PANCODE_INSTALL_GUI -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_GUI = $savedInstallGui }
+				if ($null -eq $savedBundle) { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue } else { $env:PANCODE_BUNDLE = $savedBundle }
+			}
+			if ($LASTEXITCODE -ne 0) { Fail "PanCode is installed, but local initialization needs attention. Run pancode upgrade --post-install; the previous version remains available with: pancode upgrade --rollback" }
 		}
 
 		# Read and write the raw registry value: [Environment]::SetEnvironmentVariable
@@ -485,10 +910,14 @@ function Install-Pancode {
 
 		$guiReady = $false
 		if ($installGui -ne "0" -and ($installGui -eq "1" -or (Test-DesktopSession))) {
-			$guiReady = $installGui -eq "ask" -and (Invoke-Soft {
+			$guiReady = $installGui -eq "ask" -and (-not $pantermChanged) -and (& {
 				try {
-					$status = (& $node $entry gui background status 2>$null | Out-String) | ConvertFrom-Json
-					if ($LASTEXITCODE -ne 0 -or -not $status -or $status.status -ne "installed") { return $false }
+					$statusResult = Invoke-NativeCapture $node @($entry, "gui", "background", "status")
+					if ($statusResult.ExitCode -ne 0) { return $false }
+					$status = $statusResult.StdOut | ConvertFrom-Json
+					if (-not $status -or $status.status -ne "installed") { return $false }
+					if ($status.desktop -and $status.desktop -ne "installed") { return $false }
+					if ($status.windows -eq "absent") { return $false }
 					if ($status.directory -and (Test-Path -LiteralPath (Join-Path $status.directory "server.json"))) {
 						$pkg = [string](Get-Content -LiteralPath (Join-Path $status.directory "server.json") -Raw | ConvertFrom-Json).packageRoot
 						return [bool]$pkg -and ([IO.Path]::GetFullPath($pkg)).StartsWith((Join-Path $installRoot "versions").TrimEnd("\") + "\", [StringComparison]::OrdinalIgnoreCase)
@@ -497,20 +926,36 @@ function Install-Pancode {
 				} catch { $false }
 			})
 			if (-not $guiReady) {
-				$guiOut = Join-Path $work "gui.out"
-				$guiErr = Join-Path $work "gui.err"
-				Invoke-Soft { & $node $entry gui background install --json 1>$guiOut 2>$guiErr }
-				$guiExit = $LASTEXITCODE
-				$guiErrText = if (Test-Path -LiteralPath $guiErr) { [string](Get-Content -LiteralPath $guiErr -Raw -ErrorAction SilentlyContinue) } else { "" }
+				$guiResult = Invoke-NativeCapture $node @($entry, "gui", "background", "install", "--json")
+				$guiExit = $guiResult.ExitCode
+				$guiErrText = [string]$guiResult.StdErr
 				if ($guiExit -eq 0) {
 					$guiReady = $true
-					Ok "background service ready; open PanCode from the Start Menu, or run: pancode gui"
-					Say "the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
+					$guiWarnings = @()
+					try {
+						$guiReport = $guiResult.StdOut | ConvertFrom-Json
+						if ($guiReport -and $guiReport.warning) { $guiWarnings += [string]$guiReport.warning }
+						if ($guiReport -and $guiReport.windows -and $guiReport.windows.warning) { $guiWarnings += [string]$guiReport.windows.warning }
+					} catch {
+						# Non-JSON desktop report still leaves the service ready; warning parsing is best-effort.
+					}
+					Ok "background service ready; PanCode is in the Start Menu (PanCode); web view: pancode gui (or /web inside a session)"
+					foreach ($w in ($guiWarnings | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique)) { Warn $w }
+					Say "the web view uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 				} elseif ($guiErrText -match "belongs to another installation") {
-					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
+					Warn "the background service runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
+				} elseif ($guiErrText -match "A shortcut at .* already exists and cannot be verified as PanCode's") {
+					if ($guiErrText) {
+						[Console]::Error.Write($guiErrText)
+						if (-not $guiErrText.EndsWith("`n")) { [Console]::Error.WriteLine() }
+					}
+					Warn "the background service was not set up because that shortcut could not be verified as PanCode's; move it aside, then run in PowerShell: $run gui background install"
 				} else {
-					if ($guiErrText) { [Console]::Error.Write($guiErrText) }
-					Warn "the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
+					if ($guiErrText) {
+						[Console]::Error.Write($guiErrText)
+						if (-not $guiErrText.EndsWith("`n")) { [Console]::Error.WriteLine() }
+					}
+					Warn "the background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
 				}
 			}
 		}
@@ -553,25 +998,55 @@ function Install-Pancode {
 		}
 	}
 	if ($launchMode -eq "prompt") {
-		Write-Host "`nHow would you like to start PanCode?`n  1) Graphical app (default)`n  2) Terminal`n  3) Later"
+		Write-Host "`nStart PanCode now?`n  1) PanCode (default)`n  2) Later"
 		$choice = Read-Host "Choice [1]"
-		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
-		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[Gg]") {
-			Say "open PanCode any time from the Start Menu (PanCode)."
-			Invoke-Soft { & $node $entry gui background open }
-			if ($LASTEXITCODE -ne 0) {
-				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode) or run: pancode gui"
+		$choice = if ($null -eq $choice) { "2" } else { $choice.Trim() }
+		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[PpYy]") {
+			Say "next time, open PanCode from the Start Menu (PanCode)."
+			$windowOpened = $false
+			$ptStateDir = if ($env:PANCODE_STATE_DIR -and $env:PANCODE_STATE_DIR.Trim()) {
+				Get-AbsolutePath $env:PANCODE_STATE_DIR.Trim()
+			} elseif ($env:PANCODE_HOME -and $env:PANCODE_HOME.Trim()) {
+				Get-AbsolutePath (Join-Path $env:PANCODE_HOME.Trim() "state")
+			} else {
+				$localBase = if ($env:LOCALAPPDATA -and $env:LOCALAPPDATA.Trim()) { $env:LOCALAPPDATA.Trim() } else { Join-Path $env:USERPROFILE "AppData\Local" }
+				Get-AbsolutePath (Join-Path $localBase "pancode\state")
 			}
-		} elseif ($choice -eq "2" -or $choice -match "^[Tt]") {
-			& $launcher
+			$winManifestPath = Join-Path $ptStateDir "gui\background\windows.json"
+			$winLaunchPs1 = $null
+			if (Test-Path -LiteralPath $winManifestPath -PathType Leaf) {
+				try {
+					$winManifest = Get-Content -LiteralPath $winManifestPath -Raw | ConvertFrom-Json
+					if ($winManifest -and $winManifest.appDirectory) {
+						$candLaunch = Join-Path ([string]$winManifest.appDirectory) "launch.ps1"
+						if (Test-Path -LiteralPath $candLaunch -PathType Leaf) { $winLaunchPs1 = $candLaunch }
+					}
+				} catch {
+					# Unreadable launcher manifest falls back to running PanCode in this terminal.
+				}
+			}
+			if ($winLaunchPs1) {
+				$psExe = if (Test-Path -LiteralPath (Join-Path $PSHOME "powershell.exe") -PathType Leaf) { Join-Path $PSHOME "powershell.exe" } else { "powershell.exe" }
+				try {
+					$launchProc = Start-Process -FilePath $psExe -ArgumentList @("-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", $winLaunchPs1) -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+					if ($launchProc -and $launchProc.ExitCode -eq 0) { $windowOpened = $true }
+				} catch {
+					# Launcher failure falls back to running PanCode in this terminal.
+				}
+			}
+			if (-not $windowOpened) {
+				& $launcher
+			}
 		} else {
 			Write-Host "Run: $run"
 		}
 	} elseif ($launchMode -eq "next") {
 		# The installed binary computes the next step for this home: found keys and servers, or the route in use.
-		$next = Invoke-Soft { try { $out = & $node $entry setup --next 2>$null; if ($LASTEXITCODE -eq 0) { $out } } catch { $null } }
-		if ($next) { $next | ForEach-Object { Write-Host $_ } } else { Write-Host "Run: $run" }
-		if ($installGui -ne "0") { Write-Host "Desktop app: $run gui" }
+		$next = try { Invoke-NativeCapture $node @($entry, "setup", "--next") } catch { $null }
+		if ($next -and $next.ExitCode -eq 0 -and $next.StdOut) {
+			Write-Host ($next.StdOut.TrimEnd([char[]]"`r`n"))
+		} else { Write-Host "Run: $run" }
+		if ($installGui -ne "0") { Write-Host "Web view: $run gui (or /web inside a session)" }
 		# Last, so the command a user copies from the bottom is one that runs as printed.
 		if (-not $onCurrentPath) { Write-Host "$binDir is not on this terminal's PATH. Until it is, run: $run" }
 	}

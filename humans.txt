@@ -9,7 +9,7 @@ The authors of the Pi agent framework, Schibsted Grotesk, Instrument Sans, IBM P
 
 /* SITE */
 Publisher: PanStudio
-Product: PanCode, a terminal coding agent for local and cloud models
+Product: PanCode, every model and coding agent in one terminal window
 Source: https://github.com/PanStudio/pancode
 License: PanCode License 1.0 (source-available)
 Language: English

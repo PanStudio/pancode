@@ -1,16 +1,16 @@
 # PanCode
 
-> PanCode is a coding agent for your terminal, scripts and CI, and ACP editors. Connect a GitHub Copilot, ChatGPT or Claude plan, an API key or a local model server, and switch models mid-task. Hand work to Claude Code, Codex, OpenCode or Copilot CLI as workers, grade their results, see which declared checks ran and how they ended, run eligible shell commands in an OS sandbox and resume sessions. Install without root, including on HPC login nodes.
+> PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.
 
 PanCode is a harness for development work. Panos, its orchestrator agent, plans a task, runs it on the models you connect and hands parts of it to workers, including the coding agents you already have. It routes across providers, sandboxes commands, checks finished work against what ran and keeps memory, in the terminal, in scripts and CI, in ACP editors or on the desktop. PanHub packs cover HPC and scientific software.
 
 PanCode is a product of PanStudio. It needs no account and no root, and sends nothing home. It is free for individuals, small organizations (fewer than 100 people and under $1M revenue), and noncommercial research and teaching. Its source is available on GitHub under the PanCode License 1.0. Larger organizations get a 32-day evaluation, then a commercial license from PanStudio.
 
-- Install on macOS, Linux, or WSL: `curl -fsSL https://pancode.dev/install.sh | sh`
-- Install on Windows (best effort) in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
+- Install on macOS, Linux, or WSL 2: `curl -fsSL https://pancode.dev/install.sh | sh`
+- Install on native Windows in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 22.19 or newer): `npm install -g @panstudio/pancode`
-- Connect a model in a project: `pancode configure`; then run `pancode` for the terminal or `pancode gui --open` for the desktop alpha.
-- Current release: v0.9.8. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
+- Current release: v0.9.9 (release candidate). Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
 ## Start
 
@@ -26,18 +26,18 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - [Sandbox and safety](https://pancode.dev/docs/guide/sandbox-and-safety.html): What a sandboxed command may do, what it hides, and when PanCode asks you.
 - [Save and resume work](https://pancode.dev/docs/guide/context-continuity.html): Resume conversations, manage context, and prepare a handoff.
 - [Memory and lessons](https://pancode.dev/docs/guide/proactive-memory.html): See what PanCode remembers, approve lessons, or turn memory off.
-- [Files and terminal panes](https://pancode.dev/docs/guide/panes-and-files.html): Attach files and open companion terminal panes.
+- [The PanCode window, panels, files and the Board](https://pancode.dev/docs/guide/panes-and-files.html): Use the PanCode window with Home, side rails, agent tabs, attach, files and the Board.
 - [The desktop app](https://pancode.dev/docs/guide/gui.html): Open the desktop alpha, keep tasks in one window, and read the Session column.
 - [Data analytics with PanCode](https://pancode.dev/docs/guide/analytics.html): Profile tables with the data tool, install the data-analytics pack, and inspect results on the board.
+- [Keep results in PanStore](https://pancode.dev/docs/guide/panstore.html): Keep datasets and results outside the working tree, with a record of where each came from.
 - [Require project checks](https://pancode.dev/docs/guide/quality-policy.html): Choose the declared checks a change requires and inspect verification freshness.
 - [Climb a metric, compare models](https://pancode.dev/docs/guide/research-and-arena.html): Improve a measured number with verified research campaigns, and compare models blind in the arena.
 - [Automate with pancode run](https://pancode.dev/docs/guide/exit-codes-and-output.html): Run one task from a script or CI job, read its exit code, and parse its JSON output.
 - [Semantic context](https://pancode.dev/docs/guide/semantic-context.html): Search your project by meaning with a local embedding route.
 - [Built-in and custom agents](https://pancode.dev/docs/guide/built-in-agents.html): See the agents you can dispatch and add your own.
 
-## Store and hub
+## Working with PanHub
 
-- [Keep results in PanStore](https://pancode.dev/docs/guide/panstore.html): Keep datasets and results outside the working tree, with a record of where each came from.
 - [Packs from PanHub](https://pancode.dev/docs/guide/panhub.html): Find, install and manage skills, plugins, extensions and other packs.
 
 ## Extend PanCode
@@ -60,59 +60,59 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 
 ## PanHub
 
-- [PanHub](https://pancode.dev/hub.html): Find a pack for your project, preview what it installs and copy its command. Browse the skills, plugins and extensions in PanCode's bundled index.
+- [PanHub](https://pancode.dev/hub.html): Browse skills, plugins and extensions by domain, check their origin and contents, preview what they install, and copy the exact command.
 
 ## Tutorials
 
 - [Your first session with PanCode](https://pancode.dev/tutorials/first-session.html): Open a repository in your terminal. Ask PanCode how its tests run, then follow one failing test from a first prompt to a checked fix.
-- [Desktop or terminal: find your workspace](https://pancode.dev/tutorials/desktop-and-terminal.html): Open a project in the terminal or the local browser app. Find the shared model settings and the controls that belong to each interface.
-- [Let PanCode work without watching every call](https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html): Check your machine's sandbox, give PanCode a bounded change and use /rewind to preview and restore a workspace snapshot.
-- [Run a playbook from plan to commit](https://pancode.dev/tutorials/run-a-playbook-and-land-it.html): Hand one task to the sdlc playbook. Follow it from planning through tests and review, then inspect the commits it leaves on your branch.
-- [Run it unattended within limits](https://pancode.dev/tutorials/run-it-unattended-within-limits.html): Give a headless task a timeout and a spending ceiling. Read its stop reason when you return, or schedule another turn.
-- [Script PanCode in CI](https://pancode.dev/tutorials/script-pancode-in-ci.html): Write a CI step that reads a JSON answer and fails when the project check fails. Preview the job before allowing it to call a model.
-- [See what a session cost and what a run did](https://pancode.dev/tutorials/see-what-a-session-cost-and-what-a-run-did.html): Find the cost and stop reason for one run, verify its local record and preview an archive before you decide what to share.
-- [A numerical change, checked with PanCode](https://pancode.dev/tutorials/temperature-calibration.html): Run the tests for a temperature converter and inspect the tolerance that keeps floating-point rounding from failing the absolute-zero check.
-- [Choose a model for your project](https://pancode.dev/tutorials/choose-model-for-your-project.html): Bring a subscription, cloud API or local model server. Choose where the conversation goes and where a worker sends its own requests.
-- [Switch models with presets](https://pancode.dev/tutorials/switch-models-with-presets.html): Save model assignments under a name in settings.yaml. Switch chat and workers between a subscription, local servers or a mix.
-- [Coordinate the coding agents you already use](https://pancode.dev/tutorials/coordinate-your-coding-agents.html): Give an installed coding agent a piece of the task. Choose a managed run or an interactive handoff, then inspect the returned change.
-- [Keep a long coding task on track](https://pancode.dev/tutorials/keep-long-coding-tasks-on-track.html): See what fills the model's context. Keep the decisions and checks the next session needs, then pick up the right branch of the task.
-- [Check a change against your repository](https://pancode.dev/tutorials/check-a-change-against-your-repository.html): Tie a change to your repository's own checks. Run them and find out whether a passing result still applies to the patch in front of you.
-- [Add skills and plugins deliberately](https://pancode.dev/tutorials/add-skills-and-plugins-deliberately.html): Try a PanHub skill in one repository. Preview the install, inspect the pinned files and approve the resources you want to load.
-- [Run workers on another machine with hosts](https://pancode.dev/tutorials/run-workers-on-another-machine.html): Keep the conversation on your laptop while a worker runs elsewhere. Register a host, check its project setup and send it one task.
-- [Run work overnight on a remote host](https://pancode.dev/tutorials/run-work-overnight-on-a-remote-host.html): Send long work to a host, detach PanCode and close the laptop, then rejoin the session in the morning and land what the host finished.
-- [Write an extension with declared capabilities](https://pancode.dev/tutorials/write-an-extension-with-declared-capabilities.html): Build a small extension in its own process. Test its declared capabilities before approving and installing it in PanCode.
-- [Diffusion models in the terminal](https://pancode.dev/tutorials/diffusion-models.html): Watch a Mercury diffusion model revise its answer in terminal chat. Use the same connection for workers that receive an ordinary text stream.
-- [Panes and docks: files and workers](https://pancode.dev/tutorials/panes-and-docks.html): Open files and watch active workers without leaving the conversation. Show or hide each terminal dock while its process keeps running.
-- [Keep named files on approved connections](https://pancode.dev/tutorials/information-flow-rules.html): Choose the connections that may receive a source file or tool result. Review the policy and see what happens to a request outside it.
-- [Search by meaning and record worker runs](https://pancode.dev/tutorials/semantic-context-and-recordings.html): Find code and past runs with a local embedding model. Save a redacted terminal recording when you need to revisit a worker's session.
+- [Connect a model for your project](https://pancode.dev/tutorials/choose-model-for-your-project.html): Bring a subscription, cloud API or local model server. Choose where the conversation goes and where a worker sends its own requests.
 - [Run PanCode on a local model](https://pancode.dev/tutorials/run-on-a-local-model.html): Connect a tool-calling model on your own machine without an API key. Check its reported capabilities and the routes that handle your code.
-- [Pre-register a benchmark before you measure](https://pancode.dev/tutorials/pre-register-a-benchmark.html): Set the tolerances and verdict rules before you run a benchmark. Use the experiment-protocol skill to turn them into a versioned contract.
-- [Keep results outside the tree with the project store](https://pancode.dev/tutorials/keep-results-in-the-project-store.html): Save a result outside Git with a name your scripts and workers can use. Check whether the file has changed and grant a worker one output tag.
-- [Set up a lab from one setup file](https://pancode.dev/tutorials/set-up-a-lab-from-one-setup-file.html): Share the model and gateway settings your team needs in one YAML file. Each person reviews the destination and supplies their own credentials.
-- [Share a folder with a teammate or a second terminal](https://pancode.dev/tutorials/share-a-folder-with-a-teammate-or-a-second-terminal.html): Use the same working directory from two sessions. See which files and settings are shared, and which credentials and approvals stay with the user.
-- [Run a research campaign and a blind arena](https://pancode.dev/tutorials/run-a-research-campaign-and-a-blind-arena.html): Keep a measured improvement only when the correctness checks pass. Compare model answers in a separate blind vote before you reveal their names.
-- [Report a problem without leaking your machine](https://pancode.dev/tutorials/report-a-problem-without-leaking-your-machine.html): Draft a bug report on your machine. Inspect the redacted text and any diagnostic bundle before choosing how to share them.
-- [Ask several agents at once](https://pancode.dev/tutorials/ask-several-agents-at-once.html): Poll several agents for independent votes, or let a council discuss one question and ask a judge to combine the answers.
+- [The PanCode window, any terminal, or the web](https://pancode.dev/tutorials/desktop-and-terminal.html): Open PanCode in its own window, in any terminal, or on the web. See the shared model routes and the controls that belong to each surface.
+- [Use panels, files and the Board](https://pancode.dev/tutorials/panels-files-and-the-board.html): Open Agents, Tasks and the Board from the empty composer, move through every panel with the same keys, and look at a file without leaving your draft.
+- [Check a change against your repository](https://pancode.dev/tutorials/check-a-change-against-your-repository.html): Tie a change to your repository's own checks. Run them and find out whether a passing result still applies to the patch in front of you.
+- [Let PanCode work with containment and rewind](https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html): Check your machine's sandbox, give PanCode a bounded change and use /rewind to preview and restore a workspace snapshot.
+- [Switch models mid-task with route sets](https://pancode.dev/tutorials/switch-models-with-route-sets.html): Save model route tables under named sets in settings.yaml. Switch chat, side roles and workers between subscriptions, local servers or a mix.
+- [Keep a long coding task on track](https://pancode.dev/tutorials/keep-long-coding-tasks-on-track.html): See what fills the model's context. Keep the decisions and checks the next session needs, then pick up the right branch of the task.
+- [Script PanCode in CI](https://pancode.dev/tutorials/script-pancode-in-ci.html): Write a CI step that reads a JSON answer and fails when the project check fails. Preview the job before allowing it to call a model.
+- [Run headless tasks within time and cost limits](https://pancode.dev/tutorials/run-it-unattended-within-limits.html): Give a headless task a timeout and a priced spending ceiling (pair with --require-priced for unpriced routes), then read its stop reason.
+- [Inspect session cost and sealed run records](https://pancode.dev/tutorials/see-what-a-session-cost-and-what-a-run-did.html): Find the cost and stop reason for one run, verify its local record and preview an archive before you decide what to share.
+- [Add skills and plugins from PanHub](https://pancode.dev/tutorials/add-skills-and-plugins-deliberately.html): Try a PanHub skill in one repository. Preview the install, inspect the pinned files and approve the resources you want to load.
+- [Write an extension with declared capabilities](https://pancode.dev/tutorials/write-an-extension-with-declared-capabilities.html): Build a small extension in its own process. Test its declared capabilities before approving and installing it in PanCode.
+- [Share a workspace and project rules across sessions](https://pancode.dev/tutorials/share-a-folder-with-a-teammate-or-a-second-terminal.html): Use the same working directory from two sessions. See which files and settings are shared, and which credentials and approvals stay with the user.
+- [Configure a team or lab from one setup file](https://pancode.dev/tutorials/set-up-a-lab-from-one-setup-file.html): Share the model and gateway settings your team needs in one YAML file. Each person reviews the destination and supplies their own credentials.
+- [Keep named files on approved model routes](https://pancode.dev/tutorials/information-flow-rules.html): Choose the connections that may receive a source file or tool result. Review the policy and see what happens to a request outside it.
+- [Draft a redacted bug report](https://pancode.dev/tutorials/report-a-problem-without-leaking-your-machine.html): Draft a bug report on your machine. Inspect the redacted text and any diagnostic bundle before choosing how to share them.
+- [Use diffusion models in the terminal](https://pancode.dev/tutorials/diffusion-models.html): Watch a Mercury diffusion model revise its answer in terminal chat. Use the same connection for workers that receive an ordinary text stream.
+- [Verify a numerical change with tolerances](https://pancode.dev/tutorials/temperature-calibration.html): Run the tests for a temperature converter and inspect the tolerance that keeps floating-point rounding from failing the absolute-zero check.
+- [Pre-register a benchmark before measuring](https://pancode.dev/tutorials/pre-register-a-benchmark.html): Set tolerances, environment pins and verdict rules in .pancode/validation.yaml before measuring, then optimize under those gates.
+- [Delegate to the coding agents you already use](https://pancode.dev/tutorials/coordinate-your-coding-agents.html): Give an installed coding agent one part of a task. Run it over ACP or headless dispatch, inspect the sealed run record and review its diff.
+- [Poll and convene multi-agent councils](https://pancode.dev/tutorials/ask-several-agents-at-once.html): Poll several agents for independent votes, or let a council discuss one question and ask a judge to combine the answers.
+- [Run a multi-stage playbook from plan to commit](https://pancode.dev/tutorials/run-a-playbook-and-land-it.html): Hand one task to the sdlc playbook. Follow it from planning through tests and review, then inspect the commits it leaves on your branch.
+- [Dispatch workers to remote SSH hosts](https://pancode.dev/tutorials/run-workers-on-another-machine.html): Keep the conversation on your laptop while a worker runs elsewhere. Register a host, check its project setup and send it one task.
+- [Run overnight work on a remote host](https://pancode.dev/tutorials/run-work-overnight-on-a-remote-host.html): Start a background worker on an SSH host and close your laptop. Collect what it finished in the same session and land its branch in the morning.
+- [Search by meaning and record worker runs](https://pancode.dev/tutorials/semantic-context-and-recordings.html): Find code and past runs with a local embedding model. Save a redacted terminal recording when you need to revisit a worker's session.
+- [Keep artifacts outside Git in PanStore](https://pancode.dev/tutorials/keep-results-in-the-project-store.html): Save a result outside Git with a name your scripts and workers can use. Check whether the file has changed and grant a worker one output tag.
+- [Run a metric campaign and blind model arena](https://pancode.dev/tutorials/run-a-research-campaign-and-a-blind-arena.html): Keep a measured improvement only when the correctness checks pass. Compare model answers in a separate blind vote before you reveal their names.
 
 ## Research
 
-- [Drivers: model routes and the prompt cache](https://pancode.dev/research/drivers.html): Follow a model request from its stable prompt prefix to the provider's cache. Find which changes explain a missed cache read.
-- [Memory: retain, recall and summarize](https://pancode.dev/research/memory.html): Follow a tool result as it leaves the active context, returns on request or becomes part of a checkpoint summary.
-- [Scheduling: bound and grade worker runs](https://pancode.dev/research/scheduling.html): Trace a worker assignment from its permissions to its returned changes. See which checks determine whether PanCode retries.
-- [Protection: containment and approvals](https://pancode.dev/research/protection.html): Follow a shell request through fixed blocks, the OS sandbox and approval rules. See which decisions still belong to the operator.
-- [Accounting: checks and completion records](https://pancode.dev/research/accounting.html): Trace a passing check back to its command and inputs. See how a later edit changes the assessment of a worker's return.
-- [Where can a small decision model help?](https://pancode.dev/research/system-one-decisions.html): Compare a small model's decisions with and without its help on the same task. Separate early filter tests from results for the whole agent.
-- [What does a sealed run record prove?](https://pancode.dev/research/sealed-run-records.html): Give a second reader a sealed run archive. Find which changes they can detect offline and which claims still require another run.
-- [Can memory stop a mistake from recurring?](https://pancode.dev/research/proactive-memory.html): Teach a repository lesson, then compare fresh sessions with and without it. Distinguish a delivered reminder from a mistake avoided.
-- [Which facts survive a context summary?](https://pancode.dev/research/context-and-retrieval.html): Plant known constraints in a long session and compare what survives a summary. Test retrieval separately from how much the prompt shrinks.
-- [When is more than one agent worth it?](https://pancode.dev/research/fleets-and-local-models.html): Give one agent and competing local workers the same starting tree and checks. Compare what passes before weighing time and cost.
-- [Can a check catch a wrong numerical change?](https://pancode.dev/research/scientific-and-hpc-workflows.html): Fix a reference output and tolerances before a scientific refactor. Test whether they catch a plausible numerical error on a laptop or cluster.
+- [Drivers: model routes and the prompt cache](https://pancode.dev/research/drivers.html): How PanCode shapes requests for provider prompt caches and attributes cache breaks, with source links and planned evaluation work.
+- [Memory: retain, recall and summarize](https://pancode.dev/research/memory.html): How PanCode evicts stale tool output, recalls removed blocks, and builds checkpoint summaries, with source links and room to improve.
+- [Scheduling: bound and grade worker runs](https://pancode.dev/research/scheduling.html): How PanCode bounds worker permissions, grades obligations, and coordinates review gates, councils, and competing runs.
+- [Protection: containment and approvals](https://pancode.dev/research/protection.html): How PanCode layers fixed safety blocks, OS sandboxing, workspace snapshots, and a tool-free safety judge across tools and agents.
+- [Accounting: checks and completion records](https://pancode.dev/research/accounting.html): How PanCode tracks check freshness across edits, seals run journals, and separates measured usage from estimates.
+- [Where can a small decision model help?](https://pancode.dev/research/system-one-decisions.html): Architecture and planned evaluation for routing typed filter and triage questions to a fast opt-in decision model alongside chat.
+- [What does a sealed run record prove?](https://pancode.dev/research/sealed-run-records.html): How SHA-256 run journals and content-free share archives support offline verification and reproducible agent evaluations.
+- [Can memory stop a mistake from recurring?](https://pancode.dev/research/proactive-memory.html): How PanCode's approved repository lessons and automatic promotion gates work, and the study planned to measure their impact.
+- [Which facts survive a context summary?](https://pancode.dev/research/context-and-retrieval.html): How structural eviction, checkpoint summaries, and local semantic search trade off prompt size, cache hits, and retained constraints.
+- [When is more than one agent worth it?](https://pancode.dev/research/fleets-and-local-models.html): Architecture and planned comparative study for single-agent runs versus reviewed builders, councils, and competing local workers.
+- [Can a check catch a wrong numerical change?](https://pancode.dev/research/scientific-and-hpc-workflows.html): How pre-registered tolerances, reference checks, and PanStore provenance apply to scientific software and cluster workflows.
 
 ## Optional
 
 - [Full text](https://pancode.dev/llms-full.txt): every guide, the PanHub catalog, and every tutorial and research page above as Markdown in one file
 - [Overview](https://pancode.dev/): capabilities, models, installation, and common questions
-- [PanCode vs. a standalone coding agent: what changes](https://pancode.dev/compare.html): Keep the coding agents you use. Compare model switching, worker delegation, sandbox permissions, project checks and session memory in one terminal.
+- [PanCode with your coding agents: what the workspace adds](https://pancode.dev/compare.html): Stand on Claude Code, Codex, Antigravity and your models. See what PanCode adds: its own window, scoped routes, declared checks, sandbox and goal threads.
 - [Acknowledgments: a thank-you from PanCode](https://pancode.dev/thanks.html): Thank you to the authors who made their research available. Find their papers by title, author and year, with a link to each abstract.
 - [Source repository](https://github.com/PanStudio/pancode): code, issues, and the full upstream guides
 - [npm package](https://www.npmjs.com/package/@panstudio/pancode)

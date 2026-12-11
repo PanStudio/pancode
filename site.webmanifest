@@ -2,7 +2,7 @@
   "id": "/",
   "name": "PanCode",
   "short_name": "PanCode",
-  "description": "A terminal coding agent for local and cloud models",
+  "description": "Every model and coding agent in one terminal window",
   "lang": "en",
   "start_url": "/",
   "scope": "/",

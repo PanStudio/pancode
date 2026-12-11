@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Yamn0WSUYzztBuAOSzl4ivQWP1am0zz+IWyfxpfTGs4=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Files and terminal panes · PanCode</title><meta name="description" content="Attach files and open companion terminal panes: a files pane, a live workers dashboard, logs, a shell, or another coding agent."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#0e1113"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
+<title>The PanCode window, panels, files and the Board</title><meta name="description" content="Use the PanCode window with Panos at home, side rails, agent tabs and panes, the window folder hook, attach, the @ file viewer and the Board panel."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#0e1113"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/panes-and-files.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/instrument-sans.woff2?v=2ee17598a9" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/schibsted-grotesk.woff2?v=4c8b93f431" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=b2450fb5fe"><link rel="stylesheet" href="/css/art.css?v=2e23f65d7f"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=4126b169ec"><link rel="stylesheet" href="/css/art.css?v=2e23f65d7f"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -31,9 +31,9 @@
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
 })();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/panes-and-files.html"><meta property="og:title" content="Files and terminal panes · PanCode"><meta property="og:description" content="Attach files and open companion terminal panes: a files pane, a live workers dashboard, logs, a shell, or another coding agent."><meta property="og:image" content="https://pancode.dev/assets/social/tui-configure-source.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Guided setup asks what you have: an API key, a subscription, a model server or gateway, or a setup file."><meta property="article:published_time" content="2026-12-05T12:35:34-06:00"><meta property="article:modified_time" content="2026-12-05T12:35:34-06:00">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Files and terminal panes · PanCode"><meta name="twitter:description" content="Attach files and open companion terminal panes: a files pane, a live workers dashboard, logs, a shell, or another coding agent."><meta name="twitter:image" content="https://pancode.dev/assets/social/tui-configure-source.png"><meta name="twitter:image:alt" content="Guided setup asks what you have: an API key, a subscription, a model server or gateway, or a setup file.">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode is a coding agent for your terminal, scripts and CI, and ACP editors. Connect a GitHub Copilot, ChatGPT or Claude plan, an API key or a local model server, and switch models mid-task. Hand work to Claude Code, Codex, OpenCode or Copilot CLI as workers, grade their results, see which declared checks ran and how they ended, run eligible shell commands in an OS sandbox and resume sessions. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/panes-and-files.html#page","name":"Files and terminal panes · PanCode","description":"Attach files and open companion terminal panes: a files pane, a live workers dashboard, logs, a shell, or another coding agent.","url":"https://pancode.dev/docs/guide/panes-and-files.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social/tui-configure-source.png","width":1200,"height":630},"datePublished":"2026-12-05T12:35:34-06:00","dateModified":"2026-12-05T12:35:34-06:00","headline":"Files and terminal panes","mainEntityOfPage":"https://pancode.dev/docs/guide/panes-and-files.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social/tui-configure-source.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/panes-and-files.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"PanStudio","url":"https://pancode.dev/","founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, PanStudio"},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/panes-and-files.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Files and terminal panes","item":"https://pancode.dev/docs/guide/panes-and-files.html"}]}]}</script></head><body>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/panes-and-files.html"><meta property="og:title" content="The PanCode window, panels, files and the Board"><meta property="og:description" content="Use the PanCode window with Panos at home, side rails, agent tabs and panes, the window folder hook, attach, the @ file viewer and the Board panel."><meta property="og:image" content="https://pancode.dev/assets/social/tui-configure-source.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Guided setup in the PanCode window asks what you have: an API key, a subscription, a model server or gateway, or a setup file."><meta property="article:published_time" content="2026-12-11T14:08:43-06:00"><meta property="article:modified_time" content="2026-12-11T14:08:43-06:00">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="The PanCode window, panels, files and the Board"><meta name="twitter:description" content="Use the PanCode window with Panos at home, side rails, agent tabs and panes, the window folder hook, attach, the @ file viewer and the Board panel."><meta name="twitter:image" content="https://pancode.dev/assets/social/tui-configure-source.png"><meta name="twitter:image:alt" content="Guided setup in the PanCode window asks what you have: an API key, a subscription, a model server or gateway, or a setup file.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/panes-and-files.html#page","name":"The PanCode window, panels, files and the Board","description":"Use the PanCode window with Panos at home, side rails, agent tabs and panes, the window folder hook, attach, the @ file viewer and the Board panel.","url":"https://pancode.dev/docs/guide/panes-and-files.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social/tui-configure-source.png","width":1200,"height":630},"datePublished":"2026-12-11T14:08:43-06:00","dateModified":"2026-12-11T14:08:43-06:00","headline":"The PanCode window, panels, files and the Board","mainEntityOfPage":"https://pancode.dev/docs/guide/panes-and-files.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social/tui-configure-source.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/panes-and-files.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"PanStudio","url":"https://pancode.dev/","founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, PanStudio"},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/panes-and-files.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"The PanCode window, panels, files and the Board","item":"https://pancode.dev/docs/guide/panes-and-files.html"}]}]}</script></head><body>
 <a class="skip" href="#content">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn btn-small" type="button" data-consent-choice="granted">Accept</button><button class="btn-small consent-decline" type="button" data-consent-choice="denied">Decline</button></div>
@@ -49,7 +49,7 @@
     <details class="docs-menu"><summary>Find a guide</summary><div class="docs-menu-body">
       <a class="docs-home" href="/docs.html">PanCode docs</a>
       <label class="search-label" for="doc-search">Search the guides</label>
-      <input id="doc-search" type="search" placeholder="Model, command or setting" aria-describedby="search-status">
+      <input id="doc-search" type="search" placeholder="Model, route, command or setting" aria-describedby="search-status">
       <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       <noscript><p class="caption">Browse the topics below. Search needs JavaScript.</p></noscript>
       <div id="all-docs"><details class="doc-nav-group" open><summary>Start</summary><a href="/docs.html">Install PanCode</a>
@@ -61,16 +61,16 @@
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html" aria-current="page">Files and terminal panes</a>
+<a href="/docs/guide/panes-and-files.html" aria-current="page">The PanCode window, panels, files and the Board</a>
 <a href="/docs/guide/gui.html">The desktop app</a>
 <a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
 <a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/research-and-arena.html">Climb a metric, compare models</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
 <a href="/docs/guide/semantic-context.html">Semantic context</a>
 <a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Store and hub</summary><a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
+<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
 <details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
 <a href="/docs/guide/plugins.html">Install plugins</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
@@ -87,80 +87,124 @@
   </aside>
   <article class="doc-article">
     <div class="doc" id="doc" data-doc="guide/panes-and-files.md">
-      <header class="doc-head"><p class="eyebrow" id="doc-path">Docs / Everyday use</p><h1 id="files-and-terminal-panes">Files and terminal panes</h1>
-<p>Attach files and open companion terminal panes.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#add-a-file-browser-or-companion-shell">Add a file browser or companion shell</a>
-<a href="#use-the-files-pane">Use the files pane</a>
-<a href="#docks-hide-instead-of-closing">Docks hide instead of closing</a>
+      <header class="doc-head"><p class="eyebrow" id="doc-path">Docs / Everyday use</p><h1 id="the-pancode-window-panels-files-and-the-board">The PanCode window, panels, files and the Board</h1>
+<p>Use the PanCode window with Home, side rails, agent tabs, attach, files and the Board.</p></header>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#the-pancode-window">The PanCode window</a>
+<a href="#panos-at-home-and-the-side-rail">Panos at home and the side rail</a>
+<a href="#agent-tabs-and-panes">Agent tabs and panes</a>
+<a href="#the-window-folder-hook">The window folder hook</a>
+<a href="#attach-to-a-running-session">Attach to a running session</a>
+<a href="#move-between-panels">Move between panels</a>
+<a href="#look-at-a-file-from-the-composer">Look at a file from the composer</a>
+<a href="#follow-results-on-the-board">Follow results on the Board</a>
 <a href="#related-tutorials">Related tutorials</a></details>
-<h2 id="add-a-file-browser-or-companion-shell">Add a file browser or companion shell</h2>
-<p>Keep a file browser or live worker dashboard beside the conversation. A pane can also hold logs, a shell, an extension or an installed coding agent.</p>
-<p>Bare <code>pancode</code> in an interactive terminal opens its own private pane host with no question to answer. The host is a pinned copy of <strong>Herdr</strong> that the installer provisions. When the host is not installed, PanCode starts in the plain terminal without a notice, and <code>/panes</code>, <code>/files</code>, and Alt+E name <code>pancode panes install</code>.</p>
-<p>After an npm or bun install, add the pane host yourself. The file browser is a separate install either way:</p>
-<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 1"><code class="language-sh">pancode panes install
-pancode programs install yazi</code></pre></div>
-<p>For the files pane, also enable it in your PanCode settings:</p>
-<div class="code-block"><p class="code-label eyebrow">YAML</p><pre tabindex="0" aria-label="Code example 2"><code class="language-yaml">interface:
-  panes:
-    files:
-      enabled: true</code></pre></div>
-<p>Check <code>pancode doctor</code> if the host or files engine is unavailable.</p>
-<h2 id="use-the-files-pane">Use the files pane</h2>
-<p><code>/files</code> or <strong>Alt+E</strong> opens the file browser and gives it keyboard focus. Select a file and press <strong>Ctrl+Y</strong> to insert it as an <code>@file</code> mention and return focus to PanCode. <code>/files</code> or Alt+E then hides the pane: the browser keeps running and keeps its directory. Press the key twice quickly, or run <code>/files close</code>, to end it.</p>
-<h2 id="docks-hide-instead-of-closing">Docks hide instead of closing</h2>
-<p>The files and workers panes are docks with fixed places. <strong>Alt+E</strong> and <strong>Alt+W</strong> show or hide them, and a second press within a moment closes one. Alt+W opens a dashboard with a card for each worker in the session; Enter follows one worker&#39;s live stream.</p>
-<p>An installed extension can open its own pane below the conversation, in the <code>extension</code> dock. The music extension pack, installed with PanCode, plays focus radio there with <code>/music</code> or <strong>Alt+A</strong>.</p>
+<h2 id="the-pancode-window">The PanCode window</h2>
+<p>Bare <code>pancode</code> runs in the terminal you start it from. On native Linux x64 (glibc 2.28+), WSL x64, macOS (arm64 and x64) and native Windows x64, the installer places the PanCode window beside <code>pancode</code>, and your app menu, Start Menu or <code>~/Applications/PanCode.app</code> opens PanCode in it.</p>
+<p>By default in the PanCode window, PanCode runs fullscreen at your monitor&#39;s refresh rate with a visible tab strip and bundled font (<code>interface.mode</code> and <code>interface.frameRate</code> override those defaults). Inside tmux, Zellij or screen, PanCode runs in that pane like any other program.</p>
+<h2 id="panos-at-home-and-the-side-rail">Panos at home and the side rail</h2>
+<p>Opening PanCode from your app launcher, Start Menu or the installer&#39;s choice <code>1</code> starts Panos in your home folder by default in the PanCode window (falling back to your terminal when no window can open), with no pre-boot menu or confirmation. New tabs opened with <code>+</code> start independent home sessions, and <code>/restart</code> preserves them. Plain terminals in <code>~</code> keep the pre-boot Home list (<code>interface.home: off</code> skips it).</p>
+<p>In a fullscreen PanCode window, the side rail starts expanded: on <strong>HOME</strong> in a home-folder session and on <strong>THREADS</strong> in a project. Toggle it with <strong>Alt+H</strong> or focus it with <strong>Left</strong> on an empty composer (both are PanCode TUI bindings). Switch between <strong>HOME</strong>, <strong>THREADS</strong> and <strong>FOLDERS</strong> with <strong>Tab</strong>, <strong>Shift+Tab</strong>, <code>h</code>, <code>t</code>, <code>f</code> or header clicks.</p>
+<p><strong>HOME</strong> lists <strong>Recent projects</strong> (or <strong>Projects</strong>), <strong>Resume a session</strong> and <strong>Start</strong> (<strong>Open a folder…</strong>, <strong>New project…</strong>, <strong>Start here</strong>). When window tab control is active, projects and resumed sessions open in new tabs, and an already-open session tab is focused instead; otherwise new-tab rail actions are hidden and selections open in place. <strong>THREADS</strong> manages goal threads and <strong>FOLDERS</strong> browses <code>~</code> and <code>interface.linkedFolders</code>.</p>
+<p>All three views support mouse click, hover, wheel scrolling and right-click menus (<strong>Open in new tab</strong> when window tab control is active, <strong>Open here</strong>, <strong>Copy path</strong> in <strong>HOME</strong>). With the rail focused, use <code>j</code>/<code>k</code> or arrows to move, <strong>Enter</strong> to open, digits <code>1</code> to <code>9</code> to quick-open in <strong>HOME</strong>, and <strong>Esc</strong> to return to the composer.</p>
+<p>Your first interactive launch shows a once-only skippable onboarding tour: four core steps, plus a side-rail step when the rail is shown and a tabs step when window tab control is active (or a one-line notice in screen-reader and ASCII mode), never on resume. Navigate with mouse or arrow keys, press <strong>Esc</strong> to skip, replay with <code>/tour</code>, or press <strong>Enter</strong> on the last step to ask Panos <code>Show me around PanCode</code>.</p>
+<h2 id="agent-tabs-and-panes">Agent tabs and panes</h2>
+<p>Under <strong>THREADS</strong>, the <strong>agents</strong> section lists this session&#39;s creator, child sessions, running workers and other live sessions on this machine with their heartbeat state. Open a row&#39;s menu to message an agent, focus or open its tab, or close an owned session.</p>
+<p>Dispatched workers can open read-only live view tabs while keeping keyboard focus on Panos. Panos manages tabs and split panes through the <code>terminal</code> tool over <code>PANTERM_CONTROL</code> (asking confirmation past 8 owned surfaces or for unowned surfaces) and coordinates sessions through one-hop <code>agents</code> mail.</p>
+<h2 id="the-window-folder-hook">The window folder hook</h2>
+<p>When <code>install.sh</code> sets up the PanCode window with shell-profile edits enabled (without <code>--no-modify-path</code>), it adds a <code># &gt;&gt;&gt; pancode: window folder report &gt;&gt;&gt;</code> prompt hook to qualifying <code>bash</code> and <code>zsh</code> startup files (the active shell&#39;s file, plus the other shell&#39;s file only when it already exists, using an absolute <code>ZDOTDIR</code> for zsh when set). Active only when <code>PANTERM_PANE</code> is set, it emits OSC 7 at each prompt so the PanCode window tracks each pane&#39;s folder, including inside WSL. <code>pancode uninstall</code> removes the block cleanly when unchanged.</p>
+<h2 id="attach-to-a-running-session">Attach to a running session</h2>
+<p>On Linux, macOS and WSL (not native Windows), run <code>/attach observe</code>, <code>/attach approve</code> or <code>/attach pair</code> to open an owner-only Unix socket (<code>live/&lt;id&gt;.attach.sock</code>), then connect from another terminal, over SSH or in a <code>pancode-view</code> pane with <code>pancode session attach &lt;id&gt;</code>.</p>
 <div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
 <thead>
 <tr>
-<th>Command</th>
-<th>Companion pane</th>
+<th>Role</th>
+<th>What the client can do</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><code>/panes open shell</code></td>
-<td>A login shell in the workspace</td>
+<td><code>observe</code></td>
+<td>Watch the live transcript and request <code>:brief</code> status</td>
 </tr>
 <tr>
-<td><code>/panes open logs</code></td>
-<td>The newest dispatched run&#39;s event journal</td>
+<td><code>approve</code></td>
+<td>Answer approval cards and <code>ask_user</code> prompts, run <code>:ask</code>, receive <code>page_operator</code> alerts and send <code>talk</code> check-ins</td>
 </tr>
 <tr>
-<td><code>/panes show &lt;run-or-agent&gt;</code></td>
-<td>A live worker view</td>
-</tr>
-<tr>
-<td><code>/panes peer &lt;agent&gt; [brief]</code></td>
-<td>An interactive coding-agent handoff</td>
+<td><code>pair</code></td>
+<td>Send operator messages, steers and <code>:interrupt</code> (also used by <code>skill:panvoice</code>)</td>
 </tr>
 </tbody></table></div>
-<p>A session started inside tmux, Zellij, screen or your own Herdr stays in the plain terminal without panes. Inside your own Herdr it reports its state and session to that Herdr&#39;s pane. For editor and agent connections, see <a href="/docs/guide/interop.html">interoperability</a>.</p>
+<h2 id="move-between-panels">Move between panels</h2>
+<p>The Agents hub, Tasks, the Board panel and Views run inside PanCode in any terminal. On an empty composer, <strong>Down</strong> opens Agents, <strong>Right</strong> opens Tasks, <strong>Up</strong> recalls earlier messages, and <strong>Left</strong> focuses the side rail in the PanCode window (expanding it if collapsed). <strong>Alt+1</strong> to <strong>Alt+5</strong> jump to Chat, Agents, Tasks, Board and Views.</p>
+<div class="doc-table" role="region" aria-label="Reference table 2" tabindex="0"><table>
+<thead>
+<tr>
+<th>Key</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Up, Down</td>
+<td>Move between items</td>
+</tr>
+<tr>
+<td>Enter, Right</td>
+<td>Go one level in, such as a run&#39;s detail and then its live stream</td>
+</tr>
+<tr>
+<td>Left, Backspace</td>
+<td>Go one level out</td>
+</tr>
+<tr>
+<td>Tab, Shift+Tab</td>
+<td>Move to the next or previous section</td>
+</tr>
+<tr>
+<td><code>/</code></td>
+<td>Filter in Settings and Views; it never leaves the panel</td>
+</tr>
+<tr>
+<td>Esc</td>
+<td>Back out one level, then close the panel</td>
+</tr>
+</tbody></table></div>
+<h2 id="look-at-a-file-from-the-composer">Look at a file from the composer</h2>
+<p>Type <code>@</code> to pick a file reference. A bare <code>@</code> offers recent and changed files first. Typed letters rank an exact name first, then a name prefix, then deeper matches. A folder prefix searches only that folder.</p>
+<p>With a file selected in the list, <strong>Right</strong> opens a read-only viewer above your draft. The viewer follows the selection as you move, <strong>PgUp</strong> and <strong>PgDn</strong> page it, and <strong>Left</strong> closes it. <strong>Tab</strong> completes the reference and <strong>Esc</strong> closes the list and keeps your text.</p>
+<h2 id="follow-results-on-the-board">Follow results on the Board</h2>
+<p><strong>Alt+4</strong> or <code>/board</code> opens the Board panel. It has three views: Data lists the datasets the session touched with their shape and grain, Chart shows the figures its turns produced, and Experiment compares model runs against their baselines. <code>/board &lt;view&gt;</code> opens one directly, and <strong>r</strong> runs the view again.</p>
+<p><code>/views</code> opens the session&#39;s artifacts as a full page: the transcript, evidence, finished runs and their sealed records, tool output and every board view.</p>
 <h2 id="related-tutorials">Related tutorials</h2>
 <nav class="guide-next" aria-label="Related tutorials"><ul>
-<li><a href="/tutorials/run-work-overnight-on-a-remote-host.html">Run work overnight on a remote host <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
-<li><a href="/tutorials/panes-and-docks.html">Panes and docks: files and workers <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
-<li><a href="/tutorials/share-a-folder-with-a-teammate-or-a-second-terminal.html">Share a folder with a teammate or a second terminal <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
+<li><a href="/tutorials/panels-files-and-the-board.html">Use panels, files and the Board <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
+<li><a href="/tutorials/share-a-folder-with-a-teammate-or-a-second-terminal.html">Share a workspace and project rules across sessions <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
 </ul>
 </nav>
     </div>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/PanStudio/pancode/blob/d83fc71328f74f4a9b64d2106d4a8af927f8c88e/docs/guide/panes-and-files.md">Full guide on GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a>
-      <a id="doc-snapshot-source" href="https://github.com/PanStudio/pancode/tree/d83fc71328f74f4a9b64d2106d4a8af927f8c88e" data-source-version="0.9.8" data-source-ref="d83fc71328f74f4a9b64d2106d4a8af927f8c88e" data-source-commit="d83fc71328f74f4a9b64d2106d4a8af927f8c88e">Guide to v0.9.8</a>
-      <span>Updated <time datetime="2026-12-05T12:35:34-06:00">December 5, 2026</time></span><a href="https://github.com/PanStudio/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/PanStudio/pancode/blob/bb914970858a97bcae6d515ccc7b31d751595e0f/docs/guide/panes-and-files.md">Full guide on GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a>
+      <a id="doc-snapshot-source" href="https://github.com/PanStudio/pancode/tree/bb914970858a97bcae6d515ccc7b31d751595e0f" data-source-version="0.9.9" data-source-ref="bb914970858a97bcae6d515ccc7b31d751595e0f" data-source-commit="bb914970858a97bcae6d515ccc7b31d751595e0f">Guide to v0.9.9</a>
+      <span>Updated <time datetime="2026-12-11T14:08:43-06:00">December 11, 2026</time></span><a href="https://github.com/PanStudio/pancode/issues">Report a docs issue</a>
+      <a href="mailto:partners@pancode.dev?subject=PanStudio%20custom%20build">Customize with PanStudio</a>
     </footer>
   </article>
-  <aside class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#add-a-file-browser-or-companion-shell">Add a file browser or companion shell</a>
-<a href="#use-the-files-pane">Use the files pane</a>
-<a href="#docks-hide-instead-of-closing">Docks hide instead of closing</a>
+  <aside class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#the-pancode-window">The PanCode window</a>
+<a href="#panos-at-home-and-the-side-rail">Panos at home and the side rail</a>
+<a href="#agent-tabs-and-panes">Agent tabs and panes</a>
+<a href="#the-window-folder-hook">The window folder hook</a>
+<a href="#attach-to-a-running-session">Attach to a running session</a>
+<a href="#move-between-panels">Move between panels</a>
+<a href="#look-at-a-file-from-the-composer">Look at a file from the composer</a>
+<a href="#follow-results-on-the-board">Follow results on the Board</a>
 <a href="#related-tutorials">Related tutorials</a></aside>
 </main><footer class="colophon page">
   <div class="footer-top"><a class="brand" href="/" aria-label="PanCode home"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path class="mark-left" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path class="mark-top" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="mark-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path class="mark-point" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg><span class="brand-name"><span class="brand-pan">Pan</span><span class="brand-code">Code</span></span></a><p>One harness for your models and agents.</p></div>
   <nav class="footer-links" aria-label="Footer">
     <div><p class="eyebrow">Start</p><ul><li><a href="/#start">Install</a></li><li><a href="/tutorials/first-session.html">Your first session</a></li><li><a href="/docs.html">Docs</a></li></ul></div>
-    <div><p class="eyebrow">Learn</p><ul><li><a href="/learn.html">Tutorials</a></li><li><a href="/learn.html#path-agents">Coding agents</a></li><li><a href="/learn.html#path-hpc">Science and HPC</a></li><li><a href="/learn.html#path-local">Local models</a></li></ul></div>
+    <div><p class="eyebrow">Learn</p><ul><li><a href="/learn.html">Tutorials</a></li><li><a href="/learn.html#path-start">First coding tasks</a></li><li><a href="/learn.html#path-everyday">Everyday engineering</a></li><li><a href="/learn.html#path-system">The whole system</a></li></ul></div>
     <div><p class="eyebrow">Build</p><ul><li><a href="/hub.html">PanHub</a></li><li><a href="/research.html">Research</a></li><li><a href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li></ul></div>
-    <div><p class="eyebrow">Project</p><ul><li><a href="https://github.com/PanStudio/pancode/blob/main/LICENSE">PanCode License 1.0 <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/blob/main/NOTICE">Notices <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/issues">Feedback <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="/privacy.html">Privacy</a></li></ul></div>
+    <div><p class="eyebrow">Project</p><ul><li><a href="mailto:partners@pancode.dev?subject=Work%20with%20PanStudio">Work with PanStudio</a></li><li><a href="https://github.com/PanStudio/pancode/blob/main/LICENSE">PanCode License 1.0 <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/blob/main/NOTICE">Notices <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/issues">Feedback <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="/privacy.html">Privacy</a></li></ul></div>
   </nav>
   <div class="footer-bottom"><p>PanCode by PanStudio</p><p>Copyright 2026 Anthony Kougkas</p></div>
-</footer><script src="/js/site.js?v=38907f1c0f" defer></script><script src="/js/docs.js?v=322a6ce8d1" defer></script>
+</footer><script src="/js/site.js?v=2556b1b605" defer></script><script src="/js/docs.js?v=322a6ce8d1" defer></script>
 </body></html>
