@@ -23,13 +23,7 @@ export const TRUST_STATUS_STATES = {
 	completionEvidence: ["evidenced", "incomplete", "limited", "absent", "unknown", "not_applicable"],
 } as const satisfies Record<TrustStatusAxis, ReadonlyArray<string>>;
 
-export const TRUST_STATUS_SOURCE_KINDS = [
-	"run_seal",
-	"run_record",
-	"gate_decision",
-	"finish_contract",
-	"compatibility",
-] as const;
+export const TRUST_STATUS_SOURCE_KINDS = ["run_seal", "run_record", "gate_decision", "finish_contract"] as const;
 
 export const TRUST_STATUS_AUTHORITY_KINDS = [
 	"pancode",

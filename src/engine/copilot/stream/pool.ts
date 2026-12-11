@@ -260,7 +260,7 @@ export function forgetStored(record: CopilotConversationRecord): void {
 }
 
 export interface LeafForkSource {
-	readonly record: CopilotConversationRecord & { accountScope: string; systemBlocksHash: string; sdkMetaDigest: string };
+	readonly record: CopilotConversationRecord & { systemBlocksHash: string; sdkMetaDigest: string };
 	readonly expectation: LeafCloneExpectation;
 }
 

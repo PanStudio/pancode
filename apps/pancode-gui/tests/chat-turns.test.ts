@@ -324,6 +324,7 @@ test("settling a turn never supplies a missing tool outcome or discards its part
 		assert.equal(activityDigest([open]), "1 tool with no reported outcome");
 		const write = presentTool({
 			...open,
+			toolName: "write",
 			title: "write",
 			rawInput: { path: "/repo/a.ts", content: "new file\n" },
 		});
@@ -830,7 +831,16 @@ test("a malformed payload never throws and never invents a value", () => {
 
 test("a group only says it changed a file when the change landed", () => {
 	const change = (id: string, title: string, path: string, status: string, rawOutput?: Record<string, unknown>) =>
-		item({ id, turnId: "t", kind: "tool", title, status, rawInput: { path }, ...(rawOutput ? { rawOutput } : {}) });
+		item({
+			id,
+			turnId: "t",
+			kind: "tool",
+			toolName: title,
+			title,
+			status,
+			rawInput: { path },
+			...(rawOutput ? { rawOutput } : {}),
+		});
 	const refusal = {
 		result: { kind: "error", message: "write blocked: write was not approved" },
 		isError: true,
@@ -852,7 +862,15 @@ test("a group only says it changed a file when the change landed", () => {
 
 test("a group says what it did in words, counting files once and leaving reasoning out", () => {
 	const call = (id: string, title: string, path?: string) =>
-		item({ id, turnId: "t", kind: "tool", title, status: "completed", ...(path ? { rawInput: { path } } : {}) });
+		item({
+			id,
+			turnId: "t",
+			kind: "tool",
+			toolName: title,
+			title,
+			status: "completed",
+			...(path ? { rawInput: { path } } : {}),
+		});
 	const items = [
 		item({ id: "r", turnId: "t", kind: "thought", status: "in_progress", text: "Look first." }),
 		call("a", "read", "a.py"),
@@ -1014,6 +1032,7 @@ test("a refused call and a stopped run end without breaking, so groups count the
 		turnId: "t",
 		kind: "tool",
 		status: "failed",
+		toolName: "dispatch",
 		title: "dispatch",
 		rawOutput: {
 			result: {

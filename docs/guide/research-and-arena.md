@@ -219,9 +219,7 @@ its own copy and home, the report, storage under the `--out` directory, limits a
 | Research worktrees | Under `.pancode/worktrees/ext-research/`, removed after grading unless `--keep` |
 | Research results | The branch `pancode/research/<id>` |
 
-Campaigns opened by PanCode 0.9.1 and earlier live under `.pancode/research/<id>/` and are not read; moving the
-directory to `.pancode/data/research/` makes them readable and resumable again. The full list is in
-[Artifact placement](../architecture/artifact-placement.md).
+The full list is in [Artifact placement](../architecture/artifact-placement.md).
 
 ## Limits
 

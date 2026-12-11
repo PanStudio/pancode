@@ -151,8 +151,6 @@ export function parseExtensionManifest(
 	let runtimeV2: PancodeExtensionManifest["runtimeV2"];
 	if (value.runtime !== undefined) {
 		try {
-			if ((value.runtime as { api?: unknown } | null)?.api === 1)
-				throw new Error("runtime.api 1 is no longer supported; declare runtime.api: 2");
 			runtimeV2 = parseExtensionRuntimeV2(value.runtime, policy);
 		} catch (error) {
 			diagnostics.push({

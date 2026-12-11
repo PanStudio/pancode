@@ -330,7 +330,7 @@ sets dispatched workers' commands:
 |---|---|
 | `proxied` | Hosts in `allow` and `presets` without asking. In an attended session any other host and port asks you once, on a card naming it, and the answer holds for the session; a headless run, or an operator who is away, refuses it. Workers are never asked. Default for the session. |
 | `off` | No network. Default for workers. |
-| `open` | Your network, unmonitored, as before PanCode 0.9.2. |
+| `open` | Your network, unmonitored. |
 
 `allow` lists exact `host:port` origins (`registry.npmjs.org:443`, IPv6 in
 brackets, no wildcards). `presets` names bundles of exact hosts: `npm`,

@@ -2,14 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export { inspectInstallation } from "./install-method.js";
 export { inspectRuntimeComponent } from "./runtime-components.js";
-export {
-	claimComponentRestore,
-	ensurePancodeState,
-	repairSettingsAfterUpgrade,
-	repairSettingsAfterUpgradeUnattended,
-	takeContainedYoloNotice,
-	takeSettingsRepairNote,
-	takeUpgradeNotice,
-} from "./state.js";
+export { claimComponentRestore, ensurePancodeState, takeContainedYoloNotice, takeUpgradeNotice } from "./state.js";
 export { describeUpgradeNotice } from "./upgrade-notice.js";
 export { getVersionInfo } from "./version.js";

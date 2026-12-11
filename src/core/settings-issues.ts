@@ -63,27 +63,6 @@ function formatSchemaIssue(issue: SettingsIssue, fallbackFile: string): string {
 	return `${location}${issue.path}: ${issue.message}`;
 }
 
-/** Keys the route table replaced. Their roles need a route once `doctor --fix` has removed them. */
-const RETIRED_ROUTING_KEY =
-	/^(chat\.(connection|model|thinkingLevel)|presets(\..+)?|fleet\.(default|adaptiveRouting|defaultHost)(\..+)?|systemOne\.use|context\.semantic\.(connection|model))$/u;
-
-/** The plan cannot load a document that still holds those keys, so it comes after the repair. */
-const ROUTE_PLAN_HINT = "Then run `pancode routes plan --apply` to route the roles those keys named.";
-
-/** Guidance shown once an upgrade repair has already removed retired routing keys. */
-export const ROUTE_PLAN_AFTER_REPAIR_HINT = "Run `pancode routes plan --apply` to route the roles those keys named.";
-
-export function hasRetiredRoutingKeyPath(paths: ReadonlyArray<string>): boolean {
-	return paths.some((path) => RETIRED_ROUTING_KEY.test(path));
-}
-
-function hasLegacyRoutingUnknownKey(issues: ReadonlyArray<SettingsIssue>): boolean {
-	return issues.some(
-		(issue) =>
-			(issue.unknownKey === true || issue.message.startsWith("unknown key")) && RETIRED_ROUTING_KEY.test(issue.path),
-	);
-}
-
 export class SettingsValidationError extends Error {
 	readonly issues: ReadonlyArray<SettingsIssue>;
 
@@ -102,13 +81,11 @@ export class SettingsValidationError extends Error {
 				? issues.map((issue) => `  ${formatSchemaIssue(issue, path)}`)
 				: issues.map((issue) => `  ${issue.message}`);
 		const headline = kind === "schema" ? "settings.yaml failed validation:" : "settings.yaml cannot be loaded:";
-		const planLine = hasLegacyRoutingUnknownKey(issues) ? `\n${ROUTE_PLAN_HINT}` : "";
 		super(
 			`${headline}\n${lines.join("\n")}\n\n` +
 				`${settingsRemedy(kind, path)}\n` +
 				// Unknown keys go only on confirmation, and without a terminal plain --fix cannot ask, so it changed nothing.
-				"Run `pancode doctor --fix --yes` to remove unknown keys and repair YAML 1.1 on/off booleans, directories, and credential permissions without discarding your configuration." +
-				planLine,
+				"Run `pancode doctor --fix --yes` to remove unknown keys and repair YAML 1.1 on/off booleans, directories, and credential permissions without discarding your configuration.",
 		);
 		this.name = "SettingsValidationError";
 		this.issues = issues;
@@ -168,10 +145,9 @@ export function formatSettingsIssues(issues: ReadonlyArray<SettingsIssue>): stri
 			? issues.map((issue) => formatSchemaIssue(issue, path)).join("; ")
 			: issues.map((issue) => issue.message.replace(/^(?:invalid YAML|unreadable): /u, "")).join("; ");
 	const remedy = settingsRemedyInline(kind, path);
-	const summary = foldToOneLine(
+	return foldToOneLine(
 		`${settingsFailureHeadline(kind)}: ${detail.replace(/\.$/u, "")}. ${remedy.charAt(0).toUpperCase()}${remedy.slice(1)}. Run \`pancode doctor --fix\` for safe repairs.`,
 	);
-	return hasLegacyRoutingUnknownKey(issues) ? `${summary}\n${ROUTE_PLAN_HINT}` : summary;
 }
 
 /**

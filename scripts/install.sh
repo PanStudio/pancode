@@ -768,7 +768,9 @@ panterm_already_installed() {
 	pt_receipt="$pt_dir/pancode-install.json"
 	[ -f "$pt_receipt" ] && [ -f "$pt_dir/$pt_bin" ] || return 1
 	[ "$panterm_mode" = wsl ] || [ -x "$pt_dir/$pt_bin" ] || return 1
+	grep -Eq '"schema": *1[,}]?$' "$pt_receipt" || return 1
 	[ "$(panterm_receipt_field "$pt_receipt" owner)" = "pancode" ] || return 1
+	[ "$(panterm_receipt_field "$pt_receipt" id)" = "panterm" ] || return 1
 	[ "$(panterm_receipt_field "$pt_receipt" archiveSha256)" = "$pt_sha" ] || return 1
 	if [ "$panterm_mode" = wsl ]; then
 		[ "$(panterm_receipt_field "$pt_receipt" distro)" = "${WSL_DISTRO_NAME:-}" ] || return 1
@@ -910,9 +912,6 @@ fetch_panterm() {
 			pt_count="$(printf '%s\n' "$pt_matches" | wc -l | tr -d ' ')"
 		fi
 		if [ "$pt_count" -eq 0 ]; then
-			if ! version_ge "${resolved%%-*}" 0.9.9; then
-				return 0
-			fi
 			fail "a PanCode component is missing from the release for $resolved; nothing was installed"
 		fi
 		[ "$pt_count" -eq 1 ] || fail "a PanCode component failed verification; nothing was installed"
@@ -1391,7 +1390,7 @@ function swapAndPruneVersionDir(staging, destDir, parent, version, dataRoot) {
 					const rSt = fs.lstatSync(receiptPath);
 					if (rSt.isFile() && !rSt.isSymbolicLink()) {
 						const parsed = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
-						if (parsed && parsed.owner === "pancode") owned = true;
+						if (parsed && parsed.schema === 1 && parsed.owner === "pancode" && parsed.id === "panterm") owned = true;
 					}
 				}
 			} catch {}
@@ -1434,7 +1433,7 @@ function swapAndPruneVersionDir(staging, destDir, parent, version, dataRoot) {
 		if (entry.startsWith(".")) continue;
 		try {
 			const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
-			if (siblingReceipt && siblingReceipt.owner === "pancode") {
+			if (siblingReceipt && siblingReceipt.schema === 1 && siblingReceipt.owner === "pancode" && siblingReceipt.id === "panterm") {
 				fs.rmSync(full, { recursive: true, force: true });
 			}
 		} catch {}
@@ -1610,7 +1609,7 @@ if (mode === "linux") {
 		if (entry.startsWith(".")) continue;
 		try {
 			const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
-			if (siblingReceipt && siblingReceipt.owner === "pancode") {
+			if (siblingReceipt && siblingReceipt.schema === 1 && siblingReceipt.owner === "pancode" && siblingReceipt.id === "panterm") {
 				fs.rmSync(full, { recursive: true, force: true });
 			}
 		} catch {}
@@ -1621,7 +1620,7 @@ if (mode === "linux") {
 	if (fs.existsSync(existingReceiptPath)) {
 		try {
 			const parsed = JSON.parse(fs.readFileSync(existingReceiptPath, "utf8"));
-			if (parsed && parsed.owner === "pancode") existingReceipt = parsed;
+			if (parsed && parsed.schema === 1 && parsed.owner === "pancode" && parsed.id === "panterm") existingReceipt = parsed;
 		} catch {}
 	}
 	const existingBin = path.join(destDir, binName);
@@ -1672,9 +1671,8 @@ if (mode === "linux") {
 	if (existingReceipt && Array.isArray(existingReceipt.files)) {
 		const nextSet = new Set(sortedRel);
 		for (const prev of existingReceipt.files) {
-			const prevPath = typeof prev === "string" ? prev : (prev && typeof prev.path === "string" ? prev.path : "");
-			if (!prevPath || nextSet.has(prevPath) || prevPath.includes("..") || prevPath.startsWith("/")) continue;
-			try { fs.rmSync(path.join(destDir, ...prevPath.split("/")), { force: true }); } catch {}
+			if (typeof prev !== "string" || !prev || nextSet.has(prev) || prev.includes("..") || prev.startsWith("/")) continue;
+			try { fs.rmSync(path.join(destDir, ...prev.split("/")), { force: true }); } catch {}
 		}
 	}
 	writeAtomicWin(existingReceiptPath, Buffer.from(receiptJson, "utf8"));
@@ -1774,39 +1772,6 @@ reclaim_stale_install_lock() {
 	return 0
 }
 
-parent_pid_of() {
-	if [ -r "/proc/$1/status" ]; then
-		awk '/^PPid:/ { print $2; exit }' "/proc/$1/status" 2>/dev/null
-	else
-		ps -o ppid= -p "$1" 2>/dev/null | tr -d ' \t\r\n'
-	fi
-}
-
-# True when $install_root/.install-lock is held by a live ancestor of this shell
-# on this host and pid namespace. Older installers (such as 0.9.8) hold the lock
-# across `pancode upgrade --post-install`, which invokes this script with
-# --panterm-only; inheriting the lock only from a verified ancestor keeps
-# genuinely concurrent installs locked out.
-install_lock_held_by_ancestor() {
-	lock="$install_root/.install-lock"
-	owner_pid="$(cat "$lock/pid" 2>/dev/null || true)"
-	owner_host="$(cat "$lock/host" 2>/dev/null || true)"
-	[ -n "$owner_host" ] && [ "$owner_host" = "$(install_lock_host)" ] || return 1
-	case "$owner_pid" in '' | *[!0-9]*) return 1 ;; esac
-	[ "$owner_pid" -ge 1 ] 2>/dev/null || return 1
-	cur="$$"
-	hops=0
-	while [ "$hops" -lt 32 ]; do
-		ppid="$(parent_pid_of "$cur" || true)"
-		case "$ppid" in '' | *[!0-9]*) return 1 ;; esac
-		[ "$ppid" = "$owner_pid" ] && return 0
-		if [ "$ppid" -le 1 ] || [ "$ppid" = "$cur" ]; then return 1; fi
-		cur="$ppid"
-		hops=$((hops + 1))
-	done
-	return 1
-}
-
 acquire_install_lock() {
 	check_writable_dir "install dir" "$install_root" "--install-dir"
 	# The topmost directory this run creates; a run that ends with no installation removes it again.
@@ -1822,8 +1787,6 @@ acquire_install_lock() {
 		(uname -n 2>/dev/null || hostname 2>/dev/null || true) >"$install_root/.install-lock/hostname"
 		printf '%s\n' "$$" >"$install_root/.install-lock/pid"
 		touch "$install_root/.install-lock"
-	elif [ "${panterm_only:-0}" = 1 ] && install_lock_held_by_ancestor; then
-		lock_owned=0
 	else
 		# Only a lock directory that is there is another run's; any other mkdir failure is ours to report.
 		[ -d "$install_root/.install-lock" ] || fail "cannot create $install_root/.install-lock: $(mkdir "$install_root/.install-lock" 2>&1 | sed 's/^mkdir: //')"
@@ -1852,6 +1815,8 @@ acquire_install_lock() {
 
 do_rollback() {
 	[ -f "$install_root/install.json" ] || fail "no installer manifest at $install_root/install.json; nothing to roll back"
+	grep -Eq '"schema": *3[,}]?$' "$install_root/install.json" ||
+		fail "$install_root holds an installation this installer cannot read. Remove that directory (your settings and sessions live elsewhere and stay), or choose another --install-dir, then rerun."
 	node_path="$(manifest_field node)"
 	current="$(manifest_field current)"
 	helper="$current/lib/node_modules/pancode/scripts/native-install.cjs"
@@ -1911,7 +1876,6 @@ main() {
 	auto_update="${PANCODE_AUTO_UPDATE:-preserve}"
 	lock_owned=0
 	rollback=0
-	panterm_only=0
 	leave_prerelease=0
 	post_install=1
 	install_gui="${PANCODE_INSTALL_GUI:-ask}"
@@ -1946,7 +1910,6 @@ main() {
 			--no-auto-update) auto_update=0 ;;
 			--auto-update) auto_update=1 ;;
 			--rollback) rollback=1 ;;
-			--panterm-only) panterm_only=1 ;;
 			--leave-prerelease) leave_prerelease=1 ;;
 			--no-post-install) post_install=0 ;;
 			--gui) install_gui=1 ;;
@@ -2012,33 +1975,6 @@ main() {
 	detect_platform
 	select_target
 	plan_panterm
-	if [ "$panterm_only" = 1 ]; then
-		if [ "$panterm_mode" = none ]; then
-			return 0
-		fi
-		[ -f "$install_root/install.json" ] || fail "no installer manifest at $install_root/install.json"
-		node_bin="$(manifest_field node)"
-		[ -x "$node_bin" ] || fail "the active install at $install_root is incomplete"
-		case "$release_base" in
-			file://*) ;;
-			*) pick_downloader ;;
-		esac
-		acquire_install_lock
-		work="$(mktemp -d "$install_root/.work.XXXXXX")" || fail "could not create a work directory under $install_root"
-		case "$version" in
-			latest | beta) resolved="$(resolve_channel "$version")" ;;
-			*) resolved="$version" ;;
-		esac
-		download "$release_base/v$resolved/SHA256SUMS" "$work/SHA256SUMS" || {
-			why="$(download_failure)"
-			fail "could not read $release_base/v$resolved/SHA256SUMS${why:+ ($why)}"
-		}
-		fetch_panterm
-		install_panterm
-		add_panterm_folder_report
-		release_install_lock
-		return 0
-	fi
 	bundle_file=""
 	if [ -n "$bundle_arg" ]; then
 		bundle_file="$(absolute_path "$(expand_tilde "$bundle_arg")")"

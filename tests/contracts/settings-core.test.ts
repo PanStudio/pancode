@@ -25,17 +25,12 @@ import { installDiagnosticSink } from "../../src/core/diagnostics.js";
 import { mainRoute, routeOf, setRoute } from "../../src/core/route-layers.js";
 import { applyOverrides, getAtPath } from "../../src/core/session-routing.js";
 import { applyControlValue, orderAreaEntries, SETTING_CONTROLS } from "../../src/core/settings-controls.js";
-import { SettingsValidationError } from "../../src/core/settings-issues.js";
 import {
 	readLayeredSettings,
 	setThreadSettingsSource,
 	updateProjectLocalSettings,
 } from "../../src/core/settings-layers.js";
-import {
-	listUnknownSettingsKeys,
-	removeUnknownProjectSettingsKeys,
-	removeUnknownSettingsKeys,
-} from "../../src/core/settings-repair.js";
+import { removeUnknownProjectSettingsKeys } from "../../src/core/settings-repair.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
@@ -514,14 +509,6 @@ describe("settings controls", () => {
 		assert.ok(
 			deadHost.issues.some((issue) => issue.path === "fleet.default"),
 			"fleet.default must be rejected as an unknown key",
-		);
-	});
-
-	it("a retired routing key's validation error ends with the route plan after the doctor repair", () => {
-		const { issues } = validateSettings({ version: 2, systemOne: { use: "memory" } });
-		assert.match(
-			new SettingsValidationError(issues).message,
-			/doctor --fix --yes[^\n]*\nThen run `pancode routes plan --apply`[^\n]*$/u,
 		);
 	});
 
@@ -1379,33 +1366,6 @@ describe("project settings save", () => {
 			// Restoring settings A still reads as trusted, confirming the repair recorded no new trust hash.
 			writeFileSync(teamFile, "chat:\n  maxOutputTokens: 1024\nfleet:\n  bogusKey: local\n");
 			strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
-		} finally {
-			home.restore();
-		}
-	});
-
-	it("explicit doctor fleet renames win over competing typo suggestions regardless of key order", async () => {
-		const home = await isolatePancodeEnv("pancode-doctor-explicit-wins-typo-");
-		try {
-			const userFile = settingsPath();
-			writeFileSync(
-				userFile,
-				["fleet:", "  hsts: []", "  nodes:", "    - id: node-a", "      host: node-a.lan", ""].join("\n"),
-			);
-			const listed = listUnknownSettingsKeys(userFile);
-			const byPath = new Map(listed.keys.map((entry) => [entry.path, entry]));
-			strictEqual(byPath.get("fleet.nodes")?.suggestedKey, "fleet.hosts");
-			strictEqual(byPath.get("fleet.hsts")?.suggestedKey, undefined);
-
-			const repaired = removeUnknownSettingsKeys(undefined, { renameSuggested: true });
-			strictEqual(repaired.renamed?.length, 1);
-			strictEqual(repaired.renamed?.[0]?.from, "fleet.nodes");
-			strictEqual(repaired.renamed?.[0]?.to, "fleet.hosts");
-			strictEqual(repaired.removed.length, 1);
-			strictEqual(repaired.removed[0]?.path, "fleet.hsts");
-			const after = readFileSync(userFile, "utf8");
-			ok(after.includes("hosts:\n    - id: node-a\n      host: node-a.lan\n"), after);
-			ok(!after.includes("hsts"), after);
 		} finally {
 			home.restore();
 		}

@@ -207,13 +207,8 @@ export async function runAcpCommand(
 				launchCwd,
 				...(flags.cwd !== undefined ? { pinned: true } : {}),
 				diagnostic: (line) => process.stderr.write(`[pancode:acp] ${line}\n`),
-				boot: async (_cwd, ready) => {
-					// The first boot after an upgrade drops the settings keys the new version removed before the strict
-					// read, as the interactive boot does. Stdout is the protocol, so the note goes to the diagnostic log.
-					const { repairSettingsAfterUpgradeUnattended } = await import("../domains/install/index.js");
-					const repaired = repairSettingsAfterUpgradeUnattended();
-					if (repaired !== null) process.stderr.write(`[pancode:acp] ${repaired}\n`);
-					return await runPancodeCommand({
+				boot: (_cwd, ready) =>
+					runPancodeCommand({
 						...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
 						...(options.noContextFiles ? { noContextFiles: true } : {}),
 						...(options.noSkills ? { noSkills: true } : {}),
@@ -230,8 +225,7 @@ export async function runAcpCommand(
 							...(flags.permissionTimeoutMs === undefined ? {} : { permissionTimeoutMs: flags.permissionTimeoutMs }),
 							...(flags.autonomyCeiling === undefined ? {} : { autonomyCeiling: flags.autonomyCeiling }),
 						},
-					});
-				},
+					}),
 			});
 			process.stdin.resume();
 			return await serving;

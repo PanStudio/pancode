@@ -934,6 +934,7 @@ describe("gateway-model", () => {
 			status: "completed",
 			origin: "live",
 			title: "bash",
+			toolName: overrides.title ?? "bash",
 			toolKind: "execute",
 			toolCallId: "c1",
 			...overrides,

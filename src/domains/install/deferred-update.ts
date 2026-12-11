@@ -473,8 +473,9 @@ for (;;) {
 	if (Date.now() > deadline) finish({ ok: false, deferred: true, exitCode: null, detail: now });
 	sleep(p.pollMs);
 }
-// The result path is fixed per install root; anything on it now predates this
-// lease, and a launch from an older launcher would read it as this run's end.
+// The result path is fixed per install root; clear any unmerged prior result so
+// PID reuse or a backward clock step cannot satisfy resultSince() early and an
+// interrupted run leaves no stale outcome behind.
 try { fs.unlinkSync(p.result); say("removed a previous unmerged result"); } catch {}
 say("no PanCode process of this install remains; running " + p.manager);
 const run = cp.spawnSync(p.command, p.args, { stdio: ["ignore", "inherit", "inherit"], env, timeout: p.runMs, killSignal: "SIGKILL" });

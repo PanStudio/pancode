@@ -17,10 +17,10 @@
  *   retries fold to a quiet provenance count in `STANDING`.
  */
 
-import { readPancodeVersionLabel } from "../../core/build-info.js";
 import { formatCount, formatElapsed } from "../../core/format-time.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { jobPollFailure } from "../../core/job-types.js";
+import { readPancodeVersion } from "../../core/package-root.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import { COST_NOT_MEASURED, renderUsdLimit } from "../../core/telemetry/render.js";
@@ -56,7 +56,7 @@ import { classifySettledFailures } from "./fleet-band.js";
 import { formatNotificationPanel } from "./notifications.js";
 import { contextOccupancyFrom, footerRateSpeed, isMainBusy } from "./status-line.js";
 
-const PACKAGE_VERSION = readPancodeVersionLabel().split(" ")[0] ?? "0.9.8";
+const PACKAGE_VERSION = readPancodeVersion();
 const TAG_COL_WIDTH = 10;
 const TAG_COL_NARROW = 7;
 

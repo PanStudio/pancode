@@ -20,7 +20,7 @@ An extension root contains one manifest, found in the order `pancode-extension.y
 | `description` | yes | Non-empty string. |
 | `compatibility.pancode` | no | SemVer range of at most 256 characters, such as `>=0.9.0`, `^0.9.0`, or `0.9.x`. Tags and malformed ranges are rejected. |
 | `plugin` | no | The one plugin this extension serves, as a plugin id. See [Pairing with a plugin](#pairing-with-a-plugin). |
-| `runtime` | no | The extension's code and everything it may do. It declares `runtime.api: 2`; a package that declares `runtime.api: 1` fails discovery with `runtime.api 1 is no longer supported; declare runtime.api: 2`. |
+| `runtime` | no | The extension's code and everything it may do. It declares `runtime.api: 2`. |
 | `capabilities.tools` | no | 1 to 32 command tool declarations. See [Command tools](#command-tools). |
 | `ignorable` | no | Up to 32 field paths a host that does not know them may skip. See [Ignorable fields](#ignorable-fields). |
 

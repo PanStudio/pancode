@@ -828,66 +828,26 @@ const TURN_KINDS: readonly PancodeTurnRecord["kind"][] = [
 	"checkpoint",
 ];
 
-function isTurnKind(value: unknown): value is PancodeTurnRecord["kind"] {
-	return typeof value === "string" && (TURN_KINDS as readonly string[]).includes(value);
-}
-
-function nullableString(value: unknown): value is string | null {
-	return value === null || typeof value === "string";
-}
-
-function isSessionTreeNode(value: unknown): value is SessionTreeNode {
-	if (!value || typeof value !== "object") return false;
-	const node = value as Record<string, unknown>;
-	return (
-		typeof node.id === "string" && nullableString(node.parentId) && typeof node.at === "string" && isTurnKind(node.kind)
-	);
-}
-
-/**
- * Read-only fallback for legacy v0.9.8 sessions that hold a header, zero message rows, and a non-empty `tree.json`
- * (TURN-2). New sessions never write `tree.json`, and sessions with message rows never read it.
- */
-function readLegacyTreeFile(path: string): SessionTreeNode[] {
-	try {
-		const raw = readFileSync(path, "utf8");
-		if (raw.trim().length === 0) return [];
-		const parsed = JSON.parse(raw) as unknown;
-		if (!Array.isArray(parsed)) return [];
-		return parsed.filter(isSessionTreeNode);
-	} catch {
-		return [];
-	}
-}
-
-function treeNodeFromFileEntry(entry: unknown): SessionTreeNode | null {
-	if (!entry || typeof entry !== "object" || isSessionJsonlHeader(entry)) return null;
-	const value = entry as Record<string, unknown>;
-	if (
-		value.kind === "message" &&
-		typeof value.turnId === "string" &&
-		nullableString(value.parentTurnId) &&
-		typeof value.timestamp === "string" &&
-		isTurnKind(value.role) &&
-		Object.hasOwn(value, "payload")
-	) {
-		return { id: value.turnId, parentId: value.parentTurnId, at: value.timestamp, kind: value.role };
-	}
-	return null;
-}
-
 function treeFromFileEntries(fileEntries: ReadonlyArray<unknown>): SessionTreeNode[] {
 	const nodes: SessionTreeNode[] = [];
 	for (const entry of fileEntries) {
-		const node = treeNodeFromFileEntry(entry);
-		if (node) nodes.push(node);
+		if (!entry || typeof entry !== "object" || isSessionJsonlHeader(entry)) continue;
+		const value = entry as Record<string, unknown>;
+		if (
+			value.kind !== "message" ||
+			typeof value.turnId !== "string" ||
+			(value.parentTurnId !== null && typeof value.parentTurnId !== "string") ||
+			typeof value.timestamp !== "string" ||
+			!Object.hasOwn(value, "payload")
+		) {
+			continue;
+		}
+		const kind = TURN_KINDS.find((candidate) => candidate === value.role);
+		if (kind !== undefined) {
+			nodes.push({ id: value.turnId, parentId: value.parentTurnId, at: value.timestamp, kind });
+		}
 	}
 	return nodes;
-}
-
-function sessionTreeForDir(dir: string, fileEntries: ReadonlyArray<unknown>): SessionTreeNode[] {
-	const recovered = treeFromFileEntries(fileEntries);
-	return recovered.length > 0 ? recovered : readLegacyTreeFile(join(dir, "tree.json"));
 }
 
 export function sessionCurrentPath(id: string): string {
@@ -1403,7 +1363,7 @@ export function openSession(id: string): PancodeSessionReader {
 	const fileEntries = readSessionFileEntries(currentPath);
 	const turns = fileEntries.filter((entry) => !isSessionJsonlHeader(entry));
 	const header = fileEntries.find(isSessionJsonlHeader) ?? null;
-	const tree = sessionTreeForDir(dir, fileEntries);
+	const tree = treeFromFileEntries(fileEntries);
 	return {
 		meta(): PancodeSessionMeta {
 			return meta;
@@ -1438,7 +1398,7 @@ export function resumeSession(
 	const metaPath = join(dir, "meta.json");
 	const meta = readMetaFile(metaPath);
 	const existingFileEntries = options.fileEntries ?? readSessionFileEntries(join(dir, "current.jsonl"));
-	const existingTree = sessionTreeForDir(dir, existingFileEntries);
+	const existingTree = treeFromFileEntries(existingFileEntries);
 	// A ledger without a current header refuses here, before the session is
 	// published as reopened, so a refused resume keeps its prior ended state.
 	const writer = createWriter(meta, existingFileEntries);

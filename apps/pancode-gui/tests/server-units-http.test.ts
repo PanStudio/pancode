@@ -541,15 +541,15 @@ describe("gateway-acp", () => {
 		});
 	}
 
-	test("gateway-like titles and arguments alone do not identify an unrelated tool", () => {
-		for (const title of ["mcp_fixture__chain", "gateway-chain", "gateway chainish(grep)", "gatewayOther"]) {
+	test("gateway-like tool names and arguments alone do not identify an unrelated tool", () => {
+		for (const toolName of ["mcp_fixture__chain", "gateway-chain", "gateway chainish(grep)", "gatewayOther"]) {
 			const reading = readGateway({
-				title,
+				toolName,
 				rawInput: { op: "chain", steps: [{ id: "a", capability: "grep", args: {} }] },
 			});
-			assert.equal(reading.steps, null, title);
+			assert.equal(reading.steps, null, toolName);
 		}
-		assert.equal(readGateway({ title: "gateway chain(grep)", rawInput: { op: "other", steps: [] } }).steps, null);
+		assert.equal(readGateway({ toolName: "gateway", rawInput: { op: "other", steps: [] } }).steps, null);
 	});
 });
 

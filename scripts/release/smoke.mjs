@@ -205,7 +205,6 @@ const macApp = join(home, "Applications", "PanCode.app");
 const macAgent = (unit) => join(home, "Library", "LaunchAgents", `${unit}.plist`);
 const winStartMenuDir = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs");
 const winShortcut = join(winStartMenuDir, "PanCode.lnk");
-const winLegacyShortcut = join(winStartMenuDir, "PanCode (Windows).lnk");
 const winLocalGui = join(env.LOCALAPPDATA, "pancode", "gui");
 const linuxDesktopFiles = ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.desktop.owner.json"].map((name) =>
 	join(home, ".local", "share", "applications", name),
@@ -486,8 +485,6 @@ function verifyGuiArtifacts(unit) {
 		if (printed.status !== 0) throw new Error(`LaunchAgent ${unit} is not loaded:\n${printed.stderr}`);
 	} else if (windows) {
 		if (!existsSync(winShortcut)) throw new Error(`missing Start Menu shortcut ${winShortcut}`);
-		if (existsSync(winLegacyShortcut))
-			throw new Error(`legacy Start Menu shortcut ${winLegacyShortcut} must not remain after install`);
 		if (!existsSync(join(bgDir, "windows.json"))) throw new Error("missing windows.json ownership manifest");
 		if (!windowsTaskRegistered(unit)) throw new Error(`scheduled task \\PanCode\\${unit} is not registered`);
 	} else if (linux) {
@@ -504,7 +501,7 @@ function verifyGuiArtifacts(unit) {
 function verifyZeroGuiResidue(unit) {
 	const paths = [
 		bgDir,
-		...(macos ? [macApp, macAgent(unit)] : windows ? [winShortcut, winLegacyShortcut, winLocalGui] : linuxDesktopFiles),
+		...(macos ? [macApp, macAgent(unit)] : windows ? [winShortcut, winLocalGui] : linuxDesktopFiles),
 	];
 	for (const file of paths) if (existsSync(file)) throw new Error(`uninstall left ${file}`);
 	if (macos && launchctlPrint(unit).status === 0) throw new Error(`LaunchAgent ${unit} remained loaded after uninstall`);
@@ -523,107 +520,9 @@ const installGuiBackground = () => {
 	verifyGuiArtifacts(activeGuiUnit);
 };
 
-function previousStableVersion(current) {
-	const changelog = readFileSync(new URL("../../CHANGELOG.md", import.meta.url), "utf8");
-	for (const line of changelog.split(/\r?\n/u)) {
-		const match = /^## (\d+\.\d+\.\d+) - \d{4}-\d{2}-\d{2}$/u.exec(line.trim());
-		if (match?.[1] && match[1] !== current) return match[1];
-	}
-	return null;
-}
-
-async function fetchPreviousStableInstaller(prevVersion, dir) {
-	const name = windows ? "install.ps1" : "install.sh";
-	const base = `https://github.com/PanStudio/pancode/releases/download/v${prevVersion}`;
-	const sumsRes = await fetch(`${base}/SHA256SUMS`);
-	if (!sumsRes.ok) throw new Error(`${base}/SHA256SUMS: HTTP ${sumsRes.status}`);
-	const sumsText = await sumsRes.text();
-	const expectedLine = sumsText
-		.split(/\r?\n/u)
-		.find((line) => new RegExp(`^[0-9a-f]{64}\\s+\\*?${name.replace(".", "\\.")}$`, "iu").test(line.trim()));
-	const expectedSha = expectedLine?.trim().split(/\s+/u)[0]?.toLowerCase();
-	if (!expectedSha) throw new Error(`v${prevVersion} SHA256SUMS lists no ${name}`);
-	const scriptRes = await fetch(`${base}/${name}`);
-	if (!scriptRes.ok) throw new Error(`${base}/${name}: HTTP ${scriptRes.status}`);
-	const bytes = Buffer.from(await scriptRes.arrayBuffer());
-	const actualSha = createHash("sha256").update(bytes).digest("hex");
-	if (actualSha !== expectedSha) throw new Error(`v${prevVersion} ${name} SHA-256 ${actualSha} != ${expectedSha}`);
-	const dest = join(dir, `prev-${prevVersion}-${name}`);
-	writeFileSync(dest, bytes, { mode: 0o755 });
-	return dest;
-}
-
-// pancode.dev serves the previous release's installer until the next release ships. Verify that installer
-// can install this release from channel/latest and provision PanTerm via post-install while holding .install-lock.
-const prevStable = resolveEmbeddedTerminalSpec().spec !== null ? previousStableVersion(version) : null;
-
 let activeGuiUnit = null;
 let failed = false;
 try {
-	if (prevStable) {
-		const prevInstallerPath = await fetchPreviousStableInstaller(prevStable, scratch);
-		step(`previous stable installer (v${prevStable}) installs ${version} with embedded terminal`, () => {
-			const prevHome = join(scratch, "prev-home");
-			const prevBin = join(prevHome, "bin");
-			const prevRoot = join(prevHome, "install");
-			mkdirSync(prevHome, { recursive: true });
-			const prevEnv = {
-				...env,
-				HOME: prevHome,
-				USERPROFILE: prevHome,
-				APPDATA: join(prevHome, "AppData", "Roaming"),
-				LOCALAPPDATA: join(prevHome, "AppData", "Local"),
-				PANCODE_HOME: join(prevHome, "pancode"),
-				PATH: windows ? [prevBin, process.env.PATH].join(";") : (process.env.PATH ?? ""),
-			};
-			const prevChannel = "latest";
-			const output = windows
-				? runWithOutput(
-						"powershell.exe",
-						[
-							"-NoProfile",
-							"-ExecutionPolicy",
-							"Bypass",
-							"-File",
-							prevInstallerPath,
-							"-Channel",
-							prevChannel,
-							"-InstallDir",
-							prevRoot,
-							"-BinDir",
-							prevBin,
-							"-Yes",
-							"-NoGui",
-							"-NoModifyPath",
-						],
-						prevEnv,
-					)
-				: runWithOutput(
-						"sh",
-						[
-							prevInstallerPath,
-							"--channel",
-							prevChannel,
-							"--install-dir",
-							prevRoot,
-							"--bin-dir",
-							prevBin,
-							"--yes",
-							"--no-gui",
-							"--no-modify-path",
-						],
-						prevEnv,
-					);
-			const combined = `${output.stdout}\n${output.stderr}`;
-			if (/could not be updated/iu.test(combined))
-				throw new Error(`v${prevStable} installer reported desktop component update failure:\n${combined}`);
-			if (existsSync(join(prevRoot, ".install-lock")))
-				throw new Error(`v${prevStable} installer left .install-lock behind at ${join(prevRoot, ".install-lock")}`);
-			const prevPancode = join(prevBin, windows ? "pancode.exe" : "pancode");
-			expectVersion(version, run(prevPancode, ["--version"], prevEnv).split("\n")[0].trim());
-			verifyEmbeddedTerminalInstalled(prevEnv);
-		});
-	}
 	step(`install ${version} (${target})`, () => {
 		const output = installBundle(true);
 		assertBrandClean(output, "install");

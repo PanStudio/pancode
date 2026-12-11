@@ -124,24 +124,6 @@ function resultText(result: SpawnedWorkerResult | null, providerError?: string |
 		.toLowerCase();
 }
 
-// A released 0.6.2 worker refuses a spec version it does not read with advice
-// to re-dispatch, which earns the same refusal from the same host.
-const RELEASED_SPEC_VERSION_REFUSAL =
-	/WorkerSpec version (\S+) is unsupported \(expected version (\S+)\)\. Re-dispatch the request[^\n]*/g;
-
-/**
- * A worker's version-skew refusal as the operator should read it. The wording
- * of a released 0.6.2 host is replaced by the build skew it actually reports;
- * any other text is returned unchanged.
- */
-export function honestWorkerSpecSkewText(text: string): string {
-	return text.replace(
-		RELEASED_SPEC_VERSION_REFUSAL,
-		(_match, sent: string, reads: string) =>
-			`WorkerSpec version ${sent} is not one this worker reads (it reads ${reads}). The dispatching session and this host run different PanCode builds; upgrade the older one, or dispatch to another host.`,
-	);
-}
-
 // The worker words this remedy for its own machine: the client command it names does not reach the host.
 const COMPONENT_REMEDY =
 	/Run: pancode programs install (copilot-sdk|claude-sdk)\. This installs a separate component at ([^;]+);/g;

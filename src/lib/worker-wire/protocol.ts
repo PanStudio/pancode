@@ -221,8 +221,8 @@ export interface WorkerAttestation {
 	 * before it announces names only and is admitted on the name check alone.
 	 */
 	toolSchemaSignature?: string;
-	/** The `permission_hold` frame version this worker honors. Absent on a peer from before it, which is never sent one. */
-	permissionHold?: typeof WORKER_PERMISSION_HOLD_VERSION;
+	/** The `permission_hold` frame version this worker honors. */
+	permissionHold: typeof WORKER_PERMISSION_HOLD_VERSION;
 	resources: WorkerResourceFacts;
 }
 
@@ -802,8 +802,12 @@ function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
 	if (schemaSignature !== undefined && (typeof schemaSignature !== "string" || !HEX_64.test(schemaSignature))) {
 		return { ok: false, reason: "announce toolSchemaSignature must be a sha256 hex digest" };
 	}
-	// Another version reads as none: this parent then never sends the worker a hold it may not honor.
-	const permissionHold = record.permissionHold === WORKER_PERMISSION_HOLD_VERSION;
+	if (record.permissionHold !== WORKER_PERMISSION_HOLD_VERSION) {
+		return {
+			ok: false,
+			reason: `announce permissionHold version ${String(record.permissionHold)} is unsupported (expected ${WORKER_PERMISSION_HOLD_VERSION})`,
+		};
+	}
 	return {
 		ok: true,
 		value: {
@@ -821,7 +825,7 @@ function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
 			wireModelId: record.wireModelId as string,
 			toolSignature: record.toolSignature as string,
 			...(schemaSignature !== undefined ? { toolSchemaSignature: schemaSignature } : {}),
-			...(permissionHold ? { permissionHold: WORKER_PERMISSION_HOLD_VERSION } : {}),
+			permissionHold: WORKER_PERMISSION_HOLD_VERSION,
 			resources,
 		},
 	};

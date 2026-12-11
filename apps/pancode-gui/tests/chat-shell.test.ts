@@ -248,9 +248,18 @@ test("turnActivity sums host-timed tool calls and names the slowest; compactions
 	};
 	const gated = turnActivity(
 		turnOf([
-			item({ id: "w", kind: "tool", toolCallId: "w", title: "write", status: "failed", ...declined }),
-			item({ id: "r", kind: "tool", toolCallId: "r", title: "read", status: "failed", sequence: 1, ...declined }),
-			item({ id: "e", kind: "tool", toolCallId: "e", title: "edit", status: "completed", sequence: 2 }),
+			item({ id: "w", kind: "tool", toolCallId: "w", toolName: "write", title: "write", status: "failed", ...declined }),
+			item({
+				id: "r",
+				kind: "tool",
+				toolCallId: "r",
+				toolName: "read",
+				title: "read",
+				status: "failed",
+				sequence: 1,
+				...declined,
+			}),
+			item({ id: "e", kind: "tool", toolCallId: "e", toolName: "edit", title: "edit", status: "completed", sequence: 2 }),
 		]),
 		0,
 	);

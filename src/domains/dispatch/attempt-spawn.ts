@@ -364,8 +364,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 					...(cause !== undefined ? { cause } : {}),
 				})
 		: undefined;
-	// Only a worker that announced this frame version is sent one: an older one drops the line, and its backstop
-	// would then deny a hold this process believes it extended.
+	// Only send a hold once the worker's announce has attested the frame version.
 	const holdPermission = sendToWorker
 		? (requestId: string, holdMs: number): boolean => {
 				if (worker.attestation?.()?.permissionHold !== WORKER_PERMISSION_HOLD_VERSION) return false;

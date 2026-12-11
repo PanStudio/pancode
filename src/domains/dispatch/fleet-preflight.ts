@@ -27,11 +27,7 @@ import { shellQuote } from "../../core/shell-quote.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { endpointIdentityHash } from "../../lib/worker-wire/protocol.js";
-import {
-	WORKER_SPEC_HOOKLESS_VERSION,
-	WORKER_SPEC_VERSION,
-	WORKER_SPEC_VERSIONS,
-} from "../../lib/worker-wire/spec-contract.js";
+import { WORKER_SPEC_VERSIONS } from "../../lib/worker-wire/spec-contract.js";
 import type { FleetProjectVerification } from "./fleet-project-verification.js";
 import type { FactState, HostConnectionFact, HostResourceFact } from "./route-facts.js";
 import type { SshHostEndpoint } from "./transport.js";
@@ -579,21 +575,17 @@ export async function runFleetHostPreflight(
 			dirty: buildMatch?.[2] !== undefined,
 		};
 	}
-	// A host reporting worker specs must read every version this build writes; an older build that
-	// omits the report counts as hook-free only and hooked dispatches fail over to another host.
+	// Every host must report the worker spec versions it reads and support every version this build writes.
 	const specValue = lineValue(lines, "workerSpecs=") ?? "";
 	let specMismatch: string | null = null;
 	if (specValue !== "unverified-entry") {
 		const specText = specValue.trim();
 		const remoteSpecs = /^\d+(?: \d+)*$/.test(specText) ? specText.split(" ").map(Number) : null;
 		record.remoteWorkerSpecs = remoteSpecs;
-		if (remoteSpecs !== null) {
-			if (!WORKER_SPEC_VERSIONS.every((version) => remoteSpecs.includes(version)))
-				specMismatch = `worker spec mismatch (this build writes versions ${WORKER_SPEC_VERSIONS.join(" and ")}, the host's worker reads ${remoteSpecs.join(" and ")})`;
-		} else {
-			notes.push(
-				`the host's worker does not report the spec versions it reads (a build older than this one), so it counts as reading version ${WORKER_SPEC_HOOKLESS_VERSION} only; dispatches carrying extension hooks (version ${WORKER_SPEC_VERSION}) will not run on this host and go to another host`,
-			);
+		if (remoteSpecs === null) {
+			specMismatch = `worker spec mismatch (this build writes versions ${WORKER_SPEC_VERSIONS.join(" and ")}, the host did not report workerSpecs)`;
+		} else if (!WORKER_SPEC_VERSIONS.every((version) => remoteSpecs.includes(version))) {
+			specMismatch = `worker spec mismatch (this build writes versions ${WORKER_SPEC_VERSIONS.join(" and ")}, the host's worker reads ${remoteSpecs.join(" and ")})`;
 		}
 	}
 	if (notes.length > 0) record.note = notes.join("; ");

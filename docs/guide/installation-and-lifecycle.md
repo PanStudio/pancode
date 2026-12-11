@@ -643,7 +643,7 @@ Runs a series of health sweeps across the environment:
 *   Asserts owner-only permissions on credentials (`0o600`) and warns when `settings.yaml` is wider than owner-only.
 *   Reports the installed PanCode, Node, platform, and engine package readiness.
 *   Checks config, data, state, cache, and state metadata freshness. It also warns when an OpenAI-compatible or Anthropic-compatible connection appears to be a native LM Studio or Ollama server that should be converted.
-*   *Recovery:* Run `pancode doctor --fix` to create missing directories and templates, repair credential and settings permissions, refresh install metadata, and record fleet preflight results. Settings are always validated against the current schema, which reports any key outside it as unknown. `--fix` rewrites YAML 1.1 `on`/`off` booleans in place, shows unknown keys and, after confirmation, removes them or renames a suggested typo; it renames `fleet.nodes` to `fleet.hosts` in place, keeping values, and leaves both alone when `fleet.hosts` already exists. The rows, levels and exit codes are in [Doctor](doctor.md).
+*   *Recovery:* Run `pancode doctor --fix` to create missing directories and templates, repair credential and settings permissions, refresh install metadata, and record fleet preflight results. Settings are always validated against the current schema, which reports any key outside it as unknown. `--fix` rewrites YAML 1.1 `on`/`off` booleans in place, shows unknown keys and, after confirmation, removes them or renames a suggested typo. The rows, levels and exit codes are in [Doctor](doctor.md).
 
 ### B. Upgrades (`pancode upgrade`)
 Replaces the package, refreshes state metadata and runs the installation checks.
@@ -835,47 +835,20 @@ different installation is refused: `reset` and `uninstall` stop with
 `Background service belongs to another installation; PanCode state was left unchanged.`
 and exit 1, and `gui` will not take it over.
 
+On Linux, when no background service is installed in the default location,
+`pancode upgrade` and `pancode upgrade --rollback` refresh an existing standalone
+`dev.pancode.PanCode.desktop` entry owned by this installation in the default XDG
+applications directory (`$XDG_DATA_HOME/applications` or
+`~/.local/share/applications`) so it follows the active version, and
+`pancode gui launcher install` refreshes a standalone entry owned by the same
+native installation in place. Only the default background service directory is
+tracked automatically; a background app started from a custom directory
+(`--directory <dir>`) keeps its version across upgrades and rollbacks until you
+restart it with `pancode gui background restart --if-idle --directory <dir>`.
+
 An incomplete post-install step makes the bootstrap installer exit nonzero and
 print `pancode upgrade --post-install` as the retry command. The package remains
 installed and the previous version stays available through `--rollback`.
-
-#### Upgrading from 0.9.8
-
-Upgrading an installer-managed 0.9.8 installation with `pancode upgrade` handles
-three transitions automatically ([upgrade.ts](../../src/cli/upgrade.ts),
-[install.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/launcher/install.ts)):
-
-- **PanCode window provisioning.** During `--post-install` on an online
-  installer upgrade on a supported target (`linux-x64` glibc 2.28+, `win-x64`,
-  WSL x64, `darwin-arm64` or `darwin-x64`; skipped on offline `--bundle`
-  installs), if the PanCode window is not yet installed, PanCode invokes the new
-  release's installer with `--panterm-only` (`-PantermOnly` on Windows) to
-  install it, and adds the window folder report prompt hook when a qualifying
-  shell startup file already contains `# added by pancode install.sh`.
-- **Desktop launcher follows upgrade and rollback.** On Linux,
-  `pancode gui launcher install` refreshes a standalone
-  `dev.pancode.PanCode.desktop` entry belonging to the same native installer
-  root in the default XDG applications directory (`$XDG_DATA_HOME/applications`
-  or `~/.local/share/applications`), and both `pancode upgrade` and
-  `pancode upgrade --rollback` update that launcher to point at the active or
-  rolled-back version (removing the newer entry first on rollback so an older
-  version such as 0.9.8 recreates its own entry cleanly). A background service
-  installed outside the default directory (`--directory`) is not moved
-  automatically and keeps its version until restarted with `--directory <dir>`.
-- **Retired routing keys and `pancode routes plan --apply`.** Settings from
-  0.9.8 that still hold retired routing keys (`presets`, `chat.connection`,
-  `chat.model`, `chat.thinkingLevel`, `fleet.default`, `fleet.defaultHost`,
-  `fleet.adaptiveRouting`, `systemOne.use`, `context.semantic.*`,
-  `context.memory.*`, `context.compaction.model`, `safety.judge.*`,
-  `safety.review.connection`, `chat.steering.triage.*`) are backed up to
-  `settings.yaml.<previous-version>.bak` and removed on post-install or first
-  launch. `pancode upgrade` and `pancode doctor` name those retired keys and
-  point to `pancode routes plan --apply` (after `pancode doctor --fix` when
-  still pending) to route your configured connections into `routes`;
-  `pancode doctor` also directs unrouted `main` and `route *` findings to
-  `pancode routes plan --apply` ([doctor.ts](../../src/cli/doctor.ts),
-  [doctor.ts](../../src/domains/install/doctor.ts),
-  [settings-issues.ts](../../src/core/settings-issues.ts)).
 
 #### Tracking and moving between install methods
 
@@ -960,15 +933,12 @@ terms as a terminal session; the same variables turn it off.
 
 #### The first boot after an upgrade
 
-The first interactive launch after the version changes repairs what the new
-version needs before it reads settings. Keys in the user `settings.yaml` that the
-new version no longer reads are removed; the exact file as it was is kept as
-`settings.yaml.<version>.bak`, named for the version upgraded from (`.1`, `.2` are
-added when an earlier upgrade left a different file under that name), and the
-upgrade banner adds a line naming each removed key and the backup. On any other launch
-an unknown key stops startup as usual, because there it is more likely a typo. When
-the chat route needs an SDK component the new version installs separately, that
-launch installs it instead of stopping.
+When the chat route needs an SDK component the new version installs separately,
+the first interactive launch after the version changes tries to install it once
+instead of stopping. That automatic restore does not run for `--bundle` installs
+or when `PANCODE_AUTO_UPDATE=0` disables background updates, and skips components
+managed externally through `PANCODE_OPERATOR_COMPONENTS_DIR` or
+`PANCODE_CLAUDE_SDK_DIR`.
 
 #### Background updates
 

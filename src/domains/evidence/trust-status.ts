@@ -113,11 +113,11 @@ const AXIS_STATES: Record<TrustStatusAxis, ReadonlySet<string>> = {
 };
 
 const AXIS_SOURCES: Record<TrustStatusAxis, ReadonlySet<TrustStatusSourceKind>> = {
-	artifactIntegrity: new Set(["run_seal", "compatibility"]),
-	validationGrounding: new Set(["run_record", "compatibility"]),
-	independentReview: new Set(["gate_decision", "compatibility"]),
-	contextProvenance: new Set(["run_record", "compatibility"]),
-	completionEvidence: new Set(["finish_contract", "compatibility"]),
+	artifactIntegrity: new Set(["run_seal"]),
+	validationGrounding: new Set(["run_record"]),
+	independentReview: new Set(["gate_decision"]),
+	contextProvenance: new Set(["run_record"]),
+	completionEvidence: new Set(["finish_contract"]),
 };
 
 const SOURCE_AUTHORITIES: Record<TrustStatusSourceKind, ReadonlySet<TrustStatusAuthorityKind>> = {
@@ -125,7 +125,6 @@ const SOURCE_AUTHORITIES: Record<TrustStatusSourceKind, ReadonlySet<TrustStatusA
 	run_record: new Set(["pancode", "validator", "runtime", "external_system", "unknown"]),
 	gate_decision: new Set(["pancode", "reviewer", "operator", "unknown"]),
 	finish_contract: new Set(["pancode"]),
-	compatibility: new Set(["pancode", "unknown"]),
 };
 
 const ABSENCE_REASONS: ReadonlySet<string> = new Set(TRUST_ABSENCE_REASONS);
@@ -215,9 +214,6 @@ function normalizeAttributedStatus(axis: TrustStatusAxis, value: Record<string, 
 		!isTrustStatusIdentifier(value.authority.id)
 	) {
 		throw new Error(`${axis}.authority is invalid`);
-	}
-	if (value.source.kind === "compatibility" && value.state !== "unknown" && value.state !== "not_applicable") {
-		throw new Error(`${axis} compatibility source cannot establish ${value.state}`);
 	}
 	if (!Array.isArray(value.artifacts) || value.artifacts.length > TRUST_STATUS_MAX_ARTIFACT_REFERENCES) {
 		throw new Error(`${axis}.artifacts exceeds the bounded reference list`);
@@ -333,7 +329,6 @@ function attributed<State extends string>(
 }
 
 const DISPATCH_AUTHORITY: TrustStatusAuthority = { kind: "pancode", id: "dispatch" };
-const COMPATIBILITY_AUTHORITY: TrustStatusAuthority = { kind: "unknown", id: "historical-persisted-format" };
 
 function validBriefing(briefing: RunBriefingProvenance): boolean {
 	return Number.isSafeInteger(briefing.bytes) && briefing.bytes >= 0 && /^[a-f0-9]{64}$/u.test(briefing.contentHash);
@@ -412,12 +407,7 @@ export function adaptGateDecisionReviewStatus(
 	const authority = gateAuthority(gate);
 	if (!gate.subjects.some((subject) => subject.runId === subjectRunId)) return absentTrustStatus("not_recorded");
 	if (verification === undefined || !verification.ok) {
-		return attributed(
-			"unknown",
-			source,
-			verification === undefined ? COMPATIBILITY_AUTHORITY : { kind: "unknown", id: "unauthenticated-gate-artifact" },
-			artifacts,
-		);
+		return attributed("unknown", source, { kind: "unknown", id: "unauthenticated-gate-artifact" }, artifacts);
 	}
 	if (gate.decider === undefined || gate.independent === undefined) {
 		if (gate.outcome === "operator-confirmed" || gate.outcome === "yolo-applied") {

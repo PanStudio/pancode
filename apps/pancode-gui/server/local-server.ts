@@ -391,9 +391,8 @@ export async function showPage(port: number, token: string, path?: string): Prom
 		"/api/launch",
 		path === undefined ? {} : { path },
 	);
-	if (answer === null) return "unknown";
-	// An older app took a page and said nothing more, which then meant it was shown.
-	return answer.shown === false ? "no-window" : "shown";
+	if (answer === null || typeof answer.shown !== "boolean") return "unknown";
+	return answer.shown ? "shown" : "no-window";
 }
 /**
  * A single-use, short-lived ticket for the URL a launcher opens, so the launch token never sits in an

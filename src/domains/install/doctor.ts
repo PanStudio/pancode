@@ -16,7 +16,7 @@ import {
 } from "../../core/owner-only-acl.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { REDECLARED_CONNECTION_FIX_LEAD } from "../../core/project-connection-urls.js";
-import { formatSettingsIssues, hasRetiredRoutingKeyPath } from "../../core/settings-issues.js";
+import { formatSettingsIssues } from "../../core/settings-issues.js";
 import { repairSettingsCoercions, type SettingsRepairResult } from "../../core/settings-repair.js";
 import { pancodeDirLayoutProblems, removablePancodeRootProblem, resolvePancodeDirs } from "../../core/xdg.js";
 import { type MemoryStoreRepair, repairMemoryStore } from "../memory/index.js";
@@ -35,7 +35,7 @@ import {
 import { type Installation, inspectInstallation, launcherPathFor } from "./install-method.js";
 import { describeTracking, pancodeShadowing } from "./install-plan.js";
 import { nativeAutoUpdatePolicy } from "./native-update.js";
-import { readStateInfoResult, settingsRepairDue } from "./state.js";
+import { readStateInfoResult } from "./state.js";
 import { deferredResultPath, readDeferredWait, readLastBackgroundUpdate } from "./update-check.js";
 import { getVersionInfo } from "./version.js";
 
@@ -370,23 +370,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 				...(initReport?.touchedSettings ? { repaired: true } : {}),
 			});
 		} else {
-			// Keys this version dropped, which the upgrade's first boot removes with a backup, do not fail the
-			// installer's candidate check or the post-install check that runs that repair.
-			const repair = settingsRepairDue();
-			const issuePaths = validation.issues.map((issue) => issue.path);
-			const routePlanNote = hasRetiredRoutingKeyPath(issuePaths)
-				? "; run `pancode doctor --fix` and then `pancode routes plan --apply`"
-				: "";
-			findings.push(
-				repair === null
-					? { ok: false, name: "settings.yaml", detail: formatSettingsIssues(validation.issues) }
-					: {
-							ok: true,
-							level: "warn",
-							name: "settings.yaml",
-							detail: `${issuePaths.join(", ")}: no longer read by ${repair.to}; its first start removes them and keeps the previous file as settings.yaml.${repair.from}.bak${routePlanNote}`,
-						},
-			);
+			findings.push({ ok: false, name: "settings.yaml", detail: formatSettingsIssues(validation.issues) });
 		}
 		const settingsMode = process.platform === "win32" ? null : statSync(settings).mode & 0o777;
 		if (settingsTightenedFrom !== null) {

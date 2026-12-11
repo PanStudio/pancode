@@ -457,7 +457,8 @@ function wslPantermControlFindings(fix: boolean, platform: NodeJS.Platform): Doc
 	if (binary === null || runnable(binary)) return [];
 	const receipt = readStrictText(join(dirname(binary), "pancode-install.json"));
 	try {
-		if ((JSON.parse(receipt ?? "null") as { owner?: unknown } | null)?.owner !== "pancode") return [];
+		const parsed = JSON.parse(receipt ?? "null") as { schema?: unknown; owner?: unknown; id?: unknown } | null;
+		if (parsed?.schema !== 1 || parsed.owner !== "pancode" || parsed.id !== "panterm") return [];
 	} catch {
 		return [];
 	}
@@ -507,39 +508,36 @@ export async function installationFindings(fix: boolean): Promise<DoctorFinding[
 	rows.push(...windowsLauncherDoctorFindings(stateDir, process.env, platform));
 	rows.push(...guiOrphanFindings(stateDir, process.env, platform));
 	rows.push(...wslPantermControlFindings(fix, platform));
-	// Old release packages have no completion record; source checkouts can always rebuild one.
-	if (installation.kind === "source" || existsSync(join(installation.root, "dist/build.json"))) {
-		let missing = missingBuildFiles(installation.root);
-		const command =
-			installation.kind === "source" ? `pnpm --dir ${shellQuote(installation.root)} run build` : "pancode upgrade";
-		let repair = "";
-		let rebuildFailed = false;
-		let rebuilt = false;
-		if (fix && missing.length && installation.kind === "source") {
-			try {
-				const build = packageManagerLaunch("pnpm", ["run", "build"]);
-				const result = await runCommandVector(build.file, build.args, {
-					cwd: installation.root,
-					workspaceRoot: installation.root,
-					timeoutMs: 300_000,
-					maxOutputBytes: 16_384,
-				});
-				missing = missingBuildFiles(installation.root);
-				rebuildFailed = result.exitCode !== 0;
-				rebuilt = !rebuildFailed;
-				repair = rebuildFailed ? "rebuild failed. " : "rebuilt; restart existing PanCode sessions. ";
-			} catch (error) {
-				rebuildFailed = true;
-				repair = `rebuild failed: ${error instanceof Error ? error.message : String(error)}. `;
-			}
+	let missing = missingBuildFiles(installation.root);
+	const command =
+		installation.kind === "source" ? `pnpm --dir ${shellQuote(installation.root)} run build` : "pancode upgrade";
+	let repair = "";
+	let rebuildFailed = false;
+	let rebuilt = false;
+	if (fix && missing.length && installation.kind === "source") {
+		try {
+			const build = packageManagerLaunch("pnpm", ["run", "build"]);
+			const result = await runCommandVector(build.file, build.args, {
+				cwd: installation.root,
+				workspaceRoot: installation.root,
+				timeoutMs: 300_000,
+				maxOutputBytes: 16_384,
+			});
+			missing = missingBuildFiles(installation.root);
+			rebuildFailed = result.exitCode !== 0;
+			rebuilt = !rebuildFailed;
+			repair = rebuildFailed ? "rebuild failed. " : "rebuilt; restart existing PanCode sessions. ";
+		} catch (error) {
+			rebuildFailed = true;
+			repair = `rebuild failed: ${error instanceof Error ? error.message : String(error)}. `;
 		}
-		rows.push({
-			ok: missing.length === 0 && !rebuildFailed,
-			name: "installation files",
-			detail: `${repair}${missing.length ? `missing ${missing.slice(0, 8).join(", ")}` : "build outputs present"}${missing.length || rebuildFailed ? `; run \`${command}\` (\`pancode doctor --fix\` rebuilds a checkout)` : ""}`,
-			...(rebuilt ? { repaired: true } : {}),
-		});
 	}
+	rows.push({
+		ok: missing.length === 0 && !rebuildFailed,
+		name: "installation files",
+		detail: `${repair}${missing.length ? `missing ${missing.slice(0, 8).join(", ")}` : "build outputs present"}${missing.length || rebuildFailed ? `; run \`${command}\` (\`pancode doctor --fix\` rebuilds a checkout)` : ""}`,
+		...(rebuilt ? { repaired: true } : {}),
+	});
 	for (const process of staleRunningBuilds()) {
 		const command = process.surface === "gui" ? "pancode gui background restart --if-idle" : "pancode";
 		rows.push({

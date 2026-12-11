@@ -256,11 +256,9 @@ For an ACP peer, `integrations.externalAgents.entries[].env` may use an exact
 peer at launch and refuses a missing reference. Keep provider keys out of the
 settings file; see [Coding Agent Interoperability](interop.md).
 
-## Version 1 settings
+## Strict settings validation
 
-Only a version-2 `settings.yaml` is read. A version-1 file fails validation and is not converted: move it aside and the next `pancode` run writes a short version-2 file that sets no keys, so every key keeps its built-in default.
-
-A key outside the current schema is an unknown key and fails validation. `pancode doctor --fix` shows unknown keys and, after confirmation, removes them or renames a suggested typo; it renames `fleet.nodes` to `fleet.hosts` in place, keeping values, and leaves both alone when `fleet.hosts` already exists. `doctor --fix` also rewrites YAML 1.1 `on` and `off` booleans written where a field takes the strings `on` or `off`.
+A key outside the current schema is an unknown key and fails validation. `pancode doctor --fix` shows unknown keys and, after confirmation, removes them or renames a suggested typo. `doctor --fix` also rewrites YAML 1.1 `on` and `off` booleans written where a field takes the strings `on` or `off`.
 
 ## Project files
 

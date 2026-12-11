@@ -534,10 +534,7 @@ function prune(root, options = {}) {
 		readGuiText(file);
 	for (const file of listed(
 		path.join(process.env.APPDATA || path.join(home, "AppData/Roaming"), "Microsoft/Windows/Start Menu/Programs"),
-		(name) => {
-			const lower = name.toLowerCase();
-			return lower === "pancode.lnk" || lower === "pancode (windows).lnk";
-		},
+		(name) => name.toLowerCase() === "pancode.lnk",
 	)) {
 		try {
 			const raw = fs.readFileSync(file);
