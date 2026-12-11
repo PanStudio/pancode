@@ -98,6 +98,28 @@ composer. Right-clicking a row (or pressing `m`, Menu, `Shift+F10` or `→` whil
 focused) opens its context menu; in **HOME**, row menus offer **Open in new
 tab**, **Open here** and **Copy path**.
 
+### First-run tour
+
+On your first interactive terminal launch, PanCode shows a once-only skippable
+onboarding tour after the first painted frame
+([onboarding-tour.ts](../../src/interactive/onboarding-tour.ts),
+[startup.ts](../../src/interactive/application/startup.ts)) and records
+`<stateDir>/welcome/tour-seen` ([welcome-seen.ts](../../src/core/welcome-seen.ts))
+so it never repeats automatically. It never opens on `--resume`, the resume
+picker, a YOLO-at-boot hold card or a `/restart` handoff.
+
+Inside PanTerm the tour has six anchored steps (**Meet Panos**, **The side
+rail**, **Projects and tabs**, **Models and routes**, **Approvals and
+autonomy**, and **Where to go next**); outside PanTerm it shows the four
+terminal steps (omitting **The side rail** and **Projects and tabs**). Navigate
+with mouse hover and clicks or with `→`/`Enter` (next), `←`/`Backspace` (back)
+and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
+send Panos `"Show me around PanCode"`. In screen-reader
+(`PANCODE_SCREEN_READER=1`) or ASCII mode (`PANCODE_ASCII=1`, `TERM=dumb` or
+`TERM=unknown`), first launch prints a one-line notice instead of an overlay,
+and `/tour` prints a numbered text overview. Replay the tour any time in an
+interactive terminal with `/tour`.
+
 ## Agent tabs and panes
 
 Inside PanTerm, Panos and the operator share one workspace of tabs and split

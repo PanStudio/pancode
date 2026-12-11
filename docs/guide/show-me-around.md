@@ -1,12 +1,16 @@
 # Show Me Around
 
-Ask PanCode to show you around, in your own words, in any session:
+On your first interactive terminal launch, PanCode shows a once-only skippable
+onboarding tour (six steps in PanTerm, four in other terminals, or a one-line
+notice in screen-reader and ASCII mode; replay any time with `/tour`). Its final
+step offers to send Panos `"Show me around PanCode"`, or you can ask in your own
+words in any session:
 
 ```text
 Show me around PanCode
 ```
 
-"Give me a tour", "can you demo yourself", "what can you do" and "help me set this up" work the same way. There is no tour mode, setting or flag behind this. PanCode's documentation and source ship with every install, and PanCode can read its own live settings, so it orients itself and then walks you through what you ask for. The rest of this page is the recipe it follows.
+"Give me a tour", "can you demo yourself", "what can you do" and "help me set this up" work the same way. PanCode's documentation and source ship with every install, and PanCode can read its own live settings, so it orients itself and then walks you through what you ask for. The rest of this page is the recipe it follows.
 
 ## The recipe PanCode follows
 
