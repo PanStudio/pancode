@@ -6,11 +6,13 @@
 import type { Static } from "typebox";
 import {
 	buildHubDiscovery,
+	catalogOfferNotice,
 	type HubDiscoveryEntry,
 	type HubDiscoveryIndex,
 	hubCompanionNotes,
 	hubLineageFacts,
 	hubLineageSearchTerms,
+	hubOfferCopies,
 	verifiedCatalogForCopy,
 } from "../../../../src/core/views/hub-lineage.js";
 import {
@@ -27,7 +29,7 @@ import {
 import type { HubApplyResult, HubInventory, HubPlan } from "../../contracts/hub.js";
 import type { StatusTone } from "../design/status.js";
 
-export { buildHubDiscovery, hubCompanionNotes, verifiedCatalogForCopy };
+export { buildHubDiscovery, hubCompanionNotes, hubOfferCopies };
 
 export type HubPack = Static<typeof HubInventory>["packages"][number];
 export type HubCopy = Static<typeof HubInventory>["copies"][number];
@@ -169,6 +171,7 @@ export function copyDetailFacts(
 				: copy.recordedDigest
 			: `recorded ${copy.recordedDigest.slice(0, 16)}… (current bytes unverified)`
 		: undefined;
+	const offerNotice = catalogOfferNotice(copy, catalogAlternative);
 	return [
 		{ label: "Reference", value: copy.ref, code: true },
 		{ label: "Scope", value: scopeCopy(copy.scope) },
@@ -185,14 +188,7 @@ export function copyDetailFacts(
 		...(copy.installedAt ? [{ label: "Installed", value: copy.installedAt }] : []),
 		...(copy.overriddenBy ? [{ label: "Overridden by", value: `${copy.overriddenBy} scope copy` }] : []),
 		...(copy.update ? [{ label: "Update", value: `${copy.update.version} (${copy.update.reason})` }] : []),
-		...(catalogAlternative
-			? [
-					{
-						label: "Catalog alternative",
-						value: `${catalogAlternative.ref}${catalogAlternative.version ? ` v${catalogAlternative.version}` : ""}${catalogAlternative.lineage ? ` (${hubLineageLabel(catalogAlternative.lineage)})` : ""} is a separate catalog offer; this copy did not come from it.`,
-					},
-				]
-			: []),
+		...(offerNotice ? [{ label: offerNotice.label, value: offerNotice.value }] : []),
 		...pairs.map((pair) => ({ label: "Companion", value: pair.note })),
 	];
 }
@@ -332,41 +328,37 @@ function matchesCopy(entry: InstalledCopyEntry, query: string): boolean {
 		.includes(needle);
 }
 
-function sortResults(results: readonly BrowseResult[]): BrowseResult[] {
-	return [...results].sort(
-		(a, b) => a.pkg.name.localeCompare(b.pkg.name) || (KIND_ORDER[a.pkg.kind] ?? 9) - (KIND_ORDER[b.pkg.kind] ?? 9),
-	);
-}
-
-function groupResultsByDomain(results: readonly BrowseResult[]): DomainGroup[] {
-	const groups: DomainGroup[] = [];
-	for (const domain of HUB_DOMAINS) {
-		const rows = sortResults(results.filter((entry) => entry.pkg.category === domain));
-		if (rows.length > 0) groups.push({ id: domain, label: hubDomainLabel(domain), total: rows.length, results: rows });
-	}
-	const other = sortResults(results.filter((entry) => !entry.pkg.category));
-	if (other.length > 0) groups.push({ id: "other", label: "Other", total: other.length, results: other });
-	return groups;
-}
-
-/** Re-group a bounded window using Map insertion order while keeping each domain's full filtered total. */
-function groupDisplayedResults(
-	displayed: readonly BrowseResult[],
-	totals: ReadonlyMap<HubDomain | "other", number>,
+function groupResultsByDomain(
+	results: readonly BrowseResult[],
+	totals?: ReadonlyMap<HubDomain | "other", number>,
 ): DomainGroup[] {
 	const byDomain = new Map<HubDomain | "other", BrowseResult[]>();
-	for (const entry of displayed) {
+	if (!totals) {
+		for (const domain of HUB_DOMAINS) byDomain.set(domain, []);
+		byDomain.set("other", []);
+	}
+	for (const entry of results) {
 		const id: HubDomain | "other" = entry.pkg.category ?? "other";
 		const bucket = byDomain.get(id);
 		if (bucket) bucket.push(entry);
 		else byDomain.set(id, [entry]);
 	}
-	return [...byDomain.entries()].map(([id, results]) => ({
-		id,
-		label: id === "other" ? "Other" : hubDomainLabel(id),
-		total: totals.get(id) ?? results.length,
-		results,
-	}));
+	const groups: DomainGroup[] = [];
+	for (const [id, rows] of byDomain) {
+		if (!rows.length) continue;
+		if (!totals) {
+			rows.sort(
+				(a, b) => a.pkg.name.localeCompare(b.pkg.name) || (KIND_ORDER[a.pkg.kind] ?? 9) - (KIND_ORDER[b.pkg.kind] ?? 9),
+			);
+		}
+		groups.push({
+			id,
+			label: id === "other" ? "Other" : hubDomainLabel(id),
+			total: totals?.get(id) ?? rows.length,
+			results: rows,
+		});
+	}
+	return groups;
 }
 
 function windowPinned<T>(items: readonly T[], limit: number, matchSelected: (item: T) => boolean) {
@@ -389,7 +381,7 @@ function buildKindFacets(items: ReadonlyArray<{ kind: string }>, totalAll: numbe
 }
 
 export function browseCatalogView(
-	packages: readonly HubPack[],
+	index: CompanionIndex,
 	view: {
 		domain: string;
 		kind: string;
@@ -398,9 +390,7 @@ export function browseCatalogView(
 		selected: string | null | undefined;
 		limit: number;
 	},
-	prebuilt?: CompanionIndex,
 ) {
-	const index = prebuilt ?? buildHubDiscovery(packages);
 	const allDiscovery = index.allResults;
 	const results = view.kind === "extension" ? index.extensionResults : allDiscovery;
 	const needle = view.filter.trim().toLocaleLowerCase("en-US");
@@ -439,10 +429,9 @@ export function browseCatalogView(
 		}),
 	];
 	return {
-		index,
 		totalCatalog: allDiscovery.length,
 		visible,
-		displayedGroups: groupDisplayedResults(displayed, totals),
+		displayedGroups: groupResultsByDomain(displayed, totals),
 		domains,
 		kinds: buildKindFacets(index.catalog, allDiscovery.length),
 		lineages,
@@ -453,7 +442,7 @@ export function browseCatalogView(
 
 export function installedCatalogView(
 	copies: readonly HubCopy[],
-	packages: readonly HubPack[],
+	index: CompanionIndex,
 	view: {
 		scopeFilter: InstalledFilter;
 		kind: string;
@@ -461,9 +450,7 @@ export function installedCatalogView(
 		selected: string | null | undefined;
 		limit: number;
 	},
-	prebuilt?: CompanionIndex,
 ) {
-	const index = prebuilt ?? buildHubDiscovery(packages);
 	const entries: InstalledCopyEntry[] = [...copies]
 		.sort(
 			(a, b) =>
@@ -490,7 +477,6 @@ export function installedCatalogView(
 		({ copy }) => copyKey(copy) === view.selected || copy.ref === view.selected,
 	);
 	return {
-		index,
 		visible,
 		displayed,
 		kinds: buildKindFacets(copies, copies.length),

@@ -245,7 +245,7 @@ export function HubPage({
 	const resourceSection = activeView === "Installed" && activeSection !== "Packages" ? activeSection : null;
 	const visible = resourceSection ? hubVisible(resourceSection, entries, filter) : [];
 	const discovery = useMemo(
-		() => (inventory.data ? buildHubDiscovery(inventory.data.packages) : undefined),
+		() => (inventory.data ? buildHubDiscovery(inventory.data.packages, inventory.data.copies) : undefined),
 		[inventory.data],
 	);
 	const browseCount = discovery?.allResults.length;

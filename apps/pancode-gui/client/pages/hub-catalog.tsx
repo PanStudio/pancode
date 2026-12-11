@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
@@ -16,6 +16,7 @@ import {
 	applyLabel,
 	type BrowseResult,
 	browseCatalogView,
+	buildHubDiscovery,
 	type CompanionIndex,
 	componentSentence,
 	copyDetailFacts,
@@ -29,6 +30,7 @@ import {
 	type HubCopy,
 	type HubPack,
 	hubCompanionNotes,
+	hubOfferCopies,
 	type InstalledCopyEntry,
 	type InstalledFilter,
 	installedCatalogView,
@@ -48,7 +50,6 @@ import {
 	type TerminalStep,
 	terminalSteps,
 	verb,
-	verifiedCatalogForCopy,
 } from "./hub-plan.js";
 import "./hub.css";
 
@@ -73,25 +74,15 @@ function FactList({ facts }: { facts: readonly PackageFact[] }) {
 	);
 }
 
-const InspectButton = ({
-	expanded,
-	controlsId,
-	label,
-	onClick,
-}: {
-	expanded: boolean;
-	controlsId: string;
-	label: string;
-	onClick: () => void;
-}) => (
+const InspectButton = (p: { expanded: boolean; controlsId: string; label: string; onClick: () => void }) => (
 	<button
 		type="button"
 		className="hub-inspect"
-		aria-expanded={expanded}
-		aria-controls={expanded ? controlsId : undefined}
-		onClick={onClick}
+		aria-expanded={p.expanded}
+		aria-controls={p.expanded ? p.controlsId : undefined}
+		onClick={p.onClick}
 	>
-		{label}
+		{p.label}
 	</button>
 );
 
@@ -109,24 +100,14 @@ const TerminalConsent = ({ summary, steps }: { summary: string; steps: readonly 
 	</details>
 );
 
-const CopyActions = ({
-	refName,
-	scope,
-	state,
-	onReview,
-}: {
-	refName: string;
-	scope: Scope;
-	state: string;
-	onReview: (input: Request) => void;
-}) => (
+const CopyActions = (p: { refName: string; scope: Scope; state: string; onReview: (input: Request) => void }) => (
 	<span className="hub-copy__actions">
-		{copyOperations(state).map((operation) => (
+		{copyOperations(p.state).map((operation) => (
 			<button
 				type="button"
 				key={operation}
-				aria-label={`${verb(operation)} the ${scope} copy of ${refName}`}
-				onClick={() => onReview({ operation, ref: refName, scope })}
+				aria-label={`${verb(operation)} the ${p.scope} copy of ${p.refName}`}
+				onClick={() => p.onReview({ operation, ref: p.refName, scope: p.scope })}
 			>
 				{verb(operation)}
 			</button>
@@ -134,47 +115,42 @@ const CopyActions = ({
 	</span>
 );
 
-const PackageBadges = ({
-	kind,
-	lineage,
-	tier,
-	extra = [],
-}: {
+const PackageBadges = (p: {
 	kind: string;
 	lineage: ReturnType<typeof lineageBadge>;
 	tier?: string | undefined;
 	extra?: readonly string[];
 }) => (
 	<div className="hub-badges">
-		<span className="hub-badge">{kind}</span>
-		{extra.map((label) => (
+		<span className="hub-badge">{p.kind}</span>
+		{p.extra?.map((label) => (
 			<span className="hub-badge" key={label}>
 				{label}
 			</span>
 		))}
-		{lineage && (
-			<span className="hub-badge hub-badge--lineage" data-lineage={lineage.kind}>
-				{lineage.label}
+		{p.lineage && (
+			<span className="hub-badge hub-badge--lineage" data-lineage={p.lineage.kind}>
+				{p.lineage.label}
 			</span>
 		)}
-		{tier && <span className="hub-badge">{tier}</span>}
+		{p.tier && <span className="hub-badge">{p.tier}</span>}
 	</div>
 );
 
-const FacetButtons = ({
-	facets,
-	active,
-	onPick,
-	prefix = "",
-}: {
+const FacetButtons = (p: {
 	facets: readonly Facet[];
 	active: string;
 	onPick: (id: string) => void;
 	prefix?: string;
 }) => (
 	<>
-		{facets.map((f) => (
-			<button type="button" key={`${prefix}${f.id}`} aria-pressed={active === f.id} onClick={() => onPick(f.id)}>
+		{p.facets.map((f) => (
+			<button
+				type="button"
+				key={`${p.prefix ?? ""}${f.id}`}
+				aria-pressed={p.active === f.id}
+				onClick={() => p.onPick(f.id)}
+			>
 				{f.label} · {f.count}
 			</button>
 		))}
@@ -276,17 +252,14 @@ function RefreshNote({ refresh }: { refresh: Applied["refresh"] }) {
 	);
 }
 
-function PlanDialog({
-	client,
-	workspaceId,
-	request,
-	onClose,
-}: {
-	client: Client;
-	workspaceId: string | null;
-	request: Request;
-	onClose: () => void;
-}) {
+const UNVERIFIED_MARK = {
+	different: { tone: "warn", label: "Other copy" },
+	changed: { tone: "warn", label: "Current bytes differ" },
+	unverified: { tone: "unverified", label: "Current bytes unverified" },
+} as const;
+
+function PlanDialog(p: { client: Client; workspaceId: string | null; request: Request; onClose: () => void }) {
+	const { client, workspaceId, request, onClose } = p;
 	const queries = useQueryClient();
 	const cancel = useRef<HTMLButtonElement>(null);
 	const applyKey = useRef(crypto.randomUUID());
@@ -457,20 +430,9 @@ function PlanDialog({
 	);
 }
 
-function BrowseRow({
-	result,
-	index,
-	copyByKey,
-	workspaceId,
-	compact,
-	selectedRef,
-	detailId,
-	onToggleRef,
-	onReview,
-}: {
+function BrowseRow(p: {
 	result: BrowseResult;
 	index: CompanionIndex;
-	copyByKey: ReadonlyMap<string, HubCopy>;
 	workspaceId: string | null;
 	compact: boolean;
 	selectedRef: string | null | undefined;
@@ -478,10 +440,12 @@ function BrowseRow({
 	onToggleRef: (ref: string) => void;
 	onReview: (input: Request) => void;
 }) {
-	const { pkg, companions } = result;
+	const { pkg, companions } = p.result;
+	const { index, workspaceId, compact, selectedRef, detailId, onToggleRef, onReview } = p;
 	const selected = selectedRef === pkg.ref;
 	const anySelected = selected || companions.some((ext) => ext.ref === selectedRef);
 	const pairs = companions.length === 0 ? hubCompanionNotes(pkg, index) : [];
+	const copyStatuses = hubOfferCopies(pkg, index);
 	return (
 		<li aria-label={pkg.ref} data-selected={anySelected}>
 			<div className="hub-package__identity">
@@ -516,26 +480,18 @@ function BrowseRow({
 			</div>
 			{(!compact || anySelected) && (
 				<div className="hub-package__copies">
-					{!pkg.copies.length && <StatusMark tone="neutral" label="Not installed" />}
-					{pkg.copies.map((copy) => {
-						const state = copyState(String(copy.state));
-						const scope = copy.scope as Scope;
-						const actual = copyByKey.get(`${pkg.ref}@${scope}`);
-						const mismatched = actual !== undefined && verifiedCatalogForCopy(actual, index.catalogByRef) === undefined;
+					{!copyStatuses.length && <StatusMark tone="neutral" label="Not installed" />}
+					{copyStatuses.map((status) => {
+						const state = copyState(status.state);
+						const scope = status.scope as Scope;
 						return (
 							<div className="hub-copy" key={scope}>
 								<span>
 									{scopeCopy(scope)} <StatusMark tone={state.tone} label={state.label} />
-									{mismatched && (
-										<small>
-											{" "}
-											· different source ({originLabel(actual.origin)}
-											{actual.version ? ` v${actual.version}` : ""})
-										</small>
-									)}
+									{status.note && <small> · {status.note}</small>}
 								</span>
 								{desktopManaged(pkg) && (
-									<CopyActions refName={pkg.ref} scope={scope} state={String(copy.state)} onReview={onReview} />
+									<CopyActions refName={pkg.ref} scope={scope} state={status.state} onReview={onReview} />
 								)}
 							</div>
 						);
@@ -576,12 +532,13 @@ function BrowseRow({
 							{ext.sha256 ? ` Digest ${ext.sha256.slice(0, 12)}…` : ""}
 						</p>
 						<div className="hub-companion__actions">
-							{ext.copies.map((copy) => {
-								const state = copyState(String(copy.state));
-								const scope = copy.scope as Scope;
+							{hubOfferCopies(ext, index).map((status) => {
+								const scope = status.scope as Scope;
+								const mark = status.match === "verified" ? copyState(status.state) : UNVERIFIED_MARK[status.match];
 								return (
 									<span key={scope}>
-										{scopeCopy(scope)} <StatusMark tone={state.tone} label={state.label} />
+										{scopeCopy(scope)} <StatusMark tone={mark.tone} label={mark.label} />
+										{status.match === "different" && status.note && <small> · {status.note}</small>}
 									</span>
 								);
 							})}
@@ -622,15 +579,7 @@ function BrowseRow({
 	);
 }
 
-function InstalledCopyRow({
-	entry,
-	index,
-	compact,
-	selected,
-	detailId,
-	onToggleDetail,
-	onReview,
-}: {
+function InstalledCopyRow(p: {
 	entry: InstalledCopyEntry;
 	index: CompanionIndex;
 	compact: boolean;
@@ -639,6 +588,7 @@ function InstalledCopyRow({
 	onToggleDetail: () => void;
 	onReview: (input: Request) => void;
 }) {
+	const { entry, index, compact, selected, detailId, onToggleDetail, onReview } = p;
 	const { copy, verified } = entry;
 	const key = copyKey(copy);
 	const state = copyState(copy.state);
@@ -716,17 +666,7 @@ const INSTALLED_SCOPE_FILTERS: ReadonlyArray<{ id: InstalledFilter; label: strin
 	{ id: "issues", label: "Disabled or issues" },
 ];
 
-export function HubCatalog({
-	client,
-	workspaceId,
-	packages,
-	copies = [],
-	discovery,
-	filter,
-	mode,
-	compact = false,
-	onReview,
-}: {
+export function HubCatalog(p: {
 	client: Client;
 	workspaceId: string | null;
 	packages: HubPack[];
@@ -737,6 +677,7 @@ export function HubCatalog({
 	compact?: boolean;
 	onReview?: (() => void) | undefined;
 }) {
+	const { client, workspaceId, packages, copies = [], discovery, filter, mode, compact = false, onReview } = p;
 	const detailId = useId();
 	const [search, setSearch] = useSearchParams();
 	const [localDiscovery, setLocalDiscovery] = useState<Record<string, string>>({});
@@ -752,23 +693,17 @@ export function HubCatalog({
 		if (compact) {
 			setLocalDiscovery((current) => {
 				const next = { ...current };
-				for (const [key, value] of Object.entries(patch)) {
-					if (value) next[key] = value;
-					else delete next[key];
-				}
+				for (const [k, v] of Object.entries(patch))
+					if (v) next[k] = v;
+					else delete next[k];
 				return next;
 			});
 			return;
 		}
-		setSearch((current) => {
-			let next = current;
-			for (const [key, value] of Object.entries(patch)) next = searchWith(next, key, value);
-			return next;
-		});
+		setSearch((current) => Object.entries(patch).reduce((next, [k, v]) => searchWith(next, k, v), current));
 	};
 	const discover = (key: string, value: string | null) => updateParams({ [key]: value });
-	const clearFilters = (keys: readonly string[]) =>
-		updateParams(Object.fromEntries(keys.map((key) => [key, null] as const)));
+	const clearFilters = (keys: readonly string[]) => updateParams(Object.fromEntries(keys.map((k) => [k, null])));
 	const browseListRef = useRef<HTMLDivElement>(null);
 	const installedListRef = useRef<HTMLUListElement>(null);
 	const page = useInventoryWindow(`${workspaceId ?? ""}:${mode}:${domain}:${kind}:${lineage}:${scopeFilter}:${filter}`);
@@ -777,15 +712,13 @@ export function HubCatalog({
 		onReview?.();
 		setRequest(input);
 	};
-	const copyByKey = new Map(copies.map((copy) => [copyKey(copy), copy] as const));
+	const index = useMemo(() => discovery ?? buildHubDiscovery(packages, copies), [discovery, packages, copies]);
 	const installedView =
 		mode === "installed"
-			? installedCatalogView(copies, packages, { scopeFilter, kind, filter, selected, limit: page.limit }, discovery)
+			? installedCatalogView(copies, index, { scopeFilter, kind, filter, selected, limit: page.limit })
 			: null;
 	const browseView =
-		mode === "browse"
-			? browseCatalogView(packages, { domain, kind, lineage, filter, selected, limit: page.limit }, discovery)
-			: null;
+		mode === "browse" ? browseCatalogView(index, { domain, kind, lineage, filter, selected, limit: page.limit }) : null;
 	const selectionHidden = installedView?.selectionHidden ?? browseView?.selectionHidden ?? false;
 
 	return (
@@ -888,7 +821,7 @@ export function HubCatalog({
 								<InstalledCopyRow
 									key={key}
 									entry={entry}
-									index={installedView.index}
+									index={index}
 									compact={compact}
 									selected={isSelected}
 									detailId={detailId}
@@ -923,8 +856,7 @@ export function HubCatalog({
 											<BrowseRow
 												key={result.pkg.ref}
 												result={result}
-												index={browseView.index}
-												copyByKey={copyByKey}
+												index={index}
 												workspaceId={workspaceId}
 												compact={compact}
 												selectedRef={selected}

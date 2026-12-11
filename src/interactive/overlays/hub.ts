@@ -18,7 +18,7 @@ import type {
 	HubLineageKind,
 	HubOperation,
 } from "../../domains/hub/index.js";
-import { type HubPairs, inspectHubCopy, readHubInventory, readHubPairs } from "../../domains/hub/index.js";
+import { inspectHubCopy, readHubInventory } from "../../domains/hub/index.js";
 import type { applyHubImport, planHubImport } from "../../domains/interop/index.js";
 import type { PluginScope } from "../../domains/plugins/types.js";
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
@@ -169,7 +169,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 
 	let closed = false;
 	let inventoryCache: HubInventory | null = null;
-	let pairsCache: HubPairs | null | undefined;
 	let inspectionCache: { ref: string; scope?: PluginScope; inspection: HubCopyInspection } | null = null;
 	let failure: string | undefined;
 
@@ -195,20 +194,8 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		return inventoryCache;
 	};
 
-	const pairs = (): HubPairs | undefined => {
-		if (pairsCache === undefined) {
-			try {
-				pairsCache = readHubPairs({ cwd });
-			} catch {
-				pairsCache = null;
-			}
-		}
-		return pairsCache ?? undefined;
-	};
-
 	const invalidate = (): void => {
 		inventoryCache = null;
-		pairsCache = undefined;
 		inspectionCache = null;
 	};
 
@@ -238,7 +225,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		const set = buildHubRows({
 			inventory: inventory(),
 			view: scoped,
-			pairs: pairs(),
 			...(mode === view.mode && view.member ? { inspection: inspection() } : {}),
 			...(failure ? { failure } : {}),
 		});
@@ -250,7 +236,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		const set = buildHubRows({
 			inventory: inventory(),
 			view: { ...view, mode, member: undefined },
-			pairs: pairs(),
 			...(failure ? { failure } : {}),
 		});
 		return set.items.length - set.notices;
