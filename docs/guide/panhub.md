@@ -30,29 +30,29 @@ Every package in the bundled index is available on a fresh installation, and non
 ### Commands
 
 ```text
-pancode hub search [query] [--kind skill|plugin|extension] [--domain <domain>] [--lineage <lineage>] [--provides skill|agent|prompt|playbook] [--json]
-pancode hub list [--kind skill|plugin|extension] [--user|--project] [--all] [--json]
-pancode hub inspect <path|kind:name|name> [--user|--project] [--json]
+pancode hub search [query] [--kind skill|plugin|extension] [--domain <domain>] [--lineage native|curated|synthesized|community] [--provides skill|agent|prompt|playbook|mcp] [--user|--project] [--from <index.yaml>] [--json]
+pancode hub list [--kind skill|plugin|extension] [--user|--project] [--all] [--from <index.yaml>] [--json]
+pancode hub inspect <path|kind:name|name> [--user|--project] [--from <index.yaml>] [--json]
 pancode hub components [query] [--kind skill|agent|prompt|playbook] [--source core|package|user|project|compat] [--all] [--json]
 pancode hub inventory [--all] [--json]
-pancode hub install <path|kind:name|name> [--user|--project] [--force] [--dry-run] [--json]
-pancode hub update <kind:name|name>|--all [--user|--project] [--force] [--dry-run] [--json]
-pancode hub enable <kind:name|name> [--user|--project] [--dry-run] [--json]
-pancode hub disable <kind:name|name> [--user|--project] [--dry-run] [--json]
-pancode hub remove <kind:name|name> [--user|--project] [--dry-run] [--json]
+pancode hub install <path|kind:name|name> [--user|--project] [--from <index.yaml>] [--force] [--dry-run] [--json]
+pancode hub update <kind:name|name>|--all [--user|--project] [--from <index.yaml>] [--force] [--dry-run] [--json]
+pancode hub enable <kind:name|name> [--user|--project] [--from <index.yaml>] [--dry-run] [--json]
+pancode hub disable <kind:name|name> [--user|--project] [--from <index.yaml>] [--dry-run] [--json]
+pancode hub remove <kind:name|name> [--user|--project] [--from <index.yaml>] [--dry-run] [--json]
 pancode hub validate <package-path|skill-dir|SKILL.md> [--json]
 pancode hub package <skill-dir> [--force] [--dry-run] [--json]
-pancode hub register <path> [--user|--project] [--force] [--json]
+pancode hub register <path> [--user|--project] [--from <index.yaml>] [--force] [--json]
 pancode hub import <path|github-tree-url> [--user|--project] [--format claude|codex] [--dry-run] [--json] [--yes]
 pancode hub drift [kind:name|name] [--user|--project] [--json]
 pancode hub refresh [--json]
 pancode hub status [--json]
-pancode hub remote confirm <url>
+pancode hub remote confirm <url> [--json]
 pancode hub sync [--json]
 pancode hub push [--json]
 ```
 
-`--kind` takes the three installable kinds (`skill`, `plugin`, `extension`) on `search` and `list`, and the four component kinds (`skill`, `agent`, `prompt`, `playbook`) on `components`. On `search`, `--provides` finds packages owning a component kind, `--domain` filters by browse domain, and `--lineage` filters by editorial lineage. `--from <index.yaml>` adds an index with highest priority. `-f` is short for `--force`. `--dry-run` is accepted by `install`, `import`, `package`, `update`, `enable`, `disable` and `remove`, and `--source` only by `components`, where it narrows loader diagnostics with the rows. `--user` and `--project` are mutually exclusive. `install` and `register` default to user scope; other mutations select the project copy when one exists, and an explicit scope selects exactly that copy.
+`--kind` takes the three installable kinds (`skill`, `plugin`, `extension`) on `search` and `list`, and the four component kinds (`skill`, `agent`, `prompt`, `playbook`) on `components`. On `search`, `--provides` finds packages owning a component kind or an MCP server (`mcp`), `--domain` filters by browse domain, and `--lineage` filters by editorial lineage. `--from <index.yaml>` adds an index with highest priority. `-f` is short for `--force`. `--dry-run` is accepted by `install`, `import`, `package`, `update`, `enable`, `disable` and `remove`, and `--source` only by `components`, where it narrows loader diagnostics with the rows. `--user` and `--project` are mutually exclusive. `install` and `register` default to user scope; other mutations select the project copy when one exists, and an explicit scope selects exactly that copy. In `pancode help --json`, `hub search` and `hub refresh` declare effects `["read", "write-local", "network"]` because unscoped `hub search` (without `--from`) and `hub refresh` can fetch and cache the signed remote index.
 
 Exit codes: 0 for success; 1 for an operational failure, an invalid package, a refused plan, a refused refresh, or a `drift` report that is not clean; 2 for a usage error such as an unknown subcommand or flag, both scope flags, or a bare `pancode hub`.
 
@@ -67,7 +67,7 @@ pancode hub install plugin:hpc --project --dry-run
 pancode hub install plugin:hpc --project
 ```
 
-`search` searches the catalog (omitting the query browses all, excluding installed-only copies whose catalog row disappeared) and answers with the `kind:name` references `install` takes. Scoped (`--user` or `--project`) and `--from <index.yaml>` searches skip automatic remote index refresh. Plain output prints `package`, `version`, `state`, `domain`, `lineage` and `trust`, with the description below; `hub search --json` emits `{entries, diagnostics}`:
+`search` searches the catalog (omitting the query browses all, excluding installed-only copies whose catalog row disappeared) and answers with the `kind:name` references `install` takes. Scoped (`--user` or `--project`) and `--from <index.yaml>` searches skip automatic remote index refresh. Plain output prints `package`, `version`, `state`, `domain`, `lineage` and `trust`, with the description below; `hub search --json` emits `{entries, diagnostics}` (with structured `provenance` objects):
 
 ```json
 {
@@ -76,12 +76,15 @@ pancode hub install plugin:hpc --project
       "kind": "extension",
       "name": "local-status",
       "version": "0.1.1",
+      "description": "A small local status command and ambient status example.",
       "category": "developer-tools",
       "lineage": { "kind": "native" },
       "publisher": "pancode",
       "tier": "core",
       "license": "LicenseRef-PanCode-1.0",
-      "provenance": "bundled",
+      "origin": "bundled",
+      "provenance": { "kind": "bundled", "catalog": "<packageRoot>/hub/index.yaml" },
+      "format": "portable",
       "copies": []
     }
   ],
@@ -153,7 +156,7 @@ pancode hub install plugin:lab-workflow --project
 
 ## The hub browser
 
-**Alt+L** (`pancode.hub.toggle`) or `/hub` opens the fullscreen hub browser with two tabs, **Browse** (grouped by primary work domain) and **Installed**; Alt+L inside it returns to the composer draft. `/hub skills`, `/hub plugins`, `/hub extensions`, `/hub agents`, `/hub prompts` and `/hub playbooks` open directly on that package or component selector. `/hub interop` opens local-agent discovery and reviewed adoption. Keybinding overrides are in [commands-and-modes.md](commands-and-modes.md).
+**Alt+L** (`pancode.hub.toggle`) or `/hub` opens the fullscreen hub browser with two tabs, **Browse** (grouped by primary work domain, excluding delisted copies) and **Installed** (installed copies and components, including delisted copies); Alt+L inside it returns to the composer draft. `/hub skills`, `/hub plugins` and `/hub extensions` open Browse filtered to that installable kind, while `/hub agents`, `/hub prompts` and `/hub playbooks` open Installed filtered to that component kind. `/hub interop` opens local-agent discovery and reviewed adoption. In Browse, an extension that declares `plugin: <name>` in the same domain folds under its partner plugin as one discovery entry while keeping separate typed refs and separate capability-envelope review (and stays directly addressable under `/hub extensions` or `f`). In Installed, each copy shows its actual state, version, origin, diagnostics and recorded digest, and displays an official catalog `lineage` badge only when its receipt origin, version, recorded digest and observed bytes positively match the official catalog row. Keybinding overrides are in [commands-and-modes.md](commands-and-modes.md).
 
 | Key | Action |
 | --- | --- |
@@ -165,6 +168,7 @@ pancode hub install plugin:lab-workflow --project
 | `l` | Cycle editorial provenance (`lineage`) filter (Browse) |
 | `s` | Switch user/project action scope |
 | `Enter` | Open an installed package's members |
+| `c` | On a paired plugin with one companion extension, review installing that extension or focus it in Installed |
 | `Tab` | Show or hide the detail pane when the layout is too narrow to keep it beside the list |
 | `v` | Use the selected component: prepare its invocation in the composer; a playbook opens its `/fleet run` approval preview |
 | `i` | Review installation; a second request can include missing requirements |
@@ -184,7 +188,7 @@ The review shows dependencies, affected dependents, fallback behaviour and recov
 
 Skills and plugins install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` records kind, source, origin, trust, publisher, install time and verified digest. A catalog install records its catalog reference (`plugin:<name>` or `skill:<name>`) as the source, even when the index row resolved to a directory on this machine, so an update resolves the catalog again and a project's state file holds no path of the machine that installed it; a URL source is recorded as given. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` that also records its approved envelope digest.
 
-`hub list` lists installed copies across skills, plugins and extensions (including copies whose catalog row disappeared), printing `package`, `scope`, `version`, `state`, `trust` and `origin`. `hub list --json` returns `{copies, diagnostics}` with one installed copy per row (`ref`, `kind`, `name`, `scope`, `version`, `state`, `trust`, `origin`, `publisher`, `description`, `diagnostics`, plus `plugin` and `tools` for extensions and `remedy` when inactive):
+`hub list` lists installed copies across skills, plugins and extensions (including copies whose catalog row disappeared), printing `package`, `scope`, `version`, `state`, `trust` and `origin`. `hub list --json` returns `{copies, diagnostics}` with one installed copy per row (`ref`, `kind`, `name`, `scope`, `root`, `version`, `description`, `state`, `enabled`, `valid`, `compatible`, `effective`, `loadable`, `trust`, structured `origin`, `format`, `publisher`, `recordedDigest`, `observedDigest`, `installedAt`, `diagnostics`, plus `plugin` and `tools` for extensions and `remedy` when inactive):
 
 ```json
 {
@@ -194,12 +198,19 @@ Skills and plugins install beneath `<configDir>/plugins/<name>/` at user scope o
       "kind": "plugin",
       "name": "hpc",
       "scope": "project",
+      "root": "<workspace>/.pancode/plugins/hpc",
       "version": "0.5.2",
-      "state": "loadable",
-      "trust": "trusted",
-      "origin": "catalog",
-      "publisher": "pancode",
       "description": "HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis...",
+      "state": "loadable",
+      "enabled": true,
+      "valid": true,
+      "compatible": true,
+      "effective": true,
+      "loadable": true,
+      "trust": "trusted",
+      "origin": { "kind": "bundled", "catalog": "<packageRoot>/hub/index.yaml" },
+      "format": "portable",
+      "publisher": "pancode",
       "diagnostics": []
     }
   ],
@@ -404,7 +415,7 @@ pancode hub install skill:plan-interview --project
 pancode hub inventory --all --json
 ```
 
-`/skill <name> [task]` invokes a skill, `/skill off` clears the session's skill tool-surface narrowing without erasing instructions already loaded, and bare `/skill` opens the hub browser on Skills. An unmanaged `SKILL.md` stays a valid runtime resource. A packaged skill installs from PanCode's shipped files without network access.
+`/skill <name> [task]` invokes a skill, `/skill off` clears the session's skill tool-surface narrowing without erasing instructions already loaded, and bare `/skill` opens the hub browser on Installed skills. An unmanaged `SKILL.md` stays a valid runtime resource. A packaged skill installs from PanCode's shipped files without network access.
 
 `/skill <name>` for a skill that is not installed but has an index row asks "Install and run" (user scope), "Install for this project and run", or "Cancel"; an accepted choice installs, reloads and runs the skill. A name with no installed or indexed skill reports that no local marketplace entry is available. The project choice does not approve workspace trust.
 

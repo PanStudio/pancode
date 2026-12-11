@@ -548,7 +548,7 @@ pancode extensions discover <path> [--json]
 pancode extensions validate <path> [--json]
 pancode extensions test <path>
 pancode extensions run <id> <command> [--json] -- [arguments]
-pancode extensions services <id> [--model <connection>/<model> [--session-tokens <n>] | --clear]
+pancode extensions services <id> [--model <connection>/<model> [--session-tokens <n>] | --clear] [--user|--project] [--json]
 pancode <verb> [--json] [arguments]
 ```
 
