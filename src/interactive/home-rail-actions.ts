@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Actions and contextual row menus for the side rail's HOME view.
+ * Snapshot, subtitles, row menus and actions for the side rail's HOME view.
  *
  * With the PanTerm control channel, a project opens `pancode` in a new PanTerm tab and a session opens
  * `pancode --resume <id>` in a new tab (focusing an existing tab for that session instead of duplicating it).
@@ -10,6 +10,8 @@
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { relative } from "../core/format-time.js";
+import { GLYPH } from "../core/glyphs.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { shellJoin } from "../core/shell-quote.js";
 import { workspaceConcern } from "../core/workspace-concern.js";
@@ -23,6 +25,7 @@ import {
 	validateFolderPath,
 } from "../domains/session/home-entries.js";
 import { displayProjectPath } from "../domains/session/recent-projects.js";
+import { visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import {
 	openThreadTab,
@@ -33,21 +36,32 @@ import {
 import type { AskUserHandler } from "../tools/ask-user.js";
 import { askOne } from "./sidebar-goals.js";
 
+export type HomeRailAction =
+	| { readonly kind: "home-activate"; readonly key: string }
+	| { readonly kind: "home-menu"; readonly key: string; readonly op: "open-tab" | "open-here" | "copy-path" };
+
 export interface HomeRowMenuItem {
 	readonly id: string;
 	readonly label: string;
 	readonly enabled: boolean;
 	readonly disabledReason?: string;
-	run(): void;
+	readonly action: HomeRailAction;
+}
+
+export interface HomeRailSnapshot {
+	readonly sections: readonly HomeSection[];
+	readonly entries: ReadonlyMap<string, HomeEntry>;
+	readonly order: readonly string[];
+	readonly cwd: string;
+	readonly home: string;
+	readonly hasTabControl: boolean;
+	readonly currentSessionId: string | null;
 }
 
 export interface HomeRailSource {
-	readSections(): readonly HomeSection[];
-	hasTabControl(): boolean;
-	cwd(): string;
-	home(): string;
-	activate(entry: HomeEntry): Promise<void>;
-	menu(entry: HomeEntry): readonly HomeRowMenuItem[];
+	readSnapshot(): HomeRailSnapshot;
+	menu(entry: HomeEntry, snap: HomeRailSnapshot): readonly HomeRowMenuItem[];
+	run(action: HomeRailAction, snap: HomeRailSnapshot | null): Promise<void>;
 	newProject(): Promise<void>;
 }
 
@@ -78,6 +92,7 @@ function canonicalOrResolved(dir: string): string {
 	try {
 		return realpathSync(dir);
 	} catch {
+		// Fall back when the directory does not exist yet or cannot be canonicalized.
 		return path.resolve(dir);
 	}
 }
@@ -86,9 +101,47 @@ export function sameCanonicalDir(a: string, b: string): boolean {
 	return canonicalOrResolved(a) === canonicalOrResolved(b);
 }
 
-/**
- * Create the HOME rail source factory wired to PanCode's ask card, notifications, clipboard, and PanTerm tab verbs.
- */
+export function homeEntryKey(entry: HomeEntry): string {
+	switch (entry.kind) {
+		case "project":
+			return `project:${entry.dir}`;
+		case "resume":
+			return `resume:${entry.id}`;
+		case "start-here":
+			return `start-here:${entry.dir}`;
+		default:
+			return entry.kind;
+	}
+}
+
+/** Pure subtitle for a HOME row using the snapshot's canonical paths (zero disk I/O during render). */
+export function homeEntrySubtitle(entry: HomeEntry, snap: HomeRailSnapshot, now: number, maxWidth: number): string {
+	const withSuffix = (base: string, suffix: string | null): string => {
+		if (!suffix || suffix === GLYPH.none) return base;
+		const full = `${base} ${GLYPH.sep} ${suffix}`;
+		return visibleWidth(full) <= maxWidth ? full : base;
+	};
+	if (entry.kind === "project") {
+		const display = sanitizeCallTargetText(entry.display);
+		if (!snap.hasTabControl) return `no tab ${GLYPH.sep} ${display}`;
+		const age = entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null;
+		return withSuffix(display, age ?? (entry.hint ? sanitizeCallTargetText(entry.hint) : null));
+	}
+	if (entry.kind === "resume") {
+		const project = sanitizeCallTargetText(entry.project);
+		if (!snap.hasTabControl) {
+			return entry.dir === snap.cwd ? `opens here ${GLYPH.sep} ${project}` : `no tab ${GLYPH.sep} ${project}`;
+		}
+		return withSuffix(project, entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null);
+	}
+	if (entry.kind === "open-folder") return snap.hasTabControl ? "pick a folder" : "no tab ctl";
+	if (entry.kind === "new-project") return snap.hasTabControl ? "create a folder" : "no tab ctl";
+	const where =
+		entry.dir === snap.home ? "your home folder" : sanitizeCallTargetText(displayProjectPath(entry.dir, snap.home));
+	return snap.hasTabControl ? where : `here ${GLYPH.sep} ${where}`;
+}
+
+/** Create the HOME rail source factory wired to PanCode's ask card, notifications, clipboard, and PanTerm tab verbs. */
 export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 	const readHome = (): string => canonicalOrResolved(deps.homeDir?.() ?? homedir());
 	const hasTabControl = (): boolean => deps.tabsAvailable?.() ?? threadTabsAvailable();
@@ -104,19 +157,14 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 		const readCwd = (): string => canonicalOrResolved(ctx.getCwd());
 
 		const resolveExistingDir = (target: string, allowBroad: boolean): string | null => {
-			const canonicalHome = readHome();
 			try {
-				if (!statSync(target).isDirectory()) {
-					deps.notify("error", `Could not open ${sanitizeCallTargetText(target)}: not a folder.`);
-					return null;
-				}
 				const real = realpathSync(target);
 				if (!statSync(real).isDirectory()) {
 					deps.notify("error", `Could not open ${sanitizeCallTargetText(target)}: not a folder.`);
 					return null;
 				}
 				if (!allowBroad) {
-					const concern = workspaceConcern(real, canonicalHome);
+					const concern = workspaceConcern(real, readHome());
 					if (concern !== null) {
 						deps.notify(
 							"error",
@@ -137,53 +185,27 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 			}
 		};
 
-		const openProjectInNewTab = async (dir: string, allowBroad = false): Promise<void> => {
+		const launchTab = async (title: string, home: string, sessionId: string | null): Promise<void> => {
+			const result = await openTab({ threadId: null, title, home, sessionId });
+			if (!result.ok) deps.notify("error", `Could not open a tab: ${result.error}`);
+			else ctx.onRefresh();
+		};
+
+		const openProjectInNewTab = async (dir: string, allowBroad = false, created = false): Promise<void> => {
 			const real = resolveExistingDir(dir, allowBroad);
 			if (real === null) return;
-			if (!hasTabControl()) {
-				deps.notify("info", `No PanTerm tab channel: ${shellJoin(["cd", real])} && pancode`);
-				return;
-			}
 			const canonicalHome = readHome();
-			const title = real === canonicalHome ? "PanCode" : path.basename(real) || real;
-			const result = await openTab({ threadId: null, title, home: real, sessionId: null });
-			if (!result.ok) {
-				deps.notify("error", `Could not open a tab: ${result.error}`);
-				return;
-			}
-			ctx.onRefresh();
-		};
-
-		const openSessionInNewTab = async (entry: Extract<HomeEntry, { kind: "resume" }>): Promise<void> => {
-			if (ctx.getCurrentSessionId() === entry.id) {
-				deps.notify("info", "That session is already open in this tab.");
-				return;
-			}
-			const real = resolveExistingDir(entry.dir, false);
-			if (real === null) return;
-			const issue = validateResume(entry.id, real, entry.recordedCwd);
-			if (issue !== null) {
-				deps.notify("error", sanitizeCallTargetText(issue));
-				return;
-			}
 			if (!hasTabControl()) {
-				if (sameCanonicalDir(real, readCwd())) {
-					await ctx.openHere(entry.id);
-				} else {
-					const shown = sanitizeCallTargetText(displayProjectPath(real, readHome()));
-					deps.notify("info", `Open in ${shown}: ${shellJoin(["cd", real])} && pancode --resume ${entry.id}`);
-				}
+				const cmd = `${shellJoin(["cd", real])} && pancode`;
+				const shown = sanitizeCallTargetText(displayProjectPath(real, canonicalHome));
+				deps.notify("info", created ? `Created ${shown}. Open there: ${cmd}` : `No PanTerm tab channel: ${cmd}`);
+				if (created) ctx.onRefresh();
 				return;
 			}
-			const result = await openTab({ threadId: null, title: entry.label, home: real, sessionId: entry.id });
-			if (!result.ok) {
-				deps.notify("error", `Could not open a tab: ${result.error}`);
-				return;
-			}
-			ctx.onRefresh();
+			await launchTab(real === canonicalHome ? "PanCode" : path.basename(real) || real, real, null);
 		};
 
-		const openSessionHere = async (entry: Extract<HomeEntry, { kind: "resume" }>): Promise<void> => {
+		const openSession = async (entry: Extract<HomeEntry, { kind: "resume" }>, inNewTab: boolean): Promise<void> => {
 			if (ctx.getCurrentSessionId() === entry.id) {
 				deps.notify("info", "That session is already open in this tab.");
 				return;
@@ -195,12 +217,16 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 				deps.notify("error", sanitizeCallTargetText(issue));
 				return;
 			}
-			if (!sameCanonicalDir(real, readCwd())) {
-				const shown = sanitizeCallTargetText(displayProjectPath(real, readHome()));
-				deps.notify("info", `Open in ${shown}: ${shellJoin(["cd", real])} && pancode --resume ${entry.id}`);
+			if (inNewTab && hasTabControl()) {
+				await launchTab(entry.label, real, entry.id);
 				return;
 			}
-			await ctx.openHere(entry.id);
+			if (sameCanonicalDir(real, readCwd())) {
+				await ctx.openHere(entry.id);
+				return;
+			}
+			const shown = sanitizeCallTargetText(displayProjectPath(real, readHome()));
+			deps.notify("info", `Open in ${shown}: ${shellJoin(["cd", real])} && pancode --resume ${entry.id}`);
 		};
 
 		const promptFolder = async (creating: boolean): Promise<void> => {
@@ -231,143 +257,91 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 					return;
 				}
 			}
-			const real = resolveExistingDir(target, false);
-			if (real === null) return;
-			if (!hasTabControl()) {
-				const shown = sanitizeCallTargetText(displayProjectPath(real, canonicalHome));
-				deps.notify(
-					"info",
-					creating
-						? `Created ${shown}. Open there: ${shellJoin(["cd", real])} && pancode`
-						: `Open there: ${shellJoin(["cd", real])} && pancode`,
-				);
-				ctx.onRefresh();
-				return;
-			}
-			const result = await openTab({ threadId: null, title: path.basename(real) || real, home: real, sessionId: null });
-			if (!result.ok) {
-				deps.notify("error", `Could not open a tab: ${result.error}`);
-				return;
-			}
-			ctx.onRefresh();
+			await openProjectInNewTab(target, false, creating);
 		};
 
-		const runSafely = (work: () => Promise<void> | void) => () => {
-			void Promise.resolve(work()).catch((error: unknown) => deps.notify("error", errorText(error)));
-		};
-
-		const activate = async (entry: HomeEntry): Promise<void> => {
-			switch (entry.kind) {
-				case "project":
-					await openProjectInNewTab(entry.dir, false);
-					return;
-				case "resume":
-					await openSessionInNewTab(entry);
-					return;
-				case "open-folder":
-					await promptFolder(false);
-					return;
-				case "new-project":
-					await promptFolder(true);
-					return;
-				case "start-here":
-					if (!hasTabControl()) {
-						const shown = sanitizeCallTargetText(displayProjectPath(entry.dir, readHome()));
-						deps.notify("info", `Already in ${shown}. New session: ${shellJoin(["cd", entry.dir])} && pancode`);
-						return;
-					}
-					await openProjectInNewTab(entry.dir, true);
-			}
-		};
-
-		const menu = (entry: HomeEntry): readonly HomeRowMenuItem[] => {
-			const tabs = hasTabControl();
-			const noTabs = tabs ? undefined : "no PanTerm channel";
-			const cwd = readCwd();
+		const menu = (entry: HomeEntry, snap: HomeRailSnapshot): readonly HomeRowMenuItem[] => {
+			if (entry.kind === "open-folder" || entry.kind === "new-project") return [];
+			const key = homeEntryKey(entry);
+			const noTabs = snap.hasTabControl ? undefined : "no PanTerm channel";
+			const item = (
+				op: "open-tab" | "open-here" | "copy-path",
+				label: string,
+				disabledReason?: string,
+			): HomeRowMenuItem => ({
+				id: op,
+				label,
+				enabled: disabledReason === undefined,
+				...(disabledReason !== undefined ? { disabledReason } : {}),
+				action: { kind: "home-menu", key, op },
+			});
 			if (entry.kind === "project") {
-				const here = sameCanonicalDir(entry.dir, cwd);
 				return [
-					{
-						id: "open-tab",
-						label: "Open in new tab",
-						enabled: tabs,
-						...(noTabs !== undefined ? { disabledReason: noTabs } : {}),
-						run: runSafely(() => openProjectInNewTab(entry.dir, false)),
-					},
-					{
-						id: "open-here",
-						label: "Open here",
-						enabled: !here,
-						...(here ? { disabledReason: "already here" } : {}),
-						run: runSafely(() => deps.notify("info", `Open in that folder: ${shellJoin(["cd", entry.dir])} && pancode`)),
-					},
-					{
-						id: "copy-path",
-						label: "Copy path",
-						enabled: true,
-						run: runSafely(() => deps.copy(entry.dir)),
-					},
+					item("open-tab", "Open in new tab", noTabs),
+					item("open-here", "Open here", entry.dir === snap.cwd ? "already here" : undefined),
+					item("copy-path", "Copy path"),
 				];
 			}
 			if (entry.kind === "resume") {
-				const isCurrent = ctx.getCurrentSessionId() === entry.id;
-				const inCwd = sameCanonicalDir(entry.dir, cwd);
-				const hereReason = isCurrent ? "already open" : inCwd ? undefined : "other folder";
+				const isCurrent = snap.currentSessionId === entry.id;
+				const hereReason = isCurrent ? "already open" : entry.dir === snap.cwd ? undefined : "other folder";
 				return [
-					{
-						id: "open-tab",
-						label: "Open in new tab",
-						enabled: tabs && !isCurrent,
-						...(isCurrent ? { disabledReason: "already open" } : noTabs !== undefined ? { disabledReason: noTabs } : {}),
-						run: runSafely(() => openSessionInNewTab(entry)),
-					},
-					{
-						id: "open-here",
-						label: "Open here",
-						enabled: hereReason === undefined,
-						...(hereReason !== undefined ? { disabledReason: hereReason } : {}),
-						run: runSafely(() => openSessionHere(entry)),
-					},
-					{
-						id: "copy-path",
-						label: "Copy path",
-						enabled: true,
-						run: runSafely(() => deps.copy(entry.dir)),
-					},
+					item("open-tab", "Open in new tab", isCurrent ? "already open" : noTabs),
+					item("open-here", "Open here", hereReason),
+					item("copy-path", "Copy path"),
 				];
 			}
-			if (entry.kind === "start-here") {
-				return [
-					{
-						id: "open-tab",
-						label: "Open in new tab",
-						enabled: tabs,
-						...(noTabs !== undefined ? { disabledReason: noTabs } : {}),
-						run: runSafely(() => openProjectInNewTab(entry.dir, true)),
-					},
-					{
-						id: "copy-path",
-						label: "Copy path",
-						enabled: true,
-						run: runSafely(() => deps.copy(entry.dir)),
-					},
-				];
-			}
-			return [];
+			return [item("open-tab", "Open in new tab", noTabs), item("copy-path", "Copy path")];
 		};
 
 		return {
-			readSections: () =>
-				buildHomeEntries({
-					cwd: readCwd(),
-					home: readHome(),
-					...(deps.sources !== undefined ? { sources: deps.sources } : {}),
-				}),
-			hasTabControl,
-			cwd: readCwd,
-			home: readHome,
-			activate,
+			readSnapshot(): HomeRailSnapshot {
+				const cwd = readCwd();
+				const home = readHome();
+				const sections = buildHomeEntries({ cwd, home, ...(deps.sources !== undefined ? { sources: deps.sources } : {}) });
+				const entries = new Map<string, HomeEntry>();
+				const order: string[] = [];
+				for (const section of sections) {
+					for (const entry of section.entries) {
+						const key = homeEntryKey(entry);
+						entries.set(key, entry);
+						order.push(key);
+					}
+				}
+				return {
+					sections,
+					entries,
+					order,
+					cwd,
+					home,
+					hasTabControl: hasTabControl(),
+					currentSessionId: ctx.getCurrentSessionId(),
+				};
+			},
 			menu,
+			async run(action, snap) {
+				const entry = snap?.entries.get(action.key);
+				if (entry === undefined) return;
+				if (action.kind === "home-menu") {
+					if (action.op === "copy-path" && "dir" in entry) deps.copy(entry.dir);
+					else if (action.op === "open-here") {
+						if (entry.kind === "resume") await openSession(entry, false);
+						else if (entry.kind === "project")
+							deps.notify("info", `Open in that folder: ${shellJoin(["cd", entry.dir])} && pancode`);
+					} else if (entry.kind === "project") await openProjectInNewTab(entry.dir, false);
+					else if (entry.kind === "resume") await openSession(entry, true);
+					else if (entry.kind === "start-here") await openProjectInNewTab(entry.dir, true);
+					return;
+				}
+				if (entry.kind === "project") await openProjectInNewTab(entry.dir, false);
+				else if (entry.kind === "resume") await openSession(entry, true);
+				else if (entry.kind === "open-folder" || entry.kind === "new-project")
+					await promptFolder(entry.kind === "new-project");
+				else if (!hasTabControl()) {
+					const shown = sanitizeCallTargetText(displayProjectPath(entry.dir, readHome()));
+					deps.notify("info", `Already in ${shown}. New session: ${shellJoin(["cd", entry.dir])} && pancode`);
+				} else await openProjectInNewTab(entry.dir, true);
+			},
 			newProject: () => promptFolder(true),
 		};
 	};
