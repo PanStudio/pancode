@@ -17,12 +17,7 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import { runSettlementReceiptFields, sealRouteResolution } from "./bundle-support.js";
 import { changedCheckoutPaths, scopeCheckoutChangedPaths } from "./checkout-changes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import {
-	classifyFailure,
-	honestWorkerSpecSkewText,
-	hostComponentRemedy,
-	isContextOverflowFailure,
-} from "./failure-classification.js";
+import { classifyFailure, hostComponentRemedy, isContextOverflowFailure } from "./failure-classification.js";
 import {
 	cleanupFleetChangeReturn,
 	pristineTaskWorktreeRemote,
@@ -100,12 +95,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		attempt.outcomeCode,
 		attempt.providerErrorMessage,
 	);
-	// A released host's skew refusal asks for a re-dispatch that earns the
-	// same refusal; the receipt reports the build skew instead.
-	let receiptResult =
-		failureClass === "host-version" && typeof result.stderrTail === "string"
-			? { ...result, stderrTail: honestWorkerSpecSkewText(result.stderrTail) }
-			: result;
+	let receiptResult = result;
 	// A host worker missing an SDK component names the install for its own
 	// machine; the operator runs the client command that installs it there.
 	if (failureClass === "deterministic-task" && placed.kind !== "local") {

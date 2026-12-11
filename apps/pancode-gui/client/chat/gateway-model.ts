@@ -84,16 +84,13 @@ function chainSteps(input: Record<string, unknown>, rawOutput: unknown): ChainSt
 	return [...settled, ...notRun];
 }
 
-/**
- * The PanCode tool a timeline item ran. The ACP title names the call for a person (`read: app.py`, a shell command), so
- * it stands in only for a snapshot kept before the frame's tool name was carried, when the title was that name (bt2-5).
- */
-export function toolNameOf(item: Pick<TimelineItem, "toolName" | "title">): string | undefined {
-	return item.toolName ?? item.title;
+/** The PanCode tool a timeline item ran, carried on the ACP tool frame's `name`. */
+export function toolNameOf(item: Pick<TimelineItem, "toolName">): string | undefined {
+	return item.toolName;
 }
 
 /** How a timeline item's gateway call reads, or the item unchanged when it is no gateway call. */
-export function readGateway(item: Pick<TimelineItem, "toolName" | "title" | "rawInput" | "rawOutput">): GatewayReading {
+export function readGateway(item: Pick<TimelineItem, "toolName" | "rawInput" | "rawOutput">): GatewayReading {
 	const input = record(item.rawInput) ?? {};
 	const name = toolNameOf(item);
 	const unchanged: GatewayReading = { name: null, input, viaGateway: false, steps: null };
@@ -104,8 +101,7 @@ export function readGateway(item: Pick<TimelineItem, "toolName" | "title" | "raw
 		if (name !== GATEWAY && name !== capability) return unchanged;
 		return { name: capability, input: record(input.args) ?? {}, viaGateway: true, steps: null };
 	}
-	// ACP titles a live chain with its capabilities; replay may retain the wire name.
-	if (input.op === "chain" && (name === GATEWAY || name?.startsWith("gateway chain(") === true)) {
+	if (input.op === "chain" && name === GATEWAY) {
 		return { name: null, input, viaGateway: false, steps: chainSteps(input, item.rawOutput) };
 	}
 	return unchanged;

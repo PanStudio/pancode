@@ -247,6 +247,7 @@ const permission = async () => {
 	const toolCall = {
 		sessionUpdate: "tool_call",
 		toolCallId,
+		name: "write",
 		title: "write", // The runtime titles a call, and its permission request, with the tool name.
 		kind: "edit",
 		status: "pending",
@@ -287,6 +288,7 @@ const planPermission = async () => {
 	const toolCall = {
 		sessionUpdate: "tool_call",
 		toolCallId,
+		name: "dispatch",
 		title: "dispatch",
 		kind: "other",
 		status: "pending",
@@ -781,6 +783,7 @@ const heldWorker = async () => {
 	update({
 		sessionUpdate: "tool_call",
 		toolCallId,
+		name: "dispatch",
 		title: "dispatch",
 		kind: "other",
 		status: "in_progress",
@@ -967,7 +970,11 @@ async function handle(frame) {
 														supersede: "_pancode/decisions/supersede",
 														proposeMemory: "_pancode/memory/propose",
 													},
-													"pancode/context": { version: 1, ledger: "_pancode/context/ledger" },
+													"pancode/context": {
+														version: 1,
+														ledger: "_pancode/context/ledger",
+														status: "_pancode/context/status",
+													},
 													"pancode/extensions": {
 														version: 1,
 														list: "_pancode/extensions/list",
@@ -1099,6 +1106,7 @@ async function handle(frame) {
 							{
 								sessionUpdate: "tool_call",
 								toolCallId: `replay-${turn}`,
+								name: "read",
 								title: "Read analysis/convergence-notes.md",
 								kind: "read",
 								status: "completed",
@@ -1166,6 +1174,7 @@ async function handle(frame) {
 					update({
 						sessionUpdate: "tool_call",
 						toolCallId: "council-1",
+						name: "dispatch",
 						title: "dispatch",
 						kind: "other",
 						status: "in_progress",
@@ -1226,6 +1235,7 @@ async function handle(frame) {
 						update({
 							sessionUpdate: "tool_call",
 							toolCallId: id,
+							name: title,
 							title,
 							kind: title === "bash" ? "execute" : "read",
 							status: "in_progress",
@@ -1290,6 +1300,7 @@ async function handle(frame) {
 						update({
 							sessionUpdate: "tool_call",
 							toolCallId: "write-1",
+							name: "write",
 							title: "Write notes.md",
 							kind: "edit",
 							status: "in_progress",
@@ -1443,6 +1454,7 @@ async function handle(frame) {
 						update({
 							sessionUpdate: "tool_call",
 							toolCallId: "shot-1",
+							name: "browser",
 							title: "browser",
 							kind: "other",
 							status: "in_progress",
@@ -1464,6 +1476,7 @@ async function handle(frame) {
 						update({
 							sessionUpdate: "tool_call",
 							toolCallId: "shot-2",
+							name: "browser",
 							title: "browser",
 							kind: "other",
 							status: "in_progress",
@@ -1729,6 +1742,10 @@ async function handle(frame) {
 					previousGeneration: hubGeneration - 1,
 					changed: true,
 				};
+				break;
+			case "_pancode/context/status":
+				if (!COMMANDS) throw Error("method_not_found");
+				result = { version: 1, active: null, latest: null };
 				break;
 			case "_pancode/context/ledger":
 				if (!COMMANDS) throw Error("method_not_found");

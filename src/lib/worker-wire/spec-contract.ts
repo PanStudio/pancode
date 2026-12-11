@@ -97,12 +97,11 @@ export function workerSpecVersionFor(spec: { extensionHooks?: ReadonlyArray<unkn
 }
 
 /**
- * A worker's refusal of a spec version it does not read, in this release's
- * wording and in the wording of releases before it ("is unsupported"),
- * matched on the lowercased diagnostic. The dispatching session and the host
- * run different builds, so another host may serve the same spec.
+ * A worker's refusal of a spec version it does not read, matched on the
+ * lowercased diagnostic. The dispatching session and the host run different
+ * builds, so another host may serve the same spec.
  */
-export const WORKER_SPEC_VERSION_SKEW = /workerspec version \S+ is (?:unsupported|not one this worker reads)\b/;
+export const WORKER_SPEC_VERSION_SKEW = /workerspec version \S+ is not one this worker reads\b/;
 const WORKER_RUNTIME_DESCRIPTOR_VERSION = 2;
 export const WORKER_PROTECTED_ARTIFACT_STATE_VERSION = 1;
 

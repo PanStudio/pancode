@@ -57,6 +57,7 @@ import {
 	toolSignatureOf,
 	WORKER_BULK_FRAME_MAX_BYTES,
 	WORKER_EVENT_QUEUE_MAX_FRAMES,
+	WORKER_PERMISSION_HOLD_VERSION,
 	WORKER_PROTOCOL_VERSION,
 	type WorkerAttestation,
 	type WorkerHookRequest,
@@ -520,7 +521,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", ()
   if (lines === 1) {
     const unknown = { known: false };
     const attestation = { ...JSON.parse(identity), protocolVersion: ${WORKER_PROTOCOL_VERSION}, pid: process.pid,
-      processGroupId: process.pid, host: "fixture", resources: { labels: [], cpuCount: unknown,
+      processGroupId: process.pid, host: "fixture", permissionHold: ${WORKER_PERMISSION_HOLD_VERSION}, resources: { labels: [], cpuCount: unknown,
       totalMemoryBytes: unknown, freeMemoryBytes: unknown, gpuCount: unknown, vramBytes: unknown, residentModels: unknown } };
     process.stderr.write(prefix + JSON.stringify({ kind: "announce", attestation }) + "\\n");
   } else if (lines === 2 && mode === "flood") {
@@ -589,7 +590,7 @@ describe("worker channel facts", () => {
 					createInterface({input:process.stdin}).once('line', line => {
 						const unknown = {known:false};
 						const attestation = {...approvedIdentityForSpec(JSON.parse(line)), protocolVersion:${WORKER_PROTOCOL_VERSION},
-							pid:424242, processGroupId:424242, host:'fixture',
+							pid:424242, processGroupId:424242, host:'fixture', permissionHold:${WORKER_PERMISSION_HOLD_VERSION},
 							resources:{labels:[],cpuCount:unknown,totalMemoryBytes:unknown,freeMemoryBytes:unknown,gpuCount:unknown,vramBytes:unknown,residentModels:unknown}};
 						process.stderr.write(${JSON.stringify(CONTROL_FRAME_PREFIX)}+JSON.stringify({kind:'announce',attestation})+'\\n');
 					});
@@ -657,6 +658,7 @@ describe("worker channel facts", () => {
 			pid,
 			processGroupId: pid,
 			host: "ws",
+			permissionHold: WORKER_PERMISSION_HOLD_VERSION,
 			resources: {
 				labels: [],
 				cpuCount: unknown,
@@ -1204,7 +1206,7 @@ const [prefix, identity] = process.argv.slice(1);
 require("node:readline").createInterface({ input: process.stdin }).once("line", () => {
   const unknown = { known: false };
   const attestation = { ...JSON.parse(identity), protocolVersion: ${WORKER_PROTOCOL_VERSION}, pid: process.pid,
-    processGroupId: process.pid, host: "fixture", resources: { labels: [], cpuCount: unknown,
+    processGroupId: process.pid, host: "fixture", permissionHold: ${WORKER_PERMISSION_HOLD_VERSION}, resources: { labels: [], cpuCount: unknown,
     totalMemoryBytes: unknown, freeMemoryBytes: unknown, gpuCount: unknown, vramBytes: unknown, residentModels: unknown } };
   process.stderr.write(prefix + JSON.stringify({ kind: "announce", attestation }) + "\\n");
   process.stderr.write('[worker] bulk lane failure {"failure":"backlog-full","errno":null,"frameType":"tool_execution_end"}\\n');
@@ -1515,7 +1517,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (lines === 1 && mode === "announce") {
     const unknown = { known: false };
     const attestation = { ...JSON.parse(identity), protocolVersion: ${WORKER_PROTOCOL_VERSION}, pid: process.pid,
-      processGroupId: process.pid, host: "fixture", resources: { labels: [], cpuCount: unknown,
+      processGroupId: process.pid, host: "fixture", permissionHold: ${WORKER_PERMISSION_HOLD_VERSION}, resources: { labels: [], cpuCount: unknown,
       totalMemoryBytes: unknown, freeMemoryBytes: unknown, gpuCount: unknown, vramBytes: unknown, residentModels: unknown } };
     process.stderr.write(prefix + JSON.stringify({ kind: "announce", attestation }) + "\\n");
   } else if (lines === 2) {

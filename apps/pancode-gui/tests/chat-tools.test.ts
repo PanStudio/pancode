@@ -68,6 +68,7 @@ function toolItem(overrides: Partial<TimelineItem> = {}): TimelineItem {
 		status: "in_progress",
 		origin: "live",
 		title: "bash",
+		toolName: overrides.title ?? "bash",
 		toolKind: "execute",
 		toolCallId: "c1",
 		...overrides,
@@ -1054,6 +1055,7 @@ test("a pending call waits on its approval or is queued, and is never counted as
 
 test("a settled dispatch names the runs it started, in any of the runner's result shapes", () => {
 	const settled = (details: Record<string, unknown>) => ({
+		toolName: "dispatch",
 		title: "dispatch",
 		rawInput: {},
 		rawOutput: { result: { kind: "ok", output: "dispatched", details }, isError: false },
@@ -1061,7 +1063,7 @@ test("a settled dispatch names the runs it started, in any of the runner's resul
 	assert.deepEqual(dispatchRunIds(settled({ mode: "detached", runs: [{ runId: "a" }, { runId: "b" }] })), ["a", "b"]);
 	assert.deepEqual(dispatchRunIds(settled({ terminalRunIds: ["a", "b"], runId: "a" })), ["a", "b"]);
 	assert.deepEqual(dispatchRunIds(settled({ runId: "solo" })), ["solo"]);
-	assert.deepEqual(dispatchRunIds({ ...settled({ runId: "solo" }), title: "bash" }), []);
+	assert.deepEqual(dispatchRunIds({ ...settled({ runId: "solo" }), toolName: "bash", title: "bash" }), []);
 });
 
 test("a call titled with its display words is still known by the tool name its frame carries (bt2-5)", () => {

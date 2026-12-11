@@ -60,7 +60,7 @@
 - Native Windows: the Start Menu `PanCode` entry opens the PanCode window this build ships. When a WSL2 distribution has PanCode installed, the window runs that PanCode, and otherwise native PanCode. Without that window, the entry opens PanCode in a console window.
 - Windows and WSL: the Start Menu entry and the pinned taskbar icon have a Jump List with `New PanCode window`, `Open a folder…` and up to five recent project folders.
 - A recent folder that no longer exists opens PanCode in your home folder, and PanCode says so.
-- On Windows and WSL, `pancode doctor` has a `Start Menu launcher` row naming the entry's target, whether it opens a PanCode window, and the Jump List's entries. It warns when the target is gone or the files are incomplete or changed. `pancode doctor --fix` rewrites an entry that is missing, incomplete or written by an earlier build, and leaves files you edited in place.
+- On Windows and WSL, `pancode doctor` has a `Start Menu launcher` row naming the entry's target, whether it opens a PanCode window, and the Jump List's entries. It warns when the target is gone or the files are incomplete or changed. `pancode doctor --fix` rewrites an entry that is missing, incomplete or stale, and leaves files you edited in place.
 
 ### Install, upgrade and uninstall
 
@@ -71,7 +71,7 @@
 - Releases publish the PanCode window for Linux x64, Windows x64, macOS arm64 and macOS x64 beside the PanCode archives, listed in `SHA256SUMS`.
 - Release candidates (`-rc.N`) publish as the default release everywhere alongside stable releases: on npm under both `latest` and `beta`, as the Latest GitHub release, and on both `channel/latest` and `channel/beta`.
 - The installers' start prompt asks `Start PanCode now?` with `1) PanCode (default)` and `2) Later` (removing the separate browser start choice while still setting up the background service and printing `Web view: pancode gui (or /web inside a session)`). Choosing 1 opens the PanCode window when a desktop session and window launcher are present, and otherwise starts PanCode in the installing terminal.
-- `pancode upgrade` on an installer install sets up the new release's PanCode window, rewrites a WSL Start Menu entry that an earlier build wrote differently, and refreshes an owned standalone Linux desktop launcher across upgrade and rollback (and `pancode gui launcher install` refreshes an existing entry owned by the same native installation).
+- `pancode upgrade` on an installer install sets up the new release's PanCode window, refreshes a stale WSL Start Menu entry, and refreshes an owned standalone Linux desktop launcher across upgrade and rollback (and `pancode gui launcher install` refreshes an existing entry owned by the same native installation).
 - After any upgrade path (installer, npm or pnpm in place, a rebuilt checkout, or an automatic update), an idle background desktop app waits for any in-flight install lock, serializes concurrent restarts behind a lock (using a transient `systemd-run --user --scope` on Linux under systemd so restarting the service does not stop the helper mid-restart), and restarts on the new version.
 - Under WSL, `pancode uninstall` removes the Windows copy of the PanCode window that this distribution placed and leaves one another distribution owns. Without Windows interop it says to delete `%LOCALAPPDATA%\PanCode` from Windows.
 - On native Windows, when an open PanCode window still holds its files, `pancode uninstall` says data is removed once the command and any open PanCode window exit, and finishes the removal then.

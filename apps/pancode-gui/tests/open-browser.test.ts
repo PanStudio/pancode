@@ -274,7 +274,7 @@ test("a relaunch focuses only a window the app says is live, and otherwise opens
 		outcome: "page-not-shown",
 		calls: ["ask -", "focus", "open true", "ask /sessions"],
 	});
-	// An older app that cannot answer keeps today's behaviour: focus, then name the page.
+	// When the launch probe fails (transport error), focus and try to name the page.
 	assert.deepEqual(await run("/", new Error("refused"), true), { outcome: "focused", calls: ["ask -", "focus"] });
 	assert.deepEqual(await run("/sessions", "unknown", true, "unknown"), {
 		outcome: "page-not-shown",

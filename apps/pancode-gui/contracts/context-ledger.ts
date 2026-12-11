@@ -3,11 +3,11 @@
 import { Type } from "typebox";
 import { AcpContextCapability, AcpContextLedgerSchema } from "./wire.js";
 
-// Additive core status and invocation fields; older peers keep their ledger-only capability.
+// Context ledger and status capability; activity and invoke are advertised when the bus or command surface is enabled.
 export const ContextCapability = Type.Object(
 	{
 		...AcpContextCapability.properties,
-		status: Type.Optional(Type.String()),
+		status: Type.String(),
 		activity: Type.Optional(Type.Literal("context.activity_changed")),
 		invoke: Type.Optional(Type.String()),
 	},

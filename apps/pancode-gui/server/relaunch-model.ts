@@ -4,7 +4,7 @@
 // node:test can exercise every branch. A window left on screen by a server that restarted only says it
 // lost the connection, so the app, not the window title, decides whether a window is there to reuse.
 
-/** The app's answer to a launch: a window can hear it, none can, or the app did not say (an older app). */
+/** The app's answer to a launch: a window can hear it, none can, or the app could not be reached. */
 export type WindowAnswer = "shown" | "no-window" | "unknown";
 
 export interface RelaunchSteps {

@@ -639,17 +639,17 @@ export interface CopilotConversationRecord {
 	sessionId: string;
 	systemHash: string;
 	systemBlocksHash?: string;
-	/** Tool-surface, route, effort, tier, account and canonical message identity; optional on older v1 records, required for leaf forks. */
-	toolsHash?: string;
-	model?: string;
-	provider?: string;
-	baseUrlHash?: string;
+	/** Tool-surface, route, tier, account and canonical message identity written with every record. */
+	toolsHash: string;
+	model: string;
+	provider: string;
+	baseUrlHash: string;
 	reasoningEffort?: string;
-	contextTier?: "default" | "long_context";
-	accountScope?: string;
+	contextTier: "default" | "long_context";
+	accountScope: string;
 	sdkMetaDigest?: string;
 	/** The Copilot SDK component that wrote the session records; a conversation from another release starts fresh. */
-	sdkVersion?: string;
+	sdkVersion: string;
 	/** Fingerprints of the PanCode messages the conversation already holds, in order. */
 	synced: string[];
 	/** Host policy updates (#423) the conversation was already sent, by id. */
@@ -701,17 +701,16 @@ function directoryChainSync(parts: readonly string[], create: boolean, root = tr
 	return current;
 }
 
-const RECORD_OPT_STRINGS = [
-	"systemBlocksHash",
+const RECORD_REQUIRED_STRINGS = [
 	"toolsHash",
 	"model",
 	"provider",
 	"baseUrlHash",
-	"reasoningEffort",
 	"accountScope",
-	"sdkMetaDigest",
 	"sdkVersion",
 ] as const;
+
+const RECORD_OPT_STRINGS = ["systemBlocksHash", "reasoningEffort", "sdkMetaDigest"] as const;
 
 function parseRecord(text: string): CopilotConversationRecord | null {
 	const parsed = JSON.parse(text) as Partial<CopilotConversationRecord> | null;
@@ -721,8 +720,9 @@ function parseRecord(text: string): CopilotConversationRecord | null {
 		typeof parsed.sessionId !== "string" ||
 		!SESSION_ID_RE.test(parsed.sessionId) ||
 		typeof parsed.systemHash !== "string" ||
+		!RECORD_REQUIRED_STRINGS.every((k) => typeof parsed[k] === "string") ||
 		!RECORD_OPT_STRINGS.every((k) => parsed[k] === undefined || typeof parsed[k] === "string") ||
-		(parsed.contextTier !== undefined && parsed.contextTier !== "default" && parsed.contextTier !== "long_context") ||
+		(parsed.contextTier !== "default" && parsed.contextTier !== "long_context") ||
 		!Array.isArray(parsed.synced) ||
 		!parsed.synced.every((print) => typeof print === "string") ||
 		!Array.isArray(parsed.policies) ||

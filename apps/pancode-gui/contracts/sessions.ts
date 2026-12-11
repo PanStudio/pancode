@@ -204,7 +204,7 @@ export const TimelineItem = Type.Object(
 		title: Type.Optional(string),
 		/**
 		 * The PanCode tool the call ran (the ACP frame's `name`). The title is display words, such as a shell command or
-		 * `read: app.py`, so the card and the group digest key on this; absent on snapshots kept before it was carried.
+		 * `read: app.py`, so the card and the group digest key on this; present on tool items.
 		 */
 		toolName: Type.Optional(string),
 		toolKind: Type.Optional(string),
