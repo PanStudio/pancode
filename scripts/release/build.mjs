@@ -67,9 +67,10 @@ function buildSite(out, commit, version) {
 		run("git", ["worktree", "add", "--quiet", "--detach", checkout, commit]);
 		const site = join(checkout, "site");
 		const product = JSON.parse(readFileSync(join(site, "product.json"), "utf8"));
+		const siteVersion = version.replace(/-(?:rc\.\d+|dev(?:[.+].*)?)$/u, "");
 		writeFileSync(
 			join(site, "product.json"),
-			`${JSON.stringify({ ...product, version, publishedVersion: version }, null, "\t")}\n`,
+			`${JSON.stringify({ ...product, version: siteVersion, publishedVersion: siteVersion }, null, "\t")}\n`,
 		);
 		run("python3", ["site/sync-docs.py", "--snapshot-ref", commit], { cwd: checkout });
 		run(process.execPath, ["site/deployment-check.mjs"], { cwd: checkout });

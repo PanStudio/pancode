@@ -3,10 +3,10 @@
 	"tagline": "A terminal coding agent for local and cloud models",
 	"summary": "Switch models mid-task without losing your session. Delegate work to Claude Code or Codex and run your project checks before accepting a change.",
 	"description": "PanCode is a coding agent for your terminal, scripts and CI, and ACP editors. Connect a GitHub Copilot, ChatGPT or Claude plan, an API key or a local model server, and switch models mid-task. Hand work to Claude Code, Codex, OpenCode or Copilot CLI as workers, grade their results, see which declared checks ran and how they ended, run eligible shell commands in an OS sandbox and resume sessions. Install without root, including on HPC login nodes.",
-	"version": "0.9.9-rc.1",
+	"version": "0.9.9",
 	"origin": "https://pancode.dev",
 	"repository": "https://github.com/PanStudio/pancode",
-	"publishedVersion": "0.9.9-rc.1",
+	"publishedVersion": "0.9.9",
 	"analytics": {
 		"ga4": "G-65SSCG9E0G"
 	},

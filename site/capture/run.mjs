@@ -134,11 +134,12 @@ const pancode = resolvePancode(values.release ? releasePrefix(values.release) : 
 const pancodeVersion = JSON.parse(readFileSync(join(pancode.root, pancode.packageDir, "package.json"), "utf8")).version;
 if (values.release && pancodeVersion !== values.release)
 	throw new Error(`${values.package ?? "the npm package"} is ${pancodeVersion}, not ${values.release}.`);
-// A version literal after the product's name (x.y.z or x.y.z-pre.n) in alt,
-// caption and provenance text names the build recorded; other versions stay.
+const releaseVersion = pancodeVersion.replace(/-(?:rc\.\d+|dev(?:[.+].*)?)$/u, "");
+// A version literal after the product's name (x.y.z or x.y.z-pre.n) in alt and
+// caption names the release line shown to visitors; provenance keeps pancodeVersion.
 const versionLiteral =
 	/(?<=(?:PanCode|pancode|pancode@)\s?v?)\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?(?![\w-]|\.\d)/g;
-const versioned = (text) => (text ? text.replace(versionLiteral, pancodeVersion) : text);
+const versioned = (text) => (text ? text.replace(versionLiteral, releaseVersion) : text);
 const installed =
 	pancode.kind === "installed"
 		? "installed on PATH,"
@@ -1000,7 +1001,7 @@ async function render(take) {
 			alt: versioned(meta.alt),
 			caption: versioned(meta.caption),
 			interface: "Terminal",
-			version: pancodeVersion,
+			version: releaseVersion,
 			capturedAt: today,
 			source: isCast
 				? source
@@ -1047,7 +1048,7 @@ function renderPanterm({ scenario, outDir, pantermShots }) {
 			alt: versioned(meta.alt),
 			caption: versioned(meta.caption),
 			interface: "PanTerm",
-			version: pancodeVersion,
+			version: releaseVersion,
 			capturedAt: today,
 			source: `${source} Window capture at the "${shot.id}" step.`,
 		};
@@ -1086,7 +1087,7 @@ function renderGui({ scenario, outDir, shots }) {
 			alt: versioned(meta.alt),
 			caption: versioned(meta.caption),
 			interface: "Desktop (alpha)",
-			version: pancodeVersion,
+			version: releaseVersion,
 			capturedAt: today,
 			source: `${source} Screen at the "${shot.id}" step${shot.clip ? `, cropped to ${shot.clip.width}x${shot.clip.height} CSS px` : ""}.`,
 		};

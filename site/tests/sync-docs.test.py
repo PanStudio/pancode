@@ -87,6 +87,22 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "source manifest"):
             self.module.check()
 
+    def test_repository_snapshot_accepts_same_line_rc_and_rejects_other_lines(self):
+        (self.root / "package.json").write_text('{"version":"1.0.0-rc.2"}')
+        self.git("add", "package.json")
+        self.git("commit", "-m", "rc2")
+        rc_commit = self.git("rev-parse", "HEAD")
+        self.module.sync("repository", rc_commit)
+        source = json.loads(self.module.MANIFEST.read_text())["source"]
+        self.assertEqual(source["version"], "1.0.0")
+        self.module.check()
+        (self.root / "package.json").write_text('{"version":"1.0.1-rc.1"}')
+        self.git("add", "package.json")
+        self.git("commit", "-m", "next rc")
+        next_commit = self.git("rev-parse", "HEAD")
+        with self.assertRaisesRegex(ValueError, "differs from site version"):
+            self.module.sync("repository", next_commit)
+
     def test_release_snapshot_ignores_later_working_tree_changes(self):
         self.git("tag", "v1.0.0")
         self.module.sync("release", "v1.0.0")
