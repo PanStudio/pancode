@@ -10,8 +10,11 @@ entries:
       multi-perspective debate; use design-council. Not product requirements;
       use prd. Not a typed implementation handoff; use tech-spec."
     category: planning-and-teamwork
-    lineage: &a1
-      kind: native
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model architecture trade-off investigation and
+        decision workflow for PanCode.
     audit: pass
     triggers:
       - how should we build this
@@ -33,7 +36,8 @@ entries:
     description: Run one prompt on 2 to 4 connection/models side by side, compare
       their work blind, vote, and keep standings.
     category: developer-tools
-    lineage: *a1
+    lineage: &a1
+      kind: native
     version: 0.1.3
     sourceUrl: packs/extensions/arena
     sha256: a8bcff5a6824ec3e0776cee50f27f50495abaa4846ccfed311060ce356fe68cd
@@ -82,7 +86,12 @@ entries:
       when grep on text is too noisy, and never rewrites it. Not for plain
       string or filename lookups; use grep or find."
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams:
+        - https://github.com/ast-grep/agent-skill @ eeaf83b410 (MIT)
+      contribution: Synthesized cross-model structural search workflow with PanCode
+        scratch fixtures and safety constraints.
     audit: pass
     triggers:
       - structural code search
@@ -90,9 +99,9 @@ entries:
       - find calls with this argument shape
       - find code inside a function
       - grep returns too much noise
-    version: 0.4.0
+    version: 0.4.1
     sourceUrl: packs/skills/coding/ast-grep
-    sha256: 6eeb55d153fb4fbd69291d8dbc217551390e0bbd6a4891b89fd4d8fadc1ed817
+    sha256: ed526f2473dbcc6dcaf9f8177319202f5d0b49f54f9c8273aa2486902af8c21c
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -107,13 +116,16 @@ entries:
       kind: native
     version: 0.2.2
     source:
-      repo: https://github.com/PanStudio/autotldr
-      commit: d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c
+      repo: https://github.com/PanStudio/pantldr
+      commit: 916f00889ad511c920ba1792049d46119e487c14
       subdir: pancode
     sha256: 38506f59891251d77a6fa77dcc64048e0525f59c732fb04b10249873cb10f4ac
     license: Apache-2.0
     tier: verified
     mcpDigest: bbc89a38c0b5b7ff00604044c9d4a027ed81bfa87b2c6af62a9b72b6c568c921
+    provides:
+      - kind: mcp
+        name: autotldr
   - kind: skill
     publisher: pancode
     name: backlog
@@ -122,7 +134,11 @@ entries:
       as GitHub issues or in another configured tracker. Not for local sprint
       slicing into a SPRINT.md; use sprint-plan.
     category: planning-and-teamwork
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model backlog decomposition and tracker creation
+        workflow for PanCode.
     audit: pass
     triggers:
       - create the stories
@@ -146,7 +162,11 @@ entries:
       audits surviving repository refs. Not for creating worktrees; use
       worktree-create. Not for integrating branches; use worktree-merge.
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model branch verification, worktree cleanup, and
+        ref audit workflow for PanCode.
     audit: pass
     triggers:
       - close out this branch
@@ -190,7 +210,11 @@ entries:
       finds; use fix-issue. Not for weighing a design before code exists; use
       design-council.
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model evidence-grounded read-only code review
+        procedure for PanCode.
     audit: pass
     triggers:
       - review this change
@@ -208,37 +232,17 @@ entries:
         name: code-review
   - kind: skill
     publisher: pancode
-    name: coding-standards
-    description: Correct-by-construction TypeScript rules (errors as values, parse
-      don't validate, illegal states unrepresentable, deep modules) for writing
-      or refactoring TypeScript when the project has not pinned its own
-      standards.
-    category: developer-tools
-    lineage: *a1
-    audit: pass
-    triggers:
-      - TypeScript coding standards
-      - errors as values
-      - parse don't validate
-      - illegal states unrepresentable
-      - functional core imperative shell
-    version: 0.5.0
-    sourceUrl: packs/skills/coding/coding-standards
-    sha256: 83359488792d230f09fa0ada0131e151fb33af51fa37dc294cf1eef62a467ec3
-    license: LicenseRef-PanCode-1.0
-    tier: core
-    provides:
-      - kind: skill
-        name: coding-standards
-  - kind: skill
-    publisher: pancode
     name: context-handoff
     description: Writes a durable, redacted, reference-not-copy handoff document
       when a session winds down or context is about to be compacted or lost, so
       the next session or agent can continue. Not for orienting at the start of
       a session; use context-prime.
     category: planning-and-teamwork
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model session handoff workflow combining
+        community handoff patterns with PanCode session and state practice.
     audit: pass
     triggers:
       - session handoff
@@ -261,7 +265,11 @@ entries:
       handoff, git state, the project constitution, and active-work signals
       before acting. Not for writing the handoff; use context-handoff.
     category: planning-and-teamwork
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model context priming procedure tailored for
+        PanCode code navigation and scoped context loading.
     audit: pass
     triggers:
       - prime this repository
@@ -277,36 +285,6 @@ entries:
     provides:
       - kind: skill
         name: context-prime
-  - kind: skill
-    publisher: pancode
-    name: credentials
-    description: Handles API keys, tokens, and facility credentials (kerberos
-      tickets, globus and scheduler tokens, ssh agents, netrc) before a tool
-      needs one, after an auth error, when a new secret is supplied, or when one
-      may have leaked. Not for provider target configuration; use pancode auth
-      and target settings.
-    category: developer-tools
-    lineage: *a1
-    audit: pass
-    triggers:
-      - API key
-      - credential missing
-      - authentication error
-      - permission denied
-      - add a secret
-      - secret leaked
-    version: 0.2.5
-    sourceUrl: packs/skills/meta/credentials
-    sha256: fd4d95a82f97905d609b8bc4d4590617262bc59ceb281a8a3149906f838f417b
-    license: LicenseRef-PanCode-1.0
-    tier: core
-    provides:
-      - kind: skill
-        name: credentials
-        description: Handles API keys, tokens, and facility credentials (kerberos
-          tickets, globus and scheduler tokens, ssh agents, netrc) before a tool
-          needs one, after an auth error, when a new secret is supplied, or when
-          one may have leaked. Not for provider connection…
   - kind: plugin
     publisher: pancode
     name: data-analytics
@@ -349,6 +327,10 @@ entries:
         description: Read-only data-quality auditor that checks table grain, key
           uniqueness, duplicates, missing values, date completeness, ratio traps
           and join fan-out risks before analysis. Never edits files.
+      - kind: mcp
+        name: duckdb
+      - kind: mcp
+        name: excel
       - kind: skill
         name: analysis-project
         description: Start a pinned uv analysis project or check one is ready
@@ -402,13 +384,15 @@ entries:
     name: deep-research
     description: Runs structured research from decision framing and pre-registered
       criteria through source vetting, four-cell failure checks, competing
-      explanations, and switching values. Not for benchmarks or measurements;
-      use experiment-protocol. Not for diagnosing a failing result; use
-      scientific-debugging. Not for arXiv paper lookup or comparison; use
-      arxiv-literature. Not for drafting a report or deck from settled findings;
-      use report-writing.
+      explanations, and switching values. Not for arXiv paper lookup or
+      comparison; use arxiv-literature. Not for drafting a report or deck from
+      settled findings; use report-writing.
     category: documents-and-knowledge
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model decision-driven multi-source research
+        workflow tailored for PanCode.
     audit: pass
     triggers:
       - run deep research on
@@ -416,9 +400,9 @@ entries:
       - evaluate these sources and tradeoffs
       - test alternative explanations for
       - find the switching value for this decision
-    version: 0.1.1
+    version: 0.1.2
     sourceUrl: packs/skills/research/deep-research
-    sha256: 793d10104809c60750ca658a8d54ae2ba6ac74a979644002c006444265c0804c
+    sha256: 8692ebf80001000a75c1e38cdf9f30ed4df431eb997d8bcaffcd26ea0e0b533d
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -451,34 +435,6 @@ entries:
         name: design-council
   - kind: skill
     publisher: pancode
-    name: experiment-protocol
-    description: "Pre-registers a performance study, numerical comparison, parameter
-      sweep, or benchmark: thresholds, tolerances, environment pins, and verdict
-      conditions locked into the validation contract before any measurement. Not
-      for diagnosing a stalled bug; use scientific-debugging. Not for open
-      source-based decision research without a new measurement; use
-      deep-research. Not for writing up completed findings into a report or
-      deck; use report-writing."
-    category: science-and-data
-    lineage: *a1
-    audit: pass
-    triggers:
-      - benchmark these implementations
-      - pre-register a performance experiment
-      - run a parameter sweep
-      - define numerical tolerances
-      - reproduce these results
-      - compare solver accuracy
-    version: 0.4.0
-    sourceUrl: packs/skills/research/experiment-protocol
-    sha256: bdc88b01f921549e0b4524524c22333f187d004a7efae3dae88a306b73f00b15
-    license: LicenseRef-PanCode-1.0
-    tier: core
-    provides:
-      - kind: skill
-        name: experiment-protocol
-  - kind: skill
-    publisher: pancode
     name: extension-authoring
     description: Builds, tests, and debugs PanCode api 2 extensions with declared
       capabilities and host-rendered views. Not for instruction-only skills; use
@@ -491,9 +447,9 @@ entries:
       - add an extension hook
       - create an extension workspace
       - debug extension reload
-    version: 0.1.12
+    version: 0.1.13
     sourceUrl: packs/skills/meta/extension-authoring
-    sha256: 89c88108990c6876bc986c961790420ff3c1f7c9b3ecacd0d0024ffd50260680
+    sha256: 16a14066ee765f7cbca2bbbeec527a402b81284a9f9d6952731a59a929431de4
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -508,7 +464,13 @@ entries:
       creation from a PRD; use backlog. Not for diagnosing an existing issue;
       use fix-issue."
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: curated
+      upstream: https://github.com/mattpocock/skills
+      revision: 5bcbabacf49c8158152a05ce361e0b5b846dd888
+      license: MIT
+      adaptation: Adapted for PanCode issue evidence capture, deduplication,
+        confirmation, and gh tracker workflows.
     audit: pass
     triggers:
       - file a ticket
@@ -531,7 +493,13 @@ entries:
       operator when the user asks whether a capability exists as a skill. Not
       for authoring a new skill; use skill-authoring.
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: curated
+      upstream: https://github.com/vercel-labs/skills (skills/find-skills)
+      revision: d6a9216cb6f70efaec9906aa923dd4a3d4b1f5a3
+      license: MIT
+      adaptation: Adapted for PanHub catalog discovery and reviewed operator
+        installation without unrequested installs.
     audit: pass
     triggers:
       - find a skill
@@ -539,9 +507,9 @@ entries:
       - install a skill
       - add an agent skill
       - search the skills marketplace
-    version: 0.4.0
+    version: 0.4.1
     sourceUrl: packs/skills/meta/find-skills
-    sha256: 5756f71f09e41f18469a1dfadc148f06c414fda396b88c50beddcd3fb3e9c6ae
+    sha256: 05f02a18d394ec087fc4376a47958987672703ceb679556e7a1e6c80b1287f33
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -555,7 +523,11 @@ entries:
       against the acceptance criteria, leaving a verified uncommitted change.
       Not for filing; use file-ticket. Not for committing or PRs; use ship."
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model issue diagnosis, targeted fix, and
+        verification workflow for PanCode.
     audit: pass
     triggers:
       - fix issue 123
@@ -579,7 +551,11 @@ entries:
       not permitted because contained commands cannot open Unix sockets. Use
       only when the operator asks to use Herdr.
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model contained terminal orchestration procedure
+        for PanCode.
     audit: pass
     triggers:
       - use herdr
@@ -610,6 +586,8 @@ entries:
     tier: core
     mcpDigest: 57eee073ad45286965e24fdfc4de694bbf0659307ad302e922a122eba768ceed
     provides:
+      - kind: mcp
+        name: hpc
       - kind: skill
         name: hpc-darshan
         description: "Characterizes an application's I/O from a Darshan log through the
@@ -641,13 +619,15 @@ entries:
     version: 1.3.0
     source:
       repo: https://github.com/PanStudio/keepindex
-      commit: 51bb183f45f318ed244eac31e3dc1e21a011e750
+      commit: b72b1f9e13a095cf1138308dd301c3cf90cae998
       subdir: pancode
     sha256: a733389700c12ff43bb16d364844b71eca5ade988dea7c39dd15c6fb07e9fd51
     license: Apache-2.0
     tier: verified
     mcpDigest: 4a01f57bb55fe31cdc9a48c1174f99b3f618355e955ae0a27181b2d524bcfa06
     provides:
+      - kind: mcp
+        name: keepindex
       - kind: skill
         name: keepindex-grounded-search
         description: Answers questions about the user's own notes, Obsidian vaults,
@@ -740,7 +720,11 @@ entries:
       structure, symbols and imports, as one standalone HTML file with a
       readable overview and expandable source evidence.
     category: planning-and-teamwork
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model codebase exploration and mapping workflow
+        using PanCode code navigation.
     audit: pass
     triggers:
       - map this repository
@@ -769,12 +753,15 @@ entries:
     version: 0.4.0
     source:
       repo: https://github.com/PanStudio/pancite
-      commit: 5c59af16cab408e4019edc573d472a1271dbef39
+      commit: d1a950efca44d5d9a490d98df6dc0d66782c6442
       subdir: pancode
     sha256: 4c9e59442bfefe8143137e7f12f82e14d047ddc6557dfa0f172f24894e95edd6
     license: Apache-2.0
     tier: verified
     mcpDigest: 6529ec220ab74fe47e482e9d93b91f5b77d607f2f1d9c22241955bff78de8516
+    provides:
+      - kind: mcp
+        name: pancite
   - kind: skill
     publisher: pancode
     name: pancode-dev
@@ -811,9 +798,9 @@ entries:
       - smoke the candidate build
       - check the live smoke route
       - choose a focused PanCode test
-    version: 0.6.2
+    version: 0.6.3
     sourceUrl: packs/skills/meta/pancode-test
-    sha256: 47d1f1f6e9d899fa510eb0f312d034ae829128ff835b2bfd03d604dce602fc03
+    sha256: fd5e91d0a0e39b5fdda9e653bc69607a9fa1ff53160d001ea4634348e659ef58
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -854,7 +841,7 @@ entries:
     version: 1.2.0
     source:
       repo: https://github.com/PanStudio/panwrite
-      commit: 8079b37d765c5c82666717a69d2a8f4b098f9662
+      commit: 92114d4d060c2f4eb0cb6482d3f63fc25dd24a95
       subdir: pancode/plugin
     sha256: ed40607b531b437754238b3e3bf6ec109a108d7de3e1bf14bec93bb3af75804c
     license: Apache-2.0
@@ -1130,7 +1117,7 @@ entries:
     version: 1.2.0
     source:
       repo: https://github.com/PanStudio/panwrite
-      commit: 8079b37d765c5c82666717a69d2a8f4b098f9662
+      commit: 92114d4d060c2f4eb0cb6482d3f63fc25dd24a95
       subdir: pancode/extension
     sha256: ad233fae22a5c21ebc02dfb12a6f98ea7abcba8b40719cffc5bd9752c1364486
     license: Apache-2.0
@@ -1148,7 +1135,13 @@ entries:
       compact decision log. Not for a multi-perspective debate; use
       design-council.
     category: planning-and-teamwork
-    lineage: *a1
+    lineage:
+      kind: curated
+      upstream: https://github.com/mattpocock/skills (skills/productivity/grill-me)
+      revision: 5bcbabacf49c8158152a05ce361e0b5b846dd888
+      license: MIT
+      adaptation: Adapted phased plan stress-testing interview for PanCode ask_user
+        prompts and compact decision logs.
     audit: pass
     triggers:
       - review this plan through an interview
@@ -1174,7 +1167,11 @@ entries:
       run cold (build depth). Not for engineering decisions; use architecture.
       Not for slicing a milestone into a sprint; use sprint-plan."
     category: planning-and-teamwork
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model product requirements authoring workflow
+        tailored for PanCode.
     audit: pass
     triggers:
       - write a PRD
@@ -1196,10 +1193,15 @@ entries:
     name: prototype
     description: "Answers a design question with throwaway code: a clearly marked,
       runnable, no-persistence prototype whose verdict is kept and whose code is
-      discarded. Not for pre-registered performance experiments; use
-      experiment-protocol. Not for production implementation."
+      discarded. Not for production implementation."
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: curated
+      upstream: https://github.com/mattpocock/skills (skills/engineering/prototype)
+      revision: 5bcbabacf49c8158152a05ce361e0b5b846dd888
+      license: MIT
+      adaptation: Adapted for PanCode tools, disposable scratch prototypes, and
+        cross-model execution.
     audit: pass
     triggers:
       - throwaway prototype
@@ -1207,9 +1209,9 @@ entries:
       - prototype this state model
       - sanity-check this logic
       - what should this UI look like
-    version: 0.4.6
+    version: 0.4.7
     sourceUrl: packs/skills/coding/prototype
-    sha256: 8afe4c95c5bc20e5c7a8d51759e5ec2fa3373b00a353413ee81a081202418401
+    sha256: 34d96387ecbc652112bad209a37986c4c650f449c7b724618c97593eae446b84
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1226,7 +1228,11 @@ entries:
       architecture contracts; use tech-spec. Not for a product requirements
       interview; use prd.
     category: documents-and-knowledge
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model narrative report drafting workflow
+        tailored for PanCode.
     audit: pass
     triggers:
       - write a report from these findings
@@ -1268,7 +1274,11 @@ entries:
       checks, and completing the operation. Not for integrating many branches;
       use worktree-merge.
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model Git conflict resolution and verification
+        workflow for PanCode.
     audit: pass
     triggers:
       - merge conflict
@@ -1301,68 +1311,14 @@ entries:
     tier: core
     mcpDigest: 7c0326f16f656ed95960e75dfd6771420b67d367b6ac16ac88995b836ac8ff74
     provides:
+      - kind: mcp
+        name: catalog
       - kind: skill
         name: science-data
         description: "Finds and explores scientific data: where is the data, which
           dataset a store tag holds or a data catalog lists, and how to keep
           results with provenance. Reads HDF5, NetCDF, Parquet and CSV read-only
           via PanCode's gateway data capability for structure…"
-  - kind: skill
-    publisher: pancode
-    name: scientific-debugging
-    description: Diagnoses stalled or cross-system failures and wrong, NaN,
-      nondeterministic, or unexpectedly slow scientific results through
-      falsifiable hypotheses across distinct fault classes, with evidence-cited
-      verdicts before any fix. Not for designing benchmarks or pre-registered
-      experiments; use experiment-protocol. Not for open decision research
-      without a failing result; use deep-research. Not for writing a postmortem
-      or report from settled findings; use report-writing.
-    category: science-and-data
-    lineage: *a1
-    audit: pass
-    triggers:
-      - wrong scientific results
-      - nondeterministic HPC code
-      - unexplained performance regression
-      - diagnose NaNs
-      - debug with falsifiable hypotheses
-      - scientific root cause
-    version: 0.4.0
-    sourceUrl: packs/skills/research/scientific-debugging
-    sha256: c5afe17a172d245ae6ebe03a838048291ba2481dac8054a3f7891fcf2edf3ea6
-    license: LicenseRef-PanCode-1.0
-    tier: core
-    provides:
-      - kind: skill
-        name: scientific-debugging
-  - kind: skill
-    publisher: pancode
-    name: scientific-modernization
-    description: Modernizes, ports, rewrites, packages, or replaces established
-      scientific software in independently validated stages against an external
-      scientific oracle, settling compatibility and upstream stewardship before
-      calling it complete. Not for an isolated benchmark; use
-      experiment-protocol. Not for diagnosing wrong results; use
-      scientific-debugging. Not for open decision research outside a software
-      migration; use deep-research.
-    category: science-and-data
-    lineage: *a1
-    audit: pass
-    triggers:
-      - modernize this scientific code
-      - rewrite this scientific software in Rust
-      - port this solver to GPU
-      - migrate the scientific build system
-      - create a maintained fork
-      - preserve scientific parity
-    version: 0.4.8
-    sourceUrl: packs/skills/research/scientific-modernization
-    sha256: 8894f591558dc1c30f5b7302d279890f01a2c6064ed59abe40ceafc7703adc54
-    license: LicenseRef-PanCode-1.0
-    tier: core
-    provides:
-      - kind: skill
-        name: scientific-modernization
   - kind: skill
     publisher: pancode
     name: ship
@@ -1395,7 +1351,11 @@ entries:
       body and length earn their cost and keeping it portable across agents. Not
       for building a PanCode extension; use extension-authoring.
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model Agent Skills authoring and validation
+        workflow tailored for PanCode.
     audit: pass
     triggers:
       - write a SKILL.md
@@ -1425,7 +1385,11 @@ entries:
       explanation; answer it. Not for a written repository overview; use
       map-codebase."
     category: planning-and-teamwork
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model interactive codebase tutoring workflow
+        tailored for PanCode.
     audit: pass
     triggers:
       - teach me this codebase
@@ -1449,7 +1413,11 @@ entries:
       with done-when verification per slice; never fabricates a plan. Not for
       deciding the approach; use architecture.
     category: planning-and-teamwork
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model sprint slicing and task planning workflow
+        tailored for PanCode.
     audit: pass
     triggers:
       - plan an executable sprint
@@ -1469,10 +1437,15 @@ entries:
     publisher: pancode
     name: tdd
     description: Builds a feature or fix test-first, red to green at pre-agreed
-      public seams, one vertical slice at a time. Not for designing benchmark
-      criteria; use experiment-protocol.
+      public seams, one vertical slice at a time.
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams:
+        - https://github.com/mattpocock/skills
+        - https://github.com/obra/superpowers
+      contribution: Synthesized cross-model test-driven development workflow combining
+        named and community patterns for PanCode verification across models.
     audit: pass
     triggers:
       - test-driven development
@@ -1480,9 +1453,9 @@ entries:
       - red green
       - build this test-first
       - reproduce the bug with a test
-    version: 0.5.0
+    version: 0.5.1
     sourceUrl: packs/skills/coding/tdd
-    sha256: e7654a1c6bada556f6773db23e4dd3741293b197d2c60b4a1f6f7c6d202ec84d
+    sha256: 95042e4a84db521124fc823230a7813d10e1a2a25d3d280bc74ef2ade0166c3e
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1520,7 +1493,11 @@ entries:
       User-invoked only. Not for weighing approaches or deciding the design; use
       architecture first."
     category: planning-and-teamwork
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model typed technical specification workflow
+        tailored for PanCode.
     audit: pass
     triggers:
       - write a tech spec
@@ -1566,6 +1543,30 @@ entries:
           public behavior, exact types and speed stay unchanged, one…"
   - kind: skill
     publisher: pancode
+    name: ts-standards
+    description: Correct-by-construction TypeScript rules (errors as values, parse
+      don't validate, illegal states unrepresentable, deep modules) for writing
+      or refactoring TypeScript when the project has not pinned its own
+      standards.
+    category: developer-tools
+    lineage: *a1
+    audit: pass
+    triggers:
+      - TypeScript coding standards
+      - errors as values
+      - parse don't validate
+      - illegal states unrepresentable
+      - functional core imperative shell
+    version: 0.5.1
+    sourceUrl: packs/skills/coding/ts-standards
+    sha256: 8eea65f87940f4cb059f51b6637a05d6e54fba17276c855a1a4a071b1854de69
+    license: LicenseRef-PanCode-1.0
+    tier: core
+    provides:
+      - kind: skill
+        name: ts-standards
+  - kind: skill
+    publisher: pancode
     name: web-debug
     description: "Debugs a web front end in a headless browser: starts the dev
       server and a page check in one command, reads console errors, uncaught
@@ -1599,7 +1600,11 @@ entries:
       verified health check. Not for merging finished worktrees; use
       worktree-merge. Not for closeout; use branch-closeout.
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model Git worktree creation and isolation
+        workflow for PanCode.
     audit: pass
     triggers:
       - create a git worktree
@@ -1623,7 +1628,11 @@ entries:
       creating worktrees; use worktree-create. Not for closeout; use
       branch-closeout.
     category: developer-tools
-    lineage: *a1
+    lineage:
+      kind: synthesized
+      upstreams: []
+      contribution: Synthesized cross-model Git worktree integration and verification
+        workflow for PanCode.
     audit: pass
     triggers:
       - merge my worktrees
@@ -1648,13 +1657,15 @@ entries:
     version: 0.8.3
     source:
       repo: https://github.com/PanStudio/zulipchat-mcp
-      commit: d70d96d30d9e14b16a7748a690fac161dea31411
+      commit: 3e1169ea7e4b318af10d470118513cbfdddea3df
       subdir: pancode
     sha256: 63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae
     license: MIT
     tier: verified
     mcpDigest: 6c5fe523eacac6f7f2637b88017a2a16904d0a2586064d1d1578efe2559ebe8c
     provides:
+      - kind: mcp
+        name: zulipchat
       - kind: skill
         name: zulipchat
         description: Use ZulipChat MCP for authorized Zulip messaging and reading, and

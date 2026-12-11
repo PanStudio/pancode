@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "25680d72e1fd724aabc48b497a2183bcd6c9b1805a4edb578d5010325e79afff",
-		"rows": 55,
+		"sha256": "76f6c93f0261aff8e9a52976c8c2f7747c490d9bd001a6afb715e351766ce5de",
+		"rows": 51,
 		"revoked": 0
 	},
 	"rows": [
@@ -62,7 +62,7 @@
 			"licence": "Apache-2.0",
 			"source": {
 				"repository": "https://github.com/PanStudio/panwrite",
-				"commit": "8079b37d765c5c82666717a69d2a8f4b098f9662",
+				"commit": "92114d4d060c2f4eb0cb6482d3f63fc25dd24a95",
 				"path": "pancode/extension"
 			},
 			"sha256": "ad233fae22a5c21ebc02dfb12a6f98ea7abcba8b40719cffc5bd9752c1364486",
@@ -93,8 +93,8 @@
 			"tier": "verified",
 			"licence": "Apache-2.0",
 			"source": {
-				"repository": "https://github.com/PanStudio/autotldr",
-				"commit": "d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c",
+				"repository": "https://github.com/PanStudio/pantldr",
+				"commit": "916f00889ad511c920ba1792049d46119e487c14",
 				"path": "pancode"
 			},
 			"sha256": "38506f59891251d77a6fa77dcc64048e0525f59c732fb04b10249873cb10f4ac",
@@ -141,7 +141,7 @@
 			"licence": "Apache-2.0",
 			"source": {
 				"repository": "https://github.com/PanStudio/keepindex",
-				"commit": "51bb183f45f318ed244eac31e3dc1e21a011e750",
+				"commit": "b72b1f9e13a095cf1138308dd301c3cf90cae998",
 				"path": "pancode"
 			},
 			"sha256": "a733389700c12ff43bb16d364844b71eca5ade988dea7c39dd15c6fb07e9fd51",
@@ -191,7 +191,7 @@
 			"licence": "Apache-2.0",
 			"source": {
 				"repository": "https://github.com/PanStudio/pancite",
-				"commit": "5c59af16cab408e4019edc573d472a1271dbef39",
+				"commit": "d1a950efca44d5d9a490d98df6dc0d66782c6442",
 				"path": "pancode"
 			},
 			"sha256": "4c9e59442bfefe8143137e7f12f82e14d047ddc6557dfa0f172f24894e95edd6",
@@ -208,7 +208,7 @@
 			"licence": "Apache-2.0",
 			"source": {
 				"repository": "https://github.com/PanStudio/panwrite",
-				"commit": "8079b37d765c5c82666717a69d2a8f4b098f9662",
+				"commit": "92114d4d060c2f4eb0cb6482d3f63fc25dd24a95",
 				"path": "pancode/plugin"
 			},
 			"sha256": "ed40607b531b437754238b3e3bf6ec109a108d7de3e1bf14bec93bb3af75804c",
@@ -255,7 +255,7 @@
 			"licence": "MIT",
 			"source": {
 				"repository": "https://github.com/PanStudio/zulipchat-mcp",
-				"commit": "d70d96d30d9e14b16a7748a690fac161dea31411",
+				"commit": "3e1169ea7e4b318af10d470118513cbfdddea3df",
 				"path": "pancode"
 			},
 			"sha256": "63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae",
@@ -295,7 +295,7 @@
 			"kind": "skill",
 			"name": "ast-grep",
 			"publisher": "pancode",
-			"version": "0.4.0",
+			"version": "0.4.1",
 			"description": "Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find.",
 			"category": "developer-tools",
 			"tier": "core",
@@ -303,7 +303,7 @@
 			"source": {
 				"path": "hub/packs/skills/coding/ast-grep"
 			},
-			"sha256": "6eeb55d153fb4fbd69291d8dbc217551390e0bbd6a4891b89fd4d8fadc1ed817",
+			"sha256": "ed526f2473dbcc6dcaf9f8177319202f5d0b49f54f9c8273aa2486902af8c21c",
 			"install": "pancode hub install skill:ast-grep"
 		},
 		{
@@ -353,21 +353,6 @@
 		},
 		{
 			"kind": "skill",
-			"name": "coding-standards",
-			"publisher": "pancode",
-			"version": "0.5.0",
-			"description": "Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards.",
-			"category": "developer-tools",
-			"tier": "core",
-			"licence": "LicenseRef-PanCode-1.0",
-			"source": {
-				"path": "hub/packs/skills/coding/coding-standards"
-			},
-			"sha256": "83359488792d230f09fa0ada0131e151fb33af51fa37dc294cf1eef62a467ec3",
-			"install": "pancode hub install skill:coding-standards"
-		},
-		{
-			"kind": "skill",
 			"name": "context-handoff",
 			"publisher": "pancode",
 			"version": "0.6.0",
@@ -398,32 +383,17 @@
 		},
 		{
 			"kind": "skill",
-			"name": "credentials",
-			"publisher": "pancode",
-			"version": "0.2.5",
-			"description": "Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider target configuration; use pancode auth and target settings.",
-			"category": "developer-tools",
-			"tier": "core",
-			"licence": "LicenseRef-PanCode-1.0",
-			"source": {
-				"path": "hub/packs/skills/meta/credentials"
-			},
-			"sha256": "fd4d95a82f97905d609b8bc4d4590617262bc59ceb281a8a3149906f838f417b",
-			"install": "pancode hub install skill:credentials"
-		},
-		{
-			"kind": "skill",
 			"name": "deep-research",
 			"publisher": "pancode",
-			"version": "0.1.1",
-			"description": "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for benchmarks or measurements; use experiment-protocol. Not for diagnosing a failing result; use scientific-debugging. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing.",
+			"version": "0.1.2",
+			"description": "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing.",
 			"category": "documents-and-knowledge",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/skills/research/deep-research"
 			},
-			"sha256": "793d10104809c60750ca658a8d54ae2ba6ac74a979644002c006444265c0804c",
+			"sha256": "8692ebf80001000a75c1e38cdf9f30ed4df431eb997d8bcaffcd26ea0e0b533d",
 			"install": "pancode hub install skill:deep-research"
 		},
 		{
@@ -443,24 +413,9 @@
 		},
 		{
 			"kind": "skill",
-			"name": "experiment-protocol",
-			"publisher": "pancode",
-			"version": "0.4.0",
-			"description": "Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging. Not for open source-based decision research without a new measurement; use deep-research. Not for writing up completed findings into a report or deck; use report-writing.",
-			"category": "science-and-data",
-			"tier": "core",
-			"licence": "LicenseRef-PanCode-1.0",
-			"source": {
-				"path": "hub/packs/skills/research/experiment-protocol"
-			},
-			"sha256": "bdc88b01f921549e0b4524524c22333f187d004a7efae3dae88a306b73f00b15",
-			"install": "pancode hub install skill:experiment-protocol"
-		},
-		{
-			"kind": "skill",
 			"name": "extension-authoring",
 			"publisher": "pancode",
-			"version": "0.1.12",
+			"version": "0.1.13",
 			"description": "Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.",
 			"category": "developer-tools",
 			"tier": "core",
@@ -468,7 +423,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/extension-authoring"
 			},
-			"sha256": "89c88108990c6876bc986c961790420ff3c1f7c9b3ecacd0d0024ffd50260680",
+			"sha256": "16a14066ee765f7cbca2bbbeec527a402b81284a9f9d6952731a59a929431de4",
 			"install": "pancode hub install skill:extension-authoring"
 		},
 		{
@@ -490,7 +445,7 @@
 			"kind": "skill",
 			"name": "find-skills",
 			"publisher": "pancode",
-			"version": "0.4.0",
+			"version": "0.4.1",
 			"description": "Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring.",
 			"category": "developer-tools",
 			"tier": "core",
@@ -498,7 +453,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/find-skills"
 			},
-			"sha256": "5756f71f09e41f18469a1dfadc148f06c414fda396b88c50beddcd3fb3e9c6ae",
+			"sha256": "05f02a18d394ec087fc4376a47958987672703ceb679556e7a1e6c80b1287f33",
 			"install": "pancode hub install skill:find-skills"
 		},
 		{
@@ -565,7 +520,7 @@
 			"kind": "skill",
 			"name": "pancode-test",
 			"publisher": "pancode",
-			"version": "0.6.2",
+			"version": "0.6.3",
 			"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
 			"category": "developer-tools",
 			"tier": "core",
@@ -573,7 +528,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-test"
 			},
-			"sha256": "47d1f1f6e9d899fa510eb0f312d034ae829128ff835b2bfd03d604dce602fc03",
+			"sha256": "fd5e91d0a0e39b5fdda9e653bc69607a9fa1ff53160d001ea4634348e659ef58",
 			"install": "pancode hub install skill:pancode-test"
 		},
 		{
@@ -625,15 +580,15 @@
 			"kind": "skill",
 			"name": "prototype",
 			"publisher": "pancode",
-			"version": "0.4.6",
-			"description": "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for pre-registered performance experiments; use experiment-protocol. Not for production implementation.",
+			"version": "0.4.7",
+			"description": "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for production implementation.",
 			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/skills/coding/prototype"
 			},
-			"sha256": "8afe4c95c5bc20e5c7a8d51759e5ec2fa3373b00a353413ee81a081202418401",
+			"sha256": "34d96387ecbc652112bad209a37986c4c650f449c7b724618c97593eae446b84",
 			"install": "pancode hub install skill:prototype"
 		},
 		{
@@ -665,36 +620,6 @@
 			},
 			"sha256": "a8cd385e117180ac8dd2ce82b27604e91fa1cb355e4ae29992f0be6f8d6f0b58",
 			"install": "pancode hub install skill:resolve-merge-conflicts"
-		},
-		{
-			"kind": "skill",
-			"name": "scientific-debugging",
-			"publisher": "pancode",
-			"version": "0.4.0",
-			"description": "Diagnoses stalled or cross-system failures and wrong, NaN, nondeterministic, or unexpectedly slow scientific results through falsifiable hypotheses across distinct fault classes, with evidence-cited verdicts before any fix. Not for designing benchmarks or pre-registered experiments; use experiment-protocol. Not for open decision research without a failing result; use deep-research. Not for writing a postmortem or report from settled findings; use report-writing.",
-			"category": "science-and-data",
-			"tier": "core",
-			"licence": "LicenseRef-PanCode-1.0",
-			"source": {
-				"path": "hub/packs/skills/research/scientific-debugging"
-			},
-			"sha256": "c5afe17a172d245ae6ebe03a838048291ba2481dac8054a3f7891fcf2edf3ea6",
-			"install": "pancode hub install skill:scientific-debugging"
-		},
-		{
-			"kind": "skill",
-			"name": "scientific-modernization",
-			"publisher": "pancode",
-			"version": "0.4.8",
-			"description": "Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle, settling compatibility and upstream stewardship before calling it complete. Not for an isolated benchmark; use experiment-protocol. Not for diagnosing wrong results; use scientific-debugging. Not for open decision research outside a software migration; use deep-research.",
-			"category": "science-and-data",
-			"tier": "core",
-			"licence": "LicenseRef-PanCode-1.0",
-			"source": {
-				"path": "hub/packs/skills/research/scientific-modernization"
-			},
-			"sha256": "8894f591558dc1c30f5b7302d279890f01a2c6064ed59abe40ceafc7703adc54",
-			"install": "pancode hub install skill:scientific-modernization"
 		},
 		{
 			"kind": "skill",
@@ -760,15 +685,15 @@
 			"kind": "skill",
 			"name": "tdd",
 			"publisher": "pancode",
-			"version": "0.5.0",
-			"description": "Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time. Not for designing benchmark criteria; use experiment-protocol.",
+			"version": "0.5.1",
+			"description": "Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time.",
 			"category": "developer-tools",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/skills/coding/tdd"
 			},
-			"sha256": "e7654a1c6bada556f6773db23e4dd3741293b197d2c60b4a1f6f7c6d202ec84d",
+			"sha256": "95042e4a84db521124fc823230a7813d10e1a2a25d3d280bc74ef2ade0166c3e",
 			"install": "pancode hub install skill:tdd"
 		},
 		{
@@ -800,6 +725,21 @@
 			},
 			"sha256": "a3dac5d8b9753a7e8bc7fe4bd58f7111d16bc515eee95db1818a69fb6e22772e",
 			"install": "pancode hub install skill:tech-spec"
+		},
+		{
+			"kind": "skill",
+			"name": "ts-standards",
+			"publisher": "pancode",
+			"version": "0.5.1",
+			"description": "Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards.",
+			"category": "developer-tools",
+			"tier": "core",
+			"licence": "LicenseRef-PanCode-1.0",
+			"source": {
+				"path": "hub/packs/skills/coding/ts-standards"
+			},
+			"sha256": "8eea65f87940f4cb059f51b6637a05d6e54fba17276c855a1a4a071b1854de69",
+			"install": "pancode hub install skill:ts-standards"
 		},
 		{
 			"kind": "skill",
