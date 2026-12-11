@@ -441,15 +441,11 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 					// abandoned turns.
 					rescopeToBranch(session, turns, turnId);
 					// The transcript just shrank to the chosen turn; say why, and that nothing was lost.
-					// A turn has later turns when a message, compaction or branch row hangs from it; only a legacy
-					// tree.json session, which has no message rows, needs the full snapshot to say so.
-					const later = turns.some((entry) => entry.kind === "message")
-						? turns.some(
-								(entry) =>
-									entry.parentTurnId === turnId &&
-									(entry.kind === "message" || entry.kind === "compactionSummary" || entry.kind === "branchSummary"),
-							)
-						: (session.tree()?.nodesById[turnId]?.children.length ?? 0) > 0;
+					const later = turns.some(
+						(entry) =>
+							entry.parentTurnId === turnId &&
+							(entry.kind === "message" || entry.kind === "compactionSummary" || entry.kind === "branchSummary"),
+					);
 					deps.notify(
 						"info",
 						later
