@@ -42,7 +42,7 @@ The example’s private `package.json` declares its test command. With the archi
 
 If an approval card appears, read the command before allowing it. In the recorded run, the check exited 0 with seven passing tests, and PanCode read the test file for the table. Naming the file keeps a fast model from searching the project for it.
 
-![PanCode 0.9.9 inside PanTerm after running the declared test check under examples/temperature-calibration: Panos prints a table of the reference temperatures tested in calibration.test.mjs alongside the verified check.](/assets/guides/tui-verify-table.webp)
+![PanCode 0.9.9 in the PanCode window after running the declared test check under examples/temperature-calibration: Panos prints a table of the reference temperatures tested in calibration.test.mjs alongside the verified check.](/assets/guides/tui-verify-table.webp)
 
 To run the same tests yourself from the repository root:
 

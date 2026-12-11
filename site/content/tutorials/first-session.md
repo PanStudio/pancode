@@ -1,6 +1,6 @@
 ## 1. Install PanCode
 
-Run this in a Linux, macOS or WSL terminal. The installer bundles Node.js, needs no root, and sets up PanTerm (PanCode's own terminal window) on Linux x64 (glibc 2.28 or newer), macOS (arm64 and x64) and WSL x64. For PowerShell (with PanTerm on Windows x64), npm or bun, see [Install PanCode](/docs.html).
+Run this in a Linux, macOS or WSL 2 terminal. The installer bundles Node.js, needs no root, and includes the PanCode window on native Linux x64 (glibc 2.28 or newer), macOS (arm64 and x64) and WSL x64. On native Windows, run `irm https://pancode.dev/install.ps1 | iex` in PowerShell (with the PanCode window on Windows x64); for npm or bun, see [Install PanCode](/docs.html).
 
 ```sh
 curl -fsSL https://pancode.dev/install.sh | sh
@@ -8,7 +8,7 @@ curl -fsSL https://pancode.dev/install.sh | sh
 
 ## 2. Connect a model and check your routes
 
-Choose `1` at the installer's start prompt, or open PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`, to boot PanTerm straight into Panos at home. Bare `pancode` in any terminal opens directly in that terminal:
+Choose `1` at the installer's start prompt, or open PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`, to boot straight into Panos at home in the PanCode window. Bare `pancode` in any terminal opens directly in that terminal:
 
 ```sh
 cd /path/to/your/project
@@ -30,12 +30,12 @@ pancode doctor
 
 ## 3. Open a workspace
 
-In PanTerm, a launcher window boots straight into Panos at home beside the expanded, mouse-ready `HOME | THREADS | FOLDERS` side rail. Click or select a project or session in `HOME` to open it in a new tab (an open session tab is focused instead of duplicated).
+In the PanCode window, launching from your app menu boots straight into Panos at home beside the expanded, mouse-ready `HOME | THREADS | FOLDERS` side rail. Click or select a project or session in `HOME` to open it in a new tab (an open session tab is focused instead of duplicated).
 
-On your first run, PanCode opens a guided tour (six steps in PanTerm, four outside; replay any time with `/tour`). Starting bare `pancode` inside a project opens Panos there directly, while starting it in `~` shows the pre-boot Home list. Prefer a browser? The [desktop walkthrough](/tutorials/desktop-and-terminal.html) covers the local desktop alpha.
+On your first run, PanCode opens a guided tour (six steps in the PanCode window, four outside; replay any time with `/tour`). Starting bare `pancode` inside a project opens Panos there directly, while starting it in `~` shows the pre-boot Home list. Prefer a browser? The [workspace walkthrough](/tutorials/desktop-and-terminal.html) covers `/web` and the local web interface.
 
 ::: capture panterm-home panterm-tour
-PanTerm opens straight into Panos at home beside the HOME rail, and walks through the workspace on first run.
+PanCode opens straight into Panos at home beside the HOME rail, and walks through the workspace on first run.
 :::
 
 ## 4. Ask a focused question
@@ -61,7 +61,7 @@ Use your project's real test name. Read the diff and the check output yourself b
 
 ## Keep going
 
-Quit and run `pancode --continue` to return to this conversation, or pick a goal thread in `/resume` or PanTerm's `HOME | THREADS | FOLDERS` rail. Inside a session, `/model` switches models, `/routes` shows your route table, `Alt+1` to `Alt+5` switch panels, and `/help` lists commands. For a guided tour, run `/tour` or ask [“Show me around PanCode”](/docs/guide/show-me-around.html).
+Quit and run `pancode --continue` to return to this conversation, or pick a goal thread in `/resume` or the `HOME | THREADS | FOLDERS` rail. Inside a session, `/model` switches models, `/routes` shows your route table, `Alt+1` to `Alt+5` switch panels, and `/help` lists commands. For a guided tour, run `/tour` or ask [“Show me around PanCode”](/docs/guide/show-me-around.html).
 
 ::: next
 - [Let PanCode work without watching every call](/tutorials/let-it-work-with-containment-and-rewind.html)

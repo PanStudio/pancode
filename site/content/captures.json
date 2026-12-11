@@ -8,12 +8,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Home boot",
-			"alt": "PanCode 0.9.9 launcher-window home boot inside PanTerm: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.",
-			"caption": "PanCode opens directly into Panos at home inside PanTerm, with the HOME, THREADS, and FOLDERS side rail expanded beside the composer.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 home boot in the PanCode window: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.",
+			"caption": "PanCode opens directly into Panos at home in the PanCode window, with the HOME, THREADS, and FOLDERS side rail expanded beside the composer.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step."
 		},
 		"tui-verify": {
 			"image": "assets/tui-verify.webp",
@@ -21,12 +21,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Verify",
-			"alt": "PanCode 0.9.9 inside PanTerm on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.",
-			"caption": "The one-line fix as a diff inside PanTerm, followed by the declared test check passing.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.",
+			"caption": "The one-line fix as a diff in the PanCode window, followed by the declared test check passing.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify\" step."
 		},
 		"tui-verify-result": {
 			"image": "assets/guides/tui-verify-result.webp",
@@ -34,12 +34,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Result",
-			"alt": "PanCode 0.9.9 inside PanTerm after the fix: Panos reports the root cause in temperature.mjs, the one-line edit, and the passing calibration test suite, ending with Done.",
-			"caption": "The turn report inside PanTerm: the cause, the edit, and the passing test check.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 in the PanCode window after the fix: Panos reports the root cause in temperature.mjs, the one-line edit, and the passing calibration test suite, ending with Done.",
+			"caption": "The turn report in the PanCode window: the cause, the edit, and the passing test check.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify-result\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify-result\" step."
 		},
 		"tui-view-result": {
 			"image": "assets/guides/tui-view-result.webp",
@@ -47,12 +47,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/views",
-			"alt": "PanCode 0.9.9 /views full-height page inside PanTerm listing recorded diffs, checks, and session artifacts with a live preview pane.",
-			"caption": "/views inside PanTerm inspects recorded check results, diffs, and session artifacts.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 /views full-height page in the PanCode window listing recorded diffs, checks, and session artifacts with a live preview pane.",
+			"caption": "/views in the PanCode window inspects recorded check results, diffs, and session artifacts.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-view-result\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-view-result\" step."
 		},
 		"tui-approval-effect": {
 			"image": "assets/guides/tui-approval-effect.webp",
@@ -60,12 +60,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Approval",
-			"alt": "PanCode 0.9.9 approval card inside PanTerm for bash git push origin main: shows the exact command, effect Publishes to origin, undo warning, and keys to allow, deny, or stop the turn.",
-			"caption": "An outward command like git push pauses on an approval card inside PanTerm stating its effect.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 approval card in the PanCode window for bash git push origin main: shows the exact command, effect Publishes to origin, undo warning, and keys to allow, deny, or stop the turn.",
+			"caption": "An outward command like git push pauses on an approval card in the PanCode window stating its effect.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-approval-effect\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-approval-effect\" step."
 		},
 		"tui-context": {
 			"image": "assets/guides/tui-context.webp",
@@ -73,12 +73,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/context",
-			"alt": "PanCode 0.9.9 /context panel inside PanTerm after one turn: breaks down system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, autocompact reserve, and next-request headroom.",
+			"alt": "PanCode 0.9.9 /context panel in the PanCode window after one turn: breaks down system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, autocompact reserve, and next-request headroom.",
 			"caption": "/context: the window size, the tokens in use, and what fills them.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-context\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-context\" step."
 		},
 		"tui-tree": {
 			"image": "assets/guides/tui-tree.webp",
@@ -86,12 +86,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/tree",
-			"alt": "PanCode 0.9.9 /tree session tree dock inside PanTerm after /fork, showing where the branch forked and listing session turns.",
+			"alt": "PanCode 0.9.9 /tree session tree dock in the PanCode window after /fork, showing where the branch forked and listing session turns.",
 			"caption": "/tree after /fork: the branch records where it came from, and Enter continues from an earlier turn.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-tree\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-tree\" step."
 		},
 		"tui-settings-models": {
 			"image": "assets/guides/tui-settings-models.webp",
@@ -99,12 +99,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Models",
-			"alt": "PanCode 0.9.9 Settings opened on Models inside PanTerm showing configured connections, active model routes, and controls to add a connection.",
+			"alt": "PanCode 0.9.9 Settings opened on Models in the PanCode window showing configured connections, active model routes, and controls to add a connection.",
 			"caption": "Settings: the model answering you, under Models.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-models\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-models\" step."
 		},
 		"tui-settings-fleet": {
 			"image": "assets/guides/tui-settings-fleet.webp",
@@ -112,12 +112,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Workers",
-			"alt": "PanCode 0.9.9 Settings scrolled down Workers inside PanTerm showing local and SSH worker hosts, slot limits, and fleet retries.",
+			"alt": "PanCode 0.9.9 Settings scrolled down Workers in the PanCode window showing local and SSH worker hosts, slot limits, and fleet retries.",
 			"caption": "Settings: worker routing, hosts, and limits under Workers.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-fleet\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-fleet\" step."
 		},
 		"tui-configure-source": {
 			"image": "assets/guides/tui-configure-source.webp",
@@ -125,12 +125,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Route",
-			"alt": "Guided setup in PanCode 0.9.9 inside PanTerm asking what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team, with a note that one short test message is sent before anything is saved.",
-			"caption": "Guided setup inside PanTerm asks what you have: an API key, a subscription, a model server or gateway, or a setup file.",
-			"interface": "PanTerm",
+			"alt": "Guided setup in PanCode 0.9.9 in the PanCode window asking what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team, with a note that one short test message is sent before anything is saved.",
+			"caption": "Guided setup in the PanCode window asks what you have: an API key, a subscription, a model server or gateway, or a setup file.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-configure-source) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. No model. Window capture at the \"tui-configure-source\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-configure-source) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. No model. Window capture at the \"tui-configure-source\" step."
 		},
 		"tui-interop": {
 			"image": "assets/guides/tui-interop.webp",
@@ -138,12 +138,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/interop",
-			"alt": "PanCode 0.9.9 /hub interop panel inside PanTerm listing detected local coding agents with their launch commands and connect or decline actions.",
+			"alt": "PanCode 0.9.9 /hub interop panel in the PanCode window listing detected local coding agents with their launch commands and connect or decline actions.",
 			"caption": "/hub interop lists the coding agents PanCode detected and the entry that connecting would add.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-interop\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-interop\" step."
 		},
 		"cli-interop-inspect": {
 			"image": "assets/guides/cli-interop-inspect.webp",
@@ -248,12 +248,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Session record",
-			"alt": "PanCode 0.9.9 inside PanTerm running pancode telemetry why-stopped, verify, and cost --by turn on the recorded session.",
+			"alt": "PanCode 0.9.9 in the PanCode window running pancode telemetry why-stopped, verify, and cost --by turn on the recorded session.",
 			"caption": "The session's record: why it stopped, whether it verifies, and what each turn used.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"cli-telemetry-session\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"cli-telemetry-session\" step."
 		},
 		"cli-extension-validate": {
 			"image": "assets/guides/cli-extension-validate.webp",
@@ -350,12 +350,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Verify",
-			"alt": "PanCode 0.9.9 inside PanTerm after running the declared test check under examples/temperature-calibration: Panos prints a table of the reference temperatures tested in calibration.test.mjs alongside the verified check.",
-			"caption": "A verified check and structured output table inside PanTerm.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 in the PanCode window after running the declared test check under examples/temperature-calibration: Panos prints a table of the reference temperatures tested in calibration.test.mjs alongside the verified check.",
+			"caption": "A verified check and structured output table in the PanCode window.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify-table\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify-table\" step."
 		},
 		"cast-first-launch": {
 			"image": "assets/guides/cast-first-launch.webp",
@@ -382,12 +382,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Workers",
-			"alt": "PanCode 0.9.9 Settings opened on Workers inside PanTerm showing worker routing, concurrency settings, and host configuration.",
+			"alt": "PanCode 0.9.9 Settings opened on Workers in the PanCode window showing worker routing, concurrency settings, and host configuration.",
 			"caption": "Settings: the default worker's connection, model and thinking level, under Workers.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-workers\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-settings-workers\" step."
 		},
 		"tui-configure-detected": {
 			"image": "assets/guides/tui-configure-detected.webp",
@@ -395,12 +395,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Detected",
-			"alt": "Guided setup in PanCode 0.9.9 inside PanTerm listing a detected local model server on localhost alongside Set up something else.",
+			"alt": "Guided setup in PanCode 0.9.9 in the PanCode window listing a detected local model server on localhost alongside Set up something else.",
 			"caption": "Guided setup detects a running local model server and offers to connect without retyping settings.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-configure-gateway) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-configure-detected\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-configure-gateway) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-configure-detected\" step."
 		},
 		"tui-configure-saved": {
 			"image": "assets/guides/tui-configure-saved.webp",
@@ -408,12 +408,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Saved",
-			"alt": "Guided setup in PanCode 0.9.9 inside PanTerm after verifying and saving the detected local connection and route assignments.",
+			"alt": "Guided setup in PanCode 0.9.9 in the PanCode window after verifying and saving the detected local connection and route assignments.",
 			"caption": "Once verified, guided setup writes the connection and model routes to settings.yaml.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-configure-gateway) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-configure-saved\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-configure-gateway) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-configure-saved\" step."
 		},
 		"cli-store-stat": {
 			"image": "assets/guides/cli-store-stat.webp",
@@ -550,12 +550,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Contract",
-			"alt": "PanCode 0.9.9 inside PanTerm on calibration-lab: Panos writes a structured .pancode/validation.yaml contract and pauses for review before taking measurements.",
+			"alt": "PanCode 0.9.9 in the PanCode window on calibration-lab: Panos writes a structured .pancode/validation.yaml contract and pauses for review before taking measurements.",
 			"caption": "Panos writes thresholds into .pancode/validation.yaml before anything is measured, and records that nothing was validated.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-experiment-contract\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-experiment-contract\" step."
 		},
 		"tui-usage": {
 			"image": "assets/guides/tui-usage.webp",
@@ -563,12 +563,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/usage",
-			"alt": "PanCode 0.9.9 /usage panel inside PanTerm showing session activity, connections, and model usage breakdown.",
-			"caption": "/usage inside PanTerm: session activity, routes, and model usage.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 /usage panel in the PanCode window showing session activity, connections, and model usage breakdown.",
+			"caption": "/usage in the PanCode window: session activity, routes, and model usage.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-usage\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-tui) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-usage\" step."
 		},
 		"tui-poll": {
 			"image": "assets/guides/tui-poll.webp",
@@ -576,12 +576,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Poll",
-			"alt": "PanCode 0.9.9 inside PanTerm showing a completed /poll across three local AI participants comparing node:test, vitest, and jest with rationales and the vote tally.",
+			"alt": "PanCode 0.9.9 in the PanCode window showing a completed /poll across three local AI participants comparing node:test, vitest, and jest with rationales and the vote tally.",
 			"caption": "/poll seats three participants on one question and counts their independent votes.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-covers-poll) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-poll\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-poll) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-poll\" step."
 		},
 		"tui-worker-list": {
 			"image": "assets/guides/tui-worker-list.webp",
@@ -589,12 +589,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Workers",
-			"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 inside PanTerm after a three-worker poll, listing the completed run and its participants.",
+			"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 in the PanCode window after a three-worker poll, listing the completed run and its participants.",
 			"caption": "Alt+2 opens the in-process Agents hub directly inside PanCode to list and inspect this session's workers.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-covers-poll) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-worker-list\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-covers-poll) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-worker-list\" step."
 		},
 		"cli-recorded-run": {
 			"image": "assets/guides/cli-recorded-run.webp",
@@ -628,12 +628,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Plugins",
-			"alt": "PanCode 0.9.9 inside PanTerm showing the bundled plugins and their versions without installing them.",
+			"alt": "PanCode 0.9.9 in the PanCode window showing the bundled plugins and their versions without installing them.",
 			"caption": "The bundled plugins, listed without installing them.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"cli-hub-list-plugin\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"cli-hub-list-plugin\" step."
 		},
 		"tui-hub-skill-tdd": {
 			"image": "assets/guides/tui-hub-skill-tdd.webp",
@@ -641,12 +641,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Browse",
-			"alt": "PanCode 0.9.9 /hub inside PanTerm filtered for the tdd skill, displaying its metadata and install options.",
+			"alt": "PanCode 0.9.9 /hub in the PanCode window filtered for the tdd skill, displaying its metadata and install options.",
 			"caption": "PanHub in Browse mode, filtered to the bundled tdd skill.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-hub-skill-tdd\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-hub-skill-tdd\" step."
 		},
 		"tui-hub-installed": {
 			"image": "assets/guides/tui-hub-installed.webp",
@@ -654,12 +654,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Installed",
-			"alt": "PanCode 0.9.9 /hub inside PanTerm switched to Installed at project scope, showing the installed tdd skill.",
+			"alt": "PanCode 0.9.9 /hub in the PanCode window switched to Installed at project scope, showing the installed tdd skill.",
 			"caption": "Installed at project scope: the skill added to this project.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-hub-installed\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-terminal) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"tui-hub-installed\" step."
 		},
 		"cli-hub-dry-run": {
 			"image": "assets/guides/cli-hub-dry-run.webp",
@@ -699,12 +699,12 @@
 			"width": 1590,
 			"height": 1020,
 			"label": "Agents",
-			"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 inside PanTerm after a three-participant poll on local AI: lists the completed council run and its participants.",
-			"caption": "Agents panel (Alt+2) after a three-worker poll inside PanTerm.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 in the PanCode window after a three-participant poll on local AI: lists the completed council run and its participants.",
+			"caption": "Agents panel (Alt+2) after a three-worker poll in the PanCode window.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario home-delegate) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1060x680 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-worker-list-home\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario home-delegate) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1060x680 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-worker-list-home\" step."
 		},
 		"tui-context-home": {
 			"image": "assets/guides/tui-context-home.webp",
@@ -712,12 +712,12 @@
 			"width": 1470,
 			"height": 1050,
 			"label": "/context",
-			"alt": "PanCode 0.9.9 /context panel inside PanTerm after one turn on local AI: shows the context meter and breakdown of system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, and next-request headroom.",
-			"caption": "/context panel after one turn inside PanTerm.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 /context panel in the PanCode window after one turn on local AI: shows the context meter and breakdown of system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, and next-request headroom.",
+			"caption": "/context panel after one turn in the PanCode window.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario home-remember) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 980x700 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-context-home\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario home-remember) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 980x700 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-context-home\" step."
 		},
 		"panterm-context-board": {
 			"image": "assets/guides/panterm-context-board.webp",
@@ -725,25 +725,25 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/context board",
-			"alt": "PanCode 0.9.9 /context board open beside a multi-turn session on bookshelf-api inside PanTerm: shows the live context well filled below the compaction trigger line with colored blocks across system, tools, agents, skills, project, messages, and tool results, solid cached and hatched prefill cells, the category legend, and session cache totals.",
-			"caption": "/context board (Alt+K) draws the live context well, category breakdown, and cache state beside the transcript inside PanTerm.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 /context board open beside a multi-turn session on bookshelf-api in the PanCode window: shows the live context well filled below the compaction trigger line with colored blocks across system, tools, agents, skills, project, messages, and tool results, solid cached and hatched prefill cells, the category legend, and session cache totals.",
+			"caption": "/context board (Alt+K) draws the live context well, category breakdown, and cache state beside the transcript in the PanCode window.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 3345f3d, displayed as 0.9.9) installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-context-board) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Gemma 4 26B on local AI (connection local, runtime litellm). Window capture at the \"panterm-context-board\" step."
+			"source": "PanCode 0.9.9-rc.1 (commit 3345f3d, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-context-board) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Gemma 4 26B on local AI (connection local, runtime litellm). Window capture at the \"panterm-context-board\" step."
 		},
 		"panterm-home": {
 			"image": "assets/guides/panterm-home.webp",
 			"original": "assets/guides/panterm-home.png",
 			"width": 2040,
 			"height": 1260,
-			"label": "PanTerm home",
-			"alt": "PanCode 0.9.9 home boot inside PanTerm: the tab strip at the top, the expanded HOME, THREADS, and FOLDERS rail listing bookshelf-api, calibration-lab, and lab-tools, and Panos ready at home in the main workspace.",
-			"caption": "PanCode boots into Panos at home inside PanTerm, with the HOME rail listing demo projects and folder actions.",
-			"interface": "PanTerm",
+			"label": "Home window",
+			"alt": "PanCode 0.9.9 home boot in the PanCode window: the tab strip at the top, the expanded HOME, THREADS, and FOLDERS rail listing bookshelf-api, calibration-lab, and lab-tools, and Panos ready at home in the main workspace.",
+			"caption": "PanCode boots into Panos at home in the PanCode window, with the HOME rail listing demo projects and folder actions.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home\" step."
 		},
 		"panterm-rail": {
 			"image": "assets/guides/panterm-rail.webp",
@@ -751,12 +751,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Side rail",
-			"alt": "PanCode 0.9.9 inside PanTerm with the HOME, THREADS, and FOLDERS side rail switched to FOLDERS, browsing home project repositories with git branches beside the Panos session.",
-			"caption": "The side rail switches between HOME, THREADS, and FOLDERS without leaving the PanTerm window.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 in the PanCode window with the HOME, THREADS, and FOLDERS side rail switched to FOLDERS, browsing home project repositories with git branches beside the Panos session.",
+			"caption": "The side rail switches between HOME, THREADS, and FOLDERS without leaving the PanCode window.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-rail\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-rail\" step."
 		},
 		"panterm-routes": {
 			"image": "assets/guides/panterm-routes.webp",
@@ -764,12 +764,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/routes",
-			"alt": "PanCode 0.9.9 /routes overlay inside PanTerm showing the scoped role routes table: main routed to local/qwen4-35b, memory, triage, and title routed to local/gemma-4-26b, compaction and comms routed by default, and keys to edit, clear, explain, use a route set, or plan.",
-			"caption": "/routes inside PanTerm shows every agent and background role mapped to its connection and model.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 /routes overlay in the PanCode window showing the scoped role routes table: main routed to local/qwen4-35b, memory, triage, and title routed to local/gemma-4-26b, compaction and comms routed by default, and keys to edit, clear, explain, use a route set, or plan.",
+			"caption": "/routes in the PanCode window shows every agent and background role mapped to its connection and model.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-routes\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-routes\" step."
 		},
 		"panterm-memory": {
 			"image": "assets/guides/panterm-memory.webp",
@@ -777,12 +777,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/memory",
-			"alt": "PanCode 0.9.9 /memory panel inside PanTerm displaying project memory notes, observations, and controls to inspect or manage remembered workspace context.",
-			"caption": "/memory inside PanTerm inspects project notes and observations stored for the workspace.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 /memory panel in the PanCode window displaying project memory notes, observations, and controls to inspect or manage remembered workspace context.",
+			"caption": "/memory in the PanCode window inspects project notes and observations stored for the workspace.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-memory\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-memory\" step."
 		},
 		"panterm-tabs-panes": {
 			"image": "assets/guides/panterm-tabs-panes.webp",
@@ -790,12 +790,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Tabs & panes",
-			"alt": "PanCode 0.9.9 inside PanTerm after opening a project tab from the HOME rail: the top tab strip holds the Home tab alongside the new project tab, with PanCode panes split side by side inside the active tab.",
-			"caption": "Selecting a project from the HOME rail opens a dedicated PanTerm tab while the Home tab stays open beside it, with split panes ready.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 in the PanCode window after opening a project tab from the HOME rail: the top tab strip holds the Home tab alongside the new project tab, with PanCode panes split side by side inside the active tab.",
+			"caption": "Selecting a project from the HOME rail opens a dedicated tab while the Home tab stays open beside it, with split panes ready.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tabs-panes\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tabs-panes\" step."
 		},
 		"panterm-attach": {
 			"image": "assets/guides/panterm-attach.webp",
@@ -803,12 +803,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/attach",
-			"alt": "PanCode 0.9.9 inside PanTerm after running /attach pair: the session opens a live pair attach line and displays the pancode session attach command so another terminal or companion can observe, approve, or steer the session.",
-			"caption": "/attach pair opens a live attach line on the running session inside PanTerm.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 in the PanCode window after running /attach pair: the session opens a live pair attach line and displays the pancode session attach command so another terminal or companion can observe, approve, or steer the session.",
+			"caption": "/attach pair opens a live attach line on the running session in the PanCode window.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-attach) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"panterm-attach\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-attach) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"panterm-attach\" step."
 		},
 		"panterm-home-menu": {
 			"image": "assets/guides/panterm-home-menu.webp",
@@ -816,12 +816,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "HOME menu",
-			"alt": "PanCode 0.9.9 inside PanTerm with the HOME side rail row context menu open on a project entry, offering actions to open the project in a new PanTerm tab or copy its path.",
+			"alt": "PanCode 0.9.9 in the PanCode window with the HOME side rail row context menu open on a project entry, offering actions to open the project in a new tab or copy its path.",
 			"caption": "Right-clicking or pressing m on a HOME rail row opens its context menu to launch a project tab or copy its path.",
-			"interface": "PanTerm",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home-menu\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home-menu\" step."
 		},
 		"panterm-tour": {
 			"image": "assets/guides/panterm-tour.webp",
@@ -829,12 +829,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/tour",
-			"alt": "PanCode 0.9.9 inside PanTerm showing step 2 of the first-run /tour overlay titled The side rail (2/6), anchored beside the expanded HOME, THREADS, and FOLDERS rail with Back, Next, and Esc Skip controls.",
-			"caption": "The first-run /tour walkthrough (step 2 of 6) highlights the HOME, THREADS, and FOLDERS side rail inside PanTerm.",
-			"interface": "PanTerm",
+			"alt": "PanCode 0.9.9 in the PanCode window showing step 2 of the first-run /tour overlay titled The side rail (2/6), anchored beside the expanded HOME, THREADS, and FOLDERS rail with Back, Next, and Esc Skip controls.",
+			"caption": "The first-run /tour walkthrough (step 2 of 6) highlights the HOME, THREADS, and FOLDERS side rail in the PanCode window.",
+			"interface": "PanCode window",
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-ade-tour) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tour\" step."
+			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-tour) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tour\" step."
 		}
 	}
 }

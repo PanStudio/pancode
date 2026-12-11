@@ -7,7 +7,7 @@ Open a second conversation in the same folder. The files and committed project s
 
 ## Open a second terminal or attach a line
 
-Run `pancode` in the folder from a second terminal or a new PanTerm tab while the first is still open. The second launch starts its own session and never joins the first one's.
+Run `pancode` in the folder from a second terminal or a new tab while the first is still open. The second launch starts its own session and never joins the first one's.
 
 To watch, approve or steer the first session instead, open an attach line there with `/attach observe`, `/attach approve` or `/attach pair`, then run `pancode session attach <id>` in the second terminal.
 
@@ -85,6 +85,6 @@ Project layers never carry credentials. Keys such as `auth`, `apiKey`, `token`, 
 
 ::: next
 - [Settings layers and project trust](/docs/guide/configuration-and-connections.html)
-- [PanTerm, panels, files and the Board](/docs/guide/panes-and-files.html)
+- [The PanCode window, panels, files and the Board](/docs/guide/panes-and-files.html)
 - [Connect PanCode on an HPC login node](/docs/guide/hpc-clusters.html)
 :::

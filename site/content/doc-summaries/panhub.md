@@ -1,12 +1,12 @@
 ## Find a useful skill
 
-Open `/hub` or press **Alt+L**. Choose a category with the arrow keys, search with `/` and inspect a pack with Enter. Packs come as skills, plugins or extensions.
+Open `/hub` or press **Alt+L**. Browse packages by work domain, search with `/` and inspect any row with Enter. Packages come as skills, plugins or extensions, each with a lineage badge (`Native`, `Curated by PanStudio`, `Synthesized by PanStudio`, or `Community`).
 
-`pancode hub update --all` updates eligible copies, `pancode hub package <directory>` turns a skill directory into a pack, and `pancode hub validate` checks what you author.
+`pancode hub update --all` updates eligible copies, `pancode hub package <directory>` turns a skill directory into a package, and `pancode hub validate` checks what you author.
 
-Use **Browse** to find available content and **Installed** to manage your copies. Choose **User** for tools shared across projects or **Project** for resources specific to this workspace.
+Use **Browse** to find available packages by domain and **Installed** to manage your copies. Choose **User** for tools shared across projects or **Project** for resources specific to this workspace.
 
-`install` uses user scope unless you pass `--project`; `s` switches scope in PanHub. Project packs live under `.pancode/plugins/`.
+`install` uses user scope unless you pass `--project`; `s` switches scope in PanHub. Project packages live under `.pancode/plugins/`.
 
 For example, preview and install the test-driven-development skill:
 
@@ -15,7 +15,7 @@ pancode hub install skill:tdd --project --dry-run
 pancode hub install skill:tdd --project
 ```
 
-Then activate it in the terminal:
+Then activate it in PanCode:
 
 ```text
 /skill tdd Add coverage for this parser before changing its behavior.
@@ -36,9 +36,9 @@ pancode archive import project.pancode-share.json --dry-run
 
 | Command | What it does |
 | --- | --- |
-| `hub search [query] [--kind <kind>]` | Find packs in the index |
-| `hub list` | Show packs in both scopes |
-| `hub install <ref> [--dry-run]` | Review and install a pack |
+| `hub search [query] [--kind <kind>] [--domain <domain>]` | Browse or search packages in the catalog |
+| `hub list [--kind <kind>] [--user\|--project]` | Show installed packages in either or both scopes |
+| `hub install <ref> [--dry-run]` | Review and install a package |
 | `hub update <ref>\|--all` | Bring installed copies forward |
 | `hub enable`, `disable`, `remove <ref>` | Change one installed copy |
 
@@ -46,20 +46,20 @@ Prefix each with `pancode`. A reference is `kind:name`, such as `skill:tdd`, or 
 
 ## Review before installing
 
-The install review shows the destination, dependencies, and verified pack pin. In PanHub, the selected row offers install, update, enable/disable, and remove actions when applicable. Management actions name the owning pack and selected scope.
+The install review shows the destination, dependencies, and verified package pin. In PanHub, the selected row offers install, update, enable/disable, and remove actions when applicable. Management actions name the owning package and selected scope.
 
-Project packs take precedence over matching user packs. A disabled project copy also suppresses the user copy, so a project can explicitly keep a resource unavailable. A project pack set you have not approved for the workspace is listed but not loaded, and does not override your user copy; see [plugins](/docs/guide/plugins.html).
+Project packages take precedence over matching user packages. A disabled project copy also suppresses the user copy, so a project can explicitly keep a resource unavailable. A project package set you have not approved for the workspace is listed but not loaded, and does not override your user copy; see [plugins](/docs/guide/plugins.html).
 
-## Trust project packs
+## Trust project packages
 
-A project copy comes from the repository, so its digest proves integrity, not your consent. Approve project packs per workspace:
+A project copy comes from the repository, so its digest proves integrity, not your consent. Approve project packages per workspace:
 
 ```sh
 pancode config trust plugins
 pancode config trust plugins --hash <sha256>
 ```
 
-The first is a read-only review; the second approves what you reviewed, and `--revoke` withdraws it. `/reload hub` applies it to a running session. A changed pack identity needs a new review, and an import never approves one.
+The first is a read-only review; the second approves what you reviewed, and `--revoke` withdraws it. `/reload hub` applies it to a running session. A changed package identity needs a new review, and an import never approves one.
 
 ## Refresh a running session
 
@@ -69,6 +69,6 @@ After changing recipes through another process, run:
 /reload hub
 ```
 
-Disabling a pack prevents subsequent discovery; it does not stop an in-flight tool or erase instructions already read. Disable deletes no files; `hub enable <ref>` restores the pack. Disabling and removal apply without a reload, while installs from another process need `/reload hub`. `/skill off` clears an active skill's armed tool surface without erasing earlier context.
+Disabling a package prevents subsequent discovery; it does not stop an in-flight tool or erase instructions already read. Disable deletes no files; `hub enable <ref>` restores the package. Disabling and removal apply without a reload, while installs from another process need `/reload hub`. `/skill off` clears an active skill's armed tool surface without erasing earlier context.
 
 For bundles of related resources, see [plugins](/docs/guide/plugins.html). To review resources from other coding agents, see [interoperability](/docs/guide/interop.html).

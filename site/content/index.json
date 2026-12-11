@@ -8,7 +8,7 @@
     "summary": "install.md",
     "headings": [
       "Install",
-      "macOS, Linux and WSL",
+      "macOS, Linux and WSL 2",
       "PowerShell",
       "CMD",
       "npm",
@@ -151,13 +151,13 @@
   {
     "path": "guide/panes-and-files.md",
     "source": "docs/guide/panes-and-files.md",
-    "title": "PanTerm, panels, files and the Board",
+    "title": "The PanCode window, panels, files and the Board",
     "group": "Everyday use",
-    "excerpt": "Use PanCode inside PanTerm with Home, side rails, agent tabs, attach, files and the Board.",
-    "description": "Run PanCode in PanTerm with Panos at home, side rails, agent tabs and panes, the window folder hook, attach, the @ file viewer and the Board panel.",
+    "excerpt": "Use the PanCode window with Home, side rails, agent tabs, attach, files and the Board.",
+    "description": "Use the PanCode window with Panos at home, side rails, agent tabs and panes, the window folder hook, attach, the @ file viewer and the Board panel.",
     "summary": "panes.md",
     "headings": [
-      "PanCode in PanTerm",
+      "The PanCode window",
       "Panos at home and the side rail",
       "Agent tabs and panes",
       "The window folder hook",
@@ -175,7 +175,7 @@
     "excerpt": "Open the desktop alpha, keep tasks in one window, and read the Session column.",
     "summary": "gui.md",
     "headings": [
-      "Open the desktop app",
+      "Open PanCode on the web",
       "One window, many tasks",
       "Read the Session column",
       "Approvals"
@@ -226,7 +226,7 @@
       "Write your own prompts and skills",
       "Command reference",
       "Review before installing",
-      "Trust project packs",
+      "Trust project packages",
       "Refresh a running session"
     ]
   },

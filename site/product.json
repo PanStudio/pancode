@@ -2,7 +2,7 @@
 	"name": "PanCode",
 	"tagline": "Every model and coding agent in one terminal window",
 	"summary": "PanCode opens in its own terminal window. Connect any model, delegate to Claude Code or Codex, and verify every change against your tests.",
-	"description": "PanCode opens in PanTerm, its own terminal window, and runs the same engine in any terminal, scripts and CI, ACP editors, and the desktop app. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.",
+	"description": "PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.",
 	"version": "0.9.9",
 	"origin": "https://pancode.dev",
 	"repository": "https://github.com/PanStudio/pancode",
@@ -17,7 +17,7 @@
 	"pages": {
 		"/compare.html": {
 			"title": "PanCode with your coding agents: what the workspace adds",
-			"description": "Stand on Claude Code, Codex, Antigravity and your models. See what PanCode adds: PanTerm, scoped routes, declared checks, sandbox and goal threads.",
+			"description": "Stand on Claude Code, Codex, Antigravity and your models. See what PanCode adds: its own window, scoped routes, declared checks, sandbox and goal threads.",
 			"preview": "tui-interop"
 		},
 		"/learn.html": {

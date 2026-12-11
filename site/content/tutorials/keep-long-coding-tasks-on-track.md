@@ -48,7 +48,7 @@ Read the continuation. Compaction reduces history; it does not prove that the mo
 
 Handoffs are bound to the active conversation branch and its decisions. A fork can recall earlier notes without inheriting permission to resume its parent's pending transition. Use `/tree` and `/fork` deliberately, and confirm which branch you are continuing.
 
-To return to a session after quitting, pick its goal thread in `/resume` or PanTerm's `HOME | THREADS | FOLDERS` rail (which opens projects and sessions in new tabs), run `pancode --resume <id>`, or run `pancode --continue`. Goal threads keep every session that advances one goal together across forks, restarts and folder changes.
+To return to a session after quitting, pick its goal thread in `/resume` or the `HOME | THREADS | FOLDERS` rail (which opens projects and sessions in new tabs), run `pancode --resume <id>`, or run `pancode --continue`. Goal threads keep every session that advances one goal together across forks, restarts and folder changes.
 
 ## Recover an interrupted transition explicitly
 

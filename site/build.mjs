@@ -1679,10 +1679,10 @@ PanCode is a harness for development work. Panos, its orchestrator agent, plans 
 
 PanCode is a product of ${publisher.name}. It needs no account and no root, and sends nothing home. It is free for individuals, small organizations (fewer than 100 people and under $1M revenue), and noncommercial research and teaching. Its source is available on GitHub under the PanCode License 1.0. Larger organizations get a 32-day evaluation, then a commercial license from ${publisher.name}.
 
-- Install on macOS, Linux, or WSL: \`curl -fsSL ${product.origin}/install.sh | sh\`
-- Install on Windows (best effort) in PowerShell: \`irm ${product.origin}/install.ps1 | iex\`
+- Install on macOS, Linux, or WSL 2: \`curl -fsSL ${product.origin}/install.sh | sh\`
+- Install on native Windows in PowerShell: \`irm ${product.origin}/install.ps1 | iex\`
 - Install with npm (Node.js 22.19 or newer): \`npm install -g @panstudio/pancode\`
-- Connect a model in a project: \`pancode configure\`; then run \`pancode\` for the terminal or \`pancode gui --open\` for the desktop alpha.
+- Connect a model in a project: \`pancode configure\`; open PanCode from your app menu for the PanCode window, run \`pancode\` in any terminal, or open a session in your browser with \`/web\` or \`pancode gui --open\`.
 - ${product.publishedVersion ? `Current release: v${product.version}${isReleaseCandidate ? " (release candidate)" : ""}.` : "Not released yet."} Source: ${repository}. License: PanCode License 1.0.`;
 const hubMarkdown = () =>
 	[

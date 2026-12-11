@@ -1,6 +1,6 @@
 ## Ask in your own words
 
-Your first interactive launch shows a once-only skippable tour (six steps in PanTerm, four in other terminals, or a one-line notice in screen-reader and ASCII mode; replay with `/tour`). Its last step offers to ask Panos `Show me around PanCode`, or type it yourself in any session:
+Your first interactive launch shows a once-only skippable tour (six steps in the PanCode window, four in other terminals, or a one-line notice in screen-reader and ASCII mode; replay with `/tour`). Its last step offers to ask Panos `Show me around PanCode`, or type it yourself in any session:
 
 ```text
 Show me around PanCode

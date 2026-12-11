@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
-/* The overview. Opens with the PanTerm window, varies section rhythm across the five pillars, and closes
+/* The overview. Opens with the PanCode window, varies section rhythm across the five pillars, and closes
    on the install tabs beside the welcome screen. Only tokens and shared components. */
 @layer landing {
 	.landing [hidden] {
 		display: none;
 	}
 
-	/* Hero: two-column claim and install line above the full-width PanTerm home window. */
+	/* Hero: two-column claim and install line above the full-width PanCode home window. */
 	.landing-hero {
 		display: grid;
 		gap: var(--space-5);

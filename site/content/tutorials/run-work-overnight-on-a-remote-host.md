@@ -87,7 +87,7 @@ Allow it. The Fleet strip under the prompt shows the run, and Panos is free for 
 
 ### Close the lid
 
-Leave PanCode running and close the lid. On Windows and WSL, closing a running PanTerm window hides it in the notification area instead of ending the session; on Linux or macOS, keep the window open or run inside tmux or screen. To check status or steer from your phone over Tailscale, open `/attach pair` and install `skill:panvoice`.
+Leave PanCode running and close the lid. On Windows and WSL, closing a running PanCode window hides it in the notification area instead of ending the session; on Linux or macOS, keep the window open or run inside tmux or screen. To check status or steer from your phone over Tailscale, open `/attach pair` and install `skill:panvoice`.
 :::
 
 ## Come back and collect

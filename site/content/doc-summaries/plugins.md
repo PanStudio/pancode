@@ -1,9 +1,9 @@
 ## Install a bundle of resources
 
-A plugin bundles related skills, prompts, agents, playbooks and files. List the plugins, then preview the HPC pack before installing it:
+A plugin bundles related skills, prompts, agents, playbooks and files. Search available plugins, then preview the HPC plugin before installing it:
 
 ```sh
-pancode hub list --kind plugin
+pancode hub search --kind plugin
 pancode hub install plugin:hpc --dry-run
 pancode hub install plugin:hpc
 ```
@@ -27,9 +27,9 @@ pancode hub disable hpc
 pancode hub enable hpc
 ```
 
-Installation records a verified pin covering the complete package tree. Drifted content is blocked from loading; `pin` verifies the recorded pin rather than approving edits. Review an update before replacing a modified copy.
+Installation records a verified pin covering the complete package tree. Drifted content is blocked from loading; `drift` verifies the recorded pin rather than approving edits. Review an update before replacing a modified copy.
 
-In the terminal, open **PanHub → Plugins** to browse members and review lifecycle actions. Run `/reload hub` after changing recipes externally.
+In PanCode, open `/hub plugins` to browse plugins, inspect their components and review lifecycle actions. Run `/reload hub` after changing recipes externally.
 
 ## Choose the right kind of extension
 
