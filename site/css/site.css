@@ -561,13 +561,6 @@
 		color: var(--accent);
 	}
 
-	.hero-stage {
-		padding: 0.9rem 0.9rem 0;
-		border: 1px solid var(--line-strong);
-		border-radius: var(--radius);
-		background: var(--paper-raised);
-	}
-
 	.capture-link {
 		display: block;
 	}
@@ -1344,10 +1337,6 @@
 			font-size: clamp(3rem, 10vw, 4rem);
 		}
 
-		.hero-stage {
-			padding: 0.5rem 0.5rem 0;
-		}
-
 		.section {
 			padding-block: 3.5rem;
 		}
@@ -1548,18 +1537,6 @@
 	.nav-more[open] nav {
 		animation: pancode-menu var(--motion-fast) var(--motion-ease) both;
 	}
-	.hero-stage {
-		animation: pancode-arrive var(--motion-entry) var(--motion-ease) both;
-	}
-
-	.hero-stage {
-		animation-delay: calc(var(--motion-stagger) * 1.5);
-		box-shadow: 0 20px 64px color-mix(in srgb, var(--accent) 5%, transparent);
-	}
-	.hero-stage .capture-link {
-		overflow: clip;
-		border-radius: var(--radius-sm);
-	}
 
 	[data-reveal] {
 		transition: translate var(--motion-entry) var(--motion-ease);
@@ -1591,11 +1568,6 @@
 		}
 	}
 	@media (hover: hover) {
-		.hero-stage:has(.capture-link:hover),
-		.hero-stage:has(.capture-link:focus-visible) {
-			border-color: var(--accent);
-		}
-
 		.tutorial-card:is(:hover, :focus-visible) img {
 			border-color: var(--accent);
 		}
@@ -1663,7 +1635,6 @@
 		[data-reveal] {
 			translate: none;
 		}
-		.hero-stage,
 		.nav-more[open] nav {
 			animation: none;
 		}
