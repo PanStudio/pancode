@@ -35,6 +35,19 @@ if (out === "/" || out === root || root.startsWith(`${out}/`)) throw new Error("
 await checkPolicy();
 const read = (name) => readFile(join(root, name), "utf8");
 const product = JSON.parse(await read("product.json"));
+// product.version is always the release line (e.g. 0.9.9). product.publishedVersion carries the exact
+// released version (e.g. 0.9.9-rc.2 during an RC, 0.9.9 at final). Until the release scripts stamp the
+// exact RC into publishedVersion, fall back to package.json when it is an RC of this same release line.
+const repoPackageVersion = JSON.parse(await readFile(join(root, "..", "package.json"), "utf8")).version ?? "";
+const exactReleaseVersion = /-rc\.\d+$/u.test(product.publishedVersion ?? "")
+	? product.publishedVersion
+	: product.publishedVersion === product.version && repoPackageVersion.startsWith(`${product.version}-rc.`)
+		? repoPackageVersion
+		: (product.publishedVersion ?? "");
+const isReleaseCandidate = /^\d+\.\d+\.\d+-rc\.\d+$/u.test(exactReleaseVersion);
+const versionBadge = isReleaseCandidate
+	? ' <span aria-hidden="true">·</span> <span class="tag release-rc">release candidate</span>'
+	: "";
 const brand = JSON.parse(await read("design-system.json"));
 const manifest = JSON.parse(await read("content/docs-manifest.json"));
 const index = JSON.parse(await read("content/index.json"));
@@ -626,6 +639,7 @@ function shell(html, path, title, description, type, options) {
 	)
 		.replace("<!-- site-head -->", head(path, title, description, type, options))
 		.replaceAll("<!-- version -->", escapeHtml(product.version))
+		.replaceAll("<!-- version-badge -->", versionBadge)
 		.replaceAll("<!-- published-version -->", escapeHtml(product.publishedVersion))
 		.replace("<!-- version-source -->", `${repository}/tree/${ref}`)
 		.replace(/ ?<a class="release" href="<!-- release-notes -->">[\s\S]*?<\/a>/, (link) =>
@@ -1541,7 +1555,7 @@ PanCode is a product of ${publisher.name}. It needs no account and no root, and 
 - Install on Windows (best effort) in PowerShell: \`irm ${product.origin}/install.ps1 | iex\`
 - Install with npm (Node.js 22.19 or newer): \`npm install -g @panstudio/pancode\`
 - Connect a model in a project: \`pancode configure\`; then run \`pancode\` for the terminal or \`pancode gui --open\` for the desktop alpha.
-- ${product.publishedVersion ? `Current release: v${product.publishedVersion}.` : "Not released yet."} Source: ${repository}. License: PanCode License 1.0.`;
+- ${product.publishedVersion ? `Current release: v${product.version}${isReleaseCandidate ? " (release candidate)" : ""}.` : "Not released yet."} Source: ${repository}. License: PanCode License 1.0.`;
 const hubMarkdown = () =>
 	[
 		`The ${hubCatalog.rows.length} packs listed in the index bundled with PanCode v${product.version}, from \`${hubCatalog.source.path}\` (sha256 ${hubCatalog.source.sha256}). A skill, plugin or extension installs with the command on its row, for your user; add \`--project\` to install it into the current project. A listing at any tier is not an endorsement.`,
@@ -1654,7 +1668,7 @@ await writeFile(join(out, "CNAME"), `${new URL(product.origin).hostname}\n`);
 await writeFile(join(out, ".nojekyll"), "");
 await writeFile(
 	join(out, "version.json"),
-	`${JSON.stringify({ site: product.version, publishedVersion: product.publishedVersion, docsCommit: source.commit ?? null, revision: values.revision ?? null }, null, 2)}\n`,
+	`${JSON.stringify({ site: product.version, publishedVersion: product.publishedVersion, releaseCandidate: isReleaseCandidate, docsCommit: source.commit ?? null, revision: values.revision ?? null }, null, 2)}\n`,
 );
 
 await writeFile(
