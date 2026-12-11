@@ -32,7 +32,7 @@ function quoteEditorExecutable(executable: string): string {
 }
 
 /** Build one Windows shell command line so paths with spaces stay intact without Node's DEP0190 warning. */
-export function windowsEditorCommandLine(command: string, filePath: string): string {
+function windowsEditorCommandLine(command: string, filePath: string): string {
 	return `${command} "${filePath.replaceAll('"', '""')}"`;
 }
 

@@ -512,7 +512,7 @@ function canonicalTrustLabels(status: CanonicalTrustStatus, run: FinishedRun): s
  * passed the run's own contract: a bare reparse accepts a verdict the contract rejected, such as a verifier report
  * that left out the assurance its recipe owes.
  */
-export function failingVerdictOf(status: CanonicalTrustStatus, run: FinishedRun): FailingVerdict | undefined {
+function failingVerdictOf(status: CanonicalTrustStatus, run: FinishedRun): FailingVerdict | undefined {
 	const contract = run.facts.quality?.resultContract;
 	if (contract?.conformance !== "pass" || reviewFindingCount(status, run) === undefined) return undefined;
 	return contract.sourceId.startsWith("agent-result-contract:verifier-report:") ? "verifier" : "review";

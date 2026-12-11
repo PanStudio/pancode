@@ -285,7 +285,7 @@ const OBSERVE_NUDGE_SESSION_LIMIT = 64;
 const observeNudgeSeenSessions = new Set<string>();
 
 /** A verbose pytest timeout should name the last test the process announced. */
-export function lastActivePytestTest(command: string, output: string): string | null {
+function lastActivePytestTest(command: string, output: string): string | null {
 	if (!/\bpytest\b/u.test(command)) return null;
 	const lines = output.split(/\r?\n|\r/u);
 	for (let index = lines.length - 1; index >= 0; index -= 1) {

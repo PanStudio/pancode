@@ -46,7 +46,7 @@ function redactArgv(argv: readonly string[]): string[] {
  * modified with these exact contents: the same sha256, or, when either side
  * has no hash, the same size and mtime. Never a match on the name alone.
  */
-export function findProducingRun(
+function findProducingRun(
 	workspaceRoot: string,
 	sourceRelPath: string,
 	observed: { bytes: number; mtimeMs: number; sha256: string | null },

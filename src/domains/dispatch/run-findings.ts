@@ -129,7 +129,7 @@ function verifyScriptArgs(value: unknown): unknown {
  * so the later one's outcome supersedes the earlier one's. Null when the
  * arguments are not an object or cannot be represented.
  */
-export function verifyCheckIdentity(args: unknown): string | null {
+function verifyCheckIdentity(args: unknown): string | null {
 	if (args === null || typeof args !== "object" || Array.isArray(args)) return null;
 	const record = args as Record<string, unknown>;
 	const identity: Record<string, unknown> = {};

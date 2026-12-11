@@ -66,7 +66,7 @@ export function canOpenBrowser(
  * never the raw string: `wslview` ends in a double-quoted PowerShell `Start`,
  * where `$(...)` would run (R2-safety-secrets-18). Null means refused.
  */
-export function openableUrl(url: string): string | null {
+function openableUrl(url: string): string | null {
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
@@ -88,7 +88,7 @@ export function openableUrl(url: string): string | null {
  * command even with shell:false. The system rundll32 is named by absolute path
  * so a PATH entry cannot stand in for it, as the GUI's opener does.
  */
-export function windowsUrlOpener(url: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] | null {
+function windowsUrlOpener(url: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] | null {
 	const root = env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows";
 	if (!win32.isAbsolute(root)) return null;
 	return [win32.join(root, "System32", "rundll32.exe"), ["url.dll,FileProtocolHandler", url]];
@@ -100,7 +100,7 @@ export function windowsUrlOpener(url: string, env: NodeJS.ProcessEnv = process.e
  * argument. Null when BROWSER is unset or blank. xdg-open consults BROWSER only after a desktop's own
  * handler, so on a desktop BROWSER=true still opened a browser; PanCode reads it first.
  */
-export function browserEnvOpener(url: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] | null {
+function browserEnvOpener(url: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] | null {
 	const [command, ...rest] = (env.BROWSER ?? "").trim().split(/\s+/u);
 	if (!command) return null;
 	const substituted = rest.some((word) => word.includes("%s"));

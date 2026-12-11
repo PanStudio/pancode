@@ -62,7 +62,7 @@ function normalizeFindPattern(pattern: string, platform: NodeJS.Platform = proce
 // Build fd's argv. Ignore semantics (hidden files, .gitignore honoring,
 // generated-dir excludes, include_ignored) come entirely from the shared
 // ignore policy so grep and find never disagree about tree visibility.
-export function buildFdArgs(
+function buildFdArgs(
 	pattern: string,
 	searchPath: string,
 	includeIgnored: boolean,

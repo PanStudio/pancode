@@ -6,20 +6,7 @@
  * belongs to, the producing run a put's source came from, and the terminal confirmation. `login` and `logout`, which
  * keep an s3 bucket's secret key in PanCode's credential store, are the harness's own.
  */
-import type { StoreVerifyResult } from "@pancode/store";
-import {
-	runStoreCli,
-	type StoreCliContext,
-	type StoreCliOutput,
-	storeCliAdopt,
-	storeCliHelp,
-	storeCliPut,
-	storeCliRemoveTag,
-	storeCliResult,
-	storeCliTags,
-	storeCliVerify,
-	storeCliWhere,
-} from "@pancode/store/cli";
+import { runStoreCli, type StoreCliContext, storeCliHelp, storeCliTags } from "@pancode/store/cli";
 // Settings register the store's roots and the project's store.projectId with store-paths when they load.
 import "../core/config.js";
 import { RUN_FILE_HASH_MAX_BYTES } from "../core/run-records.js";
@@ -76,49 +63,6 @@ function storeCliContext(cwd: string, openBackend: (cwd: string) => Promise<Stor
 
 export function storeTags(cwd: string) {
 	return storeCliTags(storeCliContext(cwd));
-}
-
-export function storeVerify(
-	cwd: string,
-	tag: string,
-	options: { pattern?: string; hashLarge?: boolean; recordUnrecorded?: boolean; signal?: AbortSignal } = {},
-): Promise<StoreVerifyResult> {
-	return storeCliVerify(storeCliContext(cwd), tag, options);
-}
-
-export function storePut(
-	cwd: string,
-	tag: string,
-	file: string,
-	options: {
-		blob?: string;
-		note?: string;
-		link?: boolean;
-		signal?: AbortSignal;
-		/** Test seam; production opens the selected backend. */
-		openBackend?: (cwd: string) => Promise<StoreBackend>;
-	} = {},
-) {
-	const { openBackend, ...rest } = options;
-	return storeCliPut(storeCliContext(cwd, openBackend), tag, file, rest);
-}
-
-export function storeRemoveTag(cwd: string, tag: string, yes: boolean) {
-	return storeCliRemoveTag(storeCliContext(cwd), tag, yes);
-}
-
-/** Bare: store directories whose recorded project root is gone. With a key: move that store to this project. */
-export function storeAdopt(cwd: string, key?: string) {
-	return storeCliAdopt(storeCliContext(cwd), key);
-}
-
-export async function storeWhere(cwd: string) {
-	return storeCliWhere(storeCliContext(cwd));
-}
-
-/** One store subcommand's exit code and output, from argv already split at the subcommand. */
-export async function storeCommandResult(argv: ReadonlyArray<string>, cwd: string): Promise<StoreCliOutput> {
-	return storeCliResult(argv, storeCliContext(cwd));
 }
 
 const CREDENTIAL_HELP = `

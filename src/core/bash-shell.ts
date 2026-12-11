@@ -68,7 +68,7 @@ function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
  * `<git>\usr\bin\bash.exe` runs instead; {@link bashShellEnvironment} gives it
  * the tool directories the wrapper would have added.
  */
-export function resolveBashShell(host: BashShellHost = LIVE_HOST): string | null {
+function resolveBashShell(host: BashShellHost = LIVE_HOST): string | null {
 	if (host.platform !== "win32") return POSIX_BASH;
 	const win = path.win32;
 	const systemRoot = (envValue(host.env, "SystemRoot") ?? envValue(host.env, "windir") ?? "C:\\Windows").toLowerCase();

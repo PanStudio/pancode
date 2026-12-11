@@ -34,12 +34,6 @@ function decodeBoundedUtf8(buffer: Buffer, capBytes = SEARCH_STDERR_CAP_BYTES): 
 	return truncateUtf8(decoded, capBytes, "");
 }
 
-/** Scope a shorter process deadline without changing tool arguments or concurrent calls. */
-export function withSearchTimeout<T>(timeoutMs: number, run: () => T): T {
-	if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("Invalid search timeout");
-	return timeoutContext.run(timeoutMs, run);
-}
-
 /** Decode UTF-8 lines incrementally with one fixed-size byte buffer, including without newlines. */
 export class BoundedDiagnosticDecoder {
 	private readonly buffer: Buffer;

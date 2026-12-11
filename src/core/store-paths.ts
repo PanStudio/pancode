@@ -297,10 +297,6 @@ export function storeTagDir(cwd: string, tag: string): string {
 	return tagDirIn(tagProjectDir(cwd, tag), tag);
 }
 
-export function storeBlobPath(cwd: string, tag: string, blob: string): string {
-	return blobPathIn(tagProjectDir(cwd, tag), tag, blob);
-}
-
 /**
  * Directory boundaries a dispatch grant of `tags` adds to a worker's write
  * scope (M-31): each tag's directory on its root and its records tag on the
