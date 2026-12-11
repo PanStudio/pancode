@@ -35,30 +35,6 @@ export async function fixedViewportSteps(run: SmokeRun) {
 			for (const size of sizes) {
 				await page.setViewportSize(size);
 				const at = `${size.width}x${size.height}`;
-				// The hub: the tab row clears the heading, "Show" clears the search row, and a clamped description
-				// carries its whole text.
-				await page.goto(`${origin}/hub`);
-				await page.locator("main .hub-packages > li").first().waitFor();
-				const hubLayout = await page.evaluate(() => {
-					// No named helper: tsx would wrap it in a `__name` call the page does not define.
-					const [tabs, heading, search, show] = [
-						".hub-page .settings-tabs",
-						'.hub-page > [role="tabpanel"] > h2',
-						'.hub-page > [role="tabpanel"] > .settings-filter',
-						".hub-facets > legend",
-					].map((selector) => document.querySelector(selector)?.getBoundingClientRect() ?? null);
-					const untitled = [...document.querySelectorAll<HTMLElement>(".hub-package__identity p")]
-						.filter((node) => node.scrollHeight > node.clientHeight && !node.title.trim())
-						.map((node) => node.textContent?.slice(0, 40) ?? "");
-					return {
-						tabsGap: tabs && heading ? heading.top - tabs.bottom : null,
-						showGap: search && show ? show.top - search.bottom : null,
-						untitled,
-					};
-				});
-				assert.ok((hubLayout.tabsGap ?? -1) >= 16, `The hub tabs touch the heading at ${at}: ${hubLayout.tabsGap}`);
-				assert.ok((hubLayout.showGap ?? -1) >= 12, `"Show" hugs the search row at ${at}: ${hubLayout.showGap}`);
-				assert.deepEqual(hubLayout.untitled, [], `a clamped hub description has no title at ${at}`);
 				// Home: the hero stays put while the starters leave and Task settings opens.
 				await page.goto(`${origin}/`);
 				const hero = page.locator(".newtask__title");

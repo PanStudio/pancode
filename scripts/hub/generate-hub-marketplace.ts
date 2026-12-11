@@ -34,7 +34,7 @@
  * skills" guide.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 import { biomeJson } from "./build-plugin-servers.js";
@@ -171,25 +171,28 @@ export function claudeMcpForm(declaration: unknown): { value: unknown } | { erro
 }
 
 /**
- * Writes each first-party plugin's `.mcp.json` from its `mcp.json`, or with
- * `check` reports each one that differs. `pin-hub.ts` runs it before pinning,
- * so the pinned tree holds the file Claude Code reads.
+ * Derives each first-party plugin's `.mcp.json` from its `mcp.json` in memory
+ * and returns staged outputs without writing to disk.
  */
-export function generateClaudeMcpFiles(options: { root: string; check: boolean }): {
+export function generateClaudeMcpFiles(options: { root: string; stagedFiles?: ReadonlyMap<string, string> }): {
 	changed: string[];
+	outputs: Array<{ path: string; content: string }>;
 	errors: string[];
 } {
 	const plugins = path.join(options.root, "hub", "packs", "plugins");
 	const changed: string[] = [];
+	const outputs: Array<{ path: string; content: string }> = [];
 	const errors: string[] = [];
-	if (!existsSync(plugins)) return { changed, errors };
+	if (!existsSync(plugins)) return { changed, outputs, errors };
 	for (const entry of readdirSync(plugins, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+		if (!entry.isDirectory()) continue;
 		const source = path.join(plugins, entry.name, "mcp.json");
-		if (!entry.isDirectory() || !existsSync(source)) continue;
 		const where = path.relative(options.root, source);
+		const staged = options.stagedFiles?.get(where);
+		if (staged === undefined && !existsSync(source)) continue;
 		let parsed: unknown;
 		try {
-			parsed = readJson<unknown>(source);
+			parsed = staged !== undefined ? JSON.parse(staged) : readJson<unknown>(source);
 		} catch (error) {
 			errors.push(`${where}: ${error instanceof Error ? error.message : String(error)}`);
 			continue;
@@ -201,12 +204,13 @@ export function generateClaudeMcpFiles(options: { root: string; check: boolean }
 		}
 		const destination = path.join(plugins, entry.name, ".mcp.json");
 		const content = biomeJson(options.root, destination, form.value);
-		const current = existsSync(destination) ? readFileSync(destination, "utf8") : null;
+		const current = existsSync(destination) && lstatSync(destination).isFile() ? readFileSync(destination, "utf8") : null;
 		if (current === content) continue;
-		changed.push(path.relative(options.root, destination));
-		if (!options.check) writeFileSync(destination, content);
+		const relDest = path.relative(options.root, destination);
+		changed.push(relDest);
+		outputs.push({ path: relDest, content });
 	}
-	return { changed, errors };
+	return { changed, outputs, errors };
 }
 
 /** Why a pinned package is not published to the Claude Code marketplace. */
@@ -267,6 +271,10 @@ function portabilityVerdict(directory: string, manifest: PortableManifest): { pu
 interface GenerateMarketplaceOptions {
 	root?: string;
 	check?: boolean;
+	/** In-memory `hub/index.yaml` text, used so marketplace validation runs before `hub/index.yaml` is written. */
+	indexContent?: string;
+	/** Optional map from real pack directory path to its staged copy holding unpromoted generated files. */
+	stagedDirs?: ReadonlyMap<string, string>;
 }
 
 interface GenerateMarketplaceResult {
@@ -314,7 +322,7 @@ export function renderHubMarketplace(options: GenerateMarketplaceOptions = {}): 
 	const registryPath = path.join(root, "hub", "index.yaml");
 	const errors: string[] = [];
 
-	if (!existsSync(registryPath)) {
+	if (options.indexContent === undefined && !existsSync(registryPath)) {
 		return {
 			content: "",
 			entries: [],
@@ -323,7 +331,9 @@ export function renderHubMarketplace(options: GenerateMarketplaceOptions = {}): 
 		};
 	}
 
-	const parsed = parse(readFileSync(registryPath, "utf8")) as { entries?: RegistryEntry[] } | null;
+	const parsed = parse(options.indexContent ?? readFileSync(registryPath, "utf8")) as {
+		entries?: RegistryEntry[];
+	} | null;
 	const registry = Array.isArray(parsed?.entries) ? parsed.entries : [];
 	if (registry.length === 0) errors.push("hub/index.yaml has no entries");
 
@@ -349,7 +359,8 @@ export function renderHubMarketplace(options: GenerateMarketplaceOptions = {}): 
 			});
 			continue;
 		}
-		const directory = path.join(root, "hub", entry.sourceUrl);
+		const realDir = path.join(root, "hub", entry.sourceUrl);
+		const directory = options.stagedDirs?.get(realDir) ?? realDir;
 		const manifestPath = path.join(directory, "plugin.json");
 		if (!existsSync(manifestPath)) {
 			errors.push(`${entry.name}: no portable plugin.json at hub/${entry.sourceUrl}`);
@@ -421,7 +432,11 @@ function describeDrift(current: string, expected: ReadonlyArray<MarketplaceEntry
 export function generateHubMarketplace(options: GenerateMarketplaceOptions = {}): GenerateMarketplaceResult {
 	const root = options.root ? path.resolve(options.root) : path.resolve(import.meta.dirname, "../..");
 	const destination = path.join(root, ".claude-plugin", "marketplace.json");
-	const { content, entries, excluded, errors } = renderHubMarketplace({ root });
+	const { content, entries, excluded, errors } = renderHubMarketplace({
+		root,
+		...(options.indexContent !== undefined ? { indexContent: options.indexContent } : {}),
+		...(options.stagedDirs ? { stagedDirs: options.stagedDirs } : {}),
+	});
 
 	if (errors.length > 0) {
 		return { ok: false, path: destination, content, drift: false, driftLines: [], errors, entries, excluded };
@@ -442,8 +457,6 @@ export function generateHubMarketplace(options: GenerateMarketplaceOptions = {})
 		};
 	}
 
-	mkdirSync(path.dirname(destination), { recursive: true });
-	writeFileSync(destination, content);
 	return {
 		ok: true,
 		path: destination,

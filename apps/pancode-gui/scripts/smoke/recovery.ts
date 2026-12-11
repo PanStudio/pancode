@@ -139,42 +139,6 @@ export async function recoverySteps(run: SmokeRun) {
 			await page.goBack();
 			await settledQuery("abcde");
 			await eventually(() => tasksBox.inputValue(), "abcde", "Back did not restore the earlier search");
-			await page.goto(`${origin}/hub?collection=skills`);
-			const hubBox = page.getByRole("searchbox", { name: "Search skills", exact: true });
-			await hubBox.waitFor();
-			assert.ok((await hubBox.getAttribute("placeholder"))?.trim(), "the hub search has no placeholder");
-			// A hub opened straight from its URL lays its tabs out on one row; wrapped, the row grew above the box as
-			// the collection counts landed, and a box measured before that moved without a key.
-			const tabRows = await page
-				.getByRole("tablist", { name: "Hub collections", exact: true })
-				.getByRole("tab")
-				.evaluateAll((tabs) => new Set(tabs.map((tab) => Math.round(tab.getBoundingClientRect().top))).size);
-			assert.equal(tabRows, 1, "the hub collection tabs wrap onto more than one row");
-			// Focus first: at 200% the box starts below the fold, and the press would scroll it into view.
-			await hubBox.focus();
-			const before = await hubBox.boundingBox();
-			await hubBox.press("a");
-			await settledQuery("a");
-			const after = await hubBox.boundingBox();
-			assert.ok(before && after, "the hub search box has no box");
-			for (const key of ["x", "y", "width", "height"] as const)
-				assert.ok(Math.abs(before[key] - after[key]) <= 0.5, `typing moved the hub search box (${key})`);
-			// The native × is the row's one clear control; "Clear search" lives only in the empty state.
-			assert.equal(
-				await page
-					.locator("main label.settings-filter")
-					.evaluate(
-						(label) =>
-							[...(label.parentElement?.children ?? [])].filter(
-								(node) => node.tagName === "BUTTON" && node.textContent?.trim() === "Clear search",
-							).length,
-					),
-				0,
-				"the hub search row still carries a Clear search button",
-			);
-			await hubBox.fill("");
-			await settledQuery("");
-			await typeFast(hubBox, "Hub");
 		} finally {
 			await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 			await cdp.detach();

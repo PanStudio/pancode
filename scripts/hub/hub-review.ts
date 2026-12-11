@@ -19,14 +19,32 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
+import type { HubRevocation } from "../../src/core/hub-revocations.js";
 import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js";
 import { reviewExtensionEnvelope } from "../../src/domains/extensions/envelope-review.js";
 import { type HubPackValidationResult, validateHubPack } from "../../src/domains/hub/hub-validation.js";
-import { fetchPluginCommit, type PluginSource } from "../../src/domains/plugins/catalog.js";
-import type { HubRowSource, HubTier } from "../../src/domains/plugins/hub-types.js";
-import { buildRegistryRow, packLicense, type RegistryRow, rowFileProblems } from "./pin-hub-remote.js";
+import {
+	type FetchPluginCommitOptions,
+	fetchPluginCommit,
+	type PluginSource,
+	validateHubCatalog,
+} from "../../src/domains/plugins/catalog.js";
+import type { HubDomain, HubLineage, HubRowSource, HubTier } from "../../src/domains/plugins/hub-types.js";
+import {
+	authorizePublisherSource,
+	buildRegistryRow,
+	PUBLISHERS_FILE,
+	type PublisherRegistry,
+	packLicense,
+	parsePublisherRegistry,
+	type RegistryRow,
+	requiredDigestProblems,
+	rowFileProblems,
+	unpinnedLaunches,
+} from "./pin-hub-remote.js";
 
 const ROW_FILE = /^hub\/community\/([^/]+)\/([^/]+)\.yaml$/;
+const FIRST_PARTY_PUBLISHERS: ReadonlySet<string> = new Set(["pancode", "panstudio"]);
 
 interface ReviewFailure {
 	file: string;
@@ -56,58 +74,11 @@ export interface ChangedFile {
 }
 
 export interface HubReviewDeps {
-	fetchPluginCommit: (source: HubRowSource) => PluginSource;
+	fetchPluginCommit: (source: HubRowSource, options?: FetchPluginCommitOptions) => PluginSource;
 	validateHubPack: (root: string) => HubPackValidationResult;
 }
 
 const defaultDeps: HubReviewDeps = { fetchPluginCommit, validateHubPack };
-
-const EXACT_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
-
-function exactPythonSpec(spec: string): boolean {
-	const match = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9,._-]+\])?(?:==|@)(.+)$/.exec(spec);
-	return !!match?.[1] && EXACT_VERSION.test(match[1]);
-}
-
-function exactNodeSpec(spec: string): boolean {
-	const match = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*@(.+)$/.exec(spec);
-	return !!match?.[1] && EXACT_VERSION.test(match[1]);
-}
-
-/**
- * Every `uvx` or `npx` launch in a pack's `mcp.json` that does not name an exact
- * version: `pkg==x.y.z`, `--from pkg==x.y.z`, or `pkg@x.y.z`.
- */
-function unpinnedLaunches(root: string): string[] {
-	const file = path.join(root, "mcp.json");
-	if (!existsSync(file)) return [];
-	let parsed: { mcpServers?: Record<string, { command?: unknown; args?: unknown }> };
-	try {
-		parsed = JSON.parse(readFileSync(file, "utf8")) as typeof parsed;
-	} catch (error) {
-		return [`mcp.json: ${error instanceof Error ? error.message : String(error)}`];
-	}
-	const problems: string[] = [];
-	for (const [id, server] of Object.entries(parsed.mcpServers ?? {})) {
-		if (typeof server?.command !== "string") continue;
-		const launcher = path.basename(server.command);
-		if (launcher !== "uvx" && launcher !== "npx") continue;
-		const args = Array.isArray(server.args) ? server.args.map(String) : [];
-		let spec: string | undefined;
-		if (launcher === "uvx") {
-			const from = args.indexOf("--from");
-			spec = from >= 0 ? args[from + 1] : args.find((arg) => !arg.startsWith("-"));
-			if (!spec || !exactPythonSpec(spec))
-				problems.push(`mcpServers.${id}: uvx ${spec ?? "(no package)"} names no exact version`);
-		} else {
-			const flag = args.findIndex((arg) => arg === "-p" || arg === "--package");
-			spec = flag >= 0 ? args[flag + 1] : args.find((arg) => !arg.startsWith("-"));
-			if (!spec || !exactNodeSpec(spec))
-				problems.push(`mcpServers.${id}: npx ${spec ?? "(no package)"} names no exact version`);
-		}
-	}
-	return problems;
-}
 
 /** The commands or endpoints declared by a pack's `mcp.json`, one entry per server. */
 function serverLaunches(root: string): string[] {
@@ -201,31 +172,89 @@ function fetchFailure(error: unknown): string {
 	return `fetch or validation failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
+export interface HubReviewBaseCatalog {
+	entries: RegistryRow[];
+	revoked: HubRevocation[];
+}
+
+export interface HubReviewOptions {
+	submission?: boolean;
+	deps?: HubReviewDeps;
+	/** Accepted base catalog (entries + revocations) for whole-catalog duplicate, transfer, and tombstone checks. */
+	baseCatalog?: HubReviewBaseCatalog;
+	/** Accepted publisher signing key registry (never taken from an untrusted submission PR). */
+	publishers?: PublisherRegistry;
+}
+
+function parseCatalogContent(
+	content: string | undefined,
+): { entries: RegistryRow[]; revoked: HubRevocation[] } | undefined {
+	if (content === undefined) return undefined;
+	try {
+		const parsed = parse(content) as { entries?: unknown; revoked?: unknown } | null;
+		if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) return undefined;
+		const revoked = Array.isArray(parsed.revoked) ? (parsed.revoked as HubRevocation[]) : [];
+		return { entries: parsed.entries as RegistryRow[], revoked };
+	} catch {
+		return undefined;
+	}
+}
+
 /** Review a set of changed paths. Pure apart from `deps`, so tests stage trees without a network. */
-export function reviewHubChanges(
-	changed: ReadonlyArray<ChangedFile>,
-	options: { submission?: boolean; deps?: HubReviewDeps } = {},
-): HubReviewResult {
+export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: HubReviewOptions = {}): HubReviewResult {
 	const deps = options.deps ?? defaultDeps;
 	const failures: ReviewFailure[] = [];
 	const findings: ReviewFinding[] = [];
 	const reviewed: string[] = [];
 	const rowFiles = changed.filter((item) => ROW_FILE.test(item.file));
+	const indexChange = changed.find((item) => item.file === "hub/index.yaml");
+	const publishersChange = changed.find((item) => item.file === PUBLISHERS_FILE);
+	const baseCatalog = options.baseCatalog ?? parseCatalogContent(indexChange?.baseContent);
+	const baseEntries = baseCatalog?.entries ?? [];
+	const baseRevoked = baseCatalog?.revoked ?? [];
+
 	if (options.submission) {
 		const outside = changed.filter((item) => !item.file.startsWith("hub/community/"));
 		for (const item of outside)
 			failures.push({ file: item.file, message: "a submission changes only its row file under hub/community/" });
+		if (publishersChange)
+			failures.push({
+				file: PUBLISHERS_FILE,
+				message: "a submission cannot enroll or modify publisher signing keys",
+			});
 		if (rowFiles.length > 1)
 			failures.push({
 				file: rowFiles.map((item) => item.file).join(", "),
 				message: `a submission changes one row file, not ${rowFiles.length}`,
 			});
+	} else if (publishersChange?.content !== undefined) {
+		try {
+			const checked = parsePublisherRegistry(parse(publishersChange.content));
+			for (const problem of checked.problems) failures.push({ file: PUBLISHERS_FILE, message: problem });
+		} catch (error) {
+			failures.push({ file: PUBLISHERS_FILE, message: error instanceof Error ? error.message : String(error) });
+		}
+	}
+	if (options.publishers?.problems.length) {
+		for (const problem of options.publishers.problems) failures.push({ file: PUBLISHERS_FILE, message: problem });
 	}
 	for (const item of changed)
-		if (item.file.startsWith("hub/community/") && !ROW_FILE.test(item.file) && item.file !== "hub/community/README.md")
+		if (
+			item.file.startsWith("hub/community/") &&
+			!ROW_FILE.test(item.file) &&
+			item.file !== "hub/community/README.md" &&
+			item.file !== PUBLISHERS_FILE
+		)
 			failures.push({ file: item.file, message: "hub/community/ holds <publisher>/<name>.yaml row files only" });
+
+	const regeneratedByRef = new Map<string, RegistryRow>();
+	const replacedRefs = new Set<string>();
+	const changedFileRefs = new Set<string>();
+
 	for (const item of rowFiles) {
 		const [, publisher = "", name = ""] = ROW_FILE.exec(item.file) ?? [];
+		const baseRows = rowsOf(item.baseContent);
+		for (const prior of baseRows) replacedRefs.add(`${prior.kind}:${prior.name}`);
 		if (item.content === undefined) {
 			reviewed.push(item.file);
 			continue;
@@ -241,14 +270,53 @@ export function reviewHubChanges(
 		for (const message of problems) failures.push({ file: item.file, message });
 		if (problems.length) continue;
 		reviewed.push(item.file);
-		const baseRows = rowsOf(item.baseContent);
 		for (const row of (parsed as { rows: RegistryRow[] }).rows) {
 			const ref = `${row.kind}:${row.name}`;
+			changedFileRefs.add(ref);
 			const source = row.source as HubRowSource;
+			const lineage = row.lineage as HubLineage | undefined;
+			if (options.submission) {
+				if (FIRST_PARTY_PUBLISHERS.has(publisher))
+					failures.push({
+						file: item.file,
+						row: ref,
+						message: `a submission cannot use first-party publisher ${publisher}`,
+					});
+				if (row.tier !== "listed")
+					failures.push({ file: item.file, row: ref, message: "a submission must start at tier listed" });
+				if (lineage?.kind !== "community")
+					failures.push({
+						file: item.file,
+						row: ref,
+						message:
+							"a submission must declare community lineage; native, curated and synthesized are reserved for PanStudio",
+					});
+				const existingOwner = baseEntries.find(
+					(entry) =>
+						entry.name === row.name &&
+						(entry.kind === row.kind || (entry.kind !== "extension" && row.kind !== "extension")) &&
+						entry.publisher !== publisher,
+				);
+				if (existingOwner) {
+					failures.push({
+						file: item.file,
+						row: ref,
+						message: `cannot transfer existing name ${row.name} from publisher ${String(existingOwner.publisher)} to ${publisher}`,
+					});
+				}
+			}
+			const auth = authorizePublisherSource(options.publishers, publisher, source.repo);
+			if (!auth.ok) {
+				failures.push({ file: item.file, row: ref, message: auth.error });
+				continue;
+			}
 			let fetched: PluginSource | undefined;
 			let previous: PluginSource | undefined;
 			try {
-				fetched = deps.fetchPluginCommit(source);
+				fetched = deps.fetchPluginCommit(source, {
+					expectedSha256: row.sha256 as string,
+					verifySigner: auth.signer,
+				});
 				const result = deps.validateHubPack(fetched.root);
 				if (!result.valid || !result.manifest) {
 					const messages = [
@@ -262,8 +330,8 @@ export function reviewHubChanges(
 					fetched.root,
 					result,
 					{ source },
-					typeof row.category === "string" ? row.category : undefined,
-					{ publisher: row.publisher as string, tier: row.tier as HubTier, license: row.license as string },
+					{ category: row.category as HubDomain, lineage: row.lineage as HubLineage },
+					{ publisher, tier: row.tier as HubTier, license: row.license as string },
 				);
 				for (const field of Object.keys(row))
 					if (!sameValue(row[field], regenerated[field]))
@@ -280,6 +348,19 @@ export function reviewHubChanges(
 						message: `the pack declares license ${manifestLicense}, the row states ${String(row.license)}`,
 					});
 				for (const message of unpinnedLaunches(fetched.root)) failures.push({ file: item.file, row: ref, message });
+				for (const message of requiredDigestProblems(fetched.root, regenerated))
+					failures.push({ file: item.file, row: ref, message });
+				const priorRow =
+					baseRows.find((candidate) => candidate.kind === row.kind && candidate.name === row.name) ??
+					baseEntries.find((candidate) => candidate.kind === row.kind && candidate.name === row.name);
+				if (priorRow && priorRow.version === regenerated.version && priorRow.sha256 !== regenerated.sha256) {
+					failures.push({
+						file: item.file,
+						row: ref,
+						message: `version ${String(regenerated.version)} already names digest ${String(priorRow.sha256)} at base; bump the version`,
+					});
+				}
+				regeneratedByRef.set(ref, regenerated);
 				if (row.kind === "extension") {
 					const before = baseRows.find((candidate) => candidate.kind === row.kind && candidate.name === row.name);
 					const beforeSource = before?.source as HubRowSource | undefined;
@@ -321,6 +402,110 @@ export function reviewHubChanges(
 			}
 		}
 	}
+
+	// Parse the candidate hub/index.yaml as received (without collapsing duplicates or filtering out rows).
+	let proposedRaw: { entries: RegistryRow[]; revoked?: unknown } | undefined;
+	if (indexChange) {
+		if (indexChange.content === undefined) {
+			failures.push({ file: "hub/index.yaml", message: "hub/index.yaml cannot be deleted" });
+		} else {
+			try {
+				const parsed = parse(indexChange.content) as { entries?: unknown; revoked?: unknown } | null;
+				if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.entries)) {
+					failures.push({ file: "hub/index.yaml", message: "hub/index.yaml could not be parsed as a catalog" });
+				} else {
+					proposedRaw = { entries: parsed.entries as RegistryRow[], revoked: parsed.revoked };
+				}
+			} catch {
+				failures.push({ file: "hub/index.yaml", message: "hub/index.yaml could not be parsed as a catalog" });
+			}
+		}
+	}
+
+	// Validate the candidate catalog list as received before indexing it; base serves only as comparison baseline.
+	if (proposedRaw || (!indexChange && (baseCatalog || regeneratedByRef.size > 0))) {
+		const proposedEntries: RegistryRow[] = proposedRaw
+			? proposedRaw.entries
+			: [
+					...baseEntries.filter(
+						(entry) =>
+							entry.source === undefined ||
+							(!replacedRefs.has(`${entry.kind}:${entry.name}`) && !regeneratedByRef.has(`${entry.kind}:${entry.name}`)),
+					),
+					...regeneratedByRef.values(),
+				];
+		const revokedChange = changed.find((item) => item.file === "hub/revoked.yaml");
+		let proposedRevoked: unknown = proposedRaw ? proposedRaw.revoked : baseRevoked;
+		if (revokedChange?.content !== undefined) {
+			try {
+				proposedRevoked = (parse(revokedChange.content) as { revoked?: unknown } | null)?.revoked;
+			} catch (error) {
+				failures.push({ file: "hub/revoked.yaml", message: error instanceof Error ? error.message : String(error) });
+			}
+		}
+		const validated = validateHubCatalog({ entries: proposedEntries, revoked: proposedRevoked }, "hub/index.yaml", {
+			mode: "remote",
+			...(baseCatalog || proposedRaw ? {} : { allowExternalRequires: true }),
+			baseline: { label: "base", entries: baseEntries, revoked: baseRevoked },
+		});
+		for (const message of validated.diagnostics) {
+			failures.push({ file: "hub/index.yaml", message });
+		}
+	}
+
+	// Separately verify remote row membership and exact values in the proposed hub/index.yaml.
+	if (proposedRaw) {
+		const baseIndex = parseCatalogContent(indexChange?.baseContent) ?? baseCatalog;
+		const expectedRemote = new Map<string, RegistryRow>();
+		for (const row of baseIndex?.entries ?? []) {
+			if (row.source === undefined) continue;
+			const ref = `${row.kind}:${row.name}`;
+			if (!replacedRefs.has(ref) && !changedFileRefs.has(ref)) expectedRemote.set(ref, row);
+		}
+		for (const [ref, regenerated] of regeneratedByRef) expectedRemote.set(ref, regenerated);
+
+		const seenRemote = new Set<string>();
+		for (const row of proposedRaw.entries) {
+			if (!row || typeof row !== "object" || row.source === undefined) continue;
+			const ref = `${row.kind}:${row.name}`;
+			if (seenRemote.has(ref)) {
+				failures.push({ file: "hub/index.yaml", row: ref, message: "duplicate remote row in hub/index.yaml" });
+				continue;
+			}
+			seenRemote.add(ref);
+			if (changedFileRefs.has(ref) && !regeneratedByRef.has(ref)) continue;
+			const expected = expectedRemote.get(ref);
+			if (!expected) {
+				failures.push({
+					file: "hub/index.yaml",
+					row: ref,
+					message: replacedRefs.has(ref)
+						? "deleted community row is still present in hub/index.yaml"
+						: "unexpected remote row in hub/index.yaml differs from the accepted base",
+				});
+			} else if (!sameValue(row, expected)) {
+				failures.push({
+					file: "hub/index.yaml",
+					row: ref,
+					message: regeneratedByRef.has(ref)
+						? "proposed hub/index.yaml row does not match the complete regenerated row from the fetched commit"
+						: "unchanged remote row in hub/index.yaml differs from the accepted base",
+				});
+			}
+		}
+		for (const ref of expectedRemote.keys()) {
+			if (!seenRemote.has(ref)) {
+				failures.push({
+					file: "hub/index.yaml",
+					row: ref,
+					message: regeneratedByRef.has(ref)
+						? "proposed hub/index.yaml omits the regenerated remote row from the fetched commit"
+						: "proposed hub/index.yaml omits an unchanged remote row from the accepted base",
+				});
+			}
+		}
+	}
+
 	return { ok: failures.length === 0, reviewed, failures, findings };
 }
 
@@ -368,6 +553,37 @@ function renderReview(result: HubReviewResult): string {
 	return `${lines.join("\n")}\n`;
 }
 
+function baseCatalogAt(root: string, base: string): HubReviewBaseCatalog | undefined {
+	const mergeBase = git(root, ["merge-base", base, "HEAD"]).trim();
+	const shown = spawnSync("git", ["show", `${mergeBase}:hub/index.yaml`], {
+		cwd: root,
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+	});
+	return shown.status === 0 ? parseCatalogContent(shown.stdout) : undefined;
+}
+
+/**
+ * Publisher enrollment authority comes ONLY from the protected base ref. A candidate PR cannot establish its own
+ * signing authority by adding or editing `hub/community/publishers.yaml` in the same change that submits rows.
+ */
+function basePublishersAt(root: string, base: string): PublisherRegistry {
+	const mergeBase = git(root, ["merge-base", base, "HEAD"]).trim();
+	const shown = spawnSync("git", ["show", `${mergeBase}:${PUBLISHERS_FILE}`], { cwd: root, encoding: "utf8" });
+	if (shown.status === 0) {
+		try {
+			return parsePublisherRegistry(parse(shown.stdout));
+		} catch (error) {
+			return {
+				present: true,
+				publishers: new Map(),
+				problems: [`${PUBLISHERS_FILE}: ${error instanceof Error ? error.message : String(error)}`],
+			};
+		}
+	}
+	return { present: false, publishers: new Map(), problems: [] };
+}
+
 function main(argv: string[]): number {
 	keepFrontmatterCacheInMemory();
 	let base: string | undefined;
@@ -388,7 +604,13 @@ function main(argv: string[]): number {
 		return 2;
 	}
 	const root = path.resolve(import.meta.dirname, "../..");
-	const result = reviewHubChanges(changedSince(root, base), { submission });
+	const baseCatalog = baseCatalogAt(root, base);
+	const publishers = basePublishersAt(root, base);
+	const result = reviewHubChanges(changedSince(root, base), {
+		submission,
+		...(baseCatalog ? { baseCatalog } : {}),
+		publishers,
+	});
 	const text = renderReview(result);
 	process.stdout.write(json ? `${JSON.stringify(result, null, 2)}\n` : text);
 	if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);

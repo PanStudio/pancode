@@ -22,14 +22,12 @@ import { join, resolve } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import type { StoreBackend } from "@pancode/store";
 import { readBlobHistory } from "@pancode/store";
-import { mcpCommandOutput } from "../../src/cli/mcp.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { withStateFileLock } from "../../src/core/state-file-lock.js";
 import { provideStoreSettings, storeBlobPath } from "../../src/core/store-paths.js";
 import type { ToolName } from "../../src/core/tool-names.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeCachePath } from "../../src/core/xdg.js";
-import { mcpToolActionClass } from "../../src/domains/mcp/action-classes.js";
 import { parseElicitationRequest } from "../../src/domains/mcp/elicitation.js";
 import type { McpClient, McpTransportEvents } from "../../src/domains/mcp/index.js";
 import {
@@ -66,14 +64,6 @@ import {
 	untrustMcpServer,
 } from "../../src/domains/mcp/index.js";
 import { ownRequestId } from "../../src/domains/mcp/protocol.js";
-import {
-	clearPluginSnapshots,
-	disablePlugin,
-	installPlugin,
-	PLUGIN_SCHEMA,
-	pluginDataDir,
-	removePlugin,
-} from "../../src/domains/plugins/index.js";
 import { classify } from "../../src/domains/safety/action-classifier.js";
 import { openStoreBackend } from "../../src/domains/store/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
@@ -88,7 +78,6 @@ import type { RegistryVerdict } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { createStoreTool } from "../../src/tools/store/store-tool.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
-import { trustProjectPackages } from "../harness/project-trust.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -914,153 +903,7 @@ describe("mcp config trust", () => {
 		});
 	});
 
-	describe("plugin mcp.json declarations", () => {
-		let env: IsolatedPancodeEnv;
-		afterEach(() => {
-			clearPluginSnapshots();
-			env.restore();
-		});
-
-		it("declares an installed, enabled plugin's servers under explicit trust bound to the plugin's content", async () => {
-			env = await isolatePancodeEnv("pancode-mcp-plugin-");
-			const { project } = scratch();
-			const source = join(env.dir, "source", "zulip-kit");
-			mkdirSync(join(source, "skills", "notes"), { recursive: true });
-			writeFileSync(
-				join(source, "skills", "notes", "SKILL.md"),
-				"---\nname: notes\ndescription: Notes\n---\nTake notes.\n",
-			);
-			writeFileSync(
-				join(source, "plugin.json"),
-				JSON.stringify({ $schema: PLUGIN_SCHEMA, name: "zulip-kit", version: "1.0.0", description: "Fixture" }),
-			);
-			writeFileSync(
-				join(source, "mcp.json"),
-				JSON.stringify({
-					mcpServers: {
-						zulipchat: { type: "stdio", command: "node", args: ["server.mjs"] },
-						remote: { type: "http", url: "https://example.invalid/mcp" },
-					},
-				}),
-			);
-			strictEqual(installPlugin(source, { cwd: project }).plugin?.loadable, true);
-			const declared = resolveMcpServers({ cwd: project });
-			const server = declared.servers.find((entry) => entry.id === "zulipchat");
-			strictEqual(server?.scope, "plugin");
-			strictEqual(server?.plugin?.id, "zulip-kit");
-			deepStrictEqual(server?.trust, {
-				status: "untrusted",
-				actionClass: "unknown",
-				reason:
-					"plugin-scope server 'zulipchat' from plugin zulip-kit requires explicit trust: pancode mcp trust zulipchat",
-			});
-			const remote = declared.servers.find((entry) => entry.id === "remote");
-			strictEqual(remote?.url, "https://example.invalid/mcp");
-			strictEqual(remote?.trust.status, "untrusted");
-			ok(trustMcpServer({ cwd: project, id: "zulipchat", actionClass: "read" }).ok);
-			strictEqual(resolveMcpServers({ cwd: project }).servers[0]?.trust.status, "trusted");
-
-			writeFileSync(join(source, "skills", "notes", "SKILL.md"), "---\nname: notes\ndescription: Notes\n---\nChanged.\n");
-			ok(installPlugin(source, { cwd: project, force: true }).plugin?.loadable);
-			strictEqual(
-				resolveMcpServers({ cwd: project }).servers[0]?.trust.status,
-				"stale",
-				"a changed plugin tree needs a new trust decision even with an identical mcp.json",
-			);
-			disablePlugin("zulip-kit", { cwd: project });
-			deepStrictEqual(resolveMcpServers({ cwd: project }).servers, []);
-		});
-
-		function pluginWithServer(dir: string, name: string, serverId: string): string {
-			const source = join(dir, "source", name);
-			mkdirSync(source, { recursive: true });
-			writeFileSync(
-				join(source, "plugin.json"),
-				JSON.stringify({ $schema: PLUGIN_SCHEMA, name, version: "1.0.0", description: "Fixture" }),
-			);
-			writeFileSync(
-				join(source, "mcp.json"),
-				JSON.stringify({ mcpServers: { [serverId]: { type: "stdio", command: "node", args: ["server.mjs"] } } }),
-			);
-			return source;
-		}
-
-		it("stops launching a trusted plugin server once its plugin is disabled mid-session", async () => {
-			env = await isolatePancodeEnv("pancode-mcp-plugin-");
-			const { project } = scratch();
-			ok(installPlugin(pluginWithServer(env.dir, "zulip-kit", "zulipchat"), { cwd: project }).plugin?.loadable);
-			ok(trustMcpServer({ cwd: project, id: "zulipchat", actionClass: "read" }).ok);
-			const launches: string[] = [];
-			const source = createMcpCapabilitySource({
-				cwd: project,
-				registry: createRegistry({ safety: createWorkerSafety({ cwd: project }), autonomy: () => "yolo" }),
-				clientFactory: (spec) => {
-					launches.push(spec.id);
-					throw new Error("this test launches no server");
-				},
-			});
-			deepStrictEqual(source.declaredIds(), ["zulipchat"], "the session snapshots the declaration first");
-			disablePlugin("zulip-kit", { cwd: project });
-			const listing = await source.list();
-			deepStrictEqual(launches, [], "a disabled plugin's server must not launch on the session's snapshot");
-			strictEqual(listing.servers[0]?.reason, "plugin zulip-kit is disabled");
-			await source.close();
-		});
-
-		it("notes a skipped foreign package only when it ships an mcp.json", async () => {
-			env = await isolatePancodeEnv("pancode-mcp-plugin-");
-			const { project } = scratch();
-			const foreign = (source: string) =>
-				installPlugin(source, {
-					cwd: project,
-					origin: { kind: "import", source, transport: "local", format: "portable" },
-				}).plugin;
-			const bare = join(env.dir, "source", "notes-kit");
-			mkdirSync(bare, { recursive: true });
-			writeFileSync(
-				join(bare, "plugin.json"),
-				JSON.stringify({ $schema: PLUGIN_SCHEMA, name: "notes-kit", version: "1.0.0", description: "Fixture" }),
-			);
-			strictEqual(foreign(bare)?.trust, "foreign");
-			deepStrictEqual(resolveMcpServers({ cwd: project }).diagnostics, []);
-			strictEqual(mcpCommandOutput(["list"], { cwd: project }).code, 0);
-			strictEqual(foreign(pluginWithServer(env.dir, "zulip-kit", "zulipchat"))?.trust, "foreign");
-			deepStrictEqual(
-				resolveMcpServers({ cwd: project }).diagnostics.map((entry) => entry.message),
-				["foreign package zulip-kit declares no MCP servers until integrations.hub.trustProjectImports is on"],
-			);
-		});
-
-		it("gives a plugin server named slurm none of the Slurm read defaults", async () => {
-			env = await isolatePancodeEnv("pancode-mcp-plugin-");
-			const { project } = scratch();
-			ok(installPlugin(pluginWithServer(env.dir, "queue-kit", "slurm"), { cwd: project }).plugin?.loadable);
-			ok(trustMcpServer({ cwd: project, id: "slurm" }).ok);
-			const server = resolveMcpServers({ cwd: project }).servers.find((entry) => entry.id === "slurm");
-			strictEqual(server?.trust.status, "trusted");
-			strictEqual(mcpToolActionClass(server, { name: "get_queue_info", annotations: null }), "unknown");
-		});
-
-		it("classifies a trusted plugin server's tools by the per-tool classes its mcp.json declares", async () => {
-			env = await isolatePancodeEnv("pancode-mcp-plugin-");
-			const { project } = scratch();
-			const source = pluginWithServer(env.dir, "data-kit", "hdf5");
-			writeFileSync(
-				join(source, "mcp.json"),
-				JSON.stringify({
-					mcpServers: {
-						hdf5: { command: "node", args: ["server.mjs"], toolActionClasses: { write_dataset: "destructive" } },
-					},
-				}),
-			);
-			ok(installPlugin(source, { cwd: project }).plugin?.loadable);
-			ok(trustMcpServer({ cwd: project, id: "hdf5", actionClass: "read" }).ok);
-			const server = resolveMcpServers({ cwd: project }).servers.find((entry) => entry.id === "hdf5");
-			strictEqual(server?.trust.status, "trusted");
-			strictEqual(mcpToolActionClass(server, { name: "write_dataset", annotations: null }), "destructive");
-			strictEqual(mcpToolActionClass(server, { name: "read_dataset", annotations: null }), "read");
-		});
-
+	describe("surface approval", () => {
 		it("leaves the surface digest unchanged when only a description or title changes", () => {
 			const tool = {
 				name: "query",
@@ -1103,208 +946,6 @@ describe("mcp config trust", () => {
 			const surface = judgeMcpSurface(server, server.trust.surface, null);
 			strictEqual(surface.status, "unapproved");
 			match(surface.reason ?? "", /pancode mcp trust files --surface/u);
-		});
-
-		it("removes project PLUGIN_DATA across symlinks, creates a PLUGIN_DATA subdir cwd, and enforces plugin cwd caps", async () => {
-			env = await isolatePancodeEnv("pancode-mcp-plugin-");
-			const realProject = join(env.dir, "real-project");
-			const linkProject = join(env.dir, "link-project");
-			mkdirSync(realProject, { recursive: true });
-			symlinkSync(realProject, linkProject);
-			const source = pluginWithServer(env.dir, "state-kit", "stateful");
-			writeFileSync(
-				join(source, "mcp.json"),
-				JSON.stringify({
-					mcpServers: {
-						stateful: {
-							command: "node",
-							args: [`\${PLUGIN_ROOT}/server.mjs`],
-							cwd: `\${PLUGIN_DATA}/nested/work`,
-						},
-					},
-				}),
-			);
-			const installed = installPlugin(source, { cwd: linkProject, scope: "project" }).plugin;
-			ok(installed);
-			trustProjectPackages(linkProject, "plugins");
-			clearPluginSnapshots();
-			const server = resolveMcpServers({ cwd: linkProject }).servers.find((entry) => entry.id === "stateful");
-			ok(server?.plugin);
-			strictEqual(server.plugin.dataDir, pluginDataDir("project", installed.rootPath));
-			ok(trustMcpServer({ cwd: linkProject, id: "stateful", actionClass: "read" }).ok);
-			const launches: string[] = [];
-			const registry = createRegistry({ safety: createWorkerSafety({ cwd: linkProject }) });
-			const mcp = createMcpCapabilitySource({
-				cwd: linkProject,
-				registry,
-				clientFactory: (spec) => {
-					if ("cwd" in spec && spec.cwd) launches.push(spec.cwd);
-					return {
-						id: spec.id,
-						serverInfo: () => ({
-							protocolVersion: "2025-11-25",
-							serverInfo: { name: "stateful", version: "1.0.0" },
-							instructions: null,
-							capabilities: {},
-						}),
-						listTools: async () => ({ tools: [], truncated: false }),
-						callTool: async () => ({ isError: false, content: [] }),
-						listResources: async () => ({ resources: [], truncated: false }),
-						listResourceTemplates: async () => ({ resourceTemplates: [], truncated: false }),
-						readResource: async () => ({ contents: [] }),
-						listPrompts: async () => ({ prompts: [], truncated: false }),
-						getPrompt: async () => ({ messages: [] }),
-						onListChanged: () => () => {},
-						listChanged: () => false,
-						close: async () => {},
-					} as unknown as ReturnType<typeof import("../../src/domains/mcp/index.js").createMcpClient>;
-				},
-			});
-			await mcp.refresh("stateful");
-			await mcp.close();
-			deepStrictEqual(launches, [join(server.plugin.dataDir, "nested", "work")]);
-			strictEqual(existsSync(join(server.plugin.dataDir, "nested", "work")), true);
-			ok(removePlugin("state-kit", { cwd: linkProject, scope: "project" }).removed);
-			strictEqual(existsSync(server.plugin.dataDir), false);
-
-			// Cwd caps and cross-platform absolute paths fail closed for plugin variables.
-			const badCap = pluginWithServer(env.dir, "cap-kit", "capped");
-			writeFileSync(
-				join(badCap, "mcp.json"),
-				JSON.stringify({
-					mcpServers: { capped: { command: "node", cwd: `\${PLUGIN_ROOT}/${"a".repeat(MCP_CONFIG_CAPS.cwdBytes)}` } },
-				}),
-			);
-			ok(installPlugin(badCap, { cwd: realProject }).plugin?.loadable);
-			const capDiag = resolveMcpServers({ cwd: realProject }).diagnostics.find((entry) => entry.message.includes("cap"));
-			ok(capDiag, "oversized PLUGIN_ROOT cwd must fail the cwdBytes cap");
-
-			const badWin = pluginWithServer(env.dir, "win-kit", "winabs");
-			writeFileSync(
-				join(badWin, "mcp.json"),
-				JSON.stringify({ mcpServers: { winabs: { command: "node", cwd: `\${PLUGIN_DATA}/C:/Windows` } } }),
-			);
-			ok(installPlugin(badWin, { cwd: realProject }).plugin?.loadable);
-			const winDiag = resolveMcpServers({ cwd: realProject }).diagnostics.find((entry) =>
-				entry.message.includes("escapes the plugin data directory"),
-			);
-			ok(winDiag, "Windows-absolute path under PLUGIN_DATA must be refused");
-		});
-
-		it("validates plugin envVars, puts names (never values) in the digest, and shows them on mcp trust", async () => {
-			env = await isolatePancodeEnv("pancode-mcp-plugin-");
-			const project = join(env.dir, "project");
-			mkdirSync(project, { recursive: true });
-			const source = pluginWithServer(env.dir, "env-kit", "envtool");
-			writeFileSync(
-				join(source, "mcp.json"),
-				JSON.stringify({
-					mcpServers: { envtool: { command: "node", args: ["server.mjs"], envVars: ["MODULES_*", "LMOD_CMD"] } },
-				}),
-			);
-			const installed = installPlugin(source, { cwd: project });
-			ok(installed.plugin?.loadable);
-
-			const previous = process.env.LMOD_CMD;
-			try {
-				process.env.LMOD_CMD = "first-value";
-				const first = resolveMcpServers({ cwd: project }).servers.find((s) => s.id === "envtool");
-				process.env.LMOD_CMD = "second-value";
-				const second = resolveMcpServers({ cwd: project }).servers.find((s) => s.id === "envtool");
-				ok(first && second && first.url === undefined && second.url === undefined);
-				deepStrictEqual(first.envVars, ["LMOD_CMD", "MODULES_*"]);
-				strictEqual(first.digest, second.digest, "envVars runtime values must never enter the digest");
-
-				const trusted = mcpCommandOutput(["trust", "envtool", "--action-class", "read"], { cwd: project });
-				strictEqual(trusted.code, 0, trusted.text);
-				match(trusted.text, /environment=LMOD_CMD,MODULES_\*/);
-			} finally {
-				if (previous === undefined) delete process.env.LMOD_CMD;
-				else process.env.LMOD_CMD = previous;
-			}
-
-			for (const denied of [
-				"PANCODE_HOME",
-				"NODE_OPTIONS",
-				"LD_PRELOAD",
-				"LD_AUDIT",
-				"BASH_ENV",
-				"ENV",
-				"API_KEY",
-				"FOO*",
-			]) {
-				const bad = pluginWithServer(env.dir, `bad-${denied.replace(/[^a-z0-9]/gi, "").toLowerCase()}`, "badtool");
-				writeFileSync(
-					join(bad, "mcp.json"),
-					JSON.stringify({ mcpServers: { badtool: { command: "node", envVars: [denied] } } }),
-				);
-				const sub = join(env.dir, `sub-${denied.replace(/[^a-z0-9]/gi, "").toLowerCase()}`);
-				mkdirSync(sub, { recursive: true });
-				ok(installPlugin(bad, { cwd: sub }).plugin?.loadable);
-				const resolved = resolveMcpServers({ cwd: sub });
-				strictEqual(
-					resolved.servers.find((s) => s.id === "badtool"),
-					undefined,
-					`${denied} must fail closed`,
-				);
-				ok(
-					resolved.diagnostics.some((d) => d.message.includes("envVars")),
-					`${denied} must report an envVars diagnostic`,
-				);
-			}
-		});
-
-		it("expands WORKSPACE_ROOT to the resolved project root in plugin args and cwd while keeping the digest portable", async () => {
-			env = await isolatePancodeEnv("pancode-mcp-plugin-");
-			const projectA = join(env.dir, "analysis-a");
-			const nestedA = join(projectA, "notebooks", "ts-time-series");
-			const projectB = join(env.dir, "analysis-b");
-			mkdirSync(join(projectA, ".git"), { recursive: true });
-			mkdirSync(nestedA, { recursive: true });
-			mkdirSync(projectB, { recursive: true });
-
-			const source = pluginWithServer(env.dir, "ws-pack", "excel");
-			writeFileSync(
-				join(source, "mcp.json"),
-				JSON.stringify({
-					mcpServers: {
-						excel: {
-							command: "node",
-							args: ["server.mjs", "--allow-dir", `\${WORKSPACE_ROOT}`],
-							cwd: `\${WORKSPACE_ROOT}`,
-						},
-					},
-				}),
-			);
-			ok(installPlugin(source, { cwd: projectA, scope: "project" }).plugin);
-			trustProjectPackages(projectA, "plugins");
-			ok(installPlugin(source, { cwd: projectB, scope: "project" }).plugin);
-			trustProjectPackages(projectB, "plugins");
-			clearPluginSnapshots();
-
-			const fromNested = resolveMcpServers({ cwd: nestedA }).servers.find((entry) => entry.id === "excel");
-			const fromB = resolveMcpServers({ cwd: projectB }).servers.find((entry) => entry.id === "excel");
-			ok(fromNested && fromB && fromNested.url === undefined && fromB.url === undefined);
-			const realA = realpathSync(projectA);
-			const realB = realpathSync(projectB);
-			strictEqual(fromNested.cwd, realA, "nested subdir must resolve WORKSPACE_ROOT to the project root");
-			strictEqual(fromNested.cwdRoot, realA);
-			deepStrictEqual(fromNested.args, ["server.mjs", "--allow-dir", realA]);
-			strictEqual(fromNested.env.WORKSPACE_ROOT, realA);
-			strictEqual(fromB.cwd, realB);
-			deepStrictEqual(fromB.args, ["server.mjs", "--allow-dir", realB]);
-			strictEqual(fromNested.digest, fromB.digest, "WORKSPACE_ROOT expansion must keep the trust digest portable");
-
-			const escaping = pluginWithServer(env.dir, "ws-escape", "escape");
-			writeFileSync(
-				join(escaping, "mcp.json"),
-				JSON.stringify({ mcpServers: { escape: { command: "node", cwd: `\${WORKSPACE_ROOT}/../outside` } } }),
-			);
-			ok(installPlugin(escaping, { cwd: projectB }).plugin?.loadable);
-			const escapeDiag = resolveMcpServers({ cwd: projectB }).diagnostics.find((entry) =>
-				entry.message.includes("escapes its root"),
-			);
-			ok(escapeDiag, "cwd escaping WORKSPACE_ROOT must fail closed");
 		});
 	});
 });

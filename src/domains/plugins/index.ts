@@ -11,16 +11,26 @@ export {
 export { passDerived, withPluginDiscoveryPass } from "./discovery-pass.js";
 export {
 	clipAtWord,
+	HUB_DOMAIN_LABELS,
+	HUB_DOMAINS,
+	HUB_ENTRY_KINDS,
+	HUB_INDEX_MAX_BYTES,
+	HUB_LINEAGE_KINDS,
+	HUB_LINEAGE_LABELS,
 	type HubAuditState,
 	type HubCategory,
 	type HubComponentKind,
+	type HubDomain,
 	type HubEntryKind,
+	type HubLineage,
+	type HubLineageKind,
 	type HubPackEntry,
 	type HubProvidedResource,
 	type HubRequirementRef,
 	type HubTier,
 	isHubAuditState,
 	isHubComponentKind,
+	isHubDomain,
 	isHubKind,
 } from "./hub-types.js";
 export { pluginContentDigest } from "./integrity.js";

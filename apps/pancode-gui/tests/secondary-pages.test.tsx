@@ -19,7 +19,6 @@ import type { SettingsControls } from "../contracts/settings-controls.js";
 register(
 	`data:text/javascript,${encodeURIComponent('export async function load(url, context, next) { return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context); }')}`,
 );
-const { HubCatalog } = await import("../client/pages/hub-catalog.js");
 const { SettingsControlsView } = await import("../client/pages/settings-controls.js");
 const { ModelsSettings } = await import("../client/pages/settings-sections.js");
 const { SettingsSidebar } = await import("../client/shell/SettingsSidebar.js");
@@ -279,29 +278,6 @@ test("saved project tasks can be renamed without resuming and only closed, unhel
 	}
 });
 
-test("a URL-selected package beyond the local page limit is inspectable without offering an unstaged apply", () => {
-	const packages = Array.from({ length: 45 }, (_, index) => ({
-		ref: `skill:item-${index}`,
-		kind: "skill",
-		name: `item-${index}`,
-		description: "Catalog package",
-		sourceUrl: `bundled/item-${index}`,
-		catalogOrigin: "catalog",
-		origin: { kind: "bundled" },
-		copies: [],
-	}));
-	const html = render(
-		queries(),
-		"/hub?package=skill%3Aitem-44",
-		<HubCatalog client={client} workspaceId="workspace-1" packages={packages} filter="" />,
-	);
-	assert.match(html, /aria-label="skill:item-44"/);
-	assert.match(html, /Pack source &amp; requirements/);
-	assert.match(html, /bundled\/item-44/);
-	assert.match(html, /Review the exact files|review the exact files/);
-	assert.doesNotMatch(html, />Apply /);
-});
-
 test("Settings search uses the URL and points an overridden control to its effective source", () => {
 	const cache = queries();
 	cache.setQueryData(["settings-controls", "workspace-1"], controls);
@@ -442,7 +418,6 @@ for (const [path, expected] of [
 			<SettingsSidebar activeWorkspaceId="workspace-b" onNavigate={() => {}} onHelp={() => {}} />,
 		);
 		const links = [...html.matchAll(/href="([^"]+)"/g)].map((match) => new URL(match[1] as string, "http://gui.test"));
-		assert.ok(links.some((link) => link.pathname === "/hub"));
 		for (const link of links) assert.deepEqual([...link.searchParams], [["workspace", expected]]);
 	});
 }
@@ -462,20 +437,13 @@ for (const path of ["/research", "/arena"]) {
 	});
 }
 
-test("Skills opens with the settings rail, as the hub beside it does", () => {
-	assert.ok(isSettingsPath("/skills"));
-	assert.ok(isSettingsPath("/hub"));
-	assert.ok(!isSettingsPath("/sessions/s1"));
-});
-
-test("a direct load of the hub or System opens the settings rail; reached from the work rail they keep it (gui-verify 3)", () => {
-	for (const path of ["/hub", "/system", "/system/interop", "/programs", "/settings/safety"]) {
+test("a direct load of System opens the settings rail; reached from the work rail it keeps it (gui-verify 3)", () => {
+	for (const path of ["/system", "/system/interop", "/programs", "/settings/safety"]) {
 		assert.ok(showsSettingsRail(path, undefined), `${path} loads on the settings rail`);
 		assert.ok(showsSettingsRail(path, true), `${path} keeps the settings rail`);
 	}
-	assert.ok(!showsSettingsRail("/hub", false));
 	assert.ok(!showsSettingsRail("/system/interop", false));
-	assert.ok(showsSettingsRail("/programs", false), "only the hub and System are linked from the work rail");
+	assert.ok(showsSettingsRail("/programs", false), "programs stays on the settings rail");
 	assert.ok(!showsSettingsRail("/sessions/s1", undefined));
 	assert.ok(!showsSettingsRail("/", true));
 });

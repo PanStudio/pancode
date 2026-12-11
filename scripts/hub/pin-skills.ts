@@ -39,6 +39,7 @@ const PANCODE_TOOL_NAMES = new Set<string>(ALL_TOOL_NAMES);
 interface PinSkillsOptions {
 	catalogDir?: string;
 	check?: boolean;
+	write?: boolean;
 }
 
 interface PinSkillsResult {
@@ -337,7 +338,7 @@ export function pinSkillsCatalog(options: PinSkillsOptions = {}): PinSkillsResul
 			ok = false;
 			manifestDriftLines = describeDrift(currentManifest ?? "", entries);
 		}
-	} else {
+	} else if (options.write !== false) {
 		writeFileSync(manifestPath, manifest, "utf8");
 	}
 

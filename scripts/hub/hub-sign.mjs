@@ -18,8 +18,10 @@
  * Fails closed: any problem prints one line and exits 1. A private key is never printed.
  */
 import { createHash, createPrivateKey, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { HUB_ROOT_PUBLIC_KEYS } from "../../src/domains/hub/hub-keys.ts";
 import {
@@ -34,6 +36,9 @@ import {
 const TOOL = "hub-sign";
 const ENVELOPE = "index.envelope.json";
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Must equal `HUB_INDEX_MAX_BYTES` (4 MiB) so CI never signs an index every client refuses. */
+const HUB_INDEX_MAX_BYTES = 4 * 1024 * 1024;
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 function fail(message) {
 	throw new Error(message);
@@ -74,8 +79,68 @@ function readSigningKey(file) {
 	return key;
 }
 
-function sign(values) {
-	const key = readSigningKey(option(values, "key-file"));
+/**
+ * Publish preflight: always enforce the 4 MiB index ceiling in bare Node, verify
+ * `--validated-sha256` whenever supplied, and run `validateHubCatalog` when
+ * workspace dependencies (`tsx`, `yaml`) are installed. In a dependency-free
+ * bare-Node environment, signing refuses unless `--validated-sha256` binds these
+ * exact bytes to a prior protected check job.
+ */
+async function preflightIndex(index, bytes, { baselineIndex, validatedSha256 } = {}) {
+	if (bytes.byteLength > HUB_INDEX_MAX_BYTES)
+		fail(`${index} is ${bytes.byteLength} bytes, exceeding the ${HUB_INDEX_MAX_BYTES} byte client limit`);
+	const actualSha256 = createHash("sha256").update(bytes).digest("hex");
+	if (validatedSha256 !== undefined) {
+		if (!/^[a-f0-9]{64}$/u.test(validatedSha256)) fail(`--validated-sha256 must be 64 lowercase hex characters`);
+		if (actualSha256 !== validatedSha256)
+			fail(`${index} sha256 ${actualSha256} does not match validated preflight digest ${validatedSha256}`);
+	}
+	let tsxPath;
+	let yamlPath;
+	try {
+		const req = createRequire(join(REPO_ROOT, "package.json"));
+		tsxPath = req.resolve("tsx/esm/api");
+		yamlPath = req.resolve("yaml");
+	} catch {
+		if (baselineIndex) fail("--baseline-index requires installed dependencies to validate the catalog");
+		if (validatedSha256 === undefined)
+			fail(
+				`${index} cannot be signed or verified in bare Node without strict catalog validation or --validated-sha256 from the protected check job`,
+			);
+		return;
+	}
+	const { tsImport } = await import(pathToFileURL(tsxPath).href);
+	const { parse } = await import(pathToFileURL(yamlPath).href);
+	const catalog = await tsImport(join(REPO_ROOT, "src", "domains", "plugins", "catalog.ts"), {
+		parentURL: import.meta.url,
+		tsconfig: join(REPO_ROOT, "tsconfig.json"),
+	});
+	let parsed;
+	try {
+		parsed = parse(bytes.toString("utf8"));
+	} catch (error) {
+		fail(`${index} is not valid YAML: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
+	}
+	let baseline;
+	if (baselineIndex) {
+		if (!existsSync(baselineIndex)) fail(`--baseline-index ${baselineIndex} does not exist`);
+		const baseParsed = parse(readFileSync(baselineIndex, "utf8"));
+		baseline = {
+			label: baselineIndex,
+			entries: Array.isArray(baseParsed?.entries) ? baseParsed.entries : [],
+			revoked: Array.isArray(baseParsed?.revoked) ? baseParsed.revoked : [],
+		};
+	}
+	const result = catalog.validateHubCatalog(parsed, resolve(index), {
+		mode: "bundled",
+		packsRoot: dirname(resolve(index)),
+		bytes,
+		...(baseline ? { baseline } : {}),
+	});
+	if (!result.ok) fail(`${index} failed publish preflight: ${result.diagnostics.join("; ")}`);
+}
+
+async function sign(values) {
 	const index = option(values, "index");
 	const indexPath = relative(process.cwd(), resolve(index));
 	if (indexPath.length === 0 || indexPath.startsWith("..") || isAbsolute(indexPath))
@@ -87,6 +152,11 @@ function sign(values) {
 	if (days > 366) fail("--expires-days must be at most 366");
 	const out = resolve(option(values, "out"));
 	const bytes = readFileSync(index);
+	await preflightIndex(index, bytes, {
+		baselineIndex: values["baseline-index"],
+		validatedSha256: values["validated-sha256"],
+	});
+	const key = readSigningKey(option(values, "key-file"));
 	const now = Date.now();
 	const statement = {
 		sequence,
@@ -107,7 +177,10 @@ function sign(values) {
 	);
 }
 
-function verifyCommand(values) {
+async function verifyCommand(values) {
+	const index = option(values, "index");
+	const indexBytes = readFileSync(index);
+	await preflightIndex(index, indexBytes, { validatedSha256: values["validated-sha256"] });
 	const rootKeys = values["root-pub"] ?? HUB_ROOT_PUBLIC_KEYS;
 	const certificate = verifyKeyCertificate({
 		envelope: readFileSync(option(values, "certificate")),
@@ -120,7 +193,7 @@ function verifyCommand(values) {
 	}
 	const result = verifyIndexStatement({
 		envelope: readFileSync(option(values, "envelope")),
-		indexBytes: readFileSync(option(values, "index")),
+		indexBytes,
 		certificate: certificate.value,
 		now: new Date(),
 		minSequence: 0,
@@ -142,6 +215,8 @@ const COMMANDS = {
 		options: {
 			"key-file": { type: "string" },
 			index: { type: "string" },
+			"baseline-index": { type: "string" },
+			"validated-sha256": { type: "string" },
 			commit: { type: "string" },
 			sequence: { type: "string" },
 			"expires-days": { type: "string" },
@@ -153,6 +228,7 @@ const COMMANDS = {
 		options: {
 			envelope: { type: "string" },
 			index: { type: "string" },
+			"validated-sha256": { type: "string" },
 			certificate: { type: "string" },
 			"root-pub": { type: "string", multiple: true },
 		},
@@ -165,7 +241,7 @@ try {
 	const command = Object.hasOwn(COMMANDS, name ?? "") ? COMMANDS[name] : undefined;
 	if (!command) fail(`usage: ${TOOL}.mjs keygen|sign|verify [options]`);
 	const { values } = parseArgs({ args: rest, options: command.options, strict: true, allowPositionals: false });
-	process.exitCode = command.run(values) ?? 0;
+	process.exitCode = (await command.run(values)) ?? 0;
 } catch (err) {
 	console.error(`${TOOL}: ${err instanceof Error ? err.message : String(err)}`);
 	process.exitCode = 1;

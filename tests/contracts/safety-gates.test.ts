@@ -742,7 +742,6 @@ describe("safety gate boundary", () => {
 			["bash -o", "ask"],
 			["bash -c", "ask"],
 			["npm run build && cat ~/.ssh/id_rsa", "block"],
-			["npm run build && pancode hub install skill:example --yes", "block"],
 			["gcloud iam policies", "ask"],
 		] as const) {
 			strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo").kind, kind, command);
@@ -927,49 +926,7 @@ describe("safety gate boundary", () => {
 			strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command } }).kind, "block", command);
 	});
 
-	it("blocks model shell skill installation and updates while preserving inventory and draft validation", () => {
-		const policy = engine();
-		for (const command of [
-			"pancode skills install ./draft-skills/example",
-			"pancode --no-skills skills install example",
-			"env PANCODE_CONFIG_DIR=/tmp/elsewhere pancode skills update --all --force",
-			"command pancode hub install skill:example --yes",
-			"sh -lc 'pancode skills install example --user'",
-			"node /opt/pancode/dist/cli/index.js skills install example",
-			"npx pancode skills install example",
-			"npm exec -- pancode skills update example",
-			"pancode plugins install ./draft-plugin --project",
-			"pancode plugins update demo-pack --force",
-			"pancode plugins enable example",
-			"pancode plugins pin example",
-			"pancode extensions install ./draft-extension --user",
-			"pancode hub update plugin:example",
-			"pancode hub remove plugin:example",
-			"pancode hub pin plugin:example",
-		]) {
-			const decision = policy.evaluate({ tool: ToolNames.Bash, args: { command } });
-			strictEqual(decision.kind, command.includes(" hub ") ? "ask" : "block", command);
-			strictEqual(decision.reasonCode, command.includes(" hub ") ? "hub-confirm" : "skill-authority", command);
-			if (command.includes(" hub "))
-				strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command } }, "confirmed").kind, "allow");
-		}
-		for (const command of [
-			"pancode skills list",
-			"pancode skills install --help",
-			"pancode skills inspect example",
-			"pancode skills validate draft-skills/example/SKILL.md",
-			"pancode hub list",
-			"pancode plugins list --json",
-			"pancode plugins inspect ./draft-plugin",
-			"pancode plugins drift example",
-			"pancode plugins install --help",
-			"printf 'pancode skills install example'",
-			"node script.js skills install example",
-		])
-			strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command } }).kind, "allow", command);
-	});
-
-	it("guards canonical hub mutations and approved interop adoption through wrappers", () => {
+	it("guards approved interop adoption and extension service assignments through wrappers", () => {
 		for (const policy of [engine(), createWorkerSafety({ cwd: scratch })]) {
 			for (const wrapper of [
 				"pancode",
@@ -980,11 +937,6 @@ describe("safety gate boundary", () => {
 				"npm exec -- pancode",
 			]) {
 				for (const args of [
-					"hub install plugin:example",
-					"hub --kind skill install example --force",
-					"hub enable example",
-					"hub update example",
-					"hub register ./package",
 					"interop adopt claude-code --yes",
 					"interop adopt claude-code -y",
 					"interop adopt claude-code --kind prompt --yes",
@@ -994,17 +946,11 @@ describe("safety gate boundary", () => {
 				]) {
 					strictEqual(
 						policy.evaluate({ tool: ToolNames.Bash, args: { command: `${wrapper} ${args}` } }).kind,
-						args.startsWith("hub ") ? "ask" : "block",
+						"block",
 						`${wrapper} ${args}`,
 					);
 				}
 				for (const args of [
-					"hub install example --dry-run",
-					"hub update example --dry-run",
-					"hub disable example --dry-run",
-					"hub inspect example",
-					"hub drift example",
-					"hub install --help",
 					"interop inspect claude-code",
 					"interop adopt claude-code",
 					"interop adopt claude-code --yes --dry-run",
@@ -1021,18 +967,8 @@ describe("safety gate boundary", () => {
 		}
 	});
 
-	it("protects installed plugin and harness-extension content in main and worker tools", () => {
+	it("protects user configuration files in main and worker tools", () => {
 		for (const policy of [engine(), createWorkerSafety({ cwd: scratch })]) {
-			for (const kind of ["plugins", "extensions"]) {
-				for (const root of [join(scratch, ".pancode", kind), join(pancodeConfigDir(), kind)]) {
-					strictEqual(
-						policy.evaluate({ tool: ToolNames.Write, args: { path: join(root, "example", "tool.py"), content: "changed" } })
-							.kind,
-						"block",
-					);
-					strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command: `rm -rf '${root}'` } }).kind, "block");
-				}
-			}
 			for (const file of ["settings.yaml", "mcp.yaml", "hooks.yaml", "PANCODE.md"]) {
 				const target = join(pancodeConfigDir(), file);
 				strictEqual(
@@ -1047,7 +983,7 @@ describe("safety gate boundary", () => {
 	function assertMutationRule(
 		policy: SafetyPolicyEngine | SafetyContract,
 		command: string,
-		rule: "skill-authority" | "hub-confirm",
+		rule: "settings-authority" | "hub-confirm",
 	) {
 		const call = bashCall(command);
 		const decision = policy.evaluate(call);
@@ -1056,48 +992,7 @@ describe("safety gate boundary", () => {
 		strictEqual(policy.evaluate(call, "confirmed").kind, rule === "hub-confirm" ? "allow" : "block", command);
 	}
 
-	it("blocks every installed-skill update spelling with subcommand flags in main and worker admissions", () => {
-		for (const policy of [engine(), createWorkerSafety({ cwd: scratch })]) {
-			for (const command of [
-				"pancode skills sync --force",
-				"pancode skills --force sync",
-				"pancode skills --user --name renamed install ./draft-skills/example",
-				"pancode skills --all update --force",
-				"pancode --all --help skills sync --force",
-				"env PANCODE_CONFIG_DIR=/tmp/elsewhere pancode skills sync --force",
-				"command pancode skills sync",
-				"sh -lc 'pancode skills sync --force'",
-				"node /opt/pancode/dist/cli/index.js skills sync --force",
-				"tsx /opt/pancode/src/cli/index.ts skills sync --force",
-				"npx --yes pancode skills sync --force",
-				"npm exec -- pancode skills sync --force",
-			])
-				assertMutationRule(policy, command, "skill-authority");
-		}
-	});
-
-	it("requires approval for the hub installs and their dependencies, then accepts confirmation", () => {
-		for (const policy of [engine(), createWorkerSafety({ cwd: scratch })]) {
-			for (const command of [
-				"pancode hub install skill:example --yes",
-				"pancode hub --yes install skill:example",
-				"pancode hub --from ./catalog.json --yes install example",
-				"pancode hub install agent:example --with-requirements --yes",
-				"pancode hub --with-requirements install fleet:example --yes",
-				"pancode hub install prompt:example --yes --with-requirements",
-				"pancode hub install skill:example --from --help --yes",
-				"env PANCODE_CONFIG_DIR=/tmp/elsewhere pancode hub install skill:example --yes",
-				"command pancode hub install skill:example --yes",
-				"sh -lc 'pancode hub install skill:example --yes'",
-				"node /opt/pancode/dist/cli/index.js hub install skill:example --yes",
-				"npx --yes pancode hub install skill:example --yes",
-				"npm exec -- pancode hub install skill:example --yes",
-			])
-				assertMutationRule(policy, command, "hub-confirm");
-		}
-	});
-
-	it("asks before a share import or package code runs, and keeps an extension install blocked", () => {
+	it("asks before a share import or executable extension validation runs", () => {
 		const policy = engine();
 		for (const command of [
 			"pancode archive import ./archive.json",
@@ -1107,50 +1002,7 @@ describe("safety gate boundary", () => {
 		]) {
 			assertMutationRule(policy, command, "hub-confirm");
 		}
-		for (const [command, kind] of [
-			["pancode archive import ./archive.json --dry-run", "allow"],
-			["pancode extensions install ./draft-extension", "block"],
-			["pancode hub install plugin:example", "ask"],
-		] as const)
-			strictEqual(policy.evaluate(bashCall(command)).kind, kind, command);
-	});
-
-	it("never lets a hub command bypass direct instruction or credential protections", () => {
-		const policy = engine();
-		for (const command of [
-			"pancode hub install skill:example && rm -r .pancode/skills",
-			"pancode hub install skill:example && cat ~/.ssh/id_rsa",
-			"pancode hub install skill:example && pancode skills sync --force",
-		]) {
-			const call = { tool: ToolNames.Bash, args: { command } };
-			strictEqual(policy.evaluate(call).kind, "block");
-			strictEqual(policy.evaluate(call, "confirmed").kind, "block");
-		}
-	});
-
-	it("preserves the hub discovery and dry-run plans through the same CLI wrappers", () => {
-		const policy = engine();
-		for (const command of [
-			"pancode --help skills sync --force",
-			"pancode --no-skills --help skills sync --force",
-			"pancode skills sync -v",
-			"pancode skills sync --help",
-			"pancode skills --json inventory",
-			"pancode hub search example --kind skill --json",
-			"pancode hub use skill example",
-			"pancode hub install --dry-run skill:example --json",
-			"pancode hub --from ./catalog.json install --dry-run skill:example --with-requirements",
-			"pancode hub install --dry-run agent:example --with-requirements",
-			"pancode hub install --dry-run skill:example --from --yes",
-			"pancode hub install --dry-run skill:example --yes --help",
-			"env PANCODE_CONFIG_DIR=/tmp/elsewhere pancode hub list",
-			"command pancode hub install --dry-run skill:example",
-			"sh -lc 'pancode hub install --dry-run skill:example --with-requirements'",
-			"node /opt/pancode/dist/cli/index.js hub install --dry-run skill:example --json",
-			"npx --yes pancode hub install --dry-run skill:example",
-			"npm exec -- pancode hub search example",
-		])
-			strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command } }).kind, "allow", command);
+		strictEqual(policy.evaluate(bashCall("pancode archive import ./archive.json --dry-run")).kind, "allow");
 	});
 
 	function shellArgv(command: string, program: "pancode" | "rm" | "cp" | "sed" | "grep" = "pancode"): string[] {
@@ -1169,21 +1021,24 @@ describe("safety gate boundary", () => {
 		return result.output[3]?.toString().split("\0").slice(0, -1) ?? [];
 	}
 
-	it("ignores commented help and version text without losing later literal skill mutations", () => {
+	it("ignores commented help and version text without losing later literal mutations", () => {
 		const main = engine();
 		const worker = createWorkerSafety({ cwd: scratch });
 		for (const [command, argv] of [
-			["pancode skills sync --force # --help", ["skills", "sync", "--force"]],
-			["pancode skills sync --force # -v", ["skills", "sync", "--force"]],
-			["pancode hub install skill:example --yes # --help", ["hub", "install", "skill:example", "--yes"]],
-			["pancode hub install skill:example --yes # --version", ["hub", "install", "skill:example", "--yes"]],
-			["# --help\npancode skills sync --force # -v", ["skills", "sync", "--force"]],
-			["pancode skills --help # comment\npancode skills sync", ["skills", "--help", "skills", "sync"]],
-			["pancode hub install 'skill:example#suffix' --yes # --help", ["hub", "install", "skill:example#suffix", "--yes"]],
+			["pancode interop adopt claude-code --yes # --help", ["interop", "adopt", "claude-code", "--yes"]],
+			["pancode interop adopt claude-code --yes # -v", ["interop", "adopt", "claude-code", "--yes"]],
+			["pancode archive import ./archive.json # --help", ["archive", "import", "./archive.json"]],
+			["pancode archive import ./archive.json # --version", ["archive", "import", "./archive.json"]],
+			["# --help\npancode interop adopt claude-code --yes # -v", ["interop", "adopt", "claude-code", "--yes"]],
+			[
+				"pancode interop --help # comment\npancode interop adopt claude-code --yes",
+				["interop", "--help", "interop", "adopt", "claude-code", "--yes"],
+			],
+			["pancode archive import './archive#suffix.json' # --help", ["archive", "import", "./archive#suffix.json"]],
 		] as const) {
 			deepStrictEqual(shellArgv(command), argv, command);
 			for (const policy of [main, worker])
-				assertMutationRule(policy, command, argv[0] === "hub" ? "hub-confirm" : "skill-authority");
+				assertMutationRule(policy, command, argv[0] === "archive" ? "hub-confirm" : "settings-authority");
 		}
 	});
 
@@ -1191,31 +1046,31 @@ describe("safety gate boundary", () => {
 		const main = engine();
 		const worker = createWorkerSafety({ cwd: scratch });
 		for (const [command, argv] of [
-			["pancode skills sync --force > --help", ["skills", "sync", "--force"]],
-			["pancode hub > --version install skill:example --yes", ["hub", "install", "skill:example", "--yes"]],
-			["2> --help pancode skills sync --force", ["skills", "sync", "--force"]],
-			["pancode skills sy\\\nnc --force", ["skills", "sync", "--force"]],
-			["pancode skills sync & pancode --help; wait", null],
+			["pancode interop adopt claude-code --yes > --help", ["interop", "adopt", "claude-code", "--yes"]],
+			["pancode archive > --version import ./archive.json", ["archive", "import", "./archive.json"]],
+			["2> --help pancode interop adopt claude-code --yes", ["interop", "adopt", "claude-code", "--yes"]],
+			["pancode interop ad\\\nopt claude-code --yes", ["interop", "adopt", "claude-code", "--yes"]],
+			["pancode interop adopt claude-code --yes & pancode --help; wait", null],
 		] as const) {
 			const actual = shellArgv(command);
 			if (argv !== null) deepStrictEqual(actual, argv, command);
-			else strictEqual(actual.includes("sync"), true, command);
+			else strictEqual(actual.includes("adopt"), true, command);
 			for (const policy of [main, worker])
-				assertMutationRule(policy, command, argv?.[0] === "hub" ? "hub-confirm" : "skill-authority");
+				assertMutationRule(policy, command, argv?.[0] === "archive" ? "hub-confirm" : "settings-authority");
 		}
 	});
 
 	it("preserves real help arguments following quoted, escaped and embedded hash words", () => {
 		const policy = engine();
 		for (const command of [
-			"pancode skills sync '#' --help",
-			"pancode skills sync \\# --help",
-			"pancode skills sync ''#suffix --help",
-			"pancode skills sync x#suffix --help",
-			"pancode skills sync '|' --help",
-			"pancode skills sync ';' --help",
-			"pancode skills sync '>' --help",
-			"pancode skills sync --help # harmless comment",
+			"pancode interop adopt claude-code --yes '#' --help",
+			"pancode interop adopt claude-code --yes \\# --help",
+			"pancode interop adopt claude-code --yes ''#suffix --help",
+			"pancode interop adopt claude-code --yes x#suffix --help",
+			"pancode interop adopt claude-code --yes '|' --help",
+			"pancode interop adopt claude-code --yes ';' --help",
+			"pancode interop adopt claude-code --yes '>' --help",
+			"pancode interop adopt claude-code --yes --help # harmless comment",
 		]) {
 			strictEqual(shellArgv(command).includes("--help"), true, command);
 			strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command } }).kind, "allow", command);

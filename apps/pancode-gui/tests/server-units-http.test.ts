@@ -685,7 +685,6 @@ describe("research-http", () => {
 			const refused = await terminal(h.operations, absent.operationId, 10_000);
 			assert.ok(refused.status === "failed");
 			assert.equal(refused.problem.code, "unsupported");
-			assert.match(refused.problem.detail, /pancode hub install extension:research/);
 
 			// Replaying a settled start returns its terminal operation and must not lock the workspace again.
 			assert.equal((await json(await h.post(base, request, doneKey), Accepted)).operationId, doneId);

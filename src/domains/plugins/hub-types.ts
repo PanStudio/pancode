@@ -1,10 +1,47 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { HUB_COMPONENT_KINDS, type HubComponentKind } from "../../core/views/hub-words.js";
+import {
+	HUB_COMPONENT_KINDS,
+	HUB_DOMAIN_LABELS,
+	HUB_DOMAINS,
+	HUB_ENTRY_KINDS,
+	HUB_LINEAGE_KINDS,
+	HUB_LINEAGE_LABELS,
+	type HubComponentKind,
+	type HubDomain,
+	type HubEntryKind,
+	type HubLineage,
+	type HubLineageKind,
+	isHubDomain,
+} from "../../core/views/hub-words.js";
 
-/** The hub distributes packs; kind describes the pack's public contents. */
-export type HubEntryKind = "skill" | "plugin" | "extension";
+/** The hub distributes three installable kinds: skill, plugin, and extension. */
+export {
+	HUB_DOMAIN_LABELS,
+	HUB_DOMAINS,
+	HUB_ENTRY_KINDS,
+	HUB_LINEAGE_KINDS,
+	HUB_LINEAGE_LABELS,
+	type HubDomain,
+	type HubEntryKind,
+	type HubLineage,
+	type HubLineageKind,
+	isHubDomain,
+};
 export type HubRequirementRef = `${HubEntryKind}:${string}`;
+
+/** Maximum signed or published hub index size accepted by publish preflight and client refresh (4 MiB). */
+export const HUB_INDEX_MAX_BYTES = 4 * 1024 * 1024;
+
+/** Length and count ceilings for editorial `lineage` fields on curated and synthesized rows. */
+export const HUB_LINEAGE_LIMITS = {
+	upstream: 256,
+	upstreams: 32,
+	revision: 128,
+	license: 128,
+	adaptation: 512,
+	contribution: 512,
+} as const;
 
 /** A plugin manifest's `requires` entry: a plugin-backed pack by kind and name, no version. */
 export function isPackRequirementRef(value: unknown): value is HubRequirementRef {
@@ -35,16 +72,22 @@ export function isHubAuditState(value: unknown): value is HubAuditState {
 	return typeof value === "string" && (HUB_AUDIT_STATES as readonly string[]).includes(value);
 }
 
-/** What the hub browses and filters by: a pack kind or a component kind. */
+/**
+ * Retained temporarily while CLI and TUI lanes migrate off kind-plus-component tabs to `HubEntryKind`, `HubDomain`,
+ * and `HubComponentKind`.
+ */
 export type HubCategory = HubEntryKind | HubComponentKind;
+
+export type HubProvidedKind = HubComponentKind | "extension" | "mcp";
 
 /**
  * Bounded, body-free hint carried by a catalog row. Generated for curated
- * packages from actual parsed runtime names; optional in external indexes. A
- * hint supports discovery only: it never proves the package installs or loads.
+ * packages from actual parsed runtime names (including MCP server ids);
+ * optional in external indexes. A hint supports discovery only: it never
+ * proves the package installs or loads.
  */
 export interface HubProvidedResource {
-	kind: HubComponentKind | "extension";
+	kind: HubProvidedKind;
 	name: string;
 	description?: string;
 }
@@ -94,7 +137,10 @@ export interface HubPackEntry {
 	plugin?: string;
 	/** Extension rows only: the `pancode <verb>` names it declares, so a verb typed before an install names its pack. */
 	verbs?: string[];
-	category?: string;
+	/** Primary browse domain for all installable kinds. */
+	category?: HubDomain;
+	/** Editorial provenance badge and credits; honoured only for bundled and signed official indexes. */
+	lineage?: HubLineage;
 	audit?: HubAuditState;
 	triggers?: string[];
 	/** Absent means the package contents are unknown until explicit inspection. */

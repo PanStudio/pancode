@@ -62,7 +62,6 @@ const SLOW_FIRST = [
 	"tests/artifact-window.test.ts",
 	"tests/ops-and-review-http.test.ts",
 	"tests/worker-rpc.test.ts",
-	"tests/hub-http.test.ts",
 	"tests/idle-exit.test.ts",
 	"tests/sessions-http.test.ts",
 	"tests/kill-parent.test.ts",

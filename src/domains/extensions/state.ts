@@ -6,6 +6,7 @@ import path from "node:path";
 import type { ExtensionDiagnostic } from "@pancode/sdk/pack";
 import { capabilityEnvelope, envelopeDigest as envelopeDigestOf } from "@pancode/sdk/pack";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
+import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { derivedPublisher, publisherCollision } from "../../core/package-publisher.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
@@ -201,6 +202,8 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 	if (redirected) return refusal(redirected);
 	if (options.expectedDigest !== undefined && sourceDigest !== options.expectedDigest)
 		return refusal("extension source does not match the pinned full-tree digest");
+	const preRevocation = revokedHubDigests().get(sourceDigest);
+	if (preRevocation) return refusal(packRevokedMessage(manifest.id, preRevocation), source);
 	if (lexists(path.join(source, "state.json")))
 		return refusal("extension package must not contain a root state.json, which belongs to install state", source);
 	const envelope = manifest.runtimeV2
@@ -287,6 +290,9 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 		if (stagedManifest.version !== manifest.version || stagedEnvelope !== envelope)
 			throw new Error("staged extension differs from the verified source tree");
 		if (extensionContentDigest(source) !== sourceDigest) throw new Error("extension source changed while staging");
+		// Recheck revocations immediately before committing files or install state so a concurrent revocation refuses before write.
+		const commitRevocation = revokedHubDigests().get(sourceDigest);
+		if (commitRevocation) throw new Error(packRevokedMessage(manifest.id, commitRevocation));
 		assertUnchangedInstallState(EXTENSION_STATE, scope, cwd, stateResult.bytes);
 		if (stateResult.status === "corrupt" && stateResult.bytes !== undefined) {
 			stateBackup = preserveCorruptState(statePath(scope, cwd), stateResult.bytes);

@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { resetXdgCache } from "../../../../src/core/xdg.js";
 import type { RunEnvelope } from "../../../../src/domains/dispatch/types.js";
 import type { SessionEntry } from "../../../../src/domains/session/entries.js";
-
-const CLI_HANG_GUARD_MS = 30_000;
 
 let envLock: Promise<void> = Promise.resolve();
 
@@ -443,26 +439,3 @@ export async function seedSettings(cwd: string, env: NodeJS.ProcessEnv, connecti
  */
 export const sourceCli = fileURLToPath(new URL("../fixtures/source-cli.mjs", import.meta.url));
 export const sourceCliEnv = { PANCODE_WEB_CLI: sourceCli } as const;
-
-export async function hubOracle(cwd: string, env: NodeJS.ProcessEnv) {
-	const cli = sourceCli;
-	const run = async (argv: string[]) =>
-		JSON.parse(
-			(
-				await promisify(execFile)(process.execPath, [cli, ...argv], {
-					cwd,
-					env,
-					timeout: CLI_HANG_GUARD_MS,
-					maxBuffer: 8 * 1024 * 1024,
-				})
-			).stdout,
-		);
-	const [recipes, packages, agents, extensions, verifiers] = await Promise.all([
-		run(["hub", "components", "--json"]),
-		run(["hub", "list", "--json"]),
-		run(["agents", "--json"]),
-		run(["extensions", "list", "--all", "--json"]),
-		run(["verifiers", "inspect", "--json"]),
-	]);
-	return { recipes, packages, agents, extensions, verifiers };
-}

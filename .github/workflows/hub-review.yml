@@ -5,7 +5,7 @@ name: hub review
 # secret, comments on nothing and merges nothing.
 on:
   pull_request:
-    paths: ['hub/community/**']
+    paths: ['hub/community/**', 'hub/index.yaml', 'hub/revoked.yaml']
 
 permissions:
   contents: read

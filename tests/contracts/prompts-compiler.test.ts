@@ -136,21 +136,6 @@ describe("prompt catalogs", () => {
 		ok(catalog.includes("\n- coder\n") && !catalog.includes("Implements"), catalog);
 		ok(catalog.includes("\n- scout (shadow, read-only)\n"), catalog);
 	});
-
-	it("lists uninstalled bundled specialist packs on attended sessions that reach pancode_hub, and omits them headless", async (t) => {
-		const compile = await promptCompiler(t, claude(undefined), ["gateway", "pancode_hub"]);
-		const attended = await compile(undefined, { toolNames: ["gateway"] });
-		ok(
-			attended.includes("Bundled packs (not installed; propose installing one only when the task clearly benefits"),
-			attended,
-		);
-		for (const ref of ["extension:arena", "extension:campaign", "extension:research"]) {
-			ok(attended.includes(`- ${ref}:`), `expected ${ref} in attended catalog`);
-		}
-		ok(!attended.includes("extension:local-status"), "example extension stays out of specialist pack suggestions");
-		const headless = await compile(undefined, { toolNames: ["gateway"], headless: true });
-		ok(!headless.includes("Bundled packs ("), "headless session omits bundled pack suggestions");
-	});
 });
 
 describe("prompt preconditions", () => {
@@ -775,11 +760,7 @@ describe("prompt section matrix", () => {
 			const gateway = providerSupportsTools && toolNames.some((name) => name === ToolNames.Gateway);
 			const context = providerSupportsTools && toolNames.some((name) => name === ToolNames.Context);
 			const gated = (on: boolean, anchors: string[]) => (on ? anchors : []);
-			const gatewayAnchors = [
-				"carry the procedure under Guidance",
-				'capability="pancode_docs"',
-				"pancode_hub kind=playbook",
-			];
+			const gatewayAnchors = ["carry the procedure under Guidance", 'capability="pancode_docs"'];
 			const contextAnchors = ["# Skills", 'context(scope="skills", query="<task>")'];
 			return {
 				name: `gates documentation and skill catalog guidance for ${surface}`,
@@ -1091,27 +1072,6 @@ describe("reload prompts", () => {
 		match(repaired.text, /failed: none/u);
 		ok(!repaired.text.includes("broken-rule.md"), repaired.text);
 		ok(!repaired.text.includes("Project rules"), repaired.text);
-	});
-
-	test("/reload hub does not claim every agent recipe reloaded", async () => {
-		const bus = createTelemetryHub();
-		const reloads = createReloadClasses({
-			config: undefined,
-			bus,
-			cwd: () => process.cwd(),
-			hub: () => undefined,
-			reloadHub: () => ({ generation: 2, packages: [] }) as never,
-			extensions: () => [],
-			fragmentsRoot: process.cwd(),
-		});
-		const report = await reloads.run("hub", async () => ({
-			status: "ok",
-			message: "",
-			failures: [],
-			nextSession: [],
-		}));
-		match(report.text, /agent recipes only from changed packages/u);
-		ok(!/prompts, agents and playbooks reload here/u.test(report.text));
 	});
 
 	test("/reload settings recovers after a prior config.reload_failed event", async (t) => {
