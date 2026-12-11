@@ -1779,11 +1779,10 @@ reclaim_stale_install_lock() {
 }
 
 parent_pid_of() {
-	if [ -r "/proc/$1/stat" ]; then
-		# Strip through the last ')' so spaces or parentheses in comm never shift the ppid field.
-		sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $2}'
+	if [ -r "/proc/$1/status" ]; then
+		awk '/^PPid:/ { print $2; exit }' "/proc/$1/status" 2>/dev/null
 	else
-		ps -o ppid= -p "$1" 2>/dev/null | tr -d ' \t\n'
+		ps -o ppid= -p "$1" 2>/dev/null | tr -d ' \t\r\n'
 	fi
 }
 
@@ -1798,11 +1797,11 @@ install_lock_held_by_ancestor() {
 	owner_host="$(cat "$lock/host" 2>/dev/null || true)"
 	[ -n "$owner_host" ] && [ "$owner_host" = "$(install_lock_host)" ] || return 1
 	case "$owner_pid" in '' | *[!0-9]*) return 1 ;; esac
-	[ "$owner_pid" -gt 1 ] 2>/dev/null || return 1
+	[ "$owner_pid" -ge 1 ] 2>/dev/null || return 1
 	cur="$$"
 	hops=0
 	while [ "$hops" -lt 32 ]; do
-		ppid="$(parent_pid_of "$cur")"
+		ppid="$(parent_pid_of "$cur" || true)"
 		case "$ppid" in '' | *[!0-9]*) return 1 ;; esac
 		[ "$ppid" = "$owner_pid" ] && return 0
 		if [ "$ppid" -le 1 ] || [ "$ppid" = "$cur" ]; then return 1; fi

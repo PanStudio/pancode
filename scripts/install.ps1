@@ -252,6 +252,7 @@ function Install-Pancode {
 		Ok "dry run complete; nothing was downloaded or changed"
 		return
 	}
+	if ($Options.PantermOnly -and -not $pantermSupported) { return }
 
 	$manifestFile = Join-Path $installRoot "install.json"
 	if ($Options.Rollback -and -not (Test-Path -LiteralPath $manifestFile)) { Fail "no installer manifest at $manifestFile; nothing to roll back" }
@@ -288,50 +289,53 @@ function Install-Pancode {
 			# Older installers (such as 0.9.8) hold .install-lock across `pancode upgrade --post-install`,
 			# which invokes this script with -PantermOnly. Walk ParentProcessId with creation-time ordering
 			# so a reused Windows PID never masquerades as a live ancestor.
-			$cur = $PID
-			$curProc = Get-CimInstance Win32_Process -Filter "ProcessId=$cur" -ErrorAction SilentlyContinue
-			for ($hop = 0; $hop -lt 32 -and $curProc; $hop++) {
-				$parent = [int]$curProc.ParentProcessId
-				if ($parent -le 0 -or $parent -eq $cur) { break }
-				$parentProc = Get-CimInstance Win32_Process -Filter "ProcessId=$parent" -ErrorAction SilentlyContinue
-				if (-not $parentProc -or $parentProc.CreationDate -gt $curProc.CreationDate) { break }
-				if ($parent -eq $parsed) {
-					$inherited = $true
-					break
+			try {
+				$cur = $PID
+				$curProc = Get-CimInstance Win32_Process -Filter "ProcessId=$cur" -ErrorAction SilentlyContinue
+				$lockTime = (Get-Item -LiteralPath $lock -ErrorAction SilentlyContinue).LastWriteTime
+				for ($hop = 0; $hop -lt 32 -and $curProc -and $curProc.CreationDate; $hop++) {
+					$parent = [int]$curProc.ParentProcessId
+					if ($parent -le 0 -or $parent -eq $cur) { break }
+					$parentProc = Get-CimInstance Win32_Process -Filter "ProcessId=$parent" -ErrorAction SilentlyContinue
+					if (-not $parentProc -or -not $parentProc.CreationDate -or $parentProc.CreationDate -gt $curProc.CreationDate) { break }
+					if ($parent -eq $parsed) {
+						if ($lockTime -and $parentProc.CreationDate -le $lockTime.AddSeconds(5)) { $inherited = $true }
+						break
+					}
+					$cur = $parent
+					$curProc = $parentProc
 				}
-				$cur = $parent
-				$curProc = $parentProc
+			} catch {
+				$inherited = $false
 			}
 		}
 		if ($inherited) {
 			$lockOwned = $false
-		} else {
-			if ($ownerHost -and $ownerHost -eq $thisHost -and [int]::TryParse($ownerPid, [ref]$parsed) -and
-				-not (Get-Process -Id $parsed -ErrorAction SilentlyContinue) -and
-				((Get-Date) - (Get-Item -LiteralPath $lock).LastWriteTime).TotalMinutes -gt 10) {
-				$claim = "$lockPid.reclaim.$PID"
-				try {
-					Move-Item -LiteralPath $lockPid -Destination $claim -ErrorAction Stop
-					if (([string](Get-Content -LiteralPath $claim -Raw)).Trim() -eq $ownerPid) {
-						Remove-Item -LiteralPath $claim -Force
-						Remove-Item -LiteralPath (Join-Path $installRoot "versions\.staging-$ownerPid") -Recurse -Force -ErrorAction SilentlyContinue
-						Warn "reclaimed stale installation lock $lock (pid $ownerPid on $ownerHost)"
-						$reclaimed = $true
-					} else {
-						# A slower reclaimer took the winner's fresh pid file; hand it back.
-						Move-Item -LiteralPath $claim -Destination $lockPid -ErrorAction SilentlyContinue
-					}
-				} catch {
-					# Another reclaimer renamed the pid file first; this run stands down as locked.
+		} elseif ($ownerHost -and $ownerHost -eq $thisHost -and [int]::TryParse($ownerPid, [ref]$parsed) -and
+			-not (Get-Process -Id $parsed -ErrorAction SilentlyContinue) -and
+			((Get-Date) - (Get-Item -LiteralPath $lock).LastWriteTime).TotalMinutes -gt 10) {
+			$claim = "$lockPid.reclaim.$PID"
+			try {
+				Move-Item -LiteralPath $lockPid -Destination $claim -ErrorAction Stop
+				if (([string](Get-Content -LiteralPath $claim -Raw)).Trim() -eq $ownerPid) {
+					Remove-Item -LiteralPath $claim -Force
+					Remove-Item -LiteralPath (Join-Path $installRoot "versions\.staging-$ownerPid") -Recurse -Force -ErrorAction SilentlyContinue
+					Warn "reclaimed stale installation lock $lock (pid $ownerPid on $ownerHost)"
+					$reclaimed = $true
+				} else {
+					# A slower reclaimer took the winner's fresh pid file; hand it back.
+					Move-Item -LiteralPath $claim -Destination $lockPid -ErrorAction SilentlyContinue
 				}
+			} catch {
+				# Another reclaimer renamed the pid file first; this run stands down as locked.
 			}
-			if (-not $reclaimed) {
-				$who = if ($ownerHost) { $ownerHost } else { "an unrecorded host" }
-				# Exit 75 (EX_TEMPFAIL), not 1: a held lock is another run or a recent
-				# crash, so a background update retries later instead of recording a failure.
-				[Console]::Error.WriteLine("[install] error: installation locked at $lock by pid $ownerPid on $who. If that process has exited, remove only that lock directory and retry.")
-				exit 75
-			}
+		}
+		if ($lockOwned -and -not $reclaimed) {
+			$who = if ($ownerHost) { $ownerHost } else { "an unrecorded host" }
+			# Exit 75 (EX_TEMPFAIL), not 1: a held lock is another run or a recent
+			# crash, so a background update retries later instead of recording a failure.
+			[Console]::Error.WriteLine("[install] error: installation locked at $lock by pid $ownerPid on $who. If that process has exited, remove only that lock directory and retry.")
+			exit 75
 		}
 	}
 	if ($lockOwned) {
@@ -371,7 +375,6 @@ function Install-Pancode {
 		$manifestPath = Join-Path $installRoot "install.json"
 		$old = if (Test-Path -LiteralPath $manifestPath) { Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json } else { $null }
 		if ($Options.PantermOnly) {
-			if (-not $pantermSupported) { return }
 			if (-not $old -or -not $old.node -or -not (Test-Path -LiteralPath $old.node)) { Fail "no installer manifest at $manifestPath" }
 		}
 		$previous = if ($old -and $old.current -and (Test-Path -LiteralPath $old.current)) { $old.current } else { "" }
