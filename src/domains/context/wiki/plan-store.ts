@@ -52,7 +52,7 @@ function stringList(value: unknown, limit: number): string[] {
  * root, and not one of the generated navigation files. Returns null for
  * anything else, which drops the entry rather than failing the plan.
  */
-export function sanitizePagePath(value: unknown): string | null {
+function sanitizePagePath(value: unknown): string | null {
 	const raw = usableString(value);
 	if (raw === null) return null;
 	const normalized = raw.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");

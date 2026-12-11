@@ -96,7 +96,7 @@ const KEEP_ALIVE_INTERVAL_MS = 1 << 30;
  * before the keep-alive anchor. Keeping that seam explicit prevents an
  * extraction from silently changing initialization order.
  */
-export function createInteractiveShell<TTerminal extends Terminal, TTui extends InteractiveShellTui>(
+function createInteractiveShell<TTerminal extends Terminal, TTui extends InteractiveShellTui>(
 	deps: InteractiveShellDeps<TTerminal, TTui>,
 ): InteractiveShell<TTerminal, TTui> {
 	const terminal = deps.createTerminal();
@@ -224,7 +224,7 @@ const LOCAL_ESCAPE_TIMEOUT_MS = "50";
  * turn, and `[A` in the composer. Over SSH pi-tui already waits 100 ms; an
  * explicit `PI_TUI_ESC_TIMEOUT` wins.
  */
-export function applyEscapeTimeoutDefault(env: NodeJS.ProcessEnv = process.env): void {
+function applyEscapeTimeoutDefault(env: NodeJS.ProcessEnv = process.env): void {
 	if (env.PI_TUI_ESC_TIMEOUT !== undefined || env.SSH_CONNECTION || env.SSH_TTY) return;
 	env.PI_TUI_ESC_TIMEOUT = LOCAL_ESCAPE_TIMEOUT_MS;
 }
