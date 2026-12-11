@@ -10,16 +10,16 @@ pancode systemone use <route>[,<route>...] [--scope user|project]
 pancode systemone off [--scope user|project]
 pancode systemone check <engine> --live
 
-System One is experimental and off until you name a route or an ordered list of
-them: jev, memory, main, a declared engine or a connection. From the next start a named
-route answers the consult tool. A route that declares real probabilities also reads
-web and MCP results when the safety judge reviews a call, and a route answers steering
-triage when chat.steering.triage is on. On a hosted route, what these send leaves the
-machine: file digests and heads, web and MCP result text and queued messages. Keys may
-change between releases.
+System One is experimental and off until you set routes.decide to a target or
+ordered list of targets: a connection id (or connection/model), main, or off. From
+the next start a named route answers the consult tool. A route that declares real
+probabilities also reads web and MCP results when the safety judge reviews a call,
+and a route answers steering triage when chat.steering.triage is on. On a hosted
+route, what these send leaves the machine: file digests and heads, web and MCP
+result text and queued messages. Keys may change between releases.
 
 status   whether System One is on, and why not when it cannot run
-use      name the routes; the default scope is user, and a project write goes to
+use      set routes.decide; the default scope is user, and a project write goes to
          .pancode/settings.local.yaml. run --systemone sets one run
 off      turn System One off
 check    send one content-free decision to an engine and report the build that answered

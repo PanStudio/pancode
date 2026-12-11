@@ -112,9 +112,9 @@ extra fee, but an overage call or an unknown charge is not free.
    that evidence, or when the forecasts do not separate candidates, the
    answer is `undetermined`: keep the bound route and name the evidence that
    would decide. Do not invent a winner.
-7. The routes come from the active preset's slots. Every step here runs
-   `coder` or `reviewer`, so their slots route the chain. Choose by
-   slot or by a per-call connection pin; never by changing settings mid-run.
+7. The routes come from the active route table and route set. Every step here
+   runs `coder` or `reviewer`, so their routes govern the chain. Choose by
+   role route or by a per-call connection pin; never by changing settings mid-run.
 8. A question that needs only a read goes to one ordinary `scout` dispatch on
    its bound route, not to this chain.
 

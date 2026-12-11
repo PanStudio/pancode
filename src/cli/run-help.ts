@@ -31,7 +31,7 @@ Flags:
                             tasks, compete, council or a remote host) with a writer in it is refused at default and
                             runs at yolo; a plan whose every task is read-only and placed locally runs at either,
                             and one placed on a remote host asks for approval at default
-  --systemone <engine|off>  System One for this run: jev, memory, main, an engine, a connection, or off
+  --systemone <route|off>   System One (routes.decide) for this run: connection[/model] (comma-separated list), main, or off
   --read-only               refuse writes, edits and asks; shell commands run only in a read-only sandbox,
                             where a write fails, and delegations run read-only; with --agent, the dispatch is read-only
   --record                  save a bounded redacted display asciicast for --agent dispatch
