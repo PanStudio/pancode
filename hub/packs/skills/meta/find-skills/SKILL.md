@@ -68,7 +68,7 @@ and recommends without trying to write protected active roots.
    runtime name, whole-package owner, selected scope and component availability.
    Report disabled, foreign, shadowed or invalid states plainly; an installed
    directory alone is not success. Use `/skill <runtime-name>` for activation;
-   `/hub skills` opens the category browser. Do not invent an audit status. A copy
+   `/hub skills` opens skills in the browser. Do not invent an audit status. A copy
    its catalog has moved past reads `update <version> available` in
    `hub list`; `hub update --all` brings those forward.
 
@@ -79,4 +79,4 @@ installers such as `npx skills add` target another host's roots and do not
 update PanCode's package state. If the user explicitly wants a Claude Code or
 Codex installation instead, follow that host's documented marketplace or
 skill-installation route and name the destination clearly. A hub
-pack is portable; installing it for one host does not install it for all.
+package is portable; installing it for one host does not install it for all.

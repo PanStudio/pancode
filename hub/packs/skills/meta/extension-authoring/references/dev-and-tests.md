@@ -53,7 +53,7 @@ cross-owner behavior, and separately verify live coordination if required.
 
 At readiness, report validation, tests, live behavior, access and known limits.
 The operator promotes a standalone package with
-`pancode extensions install <path> --project` or `--user`, and publishes only
+`pancode hub install <path> --project` or `--user`, and publishes only
 after reviewing it. Installed copies are digest checked; edit a draft/dev source
 and have the operator reinstall changes, rather than editing installed bytes.
 The CLI's `init` templates are status/hook/panel/tool/workspace; git-pulse and

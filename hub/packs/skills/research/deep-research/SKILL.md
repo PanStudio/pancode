@@ -1,6 +1,6 @@
 ---
 name: deep-research
-description: "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for benchmarks or measurements; use experiment-protocol. Not for diagnosing a failing result; use scientific-debugging. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing."
+description: "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing."
 license: LicenseRef-PanCode-1.0
 allowed-tools: read grep find ls code_nav git data web_read web_fetch gateway context decide limitation dispatch monitor ask_user
 metadata:
@@ -54,9 +54,7 @@ Turn the topic into a question with at least two plausible answers that needs
 independent analysis rather than a digest of existing articles. Anchor it on a
 tension: sources that disagree (find what explains the split), a pattern with
 no verified cause, or an accepted rule nobody measured under these conditions.
-Finish here and name a narrower skill when it owns the work:
-`experiment-protocol` for a measurement or benchmark, `scientific-debugging`
-for a wrong or slow result, `arxiv-literature` for paper lookup or comparison.
+Finish here and name `arxiv-literature` when the task is paper lookup or comparison.
 Exit: one central question naming the tension and the competing answers.
 
 ## Phase 3: Rank sub-questions
