@@ -41,7 +41,7 @@
       <div class="section-heading">
         <p class="eyebrow"><span class="chapter">01</span> Routes</p>
         <h2 id="models-title">One route table.<br><em>Every role. Any model.</em></h2>
-        <p>Connect Copilot, ChatGPT or Claude plans, API keys or local servers with <code>pancode configure</code>. Scoped <code>routes</code> tables and named <code>routeSets</code> assign <code>main</code>, side roles like <code>memory</code>, <code>judge</code>, <code>triage</code>, <code>vision</code> and <code>comms</code>, and every agent. Switch models mid-task with <code>/model</code> or swap sets with <code>/routes</code>.</p>
+        <p>Connect Anthropic Claude, OpenAI, Google Gemini, GitHub Copilot plans, API keys or local servers with <code>pancode configure</code>. PanCode builds on the work of every lab rather than locking you to one. Scoped <code>routes</code> tables and named <code>routeSets</code> assign <code>main</code>, side roles and workers, and <code>/model</code> or <code>/routes</code> switches mid-task.</p>
         <!-- command: pancode routes plan --apply -->
       </div>
       <figure class="artifact">
@@ -55,11 +55,11 @@
       <div class="section-heading">
         <p class="eyebrow"><span class="chapter">02</span> Agents</p>
         <h2 id="agents-title">Keep your agents.<br><em>Run them together.</em></h2>
-        <p>Hand bounded jobs to PanCode's built-in workers or the coding agents already on your machine. Follow every run in <code>Alt+2</code> Agents and steer inline without leaving your thread.</p>
+        <p>PanCode stands on the shoulders of Claude Code, Codex, Gemini, OpenCode, Copilot CLI and the labs pushing coding models forward. Bring the coding agents already on your machine beside PanCode's built-in workers, follow every run in <code>Alt+2</code> Agents and steer inline without leaving your thread.</p>
       </div>
       <ol class="points">
         <li><h3>Built-in workers</h3><p>Dispatch <code>coder</code>, <code>debugger</code>, <code>reviewer</code> and <code>tester</code> in background runs with their own tool budgets.</p><code class="cmd">/run coder &lt;task&gt;</code></li>
-        <li><h3>External coding agents</h3><p>Connect Claude Code, Codex, OpenCode, Copilot CLI and Antigravity over ACP with sealed run records.</p><code class="cmd">/run acp:opencode Review the parser change.</code></li>
+        <li><h3>External coding agents</h3><p>Delegate bounded jobs to Claude Code, Codex, OpenCode, Copilot CLI and Antigravity over ACP, keeping each agent's strengths with sealed run records.</p><code class="cmd">/run acp:opencode Review the parser change.</code></li>
         <li><h3>Live supervision</h3><p>Watch active runs in <code>Alt+2</code> Agents, steer inline with <code>Space</code>, and coordinate child sessions via one-hop agent mail.</p><code class="cmd">/fleet</code></li>
       </ol>
     </section>
@@ -116,6 +116,7 @@
       <h2 id="project-title">Your rules travel.<br><em>Add packs from PanHub.</em></h2>
       <p>Rules, checks, skills, agents and safety policy live in <code>.pancode/</code> beside your code. Every model you route follows them. Add curated skills, plugins and extensions from <a href="/hub.html">PanHub</a> in one line, including <code>skill:tdd</code>, <code>skill:code-review</code>, <code>plugin:data-analytics</code> and <code>skill:panvoice</code>.</p>
       <!-- command: pancode hub install skill:tdd --project -->
+      <a class="text-link" href="mailto:partners@pancode.dev?subject=PanStudio%20custom%20build">Customize with PanStudio <span aria-hidden="true">→</span></a>
     </div>
     <figure class="artifact">
       <div class="artifact-bar"><span class="artifact-title">your-repo/</span></div>
@@ -190,6 +191,27 @@
       <details><summary>How is PanCode licensed?</summary><p>PanCode is source-available under the <a href="https://github.com/PanStudio/pancode#license">PanCode License 1.0</a>. It is free for individuals, for organizations with fewer than 100 people and under $1M in revenue, and for noncommercial research and teaching; larger organizations may evaluate it for 32 consecutive days before asking about a <a href="mailto:license@pancode.dev">commercial license</a>.</p></details>
       <details><summary>Where do I get help?</summary><p>Open a <a href="https://github.com/PanStudio/pancode/issues">GitHub issue</a>, or run <code>/report</code> in a session to draft a redacted report before anything leaves your machine.</p></details>
     </div>
+  </section>
+
+  <section class="section page compact" id="partner" aria-labelledby="partner-title">
+    <div class="section-heading">
+      <p class="eyebrow">Work with PanStudio</p>
+      <h2 id="partner-title">Tailor the harness.<br><em>Build with us.</em></h2>
+    </div>
+    <ul class="cards partner-cards">
+      <li class="card partner-card">
+        <p class="eyebrow"><span class="chapter">01</span> Consulting</p>
+        <h3>Customize with PanStudio</h3>
+        <p>Work with PanStudio on consulting and custom builds for your stack, models, HPC clusters or domain workflows. Write to partners@pancode.dev.</p>
+        <a class="btn-ghost" href="mailto:partners@pancode.dev?subject=PanStudio%20custom%20build">Customize with PanStudio <span aria-hidden="true">→</span></a>
+      </li>
+      <li class="card partner-card">
+        <p class="eyebrow"><span class="chapter">02</span> Research</p>
+        <h3>Research partnership</h3>
+        <p>Partner with PanStudio if your lab, vendor team or research group is building experiments, evaluations or new capabilities on PanCode. Write to partners@pancode.dev.</p>
+        <a class="btn-ghost" href="mailto:partners@pancode.dev?subject=PanCode%20research%20partnership">Start a research partnership <span aria-hidden="true">→</span></a>
+      </li>
+    </ul>
   </section>
 
   <section class="section page start-section finale" id="start" aria-labelledby="start-title">
