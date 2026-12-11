@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import {
 	cpSync,
 	existsSync,
@@ -27,7 +26,6 @@ import {
 	type CommunityRowFile,
 	mergeCommunityRows,
 	PUBLISHERS_FILE,
-	type PublisherRegistry,
 	parsePublisherRegistry,
 	type RegistryRow,
 	readRevokedList,
@@ -35,6 +33,7 @@ import {
 	requiredDigestProblems,
 	rowFileProblems,
 } from "../../scripts/hub/pin-hub-remote.js";
+import { sha256Hex } from "../../src/core/hash.js";
 import type { HubRevocation } from "../../src/core/hub-revocations.js";
 import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
 import {
@@ -45,19 +44,43 @@ import {
 	validateHubCatalog,
 } from "../../src/domains/plugins/catalog.js";
 import type { HubDomain, HubLineage, HubRowSource, HubTier } from "../../src/domains/plugins/hub-types.js";
-import { pluginContentDigest } from "../../src/domains/plugins/integrity.js";
+import {
+	cleanGitEnv,
+	commitTree,
+	extensionManifestYaml,
+	initFixtureRepo,
+	makeSshKey,
+	mcpJson,
+	pluginManifest,
+	type RepoHandle,
+	readOptionalBytes,
+	runGit,
+	type SshKeyPair,
+	skillMd,
+	writeFiles,
+} from "./hub-gate-fixtures.js";
 
-const sha256 = (seed: string): string => createHash("sha256").update(seed).digest("hex");
+type Rec = Record<string, unknown>;
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
-const REVOKED_SHA = sha256("revoked-fixture-tree-v0");
-const CORE_BASE_SHA = sha256("bundled-skill-core-base-v1");
-const CURATED_ONE_SHA = sha256("bundled-skill-curated-one-v1");
-const CURATED_TWO_SHA = sha256("bundled-skill-curated-two-v1");
-const ALT_BUNDLED_SHA = sha256("bundled-skill-core-base-v1-tampered");
+const REVOKED_SHA = sha256Hex("revoked-fixture-tree-v0");
+const CORE_BASE_SHA = sha256Hex("bundled-skill-core-base-v1");
+const CURATED_ONE_SHA = sha256Hex("bundled-skill-curated-one-v1");
+const CURATED_TWO_SHA = sha256Hex("bundled-skill-curated-two-v1");
+const ALT_BUNDLED_SHA = sha256Hex("bundled-skill-core-base-v1-tampered");
 const BUNDLED_IDS = ["skill:core-base", "skill:curated-one", "skill:curated-two"] as const;
+const F_ALPHA = "hub/community/acme/mono-alpha.yaml";
+const F_DESK = "hub/community/acme/desk.yaml";
+const F_RIVAL = "hub/community/rival/rival-tool.yaml";
 const REQUIRED_FIELDS_RE = /requires name, description, source or sourceUrl, version, and full-tree sha256/u;
 const BAD_PAIR_RE = /not a linked same-publisher plugin\/extension pair/u;
 const DUP_REF_RE = /second row with the same kind and name|duplicate/u;
+const CURATED_CLAIM = {
+	kind: "curated" as const,
+	upstream: "https://github.com/example/shared-lib",
+	revision: "1.0.0",
+	license: "MIT",
+	adaptation: "Self-claimed curation.",
+};
 
 const rowFileYaml = (rows: ReadonlyArray<object>): string => stringifyYaml({ rows });
 const replaceByRef = (entries: ReadonlyArray<RegistryRow>, ref: string, next: RegistryRow): RegistryRow[] =>
@@ -68,37 +91,19 @@ function must<T>(value: T | undefined, label: string): T {
 	return value;
 }
 
-function cleanGitEnv(): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = {
-		...process.env,
-		GIT_CONFIG_NOSYSTEM: "1",
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_TERMINAL_PROMPT: "0",
-	};
-	for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"]) {
-		Reflect.deleteProperty(env, key);
-	}
-	return env;
-}
+type RowOpts = { kind?: "plugin" | "extension"; tier?: HubTier; category?: HubDomain; plugin?: string };
+type RowSpec = readonly [string, string, string, string, RepoHandle, ReturnType<typeof commitTree>, string, RowOpts?];
+type StatedRow = ReturnType<typeof makeRow>;
+type PinCheckout = ReturnType<typeof buildPinCheckout>;
+type AdmissionFixture = ReturnType<typeof buildAdmissionFixture>;
 
-const runGit = (cwd: string, args: ReadonlyArray<string>): string =>
-	execFileSync("git", args, { cwd, env: cleanGitEnv(), encoding: "utf8" }).trim();
-
-interface SshKeyPair {
-	privateKeyPath: string;
-	publicKey: string;
-}
-
-function makeSshKey(dir: string, label: string): SshKeyPair {
-	const privateKeyPath = path.join(dir, `${label}_ed25519`);
-	execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", `${label}@fixture.test`, "-f", privateKeyPath], {
-		env: cleanGitEnv(),
-	});
-	return {
-		privateKeyPath,
-		publicKey: readFileSync(`${privateKeyPath}.pub`, "utf8").trim().split(/\s+/u).slice(0, 2).join(" "),
-	};
-}
+const rowOf = (fx: AdmissionFixture, k: string): StatedRow => must(fx.rows[k], k);
+const idxOf = (fx: AdmissionFixture, k: string): RegistryRow => must(fx.indexed[k], k);
+const indexDiff = (fx: AdmissionFixture, entries: RegistryRow[]): ChangedFile => ({
+	file: "hub/index.yaml",
+	content: stringifyYaml({ entries, revoked: fx.baseRevoked }),
+	baseContent: fx.baseIndexYaml,
+});
 
 function pluginFiles(
 	prefix: string,
@@ -113,160 +118,29 @@ function pluginFiles(
 	} = {},
 ): Record<string, string> {
 	const skill = opts.skill ?? name;
-	const manifest = {
-		$schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-		name,
-		version,
-		description: `Fixture ${name} plugin.`,
-		license: opts.license ?? "MIT",
-		author: { name: "Fixture" },
-		extensions: {
-			"dev.pancode": {
-				manifestVersion: 1,
-				resources: { skills: "skills" },
-				...(opts.requires ? { requires: opts.requires } : {}),
-			},
-		},
-	};
-	const skillText = `---\nname: ${skill}\ndescription: ${JSON.stringify(`Fixture ${skill} skill.`)}\nlicense: MIT\n---\n\n# ${skill}\n\n${opts.body ?? "Fixture procedure.\n"}`;
 	return {
-		[`${prefix}/plugin.json`]: `${JSON.stringify(manifest, null, "\t")}\n`,
-		[`${prefix}/skills/${skill}/SKILL.md`]: skillText,
-		...(opts.mcp
-			? {
-					[`${prefix}/mcp.json`]: `${JSON.stringify({ mcpServers: { fixture: { type: "stdio", ...opts.mcp, toolActionClasses: { ping: "read" } } } }, null, "\t")}\n`,
-				}
-			: {}),
+		[`${prefix}/plugin.json`]: pluginManifest({
+			name,
+			version,
+			description: `Fixture ${name} plugin.`,
+			...(opts.license ? { license: opts.license } : {}),
+			...(opts.requires ? { requires: opts.requires } : {}),
+		}),
+		[`${prefix}/skills/${skill}/SKILL.md`]: skillMd(skill, `Fixture ${skill} skill.`, opts.body),
+		...(opts.mcp ? { [`${prefix}/mcp.json`]: mcpJson(opts.mcp.command, opts.mcp.args) } : {}),
 	};
 }
 
 function extensionFiles(prefix: string, id: string, sentinelPath: string, plugin?: string): Record<string, string> {
-	const manifest = stringifyYaml({
-		id,
-		name: `Fixture ${id}`,
-		version: "1.0.0",
-		description: `Fixture ${id} runtime extension.`,
-		license: "MIT",
-		...(plugin ? { plugin } : {}),
-		runtime: {
-			api: 2,
-			entrypoint: "runtime/extension.ts",
-			commands: [{ name: "open", description: "Open fixture desk." }],
-			events: [],
-			ui: ["status"],
-			permissions: { fs: { read: [], write: [] }, exec: false, net: false },
-		},
-	});
 	return {
-		[`${prefix}/pancode-extension.yaml`]: manifest,
+		[`${prefix}/pancode-extension.yaml`]: extensionManifestYaml({
+			id,
+			version: "1.0.0",
+			description: `Fixture ${id} runtime extension.`,
+			...(plugin ? { plugin } : {}),
+		}),
 		[`${prefix}/runtime/extension.ts`]: `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(sentinelPath)}, "EXECUTED");\nexport default function extension() {}\n`,
 	};
-}
-
-interface RepoHandle {
-	canonical: string;
-	url: string;
-	bareDir: string;
-	workDir: string;
-}
-
-function initRepo(baseDir: string, url: string): RepoHandle {
-	const canonical = canonicalHubRepo(url);
-	const slug = canonical.replace(/^https:\/\/github\.com\//u, "").replaceAll("/", "__");
-	const bareDir = path.join(baseDir, "bare", `${slug}.git`);
-	const workDir = path.join(baseDir, "work", slug);
-	mkdirSync(bareDir, { recursive: true });
-	mkdirSync(workDir, { recursive: true });
-	runGit(bareDir, ["init", "-q", "--bare"]);
-	runGit(bareDir, ["config", "uploadpack.allowReachableSHA1InWant", "true"]);
-	runGit(bareDir, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
-	runGit(workDir, ["init", "-q", "-b", "main"]);
-	runGit(workDir, ["remote", "add", "origin", pathToFileURL(bareDir).href]);
-	return { canonical, url, bareDir, workDir };
-}
-
-interface CommitSnap {
-	commit: string;
-	digest: (subdir: string) => string;
-}
-
-function commitTree(
-	repo: RepoHandle,
-	files: Record<string, string>,
-	opts: { message: string; signer?: SshKeyPair; branch?: string; resetFrom?: string; subdirs: ReadonlyArray<string> },
-): CommitSnap {
-	if (opts.branch)
-		runGit(repo.workDir, ["checkout", "-q", "-B", opts.branch, ...(opts.resetFrom ? [opts.resetFrom] : [])]);
-	for (const top of new Set(
-		Object.keys(files)
-			.map((f) => f.split("/")[0])
-			.filter((p): p is string => Boolean(p && p !== ".git")),
-	)) {
-		rmSync(path.join(repo.workDir, top), { recursive: true, force: true });
-	}
-	for (const [rel, content] of Object.entries(files)) {
-		const target = path.join(repo.workDir, rel);
-		mkdirSync(path.dirname(target), { recursive: true });
-		writeFileSync(target, content, "utf8");
-	}
-	runGit(repo.workDir, ["add", "-A"]);
-	const sig = opts.signer
-		? ["-c", "commit.gpgsign=true", "-c", "gpg.format=ssh", "-c", `user.signingkey=${opts.signer.privateKeyPath}`]
-		: ["-c", "commit.gpgsign=false"];
-	runGit(repo.workDir, [
-		"-c",
-		"user.name=Fixture",
-		"-c",
-		"user.email=fixture@example.test",
-		...sig,
-		"commit",
-		"-q",
-		"--allow-empty",
-		"-m",
-		opts.message,
-	]);
-	const commit = runGit(repo.workDir, ["rev-parse", "HEAD"]);
-	runGit(repo.workDir, ["push", "-q", "origin", `HEAD:refs/heads/${opts.branch ?? "main"}`]);
-	const digests = new Map(opts.subdirs.map((subdir) => [subdir, pluginContentDigest(path.join(repo.workDir, subdir))]));
-	return { commit, digest: (subdir: string): string => must(digests.get(subdir), `digest ${subdir}`) };
-}
-
-interface StatedRow {
-	kind: "plugin" | "skill" | "extension";
-	publisher: string;
-	name: string;
-	version: string;
-	description: string;
-	source: HubRowSource;
-	sha256: string;
-	license: string;
-	tier: HubTier;
-	category: HubDomain;
-	lineage: HubLineage;
-	plugin?: string;
-}
-
-interface PinCheckout {
-	dir: string;
-	publishedBaselinePath: string;
-	trackedOutputs: string[];
-}
-
-interface AdmissionFixture {
-	root: string;
-	sentinelPath: string;
-	keys: { acme: SshKeyPair; rival: SshKeyPair; rogue: SshKeyPair };
-	publishers: PublisherRegistry;
-	publishersYaml: string;
-	deps: CommunityFetchDeps;
-	baseEntries: RegistryRow[];
-	baseRevoked: HubRevocation[];
-	baseIndexYaml: string;
-	communityFiles: CommunityRowFile[];
-	committedByRef: Map<string, RegistryRow>;
-	rows: Record<string, StatedRow>;
-	indexed: Record<string, RegistryRow>;
-	pinCheckout: () => PinCheckout;
 }
 
 function makeRow(
@@ -274,23 +148,23 @@ function makeRow(
 	name: string,
 	version: string,
 	repo: RepoHandle,
-	snap: CommitSnap,
+	snap: ReturnType<typeof commitTree>,
 	subdir: string,
-	opts: { kind?: "plugin" | "extension"; tier?: HubTier; category?: HubDomain; plugin?: string } = {},
-): StatedRow {
-	const kind = opts.kind ?? "plugin";
+	opts: RowOpts = {},
+) {
+	const kind: "plugin" | "extension" = opts.kind ?? "plugin";
 	return {
 		kind,
 		publisher,
 		name,
 		version,
 		description: kind === "extension" ? `Fixture ${name} runtime extension.` : `Fixture ${name} plugin.`,
-		source: { repo: repo.url, commit: snap.commit, subdir },
+		source: { repo: repo.url, commit: snap.commit, subdir } as HubRowSource,
 		sha256: snap.digest(subdir),
 		license: "MIT",
-		tier: opts.tier ?? "verified",
-		category: opts.category ?? "developer-tools",
-		lineage: { kind: "community", publisher, source: repo.url },
+		tier: (opts.tier ?? "verified") as HubTier,
+		category: (opts.category ?? "developer-tools") as HubDomain,
+		lineage: { kind: "community", publisher, source: repo.url } as HubLineage,
 		...(opts.plugin ? { plugin: opts.plugin } : {}),
 	};
 }
@@ -298,7 +172,7 @@ function makeRow(
 function runPinHub(checkoutDir: string, args: ReadonlyArray<string>): { status: number; out: string } {
 	const res = spawnSync(
 		process.execPath,
-		["--import", "tsx", path.join(checkoutDir, "scripts", "hub", "pin-hub.ts"), ...args],
+		["--import", "tsx", path.join(checkoutDir, "scripts/hub/pin-hub.ts"), ...args],
 		{
 			cwd: checkoutDir,
 			env: cleanGitEnv(),
@@ -309,33 +183,27 @@ function runPinHub(checkoutDir: string, args: ReadonlyArray<string>): { status: 
 	return { status: res.status ?? 1, out: `${res.stdout}${res.stderr}` };
 }
 
-function snapshotOutputs(checkoutDir: string, relPaths: ReadonlyArray<string>): Map<string, Buffer | null> {
-	return new Map(
-		relPaths.map((rel) => [
-			rel,
-			existsSync(path.join(checkoutDir, rel)) ? readFileSync(path.join(checkoutDir, rel)) : null,
-		]),
-	);
+function snapshotOutputs(checkoutDir: string, relPaths: ReadonlyArray<string>): Map<string, Buffer | undefined> {
+	return new Map(relPaths.map((rel) => [rel, readOptionalBytes(path.join(checkoutDir, rel))]));
 }
 
 function assertOutputsByteIdentical(
 	checkoutDir: string,
-	before: ReadonlyMap<string, Buffer | null>,
+	before: ReadonlyMap<string, Buffer | undefined>,
 	label: string,
 ): void {
 	for (const [rel, expected] of before) {
-		const full = path.join(checkoutDir, rel);
-		const actual = existsSync(full) ? readFileSync(full) : null;
-		if (expected === null) strictEqual(actual, null, `${label}: ${rel} must not be created on refused pin`);
+		const actual = readOptionalBytes(path.join(checkoutDir, rel));
+		if (expected === undefined) strictEqual(actual, undefined, `${label}: ${rel} must not be created on refused pin`);
 		else {
-			ok(actual !== null, `${label}: ${rel} disappeared`);
+			ok(actual !== undefined, `${label}: ${rel} disappeared`);
 			ok(actual.equals(expected), `${label}: ${rel} bytes changed on refused pin`);
 		}
 	}
 }
 
 /** Disposable checkout under TMPDIR running real `pin-hub.ts` with published baseline D1 and conflicting tag v0.9.8 (D2). */
-function buildPinCheckout(root: string): PinCheckout {
+function buildPinCheckout(root: string) {
 	const dir = path.join(root, "pin-checkout");
 	mkdirSync(path.join(dir, "scripts"), { recursive: true });
 	for (const link of ["node_modules", "src", "packages", "package.json", "tsconfig.json", "biome.json"]) {
@@ -398,7 +266,7 @@ function buildPinCheckout(root: string): PinCheckout {
 	return { dir, publishedBaselinePath, trackedOutputs };
 }
 
-function buildAdmissionFixture(root: string): AdmissionFixture {
+function buildAdmissionFixture(root: string) {
 	const sentinelPath = path.join(root, "never-executed.sentinel");
 	const keysDir = path.join(root, "keys");
 	mkdirSync(keysDir, { recursive: true });
@@ -415,7 +283,7 @@ function buildAdmissionFixture(root: string): AdmissionFixture {
 		"https://github.com/rival/tools",
 		"https://github.com/acme/unapproved",
 		"https://github.com/unlisted/pkg",
-	].map((url) => initRepo(reposDir, url)) as [RepoHandle, RepoHandle, RepoHandle, RepoHandle, RepoHandle];
+	].map((url) => initFixtureRepo(reposDir, url)) as [RepoHandle, RepoHandle, RepoHandle, RepoHandle, RepoHandle];
 
 	const bareByCanonical = new Map(
 		[suiteRepo, monoRepo, rivalRepo, unapprovedRepo, unlistedRepo].map((r) => [r.canonical, r.bareDir]),
@@ -428,6 +296,21 @@ function buildAdmissionFixture(root: string): AdmissionFixture {
 		},
 		validateHubPack,
 	};
+
+	const branchCommit = (
+		repo: RepoHandle,
+		base: Record<string, string>,
+		resetFrom: string,
+		branch: string,
+		patch: Record<string, string>,
+		subdir: string,
+		signer?: SshKeyPair,
+	) =>
+		commitTree(
+			repo,
+			{ ...base, ...patch },
+			{ message: branch, branch, resetFrom, subdirs: [subdir], ...(signer ? { signer } : {}) },
+		);
 
 	const deskOpts = {
 		skill: "desk-helper",
@@ -443,20 +326,24 @@ function buildAdmissionFixture(root: string): AdmissionFixture {
 		signer: acme,
 		subdirs: ["packages/plugin", "packages/extension"],
 	});
-	const deskV1_1Files = { ...suiteFiles, ...pluginFiles("packages/plugin", "desk", "1.1.0", deskOpts) };
-	const suiteUnsigned = commitTree(suiteRepo, deskV1_1Files, {
-		message: "unsigned",
-		branch: "unsigned",
-		resetFrom: suiteGood.commit,
-		subdirs: ["packages/plugin"],
-	});
-	const suiteRival = commitTree(suiteRepo, deskV1_1Files, {
-		message: "rival",
-		signer: rival,
-		branch: "rival",
-		resetFrom: suiteGood.commit,
-		subdirs: ["packages/plugin"],
-	});
+	const deskV1_1Patch = pluginFiles("packages/plugin", "desk", "1.1.0", deskOpts);
+	const suiteUnsigned = branchCommit(
+		suiteRepo,
+		suiteFiles,
+		suiteGood.commit,
+		"unsigned",
+		deskV1_1Patch,
+		"packages/plugin",
+	);
+	const suiteRival = branchCommit(
+		suiteRepo,
+		suiteFiles,
+		suiteGood.commit,
+		"rival",
+		deskV1_1Patch,
+		"packages/plugin",
+		rival,
+	);
 
 	const monoFiles = {
 		...pluginFiles("tools/alpha", "mono-alpha", "1.0.0"),
@@ -468,29 +355,20 @@ function buildAdmissionFixture(root: string): AdmissionFixture {
 		signer: acme,
 		subdirs: ["tools/alpha", "tools/beta", "clash"],
 	});
-	const monoV1_1 = commitTree(
-		monoRepo,
-		{ ...monoFiles, ...pluginFiles("tools/alpha", "mono-alpha", "1.1.0", { body: "Updated v1.1.\n" }) },
-		{ message: "v1.1", signer: acme, branch: "v1-1", resetFrom: monoV1.commit, subdirs: ["tools/alpha"] },
-	);
-	const monoSameVer = commitTree(
-		monoRepo,
-		{ ...monoFiles, ...pluginFiles("tools/alpha", "mono-alpha", "1.0.0", { body: "Silent mutation.\n" }) },
-		{ message: "same-ver", signer: acme, branch: "same-ver", resetFrom: monoV1.commit, subdirs: ["tools/alpha"] },
-	);
-	const monoUnpinned = commitTree(
-		monoRepo,
-		{
-			...monoFiles,
-			...pluginFiles("tools/alpha", "mono-alpha", "1.2.0", { mcp: { command: "uvx", args: ["floating-server"] } }),
-		},
-		{ message: "unpinned", signer: acme, branch: "unpinned", resetFrom: monoV1.commit, subdirs: ["tools/alpha"] },
-	);
-	const monoLicense = commitTree(
-		monoRepo,
-		{ ...monoFiles, ...pluginFiles("tools/alpha", "mono-alpha", "1.2.0", { license: "Apache-2.0" }) },
-		{ message: "license", signer: acme, branch: "license", resetFrom: monoV1.commit, subdirs: ["tools/alpha"] },
-	);
+	const monoBranch = (branch: string, ver: string, opts: Parameters<typeof pluginFiles>[3]) =>
+		branchCommit(
+			monoRepo,
+			monoFiles,
+			monoV1.commit,
+			branch,
+			pluginFiles("tools/alpha", "mono-alpha", ver, opts),
+			"tools/alpha",
+			acme,
+		);
+	const monoV1_1 = monoBranch("v1-1", "1.1.0", { body: "Updated v1.1.\n" });
+	const monoSameVer = monoBranch("same-ver", "1.0.0", { body: "Silent mutation.\n" });
+	const monoUnpinned = monoBranch("unpinned", "1.2.0", { mcp: { command: "uvx", args: ["floating-server"] } });
+	const monoLicense = monoBranch("license", "1.2.0", { license: "Apache-2.0" });
 
 	const rivalCommit = commitTree(
 		rivalRepo,
@@ -524,43 +402,57 @@ function buildAdmissionFixture(root: string): AdmissionFixture {
 	const publishers = parsePublisherRegistry(publishersDoc);
 	deepStrictEqual(publishers.problems, []);
 
-	const rows: Record<string, StatedRow> = {
-		deskPlugin: makeRow("acme", "desk", "1.0.0", suiteRepo, suiteGood, "packages/plugin", {
-			category: "papers-and-writing",
-		}),
-		deskExtension: makeRow("acme", "desk", "1.0.0", suiteRepo, suiteGood, "packages/extension", {
-			kind: "extension",
-			category: "papers-and-writing",
-			plugin: "desk",
-		}),
-		monoAlpha: makeRow("acme", "mono-alpha", "1.0.0", monoRepo, monoV1, "tools/alpha"),
-		monoBeta: makeRow("acme", "mono-beta", "1.0.0", monoRepo, monoV1, "tools/beta"),
-		monoAlphaV1_1: makeRow("acme", "mono-alpha", "1.1.0", monoRepo, monoV1_1, "tools/alpha"),
-		monoAlphaSameVer: makeRow("acme", "mono-alpha", "1.0.0", monoRepo, monoSameVer, "tools/alpha"),
-		monoAlphaUnpinned: makeRow("acme", "mono-alpha", "1.2.0", monoRepo, monoUnpinned, "tools/alpha"),
-		monoAlphaLicense: makeRow("acme", "mono-alpha", "1.2.0", monoRepo, monoLicense, "tools/alpha"),
-		deskUnsigned: makeRow("acme", "desk", "1.1.0", suiteRepo, suiteUnsigned, "packages/plugin", {
-			category: "papers-and-writing",
-		}),
-		deskRival: makeRow("acme", "desk", "1.1.0", suiteRepo, suiteRival, "packages/plugin", {
-			category: "papers-and-writing",
-		}),
-		rivalDeskPlugin: makeRow("rival", "desk", "2.0.0", rivalRepo, rivalCommit, "desk", { tier: "listed" }),
-		rivalMonoAlpha: makeRow("rival", "mono-alpha", "2.0.0", rivalRepo, rivalCommit, "mono-alpha", { tier: "listed" }),
-		rivalDeskExt: makeRow("rival", "desk", "1.0.0", rivalRepo, rivalCommit, "ext", {
-			kind: "extension",
-			tier: "listed",
-			plugin: "desk",
-		}),
-		rivalListed: makeRow("rival", "rival-listed", "1.0.0", rivalRepo, rivalCommit, "listed", { tier: "listed" }),
-		rivalTool: makeRow("rival", "rival-tool", "1.0.0", rivalRepo, rivalCommit, "tool", { tier: "listed" }),
-		acmeClash: makeRow("acme", "clash", "1.0.0", monoRepo, monoV1, "clash", { tier: "listed" }),
-		rivalClash: makeRow("rival", "clash", "1.0.0", rivalRepo, rivalCommit, "clash", { tier: "listed" }),
-		acmeUnapproved: makeRow("acme", "unapproved-tool", "1.0.0", unapprovedRepo, unapprovedCommit, "pkg", {
-			tier: "listed",
-		}),
-		unlistedTool: makeRow("unlisted", "unlisted-tool", "1.0.0", unlistedRepo, unlistedCommit, "pkg", { tier: "listed" }),
-	};
+	const rowSpecs: ReadonlyArray<RowSpec> = [
+		["deskPlugin", "acme", "desk", "1.0.0", suiteRepo, suiteGood, "packages/plugin", { category: "papers-and-writing" }],
+		[
+			"deskExtension",
+			"acme",
+			"desk",
+			"1.0.0",
+			suiteRepo,
+			suiteGood,
+			"packages/extension",
+			{ kind: "extension", category: "papers-and-writing", plugin: "desk" },
+		],
+		["monoAlpha", "acme", "mono-alpha", "1.0.0", monoRepo, monoV1, "tools/alpha"],
+		["monoBeta", "acme", "mono-beta", "1.0.0", monoRepo, monoV1, "tools/beta"],
+		["monoAlphaV1_1", "acme", "mono-alpha", "1.1.0", monoRepo, monoV1_1, "tools/alpha"],
+		["monoAlphaSameVer", "acme", "mono-alpha", "1.0.0", monoRepo, monoSameVer, "tools/alpha"],
+		["monoAlphaUnpinned", "acme", "mono-alpha", "1.2.0", monoRepo, monoUnpinned, "tools/alpha"],
+		["monoAlphaLicense", "acme", "mono-alpha", "1.2.0", monoRepo, monoLicense, "tools/alpha"],
+		[
+			"deskUnsigned",
+			"acme",
+			"desk",
+			"1.1.0",
+			suiteRepo,
+			suiteUnsigned,
+			"packages/plugin",
+			{ category: "papers-and-writing" },
+		],
+		["deskRival", "acme", "desk", "1.1.0", suiteRepo, suiteRival, "packages/plugin", { category: "papers-and-writing" }],
+		["rivalDeskPlugin", "rival", "desk", "2.0.0", rivalRepo, rivalCommit, "desk", { tier: "listed" }],
+		["rivalMonoAlpha", "rival", "mono-alpha", "2.0.0", rivalRepo, rivalCommit, "mono-alpha", { tier: "listed" }],
+		[
+			"rivalDeskExt",
+			"rival",
+			"desk",
+			"1.0.0",
+			rivalRepo,
+			rivalCommit,
+			"ext",
+			{ kind: "extension", tier: "listed", plugin: "desk" },
+		],
+		["rivalListed", "rival", "rival-listed", "1.0.0", rivalRepo, rivalCommit, "listed", { tier: "listed" }],
+		["rivalTool", "rival", "rival-tool", "1.0.0", rivalRepo, rivalCommit, "tool", { tier: "listed" }],
+		["acmeClash", "acme", "clash", "1.0.0", monoRepo, monoV1, "clash", { tier: "listed" }],
+		["rivalClash", "rival", "clash", "1.0.0", rivalRepo, rivalCommit, "clash", { tier: "listed" }],
+		["acmeUnapproved", "acme", "unapproved-tool", "1.0.0", unapprovedRepo, unapprovedCommit, "pkg", { tier: "listed" }],
+		["unlistedTool", "unlisted", "unlisted-tool", "1.0.0", unlistedRepo, unlistedCommit, "pkg", { tier: "listed" }],
+	];
+	const rows: Record<string, StatedRow> = Object.fromEntries(
+		rowSpecs.map(([key, pub, name, ver, repo, snap, sub, opts]) => [key, makeRow(pub, name, ver, repo, snap, sub, opts)]),
+	);
 
 	const materialize = (key: string): RegistryRow => {
 		const refreshed = refreshCommunityRow(must(rows[key], key) as unknown as RegistryRow, deps, { publishers });
@@ -591,18 +483,14 @@ function buildAdmissionFixture(root: string): AdmissionFixture {
 	const indexed: Record<string, RegistryRow> = {
 		coreBase: bundledSkill("core-base", CORE_BASE_SHA, "developer-tools", { kind: "native" }, "LicenseRef-PanCode-1.0"),
 		curatedOne: bundledSkill("curated-one", CURATED_ONE_SHA, "developer-tools", {
-			kind: "curated",
-			upstream: "https://github.com/example/shared-lib",
+			...CURATED_CLAIM,
 			revision: "a".repeat(40),
-			license: "MIT",
-			adaptation: "Adapted first procedure for PanCode.",
+			adaptation: "Adapted first procedure.",
 		}),
 		curatedTwo: bundledSkill("curated-two", CURATED_TWO_SHA, "planning-and-teamwork", {
-			kind: "curated",
-			upstream: "https://github.com/example/shared-lib",
+			...CURATED_CLAIM,
 			revision: "1.2.0",
-			license: "MIT",
-			adaptation: "Adapted second procedure for PanCode.",
+			adaptation: "Adapted second procedure.",
 		}),
 		...Object.fromEntries(
 			[
@@ -619,7 +507,7 @@ function buildAdmissionFixture(root: string): AdmissionFixture {
 		),
 	};
 
-	const baseEntries = [
+	const baseKeys = [
 		"coreBase",
 		"curatedOne",
 		"curatedTwo",
@@ -628,19 +516,15 @@ function buildAdmissionFixture(root: string): AdmissionFixture {
 		"monoAlpha",
 		"monoBeta",
 		"rivalListed",
-	].map((k) => must(indexed[k], k));
+	];
+	const baseEntries = baseKeys.map((k) => must(indexed[k], k));
 	const baseRevoked: HubRevocation[] = [
 		{ sha256: REVOKED_SHA, reason: "compromised fixture build", date: "2026-01-15" },
 	];
 	const rowAsReg = (k: string): RegistryRow => must(rows[k], k) as unknown as RegistryRow;
 	const communityFiles: CommunityRowFile[] = [
-		{
-			file: "hub/community/acme/desk.yaml",
-			publisher: "acme",
-			name: "desk",
-			rows: [rowAsReg("deskPlugin"), rowAsReg("deskExtension")],
-		},
-		{ file: "hub/community/acme/mono-alpha.yaml", publisher: "acme", name: "mono-alpha", rows: [rowAsReg("monoAlpha")] },
+		{ file: F_DESK, publisher: "acme", name: "desk", rows: [rowAsReg("deskPlugin"), rowAsReg("deskExtension")] },
+		{ file: F_ALPHA, publisher: "acme", name: "mono-alpha", rows: [rowAsReg("monoAlpha")] },
 		{ file: "hub/community/acme/mono-beta.yaml", publisher: "acme", name: "mono-beta", rows: [rowAsReg("monoBeta")] },
 		{
 			file: "hub/community/rival/rival-listed.yaml",
@@ -665,11 +549,34 @@ function buildAdmissionFixture(root: string): AdmissionFixture {
 		committedByRef: new Map(baseEntries.map((row) => [`${row.kind}:${row.name}`, row])),
 		rows,
 		indexed,
-		pinCheckout: () => {
+		pinCheckout: (): PinCheckout => {
 			cachedPin ??= buildPinCheckout(root);
 			return cachedPin;
 		},
 	};
+}
+
+function mergeCommunity(
+	fx: AdmissionFixture,
+	files: ReadonlyArray<CommunityRowFile>,
+	opts: {
+		committed?: ReadonlyMap<string, RegistryRow>;
+		baseline?: ReadonlyMap<string, RegistryRow>;
+		check: boolean;
+		verifyChanged?: boolean;
+		bootstrap?: boolean;
+	},
+) {
+	return mergeCommunityRows(files, {
+		committedRows: opts.committed ?? fx.committedByRef,
+		...(opts.baseline ? { baselineRows: opts.baseline } : {}),
+		identities: new Set(BUNDLED_IDS),
+		check: opts.check,
+		...(opts.verifyChanged ? { verifyChanged: true } : {}),
+		...(opts.bootstrap ? { bootstrap: true } : {}),
+		publishers: fx.publishers,
+		deps: fx.deps,
+	});
 }
 
 function assertCatalogRefused(
@@ -705,56 +612,38 @@ function assertReviewRefused(
 	match(result.failures.map((f) => f.message).join("\n"), pattern);
 }
 
-const CURATED_CLAIM = {
-	kind: "curated",
-	upstream: "https://github.com/example/shared-lib",
-	revision: "1.0.0",
-	license: "MIT",
-	adaptation: "Self-claimed curation.",
-};
-
 type CatalogOp =
 	| {
 			kind: "replace";
 			target: string;
 			fromKey?: string;
-			set?: Record<string, unknown>;
+			set?: Rec;
 			drop?: string[];
-			lineageSet?: Record<string, unknown>;
+			lineageSet?: Rec;
 			lineageDrop?: string[];
-			sourceSet?: Record<string, unknown>;
+			sourceSet?: Rec;
 	  }
-	| {
-			kind: "append";
-			fromKey: string;
-			set?: Record<string, unknown>;
-			sourceSet?: Record<string, unknown>;
-			shaFrom?: string;
-	  }
+	| { kind: "append"; fromKey: string; set?: Rec; sourceSet?: Rec; shaFrom?: string }
 	| { kind: "cycle"; a: string; b: string }
 	| { kind: "revoke-active"; targetKey: string }
 	| { kind: "revoke-and-remove"; target: string; sha: string }
 	| { kind: "drop-revoked" }
 	| { kind: "bad-revoked-date" };
 
-type ReviewChangeSpec = {
+type ReviewSpec = {
 	file: string;
 	rowKeys?: string[];
 	baseKeys?: string[];
-	patch?: Record<string, unknown>;
+	patch?: Rec;
 	selfEnroll?: true;
 	proposedIndex?: "omit-mono-beta" | "repeat-mono-alpha";
 };
+type CatAlso = "fetch-commit" | "fetch-subdir" | "read-revoked" | "review-revoked" | "row-file-schema";
+type ConnAlso = "row-file" | "merge-check" | "merge-pin" | "catalog-baseline";
+type RevAlso = "catalog-first-party-lineage" | "catalog-and-merge-dup";
 
 type AdmissionRow =
-	| {
-			name: string;
-			pattern: RegExp;
-			gate: "catalog";
-			op: CatalogOp;
-			baseline?: true;
-			also?: "fetch-commit" | "fetch-subdir" | "read-revoked" | "review-revoked" | "row-file-schema";
-	  }
+	| { name: string; pattern: RegExp; gate: "catalog"; op: CatalogOp; baseline?: true; also?: CatAlso }
 	| {
 			name: string;
 			pattern: RegExp;
@@ -762,18 +651,11 @@ type AdmissionRow =
 			rowKey: string;
 			file: string;
 			baseKeys?: string[];
-			patch?: Record<string, unknown>;
+			patch?: Rec;
 			submission?: true;
-			also?: "row-file" | "merge-check" | "merge-pin" | "catalog-baseline";
+			also?: ConnAlso;
 	  }
-	| {
-			name: string;
-			pattern: RegExp;
-			gate: "review";
-			changes: ReviewChangeSpec[];
-			submission?: true;
-			also?: "catalog-first-party-lineage" | "catalog-and-merge-dup";
-	  }
+	| { name: string; pattern: RegExp; gate: "review"; changes: ReviewSpec[]; submission?: true; also?: RevAlso }
 	| {
 			name: string;
 			pattern: RegExp;
@@ -787,60 +669,64 @@ type AdmissionRow =
 			mode: "failed-pin-no-output" | "published-baseline-beats-tag" | "native-without-attestation";
 	  };
 
-const catRow = (
+const cat = (
 	name: string,
 	op: CatalogOp,
 	pattern: RegExp,
-	opts: {
-		baseline?: true;
-		also?: "fetch-commit" | "fetch-subdir" | "read-revoked" | "review-revoked" | "row-file-schema";
-	} = {},
+	opts: { baseline?: true; also?: CatAlso } = {},
 ): AdmissionRow => ({ name, gate: "catalog", op, pattern, ...opts });
-
-const connRow = (
+const rep = (
+	name: string,
+	target: string,
+	mod: Omit<Extract<CatalogOp, { kind: "replace" }>, "kind" | "target">,
+	pattern: RegExp,
+	opts: { baseline?: true; also?: CatAlso } = {},
+): AdmissionRow => cat(name, { kind: "replace", target, ...mod }, pattern, opts);
+const app = (
+	name: string,
+	fromKey: string,
+	mod: Omit<Extract<CatalogOp, { kind: "append" }>, "kind" | "fromKey">,
+	pattern: RegExp,
+): AdmissionRow => cat(name, { kind: "append", fromKey, ...mod }, pattern);
+const conn = (
 	name: string,
 	rowKey: string,
 	file: string,
 	pattern: RegExp,
-	opts: {
-		baseKeys?: string[];
-		patch?: Record<string, unknown>;
-		submission?: true;
-		also?: "row-file" | "merge-check" | "merge-pin" | "catalog-baseline";
-	} = {},
+	opts: { baseKeys?: string[]; patch?: Rec; submission?: true; also?: ConnAlso } = {},
 ): AdmissionRow => ({ name, gate: "connected", rowKey, file, pattern, ...opts });
-
-const revRow = (
+const rev = (
 	name: string,
-	changes: ReviewChangeSpec[],
+	changes: ReviewSpec[],
 	pattern: RegExp,
-	opts: { submission?: true; also?: "catalog-first-party-lineage" | "catalog-and-merge-dup" } = {},
+	opts: { submission?: true; also?: RevAlso } = {},
 ): AdmissionRow => ({ name, gate: "review", changes, pattern, ...opts });
 
 const ADMISSION_ROWS: ReadonlyArray<AdmissionRow> = [
 	// Publisher and unauthorized change (10)
-	connRow("publisher-row-path-mismatch", "rivalTool", "hub/community/acme/mono-alpha.yaml", /publisher must be acme/u, {
+	conn("publisher-row-path-mismatch", "rivalTool", F_ALPHA, /publisher must be acme/u, {
 		baseKeys: ["monoAlpha"],
 		patch: { name: "mono-alpha" },
 		also: "row-file",
 	}),
-	catRow(
+	rep(
 		"publisher-repo-owner-mismatch",
-		{ kind: "replace", target: "plugin:mono-alpha", sourceSet: { repo: "https://github.com/rival/tools" } },
+		"plugin:mono-alpha",
+		{ sourceSet: { repo: "https://github.com/rival/tools" } },
 		/publisher acme does not match repository owner rival/u,
 	),
-	connRow("publisher-unenrolled", "unlistedTool", "hub/community/unlisted/unlisted-tool.yaml", /not enrolled/u, {
+	conn("publisher-unenrolled", "unlistedTool", "hub/community/unlisted/unlisted-tool.yaml", /not enrolled/u, {
 		submission: true,
 		also: "merge-check",
 	}),
-	connRow(
+	conn(
 		"publisher-unauthorized-repo",
 		"acmeUnapproved",
 		"hub/community/acme/unapproved-tool.yaml",
 		/not authorized for publisher acme/u,
 		{ also: "merge-pin" },
 	),
-	revRow(
+	rev(
 		"submission-self-enroll-key",
 		[
 			{ file: PUBLISHERS_FILE, selfEnroll: true },
@@ -849,13 +735,13 @@ const ADMISSION_ROWS: ReadonlyArray<AdmissionRow> = [
 		/cannot enroll or modify publisher signing keys/u,
 		{ submission: true },
 	),
-	revRow(
+	rev(
 		"submission-transfer-existing-name",
 		[{ file: "hub/community/rival/desk.yaml", rowKeys: ["rivalDeskPlugin"] }],
 		/cannot transfer existing name desk from publisher acme to rival/u,
 		{ submission: true },
 	),
-	revRow(
+	rev(
 		"submission-promote-existing-tier",
 		[
 			{
@@ -868,13 +754,13 @@ const ADMISSION_ROWS: ReadonlyArray<AdmissionRow> = [
 		/must start at tier listed/u,
 		{ submission: true },
 	),
-	revRow(
+	rev(
 		"submission-claim-native-lineage",
-		[{ file: "hub/community/rival/rival-tool.yaml", rowKeys: ["rivalTool"], patch: { lineage: { kind: "native" } } }],
+		[{ file: F_RIVAL, rowKeys: ["rivalTool"], patch: { lineage: { kind: "native" } } }],
 		/native lineage is reserved for PanStudio/u,
 		{ submission: true, also: "catalog-first-party-lineage" },
 	),
-	revRow(
+	rev(
 		"submission-first-party-publisher",
 		[
 			{
@@ -886,70 +772,65 @@ const ADMISSION_ROWS: ReadonlyArray<AdmissionRow> = [
 		/cannot use first-party publisher panstudio/u,
 		{ submission: true },
 	),
-	catRow(
+	rep(
 		"verified-disallowed-license",
-		{ kind: "replace", target: "plugin:mono-alpha", set: { tier: "verified", license: "GPL-3.0-only" } },
+		"plugin:mono-alpha",
+		{ set: { tier: "verified", license: "GPL-3.0-only" } },
 		/allowlist, not GPL-3\.0-only/u,
 	),
 
 	// Signature authorization via real connected verifier + local bare repos + SSH keys (2)
-	connRow("signature-unsigned-commit", "deskUnsigned", "hub/community/acme/desk.yaml", /publisher_signature_invalid/u, {
+	conn("signature-unsigned-commit", "deskUnsigned", F_DESK, /publisher_signature_invalid/u, {
 		baseKeys: ["deskPlugin", "deskExtension"],
 		also: "merge-pin",
 	}),
-	connRow("signature-wrong-publisher-key", "deskRival", "hub/community/acme/desk.yaml", /publisher_signature_invalid/u, {
+	conn("signature-wrong-publisher-key", "deskRival", F_DESK, /publisher_signature_invalid/u, {
 		baseKeys: ["deskPlugin", "deskExtension"],
 	}),
 
 	// Lineage and domain (10)
-	catRow("lineage-missing", { kind: "replace", target: "plugin:mono-alpha", drop: ["lineage"] }, /lineage is required/u),
-	catRow(
-		"lineage-invalid-domain",
-		{ kind: "replace", target: "plugin:mono-alpha", set: { category: "not-a-domain" } },
-		/category must be one of/u,
-	),
-	revRow(
+	rep("lineage-missing", "plugin:mono-alpha", { drop: ["lineage"] }, /lineage is required/u),
+	rep("lineage-invalid-domain", "plugin:mono-alpha", { set: { category: "not-a-domain" } }, /category must be one of/u),
+	rev(
 		"lineage-self-awarded-curated",
-		[{ file: "hub/community/rival/rival-tool.yaml", rowKeys: ["rivalTool"], patch: { lineage: CURATED_CLAIM } }],
+		[{ file: F_RIVAL, rowKeys: ["rivalTool"], patch: { lineage: CURATED_CLAIM } }],
 		/curated lineage is reserved for PanStudio/u,
 		{ submission: true, also: "catalog-first-party-lineage" },
 	),
-	catRow(
+	rep(
 		"lineage-curated-missing-upstream",
-		{ kind: "replace", target: "skill:curated-one", lineageDrop: ["upstream"] },
+		"skill:curated-one",
+		{ lineageDrop: ["upstream"] },
 		/curated lineage requires upstream/u,
 	),
-	catRow(
+	rep(
 		"lineage-curated-missing-license",
-		{ kind: "replace", target: "skill:curated-one", lineageSet: { license: "   " } },
+		"skill:curated-one",
+		{ lineageSet: { license: "   " } },
 		/curated lineage requires a valid nonblank SPDX license/u,
 	),
-	catRow(
+	rep(
 		"lineage-curated-mutable-revision",
-		{ kind: "replace", target: "skill:curated-one", lineageSet: { revision: "main" } },
+		"skill:curated-one",
+		{ lineageSet: { revision: "main" } },
 		/immutable commit SHA, exact SemVer version, or calendar date/u,
 	),
-	catRow(
+	rep(
 		"lineage-curated-missing-adaptation",
-		{ kind: "replace", target: "skill:curated-one", lineageDrop: ["adaptation"] },
+		"skill:curated-one",
+		{ lineageDrop: ["adaptation"] },
 		/curated lineage requires adaptation/u,
 	),
-	catRow(
+	rep(
 		"lineage-community-source-mismatch",
-		{
-			kind: "replace",
-			target: "plugin:mono-alpha",
-			set: { lineage: { kind: "community", publisher: "acme", source: "https://github.com/acme/suite" } },
-		},
+		"plugin:mono-alpha",
+		{ set: { lineage: { kind: "community", publisher: "acme", source: "https://github.com/acme/suite" } } },
 		/must match row source\.repo/u,
 	),
-	catRow(
+	rep(
 		"lineage-community-on-first-party",
-		{
-			kind: "replace",
-			target: "skill:core-base",
-			set: { lineage: { kind: "community", publisher: "pancode", source: "https://github.com/PanStudio/pancode" } },
-		},
+		"skill:core-base",
+		{ set: { lineage: { kind: "community", publisher: "pancode", source: "https://github.com/PanStudio/pancode" } } },
 		/community lineage requires an external pinned source/u,
 	),
 	{
@@ -960,62 +841,47 @@ const ADMISSION_ROWS: ReadonlyArray<AdmissionRow> = [
 	},
 
 	// Pin, manifest, derived digests, launchers, proposed index, and real pin-hub write boundary (15)
-	catRow("pin-missing-sha256", { kind: "replace", target: "plugin:mono-alpha", drop: ["sha256"] }, REQUIRED_FIELDS_RE, {
+	rep("pin-missing-sha256", "plugin:mono-alpha", { drop: ["sha256"] }, REQUIRED_FIELDS_RE, { also: "row-file-schema" }),
+	rep("pin-invalid-package-kind", "plugin:mono-alpha", { set: { kind: "pack" } }, REQUIRED_FIELDS_RE, {
 		also: "row-file-schema",
 	}),
-	catRow(
-		"pin-invalid-package-kind",
-		{ kind: "replace", target: "plugin:mono-alpha", set: { kind: "pack" } },
-		REQUIRED_FIELDS_RE,
-		{ also: "row-file-schema" },
-	),
-	connRow("pin-sha256-mismatch", "monoAlpha", "hub/community/acme/mono-alpha.yaml", /plugin_pin_mismatch/u, {
+	conn("pin-sha256-mismatch", "monoAlpha", F_ALPHA, /plugin_pin_mismatch/u, {
 		baseKeys: ["monoAlpha"],
 		patch: { sha256: "f".repeat(64) },
 	}),
-	catRow(
-		"pin-non-exact-commit",
-		{ kind: "replace", target: "plugin:mono-alpha", sourceSet: { commit: "v1.0.0" } },
-		/40 lowercase hex/u,
-		{ also: "fetch-commit" },
-	),
-	catRow(
+	rep("pin-non-exact-commit", "plugin:mono-alpha", { sourceSet: { commit: "v1.0.0" } }, /40 lowercase hex/u, {
+		also: "fetch-commit",
+	}),
+	rep(
 		"pin-subdir-traversal",
-		{ kind: "replace", target: "plugin:mono-alpha", sourceSet: { subdir: "../escape" } },
+		"plugin:mono-alpha",
+		{ sourceSet: { subdir: "../escape" } },
 		/relative path inside the repository/u,
 		{ also: "fetch-subdir" },
 	),
-	catRow(
-		"pin-non-semver-version",
-		{ kind: "replace", target: "plugin:mono-alpha", set: { version: "1.0" } },
-		REQUIRED_FIELDS_RE,
-	),
-	connRow(
+	rep("pin-non-semver-version", "plugin:mono-alpha", { set: { version: "1.0" } }, REQUIRED_FIELDS_RE),
+	conn(
 		"pin-manifest-license-mismatch",
 		"monoAlphaLicense",
-		"hub/community/acme/mono-alpha.yaml",
+		F_ALPHA,
 		/declares license Apache-2\.0, the row states MIT/u,
 		{ baseKeys: ["monoAlpha"] },
 	),
-	connRow(
-		"pin-unpinned-mcp-launcher",
-		"monoAlphaUnpinned",
-		"hub/community/acme/mono-alpha.yaml",
-		/uvx floating-server names no exact version/u,
-		{ baseKeys: ["monoAlpha"] },
-	),
+	conn("pin-unpinned-mcp-launcher", "monoAlphaUnpinned", F_ALPHA, /uvx floating-server names no exact version/u, {
+		baseKeys: ["monoAlpha"],
+	}),
 	{
 		name: "pin-tampered-derived-index-field",
 		gate: "index-gate",
 		mode: "tampered-derived",
 		pattern: /differs from the accepted base/u,
 	},
-	revRow(
+	rev(
 		"proposed-index-omitted-remote-row",
 		[{ file: "hub/index.yaml", proposedIndex: "omit-mono-beta" }],
 		/omits an unchanged remote row/u,
 	),
-	revRow(
+	rev(
 		"proposed-index-repeated-remote-row",
 		[{ file: "hub/index.yaml", proposedIndex: "repeat-mono-alpha" }],
 		/duplicate remote row in hub\/index\.yaml/u,
@@ -1046,28 +912,26 @@ const ADMISSION_ROWS: ReadonlyArray<AdmissionRow> = [
 	},
 
 	// Version reuse / immutability (2)
-	connRow(
-		"version-reuse-remote",
-		"monoAlphaSameVer",
-		"hub/community/acme/mono-alpha.yaml",
-		/version 1\.0\.0 already names digest/u,
-		{ baseKeys: ["monoAlpha"], also: "catalog-baseline" },
-	),
-	catRow(
+	conn("version-reuse-remote", "monoAlphaSameVer", F_ALPHA, /version 1\.0\.0 already names digest/u, {
+		baseKeys: ["monoAlpha"],
+		also: "catalog-baseline",
+	}),
+	rep(
 		"version-reuse-bundled",
-		{ kind: "replace", target: "skill:core-base", set: { sha256: ALT_BUNDLED_SHA } },
+		"skill:core-base",
+		{ set: { sha256: ALT_BUNDLED_SHA } },
 		/version immutability violation/u,
 		{ baseline: true },
 	),
 
 	// Duplicate keys: install name, pair rules, content digest, canonical upstream (9)
-	revRow(
+	rev(
 		"dup-name-across-publishers",
 		[{ file: "hub/community/rival/mono-alpha.yaml", rowKeys: ["rivalMonoAlpha"] }],
 		DUP_REF_RE,
 		{ also: "catalog-and-merge-dup" },
 	),
-	revRow(
+	rev(
 		"dup-name-two-row-files-same-pr",
 		[
 			{ file: "hub/community/acme/clash.yaml", rowKeys: ["acmeClash"] },
@@ -1075,46 +939,38 @@ const ADMISSION_ROWS: ReadonlyArray<AdmissionRow> = [
 		],
 		DUP_REF_RE,
 	),
-	catRow(
+	app(
 		"dup-name-skill-vs-plugin",
-		{
-			kind: "append",
-			fromKey: "coreBase",
-			set: { name: "mono-alpha", sourceUrl: "packs/skills/mono-alpha", sha256: sha256("colliding-skill") },
-		},
+		"coreBase",
+		{ set: { name: "mono-alpha", sourceUrl: "packs/skills/mono-alpha", sha256: sha256Hex("colliding-skill") } },
 		/duplicate install name: plugin:mono-alpha collides with skill:mono-alpha|collides/u,
 	),
-	catRow("dup-name-extension", { kind: "append", fromKey: "rivalDeskExt" }, /a second row with the same kind and name/u),
-	catRow("dup-pair-unlinked-extension", { kind: "replace", target: "extension:desk", drop: ["plugin"] }, BAD_PAIR_RE),
-	catRow(
-		"dup-pair-different-publisher",
-		{ kind: "replace", target: "extension:desk", fromKey: "rivalDeskExt" },
-		BAD_PAIR_RE,
-	),
-	catRow(
+	app("dup-name-extension", "rivalDeskExt", {}, /a second row with the same kind and name/u),
+	rep("dup-pair-unlinked-extension", "extension:desk", { drop: ["plugin"] }, BAD_PAIR_RE),
+	rep("dup-pair-different-publisher", "extension:desk", { fromKey: "rivalDeskExt" }, BAD_PAIR_RE),
+	app(
 		"dup-pair-extension-vs-skill",
+		"coreBase",
 		{
-			kind: "append",
-			fromKey: "coreBase",
 			set: {
 				kind: "extension",
 				sourceUrl: "packs/extensions/core-base",
-				sha256: sha256("ext-skill-dup"),
+				sha256: sha256Hex("ext-skill-dup"),
 				plugin: "core-base",
 			},
 		},
 		BAD_PAIR_RE,
 	),
-	catRow(
+	app(
 		"dup-content-sha256",
-		{ kind: "append", fromKey: "rivalTool", set: { name: "cloned-bytes" }, shaFrom: "monoAlpha" },
+		"rivalTool",
+		{ set: { name: "cloned-bytes" }, shaFrom: "monoAlpha" },
 		/duplicate content digest/u,
 	),
-	catRow(
+	app(
 		"dup-upstream-canonical-repo-subdir",
+		"monoAlphaV1_1",
 		{
-			kind: "append",
-			fromKey: "monoAlphaV1_1",
 			set: { name: "mono-alpha-alias" },
 			sourceSet: { repo: "https://github.com/ACME/Mono.git/", subdir: "tools/alpha" },
 		},
@@ -1122,28 +978,29 @@ const ADMISSION_ROWS: ReadonlyArray<AdmissionRow> = [
 	),
 
 	// Dependency cycle & revocations / tombstones (6)
-	catRow("dep-requirement-cycle", { kind: "cycle", a: "mono-alpha", b: "mono-beta" }, /requirement cycle/u),
-	catRow(
+	cat("dep-requirement-cycle", { kind: "cycle", a: "mono-alpha", b: "mono-beta" }, /requirement cycle/u),
+	cat(
 		"revocation-active-row-offers-revoked",
 		{ kind: "revoke-active", targetKey: "monoAlpha" },
 		/offers revoked digest/u,
 		{ also: "review-revoked" },
 	),
-	catRow(
+	app(
 		"revocation-returns-under-new-name",
-		{ kind: "append", fromKey: "rivalTool", set: { name: "rebranded", sha256: REVOKED_SHA } },
+		"rivalTool",
+		{ set: { name: "rebranded", sha256: REVOKED_SHA } },
 		/row plugin:rebranded offers revoked digest/u,
 	),
-	catRow(
+	cat(
 		"revocation-required-by-active-entry",
 		{ kind: "revoke-and-remove", target: "skill:core-base", sha: CORE_BASE_SHA },
 		/unresolved requirement: plugin:desk requires skill:core-base/u,
 	),
-	catRow("revocation-tombstone-dropped", { kind: "drop-revoked" }, /dropped revocation tombstone/u, {
+	cat("revocation-tombstone-dropped", { kind: "drop-revoked" }, /dropped revocation tombstone/u, {
 		baseline: true,
 		also: "review-revoked",
 	}),
-	catRow(
+	cat(
 		"revocation-malformed-date",
 		{ kind: "bad-revoked-date" },
 		/revoked\[1\] must be \{ sha256, reason, date: YYYY-MM-DD \}/u,
@@ -1159,7 +1016,7 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 		const op = row.op;
 		if (op.kind === "replace") {
 			const base = op.fromKey
-				? must(fx.indexed[op.fromKey], op.fromKey)
+				? idxOf(fx, op.fromKey)
 				: must(
 						entries.find((e) => `${e.kind}:${e.name}` === op.target),
 						op.target,
@@ -1167,20 +1024,20 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 			const next: RegistryRow = { ...base, ...(op.set ?? {}) };
 			for (const field of op.drop ?? []) Reflect.deleteProperty(next, field);
 			if (op.lineageSet || op.lineageDrop) {
-				const lin = { ...(next.lineage as Record<string, unknown>), ...(op.lineageSet ?? {}) };
+				const lin = { ...(next.lineage as Rec), ...(op.lineageSet ?? {}) };
 				for (const field of op.lineageDrop ?? []) Reflect.deleteProperty(lin, field);
 				next.lineage = lin;
 			}
-			if (op.sourceSet) next.source = { ...(next.source as Record<string, unknown>), ...op.sourceSet };
+			if (op.sourceSet) next.source = { ...(next.source as Rec), ...op.sourceSet };
 			mutatedTarget = next;
 			entries = replaceByRef(entries, op.target, next);
 		} else if (op.kind === "append") {
 			const next: RegistryRow = {
-				...must(fx.indexed[op.fromKey], op.fromKey),
+				...idxOf(fx, op.fromKey),
 				...(op.set ?? {}),
-				...(op.shaFrom ? { sha256: must(fx.indexed[op.shaFrom], op.shaFrom).sha256 } : {}),
+				...(op.shaFrom ? { sha256: idxOf(fx, op.shaFrom).sha256 } : {}),
 			};
-			if (op.sourceSet) next.source = { ...(next.source as Record<string, unknown>), ...op.sourceSet };
+			if (op.sourceSet) next.source = { ...(next.source as Rec), ...op.sourceSet };
 			entries.push(next);
 		} else if (op.kind === "cycle") {
 			entries = entries.map((r) =>
@@ -1193,20 +1050,13 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 		} else if (op.kind === "revoke-active") {
 			revoked = [
 				...fx.baseRevoked,
-				{
-					sha256: String(must(fx.indexed[op.targetKey], op.targetKey).sha256),
-					reason: "revoked active",
-					date: "2026-02-01",
-				},
+				{ sha256: String(idxOf(fx, op.targetKey).sha256), reason: "revoked active", date: "2026-02-01" },
 			];
 		} else if (op.kind === "revoke-and-remove") {
 			entries = entries.filter((e) => `${e.kind}:${e.name}` !== op.target);
 			revoked = [...fx.baseRevoked, { sha256: op.sha, reason: "compromised dependency", date: "2026-02-02" }];
-		} else if (op.kind === "drop-revoked") {
-			revoked = [];
-		} else {
-			revoked = [...fx.baseRevoked, { sha256: sha256("impossible-date"), reason: "bad date", date: "2026-02-31" }];
-		}
+		} else if (op.kind === "drop-revoked") revoked = [];
+		else revoked = [...fx.baseRevoked, { sha256: sha256Hex("impossible-date"), reason: "bad date", date: "2026-02-31" }];
 
 		assertCatalogRefused(
 			{ entries, revoked },
@@ -1214,21 +1064,15 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 			row.baseline ? { label: "published", entries: fx.baseEntries, revoked: fx.baseRevoked } : undefined,
 		);
 		if (row.also === "fetch-commit")
-			throws(
-				() => fx.deps.fetchPluginCommit({ ...must(fx.rows.monoAlpha, "monoAlpha").source, commit: "v1.0.0" }),
-				/40 lowercase hex/u,
-			);
+			throws(() => fx.deps.fetchPluginCommit({ ...rowOf(fx, "monoAlpha").source, commit: "v1.0.0" }), /40 lowercase hex/u);
 		else if (row.also === "fetch-subdir")
 			throws(
-				() => fx.deps.fetchPluginCommit({ ...must(fx.rows.monoAlpha, "monoAlpha").source, subdir: "../escape" }),
+				() => fx.deps.fetchPluginCommit({ ...rowOf(fx, "monoAlpha").source, subdir: "../escape" }),
 				/unsafe pack directory/u,
 			);
 		else if (row.also === "row-file-schema" && mutatedTarget) {
 			const { provides: _p, ...stated } = mutatedTarget;
-			match(
-				rowFileProblems("hub/community/acme/mono-alpha.yaml", "acme", "mono-alpha", { rows: [stated] }).join("\n"),
-				row.pattern,
-			);
+			match(rowFileProblems(F_ALPHA, "acme", "mono-alpha", { rows: [stated] }).join("\n"), row.pattern);
 		} else if (row.also === "review-revoked") {
 			assertReviewRefused(
 				fx,
@@ -1243,15 +1087,14 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 			);
 		} else if (row.also === "read-revoked") {
 			const dir = path.join(fx.root, "revoked-check");
-			mkdirSync(path.join(dir, "hub"), { recursive: true });
-			writeFileSync(path.join(dir, "hub/revoked.yaml"), stringifyYaml({ revoked }), "utf8");
+			writeFiles(dir, { "hub/revoked.yaml": stringifyYaml({ revoked }) });
 			match(readRevokedList(dir).problems.join("\n"), /YYYY-MM-DD/u);
 		}
 		return;
 	}
 
 	if (row.gate === "connected") {
-		const mutated = { ...must(fx.rows[row.rowKey], row.rowKey), ...(row.patch ?? {}) } as unknown as RegistryRow;
+		const mutated = { ...rowOf(fx, row.rowKey), ...(row.patch ?? {}) } as unknown as RegistryRow;
 		const [, pub = "", name = ""] = /^hub\/community\/([^/]+)\/([^/]+)\.yaml$/u.exec(row.file) ?? [];
 		if (row.also === "row-file") match(rowFileProblems(row.file, pub, name, { rows: [mutated] }).join("\n"), row.pattern);
 		else if (row.also !== "catalog-baseline") {
@@ -1260,18 +1103,15 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 			if (!refreshed.ok) match(refreshed.error, row.pattern);
 		}
 		if (row.also === "merge-check" || row.also === "merge-pin") {
-			const merged = mergeCommunityRows([{ file: row.file, publisher: pub, name, rows: [mutated] }], {
-				committedRows: new Map([[`${mutated.kind}:${mutated.name}`, mutated]]),
-				...(row.also === "merge-check" ? { baselineRows: fx.committedByRef } : {}),
-				identities: new Set(["skill:core-base"]),
+			const merged = mergeCommunity(fx, [{ file: row.file, publisher: pub, name, rows: [mutated] }], {
+				committed: new Map([[`${mutated.kind}:${mutated.name}`, mutated]]),
+				...(row.also === "merge-check" ? { baseline: fx.committedByRef } : {}),
 				check: row.also === "merge-check",
-				publishers: fx.publishers,
-				deps: fx.deps,
 			});
 			deepStrictEqual(merged.entries, []);
 			match([...merged.errors, ...merged.failures].join("\n"), row.pattern);
 		}
-		const baseContent = row.baseKeys ? rowFileYaml(row.baseKeys.map((k) => must(fx.rows[k], k))) : undefined;
+		const baseContent = row.baseKeys ? rowFileYaml(row.baseKeys.map((k) => rowOf(fx, k))) : undefined;
 		assertReviewRefused(
 			fx,
 			[{ file: row.file, content: rowFileYaml([mutated]), ...(baseContent ? { baseContent } : {}) }],
@@ -1287,11 +1127,7 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 					revoked: fx.baseRevoked,
 				},
 				/version immutability violation/u,
-				{
-					label: "published",
-					entries: fx.baseEntries,
-					revoked: fx.baseRevoked,
-				},
+				{ label: "published", entries: fx.baseEntries, revoked: fx.baseRevoked },
 			);
 		}
 		return;
@@ -1311,18 +1147,15 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 				};
 			}
 			if (item.proposedIndex) {
-				const entries =
+				return indexDiff(
+					fx,
 					item.proposedIndex === "omit-mono-beta"
 						? fx.baseEntries.filter((r) => r.name !== "mono-beta")
-						: [...fx.baseEntries, must(fx.indexed.monoAlpha, "monoAlpha")];
-				return {
-					file: item.file,
-					content: stringifyYaml({ entries, revoked: fx.baseRevoked }),
-					baseContent: fx.baseIndexYaml,
-				};
+						: [...fx.baseEntries, idxOf(fx, "monoAlpha")],
+				);
 			}
 			const rows = (item.rowKeys ?? []).map((k) => {
-				const base = must(fx.rows[k], k);
+				const base = rowOf(fx, k);
 				const merged = { ...base, ...(item.patch ?? {}) };
 				if (item.patch?.publisher === "panstudio")
 					merged.source = { ...base.source, repo: "https://github.com/panstudio/tools" };
@@ -1331,43 +1164,34 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 			return {
 				file: item.file,
 				content: rowFileYaml(rows),
-				...(item.baseKeys ? { baseContent: rowFileYaml(item.baseKeys.map((k) => must(fx.rows[k], k))) } : {}),
+				...(item.baseKeys ? { baseContent: rowFileYaml(item.baseKeys.map((k) => rowOf(fx, k))) } : {}),
 			};
 		});
 		if (row.also === "catalog-first-party-lineage") {
 			assertCatalogRefused(
 				{
-					entries: [
-						...fx.baseEntries,
-						{ ...must(fx.indexed.rivalTool, "rivalTool"), lineage: row.changes[0]?.patch?.lineage },
-					],
+					entries: [...fx.baseEntries, { ...idxOf(fx, "rivalTool"), lineage: row.changes[0]?.patch?.lineage }],
 					revoked: fx.baseRevoked,
 				},
 				row.pattern,
 			);
 		} else if (row.also === "catalog-and-merge-dup") {
 			assertCatalogRefused(
-				{ entries: [...fx.baseEntries, must(fx.indexed.rivalDeskPlugin, "rivalDeskPlugin")], revoked: fx.baseRevoked },
+				{ entries: [...fx.baseEntries, idxOf(fx, "rivalDeskPlugin")], revoked: fx.baseRevoked },
 				/a second row with the same kind and name/u,
 			);
-			const merged = mergeCommunityRows(
+			const merged = mergeCommunity(
+				fx,
 				[
 					...fx.communityFiles,
 					{
 						file: "hub/community/rival/mono-alpha.yaml",
 						publisher: "rival",
 						name: "mono-alpha",
-						rows: [must(fx.rows.rivalMonoAlpha, "rivalMonoAlpha") as unknown as RegistryRow],
+						rows: [rowOf(fx, "rivalMonoAlpha") as unknown as RegistryRow],
 					},
 				],
-				{
-					committedRows: fx.committedByRef,
-					baselineRows: fx.committedByRef,
-					identities: new Set(BUNDLED_IDS),
-					check: true,
-					publishers: fx.publishers,
-					deps: fx.deps,
-				},
+				{ baseline: fx.committedByRef, check: true },
 			);
 			match(merged.errors.join("\n"), /duplicate hub pack identity: plugin:mono-alpha/u);
 		}
@@ -1378,70 +1202,48 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 	if (row.gate === "index-gate") {
 		if (row.mode === "tampered-derived") {
 			const tamperedUnchanged = replaceByRef(fx.baseEntries, "plugin:mono-alpha", {
-				...must(fx.indexed.monoAlpha, "monoAlpha"),
+				...idxOf(fx, "monoAlpha"),
 				provides: [{ kind: "skill", name: "spoofed-skill" }],
 			});
 			assertReviewRefused(
 				fx,
-				[
-					{
-						file: "hub/index.yaml",
-						content: stringifyYaml({ entries: tamperedUnchanged, revoked: fx.baseRevoked }),
-						baseContent: fx.baseIndexYaml,
-					},
-				],
+				[indexDiff(fx, tamperedUnchanged)],
 				/unchanged remote row in hub\/index\.yaml differs from the accepted base/u,
 			);
-			const merged = mergeCommunityRows(fx.communityFiles, {
-				committedRows: new Map(tamperedUnchanged.map((r) => [`${r.kind}:${r.name}`, r])),
-				baselineRows: fx.committedByRef,
-				identities: new Set(BUNDLED_IDS),
+			const merged = mergeCommunity(fx, fx.communityFiles, {
+				committed: new Map(tamperedUnchanged.map((r) => [`${r.kind}:${r.name}`, r])),
+				baseline: fx.committedByRef,
 				check: true,
 				verifyChanged: true,
-				publishers: fx.publishers,
-				deps: fx.deps,
 			});
 			match(merged.errors.join("\n"), /differs from the accepted baseline/u);
 			const tamperedChanged = replaceByRef(fx.baseEntries, "plugin:mono-alpha", {
-				...must(fx.indexed.monoAlphaV1_1, "monoAlphaV1_1"),
+				...idxOf(fx, "monoAlphaV1_1"),
 				provides: [{ kind: "skill", name: "spoofed-skill" }],
 			});
 			assertReviewRefused(
 				fx,
 				[
 					{
-						file: "hub/community/acme/mono-alpha.yaml",
-						content: rowFileYaml([must(fx.rows.monoAlphaV1_1, "monoAlphaV1_1")]),
-						baseContent: rowFileYaml([must(fx.rows.monoAlpha, "monoAlpha")]),
+						file: F_ALPHA,
+						content: rowFileYaml([rowOf(fx, "monoAlphaV1_1")]),
+						baseContent: rowFileYaml([rowOf(fx, "monoAlpha")]),
 					},
-					{
-						file: "hub/index.yaml",
-						content: stringifyYaml({ entries: tamperedChanged, revoked: fx.baseRevoked }),
-						baseContent: fx.baseIndexYaml,
-					},
+					indexDiff(fx, tamperedChanged),
 				],
 				/does not match the complete regenerated row/u,
 			);
 		} else if (row.mode === "missing-required-digest") {
-			const pluginFetched = fx.deps.fetchPluginCommit(must(fx.rows.deskPlugin, "deskPlugin").source);
-			const extFetched = fx.deps.fetchPluginCommit(must(fx.rows.deskExtension, "deskExtension").source);
+			const pluginFetched = fx.deps.fetchPluginCommit(rowOf(fx, "deskPlugin").source);
+			const extFetched = fx.deps.fetchPluginCommit(rowOf(fx, "deskExtension").source);
 			try {
-				const { mcpDigest: _m, ...pluginNoMcp } = must(fx.indexed.deskPlugin, "deskPlugin");
-				const { envelopeDigest: _e, ...extNoEnv } = must(fx.indexed.deskExtension, "deskExtension");
+				const { mcpDigest: _m, ...pluginNoMcp } = idxOf(fx, "deskPlugin");
+				const { envelopeDigest: _e, ...extNoEnv } = idxOf(fx, "deskExtension");
 				match(requiredDigestProblems(pluginFetched.root, pluginNoMcp).join("\n"), /without a computed mcpDigest/u);
 				match(requiredDigestProblems(extFetched.root, extNoEnv).join("\n"), /without a computed envelopeDigest/u);
 				assertReviewRefused(
 					fx,
-					[
-						{
-							file: "hub/index.yaml",
-							content: stringifyYaml({
-								entries: replaceByRef(fx.baseEntries, "plugin:desk", pluginNoMcp),
-								revoked: fx.baseRevoked,
-							}),
-							baseContent: fx.baseIndexYaml,
-						},
-					],
+					[indexDiff(fx, replaceByRef(fx.baseEntries, "plugin:desk", pluginNoMcp))],
 					/differs from the accepted base/u,
 				);
 			} finally {
@@ -1449,24 +1251,17 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 				extFetched.cleanup();
 			}
 		} else {
-			const merged = mergeCommunityRows(fx.communityFiles, {
-				committedRows: fx.committedByRef,
-				identities: new Set(BUNDLED_IDS),
-				check: true,
-				publishers: fx.publishers,
-				deps: fx.deps,
-			});
+			const merged = mergeCommunity(fx, fx.communityFiles, { check: true });
 			deepStrictEqual(merged.entries, []);
 			match(merged.errors.join("\n"), row.pattern);
 		}
 		return;
 	}
 
-	// gate === "real-pin": executes real scripts/hub/pin-hub.ts on the disposable checkout under TMPDIR.
 	const pin = fx.pinCheckout();
 	if (row.mode === "failed-pin-no-output") {
 		const hpcClaude = path.join(pin.dir, "hub/packs/plugins/hpc/.mcp.json");
-		const hpcBackup = existsSync(hpcClaude) ? readFileSync(hpcClaude) : null;
+		const hpcBackup = readOptionalBytes(hpcClaude);
 		const badRowDir = path.join(pin.dir, "hub/community/unlisted");
 		try {
 			rmSync(hpcClaude, { force: true });
@@ -1483,7 +1278,7 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 			assertOutputsByteIdentical(pin.dir, before, row.name);
 		} finally {
 			rmSync(badRowDir, { recursive: true, force: true });
-			if (hpcBackup !== null) writeFileSync(hpcClaude, hpcBackup);
+			if (hpcBackup !== undefined) writeFileSync(hpcClaude, hpcBackup);
 		}
 	} else if (row.mode === "published-baseline-beats-tag") {
 		const noBaseline = runPinHub(pin.dir, ["--check", "--require-baseline"]);
@@ -1504,15 +1299,24 @@ function runAdmissionRow(fx: AdmissionFixture, row: AdmissionRow): void {
 	} else {
 		const unattestedDir = path.join(pin.dir, "hub/packs/skills/git/unattested-skill");
 		try {
-			mkdirSync(unattestedDir, { recursive: true });
-			writeFileSync(
-				path.join(unattestedDir, "plugin.json"),
-				`${JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "unattested-skill", version: "0.1.0", description: "Valid standalone skill with no attestation entry.", license: "LicenseRef-PanCode-1.0", extensions: { "dev.pancode": { manifestVersion: 1, kind: "skill", resources: { skills: "." }, components: [{ kind: "skill", id: "unattested-skill", path: "SKILL.md" }] } } }, null, "\t")}\n`,
-			);
-			writeFileSync(
-				path.join(unattestedDir, "SKILL.md"),
-				'---\nname: unattested-skill\ndescription: "Valid standalone skill with no attestation entry."\nlicense: LicenseRef-PanCode-1.0\nmetadata:\n  pancode-registry-id: "PanStudio/pancode"\n  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/unattested-skill"\n  pancode-audit: "pass"\n---\n\n# Unattested Skill\n\nFixture procedure.\n',
-			);
+			const manifest = JSON.parse(
+				pluginManifest({
+					name: "unattested-skill",
+					version: "0.1.0",
+					description: "Valid standalone skill with no attestation entry.",
+					license: "LicenseRef-PanCode-1.0",
+					resources: { skills: "." },
+				}),
+			) as { extensions: { "dev.pancode": Rec } };
+			Object.assign(manifest.extensions["dev.pancode"], {
+				kind: "skill",
+				components: [{ kind: "skill", id: "unattested-skill", path: "SKILL.md" }],
+			});
+			writeFiles(unattestedDir, {
+				"plugin.json": `${JSON.stringify(manifest, null, "\t")}\n`,
+				"SKILL.md":
+					'---\nname: unattested-skill\ndescription: "Valid standalone skill with no attestation entry."\nlicense: LicenseRef-PanCode-1.0\nmetadata:\n  pancode-registry-id: "PanStudio/pancode"\n  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/unattested-skill"\n  pancode-audit: "pass"\n---\n\n# Unattested Skill\n\nFixture procedure.\n',
+			});
 			const before = snapshotOutputs(pin.dir, pin.trackedOutputs);
 			const res = runPinHub(pin.dir, []);
 			strictEqual(res.status, 1, "unattested bundled skill must not infer native");
@@ -1559,16 +1363,7 @@ test("PanHub admission gate accepts a valid catalog with pair and multi-package 
 				{ check: true, verifyChanged: true, bootstrap: false, expectFetched: 0 },
 				{ check: true, verifyChanged: false, bootstrap: true, expectFetched: 5 },
 			]) {
-				const merged = mergeCommunityRows(fx.communityFiles, {
-					committedRows: fx.committedByRef,
-					baselineRows: fx.committedByRef,
-					identities: new Set(BUNDLED_IDS),
-					check: opts.check,
-					verifyChanged: opts.verifyChanged,
-					bootstrap: opts.bootstrap,
-					publishers: fx.publishers,
-					deps: fx.deps,
-				});
+				const merged = mergeCommunity(fx, fx.communityFiles, { baseline: fx.committedByRef, ...opts });
 				deepStrictEqual(merged.errors, []);
 				deepStrictEqual(merged.failures, []);
 				strictEqual(merged.fetched, opts.expectFetched);
@@ -1578,7 +1373,7 @@ test("PanHub admission gate accepts a valid catalog with pair and multi-package 
 			const review = reviewHubChanges(
 				[
 					{
-						file: "hub/community/acme/mono-alpha.yaml",
+						file: F_ALPHA,
 						content: rowFileYaml([must(fx.rows.monoAlphaV1_1, "monoAlphaV1_1")]),
 						baseContent: rowFileYaml([must(fx.rows.monoAlpha, "monoAlpha")]),
 					},

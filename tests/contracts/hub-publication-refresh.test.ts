@@ -2,47 +2,46 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash, createPrivateKey, type KeyObject } from "node:crypto";
+import { createPrivateKey, type KeyObject } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stringify as stringifyYaml } from "yaml";
+import { sha256Hex } from "../../src/core/hash.js";
 import { revokedHubDigests } from "../../src/core/hub-revocations.js";
-import {
-	HUB_INDEX_PAYLOAD_TYPE,
-	HUB_KEYS_PAYLOAD_TYPE,
-	hubKeyId,
-	signHubEnvelope,
-} from "../../src/domains/hub/hub-signature.js";
+import { HUB_KEYS_PAYLOAD_TYPE, hubKeyId, signHubEnvelope } from "../../src/domains/hub/hub-signature.js";
 import {
 	HUB_CERTIFICATE_ASSET,
 	HUB_ENVELOPE_ASSET,
 	HUB_INDEX_ASSET,
-	type HubAssetFetch,
 	readHubTrustState,
 	refreshRemoteIndex,
 	remoteIndexRows,
 } from "../../src/domains/hub/hub-trust.js";
 import { HUB_INDEX_MAX_BYTES } from "../../src/domains/plugins/hub-types.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import {
+	assertSnapshotByteIdentical,
+	assetMapFetch,
+	encodeEnvelope,
+	makePairedCatalogDoc,
+	readKeptSnapshot,
+	signIndexStatement,
+} from "./hub-gate-fixtures.js";
 
-const sha256 = (input: string | Uint8Array): string => createHash("sha256").update(input).digest("hex");
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const HUB_ROOT_TOOL = path.join(REPO_ROOT, "scripts/hub/hub-root.mjs");
 const HUB_SIGN_TOOL = path.join(REPO_ROOT, "scripts/hub/hub-sign.mjs");
 const DAY_MS = 24 * 60 * 60 * 1000;
 const COMMIT_V1 = "1".repeat(40);
 const COMMIT_V2 = "2".repeat(40);
-const REVOKED_A = sha256("revoked-digest-a");
-const REVOKED_B = sha256("revoked-digest-b");
-const CORE_SHA = sha256("pub-core-base-v1");
-const DESK_PLUGIN_V1_SHA = sha256("pub-desk-plugin-v1");
-const DESK_PLUGIN_V2_SHA = sha256("pub-desk-plugin-v2");
-const DESK_EXT_V1_SHA = sha256("pub-desk-ext-v1");
-
-const encodeEnvelope = (envelope: object): Uint8Array =>
-	Buffer.from(`${JSON.stringify(envelope, null, "\t")}\n`, "utf8");
+const REVOKED_A = sha256Hex("revoked-digest-a");
+const REVOKED_B = sha256Hex("revoked-digest-b");
+const CORE_SHA = sha256Hex("pub-core-base-v1");
+const DESK_PLUGIN_V1_SHA = sha256Hex("pub-desk-plugin-v1");
+const DESK_PLUGIN_V2_SHA = sha256Hex("pub-desk-plugin-v2");
+const DESK_EXT_V1_SHA = sha256Hex("pub-desk-ext-v1");
 
 function must<T>(value: T | undefined, label: string): T {
 	if (value === undefined) throw new Error(`missing required fixture value: ${label}`);
@@ -54,57 +53,13 @@ function runTool(script: string, args: ReadonlyArray<string>, cwd: string): { st
 	return { status: result.status ?? 1, out: `${result.stdout}${result.stderr}` };
 }
 
-type CatalogDoc = { entries: Array<Record<string, unknown>>; revoked: Array<Record<string, unknown>> };
-
-function makeBaseCatalogDoc(): CatalogDoc {
-	return {
-		entries: [
-			{
-				kind: "skill",
-				publisher: "pancode",
-				name: "core-base",
-				description: "Bundled base skill for publication and refresh gate.",
-				category: "developer-tools",
-				lineage: { kind: "native" },
-				audit: "pass",
-				version: "1.0.0",
-				sourceUrl: "packs/skills/core-base",
-				sha256: CORE_SHA,
-				license: "LicenseRef-PanCode-1.0",
-				tier: "core",
-			},
-			{
-				kind: "plugin",
-				publisher: "acme",
-				name: "desk",
-				description: "Portable fixture writing plugin.",
-				category: "papers-and-writing",
-				lineage: { kind: "community", publisher: "acme", source: "https://github.com/acme/suite" },
-				version: "1.0.0",
-				source: { repo: "https://github.com/acme/suite", commit: COMMIT_V1, subdir: "packages/plugin" },
-				sha256: DESK_PLUGIN_V1_SHA,
-				license: "MIT",
-				tier: "verified",
-				requires: ["skill:core-base"],
-			},
-			{
-				kind: "extension",
-				publisher: "acme",
-				name: "desk",
-				description: "Fixture desk runtime extension.",
-				category: "papers-and-writing",
-				lineage: { kind: "community", publisher: "acme", source: "https://github.com/acme/suite" },
-				version: "1.0.0",
-				source: { repo: "https://github.com/acme/suite", commit: COMMIT_V1, subdir: "packages/extension" },
-				sha256: DESK_EXT_V1_SHA,
-				license: "MIT",
-				tier: "verified",
-				plugin: "desk",
-			},
-		],
+const makeBaseCatalogDoc = () =>
+	makePairedCatalogDoc({
+		coreSkill: { sha256: CORE_SHA },
+		plugin: { commit: COMMIT_V1, sha256: DESK_PLUGIN_V1_SHA, requires: ["skill:core-base"] },
+		extension: { commit: COMMIT_V1, sha256: DESK_EXT_V1_SHA },
 		revoked: [{ sha256: REVOKED_A, reason: "compromised fixture build", date: "2026-01-15" }],
-	};
-}
+	});
 
 const certEnvelope = (
 	sequence: number,
@@ -112,36 +67,6 @@ const certEnvelope = (
 	revoked: string[],
 	signer: KeyObject,
 ): Uint8Array => encodeEnvelope(signHubEnvelope(HUB_KEYS_PAYLOAD_TYPE, { sequence, keys, revoked }, [signer]));
-
-function signStatement(
-	indexBytes: Uint8Array,
-	key: KeyObject,
-	now: Date,
-	opts: { sequence: number; generatedAt?: string; expires?: string },
-): Uint8Array {
-	return encodeEnvelope(
-		signHubEnvelope(
-			HUB_INDEX_PAYLOAD_TYPE,
-			{
-				sequence: opts.sequence,
-				generatedAt: opts.generatedAt ?? new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
-				expires: opts.expires ?? new Date(now.getTime() + 30 * DAY_MS).toISOString(),
-				commit: COMMIT_V2,
-				indexPath: "hub/index.yaml",
-				indexSha256: sha256(indexBytes),
-			},
-			[key],
-		),
-	);
-}
-
-const assetMapFetch =
-	(assets: Partial<Record<string, Uint8Array>>): HubAssetFetch =>
-	async (url) => {
-		const bytes = assets[path.posix.basename(url.pathname)];
-		if (bytes === undefined) throw new Error(`${url.href} answered HTTP 404`);
-		return bytes;
-	};
 
 function signAndVerifyBundle(opts: {
 	workDir: string;
@@ -155,7 +80,7 @@ function signAndVerifyBundle(opts: {
 	sequence: number;
 	baselineIndex?: string;
 }): void {
-	const sha = sha256(opts.indexBytes);
+	const sha = sha256Hex(opts.indexBytes);
 	const signRes = runTool(
 		HUB_SIGN_TOOL,
 		[
@@ -387,24 +312,26 @@ function runPublishRefusal(fx: PublicationFixture, row: PublishRow, outDir: stri
 
 function buildRefreshCandidate(fx: PublicationFixture, row: RefreshTuple): RefreshCandidate {
 	const [, , kind, mutate] = row;
+	const stmt = (bytes: Uint8Array, key: KeyObject, opts: { sequence: number; generatedAt?: string; expires?: string }) =>
+		signIndexStatement(bytes, key, fx.now, { commit: COMMIT_V2, ...opts });
 	if (kind === "envelope") {
 		if (mutate === "missing-envelope") return { certificate: fx.certSeq2, index: fx.indexV2Bytes };
 		if (mutate === "tampered-bytes")
 			return {
 				certificate: fx.certSeq2,
-				envelope: signStatement(fx.indexV2Bytes, fx.k1Key, fx.now, { sequence: 6 }),
+				envelope: stmt(fx.indexV2Bytes, fx.k1Key, { sequence: 6 }),
 				index: Buffer.concat([fx.indexV2Bytes, Buffer.from("# tampered\n", "utf8")]),
 			};
 		if (mutate === "unknown-key")
 			return {
 				certificate: fx.certSeq2,
-				envelope: signStatement(fx.indexV2Bytes, fx.k3Key, fx.now, { sequence: 6 }),
+				envelope: stmt(fx.indexV2Bytes, fx.k3Key, { sequence: 6 }),
 				index: fx.indexV2Bytes,
 			};
 		if (mutate === "expired")
 			return {
 				certificate: fx.certSeq2,
-				envelope: signStatement(fx.indexV2Bytes, fx.k1Key, fx.now, {
+				envelope: stmt(fx.indexV2Bytes, fx.k1Key, {
 					sequence: 6,
 					generatedAt: new Date(fx.now.getTime() - 31 * DAY_MS).toISOString(),
 					expires: fx.now.toISOString(),
@@ -414,16 +341,16 @@ function buildRefreshCandidate(fx: PublicationFixture, row: RefreshTuple): Refre
 		if (mutate === "rollback" || mutate === "equivocation")
 			return {
 				certificate: fx.certSeq2,
-				envelope: signStatement(fx.indexV2Bytes, fx.k1Key, fx.now, { sequence: mutate === "rollback" ? 4 : 5 }),
+				envelope: stmt(fx.indexV2Bytes, fx.k1Key, { sequence: mutate === "rollback" ? 4 : 5 }),
 				index: fx.indexV2Bytes,
 			};
 		if (mutate === "oversized") {
 			const huge = Buffer.alloc(HUB_INDEX_MAX_BYTES + 1, 0x20);
-			return { certificate: fx.certSeq2, envelope: signStatement(huge, fx.k1Key, fx.now, { sequence: 6 }), index: huge };
+			return { certificate: fx.certSeq2, envelope: stmt(huge, fx.k1Key, { sequence: 6 }), index: huge };
 		}
-		const env = JSON.parse(
-			Buffer.from(signStatement(fx.indexV2Bytes, fx.k1Key, fx.now, { sequence: 6 })).toString("utf8"),
-		) as { signatures: Array<{ keyId: string; sig: string }> };
+		const env = JSON.parse(Buffer.from(stmt(fx.indexV2Bytes, fx.k1Key, { sequence: 6 })).toString("utf8")) as {
+			signatures: Array<{ keyId: string; sig: string }>;
+		};
 		if (mutate === "empty-sigs") env.signatures = [];
 		else {
 			const firstSig = must(env.signatures[0], "first signature");
@@ -445,19 +372,19 @@ function buildRefreshCandidate(fx: PublicationFixture, row: RefreshTuple): Refre
 		if (mutate === "bad-root")
 			return {
 				certificate: certEnvelope(3, [k1Entry], [], fx.rogueRootKey),
-				envelope: signStatement(fx.indexV2Bytes, fx.k1Key, fx.now, { sequence: 6 }),
+				envelope: stmt(fx.indexV2Bytes, fx.k1Key, { sequence: 6 }),
 				index: fx.indexV2Bytes,
 			};
 		if (mutate === "revoked-key")
 			return {
 				certificate: certEnvelope(3, [k2Entry(fx.certNotBefore, fx.certNotAfter)], [fx.k1Id], fx.rootKey),
-				envelope: signStatement(fx.indexV2Bytes, fx.k1Key, fx.now, { sequence: 6 }),
+				envelope: stmt(fx.indexV2Bytes, fx.k1Key, { sequence: 6 }),
 				index: fx.indexV2Bytes,
 			};
 		if (mutate === "cert-rollback")
 			return {
 				certificate: certEnvelope(1, [k1Entry], [], fx.rootKey),
-				envelope: signStatement(fx.indexV2Bytes, fx.k1Key, fx.now, { sequence: 6 }),
+				envelope: stmt(fx.indexV2Bytes, fx.k1Key, { sequence: 6 }),
 				index: fx.indexV2Bytes,
 			};
 		const [from, until] =
@@ -466,7 +393,7 @@ function buildRefreshCandidate(fx: PublicationFixture, row: RefreshTuple): Refre
 				: [new Date(fx.now.getTime() - 365 * DAY_MS).toISOString(), fx.now.toISOString()];
 		return {
 			certificate: certEnvelope(3, [k2Entry(from, until)], [], fx.rootKey),
-			envelope: signStatement(fx.indexV2Bytes, fx.k2Key, fx.now, { sequence: 6 }),
+			envelope: stmt(fx.indexV2Bytes, fx.k2Key, { sequence: 6 }),
 			index: fx.indexV2Bytes,
 		};
 	}
@@ -476,7 +403,7 @@ function buildRefreshCandidate(fx: PublicationFixture, row: RefreshTuple): Refre
 	const e1 = must(doc.entries[1], "entry[1]");
 	if (mutate === "missing-lineage") Reflect.deleteProperty(e1, "lineage");
 	else if (mutate === "dup-name")
-		doc.entries.push({ ...e0, name: "desk", sourceUrl: "packs/skills/desk", sha256: sha256("dup-skill-desk") });
+		doc.entries.push({ ...e0, name: "desk", sourceUrl: "packs/skills/desk", sha256: sha256Hex("dup-skill-desk") });
 	else if (mutate === "dup-digest")
 		doc.entries.push({
 			...e0,
@@ -496,32 +423,9 @@ function buildRefreshCandidate(fx: PublicationFixture, row: RefreshTuple): Refre
 	else if (mutate === "drop-tombstone") doc.revoked = [];
 	else if (mutate === "version-reuse") e1.sha256 = DESK_PLUGIN_V2_SHA;
 	else if (mutate === "unresolved-requires") e1.requires = ["skill:missing-dep"];
-	else doc.revoked.push({ sha256: sha256("bad-rev-date"), reason: "bad date", date: "2026-02-31" });
+	else doc.revoked.push({ sha256: sha256Hex("bad-rev-date"), reason: "bad date", date: "2026-02-31" });
 	const bytes = Buffer.from(stringifyYaml(doc), "utf8");
-	return { certificate: fx.certSeq2, envelope: signStatement(bytes, fx.k1Key, fx.now, { sequence: 6 }), index: bytes };
-}
-
-function readSnapshot(stateDir: string, operatorSentinelPath: string): Map<string, Buffer> {
-	const dir = path.join(stateDir, "hub-index");
-	return new Map([
-		["signing.json", readFileSync(path.join(dir, HUB_CERTIFICATE_ASSET))],
-		["index.envelope.json", readFileSync(path.join(dir, HUB_ENVELOPE_ASSET))],
-		["index.yaml", readFileSync(path.join(dir, HUB_INDEX_ASSET))],
-		["hub-trust.json", readFileSync(path.join(stateDir, "hub-trust.json"))],
-		["operator-sentinel.yaml", readFileSync(operatorSentinelPath)],
-	]);
-}
-
-function assertSnapshotByteIdentical(
-	stateDir: string,
-	operatorSentinelPath: string,
-	expected: ReadonlyMap<string, Buffer>,
-	label: string,
-): void {
-	const actual = readSnapshot(stateDir, operatorSentinelPath);
-	for (const [name, exp] of expected)
-		ok(must(actual.get(name), name).equals(exp), `${label}: kept ${name} bytes changed`);
-	strictEqual(existsSync(path.join(stateDir, "hub-index/.pending")), false, `${label}: .pending left behind`);
+	return { certificate: fx.certSeq2, envelope: stmt(bytes, fx.k1Key, { sequence: 6 }), index: bytes };
 }
 
 function assertCurrentDeskVersion(
@@ -663,7 +567,7 @@ test("PanHub publication and refresh gate accepts verified signed indexes and re
 				stateDir,
 				fetch: assetMapFetch({
 					[HUB_CERTIFICATE_ASSET]: fx.certSeq2,
-					[HUB_ENVELOPE_ASSET]: signStatement(indexV1Bytes, k1Key, now, { sequence: 5 }),
+					[HUB_ENVELOPE_ASSET]: signIndexStatement(indexV1Bytes, k1Key, now, { sequence: 5, commit: COMMIT_V1 }),
 					[HUB_INDEX_ASSET]: Buffer.concat([indexV1Bytes, Buffer.from("# bad\n", "utf8")]),
 				}),
 			});
@@ -688,7 +592,7 @@ test("PanHub publication and refresh gate accepts verified signed indexes and re
 				strictEqual(first.changed, true);
 				strictEqual(first.state.indexSequence, 5);
 				strictEqual(first.state.certificateSequence, 2);
-				strictEqual(first.state.indexSha256, sha256(indexV1Bytes));
+				strictEqual(first.state.indexSha256, sha256Hex(indexV1Bytes));
 				deepStrictEqual(
 					first.state.revoked.map((r) => r.sha256),
 					[REVOKED_A],
@@ -699,7 +603,7 @@ test("PanHub publication and refresh gate accepts verified signed indexes and re
 			strictEqual(existsSync(path.join(stateDir, "hub-index/.pending")), false);
 		});
 
-		const keptBaseline = readSnapshot(stateDir, operatorSentinelPath);
+		const keptBaseline = readKeptSnapshot(stateDir, operatorSentinelPath);
 		const keptStateBefore = must(readHubTrustState(stateDir), "kept trust state");
 
 		for (const row of REFRESH_REFUSAL_ROWS) {
@@ -724,6 +628,7 @@ test("PanHub publication and refresh gate accepts verified signed indexes and re
 					strictEqual(res.kept?.indexSha256, keptStateBefore.indexSha256);
 				}
 				assertSnapshotByteIdentical(stateDir, operatorSentinelPath, keptBaseline, name);
+				strictEqual(existsSync(path.join(stateDir, "hub-index/.pending")), false, `${name}: .pending left behind`);
 				assertCurrentDeskVersion(stateDir, packsRoot, "https://hub.fixture.test/hub-index/", "1.0.0", now, name);
 				ok(revokedHubDigests().has(REVOKED_A), `${name}: kept revocation tombstone must remain active`);
 			});
@@ -772,7 +677,7 @@ test("PanHub publication and refresh gate accepts verified signed indexes and re
 				strictEqual(advanced.state.indexSequence, 6);
 				strictEqual(advanced.state.certificateSequence, 3);
 				strictEqual(advanced.state.keyId, k2Id);
-				strictEqual(advanced.state.indexSha256, sha256(indexV2Bytes));
+				strictEqual(advanced.state.indexSha256, sha256Hex(indexV2Bytes));
 			}
 			strictEqual(existsSync(path.join(stateDir, "hub-index/.pending")), false);
 			assertCurrentDeskVersion(stateDir, packsRoot, v2Url, "1.1.0", undefined, "advance-v2");
@@ -782,7 +687,7 @@ test("PanHub publication and refresh gate accepts verified signed indexes and re
 
 			// Round-3 pending-generation recovery: remoteIndexRows recovers digest-verified v2 from .pending/<sha256>/.
 			const recoveryStateDir = path.join(isolated.dir, "recovery-state");
-			const v2Sha = sha256(indexV2Bytes);
+			const v2Sha = sha256Hex(indexV2Bytes);
 			mkdirSync(path.join(recoveryStateDir, "hub-index/.pending", v2Sha), { recursive: true });
 			writeFileSync(path.join(recoveryStateDir, "hub-index", HUB_INDEX_ASSET), indexV1Bytes);
 			writeFileSync(path.join(recoveryStateDir, "hub-index/.pending", v2Sha, HUB_INDEX_ASSET), indexV2Bytes);
