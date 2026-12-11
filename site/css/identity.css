@@ -177,7 +177,7 @@
 
 	/* Cards are facets. At rest a raised stone with a hairline; under the pointer or focus its edge lights
 	   in the brand green and it rises a step. */
-	:is(.card, .tutorial-card, .learning-path, .hub-featured-row) {
+	:is(.card, .tutorial-card, .learning-path) {
 		padding: var(--space-5);
 		background: var(--paper-raised);
 		border: 1px solid var(--line);
@@ -300,8 +300,7 @@
 		}
 		.card,
 		.tutorial-card,
-		.learning-path,
-		.hub-featured-row {
+		.learning-path {
 			padding: var(--space-4);
 		}
 	}

@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** First-run and `/tour` walkthrough built on `PancodeOverlayFrame` and `MouseRegion`. */
 
-import { terminalHost } from "../core/terminal-host.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
 import { markWelcomeSeen } from "../core/welcome-seen.js";
 import {
@@ -17,10 +16,12 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
+import { isPantermControlAvailable } from "../lib/panterm/control.js";
 import { appendNotice, type CommandOutputSink } from "./command-output.js";
 import { dockCanvasRows } from "./dock.js";
 import { PancodeOverlayFrame } from "./overlay-frame.js";
 import { railBand } from "./sidebar-popup.js";
+import { isSidebarRailEligible } from "./sidebar-rail.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
 
 const STARTER_PROMPT = "Show me around PanCode";
@@ -29,7 +30,7 @@ const ACCESSIBLE_NOTICE =
 
 type Anchor = NonNullable<OverlayOptions["anchor"]>;
 type Action = "back" | "next" | "skip" | "prompt";
-type StepRow = readonly [title: string, anchor: Anchor, body: string, pantermOnly?: true];
+type StepRow = readonly [title: string, anchor: Anchor, body: string, gate?: "rail" | "tabs"];
 
 const STEPS: readonly StepRow[] = [
 	[
@@ -41,13 +42,13 @@ const STEPS: readonly StepRow[] = [
 		"The side rail",
 		"top-left",
 		"Left rail: HOME (projects, sessions, open folder), THREADS, and FOLDERS. Click or Alt+H; right-click rows.",
-		true,
+		"rail",
 	],
 	[
 		"Projects and tabs",
 		"top-left",
-		"Pick a project or session in HOME to open a new PanTerm tab while this Home tab stays open for switching folders.",
-		true,
+		"Pick a project or session in HOME to open a new tab in the PanCode window while this Home tab stays open for switching folders.",
+		"tabs",
 	],
 	[
 		"Models and routes",
@@ -86,7 +87,8 @@ export function launchOnboardingTour(
 	},
 ): OverlayHandle | null {
 	markWelcomeSeen();
-	const steps = terminalHost().panterm !== null ? STEPS : STEPS.filter((row) => row[3] !== true);
+	const hasRail = isSidebarRailEligible(tui.mode);
+	const steps = STEPS.filter(([, , , gate]) => !gate || (hasRail && (gate === "rail" || isPantermControlAvailable())));
 	if (asciiOnly() || process.env.PANCODE_SCREEN_READER === "1") {
 		const overview = `${steps.map(([title, , body], i) => `${i + 1}. ${title}: ${body}`).join("\n")}\nTry asking Panos: "${STARTER_PROMPT}".`;
 		appendNotice("info", options.firstRun ? ACCESSIBLE_NOTICE : overview, options.noticeSink);

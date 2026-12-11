@@ -17,6 +17,7 @@ import {
 	permissionKeyLabel,
 	permissionSessionMenuLabel,
 } from "../permission-hint.js";
+import { isSidebarRailEligible } from "../sidebar-rail.js";
 import { compactArgumentHint } from "../slash-autocomplete.js";
 import { dotSep, type Fact, factRows, keyName, pancodeTheme, statusChip, titleRow } from "../theme/index.js";
 import { formatKeybindingDetailBodyLines } from "./keybinding-detail.js";
@@ -100,7 +101,7 @@ export function openHelpOverlay(
 					];
 					return factRows(theme, rows, width, FACT_OPTIONS);
 				};
-				const item: ListOverlayItem = {
+				return {
 					id: ref.name,
 					label: `/${ref.name}${aliasNames ? ` ${aliasNames}` : ""}  ${ref.usage}  ${ref.description}  ${ref.group}`,
 					cells: { lead: ref.usage, narrowLead: narrowUsage, text: described() ? ref.description : "" },
@@ -119,7 +120,6 @@ export function openHelpOverlay(
 						};
 					}),
 				};
-				return item;
 			});
 
 	// Operator commands carry text an extension author wrote; it is neutralized
@@ -202,25 +202,29 @@ export function openHelpOverlay(
 
 	// Editor, selection and viewport primitives are tables inside two topics, and
 	// an action with no key and no menu letter is named in the keyboard topic.
-	const isPrimitive = (id: string): boolean => /^tui\.(editor|input|select|altScreen)\./u.test(id);
+	const hasSideRail = isSidebarRailEligible(tui.mode);
+	const isActiveKey = (id: string): boolean => hasSideRail || id !== "pancode.sidebar.toggle";
 	const isUnbound = (id: Keybinding): boolean =>
 		manager.isDisabled(id) || (manager.getKeys(id).length === 0 && !manager.leaderTargets().some((t) => t.id === id));
+	const listedKeys = (unbound: boolean) =>
+		manager
+			.hotkeyEntries()
+			.filter(
+				(row) =>
+					!/^tui\.(editor|input|select|altScreen)\./u.test(row.id) && isActiveKey(row.id) && isUnbound(row.id) === unbound,
+			);
 
 	const keyItems = (): ListOverlayItem[] => {
-		const conflicts = manager.getConflicts();
-		const entries = manager.hotkeyEntries().filter((row) => !isPrimitive(row.id) && !isUnbound(row.id));
-		const keys: ListOverlayItem[] = entries.map((row) => {
+		const conflicts = manager
+			.getConflicts()
+			.map((entry) => ({ ...entry, keybindings: entry.keybindings.filter(isActiveKey) }))
+			.filter((entry) => entry.keybindings.length > 1);
+		return listedKeys(false).map((row): ListOverlayItem => {
 			const formattedKeys = formatKey(manager.fullActionLabel(row.id));
 			// A rebound key says so, and a key two actions share carries the warning
 			// glyph, so the conflict is visible before the row is opened.
 			const hasConflict = conflicts.some((c) => c.keybindings.includes(row.id));
-			// The conflict leads, so a narrow row that keeps one chip keeps the warning.
-			const metaParts = (): string[] => [
-				...(hasConflict ? [statusChip(pancodeTheme(), "warning", "conflict")] : []),
-				...(row.source === "user" ? ["user"] : []),
-			];
-
-			const item: ListOverlayItem = {
+			return {
 				id: row.id,
 				label: `${formattedKeys}  ${row.description}`,
 				cells: { lead: formattedKeys, text: row.description },
@@ -228,7 +232,11 @@ export function openHelpOverlay(
 				...(row.source === "user" || hasConflict
 					? {
 							get meta() {
-								return metaParts().join(dotSep(pancodeTheme()));
+								// The conflict leads, so a narrow row that keeps one chip keeps the warning.
+								return [
+									...(hasConflict ? [statusChip(pancodeTheme(), "warning", "conflict")] : []),
+									...(row.source === "user" ? ["user"] : []),
+								].join(dotSep(pancodeTheme()));
 							},
 						}
 					: {}),
@@ -246,28 +254,17 @@ export function openHelpOverlay(
 							`${conflict.key}: ${conflict.keybindings.join(", ")}. Cancellation and the menu trigger take priority; outside the menu, the focused dialog owns input. Composer history precedes other application actions, then editing.${appOrder.length > 1 ? ` Composer app precedence: ${appOrder.join(" before ")}.` : ""}`,
 						);
 					}
-					const detailEntry = {
-						id: row.id,
-						keys: formattedKeys,
-						action: row.description,
-						source: row.source,
-						warnings,
-					};
-					return formatKeybindingDetailBodyLines(detailEntry, width);
+					return formatKeybindingDetailBodyLines(
+						{ id: row.id, keys: formattedKeys, action: row.description, source: row.source, warnings },
+						width,
+					);
 				},
 			};
-
-			return item;
 		});
-
-		return keys;
 	};
 
 	const unboundLine = (): string[] => {
-		const names = manager
-			.hotkeyEntries()
-			.filter((row) => !isPrimitive(row.id) && isUnbound(row.id))
-			.map((row) => `\`${row.id}\` (${manager.getDescription(row.id)})`);
+		const names = listedKeys(true).map((row) => `\`${row.id}\` (${manager.getDescription(row.id)})`);
 		if (names.length === 0) return [];
 		return [
 			`${names.length} more action${names.length === 1 ? " has" : "s have"} no key; bind one under \`interface.keybindings\`: ${names.join(", ")}.`,
@@ -313,7 +310,7 @@ export function openHelpOverlay(
 				"**Ask about PanCode**: questions about PanCode itself, such as how to switch models or what workers do, get answered from its own settings and docs.",
 				"**Tips** teach as you work: the launchpad, one footer tip at a time, and after some turns a `[tip]` naming a feature that would have helped that turn. A newcomer gets two post-turn tips a session, later one.",
 				"**Tips retire**: a tip stops once you use its feature or key, or after a few showings. What you have learned is kept in `harness-profile.json` in PanCode's state directory; delete it to start the lessons over.",
-				`**Worth knowing**: /model or ${manager.actionLabel("pancode.model.select")} picks a model; /run coder <task> hands work to a background worker, and /run coder --read-only <task> one that cannot change files; /hub skills browses skills, /skill <name> runs one, and /hub installs more; /usage shows quota and spend; /doctor checks the install; ${manager.actionLabel("pancode.leader")} y reviews raising this session to YOLO.`,
+				`**Worth knowing**: /model or ${manager.actionLabel("pancode.model.select")} picks a model; /run coder <task> hands work to a background worker, and /run coder --read-only <task> one that cannot change files; /hub browses packages by domain, /hub skills narrows to skills, and /skill <name> invokes one; /usage shows quota and spend; /doctor checks the install; ${manager.actionLabel("pancode.leader")} y reviews raising this session to YOLO.`,
 				"**Quieting them**: Compact output detail in /settings stays quiet.",
 			],
 		},
@@ -340,7 +337,7 @@ export function openHelpOverlay(
 					.join(", ")}; ${manager.actionLabel("pancode.thinking.cycle")} cycles thinking effort.`,
 				`${manager.actionLabel("pancode.panel.chat")} to ${manager.actionLabel("pancode.panel.views")} switch panels: Chat, Agents, Tasks, Board, Views. The open panel's own key goes back to Chat.`,
 				`${manager.actionLabel("pancode.leader")} opens the action menu, and the same letter runs the same action there, so it works in terminals that never deliver Alt. A few actions live only in the menu: d background worker, x dismiss notice, y autonomy. Shift+Tab is t there. Arrows and Enter reach every entry.`,
-				"On an empty composer: ? shows the key card, / commands, ! shell, @ a file, down arrow the agents, right arrow the tasks, left arrow the side rail. Esc stops a run; Ctrl+C twice or Ctrl+D exits.",
+				`On an empty composer: ? shows the key card, / commands, ! shell, @ a file, down arrow the agents, right arrow the tasks${hasSideRail ? ", left arrow the side rail" : ""}. Esc stops a run; Ctrl+C twice or Ctrl+D exits.`,
 				"Rebinding a direct key never moves its menu letter. An explicit [] disables both. This help lists your effective keys; settings are never rewritten.",
 				...unboundLine(),
 			],

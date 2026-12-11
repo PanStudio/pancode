@@ -1,7 +1,7 @@
 # Show Me Around
 
 On your first interactive terminal launch, PanCode shows a once-only skippable
-onboarding tour (six steps in PanTerm, four in other terminals, or a one-line
+onboarding tour (six steps in the PanCode window, four in another terminal, or a one-line
 notice in screen-reader and ASCII mode; replay any time with `/tour`). Its final
 step offers to send Panos `"Show me around PanCode"`, or you can ask in your own
 words in any session:

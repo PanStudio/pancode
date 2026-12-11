@@ -512,7 +512,7 @@ test("native Windows Start Menu PanCode.lnk opens PanTerm (WSL2 if present, else
 	assert.match(cfg1, /^\[navigation\]\r?\nhide-if-single = false$/mu, "keeps single-tab strip visible");
 	assert.match(
 		cfg1,
-		/^keys = \[\{ key = "v", with = "control", action = "Paste" \}\]$/mu,
+		/\{ key = "v", with = "control", action = "Paste" \}/u,
 		"native Windows PanTerm pastes on Ctrl+V even when the config is generated on another host",
 	);
 

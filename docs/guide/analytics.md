@@ -67,15 +67,17 @@ script:
 mkdir my-analysis
 cd my-analysis
 pancode hub install plugin:data-analytics --project
+pancode mcp trust duckdb
+pancode mcp trust excel
 pancode
 ```
 
 `hub install --project` installs the plugin into the folder's `.pancode/` and
 approves the plugin state it wrote, so its skills and agents load from the first
 start. Because its `duckdb` and `excel` MCP servers launch through `uvx` rather
-than from pinned tree bytes, trust each explicitly with `pancode mcp trust duckdb`
-and `pancode mcp trust excel` before using them. Then ask PanCode to start an
-analysis project here.
+than from pinned tree bytes, trust both before starting PanCode (or run
+`/reload mcp` in a running session after trusting them). Then ask PanCode to
+start an analysis project here.
 The pack's `analysis-project` skill copies a pinned
 [uv](https://docs.astral.sh/uv/) project into the folder (`pyproject.toml`,
 `uv.lock` and `.python-version` for Python 3.12 with numpy, pandas,

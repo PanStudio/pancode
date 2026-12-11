@@ -73,7 +73,7 @@ Conditional rows:
 - `validation contract`: valid (raises rigor default to `high`), absent, `WARN` Markdown-only, or `!!` invalid ([doctor-validation-contract.ts](../../src/cli/doctor-validation-contract.ts)).
 - `interop <agent>`, `fleet host <id>` (SSH preflight cache), `harness` / `harness <file>` (`!!` per unresolved custom agent/skill/settings ref), `playbook <name>` (`WARN` on shadowed name), `reports` (`INFO` `<N> sent, <M> fixed`, listing fixed issues with release).
 - `store root`: store dir + free space ([doctor-store.ts](../../src/cli/doctor-store.ts), [store.md](panstore.md)).
-- `terminal`: `INFO`, shown inside PanTerm and always in `/doctor`. It names the effective `interface.mode` and `interface.frameRate`, each with where it came from (`terminal`, `settings` or `default`). Inside PanTerm it leads with `embedded terminal` and the monitor's refresh rate, or `monitor refresh not reported`. In `/doctor` the frame rate is the one the running session renders at, followed by its peak rate and the number of frames dropped ([doctor.ts](../../src/cli/doctor.ts)).
+- `terminal`: `INFO`, shown in the PanCode window and always in `/doctor`. It names the effective `interface.mode` and `interface.frameRate`, each with where it came from (`terminal`, `settings` or `default`). In the PanCode window it leads with `embedded terminal` and the monitor's refresh rate, or `monitor refresh not reported`. In `/doctor` the frame rate is the one the running session renders at, followed by its peak rate and the number of frames dropped ([doctor.ts](../../src/cli/doctor.ts)).
 
 ## External tools and PDFs
 

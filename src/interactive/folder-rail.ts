@@ -249,8 +249,10 @@ export function createFolderRail(deps: {
 			lines.push(text);
 			hits.push({ kind: "row", y: lines.length - 1, path: node.path, chevronEnd });
 			if (isSelected && menu) {
+				const maxLabel = Math.max(1, width - 4);
+				const align = menu.items.every((item) => visibleWidth(`${item.key.padEnd(3)} ${item.label}`) <= maxLabel);
 				const entries = menu.items.map((item) => ({
-					label: `${item.key.padEnd(3)} ${item.label}${item.blocked ? ` (${item.blocked})` : ""}`,
+					label: `${align ? item.key.padEnd(3) : item.key} ${item.label}`,
 					enabled: item.blocked === undefined,
 				}));
 				for (const [row, line] of railPopup(entries, menu.index, width).entries()) {

@@ -23,23 +23,32 @@ else and names the installer, or a newer Node given by `PANCODE_NODE`.
 [HPC clusters](hpc-clusters.md) covers cluster login nodes, old glibc, proxies and
 airgapped sites.
 
-On native Windows, which is best effort, run
-`irm https://pancode.dev/install.ps1 | iex` in PowerShell.
-[install.cmd](../../scripts/install.cmd) is a CMD bootstrap: it downloads
-`install.ps1` from that address, runs it with the arguments it was given, and
-returns its exit status. Both install the same layout under
-`%LOCALAPPDATA%\pancode\install` with the launcher
-`%USERPROFILE%\.local\bin\pancode.exe`, and need no administrator rights.
-The launcher is a small native program that reads `pancode.launch` beside it
-and starts the bundled Node with your arguments unchanged, so cmd.exe never
-expands `%NAME%` or splits on `&` in them. The installer copies it only when its
-bytes match the SHA-256 pinned in the package. An
-npm or pnpm global install starts PanCode through npm's own `pancode.cmd`,
-which cmd.exe expands. `install.sh` run from an MSYS, MinGW or Cygwin shell stops and names the
-PowerShell command. A relative path given to `install.ps1` for the install
-directory, the bin directory or `-Bundle` resolves against the PowerShell
-location, not the process directory. Linux, macOS and WSL are the primary
-platforms.
+Windows supports two equal installation paths:
+
+- **Native Windows:** run `irm https://pancode.dev/install.ps1 | iex` in
+  PowerShell, or run [install.cmd](../../scripts/install.cmd) from CMD (which
+  downloads `install.ps1`, forwards your arguments, and returns its exit
+  status). Both install under `%LOCALAPPDATA%\pancode\install` with the
+  `%USERPROFILE%\.local\bin\pancode.exe` launcher and need no administrator
+  rights. PanCode runs tools directly on Windows with Windows paths; for the
+  agent's `bash` tool it picks the first eligible `bash.exe` on `PATH` (skipping
+  WSL `bash.exe` stubs under System32 and WindowsApps), then Git for Windows'
+  standard locations. Windows has no local OS sandbox, so by default shell
+  commands rely on approval rules and local native workers are refused.
+  `pancode.exe` reads `pancode.launch` beside it and starts the bundled Node
+  with your arguments unchanged (copied only when its SHA-256 matches the
+  package pin), whereas an npm or pnpm global install undergoes `cmd.exe`
+  expansion when invoked through its `pancode.cmd` shim (PowerShell can invoke
+  `pancode.ps1` instead). Running `install.sh` from MSYS, MinGW or Cygwin stops
+  and names the PowerShell command, and relative paths passed to `install.ps1`
+  resolve against the PowerShell location.
+- **WSL 2 with the native PanCode window:** run
+  `curl -fsSL https://pancode.dev/install.sh | sh` inside a WSL 2 distribution.
+  PanCode, `/bin/bash`, your Linux development toolchain and the bubblewrap OS
+  sandbox run in Linux while on WSL x64 the PanCode window runs natively on
+  Windows (WSL ARM64 runs PanCode in your own terminal). Native Windows and WSL
+  installations keep separate homes, credentials, workspace trust and session
+  history.
 
 A checkout or other unbundled source run of a development tree reports its version as
 `<version>-dev (unreleased · source)`. A bundle built from a checkout reports
@@ -65,6 +74,8 @@ a package registry when you install. A bundle is about 85 MB and unpacks to abou
 | `linux-x64-musl`, `linux-arm64-musl` | Alpine and other musl systems |
 | `darwin-arm64`, `darwin-x64` | macOS; an x64 shell under Rosetta gets `darwin-arm64` |
 | `win-x64`, `win-arm64` | Windows, installed by `install.ps1` |
+
+The PanCode window is packaged for native `linux-x64` (glibc 2.28 or newer), `win-x64` (native Windows x64 and auto-detected WSL x64, selected before any Linux libc check), `darwin-arm64` and `darwin-x64` only; Windows ARM64, WSL ARM64, and native Linux ARM64, older-glibc or musl hosts run PanCode in your own terminal.
 
 Before unpacking, the installer reads that release's `SHA256SUMS` and compares the
 bundle's SHA-256 with the line for it. A mismatch stops the install with
@@ -385,7 +396,7 @@ The installer does not echo the command's JSON report. After a successful setup 
 
 On Linux the background app starts at login and appears in the app menu; under WSL it also adds a Start Menu shortcut and a sign-in entry on Windows. On macOS it installs a LaunchAgent linked to `~/Applications/PanCode.app` (`AssociatedBundleIdentifiers`). On native Windows it installs a Task Scheduler logon task and a Start Menu shortcut. Elsewhere the default is quiet, and an explicit `--gui` (or `PANCODE_INSTALL_GUI=1`) warns `the graphical background service runs on Linux, macOS and Windows only; start it here with: pancode gui`.
 
-Once setup finishes on an interactive desktop session with a ready graphical app (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer asks `How would you like to start PanCode?` with `1) PanCode (default)`, `2) Desktop app in your browser`, and `3) Later`. Choosing 1 says where to open PanCode next time and opens the PanCode window (PanTerm) when a desktop session and PanTerm launcher are present (via `launch.ps1` on Windows/WSL, `~/Applications/PanCode.app` on macOS, or the installed PanTerm desktop launcher on Linux), falling back to starting `pancode` in this terminal otherwise; choosing 2 runs `gui background open`; choosing 3 prints `Run: pancode` (or the launcher path when not on `PATH`). [The desktop app](gui.md) covers the app itself.
+Once setup finishes on an interactive desktop session with a ready graphical app (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer asks `How would you like to start PanCode?` with `1) PanCode (default)`, `2) Desktop app in your browser`, and `3) Later`. Choosing 1 says where to open PanCode next time and opens the PanCode window when a desktop session and window launcher are present (via `launch.ps1` on Windows/WSL, `~/Applications/PanCode.app` on macOS, or the installed desktop launcher on Linux), falling back to starting `pancode` in this terminal otherwise; choosing 2 runs `gui background open`; choosing 3 prints `Run: pancode` (or the launcher path when not on `PATH`). [The desktop app](gui.md) covers the app itself.
 
 ### Start, change settings, or recover
 
@@ -521,7 +532,7 @@ The core files are created automatically during the first run. `settings.yaml` a
 | **State** | `home.json` | Install metadata: PanCode version, node, platform, `installedAt` (written once at first install) or `repairedAt` (when metadata is reconstructed over a preexisting config, data, or state root), `upgradedAt` and `upgradedFrom` (stamped on a version change), `noticedVersion` (the version whose one-time upgrade notice the interactive launch has shown), and `containedYoloNoticedAt` (when the one-time contained-yolo notice was shown; the notice never writes `settings.yaml`). | `0o600` (rw-------) | Removed by uninstall / `reset --state`. |
 | **Data** | `memory/records.json` | Long-term learning memories (up to 500 records) proposed/approved from runs. At the cap a write evicts undecided proposals first; a record this build cannot read is dropped at the next store write. A store of another version is never touched and reads as an error. `doctor` names a partly unreadable store, and `doctor --fix` rewrites it without the records this build cannot read. | `0o600` (rw-------) | Removed by uninstall / `reset --data`. |
 | **Data** | `tools/<id>/<version>/` | One pinned external program PanCode downloaded on request (`pancode programs install <id>`), with its upstream license text and a `pancode-install.json` recording url, sha256, platform and install time. Binaries `0o755`, documents `0o644`. Only the pinned version is kept: a successful install prunes the versions it supersedes. | `0o755` dir | `pancode programs remove <id>` deletes every version of one tool; removed by uninstall / `reset --data`. |
-| **Data** | `tools/panterm/<version>/` | PanTerm (`0.5.32-7`), the terminal window the installers place beside PanCode on Linux x64 with glibc 2.28 or newer (requiring `libxkbcommon.so.0`, plus `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` on X11), macOS (as `bundle.noindex/PanTerm.app`) and native Windows, with its license files and a `pancode-install.json`. Under WSL the installer places the Windows build under `%LOCALAPPDATA%\PanCode\PanTerm\` instead. The app launcher's PanCode entry opens PanCode in it. | `0o755` dir | Removed by uninstall. |
+| **Data** | `tools/panterm/<version>/` | The PanCode window (`0.5.32-7`), placed beside PanCode by the installers on Linux x64 with glibc 2.28 or newer (requiring `libxkbcommon.so.0`, plus `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` on X11), macOS (under `bundle.noindex/PanTerm.app`) and native Windows, with its license files and a `pancode-install.json`. Under WSL the installer places the Windows build under `%LOCALAPPDATA%\PanCode\PanTerm\` instead. The app launcher's PanCode entry opens PanCode in it. | `0o755` dir | Removed by uninstall. |
 | **State** | `telemetry/{process,sessions,runs}/<id>/` | One telemetry scope per process, session and run: its hash-chained `journal.jsonl` segments (safety decisions, approvals and tool facts included), content-addressed `objects/`, and `bundle.json` once sealed. Beside them, `telemetry/consent.json` (research content consent) and `telemetry/install.json` (this installation's random id). See [Layout](../architecture/telemetry.md#layout). | `0o600` (rw-------) for journals, objects, seals and consent | `pancode telemetry prune --apply` applies retention; removed by uninstall / `reset --state`. |
 | **State** | `sessions/<cwdHash>/<id>/` | Session details: `meta.json` and the `current.jsonl` ledger, from which the fork hierarchy is derived, with spilled tool output beside them. | `0o700` directories, `0o600` files | Removed by uninstall / `reset --state`. |
 
@@ -834,11 +845,11 @@ Upgrading an installer-managed 0.9.8 installation with `pancode upgrade` handles
 three transitions automatically ([upgrade.ts](../../src/cli/upgrade.ts),
 [install.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/launcher/install.ts)):
 
-- **PanTerm provisioning.** During `--post-install` on an online installer
-  upgrade, if PanTerm is not yet installed, PanCode invokes the new release's
-  installer with `--panterm-only` (`-PantermOnly` on Windows) to install
-  PanTerm, and adds the window folder report prompt hook when a shell startup
-  file already contains `# added by pancode install.sh`.
+- **PanCode window provisioning.** During `--post-install` on an online
+  installer upgrade, if the PanCode window is not yet installed, PanCode invokes
+  the new release's installer with `--panterm-only` (`-PantermOnly` on Windows)
+  to install it, and adds the window folder report prompt hook when a shell
+  startup file already contains `# added by pancode install.sh`.
 - **Desktop launcher follows upgrade and rollback.** On Linux,
   `pancode gui launcher install` refreshes a standalone
   `dev.pancode.PanCode.desktop` entry belonging to the same native installer

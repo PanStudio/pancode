@@ -5,8 +5,8 @@
  * passed to PanTerm on Linux, macOS, and Windows.
  *
  * `config.toml` carries every PanCode-owned brand setting (behavior, `[title]`, `[window]`, `[navigation]`,
- * `[renderer]`, `[fonts]`, `[cursor]`, and `[adaptive-theme]`) alongside the dynamic `[shell]` that starts PanCode, plus
- * a Windows-only `[bindings]` table mapping `Ctrl+V` to `Paste`.
+ * `[renderer]`, `[fonts]`, `[cursor]`, `[adaptive-theme]`, and `[bindings]`) alongside the dynamic `[shell]` that
+ * starts PanCode.
  * Omitted keys intentionally inherit PanTerm binary defaults (notably `target-fps` left unset and first-launch
  * maximized window geometry persisted in `<config-dir>/window-state.toml`). Color palettes come exclusively from the
  * generated `themes/pancode-dark.toml` and `themes/pancode-light.toml` files built from `src/core/theme-token-hex.ts`.
@@ -101,21 +101,151 @@ export interface PantermConfigOptions {
 	platform?: NodeJS.Platform;
 }
 
-/** PanTerm runs on Windows when the target platform is `win32` or it reaches PanCode through `wsl.exe`. */
-function pantermTargetsWindows(shell: PantermShell, platform: NodeJS.Platform | undefined): boolean {
-	return shell.program === "wsl.exe" || (platform ?? process.platform) === "win32";
-}
+type PantermKeyOs = "linux" | "win32" | "darwin";
 
 /**
- * Windows-only key bindings: `Ctrl+V` pastes beside PanTerm's default `Ctrl+Shift+V`, so Windows paste habits and
- * dictation tools such as Handy, which send `Ctrl+V`, reach PanCode. Linux and macOS keep `Ctrl+V` for the program.
+ * Window-owned key allowlist per OS (read by both config generation and the build-time TUI collision check in
+ * `scripts/ci/check-hygiene.ts`). Every other default binding of PanTerm 0.5.32-7 is unbound via `ReceiveChar` so the
+ * key reaches PanCode.
  */
-const WINDOWS_BINDINGS_SECTION = [
-	"",
-	"[bindings]",
-	"# Windows Ctrl+V pastes like Ctrl+Shift+V, so Windows habits and dictation tools that send Ctrl+V reach PanCode.",
-	'keys = [{ key = "v", with = "control", action = "Paste" }]',
-] as const;
+export const PANTERM_KEY_ALLOWLIST = {
+	copy: {
+		action: "Copy",
+		keys: { linux: ["ctrl+shift+c"], win32: ["ctrl+shift+c"], darwin: ["super+c"] },
+	},
+	paste: {
+		action: "Paste",
+		keys: { linux: ["ctrl+shift+v"], win32: ["ctrl+shift+v", "ctrl+v", "shift+insert"], darwin: ["super+v"] },
+	},
+	newTab: {
+		action: "CreateTab",
+		keys: { linux: ["ctrl+shift+t"], win32: ["ctrl+shift+t"], darwin: ["super+t"] },
+	},
+	closeTab: {
+		action: "CloseTab",
+		keys: { linux: ["ctrl+shift+w"], win32: ["ctrl+shift+w"], darwin: ["super+w"] },
+	},
+	nextTab: {
+		action: "SelectNextTab",
+		keys: {
+			linux: ["ctrl+tab", "ctrl+shift+]"],
+			win32: ["ctrl+tab", "ctrl+shift+]"],
+			darwin: ["ctrl+tab", "super+shift+]"],
+		},
+	},
+	previousTab: {
+		action: "SelectPrevTab",
+		keys: {
+			linux: ["ctrl+shift+tab", "ctrl+shift+["],
+			win32: ["ctrl+shift+tab", "ctrl+shift+["],
+			darwin: ["ctrl+shift+tab", "super+shift+["],
+		},
+	},
+	fontSizeUp: {
+		action: "IncreaseFontSize",
+		keys: { linux: ["ctrl+=", "ctrl++"], win32: ["ctrl+=", "ctrl++"], darwin: ["super+=", "super++"] },
+	},
+	fontSizeDown: {
+		action: "DecreaseFontSize",
+		keys: { linux: ["ctrl+-"], win32: ["ctrl+-"], darwin: ["super+-"] },
+	},
+	fontSizeReset: {
+		action: "ResetFontSize",
+		keys: { linux: ["ctrl+0"], win32: ["ctrl+0"], darwin: ["super+0"] },
+	},
+	fullscreen: {
+		action: "ToggleFullscreen",
+		keys: { linux: ["f11"], win32: ["f11"], darwin: ["ctrl+super+f"] },
+	},
+	// macOS Tab menu items synthesize Cmd+D and Cmd+Shift+D via dispatch_hook; keep bound so menu clicks work.
+	splitRight: {
+		action: "SplitRight",
+		keys: { linux: [], win32: [], darwin: ["super+d"] },
+	},
+	splitDown: {
+		action: "SplitDown",
+		keys: { linux: [], win32: [], darwin: ["super+shift+d"] },
+	},
+	// macOS OS-owned AppKit menu exceptions (terminate:, hide:, hideOtherApplications: run in NSApplication before rioterm).
+	macosOsExceptions: {
+		action: null,
+		keys: { linux: [], win32: [], darwin: ["super+q", "super+h", "super+alt+h"] },
+	},
+} as const satisfies Record<
+	string,
+	{ readonly action: string | null; readonly keys: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>> }
+>;
+
+const COMMON_UNBOUND_DEFAULTS: ReadonlyArray<string> = [
+	"shift+home",
+	"shift+end",
+	"shift+pageup",
+	"shift+pagedown",
+	"super+up",
+	"super+down",
+	"super+left",
+	"super+right",
+	"ctrl+shift+pageup",
+	"ctrl+shift+pagedown",
+	"alt+enter",
+];
+
+const OS_UNBOUND_DEFAULTS: Readonly<Record<PantermKeyOs, ReadonlyArray<string>>> = {
+	linux: ["shift+insert"],
+	win32: ["ctrl+backspace"],
+	darwin: [
+		"super+k",
+		"super+a",
+		"super+m",
+		"super+1",
+		"super+2",
+		"super+3",
+		"super+4",
+		"super+5",
+		"super+6",
+		"super+7",
+		"super+8",
+		"super+9",
+		"super+]",
+		"super+[",
+		"ctrl+super+up",
+		"ctrl+super+down",
+		"ctrl+super+left",
+		"ctrl+super+right",
+	],
+};
+
+function formatPantermBinding(keySpec: string, action: string): string {
+	const lower = keySpec.toLowerCase();
+	const prefix = /^(?:(?:ctrl|alt|shift|super)\+)+/u.exec(lower)?.[0] ?? "";
+	const withValue = prefix ? prefix.slice(0, -1).replaceAll("ctrl", "control").replaceAll("+", " | ") : "none";
+	return `  { key = "${lower.slice(prefix.length)}", with = "${withValue}", action = "${action}" },`;
+}
+
+function renderPantermBindingsSection(os: PantermKeyOs): string[] {
+	const entries: string[] = [];
+	for (const { action, keys } of Object.values(PANTERM_KEY_ALLOWLIST)) {
+		if (action === null) continue;
+		for (const key of keys[os]) entries.push(formatPantermBinding(key, action));
+	}
+	for (const key of COMMON_UNBOUND_DEFAULTS) entries.push(formatPantermBinding(key, "ReceiveChar"));
+	for (const key of OS_UNBOUND_DEFAULTS[os]) entries.push(formatPantermBinding(key, "ReceiveChar"));
+	return [
+		"",
+		"[bindings]",
+		"# Window-owned shortcut allowlist; all other PanTerm defaults are unbound via ReceiveChar so keys reach PanCode.",
+		"keys = [",
+		...entries,
+		"]",
+	];
+}
+
+function pantermTargetOs(shell: PantermShell, platform: NodeJS.Platform | undefined): PantermKeyOs {
+	if (shell.program === "wsl.exe") return "win32";
+	const target = platform ?? process.platform;
+	if (target === "win32" || target === "darwin") return target;
+	return "linux";
+}
 
 /** The first PanTerm whose macOS build resolves `option-as-alt = "auto"` from the active keyboard layout (patch 0011). */
 const OPTION_AS_ALT_AUTO_SINCE = "0.5.32-4";
@@ -124,8 +254,8 @@ const OPTION_AS_ALT_AUTO_SINCE = "0.5.32-4";
  * macOS writes the operator's `interface.optionAsAlt`, except that `auto` falls back to `both` unless the installed
  * PanTerm understands it. Every other host keeps `both`: it has no Option key, and WSL's PanTerm runs on Windows.
  */
-function pantermOptionAsAlt(windows: boolean, platform: NodeJS.Platform | undefined): string {
-	if (windows || (platform ?? process.platform) !== "darwin") return "both";
+function pantermOptionAsAlt(targetOs: PantermKeyOs): string {
+	if (targetOs !== "darwin") return "both";
 	const value = readUserOptionAsAlt().value;
 	if (value !== "auto") return value;
 	const version = /([^/\\]+)[/\\]bundle\.noindex[/\\]/u.exec(
@@ -134,7 +264,7 @@ function pantermOptionAsAlt(windows: boolean, platform: NodeJS.Platform | undefi
 	return version !== undefined && comparePantermVersionDesc(version, OPTION_AS_ALT_AUTO_SINCE) <= 0 ? "auto" : "both";
 }
 
-function renderPantermConfigToml(shell: PantermShell, windows: boolean, optionAsAlt: string): string {
+function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs, optionAsAlt: string): string {
 	const shellSection = stringifyTomlDocument({ shell: { program: shell.program, args: shell.args } }).trimEnd();
 	return [
 		"# Managed by PanCode (src/lib/panterm/config.ts); omitted keys such as target-fps inherit PanTerm defaults.",
@@ -212,16 +342,16 @@ function renderPantermConfigToml(shell: PantermShell, windows: boolean, optionAs
 		"# Follow the system appearance using PanCode's generated light and dark theme files.",
 		`light = "${THEME_NAMES.light}"`,
 		`dark = "${THEME_NAMES.dark}"`,
-		...(windows ? WINDOWS_BINDINGS_SECTION : []),
+		...renderPantermBindingsSection(targetOs),
 		"",
 	].join("\n");
 }
 
 /** The files to write under PanTerm's config directory, by relative path. */
 export function pantermConfigFiles(shell: PantermShell, options: PantermConfigOptions = {}): Record<string, string> {
-	const windows = pantermTargetsWindows(shell, options.platform);
+	const targetOs = pantermTargetOs(shell, options.platform);
 	return {
-		"config.toml": renderPantermConfigToml(shell, windows, pantermOptionAsAlt(windows, options.platform)),
+		"config.toml": renderPantermConfigToml(shell, targetOs, pantermOptionAsAlt(targetOs)),
 		[join("themes", `${THEME_NAMES.dark}.toml`)]: stringifyTomlDocument({ colors: themeColors("dark") }),
 		[join("themes", `${THEME_NAMES.light}.toml`)]: stringifyTomlDocument({ colors: themeColors("light") }),
 	};
