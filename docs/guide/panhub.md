@@ -15,7 +15,7 @@ PanHub distributes three installable package kinds: `skill`, `plugin`, and `exte
 Every official catalog row carries two editorial classifications alongside its review tier:
 
 - **Browse domain (`category`):** one of six primary work areas across all three kinds: `developer-tools` (Developer tools), `planning-and-teamwork` (Planning, teamwork and learning), `science-and-data` (Science and data), `documents-and-knowledge` (Documents and knowledge), `papers-and-writing` (Papers, citations and writing), and `communications` (Communications).
-- **Lineage (`lineage`):** editorial authorship, independent of byte origin and review tier: `native` (Native, authored and maintained by PanStudio), `curated` (Curated by PanStudio, naming upstream, immutable revision, licence and adaptation), `synthesized` (Synthesized by PanStudio), or `community` (Community, naming an independent publisher and repository). Operator and private indexes cannot confer official badges.
+- **Lineage (`lineage`):** editorial authorship carried on official catalog offers, independent of byte origin and review tier: `native` (Native, authored and maintained by PanStudio), `curated` (Curated by PanStudio, naming upstream, immutable revision, licence and adaptation), `synthesized` (Synthesized by PanStudio), or `community` (Community, naming an independent publisher and repository). Operator and private indexes cannot confer official badges, and local, modified or unverifiable installed copies never inherit an offer's badge.
 
 The hub has three parts:
 
@@ -56,7 +56,7 @@ pancode hub push [--json]
 
 Exit codes: 0 for success; 1 for an operational failure, an invalid package, a refused plan, a refused refresh, or a `drift` report that is not clean; 2 for a usage error such as an unknown subcommand or flag, both scope flags, or a bare `pancode hub`.
 
-Each lifecycle mutation builds one reviewed plan, rechecks it inside the scope lock, refuses to break enabled dependents, and reports per-package outcomes with disk, component-admission and host-refresh facts kept apart. `--dry-run` prints the plan and does not install or change a package. A CLI never refreshes a running session: after a committed change, plain output ends on stderr with `A running session picks this up after /reload hub.`, or `A running session loads this extension and its hooks after /reload.` when the change includes an extension. A failed step prints `<operation> <ref> (<scope>) failed: <message>`. With `--json`, failures print `{ok: false, error}`.
+Each lifecycle mutation builds one reviewed plan, rechecks it inside the scope lock, refuses to break enabled dependents, and reports per-package outcomes with disk, component-admission and host-refresh facts kept apart. `--dry-run` prints the plan and does not install or change a package. A CLI never refreshes a running session: after a committed change, plain output ends on stderr with `A running session picks this up after /reload hub.`, or `A running session stops the old extension runtime until /reload.` (with `/trust` when project extension code changed) when the change includes an extension. A failed step prints `<operation> <ref> (<scope>) failed: <message>`. With `--json`, failures print `{ok: false, error}`.
 
 ### Install a package
 
@@ -168,7 +168,7 @@ pancode hub install plugin:lab-workflow --project
 | `f` | Cycle kind or component selector filter |
 | `l` | Cycle editorial provenance (`lineage`) filter (Browse) |
 | `s` | Switch user/project action scope |
-| `Enter` | Open an installed package's members |
+| `Enter` | Open an installed package's members (on an uninstalled catalog offer, shows its catalog hints; other rows do not open inspection) |
 | `c` | On a paired plugin with one companion extension, review installing that extension or focus it in Installed |
 | `Tab` | Show or hide the detail pane when the layout is too narrow to keep it beside the list |
 | `v` | Use the selected component: prepare its invocation in the composer; a playbook opens its `/fleet run` approval preview |
@@ -224,7 +224,7 @@ Disabling a package adds it to the `disabled` list and deletes no files. Resourc
 
 ## Workspace trust for project packages
 
-A project copy installs from the repository's own `.pancode/plugins/state.json`, so its digest check proves integrity, not consent. Project skills and plugins load only after the operator approves that file for the workspace, which is the `plugins` surface of workspace trust. Project extensions use their own workspace-trust surface (`pancode config trust extensions`). User copies are unaffected.
+Project skills and plugins install under `.pancode/plugins/` with state in `.pancode/plugins/state.json`, so their digest check proves integrity, not consent. They load only after the operator approves that file for the workspace (`pancode config trust plugins`) and reload with `/reload hub`. Project extensions install separately under `.pancode/extensions/` with state in `.pancode/extensions/state.json`, approve through their own workspace-trust surface (`pancode config trust extensions`), and reload with `/reload extensions` or `/reload`. User copies are unaffected.
 
 ```bash
 pancode config trust plugins                  # review package identities (read-only)

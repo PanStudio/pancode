@@ -57,7 +57,7 @@
 - The window bundles its own font, so every glyph PanCode draws appears without installing fonts. Its light and dark palettes follow the system appearance.
 - The window, its taskbar or Dock entry, its dialogs and its notifications carry PanCode's name and icon. Notifications appear as native Windows, macOS and Linux notifications.
 - On Windows and WSL, `Ctrl+V` and `Shift+Insert` paste alongside `Ctrl+Shift+V` (so dictation tools that send `Ctrl+V` reach PanCode), while `Ctrl+Backspace` and `Alt+Enter` pass through to PanCode. On Linux and macOS, `Ctrl+V` still goes to PanCode.
-- On Windows and WSL, closing a PanCode window while PanCode runs in it hides the window in the notification area instead of quitting. The notification-area icon shows it again, and its menu offers Open PanCode, New tab and Quit PanCode. A window with nothing running still closes.
+- On native Windows and WSL, when the notification-area tray icon is active and a tab still has a live process running, closing a PanCode window hides it to the notification area and keeps its sessions running. The notification-area icon shows it again, and its menu offers Open PanCode, New tab and Quit PanCode (which ends those sessions). A window with no live process closes as usual, and on Linux and macOS closing the window closes its sessions.
 - Under WSL, signing in to Windows starts PanCode hidden in the notification area, so the first Start Menu click finds Panos already open at home.
 - A running session never restarts by itself after an upgrade, and `/restart` moves it to the newly installed version while keeping a PanCode window home session intact. A plain terminal waiting on the pre-boot Home screen moves to a newly installed version when you focus it.
 
@@ -317,7 +317,7 @@
 
 - Cross-session agent mail and the `agents` tool let a main session list related sessions, send messages, assign tasks with `dependsOn` gates and deadlines, and receive status receipts, strictly enforced to one-hop parent/child reach (never keystrokes or approval cards; refuses non-owned or operator-started targets with the reason).
 - Mail-started sessions take their title from the task or message subject, and a task deadline stops only the timed-out task while returning sibling tasks from that turn to the mailbox.
-- The `terminal` tool (direct on the terminal UI coordinator, behind the gateway in headless and ACP runs, matching `decide`) lists, opens, focuses, retitles, resizes, closes and types into tabs and split panes by name in the PanCode window, asking operator confirmation past 8 open tabs or for unowned surfaces and running sandbox-escape checks for command panes.
+- The `terminal` tool (direct on the terminal UI coordinator, behind the gateway in headless and ACP runs, matching `decide`) lists, opens, focuses, retitles, resizes, closes and types into tabs and split panes by name in the PanCode window, asking operator confirmation past 8 open surfaces or for unowned surfaces and running sandbox-escape checks for command panes.
 - `terminal(action="open", kind="pancode-view")` checks the target session id, platform and live attach socket up front, refusing immediately when the target session has no attach socket open (naming `/attach observe`, `/attach approve` or `/attach pair`) or on Windows instead of opening a failing pane.
 
 ### Memory

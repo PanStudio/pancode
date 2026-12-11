@@ -20,9 +20,12 @@ the tab strip visible even with one tab, and updates window and tab titles with
 the active thread or session name. Several sessions are separate tabs, splits
 or terminal windows, one PanCode in each.
 
-On Windows and WSL, closing the PanCode window while PanCode is running hides
-it in the notification area (with Open PanCode, New tab and Quit PanCode on its
-menu) instead of ending the session; `Ctrl+V` and `Shift+Insert` paste
+On native Windows and WSL, when the notification-area tray icon is active and a
+tab still has a live process running, closing the PanCode window hides it to the
+notification area and keeps its sessions running (click the tray icon to open
+PanCode or a new tab, or choose Quit PanCode to end those sessions; a window
+with no live process closes as usual, and on Linux and macOS closing the window
+closes its sessions). On Windows and WSL, `Ctrl+V` and `Shift+Insert` paste
 alongside `Ctrl+Shift+V` (so dictation tools sending `Ctrl+V` reach PanCode),
 while `Ctrl+Backspace` and `Alt+Enter` pass through to PanCode (see
 [PanCode window shortcuts](keyboard-and-terminals.md#pancode-window-shortcuts)).
@@ -35,9 +38,11 @@ inside PanCode in any terminal. See [The Board panel](#the-board-panel) and
 
 ## Panos at home
 
-Opening PanCode from your app launcher, Start Menu, `~/Applications/PanCode.app`
-or the installer's choice `1` opens the PanCode window, booting straight into a
-Panos session in your home folder ([pancode.ts](../../src/cli/pancode.ts)).
+When the PanCode window is available, opening PanCode from your app launcher,
+Start Menu, `~/Applications/PanCode.app` or the installer's choice `1` opens it
+straight into a Panos session in your home folder
+([pancode.ts](../../src/cli/pancode.ts)); without a window launcher, choice `1`
+and the launcher fall back to opening PanCode in your terminal.
 There is no pre-boot Home menu and no home-folder confirmation prompt there.
 New tabs opened with the tab bar's `+` button start independent home sessions,
 and `/restart` preserves the home session across restart
@@ -167,8 +172,8 @@ split panes (splits open through the `terminal` tool on every OS, and with
     Windows).
   - `list` and `title` events render stale split panes before reading them, so
     a background split peer's current title is reported without changing focus.
-  - Managing surfaces this session opened is free up to 8 open tabs; acting on
-    an unowned surface or opening past the cap asks operator confirmation.
+  - Managing surfaces this session opened is free up to 8 open surfaces; acting
+    on an unowned surface or opening past the cap asks operator confirmation.
 - **Cross-session agent mail.** Panos coordinates child sessions and workers
   through the one-hop [`agents` tool](tool-usage.md#agents-one-hop-cross-session-agent-mail)
   (`list`, `send`, `assign`, `status`, `reply`) rather than typing keystrokes
@@ -177,10 +182,11 @@ split panes (splits open through the `terminal` tool on every OS, and with
 
 ## The window folder hook
 
-When `install.sh` installs the PanCode window on Linux, macOS or WSL (unless
-`--no-modify-path` is passed), it appends a guarded prompt hook block to
-`~/.bashrc` and, when zsh is the login shell or `~/.zshrc` exists,
-`${ZDOTDIR:-~}/.zshrc` ([install.sh](../../scripts/install.sh)):
+When `install.sh` installs the PanCode window on Linux, macOS or WSL with PATH
+edits enabled (omitted under `--no-modify-path`), it appends a guarded prompt
+hook block to qualifying shell startup files: your login shell's `~/.bashrc` or
+`~/.zshrc` (or `$ZDOTDIR/.zshrc` when `ZDOTDIR` is an absolute path), plus the
+other file only when it already exists ([install.sh](../../scripts/install.sh)):
 
 ```sh
 # >>> pancode: window folder report >>>
@@ -225,8 +231,9 @@ session with `/attach`:
 
 `/attach` listens only on an owner-only Unix socket (`live/<id>.attach.sock`,
 mode `0600`) with no TCP listener ([host.ts](../../src/domains/attach/host.ts)).
-Bare `/attach` reports status, and `/attach off`, a session change or exit
-closes the socket.
+Native Windows has no Unix attach socket, so `/attach` (including `/attach pair`)
+is unavailable there; WSL sessions run on Linux and support it. Bare `/attach`
+reports status, and `/attach off`, a session change or exit closes the socket.
 
 Connect from another terminal (or over `ssh <host>`) with
 `pancode session attach`:

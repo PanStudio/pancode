@@ -388,7 +388,7 @@ the `connection <id>` row, and probes nothing for that connection. A bare
 
 ### Graphical app setup
 
-After a successful install on Linux (WSL included), macOS or Windows, `install.sh` and `install.ps1` set up the graphical background service and platform launcher automatically during an interactive desktop session (not over SSH, CI or a background update), or whenever `--gui`/`-Gui` or `PANCODE_INSTALL_GUI=1` is passed. `--no-gui`/`-NoGui` or `PANCODE_INSTALL_GUI=0` skips it. In the default mode, the installer checks `gui background status` first and verifies that `server.json` points inside this install root's `versions/` directory before treating the service as already ready.
+After a successful install on Linux (WSL included), macOS or Windows, `install.sh` and `install.ps1` attempt to set up the graphical background service and platform launcher automatically during an interactive desktop session (on Linux and WSL, the background service also requires a running systemd user session; skipped over SSH, CI or a background update), or whenever `--gui`/`-Gui` or `PANCODE_INSTALL_GUI=1` is passed. `--no-gui`/`-NoGui` or `PANCODE_INSTALL_GUI=0` skips it. In the default mode, the installer checks `gui background status` first and verifies that `server.json` points inside this install root's `versions/` directory before treating the service as already ready.
 
 The installer runs `pancode gui background install --json` and never passes `--handover`: if the background service belongs to another installation, it is left in place and the installer warns `the background service runs from another installation and was left as it is; move it to this one with: <launcher> gui background install --handover`. Any other failure is a warning, not an installer failure: `the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)`.
 
@@ -846,17 +846,22 @@ three transitions automatically ([upgrade.ts](../../src/cli/upgrade.ts),
 [install.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/launcher/install.ts)):
 
 - **PanCode window provisioning.** During `--post-install` on an online
-  installer upgrade, if the PanCode window is not yet installed, PanCode invokes
-  the new release's installer with `--panterm-only` (`-PantermOnly` on Windows)
-  to install it, and adds the window folder report prompt hook when a shell
-  startup file already contains `# added by pancode install.sh`.
+  installer upgrade on a supported target (`linux-x64` glibc 2.28+, `win-x64`,
+  WSL x64, `darwin-arm64` or `darwin-x64`; skipped on offline `--bundle`
+  installs), if the PanCode window is not yet installed, PanCode invokes the new
+  release's installer with `--panterm-only` (`-PantermOnly` on Windows) to
+  install it, and adds the window folder report prompt hook when a qualifying
+  shell startup file already contains `# added by pancode install.sh`.
 - **Desktop launcher follows upgrade and rollback.** On Linux,
   `pancode gui launcher install` refreshes a standalone
   `dev.pancode.PanCode.desktop` entry belonging to the same native installer
-  root, and both `pancode upgrade` and `pancode upgrade --rollback` update that
-  desktop launcher to point at the active or rolled-back version (removing the
-  newer entry first on rollback so an older version such as 0.9.8 recreates its
-  own entry cleanly).
+  root in the default XDG applications directory (`$XDG_DATA_HOME/applications`
+  or `~/.local/share/applications`), and both `pancode upgrade` and
+  `pancode upgrade --rollback` update that launcher to point at the active or
+  rolled-back version (removing the newer entry first on rollback so an older
+  version such as 0.9.8 recreates its own entry cleanly). A background service
+  installed outside the default directory (`--directory`) is not moved
+  automatically and keeps its version until restarted with `--directory <dir>`.
 - **Retired routing keys and `pancode routes plan --apply`.** Settings from
   0.9.8 that still hold retired routing keys (`presets`, `chat.connection`,
   `chat.model`, `chat.thinkingLevel`, `fleet.default`, `fleet.defaultHost`,
