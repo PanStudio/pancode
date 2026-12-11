@@ -234,44 +234,6 @@ function signingKeyId(envelope: Uint8Array, certificate: HubKeyCertificate, now:
 	return "unknown";
 }
 
-const MAX_REFUSAL_REFS = 4;
-const MAX_REFUSAL_REASON_CHARS = 180;
-
-function summarizeCatalogDiagnostics(diagnostics: ReadonlyArray<string>, detailPath: string): string {
-	const clip = (text: string): string =>
-		text.length <= MAX_REFUSAL_REASON_CHARS ? text : `${text.slice(0, MAX_REFUSAL_REASON_CHARS - 3)}...`;
-	const rowPattern = /^The hub index row dropped \(([^)]+)\): (.+)$/u;
-	const rowRefs: string[] = [];
-	let firstRowReason: string | undefined;
-	const other: string[] = [];
-	for (const diagnostic of diagnostics) {
-		const match = rowPattern.exec(diagnostic);
-		if (match?.[1] && match[2]) {
-			rowRefs.push(match[1]);
-			firstRowReason ??= match[2];
-		} else {
-			other.push(diagnostic);
-		}
-	}
-	const parts: string[] = [];
-	if (rowRefs.length === 1 && firstRowReason) {
-		parts.push(`1 row rejected (${rowRefs[0]}: ${clip(firstRowReason)})`);
-	} else if (rowRefs.length > 1) {
-		const sample = rowRefs.slice(0, MAX_REFUSAL_REFS).join(", ");
-		const overflow = rowRefs.length > MAX_REFUSAL_REFS ? `, and ${rowRefs.length - MAX_REFUSAL_REFS} more` : "";
-		const reason = firstRowReason ? `; e.g. ${clip(firstRowReason)}` : "";
-		parts.push(`${rowRefs.length} rows rejected (${sample}${overflow}${reason})`);
-	}
-	if (other.length === 1 && other[0]) {
-		parts.push(clip(other[0]));
-	} else if (other.length > 1 && other[0]) {
-		const label = rowRefs.length > 0 ? "other issues" : "issues";
-		parts.push(`${other.length} ${label} (first: ${clip(other[0])})`);
-	}
-	const summary = parts.length > 0 ? parts.join("; ") : "catalog validation failed";
-	return `index.yaml failed catalog validation: ${summary}; full list in ${detailPath}`;
-}
-
 function refuse(
 	stateDir: string,
 	url: string,
@@ -406,14 +368,14 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 					: {}),
 			});
 			if (!validated.ok) {
-				return refuse(
-					stateDir,
-					url.href,
-					"malformed",
-					summarizeCatalogDiagnostics(validated.diagnostics, refusalPath(stateDir)),
-					now,
-					{ diagnostics: validated.diagnostics },
-				);
+				const count = validated.diagnostics.length;
+				const first = validated.diagnostics[0] ?? "catalog validation failed";
+				const clipped = first.length <= 180 ? first : `${first.slice(0, 177)}...`;
+				const summary =
+					count <= 1
+						? `index.yaml failed catalog validation: 1 problem; ${clipped}; full list in ${refusalPath(stateDir)}`
+						: `index.yaml failed catalog validation: ${count} problems; first: ${clipped}; full list in ${refusalPath(stateDir)}`;
+				return refuse(stateDir, url.href, "malformed", summary, now, { diagnostics: validated.diagnostics });
 			}
 			revoked = validated.revoked;
 		} catch (err) {

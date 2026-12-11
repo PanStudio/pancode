@@ -1189,61 +1189,63 @@ async function executeHubCommand(
 	args: ReadonlyArray<string>,
 	discoveryOptions: { catalog?: string } = {},
 ): Promise<number> {
-	if (args[0] === "inventory") return (await import("./skills-inventory.js")).runSkillsInventory(args.slice(1));
 	if (args[0] === "import") return (await import("./hub-import.js")).runHubImport(args.slice(1));
-	let parsed: Parsed;
-	try {
-		parsed = parse(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 2;
-	}
-	if (parsed.help) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	// A bare group is a usage error (C2): its help goes to stderr with the exit.
-	if (!parsed.command) {
-		process.stderr.write(HELP);
-		return 2;
-	}
-	// An unknown subcommand is a usage error, never a package reference to resolve (CLI audit 1).
-	if (!HUB_COMMANDS.includes(parsed.command)) {
-		const message = `unknown subcommand: ${parsed.command}${didYouMean(parsed.command, HUB_COMMANDS)}`;
-		writeCliFailure({ path: ["hub"], slug: "unknown_command", message, json: parsed.json });
-		return 2;
-	}
-	try {
-		validateParsed(parsed);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 2;
-	}
-	const installTarget =
-		parsed.command === "install" && parsed.positional.length === 1 ? parsed.positional[0] : undefined;
-	const localInstall =
-		installTarget !== undefined &&
-		(existsSync(pluginLocalPath(installTarget, process.cwd())) ||
-			path.isAbsolute(installTarget) ||
-			/^(?:\.\.?[\\/]|~\/)/u.test(installTarget));
-	const explicitCatalog = parsed.from ?? discoveryOptions.catalog;
-	const localOnlySearch = parsed.command === "search" && (parsed.scope !== undefined || explicitCatalog !== undefined);
-	if (["install", "update", "search"].includes(parsed.command) && !localInstall && !localOnlySearch) {
-		// A refusal leaves the kept index in place; the command continues from it.
-		const note = await autoRefreshRemoteIndex().catch((err: unknown) =>
-			err instanceof Error ? err.message : String(err),
-		);
-		if (note) writeDiagnostic(`[pancode:hub] ${note}\n`);
-	}
-	const options: HubCommandOptions = {
-		cwd: process.cwd(),
-		...(parsed.scope ? { scope: parsed.scope } : {}),
-		...(explicitCatalog ? { catalog: explicitCatalog } : {}),
-	};
 	const emit = (value: unknown): void => {
 		process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 	};
+	let json = args[0] === "inventory" && args.includes("--json");
 	try {
+		if (args[0] === "inventory") return (await import("./skills-inventory.js")).runSkillsInventory(args.slice(1));
+		let parsed: Parsed;
+		try {
+			parsed = parse(args);
+		} catch (error) {
+			printError(error instanceof Error ? error.message : String(error));
+			return 2;
+		}
+		json = parsed.json;
+		if (parsed.help) {
+			process.stdout.write(HELP);
+			return 0;
+		}
+		// A bare group is a usage error (C2): its help goes to stderr with the exit.
+		if (!parsed.command) {
+			process.stderr.write(HELP);
+			return 2;
+		}
+		// An unknown subcommand is a usage error, never a package reference to resolve (CLI audit 1).
+		if (!HUB_COMMANDS.includes(parsed.command)) {
+			const message = `unknown subcommand: ${parsed.command}${didYouMean(parsed.command, HUB_COMMANDS)}`;
+			writeCliFailure({ path: ["hub"], slug: "unknown_command", message, json: parsed.json });
+			return 2;
+		}
+		try {
+			validateParsed(parsed);
+		} catch (error) {
+			printError(error instanceof Error ? error.message : String(error));
+			return 2;
+		}
+		const installTarget =
+			parsed.command === "install" && parsed.positional.length === 1 ? parsed.positional[0] : undefined;
+		const localInstall =
+			installTarget !== undefined &&
+			(existsSync(pluginLocalPath(installTarget, process.cwd())) ||
+				path.isAbsolute(installTarget) ||
+				/^(?:\.\.?[\\/]|~\/)/u.test(installTarget));
+		const explicitCatalog = parsed.from ?? discoveryOptions.catalog;
+		const localOnlySearch = parsed.command === "search" && (parsed.scope !== undefined || explicitCatalog !== undefined);
+		if (["install", "update", "search"].includes(parsed.command) && !localInstall && !localOnlySearch) {
+			// A refusal leaves the kept index in place; the command continues from it.
+			const note = await autoRefreshRemoteIndex().catch((err: unknown) =>
+				err instanceof Error ? err.message : String(err),
+			);
+			if (note) writeDiagnostic(`[pancode:hub] ${note}\n`);
+		}
+		const options: HubCommandOptions = {
+			cwd: process.cwd(),
+			...(parsed.scope ? { scope: parsed.scope } : {}),
+			...(explicitCatalog ? { catalog: explicitCatalog } : {}),
+		};
 		if (parsed.command === "components") return runHubComponents(parsed, options, emit);
 		if (parsed.command === "list") {
 			if (parsed.positional.length) throw new Error("hub list takes no arguments");
@@ -1396,7 +1398,7 @@ async function executeHubCommand(
 		throw new Error(`unknown hub command: ${parsed.command}`);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		if (parsed.json) emit({ ok: false, error: message });
+		if (json) emit({ ok: false, error: message });
 		else printError(message);
 		return 1;
 	}
