@@ -34,6 +34,10 @@ In PanTerm, a launcher window boots straight into Panos at home beside the expan
 
 On your first run, PanCode opens a guided tour (six steps in PanTerm, four outside; replay any time with `/tour`). Starting bare `pancode` inside a project opens Panos there directly, while starting it in `~` shows the pre-boot Home list. Prefer a browser? The [desktop walkthrough](/tutorials/desktop-and-terminal.html) covers the local desktop alpha.
 
+::: capture panterm-home panterm-tour
+PanTerm opens straight into Panos at home beside the HOME rail, and walks through the workspace on first run.
+:::
+
 ## 4. Ask a focused question
 
 Try this request:

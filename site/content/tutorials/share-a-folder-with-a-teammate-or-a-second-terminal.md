@@ -13,6 +13,9 @@ To watch, approve or steer the first session instead, open an attach line there 
 
 Attach protocol v2 adds `:ask` for side questions, `:brief` for status summaries without a model call, `:interrupt`, and forwarded approval cards. To reach the same `/attach pair` line by voice from your phone over Tailscale, install `skill:panvoice` from PanHub.
 
+::: capture panterm-attach
+:::
+
 Two separate sessions see each other's work only as changed files on disk. Give each one a different part of the tree, and read `git diff` before you commit what either produced.
 
 ## Keep your state yours
