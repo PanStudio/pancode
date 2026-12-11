@@ -227,7 +227,9 @@ function resolvePancodeCommit(build) {
 		try {
 			const info = JSON.parse(probe.stdout);
 			if (typeof info.commit === "string" && info.commit.length > 0) return `${info.commit}${info.dirty ? "-dirty" : ""}`;
-		} catch {}
+		} catch {
+			// Non-JSON output from `pancode version --json` falls back to git for checkout builds.
+		}
 	}
 	if (build.kind === "checkout") {
 		const head = spawnSync("git", ["-C", build.root, "rev-parse", "--short", "HEAD"], { encoding: "utf8" });
