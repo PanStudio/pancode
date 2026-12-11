@@ -25,7 +25,7 @@ import {
 	runningBuildId,
 	startDailyUpdates,
 } from "./pancode/http-shims.js";
-import { autoOpenBrowser, focusAppWindow, isSshSession, openApp } from "./process-policy.js";
+import { autoOpenBrowser, focusAppWindow, isSshSession, openApp, startPrivateGui } from "./process-policy.js";
 import { type RelaunchSteps, relaunchWindow } from "./relaunch-model.js";
 import { ArenaService } from "./services/arena.js";
 import { CliRunner } from "./services/cli-runner.js";
@@ -34,7 +34,7 @@ import { ConnectionsService } from "./services/connections-cli.js";
 import { EventHub } from "./services/event-hub.js";
 import { EvidenceService } from "./services/evidence.js";
 import { FleetService } from "./services/fleet.js";
-import { HostAttachments } from "./services/host-attach.js";
+import { HostAttachments, readyPort } from "./services/host-attach.js";
 import { HostsService } from "./services/hosts.js";
 import { HubService } from "./services/hub.js";
 import { IdleExit } from "./services/idle-exit.js";
@@ -61,17 +61,86 @@ export { openBrowser } from "./process-policy.js";
 
 declare const __PANCODE_GUI_BUNDLED__: boolean;
 const bundled = typeof __PANCODE_GUI_BUNDLED__ !== "undefined" && __PANCODE_GUI_BUNDLED__;
+const bundledLaunch = () => ({
+	node: process.env.PANCODE_DESKTOP_NODE || process.execPath,
+	entry: fileURLToPath(import.meta.url),
+	icon: join(resolvePackageRoot(), "dist/gui/client/icon-192.png"),
+});
 export async function inspectGuiBackground(fix: boolean) {
 	const { defaultBackgroundDir, inspectBackground } = await import("./launcher/background.js");
-	return inspectBackground(
-		await defaultBackgroundDir(),
-		{
-			node: process.execPath,
-			entry: fileURLToPath(import.meta.url),
-			icon: join(resolvePackageRoot(), "dist/gui/client/icon-192.png"),
-		},
-		fix,
+	return inspectBackground(await defaultBackgroundDir(), bundledLaunch(), fix);
+}
+
+let ownedPrivate: { child: ReturnType<typeof startPrivateGui>; port: number; token: string } | null = null;
+export function closeOwnedGuiServer() {
+	ownedPrivate?.child.stdin.end();
+}
+/**
+ * Reuse this home's background service, verified foreground GUI, or this process's parent-EOF private server for
+ * `pagePath`, starting a new parent-EOF private server only when none is live. Mints a fresh single-use launch
+ * ticket only when `mintTicket` is true.
+ */
+export async function resolveGuiSessionLink(
+	pagePath: string,
+	mintTicket = true,
+): Promise<{ url: string | null; plainUrl: string }> {
+	const { path } = serverOptions(["--path", pagePath]);
+	const background = await import("./launcher/background.js");
+	const directory = await background.defaultBackgroundDir();
+	const reused = await background.preferBackground(
+		directory,
+		resolvePackageRoot(),
+		undefined,
+		undefined,
+		process.platform,
+		getVersionInfo().pancode,
+		bundledLaunch(),
 	);
+	if (reused.kind === "open") {
+		const plainUrl = new URL(path, reused.url).href;
+		if (!mintTicket) return { url: null, plainUrl };
+		const url = await background.ticketUrl(directory, plainUrl);
+		if (!url.includes("#ticket=")) throw new Error("The running GUI issued no launch ticket.");
+		return { url, plainUrl };
+	}
+	const { discoverApp, appLinks } = await import("./launcher/foreground.js");
+	const running = await discoverApp("ssh").catch(() => null);
+	if (running) {
+		const plainUrl = `http://127.0.0.1:${running.port}${path}`;
+		return { url: mintTicket ? await appLinks(running, path).local() : null, plainUrl };
+	}
+	const { launchTicket, remoteServerMeta } = await import("./local-server.js");
+	if (ownedPrivate) {
+		const plainUrl = `http://127.0.0.1:${ownedPrivate.port}${path}`;
+		if (!mintTicket) {
+			if (await remoteServerMeta(ownedPrivate.port, ownedPrivate.port, ownedPrivate.token)) return { url: null, plainUrl };
+		} else {
+			const ticket = await launchTicket(ownedPrivate.port, ownedPrivate.token);
+			if (ticket) return { url: `${plainUrl}#ticket=${ticket}`, plainUrl };
+		}
+		ownedPrivate = null;
+	}
+	const token = randomBytes(32).toString("base64url");
+	const child = startPrivateGui(fileURLToPath(import.meta.url), path, token, {
+		...process.env,
+		PANCODE_PACKAGE_ROOT: resolvePackageRoot(),
+	});
+	const { port } = await readyPort(child, 20_000, "Local web server", "Web server").catch((error: unknown) => {
+		child.stdin.end();
+		child.kill("SIGTERM");
+		throw error;
+	});
+	child.stdout.resume();
+	for (const handle of [child.stdin, child.stdout, child.stderr, child]) (handle as { unref?: () => void }).unref?.();
+	ownedPrivate = { child, port, token };
+	child.once("exit", () => {
+		if (ownedPrivate?.child === child) ownedPrivate = null;
+	});
+	const plainUrl = `http://127.0.0.1:${port}${path}`;
+	if (!mintTicket) return { url: null, plainUrl };
+	const ticket = await launchTicket(port, token);
+	if (!ticket) throw new Error("The local web server issued no launch ticket.");
+	return { url: `${plainUrl}#ticket=${ticket}`, plainUrl };
 }
 export async function main(args = process.argv.slice(2)) {
 	const appClient = fileURLToPath(new URL(bundled ? "./client/" : "../dist/client/", import.meta.url));
