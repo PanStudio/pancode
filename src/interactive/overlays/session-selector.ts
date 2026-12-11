@@ -52,8 +52,8 @@ interface SessionItem extends SelectItem {
 	facts: Fact[];
 	/** The goal a goal row or its member row belongs to; the selection shows that goal's members. */
 	goal?: string;
-	/** The session Enter resumes when it is not the row's own value: a goal row's preferred member. */
-	resumes?: string;
+	/** Lazily resolves the session Enter resumes for a goal row, keeping `realpathSync` off filter keystrokes. */
+	resolveResume?: () => string;
 }
 
 /** Rows one session takes in the list: the strip under each session shows from standard up. */
@@ -190,9 +190,16 @@ function folderLabel(meta: SessionMeta, currentCwd?: string): string {
 	return sanitizeCallTargetText(meta.cwd ? (crosses ? meta.cwd : basename(meta.cwd)) : "") || "no folder";
 }
 
+type LiveOwnerLookup = (meta: SessionMeta) => ReturnType<typeof liveSessionOwner>;
+
 /** The turn count, folder and route; `status` leads with the marker alone or with its meaning in words. */
-function metaStrip(meta: SessionMeta, status: "glyph" | "words", currentCwd?: string): string {
-	const open = liveSessionOwner(meta) ? SESSION_STATUS.open : SESSION_STATUS.closed;
+function metaStrip(
+	meta: SessionMeta,
+	status: "glyph" | "words",
+	currentCwd?: string,
+	liveOwner: LiveOwnerLookup = liveSessionOwner,
+): string {
+	const open = liveOwner(meta) ? SESSION_STATUS.open : SESSION_STATUS.closed;
 	const count = typeof meta.messageCount === "number" ? meta.messageCount : 0;
 	const countLabel = count === 1 ? "1 turn" : `${count} turns`;
 	const lead = status === "glyph" ? [`${open.glyph} ${countLabel}`] : [`${open.glyph} ${open.word}`, countLabel];
@@ -201,8 +208,8 @@ function metaStrip(meta: SessionMeta, status: "glyph" | "words", currentCwd?: st
 }
 
 /** What the detailed tier adds for the selection: the id `--resume` takes, the whole folder, and the open state. */
-function sessionFacts(meta: SessionMeta): Fact[] {
-	const owner = liveSessionOwner(meta);
+function sessionFacts(meta: SessionMeta, liveOwner: LiveOwnerLookup = liveSessionOwner): Fact[] {
+	const owner = liveOwner(meta);
 	return [
 		{ label: "id", value: sanitizeCallTargetText(meta.id) || "unknown", fit: "clip" },
 		{ label: "folder", value: sanitizeCallTargetText(meta.cwd ?? "") || "no folder", fit: "clip" },
@@ -241,23 +248,34 @@ function unreadableSessionItem(session: UnreadableSession, now: number): Session
  * The saved name, first message or fallback identity stays visible as metadata yields.
  * Keep the canonical ID as the selection value, independent of display text.
  */
-function sessionItem(meta: SessionMeta, now: number, currentCwd?: string): SessionItem {
+function sessionItem(
+	meta: SessionMeta,
+	now: number,
+	currentCwd?: string,
+	liveOwner: LiveOwnerLookup = liveSessionOwner,
+): SessionItem {
 	const labels = meta.labels?.map(sanitizeCallTargetText).filter(Boolean).join(", ");
 	const labelText = labels ? `labels: ${labels}` : "";
 	const join = (strip: string): string => [strip, labelText].filter(Boolean).join(` ${GLYPH.sep} `);
 	return {
 		value: meta.id,
 		label: previewLine(meta),
-		description: join(metaStrip(meta, "glyph", currentCwd)),
-		status: join(metaStrip(meta, "words", currentCwd)),
-		facts: sessionFacts(meta),
+		description: join(metaStrip(meta, "glyph", currentCwd, liveOwner)),
+		status: join(metaStrip(meta, "words", currentCwd, liveOwner)),
+		facts: sessionFacts(meta, liveOwner),
 		when: relative(activityAt(meta), now, { fallback: GLYPH.none }),
 	};
 }
 
-function buildSessionItems(entries: ReadonlyArray<PickerSessionEntry>, now: number): SessionItem[] {
+function buildSessionItems(
+	entries: ReadonlyArray<PickerSessionEntry>,
+	now: number,
+	liveOwner: LiveOwnerLookup = liveSessionOwner,
+): SessionItem[] {
 	return entries.map((entry) =>
-		entry.kind === "unreadable" ? unreadableSessionItem(entry.session, now) : sessionItem(entry.meta, now),
+		entry.kind === "unreadable"
+			? unreadableSessionItem(entry.session, now)
+			: sessionItem(entry.meta, now, undefined, liveOwner),
 	);
 }
 
@@ -301,14 +319,25 @@ function pickerGoals(rows: readonly ThreadRow[]): PickerGoal[] {
 		);
 }
 
+interface SearchToken {
+	readonly raw: string;
+	readonly lower: string;
+}
+
 /** Every token is in the title, literally or as a fuzzy subsequence; an empty query matches. */
-function titleMatches(title: string, tokens: readonly string[]): boolean {
+function titleMatches(title: string, tokens: readonly SearchToken[]): boolean {
+	if (tokens.length === 0) return true;
 	const lower = title.toLowerCase();
-	return tokens.every((token) => lower.includes(token.toLowerCase()) || fuzzyMatch(token, title).matches);
+	return tokens.every((token) => lower.includes(token.lower) || fuzzyMatch(token.raw, title).matches);
 }
 
 /** A goal's own row: its title, then its state, reason, member count and, across folders, folder count. */
-function goalItem(goal: PickerGoal, now: number, currentCwd?: string): SessionItem {
+function goalItem(
+	goal: PickerGoal,
+	now: number,
+	currentCwd?: string,
+	liveOwner: LiveOwnerLookup = liveSessionOwner,
+): SessionItem {
 	const { row, members } = goal;
 	const single = members.length === 1 ? members[0] : undefined;
 	const folders = new Set(members.map((meta) => meta.cwd ?? ""));
@@ -327,7 +356,7 @@ function goalItem(goal: PickerGoal, now: number, currentCwd?: string): SessionIt
 		description: strip,
 		status: strip,
 		facts: single
-			? sessionFacts(single)
+			? sessionFacts(single, liveOwner)
 			: [
 					{ label: "goal", value: id, fit: "clip" },
 					{ label: "folders", value: [...folders].map(sanitizeCallTargetText).join(", ") || "no folder", fit: "clip" },
@@ -338,8 +367,14 @@ function goalItem(goal: PickerGoal, now: number, currentCwd?: string): SessionIt
 }
 
 /** Members sit indented under their goal and select by their own session id. */
-function memberItem(meta: SessionMeta, goal: string, now: number, currentCwd?: string): SessionItem {
-	const item = sessionItem(meta, now, currentCwd);
+function memberItem(
+	meta: SessionMeta,
+	goal: string,
+	now: number,
+	currentCwd?: string,
+	liveOwner: LiveOwnerLookup = liveSessionOwner,
+): SessionItem {
+	const item = sessionItem(meta, now, currentCwd, liveOwner);
 	return { ...item, label: `  ${item.label}`, description: `  ${item.description ?? ""}`, goal };
 }
 
@@ -353,26 +388,34 @@ function buildGoalItems(
 	expanded: string | undefined,
 	now: number,
 	currentCwd?: string,
+	headOf?: (goal: PickerGoal, now: number) => SessionItem,
+	liveOwner: LiveOwnerLookup = liveSessionOwner,
 ): SessionItem[] {
-	const tokens = query.trim().split(/\s+/u).filter(Boolean);
-	return goals.flatMap((goal) => {
+	const tokens: SearchToken[] = query
+		.trim()
+		.split(/\s+/u)
+		.filter(Boolean)
+		.map((raw) => ({ raw, lower: raw.toLowerCase() }));
+	const out: SessionItem[] = [];
+	for (const goal of goals) {
 		const titleHit = titleMatches(goal.row.title, tokens);
-		const matched = new Set(
-			titleHit
-				? goal.members.map((meta) => meta.id)
-				: filterPickerEntries(
-						goal.members.map((meta) => ({ kind: "session" as const, meta })),
-						query,
-					).map(pickerEntryId),
-		);
-		if (matched.size === 0) return [];
-		const kept = goal.members.filter((meta) => matched.has(meta.id));
-		// The member the rail's open-goal would pick among the members this query kept.
-		const resumes = (goalMemberToOpen(goal.row, kept) ?? (kept[0] as SessionMeta)).id;
-		const head = { ...goalItem(goal, now, currentCwd), goal: goal.row.id, resumes };
-		if (goal.members.length === 1 || (titleHit && expanded !== goal.row.id)) return [head];
-		return [head, ...kept.map((meta) => memberItem(meta, goal.row.id, now, currentCwd))];
-	});
+		const kept = titleHit
+			? goal.members
+			: filterPickerEntries(
+					goal.members.map((meta) => ({ kind: "session" as const, meta })),
+					query,
+				).map((entry) => (entry as Extract<PickerSessionEntry, { kind: "session" }>).meta);
+		if (kept.length === 0) continue;
+		const baseHead = headOf ? headOf(goal, now) : goalItem(goal, now, currentCwd, liveOwner);
+		// Resolve the preferred member only on Enter so filter typing never touches `realpathSync`.
+		const resolveResume = (): string => (goalMemberToOpen(goal.row, kept) ?? (kept[0] as SessionMeta)).id;
+		const head: SessionItem = { ...baseHead, goal: goal.row.id, resolveResume };
+		out.push(head);
+		if (goal.members.length > 1 && (!titleHit || expanded === goal.row.id)) {
+			for (const meta of kept) out.push(memberItem(meta, goal.row.id, now, currentCwd, liveOwner));
+		}
+	}
+	return out;
 }
 
 export interface OpenSessionOverlayDeps {
@@ -444,6 +487,26 @@ function createSessionOverlayBox(
 	const noMatchView = new Text("");
 	const { goals, currentCwd } = options;
 	const allEntries = goals ? entries.filter((entry) => entry.kind === "unreadable") : [...entries];
+	const ownerCache = new Map<string, ReturnType<typeof liveSessionOwner>>();
+	const liveOwner: LiveOwnerLookup = (meta) => {
+		if (!ownerCache.has(meta.id)) ownerCache.set(meta.id, liveSessionOwner(meta));
+		return ownerCache.get(meta.id) ?? null;
+	};
+	let goalHeadMinute = -1;
+	const goalHeadCache = new Map<PickerGoal, SessionItem>();
+	const headOf = (goal: PickerGoal, now: number): SessionItem => {
+		const minute = Math.floor(now / 60_000);
+		if (minute !== goalHeadMinute) {
+			goalHeadMinute = minute;
+			goalHeadCache.clear();
+		}
+		let head = goalHeadCache.get(goal);
+		if (head === undefined) {
+			head = goalItem(goal, now, currentCwd, liveOwner);
+			goalHeadCache.set(goal, head);
+		}
+		return head;
+	};
 	let expanded: string | undefined;
 	let items: SessionItem[] = [];
 	let lastQuery = "";
@@ -511,8 +574,8 @@ function createSessionOverlayBox(
 		const now = Date.now();
 		const shown = filterPickerEntries(allEntries, lastQuery);
 		items = [
-			...(goals ? buildGoalItems(goals, lastQuery, expanded, now, currentCwd) : []),
-			...buildSessionItems(shown, now),
+			...(goals ? buildGoalItems(goals, lastQuery, expanded, now, currentCwd, headOf, liveOwner) : []),
+			...buildSessionItems(shown, now, liveOwner),
 		];
 		const visible = Math.min(visibleBudget, Math.max(1, items.length || 1));
 		const list = new SessionSelectList(
@@ -584,7 +647,8 @@ function createSessionOverlayBox(
 
 	/** A goal row resumes its preferred member; any other row resumes its exact session. */
 	function choose(value: string): void {
-		onSelect(items.find((item) => item.value === value)?.resumes ?? value);
+		const item = items.find((entry) => entry.value === value);
+		onSelect(item?.resolveResume ? item.resolveResume() : value);
 		closeOverlay();
 	}
 
