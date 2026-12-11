@@ -57,13 +57,26 @@ function entryKey(entry: HomeEntry): string {
 	}
 }
 
-function entrySubtitle(entry: HomeEntry, hasTabControl: boolean, cwd: string, home: string, now: number): string {
+function entrySubtitle(
+	entry: HomeEntry,
+	hasTabControl: boolean,
+	cwd: string,
+	home: string,
+	now: number,
+	maxWidth: number,
+): string {
 	if (entry.kind === "project") {
 		const display = sanitizeCallTargetText(entry.display);
 		if (!hasTabControl) return `no tab ${GLYPH.sep} ${display}`;
 		const age = entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null;
-		if (age !== null && age !== GLYPH.none) return `${display} ${GLYPH.sep} ${age}`;
-		if (entry.hint) return `${display} ${GLYPH.sep} ${sanitizeCallTargetText(entry.hint)}`;
+		if (age !== null && age !== GLYPH.none) {
+			const full = `${display} ${GLYPH.sep} ${age}`;
+			if (visibleWidth(full) <= maxWidth) return full;
+		}
+		if (entry.hint) {
+			const full = `${display} ${GLYPH.sep} ${sanitizeCallTargetText(entry.hint)}`;
+			if (visibleWidth(full) <= maxWidth) return full;
+		}
 		return display;
 	}
 	if (entry.kind === "resume") {
@@ -72,7 +85,11 @@ function entrySubtitle(entry: HomeEntry, hasTabControl: boolean, cwd: string, ho
 			return sameCanonicalDir(entry.dir, cwd) ? `opens here ${GLYPH.sep} ${project}` : `no tab ${GLYPH.sep} ${project}`;
 		}
 		const age = entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null;
-		return age !== null && age !== GLYPH.none ? `${project} ${GLYPH.sep} ${age}` : project;
+		if (age !== null && age !== GLYPH.none) {
+			const full = `${project} ${GLYPH.sep} ${age}`;
+			if (visibleWidth(full) <= maxWidth) return full;
+		}
+		return project;
 	}
 	if (entry.kind === "open-folder") {
 		return hasTabControl ? "pick a folder" : "no tab ctl";
@@ -342,7 +359,7 @@ export function createHomeRail(deps: {
 				const digit = flat < 9 ? `${flat + 1} ` : "  ";
 				const label = clipPlain(sanitizeCallTargetText(entry.label), textWidth);
 				const title = `${theme.fg("annotation", digit)}${theme.style(banded ? "selectedOption" : "body", label, { bold: true })}`;
-				const sub = `  ${theme.fg("annotation", clipPlain(entrySubtitle(entry, tabs, cwd, home, now), textWidth))}`;
+				const sub = `  ${theme.fg("annotation", clipPlain(entrySubtitle(entry, tabs, cwd, home, now, textWidth), textWidth))}`;
 				const y1 = virtualLines.length;
 				virtualLines.push(banded ? railBand(title, width) : padAnsi(title, width));
 				virtualHits.push({ kind: "entry", y: y1, key, entry });

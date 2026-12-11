@@ -1098,6 +1098,16 @@ function resolveViewSwitchKey(
 	return null;
 }
 
+/** Read the current workspace folder safely even while `getNav()` closes over a later-initialized controller. */
+function readNavCwd(getNav: () => SidebarNavController, fallback: string | undefined): string {
+	try {
+		return getNav().getCwd?.() ?? fallback ?? process.cwd();
+	} catch {
+		// `getNav()` may close over a controller constructed immediately after `createSidebarRail`.
+		return fallback ?? process.cwd();
+	}
+}
+
 /** Extract `toggle` guard & blocked notice so `createSidebarRail` stays focused on state wiring. */
 function runRailToggle(deps: {
 	readonly disposed: boolean;
@@ -1400,7 +1410,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		onSettled: repaint,
 	});
 
-	const navCwd = (): string => options.getNav().getCwd?.() ?? refresher.snapshot()?.currentCwd ?? process.cwd();
+	const navCwd = (): string => readNavCwd(options.getNav, refresher.snapshot()?.currentCwd);
 	const subViews = createRailSubViews({
 		homeFactory: options.home ?? options.folders?.home,
 		folderFactory: options.folders,
