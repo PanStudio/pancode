@@ -74,7 +74,8 @@ and recommends without trying to write protected active roots.
    directory alone is not success. Use `/skill <runtime-name>` for activation;
    `/hub skills` opens skills in the browser. Do not invent an audit status. A copy
    its catalog has moved past reads `update <version> available` in
-   `hub list`; `hub update --all` brings those forward.
+   `hub list`; `hub update --all` brings eligible skill and plugin copies forward
+   (extensions review and update singly with `pancode hub update extension:<name>`).
 
 ## Host boundaries
 

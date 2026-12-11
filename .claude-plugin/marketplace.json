@@ -117,7 +117,7 @@
 			"name": "find-skills",
 			"source": "./hub/packs/skills/meta/find-skills",
 			"description": "Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring.",
-			"version": "0.4.2",
+			"version": "0.4.3",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
