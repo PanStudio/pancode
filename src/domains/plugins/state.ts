@@ -437,7 +437,7 @@ function scopeEntries(scope: PluginScope, cwd: string, onlyId?: string): Install
 						}
 					: {
 							type: "error",
-							message: "plugin is not recorded in install state; install it through plugins install",
+							message: "plugin is not recorded in install state; install it through pancode hub install",
 							path: rootPath,
 						},
 			);
