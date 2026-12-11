@@ -472,6 +472,8 @@ async function deepFindings(
 
 const SETUP_COMMAND = "run `pancode configure` to choose one";
 const UNCONFIGURED = `cannot run yet: no model connection is configured; ${SETUP_COMMAND}`;
+const UNROUTED_MAIN =
+	"cannot run yet: no main route is configured; run `pancode routes plan --apply` or `pancode configure`";
 
 /**
  * Whether chat can run: a connection, a model, and a credential where one is
@@ -502,7 +504,7 @@ export function chatReadinessFinding(
 	}
 	const settings = layered.settings;
 	const verdict = classifyDefaultConnection(settings, inspectComponent);
-	if (verdict.kind === "no-connection") return warn(UNCONFIGURED);
+	if (verdict.kind === "no-connection") return warn(settings.connections.length > 0 ? UNROUTED_MAIN : UNCONFIGURED);
 	if (verdict.kind === "ineligible-runtime") {
 		return broken(`cannot run: ${describeVerdict(verdict)} Run \`pancode configure\` to choose a chat connection.`);
 	}
@@ -602,7 +604,9 @@ function attentionReport(findings: ReadonlyArray<DoctorFinding>, fix = false): s
 	].join(", ");
 	const setup = findings.some((row) => row.name === "chat" && row.detail === UNCONFIGURED)
 		? "chat is not set up: run `pancode configure`\n"
-		: "";
+		: findings.some((row) => row.name === "chat" && row.detail === UNROUTED_MAIN)
+			? "main route is not set: run `pancode routes plan --apply` or `pancode configure`\n"
+			: "";
 	const fixSummary = fix ? `${fixOutcomeLine(findings, needs)}\n` : "";
 	return `${formatDoctorReport([...shown])}\n${fixSummary}${setup}${summary}; \`pancode doctor --verbose\` prints every row\n`;
 }
