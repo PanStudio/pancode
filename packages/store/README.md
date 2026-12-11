@@ -61,11 +61,13 @@ The package does not resolve XDG directories or walk to a project root; the host
 ## `pancode store`
 
 `pancode store` runs the store's commands from a shell, against the roots, cache and project PanCode resolves from
-its settings: `tags`, `list`, `stat`, `history`, `verify`, `put`, `get`, `remove`, `remove-tag`, `adopt`, `where`, `usage` and
-`locks`. Every checkout and task worktree of one repository derives the same project key; a project's
-`store.projectId` keys the store by that id instead, so checkouts at different paths on different hosts reach one
-store. The records these commands write name the actor `standalone`. `locks` lists the project's store locks and
-their state (`live`, `dead`, `remote`, `unreadable`); `locks break <id>` removes one that is not live.
+its settings: `tags`, `list`, `stat`, `history`, `verify`, `put`, `get`, `remove`, `remove-tag`, `adopt`, `reclaim`,
+`where`, `usage`, `locks`, `login` and `logout`. Every checkout and task worktree of one repository derives the same
+project key; a project's `store.projectId` keys the store by that id instead, so checkouts at different paths on
+different hosts reach one store. The records these commands write name the actor `standalone`. `locks` lists the
+project's store locks and their state (`live`, `dead`, `remote`, `unreadable`); `locks break <id>` removes one that is
+not live, `reclaim` cleans reclaimable store storage, and `login` and `logout` manage the S3 backend's stored secret
+key.
 
 ## Limits
 

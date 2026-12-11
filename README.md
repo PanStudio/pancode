@@ -130,10 +130,13 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 - **Routing across any provider.** `pancode configure` connects local servers,
   lab model routers, cloud API keys and subscriptions such as ChatGPT, Claude and
   GitHub Copilot, and a small local model gets the same tools and checks as a
-  frontier API. A named preset maps every role to a route, from chat and workers to memory,
-  compaction and the safety judge, and switches them at once, in a session
-  with `/preset <name>` or for one launch with `pancode --preset <name>` or
-  `pancode run --preset <name>`. [Connect a model](docs/guide/configuration-and-connections.md) · [Presets](docs/guide/configuration-and-connections.md#presets)
+  frontier API. Scoped `routes` tables map every role to an ordered target chain,
+  from `main` and agents to `memory`, `compaction`, `judge`, `triage`, `title`,
+  `vision` and `comms`, with `/routes` and `pancode routes` to inspect or edit
+  them and `pancode routes plan --apply` to fill defaults from configured
+  connections. Named route sets (`routeSets`) switch roles together with
+  `pancode routes use <set>`, or for one launch with `pancode --routes <set>`,
+  `pancode run --routes <set>`, or `--route <role=target>`. [Connect a model](docs/guide/configuration-and-connections.md) · [Routes](docs/guide/configuration-and-connections.md#routes)
 - **Safety.** Commands run in an OS sandbox (bubblewrap on Linux,
   `sandbox-exec` on macOS) that only your approval lets them leave, and a
   floor that no autonomy level removes refuses
@@ -184,16 +187,19 @@ export PATH="$HOME/.local/bin:$PATH"
 "$HOME/.local/bin/pancode" --version
 pancode configure --list
 pancode configure --id local --runtime ollama \
-  --url http://127.0.0.1:11434 --model <model> --set-orchestrator
+  --url http://127.0.0.1:11434 --model <model>
+pancode routes set main local/<model>
 pancode doctor
 pancode run --read-only "Summarize this repository and how to run its tests."
 ```
 
 `pancode configure --list` names every runtime and what it needs, and
-`--api-key-env <VAR>` names a key variable so no key is written down. For
-GitHub Copilot, the user signs in with `copilot login` or `gh auth login`,
-then `pancode programs install copilot-sdk` and
-`pancode configure --id copilot --runtime copilot-sdk --model <model> --set-orchestrator`.
+`--api-key-env <VAR>` names a key variable so no key is written down. Run
+`pancode routes plan --apply` to fill every remaining role from configured
+connections. For GitHub Copilot, the user signs in with `copilot login` or
+`gh auth login`, then `pancode programs install copilot-sdk`,
+`pancode configure --id copilot --runtime copilot-sdk --model <model>`, and
+`pancode routes set main copilot/<model>`.
 Subscription sign-ins, the interactive terminal, project trust and sending a
 report are the user's to do. [Exit codes and output](docs/guide/exit-codes-and-output.md)
 documents every `pancode run` flag, exit code and JSON field.

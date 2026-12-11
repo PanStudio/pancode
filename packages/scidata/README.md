@@ -5,7 +5,7 @@ It is part of PanCode, systems software for coding agents.
 This workspace package, `@pancode/scidata`, is private: PanCode bundles it at build time and never publishes it on
 its own, so the import below works inside this checkout.
 
-It reads HDF5 and NetCDF-4, classic NetCDF, Parquet, Zarr, ADIOS2 BP4/BP5 metadata, CSV/TSV, JSON and JSON Lines.
+It reads HDF5 and NetCDF-4, classic NetCDF, Parquet, Zarr, ADIOS2 BP4/BP5 metadata, CSV/TSV, `.xlsx`, JSON and JSON Lines.
 Every read streams under a bound, reports whether its view is exact or sampled, and refuses with a typed reason
 instead of guessing.
 

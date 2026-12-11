@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.9.9-rc.1 - 2026-12-08
+## 0.9.9-rc.1 - 2026-12-10
 
 ### Upgrading from 0.9.8
 
 - The pane host is gone, so these settings keys are removed: `interface.panes.layout`, `interface.panes.inEditorTerminal`, `interface.panes.workers.ratio`, `interface.panes.board.ratio`, `interface.panes.files.enabled`, `interface.panes.files.mode`, `interface.panes.files.profile`, `interface.panes.files.followCwd` and `interface.panes.files.ratio`. `turnControl.hooks` is removed too, and finished detached batches are always collected before an answer.
-- Background roles route only through the active preset's slots, so these keys are removed: `context.memory.connection`, `context.memory.model`, `context.memory.thinkingLevel`, `context.compaction.model`, `safety.judge.connection`, `safety.judge.model`, `chat.steering.triage.connection`, `chat.steering.triage.model`, `chat.steering.triage.thinkingLevel` and `safety.review.connection`. Put those routes in the active preset's `memory`, `compaction`, `judge` and `triage` slots as `connection[/model][:thinking]`. A role whose slot is unset runs on the chat route, so a route kept only in a removed key moves to the chat route after the upgrade.
+- Scoped `routes` tables and named `routeSets` replace `presets` and all per-role routing keys, so these keys are removed: `presets`, `chat.connection`, `chat.model`, `chat.thinkingLevel`, `fleet.default`, `fleet.defaultHost`, `fleet.adaptiveRouting`, `systemOne.use`, `context.semantic.connection`, `context.semantic.model`, `context.memory.connection`, `context.memory.model`, `context.memory.thinkingLevel`, `context.compaction.model`, `safety.judge.connection`, `safety.judge.model`, `chat.steering.triage.connection`, `chat.steering.triage.model`, `chat.steering.triage.thinkingLevel` and `safety.review.connection`. After `pancode doctor --fix` removes them, run `pancode routes plan --apply` to route your configured connections into `routes`.
 - On a home whose recorded version is an earlier release, PanCode removes unknown keys from your `settings.yaml` once, without asking, when the result is valid, and keeps the previous file as `settings.yaml.<previous version>.bak`. `pancode upgrade`, and `install.sh` or `install.ps1` run over an existing install, do this in their post-install step and print the removed keys. After a background update or an install with `--no-post-install`, the first launch does it: the terminal names the removed keys in its upgrade notice, and the first `pancode run` or `pancode acp` names them on stderr.
 - Until then, `pancode doctor` reports those keys as a warning that names the coming removal and backup, not as a failure.
 - A home with no earlier version on record, such as a new home given a copied `settings.yaml`, gets no automatic removal. There a removed key is reported as unknown: the terminal, `pancode run` and `pancode acp` exit 1 naming each key and `pancode doctor --fix --yes`, and the installers refuse to switch, keep the previous version active, and print the new version's `doctor --fix --yes` command to run before you run the installer again.
@@ -29,14 +29,18 @@
 - `Alt+W` (`Ctrl+G` then `w`) now opens the Workers panel like `Alt+2`, and `Alt+K` (`Ctrl+G` then `k`) shows or hides the context board; the docks they toggled are gone. `Alt+4` opens Board.
 - The desktop app's `/files` alias is removed. `Alt+E` in its composer still starts an `@` file mention.
 - The maintainer-only `pancode dev` commands are removed: `dev components`, `dev evolve` and `dev flywheel`.
+- `/preset`, `pancode --preset` and `pancode run --preset` are replaced by `/routes`, `pancode routes`, `pancode --routes <set>`, `pancode run --routes <set>` and `--route <role=target>`. `pancode configure --set-orchestrator` is removed; assign routes with `pancode routes set` or `pancode routes plan --apply`.
+- `fleet.adaptiveRouting` is removed in favor of `order: measured` in `routes`.
 - A project rule's `excludes:` frontmatter field is no longer read. It never excluded anything from context.
 - PanCode no longer writes 14 process journal kinds that nothing read, including `process.booted`, `domain.loaded` and the `hub.*` lifecycle records. Hub receipts in `hub-receipts.json` remain, and an ordinary launch writes no process journal.
 
 ### PanCode's own window
 
-- PanCode ships its own terminal window on Linux x64, WSL, macOS and native Windows x64. The Start Menu, the app menu and `~/Applications/PanCode.app` open PanCode in it, on the home screen.
+- PanCode ships its own terminal window (PanTerm `0.5.32-7`) on Linux x64, WSL, macOS and native Windows x64. The Start Menu, the app menu and `~/Applications/PanCode.app` open PanCode in it, on the home screen.
 - In a PanCode window, an unset `interface.mode` runs `fullscreen`, and an unset `interface.frameRate` follows the refresh rate of the monitor the window is on, also after the window moves to another monitor. Settings marks these values `PanCode window · not set in any file`.
-- Several sessions are tabs of one PanCode window. The tab strip appears once a second tab opens, and window and tab titles show the session name.
+- Several sessions are tabs of one PanCode window. The tab strip stays visible even with a single tab so new-tab controls stay reachable, and window and tab titles show the active thread or session name.
+- PanTerm `0.5.32-7` adds split panes (`Cmd+D` and `Cmd+Shift+D`, and Split Right or Split Down in the Tab menu on macOS), control channel v2 with tabs, panes, tags, live events and a WSL relay, per-pane launch environment variables, OSC 7 working-directory reporting (including WSL paths), full argument quoting on Windows, and live title updates for background split panes.
+- On X11, PanTerm requires `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` at runtime alongside `libxkbcommon.so.0`.
 - The window opens maximized on first launch and remembers its size and position.
 - If PanCode exits with an error, the window stays open and shows how it ended until you press a key or close it.
 - The window bundles its own font, so every glyph PanCode draws appears without installing fonts. Its light and dark palettes follow the system appearance.
@@ -120,8 +124,11 @@
 - A new PanCode window, or a launch in your home folder or a system folder, opens on a home screen. It lists up to six recent projects, the two newest sessions of each of the first three, and the actions Open a folder, New project and Start here.
 - `interface.home: off` skips the home screen and keeps the startup folder question. It applies from the next window.
 - When an upgrade activates a new build, the home screen relaunches onto it when its window regains focus.
-- In a fullscreen PanCode window, the side rail shows Workspace, Threads and Fleet beside the transcript. It starts collapsed; `Alt+H` (`Ctrl+G` then `h`) or a click expands it, and `←` on an empty composer expands it and moves the keyboard into it.
-- The side rail opens the workspace file picker, lists goals, and shows live fleet assignments by task and progress. A goal owns every session that advances it, so it survives forks, Continue in new session, restarts and changes of folder. Goals are ordered Needs you, Active, Parked, with Settled and Archived folded below, and filtered to the current folder unless you choose All folders. A goal's menu renames, parks, settles, archives, restores or continues it in a new session, moves one session to another goal, and links a fleet plan, a local branch, or a GitHub PR or issue as evidence: a completed plan, a merged PR or a branch its target contains settles the goal, and a PR awaiting review marks it Needs you. Archiving deletes nothing. `/resume` lists the same goals and expands one to pick an exact session. Panos can list its goal with `tasks(scope="thread")` and propose settling it, which only your confirmation persists.
+- In a fullscreen PanCode window, the side rail switches between `THREADS` and `FOLDERS` (`Tab` or header click). It starts collapsed; `Alt+H` (`Ctrl+G` then `h`) or a click expands it, and `←` on an empty composer expands it and moves the keyboard into it.
+- `FOLDERS` browses your home folder and `interface.linkedFolders` (also offered in the Windows Start Menu Jump List), showing git branches on repository roots and keeping dot-folders behind `.`. Its menu starts a thread in a folder, attaches a folder to the current thread, creates a project, links or unlinks a root, and moves an unused project to Trash after confirmation.
+- `THREADS` lists every open goal thread and an `agents` section showing your session's creator and created child sessions, running dispatched workers, and other live sessions on this machine with live heartbeat states (`!`, `○ idle`, `◐`), plus right-click actions to message, focus or open a PanTerm tab, or close owned sessions.
+- A goal owns every session that advances it, so it survives forks, Continue in new session, restarts and changes of folder. Goals are ordered Needs you, Active, Parked, with Settled and Archived folded below, and filtered to the current folder unless you choose All folders. A goal's menu renames, parks, settles, archives, restores or continues it in a new session, moves one session to another goal, and links a fleet plan, a local branch, or a GitHub PR or issue as evidence: a completed plan, a merged PR or a branch its target contains settles the goal, and a PR awaiting review marks it Needs you. Archiving deletes nothing. `/resume` lists the same goals and expands one to pick an exact session. Panos can list its goal with `tasks(scope="thread")` and propose settling it, which only your confirmation persists.
+- Each goal thread opens or focuses its own PanTerm tab, shows a thread header with its goal, config chip, folders and sessions, layers per-thread config (routes and autonomy) above `.pancode/settings.local.yaml`, and adds its attached folders as sandbox writable roots for its sessions and local workers (a folderless goal starts in an owner-only scratch directory).
 - On a terminal that draws Kitty graphics, the home screen shows the Panos mark as an image above the wordmark.
 
 ### Composer and @ file references
@@ -139,7 +146,8 @@
 - The deck also has budget, loop, YOLO and task rows, the last turn, and the session's tool counts with time spent in tools. Detailed adds a trace row with session tokens and cost against the ceiling.
 - On a terminal smaller than 44 columns or 20 rows, `Alt+U` shows a one-line note saying how much room the deck needs.
 - After `/resume` or a branch switch, the deck's session row counts the whole session's tool calls and errors. The exit summary counts only this visit's.
-- With a `memory` slot in the active preset that names a route other than the chat route, PanCode names each session in 4 to 7 words from your prompts and active tasks. The name shows in the footer, the deck header, the terminal tab title, `/resume`, ACP clients and the desktop app. A name you set with `/rename` always wins, and without such a slot no name is generated.
+- When `routes.title` resolves to a route, PanCode names each session in 4 to 7 words from your prompts and active tasks, keeping title generation ahead of history mining. The name shows in the footer, the deck header, the terminal tab title, `/resume`, ACP clients and the desktop app. A name you set with `/rename` always wins.
+- Transcript verbs are colored by category, and the falling-blocks context well and settled tool-row checks stay aligned with `/context`.
 - From 80 columns, the idle footer shows the session name on its second row and ends that row with the PanCode wordmark. Operator tasks waiting in this project lead its right side as `Inbox N`.
 - The status line names a running tool by what it does, such as `running shell`, `reading files` or `searching code`. The full command stays in the transcript and `/views`.
 - While a tool call's arguments arrive, the status line and the call's row read `receiving arguments`, then `arguments ready`.
@@ -175,7 +183,7 @@
 - `/campaign` runs a roster of models on one task or inspects a past campaign: a matrix of entries with an inspector, a baseline and candidate compared side by side (`p` pins, `c` compares), a list of campaigns (`l`) and a new-campaign composer (`n`). Its subcommands are `new`, `run`, `show` and `list`, and `run` refuses an `--out` folder that exists and is not empty.
 - `/research` shows a hill-climb campaign's metric over its runs with each run marked kept or rejected, a timeline of iterations with an inspector, and a resampling audit that regrades the results (`g`). With the `extension:research` pack installed it starts, resumes and stops campaigns. Its subcommands are `new`, `start`, `status`, `show`, `report`, `resume` and `list`.
 - `/arena`, `/campaign` and `/research` runs inherit the session's live autonomy and tool ceilings.
-- An extension's run request takes `preset`, passed to the child `pancode run` as `--preset` with only the credentials of the connections that preset names. The `campaign` extension takes `--preset` and a per-entry `preset` in its roster.
+- An extension's run request takes `routeSet`, passed to the child `pancode run` as `--routes <set>` with only the credentials of the connections that route set names. The `campaign` extension takes `--routes <set>` and a per-entry `routeSet` in its roster.
 
 ### Operator tasks
 
@@ -195,12 +203,14 @@
 - The turn-end watchdog's verifier and `/oracle` runs no longer attach to the board row the agent is working.
 - Sessions and `pancode tasks` commands run from a subdirectory or a linked git worktree share the main checkout's `.pancode/user-tasks.json`. Submodules and nested clones keep their own inbox.
 
-### Presets and routing
+### Routes and route sets
 
-- `/preset` prints the resolved route of every role: the route, whether it came from the slot, the chat route or the fleet default, and the model's residency when the connection's last probe knew it. `pancode doctor` prints the same table as a `preset <name>` row, which warns when a background role falls back.
-- PanCode does not send a memory, compaction, judge or triage call to a slot whose model the connection's last probe saw absent or loading. The role runs once on the chat route instead, as it does when a residency guard answers `model_not_resident:` or `residency_unknown`. A refusal re-reads the connection, so a model loaded since is used on the next call.
-- The turn-end watchdog (`safety.review`) dispatches its verifier on the verifier's preset slot.
-- On a LiteLLM connection, an alias the gateway declares as an LM Studio deployment reads its model's residency from the LM Studio server behind it, without sending the gateway's credential.
+- Scoped `routes` tables (`call`, `session`, `thread`, `project.local`, `project`, `user`, `default`) and named `routeSets` replace `presets`, `chat.connection`, `chat.model`, `chat.thinkingLevel`, `fleet.default`, `fleet.defaultHost`, `fleet.adaptiveRouting`, `systemOne.use` and `context.semantic.connection`/`.model`.
+- `pancode routes` (`set`, `clear`, `use`, `plan [--apply]`, `--why <role>`), `/routes` in the terminal, ACP route get/set methods and editable routes in the desktop app share one route table across `main`, side roles (`memory`, `compaction`, `judge`, `triage`, `title`, `vision`, `decide`, `embed`, `comms`) and agents (`agents`, `agents.fast`, `agents.balanced`, `agents.deep` or individual agent ids), with ordered fallback chains (`listed` or `measured`), host placement and shadowed-write warnings when a narrower scope overrides a write.
+- `pancode --routes <set>`, `pancode run --routes <set>` and `--route <role=target>` override routes for one launch. `/model` writes at session, thread, project-local or user scope and marks session-only overrides in the footer; session route pins end when a new session starts.
+- Side roles walk their fallback chain on route failures: blocking roles (`compaction`, `judge`) fall back to `main` once with a notice, background roles (`memory`, `triage`, `title`, `comms`) stop instead of taking `main`'s slot, and `embed` and `decide` answer only to their own route names.
+- Side roles can send calls to unloaded models on `pancode-managed` connections and stop or fall back when a load fails. `pancode doctor` checks the resolved route table and model residency, and LiteLLM LM Studio aliases read residency from the LM Studio server behind the gateway without forwarding the gateway credential.
+- The turn-end watchdog (`safety.review`) dispatches its verifier on the verifier's resolved route.
 
 ### Reasoning and thinking control
 
@@ -218,7 +228,11 @@
 
 - The Copilot SDK component is `@microsoft/copilot-sdk` 2.0.8 (was `@github/copilot-sdk` 1.0.26).
 - The Claude Agent SDK component moves to 0.3.337, which bundles Claude Code 2.1.337.
-- PanCode runs on `pi-ai` and `pi-tui` 1.8.0.
+- PanCode runs on `pi-ai` and `pi-tui` 1.9.0, and omits custom `fetch` on Pi's Amazon Bedrock adapter so Bedrock runtime plugins continue working.
+- Read-only requests and read-only shadow recipes (`scout`, `beta-scout`, `oracle`, `researcher`, `provenance`, `world-knowledge`) can run on an Antigravity (`agy acp`) peer under `pancode-policy` or `deny-all` governance: PanCode denies every write and command `agy` asks for and immediately stops the run if `agy` leaves `default` mode.
+- `pancode telemetry quota` and quota views read Antigravity plan limits from `agy usage --json` (`agy` 1.5.22 or later).
+- Mid-turn Antigravity authentication expiry and `pancode doctor` report the profile's exact `agy acp ... --login` command and whether its sign-in file is present.
+- PanCode sends its real version when identifying itself to every ACP peer.
 - When PanCode reseeds a Copilot conversation from the transcript, it sends the history as read-only records, in a form the model cannot imitate as tool calls.
 - A Copilot turn builds each step's message digest as events arrive instead of keeping the prompt and a dated copy of it, so long Copilot sessions hold less memory.
 - The stream-stall watchdog counts Copilot's streamed response bytes as progress. After consecutive stream-stall timeouts, PanCode makes one identical retry and then stops, and the notice names the route and thinking level and suggests `/model` or `/thinking`.
@@ -234,10 +248,12 @@
 - When the compaction route cannot fit a summary in its window, PanCode retries the summary once on the chat route if that route's window is larger. The live rail names the fallback route. A Copilot or content-filter refusal does not fall back.
 - On OpenRouter, main turns on Claude models (`anthropic/*`) ask for the 1-hour prompt cache, as `anthropic` and `anthropic-max` do, so a pause of up to an hour between turns no longer rewrites the whole prompt. A 1-hour cache write costs twice the input price. Workers and side calls keep the 5-minute cache.
 - On `openai-codex`, the cache keepalive that runs while a turn waits on its tools goes over HTTP and leaves the session's WebSocket alone. The next request continues the turn's own response as a delta, where it used to resend the whole request or, after a keepalive reply that finished, continue from the keepalive's reply. A keepalive that gets its reply also keeps the socket open past its 5-minute idle close.
-- On an OpenAI-compatible server that refuses a named tool choice, such as LM Studio or llama.cpp, the round an unattended turn spends declaring with `finish` keeps the full tool list under `tool_choice: "required"`. If the model answers that round with another tool, the next round offers only `finish`, so a model that ignores the reminder gets one stray round. The first round reads the cached prefix instead of prefilling the whole transcript again: a 25-turn headless session against a stub server went from 57,668 to 31,792 uncached tokens.
+- On an OpenAI-compatible server that refuses a named tool choice, such as LM Studio or llama.cpp, the round an unattended turn spends declaring with `finish` keeps the full tool list under `tool_choice: "required"` so it reads the cached prefix instead of prefilling the whole transcript again. If the model answers that round with another tool, the next round offers only `finish`.
 - `/context board` toggles the context board beside the fullscreen transcript. It draws the context window as a well that fills from the floor as each model call lands, coloured in `/context`'s categories, solid where the provider served the tokens from cache and hatched where the call prefilled them, with a pin at each cache breakpoint the request carried and a marker at the compaction trigger. A cache break hatches everything above it and names its cause when known, and a compaction clears the rows it removed. `Alt+K` (`Ctrl+G` then `k`) toggles it too, and `call.settled` records a main call's cache breakpoints as `cacheMarks`.
 
 ### Project rules and handbooks
+
+- The full project handbook preload limit rises from 220 lines to 36,000 units (with a 200,000-unit guard-rail) so concise handbooks load whole.
 
 - A path-scoped project rule (a `.pancode/rules/**/*.md` file with `paths:`) reaches the session when a successful `read`, `edit` or `write` touches a matching workspace file, once per session. A short rule arrives inline under `# Project rules for files in working context`, and a longer one as a line naming the rule file to read.
 - Workers receive the path-scoped rules and handbook sections that did not fit their prompt, the same way, when they touch a matching file. The run's context provenance records them.
@@ -259,7 +275,30 @@
 - With an empty draft, `Alt+S` sends the leading queued messages together as one framed prompt.
 - A next-slot message wakes a running `monitor` wait or collect, or a detachable attached `dispatch`, without cancelling background workers.
 
+### Attach, comms, paging and voice
+
+- Attach protocol v2 (`pancode session attach --json --protocol 2`; interactive attach and `/attach` follow the terminal across session changes) adds `:ask` (`/btw` side question with thinking off), `:brief` (spoken status summary without a model call), `:interrupt`, `:reply` for forwarded `ask_user` rounds with replay, `run.completed`, `run.failed` and `job.changed` events, and `attachAvailable` on session listings.
+- A comms manager (`routes.comms` side role) answers `talk` and `talk.cancel` over attach v2 beside the main turn, streaming spoken clauses (`talk.delta` and `talk.done`) before tool calls finish, handling barge-in and single-flight replies, and steering the main loop without blocking it.
+- The `page_operator` tool (registered only in terminal sessions with attach open for `approver` or `pair`) sends bounded operator pages over attach v2 with acknowledgement, replay on reconnect and a session ledger note.
+- Panos uses concise voice-register framing when replying to voice attach origins.
+- Tap or hold `Ctrl+Space` in the terminal composer to dictate through the optional `transcribe.cpp` engine and streaming English model; transcripts land in the draft for review and are never sent automatically.
+
+### Cross-session agent mail and PanTerm terminal control
+
+- Cross-session agent mail and the `agents` tool let a main session list related sessions, send messages, assign tasks with `dependsOn` gates and deadlines, and receive status receipts, strictly enforced to one-hop parent/child reach (never keystrokes or approval cards; refuses non-owned or operator-started targets with the reason).
+- Mail-started sessions take their title from the task or message subject, and a task deadline stops only the timed-out task while returning sibling tasks from that turn to the mailbox.
+- The `terminal` tool (direct on the terminal UI coordinator, behind the gateway in headless and ACP runs, matching `decide`) lists, opens, focuses, retitles, resizes, closes and types into PanTerm tabs and panes by name, asking operator confirmation past 8 open tabs or for unowned surfaces and running sandbox-escape checks for command panes.
+
+### Memory
+
+- `pancode memory forget` removes records, schedules expiry (`--after`), or distills records (`--into`) with a 30-day undo window (`--purge` erases immediately); `pancode memory undo` reverses the newest undoable operator decision, and `pancode memory log` prints the append-only decisions journal.
+- `pancode memory consolidate [--distill]` runs model-free hygiene (merging equal claims, demoting dead lessons, expiring stale undecided notes and dropping evidence-free automatic notes) and optionally queues operator-reviewed distillation proposals.
+- Idle upkeep runs one unified lesson step, store hygiene and distillation without contending for model slots, skips sessions held open by another process, and caps history review bursts.
+
 ### Hub skills and packs
+
+- All hub skills adopt the Agent Skills frontmatter contract (`pancode-*` fields under `metadata`, package version only in `plugin.json`, top-level `disable-model-invocation`), enforced by `pancode hub validate` and `pnpm run hub:check`.
+- Curated skills add `skill:code-review`, `skill:socratic-tutor` and `skill:team-lead`; `product-intent` merges into `prd` and `workflow-capture` merges into `skill-authoring`.
 
 - `skill:deep-research` runs structured research: decision framing, pass criteria set before the evidence, source vetting, competing explanations and switching values.
 - `skill:report-writing` structures reports, briefs, memos, visual summaries and slide decks around one reader.
@@ -271,6 +310,8 @@
 
 ### Dispatch and fleet
 
+- Built-in recipes add shadow agents `beta-scout` and `implementer` (18 built-in recipes total) with compact mutation replies.
+- A task prompt stating it writes nothing is classified as read-shaped, and a denied rule-raised ask names the rule rather than only the action class.
 - Commits a dispatched worker or an authoring fleet step wrote carry a `PanCode-Agent: <agent>` trailer when `integrations.git.commitAttribution` is on. A `PanCode-Agent:` line already in the message is replaced.
 - A dispatch `model` that ends in a thinking level, such as `gpt-5:high`, runs that model at that level. A `thinkingLevel` that conflicts with the suffix is refused.
 - A reviewer or verifier that rejects its subject reads `review verdict: fail` or `verifier verdict: fail` in the dispatch and `monitor` trust line.
@@ -280,9 +321,9 @@
 - When a dispatch plan rolls back, a queued worker that never started settles as canceled instead of failed.
 - An external ACP agent with `projectContext: "bounded"` gets the project handbook projected for its role and working paths, capped at 6,000 characters, with rules about PanCode's own tools and recipes left out.
 - `/poll` reports a partial round as `N of M members answered` and names the failed and skipped seats, as `/council` does.
-- A worker's settle commit, a task landing, task worktree pruning and the sandbox secret scan no longer freeze the terminal while git runs. On a test machine the settle commit had blocked input for about 0.7 s.
-- A dispatch from a new PanCode process no longer re-verifies every past run's journal before it ranks routes. Each verified run's route history entry is kept in `route-history.json` in the cache directory, which is safe to delete, and one request's admission reads the history once instead of up to three times. With about 250 past runs, the time from the model's answer to the dispatch decision went from about 500 ms to 200 ms.
-- A task worktree checks out with four parallel workers wherever it is placed, and its index is refreshed once before landing reads it. Creating a 5,237-file worktree went from about 510 ms to 215 ms, and a landing status read from up to 830 ms to under 20 ms.
+- A worker's settle commit, a task landing, task worktree pruning and the sandbox secret scan no longer freeze the terminal while git runs.
+- A dispatch from a new PanCode process no longer re-verifies every past run's journal before ranking routes: each verified run's route history entry is kept in a disposable `route-history.json` cache file, and one request's admission reads the history once.
+- A task worktree checks out with parallel workers wherever it is placed, and its index is refreshed once before landing reads it.
 - A batch whose intent declares `read_roots: ["."]` no longer refuses a member that narrows its reads to one file.
 - A worktree merge is no longer withheld when a worker's `declaredChecks` says no check applies, such as `None` or `No project check applies to a plain text file`. An entry asking the host to run a check still withholds it.
 
@@ -304,15 +345,15 @@
 - `pancode session list` has an `ACTIVITY` column showing `working`, `idle`, or what the session waits on, such as `awaiting-approval:bash`.
 - The `waitingOn` object in a `--session-file` record also carries the card's `kind`, `requestId`, `actionClass`, `origin`, `reason`, `target` and `options`.
 - New sessions no longer write `tree.json`. PanCode builds the turn tree from `current.jsonl`, and a 0.9.8 session that has only `tree.json` still opens.
-- A long-lived PanCode process that goes idle for 30 seconds releases its grown young-generation heap once. A resumed session's resident memory went from about 358 MB to 213 MB.
+- A long-lived PanCode process that goes idle for 30 seconds releases its grown young-generation heap once.
 - Resuming a session whose previous process died without a clean close no longer exits with code 143 on the first heartbeat.
 - When the agent drafts a report in an attended terminal session, the masked review opens once the turn ends, and keys typed during the turn do not act on it. If the review cannot open, a notice points at `/report send <id>`.
-- Appending to a long session no longer stats and rereads its ledger on every entry, and resuming one reads it once. Resuming a 19.8 MB session of 6,000 entries went from about 126 ms to 78 ms, and the first read after it from 64 ms to under 1 ms.
-- The `/resume` picker, Home, `pancode session history` and ACP's session list keep what they read from each transcript in a disposable file per project under the cache root, so a listing parses only the transcripts that changed. The picker over 348 sessions opens in about 15 ms instead of 700 ms. `/resume <id>` reads only that session's transcript (6,000 entries: about 1 s to 180 ms), and `/tree` and the fork picker open in half the time on a long session.
+- Appending to a long session no longer stats and rereads its ledger on every entry, and resuming one reads it once.
+- The `/resume` picker, Home, `pancode session history` and ACP's session list keep what they read from each transcript in a disposable file per project under the cache root, so listings parse only transcripts that changed, `/resume <id>` reads only the target session's transcript, and `/tree` and the fork picker skip redundant ledger reads.
 - A crash while a session is being created no longer leaves a session that the picker lists and `/resume` refuses. A name an ACP client gives to another session is now matched by `/resume <name>`, so two sessions sharing a name are refused as ambiguous.
-- Settling a model call checks its token economics about six times faster.
+- Settling a model call checks its token economics against a compiled schema.
 - A turn under a spend limit waits for its call records to be written, not for the disk to confirm them, before it is admitted. The live telemetry view and budget checks may then be one batch of records ahead of the disk. Releasing a turn's telemetry joins the same bound. A crash of PanCode itself loses none of those records, and a power loss loses at most that one batch. Headless runs still wait for the disk before their final usage and economy.
-- A power loss can no longer drop a session's, run's or process's telemetry directory after its records were reported durable: a new one is now synced into its parent, which costs about 7 ms when it first opens on a busy machine. Closing PanCode seals its process telemetry with two fewer disk syncs, from about 64 ms to 46 ms, and the seal is still complete only once the records before it are on disk.
+- A power loss can no longer drop a session's, run's or process's telemetry directory after its records were reported durable: each new directory is synced into its parent, and closing PanCode seals its process telemetry with fewer disk syncs while still completing the seal only after prior records are on disk.
 
 ### Safety
 
@@ -338,7 +379,7 @@
 - `pancode doctor` in a PanCode window, and `/doctor` in a session, show a `terminal` row with the effective `interface.mode` and `interface.frameRate` and where each came from. In a session it adds the live render rate, the peak and the frames dropped, and in a PanCode window the monitor's refresh rate.
 - Under GNU screen, PanCode uses the 256-color palette even when `COLORTERM=truecolor` is inherited, unless `TERM` ends in `-direct`. Inside tmux, truecolor is kept.
 - Long turns with many tool calls render and scroll much faster in fullscreen. The footer's branch updates as soon as you switch branches or return to the window instead of on a 5-second poll.
-- The terminal paints its first frame about 8 ms sooner, and the startup sandbox check no longer runs on the input thread. Quitting inside your own herdr pane releases the pane while the rest of shutdown runs, about 55 ms sooner on WSL2. A first `pancode doctor` on a fresh home no longer measures an install root it does not report: 416 ms instead of 605 ms beside a 536 MB install.
+- The startup sandbox check no longer runs on the input thread, quitting inside your own herdr pane releases the pane while shutdown runs, and a first `pancode doctor` on a fresh home skips measuring an install root it does not report.
 - The desktop notification for a waiting approval or question reads `waiting for you` instead of `approval needed`.
 
 ### Security
