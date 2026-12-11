@@ -131,7 +131,7 @@ All symbols are defined in the `GLYPH` object in [src/core/glyphs.ts](../../src/
 | `✗` | `error` | `error` | Failed | Outcomes, compromised trust verdicts. |
 | `⊘` | `cancelled` | `dim` | Cancelled | Aborted turns and runs. |
 | `↻` | `phaseRetry` | `warning` | Retry | Provider retries and failover. |
-| `i` | `info` | `info` | Notice | Info notices. |
+| `i` | `info` | `info` or tool category | Information | Notices and the model's `finish` declaration. The turn receipt gives the assessed outcome. |
 | `!` | `warn` | `warning` | Warning | Warning notices, quota limits, stale state. |
 | `│` | `rail` | `frame` | Rail | Island sides, column separators. |
 | `╌` | `innerDivider` | `frame` | Inner divider | Rows inside an island. |
@@ -307,7 +307,7 @@ Every transcript row follows a rigid 2-column gutter format:
 ```
 - **Prose Head**: `■ ` followed by text in standard color.
 - **Prose Continuation**: `  ` indented 2 spaces.
-- **Tool Action Row**: Class glyph (`▸`, `§`, `±`, `$`, `↗`, `?`, `⇢`) + verb + scalar target + outcome (`✓ · 12ms`). A batch `read` names how many files it read (`read 3 files`, [presentation.ts](../../src/tools/presentation.ts)). A command that succeeded with no output states `no output` and points at no fuller-output file ([tool-facts.ts](../../src/interactive/renderers/tool-facts.ts)). A failed command that states a nonzero exit ends on `✗` alone (`exit 1 ✗`) rather than repeating `failed` ([tool-subline.ts](../../src/interactive/renderers/tool-subline.ts)).
+- **Tool Action Row**: Class glyph (`▸`, `§`, `±`, `$`, `↗`, `?`, `i`, `⇢`) + verb + scalar target + outcome (`✓ · 12ms`). A batch `read` names how many files it read (`read 3 files`, [presentation.ts](../../src/tools/presentation.ts)). A command that succeeded with no output states `no output` and points at no fuller-output file ([tool-facts.ts](../../src/interactive/renderers/tool-facts.ts)). A failed command that states a nonzero exit ends on `✗` alone (`exit 1 ✗`) rather than repeating `failed` ([tool-subline.ts](../../src/interactive/renderers/tool-subline.ts)).
 - **Operator Grant**: A call that ran because the operator allowed it at a permission card keeps a rail row under its action row, `? allowed by you · safety-net rail <rule>` or `· autonomy level <level>`, with `?` in `warning`. Compact never folds such a call into its neighbors. The row is live only, because the approval facts never reach the session ledger.
 - **YOLO Receipt**: A risky call that actually started under `yolo` keeps `YOLO auto-approved · no prompt` under its action row, and a chain keeps it above its step rows. Compact never folds it away. A local read, a call at `default`, a one-shot grant and a call refused before it started carry none. Unlike an operator grant, the mark is stored with the call, so it returns on replay and on resume after switching to `default`, and calls inside delegated runs and chains keep it.
 - **Edit Preview**: An `edit` call shows its diff as soon as its arguments close, before it runs, in Standard and Detailed, folding unchanged lines between its changes. Compact keeps the row alone. Long-running write, edit and command output streams in the fixed-height live windows of the output-style table.
