@@ -53,7 +53,8 @@ export type OverlayState =
 	| "report-review"
 	| "report-status"
 	| "fleet-run-approval"
-	| "queue-navigator";
+	| "queue-navigator"
+	| "tour";
 
 interface PermissionOverlayKeyDeps {
 	cancelPermission: () => void;
@@ -449,6 +450,7 @@ export function routeOverlayKey(
 	if (overlayState === "ask-user") return false;
 	if (
 		overlayState === "help" ||
+		overlayState === "tour" ||
 		overlayState === "extensions" ||
 		overlayState === "interop" ||
 		overlayState === "project-trust" ||

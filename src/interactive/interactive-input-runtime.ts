@@ -746,7 +746,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		...(deps.extensionKey ? { extensionKey: deps.extensionKey } : {}),
 		...(deps.keyReleased ? { keyReleased: deps.keyReleased } : {}),
 		canSwitchPanel,
-		allowOverlayPointer: chromePointer.allowOverlay,
+		allowOverlayPointer: (data) => deps.overlay.getState() === "tour" || chromePointer.allowOverlay(data),
 		routeComposerKey: (data) => {
 			if (deps.keybindings.matches(data, "tui.altScreen.search") && !(deps.tui instanceof TuiAltScreen)) {
 				deps.explainSearchUnavailable?.();
@@ -1067,6 +1067,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		"report-status": "Reports",
 		"fleet-run-approval": "Run approval",
 		"queue-navigator": "Steering queue",
+		tour: "Tour",
 	};
 	return names[state];
 }

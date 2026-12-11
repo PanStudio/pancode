@@ -11,7 +11,7 @@ import { mainRoute } from "../core/route-layers.js";
 import type { YoloShellState } from "../core/sandbox/main-session.js";
 import type { SandboxOutcome } from "../core/sandbox/status.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
-import { markProjectSeen, projectSeen } from "../core/welcome-seen.js";
+import { markWelcomeSeen, welcomeSeen } from "../core/welcome-seen.js";
 import type { ContextState } from "../domains/context/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/index.js";
 import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
@@ -47,7 +47,7 @@ function richWelcomeEnabled(): boolean {
 
 const PRODUCT_TAGLINE = "Systems software for coding agents";
 
-const SHOW_AROUND_TAGLINE = 'Try: "Show me around PanCode"';
+const SHOW_AROUND_TAGLINE = 'Run /tour or ask "Show me around PanCode"';
 
 const WELCOME_TAGLINES = [
 	SHOW_AROUND_TAGLINE,
@@ -823,7 +823,7 @@ function launchRoot(cwd: string): string {
  * neither reads nor writes the marker and never decides a project's first boot.
  */
 function firstBootHere(): boolean {
-	return process.stdout.isTTY === true && !projectSeen(launchRoot(process.cwd()));
+	return process.stdout.isTTY === true && !welcomeSeen(launchRoot(process.cwd()));
 }
 
 const markedRoots = new Set<string>();
@@ -833,7 +833,7 @@ function noteLaunchpadPainted(): void {
 	const root = launchRoot(process.cwd());
 	if (markedRoots.has(root)) return;
 	markedRoots.add(root);
-	setTimeout(() => markProjectSeen(root), 0).unref?.();
+	setTimeout(() => markWelcomeSeen(root), 0).unref?.();
 }
 
 interface ProjectContextReading {

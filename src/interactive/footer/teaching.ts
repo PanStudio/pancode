@@ -128,6 +128,12 @@ const WHISPER_CATALOG: readonly WhisperEntry[] = [
 		text: (w) =>
 			w >= 96 ? "Prefix paths with @ to attach files" : w >= 80 ? "Use @path to attach files" : "@path attaches",
 	},
+	{
+		id: "tour",
+		learnedKeys: ["/tour"],
+		text: (w) =>
+			w >= 96 ? "Try /tour for a quick walkthrough of PanCode" : w >= 80 ? "Try /tour for a walkthrough" : "Try /tour",
+	},
 ];
 
 /**

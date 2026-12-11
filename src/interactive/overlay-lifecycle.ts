@@ -170,6 +170,8 @@ export interface OverlayLifecycleRuntimeDeps {
 	openSkillsHub?: typeof import("./overlays/hub.js").openHubOverlay;
 	openExtensionsOverlay?: typeof import("./overlays/extensions.js").openExtensionsOverlay;
 	openInteropOverlay?: typeof import("./overlays/interop.js").openInteropOverlay;
+	submitPrompt?: (prompt: string) => void;
+	getSidebarRailWidth?: () => number;
 }
 
 export interface OverlayLifecycleController {
@@ -226,6 +228,7 @@ export interface OverlayLifecycleController {
 	openTreeOverlayState(): void;
 	openMessagePickerOverlayState(name?: string): void;
 	openHelpOverlayState(query?: string): void;
+	openTourOverlayState(options?: { readonly firstRun?: boolean }): boolean;
 	openSkillsHubState(request?: HubOpenRequest | HubEntryKind): void;
 	openExtensionsOverlayState(): void;
 	openInteropOverlayState(): void;
@@ -378,6 +381,53 @@ function askUserQuestionsPort(
 		onQuestionClosed: (listener) => overlayAskUser.onQuestionClosed(listener),
 	};
 }
+function createTourOpener(
+	deps: OverlayLifecycleRuntimeDeps,
+	transitions: ReturnType<typeof createOverlayTransitions>,
+	isBusy: () => boolean,
+) {
+	let opening = false;
+	return (options?: { readonly firstRun?: boolean }): boolean => {
+		const firstRun = options?.firstRun === true;
+		const blocked = () =>
+			transitions.state !== "closed" ||
+			isBusy() ||
+			deps.app.toolRegistry?.hasParkedCalls() === true ||
+			(firstRun &&
+				(deps.editor.getText().length > 0 ||
+					deps.app.chat.isStreaming() ||
+					deps.app.chat.turnPreparation().phase !== "idle"));
+		if (opening || blocked()) {
+			if (!firstRun && !opening) deps.notify("info", "Close the open panel first, then run /tour.", "tour:blocked");
+			return false;
+		}
+		opening = true;
+		void import("./onboarding-tour.js").then(
+			({ launchOnboardingTour }) => {
+				opening = false;
+				if (blocked()) return;
+				const handle = launchOnboardingTour(deps.tui, {
+					firstRun,
+					noticeSink: deps.busNoticeSink,
+					...(deps.getSidebarRailWidth ? { getRailWidth: deps.getSidebarRailWidth } : {}),
+					onClose: transitions.close,
+					onSubmitPrompt: (prompt) => deps.submitPrompt?.(prompt),
+				});
+				if (!handle) return;
+				transitions.state = "tour";
+				transitions.handle = handle;
+				deps.tui.requestRender();
+			},
+			(error) => {
+				opening = false;
+				const message = error instanceof Error ? error.message : String(error);
+				if (!firstRun) deps.notify("error", `Tour could not load: ${message}`, "tour:load-failed");
+			},
+		);
+		return true;
+	};
+}
+
 export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): OverlayLifecycleController {
 	const {
 		tui,
@@ -438,9 +488,15 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			overlayPermission?.retryPending();
 			deps.onOverlayClosed?.();
 		},
-		restorable: (state) => state !== "queue-navigator" || deps.app.chat.queueEntries().length > 0,
+		restorable: (state) => state !== "tour" && (state !== "queue-navigator" || deps.app.chat.queueEntries().length > 0),
 	});
 	const closeOverlay = overlayTransitions.close;
+	let disposed = false;
+	const openTourOverlayState = createTourOpener(
+		deps,
+		overlayTransitions,
+		() => disposed || overlayAskUser?.isWaiting() === true || overlayPermission?.cardOnScreen() !== null,
+	);
 
 	const overlayAuth = createOverlayAuthLifecycle({
 		tui,
@@ -729,6 +785,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openTreeOverlayState: overlaySessions.openTree,
 		openMessagePickerOverlayState: overlaySessions.openMessagePicker,
 		openHelpOverlayState: overlayResourceOpeners.openHelpOverlayState,
+		openTourOverlayState,
 		openSkillsHubState: overlayResourceOpeners.openSkillsHubState,
 		openExtensionsOverlayState: overlayResourceOpeners.openExtensionsOverlayState,
 		openExtensionViewPanelState: overlayResourceOpeners.openExtensionViewPanelState,
@@ -859,6 +916,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		},
 		cancelAskUser: overlayAskUser.cancel,
 		dispose: () => {
+			disposed = true;
 			overlayAuth.finish(true);
 			overlayAskUser?.dispose();
 			overlayPermission?.dispose();
