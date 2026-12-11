@@ -286,25 +286,8 @@ function validateParsed(parsed: Parsed): void {
 		throw new Error("--dry-run is supported only for hub install, update, enable, disable, remove and package");
 }
 
-/** Every `pancode hub` subcommand; `inventory` and `import` are routed before parsing. */
-const HUB_COMMANDS: ReadonlyArray<string> = [
-	...HUB_OPERATIONS,
-	"components",
-	"drift",
-	"import",
-	"inspect",
-	"inventory",
-	"list",
-	"package",
-	"push",
-	"refresh",
-	"register",
-	"remote",
-	"search",
-	"status",
-	"sync",
-	"validate",
-];
+/** Every `pancode hub` subcommand, derived from the canonical leaf specs; `inventory` and `import` route before parsing. */
+const HUB_COMMANDS: ReadonlyArray<string> = [...new Set(hubLeaves.map((leaf) => leaf.path[1] as string))];
 
 function verb(operation: HubOperation): string {
 	return operation === "install" ? "installed" : operation === "update" ? "updated" : `${operation}d`;
@@ -835,7 +818,7 @@ async function updateEveryCopy(
 			process.stdout.write(
 				`skipped ${copy.ref} (${copy.scope}): update it on its own with pancode hub update ${copy.ref} --${copy.scope}\n`,
 			);
-		if (copies.length === 0) process.stdout.write("every installed pack matches its catalog\n");
+		if (copies.length === 0) process.stdout.write("every installed package matches its catalog\n");
 	}
 	return ok ? 0 : 1;
 }
@@ -927,49 +910,50 @@ function runHubList(parsed: Parsed, options: HubCommandOptions, emit: (value: un
 		...(options.catalog ? { catalog: options.catalog } : {}),
 		include: { packages: true, copies: true, resources: false },
 	});
+	const filtered = inventory.copies.filter((copy) => {
+		if (parsed.scope && copy.scope !== parsed.scope) return false;
+		if (kind && copy.kind !== kind) return false;
+		if (!parsed.all && !parsed.scope && !copy.effective && copy.state !== "untrusted" && copy.valid && copy.compatible)
+			return false;
+		return true;
+	});
 	const packByKey = new Map(
 		listInstalledPlugins(options.cwd, { all: true }).map((item) => [
 			`${item.kind ?? "plugin"}:${item.id}@${item.scope}`,
 			item,
 		]),
 	);
-	const extByKey = new Map(
-		listInstalledExtensions(readServedPlugins, options.cwd, { all: true }).map((item) => [
-			`extension:${item.id}@${item.scope}`,
-			item,
-		]),
-	);
-	const copies = inventory.copies
-		.filter((copy) => {
-			if (parsed.scope && copy.scope !== parsed.scope) return false;
-			if (kind && copy.kind !== kind) return false;
-			if (!parsed.all && !parsed.scope && !copy.effective && copy.state !== "untrusted" && copy.valid && copy.compatible)
-				return false;
-			return true;
-		})
-		.map((copy) => {
-			const key = `${copy.ref}@${copy.scope}`;
-			const ext = copy.kind === "extension" ? extByKey.get(key) : undefined;
-			const pack = packByKey.get(key);
-			const publisher = copyPublisher(copy.kind, copy.name, copy.scope, options.cwd);
-			const trust = copy.state === "untrusted" || ext?.trustBlocked ? ("untrusted" as const) : copy.trust;
-			const tools = ext ? extensionTools(ext) : [];
-			const diagnostics = ext
-				? ext.diagnostics.map((diag) => (diag.path ? `${diag.message}: ${diag.path}` : diag.message))
-				: copy.diagnostics;
-			return {
-				...copy,
-				description: ext?.description ?? pack?.description ?? "",
-				trust,
-				...(publisher ? { publisher } : {}),
-				...(ext?.plugin ? { plugin: ext.plugin } : {}),
-				...(tools.length > 0 ? { tools } : {}),
-				...(ext?.pluginPrompts ? { pluginPrompts: ext.pluginPrompts } : {}),
-				...(ext?.pluginSource ? { pluginSource: ext.pluginSource } : {}),
-				...(copy.state !== "loadable" && copy.state !== "shadowed" ? { remedy: inactiveCopyRemedy(copy) } : {}),
-				diagnostics,
-			};
-		});
+	const extByKey = filtered.some((copy) => copy.kind === "extension")
+		? new Map(
+				listInstalledExtensions(readServedPlugins, options.cwd, { all: true }).map((item) => [
+					`extension:${item.id}@${item.scope}`,
+					item,
+				]),
+			)
+		: new Map<string, InstalledExtension>();
+	const copies = filtered.map((copy) => {
+		const key = `${copy.ref}@${copy.scope}`;
+		const ext = copy.kind === "extension" ? extByKey.get(key) : undefined;
+		const pack = packByKey.get(key);
+		const publisher = copyPublisher(copy.kind, copy.name, copy.scope, options.cwd);
+		const trust = copy.state === "untrusted" || ext?.trustBlocked ? ("untrusted" as const) : copy.trust;
+		const tools = ext ? extensionTools(ext) : [];
+		const diagnostics = ext
+			? ext.diagnostics.map((diag) => (diag.path ? `${diag.message}: ${diag.path}` : diag.message))
+			: copy.diagnostics;
+		return {
+			...copy,
+			description: ext?.description ?? pack?.description ?? "",
+			trust,
+			...(publisher ? { publisher } : {}),
+			...(ext?.plugin ? { plugin: ext.plugin } : {}),
+			...(tools.length > 0 ? { tools } : {}),
+			...(ext?.pluginPrompts ? { pluginPrompts: ext.pluginPrompts } : {}),
+			...(ext?.pluginSource ? { pluginSource: ext.pluginSource } : {}),
+			...(copy.state !== "loadable" && copy.state !== "shadowed" ? { remedy: inactiveCopyRemedy(copy) } : {}),
+			diagnostics,
+		};
+	});
 	if (parsed.json) {
 		emit({ copies, diagnostics: inventory.diagnostics });
 		return 0;

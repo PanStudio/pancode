@@ -8,43 +8,35 @@ export const spec = defineCommandSpec({
 	hidden: false,
 });
 
+const leaf = (path: readonly [string, ...string[]], usage: string, summary: string) =>
+	defineCommandSpec({ path, summary, hidden: false, usage });
+
 /** Every extensions leaf in the order `pancode extensions --help` lists them; `--help --all` and `help --json` read these. */
 export const leaves = [
-	defineCommandSpec({
-		path: ["extensions", "init"],
-		summary: "scaffold a new extension directory",
-		hidden: false,
-		usage: "extensions init <id> [--template status|hook|panel|tool|workspace] [--out <path>]",
-	}),
-	defineCommandSpec({
-		path: ["extensions", "discover"],
-		summary: "scan a package directory or its children for extension manifests",
-		hidden: false,
-		usage: "extensions discover <path> [--json]",
-	}),
-	defineCommandSpec({
-		path: ["extensions", "validate"],
-		summary: "run an extension's startup registration check",
-		hidden: false,
-		usage: "extensions validate <path> [--json]",
-	}),
-	defineCommandSpec({
-		path: ["extensions", "test"],
-		summary: "run an extension package's tests",
-		hidden: false,
-		usage: "extensions test <path>",
-	}),
-	defineCommandSpec({
-		path: ["extensions", "run"],
-		summary: "invoke an installed extension's operator command",
-		hidden: false,
-		usage: "extensions run <id> <command> [--json] -- [arguments]",
-	}),
-	defineCommandSpec({
-		path: ["extensions", "services"],
-		summary: "inspect or assign an extension's model and session token budget",
-		hidden: false,
-		usage:
-			"extensions services <id> [--model <connection>/<model> [--session-tokens <n>] | --clear] [--user|--project] [--json]",
-	}),
+	leaf(
+		["extensions", "init"],
+		"extensions init <id> [--template status|hook|panel|tool|workspace] [--out <path>]",
+		"scaffold a new extension directory",
+	),
+	leaf(
+		["extensions", "discover"],
+		"extensions discover <path> [--json]",
+		"scan a package directory or its children for extension manifests",
+	),
+	leaf(
+		["extensions", "validate"],
+		"extensions validate <path> [--json]",
+		"run an extension's startup registration check",
+	),
+	leaf(["extensions", "test"], "extensions test <path>", "run an extension package's tests"),
+	leaf(
+		["extensions", "run"],
+		"extensions run <id> <command> [--json] -- [arguments]",
+		"invoke an installed extension's operator command",
+	),
+	leaf(
+		["extensions", "services"],
+		"extensions services <id> [--model <connection>/<model> [--session-tokens <n>] | --clear] [--user|--project] [--json]",
+		"inspect or assign an extension's model and session token budget",
+	),
 ] as const;
