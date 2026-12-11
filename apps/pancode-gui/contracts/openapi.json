@@ -2781,20 +2781,7 @@
 														"type": "string"
 													},
 													"kind": {
-														"anyOf": [
-															{
-																"type": "string",
-																"const": "skill"
-															},
-															{
-																"type": "string",
-																"const": "plugin"
-															},
-															{
-																"type": "string",
-																"const": "extension"
-															}
-														]
+														"$ref": "#/components/schemas/Union_1098a53b"
 													},
 													"name": {
 														"type": "string"
@@ -2964,7 +2951,118 @@
 											}
 										},
 										"copies": {
-											"$ref": "#/components/schemas/Array_c9730d18"
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": [
+													"ref",
+													"kind",
+													"name",
+													"scope",
+													"root",
+													"version",
+													"state",
+													"enabled",
+													"valid",
+													"compatible",
+													"effective",
+													"loadable",
+													"trust",
+													"origin",
+													"diagnostics"
+												],
+												"properties": {
+													"ref": {
+														"type": "string"
+													},
+													"kind": {
+														"$ref": "#/components/schemas/Union_1098a53b"
+													},
+													"name": {
+														"type": "string"
+													},
+													"scope": {
+														"$ref": "#/components/schemas/Union_0dda181c"
+													},
+													"root": {
+														"type": "string"
+													},
+													"version": {
+														"type": "string"
+													},
+													"state": {
+														"type": "string"
+													},
+													"enabled": {
+														"type": "boolean"
+													},
+													"valid": {
+														"type": "boolean"
+													},
+													"compatible": {
+														"type": "boolean"
+													},
+													"effective": {
+														"type": "boolean"
+													},
+													"loadable": {
+														"type": "boolean"
+													},
+													"trust": {
+														"anyOf": [
+															{
+																"type": "string",
+																"const": "trusted"
+															},
+															{
+																"type": "string",
+																"const": "foreign"
+															}
+														]
+													},
+													"overriddenBy": {
+														"$ref": "#/components/schemas/Union_0dda181c"
+													},
+													"origin": {
+														"type": "object",
+														"patternProperties": {
+															"^.*$": {}
+														}
+													},
+													"format": {
+														"type": "string"
+													},
+													"recordedDigest": {
+														"type": "string"
+													},
+													"observedDigest": {
+														"type": "string"
+													},
+													"installedAt": {
+														"type": "string"
+													},
+													"update": {
+														"type": "object",
+														"required": ["version", "reason"],
+														"properties": {
+															"version": {
+																"type": "string"
+															},
+															"reason": {
+																"type": "string"
+															}
+														},
+														"additionalProperties": false
+													},
+													"diagnostics": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
+													}
+												},
+												"additionalProperties": false
+											}
 										},
 										"resources": {
 											"type": "array",
@@ -4392,20 +4490,7 @@
 														"type": "string"
 													},
 													"kind": {
-														"anyOf": [
-															{
-																"type": "string",
-																"const": "skill"
-															},
-															{
-																"type": "string",
-																"const": "plugin"
-															},
-															{
-																"type": "string",
-																"const": "extension"
-															}
-														]
+														"$ref": "#/components/schemas/Union_1098a53b"
 													},
 													"name": {
 														"type": "string"
@@ -4575,7 +4660,118 @@
 											}
 										},
 										"copies": {
-											"$ref": "#/components/schemas/Array_c9730d18"
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": [
+													"ref",
+													"kind",
+													"name",
+													"scope",
+													"root",
+													"version",
+													"state",
+													"enabled",
+													"valid",
+													"compatible",
+													"effective",
+													"loadable",
+													"trust",
+													"origin",
+													"diagnostics"
+												],
+												"properties": {
+													"ref": {
+														"type": "string"
+													},
+													"kind": {
+														"$ref": "#/components/schemas/Union_1098a53b"
+													},
+													"name": {
+														"type": "string"
+													},
+													"scope": {
+														"$ref": "#/components/schemas/Union_0dda181c"
+													},
+													"root": {
+														"type": "string"
+													},
+													"version": {
+														"type": "string"
+													},
+													"state": {
+														"type": "string"
+													},
+													"enabled": {
+														"type": "boolean"
+													},
+													"valid": {
+														"type": "boolean"
+													},
+													"compatible": {
+														"type": "boolean"
+													},
+													"effective": {
+														"type": "boolean"
+													},
+													"loadable": {
+														"type": "boolean"
+													},
+													"trust": {
+														"anyOf": [
+															{
+																"type": "string",
+																"const": "trusted"
+															},
+															{
+																"type": "string",
+																"const": "foreign"
+															}
+														]
+													},
+													"overriddenBy": {
+														"$ref": "#/components/schemas/Union_0dda181c"
+													},
+													"origin": {
+														"type": "object",
+														"patternProperties": {
+															"^.*$": {}
+														}
+													},
+													"format": {
+														"type": "string"
+													},
+													"recordedDigest": {
+														"type": "string"
+													},
+													"observedDigest": {
+														"type": "string"
+													},
+													"installedAt": {
+														"type": "string"
+													},
+													"update": {
+														"type": "object",
+														"required": ["version", "reason"],
+														"properties": {
+															"version": {
+																"type": "string"
+															},
+															"reason": {
+																"type": "string"
+															}
+														},
+														"additionalProperties": false
+													},
+													"diagnostics": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
+													}
+												},
+												"additionalProperties": false
+											}
 										},
 										"resources": {
 											"type": "array",
@@ -48383,6 +48579,22 @@
 					},
 					{
 						"$ref": "#/components/schemas/Object_sum_479b787b"
+					}
+				]
+			},
+			"Union_1098a53b": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "skill"
+					},
+					{
+						"type": "string",
+						"const": "plugin"
+					},
+					{
+						"type": "string",
+						"const": "extension"
 					}
 				]
 			},

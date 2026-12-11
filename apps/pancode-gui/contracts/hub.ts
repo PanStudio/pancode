@@ -46,6 +46,34 @@ export const HubLineage = Type.Union([
 		closed,
 	),
 ]);
+const scope = Type.Union([Type.Literal("user"), Type.Literal("project")]);
+const hubCopyUpdate = Type.Object({ version: Type.String(), reason: Type.String() }, closed);
+export const HubCopy = Type.Object(
+	{
+		ref: Type.String(),
+		kind: entryKind,
+		name: Type.String(),
+		scope,
+		root: Type.String(),
+		version: Type.String(),
+		state: Type.String(),
+		enabled: Type.Boolean(),
+		valid: Type.Boolean(),
+		compatible: Type.Boolean(),
+		effective: Type.Boolean(),
+		loadable: Type.Boolean(),
+		trust: Type.Union([Type.Literal("trusted"), Type.Literal("foreign")]),
+		overriddenBy: Type.Optional(scope),
+		origin: record,
+		format: Type.Optional(Type.String()),
+		recordedDigest: Type.Optional(Type.String()),
+		observedDigest: Type.Optional(Type.String()),
+		installedAt: Type.Optional(Type.String()),
+		update: Type.Optional(hubCopyUpdate),
+		diagnostics: strings,
+	},
+	closed,
+);
 export const HubComponent = Type.Object(
 	{
 		key: Type.String(),
@@ -101,7 +129,7 @@ export const HubInventory = Type.Object(
 				closed,
 			),
 		),
-		copies: Type.Array(record),
+		copies: Type.Array(HubCopy),
 		resources: Type.Array(HubComponent),
 		diagnostics: strings,
 		truncated: Type.Object({ packages: Type.Boolean(), copies: Type.Boolean(), resources: Type.Boolean() }, closed),
@@ -191,7 +219,6 @@ export const HubVerifiers = Type.Object(
 	closed,
 );
 
-const scope = Type.Union([Type.Literal("user"), Type.Literal("project")]);
 const operation = Type.Union([
 	Type.Literal("install"),
 	Type.Literal("update"),
