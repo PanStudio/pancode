@@ -56,7 +56,7 @@ const TOUR_STEPS: readonly TourStep[] = [
 		title: "Meet Panos",
 		anchor: "composer",
 		body: [
-			"Panos is your coding agent in PanCode. Type a task, question, or @file path in the composer below and press Enter.",
+			"Panos is your coding agent in PanCode. Type a task, question, or @file path in the composer and press Enter.",
 			"Use / for built-in commands and ! to run a shell command directly.",
 		],
 	},
@@ -178,7 +178,7 @@ function overlayOptionsForTourStep(step: TourStep, anchor: TourAnchorState): Ove
 			return {
 				width,
 				maxHeight,
-				anchor: "bottom-left",
+				anchor: "bottom-right",
 				margin: {
 					top: 1,
 					right: 2,
@@ -218,7 +218,8 @@ function buttonChip(
 	return theme.fg("body", `[${text}]`);
 }
 
-function pointerMarkFor(anchor: TourAnchorKind): "top" | "bottom" | "left" | "none" {
+function pointerMarkFor(anchor: TourAnchorKind, fullscreen: boolean): "top" | "bottom" | "left" | "none" {
+	if (!fullscreen) return "none";
 	switch (anchor) {
 		case "tabs":
 			return "top";
@@ -235,6 +236,7 @@ function pointerMarkFor(anchor: TourAnchorKind): "top" | "bottom" | "left" | "no
 
 export interface TourOverlayOptions {
 	readonly inPanTerm?: boolean;
+	readonly fullscreen?: boolean;
 	readonly getRailState?: () => { readonly renderedWidth: number; readonly isExpanded: boolean } | null;
 	readonly onClose: () => void;
 	readonly onSubmitPrompt: (prompt: string) => void;
@@ -257,6 +259,7 @@ type TourTui = Pick<TUI, "showOverlay" | "requestRender"> & {
 /** Open the anchored onboarding tour overlay and return its live controller. */
 export function openTourOverlay(tui: TourTui, options: TourOverlayOptions): TourOverlayController {
 	const inPanTerm = options.inPanTerm ?? terminalHost().panterm !== null;
+	const fullscreen = options.fullscreen ?? true;
 	const steps = tourStepsForHost(inPanTerm);
 	let index = 0;
 	let hovered: TourButtonAction | null = null;
@@ -368,7 +371,7 @@ export function openTourOverlay(tui: TourTui, options: TourOverlayOptions): Tour
 			const inner = safeWidth - 2;
 			const contentWidth = Math.max(10, inner - 2);
 			const edge = (text: string): string => theme.fg("accent", text);
-			const mark = pointerMarkFor(step.anchor);
+			const mark = pointerMarkFor(step.anchor, fullscreen);
 			const nextHits: ButtonHit[] = [];
 
 			// Top border: title left, step counter right, optional upward pointer on tabs step.

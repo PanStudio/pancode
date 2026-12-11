@@ -440,6 +440,7 @@ function createTourOpener(
 					transitions.state = "tour";
 					active = tour.openTourOverlay(deps.tui, {
 						inPanTerm,
+						fullscreen: deps.tui.mode === "fullscreen",
 						getRailState: () => {
 							const rail = deps.getSidebarRail?.();
 							return rail ? { renderedWidth: rail.renderedWidth(), isExpanded: rail.isExpanded() } : null;
