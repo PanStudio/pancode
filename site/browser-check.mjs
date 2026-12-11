@@ -225,20 +225,18 @@ try {
 	await hubPage.locator("#hub-query").press("Escape");
 	assert.equal(await hubPage.locator("#hub-query").inputValue(), "");
 	assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), hubTotal, "Escape clears the filter");
-	for (const kind of hubCatalog.kinds) {
-		await hubPage.locator(`.hub-chip[data-hub-facet="kind"][data-hub-value="${kind}"]`).click();
-		const ofKind = await hubPage.locator(`[data-hub-ref][data-hub-kind="${kind}"]`).count();
-		assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), ofKind, `Kind ${kind} shows its rows`);
-		assert.equal(await hubPage.locator(`[data-hub-ref][data-hub-kind="${kind}"]:visible`).count(), ofKind);
+	for (const [facet, label, facetValues] of [
+		["kind", "Kind", hubCatalog.kinds],
+		["lineage", "Lineage", hubCatalog.lineages.map((item) => item.id)],
+	]) {
+		for (const value of facetValues) {
+			await hubPage.locator(`.hub-chip[data-hub-facet="${facet}"][data-hub-value="${value}"]`).click();
+			const expected = await hubPage.locator(`[data-hub-ref][data-hub-${facet}="${value}"]`).count();
+			assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), expected, `${label} ${value} shows its rows`);
+			assert.equal(await hubPage.locator(`[data-hub-ref][data-hub-${facet}="${value}"]:visible`).count(), expected);
+		}
+		await hubPage.locator(`.hub-chip[data-hub-facet="${facet}"][data-hub-value=""]`).click();
 	}
-	await hubPage.locator('.hub-chip[data-hub-facet="kind"][data-hub-value=""]').click();
-	for (const lineage of hubCatalog.lineages.map((item) => item.id)) {
-		await hubPage.locator(`.hub-chip[data-hub-facet="lineage"][data-hub-value="${lineage}"]`).click();
-		const ofLineage = await hubPage.locator(`[data-hub-ref][data-hub-lineage="${lineage}"]`).count();
-		assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), ofLineage, `Lineage ${lineage} shows its rows`);
-		assert.equal(await hubPage.locator(`[data-hub-ref][data-hub-lineage="${lineage}"]:visible`).count(), ofLineage);
-	}
-	await hubPage.locator('.hub-chip[data-hub-facet="lineage"][data-hub-value=""]').click();
 	const copyRow = hubPage.locator("[data-hub-ref]").first();
 	await copyRow.locator(".copy").click();
 	assert.equal(

@@ -1194,27 +1194,22 @@ const hubKindPlural = {
 const hubDomainLabels = new Map(hubCatalog.domains.map((item) => [item.id, item.label]));
 const hubLineageLabels = new Map(hubCatalog.lineages.map((item) => [item.id, item.label]));
 const hubShortUpstream = (text) => text.replace(/^https:\/\/github\.com\//, "");
+const hubProvideKinds = [
+	["skill", "skill", "skills"],
+	["agent", "agent", "agents"],
+	["playbook", "playbook", "playbooks"],
+	["prompt", "prompt", "prompts"],
+	["mcp", "MCP server", "MCP servers"],
+];
 const hubProvidesGroups = (row) => {
 	if (!row.provides?.length) return [];
-	const order = [
-		["skill", "skill", "skills"],
-		["agent", "agent", "agents"],
-		["playbook", "playbook", "playbooks"],
-		["prompt", "prompt", "prompts"],
-		["mcp", "MCP server", "MCP servers"],
-	];
-	return order
-		.map(([kind, one, many]) => {
-			const names = row.provides.filter((item) => item.kind === kind).map((item) => item.name);
-			return names.length ? { kind, one, many, names } : null;
-		})
-		.filter(Boolean)
-		.filter((group) => !(row.kind === "skill" && group.kind === "skill" && group.names.length === 1));
+	return hubProvideKinds.flatMap(([kind, one, many]) => {
+		const names = row.provides.filter((item) => item.kind === kind).map((item) => item.name);
+		return !names.length || (row.kind === "skill" && kind === "skill" && names.length === 1)
+			? []
+			: [{ one, many, names }];
+	});
 };
-const hubProvidesSummary = (row) =>
-	hubProvidesGroups(row)
-		.map((group) => `${group.names.length} ${group.names.length === 1 ? group.one : group.many}`)
-		.join(" · ");
 const hubSource = (row) => {
 	if (row.source.repository) {
 		const repo = row.source.repository.replace(/\.git$/, "").replace(/\/$/, "");
@@ -1226,10 +1221,10 @@ const hubSource = (row) => {
 };
 const hubRefLink = (targetRef) =>
 	`<a href="#${escapeHtml(targetRef.replace(":", "-"))}"><code>${escapeHtml(targetRef)}</code></a>`;
-const hubFactsLine = (row, { pairedInDomain = false } = {}) => {
-	const parts = [];
-	const summary = hubProvidesSummary(row);
-	if (summary) parts.push(summary);
+const hubFactsLine = (row, { pairedInDomain = false, providesGroups = hubProvidesGroups(row) } = {}) => {
+	const parts = providesGroups.map(
+		(group) => `${group.names.length} ${group.names.length === 1 ? group.one : group.many}`,
+	);
 	if (row.kind === "plugin" && row.paired) parts.push("Installs without the extension");
 	if (row.kind === "extension" && row.paired) {
 		parts.push(pairedInDomain ? `Serves ${row.paired}` : `Optional extension for ${row.paired}`);
@@ -1247,9 +1242,7 @@ const hubFactsLine = (row, { pairedInDomain = false } = {}) => {
 	else if (row.lineage.kind === "community") parts.push(`Independent publisher ${row.lineage.publisher}`);
 	return parts.join(" · ");
 };
-const hubCommand = (row) =>
-	`<div class="command-line"><code>${escapeHtml(row.install)}</code><button type="button" class="copy" hidden data-copy="${escapeHtml(row.install)}" aria-label="Copy the install command for ${escapeHtml(row.ref)}">Copy</button></div>`;
-const hubRow = (row, { tag = "li", roleClass = "", companion = false, pairedInDomain = false } = {}) => {
+const hubRow = (row, pairRole) => {
 	const id = `${row.kind}-${row.name}`;
 	const lineageLabel = hubLineageLabels.get(row.lineage.kind) ?? row.lineage.kind;
 	const domainLabel = hubDomainLabels.get(row.domain) ?? row.domain;
@@ -1312,29 +1305,11 @@ const hubRow = (row, { tag = "li", roleClass = "", companion = false, pairedInDo
 	]
 		.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`)
 		.join("");
-	const facts = hubFactsLine(row, { pairedInDomain });
-	const classes = ["hub-row", roleClass].filter(Boolean).join(" ");
-	const companionLabel = companion ? '<p class="hub-companion-label">Optional extension</p>' : "";
-	return `<${tag} class="${classes}" id="${escapeHtml(id)}" data-hub-ref="${escapeHtml(row.ref)}" data-hub-text="${escapeHtml(text)}" data-hub-kind="${escapeHtml(row.kind)}" data-hub-lineage="${escapeHtml(row.lineage.kind)}"><div class="hub-row-head">${companionLabel}<div class="hub-row-title"><h3>${escapeHtml(row.name)}</h3><span class="hub-version">v${escapeHtml(row.version)}</span></div><div class="hub-badges"><span class="tag hub-kind" data-kind="${escapeHtml(row.kind)}">${escapeHtml(row.kind)}</span><span class="tag hub-lineage" data-lineage="${escapeHtml(row.lineage.kind)}">${escapeHtml(lineageLabel)}</span></div></div><div class="hub-row-body"><details class="hub-row-more"><summary><span class="hub-summary-text">${escapeHtml(row.description)}</span></summary><dl class="hub-meta">${meta}</dl></details>${facts ? `<p class="hub-facts-line">${escapeHtml(facts)}</p>` : ""}</div>${hubCommand(row)}</${tag}>`;
-};
-const hubDomainItems = (rows) => {
-	const byRef = new Map(rows.map((row) => [row.ref, row]));
-	const pairedExtensions = new Set();
-	for (const row of rows)
-		if (row.kind === "plugin" && row.paired && byRef.has(row.paired)) pairedExtensions.add(row.paired);
-	const items = [];
-	for (const row of rows) {
-		if (pairedExtensions.has(row.ref)) continue;
-		if (row.kind === "plugin" && row.paired && byRef.has(row.paired)) {
-			const companion = byRef.get(row.paired);
-			items.push(
-				`<li class="hub-pair" data-hub-pair>${hubRow(row, { tag: "div", roleClass: "hub-row-primary", pairedInDomain: true })}${hubRow(companion, { tag: "div", roleClass: "hub-row-companion", companion: true, pairedInDomain: true })}</li>`,
-			);
-			continue;
-		}
-		items.push(hubRow(row));
-	}
-	return items.join("");
+	const tag = pairRole ? "div" : "li";
+	const classes = pairRole ? `hub-row hub-row-${pairRole}` : "hub-row";
+	const companionLabel = pairRole === "companion" ? '<p class="hub-companion-label">Optional extension</p>' : "";
+	const facts = hubFactsLine(row, { pairedInDomain: Boolean(pairRole), providesGroups });
+	return `<${tag} class="${classes}" id="${escapeHtml(id)}" data-hub-ref="${escapeHtml(row.ref)}" data-hub-text="${escapeHtml(text)}" data-hub-kind="${escapeHtml(row.kind)}" data-hub-lineage="${escapeHtml(row.lineage.kind)}"><div class="hub-row-head">${companionLabel}<div class="hub-row-title"><h3>${escapeHtml(row.name)}</h3><span class="hub-version">v${escapeHtml(row.version)}</span></div><div class="hub-badges"><span class="tag hub-kind" data-kind="${escapeHtml(row.kind)}">${escapeHtml(row.kind)}</span><span class="tag hub-lineage" data-lineage="${escapeHtml(row.lineage.kind)}">${escapeHtml(lineageLabel)}</span></div></div><div class="hub-row-body"><details class="hub-row-more"><summary><span class="hub-summary-text">${escapeHtml(row.description)}</span></summary><dl class="hub-meta">${meta}</dl></details>${facts ? `<p class="hub-facts-line">${escapeHtml(facts)}</p>` : ""}</div><div class="command-line"><code>${escapeHtml(row.install)}</code><button type="button" class="copy" hidden data-copy="${escapeHtml(row.install)}" aria-label="Copy the install command for ${escapeHtml(row.ref)}">Copy</button></div></${tag}>`;
 };
 const hubDomainRows = hubCatalog.domains.map((domain) => [
 	domain,
@@ -1346,23 +1321,35 @@ const hubDomainNav = `<nav class="hub-domains" aria-label="Browse domains"><ol>$
 			`<li><a href="#domain-${escapeHtml(domain.id)}">${escapeHtml(domain.label)} <span class="hub-domain-count">${rows.length}</span></a></li>`,
 	)
 	.join("")}</ol></nav>`;
-const hubKindChips = hubCatalog.kinds
+const hubChip = (facet, value, text) =>
+	`<button type="button" class="hub-chip" data-hub-facet="${facet}" data-hub-value="${escapeHtml(value)}" aria-pressed="${!value}">${escapeHtml(text)}</button>`;
+const hubFilterRows = [
+	["kind", "Kind", hubCatalog.kinds.map((kind) => [kind, hubKindPlural[kind] ?? kind])],
+	["lineage", "Origin", hubCatalog.lineages.map((item) => [item.id, item.label])],
+]
 	.map(
-		(kind) =>
-			`<button type="button" class="hub-chip" data-hub-facet="kind" data-hub-value="${escapeHtml(kind)}" aria-pressed="false">${escapeHtml(hubKindPlural[kind] ?? kind)}</button>`,
-	)
-	.join("");
-const hubLineageChips = hubCatalog.lineages
-	.map(
-		(lineage) =>
-			`<button type="button" class="hub-chip" data-hub-facet="lineage" data-hub-value="${escapeHtml(lineage.id)}" aria-pressed="false">${escapeHtml(lineage.label)}</button>`,
+		([facet, label, items]) =>
+			`<div class="hub-filter-row"><span class="hub-filter-label" id="hub-${facet}-label">${label}</span><div class="hub-chips" role="group" aria-labelledby="hub-${facet}-label">${[["", "All"], ...items].map(([v, t]) => hubChip(facet, v, t)).join("")}</div></div>`,
 	)
 	.join("");
 const hubGroups = hubDomainRows
-	.map(
-		([domain, rows]) =>
-			`<section class="hub-group" id="domain-${escapeHtml(domain.id)}" aria-labelledby="hub-domain-${escapeHtml(domain.id)}" data-hub-group data-hub-domain="${escapeHtml(domain.id)}"><h2 id="hub-domain-${escapeHtml(domain.id)}">${escapeHtml(domain.label)} <span class="hub-group-count" data-hub-group-count>${rows.length}</span></h2><ul class="hub-rows">${hubDomainItems(rows)}</ul></section>`,
-	)
+	.map(([domain, rows]) => {
+		const byRef = new Map(rows.map((row) => [row.ref, row]));
+		const pairedExtensions = new Set(
+			rows.filter((row) => row.kind === "plugin" && byRef.has(row.paired)).map((row) => row.paired),
+		);
+		const items = [];
+		for (const row of rows) {
+			if (pairedExtensions.has(row.ref)) continue;
+			const companion = row.kind === "plugin" ? byRef.get(row.paired) : undefined;
+			items.push(
+				companion
+					? `<li class="hub-pair" data-hub-pair>${hubRow(row, "primary")}${hubRow(companion, "companion")}</li>`
+					: hubRow(row),
+			);
+		}
+		return `<section class="hub-group" id="domain-${escapeHtml(domain.id)}" aria-labelledby="hub-domain-${escapeHtml(domain.id)}" data-hub-group data-hub-domain="${escapeHtml(domain.id)}"><h2 id="hub-domain-${escapeHtml(domain.id)}">${escapeHtml(domain.label)} <span class="hub-group-count" data-hub-group-count>${rows.length}</span></h2><ul class="hub-rows">${items.join("")}</ul></section>`;
+	})
 	.join("\n");
 const hubIndexLink = `<a href="${repository}/blob/${hubCommit ?? ref}/${hubCatalog.source.path}"><code>${escapeHtml(hubCatalog.source.path)}</code></a>`;
 const hubAt = hubCommit
@@ -1371,7 +1358,7 @@ const hubAt = hubCommit
 const hubSlots = {
 	"hub-count": String(hubCatalog.rows.length),
 	"hub-domains": hubDomainNav,
-	"hub-filter": `<div class="hub-filter" data-hub-filter hidden><div class="hub-filter-search"><label for="hub-query">Filter catalog</label><input id="hub-query" type="search" autocomplete="off" spellcheck="false" placeholder="Name, component, domain, publisher or description"></div><div class="hub-filter-row"><span class="hub-filter-label" id="hub-kind-label">Kind</span><div class="hub-chips" role="group" aria-labelledby="hub-kind-label"><button type="button" class="hub-chip" data-hub-facet="kind" data-hub-value="" aria-pressed="true">All</button>${hubKindChips}</div></div><div class="hub-filter-row"><span class="hub-filter-label" id="hub-lineage-label">Origin</span><div class="hub-chips" role="group" aria-labelledby="hub-lineage-label"><button type="button" class="hub-chip" data-hub-facet="lineage" data-hub-value="" aria-pressed="true">All</button>${hubLineageChips}</div></div><p class="hub-filter-count" aria-live="polite" data-hub-count>${hubCatalog.rows.length} of ${hubCatalog.rows.length} packages</p></div>`,
+	"hub-filter": `<div class="hub-filter" data-hub-filter hidden><div class="hub-filter-search"><label for="hub-query">Filter catalog</label><input id="hub-query" type="search" autocomplete="off" spellcheck="false" placeholder="Name, component, domain, publisher or description"></div>${hubFilterRows}<p class="hub-filter-count" aria-live="polite" data-hub-count>${hubCatalog.rows.length} of ${hubCatalog.rows.length} packages</p></div>`,
 	"hub-groups": hubGroups,
 	"hub-source": `Bundled with PanCode v${escapeHtml(product.version)}: ${hubIndexLink} at ${hubAt}, sha256 <code class="hub-sha" data-hub-sha256>${hubCatalog.source.sha256}</code>.`,
 };

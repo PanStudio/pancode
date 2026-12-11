@@ -2453,7 +2453,9 @@
 	.hub-domains a:is(:hover, :focus-visible) {
 		border-color: var(--accent);
 	}
-	.hub-domain-count {
+	.hub-domain-count,
+	.hub-group-count,
+	.hub-version {
 		font: 0.75rem var(--font-mono);
 		color: var(--muted);
 	}
@@ -2491,12 +2493,15 @@
 		align-items: center;
 		gap: var(--space-2) var(--space-3);
 	}
-	.hub-filter-label {
-		min-inline-size: 3.5rem;
+	.hub-filter-label,
+	.hub-companion-label {
 		font: var(--type-label);
 		color: var(--muted);
 		text-transform: uppercase;
 		letter-spacing: var(--tracking-label);
+	}
+	.hub-filter-label {
+		min-inline-size: 3.5rem;
 	}
 	.hub-filter-count {
 		margin: 0;
@@ -2538,10 +2543,6 @@
 		padding-block-end: var(--space-3);
 		border-block-end: 1px solid var(--line-control);
 	}
-	.hub-group-count {
-		font: 0.75rem var(--font-mono);
-		color: var(--muted);
-	}
 	.hub-rows {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
@@ -2574,10 +2575,6 @@
 	}
 	.hub-companion-label {
 		margin: 0 0 var(--space-1);
-		font: var(--type-label);
-		color: var(--muted);
-		text-transform: uppercase;
-		letter-spacing: var(--tracking-label);
 	}
 	.hub-row-head {
 		display: grid;
@@ -2594,16 +2591,13 @@
 		font: 600 1rem / 1.3 var(--font-mono);
 		overflow-wrap: anywhere;
 	}
-	.hub-version {
-		font: 0.75rem var(--font-mono);
-		color: var(--muted);
-	}
 	.hub-badges {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-1);
 	}
-	.hub-kind[data-kind="plugin"] {
+	.hub-kind[data-kind="plugin"],
+	.hub-lineage[data-lineage="curated"] {
 		color: var(--secondary);
 		border-color: var(--secondary);
 	}
@@ -2615,20 +2609,8 @@
 		color: var(--accent);
 		border-color: var(--accent);
 	}
-	.hub-lineage[data-lineage="curated"] {
-		color: var(--secondary);
-		border-color: var(--secondary);
-	}
 	.hub-lineage[data-lineage="synthesized"] {
 		color: var(--ink-soft);
-	}
-	.hub-tier[data-tier="core"] {
-		color: var(--accent);
-		border-color: var(--accent);
-	}
-	.hub-tier[data-tier="verified"] {
-		color: var(--secondary);
-		border-color: var(--secondary);
 	}
 	.hub-row-body {
 		min-inline-size: 0;

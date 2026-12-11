@@ -4,10 +4,10 @@
 	const filter = document.querySelector("[data-hub-filter]");
 	if (!filter) return;
 	const [input, count] = [filter.querySelector("input"), filter.querySelector("[data-hub-count]")];
-	const chips = [...filter.querySelectorAll(".hub-chip")];
-	const groups = [...document.querySelectorAll("[data-hub-group]")];
+	const chips = filter.querySelectorAll(".hub-chip");
+	const groups = document.querySelectorAll("[data-hub-group]");
 	const total = document.querySelectorAll("[data-hub-ref]").length;
-	const active = { kind: "", lineage: "" };
+	let active = { kind: "", lineage: "" };
 	const apply = () => {
 		const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
 		for (const c of chips) c.setAttribute("aria-pressed", String(active[c.dataset.hubFacet] === c.dataset.hubValue));
@@ -36,7 +36,7 @@
 		if (e.key !== "Escape" || (!input.value && !active.kind && !active.lineage)) return;
 		e.preventDefault();
 		input.value = "";
-		Object.assign(active, { kind: "", lineage: "" });
+		active = { kind: "", lineage: "" };
 		apply();
 	});
 	filter.addEventListener("click", ({ target }) => {

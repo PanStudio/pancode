@@ -72,11 +72,7 @@ async function validator() {
 		parse,
 		parseHubIndexRows: catalog.parseHubIndexRows,
 		parseHubRevocations: revocations.parseHubRevocations,
-		HUB_DOMAINS: words.HUB_DOMAINS,
-		HUB_DOMAIN_LABELS: words.HUB_DOMAIN_LABELS,
-		HUB_ENTRY_KINDS: words.HUB_ENTRY_KINDS,
-		HUB_LINEAGE_KINDS: words.HUB_LINEAGE_KINDS,
-		HUB_LINEAGE_LABELS: words.HUB_LINEAGE_LABELS,
+		words,
 	};
 }
 
@@ -90,16 +86,7 @@ function rowSource(item) {
 
 /** The catalog JSON text for one index file; throws a Refusal naming the first problem. */
 export async function deriveCatalog(indexFile = defaultIndex) {
-	const {
-		parse,
-		parseHubIndexRows,
-		parseHubRevocations,
-		HUB_DOMAINS,
-		HUB_DOMAIN_LABELS,
-		HUB_ENTRY_KINDS,
-		HUB_LINEAGE_KINDS,
-		HUB_LINEAGE_LABELS,
-	} = await validator();
+	const { parse, parseHubIndexRows, parseHubRevocations, words } = await validator();
 	const bytes = readFileSync(indexFile);
 	let parsed;
 	try {
@@ -118,37 +105,27 @@ export async function deriveCatalog(indexFile = defaultIndex) {
 	}
 	if (diagnostics.length > 0) throw new Refusal(diagnostics[0]);
 	if (rows.length !== entries.length) throw new Refusal("the row validator dropped a row without naming it");
-	const refs = new Set(rows.map((row) => `${row.kind}:${row.name}`));
-	for (const row of rows)
-		for (const ref of row.requires ?? [])
-			if (!refs.has(ref)) throw new Refusal(`${row.kind}:${row.name} requires ${ref}, which hub/index.yaml does not hold`);
 	const revoked = new Set(parseHubRevocations(parsed.revoked).map((item) => item.sha256));
 	const active = rows.map((row, index) => ({ row, raw: entries[index] })).filter(({ row }) => !revoked.has(row.sha256));
 	const activeByRef = new Map(active.map(({ row }) => [`${row.kind}:${row.name}`, row]));
 	// Extension rows declare the plugin they serve; project the pairing in both directions.
-	const pairedExtensionByPlugin = new Map();
+	const pairedByRef = new Map();
 	for (const { row } of active) {
 		if (row.kind !== "extension" || !row.plugin) continue;
 		const targetRef = `plugin:${row.plugin}`;
+		const extRef = `extension:${row.name}`;
 		const plugin = activeByRef.get(targetRef);
 		if (!plugin || plugin.publisher !== row.publisher)
-			throw new Refusal(`extension:${row.name} names plugin ${row.plugin}, which is absent or has another publisher`);
-		pairedExtensionByPlugin.set(targetRef, `extension:${row.name}`);
+			throw new Refusal(`${extRef} names plugin ${row.plugin}, which is absent or has another publisher`);
+		pairedByRef.set(targetRef, extRef);
+		pairedByRef.set(extRef, targetRef);
 	}
-	const domainRank = new Map(HUB_DOMAINS.map((domain, index) => [domain, index]));
+	const domainRank = new Map(words.HUB_DOMAINS.map((domain, index) => [domain, index]));
 	const kindRank = { plugin: 0, extension: 1, skill: 2 };
 	const kept = active
 		.map(({ row, raw }) => {
 			const ref = `${row.kind}:${row.name}`;
-			if (!row.category || !domainRank.has(row.category))
-				throw new Refusal(`${ref} has no permitted browse domain in hub/index.yaml`);
-			if (!row.lineage) throw new Refusal(`${ref} has no editorial lineage in hub/index.yaml`);
-			const paired =
-				row.kind === "extension" && row.plugin
-					? `plugin:${row.plugin}`
-					: row.kind === "plugin"
-						? pairedExtensionByPlugin.get(ref)
-						: undefined;
+			const paired = pairedByRef.get(ref);
 			const provides = row.provides?.length ? row.provides.map(({ kind, name }) => ({ kind, name })) : undefined;
 			return {
 				ref,
@@ -185,9 +162,9 @@ export async function deriveCatalog(indexFile = defaultIndex) {
 			rows: entries.length,
 			revoked: entries.length - kept.length,
 		},
-		domains: HUB_DOMAINS.map((id) => ({ id, label: HUB_DOMAIN_LABELS[id] })),
-		lineages: HUB_LINEAGE_KINDS.map((id) => ({ id, label: HUB_LINEAGE_LABELS[id] })),
-		kinds: [...HUB_ENTRY_KINDS],
+		domains: words.HUB_DOMAINS.map((id) => ({ id, label: words.HUB_DOMAIN_LABELS[id] })),
+		lineages: words.HUB_LINEAGE_KINDS.map((id) => ({ id, label: words.HUB_LINEAGE_LABELS[id] })),
+		kinds: [...words.HUB_ENTRY_KINDS],
 		rows: kept,
 	};
 	return `${JSON.stringify(catalog, null, "\t")}\n`;
