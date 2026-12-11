@@ -17,7 +17,7 @@
 	"pages": {
 		"/compare.html": {
 			"title": "PanCode with your coding agents: what the workspace adds",
-			"description": "Stand on Claude Code, Codex, Gemini and your models. See what PanCode adds around them: PanTerm, scoped routes, declared checks, sandbox and goal threads.",
+			"description": "Stand on Claude Code, Codex, Antigravity and your models. See what PanCode adds: PanTerm, scoped routes, declared checks, sandbox and goal threads.",
 			"preview": "tui-interop"
 		},
 		"/learn.html": {
