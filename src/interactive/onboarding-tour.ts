@@ -40,13 +40,13 @@ const STEPS: readonly StepRow[] = [
 	[
 		"The side rail",
 		"top-left",
-		"The left rail switches between HOME (projects, sessions, open a folder), THREADS, and FOLDERS. Click the rail or press Alt+H; right-click any row for actions.",
+		"Left rail: HOME (projects, sessions, open folder), THREADS, and FOLDERS. Click or Alt+H; right-click rows.",
 		true,
 	],
 	[
 		"Projects and tabs",
 		"top-left",
-		"Picking a project or session in HOME opens it in a new PanTerm tab while this Home tab stays open. Switch back here any time to open another folder.",
+		"Pick a project or session in HOME to open a new PanTerm tab while this Home tab stays open for switching folders.",
 		true,
 	],
 	[
