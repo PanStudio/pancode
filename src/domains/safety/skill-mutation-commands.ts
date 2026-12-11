@@ -20,7 +20,6 @@ const UNCONTAINED_HUB_STATE_VERBS: ReadonlySet<string> = new Set([
 	"remove",
 	"enable",
 	"disable",
-	"pin",
 	"import",
 ]);
 
@@ -98,7 +97,7 @@ function standaloneCommandArgv(command: string, strictOps = false): string[] | n
 }
 
 /**
- * True when `command` is one literal `pancode hub <install|update|remove|enable|disable|pin|import>`
+ * True when `command` is one literal `pancode hub <install|update|remove|enable|disable|import>`
  * or `pancode archive import` mutation with no `$`, backtick, newline, chaining,
  * unquoted glob/brace, hidden quoting, root flags, wrappers, leading env
  * assignments or file write redirections.
@@ -107,7 +106,14 @@ export function isStandaloneHubStateMutation(command: string): boolean {
 	const argv = standaloneCommandArgv(command);
 	if (argv === null || argv[0] !== "pancode") return false;
 	if (argv[1] === "hub") {
-		const verb = firstPositionalVerb(argv.slice(2), ["--kind", "--from"]);
+		const verb = firstPositionalVerb(argv.slice(2), [
+			"--kind",
+			"--from",
+			"--domain",
+			"--lineage",
+			"--provides",
+			"--format",
+		]);
 		if (verb === undefined || !UNCONTAINED_HUB_STATE_VERBS.has(verb)) return false;
 	} else if (argv[1] === "archive") {
 		if (firstPositionalVerb(argv.slice(2), ["--out"]) !== "import") return false;
@@ -179,7 +185,7 @@ function parsePancodeInvocation(
 	if (rootHelp) return null;
 	const first = tokenArgs[0];
 	if (first === undefined) return null;
-	// Unquoted brace expansion in the resource name (`pancode {hub,skills} ...`) cannot be ruled read-only.
+	// Unquoted brace expansion in the resource name (`pancode {hub,extensions} ...`) cannot be ruled read-only.
 	if (first.value.includes("{") && (!first.quoted || hasUnquotedMeta(rawCommand, /\{/u))) {
 		return { resource: first.value, args: tokenArgs.slice(1), braceResource: true };
 	}
@@ -217,7 +223,7 @@ export function invokesExtensionPackageCode(command: string): boolean {
 		if (parsed === null || parsed.braceResource || parsed.resource !== "extensions") continue;
 		const rest = parsed.args.map((token) => token.value);
 		if (rest.includes("--help") || rest.includes("-h")) continue;
-		const verb = firstPositionalVerb(rest, ["--kind", "--from", "--model", "--session-tokens"]);
+		const verb = firstPositionalVerb(rest, ["--model", "--session-tokens", "--template", "--out"]);
 		if (verb === "test" || verb === "validate") return true;
 	}
 	return false;
@@ -238,15 +244,7 @@ export function invokesPancodeSkillMutation(command: string, excludeHub = false)
 			continue;
 		}
 		const { resource, args } = parsed;
-		if (
-			resource !== "skills" &&
-			resource !== "hub" &&
-			resource !== "plugins" &&
-			resource !== "extensions" &&
-			resource !== "interop" &&
-			resource !== "archive"
-		)
-			continue;
+		if (resource !== "hub" && resource !== "extensions" && resource !== "interop" && resource !== "archive") continue;
 		if (excludeHub && resource === "hub") continue;
 		if (resourceCliMutatesSkills(resource, args, !excludeHub, command)) return true;
 	}
@@ -254,21 +252,19 @@ export function invokesPancodeSkillMutation(command: string, excludeHub = false)
 }
 
 function resourceCliMutatesSkills(
-	resource: "skills" | "hub" | "plugins" | "extensions" | "interop" | "archive",
+	resource: "hub" | "extensions" | "interop" | "archive",
 	args: ReadonlyArray<ShellToken>,
 	confirmable: boolean,
 	rawCommand: string,
 ): boolean {
-	// Both resource parsers accept flags before the verb. Consume their value
-	// options so a catalog path or filter called --yes or --help is not treated as a flag.
+	// Resource parsers accept flags before the verb. Consume their value options
+	// so a catalog path or filter called --yes or --help is not treated as a flag.
 	const valueOptions =
-		resource === "skills"
-			? ["--name", "--category", "--scenario", "--workspace", "--timeout"]
-			: resource === "archive"
-				? ["--out"]
-				: resource === "extensions"
-					? ["--kind", "--from", "--model", "--session-tokens"]
-					: ["--kind", "--from", "--source"];
+		resource === "archive"
+			? ["--out"]
+			: resource === "extensions"
+				? ["--model", "--session-tokens", "--template", "--out"]
+				: ["--kind", "--from", "--source", "--domain", "--lineage", "--provides", "--format"];
 	let verbToken: ShellToken | undefined;
 	let confirmed = false;
 	let dryRun = false;
@@ -293,16 +289,14 @@ function resourceCliMutatesSkills(
 	// Unquoted brace expansion in the verb (`pancode hub {install,push}`) can expand to a mutating verb.
 	if (confirmable && verbToken?.value.includes("{") && (!verbToken.quoted || hasUnquotedMeta(rawCommand, /\{/u)))
 		return true;
-	if (resource === "skills") return verb === "install" || verb === "update" || verb === "sync";
 	// An archive import installs packages and writes resources from an archive the
 	// model may have authored; its dry run only plans.
 	if (resource === "archive") return confirmable && verb === "import" && !dryRun;
-	if (resource === "plugins" || resource === "extensions") {
-		if (["install", "update", "remove", "enable", "disable", "pin"].includes(verb ?? "")) return true;
-		if (resource === "extensions" && verb === "services" && assignsExtensionService) return true;
+	if (resource === "extensions") {
+		if (verb === "services" && assignsExtensionService) return true;
 		// Both authoring verbs run package code (startup registration, `*.test.ts`),
 		// so they need the operator the way an install does.
-		return resource === "extensions" && confirmable && (verb === "test" || verb === "validate");
+		return confirmable && (verb === "test" || verb === "validate");
 	}
 	if (resource === "interop") return verb === "adopt" && confirmed && !dryRun;
 	// A package of any kind may carry skills or require a skill dependency.
@@ -321,7 +315,6 @@ const HUB_MUTATION_VERBS = [
 	"remove",
 	"enable",
 	"disable",
-	"pin",
 	"register",
 	"package",
 	"sync",
