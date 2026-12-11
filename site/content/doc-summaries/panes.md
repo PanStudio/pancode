@@ -14,6 +14,8 @@ In fullscreen PanTerm, the side rail starts expanded: on **HOME** in a home-fold
 
 All three views support mouse click, hover, wheel scrolling and right-click menus (**Open in new tab**, **Open here**, **Copy path** in **HOME**). With the rail focused, use `j`/`k` or arrows to move, **Enter** to open, digits `1` to `9` to quick-open in **HOME**, and **Esc** to return to the composer.
 
+Your first interactive launch shows a once-only skippable onboarding tour: six steps in PanTerm and four in other terminals (or a one-line notice in screen-reader and ASCII mode), never on resume. Navigate with mouse or arrow keys, press **Esc** to skip, replay with `/tour`, or press **Enter** on the last step to ask Panos `Show me around PanCode`.
+
 ## Agent tabs and panes
 
 Under **THREADS**, the **agents** section lists this session's creator, child sessions, running workers and other live sessions on this machine with their heartbeat state. Open a row's menu to message an agent, focus or open its tab, or close an owned session.

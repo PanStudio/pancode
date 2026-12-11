@@ -26,6 +26,7 @@ pancode run --read-only --cwd /path/to/project "Explain this project's test setu
 | Command | What it opens or does |
 | --- | --- |
 | `/help` | Commands and effective keybindings |
+| `/tour` | Replay the step-by-step onboarding tour (interactive terminal only) |
 | `/model` | Model picker; apply to this session, thread, project, or user scope |
 | `/routes` | Open the routes table, or `/routes use <set>` to switch this session's route set |
 | `/settings` | Settings, grouped by area |

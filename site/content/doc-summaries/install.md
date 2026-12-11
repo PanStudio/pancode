@@ -84,7 +84,7 @@ pancode configure
 pancode
 ```
 
-On a new install, `pancode` opens **Guided setup**; `pancode configure` runs it again. Pick a subscription, API key or server. Setup tests ordinary chat connections. A team setup file saves on confirmation without a chat test. A discovered local server waits for your approval. You need no PanCode account; your provider sets its prices.
+On a new install, `pancode` opens **Guided setup** and starts a short skippable onboarding tour (replay with `/tour`); `pancode configure` runs setup again. Pick a subscription, API key or server. Ordinary chat connections are tested, team setup files save on confirmation, and discovered local servers wait for approval. You need no PanCode account; your provider sets its prices.
 
 After importing settings, use `pancode connections --probe --connection <id>` to check that the endpoint answers. Substitute your connection's ID.
 
@@ -103,6 +103,8 @@ Installer installs update themselves in the background, at most once a day. On L
 The installer keeps the previous version. `pancode upgrade --rollback` makes it current again. An install made with an exact `--version` stays pinned to that version until you run the installer with `--version latest`.
 
 If an upgrade is refused over a setting the installed version cannot repair, the installer prints the new version's own `doctor --fix` command to run.
+
+Upgrading a 0.9.8 installer install with `pancode upgrade` also provisions PanTerm during post-install and keeps the desktop launcher synced across upgrades and `--rollback`. When an upgrade removes retired routing keys, `pancode upgrade` and `pancode doctor` name them and point to `pancode routes plan --apply`.
 
 `pancode uninstall` removes your settings, credentials, sessions and caches, the launcher, the desktop app's background service, every installed version of an installer install, and the package of an npm global install. It previews what it will delete and asks first, and it stops with exit 1 while a session is open on this state directory. Add `--keep-binary` to keep the program, `--keep-config` to keep settings and credentials, or `--dry-run` to only look. Removing the program with npm or bun keeps those files. Project `.pancode/` directories are never removed.
 

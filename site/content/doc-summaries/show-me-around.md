@@ -1,12 +1,12 @@
 ## Ask in your own words
 
-For a tour of the installation in front of you, ask PanCode in a terminal or desktop session:
+Your first interactive launch shows a once-only skippable tour (six steps in PanTerm, four in other terminals, or a one-line notice in screen-reader and ASCII mode; replay with `/tour`). Its last step offers to ask Panos `Show me around PanCode`, or type it yourself in any session:
 
 ```text
 Show me around PanCode
 ```
 
-"Give me a tour", "what can you do" and "help me set this up" work the same way. There is no tour mode, setting or flag. PanCode's guides and source ship with every install, and PanCode reads its own live settings, so it looks up each detail before it tells you. A first boot shows the same prompt on the welcome screen.
+"Give me a tour", "what can you do" and "help me set this up" work the same way. PanCode's guides and source ship with every install, and PanCode reads its own live settings, so it looks up each detail before it tells you.
 
 ## What happens
 
