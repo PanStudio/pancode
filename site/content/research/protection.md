@@ -2,7 +2,7 @@
 
 - PanCode tools, the Claude SDK bridge and mediated ACP share admission. Fixed blocks beat read-only, confirmation and autonomy rules. Protected paths, credentials, trust and disk formatting stay blocked even in `yolo`.
 - Contained calls and destructive calls with a reversible snapshot can run without an approval card.
-- A tool-free judge reads your requests, host facts and the randomly tagged call, not assistant text, reasoning or results. Leaving containment needs a match in your words. Three different block rules or twenty total escalate to you.
+- A tool-free judge reads your requests, host facts and the randomly tagged call, not assistant text, reasoning or results. An explicit sandbox escape (`unsandboxed: true`) is not reviewed by the judge and requires operator approval or a matching approved session scope. Three different block rules or twenty total escalate to you.
 - Project rules can only tighten user settings. Optional information-flow labels attach to paths and results before calls, survive compaction and resume, and gate outbound requests. Unreadable records block transfers.
 
 ## Source map

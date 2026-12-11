@@ -8,7 +8,7 @@ When would a scientist accept a change? Can staged modernization pass independen
 
 PanCode installs without root on a login node. Agents can call Slurm, PBS, LSF or Flux clients outside the sandbox. At default autonomy the judge reviews those calls and asks if undecided. PanCode does not schedule its own workers through them.
 
-The project store tags results outside the tree, hashes them and records provenance once. A `run_script` result names its script and inputs. There is no version history; the store was exercised only on Linux.
+The project store tags results outside the tree, hashes blobs up to 64 MiB on `put` (larger blobs are hashed explicitly with `store verify --hash-large`), and records provenance once. A `run_script` result names its script and inputs. There is no version history; the store was exercised only on Linux.
 
 Campaigns can optimize one sweep point or gate candidates on every point. `research resume` continues a stopped or expired campaign within the original budget. Headless runs and workers seal their records; integrity is not scientific validity.
 

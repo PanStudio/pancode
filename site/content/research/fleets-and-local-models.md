@@ -31,7 +31,7 @@ We plan to run paired trials comparing a single agent, reviewed builders, and co
 
 ## Directions to work on
 
-Compare checked tasks across one agent, compete, and council. Map failures in tool use, context, and multi-file edits. Experiment with worker routing via `routes` and `fleet.concurrency`, or compare similarly priced diffusion and autoregressive models.
+Compare checked tasks across one agent, compete, and council. Map failures in tool use, context, and multi-file edits. Experiment with worker routing via `routes` and `routeSets` and concurrency caps via `fleet.concurrency`, or compare similarly priced diffusion and autoregressive models.
 
 ## Build on it
 

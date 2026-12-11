@@ -67,7 +67,7 @@ Native workers check each model request. Coding agents that make their own model
 - Labels apply to the whole session, not to individual passages.
 - Shell commands are observed conservatively and incompletely. A read hidden in a script, a variable, or a `cd` is not reliably seen.
 - A rule controls where content may go. Whether a file may be read at all is still decided by permissions.
-- At `yolo`, `web_fetch`, `web_read` and MCP tool calls are not refused on a label. Model requests are still checked.
+- At unconfined `yolo` (`safety.yoloConfinement: unconfined`), `web_fetch`, `web_read` and MCP tool calls are not refused on a label; default contained `yolo` still enforces labels, and model requests are always checked.
 - Writes carry no label. A file a restricted session writes can later be read and sent anywhere.
 :::
 
