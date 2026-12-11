@@ -18,6 +18,8 @@ import {
 	readStrictLayeredSettings,
 	updateLayeredSettings,
 	updateProjectLocalSettings,
+	writeProjectLocalRoutes,
+	writeUserRoutes,
 } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
@@ -493,14 +495,16 @@ async function runApply(
 		}
 		const allRouteKeys = proposal.changes.every((c) => c.kind === "control" && routeKeyOf(c.path) !== null);
 		if (allRouteKeys) {
-			const routeScope = targetScope === "project" ? "project.local" : "user";
+			const entries: Array<{ key: string; value: RouteEntryValue | null }> = [];
 			for (const change of proposal.changes) {
 				if (change.kind !== "control") continue;
 				const key = routeKeyOf(change.path) as string;
 				const parsedVal = parseRouteWriteValue(key, change.value);
 				if ("error" in parsedVal) throw new Error(parsedVal.error);
-				setRoute(routeScope, key, parsedVal.value, { cwd: proposal.cwd });
+				entries.push({ key, value: parsedVal.value });
 			}
+			if (targetScope === "project") writeProjectLocalRoutes(entries, proposal.cwd);
+			else writeUserRoutes(entries, proposal.cwd);
 		} else if (targetScope === "project") {
 			writeProject(proposal.cwd, (current) => {
 				for (const change of proposal.changes) applyChange(current, change);
@@ -669,10 +673,11 @@ async function runRollback(
 		if (targetScope === "project") {
 			const allRouteKeys = touchedConnectionIds.size === 0 && [...touchedControls].every((p) => routeKeyOf(p) !== null);
 			if (allRouteKeys) {
-				for (const path of touchedControls) {
-					const val = entry.absentBefore.includes(path) ? null : (structuredClone(entry.before[path]) as RouteEntryValue);
-					setRoute("project.local", routeKeyOf(path) as string, val, { cwd: entryCwd });
-				}
+				const entries = [...touchedControls].map((path) => ({
+					key: routeKeyOf(path) as string,
+					value: entry.absentBefore.includes(path) ? null : (structuredClone(entry.before[path]) as RouteEntryValue),
+				}));
+				writeProjectLocalRoutes(entries, entryCwd);
 			} else {
 				writeProject(entryCwd, (current) => {
 					applyRollbackSnapshot(current, entry, touchedControls, touchedConnectionIds);

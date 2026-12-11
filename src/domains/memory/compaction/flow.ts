@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { markColdRouteFailure } from "../../../core/call-failure.js";
+import { markColdRouteFailure, markRouteRefusal } from "../../../core/call-failure.js";
 import type { PancodeSettings } from "../../../core/config.js";
 import type { ThinkingLevel } from "../../../core/defaults.js";
 import type { SideCallAuth } from "../../../core/oauth-retry.js";
@@ -162,7 +162,9 @@ async function resolveCompactionTarget(
 	if (!resolved.ok) {
 		// Configured identifiers and provider diagnostics can contain terminal controls.
 		// Keep the failure actionable without echoing arbitrary provider/config text.
-		throw new Error("the compaction route cannot run as a summarizer; select an available HTTP chat model");
+		throw markRouteRefusal(
+			new Error("the compaction route cannot run as a summarizer; select an available HTTP chat model"),
+		);
 	}
 	const route = resolved.connection;
 	let model: EngineModel;
@@ -173,7 +175,9 @@ async function resolveCompactionTarget(
 			providers.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null,
 		);
 	} catch {
-		throw new Error("the compaction route could not be prepared; check the selected connection/model configuration");
+		throw markRouteRefusal(
+			new Error("the compaction route could not be prepared; check the selected connection/model configuration"),
+		);
 	}
 	const refined = refineRuntimeConnectionWithModelHints(route, model, providers.knowledgeBase);
 	applyModelCapabilityPatch(model, refined.capabilities);
@@ -185,8 +189,10 @@ async function resolveCompactionTarget(
 		signal,
 	);
 	if (connectionRequiresAuth(route.connection, route.runtime) && !sideAuth.apiKey) {
-		throw new Error(
-			"the compaction route's authentication is unavailable; authenticate the selected connection with pancode auth",
+		throw markRouteRefusal(
+			new Error(
+				"the compaction route's authentication is unavailable; authenticate the selected connection with pancode auth",
+			),
 		);
 	}
 	const endpointKey = modelEndpointKey(route.connection, route.wireModelId);
@@ -429,7 +435,7 @@ export async function runCompactionFlow(
 					// portable summary is a new request and is admitted on its own.
 					beforeSummaryCall: (hold, signal) => {
 						if (flowViolation !== undefined && flowViolation !== null)
-							throw tagCompactionFailure(new Error(`compaction refused: ${flowViolation}`), "refused");
+							throw markRouteRefusal(tagCompactionFailure(new Error(`compaction refused: ${flowViolation}`), "refused"));
 						if (!nativeEnabled || !providerCompaction) return admitSummary(hold, route.connectionId, signal);
 						if (nativeAdmission === undefined) {
 							nativeAdmission = admitSummary(hold, route.connectionId, signal);

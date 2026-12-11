@@ -111,7 +111,7 @@ Flags:
                             admitted only while under it, and running workers are stopped when it is reached; exit 4
                             when it stops the run. Spend can pass it by the model calls already in flight then: one per
                             running worker plus the main agent's. Unpriced routes are not bounded; stderr names each
-                            configured one: chat, compaction, fleet default, preset slots,
+                            configured one: main, compaction, agent routes, active route set,
                             roster members and every connection at its default model. A model the main agent names for one
                             dispatch is not checked. With --agent: the worker's route is admitted only when its
                             conservative cost estimate is under N

@@ -16,14 +16,14 @@ src/
 ├── entry/           # orchestrator bootstrap wiring (bootOrchestrator) and its boot stages under entry/boot
 ├── interactive/     # TUI panels, overlays, key routing, dashboard
 ├── lib/             # domain-free shared libraries (arena, autonomy, call-target, campaign, fragments,
-│                    #   heartbeat, herdr, image, output-mask, panterm, programs, research,
+│                    #   heartbeat, herdr, image, mailbox, output-mask, panterm, programs, research,
 │                    #   scratch-roots, secrets, turn-control, validation-wrappers, worker-wire)
 ├── session-control/ # surface-neutral chat loop, turn lifecycle, slash-command specifications
 ├── tools/           # built-in tool specs and registry admission boundary
 └── worker/          # worker subprocess entry and runtime rehydration
 apps/
 ├── pancode-gui/     # separate workspace package: the graphical application
-└── panterm/         # PanTerm, the terminal window: a patch queue over a pinned Rio release (Rust, built apart)
+└── panterm/         # PanTerm (0.5.32-7), the terminal window: a 14-patch queue over Rio v0.5.32 (Rust, built apart)
 packages/
 ├── scidata/         # @pancode/scidata, the scientific data library behind the data tools
 ├── sdk/             # @pancode/sdk, the extension API
@@ -38,15 +38,15 @@ tests/
 
 `src/domains/` holds 31 directories. Not every one is a loaded `DomainModule`. `loadBootDomains` in [domains.ts](../../src/entry/boot/domains.ts) loads config, extensions, plugins, interop, hub, context, providers, safety, prompts, agents, middleware, memory, session, telemetry, scheduling, and dispatch. Each of those has a `manifest.ts` naming its `dependsOn` list. Memory's module object is declared inline in `domains.ts` around its `MemoryManifest`: it wraps the composition root's `MemoryRuntime`, publishes that runtime's contract and disposes it on stop. The plugins domain publishes no contract; it stays loaded so teardown drops cached plugin snapshots.
 
-System One is not a loaded domain. The boot pipeline builds it with `createSystemOne` in `buildBootSystemOne` ([system-one.ts](../../src/entry/boot/system-one.ts)) and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop's steering triage. The remaining directories, which are agentives, attach, board-facts, claims, evidence, install, mcp, quota, report, semantic, share, store, system-one, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, attach and user-tasks have no domain-level `index.ts`, so callers import their files.
+System One is not a loaded domain. The boot pipeline builds it with `createSystemOne` in `buildBootSystemOne` ([system-one.ts](../../src/entry/boot/system-one.ts)) and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop's steering triage. The remaining directories, which are agentives, attach, board-facts, claims, evidence, install, mcp, quota, report, semantic, share, store, system-one, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, `user-tasks` has no domain-level `index.ts`, so callers import its files.
 
-Library surfaces outside `src/domains/`: the pinned external-program registry is [src/lib/programs](../../src/lib/programs/registry.ts), and pure turn facts live in [src/lib/turn-control](../../src/lib/turn-control/index.ts). Research campaigns are the bundled hub pack `hub/packs/extensions/research`, installable on request, which provides the `pancode research` verb.
+Library surfaces outside `src/domains/`: the pinned external-program registry is [src/lib/programs](../../src/lib/programs/registry.ts), pure turn facts live in [src/lib/turn-control](../../src/lib/turn-control/index.ts), the file-backed cross-session mail store lives in `src/lib/mailbox/`, and the PanTerm control v2 client and config generator live in `src/lib/panterm/`. Research campaigns are the bundled hub pack `hub/packs/extensions/research`, installable on request, which provides the `pancode research` verb.
 
 | Domain | Primary source | Public surface |
 | --- | --- | --- |
-| agentives | `src/domains/agentives/**` | The agent ledger: one per session or fleet root, framed canonical JSON segments chained by SHA-256 under `<state>/agentives/<ledgerId>/`, written by one owning process. It is the durable record of dispatch assignments, attempts and detached batches, and the coordination entries members exchange. See [Artifact placement](artifact-placement.md#state-root-machine-produced-state). |
+| agentives | `src/domains/agentives/**` | The agent ledger (one per session or fleet root, framed canonical JSON segments chained by SHA-256 under `<state>/agentives/<ledgerId>/`, written by one owning process) for dispatch assignments, attempts, detached batches and coordination entries, plus cross-session one-hop agent mail (`mail-host.ts`, `mail-ops.ts`, `mail-reach.ts`, backed by `src/lib/mailbox/`) enforcing creation-tree reach, admission, outcome-only task receipts and deadline cancellation. See [Artifact placement](artifact-placement.md#state-root-machine-produced-state). |
 | agents | `src/domains/agents/**` | Built-in, plugin, user, and project agent recipes, playbooks, and result contracts. |
-| attach | `src/domains/attach/**` | The attach wire, host hub and Unix-socket transport that let a second terminal observe, approve in, or pair with a running session (`/attach`, `pancode session attach`). |
+| attach | `src/domains/attach/**` | The attach v2 wire protocol, host hub, Unix-socket transport, `AttachPagePort` (for `page_operator`), `ask_user` round forwarding, and the `comms` manager answering `talk` beside the main loop (`/attach`, `pancode session attach`). |
 | board-facts | `src/domains/board-facts/**` | Per-session board facts store (`board-facts.json`), collector middleware registration, fact-file reader, notebook output scan, and view projection for the Board panel. |
 | claims | `src/domains/claims/**` | The project-scoped, append-only claims log: capture of judged `verify` verdicts and hypotheses, derived contradiction and supersede edges, memory regressions, and the claims reminders offered to the main agent. See [Artifact placement](artifact-placement.md#state-root-machine-produced-state). |
 | config | `src/domains/config/**`, [config.ts](../../src/core/config.ts), [settings-validate.ts](../../src/core/settings-validate.ts), [settings-validate-connection.ts](../../src/core/settings-validate-connection.ts), [settings-validate-sections.ts](../../src/core/settings-validate-sections.ts), [settings-issues.ts](../../src/core/settings-issues.ts) | `settings.yaml`, keybindings, effect-timing classification, hot reload. |
@@ -161,23 +161,22 @@ A workspace probe ([snapshot.ts](../../src/domains/session/workspace/snapshot.ts
 
 ## The decision layer is System One
 
-System One at `src/domains/system-one/` is the only decision layer, and it is off until `systemOne.use` names a route. The providers domain owns no per-turn decisions. A decision point names one object, an engine answers a typed question set about it, and the point reads the answers into a typed value. Every ask returns a verdict or `null`, and `null` means the caller behaves as if System One did not exist. The agent's `consult` tool, the judge screen and typed steering triage are its only callers. The contract, engines and runner are in [System One](system-one.md).
+System One at `src/domains/system-one/` is the only decision layer, and it is off until `routes.decide` (or `routes.triage` for typed steering triage) resolves a target. The providers domain owns no per-turn decisions. A decision point names one object, an engine answers a typed question set about it, and the point reads the answers into a typed value. Every ask returns a verdict or `null`, and `null` means the caller behaves as if System One did not exist. The agent's `consult` tool, the judge screen and typed steering triage are its only callers. The contract, engines and runner are in [System One](system-one.md).
 
 ---
 
-## Session Routing vs. Persisted Settings
+## Scoped Routes and Session Routing
 
-PanCode maintains an explicit distinction between persisted user settings (`settings.yaml`) and session-local routing state ([session-routing.ts](../../src/core/session-routing.ts)).
+PanCode resolves every model call through one pure route resolver over a stack of scoped route tables ([routes.ts](../../src/core/routes.ts), [route-layers.ts](../../src/core/route-layers.ts)), while keeping session-local routing state distinct from persisted settings ([session-routing.ts](../../src/core/session-routing.ts)).
 
-1. **Decoupled Overlays**: Turn-level selections (such as the active connection, model override, thinking level, and scoped models cycled via explicit model-cycle keys) apply dynamically through `applySessionRouting` without mutating `settings.yaml`.
-2. **Lifecycle Flow**:
-   - `seedSessionRouting`: Seeds runtime fields from configuration at startup.
-   - `applyRoutingPatch`: Applies surgical routing mutations (such as changing the active model or connection in the TUI) to the session's routing state only.
-   - `commitRoutingPatch`: Moves the live route, then persists it. A persist that throws puts the route back before the error reaches the caller, so the session never runs on a route nothing saved.
-   - `diffRouting`: Computes the field-level routing diff between two settings blobs, so routing edits made through a whole-settings writer such as the `/settings` overlay are absorbed into session state without persisting unrelated edits as new defaults.
-   - `routingChangeNotices`: Generates the advisory notices a running session emits when an external writer changes `settings.yaml` underneath it. The session keeps its routing and new sessions use the saved defaults.
-   - `restoreRoutingFields`: Copies the session's routing fields onto a whole-settings blob before it is persisted, so a `/settings` edit to an unrelated key does not rewrite the saved routing defaults with the session's live routing.
-3. **Presets**: The active preset is session routing state too. [routes.ts](../../src/core/routes.ts) holds the slot table (`PRESET_SLOTS`, the built-in agent-to-slot map `AGENT_SLOTS`) and the resolver every consumer reads a slot through (`presetRoute`, `agentSlot`, `agentRoute`). `applyRouteOverlay` ([route-layers.ts](../../src/core/route-layers.ts)) puts the routes of the preset `--preset` names, else of the saved `presets.use`, on the `chat`, `context.memory` and `fleet.default` leaves through `presetLeaves`, and `seedSessionRouting` seeds the session's preset and its orchestrator, background and workers routes from that view; `applySessionRouting` writes the session's choice back as `presets.use` on the effective view and puts the `judge`, `triage` and `compaction` slots on the leaves those features read, so every reader of the effective view sees the session's preset. `/preset` switches the session's preset without saving it. Readers outside a session view (doctor, setup, auth, the headless and boot route checks) take the same leaves through `presetLeaves`. When a session saves a route while a preset is active, `mergeRoutingPatchIntoSettings` writes the preset's slot rather than the `chat`, `context.memory` or `fleet.default` leaf. User-facing behaviour is in [Presets](../guide/configuration-and-connections.md#presets).
+1. **Roles and keys**: Every consumer is a role: `main`; one of the nine side roles (`memory`, `compaction`, `judge`, `triage`, `title`, `vision`, `decide`, `embed`, `comms`); or a dispatched agent (`agentRole`, grouped by its recipe's `latencyClass`: `agents.fast`, `agents.balanced`, `agents.deep`, and `agents`). `routeKeys` walks from specific to broad: `["main"]` for main; `[id, "side"]` for most side roles, except `embed` and `decide` which answer only to their own name; and `[id, "agents.<latencyClass>", "agents"]` for agents. Each entry holds ordered targets (`connection[/model][:thinking]` or `main`), optional fleet `host` placement, `order` (`listed` or `measured`), or `off`. Only `compaction` and `judge` set `fallsBackToMain: true` (a failed route falls back to `main` once, announced, without inheriting `main`'s thinking level); roles that run beside the main turn stop instead.
+2. **Scope stack and route sets**: `ROUTE_SCOPES` orders seven scopes narrowest first: `call`, `session`, `thread`, `project.local`, `project`, `user`, and `default` (computed from the configured connections by `src/domains/providers/route-defaults.ts`, plus default `task.<job>` mappings). Each scope's `routes` map can name a route set with `use` (resolved from `routeSets`), override specific keys, and map `task.<job>` to an agent id. `attachRouteLayers` binds per-origin layers out-of-band to the settings view so key-wise file merges never break scope-first precedence; `routeOf` and `mainRoute` read through `resolveRoute`, and `setRoute` writes across the five writable scopes (`session`, `thread`, `project.local`, `project`, `user`).
+3. **Session routing overlays**: `SessionRoutingState` holds `{ routes, scope }` (the session's `routes` map and its `chat.modelPicker.cycleSet`).
+   - `seedSessionRouting`: Seeds session routes from any boot-time `call` layer (such as `--routes` or CLI overrides) plus the saved `chat.modelPicker.cycleSet`.
+   - `applySessionRouting`: Overlays the `session` `RouteLayer` onto the shared snapshot's per-origin layers (`overlayRouteLayer`) so every reader of the effective view sees the session's live routing without mutating saved settings.
+   - `applyRoutingPatch` and `commitRoutingPatch`: Apply session-scoped mutations, or move the live route and persist it with rollback on write failure so a failed save never leaves the session running on an unsaved route.
+   - `createRoutingGestures`: Handles Shift+Tab thinking cycling and scoped model cycling by writing `main` at session scope only. Session pins end with their session, and `planResumedRouting` restores a resumed session's recorded route at session scope unless CLI flags pinned it.
+   - `/routes`, `pancode routes`, the GUI routes editor, and ACP `routes` methods all render and edit through the shared row model in [route-rows.ts](../../src/core/route-rows.ts). User-facing configuration is in [Configuration and Connections](../guide/configuration-and-connections.md).
 
 ---
 
@@ -234,23 +233,23 @@ must go through the coordinator.
 ## Lazy built-in tool boundary
 
 The registry always owns one complete, immutable `ToolSpec` surface before a
-model turn starts. Sixteen tools register through `lazyTool` and keep their
+model turn starts. Seventeen tools register through `lazyTool` and keep their
 name, description, TypeBox schema, action class, execution mode, synchronous
 argument hooks, source provenance, and policy metadata in lightweight surface
 modules. [core-bootstrap.ts](../../src/tools/core-bootstrap.ts) registers `context`, `code_nav`,
 `verify`, `data`, `store`, `web_fetch`, `web_read`, `run_script`, `pancode_docs`,
-and `pancode_hub`. [bootstrap.ts](../../src/tools/bootstrap.ts) registers `ledger`, `monitor`,
-`steer`, `report`, and `browser`. `registerAllTools` registers those surfaces in
+and `pancode_hub`. [bootstrap.ts](../../src/tools/bootstrap.ts) registers `agents`, `ledger`, `monitor`,
+`steer`, `report`, `terminal`, and `browser`. `registerAllTools` registers those surfaces in
 the same order as every other built-in; capability discovery, worker
 attestation, provider schema serialization, safety classification, autonomy and
 permission admission, and `before_tool` middleware therefore run without
 evaluating the implementation. The worker composition root imports
 `core-bootstrap.ts` directly (through [worker-tools.ts](../../src/engine/worker-tools.ts)), so its real
 built entry never evaluates the orchestrator-only dispatch, monitor, or steer
-runners. The orchestrator-side registration adds `dispatch` after the core
+runners. The orchestrator-side registration adds `agents` (behind the gateway when no agent ledger is supplied), `dispatch` after the core
 tools, `monitor` and `steer` when dispatch is composed, with `ledger` behind the
 gateway unless an agent ledger is supplied, the job `monitor` when a job host
-exists without dispatch, and `report` when the session's report host is bound. `browser` registers, like `web_fetch` and
+exists without dispatch, `report` when the session's report host is bound, and `terminal` when a terminal host is supplied (attached directly only on the terminal UI coordinator). `browser` registers, like `web_fetch` and
 `web_read`, unless `PANCODE_DISABLE_RETRIEVE_TOOLS=1` disables the network tools.
 
 Dispatch is the one stateful lazy boundary. Its synchronous admission controller
@@ -352,7 +351,7 @@ The root checker in `tests/boundaries/check-boundaries.ts` holds it only to the 
 
 - `server/pancode/wire-shims.ts` re-exports the browser-safe ACP wire declarations: everything in `src/acp/types.ts` and its `types-*.ts` modules, plus the context-operation types from `src/core/context-operation.ts` and `src/core/telemetry/live-events.ts` as type-only exports, and the telemetry read model's wire types and schemas from `src/core/telemetry/dto.ts` and its leaf modules `dto-quantities.ts` (`FactRefSchema`, `Quantity`) and `dto-refs.ts` (`parseFactRef`). It evaluates no process transport.
 - `server/pancode/wire-runtime.ts` takes only `ACP_MAX_JOBS` from `src/acp/runtime.ts`.
-- `server/pancode/http-shims.ts` re-exports a fixed allowlist for the HTTP process: the ACP stdio transport, errors, and wire types, `ACP_CONTEXT_STATUS_METHOD`, the XDG directory helpers, `resolvePackageRoot`, `parseDuration` and `MAX_TIMER_DELAY_MS`, `relativePathEscapes`, process-identity probes, the state-file lock, the bounded `makeDirectory`, the browser opener choice and its SSH check, the running-build helpers and `runningBuildId`, the canonical telemetry renderer, `ESCAPE_SCOPE_OPTION_PREFIX`, `WORKSPACE_SECRET_PATHS` and `isSecretPath`, `readInstallerRecord`, and `getVersionInfo`. The wire types must be type-only.
+- `server/pancode/http-shims.ts` re-exports a fixed allowlist for the HTTP process: the ACP stdio transport, errors, and wire types, `ACP_CONTEXT_STATUS_METHOD`, the XDG directory helpers, `resolvePackageRoot`, `parseDuration` and `MAX_TIMER_DELAY_MS`, `relativePathEscapes`, process-identity probes, the state-file lock, `readBoundedFile`, `psSingleQuoted`, `readUserLinkedFolders`, the bounded `makeDirectory`, the browser opener choice and its SSH check, the running-build helpers and `runningBuildId`, the canonical telemetry renderer, `ESCAPE_SCOPE_OPTION_PREFIX`, `WORKSPACE_SECRET_PATHS`, `redactCommandOutputSecrets` and `isSecretPath`, `readInstallerRecord`, `getVersionInfo`, `startDailyUpdates`, and the PanTerm config helpers from `src/lib/panterm/config.ts`. The wire types must be type-only.
 - `server/pancode/adapters/*.ts` import an allowlist of root modules from `src/domains/`, `src/core/`, `src/lib/`, `src/cli/`, `src/session-control/` and `src/acp/`, such as the telemetry read model, evidence projections, settings layers, the provider registry, the program registry, and dispatch state types. Adapters are blocking readers, so only the worker entries (`server/worker/reads-main.ts` and `ops-main.ts`) and the test harness's adapter may import them, which keeps their work off the HTTP event loop.
 - `client/` and `contracts/` modules import `src/core/views/` directly: the approval, count, diff-row, draft, elicitation-value, hub, job, notice, run lifecycle, run role, slash, thinking-level, tool, trust and usage words the terminal also renders from, so both surfaces word a view from one source. The same test holds both trees free of any Node builtin through their value imports.
 - `tests/harness` and `tests/fixtures` use a separate test-seam allowlist.

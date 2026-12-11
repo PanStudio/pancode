@@ -126,7 +126,11 @@ const adapters = new Set([
 	// The keyboard projection the GUI's shortcuts read from the operator's user layer.
 	"src/core/views/keyboard-actions.ts",
 	"src/core/route-layers.ts",
+	"src/core/route-rows.ts",
 	"src/core/routes.ts",
+	"src/domains/agents/index.ts",
+	"src/domains/hub/skills/loader.ts",
+	"src/domains/providers/index.ts",
 	"src/core/project-connection-urls.ts",
 	"src/core/settings-controls.ts",
 	"src/core/settings-areas.ts",

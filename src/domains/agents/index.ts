@@ -31,6 +31,7 @@ export {
 } from "./playbook.js";
 export type { PlaybookCommandRegistry } from "./playbook-commands.js";
 export { parseAgentRecipeSchema } from "./recipe-schema.js";
+export { discoverAgentRecipes } from "./registry.js";
 export type { OracleResult } from "./result-contract.js";
 export { parseOracleResult } from "./result-contract.js";
 export type { CouncilReport } from "./result-contract-council.js";
@@ -43,4 +44,4 @@ export {
 } from "./result-contract-council.js";
 export { parseVerifierResult } from "./result-contract-gate.js";
 export type { AgentSpec } from "./spec.js";
-export { assertAgentSpecPolicy, isReadOnlyShadow, normalizeAgentSpec } from "./spec.js";
+export { assertAgentSpecPolicy, isReadOnlyShadow, isUserVisibleAgent, normalizeAgentSpec } from "./spec.js";

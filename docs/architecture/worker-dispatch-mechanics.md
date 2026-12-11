@@ -252,13 +252,13 @@ Dispatch suppresses automatic retry after an executed state-changing call,
 after an unfinished state-changing call, or when an opaque mutation-capable
 runtime cannot prove that the failed attempt left the workspace unchanged.
 External CLI peers run with their default writable permission mode unless the
-dispatch carries `readOnly: true`. A read-only dispatch is admitted only on
-Codex, which runs under `--sandbox read-only`; Claude Code, Antigravity, Pi and
-OpenCode are refused it, because their read-only modes are a tool list or a mode
-the peer honors, not a guarantee (see
-[Read-only runs](safety-model.md#read-only-runs)). The `codex-cli`, `pi-cli` and `opencode-cli`
+dispatch carries `readOnly: true`. Among external subprocess runtimes, a read-only dispatch is admitted only on
+`codex-cli`, which runs under `--sandbox read-only`; `claude-code`, `pi-cli`, and
+`opencode-cli` are refused it, because their read-only modes are a tool list or a mode
+the peer honors rather than an OS boundary (see
+[Read-only runs](safety-model.md#read-only-runs)). Among ACP delegations, an `antigravity` (`agy acp`) connection under `pancode-policy` or `deny-all` governance is admitted for read-only work (including read-only shadow recipes), where PanCode denies every write and command `agy` asks about and force-terminates the peer if it leaves `default` mode; every other ACP peer is refused read-only work. The `codex-cli`, `pi-cli` and `opencode-cli`
 runtimes declare a one-shot external agent loop and never retry automatically,
-even when read-only; an `antigravity` connection dispatches as an ACP delegation. Every other subprocess run and every ACP delegation run
+even when read-only. Every other subprocess run and every ACP delegation run
 fails closed on retry, because PanCode cannot prove the failed attempt left the
 workspace unchanged and no isolated retry workspaces exist.
 
@@ -331,7 +331,7 @@ When the native worker's stderr carries the [provider HTTP status marker](#provi
 | Failover mode | Effect of the excluded route parts |
 | --- | --- |
 | `none` | The decision's exclusions are cleared. The retry repeats the exact first-attempt agent, connection, model, and host after backoff. A context-overflow retry is refused. |
-| `automatic` | `host`: the failed host is recorded as a reroute hop and placement picks again. `connection`: another configured connection is chosen that differs from the failed connection, passes the required capabilities, and is not cooling down. If none is eligible, the connection is left unpinned and placement picks again, which may select the failed route. `model`: the model pin is dropped. `runtime`: the worker runtime pin is dropped. `agent` exclusion changes nothing. |
+| `automatic` | Walks the agent's resolved `routes` chain (`nextChainTarget` in [retry-route-plan.ts](../../src/domains/dispatch/retry-route-plan.ts)), re-applying `order: "measured"` on retry and skipping every `(connection, model)` pair already tried (`routeTried`) plus cooling targets and excluded parts. `host`: the failed host is recorded as a reroute hop and placement picks again. `connection`: selects the next healthy chain target (even when it is the sole remaining usable target) that differs from the failed connection and is not cooling down; if no alternate chain target qualifies, placement falls back to another eligible connection. `model`: skips targets with the failed model. `runtime`: drops the worker runtime pin. `agent` exclusion changes nothing. |
 | `approved` | The next candidate must be an exact member of the approved `agent`/`connection`/`model`/`host` envelope that differs from the current route in at least one excluded part and keeps the same agent. Only a `model-quality` decision under an active route approval may change the agent. A runtime-only exclusion repeats the current route. With no eligible member the retry is denied and the assignment settles failed with `retry attempt N rejected`. |
 
 A provider context overflow or `worker_context_exhausted` is `deterministic-task`, but it earns one reversible escape. Unless the mode is `none`, the retry budget is spent, or the failed attempt was already an overflow retry, dispatch retries once on a route whose context window is strictly larger than the failed route's, inside the approved envelope for `approved`. The retry reason is `context-overflow: <old window> -> <new window> on <connection>/<model>`.
@@ -345,7 +345,7 @@ A provider context overflow or `worker_context_exhausted` is `deterministic-task
 
 ### 5.2 Run Record Integrity
 
-A finished run's record is its run journal at `<stateDir>/telemetry/runs/<runId>/`. Settlement appends `run.settled`, version 2, carrying the run's structural facts (outcome and `outcomeCode`, route and route decision, execution role, routing intent, usage and pricing as facts, tool counts, blocked attempts, escalations, validation grounding, quality, host verification, context provenance and the labelled `hashes` the run committed to) and naming the redacted `run-result` object that holds its output, failure text, worktree and check commands. The run's identity is the SHA-256 of the `run.settled` payload as canonical JSON (`runSettledDigest` in [run-digest.ts](../../src/domains/telemetry/run-digest.ts)). Then the evidence assessment is journaled as `evidence.assessed`, and closing the scope appends `run.sealed` over the journal's hash chain head and writes `bundle.json`, so the seal covers the settled facts, the assessment and every object. The sealed directory verifies with only its own files; see [seals and bundles](telemetry.md#seals-and-bundles) and [verify](telemetry.md#verify).
+A finished run's record is its run journal at `<stateDir>/telemetry/runs/<runId>/`. Settlement appends `run.settled`, version 3, carrying the run's structural facts (outcome and `outcomeCode`, route and `routeResolution` summary, execution role, routing intent, usage and pricing as facts, tool counts, blocked attempts, escalations, validation grounding, quality, host verification, context provenance and the labelled `hashes` the run committed to) and naming the redacted `run-result` object that holds its output, failure text, worktree and check commands. The run's identity is the SHA-256 of the `run.settled` payload as canonical JSON (`runSettledDigest` in [run-digest.ts](../../src/domains/telemetry/run-digest.ts)). Then the evidence assessment is journaled as `evidence.assessed`, and closing the scope appends `run.sealed` over the journal's hash chain head and writes `bundle.json`, so the seal covers the settled facts, the assessment and every object. The sealed directory verifies with only its own files; see [seals and bundles](telemetry.md#seals-and-bundles) and [verify](telemetry.md#verify).
 
 - **Object Key Sorting**: Keys are sorted recursively before serialization; arrays keep their order.
 - **Strict Primitive Handling**: `undefined` object properties are omitted; non-finite numbers (`NaN`, `Infinity`) or `bigint` throw an explicit serialization error.
@@ -479,9 +479,9 @@ The feed and the journal projection are each capped at 2 MiB per run (`RUN_FEED_
 
 The ledger gives a run its identity, route, budget and lifecycle, and the read model's run DTO over the run's sealed scope gives a finished run its verdict. Every row of a takeover's chronological stream comes from the feed. With `fleet.history.journal` off a run still lists, and the takeover says no display feed exists for the run. See [Agents panel live stream and takeover](../guide/fleet-dispatch.md#agents-panel-live-stream-and-takeover) for the operator view.
 
-## Route history settled labels
+## Route history and measured ordering
 
-Route history is a fold over this host's settled runs, not a file. [route-history.ts](../../src/domains/telemetry/route-history.ts) reads the newest 2,000 run scopes under `<stateDir>/telemetry/runs/` from the last 30 days, by directory time, and turns every `run.settled` that ran under a route decision into one entry. A sealed run outside that bound leaves the fold and is not checked again while the process runs. It re-reads a run only when its bundle, journal segments or objects change. Each sealed run's entry is also kept in `route-history.json` in the cache root under the stat of every file its seal covers, so a new process reads and verifies only the journals that changed since some process last folded them; deleting the file only makes the next process read every journal. The route observer ([route-observer.ts](../../src/domains/dispatch/route-observer.ts)) journals each `route.decided` and reduces route quality from the fold.
+Route history is a fold over this host's settled runs, not a separate database. [route-history.ts](../../src/domains/telemetry/route-history.ts) reads the newest 2,000 run scopes under `<stateDir>/telemetry/runs/` from the last 30 days, by directory time, and turns every `run.settled` that carries a `routeResolution` summary into one `RouteResolutionHistoryEntry`. A sealed run outside that bound leaves the fold and is not checked again while the process runs. It re-reads a run only when its bundle, journal segments or objects change. Each sealed run's entry is also kept in `route-history.json` in the cache root under the stat of every file its seal covers, so a new process reads and verifies only the journals that changed since some process last folded them; deleting the file only makes the next process read every journal. The route observer ([route-observer.ts](../../src/domains/dispatch/route-observer.ts)) journals each admitted `route.decided` summary and serves snapshot-consistent observations for measured ordering and plan-card forecasts.
 
 An entry has this shape:
 
@@ -489,12 +489,12 @@ An entry has this shape:
 | --- | --- |
 | `runId`, `digest` | The run and its identity, the SHA-256 of its `run.settled` payload. |
 | `sealVerified` | Whether the run's seal verifies. Only a verified run contributes quality, cost or timing. |
-| `route` | The executed route identity from `routeDecision.executed` (agent, spec fingerprint, execution role, connection, model, runtime, host, thinking level, tool signature, prompt composition hash, endpoint identity hash, settings fingerprint). |
-| `decision` | The decision hash, mode (`fixed`, `shadow` or `active`), duration and constraint validity. |
+| `key` | The history key `{role, connection, model, thinkingLevel, host}` matched by measured ordering and forecasts. |
+| `resolution` | The settled `RouteResolutionSummary` (`role`, `target`, `origin`, `position`, `order`, `reasons`) from `run.settled.routeResolution`. |
 | `settled` | The label below, from `routeSettledLabel`. |
 | `reliability` | `success`, `failure`, or `neutral`. Cancellation, policy denial, and permission refusal are neutral. |
 | `firstPass` | The run succeeded on the assignment's first attempt. |
-| `pricedCostUsd`, `cacheRead`, `phaseTiming` | The run's priced spend as a fact (unknown when any part went unpriced, never free), whether it read cache tokens as measured, and its queue wait and end-to-end time. |
+| `pricedCostUsd`, `cacheRead`, `phaseTiming`, `reportedNanoAiu?` | The run's priced spend as a fact (unknown when any part went unpriced, never free), whether it read cache tokens as measured, its queue wait and end-to-end time, and optional runtime-reported seat debits when every call reported one. |
 | `settledAt` | The run's end time. |
 
 `settled` takes one of these values:
@@ -509,7 +509,7 @@ An entry has this shape:
 
 Because the label is computed from `run.settled` on every read, every entry has one.
 
-Adaptive routing does not read `settled`. The observer projects each entry to a quality label (`pass`, `fail`, or `unmeasured`, reserved for independent evidence), `reliability`, `firstPass`, completed cost, and completed timing, and route policy and readiness read that projection. Do not route on `settled` without a decision recorded first. The operator-facing view of route history is described in [fleet-dispatch.md](../guide/fleet-dispatch.md).
+Measured route ordering (`order: "measured"` on a route entry, `orderTargets` in [route-order.ts](../../src/domains/dispatch/route-order.ts)) preserves every listed target without dropping any or starving unmeasured ones. Targets with fewer than six quality-labeled outcomes (`MINIMUM_QUALITY_LABELED_OUTCOMES`) keep their listed index so new targets run and accrue history. Targets with at least six labeled outcomes fill the remaining positions: those clearing both the quality (`0.6`) and reliability (`0.6`) floors rank first by balanced score (`scoreRoute` in [route-policy.ts](../../src/domains/dispatch/route-policy.ts)), followed by below-floor measured targets in listed order, with ties broken stably by listed index. The observer projects each verified entry to a quality label (`pass`, `fail`, or `unmeasured`, reserved for independent evidence), `reliability`, `firstPass`, completed cost, and completed timing rather than reading `settled` directly. `pancode routes --why` prints the resulting ordering reasons. The operator-facing view of route history is described in [fleet-dispatch.md](../guide/fleet-dispatch.md).
 
 ## Worker prompt compilation
 

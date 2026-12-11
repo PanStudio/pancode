@@ -36,7 +36,7 @@ Fragments are Markdown files under `src/domains/prompts/fragments/`, loaded by `
 
 ## Fragment inventory by tier
 
-There are 44 fragment files. Five of them (`identity.pancode-v2`, `operating.work`, `operating.harness`, `operating.delegating` and `operating.attended`) render only under `prompts.profile: v2`, described under [Prompt profile v2](#prompt-profile-v2); the table below is the default `v1` profile. Sections that are not fragments (`tool-contract`, `retrieval-hints`, `runtime`, `project-context`, `memory`, and the one-line header of the safety section) are rendered inline from typed inputs. The current task scope is not a compiled section at all; it rides in the turn's reminder, as described under [Task scope](#task-scope).
+There are 45 fragment files. Five of them (`identity.pancode-v2`, `operating.work`, `operating.harness`, `operating.delegating` and `operating.attended`) render only under `prompts.profile: v2`, described under [Prompt profile v2](#prompt-profile-v2); the table below is the default `v1` profile. Sections that are not fragments (`tool-contract`, `retrieval-hints`, `runtime`, `project-context`, `memory`, and the one-line header of the safety section) are rendered inline from typed inputs. The current task scope is not a compiled section at all; it rides in the turn's reminder, as described under [Task scope](#task-scope).
 
 | Fragment | Attended main | Headless main | Worker | Renders when |
 | --- | --- | --- | --- | --- |
@@ -48,6 +48,7 @@ There are 44 fragment files. Five of them (`identity.pancode-v2`, `operating.wor
 | `identity.self-awareness-attended` | yes | no | no | Attended, `identity.self-awareness` rendered, and the `pancode_docs` routing row did not replace it. See [Attended-only fragments](#attended-only-fragments). |
 | `identity.docs-lookup` | no, one routing row stands in | only with `pancode_docs` attached directly | no | Headless, `identity.self-awareness` rendered, provider tool support is not explicitly false, `gateway` and `pancode_docs` are both attached schemas, `pancode_docs` is a registered builtin, and the turn constraints admit `pancode_docs`. Rendered inside the harness-awareness section. An attended session that meets the same conditions through the gateway carries one routing row instead. |
 | `identity.docs-routing`, `identity.settings-routing` | no | no | no | Never part of a system prompt. Tool results carry them as guidance; see [Attended-only fragments](#attended-only-fragments). |
+| `identity.voice-register` | no | no | no | Never part of a system prompt. Loaded lazily by [voice-register.ts](../../src/domains/prompts/voice-register.ts) and prepended as a `<system-reminder>` on turns whose origin matches `attach [observer\|approver\|pair] <id> (panvoice)`, so voice replies adopt Panos's spoken register without changing the cached system prompt. |
 | `operating.memory-guidance`, `operating.support-guidance` | yes, inline in the identity section | no | no | Attended, identity `identity.pancode`, and the `pancode_docs` routing row did not render. Otherwise `pancode_docs` results carry them as guidance. |
 | `operating.contract` | yes | yes | yes | Always. |
 | `operating.decisions` | yes | no | when the worker admits `decide` | `decide` is on the session's capability map, or among the worker's admitted tools. Appended to the operating contract. |
@@ -178,7 +179,7 @@ A worker never receives `operating.coordinator`, `operating.fleet`, `operating.d
 - The section order is identity, operating-contract, harness, delegation, tool-contract, safety, operator, harness-awareness, retrieval-hints, project-context and runtime, then additional fragments and memory as in `v1`.
 - When the chat model's context window is under 48,000 tokens, the capability map drops its examples.
 
-`PROMPT_BUDGET_CHARS` in `src/domains/prompts/compiler.ts` holds the `v2` size budgets a contract test enforces on a reference fixture: 29,168 characters attended, 27,481 for ACP, 22,268 headless, 22,566 headless at `yolo` and 11,500 for a worker.
+`PROMPT_BUDGET_CHARS` in `src/domains/prompts/compiler.ts` holds the `v2` size budgets a contract test enforces on a reference fixture: 29,273 characters attended, 27,586 for ACP, 22,373 headless, 22,671 headless at `yolo` and 11,500 for a worker.
 
 ## Self-development skills
 
@@ -241,7 +242,7 @@ An extension tool promoted by `runtime.promote` is part of the same typed tool-s
 
 ### Route provenance
 
-The runtime block carries one line, `Routes: chat <source>, memory <source>, compaction <source>, fleet <source>.`, built by `formatRouteSources` in `src/core/route-layers.ts`. A source is `session`, `project`, `user` or `built-in`, and `=chat` marks a memory or compaction route whose preset slot is unset, so it follows the chat route. A session source means an override that lives in process memory, including a CLI flag. The orchestrator reads the sources from live settings state, so a compaction summary that drops a session route cannot decide what PanCode says about it. It freezes them per route identity (connection, runtime and wire model), so a thinking-only override does not rewrite the line, and it reads them again after a completed compaction or a session switch. Only attended sessions pass route sources, and they are part of the session inputs that the cache identity hashes, so a changed source recompiles the prompt.
+The runtime block carries one line, `Routes: main <source>, side <source>, agents <source>...`, built from `routeSourcesFor` in [chat.ts](../../src/entry/boot/chat.ts) (which also appends any session-scoped keys such as `use session`, role overrides, or `task.<job> session`). Each source is the winning scope (`call`, `session`, `thread`, `project.local`, `project`, `user`, `default`), `off`, or `unrouted`. A `session` source means an override that lives in process memory, including a CLI flag. The orchestrator reads the sources from live settings state, so a compaction summary that drops a session route cannot decide what PanCode says about it. It freezes them per route identity (connection, runtime and wire model), so a thinking-only override does not rewrite the line, and it reads them again after a completed compaction or a session switch. Only attended sessions pass route sources, and they are part of the session inputs that the cache identity hashes, so a changed source recompiles the prompt.
 
 ### Task scope
 

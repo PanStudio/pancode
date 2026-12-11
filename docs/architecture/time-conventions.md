@@ -157,19 +157,14 @@ Models otherwise date ids and records from their training prior, so the model
 is told the operator's calendar through `operatorCalendar`. The zone is `TZ`
 when set, else the zone `Intl` resolves for the process.
 
-- The session prompt states the operator's local date, weekday and time zone,
-  and tells the model to take any date it writes from that date
-  ([compiler.ts](../../src/domains/prompts/compiler.ts)). It carries the date
-  only, so the cached prefix changes at most once a day; a turn submitted after
-  the local date changed recompiles it
-  ([turn-context-prompt.ts](../../src/session-control/turn-context/prompt.ts)).
-- The `observer.local-clock` middleware registration
+- The operator's local date, weekday, `HH:MM`, zone, and date-grounding rule
+  stay out of the compiled system prompt so midnight does not invalidate the
+  cached prefix. Instead, the `observer.local-clock` middleware registration
   ([local-clock-reminder.ts](../../src/domains/middleware/local-clock-reminder.ts))
-  states the local date, weekday, `HH:MM` and zone in a `[Clock]` reminder at
-  every turn start, continuations included. That reminder rides the uncached
-  request tail.
+  injects them in a `[Clock]` reminder at every turn start, continuations
+  included, riding the uncached request tail.
 - When the local date changes inside a long turn, the first tool result after
-  the change is annotated with the new date and time.
+  the change is annotated with the new date and the same date-grounding rule.
 
 ---
 

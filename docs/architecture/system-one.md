@@ -1,6 +1,6 @@
 # System One Architecture
 
-System One is an experimental, opt-in seam to a fast decision model. A decision point names one object, a typed question set about it is answered by a pluggable engine, and the point's pure reader turns the answers into a typed value. Nothing runs unless `systemOne.use` names a route. The domain is `src/domains/system-one/`. This page describes the contract and its invariants. For configuration and operation, see the [System One guide](../guide/system-one.md).
+System One is an experimental, opt-in seam to a fast decision model. A decision point names one object, a typed question set about it is answered by a pluggable engine, and the point's pure reader turns the answers into a typed value. Nothing runs unless `routes.decide` (or `routes.triage` for typed steering triage) resolves a target. The domain is `src/domains/system-one/`. This page describes the contract and its invariants. For configuration and operation, see the [System One guide](../guide/system-one.md).
 
 ## Contract in one paragraph
 
@@ -35,7 +35,7 @@ A filter's items live in the question head, so a point's state stays small and o
 
 ## Engines
 
-The defaults bind nothing: `systemOne.use` is null and `systemOne.engines` is empty ([defaults.ts](../../src/core/defaults.ts)). [selection.ts](../../src/domains/system-one/selection.ts) resolves each named route to an engine. The alias `jev` comes from a runtime's `decisionAlias` descriptor, mirrored in the boot manifest so a process with no hydrated providers resolves it too. A route that cannot run reports a problem and nothing borrows another route.
+The defaults bind nothing: `routes.decide` answers only to its own key (never `routes.side`), and `systemOne.engines` is empty ([defaults.ts](../../src/core/defaults.ts)). [selection.ts](../../src/domains/system-one/selection.ts) (`resolveDecideRoutes`) resolves role `decide` (or `triage` for typed steering triage) through `resolveSideRoute`: each target whose runtime implements `decide` runs engine kind `systemone` (picking up any matching `systemOne.engines` profile or the runtime's `decisionAlias` default model and profile from the boot manifest), and any other target runs `llm`. A route that cannot run reports a problem and nothing borrows another route.
 
 [engine-kinds.ts](../../src/domains/system-one/engine-kinds.ts) is the table resolution, status and the runner read. A new kind is one row there and one module under `engines/`.
 
@@ -52,7 +52,7 @@ Every request an engine of either kind sends passes the composition root's paid-
 
 A `systemone` engine's window is `engineWindow(profile, declared)` in [profiles.ts](../../src/domains/system-one/profiles.ts): the connection's `capabilities.contextWindow` (or the runtime default, 480 on `systemone` and 32,000 on `typesafe-jev`) bounded by the profile's ceiling. An engine has no placement. The processor a model runs on belongs to the server behind the connection.
 
-`createSystemOne` in [factory.ts](../../src/domains/system-one/factory.ts) fixes which routes exist at startup, because `use` also decides whether the tool registers. What each name means is resolved from live settings on every ask, one engine is memoized per name and rebuilt when a digest of its configuration, connection and runtime changes, and a route the settings stop naming is dropped at once.
+`createSystemOne` in [factory.ts](../../src/domains/system-one/factory.ts) checks whether `routes.decide` is bound at startup to decide whether the `consult` tool registers, and resolves `routes.decide` (or `routes.triage`) from live settings on every ask. One engine is memoized per resolved target name and rebuilt when a digest of its configuration, connection, runtime, or route origin changes, and a target that leaves the resolved chain is dropped at once.
 
 ## Capability profiles
 
@@ -124,6 +124,6 @@ The screen and triage are the only places PanCode itself asks System One. Nothin
 | Points | [consult.ts](../../src/domains/system-one/points/consult.ts), [judge-screen.ts](../../src/domains/system-one/points/judge-screen.ts), [triage.ts](../../src/domains/system-one/points/triage.ts) | `consultPoint`, `consultFilterPoint`, `JUDGE_SCREEN_POINT`, `triagePoint` |
 | Wire | [systemone-wire.ts](../../src/domains/providers/runtimes/common/systemone-wire.ts), [systemone.ts](../../src/domains/providers/runtimes/protocol/systemone.ts), [inception.ts](../../src/domains/providers/runtimes/cloud/inception.ts) | `postSystemOne`, `postTypedDecisions`, the `systemone` runtime, `mercury-decide` |
 | Doctor rows | [system-one.ts](../../src/domains/install/doctor/system-one.ts) | `systemOneFindings` |
-| Opt-in | [selection.ts](../../src/domains/system-one/selection.ts) | `routeNames`, `resolveChoice`, `effectiveSystemOne` |
+| Opt-in | [selection.ts](../../src/domains/system-one/selection.ts) | `resolveDecideRoutes`, `parseRouteList` |
 | Consult tool | [consult.ts](../../src/tools/consult.ts) | `createConsultTool`, `CONSULT_LIMITS` |
 | CLI and status | [system-one.ts](../../src/cli/system-one.ts), [status.ts](../../src/domains/system-one/status.ts), [system-one-control.ts](../../src/entry/system-one-control.ts) | `systemone status`, `use`, `off`, `check`, `describeStatus`, `/usage health` |

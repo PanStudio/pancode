@@ -42,7 +42,7 @@ import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
-import { acceptsImageInput } from "./image-input.js";
+import { acceptsImageInput, supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "./image-input.js";
 import { resolveModelCapabilities } from "./model-capabilities.js";
 import { hasLiveModelCatalog, modelResidencyForStatus } from "./model-discovery.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -191,9 +191,9 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 		if (role.tools) {
 			const wireModel = target.model ?? connection.defaultModel ?? null;
 			let toolsSupported: boolean;
-			if (status !== undefined) {
+			if (status?.capabilities !== undefined) {
 				toolsSupported = resolveModelCapabilities(
-					{ ...status, connection, ...(status.runtime === null && runtime !== null ? { runtime } : {}) },
+					{ ...status, connection, ...(!status.runtime && runtime !== null ? { runtime } : {}) },
 					wireModel,
 					null,
 				).tools;
@@ -212,8 +212,8 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 		}
 		if (role.images) {
 			// The image sidecar speaks llama.cpp's multimodal endpoint and nothing else.
-			if (connection.runtime !== "llamacpp") {
-				return `connection ${target.connection} (${connection.runtime}) cannot take images: the vision sidecar needs a llama.cpp connection`;
+			if (!supportsVisionSidecarRuntime(connection.runtime)) {
+				return visionSidecarRuntimeRefusal(target.connection, connection.runtime);
 			}
 			const wireModel = target.model ?? connection.defaultModel ?? null;
 			if (connection.capabilities?.vision === false) {

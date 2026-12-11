@@ -17,16 +17,16 @@ export function resolveConnection(
 
 /**
  * The routes a `pancode run --max-cost-usd` run can reach whose cost is
- * unknown: the chat route, the compaction route, the default worker route,
- * every worker slot of the active preset (recipe slots and coordinator
- * slot picks resolve to one), every roster member, and each configured
- * connection at its default model, which a coordinator pin naming only a connection
- * takes. Paid-request admission checks only known or estimated pricing, so
- * the cap cannot bound these; LiteLLM stays unknown until its connection declares
- * `pricing`. A model a coordinator names one-off is not known at boot.
+ * unknown: the main route, the compaction route, the default agent route,
+ * every agent route in the active route table and route set, every roster
+ * member, and each configured connection at its default model, which a
+ * coordinator pin naming only a connection takes. Paid-request admission
+ * checks only known or estimated pricing, so the cap cannot bound these;
+ * LiteLLM stays unknown until its connection declares `pricing`. A model a
+ * coordinator names one-off is not known at boot.
  *
- * `reach` narrows the set to what `run --require-priced` checks before a main run (SPEC 6.9): `main` is the chat
- * and compaction routes of a `--no-delegate` run, `delegating` adds the fleet default, preset worker slots and roster members.
+ * `reach` narrows the set to what `run --require-priced` checks before a main run (SPEC 6.9): `main` is the main
+ * and compaction routes of a `--no-delegate` run, `delegating` adds the agent routes, active route set and roster members.
  * Dispatch admission rechecks the route each worker actually resolves.
  */
 export function unpricedRunRoutes(

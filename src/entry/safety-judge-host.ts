@@ -256,7 +256,7 @@ export function createSafetyJudgeCompletion(deps: {
 				maxTokens: request.maxTokens,
 				signal: request.signal,
 			});
-			return { text: answer.text };
+			return { text: answer.text, connectionId, model: wireModelId };
 		} finally {
 			release();
 		}
