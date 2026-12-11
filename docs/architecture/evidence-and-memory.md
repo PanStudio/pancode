@@ -578,7 +578,7 @@ Each check's state is offered once per session, and again only when its open con
 
 ### Hypotheses
 
-A hypothesis slate (`pancode.hypothesis-slate.v1`, written by the literature pack's hypothesis workflow skill, see [Science packs](../guide/panhub.md#science-packs)) is recorded in the same log ([hypotheses.ts](../../src/domains/claims/hypotheses.ts)). The main session's Write or Edit of a `.json` slate of at most 1 MiB is read back from disk and its digest taken from the raw bytes. A worker's slate is recorded only from bytes the host accepted, for at most 64 paths per run, and only entries still at `proposed`. Statement and prediction are clipped to 1,000 characters, ids match `H<n>`, and hypothesis text is never evidence. A changed entry becomes a new record that revises the earlier one.
+A hypothesis slate (`pancode.hypothesis-slate.v1`, written by the literature plugin's hypothesis workflow skill, see [Science plugins](../guide/panhub.md#science-plugins)) is recorded in the same log ([hypotheses.ts](../../src/domains/claims/hypotheses.ts)). The main session's Write or Edit of a `.json` slate of at most 1 MiB is read back from disk and its digest taken from the raw bytes. A worker's slate is recorded only from bytes the host accepted, for at most 64 paths per run, and only entries still at `proposed`. Statement and prediction are clipped to 1,000 characters, ids match `H<n>`, and hypothesis text is never evidence. A changed entry becomes a new record that revises the earlier one.
 
 A hypothesis names a check to test it. Its status is derived from the log, never from the slate:
 

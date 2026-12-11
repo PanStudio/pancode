@@ -153,7 +153,7 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   node facts, software modules, Spack and Darshan I/O traces, and the
   `science-data` plugin one for dataset catalogs. `pancode hub install
   plugin:hpc` adds it, and Claude Code and Codex can run the same servers.
-  [Science packs](docs/guide/panhub.md#science-packs)
+  [Science plugins](docs/guide/panhub.md#science-plugins)
 - **Data analytics.** PanCode's built-in `data` tool computes exact column
   profiles, filtered counts, group-by aggregates and exact decimal sums across
   CSV, TSV, `.xlsx` and Parquet without a script.
@@ -210,7 +210,7 @@ documents every `pancode run` flag, exit code and JSON field.
 | --- | --- |
 | Get productive in the first hour | [Documentation map](docs/README.md) |
 | Install, connect, troubleshoot | [Installation](docs/guide/installation-and-lifecycle.md) · [Connect a model](docs/guide/configuration-and-connections.md) · [Troubleshooting](docs/guide/troubleshooting.md) |
-| Run on a cluster | [HPC clusters](docs/guide/hpc-clusters.md) · [The store](docs/guide/panstore.md) · [Science packs](docs/guide/panhub.md#science-packs) |
+| Run on a cluster | [HPC clusters](docs/guide/hpc-clusters.md) · [The store](docs/guide/panstore.md) · [Science plugins](docs/guide/panhub.md#science-plugins) |
 | Find a command or setting | [Commands and modes](docs/guide/commands-and-modes.md) · [Configuration reference](docs/guide/configuration-reference.md) · [Environment variables](docs/guide/environment-variables.md) |
 | Script it | [Exit codes and output](docs/guide/exit-codes-and-output.md) · [Tool usage](docs/guide/tool-usage.md) |
 | Define checks or coordinate workers | [Quality policies](docs/guide/quality-policy.md) · [Fleet dispatch](docs/guide/fleet-dispatch.md) |

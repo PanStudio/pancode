@@ -9,10 +9,7 @@ first-party packs that ship with PanCode.
 A listing is a short record that points PanCode at a pack in its owner's own public repository: the repository, one
 exact commit, the directory inside it, and a cryptographic digest of that directory's contents.
 
-- **Pinned, after the owner pushed it.** A listing names a commit that its owner has already pushed to the public
-  repository it names. The hub never lists a branch, a tag or an unpublished commit. PanCode installs exactly that
-  commit and refuses the pack when its contents do not match the listed digest, so a later push to the same
-  repository changes nothing until a new listing is reviewed and accepted.
+- **Pinned and signed, after the owner pushed it.** Before listing an external package, a maintainer independently enrolls the publisher, its authorized SSH signing key(s), and its allowed repository URL(s) in `hub/community/publishers.yaml`. A listing names an SSH-signed commit that its owner has already pushed to that enrolled public repository, verified against the publisher's enrolled key. The hub never lists a branch, a tag, an unsigned commit or an unpublished commit. PanCode installs exactly that commit and refuses the package when its contents do not match the listed digest, so a later push to the same repository changes nothing until a new listing is reviewed and accepted.
 - **Released.** Listings reach PanCode in the bundled index with each release and, when published, through the signed remote index (`pancode hub refresh`). These terms are not part of the index and changing them changes no listing.
 
 ## What the owner agrees to
@@ -61,8 +58,8 @@ PanCode.
 | Tier | Which packages | How PanCode treats them |
 | --- | --- | --- |
 | core | Bundled packages, publisher `pancode`, shipped with PanCode | Trusted. |
-| verified | External packages that pass the full review, under a license from the list above | Trusted. |
-| listed | External packages with a valid record, a reachable commit and a matching digest | Untrusted: skills and tool servers stay held until the operator trusts them. |
+| verified | External packages from an enrolled publisher with an SSH-signed commit that pass the full review, under a license from the list above | Trusted. |
+| listed | External packages from an enrolled publisher with an SSH-signed commit, a valid record, a reachable commit and a matching digest | Untrusted: skills and tool servers stay held until the operator trusts them. |
 
 A package moves from listed to verified only through a new review. The maintainer may lower a package's tier at any time. Review tier is separate from authorship `lineage` (`native`, `curated`, `synthesized`, `community`).
 
