@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { readSettings } from "../../core/config.js";
 import { discoveryScore, discoveryTermsMatch } from "../../core/harness-discovery.js";
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
+import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
@@ -38,10 +39,12 @@ import type { ForeignPackFormat, InstalledPlugin, PluginInstallRecord, PluginSco
 import type { ResourceDiagnostic } from "./collision.js";
 import { discoverHub } from "./hub.js";
 import {
+	type HubInstalledPack,
 	hubCopySourceId,
 	hubNamespace,
 	installedCopiesNamed,
 	listInstalledHubPacks as listInstalledPlugins,
+	readHubInstallLedgers,
 	readHubInstallRecord,
 } from "./hub-packs.js";
 import { type HubValidationPrerequisite, validateHubPack } from "./hub-validation.js";
@@ -280,8 +283,10 @@ interface KeyAnchors {
 
 function relativeTo(anchor: string | undefined, filePath: string): string | undefined {
 	if (!anchor) return undefined;
-	const relative = path.relative(canonical(anchor), canonical(filePath));
-	return isSameOrDescendant(canonical(filePath), canonical(anchor)) ? relative.split(path.sep).join("/") : undefined;
+	const canonAnchor = canonicalizeExistingPath(anchor);
+	const canonFile = canonicalizeExistingPath(filePath);
+	const relative = path.relative(canonAnchor, canonFile);
+	return isSameOrDescendant(canonFile, canonAnchor) ? relative.split(path.sep).join("/") : undefined;
 }
 
 function keyPath(anchors: KeyAnchors, sourceId: string, filePath: string, owner: HubCopy | undefined): string {
@@ -306,18 +311,10 @@ function bundledHubDir(): string | undefined {
 	}
 }
 
-function canonical(value: string): string {
-	try {
-		return realpathSync(value);
-	} catch {
-		return path.resolve(value);
-	}
-}
-
 function underBundledHub(candidate: string): boolean {
 	const dir = bundledHubDir();
 	if (!dir || !path.isAbsolute(candidate)) return false;
-	return isSameOrDescendant(canonical(candidate), canonical(dir));
+	return isSameOrDescendant(canonicalizeExistingPath(candidate), canonicalizeExistingPath(dir));
 }
 
 function bundledIndex(): string | undefined {
@@ -378,26 +375,16 @@ export function classifyHubOrigin(evidence: HubOriginEvidence): {
 		}
 		switch (origin.kind) {
 			case "catalog": {
-				const catalog =
-					origin.index === "bundled"
-						? (bundledIndex() ?? "bundled")
-						: origin.index === "remote" || origin.index === "operator"
-							? origin.index
-							: undefined;
+				const catalog = origin.index === "bundled" ? (bundledIndex() ?? "bundled") : origin.index;
 				if (REMOTE_URL_RE.test(origin.source) || parsePluginGithubSource(origin.source))
 					return {
 						origin: { kind: "remote", url: origin.source, ...(catalog ? { catalog } : {}) },
 						format: "portable",
 					};
-				if (origin.index === "bundled")
-					return { origin: { kind: "bundled", catalog: bundledIndex() ?? "bundled" }, format: "portable" };
-				if (origin.index === "remote") return { origin: { kind: "bundled", catalog: "remote" }, format: "portable" };
+				if (origin.index === "bundled" || origin.index === "remote")
+					return { origin: { kind: "bundled", catalog: catalog as string }, format: "portable" };
 				if (origin.index === "operator")
 					return { origin: { kind: "local", path: origin.source, catalog: "operator" }, format: "portable" };
-				if (path.isAbsolute(origin.source))
-					return underBundledHub(origin.source)
-						? { origin: { kind: "bundled", catalog: bundledIndex() ?? origin.source }, format: "portable" }
-						: { origin: { kind: "local", path: origin.source }, format: "portable" };
 				return {
 					origin: { kind: "unknown", detail: `unconfirmed catalog origin: ${origin.source}` },
 					format: "portable",
@@ -463,15 +450,14 @@ export function hubCopyState(plugin: InstalledPlugin): HubCopyState {
 	return "invalid";
 }
 
-function safeInstallRecord(plugin: InstalledPlugin, cwd: string): PluginInstallRecord | undefined {
-	try {
-		return readHubInstallRecord(plugin.id, { cwd, scope: plugin.scope }, plugin.kind);
-	} catch {
-		return undefined;
-	}
-}
-
-function projectCopy(plugin: InstalledPlugin, cwd: string, record = safeInstallRecord(plugin, cwd)): HubCopy {
+/** Shared base copy facts built once from the actual receipt; defaults to clipped inventory diagnostics. */
+export function projectHubCopyBase(
+	plugin: InstalledPlugin,
+	record: PluginInstallRecord | undefined,
+	diagnostics = plugin.diagnostics
+		.slice(0, HUB_INVENTORY_LIMITS.copyDiagnostics)
+		.map((item) => clip(item.message, HUB_INVENTORY_LIMITS.message)),
+): HubCopy {
 	const kind = plugin.kind ?? "plugin";
 	const classified = classifyHubOrigin({ kind: "install-record", record, rootPath: plugin.rootPath });
 	return {
@@ -494,9 +480,7 @@ function projectCopy(plugin: InstalledPlugin, cwd: string, record = safeInstallR
 		...(record?.contentDigest ? { recordedDigest: record.contentDigest } : {}),
 		...(plugin.observedContentDigest ? { observedDigest: plugin.observedContentDigest } : {}),
 		...(record?.installedAt ? { installedAt: record.installedAt } : {}),
-		diagnostics: plugin.diagnostics
-			.slice(0, HUB_INVENTORY_LIMITS.copyDiagnostics)
-			.map((item) => clip(item.message, HUB_INVENTORY_LIMITS.message)),
+		diagnostics,
 	};
 }
 
@@ -640,7 +624,7 @@ function ownerIndex(copies: ReadonlyArray<HubCopy>, anchors: KeyAnchors): OwnerI
 	const roots: OwnerIndex["roots"] = [];
 	for (const copy of copies) {
 		bySourceId.set(hubCopySourceId(copy), copy);
-		roots.push({ root: canonical(copy.root), copy });
+		roots.push({ root: canonicalizeExistingPath(copy.root), copy });
 	}
 	// Longest root first so a nested package root wins containment.
 	roots.sort((a, b) => b.root.length - a.root.length);
@@ -648,7 +632,7 @@ function ownerIndex(copies: ReadonlyArray<HubCopy>, anchors: KeyAnchors): OwnerI
 }
 
 function ownerByPath(index: OwnerIndex, filePath: string): HubCopy | undefined {
-	const target = canonical(filePath);
+	const target = canonicalizeExistingPath(filePath);
 	return index.roots.find((item) => isSameOrDescendant(target, item.root))?.copy;
 }
 
@@ -882,7 +866,7 @@ function diagnosticSourceClass(
 	if (loose(filePath, "project") === "project") return "project";
 	if (loose(filePath, "user") === "config") return "user";
 	const core = index.anchors.packageRoot;
-	if (core && isSameOrDescendant(canonical(filePath), canonical(core))) return "core";
+	if (core && isSameOrDescendant(canonicalizeExistingPath(filePath), canonicalizeExistingPath(core))) return "core";
 	return "compat";
 }
 
@@ -896,10 +880,10 @@ function diagnosticSourceClass(
 function looseSourceId(anchors: KeyAnchors, kind: "skill" | "prompt") {
 	return (filePath: string, scope: "package" | "user" | "project"): string => {
 		if (scope === "package") return "plugin:unknown";
-		const target = canonical(filePath);
-		if (scope === "project" && isSameOrDescendant(target, canonical(path.join(anchors.cwd, ".pancode"))))
+		const target = canonicalizeExistingPath(filePath);
+		if (scope === "project" && isSameOrDescendant(target, canonicalizeExistingPath(path.join(anchors.cwd, ".pancode"))))
 			return "project";
-		if (scope === "user" && anchors.configDir && isSameOrDescendant(target, canonical(anchors.configDir)))
+		if (scope === "user" && anchors.configDir && isSameOrDescendant(target, canonicalizeExistingPath(anchors.configDir)))
 			return "config";
 		const base = scope === "user" ? anchors.home : anchors.cwd;
 		for (const agent of INTEROP_AGENT_KINDS) {
@@ -912,7 +896,8 @@ function looseSourceId(anchors: KeyAnchors, kind: "skill" | "prompt") {
 						? agent.userPromptRoot
 						: agent.projectPromptRoot;
 			const id = kind === "skill" ? agent.skillSource : agent.id;
-			if (root && id && isSameOrDescendant(target, canonical(path.join(base, root)))) return `${id}-${scope}`;
+			if (root && id && isSameOrDescendant(target, canonicalizeExistingPath(path.join(base, root))))
+				return `${id}-${scope}`;
 		}
 		return `unknown-${scope}`;
 	};
@@ -1081,11 +1066,12 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 	// scoped copy for precedence; only the projection is capped here.
 	const installed =
 		include.copies || include.packages || include.resources ? listInstalledPlugins(cwd, { all: true }) : [];
+	const ledgers = installed.length > 0 ? readHubInstallLedgers(cwd) : undefined;
 	const copyRows = new Bounded<HubCopy>(HUB_INVENTORY_LIMITS.copies);
 	const catalogInstalled = new Set<string>();
 	for (const plugin of installed) {
-		const record = safeInstallRecord(plugin, cwd);
-		const copy = projectCopy(plugin, cwd, record);
+		const record = ledgers?.record(plugin.scope, plugin.kind ?? "plugin", plugin.id);
+		const copy = projectHubCopyBase(plugin, record);
 		if (!copyRows.push(copy)) break;
 		if (typeof record?.origin === "object" && record.origin.kind === "catalog")
 			catalogInstalled.add(`${copy.ref}@${copy.scope}`);
@@ -1298,22 +1284,41 @@ export interface HubCopyInspection {
  */
 export function inspectHubCopy(
 	ref: string,
-	options: { cwd?: string; scope?: PluginScope; catalog?: string } = {},
+	options: {
+		cwd?: string;
+		scope?: PluginScope;
+		catalog?: string;
+		pack?: HubInstalledPack;
+		record?: PluginInstallRecord;
+		catalogEntry?: HubPackEntry | undefined;
+	} = {},
 ): HubCopyInspection {
 	const cwd = path.resolve(options.cwd ?? process.cwd());
-	// Resolve precedence across both scopes before selecting the copy to inspect.
-	const plugin = installedCopiesNamed(
-		listInstalledPlugins(cwd, { all: true }).filter((item) => !options.scope || item.scope === options.scope),
-		ref,
-	)[0];
+	const plugin =
+		options.pack ??
+		installedCopiesNamed(
+			listInstalledPlugins(cwd, { all: true }).filter((item) => !options.scope || item.scope === options.scope),
+			ref,
+		)[0];
 	if (!plugin) throw new Error(`pack not installed: ${ref}`);
-	const record = safeInstallRecord(plugin, cwd);
-	const copy = projectCopy(plugin, cwd, record);
+	let record = options.record;
+	if (!options.pack && record === undefined) {
+		try {
+			record = readHubInstallRecord(plugin.id, { cwd, scope: plugin.scope }, plugin.kind);
+		} catch {
+			// Unreadable state is already reported on the copy.
+		}
+	}
+	const copy = projectHubCopyBase(plugin, record);
 	const fromCatalog = typeof record?.origin === "object" && record.origin.kind === "catalog";
-	const catalogEntry = discoverHub({
-		cwd,
-		...(options.catalog ? { catalog: options.catalog } : {}),
-	}).entries.find((item) => item.kind === copy.kind && item.name === copy.name);
+	const catalogEntry =
+		"catalogEntry" in options
+			? options.catalogEntry
+			: discoverHub({
+					cwd,
+					...(options.catalog ? { catalog: options.catalog } : {}),
+					includeInstalled: false,
+				}).entries.find((item) => item.kind === copy.kind && item.name === copy.name);
 	const update = copyAvailableUpdate(copy, catalogEntry, fromCatalog);
 	if (update) copy.update = update;
 	if (!existsSync(plugin.rootPath))

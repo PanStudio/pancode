@@ -26,9 +26,9 @@ import {
 	confirmHubRemote,
 	discoverHub,
 	type HubEntry,
-	hubEntryDrift,
 	hubEntryPublisher,
 	hubEntryRef,
+	observeHubDrift,
 	registerHubPack,
 	resolveHubPack,
 	searchHubCatalog,
@@ -481,6 +481,11 @@ interface HubCommandOptions {
 	catalog?: string;
 }
 
+function readCommandCatalog(options: HubCommandOptions) {
+	const discovery = discoverHub({ ...options, includeInstalled: false });
+	return { ...discovery, byRef: new Map(discovery.entries.map((entry) => [hubEntryRef(entry), entry])) };
+}
+
 async function promptEgressApproval(plan: HubActionPlan): Promise<HubEgressApproval> {
 	if (!plan.egress || (plan.egress.action !== "add" && plan.egress.action !== "remove")) return "unattended";
 	const list = formatEgressPresetList(plan.egress.presets);
@@ -629,14 +634,12 @@ async function updateEveryCopy(
 	options: HubCommandOptions,
 	emit: (value: unknown) => void,
 ): Promise<number> {
-	const catalogByRef = new Map(
-		discoverHub({ ...options, includeInstalled: false }).entries.map((entry) => [hubEntryRef(entry), entry]),
-	);
+	const catalog = readCommandCatalog(options);
 	const copies = listOperatorCopies({
 		cwd: options.cwd,
 		...(parsed.scope ? { scope: parsed.scope } : {}),
 		all: true,
-		catalogByRef,
+		catalogByRef: catalog.byRef,
 	}).filter((copy) => copy.update && copy.update.reason !== "behind-bundled");
 	const outdated = copies.filter((copy) => copy.kind !== "extension");
 	const extensions = copies.filter((copy) => copy.kind === "extension");
@@ -753,14 +756,13 @@ function runHubComponents(parsed: Parsed, options: HubCommandOptions, emit: (val
 /** Installed copies only, enumerated unboundedly in one pass, including copies whose catalog row disappeared. */
 function runHubList(parsed: Parsed, options: HubCommandOptions, emit: (value: unknown) => void): number {
 	const kind = parsed.kind as HubEntryKind | undefined;
-	const catalog = discoverHub({ ...options, includeInstalled: false });
-	const catalogByRef = new Map(catalog.entries.map((entry) => [hubEntryRef(entry), entry]));
+	const catalog = readCommandCatalog(options);
 	const copies = listOperatorCopies({
 		cwd: options.cwd,
 		...(kind ? { kind } : {}),
 		...(parsed.scope ? { scope: parsed.scope } : {}),
 		all: parsed.all,
-		catalogByRef,
+		catalogByRef: catalog.byRef,
 	});
 	if (parsed.json) {
 		emit({ copies: copies.map(({ pack: _p, record: _r, ...wire }) => wire), diagnostics: catalog.diagnostics });
@@ -877,6 +879,16 @@ function runHubInspect(
 	options: HubCommandOptions,
 	emit: (value: unknown) => void,
 ): number {
+	const finish = (ok: boolean, json: unknown, view: InspectView): number => {
+		if (parsed.json) emit(json);
+		else printInspection(view);
+		return ok ? 0 : 1;
+	};
+	const originFacts = (origin: HubOrigin, format: string | undefined): Array<[string, string | undefined]> => [
+		["origin", originLabel(origin)],
+		["catalog", origin.kind === "remote" || origin.kind === "local" ? origin.catalog : undefined],
+		["format", format],
+	];
 	const local = pluginLocalPath(ref, options.cwd);
 	if (existsSync(local)) {
 		const v = validateHubPack(local, { cwd: options.cwd });
@@ -884,15 +896,15 @@ function runHubInspect(
 		const isExt = m?.pancode.kind === "extension";
 		const envelope = isExt ? reviewExtensionEnvelope(local) : null;
 		const served = isExt ? loadManifestFromRoot(local).manifest?.plugin : undefined;
-		if (parsed.json)
-			emit({
+		return finish(
+			v.valid,
+			{
 				...validationJson(v),
 				...(served ? { plugin: served } : {}),
 				...(envelope ? { envelope: envelope.envelope, envelopeDigest: envelope.digest } : {}),
 				diagnostics: [...v.diagnostics, ...v.validation.diagnostics],
-			});
-		else
-			printInspection({
+			},
+			{
 				ref: m ? `${m.pancode.kind ?? "plugin"}:${m.name}` : v.path,
 				version: m?.version,
 				description: m?.description,
@@ -911,24 +923,29 @@ function runHubInspect(
 				membersHeading: "components",
 				members: resourceMembers(v),
 				diagnostics: validationDiagnostics(v),
-			});
-		return v.valid ? 0 : 1;
+			},
+		);
 	}
-	const catalogEntries = discoverHub({ ...options, includeInstalled: false }).entries;
-	const catalogByRef = new Map(catalogEntries.map((e) => [hubEntryRef(e), e]));
-	const allCopies = listOperatorCopies({ cwd: options.cwd, all: true, catalogByRef });
+	const catalog = readCommandCatalog(options);
+	const allCopies = listOperatorCopies({ cwd: options.cwd, all: true, catalogByRef: catalog.byRef });
 	const allPacks = allCopies.map((c) => c.pack);
-	const pairsByRef = hubPairsFrom(catalogEntries, allPacks);
-	const copies = parsed.scope ? allCopies.filter((c) => c.scope === parsed.scope) : allCopies;
+	const pairsByRef = hubPairsFrom(catalog.entries, allPacks);
+	const scopedCopies = parsed.scope ? allCopies.filter((c) => c.scope === parsed.scope) : allCopies;
 	const installed = installedCopiesNamed(
-		copies.map((c) => ({ id: c.name, kind: c.kind, scope: c.scope, copy: c })),
+		scopedCopies.map((c) => ({ id: c.name, kind: c.kind, scope: c.scope, copy: c })),
 		ref,
 	)[0]?.copy;
 	if (installed) {
-		const inspection = inspectHubCopy(ref, { ...options, scope: installed.scope });
+		const catalogEntry = catalog.byRef.get(installed.ref);
+		const inspection = inspectHubCopy(ref, {
+			...options,
+			scope: installed.scope,
+			pack: installed.pack,
+			...(installed.record ? { record: installed.record } : {}),
+			catalogEntry,
+		});
 		const copy = inspection.copy;
-		const fullValid = installed.valid && inspection.valid;
-		const catalogEntry = catalogByRef.get(installed.ref);
+		const ok = installed.valid && inspection.valid;
 		const verified = catalogMatchesCopy(catalogEntry, installed) ? catalogEntry : undefined;
 		const catalogAlt = catalogEntry && !verified ? catalogEntry : undefined;
 		const pairs = verified
@@ -936,18 +953,22 @@ function runHubInspect(
 			: (hubPairsFrom([], allPacks).get(installed.ref) ?? []);
 		const altPairs = catalogAlt ? (pairsByRef.get(installed.ref) ?? []) : [];
 		const envelope = installed.kind === "extension" ? reviewExtensionEnvelope(installed.root) : null;
-		if (parsed.json) {
-			const projection = {
-				valid: fullValid,
-				trust: installed.trust,
-				...(installed.trustBlocked ? { trustBlocked: true } : {}),
-			};
-			emit({
+		const projection = { valid: ok, trust: installed.trust, ...(installed.trustBlocked ? { trustBlocked: true } : {}) };
+		const altLabel =
+			catalogAlt && copy.observedDigest === catalogAlt.sha256 && copy.recordedDigest === catalogAlt.sha256
+				? "catalog offer (unconfirmed origin)"
+				: "catalog offer (different bytes or source)";
+		const altText = catalogAlt
+			? `${hubEntryRef(catalogAlt)}${catalogAlt.version ? ` ${catalogAlt.version}` : ""} (${trustLabel({ ...catalogAlt, publisher: hubEntryPublisher(catalogAlt) })}${catalogAlt.lineage ? `, ${hubLineageLabel(catalogAlt.lineage)}` : ""})${altPairs.length > 0 ? `; partner ${altPairs.map((p) => p.ref).join(", ")}` : ""}`
+			: undefined;
+		return finish(
+			ok,
+			{
 				...installed.pack,
 				...projection,
 				hub: {
 					...inspection,
-					copy: { ...inspection.copy, ...projection },
+					copy: { ...copy, ...projection },
 					...(verified ? catalogFacts(verified) : {}),
 					...(catalogAlt
 						? { catalogAlternative: { ...catalogFacts(catalogAlt), ...(altPairs.length > 0 ? { pairs: altPairs } : {}) } }
@@ -956,37 +977,34 @@ function runHubInspect(
 					...(envelope ? { envelope: envelope.envelope, envelopeDigest: envelope.digest } : {}),
 					...(installed.remedy ? { remedy: installed.remedy } : {}),
 				},
-			});
-		} else {
-			const state = [
-				`${copy.state} in ${copy.scope} scope`,
-				...(copy.overriddenBy ? [`the ${copy.overriddenBy} copy wins`] : []),
-				...(installed.update ? [updateLabel(installed.update)] : []),
-			].join("; ");
-			const next =
-				installed.remedy ??
-				(installed.update && installed.update.reason !== "behind-bundled"
-					? `update with pancode hub update ${copy.ref} --${copy.scope}`
-					: undefined);
-			const altText = catalogAlt
-				? `${hubEntryRef(catalogAlt)}${catalogAlt.version ? ` ${catalogAlt.version}` : ""} (${trustLabel({ ...catalogAlt, publisher: hubEntryPublisher(catalogAlt) })}${catalogAlt.lineage ? `, ${hubLineageLabel(catalogAlt.lineage)}` : ""})${altPairs.length > 0 ? `; partner ${altPairs.map((p) => p.ref).join(", ")}` : ""}`
-				: undefined;
-			printInspection({
+			},
+			{
 				ref: copy.ref,
 				version: copy.version,
 				description: installed.description,
 				facts: [
-					["state", state],
-					["next", next],
+					[
+						"state",
+						[
+							`${copy.state} in ${copy.scope} scope`,
+							...(copy.overriddenBy ? [`the ${copy.overriddenBy} copy wins`] : []),
+							...(installed.update ? [updateLabel(installed.update)] : []),
+						].join("; "),
+					],
+					[
+						"next",
+						installed.remedy ??
+							(installed.update && installed.update.reason !== "behind-bundled"
+								? `update with pancode hub update ${copy.ref} --${copy.scope}`
+								: undefined),
+					],
 					["domain", verified?.category ? hubDomainLabel(verified.category) : undefined],
 					["lineage", formatLineage(verified?.lineage)],
 					["review", verified ? trustLabel({ ...verified, publisher: hubEntryPublisher(verified) }) : undefined],
-					["catalog offer (different bytes or source)", altText],
+					[altLabel, altText],
 					...partnerFacts({ kind: copy.kind, name: copy.name }, pairs),
-					["origin", originLabel(copy.origin)],
-					["catalog", copy.origin.kind === "remote" || copy.origin.kind === "local" ? copy.origin.catalog : undefined],
+					...originFacts(copy.origin, copy.format),
 					["trust", installed.trust === "untrusted" ? "untrusted (workspace approval required)" : installed.trust],
-					["format", copy.format],
 					["path", copy.root],
 					["recorded sha256", copy.recordedDigest],
 					[
@@ -1018,11 +1036,10 @@ function runHubInspect(
 					...inspection.diagnostics,
 					...inspection.resources.flatMap((r) => r.diagnostics.map((d) => `${r.name}: ${d}`)),
 				],
-			});
-		}
-		return fullValid ? 0 : 1;
+			},
+		);
 	}
-	const entry = resolveHubPack(ref, { ...options, catalogOnly: true });
+	const entry = resolveHubPack(ref, { ...options, catalogOnly: true, entries: catalog.entries });
 	const entryRef = hubEntryRef(entry);
 	const origin = classifyHubOrigin({ kind: "catalog-row", entry });
 	const pairs = pairsByRef.get(entryRef) ?? [];
@@ -1035,41 +1052,71 @@ function runHubInspect(
 	const pinMatches =
 		v === undefined || entry.sha256 === undefined || (observed !== undefined && observed === entry.sha256);
 	const m = v?.manifest;
-	const identityErrors = m
-		? [
-				...((m.pancode.kind ?? "plugin") !== entry.kind
-					? [`catalog kind mismatch: expected ${entry.kind}, found ${m.pancode.kind ?? "plugin"}`]
-					: []),
-				...(m.name !== entry.name ? [`catalog identity mismatch: expected ${entry.name}, found ${m.name}`] : []),
-				...(entry.version && m.version !== entry.version
-					? [`catalog version mismatch: expected ${entry.version}, found ${m.version ?? "none"}`]
-					: []),
-				...(JSON.stringify([...(m.pancode.requires ?? [])].sort()) !== JSON.stringify([...(entry.requires ?? [])].sort())
-					? [`catalog requirement mismatch: ${entry.name}; index and manifest must declare the same requirements`]
-					: []),
-			]
-		: [];
-	const valid = (v?.valid ?? true) && pinMatches && identityErrors.length === 0;
-	const envelope =
-		localSource !== undefined && entry.kind === "extension" && existsSync(localSource)
-			? reviewExtensionEnvelope(localSource)
-			: null;
 	const extraErrors = [
 		...(!pinMatches && entry.sha256
 			? [`local source differs from catalog pin (pinned ${entry.sha256}, observed ${observed ?? "unreadable"})`]
 			: []),
-		...identityErrors,
+		...(m
+			? [
+					...((m.pancode.kind ?? "plugin") !== entry.kind
+						? [`catalog kind mismatch: expected ${entry.kind}, found ${m.pancode.kind ?? "plugin"}`]
+						: []),
+					...(m.name !== entry.name ? [`catalog identity mismatch: expected ${entry.name}, found ${m.name}`] : []),
+					...(entry.version && m.version !== entry.version
+						? [`catalog version mismatch: expected ${entry.version}, found ${m.version ?? "none"}`]
+						: []),
+					...(JSON.stringify([...(m.pancode.requires ?? [])].sort()) !== JSON.stringify([...(entry.requires ?? [])].sort())
+						? [`catalog requirement mismatch: ${entry.name}; index and manifest must declare the same requirements`]
+						: []),
+				]
+			: []),
 	];
-	if (!parsed.json) {
-		const useObserved = v !== undefined && (!pinMatches || !entry.provides?.length);
-		printInspection({
+	const ok = (v?.valid ?? true) && pinMatches && extraErrors.length === 0;
+	const envelope =
+		localSource !== undefined && entry.kind === "extension" && existsSync(localSource)
+			? reviewExtensionEnvelope(localSource)
+			: null;
+	const useObserved = v !== undefined && (!pinMatches || !entry.provides?.length);
+	const hubMeta = {
+		origin: origin.origin,
+		...(origin.format ? { format: origin.format } : {}),
+		...catalogFacts(entry),
+		...(entry.provides ? { provides: entry.provides } : {}),
+		...(pairs.length > 0 ? { pairs } : {}),
+		...(entry.envelopeDigest ? { envelopeDigest: entry.envelopeDigest } : {}),
+		...(envelope && pinMatches ? { envelope: envelope.envelope, envelopeDigest: envelope.digest } : {}),
+		...(envelope && !pinMatches ? { observedEnvelopeDigest: envelope.digest } : {}),
+		...(entry.mcpDigest ? { mcpDigest: entry.mcpDigest } : {}),
+	};
+	return finish(
+		ok,
+		v
+			? {
+					...validationJson(v, ok),
+					...(entry.sha256 !== undefined ? { pinMatches, pinnedSha256: entry.sha256 } : {}),
+					...(observed !== undefined ? { observedSha256: observed } : {}),
+					diagnostics: [
+						...v.diagnostics,
+						...v.validation.diagnostics,
+						...extraErrors.map((message) => ({ type: "error" as const, message, path: localSource })),
+					],
+					hub: hubMeta,
+				}
+			: {
+					valid: true,
+					entry,
+					...(entry.sha256 !== undefined ? { pinnedSha256: entry.sha256 } : {}),
+					hub: hubMeta,
+					diagnostics: [],
+				},
+		{
 			ref: entryRef,
-			version: entry.version ?? v?.manifest?.version,
-			description: entry.description || v?.manifest?.description,
+			version: entry.version ?? m?.version,
+			description: entry.description || m?.description,
 			facts: [
 				[
 					"state",
-					valid
+					ok
 						? `not installed; install with pancode hub install ${entryRef}`
 						: pinMatches
 							? "not installed (invalid or disagrees with catalog row)"
@@ -1078,17 +1125,15 @@ function runHubInspect(
 				["domain", entry.category ? hubDomainLabel(entry.category) : undefined],
 				["lineage", formatLineage(entry.lineage)],
 				...partnerFacts(entry, pairs),
-				["origin", originLabel(origin.origin)],
-				["catalog", origin.origin.kind === "remote" || origin.origin.kind === "local" ? origin.origin.catalog : undefined],
+				...originFacts(origin.origin, origin.format),
 				["trust", trustLabel({ ...entry, publisher: hubEntryPublisher(entry) })],
 				[
 					"source",
 					entry.source ? `${entry.source.repo}@${entry.source.commit.slice(0, 12)} (${entry.source.subdir})` : undefined,
 				],
-				["format", origin.format],
 				["requires", entry.requires?.join(", ")],
 				["verbs", entry.verbs?.length ? entry.verbs.map((n) => `pancode ${n}`).join(", ") : undefined],
-				["egress presets", v?.manifest?.pancode.egressPresets?.join(", ")],
+				["egress presets", m?.pancode.egressPresets?.join(", ")],
 				["pinned sha256", entry.sha256],
 				[
 					"observed sha256",
@@ -1113,42 +1158,8 @@ function runHubInspect(
 						description: h.description,
 					})),
 			diagnostics: [...(v ? validationDiagnostics(v) : []), ...extraErrors.map((e) => `error: ${e}`)],
-		});
-		return valid ? 0 : 1;
-	}
-	const hubMeta = {
-		origin: origin.origin,
-		...(origin.format ? { format: origin.format } : {}),
-		...catalogFacts(entry),
-		...(entry.provides ? { provides: entry.provides } : {}),
-		...(pairs.length > 0 ? { pairs } : {}),
-		...(entry.envelopeDigest ? { envelopeDigest: entry.envelopeDigest } : {}),
-		...(envelope && pinMatches ? { envelope: envelope.envelope, envelopeDigest: envelope.digest } : {}),
-		...(envelope && !pinMatches ? { observedEnvelopeDigest: envelope.digest } : {}),
-		...(entry.mcpDigest ? { mcpDigest: entry.mcpDigest } : {}),
-	};
-	emit(
-		v
-			? {
-					...validationJson(v, valid),
-					...(entry.sha256 !== undefined ? { pinMatches, pinnedSha256: entry.sha256 } : {}),
-					...(observed !== undefined ? { observedSha256: observed } : {}),
-					diagnostics: [
-						...v.diagnostics,
-						...v.validation.diagnostics,
-						...extraErrors.map((message) => ({ type: "error" as const, message, path: localSource })),
-					],
-					hub: hubMeta,
-				}
-			: {
-					valid: true,
-					entry,
-					...(entry.sha256 !== undefined ? { pinnedSha256: entry.sha256 } : {}),
-					hub: hubMeta,
-					diagnostics: [],
-				},
+		},
 	);
-	return valid ? 0 : 1;
 }
 
 async function runHubValidate(
@@ -1331,7 +1342,7 @@ async function executeHubCommand(
 				id: item.id,
 				kind: item.kind,
 				scope: item.scope,
-				...hubEntryDrift({ kind: item.kind, name: item.id }, { ...options, scope: item.scope }),
+				...observeHubDrift(item),
 			}));
 			if (parsed.json) emit({ results, ...(diagnostics.length > 0 ? { diagnostics } : {}) });
 			else {
@@ -1392,7 +1403,7 @@ async function executeHubCommand(
 			const { targets, diagnostics } = listHubDriftTargets(options.cwd, parsed.scope);
 			const target = installedCopiesNamed(targets, ref)[0];
 			if (!target) throw new Error(diagnostics.length > 0 ? diagnostics.join("; ") : `package not installed: ${ref}`);
-			const result = hubEntryDrift({ kind: target.kind, name: target.id }, { ...options, scope: target.scope });
+			const result = observeHubDrift(target);
 			const prefix = `${target.scope} ${target.kind === "extension" ? "extension" : "plugin"} `;
 			const ledgerDiags = diagnostics.filter((d) => d.startsWith(prefix));
 			if (parsed.json) emit({ ...result, ...(ledgerDiags.length > 0 ? { diagnostics: ledgerDiags } : {}) });

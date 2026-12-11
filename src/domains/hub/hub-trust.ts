@@ -242,22 +242,27 @@ function refuse(
 	now: Date,
 	extra: { httpStatus?: number; diagnostics?: ReadonlyArray<string> } = {},
 ): HubRefreshResult {
+	const file = refusalPath(stateDir);
+	const hasDiagnostics = extra.diagnostics !== undefined && extra.diagnostics.length > 0;
+	const savedMessage = hasDiagnostics ? `${message}; full list in ${file}` : message;
 	const record: HubTrustRefusalRecord = {
 		at: now.toISOString(),
 		url,
 		reason,
-		message,
-		...(extra.diagnostics && extra.diagnostics.length > 0 ? { diagnostics: extra.diagnostics } : {}),
+		message: savedMessage,
+		...(hasDiagnostics ? { diagnostics: extra.diagnostics } : {}),
 	};
+	let saved = false;
 	try {
-		safeResourceWrite(refusalPath(stateDir), `${JSON.stringify(record, null, 2)}\n`);
+		safeResourceWrite(file, `${JSON.stringify(record, null, 2)}\n`);
+		saved = true;
 	} catch {
 		// Status loses the note; the kept index is untouched either way.
 	}
 	return {
 		ok: false,
 		reason,
-		message,
+		message: hasDiagnostics ? (saved ? savedMessage : `${message}; full list could not be saved`) : message,
 		kept: readHubTrustState(stateDir),
 		...(url.length > 0 ? { url } : {}),
 		...(extra.httpStatus !== undefined ? { httpStatus: extra.httpStatus } : {}),
@@ -373,8 +378,8 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 				const clipped = first.length <= 180 ? first : `${first.slice(0, 177)}...`;
 				const summary =
 					count <= 1
-						? `index.yaml failed catalog validation: 1 problem; ${clipped}; full list in ${refusalPath(stateDir)}`
-						: `index.yaml failed catalog validation: ${count} problems; first: ${clipped}; full list in ${refusalPath(stateDir)}`;
+						? `index.yaml failed catalog validation: 1 problem; ${clipped}`
+						: `index.yaml failed catalog validation: ${count} problems; first: ${clipped}`;
 				return refuse(stateDir, url.href, "malformed", summary, now, { diagnostics: validated.diagnostics });
 			}
 			revoked = validated.revoked;
