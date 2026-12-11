@@ -146,6 +146,7 @@ const pantermFiles = readdirSync(assets)
 for (const name of [bundleFile, ...pantermFiles, "SHA256SUMS"])
 	cpSync(join(assets, name), join(mirror, `v${version}`, name));
 writeFileSync(join(mirror, "channel", "latest"), `${version}\n`);
+writeFileSync(join(mirror, "channel", "beta"), `${version}\n`);
 const next = nextRelease(join(assets, bundleFile), version, target, scratch, mirror, assets, pantermFiles);
 const server = await serve(mirror);
 
@@ -186,8 +187,7 @@ const guiEnv = {
 };
 const command = (name) => join(bin, windows && name !== "pancode" ? `${name}.cmd` : windows ? "pancode.exe" : name);
 const installed = () => run(command("pancode"), ["--version"], env).split("\n")[0].trim();
-const expectVersion = (wanted) => {
-	const line = installed();
+const expectVersion = (wanted, line = installed()) => {
 	// A development build names the commit it came from: `PanCode 0.9.1-dev (unreleased · d024932)`.
 	const named = DEV_VERSION.test(wanted)
 		? line.startsWith(`PanCode ${wanted} (unreleased · `)
@@ -261,19 +261,16 @@ function windowsToWslPath(raw) {
 }
 
 let cachedWslLocalAppData;
-function resolveWslLocalAppData() {
+function resolveWslLocalAppData(targetEnv = env) {
+	const fromEnv = windowsToWslPath(targetEnv.LOCALAPPDATA);
+	if (fromEnv !== null) return fromEnv;
 	if (cachedWslLocalAppData !== undefined) return cachedWslLocalAppData;
-	const fromEnv = windowsToWslPath(env.LOCALAPPDATA);
-	if (fromEnv !== null) {
-		cachedWslLocalAppData = fromEnv;
-		return fromEnv;
-	}
 	const defaultPs = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 	const psBin = existsSync(defaultPs) ? defaultPs : "powershell.exe";
 	const res = spawnSync(
 		psBin,
 		["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('LocalApplicationData')"],
-		{ env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 },
+		{ env: targetEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 },
 	);
 	if (res.status === 0) {
 		const winLocal = (res.stdout ?? "").split(/\r?\n/u)[0]?.replaceAll("\r", "").trim() ?? "";
@@ -284,10 +281,10 @@ function resolveWslLocalAppData() {
 	return null;
 }
 
-function resolveEmbeddedTerminalSpec() {
+function resolveEmbeddedTerminalSpec(targetEnv = env) {
 	// Match the exact platform, arch, glibc and placement gates install.sh / install.ps1 apply.
 	if (linux && isWslHost && process.arch === "x64" && target === "linux-x64") {
-		const localAppData = resolveWslLocalAppData();
+		const localAppData = resolveWslLocalAppData(targetEnv);
 		if (!localAppData) {
 			return { spec: null, skipReason: "WSL Windows interop / LOCALAPPDATA unavailable" };
 		}
@@ -313,7 +310,7 @@ function resolveEmbeddedTerminalSpec() {
 				suffix: "-linux-x64.tar.gz",
 				expectedTarget: "linux-x64",
 				bin: "panterm",
-				dir: (ptVersion) => join(env.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+				dir: (ptVersion) => join(targetEnv.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
 			},
 			skipReason: null,
 		};
@@ -324,7 +321,7 @@ function resolveEmbeddedTerminalSpec() {
 				suffix: "-win-x64.zip",
 				expectedTarget: "win-x64",
 				bin: "panterm.exe",
-				dir: (ptVersion) => join(env.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+				dir: (ptVersion) => join(targetEnv.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
 			},
 			skipReason: null,
 		};
@@ -335,7 +332,7 @@ function resolveEmbeddedTerminalSpec() {
 				suffix: `-${target}.tar.gz`,
 				expectedTarget: target,
 				bin: join("bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm"),
-				dir: (ptVersion) => join(env.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
+				dir: (ptVersion) => join(targetEnv.PANCODE_HOME, "data", "tools", "panterm", ptVersion),
 			},
 			skipReason: null,
 		};
@@ -344,8 +341,8 @@ function resolveEmbeddedTerminalSpec() {
 }
 
 let loggedEmbeddedTerminalSkip = false;
-function verifyEmbeddedTerminalInstalled() {
-	const { spec, skipReason } = resolveEmbeddedTerminalSpec();
+function verifyEmbeddedTerminalInstalled(targetEnv = env) {
+	const { spec, skipReason } = resolveEmbeddedTerminalSpec(targetEnv);
 	if (spec === null) {
 		if (!loggedEmbeddedTerminalSkip) {
 			console.log(`skip embedded terminal placement check (${skipReason})`);
@@ -527,9 +524,107 @@ const installGuiBackground = () => {
 	verifyGuiArtifacts(activeGuiUnit);
 };
 
+function previousStableVersion(current) {
+	const changelog = readFileSync(new URL("../../CHANGELOG.md", import.meta.url), "utf8");
+	for (const line of changelog.split(/\r?\n/u)) {
+		const match = /^## (\d+\.\d+\.\d+) - \d{4}-\d{2}-\d{2}$/u.exec(line.trim());
+		if (match?.[1] && match[1] !== current) return match[1];
+	}
+	return null;
+}
+
+async function fetchPreviousStableInstaller(prevVersion, dir) {
+	const name = windows ? "install.ps1" : "install.sh";
+	const base = `https://github.com/PanStudio/pancode/releases/download/v${prevVersion}`;
+	const sumsRes = await fetch(`${base}/SHA256SUMS`);
+	if (!sumsRes.ok) throw new Error(`${base}/SHA256SUMS: HTTP ${sumsRes.status}`);
+	const sumsText = await sumsRes.text();
+	const expectedLine = sumsText
+		.split(/\r?\n/u)
+		.find((line) => new RegExp(`^[0-9a-f]{64}\\s+\\*?${name.replace(".", "\\.")}$`, "iu").test(line.trim()));
+	const expectedSha = expectedLine?.trim().split(/\s+/u)[0]?.toLowerCase();
+	if (!expectedSha) throw new Error(`v${prevVersion} SHA256SUMS lists no ${name}`);
+	const scriptRes = await fetch(`${base}/${name}`);
+	if (!scriptRes.ok) throw new Error(`${base}/${name}: HTTP ${scriptRes.status}`);
+	const bytes = Buffer.from(await scriptRes.arrayBuffer());
+	const actualSha = createHash("sha256").update(bytes).digest("hex");
+	if (actualSha !== expectedSha) throw new Error(`v${prevVersion} ${name} SHA-256 ${actualSha} != ${expectedSha}`);
+	const dest = join(dir, `prev-${prevVersion}-${name}`);
+	writeFileSync(dest, bytes, { mode: 0o755 });
+	return dest;
+}
+
+// pancode.dev serves the previous stable release's installer until the next stable ships. Verify that installer
+// can install this release and provision PanTerm via post-install while holding .install-lock.
+const prevStable = resolveEmbeddedTerminalSpec().spec !== null ? previousStableVersion(version) : null;
+
 let activeGuiUnit = null;
 let failed = false;
 try {
+	if (prevStable) {
+		const prevInstallerPath = await fetchPreviousStableInstaller(prevStable, scratch);
+		step(`previous stable installer (v${prevStable}) installs ${version} with embedded terminal`, () => {
+			const prevHome = join(scratch, "prev-home");
+			const prevBin = join(prevHome, "bin");
+			const prevRoot = join(prevHome, "install");
+			mkdirSync(prevHome, { recursive: true });
+			const prevEnv = {
+				...env,
+				HOME: prevHome,
+				USERPROFILE: prevHome,
+				APPDATA: join(prevHome, "AppData", "Roaming"),
+				LOCALAPPDATA: join(prevHome, "AppData", "Local"),
+				PANCODE_HOME: join(prevHome, "pancode"),
+				PATH: windows ? [prevBin, process.env.PATH].join(";") : (process.env.PATH ?? ""),
+			};
+			const prevChannel = version.includes("-rc.") ? "beta" : "latest";
+			const output = windows
+				? runWithOutput(
+						"powershell.exe",
+						[
+							"-NoProfile",
+							"-ExecutionPolicy",
+							"Bypass",
+							"-File",
+							prevInstallerPath,
+							"-Channel",
+							prevChannel,
+							"-InstallDir",
+							prevRoot,
+							"-BinDir",
+							prevBin,
+							"-Yes",
+							"-NoGui",
+							"-NoModifyPath",
+						],
+						prevEnv,
+					)
+				: runWithOutput(
+						"sh",
+						[
+							prevInstallerPath,
+							"--channel",
+							prevChannel,
+							"--install-dir",
+							prevRoot,
+							"--bin-dir",
+							prevBin,
+							"--yes",
+							"--no-gui",
+							"--no-modify-path",
+						],
+						prevEnv,
+					);
+			const combined = `${output.stdout}\n${output.stderr}`;
+			if (/could not be updated/iu.test(combined))
+				throw new Error(`v${prevStable} installer reported desktop component update failure:\n${combined}`);
+			if (existsSync(join(prevRoot, ".install-lock")))
+				throw new Error(`v${prevStable} installer left .install-lock behind at ${join(prevRoot, ".install-lock")}`);
+			const prevPancode = join(prevBin, windows ? "pancode.exe" : "pancode");
+			expectVersion(version, run(prevPancode, ["--version"], prevEnv).split("\n")[0].trim());
+			verifyEmbeddedTerminalInstalled(prevEnv);
+		});
+	}
 	step(`install ${version} (${target})`, () => {
 		const output = installBundle(true);
 		assertBrandClean(output, "install");
