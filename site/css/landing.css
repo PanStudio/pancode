@@ -11,13 +11,13 @@
 	.landing-hero {
 		display: grid;
 		gap: var(--space-5);
-		padding-block: var(--space-5) var(--space-7);
+		padding-block: var(--space-4) var(--space-7);
 		border: 0;
 	}
 	.hero-top {
 		display: grid;
-		grid-template-columns: minmax(0, 7.2fr) minmax(0, 4.8fr);
-		gap: var(--space-5) var(--space-7);
+		grid-template-columns: minmax(0, 6.5fr) minmax(0, 5.5fr);
+		gap: var(--space-4) var(--space-7);
 		align-items: start;
 	}
 	.hero-copy,
@@ -25,7 +25,7 @@
 		min-inline-size: 0;
 	}
 	.hero-topline {
-		margin: 0 0 var(--space-3);
+		margin: 0 0 var(--space-2);
 	}
 	.hero-copy h1 {
 		font: var(--type-display);
@@ -34,15 +34,27 @@
 		margin: 0;
 	}
 	.hero-lede {
-		font: var(--type-lede);
+		font: var(--type-body);
+		line-height: 1.5;
 		color: var(--ink-soft);
-		margin: 0 0 var(--space-4);
+		margin: 0 0 var(--space-3);
+	}
+	.hero-foot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: var(--space-2) var(--space-4);
+		margin-block-start: var(--space-2);
+	}
+	.hero-foot .installer-note {
+		margin: 0;
 	}
 	.hero-try-links {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2) var(--space-6);
-		margin: var(--space-3) 0 0;
+		gap: var(--space-2) var(--space-5);
+		margin: 0;
 	}
 	.hero-window {
 		border-radius: var(--radius-lg);
@@ -201,17 +213,8 @@
 	}
 	@media (max-width: 599px) {
 		.landing-hero {
-			padding-block: var(--space-5) var(--space-6);
-			gap: var(--space-5);
-		}
-		.hero-topline {
-			margin-block-end: var(--space-3);
-		}
-		.hero-lede {
-			margin-block-end: var(--space-4);
-		}
-		.hero-try-links {
-			margin-block-start: var(--space-2);
+			padding-block: var(--space-4) var(--space-6);
+			gap: var(--space-4);
 		}
 		.screens {
 			grid-template-columns: none;
