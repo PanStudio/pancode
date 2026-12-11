@@ -205,13 +205,15 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 		if (!this.deferredAdmission.request(false)) super.requestViewRender();
 	}
 
-	protected override renderScheduledFrame(): void {
-		if (!this.deferredAdmission.request(false)) super.renderScheduledFrame();
-	}
-
 	override renderNow(force = false): void {
 		this.widthChanges.bypass = true;
-		super.renderNow(force);
+		const previous = this.directRender;
+		this.directRender = true;
+		try {
+			super.renderNow(force);
+		} finally {
+			this.directRender = previous;
+		}
 	}
 
 	override stop(options?: TuiStopOptions): void {
@@ -279,6 +281,7 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	}
 
 	protected override doRender(): void {
+		if (!this.directRender && this.deferredAdmission.request(false)) return;
 		this.deferredAdmission.settled();
 		const columns = this.terminal.columns;
 		if (this.widthChanges.defer(columns)) return;
@@ -343,6 +346,7 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	private paintedHardwareCursor: boolean | undefined;
 	private keptRoot: unknown;
 	private keptRootRenders = -1;
+	private directRender = false;
 }
 
 /**
@@ -418,13 +422,15 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 		if (!this.deferredAdmission.request(false)) super.requestViewRender();
 	}
 
-	protected override renderScheduledFrame(): void {
-		if (!this.deferredAdmission.request(false)) super.renderScheduledFrame();
-	}
-
 	override renderNow(force = false): void {
 		this.widthChanges.bypass = true;
-		super.renderNow(force);
+		const previous = this.directRender;
+		this.directRender = true;
+		try {
+			super.renderNow(force);
+		} finally {
+			this.directRender = previous;
+		}
 	}
 
 	override stop(options?: TuiStopOptions): void {
@@ -441,6 +447,7 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	}
 
 	protected override doRender(): void {
+		if (!this.directRender && this.deferredAdmission.request(false)) return;
 		this.deferredAdmission.settled();
 		// pi-tui keeps a selection as content row and column, and a new width re-wraps
 		// every row, so the old selection would highlight text the operator never chose.
@@ -508,4 +515,5 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 
 	private readonly deferredAdmission: DeferredRenderAdmission;
 	private readonly widthChanges: WidthChangeCoalescer;
+	private directRender = false;
 }
