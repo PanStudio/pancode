@@ -92,6 +92,7 @@
 
 ### Desktop app
 
+- `/web` (interactive terminal only) and the thread header's **Open on the web** control open the current session in your browser, starting the local web server if needed; **Open on the web** is hidden where no browser can open, while `/web` prints the session URL instead. Session renames also refresh live in the thread header.
 - `pancode gui --listen <ip>` and `pancode gui background install --listen <ip>` also serve the app on one non-loopback IP address of this machine, so a browser on another machine can open it. Host names, `0.0.0.0` and `::` are refused. The launch prints a second link, `From another machine: <link>`, which works once within 10 minutes so it can be carried to the other machine. A loopback launch link still expires after 60 seconds.
 - With `--listen`, the app answers only to `127.0.0.1`, the listen address and the machine's own host name, each with its port. Any other `Host` gets 421. The network address serves plain HTTP, so use it only on a private network such as a tailnet.
 - `pancode gui background status` reports `configuredListen` and `network`. When a foreground `--listen` app is already running for this home, `pancode gui` prints fresh links for it instead of starting another server.
@@ -117,7 +118,7 @@
 - In an interview, `Tab` and `Shift+Tab` move between the questions of a round instead of `Left` and `Right`, and `j` and `k` move between options.
 - In fullscreen, every page and rail menu springs open and closed between the composer's rails, and moving between pages carries the rails from where they are.
 - Panels can be left while a tool call waits for approval.
-- On first launch in an interactive terminal (when not resuming, picking a session, holding YOLO confirmation or restarting), PanCode shows a skippable guided tour once: six steps in the PanCode window (covering Panos, the side rail, projects and tabs, models and routes, approvals and `/help`) and four in another terminal (omitting the rail and tab steps), ending with an option to send `"Show me around PanCode"`. In ASCII or screen-reader mode it prints a plain-text notice or overview instead, and `/tour` replays the tour on demand.
+- On first launch in an interactive terminal (when not resuming, picking a session, holding YOLO confirmation or restarting), PanCode shows a skippable guided tour once: up to six steps (four base steps, plus the side-rail step when the rail is eligible and the **Projects and tabs** step only when the PanCode window control channel is active), ending with an option to send `"Show me around PanCode"`. In ASCII or screen-reader mode it prints a plain-text notice or overview instead, and `/tour` replays the tour on demand.
 
 ### Agents panel
 
@@ -149,6 +150,7 @@
 - `THREADS` lists every open goal thread and an `agents` section showing your session's creator and created child sessions, running dispatched workers, and other live sessions on this machine with live heartbeat states (`!`, `○ idle`, `◐`), plus right-click actions to message, focus or open a tab, or close owned sessions.
 - A goal owns every session that advances it, so it survives forks, Continue in new session, restarts and changes of folder. Goals are ordered Needs you, Active, Parked, with Settled and Archived folded below, and filtered to the current folder unless you choose All folders. A goal's menu renames, parks, settles, archives, restores or continues it in a new session, moves one session to another goal, and links a fleet plan, a local branch, or a GitHub PR or issue as evidence: a completed plan, a merged PR or a branch its target contains settles the goal, and a PR awaiting review marks it Needs you. Archiving deletes nothing. `/resume` lists the same goals and expands one to pick an exact session. Panos can list its goal with `tasks(scope="thread")` and propose settling it, which only your confirmation persists.
 - Each goal thread opens or focuses its own tab, shows a thread header with its goal, config chip, folders and labeled `#<id>` session chips, layers per-thread config (routes and autonomy) above `.pancode/settings.local.yaml`, and adds its attached folders as sandbox writable roots for its sessions and local workers (a folderless goal starts in an owner-only scratch directory).
+- Outside a window control channel, window-only tab actions (**Open in new tab** in `HOME`, **New thread here** in `FOLDERS`, and **Focus tab**, **Open tab** and **Close** on `agents` rows) and the onboarding tour's **Projects and tabs** step are hidden instead of shown disabled or with fallback hints, and the WSL `PanCode window control` doctor row appears only when a control channel is active.
 - On a terminal that draws Kitty graphics, the pre-boot Home screen shows the Panos mark as an image above the wordmark.
 
 ### Composer and @ file references

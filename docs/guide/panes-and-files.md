@@ -72,18 +72,21 @@ in the rail header:
   if that session already has an open tab, the PanCode window focuses the
   existing tab instead of duplicating it
   ([thread-tabs.ts](../../src/lib/panterm/thread-tabs.ts)). When the window
-  control channel is unavailable, rows show a fallback hint (`no tab`,
-  `opens here` or `no tab ctl`) and fall back to opening in place or printing
-  the shell command.
+  control channel is unavailable, window-only tab actions (**Open in new tab**
+  in **HOME**, **New thread here** in **FOLDERS**, and **Focus tab**, **Open
+  tab** and **Close** on `agents` rows) are hidden rather than shown disabled,
+  and activating a row opens in place or prints the shell command to run there.
 - **THREADS** lists open goal threads ordered **Needs you**, **Active** and
   **Parked**, with **Settled** and **Archived** folded below, filtered to the
   current folder unless you switch to all folders. Each goal owns every session
   that advances it across forks, restarts and folder changes, and opens or
-  focuses its own tab. The thread header (`Ctrl+G` then `e`) shows the
-  goal, config chip, attached folders and sessions. Per-thread routes and
-  autonomy layer above `.pancode/settings.local.yaml`, and attached folders join
-  the sandbox writable roots for that thread's sessions and local workers. A
-  folderless goal starts in an owner-only scratch directory.
+  focuses its own tab. The thread header (`Ctrl+G` then `e`) shows the goal,
+  config chip, an **Open on the web** control when a browser can open (starting
+  the local web server if needed and opening the current session), attached
+  folders and sessions (refreshing live when a session is renamed). Per-thread
+  routes and autonomy layer above `.pancode/settings.local.yaml`, and attached
+  folders join the sandbox writable roots for that thread's sessions and local
+  workers. A folderless goal starts in an owner-only scratch directory.
 - **FOLDERS** browses your home folder and any extra roots in
   `interface.linkedFolders` (also offered in the Windows Start Menu Jump List),
   showing git branches on repository roots and keeping dot-folders behind `.`.
@@ -97,7 +100,7 @@ through rows, `Enter` activates the selected row, digits `1` to `9` quick-open
 entries in **HOME**, and `Esc` closes an open popup or returns focus to the
 composer. Right-clicking a row (or pressing `m`, Menu, `Shift+F10` or `→` while
 focused) opens its context menu; in **HOME**, row menus offer **Open in new
-tab**, **Open here** and **Copy path**.
+tab** (when tab control is active), **Open here** and **Copy path**.
 
 ### First-run tour
 
@@ -109,10 +112,11 @@ onboarding tour after the first painted frame
 so it never repeats automatically. It never opens on `--resume`, the resume
 picker, a YOLO-at-boot hold card or a `/restart` handoff.
 
-In the PanCode window the tour has six anchored steps (**Meet Panos**, **The
-side rail**, **Projects and tabs**, **Models and routes**, **Approvals and
-autonomy**, and **Where to go next**); in another terminal it shows the four
-terminal steps (omitting **The side rail** and **Projects and tabs**). Navigate
+In the PanCode window with an active control channel, the tour has six anchored
+steps (**Meet Panos**, **The side rail**, **Projects and tabs**, **Models and
+routes**, **Approvals and autonomy**, and **Where to go next**); without a
+control channel **Projects and tabs** is hidden (leaving five steps when the
+side rail is available, or the four base steps without the rail). Navigate
 with mouse hover and clicks or with `→`/`Enter` (next), `←`/`Backspace` (back)
 and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
 send Panos `"Show me around PanCode"`. In screen-reader

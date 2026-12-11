@@ -578,7 +578,7 @@ The script ends with `Verify the install you just made:` and the launcher it
 linked, named by path (`<link path> --version`), because a bare `pancode` can
 answer for an older install earlier on `PATH`. A `hash -r` or `rehash` hint
 follows, then two closing lines: `Run: pancode` and
-`Desktop app: pancode gui`.
+`Web view: pancode gui (or /web inside a session)`.
 
 On a machine where PanCode has never run, plain `pancode doctor` prints one
 `WARN installation  not set up yet` row, exits 0, and creates nothing (it is a
