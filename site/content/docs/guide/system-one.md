@@ -15,12 +15,11 @@ pancode systemone check jev --live
 pancode systemone off
 ```
 
-The choice takes effect on the next start. A list such as `jev,memory` is a failover order, and a route you did not name is never used. `run --systemone <route>` sets one headless run, and `/usage health` shows the status in a session.
+The choice takes effect on the next start. A list such as `jev,local-fast` is a failover order, and a route you did not name is never used. `run --systemone <route>` sets one headless run, and `/usage health` shows the status in a session.
 
 | Route | What answers | What it needs |
 | --- | --- | --- |
 | `jev` | A hosted engine | `TYPESAFE_API_KEY` |
-| `memory` | The model routed for `routes.memory`, as labels | A `routes.memory` target with a connection and model |
 | `main` or a chat connection | A chat route, as labels | That route's credentials |
 | A declared engine | A decision server you run, with a named profile | An entry under `systemOne.engines`, selected by `routes.decide` |
 

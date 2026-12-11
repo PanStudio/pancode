@@ -990,7 +990,40 @@ for (const entry of fs.readdirSync(parent)) {
 		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
 		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[PpTt]") {
 			Say "next time, open PanCode from the Start Menu (PanCode)."
-			& $launcher
+			$windowOpened = $false
+			$ptStateDir = if ($env:PANCODE_STATE_DIR -and $env:PANCODE_STATE_DIR.Trim()) {
+				Get-AbsolutePath $env:PANCODE_STATE_DIR.Trim()
+			} elseif ($env:PANCODE_HOME -and $env:PANCODE_HOME.Trim()) {
+				Get-AbsolutePath (Join-Path $env:PANCODE_HOME.Trim() "state")
+			} else {
+				$localBase = if ($env:LOCALAPPDATA -and $env:LOCALAPPDATA.Trim()) { $env:LOCALAPPDATA.Trim() } else { Join-Path $env:USERPROFILE "AppData\Local" }
+				Get-AbsolutePath (Join-Path $localBase "pancode\state")
+			}
+			$winManifestPath = Join-Path $ptStateDir "gui\background\windows.json"
+			$winLaunchPs1 = $null
+			if (Test-Path -LiteralPath $winManifestPath -PathType Leaf) {
+				try {
+					$winManifest = Get-Content -LiteralPath $winManifestPath -Raw | ConvertFrom-Json
+					if ($winManifest -and $winManifest.appDirectory) {
+						$candLaunch = Join-Path ([string]$winManifest.appDirectory) "launch.ps1"
+						if (Test-Path -LiteralPath $candLaunch -PathType Leaf) { $winLaunchPs1 = $candLaunch }
+					}
+				} catch {
+					# Unreadable launcher manifest falls back to running PanCode in this terminal.
+				}
+			}
+			if ($winLaunchPs1) {
+				$psExe = if (Test-Path -LiteralPath (Join-Path $PSHOME "powershell.exe") -PathType Leaf) { Join-Path $PSHOME "powershell.exe" } else { "powershell.exe" }
+				try {
+					$launchProc = Start-Process -FilePath $psExe -ArgumentList @("-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", $winLaunchPs1) -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+					if ($launchProc -and $launchProc.ExitCode -eq 0) { $windowOpened = $true }
+				} catch {
+					# Launcher failure falls back to running PanCode in this terminal.
+				}
+			}
+			if (-not $windowOpened) {
+				& $launcher
+			}
 		} elseif ($choice -eq "2" -or $choice -match "^[GgDd]") {
 			$opened = try { Invoke-NativeCapture $node @($entry, "gui", "background", "open") } catch { $null }
 			if ($opened -and $opened.StdOut) { [Console]::Out.Write($opened.StdOut) }

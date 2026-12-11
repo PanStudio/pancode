@@ -81,10 +81,10 @@
 	{
 		"path": "guide/panes-and-files.md",
 		"source": "docs/guide/panes-and-files.md",
-		"title": "Terminal, files and the Board panel",
+		"title": "PanTerm, panels, files and the Board",
 		"group": "Everyday use",
-		"excerpt": "Move between panels, look at files from the composer, and follow results on the Board.",
-		"description": "Run PanCode in your terminal, move between panels with one set of keys, look at a file from the @ list, and follow datasets and figures on the Board panel.",
+		"excerpt": "Use PanCode inside PanTerm with Home, side rails, agent tabs, attach, files and the Board.",
+		"description": "Run PanCode in PanTerm with Panos at home, side rails, agent tabs and panes, the window folder hook, attach, the @ file viewer and the Board panel.",
 		"summary": "panes.md"
 	},
 	{
