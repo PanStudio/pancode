@@ -195,7 +195,7 @@ jobs:
     name: panterm (macos)
     if: ${{ !inputs.release && github.event_name != 'pull_request' }}
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Use runner scratch for temporary files
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -240,7 +240,7 @@ jobs:
     name: panterm (linux, windows)
     if: ${{ !inputs.release && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Use runner scratch for temporary files
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -274,6 +274,9 @@ jobs:
             --target x86_64-unknown-linux-gnu \
             --work-dir "$RUNNER_TEMP/panterm-work" \
             --out-dir "$RUNNER_TEMP/panterm-out"
+          # Reclaim ~3.3 GiB of Linux target artifacts (while keeping target/release host
+          # proc-macros and cached toolchains) before Windows downloads and builds.
+          rm -rf "$RUNNER_TEMP/panterm-work/target/x86_64-unknown-linux-gnu"
           # Operator-approved: accepts the Microsoft Visual Studio CRT and Windows SDK license via
           # --accept-ms-crt-sdk-license. The VS channel URL moves, and build.sh checks its SHA-256 against
           # apps/panterm/upstream.lock before cargo-xwin fetches anything, so a channel update fails closed.

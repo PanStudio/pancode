@@ -914,6 +914,12 @@ else
 	export RUSTC="$TOOLCHAIN_BIN/rustc"
 	export RUSTUP_TOOLCHAIN="$RUST_CHANNEL"
 	export GLSLANG_VALIDATOR="$GLSLANG_DIR/bin/glslangValidator"
+	# cargo-zigbuild's wrapper prepends -g and upstream's [profile.release] enables
+	# debug = "full", causing Zig 0.17.1 (Clang 21) to spike to ~17.4 GiB RSS on
+	# glslang/SPIRV/doc.cpp and OOM-kill 16 GiB CI runners even though panterm is
+	# stripped (strip = "symbols"). -g0 drops DWARF only on C/C++ objects (~489 MiB).
+	export CFLAGS_x86_64_unknown_linux_gnu="${CFLAGS_x86_64_unknown_linux_gnu:+$CFLAGS_x86_64_unknown_linux_gnu }-g0"
+	export CXXFLAGS_x86_64_unknown_linux_gnu="${CXXFLAGS_x86_64_unknown_linux_gnu:+$CXXFLAGS_x86_64_unknown_linux_gnu }-g0"
 
 	ZIG_TARGET="${TARGET}.${LINUX_GLIBC_FLOOR}"
 	log "building ${ZIG_TARGET} (Rust ${RUST_CHANNEL}, cargo-zigbuild ${CARGO_ZIGBUILD_VERSION}, zig ${ZIG_VERSION})"
