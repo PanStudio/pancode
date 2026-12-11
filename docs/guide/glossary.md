@@ -31,15 +31,14 @@ The words you meet first, each in a sentence or two, with the guide that explain
 | Peer | Another coding agent, such as Claude Code, Codex or OpenCode, that PanCode hands a task to. See [Coding agent interoperability](interop.md). |
 | Skill | Written instructions for a procedure, in a `SKILL.md` file, that the agent loads when the task needs it. See [Prompts, skills, and share archives](extensions-and-sharing.md). |
 | Prompt template | A saved prompt you run as a slash command, such as `/bugfix`. |
-| Hub | The collection of installable packs PanCode knows about, browsed with `/hub` and managed with `pancode hub`. See [The hub](panhub.md). |
-| Pack | One installable unit in the hub (a hub pack). Its kind is `plugin`, `skill` or `extension`. See [The hub](panhub.md). |
-| Plugin | A package of content only: skills, prompts, agents and playbooks. Installing one never runs code. See [Plugins](plugins.md). |
-| Extension | A package of code that changes PanCode itself. It runs in its own process, after you review what it may do. See [Extensions](harness-extensions.md). |
+| Hub | The catalog of installable skills, plugins and extensions PanCode distributes, browsed by domain with `/hub` and managed with `pancode hub`. See [The hub](panhub.md). |
+| Plugin | An Agent Plugin (`plugin.json`): a content-only package of skills, prompts, agents, playbooks and MCP declarations. Installing one never runs code. See [Plugins](plugins.md). |
+| Extension | A package of code that changes PanCode itself (`pancode-extension.yaml`). It runs in its own process, after you review its capability envelope. See [Extensions](harness-extensions.md). |
 | Handbook | `PANCODE.md` at the repository root: the project's name, conventions and rules, written by you and kept in Git. |
 | Memory | Notes PanCode keeps while you work, such as your requirements and what failed, so it can remind the agent later. See [Proactive memory](proactive-memory.md). |
 | Compaction | Shortening a long conversation into a summary so it fits the model's context window. See [Context continuity](context-continuity.md). |
 | Store | The project store: a place outside your working tree for result files and datasets, shared by every checkout of the project. See [the store](panstore.md). |
-| Extension API | The contract for authoring extensions, packs, tools and MCP servers, shipped in the `@panstudio/pancode` package as `pancode/sdk/<subpath>`. Unstable until PanCode defines it. See [Extension API (unstable)](sdk.md). |
+| Extension API | The contract for authoring extensions, plugins, tools and MCP servers, shipped in the `@panstudio/pancode` package as `pancode/sdk/<subpath>`. Unstable until PanCode defines it. See [Extension API (unstable)](sdk.md). |
 | Research campaign | A loop where workers try changes that improve one measured number while every check still passes. See [Research and arena](research-and-arena.md). |
 | Model campaign | One seeded project run across a roster of models with `pancode campaign run`, each in a fresh copy, to compare how far each gets. |
 | Arena match | The same task given to several models and graded by the same check, so you can compare the results and vote blind. |
@@ -329,7 +328,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Definition**: The link from an extension to the one plugin it serves, written `plugin: <name>` in the extension manifest. Only a paired extension may answer that plugin's prompts (`replaces: prompt`), and only while the plugin is installed and enabled. The runtime reports the plugin through `snapshot.plugin`. The plugin keeps a working fallback when the extension is absent.
 
 ### 71. Hub
-- **Definition**: The curated collection of installable packs in `hub/packs/` with its pinned index `hub/index.yaml`. `pancode hub install plugin:<name>` or `extension:<name>` installs one, `/hub` browses it (including an Extensions tab), and `pancode hub components` lists the components that installed and core packs provide, by kind.
+- **Definition**: The catalog of installable `skill`, `plugin`, and `extension` packages in `hub/packs/` and `hub/community/` with its pinned index `hub/index.yaml`. `pancode hub search` browses the catalog, `pancode hub install <kind>:<name>` installs a package, `/hub` opens the domain-first browser, and `pancode hub components` lists discovered components by kind.
 
 ### 72. Playbook
 - **Definition**: A declared multi-step coordination workflow that the fleet runs. Its kind is `playbook`, a plugin carries playbooks under the resource key `playbooks`, and the directories are `playbooks/` in a pack, the config directory, `.pancode/` and the builtins. `pancode playbook new|validate|graph|list|commands` authors and checks them, and `pancode fleet run <playbook>` or `/fleet run <playbook>` runs one.

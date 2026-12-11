@@ -1,10 +1,10 @@
 # The hub
 
-The hub is PanCode's canonical home of shareable packs, contributor entry points, and the generated distribution index. One installable unit is a pack.
+The hub is PanCode's catalog of shareable packages, contributor entry points, and the generated distribution index. PanHub distributes three installable kinds: `skill`, `plugin`, and `extension`.
 
 ## Package Kinds
 
-The hub organizes shareable packs by kind into dedicated directories under `hub/packs/`:
+The hub organizes bundled packages by kind under `hub/packs/`:
 
 | Kind | Directory | What an author shares | How it is used |
 | --- | --- | --- | --- |
@@ -15,8 +15,8 @@ The hub organizes shareable packs by kind into dedicated directories under `hub/
 ## Browsing and Managing Packages
 
 ```bash
-# Discover packages in the catalog
-pancode hub list
+# Search or browse the catalog
+pancode hub search
 pancode hub search <query>
 
 # Install packages
@@ -32,8 +32,9 @@ pancode hub package <path>
 # Bring installed copies up to their catalog rows
 pancode hub update --all --dry-run
 
-# Inspect installed packages
-pancode hub skills --all --json
+# Inspect installed packages and skill admission
+pancode hub list
+pancode hub inventory --all --json
 
 # Read every discovered component with its owner, origin and invocation
 pancode hub components --json

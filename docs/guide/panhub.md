@@ -1,59 +1,62 @@
 # The hub
 
-The hub is PanCode's collection of installable packs: one index, a review process for what enters it, and the first-party packs that ship under `hub/packs/`.
+The hub is PanCode's catalog of installable packages: one index, a review process for external entries, and the bundled packages under `hub/packs/`.
 
-The commands are `runHubCommand` in [hub.ts](../../src/cli/hub.ts). Discovery and install plans are `discoverHub` and `planHubInstall` in [hub.ts](../../src/domains/hub/hub.ts), lifecycle plans are `planHubAction` in [hub-actions.ts](../../src/domains/hub/hub-actions.ts), signed remote index verification is `refreshRemoteIndex` in [hub-trust.ts](../../src/domains/hub/hub-trust.ts), and the terminal browser is `openHubOverlay` in [hub.ts](../../src/interactive/overlays/hub.ts). Pack invariants and marketplace trust are in the [hub architecture](../architecture/panhub.md); manifest fields are in [authoring-plugins.md](authoring-plugins.md).
+The commands are `runHubCommand` in [hub.ts](../../src/cli/hub.ts). Discovery and install plans are `discoverHub` and `planHubInstall` in [hub.ts](../../src/domains/hub/hub.ts), lifecycle plans are `planHubAction` in [hub-actions.ts](../../src/domains/hub/hub-actions.ts), signed remote index verification is `refreshRemoteIndex` in [hub-trust.ts](../../src/domains/hub/hub-trust.ts), and the terminal browser is `openHubOverlay` in [hub.ts](../../src/interactive/overlays/hub.ts). Package invariants and marketplace trust are in the [hub architecture](../architecture/panhub.md); manifest fields are in [authoring-plugins.md](authoring-plugins.md).
 
 ## What the hub is
 
-A **pack** is one installable unit, and each pack has one kind: `plugin`, `skill` or `extension`.
+PanHub distributes three installable package kinds: `skill`, `plugin`, and `extension`.
 
-- The two content kinds, `plugin` and `skill`, carry a root `plugin.json`, an explicit Semantic Version and a full-tree SHA-256 pin, and share one installation state. A plugin carries several components (skills, agents, prompts, playbooks and MCP servers); a skill pack exposes one public skill and may include supporting files.
-- An `extension` is code that runs in its own process. It carries `pancode-extension.yaml`, has its own installation state, and installs only after the operator reviews its capability envelope. A plugin and an extension are always separate packs.
+- A `skill` packages one reusable procedure (`SKILL.md`) with a root `plugin.json`, Semantic Version, and full-tree SHA-256 pin.
+- A `plugin` is an Agent Plugin (`plugin.json`) bundling related content: skills, agents, prompts, playbooks, scripts, and MCP server declarations. Skills and plugins share one installation state and never run code during installation or discovery.
+- An `extension` adds executable PanCode behavior in its own process (`pancode-extension.yaml`), with its own installation state and capability-envelope consent. A plugin and an extension are always separate packages.
+
+Every official catalog row carries two editorial classifications alongside its review tier:
+
+- **Browse domain (`category`):** one of six primary work areas across all three kinds: `developer-tools` (Developer tools), `planning-and-teamwork` (Planning, teamwork and learning), `science-and-data` (Science and data), `documents-and-knowledge` (Documents and knowledge), `papers-and-writing` (Papers, citations and writing), and `communications` (Communications).
+- **Lineage (`lineage`):** editorial authorship, independent of byte origin and review tier: `native` (Native, authored and maintained by PanStudio), `curated` (Curated by PanStudio, naming upstream, immutable revision, licence and adaptation), `synthesized` (Synthesized by PanStudio), or `community` (Community, naming an independent publisher and repository). Operator and private indexes cannot confer official badges.
 
 The hub has three parts:
 
-- **The index.** `hub/index.yaml` ships inside the npm package and lists every first-party pack and every accepted community row, each with its digest, publisher, tier and licence. Every client in 0.9.0 installs from this bundled index. Signed remote refresh is planned: the verification code is present, but this build has no root key, so `pancode hub refresh` refuses with `no-root-key` (see [The signed remote index](#the-signed-remote-index)).
-- **The review process.** A community pack enters as one row file under `hub/community/`, passes the hub review job, and is listed at a tier; [Community packs](#community-packs) and `hub/TERMS.md` describe it.
-- **The first-party packs.** `hub/packs/<kind>/` holds the packs published by `pancode`, each pinned by `pnpm hub:pin`.
+- **The index.** `hub/index.yaml` ships inside the npm package and lists every bundled package and accepted external row, each with its digest, domain, lineage, publisher, tier and licence. Signed remote index refresh uses the compiled root public key in [hub-keys.ts](../../src/domains/hub/hub-keys.ts) (see [The signed remote index](#the-signed-remote-index)).
+- **The review process.** External packages enter as row files under `hub/community/`, pass the hub review job, and are listed at a review tier; [External and community packages](#external-and-community-packages) and `hub/TERMS.md` describe it.
+- **Bundled packages.** `hub/packs/<kind>/` holds the packages published by `pancode`, each pinned by `pnpm hub:pin`.
 
-Every pack in the bundled index is available on a fresh installation, and none is installed automatically. Built-in tools, agents and playbooks work without any pack.
+Every package in the bundled index is available on a fresh installation, and none is installed automatically. Built-in tools, agents and playbooks work without installing any package.
 
 ## Browse and install
 
 ### Commands
 
 ```text
-pancode hub list [--kind <kind>] [--user|--project] [--json]
-pancode hub search [query] [--kind <kind>] [--json]
-pancode hub components [query] [--kind skill|agent|prompt|playbook] [--source core|package|user|project|compat] [--all] [--json]
-pancode hub register <path> [--user|--project] [--force] [--json]
+pancode hub search [query] [--kind skill|plugin|extension] [--domain <domain>] [--lineage <lineage>] [--provides skill|agent|prompt|playbook] [--json]
+pancode hub list [--kind skill|plugin|extension] [--user|--project] [--all] [--json]
 pancode hub inspect <path|kind:name|name> [--user|--project] [--json]
+pancode hub components [query] [--kind skill|agent|prompt|playbook] [--source core|package|user|project|compat] [--all] [--json]
+pancode hub inventory [--all] [--json]
 pancode hub install <path|kind:name|name> [--user|--project] [--force] [--dry-run] [--json]
-pancode hub import <path|github-tree-url> [--user|--project] [--format claude|codex] [--dry-run] [--json] [--yes]
 pancode hub update <kind:name|name>|--all [--user|--project] [--force] [--dry-run] [--json]
 pancode hub enable <kind:name|name> [--user|--project] [--dry-run] [--json]
 pancode hub disable <kind:name|name> [--user|--project] [--dry-run] [--json]
 pancode hub remove <kind:name|name> [--user|--project] [--dry-run] [--json]
-pancode hub pin <kind:name|name> [--user|--project] [--json]
-pancode hub drift [kind:name|name] [--user|--project] [--json]
-pancode hub reload [--json]
-pancode hub skills [--all] [--json]
-pancode hub inventory --json
-pancode hub validate <pack-path|skill-dir|SKILL.md> [--json]
+pancode hub validate <package-path|skill-dir|SKILL.md> [--json]
 pancode hub package <skill-dir> [--force] [--dry-run] [--json]
-pancode hub sync [--json]
-pancode hub push [--json]
-pancode hub remote confirm <url>
+pancode hub register <path> [--user|--project] [--force] [--json]
+pancode hub import <path|github-tree-url> [--user|--project] [--format claude|codex] [--dry-run] [--json] [--yes]
+pancode hub drift [kind:name|name] [--user|--project] [--json]
 pancode hub refresh [--json]
 pancode hub status [--json]
+pancode hub remote confirm <url>
+pancode hub sync [--json]
+pancode hub push [--json]
 ```
 
-`--kind` takes the three pack kinds (`plugin`, `skill`, `extension`) or a component kind (`agent`, `prompt`, `playbook`) to match plugins providing it; `components` takes the four component kinds. `--from <index.yaml>` adds an index with the highest priority. `-f` is short for `--force`. `--dry-run` is accepted by `install`, `import`, `package`, `update`, `enable`, `disable` and `remove`, and `--source` only by `components`, where it narrows the loader diagnostics as it narrows the rows. `--user` and `--project` are mutually exclusive. `install` and `register` default to user scope; other mutations select the project copy when one exists, and an explicit scope selects exactly that copy.
+`--kind` takes the three installable kinds (`skill`, `plugin`, `extension`) on `search` and `list`, and the four component kinds (`skill`, `agent`, `prompt`, `playbook`) on `components`. On `search`, `--provides` finds packages owning a component kind, `--domain` filters by browse domain, and `--lineage` filters by editorial lineage. `--from <index.yaml>` adds an index with highest priority. `-f` is short for `--force`. `--dry-run` is accepted by `install`, `import`, `package`, `update`, `enable`, `disable` and `remove`, and `--source` only by `components`, where it narrows loader diagnostics with the rows. `--user` and `--project` are mutually exclusive. `install` and `register` default to user scope; other mutations select the project copy when one exists, and an explicit scope selects exactly that copy.
 
-Exit codes: 0 for success; 1 for an operational failure, an invalid pack, a refused plan, a refused refresh, or a `drift` report that is not clean; 2 for a usage error such as an unknown subcommand or flag, both scope flags, or a bare `pancode hub`.
+Exit codes: 0 for success; 1 for an operational failure, an invalid package, a refused plan, a refused refresh, or a `drift` report that is not clean; 2 for a usage error such as an unknown subcommand or flag, both scope flags, or a bare `pancode hub`.
 
-Each lifecycle mutation builds one reviewed plan, rechecks it inside the pack lock, refuses to break enabled dependents, and reports per-pack outcomes with disk, component-admission and host-refresh facts kept apart. `--dry-run` prints the plan and writes nothing. A CLI never refreshes a running session: after a committed change, plain output ends on stderr with `A running session picks this up after /reload hub.`, or `A running session loads this extension and its hooks after /reload.` when the change includes an extension. A failed step prints `<operation> <ref> (<scope>) failed: <message>`. With `--json`, failures print `{ok: false, error}`.
+Each lifecycle mutation builds one reviewed plan, rechecks it inside the scope lock, refuses to break enabled dependents, and reports per-package outcomes with disk, component-admission and host-refresh facts kept apart. `--dry-run` prints the plan and writes nothing. A CLI never refreshes a running session: after a committed change, plain output ends on stderr with `A running session picks this up after /reload hub.`, or `A running session loads this extension and its hooks after /reload.` when the change includes an extension. A failed step prints `<operation> <ref> (<scope>) failed: <message>`. With `--json`, failures print `{ok: false, error}`.
 
 ### Install a pack
 
@@ -64,7 +67,7 @@ pancode hub install plugin:hpc --project --dry-run
 pancode hub install plugin:hpc --project
 ```
 
-`list` and `search` answer with the `kind:name` references that `install` takes. `--kind` and a query also match the components a plugin provides and return the owning pack. Plain output is a table that fits the terminal: one row per pack with `kind:name`, version, the state of each installed copy (`scope:state`) or `available`, origin, then publisher, tier and licence, and the description on the line below. PanCode's authoring skills (`pancode-dev`, `pancode-test`) ship with the package and are listed like any other skill.
+`search` searches the catalog (omitting the query browses all) and answers with the `kind:name` references `install` takes. `list` lists installed copies across all three kinds (including copies whose catalog row disappeared), with scope, effective/all state, trust and diagnostic details. Plain output shows `kind:name`, version, copy state (`scope:state`) or `available`, origin, publisher, tier and licence, with the description below. PanCode's self-development skills (`pancode-dev`, `pancode-test`) ship with the package and list like any other skill.
 
 ```text
 pack                            version  state      origin   publisher
@@ -95,15 +98,13 @@ The review reads the manifest alone, without loading any pack code, and lists wh
 pancode hub disable plugin:hpc --project
 pancode hub enable plugin:hpc --project
 pancode hub drift plugin:hpc --project
-pancode hub pin plugin:hpc --project
 pancode hub update plugin:hpc --project --dry-run
 pancode hub update --all
 pancode hub remove plugin:hpc --project
 ```
 
-- `drift` reports each copy as matching its pin, differing from it, missing from disk, or without a verified pin; without a reference it checks every installed copy and exits 1 unless all are clean. A drifted copy lists as `damaged` and does not load. `pancode hub update <ref> --force` restores the recorded source and keeps edited files in a recovery backup; `enable` alone cannot repair drift.
-- `pin` records nothing new: it prints `pinned <ref> (<scope>) at sha256 <digest>` and fails with `plugin_local_changes` when the tree was edited, because it never blesses local changes.
-- `update` moves a catalog copy to its index row's version and pin, and requires its dependencies to be installed and enabled. `update --all` updates every copy its row has moved past and skips extensions, naming the command for each, because each extension update needs its own envelope review. A local install updates from its recorded source directory. Update and replacement keep a disabled copy disabled. When the updated pack ships a `CHANGELOG.md`, a committed update prints its sections newer than the replaced version, up to the version written, under `what changed in <ref> (<scope>) since <version>:`. With `--json` the update result carries that text as `changelog` (null when there is none), and `update --all` carries it on each result.
+- `drift` reports each installed copy's expected and observed digest and source, and flags copies that differ from their pin, are missing from disk, or lack a verified pin; without a reference it checks every installed copy and exits 1 unless all are clean. It never blesses edited bytes. A drifted copy lists as `damaged` and does not load. `pancode hub update <ref> --force` restores the recorded source and keeps edited files in a recovery backup; `enable` alone cannot repair drift.
+- `update` moves a catalog copy to its index row's version and pin, and requires its dependencies to be installed and enabled. `update --all` updates every copy its row has moved past and skips extensions, naming the command for each, because each extension update needs its own envelope review. A local install updates from its recorded source directory. Update and replacement keep a disabled copy disabled. When the updated package ships a `CHANGELOG.md`, a committed update prints its sections newer than the replaced version, up to the version written, under `what changed in <ref> (<scope>) since <version>:`. With `--json` the update result carries that text as `changelog` (null when there is none), and `update --all` carries it on each result.
 - `disable` and `remove` refuse when an enabled dependent would lose a requirement. Removal keeps edited content and reports the recovery path. An installed copy stays addressable after its index row disappears.
 
 ### Pack egress presets
@@ -138,15 +139,15 @@ pancode hub install plugin:lab-workflow --project
 
 ## The hub browser
 
-**Alt+L** (`pancode.hub.toggle`) or `/hub` opens the fullscreen hub browser, and Alt+L inside it returns to the composer draft. `/hub skills`, `/hub agents`, `/hub prompts`, `/hub playbooks`, `/hub plugins` and `/hub extensions` open it on that tab; bare `/hub` opens on Plugins. `/hub interop` opens local-agent discovery and reviewed adoption. Keybinding overrides are in [commands-and-modes.md](commands-and-modes.md).
+**Alt+L** (`pancode.hub.toggle`) or `/hub` opens the fullscreen hub browser on Browse (grouped by primary work domain), with a separate Installed view; Alt+L inside it returns to the composer draft. `/hub skills`, `/hub plugins`, `/hub extensions`, `/hub agents`, `/hub prompts` and `/hub playbooks` open directly on that package or component selector. `/hub interop` opens local-agent discovery and reviewed adoption. Keybinding overrides are in [commands-and-modes.md](commands-and-modes.md).
 
 | Key | Action |
 | --- | --- |
 | `/` | Focus search; Enter returns to the list, and Esc clears search before closing |
-| Left / Right | Change kind tab |
+| Left / Right | Switch domain or selector |
 | `b` | Switch Browse and Installed |
 | `s` | Switch user/project action scope |
-| `Enter` | Open an installed pack's members |
+| `Enter` | Open an installed package's members |
 | `Tab` | Show or hide the detail pane when the layout is too narrow to keep it beside the list |
 | `v` | Use the selected component: prepare its invocation in the composer; a playbook opens its `/fleet run` approval preview |
 | `i` | Review installation; a second request can include missing requirements |
@@ -158,33 +159,33 @@ pancode hub install plugin:lab-workflow --project
 | `r` | Reread the inventory |
 | `Esc` | Close or cancel |
 
-`/hub inspect <ref>`, `/hub install <ref>`, `/hub update <ref>`, `/hub enable <ref>`, `/hub disable <ref>`, `/hub remove <ref>` and `/hub import <path-or-url>` open the browser on that pack with the review of the same operation `pancode hub` would apply, with an explicit `--user` or `--project` when needed. A verb the row cannot take shows the reason as a notice. Nothing is written until the review is accepted.
+`/hub inspect <ref>`, `/hub install <ref>`, `/hub update <ref>`, `/hub enable <ref>`, `/hub disable <ref>`, `/hub remove <ref>` and `/hub import <path-or-url>` open the browser on that package with the review of the same operation `pancode hub` would apply, with an explicit `--user` or `--project` when needed. A verb the row cannot take shows the reason as a notice. Nothing is written until the review is accepted.
 
-The review shows dependencies, affected dependents, fallback behaviour and recovery; `Tab` reveals paths and digests, and Esc cancels and releases staged sources. The outcome reports committed, failed and unattempted steps, disk verification, resource admission and session refresh separately. A failed refresh does not undo a committed write, and `R` retries the refresh without repeating the change. Pin and drift inspection stay in the CLI.
+The review shows dependencies, affected dependents, fallback behaviour and recovery; `Tab` reveals paths and digests, and Esc cancels and releases staged sources. The outcome reports committed, failed and unattempted steps, disk verification, resource admission and session refresh separately. A failed refresh does not undo a committed write, and `R` retries the refresh without repeating the change. Drift inspection stays in the CLI (`pancode hub drift`).
 
 ## Scopes and installed state
 
-Content packs install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` records kind, source, origin, trust, publisher, install time and verified digest. A catalog install records its catalog reference (`plugin:<name>`) as the source, even when the index row resolved to a directory on this machine, so an update resolves the catalog again and a project's state file holds no path of the machine that installed it; a URL source is recorded as given. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` that also records its approved envelope digest.
+Skills and plugins install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` records kind, source, origin, trust, publisher, install time and verified digest. A catalog install records its catalog reference (`plugin:<name>` or `skill:<name>`) as the source, even when the index row resolved to a directory on this machine, so an update resolves the catalog again and a project's state file holds no path of the machine that installed it; a URL source is recorded as given. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` that also records its approved envelope digest.
 
-`hub list --json` returns `{entries, diagnostics}`. Each entry carries the index row, an `installed` array with the `enabled`, `valid`, `compatible`, `effective` and `loadable` flags of every installed scope, a `copies` array of `{scope, state}`, and the `provenance`, `format` and `provides` hints. Copy states are `loadable`, `disabled`, `shadowed`, `invalid`, `incompatible` and `damaged`; broken and disabled copies stay listed for repair or removal. When both scopes hold a valid copy, the project copy wins, and a disabled project copy still suppresses the user copy.
+`hub list --json` returns installed copies as `{entries, diagnostics}` across skills, plugins and extensions, including copies whose catalog row disappeared. Each entry carries installed scope flags (`enabled`, `valid`, `compatible`, `effective`, `loadable`), `copies` (`{scope, state}`), trust, diagnostics, `provenance`, `format` and `provides`. Copy states are `loadable`, `disabled`, `untrusted`, `shadowed`, `invalid`, `incompatible` and `damaged`; broken, untrusted and disabled copies stay listed for repair or removal. When both scopes hold a valid copy, the project copy wins, and a disabled project copy still suppresses the user copy.
 
-Disabling a pack adds it to the `disabled` list and deletes no files. Resource discovery rechecks installation state on every read ([resources.ts](../../src/domains/plugins/resources.ts)), so disabling, removal, digest drift and revocation take effect without a reload, while additions and replacements need `/reload hub`. `/reload hub` prints a `Hub (generation <N>)` section counting packs added, removed, modified and unchanged. `hub reload` refreshes only its own process. Extensions reload with `/reload extensions` and never from `/reload hub`.
+Disabling a package adds it to the `disabled` list and deletes no files. Resource discovery rechecks installation state on every read ([resources.ts](../../src/domains/plugins/resources.ts)), so disabling, removal, digest drift and revocation take effect without a reload, while additions and replacements need `/reload hub`. `/reload hub` prints a `Hub (generation <N>)` section counting packages added, removed, modified and unchanged. Extensions reload with `/reload extensions` and never from `/reload hub`.
 
 ## Workspace trust for project packages
 
-A project copy installs from the repository's own `.pancode/plugins/state.json`, so its digest check proves integrity, not consent. Project packs of every kind load only after the operator approves that file for the workspace, which is the `plugins` surface of workspace trust. User packs are unaffected.
+A project copy installs from the repository's own `.pancode/plugins/state.json`, so its digest check proves integrity, not consent. Project skills and plugins load only after the operator approves that file for the workspace, which is the `plugins` surface of workspace trust. User copies are unaffected.
 
 ```bash
-pancode config trust plugins                  # review pack identities (read-only)
+pancode config trust plugins                  # review package identities (read-only)
 pancode config trust plugins --hash <sha256>  # approve the reviewed identities
 pancode config trust plugins --revoke         # withdraw the approval
 ```
 
 Until the surface is approved, every project copy is blocked: its components do not load, it satisfies no dependency, and it neither shadows nor suppresses a user copy. A blocked copy stays listed; an enabled one reads `invalid`, and `hub inspect` shows `trustBlocked: true`.
 
-Approval records each pack identity: id, content digest, source, origin, trust flag, envelope digest and kind. Reinstalling the same identity, disabling or removing preserves consent; enabling an unapproved identity or changing one, even only its source, needs approval. `/reload hub` applies a new approval to a running session. The command grammar is in [commands and modes](commands-and-modes.md#project-trust).
+Approval records each package identity: id, content digest, source, origin, trust flag, envelope digest and kind. Reinstalling the same identity, disabling or removing preserves consent; enabling an unapproved identity or changing one, even only its source, needs approval. `/reload hub` applies a new approval to a running session. The command grammar is in [commands and modes](commands-and-modes.md#project-trust).
 
-An operator project install through the CLI, the browser or the GUI approves the records it wrote when the workspace had no plugin state or its state was already trusted. The approval lands before the install reads the copy back, so the install result, `pancode config trust plugins` and `pancode hub skills` report the same verdict. An import, `interop adopt` or a skill install offer never approves it. A task worktree that PanCode created inherits its origin's approval when its enabled identities are covered, or its state file is byte-identical to the approved origin; a hand-made worktree does not. Source: [workspace-trust.ts](../../src/core/workspace-trust.ts).
+An operator project install through the CLI, the browser or the GUI approves the records it wrote when the workspace had no plugin state or its state was already trusted. The approval lands before the install reads the copy back, so the install result, `pancode config trust plugins` and `pancode hub inventory` report the same verdict. An import, `interop adopt` or a skill install offer never approves it. A task worktree that PanCode created inherits its origin's approval when its enabled identities are covered, or its state file is byte-identical to the approved origin; a hand-made worktree does not. Source: [workspace-trust.ts](../../src/core/workspace-trust.ts).
 
 ## Indexes
 
@@ -196,34 +197,34 @@ PanCode merges these indexes, a later one overriding an earlier row with the sam
 4. The project index, `.pancode/hub.yaml`.
 5. An index given with `--from`.
 
-Installed packs that no index lists still appear, with an unknown origin.
+Installed packages that no index lists still appear in `hub list`, with an unknown origin.
 
 ### Rows
 
-An index is JSON or YAML, either an `entries` object or a list. Every row needs `kind`, `name`, `description`, `version` (Semantic Version), a source and `sha256` (64 lowercase hex characters). Optional fields are `requires`, `category`, `audit`, `triggers`, `provides` (up to 256 body-free `{kind, name, description}` hints, used for discovery only), and for an extension `plugin: <name>`, the plugin it serves.
+An index is JSON or YAML, either an `entries` object or a list. Every row needs `kind`, `name`, `description`, `version` (Semantic Version), a source and `sha256` (64 lowercase hex characters). Optional fields are `requires`, `category`, `lineage`, `audit`, `triggers`, `provides` (up to 256 body-free `{kind, name, description}` hints, used for discovery only), and for an extension `plugin: <name>`, the plugin it serves, and `verbs`, top-level CLI verbs it declares.
 
 The source is one of:
 
-- `sourceUrl`, a path relative to the index. First-party rows use `packs/<kind>/...`.
+- `sourceUrl`, a path relative to the index. Bundled rows use `packs/<kind>/...`.
 - `source: {repo, commit, subdir}`, with `repo` a `https://github.com/<owner>/<repo>` URL and `commit` 40 lowercase hex characters. PanCode fetches exactly that commit into a fresh stage with Git hooks off, refuses a checkout whose `HEAD` is another commit, and refuses a tree that does not match `sha256`.
 
-Your own index may also give a GitHub tree URL as `sourceUrl`; its ref is resolved once with `git ls-remote` and the install records the commit. Opening the hub or registering a pack never fetches remote content.
+Your own index may also give a GitHub tree URL as `sourceUrl`; its ref is resolved once with `git ls-remote` and the install records the commit. Opening the hub or registering a package never fetches remote content.
 
-`requires` holds typed pack references and must agree with the manifest's `extensions["dev.pancode"].requires`. Missing, malformed and cyclic dependencies are refused.
+`requires` holds typed package references and must agree with the manifest's `extensions["dev.pancode"].requires`. Missing, malformed and cyclic dependencies are refused.
 
-PanCode's own indexes, the bundled one and the verified remote one, hold a stricter schema. Every row names a `publisher`, a `tier` and a `license` (an SPDX expression). A first-party row comes from `packs/` with publisher `pancode` and tier `core`. A community row uses `source`, names its own publisher, never `pancode`, and is `verified` or `listed`. Such a row may also carry `envelopeDigest` and `mcpDigest`, the digests of its extension envelope and its MCP declarations, and an install refuses a tree whose digests differ. A first-party row in the bundled index may carry `default: true`; see [Packs that ship with PanCode](#packs-that-ship-with-pancode). In your own user, project or `--from` index the tier is ignored and the publisher is honoured.
+PanCode's official indexes, the bundled one and the verified remote one, hold a stricter schema. Every row names a `category` (one of the six browse domains), a `lineage` (`native`, `curated`, `synthesized` or `community`), a `publisher`, a `tier` and a `license` (an SPDX expression). A bundled row comes from `packs/` with publisher `pancode` and tier `core`. An external row uses `source`, names its own publisher (matching the GitHub owner, never `pancode`), and is `verified` or `listed`. Such a row may also carry `envelopeDigest` and `mcpDigest`, the digests of its extension envelope and its MCP declarations, and an install refuses a tree whose digests differ. A bundled row may carry `default: true`; see [Packs that ship with PanCode](#packs-that-ship-with-pancode). In your own user, project or `--from` index, `tier` and `lineage` are ignored while `publisher` is honoured.
 
 ### Tiers and publishers
 
-| Tier | Which packs | Installs as |
+| Tier | Which packages | Installs as |
 | --- | --- | --- |
-| `core` | First-party packs, publisher `pancode` | `trusted` |
-| `verified` | Community packs that passed the full review, licence on the allowlist (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, CC-BY-4.0, CC0-1.0) | `trusted` |
-| `listed` | Community packs with a valid row, a reachable commit and a matching digest | `foreign`: skills and prompts load only while `integrations.hub.trustProjectImports` is true |
+| `core` | Bundled packages, publisher `pancode` | `trusted` |
+| `verified` | External packages that passed the full review, licence on the allowlist (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, CC-BY-4.0, CC0-1.0) | `trusted` |
+| `listed` | External packages with a valid row, a reachable commit and a matching digest | `foreign`: skills and prompts load only while `integrations.hub.trustProjectImports` is true |
 
-A licence outside the allowlist on a non-core row reads `licence: <id>` in `hub list` and the review, so it reads as a fact to check. A listing at any tier is not an endorsement.
+A licence outside the allowlist on a non-core row reads `licence: <id>` in `hub search` and the review, so it reads as a fact to check. A listing at any tier is not an endorsement, and review tier is independent of authorship `lineage`.
 
-An installed pack records its publisher: the row's publisher, else the GitHub owner of its source, else `local`. Installing a pack id that another publisher holds in either scope is refused before any fetch, with or without `--force`:
+An installed package records its publisher: the row's publisher, else the GitHub owner of its source, else `local`. Installing an id that another publisher holds in either scope is refused before any fetch, with or without `--force`:
 
 ```text
 hub_publisher_collision: <id> is installed from <publisher> (<scope>); remove it before installing <id> from <publisher>
@@ -231,13 +232,9 @@ hub_publisher_collision: <id> is installed from <publisher> (<scope>); remove it
 
 ### The signed remote index
 
-The bundled index is fixed at release time.
+The bundled index is fixed at release time. Signed remote indexes publish under `/hub-index/` on `gh-pages`, at `integrations.hub.index` (default `https://pancode.dev/hub-index/`; blank turns the remote index off). `HUB_ROOT_PUBLIC_KEYS` in [hub-keys.ts](../../src/domains/hub/hub-keys.ts) compiles the root public key, and `hub/keys/signing.json` holds the signed key certificate. The base URL serves three files:
 
-**0.9.0 ships no root key.** The root key list `HUB_ROOT_PUBLIC_KEYS` in [hub-keys.ts](../../src/domains/hub/hub-keys.ts) is empty and no key certificate or remote index is published, so `pancode hub refresh` refuses with `no-root-key` without a network request, `hub status` reads `root key: none in this build`, and the bundled index is the index every client uses. The rest of this section describes the planned remote refresh, whose verification code ships in this build.
-
-A newer index is to be published under `/hub-index/` on `gh-pages`, at `integrations.hub.index` (default `https://pancode.dev/hub-index/`; blank turns the remote index off). The base URL serves three files:
-
-- `signing.json`, a key certificate signed by the hub root key compiled into PanCode, naming the CI keys allowed to sign;
+- `signing.json`, a key certificate signed by the compiled hub root key, naming the CI keys allowed to sign;
 - `index.envelope.json`, a statement signed by a certified key that pins the index's SHA-256, its sequence, its commit and its expiry;
 - `index.yaml`, the index itself.
 
@@ -254,9 +251,9 @@ The hub index not refreshed (<reason>): <message>; keeping sequence <n>
 
 When no verified index is kept yet, the line ends `no verified index kept` instead.
 
-`hub install`, `hub update` and `hub list` refresh first when the last verification or refusal is older than six hours. A refusal there prints one `[pancode:hub]` line on stderr, and the command continues with what is kept. A build with no root key never tries this refresh, since the bundled index is its expected state. `hub status` prints the URL, whether this build has a root key, the kept index and certificate sequences, the signing key, commit, expiry, the time of the last verification, the number of revocations and the last refusal.
+`hub search`, `hub install` and `hub update` check freshness when the last verification or refusal is older than six hours. A refusal there prints one `[pancode:hub]` line on stderr, and the command continues with what is kept. `hub status` prints the URL, whether this build has a root key, the kept index and certificate sequences, the signing key, commit, expiry, the time of the last verification, the number of revocations and the last refusal.
 
-Rows from the verified index are offered beside the bundled ones until its `expires` time. After expiry PanCode offers no remote row and says to run `pancode hub refresh`; installed packs keep loading and kept revocations still apply. A first-party remote row is offered only when this release ships the same tree; otherwise PanCode says to update PanCode for that pack and the bundled row stays.
+Rows from the verified index are offered beside the bundled ones until its `expires` time. After expiry PanCode offers no remote row and says to run `pancode hub refresh`; installed packages keep loading and kept revocations still apply. A bundled package's remote row is offered only when this release ships the same tree; otherwise PanCode says to update PanCode for that package and the bundled row stays.
 
 ### Revocation
 
@@ -270,12 +267,12 @@ A private index repository may opt into Git synchronization. Set `integrations.h
 
 The bundled index carries four science plugins, published by `pancode` at tier `core`. None is installed automatically. When a core plugin from the bundled index installs with files that match the checksum its row pins, its MCP server is trusted on install; any other pack's server needs `pancode mcp trust <id>`. Each pack's `README.md` under `hub/packs/plugins/<name>/` lists its setup, offline behaviour and the terms of any data source it queries.
 
-| Pack | Skills | Servers it uses | Needs |
+| Package | Skills | Servers it uses | Needs |
 | --- | --- | --- | --- |
-| `plugin:hpc` (0.5.0) | `hpc-modules`, `hpc-parallel-io`, `hpc-darshan` | its own `hpc` | the cluster's Lmod or Environment Modules, Spack, Darshan, parallel HDF5 and MPI builds |
-| `plugin:science-data` (0.5.0) | `science-data` | its own `catalog`; the built-in `data` tool and the `store` | a catalog file for searches outside the project |
-| `plugin:literature` (0.3.5) | `citation-check`, `hypothesis-workflow`; requires `skill:arxiv-literature` | none; the skills pair PanCode's scripts and `researcher` subagent with the `pancite` server from `plugin:pancite` (tools classed `read`, plus PanCite's MCP resources, prompts and skills) | `plugin:pancite` and `uvx` on `PATH`; network for every lookup |
-| `plugin:life-science` (0.1.1) | `pdb-structures`, `uniprot-proteins`, `pubchem-compounds` | none; `web_fetch` against the public, key-free RCSB PDB, UniProt and PubChem REST APIs | network for every lookup |
+| `plugin:hpc` (0.5.2) | `hpc-modules`, `hpc-parallel-io`, `hpc-darshan` | its own `hpc` | the cluster's Lmod or Environment Modules, Spack, Darshan, parallel HDF5 and MPI builds |
+| `plugin:science-data` (0.5.2) | `science-data` | its own `catalog`; the built-in `data` tool and the `store` | a catalog file for searches outside the project |
+| `plugin:literature` (0.3.6) | `citation-check`, `hypothesis-workflow`; requires `skill:arxiv-literature` | none; the skills pair PanCode's scripts and `researcher` subagent with the `pancite` server from `plugin:pancite` (tools classed `read`, plus PanCite's MCP resources, prompts and skills) | `plugin:pancite` and `uvx` on `PATH`; network for every lookup |
+| `plugin:life-science` (0.1.3) | `pdb-structures`, `uniprot-proteins`, `pubchem-compounds` | none; `web_fetch` against the public, key-free RCSB PDB, UniProt and PubChem REST APIs | network for every lookup |
 
 ```bash
 pancode hub install plugin:hpc --project
@@ -329,9 +326,9 @@ Run `/reload hub` in a running session afterwards.
 
 `plugin:ts-simplify`, published by `pancode` at tier `core`, carries one doctrine for behavior-preserving simplification of TypeScript and JavaScript. It is not installed automatically.
 
-| Pack | Skills | Agents | Needs |
+| Package | Skills | Agents | Needs |
 | --- | --- | --- | --- |
-| `plugin:ts-simplify` (0.1.0) | `ts-simplify` | `ts-simplifier`, a `workspace-edit` worker with the `git: worktree` allowance | the project's own typecheck, lint and test checks |
+| `plugin:ts-simplify` (0.1.1) | `ts-simplify` | `ts-simplifier`, a `workspace-edit` worker with the `git: worktree` allowance | the project's own typecheck, lint and test checks |
 
 ```bash
 pancode hub install plugin:ts-simplify --project
@@ -339,34 +336,35 @@ pancode hub install plugin:ts-simplify --project
 
 The `ts-simplify` skill keeps features, public behavior, exact types and speed unchanged, and removes dead code, single-use abstractions, duplicate helpers, needless indirection, impossible-state branches and narrating comments. It lists the equivalence traps that make two forms differ (`||` against `??`, `await` inside `try`, key order, a lazy import made static), the anti-patterns it refuses and a checklist for each step. `/skill ts-simplify <target>` applies it in the main session for a file or two. For a directory or a branch diff, the skill dispatches `ts-simplifier`, which records a baseline for each check, makes one simplification at a time with the check that covers it, reverts a step that fails, commits only when the task allows it, and reports the candidates it declined with the behavior each would change. A project's own instructions outrank the skill.
 
-## Community packs
+## External and community packages
 
-A community pack lives in its owner's public repository and enters the hub as one row file, `hub/community/<publisher>/<name>.yaml`, naming the repository, one exact commit, the subdirectory, the tree digest, the licence and a tier. `pnpm hub:pin` fetches that commit, refuses a tree whose digest differs, and writes the index row. A pull request from a fork may change one row file and nothing else, and the hub review job fetches the commit as data, validates it, recomputes its digests, and checks the licence and every `uvx` or `npx` launch pin. Submissions start at `listed`; a maintainer moves a row to `verified` against the checklist in `hub/community/README.md`. `hub/TERMS.md` states what a listing promises, takedown and revocation.
+An external package lives in its owner's public repository and enters the hub as one row file, `hub/community/<publisher>/<name>.yaml`, naming the repository, one exact commit, the subdirectory, the tree digest, the domain (`category`), `lineage`, the licence and a tier. `pnpm hub:pin` fetches that commit, refuses a tree whose digest differs, and writes the index row. A pull request from a fork may change one row file and nothing else, and the hub review job fetches the commit as data, validates it, recomputes its digests, and checks the licence and every `uvx` or `npx` launch pin. Independent submissions start at `listed` with lineage `community`; a maintainer moves a row to `verified` against the checklist in `hub/community/README.md`. `hub/TERMS.md` states what a listing promises, takedown and revocation.
 
-The bundled index holds five community rows, all published by `panstudio` at tier `verified`:
+The bundled index holds six externally pinned rows, all published by `panstudio` at tier `verified` with lineage `native` (separately released PanStudio packages, not independent community work):
 
-| Pack | Licence | Provides | Source (repository at commit, subdirectory) |
+| Package | Licence | Provides | Source (repository at commit, subdirectory) |
 | --- | --- | --- | --- |
 | `plugin:panwrite` (1.2.0) | Apache-2.0 | seven academic research and writing skills (`panwrite-start-project`, `panwrite-plan-section`, `panwrite-write-section`, `panwrite-review-manuscript`, `panwrite-research-literature`, `panwrite-deliver-research`, `panwrite-manage-project`), eleven agents (`argument-verifier`, `citation-expert`, `citation-formatter`, `coherence-checker`, `outliner`, `plan-checker`, `prose-polisher`, `research-synthesizer`, `section-planner`, `section-reviewer`, `section-writer`), two playbooks (`panwrite-plan-section`, `panwrite-draft-review`) and the `/panwrite:` prompts | `github.com/PanStudio/panwrite` at `8079b37d765c5c82666717a69d2a8f4b098f9662`, `pancode/plugin` |
 | `extension:panwrite` (1.2.0) | Apache-2.0 | the PanWrite writing desk for `plugin:panwrite`: paper state, gates and a write guard that run in code | `github.com/PanStudio/panwrite` at `8079b37d765c5c82666717a69d2a8f4b098f9662`, `pancode/extension` |
+| `plugin:keepindex` (1.3.0) | Apache-2.0 | a read-only search MCP server over indexed folders, vaults and collections, and the `keepindex-grounded-search` skill | `github.com/PanStudio/keepindex` at `51bb183f45f318ed244eac31e3dc1e21a011e750`, `pancode` |
 | `plugin:zulipchat` (0.8.3) | MIT | an MCP server (`uvx zulipchat-mcp@0.8.3`) and the `zulipchat` skill: Zulip messaging and search, and hand-off to Zulip agent bots | `github.com/PanStudio/zulipchat-mcp` at `d70d96d30d9e14b16a7748a690fac161dea31411`, `pancode` |
 | `plugin:autotldr` (0.2.2) | Apache-2.0 | the AutoTLDR MCP server (`uvx --from autotldr==0.2.2`), which summarizes a source in the shape asked for | `github.com/PanStudio/autotldr` at `d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c`, `pancode` |
-| `plugin:pancite` (0.4.0) | Apache-2.0 | the `pancite` MCP server (`uvx --from pancite==0.4.0`): scholarly metadata search, identifier resolution, reference checks and BibTeX, RIS or CSL-JSON export, key-free by default; the server the literature pack's skills call | `github.com/PanStudio/pancite` at `5c59af16cab408e4019edc573d472a1271dbef39`, `pancode` |
+| `plugin:pancite` (0.4.0) | Apache-2.0 | the `pancite` MCP server (`uvx --from pancite==0.4.0`): scholarly metadata search, identifier resolution, reference checks and BibTeX, RIS or CSL-JSON export, key-free by default; the server the literature plugin's skills call | `github.com/PanStudio/pancite` at `5c59af16cab408e4019edc573d472a1271dbef39`, `pancode` |
 
-Installing a row fetches that exact commit. A server a community pack declares stays untrusted until `pancode mcp trust <id>`.
+Installing a row fetches that exact commit. A server an external plugin declares stays untrusted until `pancode mcp trust <id>`.
 
 ## Skills
 
-Skills are one kind of pack and use the same manifest, version, full-tree digest, origins, scope and lifecycle as every other kind. `loadSkills` in [loader.ts](../../src/domains/hub/skills/loader.ts) selects the runtime skills. The SKILL.md format, discovery roots, collision order and trust rules are in [extensions-and-sharing.md](extensions-and-sharing.md#skills).
+Skills are one installable package kind and use the same manifest, version, full-tree digest, origins, scope and lifecycle as plugins. `loadSkills` in [loader.ts](../../src/domains/hub/skills/loader.ts) selects the runtime skills. The SKILL.md format, discovery roots, collision order and trust rules are in [extensions-and-sharing.md](extensions-and-sharing.md#skills).
 
 ```bash
 pancode hub search interview --kind skill
 pancode hub install skill:plan-interview --project --dry-run
 pancode hub install skill:plan-interview --project
-pancode hub skills --all --json
+pancode hub inventory --all --json
 ```
 
-`/skill <name> [task]` invokes a skill, `/skill off` clears the session's skill tool-surface narrowing without erasing instructions already loaded, and bare `/skill` opens the hub browser on its Skills tab. An unmanaged `SKILL.md` stays a valid runtime resource. A packaged skill installs from PanCode's shipped files without network access.
+`/skill <name> [task]` invokes a skill, `/skill off` clears the session's skill tool-surface narrowing without erasing instructions already loaded, and bare `/skill` opens the hub browser on Skills. An unmanaged `SKILL.md` stays a valid runtime resource. A packaged skill installs from PanCode's shipped files without network access.
 
 `/skill <name>` for a skill that is not installed but has an index row asks "Install and run" (user scope), "Install for this project and run", or "Cancel"; an accepted choice installs, reloads and runs the skill. A name with no installed or indexed skill reports that no local marketplace entry is available. The project choice does not approve workspace trust.
 
@@ -421,10 +419,10 @@ Active `.pancode/{skills,plugins,extensions}/` and `<configDir>/{skills,plugins,
 
 | Model shell call | Disposition |
 | --- | --- |
-| `pancode hub install`, `import`, `package`, `update`, `remove`, `enable`, `disable`, `pin`, `register`, `sync`, `push`, `remote` | One-shot operator confirmation in `default` (reason `hub-confirm`), which the safety judge never answers. Admitted in `yolo`. A headless run denies the ask. |
-| `--dry-run` of `install`, `import`, `package`, `update`, `enable`, `disable`, `remove`; and `search`, `list`, `components`, `inspect`, `validate`, `drift`, `reload`, `skills`, `inventory`, `refresh`, `status` | Not treated as mutations; never asks. |
-| `pancode archive import` without `--dry-run`, `pancode extensions test`, `pancode extensions validate` | One-shot operator confirmation in `default`, admitted in `yolo`, denied headless. An import installs packs from an archive the model may have written, and the other two run a pack's own code. |
-| `pancode extensions` install, update, remove, enable, disable, pin; `pancode interop adopt --yes`; any `pancode config trust` | Blocked at `default`. At `yolo` only `config trust` stays blocked, as part of the yolo floor (`trust-authority`), so the model never approves a project's surfaces. |
+| `pancode hub install`, `import`, `package`, `update`, `remove`, `enable`, `disable`, `register`, `sync`, `push`, `remote` | One-shot operator confirmation in `default` (reason `hub-confirm`), which the safety judge never answers. Admitted in `yolo`. A headless run denies the ask. |
+| `--dry-run` of `install`, `import`, `package`, `update`, `enable`, `disable`, `remove`; and `search`, `list`, `components`, `inspect`, `validate`, `drift`, `inventory`, `refresh`, `status` | Not treated as mutations; never asks. |
+| `pancode archive import` without `--dry-run`, `pancode extensions test`, `pancode extensions validate` | One-shot operator confirmation in `default`, admitted in `yolo`, denied headless. An import installs packages from an archive the model may have written, and the other two run a package's own code. |
+| `pancode interop adopt --yes`; any `pancode config trust` | Blocked at `default`. At `yolo` only `config trust` stays blocked, as part of the yolo floor (`trust-authority`), so the model never approves a project's surfaces. |
 
 This is command inspection and tool admission, not an operating-system sandbox for arbitrary scripts. Draft skills outside active roots, for example `draft-skills/example/`; the operator can `hub validate` the draft, then register and install it.
 
@@ -436,14 +434,14 @@ pancode hub components verification --kind agent
 pancode hub components --source core --all
 ```
 
-`hub components` is the versioned, body-free read of the skills, agents, prompts and playbooks actually discovered: core components, loose user and project files, installed pack members, and foreign files in interop compatibility roots. Each row carries its runtime name, owning pack or source class, scope, origin, availability (`available`, `untrusted`, `invalid`, `shadowed`, `unavailable`) and, where usable, its invocation. `--all` adds internal diagnostic agents. It never fetches and never writes.
+`hub components` is the versioned, body-free read of the skills, agents, prompts and playbooks actually discovered: core components, loose user and project files, installed package members, and foreign files in interop compatibility roots. Each row carries its runtime name, owning package or source class, scope, origin, availability (`available`, `untrusted`, `invalid`, `shadowed`, `unavailable`) and, where usable, its invocation. `--all` adds internal diagnostic agents. It never fetches and never writes.
 
-`hub skills [--all]` lists runtime skills, including unmanaged files. `hub inventory --json` is the fixed, body-free skills contract (version 1, at most 64 skills) that GUI hosts read. The model reads the same inventory through `gateway(op="call", capability="pancode_hub", args={})`, a bounded read with no install, activation or pin write; see [tool usage](tool-usage.md) for its arguments.
+`hub inventory [--all]` lists runtime skills including unmanaged files, and `hub inventory --json` emits the fixed, body-free skills contract (version 1, at most 64 skills) that GUI and model consumers read. The model reads the hub inventory through `gateway(op="call", capability="pancode_hub", args={})`, a bounded read with no install, activation or pin write; see [tool usage](tool-usage.md) for its arguments.
 
 ## Lifecycle receipts
 
-Every committed install, update, enable, disable, remove, register and import writes a lifecycle receipt: the operation, the pack kind and id, the content digest, the envelope digest for an extension, the scope, the source and the actor (`operator`, `model-confirmed` or `upgrade`). PanCode keeps the most recent 512 receipts in `hub-receipts.json` under its state directory (`recordLifecycleReceipt` in [hub-receipts.ts](../../src/core/hub-receipts.ts)). The hub detail pane and `/extensions` show a pack's last lifecycle line.
+Every committed install, update, enable, disable, remove, register and import writes a lifecycle receipt: the operation, the package kind and id, the content digest, the envelope digest for an extension, the scope, the source and the actor (`operator`, `model-confirmed` or `upgrade`). PanCode keeps the most recent 512 receipts in `hub-receipts.json` under its state directory (`recordLifecycleReceipt` in [hub-receipts.ts](../../src/core/hub-receipts.ts)). The hub detail pane and `/extensions` show a package's last lifecycle line.
 
-## Authoring a pack
+## Authoring a package
 
-Writing a pack, an extension or an MCP server is covered in [Extension API (unstable)](sdk.md); manifest fields and the contributor journey are in [authoring-plugins.md](authoring-plugins.md#authoring-templates-and-contributor-journey). A first-party pack goes under `hub/packs/<kind>/` and is pinned with `pnpm hub:pin`; a community pack is submitted as one row file, as described in [Community packs](#community-packs).
+Writing a plugin, extension or MCP server is covered in [Extension API (unstable)](sdk.md); manifest fields and the contributor journey are in [authoring-plugins.md](authoring-plugins.md#authoring-templates-and-contributor-journey). A bundled package goes under `hub/packs/<kind>/` and is pinned with `pnpm hub:pin`; an external package is submitted as one row file, as described in [External and community packages](#external-and-community-packages).

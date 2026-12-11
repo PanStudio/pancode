@@ -13,9 +13,7 @@ exact commit, the directory inside it, and a cryptographic digest of that direct
   repository it names. The hub never lists a branch, a tag or an unpublished commit. PanCode installs exactly that
   commit and refuses the pack when its contents do not match the listed digest, so a later push to the same
   repository changes nothing until a new listing is reviewed and accepted.
-- **Released.** Listings reach PanCode in the index bundled with each release after the change is accepted. A signed
-  index that reaches installations between releases is planned. These terms are not part of the index and changing
-  them changes no listing.
+- **Released.** Listings reach PanCode in the bundled index with each release and, when published, through the signed remote index (`pancode hub refresh`). These terms are not part of the index and changing them changes no listing.
 
 ## What the owner agrees to
 
@@ -60,13 +58,13 @@ PanCode.
 
 ## Tiers
 
-| Tier | Which packs | How PanCode treats them |
+| Tier | Which packages | How PanCode treats them |
 | --- | --- | --- |
-| core | First-party packs, publisher `pancode`, shipped with PanCode | Trusted. |
-| verified | Community packs that pass the full review, under a license from the list above | Trusted. |
-| listed | Community packs with a valid record, a reachable commit and a matching digest | Untrusted: skills and tool servers stay held until the operator trusts them. |
+| core | Bundled packages, publisher `pancode`, shipped with PanCode | Trusted. |
+| verified | External packages that pass the full review, under a license from the list above | Trusted. |
+| listed | External packages with a valid record, a reachable commit and a matching digest | Untrusted: skills and tool servers stay held until the operator trusts them. |
 
-A pack moves from listed to verified only through a new review. The maintainer may lower a pack's tier at any time.
+A package moves from listed to verified only through a new review. The maintainer may lower a package's tier at any time. Review tier is separate from authorship `lineage` (`native`, `curated`, `synthesized`, `community`).
 
 ## Takedown
 

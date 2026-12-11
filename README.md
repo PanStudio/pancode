@@ -147,9 +147,9 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 - **Memory.** PanCode keeps requirements, failed attempts and diagnoses in
   session memory, and `pancode memory` reviews the notes that outlive a
   session. [Proactive memory](docs/guide/proactive-memory.md)
-- **Hub packs and skills.** `pancode hub` installs plugins, skills and
+- **PanHub packages.** `pancode hub` installs skills, plugins and
   extensions, each pinned by a SHA-256 of its whole tree, with `/hub` or Alt+L in the terminal. [The hub](hub/README.md)
-- **HPC and science packs.** The hub's `hpc` plugin carries an MCP server for
+- **HPC and science plugins.** The hub's `hpc` plugin carries an MCP server for
   node facts, software modules, Spack and Darshan I/O traces, and the
   `science-data` plugin one for dataset catalogs. `pancode hub install
   plugin:hpc` adds it, and Claude Code and Codex can run the same servers.

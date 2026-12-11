@@ -8,8 +8,7 @@ lifecycle is in `src/domains/hub/hub.ts`, `src/domains/hub/hub-actions.ts` and
 `src/domains/hub/hub-packs.ts`; plugin state and digest logic are
 in `src/domains/plugins/state.ts`, `src/domains/plugins/integrity.ts`, and
 `src/domains/plugins/verified-tree.ts`; plugin MCP declaration and trust are in
-`src/domains/mcp/` and `src/cli/mcp.ts`. Tests:
-`tests/extended/extension-resources.test.ts`. The digest check proves which bytes
+`src/domains/mcp/` and `src/cli/mcp.ts`. The digest check proves which bytes
 PanCode installed and read; it does not make a script that a tool later runs
 harmless.
 
@@ -47,7 +46,7 @@ User plugins install under `<configDir>/plugins/<name>/` and project plugins und
 
 | | Plugin | Extension | Loose resource | Share archive |
 | --- | --- | --- | --- | --- |
-| Installed with | `pancode hub install plugin:<name>`, `/hub` | `pancode hub install extension:<name>`, `/hub` (Extensions tab), `pancode extensions install` | Copy into a resource root | `pancode archive import` |
+| Installed with | `pancode hub install plugin:<name>`, `/hub` | `pancode hub install extension:<name>`, `pancode hub install <path>`, `/hub` | Copy into a resource root | `pancode archive import` |
 | Manifest | `plugin.json` | `pancode-extension.yaml`, `.yml` or `.json` | None (`SKILL.md` frontmatter) | JSON archive |
 | Contributes | Content: skills, prompts, agents, playbooks, scripts, reference files | Code that runs in its own process: hooks, runtime tools, commands, workspaces and skins, interviews | One skill, prompt, agent, or playbook | Copies of loose resources, extension packages, a settings fragment |
 | Runs code in PanCode | Never | Only after the operator reviews its capability envelope | Never | Never; extension entries go through the extension installer |

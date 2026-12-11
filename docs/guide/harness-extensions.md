@@ -26,13 +26,13 @@ An extension root contains one manifest, found in the order `pancode-extension.y
 
 `capabilities` and `runtime` are optional, so a package whose only contribution is a root `hooks.yaml` is a valid extension with no tools. A manifest naming `resources`, `prompts`, `skills`, `agents`, or `playbooks` is invalid, and the diagnostic points at `pancode hub install <path>` because those belong in a plugin.
 
-Installation refuses a package whose `compatibility.pancode` range excludes the running PanCode version, naming the extension, its range, and the running version. The check repeats whenever installed extensions load, so a package that becomes incompatible after an upgrade stays visible in `extensions list` with its diagnostic and contributes nothing. An incompatible project package does not hide a compatible user package with the same ID. A manifest without `compatibility.pancode` is unrestricted.
+Installation refuses a package whose `compatibility.pancode` range excludes the running PanCode version, naming the extension, its range, and the running version. The check repeats whenever installed extensions load, so a package that becomes incompatible after an upgrade stays visible in `hub list --kind extension` with its diagnostic and contributes nothing. An incompatible project package does not hide a compatible user package with the same ID. A manifest without `compatibility.pancode` is unrestricted.
 
 ### Ignorable fields
 
 Every manifest object is closed: a key the host does not know fails discovery, as `runtime.<path> is not a known field` inside `runtime`, `unknown manifest key` at the root, `unknown compatibility key` under `compatibility` and `unknown command tool key` under `capabilities.tools`, because the manifest is what the operator consents to and a host never drops a field on its own judgment. `ignorable` lets the author make that judgment ahead of time. Each entry is a field path dotted from the manifest root with list elements unindexed, so `runtime.tools.readOnly` covers that key on every declared tool, `runtime.workspaces.keys.hint` covers it on every key binding and `capabilities.tools.cacheHint` covers it on every command tool. The rule is the same in every manifest object; it does not reach inside a tool's `inputSchema`, whose keywords are values, not manifest fields. Entries are unique, at most 32, at most 160 characters and 8 segments each; a malformed entry fails as `ignorable[<n>] ...`.
 
-A host that meets a key it does not know skips it when the key's path is listed and adds one warning per path, `extension <id> ignores <path>: this PanCode does not know the field and the manifest lists it under ignorable`, which `extensions validate`, `discover`, `install` and `list` print. An unlisted unknown key still fails. A key the host knows is parsed and enforced whether or not it is listed, so listing a key never weakens a host that understands it. A skipped key is never read: it adds nothing to the capability envelope, and the `ignorable` list itself stays out of the envelope because it grants nothing, so adding it to an installed manifest does not ask the operator again. Plugin-owned keys such as `skills` are refused even when listed.
+A host that meets a key it does not know skips it when the key's path is listed and adds one warning per path, `extension <id> ignores <path>: this PanCode does not know the field and the manifest lists it under ignorable`, which `extensions validate`, `extensions discover`, `hub install` and `hub list --kind extension` print. An unlisted unknown key still fails. A key the host knows is parsed and enforced whether or not it is listed, so listing a key never weakens a host that understands it. A skipped key is never read: it adds nothing to the capability envelope, and the `ignorable` list itself stays out of the envelope because it grants nothing, so adding it to an installed manifest does not ask the operator again. Plugin-owned keys such as `skills` are refused even when listed.
 
 List only keys whose absence leaves the package safe and correct, such as a hint. A package that declares loop-guard hints on its tools and promotes its step tool lists only the hint:
 
@@ -65,7 +65,7 @@ In a workspace whose project extensions are approved (see [Workspace trust for p
 
 A project package installs from the repository's own `.pancode/extensions/state.json`, so its digest check proves integrity and not consent. Project extensions load only after the operator approves that file for the workspace, which is the `extensions` surface of workspace trust. User-scope packages never depend on it.
 
-Until the surface is approved, every project copy is blocked. It contributes no tools, hooks, runtime or UI, and it neither shadows nor suppresses a user package with the same ID, so the user copy keeps loading even when the blocked project copy is disabled. A blocked copy stays visible. `--json` carries `trustBlocked: true` on every project copy, and an enabled, valid, compatible one reads `untrusted` in `extensions list` and carries the warning `project extensions are not trusted for this workspace and are not loaded; review with pancode config trust extensions`. `extensions run` refuses it with `extension <id> has no eligible operator command '<command>'`.
+Until the surface is approved, every project copy is blocked. It contributes no tools, hooks, runtime or UI, and it neither shadows nor suppresses a user package with the same ID, so the user copy keeps loading even when the blocked project copy is disabled. A blocked copy stays visible. `--json` carries `trustBlocked: true` on every project copy, and an enabled, valid, compatible one reads `untrusted` in `hub list --kind extension` and carries the warning `project extensions are not trusted for this workspace and are not loaded; review with pancode config trust extensions`. `extensions run` refuses it with `extension <id> has no eligible operator command '<command>'`.
 
 ```bash
 pancode config trust extensions                  # review package identities (read-only)
@@ -84,7 +84,7 @@ A new approval takes effect at `/reload extensions`, `R` in the `/extensions` li
 or changed approval withdraws runtime authority when observed. The next tool
 call reports that the extension was disabled, removed, replaced or changed.
 
-An operator install through `extensions install` or the hub can add approval
+An operator install through `pancode hub install` or `/hub` can add approval
 when the workspace has no extension state or its existing state is trusted. Only
 records still carrying the content digest that install wrote are approved;
 a concurrent replacement stays unapproved. The direct CLI's success notice is:
@@ -105,8 +105,7 @@ The `runtime` block of an api 2 manifest is the capability envelope: the part of
 
 The operator reviews the envelope in words before an install and before an update:
 
-- `pancode extensions install <path>` prints what the package would be allowed to do, then installs and records the envelope digest it printed.
-- The hub review (`/hub install extension:<name>`, `/hub update extension:<name>`, or the `pancode hub` CLI) shows the same lines. On an update it first lists what the new envelope reaches beyond the installed copy, such as new commands, a new bare alias, new tools, newly promoted tools, a faster timer, wider file roots, a gate that may now refuse calls, a new program, a program whose version, floor or download changed, a new environment key for a program, a new global key. A changed `actionClass` on an approved tool counts as growth in either direction, because each class meets a different admission rule, and so does another copy of an approved hook, because every declared hook runs.
+- `pancode hub install <path|extension:name>` and `/hub` print what the package would be allowed to do, then install and record the envelope digest shown. On an update (`/hub update extension:<name>` or `pancode hub update extension:<name>`), the review first lists what the new envelope reaches beyond the installed copy, such as new commands, a new bare alias, new tools, newly promoted tools, a faster timer, wider file roots, a gate that may now refuse calls, a new program, a program whose version, floor or download changed, a new environment key for a program, a new global key. A changed `actionClass` on an approved tool counts as growth in either direction, because each class meets a different admission rule, and so does another copy of an approved hook, because every declared hook runs.
 - `pancode extensions validate <path>` prints the envelope and its digest for a package you are writing.
 
 The install applies only the envelope that was reviewed. If the manifest changes between review and apply, the install refuses with `extension capability envelope differs from the one reviewed; review a fresh plan`. The digest is recorded in the extension's `state.json` entry. PanCode checks it again every time it loads the installed package: a manifest whose envelope no longer matches the recorded digest stays visible and inactive with the diagnostic `installed extension capability envelope differs from the one recorded at install`, and an install record without an envelope digest reads `has no recorded capability envelope; reinstall to review what it may do`.
@@ -261,7 +260,7 @@ runtime:
   permissions: { fs: { read: [], write: [store] }, exec: false, net: false }
 ```
 
-The envelope review names every program, its version and its environment keys, and an update that changes a version, a download digest or an archive member asks again. After the reviewed install or update commits, through the hub or `pancode extensions install`, PanCode downloads the platform's file, checks its sha256 and keeps it under the toolchain directory in `ext/<id>/`; an update prunes the old version and removing the last copy deletes the folder. A download that fails is reported and fails the command, while the install itself stands, and installing again retries it. Only the pinned copy runs, never a program of the same name on `PATH`.
+The envelope review names every program, its version and its environment keys, and an update that changes a version, a download digest or an archive member asks again. After the reviewed install or update commits through the hub, PanCode downloads the platform's file, checks its sha256 and keeps it under the toolchain directory in `ext/<id>/`; an update prunes the old version and removing the last copy deletes the folder. A download that fails is reported and fails the command, while the install itself stands, and installing again retries it. Only the pinned copy runs, never a program of the same name on `PATH`.
 
 `ctx.binaries.run(name, args, { env, timeoutMs })` runs a declared program with no shell, in the extension's store directory, outside the runtime's sandbox. Arguments are at most 64 strings of 4 KiB, `env` may set only the program's declared keys, and `timeoutMs` is 1 to 10000 (default 5000). It answers `{ exitCode, timedOut, stdout, stderr }`, each stream cut at 64 KiB. A program whose pinned copy is missing throws a reason that names the reinstall.
 
@@ -461,8 +460,8 @@ console.log(JSON.stringify({
 Install the directory and start a new PanCode session:
 
 ```bash
-pancode extensions install /path/to/local-analysis --user
-pancode extensions list --all --json
+pancode hub install /path/to/local-analysis --user
+pancode hub list --kind extension --all --json
 pancode
 ```
 
@@ -486,9 +485,9 @@ Admission judges a command tool as the `bash` call it projects to. When admissio
 | Hook | A hook can request blocking or rewriting within what the safety policy allows, and cannot grant what the policy denies. Declarative hooks in `hooks.yaml` and runtime hooks both run behind the middleware. |
 | Installation | A package is admitted only when its tree matches the digest recorded in `state.json` and, for api 2, its envelope matches the recorded envelope digest. A project package is admitted only while the operator has also approved the project's `.pancode/extensions/state.json` for the workspace, because the digest proves integrity and not consent. A user package needs no workspace approval. |
 
-Installation does not bypass command approval. At autonomy `default` the model cannot administer extensions: model writes under `.pancode/extensions/` or `<configDir>/extensions/` are refused, and a model shell call that runs `pancode extensions install`, `update`, `remove`, `enable`, `disable`, or `pin` is blocked. Contained `yolo`, the default form of `yolo`, decides these calls as `default` does. At unconfined `yolo` only the yolo floor holds, so those commands run and project writes are admitted, while writes under PanCode's own config directory stay refused (`pancode-owned-state`). A model shell call that runs `pancode config trust` is blocked at every autonomy level (reason `trust-authority`), so the model can never approve project extensions.
+Installation does not bypass command approval. At autonomy `default` the model cannot administer extensions: model writes under `.pancode/extensions/` or `<configDir>/extensions/` are refused, and model shell calls that mutate hub state ask for operator confirmation (`hub-confirm`). Contained `yolo`, the default form of `yolo`, decides these calls as `default` does. At unconfined `yolo` only the yolo floor holds, so those commands run and project writes are admitted, while writes under PanCode's own config directory stay refused (`pancode-owned-state`). A model shell call that runs `pancode config trust` is blocked at every autonomy level (reason `trust-authority`), so the model can never approve project extensions.
 
-Package code asks the operator first. A model shell call that runs `pancode archive import` (a dry run only plans and does not ask), `pancode extensions test` (which runs the package's `*.test.ts` files) or `pancode extensions validate` (whose registration check starts the entrypoint) is held for the operator's approval at `default`, the way `hub install` is, because each one installs or runs code from a package the model may have written. Contained `yolo` refuses the call back to the model where `default` would ask the operator, and at unconfined `yolo` it runs without asking. `extensions install` stays blocked at `default`. Discovery, `extensions list`, `extensions discover` and the install itself never execute package code.
+Package code asks the operator first. A model shell call that runs `pancode archive import` (a dry run only plans and does not ask), `pancode extensions test` (which runs the package's `*.test.ts` files) or `pancode extensions validate` (whose registration check starts the entrypoint) is held for the operator's approval at `default`, the way `hub install` is, because each one installs or runs code from a package the model may have written. Contained `yolo` refuses the call back to the model where `default` would ask the operator, and at unconfined `yolo` it runs without asking. Discovery, `hub list`, `extensions discover` and the install itself never execute package code.
 
 ## Install state and integrity
 
@@ -496,7 +495,7 @@ Installation records the SHA-256 digest of the entire package tree in `extension
 
 Each tool call rechecks the effective installed package, enabled state, canonical root, and digest. Disabling, removing, replacing, or modifying a package revokes existing tool calls. An install record without a digest, a drifted tree, a missing record, a mismatched envelope digest, and a corrupt state file all fail closed: the package stays visible and inactive, and its diagnostic says to reinstall. Listing extensions, booting PanCode, inspection, and plain doctor runs never rewrite install state.
 
-If extension state is corrupt or absent, a normal reinstall refuses it. `extensions install <valid-source> --force` backs up corrupt state, preserves the previous package bytes in a hidden backup directory beside the package, then installs and records the verified replacement. With valid state, a forced replacement discards the previous tree without a backup. `extensions remove <id>` can also remove an unverifiable package from the load path while preserving its bytes and any corrupt state in the paths the command prints. These recovery backups are not treated as installed packages.
+If extension state is corrupt or absent, a normal reinstall refuses it. `pancode hub install <valid-source> --force` backs up corrupt state, preserves the previous package bytes in a hidden backup directory beside the package, then installs and records the verified replacement. With valid state, a forced replacement discards the previous tree without a backup. `pancode hub remove extension:<id>` can also remove an unverifiable package from the load path while preserving its bytes and any corrupt state in the paths the command prints. These recovery backups are not treated as installed packages.
 
 Every hub lifecycle (install, update, enable, disable, remove, import) leaves a bounded receipt with the operation, package, digests, scope, source and actor, and extension activity is appended to the session ledger. `/extensions`, `/hub` and the transcript show them; see [lifecycle receipts](panhub.md#lifecycle-receipts).
 
@@ -541,21 +540,19 @@ A desk or extension that seals interview results with a key file cannot hide tha
 
 ## Extension CLI
 
+`pancode extensions` covers authoring and running extensions; installing, listing, updating, enabling, disabling and removing extensions go through `pancode hub` ([The hub](panhub.md#browse-and-install)):
+
 ```bash
 pancode extensions init <id> [--template status|hook|panel|tool|workspace] [--out <path>]
+pancode extensions discover <path> [--json]
 pancode extensions validate <path> [--json]
 pancode extensions test <path>
-pancode extensions list [--all] [--json] [--user|--project]
-pancode extensions discover <path> [--json]
 pancode extensions run <id> <command> [--json] -- [arguments]
-pancode extensions install <path> [--user|--project] [--force] [--json]
-pancode extensions enable <id> [--user|--project] [--json]
-pancode extensions disable <id> [--user|--project] [--json]
-pancode extensions remove <id> [--user|--project] [--json]
+pancode extensions services <id> [--model <connection>/<model> [--session-tokens <n>] | --clear]
 pancode <verb> [--json] [arguments]
 ```
 
-`install` defaults to user scope. `enable`, `disable`, and `remove` act on the project copy when one exists and otherwise on the user copy; `--user` or `--project` selects exactly that copy. `list` hides shadowed entries unless `--all` is given, while disabled, untrusted, invalid, and incompatible packages stay visible. The state column reads `eligible`, `inactive`, `disabled`, `untrusted`, `shadowed:<scope>`, `incompatible`, or `invalid`. `untrusted` marks an enabled, valid, compatible project copy in a workspace whose project extensions are not approved. An operator `install --project` into new or already trusted project state can approve the identities it writes; see [Workspace trust for project extensions](#workspace-trust-for-project-extensions). `install` refuses an existing ID without `--force` and enables the installed package. `discover` inspects a path or a directory of packages without installing and exits 1 when any candidate is invalid. A bare `pancode extensions` or a usage error exits 2, and error diagnostics exit 1. Updating an installed extension from the hub is `pancode hub update extension:<name>`, which reviews the envelope growth first.
+`discover` inspects a package directory or a directory of packages without installing and exits 1 when any candidate is invalid. `validate` runs startup code to verify manifest registrations; `test` runs `**/*.test.ts`; `run` invokes one extension command headlessly; `services` inspects or assigns the operator's model and budget. A bare `pancode extensions` or a usage error exits 2, and error diagnostics exit 1. Manage installed copies with `pancode hub list --kind extension [--all] [--user|--project] [--json]` (which retains scope, effective/all copies, trust and diagnostic details), `pancode hub install <path|extension:name>`, `pancode hub update extension:<name>`, `pancode hub enable|disable|remove extension:<name>`.
 
 Inside a session, `/extensions` opens the extension reference with each package's state, generation, failures, commands, current status and confinement. `/reload extensions` rebuilds the installed set (see below). `/extensions dev [folder]` loads a folder under development, `/extensions mute <id>` silences an extension for this session, and `/extensions unmute <id>` restores it. Dev and mute are terminal-only.
 
@@ -563,7 +560,7 @@ Inside a session, `/extensions` opens the extension reference with each package'
 
 Extensions are written against the [extension API](sdk.md) (unstable): `pancode/sdk/extension` for the runtime's types and `pancode/sdk/testing` for its tests. `pancode extensions init <id>` scaffolds a package from a template (`status`, `hook`, `panel`, `tool` or `workspace`), each with a manifest, a TypeScript entrypoint and a test, and a tsconfig that resolves the extension API from the installed PanCode's `dist/sdk/`, so it needs no `npm install`. `pancode extensions validate <path>` checks the manifest, prints the envelope and its digest, and runs a registration check that starts the entrypoint in a private copy to confirm the code registers exactly what the manifest declares, without activating it or calling a handler. The check runs in a scratch workspace, so write roots the package declares are not created in your tree; when the private copy no longer matches the package, the error names the extension, the path and both digests. `pancode extensions test <path>` runs the package's `**/*.test.ts` files with `node --test`, in a temporary directory it creates for the run, passes as `TMPDIR`, `TMP` and `TEMP`, and removes afterwards. Tests drive the runtime through the test host from `pancode/sdk/testing`, which uses the same registration code as the runtime with an in-memory state and store, so a handler is tested by calling it; the host's methods and examples are in [Extension API (unstable)](sdk.md#testing).
 
-PanCode can write an extension with the operator. A folder under `.pancode/dev/extensions/<id>/` is a dev extension for the terminal session. Each save is debounced, copied to a private directory, and loaded at the next idle boundary, so a save made during a turn takes effect when the turn ends. A package loads only after the operator approves its capability envelope for the session; a save whose envelope is the same or smaller reloads without asking, and a wider one waits for approval again. A save that does not build keeps the previous valid copy loaded and names the failure. Nothing about a dev extension is persisted, and one session at a time develops a folder. Promote a finished package with `pancode extensions install <path>`, or submit it to [PanHub](panhub.md#community-packs).
+PanCode can write an extension with the operator. A folder under `.pancode/dev/extensions/<id>/` is a dev extension for the terminal session. Each save is debounced, copied to a private directory, and loaded at the next idle boundary, so a save made during a turn takes effect when the turn ends. A package loads only after the operator approves its capability envelope for the session; a save whose envelope is the same or smaller reloads without asking, and a wider one waits for approval again. A save that does not build keeps the previous valid copy loaded and names the failure. Nothing about a dev extension is persisted, and one session at a time develops a folder. Promote a finished package with `pancode hub install <path>`, or submit it to [PanHub](panhub.md#external-and-community-packages).
 
 ## Generations and reload
 
@@ -573,7 +570,7 @@ A running session does not read installed packages on every load. While domains 
 
 The command reports the new generation, which packages were added (`+`), removed (`-`), or modified (`~`), and how many hooks were registered, dropped, overridden, or rejected. A tree that no longer verifies is listed as inactive and contributes nothing until it is reinstalled. A build failure or stale candidate publishes neither side, reports the reason (`build-failed`, `reentrant`, `stale`, or `workspace-changed`), and keeps the previous generation. Reload requested during a turn, a command, a local shell operation, or a modal interaction is queued to an idle boundary.
 
-Reloading an unchanged tree still publishes a new generation with the same content digest; content identity is the digest, not the generation number. Installs, enables, disables, and removes performed by `pancode extensions` in another process are invisible to a running session until the operator reloads or restarts. There is no filesystem watcher, so a CLI mutation never becomes an implicit mid-turn hook change.
+Reloading an unchanged tree still publishes a new generation with the same content digest; content identity is the digest, not the generation number. Installs, enables, disables, and removes performed by `pancode hub` in another process are invisible to a running session until the operator reloads or restarts. There is no filesystem watcher, so a CLI mutation never becomes an implicit mid-turn hook change.
 
 Model-visible command-tool schemas are frozen when a session registry is created. A reload never changes a live model's tool surface, and adding, modifying, or removing a command tool requires restarting PanCode. Unpromoted runtime tools sit behind the gateway and follow the live runtime; a promoted one changes the tool list only when a reload changes the promotion (see [Promoted tools](#promoted-tools)). A new native worker builds its own verified registry, and external command-line worker runtimes do not gain PanCode tools. Plugin resources have their own generation and their own `/reload hub`.
 
@@ -581,8 +578,8 @@ Model-visible command-tool schemas are frozen when a session registry is created
 
 ```bash
 # From the source checkout, or use the examples directory in the installed package:
-pancode extensions install examples/extensions/lab-status --project
-pancode extensions list --all --json
+pancode hub install examples/extensions/lab-status --project
+pancode hub list --kind extension --all --json
 pancode extensions run lab-status dashboard
 pancode extensions run lab-status dashboard --json -- results/local-record.json
 ```

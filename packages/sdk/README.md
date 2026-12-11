@@ -1,6 +1,6 @@
 # @pancode/sdk
 
-PanCode's extension API: the contract for authoring PanCode extensions, packs, tools and MCP servers.
+PanCode's extension API: the contract for authoring PanCode extensions, plugins, tools and MCP servers.
 The extension API is unstable: its entry points, types, validators and limits can change in any release until
 PanCode defines it.
 It ships inside the `@panstudio/pancode` npm package as `pancode/sdk/<subpath>`. This workspace package, `@pancode/sdk`, is
