@@ -5,11 +5,15 @@ Open a second conversation in the same folder. The files and committed project s
 - A project folder each of you can open: a shared filesystem, or a clone of the same repository.
 :::
 
-## Open a second terminal
+## Open a second terminal or attach a line
 
-Run `pancode` in the folder from a second terminal while the first is still open. The second launch starts its own session and never joins the first one's. To watch or help in the first session instead, run `/attach` there and `pancode session attach <id>` in the second terminal.
+Run `pancode` in the folder from a second terminal or a new PanTerm tab while the first is still open. The second launch starts its own session and never joins the first one's.
 
-The two sessions see each other's work only as changed files on disk. Give each one a different part of the tree, and read `git diff` before you commit what either produced.
+To watch, approve or steer the first session instead, open an attach line there with `/attach observe`, `/attach approve` or `/attach pair`, then run `pancode session attach <id>` in the second terminal.
+
+Attach protocol v2 adds `:ask` for side questions, `:brief` for status summaries without a model call, `:interrupt`, and forwarded approval cards. To reach the same `/attach pair` line by voice from your phone over Tailscale, install `skill:panvoice` from PanHub.
+
+Two separate sessions see each other's work only as changed files on disk. Give each one a different part of the tree, and read `git diff` before you commit what either produced.
 
 ## Keep your state yours
 

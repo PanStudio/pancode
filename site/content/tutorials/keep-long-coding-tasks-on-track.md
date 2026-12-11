@@ -20,7 +20,7 @@ The codemap locates structural information without reading every file into the c
 
 ## Inspect before the context fills
 
-In the terminal, `/context` shows usage, output reservation, remaining headroom, and any pending handoff. On the desktop alpha, the Session column has **Context** and **Branches** cards, and typing `/` in the composer offers `/context`, `/tree`, `/fork`, and `/handoff`.
+In the terminal, `/context` shows usage, output reservation, remaining headroom, and any pending handoff, while `/context board` (`Alt+K`) opens a live context board beside the fullscreen transcript showing cached tokens, prefilled tokens and cache breakpoints. On the desktop alpha, the Session column has **Context** and **Branches** cards, and typing `/` in the composer offers `/context`, `/tree`, `/fork`, and `/handoff`.
 
 ::: capture tui-context tui-tree
 The terminal's context window, and a forked conversation in /tree.
@@ -48,7 +48,7 @@ Read the continuation. Compaction reduces history; it does not prove that the mo
 
 Handoffs are bound to the active conversation branch and its decisions. A fork can recall earlier notes without inheriting permission to resume its parent's pending transition. Use `/tree` and `/fork` deliberately, and confirm which branch you are continuing.
 
-To return to a session after quitting, run the `pancode --resume <id>` line from the exit summary; a prefix works when it matches one session, and `pancode --continue` reopens the most recent one.
+To return to a session after quitting, pick its goal thread in `/resume` or PanTerm's `THREADS` rail, run the `pancode --resume <id>` line from the exit summary, or run `pancode --continue` to reopen the most recent session here. Goal threads keep every session that advances one goal together across forks, restarts and folder changes.
 
 ## Recover an interrupted transition explicitly
 
@@ -73,7 +73,9 @@ On one of Panos's rows, `i` inserts a step after it, `J` and `K` move a pending 
 
 Proactive memory is separate from the working context. Open `/memory` and use its **Review** tab to approve a proposed lesson with `a`, or press `x` twice to reject it; an observation about one repository should not quietly become a rule for every project.
 
-Global, procedural, runtime, and agent lessons wait for you. A repository note can become a lesson automatically once two other sessions demonstrate it with no contradiction, and a later contradiction demotes it. `pancode memory consolidate` merges duplicate claims and demotes lessons that no longer hold, with no model call.
+Global, procedural, runtime, and agent lessons wait for you. A repository note can become a lesson automatically once two other sessions demonstrate it with no contradiction, and a later contradiction demotes it.
+
+Run `pancode memory consolidate` (with optional `--distill`) for model-free hygiene, `pancode memory forget` to remove or expire records with a 30-day undo window (`pancode memory undo`), and `pancode memory log` to inspect the append-only decision journal.
 
 `routes.memory` (or a [route set](/tutorials/switch-models-with-route-sets.html)) chooses where memory's model calls run, and `routes.side` acts as its group fallback. With no model route set, memory stays on rules. Turning **Proactive memory** off stops task memory, the memory section of the prompt and the `memory_note` tool.
 

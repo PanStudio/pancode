@@ -26,7 +26,7 @@ Or add the connection directly:
 pancode configure --id mercury --runtime inception --model mercury-3 --api-key-env INCEPTION_API_KEY
 ```
 
-The runtime lists `mercury-3`, its default, `mercury-2.5`, `mercury-2`, and `mercury-edit-2`. Setup checks the model you name against the provider's model list and refuses one that is not on it unless you pass `--force`. `mercury-decide` answers typed decisions for System One only and cannot be a chat model.
+The runtime lists `mercury-3`, its default, `mercury-2.5`, `mercury-2`, and `mercury-edit-2`. Setup checks the model you name against the provider's model list and refuses one that is not on it unless you pass `--force`. `mercury-decide` answers typed decisions on `routes.decide` only and cannot be a chat model.
 
 ## What you see
 
@@ -49,6 +49,6 @@ Try it on a task you can check before trusting it with a long one. This page mak
 ::: next
 - [Choose a model for your project](/tutorials/choose-model-for-your-project.html)
 - [Connection guide](/docs/guide/configuration-and-connections.html)
-- [Bring a fast decision model with System One](/research/system-one-decisions.html)
+- [Bring a fast decision model](/research/system-one-decisions.html)
 - [How the drivers work](/research/drivers.html)
 :::

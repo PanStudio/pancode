@@ -1,23 +1,23 @@
 ## 1. Install PanCode
 
-Run this in a Linux, macOS or WSL terminal. The installer includes Node.js and needs no root. For other install methods, see [Install PanCode](/docs.html).
+Run this in a Linux, macOS or WSL terminal. The installer bundles Node.js and PanTerm, PanCode's own terminal window, and needs no root. For PowerShell, npm or bun, see [Install PanCode](/docs.html).
 
 ```sh
 curl -fsSL https://pancode.dev/install.sh | sh
 ```
 
-## 2. Connect a model
+## 2. Connect a model and check your routes
 
-Open a terminal in a repository you know and start PanCode:
+Open PanCode from your app menu or Start Menu to launch PanTerm on the home screen, or run `pancode` in a repository you know from any terminal:
 
 ```sh
 cd /path/to/your/project
 pancode
 ```
 
-On first launch, choose a detected sign-in, API key or model server, or pick **Set up something else**. For an ordinary chat connection, setup sends a short test request. Choose a model that supports tool calling. Importing a [team setup file](/tutorials/set-up-a-lab-from-one-setup-file.html) saves the settings you confirm without that chat test.
+On first launch, choose a detected sign-in, API key or model server, or pick **Set up something else**. For an ordinary chat connection, setup sends a short test request and assigns `routes.main`. Choose a model that supports tool calling. Importing a [team setup file](/tutorials/set-up-a-lab-from-one-setup-file.html) saves the settings you confirm without that chat test.
 
-After an import, check reachability with `pancode connections --probe --connection <id>`, using the connection ID from your file.
+After setup, inspect your role assignments with `pancode routes` or `/routes`, or apply a computed plan across your configured connections with `pancode routes plan --apply`. After an import, check reachability with `pancode connections --probe --connection <id>`.
 
 ::: capture tui-configure-saved
 :::
@@ -30,7 +30,7 @@ pancode doctor
 
 ## 3. Open a workspace
 
-Setup opens the conversation in the directory where you started. Next time, run `pancode` there to open it directly. Prefer a browser? The [desktop walkthrough](/tutorials/desktop-and-terminal.html) covers the local desktop alpha.
+In PanTerm, the home screen lists your recent projects and sessions alongside **Open a folder**, **New project** and **Start here**. Starting `pancode` inside a project opens Panos there directly. Prefer a browser? The [desktop walkthrough](/tutorials/desktop-and-terminal.html) covers the local desktop alpha.
 
 ## 4. Ask a focused question
 
@@ -55,7 +55,7 @@ Use your project's real test name. Read the diff and the check output yourself b
 
 ## Keep going
 
-Quit and run `pancode --continue` to return to this conversation. Use `pancode --resume` to pick another. Inside a session, `/model` changes models, `/config` manages connections and `/help` lists commands. For a guided tour, ask [“Show me around PanCode”](/docs/guide/show-me-around.html).
+Quit and run `pancode --continue` to return to this conversation, or pick a goal thread in `/resume` or PanTerm's `THREADS` rail. Inside a session, `/model` switches models, `/routes` shows your route table, `Alt+1` to `Alt+5` switch panels, and `/help` lists commands. For a guided tour, ask [“Show me around PanCode”](/docs/guide/show-me-around.html).
 
 ::: next
 - [Let PanCode work without watching every call](/tutorials/let-it-work-with-containment-and-rewind.html)

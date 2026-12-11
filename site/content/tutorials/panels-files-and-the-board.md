@@ -41,8 +41,14 @@ Ask Panos for work that dispatches a worker, then press Down on the empty compos
 
 ### Steer or cancel it
 
-The panel's footer shows the actions the selected run offers. `m` closes the panel and puts the run's `@<runId>` steering prefix in the composer, and `x` pressed twice cancels a live worker. Left goes back to the list.
+The panel's footer shows the actions the selected run offers. Press `Space` to open a steer field right under the run and reply without leaving the panel, `m` to prefill `@<runId>` in the composer, `r` to mark listed failures as read, and `x` twice to cancel a live worker. Left goes back to the list.
 :::
+
+## Use the PanTerm side rail, context board and agent panes
+
+In fullscreen mode inside PanTerm, `Alt+H` (or `Left` on an empty composer) expands the side rail. `Tab` switches between `THREADS` (open goal threads and live child or sibling agents) and `FOLDERS` (browsing your home and linked folders with git branches).
+
+Press `Alt+K` or run `/context board` to open the live context board beside the transcript, showing cached versus prefilled tokens and cache breakpoints as calls land. Inside PanTerm, Panos can also open, focus, resize and close agent tabs and split panes through its `terminal` tool, and coordinate child sessions with one-hop agent mail.
 
 ## Look at a file without leaving the draft
 

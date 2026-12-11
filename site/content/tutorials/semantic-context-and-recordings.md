@@ -1,6 +1,6 @@
 Use local embeddings to find a run by what it did, even when you do not know its exact words. Worker recordings are a separate option: they save a redacted terminal cast alongside the run. Both features start off.
 
-::: note Beta, described for 0.9.0
+::: note Beta, described for 0.9.9
 Semantic context and worker recording are off by default. Commands, supported formats, and the index layout may change between releases. Ordinary startup scans and embeds nothing until you configure the feature.
 :::
 
