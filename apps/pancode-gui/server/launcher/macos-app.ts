@@ -23,6 +23,7 @@ import {
 	pantermConfigDir,
 	pantermShell,
 	readInstallerRecord,
+	readPantermVersion,
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	writePantermConfig,
@@ -127,7 +128,7 @@ async function resolveMacosTerminalCommand(
 }
 
 /** Single-quoted POSIX shell word; control characters are refused rather than interpolated. */
-function posixShellQuote(value: string): string {
+export function posixShellQuote(value: string): string {
 	if ([...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
 		throw new Error("Launcher paths cannot contain control characters.");
 	return `'${value.replaceAll("'", "'\\''")}'`;
@@ -180,62 +181,20 @@ function macosLauncherScript(
 		const toolsDirQuoted = posixShellQuote(options.toolsDir);
 		const configDirQuoted = posixShellQuote(options.pantermConfig);
 		const configFileQuoted = posixShellQuote(join(options.pantermConfig, "config.toml"));
+		const pantermVersionQuoted = posixShellQuote(readPantermVersion());
 		const terminalExec = options.terminalCommand.map(posixShellQuote).join(" ");
 		const homeExportLines = options.homeEnv.map(([key, value]) => `export ${key}=${posixShellQuote(value)}`);
 		return [
 			"#!/bin/sh",
 			`cd "\${HOME:-/}" 2>/dev/null || true`,
 			...homeExportLines,
-			"ver_valid() {",
-			'\tv="$1"',
-			'\tr=""',
-			'\tcase "$v" in',
-			`\t\t*-*) r="\${v#*-}"; v="\${v%%-*}" ;;`,
-			"\tesac",
-			'\tcase "$v" in',
-			"\t\t*.*.*) ;;",
-			"\t\t*) return 1 ;;",
-			"\tesac",
-			`\tp1="\${v%%.*}"; rest="\${v#*.}"`,
-			`\tp2="\${rest%%.*}"; p3="\${rest#*.}"`,
-			'\tcase "$p3" in *.*) return 1 ;; esac',
-			'\t[ -n "$p1" ] && [ -n "$p2" ] && [ -n "$p3" ] || return 1',
-			'\tcase "$p1$p2$p3" in *[!0-9]*) return 1 ;; esac',
-			'\tif [ "$1" != "$v" ]; then',
-			'\t\t[ -n "$r" ] || return 1',
-			'\t\tcase "$r" in *[!0-9]*) return 1 ;; esac',
-			"\tfi",
-			"\treturn 0",
-			"}",
-			"ver_gt() {",
-			`\tva="$1"; ar=0; case "$va" in *-*) ar="\${va#*-}"; va="\${va%%-*}" ;; esac`,
-			`\tvb="$2"; br=0; case "$vb" in *-*) br="\${vb#*-}"; vb="\${vb%%-*}" ;; esac`,
-			`\ta1="\${va%%.*}"; ra="\${va#*.}"; a2="\${ra%%.*}"; a3="\${ra#*.}"`,
-			`\tb1="\${vb%%.*}"; rb="\${vb#*.}"; b2="\${rb%%.*}"; b3="\${rb#*.}"`,
-			'\tif [ "$a1" -ne "$b1" ]; then [ "$a1" -gt "$b1" ]; return $?; fi',
-			'\tif [ "$a2" -ne "$b2" ]; then [ "$a2" -gt "$b2" ]; return $?; fi',
-			'\tif [ "$a3" -ne "$b3" ]; then [ "$a3" -gt "$b3" ]; return $?; fi',
-			'\t[ "$ar" -gt "$br" ]',
-			"}",
 			"pick_panterm_in_root() {",
-			'\troot="$1"',
-			'\t[ -n "$root" ] && [ -d "$root" ] || return 1',
-			'\tbest_ver=""',
-			'\tbest_bin=""',
-			'\tfor ver_dir in "$root"/*; do',
-			'\t\t[ -d "$ver_dir" ] && [ ! -L "$ver_dir" ] || continue',
-			`\t\tver="\${ver_dir##*/}"`,
-			'\t\tver_valid "$ver" || continue',
-			'\t\t[ -f "$ver_dir/pancode-install.json" ] && [ ! -L "$ver_dir/pancode-install.json" ] || continue',
-			'\t\tcandidate="$ver_dir/bundle.noindex/PanTerm.app/Contents/MacOS/panterm"',
-			'\t\t[ -f "$candidate" ] && [ -x "$candidate" ] || continue',
-			'\t\tif [ -z "$best_ver" ] || ver_gt "$ver" "$best_ver"; then',
-			'\t\t\tbest_ver="$ver"',
-			'\t\t\tbest_bin="$candidate"',
-			"\t\tfi",
-			"\tdone",
-			'\t[ -n "$best_bin" ] || return 1',
-			'\tpanterm="$best_bin"',
+			`\tver_dir="$1/"${pantermVersionQuoted}`,
+			'\t[ -d "$ver_dir" ] && [ ! -L "$ver_dir" ] || return 1',
+			'\t[ -f "$ver_dir/pancode-install.json" ] && [ ! -L "$ver_dir/pancode-install.json" ] || return 1',
+			'\tcandidate="$ver_dir/bundle.noindex/PanTerm.app/Contents/MacOS/panterm"',
+			'\t[ -f "$candidate" ] && [ -x "$candidate" ] || return 1',
+			'\tpanterm="$candidate"',
 			"\treturn 0",
 			"}",
 			'panterm=""',
@@ -301,7 +260,7 @@ async function existsLstat(path: string): Promise<boolean> {
 	}
 }
 
-async function publishFile(path: string, data: Buffer | string, mode: number): Promise<void> {
+export async function publishFile(path: string, data: Buffer | string, mode: number): Promise<void> {
 	const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
 	try {
 		await writeFile(temp, data, { flag: "wx", mode });

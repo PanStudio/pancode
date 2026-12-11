@@ -1,0 +1,823 @@
+From e9468d26d12c9ad8f7cdf50f9a289c56e6949d54 Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Fri, 11 Dec 2026 11:10:07 -0600
+Subject: [PATCH] panterm: direct macOS menu actions, strip non-allowlist
+ equivalents, rename control errors, hash Unix socket path
+
+What PanCode gets:
+- On macOS, Hide, Hide Others, Quit, Split Right and Split Down drop
+  their menu key equivalents so Cmd+H, Cmd+Option+H, Cmd+Q, Cmd+D and
+  Cmd+Shift+D reach the binding table and pass through to PanCode while
+  every menu item stays clickable.
+- Every custom macOS menu item (Copy, Paste, New Tab, Close Tab, Split
+  Right, Split Down) dispatches Event::MenuAction directly instead of
+  synthesizing a key event through the binding table, so clicks and
+  allowlisted menu shortcuts work regardless of key bindings.
+- Control channel fallback errors name "The PanCode window" instead of
+  "PanTerm".
+- Unix control sockets bind at <base>/pancode/control-<16-hex-hash>.sock
+  under a private user-owned $XDG_RUNTIME_DIR (or macOS per-user temp
+  dir) when that path fits sun_path, refusing an unsafe existing pancode
+  dir, falling back to <config-dir>/control.sock when it fits, preserving
+  raw path bytes without to_string_lossy, and resolving --config-dir to an
+  absolute path once at startup before any chdir in listener and client.
+---
+ frontends/rioterm/src/application.rs          |  59 ++++--
+ frontends/rioterm/src/main.rs                 |  70 ++++++-
+ frontends/rioterm/src/panterm_control.rs      | 187 +++++++++++++++---
+ rio-window/src/application.rs                 |  12 +-
+ rio-window/src/event.rs                       |  14 +-
+ rio-window/src/event_loop.rs                  |   4 +-
+ .../src/platform_impl/macos/app_delegate.rs   |  95 +--------
+ rio-window/src/platform_impl/macos/menu.rs    |  41 +---
+ 8 files changed, 289 insertions(+), 193 deletions(-)
+
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index 716d77d..0bb25ec 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -2556,13 +2556,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+         tracing::debug!("PanTerm lock: refused open_config");
+     }
+ 
+-    fn hook_event(
++    fn menu_action(
+         &mut self,
+         _event_loop: &ActiveEventLoop,
+-        key: &rio_window::event::KeyEvent,
+-        modifiers: &rio_window::event::Modifiers,
++        action: rio_window::event::MenuAction,
+     ) {
+-        let window_id = match self.router.get_focused_route() {
++        use rio_window::event::MenuAction;
++
++        let window_id = match self.router.get_focused_route().or_else(|| {
++            (action == MenuAction::CreateTab)
++                .then(|| self.router.routes.keys().next().copied())
++                .flatten()
++        }) {
+             Some(window_id) => window_id,
+             None => return,
+         };
+@@ -2572,21 +2577,37 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+             None => return,
+         };
+ 
+-        // For menu-triggered events, we need to temporarily set the correct modifiers
+-        // since menu events don't trigger ModifiersChanged events.
+-        let original_modifiers = route.window.screen.modifiers;
+-
+-        // Use the modifiers passed from the menu action
+-        route.window.screen.set_modifiers(*modifiers);
+-
+-        // Process the key event
+-        route
+-            .window
+-            .screen
+-            .process_key_event(key, &mut self.router.clipboard);
+-
+-        // Restore the original modifiers
+-        route.window.screen.set_modifiers(original_modifiers);
++        match action {
++            MenuAction::Copy => {
++                route
++                    .window
++                    .screen
++                    .copy_selection(ClipboardType::Clipboard, &mut self.router.clipboard);
++            }
++            MenuAction::Paste => {
++                let content = self.router.clipboard.get(ClipboardType::Clipboard);
++                route.window.screen.paste(&content, true);
++            }
++            MenuAction::CreateTab => {
++                route
++                    .window
++                    .screen
++                    .create_tab(&mut self.router.clipboard);
++            }
++            MenuAction::CloseTab => {
++                route
++                    .window
++                    .screen
++                    .close_tab(&mut self.router.clipboard);
++            }
++            MenuAction::SplitRight => {
++                route.window.screen.split_right();
++            }
++            MenuAction::SplitDown => {
++                route.window.screen.split_down();
++            }
++        }
++        route.request_redraw();
+     }
+ 
+     // Emitted when the event loop is being shut down.
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index 21dad65..ee21fb1 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -128,6 +128,21 @@ fn setup_logs_by_filter_level(
+     Ok(())
+ }
+ 
++#[cfg(unix)]
++fn strip_config_dir_eq(arg: &std::ffi::OsStr) -> Option<PathBuf> {
++    use std::os::unix::ffi::OsStrExt;
++    arg.as_bytes()
++        .strip_prefix(b"--config-dir=")
++        .map(|bytes| PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
++}
++
++#[cfg(not(unix))]
++fn strip_config_dir_eq(arg: &std::ffi::OsStr) -> Option<PathBuf> {
++    arg.to_str()
++        .and_then(|s| s.strip_prefix("--config-dir="))
++        .map(PathBuf::from)
++}
++
+ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     #[cfg(windows)]
+     panic::attach_handler();
+@@ -140,15 +155,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     #[cfg(not(windows))]
+     let console_attached = false;
+ 
+-    let mut argv = std::env::args_os().skip(1);
+-    match argv.next() {
+-        Some(arg) if arg == "--control" => {
+-            let fields: Vec<String> =
+-                argv.map(|f| f.to_string_lossy().into_owned()).collect();
+-            std::process::exit(panterm_control::client(&fields));
++    let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
++    let (control_config_dir, rest) = match raw_args.as_slice() {
++        [flag, dir, rest @ ..] if flag == "--config-dir" => {
++            (Some(PathBuf::from(dir)), rest)
++        }
++        [flag, rest @ ..] if strip_config_dir_eq(flag).is_some() => {
++            (strip_config_dir_eq(flag), rest)
++        }
++        _ => (None, raw_args.as_slice()),
++    };
++    let resolve_control_dir = |cmd: &str| -> Option<PathBuf> {
++        control_config_dir
++            .as_ref()
++            .map(|dir| match std::path::absolute(dir) {
++                Ok(abs) => abs,
++                Err(err) => {
++                    eprintln!(
++                        "panterm {cmd}: --config-dir '{}' could not be resolved: {err}",
++                        dir.display()
++                    );
++                    std::process::exit(2);
++                }
++            })
++    };
++    match rest.split_first() {
++        Some((arg, tail)) if arg == "--control" => {
++            let dir = resolve_control_dir("--control");
++            let fields: Vec<String> = tail
++                .iter()
++                .map(|f| f.to_string_lossy().into_owned())
++                .collect();
++            std::process::exit(panterm_control::client(dir.as_deref(), &fields));
+         }
+-        Some(arg) if arg == "--control-relay" => {
+-            std::process::exit(panterm_control::relay());
++        Some((arg, [])) if arg == "--control-relay" => {
++            let dir = resolve_control_dir("--control-relay");
++            std::process::exit(panterm_control::relay(dir.as_deref()));
+         }
+         _ => {}
+     }
+@@ -162,6 +204,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             console_attached,
+         );
+     };
++    let config_dir = match std::path::absolute(&config_dir) {
++        Ok(dir) => dir,
++        Err(err) => {
++            panterm_policy::fatal_startup_error(
++                &format!(
++                    "--config-dir '{}' could not be resolved: {err}",
++                    config_dir.display()
++                ),
++                console_attached,
++            );
++        }
++    };
+     if !config_dir.is_dir() {
+         panterm_policy::fatal_startup_error(
+             &format!(
+diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
+index 15d0a2a..8d4a0b0 100644
+--- a/frontends/rioterm/src/panterm_control.rs
++++ b/frontends/rioterm/src/panterm_control.rs
+@@ -1,6 +1,8 @@
+ //! Local control channel: the PanTerm instance that owns `--config-dir` listens on
+-//! `<config-dir>/control.sock` (a 0600 unix socket) or `\\.\pipe\PanTerm.Control.<hash>` (a local
+-//! named pipe whose DACL grants only the current user), and drives its own tabs and panes. Each
++//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
++//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
++//! back to `<config-dir>/control.sock`) or `\\.\pipe\PanTerm.Control.<hash>` (a local named pipe
++//! whose DACL grants only the current user), and drives its own tabs and panes. Each
+ //! pane's child gets `PANTERM_TAB` (its tab id), `PANTERM_PANE` (its pane id) and, while this
+ //! instance owns the channel, `PANTERM_CONTROL` (the socket path or pipe name). Tab and pane ids
+ //! come from one counter, so an id names exactly one surface for the life of the process.
+@@ -51,6 +53,7 @@ use rio_backend::event::{EventListener, EventPayload, RioEvent, RioEventType, Wi
+ use rio_window::event_loop::EventLoopProxy;
+ use std::collections::BTreeMap;
+ use std::io::{self, Read, Write};
++use std::path::{Path, PathBuf};
+ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+ use std::time::Duration;
+@@ -69,7 +72,7 @@ const MAX_SUBSCRIBERS: usize = 32;
+ const SUBSCRIBER_QUEUE: usize = 256;
+ 
+ /// The socket path or pipe name this instance owns.
+-static CHANNEL: OnceLock<String> = OnceLock::new();
++static CHANNEL: OnceLock<PathBuf> = OnceLock::new();
+ 
+ /// What a surface's creator said about it: its tag, and the directory a pane opened in.
+ struct Meta {
+@@ -238,9 +241,11 @@ fn ask_event_loop(proxy: &EventLoopProxy<EventPayload>, request: Vec<String>) ->
+     let (reply, answer) = std::sync::mpsc::channel();
+     let event = RioEventType::Rio(RioEvent::PantermControl(request, reply));
+     if proxy.send_event(EventPayload::new(event, WindowId::from(0))).is_err() {
+-        return error("PanTerm is exiting");
++        return error("The PanCode window is exiting");
+     }
+-    answer.recv_timeout(TIMEOUT).unwrap_or_else(|_| error("PanTerm did not answer"))
++    answer
++        .recv_timeout(TIMEOUT)
++        .unwrap_or_else(|_| error("The PanCode window did not answer"))
+ }
+ 
+ /// Open the channel unless another live instance owns it. Runs before any tab spawns, so every
+@@ -290,15 +295,22 @@ pub fn launch_env() -> Vec<(String, String)> {
+     env
+ }
+ 
++fn resolve_channel(config_dir: Option<&Path>) -> io::Result<PathBuf> {
++    match config_dir {
++        Some(dir) => imp::channel_path(dir, false),
++        None => std::env::var_os(CONTROL_ENV)
++            .map(PathBuf::from)
++            .ok_or_else(|| io::Error::other(format!("{CONTROL_ENV} is not set"))),
++    }
++}
++
+ /// Run `panterm --control <field>...` and return the exit code.
+-pub fn client(fields: &[String]) -> i32 {
+-    let reply = std::env::var(CONTROL_ENV)
+-        .map_err(|_| io::Error::other(format!("{CONTROL_ENV} is not set")))
+-        .and_then(|channel| {
+-            let mut conn = imp::connect(&channel)?;
+-            write_frame(&mut conn, &encode(fields))?;
+-            read_frame(&mut conn)
+-        });
++pub fn client(config_dir: Option<&Path>, fields: &[String]) -> i32 {
++    let reply = resolve_channel(config_dir).and_then(|channel| {
++        let mut conn = imp::connect(&channel)?;
++        write_frame(&mut conn, &encode(fields))?;
++        read_frame(&mut conn)
++    });
+     match reply {
+         Ok(reply) => {
+             let _ = io::stdout().write_all(&reply);
+@@ -313,10 +325,13 @@ pub fn client(fields: &[String]) -> i32 {
+ 
+ /// Run `panterm --control-relay` until stdin closes: each request gets its own connection and
+ /// thread, so a long `events` stream never holds up the next request.
+-pub fn relay() -> i32 {
+-    let Ok(channel) = std::env::var(CONTROL_ENV) else {
+-        eprintln!("panterm --control-relay: {CONTROL_ENV} is not set");
+-        return 2;
++pub fn relay(config_dir: Option<&Path>) -> i32 {
++    let channel = match resolve_channel(config_dir) {
++        Ok(channel) => channel,
++        Err(err) => {
++            eprintln!("panterm --control-relay: {err}");
++            return 2;
++        }
+     };
+     let mut input = io::stdin().lock();
+     while let Ok(frame) = read_frame_bounded(&mut input, MAX_RELAY_FRAME) {
+@@ -367,10 +382,15 @@ pub fn remove() {
+ #[cfg(unix)]
+ mod imp {
+     use super::{serve, ControlConn, TIMEOUT};
++    use std::ffi::OsStr;
++    use std::fs::{DirBuilder, canonicalize, symlink_metadata};
++    use std::hash::{DefaultHasher, Hash, Hasher};
+     use std::io::ErrorKind;
+     use std::os::fd::AsRawFd;
++    use std::os::unix::ffi::OsStrExt;
++    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+     use std::os::unix::net::{UnixListener, UnixStream};
+-    use std::path::Path;
++    use std::path::{Path, PathBuf};
+ 
+     impl ControlConn for UnixStream {
+         fn is_closed(&self) -> bool {
+@@ -394,15 +414,113 @@ mod imp {
+         }
+     }
+ 
+-    pub fn connect(channel: &str) -> std::io::Result<UnixStream> {
++    fn trim_trailing_slashes(path: &Path) -> &Path {
++        let mut bytes = path.as_os_str().as_bytes();
++        while bytes.len() > 1 && bytes.ends_with(b"/") {
++            bytes = &bytes[..bytes.len() - 1];
++        }
++        Path::new(OsStr::from_bytes(bytes))
++    }
++
++    fn is_private_user_dir(path: &Path) -> bool {
++        if !path.is_absolute() {
++            return false;
++        }
++        let Ok(meta) = symlink_metadata(trim_trailing_slashes(path)) else {
++            return false;
++        };
++        let uid = unsafe { libc::geteuid() } as u32;
++        meta.file_type().is_dir() && meta.uid() == uid && (meta.mode() & 0o077) == 0
++    }
++
++    fn runtime_base_dir() -> Option<PathBuf> {
++        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
++            let path = PathBuf::from(dir);
++            if is_private_user_dir(&path) {
++                return Some(trim_trailing_slashes(&path).to_path_buf());
++            }
++        }
++        #[cfg(target_os = "macos")]
++        {
++            let tmp = std::env::temp_dir();
++            if is_private_user_dir(&tmp) {
++                return Some(trim_trailing_slashes(&tmp).to_path_buf());
++            }
++        }
++        None
++    }
++
++    fn config_hash(config_dir: &Path) -> u64 {
++        let dir = canonicalize(config_dir)
++            .unwrap_or_else(|_| trim_trailing_slashes(config_dir).to_path_buf());
++        let mut hasher = DefaultHasher::new();
++        dir.hash(&mut hasher);
++        hasher.finish()
++    }
++
++    fn max_sun_path_len() -> usize {
++        let addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
++        addr.sun_path.len() - 1
++    }
++
++    fn fits_sun_path(path: &Path) -> bool {
++        let bytes = path.as_os_str().as_bytes();
++        !bytes.is_empty() && bytes.len() <= max_sun_path_len() && !bytes.contains(&0)
++    }
++
++    pub fn channel_path(config_dir: &Path, create: bool) -> std::io::Result<PathBuf> {
++        if let Some(base) = runtime_base_dir() {
++            let dir = base.join("pancode");
++            let candidate = dir.join(format!("control-{:016x}.sock", config_hash(config_dir)));
++            if fits_sun_path(&candidate) {
++                if create {
++                    match DirBuilder::new().mode(0o700).create(&dir) {
++                        Ok(()) => {}
++                        Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
++                        Err(err) => return Err(err),
++                    }
++                }
++                if (create || symlink_metadata(&dir).is_ok()) && !is_private_user_dir(&dir) {
++                    return Err(std::io::Error::new(
++                        ErrorKind::PermissionDenied,
++                        format!(
++                            "{} must be a private directory (no group or other access) owned by the current user",
++                            dir.display()
++                        ),
++                    ));
++                }
++                return Ok(candidate);
++            }
++        }
++        let fallback = trim_trailing_slashes(config_dir).join("control.sock");
++        if fits_sun_path(&fallback) {
++            return Ok(fallback);
++        }
++        if let Ok(canon) = canonicalize(config_dir) {
++            let canon_fallback = canon.join("control.sock");
++            if fits_sun_path(&canon_fallback) {
++                return Ok(canon_fallback);
++            }
++        }
++        Err(std::io::Error::new(
++            ErrorKind::InvalidInput,
++            format!(
++                "control socket path exceeds the {}-byte Unix socket limit: {}",
++                max_sun_path_len(),
++                fallback.display()
++            ),
++        ))
++    }
++
++    pub fn connect(channel: &Path) -> std::io::Result<UnixStream> {
+         UnixStream::connect(channel)
+     }
+ 
+     pub fn listen(
+         config_dir: &Path,
+         dispatch: impl Fn(Vec<String>) -> Vec<String> + Clone + Send + 'static,
+-    ) -> std::io::Result<String> {
+-        let path = config_dir.join("control.sock");
++    ) -> std::io::Result<PathBuf> {
++        let path = channel_path(config_dir, true)?;
+         if UnixStream::connect(&path).is_ok() {
+             return Err(std::io::Error::new(
+                 std::io::ErrorKind::AddrInUse,
+@@ -427,7 +545,7 @@ mod imp {
+                     });
+                 }
+             })?;
+-        Ok(path.to_string_lossy().into_owned())
++        Ok(path)
+     }
+ }
+ 
+@@ -437,7 +555,7 @@ mod imp {
+     use crate::panic::win32_string;
+     use std::fs::File;
+     use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
+-    use std::path::Path;
++    use std::path::{Path, PathBuf};
+     use windows_sys::Win32::Foundation::{
+         CloseHandle, GetLastError, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_ALL, HANDLE,
+         INVALID_HANDLE_VALUE,
+@@ -547,7 +665,14 @@ mod imp {
+         }
+     }
+ 
+-    pub fn connect(channel: &str) -> std::io::Result<File> {
++    fn pipe_name(config_dir: &Path) -> String {
++        format!(
++            r"\\.\pipe\PanTerm.Control.{:016x}",
++            crate::panterm_tray::config_hash(config_dir)
++        )
++    }
++
++    pub fn connect(channel: &Path) -> std::io::Result<File> {
+         // Every instance can be busy for the moment between a connect and the next instance.
+         for _ in 0..50 {
+             match File::options().read(true).write(true).open(channel) {
+@@ -560,14 +685,15 @@ mod imp {
+         File::options().read(true).write(true).open(channel)
+     }
+ 
++    pub fn channel_path(config_dir: &Path, _create: bool) -> std::io::Result<PathBuf> {
++        Ok(PathBuf::from(pipe_name(config_dir)))
++    }
++
+     pub fn listen(
+         config_dir: &Path,
+         dispatch: impl Fn(Vec<String>) -> Vec<String> + Clone + Send + 'static,
+-    ) -> std::io::Result<String> {
+-        let channel = format!(
+-            r"\\.\pipe\PanTerm.Control.{:016x}",
+-            crate::panterm_tray::config_hash(config_dir)
+-        );
++    ) -> std::io::Result<PathBuf> {
++        let channel = pipe_name(config_dir);
+         let name = win32_string(&channel);
+         let mut security = UserOnly::new().ok_or_else(std::io::Error::last_os_error)?;
+         // The first instance fails while another process owns the name.
+@@ -596,7 +722,7 @@ mod imp {
+                     None => break,
+                 }
+             })?;
+-        Ok(channel)
++        Ok(PathBuf::from(channel))
+     }
+ }
+ 
+@@ -1243,6 +1369,7 @@ mod tests {
+         conn.write_all(&u32::MAX.to_le_bytes()).unwrap();
+         let reply = decode(&read_frame(&mut conn).unwrap()).unwrap();
+         assert_eq!(reply, ["error", "frame too large"]);
++        let _ = std::fs::remove_file(&path);
+         std::fs::remove_dir_all(&dir).unwrap();
+     }
+ 
+diff --git a/rio-window/src/application.rs b/rio-window/src/application.rs
+index da7fe8e..da095b4 100644
+--- a/rio-window/src/application.rs
++++ b/rio-window/src/application.rs
+@@ -1,7 +1,6 @@
+ //! End user application handling.
+ 
+-use crate::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
+-use crate::event::{KeyEvent, Modifiers};
++use crate::event::{DeviceEvent, DeviceId, MenuAction, StartCause, WindowEvent};
+ use crate::event_loop::ActiveEventLoop;
+ use crate::window::WindowId;
+ 
+@@ -232,12 +231,7 @@ pub trait ApplicationHandler<T: 'static = ()> {
+         let _ = event_loop;
+     }
+ 
+-    fn hook_event(
+-        &mut self,
+-        event_loop: &ActiveEventLoop,
+-        hook: &KeyEvent,
+-        modifiers: &Modifiers,
+-    ) {
+-        let _ = (event_loop, hook, modifiers);
++    fn menu_action(&mut self, event_loop: &ActiveEventLoop, action: MenuAction) {
++        let _ = (event_loop, action);
+     }
+ }
+diff --git a/rio-window/src/event.rs b/rio-window/src/event.rs
+index 288b0c3..6253ae6 100644
+--- a/rio-window/src/event.rs
++++ b/rio-window/src/event.rs
+@@ -113,7 +113,17 @@ pub enum Event<T: 'static> {
+     },
+ 
+     OpenConfig,
+-    HookEvent(KeyEvent, Modifiers),
++    MenuAction(MenuAction),
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum MenuAction {
++    Copy,
++    Paste,
++    CreateTab,
++    CloseTab,
++    SplitRight,
++    SplitDown,
+ }
+ 
+ impl<T> Event<T> {
+@@ -132,7 +142,7 @@ impl<T> Event<T> {
+             MemoryWarning => Ok(MemoryWarning),
+             Opened { urls } => Ok(Opened { urls }),
+             OpenConfig => Ok(OpenConfig),
+-            HookEvent(hook, modifiers) => Ok(HookEvent(hook, modifiers)),
++            MenuAction(action) => Ok(MenuAction(action)),
+         }
+     }
+ }
+diff --git a/rio-window/src/event_loop.rs b/rio-window/src/event_loop.rs
+index d45de4e..3a30940 100644
+--- a/rio-window/src/event_loop.rs
++++ b/rio-window/src/event_loop.rs
+@@ -703,9 +703,7 @@ pub(crate) fn dispatch_event_for_app<T: 'static, A: ApplicationHandler<T>>(
+         Event::LoopExiting => app.exiting(event_loop),
+         Event::MemoryWarning => app.memory_warning(event_loop),
+         Event::Opened { urls } => app.open_urls(event_loop, urls),
+-        Event::HookEvent(hook, modifiers) => {
+-            app.hook_event(event_loop, &hook, &modifiers)
+-        }
++        Event::MenuAction(action) => app.menu_action(event_loop, action),
+         Event::OpenConfig => app.open_config(event_loop),
+     }
+ }
+diff --git a/rio-window/src/platform_impl/macos/app_delegate.rs b/rio-window/src/platform_impl/macos/app_delegate.rs
+index a4a08bb..31e2965 100644
+--- a/rio-window/src/platform_impl/macos/app_delegate.rs
++++ b/rio-window/src/platform_impl/macos/app_delegate.rs
+@@ -1,5 +1,3 @@
+-use crate::event::KeyEvent;
+-use crate::keyboard::{KeyCode, ModifiersState};
+ use crate::platform_impl::platform::menu::menu_item;
+ use objc2::sel;
+ use objc2_app_kit::NSMenu;
+@@ -29,7 +27,7 @@ use super::window_delegate::WindowDelegate;
+ use super::{menu, WindowId, DEVICE_ID};
+ use crate::dpi::PhysicalSize;
+ use crate::event::{
+-    DeviceEvent, Event, InnerSizeWriter, Modifiers, StartCause, WindowEvent,
++    DeviceEvent, Event, InnerSizeWriter, MenuAction, StartCause, WindowEvent,
+ };
+ use crate::event_loop::{ActiveEventLoop as RootActiveEventLoop, ControlFlow};
+ use crate::window::WindowId as RootWindowId;
+@@ -309,84 +307,42 @@ declare_class!(
+         #[method(copy:)]
+         fn copy(&self, _sender: Option<&AnyObject>) {
+             if self.is_launched() {
+-                let modifiers_state = ModifiersState::SUPER;
+-                let modifiers: Modifiers = modifiers_state.into();
+-                let key_event = Self::create_key_event(
+-                    KeyCode::KeyC,
+-                    modifiers_state,
+-                    Some("c")
+-                );
+-                self.dispatch_hook(key_event, modifiers);
++                self.dispatch_menu_action(MenuAction::Copy);
+             }
+         }
+ 
+         #[method(paste:)]
+         fn paste(&self, _sender: Option<&AnyObject>) {
+             if self.is_launched() {
+-                let modifiers_state = ModifiersState::SUPER;
+-                let modifiers: Modifiers = modifiers_state.into();
+-                let key_event = Self::create_key_event(
+-                    KeyCode::KeyV,
+-                    modifiers_state,
+-                    Some("v")
+-                );
+-                self.dispatch_hook(key_event, modifiers);
++                self.dispatch_menu_action(MenuAction::Paste);
+             }
+         }
+ 
+         #[method(rioCreateTab:)]
+         fn create_tab(&self, _sender: Option<&AnyObject>) {
+             if self.is_launched() {
+-                let modifiers_state = ModifiersState::SUPER;
+-                let modifiers: Modifiers = modifiers_state.into();
+-                let key_event = Self::create_key_event(
+-                    KeyCode::KeyT,
+-                    modifiers_state,
+-                    Some("t")
+-                );
+-                self.dispatch_hook(key_event, modifiers);
++                self.dispatch_menu_action(MenuAction::CreateTab);
+             }
+         }
+ 
+         #[method(rioClose:)]
+         fn close_tab(&self, _sender: Option<&AnyObject>) {
+             if self.is_launched() {
+-                let modifiers_state = ModifiersState::SUPER;
+-                let modifiers: Modifiers = modifiers_state.into();
+-                let key_event = Self::create_key_event(
+-                    KeyCode::KeyW,
+-                    modifiers_state,
+-                    Some("w")
+-                );
+-                self.dispatch_hook(key_event, modifiers);
++                self.dispatch_menu_action(MenuAction::CloseTab);
+             }
+         }
+ 
+         #[method(rioSplitRight:)]
+         fn split_right(&self, _sender: Option<&AnyObject>) {
+             if self.is_launched() {
+-                let modifiers_state = ModifiersState::SUPER;
+-                let modifiers: Modifiers = modifiers_state.into();
+-                let key_event = Self::create_key_event(
+-                    KeyCode::KeyD,
+-                    modifiers_state,
+-                    Some("d")
+-                );
+-                self.dispatch_hook(key_event, modifiers);
++                self.dispatch_menu_action(MenuAction::SplitRight);
+             }
+         }
+ 
+         #[method(rioSplitDown:)]
+         fn split_down(&self, _sender: Option<&AnyObject>) {
+             if self.is_launched() {
+-                let modifiers_state = ModifiersState::SUPER | ModifiersState::SHIFT;
+-                let modifiers: Modifiers = modifiers_state.into();
+-                let key_event = Self::create_key_event(
+-                    KeyCode::KeyD,
+-                    modifiers_state,
+-                    Some("d")
+-                );
+-                self.dispatch_hook(key_event, modifiers);
++                self.dispatch_menu_action(MenuAction::SplitDown);
+             }
+         }
+ 
+@@ -605,41 +561,8 @@ impl ApplicationDelegate {
+         self.handle_event(Event::NewEvents(StartCause::CreateWindow));
+     }
+ 
+-    pub fn dispatch_hook(&self, key: KeyEvent, modifiers: Modifiers) {
+-        self.handle_event(Event::HookEvent(key, modifiers));
+-    }
+-
+-    /// Create a KeyEvent for common shortcuts
+-    fn create_key_event(
+-        key_code: KeyCode,
+-        _modifiers: ModifiersState,
+-        character: Option<&str>,
+-    ) -> crate::event::KeyEvent {
+-        use crate::event::ElementState;
+-        use crate::keyboard::{Key, KeyLocation, NativeKey, PhysicalKey};
+-        use crate::platform_impl::KeyEventExtra;
+-        use smol_str::SmolStr;
+-
+-        let logical_key = if let Some(ch) = character {
+-            Key::Character(SmolStr::new(ch))
+-        } else {
+-            // For keys without character representation, use Unidentified
+-            Key::Unidentified(NativeKey::MacOS(0))
+-        };
+-
+-        crate::event::KeyEvent {
+-            physical_key: PhysicalKey::Code(key_code),
+-            logical_key: logical_key.clone(),
+-            text: character.map(SmolStr::new),
+-            location: KeyLocation::Standard,
+-            state: ElementState::Pressed,
+-            repeat: false,
+-            platform_specific: KeyEventExtra {
+-                text_with_all_modifiers: character.map(SmolStr::new),
+-                key_without_modifiers: logical_key,
+-                option_as_alt: Default::default(),
+-            },
+-        }
++    pub fn dispatch_menu_action(&self, action: MenuAction) {
++        self.handle_event(Event::MenuAction(action));
+     }
+ 
+     pub fn dispatch_open_configuration(&self) {
+diff --git a/rio-window/src/platform_impl/macos/menu.rs b/rio-window/src/platform_impl/macos/menu.rs
+index 04436de..7ffe3de 100644
+--- a/rio-window/src/platform_impl/macos/menu.rs
++++ b/rio-window/src/platform_impl/macos/menu.rs
+@@ -49,15 +49,7 @@ pub fn initialize(app: &NSApplication) {
+ 
+     // Hide application menu item
+     let hide_item_title = ns_string!("Hide ").stringByAppendingString(&process_name);
+-    let hide_item = menu_item(
+-        mtm,
+-        &hide_item_title,
+-        Some(sel!(hide:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!("h"),
+-            masks: None,
+-        }),
+-    );
++    let hide_item = menu_item(mtm, &hide_item_title, Some(sel!(hide:)), None);
+ 
+     // Hide other applications menu item
+     let hide_others_item_title = ns_string!("Hide Others");
+@@ -65,13 +57,7 @@ pub fn initialize(app: &NSApplication) {
+         mtm,
+         hide_others_item_title,
+         Some(sel!(hideOtherApplications:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!("h"),
+-            masks: Some(
+-                NSEventModifierFlags::NSEventModifierFlagOption
+-                    | NSEventModifierFlags::NSEventModifierFlagCommand,
+-            ),
+-        }),
++        None,
+     );
+ 
+     // Show applications menu item
+@@ -88,15 +74,7 @@ pub fn initialize(app: &NSApplication) {
+ 
+     // Quit application menu item
+     let quit_item_title = ns_string!("Quit ").stringByAppendingString(&process_name);
+-    let quit_item = menu_item(
+-        mtm,
+-        &quit_item_title,
+-        Some(sel!(terminate:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!("q"),
+-            masks: Some(NSEventModifierFlags::NSEventModifierFlagCommand),
+-        }),
+-    );
++    let quit_item = menu_item(mtm, &quit_item_title, Some(sel!(terminate:)), None);
+ 
+     let create_tab_item_title = ns_string!("New Tab");
+     let create_tab_item = menu_item(
+@@ -125,10 +103,7 @@ pub fn initialize(app: &NSApplication) {
+         mtm,
+         create_split_horizontally_item_title,
+         Some(sel!(rioSplitRight:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!("d"),
+-            masks: Some(NSEventModifierFlags::NSEventModifierFlagCommand),
+-        }),
++        None,
+     );
+ 
+     let create_split_vertical_item_title = ns_string!("Split Down");
+@@ -136,13 +111,7 @@ pub fn initialize(app: &NSApplication) {
+         mtm,
+         create_split_vertical_item_title,
+         Some(sel!(rioSplitDown:)),
+-        Some(KeyEquivalent {
+-            key: ns_string!("d"),
+-            masks: Some(
+-                NSEventModifierFlags::NSEventModifierFlagCommand
+-                    | NSEventModifierFlags::NSEventModifierFlagShift,
+-            ),
+-        }),
++        None,
+     );
+ 
+     let copy_title = ns_string!("Copy");
+-- 
+2.43.0
+
