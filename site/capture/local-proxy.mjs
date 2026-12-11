@@ -197,10 +197,25 @@ export async function startLocalAiProxy({
 		});
 	});
 
-	await new Promise((resolveListen, rejectListen) => {
-		server.once("error", rejectListen);
-		server.listen(0, "127.0.0.1", resolveListen);
-	});
+	const listenOn = (port) =>
+		new Promise((resolveListen, rejectListen) => {
+			const onError = (err) => {
+				server.off("listening", onListening);
+				rejectListen(err);
+			};
+			const onListening = () => {
+				server.off("error", onError);
+				resolveListen();
+			};
+			server.once("error", onError);
+			server.once("listening", onListening);
+			server.listen(port, "127.0.0.1");
+		});
+	try {
+		await listenOn(4000);
+	} catch {
+		await listenOn(0);
+	}
 	const address = server.address();
 	const port = typeof address === "object" && address ? address.port : 0;
 	const url = `http://127.0.0.1:${port}`;

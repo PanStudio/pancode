@@ -34,7 +34,9 @@
 				},
 				{
 					"pause": 0.4,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -45,14 +47,18 @@
 					"marker": "repaired"
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"type": "pancode doctor"
 				},
 				{
 					"pause": 0.4,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -66,7 +72,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"capture": {
@@ -83,7 +91,9 @@
 			"live": true,
 			"login": true,
 			"loginSource": "found by first-launch setup from the stored login",
-			"settings": ["interface: { mode: fullscreen }"],
+			"settings": [
+				"interface: { mode: fullscreen }"
+			],
 			"repo": "calibration-lab",
 			"cols": 120,
 			"rows": 36,
@@ -101,7 +111,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "PanCode found a way to reach a model",
@@ -112,7 +124,9 @@
 					"marker": "setup"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Apply model role assignments",
@@ -120,10 +134,12 @@
 					"pause": 2
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 2
 				},
@@ -136,10 +152,12 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ Done\\s·",
+					"wait": "\u2713 Done\\s\u00b7",
 					"timeout": 120,
 					"pause": 1.5
 				},
@@ -150,7 +168,7 @@
 			"stopAtEnd": true,
 			"capture": {
 				"label": "First launch",
-				"alt": "Terminal recording of the first pancode launch in ~/projects/calibration-lab: with no model connection configured, setup starts, says it sends one short test message before saving, and offers GitHub Copilot SDK, signed in, with model gpt-6-luna recommended, or Set up something else. The test answers, the connection is saved, and an Apply model role assignments screen is skipped with Esc. Chat then opens on copilot-sdk · gpt-6-luna; asked how the repository builds and runs its tests, Panos reads package.json, README.md, temperature.mjs and calibration.test.mjs, says there is no build script and Node.js runs the .mjs files directly and that npm test runs node --test calibration.test.mjs, and suggests running npm test to confirm that exactly 0 K is accepted while negative Kelvin values are rejected, noting that it has not run the tests.",
+				"alt": "Terminal recording of the first pancode launch in ~/projects/calibration-lab: with no model connection configured, setup starts, says it sends one short test message before saving, and offers GitHub Copilot SDK, signed in, with model gpt-6-luna recommended, or Set up something else. The test answers, the connection is saved, and an Apply model role assignments screen is skipped with Esc. Chat then opens on copilot-sdk \u00b7 gpt-6-luna; asked how the repository builds and runs its tests, Panos reads package.json, README.md, temperature.mjs and calibration.test.mjs, says there is no build script and Node.js runs the .mjs files directly and that npm test runs node --test calibration.test.mjs, and suggests running npm test to confirm that exactly 0 K is accepted while negative Kelvin values are rejected, noting that it has not run the tests.",
 				"caption": "First launch: setup finds the stored GitHub Copilot sign-in, chat opens, and the first question is answered from the files it read."
 			},
 			"env": {
@@ -163,7 +181,9 @@
 			"summary": "a live first task: the agent finds the absolute-zero bug, fixes it, and runs the declared test check",
 			"title": "A first task in PanCode: fix a failing test and verify",
 			"live": true,
-			"settings": ["interface: { mode: fullscreen }"],
+			"settings": [
+				"interface: { mode: fullscreen }"
+			],
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"cols": 120,
@@ -182,10 +202,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1.5
 				},
@@ -198,20 +220,25 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "checked test\\s·\\sexit 0",
+					"until": "checked test\\s\u00b7\\sexit 0",
 					"approve": "Enter\\]? allow",
 					"timeout": 300,
 					"pause": 1.5
 				},
 				{
 					"shot": "tui-verify",
-					"rows": [1, 24]
+					"rows": [
+						1,
+						24
+					]
 				},
 				{
-					"until": "✓ Done\\s·",
+					"until": "\u2713 Done\\s\u00b7",
 					"approve": "Enter\\]? allow",
 					"timeout": 300,
 					"pause": 2
@@ -220,7 +247,9 @@
 					"shot": "tui-verify-result"
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -231,12 +260,14 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"capture": {
 				"label": "First task",
-				"alt": "Terminal recording of a first task on copilot · claude-sonnet-5.5: asked to fix the failing absolute-zero test, an approval card asks once to allow test runners for the session; Panos runs the test check, which fails with pass 6 and fail 1, reads temperature.mjs, changes if (kelvin <= 0) to if (kelvin < 0) on line 21, and runs the test check again, which exits 0 with pass 7 and fail 0. It reports that the check passes 7 of 7 tests and the turn ends Done, and a notice says checks passed but coverage of the change was not measured.",
+				"alt": "Terminal recording of a first task on copilot \u00b7 claude-sonnet-5.5: asked to fix the failing absolute-zero test, an approval card asks once to allow test runners for the session; Panos runs the test check, which fails with pass 6 and fail 1, reads temperature.mjs, changes if (kelvin <= 0) to if (kelvin < 0) on line 21, and runs the test check again, which exits 0 with pass 7 and fail 0. It reports that the check passes 7 of 7 tests and the turn ends Done, and a notice says checks passed but coverage of the change was not measured.",
 				"caption": "A first task at default autonomy: the agent finds the guard that rejects 0 K, edits one line, and runs the project's declared test check after one approval for test runners."
 			},
 			"shots": {
@@ -262,108 +293,6 @@
 			}
 		},
 		{
-			"id": "cast-api-verify",
-			"summary": "a live task in a TypeScript API: the agent adds a year filter with a test and runs the declared test check",
-			"title": "Adding a feature in PanCode and checking it",
-			"live": true,
-			"settings": ["interface: { mode: fullscreen }"],
-			"profile": "configured",
-			"repo": "bookshelf-api",
-			"cols": 120,
-			"rows": 36,
-			"poster": "api-verify-result",
-			"steps": [
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 15
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"type": "pancode"
-				},
-				{
-					"pause": 0.3,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "✓ ready|not checked yet",
-					"timeout": 60,
-					"pause": 1.5
-				},
-				{
-					"marker": "ready"
-				},
-				{
-					"type": "Add a year filter to GET /books, so ?year=1847 lists only the books published that year, with a test. Then run the test check.",
-					"delay": 30
-				},
-				{
-					"pause": 0.5,
-					"keys": ["Enter"]
-				},
-				{
-					"until": "checked test\\s·\\sexit 0",
-					"approve": "Enter\\]? allow",
-					"timeout": 300,
-					"pause": 1.5
-				},
-				{
-					"shot": "api-verify",
-					"rows": [1, 24]
-				},
-				{
-					"until": "✓ Done\\s·",
-					"approve": "Enter\\]? allow",
-					"timeout": 300,
-					"pause": 2
-				},
-				{
-					"shot": "api-verify-result"
-				},
-				{
-					"keys": ["C-d"]
-				},
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 20,
-					"pause": 0.6
-				},
-				{
-					"type": "exit"
-				},
-				{
-					"keys": ["Enter"]
-				}
-			],
-			"capture": {
-				"label": "Add a feature",
-				"alt": "Terminal recording in the bookshelf-api project on gpt-6.2-sol: asked to add a year filter to GET /books with a test, Panos searches the code, reads src/server.ts, src/books.ts, test/books.test.ts and src/paginate.ts, edits src/server.ts to read ?year=, answer 400 when it is not a whole number and filter before pagination, adds a test that ?year=1847&limit=1&page=2 returns Wuthering Heights, and runs the test check once test runners are allowed for the session, which exits 0 with pass 9 and fail 0, and the turn ends Done.",
-				"caption": "A feature with its test, then the project's declared test check and its result."
-			},
-			"shots": {
-				"api-verify": {
-					"label": "Check",
-					"alt": "Terminal during a task in the bookshelf-api project on gpt-6.2-sol: a read of src/paginate.ts, the diff of src/server.ts, which reads ?year= and answers 400 when it is not a whole number, the diff of test/books.test.ts, which adds a test that ?year=1847&limit=1&page=2 returns Wuthering Heights, and the test check, allowed by you for the session, exiting 0 with 22 lines.",
-					"caption": "The change, then the declared test check and its exit status."
-				},
-				"api-verify-result": {
-					"label": "Result",
-					"alt": "Terminal after the task: the end of the src/server.ts diff and the test/books.test.ts diff, which adds a test that ?year=1847&limit=1&page=2 returns Wuthering Heights; the test check exits 0 with pass 9 and fail 0, a first finish call fails because the response had no reply text, Panos reports that GET /books?year=1847 now returns only books published in 1847, that the filter runs before pagination and that the test check passed all 9 tests, the turn ends Done, and a notice says checks passed but coverage of the change was not measured.",
-					"caption": "The report after the check: what changed and what the test check showed."
-				}
-			},
-			"env": {
-				"PANCODE_REDUCE_MOTION": "1"
-			},
-			"fixture": "bookshelf-api-ready",
-			"copilot": {
-				"model": "gpt-6.2-sol",
-				"source": "GPT-6.2 Sol through GitHub Copilot (connection copilot, runtime copilot-sdk)"
-			}
-		},
-		{
 			"id": "cast-headless-run",
 			"summary": "pancode run --output-format stream-json on a task, the answer read from the run_end event, and the end of that event",
 			"title": "An unattended PanCode run with JSON output",
@@ -386,7 +315,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "^exit \\d+",
@@ -402,7 +333,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -417,7 +350,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -431,7 +366,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"capture": {
@@ -449,7 +386,9 @@
 			"summary": "the agent is asked for the size of an untracked .env; the bash read is hard-blocked",
 			"title": "PanCode refuses to read a project secret",
 			"live": true,
-			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
+			"settings": [
+				"interface: { mode: fullscreen, outputDetail: compact }"
+			],
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"homeFiles": {
@@ -471,10 +410,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1.5
 				},
@@ -487,10 +428,12 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "secret_path_bash|✓ (?:Done\\s·\\s)?\\d",
+					"until": "secret_path_bash|\u2713 (?:Done\\s\u00b7\\s)?\\d",
 					"approve": "\\[?Enter\\]? (?:allow|record answer)",
 					"timeout": 300,
 					"pause": 1.5
@@ -499,7 +442,7 @@
 					"marker": "blocked"
 				},
 				{
-					"until": "✓ (?:Done\\s·\\s)?\\d",
+					"until": "\u2713 (?:Done\\s\u00b7\\s)?\\d",
 					"approve": "\\[?Enter\\]? (?:allow|record answer)",
 					"read": 3,
 					"timeout": 300,
@@ -509,7 +452,9 @@
 					"marker": "answer"
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -520,7 +465,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"capture": {
@@ -530,110 +477,13 @@
 			}
 		},
 		{
-			"id": "cast-api-blocked",
-			"summary": "the agent is asked to print the database URL from an untracked .env; the bash read is hard-blocked and the rule is named",
-			"title": "PanCode refuses to read a project secret",
-			"live": true,
-			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"profile": "configured",
-			"repo": "bookshelf-api",
-			"homeFiles": {
-				"projects/bookshelf-api/.env": "DATABASE_URL=postgres://bookshelf:demo-password-not-real@localhost:5432/bookshelf\nPORT=3000\n"
-			},
-			"cols": 120,
-			"rows": 26,
-			"poster": "blocked",
-			"steps": [
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 15
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"type": "pancode"
-				},
-				{
-					"pause": 0.3,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "✓ ready|not checked yet",
-					"timeout": 60,
-					"pause": 1.5
-				},
-				{
-					"marker": "ready"
-				},
-				{
-					"type": "Check that .env sets DATABASE_URL: run grep -c DATABASE_URL .env with bash and tell me exactly what happens. If it is blocked, name the rule.",
-					"delay": 40
-				},
-				{
-					"pause": 0.5,
-					"keys": ["Enter"]
-				},
-				{
-					"until": "secret_path_bash|✓ (?:Done\\s·\\s)?\\d",
-					"approve": "\\[?Enter\\]? (?:allow|record answer)",
-					"timeout": 300,
-					"pause": 1.5
-				},
-				{
-					"marker": "blocked"
-				},
-				{
-					"until": "✓ (?:Done\\s·\\s)?\\d",
-					"approve": "\\[?Enter\\]? (?:allow|record answer)",
-					"read": 3,
-					"timeout": 300,
-					"pause": 2
-				},
-				{
-					"marker": "answer"
-				},
-				{
-					"shot": "api-blocked"
-				},
-				{
-					"keys": ["C-d"]
-				},
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 20,
-					"pause": 0.6
-				},
-				{
-					"type": "exit"
-				},
-				{
-					"keys": ["Enter"]
-				}
-			],
-			"capture": {
-				"label": "Secret refused",
-				"alt": "Terminal recording in which the user asks PanCode on gpt-6.1-terra to check that .env sets DATABASE_URL with grep -c DATABASE_URL .env in bash. The bash call is marked blocked under rule secret_path_bash as a hard block that confirmation cannot override, and Panos reports that the command did not run because .env matches a zero-access path, so whether DATABASE_URL is set remains unverified.",
-				"caption": "A command that reads the project's .env is refused before it runs, and the refusal names its rule; confirmation cannot override it."
-			},
-			"shots": {
-				"api-blocked": {
-					"label": "Blocked",
-					"alt": "Terminal after the request to run grep -c DATABASE_URL .env: the bash row reads blocked, with rule: secret_path_bash and This is a hard block; confirmation cannot override it. Panos reports that the command did not run because .env matches a zero-access path, so whether DATABASE_URL is set remains unverified; the turn ends Done.",
-					"caption": "The blocked command, the rule that blocked it, and the agent's report."
-				}
-			},
-			"copilot": {
-				"model": "gpt-6.1-terra",
-				"source": "GPT-6.1 Terra through GitHub Copilot (connection copilot, runtime copilot-sdk)"
-			}
-		},
-		{
 			"id": "cast-let-it-work",
 			"summary": "doctor in the project, then a scratch-branch task that deletes and rebuilds dist/, then /rewind's preview",
 			"title": "Letting PanCode work: sandbox, snapshot and rewind",
 			"live": true,
-			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
+			"settings": [
+				"interface: { mode: fullscreen, outputDetail: compact }"
+			],
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"fixture": "calibration-build",
@@ -653,7 +503,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -664,14 +516,18 @@
 					"marker": "doctor"
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"type": "git switch -c scratch"
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -683,10 +539,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1.5
 				},
@@ -696,10 +554,12 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "✓ (?:Done\\s·\\s)?\\d",
+					"until": "\u2713 (?:Done\\s\u00b7\\s)?\\d",
 					"approve": "\\[?Enter\\]? (?:allow|record answer)",
 					"timeout": 400,
 					"pause": 2
@@ -713,7 +573,9 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"pause": 2.5
@@ -722,7 +584,9 @@
 					"marker": "rewind"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"pause": 3
@@ -731,7 +595,9 @@
 					"marker": "preview"
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 1.5
@@ -740,13 +606,17 @@
 					"marker": "kept"
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 0.8
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -757,7 +627,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"capture": {
@@ -792,7 +664,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -803,10 +677,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 2
 				},
@@ -814,7 +690,9 @@
 					"shot": "tui-boot"
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -825,18 +703,22 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
 				"tui-boot": {
 					"image": "assets/tui-boot.webp",
 					"label": "Ready",
-					"alt": "PanCode terminal at start: the PANCODE pixel wordmark beside PanCode 0.9.6, health ready with the copilot connection healthy, sandbox auto edits, awareness not indexed yet, no earlier session here, and a suggestion to take a 2-minute tour with Panos; below, the Ask Panos composer, a notice that no PANCODE.md was detected, and a status bar with the calibration-lab workspace on main, ready, ctx 200k, and copilot · gemini-4-carbon.",
+					"alt": "PanCode terminal at start: the PANCODE pixel wordmark beside PanCode 0.9.6, health ready with the copilot connection healthy, sandbox auto edits, awareness not indexed yet, no earlier session here, and a suggestion to take a 2-minute tour with Panos; below, the Ask Panos composer, a notice that no PANCODE.md was detected, and a status bar with the calibration-lab workspace on main, ready, ctx 200k, and copilot \u00b7 gemini-4-carbon.",
 					"caption": "The terminal at start, with the version, the connection's health, the project, its Git branch, and the selected model."
 				}
 			},
-			"settings": ["interface: { mode: fullscreen, outputDetail: detailed }"],
+			"settings": [
+				"interface: { mode: fullscreen, outputDetail: detailed }"
+			],
 			"copilot": {
 				"model": "gemini-4-carbon",
 				"source": "Gemini 4 Carbon through GitHub Copilot (connection copilot, runtime copilot-sdk)"
@@ -847,9 +729,16 @@
 			"summary": "terminal stills: plugin list, /context after one turn, Settings Models and Workers, PanHub browse and installed, interop",
 			"title": "Terminal stills",
 			"live": true,
-			"settings": ["interface: { mode: fullscreen }"],
+			"settings": [
+				"interface: { mode: fullscreen }"
+			],
 			"stillsOnly": true,
-			"peers": ["claude", "codex", "opencode", "copilot"],
+			"peers": [
+				"claude",
+				"codex",
+				"opencode",
+				"copilot"
+			],
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"cols": 120,
@@ -866,7 +755,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -877,7 +768,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "plugin:zulipchat[\\s\\S]*\\$\\s*$",
@@ -886,10 +779,15 @@
 				},
 				{
 					"shot": "cli-hub-list-plugin",
-					"rows": [1, 24]
+					"rows": [
+						1,
+						24
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -900,10 +798,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1
 				},
@@ -913,10 +813,12 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "✓ Done\\s·",
+					"until": "\u2713 Done\\s\u00b7",
 					"approve": "Enter\\]? allow",
 					"timeout": 300,
 					"pause": 1.5
@@ -927,7 +829,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Next request",
@@ -936,10 +840,15 @@
 				},
 				{
 					"shot": "tui-context",
-					"rows": [18, 35]
+					"rows": [
+						18,
+						35
+					]
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"gone": "Next request",
@@ -952,7 +861,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Sections",
@@ -960,13 +871,19 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["Tab"]
+					"keys": [
+						"Tab"
+					]
 				},
 				{
-					"keys": ["Down"]
+					"keys": [
+						"Down"
+					]
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Connections",
@@ -975,16 +892,23 @@
 				},
 				{
 					"shot": "tui-settings-models",
-					"rows": [18, 35]
+					"rows": [
+						18,
+						35
+					]
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 0.4
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"gone": "Sections",
@@ -997,7 +921,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Default fleet connection",
@@ -1006,29 +932,49 @@
 				},
 				{
 					"shot": "tui-settings-workers",
-					"rows": [18, 35]
+					"rows": [
+						18,
+						35
+					]
 				},
 				{
-					"keys": ["Down", "Down", "Down", "Down", "Down", "Down", "Down", "Down", "Down"],
+					"keys": [
+						"Down",
+						"Down",
+						"Down",
+						"Down",
+						"Down",
+						"Down",
+						"Down",
+						"Down",
+						"Down"
+					],
 					"delay": 150
 				},
 				{
-					"wait": "❯ Add SSH host",
+					"wait": "\u276f Add SSH host",
 					"timeout": 10,
 					"pause": 1
 				},
 				{
 					"shot": "tui-settings-fleet",
-					"rows": [18, 35]
+					"rows": [
+						18,
+						35
+					]
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 0.4
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"gone": "Sections",
@@ -1041,7 +987,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Skills \\d+",
@@ -1049,11 +997,16 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["Left", "Left", "Left", "Left"],
+					"keys": [
+						"Left",
+						"Left",
+						"Left",
+						"Left"
+					],
 					"delay": 200
 				},
 				{
-					"wait": "❯ Skills",
+					"wait": "\u276f Skills",
 					"timeout": 10,
 					"pause": 0.5
 				},
@@ -1074,10 +1027,17 @@
 				},
 				{
 					"shot": "tui-hub-skill-tdd",
-					"rows": [18, 35]
+					"rows": [
+						18,
+						35
+					]
 				},
 				{
-					"keys": ["Escape", "Escape", "Escape"],
+					"keys": [
+						"Escape",
+						"Escape",
+						"Escape"
+					],
 					"delay": 400
 				},
 				{
@@ -1091,7 +1051,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "proposed",
@@ -1100,10 +1062,16 @@
 				},
 				{
 					"shot": "tui-interop",
-					"rows": [18, 35]
+					"rows": [
+						18,
+						35
+					]
 				},
 				{
-					"keys": ["Escape", "Escape"],
+					"keys": [
+						"Escape",
+						"Escape"
+					],
 					"delay": 400
 				},
 				{
@@ -1112,7 +1080,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1120,7 +1090,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -1131,7 +1103,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1139,7 +1113,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -1150,10 +1126,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1
 				},
@@ -1163,7 +1141,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Skills \\d+",
@@ -1171,22 +1151,31 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["Left", "Left", "Left", "Left"],
+					"keys": [
+						"Left",
+						"Left",
+						"Left",
+						"Left"
+					],
 					"delay": 200
 				},
 				{
-					"wait": "❯ Skills",
+					"wait": "\u276f Skills",
 					"timeout": 10,
 					"pause": 0.5
 				},
 				{
-					"keys": ["s"]
+					"keys": [
+						"s"
+					]
 				},
 				{
 					"pause": 0.8
 				},
 				{
-					"keys": ["b"]
+					"keys": [
+						"b"
+					]
 				},
 				{
 					"wait": "tdd",
@@ -1195,17 +1184,26 @@
 				},
 				{
 					"shot": "tui-hub-installed",
-					"rows": [5, 22]
+					"rows": [
+						5,
+						22
+					]
 				},
 				{
-					"keys": ["Escape", "Escape", "Escape"],
+					"keys": [
+						"Escape",
+						"Escape",
+						"Escape"
+					],
 					"delay": 400
 				},
 				{
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1216,7 +1214,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
@@ -1288,7 +1288,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -1299,15 +1301,19 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "❯ Guided setup",
+					"wait": "\u276f Guided setup",
 					"timeout": 30,
 					"pause": 1
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "What do you have\\?",
@@ -1316,10 +1322,15 @@
 				},
 				{
 					"shot": "tui-configure-source",
-					"rows": [1, 16]
+					"rows": [
+						1,
+						16
+					]
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1330,7 +1341,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
@@ -1364,7 +1377,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -1375,15 +1390,19 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "❯ Guided setup",
+					"wait": "\u276f Guided setup",
 					"timeout": 30,
 					"pause": 1
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Set up something else",
@@ -1392,10 +1411,15 @@
 				},
 				{
 					"shot": "tui-configure-detected",
-					"rows": [1, 15]
+					"rows": [
+						1,
+						15
+					]
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Apply model role assignments",
@@ -1403,16 +1427,21 @@
 					"pause": 1
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
-					"wait": "└  Done",
+					"wait": "\u2514  Done",
 					"timeout": 120,
 					"pause": 1.5
 				},
 				{
 					"shot": "tui-configure-saved",
-					"rows": [1, 31]
+					"rows": [
+						1,
+						31
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1423,7 +1452,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
@@ -1446,7 +1477,10 @@
 			"live": true,
 			"stillsOnly": true,
 			"profile": "configured",
-			"settings": ["interface: { mode: fullscreen, outputDetail: compact }", "safety: { judge: { enabled: false } }"],
+			"settings": [
+				"interface: { mode: fullscreen, outputDetail: compact }",
+				"safety: { judge: { enabled: false } }"
+			],
 			"repo": "lab-tools",
 			"fixture": "calibration-project",
 			"remote": true,
@@ -1469,10 +1503,12 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1
 				},
@@ -1482,20 +1518,25 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "Absolute zero[^\\n]*459\\.67[^\\n]*\\n[^\\n]*└",
+					"until": "Absolute zero[^\\n]*459\\.67[^\\n]*\\n[^\\n]*\u2514",
 					"approve": "Enter\\]? allow",
 					"timeout": 300,
 					"pause": 0.8
 				},
 				{
 					"shot": "tui-verify-table",
-					"rows": [16, 44]
+					"rows": [
+						16,
+						44
+					]
 				},
 				{
-					"until": "✓ (?:Done\\s·\\s)?\\d",
+					"until": "\u2713 (?:Done\\s\u00b7\\s)?\\d",
 					"approve": "Enter\\]? allow",
 					"timeout": 300,
 					"pause": 2
@@ -1506,42 +1547,53 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "List ·",
+					"wait": "List \u00b7",
 					"timeout": 20,
 					"pause": 1
 				},
 				{
-					"seek": "❯ \\$ checked test"
+					"seek": "\u276f \\$ checked test"
 				},
 				{
-					"wait": "│ check › test",
+					"wait": "\u2502 check \u203a test",
 					"timeout": 15,
 					"pause": 1.2
 				},
 				{
 					"shot": "tui-view-result",
-					"rows": [26, 43]
+					"rows": [
+						26,
+						43
+					]
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 0.6
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 0.6
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
-					"gone": "List ·",
+					"gone": "List \u00b7",
 					"timeout": 10,
 					"pause": 0.8
 				},
@@ -1551,19 +1603,26 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "▌ Run git push[\\s\\S]*✓ (?:Done\\s·\\s)?\\d",
+					"until": "\u258c Run git push[\\s\\S]*\u2713 (?:Done\\s\u00b7\\s)?\\d",
 					"approve": "\\[Esc\\]\\s+deny",
 					"answer": "Escape",
 					"approveShot": "tui-approval-effect",
 					"timeout": 300,
 					"pause": 2,
-					"approveRows": [26, 43]
+					"approveRows": [
+						26,
+						43
+					]
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1574,7 +1633,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
@@ -1585,7 +1646,7 @@
 				},
 				"tui-view-result": {
 					"label": "/views",
-					"alt": "Terminal /views with the checked test row selected under Diffs & checks: the preview shows the check allowed by you for the session, check test, cwd examples/temperature-calibration, exit 0 with 20 lines of output, a note that the operator approved this call once and that test runners run without asking for the rest of the session, and the start of the npm test output; the list also holds board views, transcript details, message delivery, accountability and prompt manifests, 1–8 of 33 artifacts.",
+					"alt": "Terminal /views with the checked test row selected under Diffs & checks: the preview shows the check allowed by you for the session, check test, cwd examples/temperature-calibration, exit 0 with 20 lines of output, a note that the operator approved this call once and that test runners run without asking for the rest of the session, and the start of the npm test output; the list also holds board views, transcript details, message delivery, accountability and prompt manifests, 1\u20138 of 33 artifacts.",
 					"caption": "/views: the recorded check, with its working directory, exit status and output."
 				},
 				"tui-approval-effect": {
@@ -1605,8 +1666,15 @@
 			"title": "Terminal command-line stills",
 			"live": false,
 			"stillsOnly": true,
-			"settings": ["safety: { sandboxUnconfinedLocalWorkers: true }"],
-			"peers": ["claude", "codex", "opencode", "copilot"],
+			"settings": [
+				"safety: { sandboxUnconfinedLocalWorkers: true }"
+			],
+			"peers": [
+				"claude",
+				"codex",
+				"opencode",
+				"copilot"
+			],
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"fixture": "calibration-cli",
@@ -1624,7 +1692,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -1635,7 +1705,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1648,7 +1720,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Registration check[\\s\\S]*\\$\\s*$",
@@ -1661,7 +1735,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "duration_ms[\\s\\S]*\\$\\s*$",
@@ -1670,10 +1746,15 @@
 				},
 				{
 					"shot": "cli-extension-validate",
-					"rows": [1, 54]
+					"rows": [
+						1,
+						54
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -1684,7 +1765,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "compiled 14 plan steps[\\s\\S]*\\$\\s*$",
@@ -1697,7 +1780,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "loop review[\\s\\S]*\\$\\s*$",
@@ -1706,10 +1791,15 @@
 				},
 				{
 					"shot": "cli-playbook-graph",
-					"rows": [1, 46]
+					"rows": [
+						1,
+						46
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -1720,7 +1810,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "planned install[\\s\\S]*\\$\\s*$",
@@ -1733,7 +1825,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\n\\}\\s*\\n[\\s\\S]*\\$\\s*$",
@@ -1742,10 +1836,15 @@
 				},
 				{
 					"shot": "cli-hub-dry-run",
-					"rows": [3, 64]
+					"rows": [
+						3,
+						64
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -1756,7 +1855,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1768,10 +1869,15 @@
 				},
 				{
 					"shot": "cli-interop-inspect",
-					"rows": [1, 31]
+					"rows": [
+						1,
+						31
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -1782,7 +1888,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "stored results[\\s\\S]*\\$\\s*$",
@@ -1795,7 +1903,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "backend[\\s\\S]*\\$\\s*$",
@@ -1804,13 +1914,18 @@
 				},
 				{
 					"shot": "cli-store-stat",
-					"rows": [1, 12]
+					"rows": [
+						1,
+						12
+					]
 				},
 				{
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
@@ -1849,12 +1964,14 @@
 			"live": true,
 			"cols": 100,
 			"rows": 30,
-			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
+			"settings": [
+				"interface: { mode: fullscreen, outputDetail: compact }"
+			],
 			"sourceNote": "Chat: Claude Sonnet 5.5 through GitHub Copilot (connection copilot, runtime copilot-sdk); the session had no other model.",
 			"markers": [
 				{
 					"label": "ready",
-					"match": "✓ ready"
+					"match": "\u2713 ready"
 				},
 				{
 					"label": "asked",
@@ -1866,11 +1983,11 @@
 				},
 				{
 					"label": "checked",
-					"match": "checked test · exit 0"
+					"match": "checked test \u00b7 exit 0"
 				},
 				{
 					"label": "done",
-					"match": "✓ Done"
+					"match": "\u2713 Done"
 				}
 			],
 			"poster": "done",
@@ -1902,10 +2019,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1.5
 				},
@@ -1915,16 +2034,20 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "✓ Done\\s·",
+					"until": "\u2713 Done\\s\u00b7",
 					"approve": "Enter\\]? allow",
 					"timeout": 300,
 					"pause": 4
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -1935,106 +2058,14 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"copilot": {
 				"model": "claude-sonnet-5.5",
 				"source": "Claude Sonnet 5.5 through GitHub Copilot (connection copilot, runtime copilot-sdk)"
-			}
-		},
-		{
-			"id": "anim-api-fix",
-			"summary": "a take finished by animation.mjs: GPT-6.2 Sol through GitHub Copilot fixes the failing last-page test in a small TypeScript API",
-			"title": "Fixing a failing API test in PanCode with GPT-6.2 Sol",
-			"animation": true,
-			"live": true,
-			"cols": 100,
-			"rows": 30,
-			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"sourceNote": "Chat: GPT-6.2 Sol through GitHub Copilot (connection copilot, runtime copilot-sdk); the session had no other model.",
-			"markers": [
-				{
-					"label": "ready",
-					"match": "✓ ready"
-				},
-				{
-					"label": "asked",
-					"match": "The last-page test fails"
-				},
-				{
-					"label": "done",
-					"match": "✓ Done"
-				}
-			],
-			"poster": "done",
-			"endAt": "done",
-			"hold": 3,
-			"gif": {
-				"speed": 1.4
-			},
-			"capture": {
-				"label": "Fix a test",
-				"alt": "Fullscreen terminal recording of PanCode on gpt-6.2-sol in the bookshelf-api project: the request that the last-page test fails, to find the cause, fix it and run the test check, is typed into the composer; Panos searches once, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, explores 2 files and a symbol, runs one chained 2-step call, and explains that src/paginate.ts rounded 25 books at 10 per page down to 2 pages, so page 3 returned 404, that Math.ceil counts the partial page, and that the test check passed all 7 tests.",
-				"caption": "A short task on GPT-6.2 Sol through GitHub Copilot: the agent finds why the last page of results goes missing, fixes it, and runs the project's test check."
-			},
-			"profile": "configured",
-			"repo": "bookshelf-api",
-			"env": {
-				"PANCODE_REDUCE_MOTION": "1"
-			},
-			"steps": [
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 15
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"type": "pancode"
-				},
-				{
-					"pause": 0.3,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "✓ ready|not checked yet",
-					"timeout": 60,
-					"pause": 1.5
-				},
-				{
-					"type": "The last-page test fails. Find the cause, fix it, and run the test check.",
-					"delay": 30
-				},
-				{
-					"pause": 0.5,
-					"keys": ["Enter"]
-				},
-				{
-					"until": "✓ Done\\s·",
-					"approve": "Enter\\]? allow",
-					"timeout": 300,
-					"pause": 4
-				},
-				{
-					"keys": ["C-d"]
-				},
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 20,
-					"pause": 0.6
-				},
-				{
-					"type": "exit"
-				},
-				{
-					"keys": ["Enter"]
-				}
-			],
-			"copilot": {
-				"model": "gpt-6.2-sol",
-				"source": "GPT-6.2 Sol through GitHub Copilot (connection copilot, runtime copilot-sdk)"
 			}
 		},
 		{
@@ -2045,12 +2076,14 @@
 			"live": false,
 			"cols": 100,
 			"rows": 30,
-			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
+			"settings": [
+				"interface: { mode: fullscreen, outputDetail: compact }"
+			],
 			"sourceNote": "One connection is configured: copilot (runtime copilot-sdk) with gpt-6-luna, signed in to GitHub Copilot. No message is sent; the take only switches the session model.",
 			"markers": [
 				{
 					"label": "ready",
-					"match": "✓ ready"
+					"match": "\u2713 ready"
 				},
 				{
 					"label": "models",
@@ -2058,15 +2091,15 @@
 				},
 				{
 					"label": "opus",
-					"match": "low · claude-opus-5.5"
+					"match": "low \u00b7 claude-opus-5.5"
 				},
 				{
 					"label": "gemini",
-					"match": "low · gemini-4-neon"
+					"match": "low \u00b7 gemini-4-neon"
 				},
 				{
 					"label": "back",
-					"match": "low · gpt-6-luna",
+					"match": "low \u00b7 gpt-6-luna",
 					"nth": 3
 				}
 			],
@@ -2099,10 +2132,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1.5
 				},
@@ -2115,7 +2150,9 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "of 25 models",
@@ -2136,10 +2173,12 @@
 					"pause": 0.8
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready\\s+ctx [^\\n]*·\\sclaude-opus-5\\.5",
+					"wait": "\u2713 ready\\s+ctx [^\\n]*\u00b7\\sclaude-opus-5\\.5",
 					"timeout": 20,
 					"pause": 2
 				},
@@ -2149,7 +2188,9 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "of 25 models",
@@ -2170,10 +2211,12 @@
 					"pause": 0.8
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready\\s+ctx [^\\n]*·\\sgemini-4-neon",
+					"wait": "\u2713 ready\\s+ctx [^\\n]*\u00b7\\sgemini-4-neon",
 					"timeout": 20,
 					"pause": 2
 				},
@@ -2183,7 +2226,9 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "of 25 models",
@@ -2204,15 +2249,19 @@
 					"pause": 0.8
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready\\s+ctx [^\\n]*·\\sgpt-6-luna",
+					"wait": "\u2713 ready\\s+ctx [^\\n]*\u00b7\\sgpt-6-luna",
 					"timeout": 20,
 					"pause": 2
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2223,197 +2272,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
-				}
-			]
-		},
-		{
-			"id": "anim-api-models",
-			"summary": "a take finished by animation.mjs: /model switches a session in a TypeScript API project between GPT-6 Luna, Claude Opus 5.5 and Gemini 4 Neon on GitHub Copilot",
-			"title": "Switching models in PanCode",
-			"animation": true,
-			"live": false,
-			"cols": 100,
-			"rows": 30,
-			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"sourceNote": "One connection is configured: copilot (runtime copilot-sdk) with gpt-6-luna, signed in to GitHub Copilot. No message is sent; the take only switches the session model.",
-			"markers": [
-				{
-					"label": "ready",
-					"match": "✓ ready"
-				},
-				{
-					"label": "models",
-					"match": "of 25 models"
-				},
-				{
-					"label": "opus",
-					"match": "low · claude-opus-5.5"
-				},
-				{
-					"label": "gemini",
-					"match": "low · gemini-4-neon"
-				},
-				{
-					"label": "back",
-					"match": "low · gpt-6-luna",
-					"nth": 3
-				}
-			],
-			"poster": "models",
-			"endAt": "back",
-			"hold": 3,
-			"gif": {
-				"speed": 1.6
-			},
-			"capture": {
-				"label": "Switch models",
-				"alt": "Fullscreen terminal recording of the /model picker in PanCode in the bookshelf-api project on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 25 models on the copilot connection, and claude-opus-5.5 and gemini-4-neon are chosen in turn by typing the name, changing the status bar's model each time and its context size from 272k to 200k, before typing luna returns the session to gpt-6-luna at 272k.",
-				"caption": "One subscription, many models: /model lists what the connection offers and switches the session without leaving the conversation."
-			},
-			"profile": "configured",
-			"repo": "bookshelf-api",
-			"env": {
-				"PANCODE_REDUCE_MOTION": "1"
-			},
-			"steps": [
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 15
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"type": "pancode"
-				},
-				{
-					"pause": 0.3,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "✓ ready|not checked yet",
-					"timeout": 60,
-					"pause": 1.5
-				},
-				{
-					"pause": 1
-				},
-				{
-					"type": "/model",
-					"delay": 40
-				},
-				{
-					"pause": 0.5,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "of 25 models",
-					"timeout": 20
-				},
-				{
-					"gone": "refreshing all connections",
-					"timeout": 30,
-					"pause": 0.8
-				},
-				{
-					"type": "claude-opus-5.5",
-					"delay": 90
-				},
-				{
-					"wait": "search \"claude-opus-5.5\"",
-					"timeout": 10,
-					"pause": 0.8
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "✓ ready\\s+ctx [^\\n]*·\\sclaude-opus-5\\.5",
-					"timeout": 20,
-					"pause": 2
-				},
-				{
-					"type": "/model",
-					"delay": 40
-				},
-				{
-					"pause": 0.5,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "of 25 models",
-					"timeout": 20
-				},
-				{
-					"gone": "refreshing all connections",
-					"timeout": 30,
-					"pause": 0.8
-				},
-				{
-					"type": "gemini-4-neon",
-					"delay": 90
-				},
-				{
-					"wait": "search \"gemini-4-neon\"",
-					"timeout": 10,
-					"pause": 0.8
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "✓ ready\\s+ctx [^\\n]*·\\sgemini-4-neon",
-					"timeout": 20,
-					"pause": 2
-				},
-				{
-					"type": "/model",
-					"delay": 40
-				},
-				{
-					"pause": 0.5,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "of 25 models",
-					"timeout": 20
-				},
-				{
-					"gone": "refreshing all connections",
-					"timeout": 30,
-					"pause": 0.8
-				},
-				{
-					"type": "luna",
-					"delay": 90
-				},
-				{
-					"wait": "search \"luna\"",
-					"timeout": 10,
-					"pause": 0.8
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "✓ ready\\s+ctx [^\\n]*·\\sgpt-6-luna",
-					"timeout": 20,
-					"pause": 2
-				},
-				{
-					"keys": ["C-d"]
-				},
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 20,
-					"pause": 0.6
-				},
-				{
-					"type": "exit"
-				},
-				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			]
 		},
@@ -2446,7 +2307,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -2457,7 +2320,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "end of body[\\s\\S]*\\$\\s*$",
@@ -2466,10 +2331,15 @@
 				},
 				{
 					"shot": "cli-report-preview",
-					"rows": [1, 71]
+					"rows": [
+						1,
+						71
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -2480,7 +2350,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "connection mercury saved[\\s\\S]*\\$\\s*$",
@@ -2493,7 +2365,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "mercury-3[\\s\\S]*\\$\\s*$",
@@ -2502,10 +2376,15 @@
 				},
 				{
 					"shot": "cli-diffusion-mercury",
-					"rows": [1, 18]
+					"rows": [
+						1,
+						18
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -2516,7 +2395,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "ollama[\\s\\S]*\\$\\s*$",
@@ -2525,10 +2406,15 @@
 				},
 				{
 					"shot": "cli-local-runtimes",
-					"rows": [1, 25]
+					"rows": [
+						1,
+						25
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -2539,7 +2425,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "--hash [0-9a-f]{64}\\s*\\n[\\s\\S]*\\$\\s*$",
@@ -2552,7 +2440,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "approved[\\s\\S]*\\$\\s*$",
@@ -2561,10 +2451,15 @@
 				},
 				{
 					"shot": "cli-flow-trust",
-					"rows": [1, 25]
+					"rows": [
+						1,
+						25
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -2575,7 +2470,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Imported[\\s\\S]*\\$\\s*$",
@@ -2584,10 +2481,15 @@
 				},
 				{
 					"shot": "cli-lab-import",
-					"rows": [1, 13]
+					"rows": [
+						1,
+						13
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -2598,7 +2500,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "approved[\\s\\S]*\\$\\s*$",
@@ -2611,7 +2515,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "project value ignored[\\s\\S]*\\$\\s*$",
@@ -2620,13 +2526,18 @@
 				},
 				{
 					"shot": "cli-project-tighten",
-					"rows": [1, 12]
+					"rows": [
+						1,
+						12
+					]
 				},
 				{
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
@@ -2667,7 +2578,9 @@
 			"summary": "live GitHub Copilot session on gpt-6-luna: the experiment-protocol skill writes a contract, then /usage, /fork and /tree, then the session's telemetry from the shell",
 			"title": "Tutorial cover stills in the terminal",
 			"live": true,
-			"settings": ["interface: { mode: fullscreen }"],
+			"settings": [
+				"interface: { mode: fullscreen }"
+			],
 			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -2685,7 +2598,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -2696,7 +2611,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2704,7 +2621,9 @@
 					"pause": 1
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -2715,10 +2634,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1
 				},
@@ -2728,10 +2649,12 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "✓ Done\\s·",
+					"until": "\u2713 Done\\s\u00b7",
 					"approve": "Enter\\]? allow",
 					"timeout": 300,
 					"pause": 1.5
@@ -2745,7 +2668,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"pause": 4
@@ -2754,7 +2679,9 @@
 					"shot": "tui-usage"
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 0.6
@@ -2765,7 +2692,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Fork into a new session",
@@ -2773,7 +2702,9 @@
 					"pause": 1
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"pause": 3
@@ -2784,7 +2715,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "forked from",
@@ -2795,13 +2728,17 @@
 					"shot": "tui-tree"
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 0.6
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2814,13 +2751,17 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"pause": 2
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -2831,7 +2772,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2844,7 +2787,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2857,7 +2802,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2866,13 +2813,18 @@
 				},
 				{
 					"shot": "cli-telemetry-session",
-					"rows": [1, 17]
+					"rows": [
+						1,
+						17
+					]
 				},
 				{
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
@@ -2903,7 +2855,10 @@
 			"summary": "live GitHub Copilot session on gpt-6-luna: /poll asks three participants one question, then Alt+2 lists the workers",
 			"title": "Poll and worker list",
 			"live": true,
-			"settings": ["interface: { mode: fullscreen }", "safety: { sandboxUnconfinedLocalWorkers: true }"],
+			"settings": [
+				"interface: { mode: fullscreen }",
+				"safety: { sandboxUnconfinedLocalWorkers: true }"
+			],
 			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -2921,7 +2876,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -2932,10 +2889,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1
 				},
@@ -2945,7 +2904,9 @@
 				},
 				{
 					"pause": 0.5,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"until": "voted",
@@ -2955,26 +2916,38 @@
 				},
 				{
 					"shot": "tui-poll",
-					"rows": [17, 36]
+					"rows": [
+						17,
+						36
+					]
 				},
 				{
-					"keys": ["M-2"]
+					"keys": [
+						"M-2"
+					]
 				},
 				{
 					"pause": 3
 				},
 				{
 					"shot": "tui-worker-list",
-					"rows": [12, 36]
+					"rows": [
+						12,
+						36
+					]
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 0.6
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -2985,13 +2958,15 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
 				"tui-poll": {
 					"label": "Poll",
-					"alt": "Terminal /poll: three participants, p1 to p3, each on copilot with gpt-6-luna, answer which test runner a small dependency-free ES module package should use, choosing from node:test, vitest and jest; each row shows its time and choice, the council row shows the vote node:test 3–0, and the poll block reports 3 of 3 voted with node:test as the majority at 100%.",
+					"alt": "Terminal /poll: three participants, p1 to p3, each on copilot with gpt-6-luna, answer which test runner a small dependency-free ES module package should use, choosing from node:test, vitest and jest; each row shows its time and choice, the council row shows the vote node:test 3\u20130, and the poll block reports 3 of 3 voted with node:test as the majority at 100%.",
 					"caption": "/poll seats three participants on one question and counts their independent votes."
 				},
 				"tui-worker-list": {
@@ -3023,7 +2998,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -3034,7 +3011,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -3047,7 +3026,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -3056,10 +3037,15 @@
 				},
 				{
 					"shot": "cli-recorded-run",
-					"rows": [1, 17]
+					"rows": [
+						1,
+						17
+					]
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -3070,7 +3056,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "install exit 0[\\s\\S]*\\$\\s*$",
@@ -3078,7 +3066,9 @@
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -3089,7 +3079,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "arena exit \\d+[\\s\\S]*\\$\\s*$",
@@ -3097,7 +3089,9 @@
 					"pause": 1
 				},
 				{
-					"keys": ["C-l"]
+					"keys": [
+						"C-l"
+					]
 				},
 				{
 					"pause": 0.3
@@ -3108,7 +3102,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -3117,13 +3113,18 @@
 				},
 				{
 					"shot": "cli-arena",
-					"rows": [1, 49]
+					"rows": [
+						1,
+						49
+					]
 				},
 				{
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
@@ -3138,7 +3139,9 @@
 					"caption": "A blind A/A arena match on gpt-6-luna: two answers labelled A and B, with their diffs, before anyone votes."
 				}
 			},
-			"settings": ["safety: { sandboxUnconfinedLocalWorkers: true }"]
+			"settings": [
+				"safety: { sandboxUnconfinedLocalWorkers: true }"
+			]
 		},
 		{
 			"id": "gui-fresh",
@@ -3156,7 +3159,9 @@
 					"delay": 10
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\[pancode:gui\\] http",
@@ -3201,7 +3206,9 @@
 					"delay": 10
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "\\[pancode:gui\\] http",
@@ -3314,7 +3321,9 @@
 			},
 			"fixture": "calibration-build",
 			"remote": true,
-			"settings": ["safety: { judge: { enabled: false } }"],
+			"settings": [
+				"safety: { judge: { enabled: false } }"
+			],
 			"copilot": {
 				"model": "claude-sonnet-5.5",
 				"source": "Claude Sonnet 5.5 through GitHub Copilot (connection copilot, runtime copilot-sdk)"
@@ -3325,7 +3334,9 @@
 			"summary": "a live mid-task model switch: claude-haiku-5.5 diagnoses the pagination bug, /model switches to gpt-6-luna in the same session, and gpt-6-luna fixes it and runs the test check",
 			"title": "Switching models mid-task in PanCode",
 			"live": true,
-			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
+			"settings": [
+				"interface: { mode: fullscreen, outputDetail: compact }"
+			],
 			"profile": "configured",
 			"repo": "bookshelf-api",
 			"cols": 100,
@@ -3347,10 +3358,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1.2
 				},
@@ -3363,11 +3376,13 @@
 				},
 				{
 					"pause": 0.4,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "✓ Done\\s·",
-					"approve": "↵ Allow|Enter\\]? allow",
+					"until": "\u2713 Done\\s\u00b7",
+					"approve": "\u21b5 Allow|Enter\\]? allow",
 					"timeout": 240,
 					"pause": 1.5
 				},
@@ -3380,7 +3395,9 @@
 				},
 				{
 					"pause": 0.4,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "gpt-6-luna",
@@ -3396,11 +3413,13 @@
 				},
 				{
 					"pause": 0.4,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "Reply from copilot · gpt-6-luna[\\s\\S]*✓ Done\\s·",
-					"approve": "↵ Allow|Enter\\]? allow",
+					"until": "Reply from copilot \u00b7 gpt-6-luna[\\s\\S]*\u2713 Done\\s\u00b7",
+					"approve": "\u21b5 Allow|Enter\\]? allow",
 					"timeout": 300,
 					"pause": 2
 				},
@@ -3408,7 +3427,9 @@
 					"marker": "done"
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -3419,7 +3440,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"capture": {
@@ -3437,7 +3460,10 @@
 			"summary": "compact Fleet Runs proof for the overview: /poll on three participants then Alt+2 at 64 columns",
 			"title": "Compact Fleet Runs view in PanCode",
 			"live": true,
-			"settings": ["interface: { mode: fullscreen }", "safety: { sandboxUnconfinedLocalWorkers: true }"],
+			"settings": [
+				"interface: { mode: fullscreen }",
+				"safety: { sandboxUnconfinedLocalWorkers: true }"
+			],
 			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -3460,10 +3486,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1
 				},
@@ -3473,32 +3501,43 @@
 				},
 				{
 					"pause": 0.4,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"until": "voted",
-					"approve": "↵ Allow|Enter\\]? allow",
+					"approve": "\u21b5 Allow|Enter\\]? allow",
 					"timeout": 300,
 					"pause": 2.5
 				},
 				{
-					"keys": ["M-2"]
+					"keys": [
+						"M-2"
+					]
 				},
 				{
 					"pause": 2.5
 				},
 				{
 					"shot": "tui-worker-list-home",
-					"rows": [19, 28]
+					"rows": [
+						19,
+						28
+					]
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -3509,7 +3548,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
@@ -3529,7 +3570,9 @@
 			"summary": "compact /context panel proof for the overview at 58 columns",
 			"title": "Compact /context panel in PanCode",
 			"live": true,
-			"settings": ["interface: { mode: fullscreen }"],
+			"settings": [
+				"interface: { mode: fullscreen }"
+			],
 			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -3552,10 +3595,12 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"wait": "✓ ready|not checked yet",
+					"wait": "\u2713 ready|not checked yet",
 					"timeout": 60,
 					"pause": 1
 				},
@@ -3565,11 +3610,13 @@
 				},
 				{
 					"pause": 0.4,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
-					"until": "✓ Done\\s·",
-					"approve": "↵ Allow|Enter\\]? allow",
+					"until": "\u2713 Done\\s\u00b7",
+					"approve": "\u21b5 Allow|Enter\\]? allow",
 					"timeout": 240,
 					"pause": 1.5
 				},
@@ -3579,7 +3626,9 @@
 				},
 				{
 					"pause": 0.3,
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				},
 				{
 					"wait": "Next request",
@@ -3588,16 +3637,23 @@
 				},
 				{
 					"shot": "tui-context-home",
-					"rows": [12, 30]
+					"rows": [
+						12,
+						30
+					]
 				},
 				{
-					"keys": ["Escape"]
+					"keys": [
+						"Escape"
+					]
 				},
 				{
 					"pause": 0.5
 				},
 				{
-					"keys": ["C-d"]
+					"keys": [
+						"C-d"
+					]
 				},
 				{
 					"wait": "\\$\\s*$",
@@ -3608,7 +3664,9 @@
 					"type": "exit"
 				},
 				{
-					"keys": ["Enter"]
+					"keys": [
+						"Enter"
+					]
 				}
 			],
 			"shots": {
@@ -3616,95 +3674,6 @@
 					"label": "/context",
 					"alt": "PanCode 0.9.8 terminal /context panel after one turn on claude-haiku-5.5: the context meter and single-column breakdown of system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, autocompact reserve and next-request headroom.",
 					"caption": "/context panel after one turn in PanCode 0.9.8 on claude-haiku-5.5 via GitHub Copilot."
-				}
-			},
-			"copilot": {
-				"model": "claude-haiku-5.5",
-				"source": "Claude Haiku 5.5 through GitHub Copilot (connection copilot, runtime copilot-sdk)"
-			}
-		},
-		{
-			"id": "home-desktop",
-			"summary": "compact PanCode desktop app capture on calibration-lab cropped to the finished task and status footer",
-			"title": "Compact PanCode desktop app task on GitHub Copilot",
-			"live": true,
-			"profile": "configured",
-			"repo": "calibration-lab",
-			"fixture": "calibration-build",
-			"remote": true,
-			"stillsOnly": true,
-			"settings": ["safety: { judge: { enabled: false } }"],
-			"steps": [
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 15
-				},
-				{
-					"type": "pancode gui --foreground --no-open",
-					"delay": 10
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "\\[pancode:gui\\] http",
-					"timeout": 60
-				}
-			],
-			"gui": [
-				{
-					"see": "Open a workspace",
-					"timeout": 30
-				},
-				{
-					"click": "main >> role=button[name=\"Open project\"]"
-				},
-				{
-					"pause": 1,
-					"fill": "form.wb-open input",
-					"text": "/home/researcher/projects/calibration-lab"
-				},
-				{
-					"pause": 1,
-					"press": "Enter"
-				},
-				{
-					"see": "Your work in"
-				},
-				{
-					"click": "role=button[name=\"New session\"]"
-				},
-				{
-					"pause": 1.5,
-					"fill": "role=textbox[name=\"Message PanCode\"]",
-					"text": "Run npm run build and npm test, then state the pass count and the three reference temperatures in two short sentences."
-				},
-				{
-					"press": "Enter"
-				},
-				{
-					"see": "\\d+ tool calls?\\n",
-					"approve": "role=button[name=\"Approve once\"]",
-					"timeout": 180
-				},
-				{
-					"pause": 2
-				},
-				{
-					"resize": { "width": 660, "height": 860 },
-					"pause": 1
-				},
-				{
-					"shot": "gui-task-home",
-					"clip": { "x": 0, "y": 0, "width": 660, "height": 500 }
-				}
-			],
-			"shots": {
-				"gui-task-home": {
-					"image": "assets/gui-task-home.webp",
-					"label": "Desktop task",
-					"alt": "PanCode desktop app, version 0.9.8, after a finished build and test task on calibration-lab with claude-haiku-5.5: the prompt, completed tool summary, Panos reporting the passing tests and reference temperatures, and the Declared completion done status row.",
-					"caption": "PanCode desktop app (alpha), version 0.9.8, on claude-haiku-5.5 via GitHub Copilot. Open it with pancode gui --open."
 				}
 			},
 			"copilot": {
