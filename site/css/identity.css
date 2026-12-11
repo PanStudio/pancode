@@ -140,6 +140,17 @@
 		font: var(--type-headline);
 		letter-spacing: var(--tracking-headline);
 	}
+	.page-intro.hub-head {
+		padding-block: var(--space-5) var(--space-4);
+	}
+	.page-intro.hub-head h1 {
+		margin-block: var(--space-2);
+		font: 700 clamp(1.9rem, 3vw, 2.65rem) / 1.08 var(--font-display);
+	}
+	.page-intro.hub-head .lede {
+		max-inline-size: 62ch;
+		font: var(--type-body);
+	}
 
 	/* A guide's masthead in the documentation reading column: its group after the sign, the title at
 	   headline size, the lede, then the contents, closed by a channel. No stone: the column is for reading. */

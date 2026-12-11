@@ -2,21 +2,21 @@
 
 Open the desktop alpha, keep tasks in one window, and read the Session column.
 
-## Open the desktop app
+## Open PanCode on the web
 
-Open the desktop alpha in your browser. PanCode serves it from `127.0.0.1` on your machine; it shares the terminal's saved connections and settings, but not every terminal workflow.
+Run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` to open the web workspace. PanCode serves it from `127.0.0.1` on your machine; it shares your saved connections and settings, and also connects to remote PanCode hosts.
 
 ```sh
 pancode gui --open
 ```
 
-Started this way, the app runs while that terminal stays open. On Linux with a systemd user session, including WSL, you can keep it running in the background instead. It then starts at login and appears in your app menu, or in the Windows Start Menu under WSL:
+`pancode gui --open` connects to an existing foreground or background service when one is running, or starts a server; pass `--foreground` when you want a private server tied to the current terminal. On Linux with a systemd user session, including WSL, you can install the background service directly:
 
 ```sh
 pancode gui background install --open
 ```
 
-The installer offers the same step. The background app listens on port 4343, or 7373 when another program holds 4343. It uses saved credentials, so store a key that lives only in your shell with `pancode auth login <connection>`.
+The installer attempts to set up the background service on interactive desktop sessions (on Linux and WSL, this requires a running systemd user session). The service listens on port 4343, or 7373 when another program holds 4343. It uses saved credentials, so store a key that lives only in your shell with `pancode auth login <connection>`.
 
 `pancode gui` prints one link ending in `#ticket=`. The ticket opens one browser window once, within 60 seconds, and the browser then keeps its own short-lived sign-in. If a window shows the reconnect prompt, for example after the background app restarted, run `pancode gui` again or paste the new link into the prompt's **Launch link** field.
 

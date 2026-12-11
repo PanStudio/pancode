@@ -1,7 +1,7 @@
 Look at a file, follow a worker and read the session's results without leaving the conversation. Every panel in the terminal opens from the empty composer and reads the same keys.
 
 ::: note Version scope
-Written for PanCode 0.9.9. The panels run inside PanCode in any terminal, including tmux, Zellij, screen and VS Code's integrated terminal. The side rail appears only in fullscreen mode inside PanTerm.
+Written for PanCode 0.9.9. The panels run inside PanCode in any terminal, including tmux, Zellij, screen and VS Code's integrated terminal. The side rail appears only in a fullscreen PanCode window.
 :::
 
 ::: needs
@@ -24,7 +24,7 @@ With nothing typed, the arrow keys open the panels around the composer:
 | --- | --- |
 | Down | Agents: the session's workers, grouped by Needs input, Running and Completed |
 | Right | Tasks: the task board |
-| Left | Focus the side rail (expanding it if collapsed), in fullscreen mode inside PanTerm |
+| Left | Focus the side rail (expanding it if collapsed), in a fullscreen PanCode window |
 | Up | Your earlier messages |
 :::
 
@@ -44,16 +44,20 @@ Ask Panos for work that dispatches a worker, then press Down on the empty compos
 The panel's footer shows the actions the selected run offers. Press `Space` to open a steer field right under the run and reply without leaving the panel, `m` to prefill `@<runId>` in the composer, `r` to mark listed failures as read, and `x` twice to cancel a live worker. Left goes back to the list.
 :::
 
-## Use the PanTerm side rail, context board and agent panes
+## Use the side rail, context board and agent panes
 
-A PanTerm launcher window boots straight into Panos at home, and its `HOME | THREADS | FOLDERS` side rail starts expanded (on `HOME` at home and `THREADS` in a project). Toggle it with `Alt+H` (`Ctrl+G` then `h`) or click its edge, and focus it with `Left` on an empty composer or **Focus left rail** in `Ctrl+G`.
+Opening PanCode from your app menu starts Panos at home by default in the PanCode window, with its `HOME | THREADS | FOLDERS` side rail expanded (on `HOME` at home and `THREADS` in a project). Toggle it with `Alt+H` (`Ctrl+G` then `h`) or click its edge, and focus it with `Left` on an empty composer or **Focus left rail** in `Ctrl+G`.
 
-Switch views with `Tab`, `Shift+Tab`, `h`, `t`, `f` or header clicks. All three views support mouse click, hover, wheel scrolling and right-click menus (`Open in new tab`, `Open here`, `Copy path` in `HOME`), plus `1` to `9` quick-open in `HOME`. Opening a project or session opens a new PanTerm tab and focuses an already-open session tab instead of duplicating it.
+Switch views with `Tab`, `Shift+Tab`, `h`, `t`, `f` or header clicks. All three views support mouse click, hover, wheel scrolling and right-click menus (`Open in new tab` when window tab control is active, `Open here`, `Copy path` in `HOME`), plus `1` to `9` quick-open in `HOME`.
 
-Press `Alt+K` or run `/context board` to open the live context board beside the transcript, showing cached versus prefilled tokens and cache breakpoints as calls land. Inside PanTerm, Panos can also open, focus, resize and close agent tabs and split panes through its `terminal` tool, and coordinate child sessions with one-hop agent mail. Run `/tour` for the guided tour (six steps in PanTerm, four outside).
+With window tab control active, selecting a project or session opens a new tab and focuses an already-open session tab instead of duplicating it.
+
+Press `Alt+K` (a PanCode TUI binding) or run `/context board` to open the live context board beside the transcript in any sufficiently wide fullscreen terminal, showing cached versus prefilled tokens and cache breakpoints as calls land.
+
+In the PanCode window, Panos can also open, focus and close agent tabs and split panes, and resize a split pane's share, through its `terminal` tool, and coordinate child sessions with one-hop agent mail. Run `/tour` for the guided tour (four core steps, plus a side-rail step when the rail is shown and a tabs step when window tab control is active).
 
 ::: capture panterm-home panterm-home-menu panterm-rail panterm-tour
-The HOME rail, its row context menu, the FOLDERS view, and step 2 of the six-step /tour overlay inside PanTerm.
+The HOME rail, its row context menu, the FOLDERS view, and step 2 of the six-step /tour overlay in the PanCode window.
 :::
 
 ## Look at a file without leaving the draft
@@ -79,13 +83,13 @@ Tab moves between views, and Enter opens a row one level down, such as one datas
 `/views` opens every artifact of the session as a full page: the transcript, evidence, finished runs with their sealed records, tool output and the same board views.
 
 ::: limits
-- The side rail needs fullscreen mode inside PanTerm. Elsewhere Left on an empty composer does nothing.
+- The side rail needs a fullscreen PanCode window. Elsewhere Left on an empty composer does nothing.
 - Board images use Kitty graphics where the terminal supports them and half-block cells elsewhere. SVG figures and 16-colour terminals get a text caption.
-- In PanTerm, open projects and sessions in new tabs from the `HOME` rail or click `+` in the tab bar; in other terminals, open several tabs or windows, one PanCode in each.
+- In the PanCode window, click `+` in the tab bar to open a new tab (or open projects and sessions in new tabs from the `HOME` rail when window tab control is active); in other terminals, open several tabs or windows, one PanCode in each.
 :::
 
 ::: next
-- [PanTerm, panels, files and the Board](/docs/guide/panes-and-files.html)
+- [The PanCode window, panels, files and the Board](/docs/guide/panes-and-files.html)
 - [Data analytics with PanCode](/docs/guide/analytics.html)
 - [Coordinate the coding agents you already use](/tutorials/coordinate-your-coding-agents.html)
 :::

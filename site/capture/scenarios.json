@@ -10,8 +10,8 @@
 	"scenarios": [
 		{
 			"id": "panterm-ade-home",
-			"title": "PanCode home boot inside PanTerm: HOME rail, row menu, threads and folders, and project tab",
-			"summary": "Launcher-window boot into Panos at home inside PanTerm with HOME | THREADS | FOLDERS expanded by default, HOME rail row menu, folders view, and a project tab opened from the rail",
+			"title": "PanCode home boot in the PanCode window: HOME rail, row menu, threads and folders, and project tab",
+			"summary": "Launcher-window boot into Panos at home in the PanCode window with HOME | THREADS | FOLDERS expanded by default, HOME rail row menu, folders view, and a project tab opened from the rail",
 			"panterm": true,
 			"stillsOnly": true,
 			"profile": "configured",
@@ -129,7 +129,7 @@
 					}
 				},
 				{
-					"pause": 4.0
+					"pause": 4
 				},
 				{
 					"shot": "panterm-tabs-panes"
@@ -139,35 +139,35 @@
 				"tui-boot": {
 					"image": "assets/tui-boot.webp",
 					"label": "Home boot",
-					"alt": "PanCode 0.9.9 launcher-window home boot inside PanTerm: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.",
-					"caption": "PanCode opens directly into Panos at home inside PanTerm, with the HOME, THREADS, and FOLDERS side rail expanded beside the composer."
+					"alt": "PanCode 0.9.9 home boot in the PanCode window: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.",
+					"caption": "PanCode opens directly into Panos at home in the PanCode window, with the HOME, THREADS, and FOLDERS side rail expanded beside the composer."
 				},
 				"panterm-home": {
-					"label": "PanTerm home",
-					"alt": "PanCode 0.9.9 home boot inside PanTerm: the tab strip at the top, the expanded HOME, THREADS, and FOLDERS rail listing bookshelf-api, calibration-lab, and lab-tools, and Panos ready at home in the main workspace.",
-					"caption": "PanCode boots into Panos at home inside PanTerm, with the HOME rail listing demo projects and folder actions."
+					"label": "Home window",
+					"alt": "PanCode 0.9.9 home boot in the PanCode window: the tab strip at the top, the expanded HOME, THREADS, and FOLDERS rail listing bookshelf-api, calibration-lab, and lab-tools, and Panos ready at home in the main workspace.",
+					"caption": "PanCode boots into Panos at home in the PanCode window, with the HOME rail listing demo projects and folder actions."
 				},
 				"panterm-home-menu": {
 					"label": "HOME menu",
-					"alt": "PanCode 0.9.9 inside PanTerm with the HOME side rail row context menu open on a project entry, offering actions to open the project in a new PanTerm tab or copy its path.",
+					"alt": "PanCode 0.9.9 in the PanCode window with the HOME side rail row context menu open on a project entry, offering actions to open the project in a new tab or copy its path.",
 					"caption": "Right-clicking or pressing m on a HOME rail row opens its context menu to launch a project tab or copy its path."
 				},
 				"panterm-rail": {
 					"label": "Side rail",
-					"alt": "PanCode 0.9.9 inside PanTerm with the HOME, THREADS, and FOLDERS side rail switched to FOLDERS, browsing home project repositories with git branches beside the Panos session.",
-					"caption": "The side rail switches between HOME, THREADS, and FOLDERS without leaving the PanTerm window."
+					"alt": "PanCode 0.9.9 in the PanCode window with the HOME, THREADS, and FOLDERS side rail switched to FOLDERS, browsing home project repositories with git branches beside the Panos session.",
+					"caption": "The side rail switches between HOME, THREADS, and FOLDERS without leaving the PanCode window."
 				},
 				"panterm-tabs-panes": {
 					"label": "Tabs & panes",
-					"alt": "PanCode 0.9.9 inside PanTerm after opening a project tab from the HOME rail: the top tab strip holds the Home tab alongside the new project tab, with PanCode panes split side by side inside the active tab.",
-					"caption": "Selecting a project from the HOME rail opens a dedicated PanTerm tab while the Home tab stays open beside it, with split panes ready."
+					"alt": "PanCode 0.9.9 in the PanCode window after opening a project tab from the HOME rail: the top tab strip holds the Home tab alongside the new project tab, with PanCode panes split side by side inside the active tab.",
+					"caption": "Selecting a project from the HOME rail opens a dedicated tab while the Home tab stays open beside it, with split panes ready."
 				}
 			}
 		},
 		{
 			"id": "panterm-ade-tour",
-			"title": "First-run onboarding tour inside PanTerm",
-			"summary": "PanCode first-run walkthrough (/tour) inside PanTerm on step 2 (The side rail) anchored beside the expanded HOME | THREADS | FOLDERS rail",
+			"title": "First-run onboarding tour in the PanCode window",
+			"summary": "PanCode first-run walkthrough (/tour) in the PanCode window on step 2 (The side rail) anchored beside the expanded HOME | THREADS | FOLDERS rail",
 			"panterm": true,
 			"stillsOnly": true,
 			"showTour": true,
@@ -222,15 +222,15 @@
 			"shots": {
 				"panterm-tour": {
 					"label": "/tour",
-					"alt": "PanCode 0.9.9 inside PanTerm showing step 2 of the first-run /tour overlay titled The side rail (2/6), anchored beside the expanded HOME, THREADS, and FOLDERS rail with Back, Next, and Esc Skip controls.",
-					"caption": "The first-run /tour walkthrough (step 2 of 6) highlights the HOME, THREADS, and FOLDERS side rail inside PanTerm."
+					"alt": "PanCode 0.9.9 in the PanCode window showing step 2 of the first-run /tour overlay titled The side rail (2/6), anchored beside the expanded HOME, THREADS, and FOLDERS rail with Back, Next, and Esc Skip controls.",
+					"caption": "The first-run /tour walkthrough (step 2 of 6) highlights the HOME, THREADS, and FOLDERS side rail in the PanCode window."
 				}
 			}
 		},
 		{
 			"id": "still-tui-boot",
-			"title": "PanCode inside PanTerm: /routes and /memory overlays",
-			"summary": "A PanCode workspace session inside PanTerm showing the /routes overlay and /memory panel",
+			"title": "PanCode in the PanCode window: /routes and /memory overlays",
+			"summary": "A PanCode workspace session in the PanCode window showing the /routes overlay and /memory panel",
 			"panterm": true,
 			"stillsOnly": true,
 			"profile": "configured",
@@ -261,7 +261,7 @@
 					"timeout": 30
 				},
 				{
-					"pause": 1.0
+					"pause": 1
 				},
 				{
 					"type": "/routes"
@@ -305,20 +305,20 @@
 			"shots": {
 				"panterm-routes": {
 					"label": "/routes",
-					"alt": "PanCode 0.9.9 /routes overlay inside PanTerm showing the scoped role routes table: main routed to local/qwen4-35b, memory, triage, and title routed to local/gemma-4-26b, compaction and comms routed by default, and keys to edit, clear, explain, use a route set, or plan.",
-					"caption": "/routes inside PanTerm shows every agent and background role mapped to its connection and model."
+					"alt": "PanCode 0.9.9 /routes overlay in the PanCode window showing the scoped role routes table: main routed to local/qwen4-35b, memory, triage, and title routed to local/gemma-4-26b, compaction and comms routed by default, and keys to edit, clear, explain, use a route set, or plan.",
+					"caption": "/routes in the PanCode window shows every agent and background role mapped to its connection and model."
 				},
 				"panterm-memory": {
 					"label": "/memory",
-					"alt": "PanCode 0.9.9 /memory panel inside PanTerm displaying project memory notes, observations, and controls to inspect or manage remembered workspace context.",
-					"caption": "/memory inside PanTerm inspects project notes and observations stored for the workspace."
+					"alt": "PanCode 0.9.9 /memory panel in the PanCode window displaying project memory notes, observations, and controls to inspect or manage remembered workspace context.",
+					"caption": "/memory in the PanCode window inspects project notes and observations stored for the workspace."
 				}
 			}
 		},
 		{
 			"id": "panterm-attach",
-			"title": "Attach lines in PanTerm",
-			"summary": "Opening an attach pair line inside PanTerm so a second terminal or companion client can observe, approve, or pair with the live Panos session",
+			"title": "Attach lines in the PanCode window",
+			"summary": "Opening an attach pair line in the PanCode window so a second terminal or companion client can observe, approve, or pair with the live Panos session",
 			"panterm": true,
 			"stillsOnly": true,
 			"profile": "configured",
@@ -348,8 +348,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 180
 				},
 				{
@@ -366,7 +366,7 @@
 					"timeout": 15
 				},
 				{
-					"pause": 1.0
+					"pause": 1
 				},
 				{
 					"shot": "panterm-attach"
@@ -375,15 +375,15 @@
 			"shots": {
 				"panterm-attach": {
 					"label": "/attach",
-					"alt": "PanCode 0.9.9 inside PanTerm after running /attach pair: the session opens a live pair attach line and displays the pancode session attach command so another terminal or companion can observe, approve, or steer the session.",
-					"caption": "/attach pair opens a live attach line on the running session inside PanTerm."
+					"alt": "PanCode 0.9.9 in the PanCode window after running /attach pair: the session opens a live pair attach line and displays the pancode session attach command so another terminal or companion can observe, approve, or steer the session.",
+					"caption": "/attach pair opens a live attach line on the running session in the PanCode window."
 				}
 			}
 		},
 		{
 			"id": "stills-configure-source",
 			"title": "Guided setup: choose how to connect",
-			"summary": "Guided setup inside PanTerm on a fresh profile with no model server: what do you have?",
+			"summary": "Guided setup in the PanCode window on a fresh profile with no model server: what do you have?",
 			"panterm": true,
 			"pantermShell": true,
 			"stillsOnly": true,
@@ -432,15 +432,15 @@
 			"shots": {
 				"tui-configure-source": {
 					"label": "Route",
-					"alt": "Guided setup in PanCode 0.9.9 inside PanTerm asking what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team, with a note that one short test message is sent before anything is saved.",
-					"caption": "Guided setup inside PanTerm asks what you have: an API key, a subscription, a model server or gateway, or a setup file."
+					"alt": "Guided setup in PanCode 0.9.9 in the PanCode window asking what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team, with a note that one short test message is sent before anything is saved.",
+					"caption": "Guided setup in the PanCode window asks what you have: an API key, a subscription, a model server or gateway, or a setup file."
 				}
 			}
 		},
 		{
 			"id": "stills-configure-gateway",
 			"title": "Guided setup: detected local model server",
-			"summary": "Guided setup inside PanTerm on a fresh profile detecting the local LiteLLM server and saving the connection",
+			"summary": "Guided setup in the PanCode window on a fresh profile detecting the local LiteLLM server and saving the connection",
 			"panterm": true,
 			"pantermShell": true,
 			"stillsOnly": true,
@@ -513,20 +513,20 @@
 			"shots": {
 				"tui-configure-detected": {
 					"label": "Detected",
-					"alt": "Guided setup in PanCode 0.9.9 inside PanTerm listing a detected local model server on localhost alongside Set up something else.",
+					"alt": "Guided setup in PanCode 0.9.9 in the PanCode window listing a detected local model server on localhost alongside Set up something else.",
 					"caption": "Guided setup detects a running local model server and offers to connect without retyping settings."
 				},
 				"tui-configure-saved": {
 					"label": "Saved",
-					"alt": "Guided setup in PanCode 0.9.9 inside PanTerm after verifying and saving the detected local connection and route assignments.",
+					"alt": "Guided setup in PanCode 0.9.9 in the PanCode window after verifying and saving the detected local connection and route assignments.",
 					"caption": "Once verified, guided setup writes the connection and model routes to settings.yaml."
 				}
 			}
 		},
 		{
 			"id": "panterm-verify",
-			"title": "First task verified inside PanTerm",
-			"summary": "Live task inside PanTerm: Panos fixes the absolute-zero bug in calibration-lab, runs the test check, and reports the result",
+			"title": "First task verified in the PanCode window",
+			"summary": "Live task in the PanCode window: Panos fixes the absolute-zero bug in calibration-lab, runs the test check, and reports the result",
 			"panterm": true,
 			"stillsOnly": true,
 			"profile": "configured",
@@ -556,8 +556,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "checked test\\s\u00b7\\sexit 0|\u2713 Done\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "checked test\\s·\\sexit 0|✓ Done\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
@@ -567,12 +567,12 @@
 					"shot": "tui-verify"
 				},
 				{
-					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
-					"pause": 1.0
+					"pause": 1
 				},
 				{
 					"shot": "tui-verify-result"
@@ -582,13 +582,13 @@
 				"tui-verify": {
 					"image": "assets/tui-verify.webp",
 					"label": "Verify",
-					"alt": "PanCode 0.9.9 inside PanTerm on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.",
-					"caption": "The one-line fix as a diff inside PanTerm, followed by the declared test check passing."
+					"alt": "PanCode 0.9.9 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.",
+					"caption": "The one-line fix as a diff in the PanCode window, followed by the declared test check passing."
 				},
 				"tui-verify-result": {
 					"label": "Result",
-					"alt": "PanCode 0.9.9 inside PanTerm after the fix: Panos reports the root cause in temperature.mjs, the one-line edit, and the passing calibration test suite, ending with Done.",
-					"caption": "The turn report inside PanTerm: the cause, the edit, and the passing test check."
+					"alt": "PanCode 0.9.9 in the PanCode window after the fix: Panos reports the root cause in temperature.mjs, the one-line edit, and the passing calibration test suite, ending with Done.",
+					"caption": "The turn report in the PanCode window: the cause, the edit, and the passing test check."
 				}
 			}
 		},
@@ -623,12 +623,12 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
-					"pause": 1.0
+					"pause": 1
 				},
 				{
 					"shot": "tui-verify-table"
@@ -668,7 +668,7 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "\u258c Run git push[\\s\\S]*(?:\u2713 Done\\s\u00b7|denied|Denied|stopped|Stopped|declined)",
+					"until": "▌ Run git push[\\s\\S]*(?:✓ Done\\s·|denied|Denied|stopped|Stopped|declined)",
 					"approve": "Publishes to origin|\\[Esc\\]\\s+deny|Deny",
 					"approveShot": "tui-approval-effect",
 					"answer": "Escape",
@@ -678,18 +678,18 @@
 			"shots": {
 				"tui-verify-table": {
 					"label": "Verify",
-					"alt": "PanCode 0.9.9 inside PanTerm after running the declared test check under examples/temperature-calibration: Panos prints a table of the reference temperatures tested in calibration.test.mjs alongside the verified check.",
-					"caption": "A verified check and structured output table inside PanTerm."
+					"alt": "PanCode 0.9.9 in the PanCode window after running the declared test check under examples/temperature-calibration: Panos prints a table of the reference temperatures tested in calibration.test.mjs alongside the verified check.",
+					"caption": "A verified check and structured output table in the PanCode window."
 				},
 				"tui-view-result": {
 					"label": "/views",
-					"alt": "PanCode 0.9.9 /views full-height page inside PanTerm listing recorded diffs, checks, and session artifacts with a live preview pane.",
-					"caption": "/views inside PanTerm inspects recorded check results, diffs, and session artifacts."
+					"alt": "PanCode 0.9.9 /views full-height page in the PanCode window listing recorded diffs, checks, and session artifacts with a live preview pane.",
+					"caption": "/views in the PanCode window inspects recorded check results, diffs, and session artifacts."
 				},
 				"tui-approval-effect": {
 					"label": "Approval",
-					"alt": "PanCode 0.9.9 approval card inside PanTerm for bash git push origin main: shows the exact command, effect Publishes to origin, undo warning, and keys to allow, deny, or stop the turn.",
-					"caption": "An outward command like git push pauses on an approval card inside PanTerm stating its effect."
+					"alt": "PanCode 0.9.9 approval card in the PanCode window for bash git push origin main: shows the exact command, effect Publishes to origin, undo warning, and keys to allow, deny, or stop the turn.",
+					"caption": "An outward command like git push pauses on an approval card in the PanCode window stating its effect."
 				}
 			},
 			"panterm": true,
@@ -758,8 +758,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
@@ -844,15 +844,11 @@
 					"keys": ["Enter"]
 				},
 				{
-					"wait": "Skills|Hub|PanHub",
+					"wait": "Browse.*Installed|PanHub|Hub",
 					"timeout": 20
 				},
 				{
-					"keys": ["Left", "Left", "Left", "Left"]
-				},
-				{
-					"wait": "\u276f Skills",
-					"timeout": 15
+					"pause": 0.4
 				},
 				{
 					"type": "/"
@@ -883,7 +879,7 @@
 					"keys": ["Enter"]
 				},
 				{
-					"wait": "Local coding agents|proposed|Claude",
+					"wait": "Claude Code",
 					"timeout": 20
 				},
 				{
@@ -929,18 +925,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"wait": "Skills|Hub|PanHub",
+					"wait": "Browse.*Installed|PanHub|Hub",
 					"timeout": 20
-				},
-				{
-					"keys": ["Left", "Left", "Left", "Left"]
-				},
-				{
-					"wait": "\u276f Skills",
-					"timeout": 15
-				},
-				{
-					"keys": ["s"]
 				},
 				{
 					"pause": 0.4
@@ -962,42 +948,42 @@
 			"shots": {
 				"cli-hub-list-plugin": {
 					"label": "Plugins",
-					"alt": "PanCode 0.9.9 inside PanTerm showing pancode hub search --kind plugin with the available plugins and versions.",
+					"alt": "PanCode 0.9.9 in the PanCode window showing pancode hub search --kind plugin with the available plugins and versions.",
 					"caption": "The bundled plugins, listed without installing them."
 				},
 				"tui-context": {
 					"label": "/context",
-					"alt": "PanCode 0.9.9 /context panel inside PanTerm after one turn: breaks down system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, autocompact reserve, and next-request headroom.",
+					"alt": "PanCode 0.9.9 /context panel in the PanCode window after one turn: breaks down system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, autocompact reserve, and next-request headroom.",
 					"caption": "/context: the window size, the tokens in use, and what fills them."
 				},
 				"tui-settings-models": {
 					"label": "Models",
-					"alt": "PanCode 0.9.9 Settings opened on Models inside PanTerm showing configured connections, active model routes, and controls to add a connection.",
+					"alt": "PanCode 0.9.9 Settings opened on Models in the PanCode window showing the healthy local connection with its latency, default model qwen4-35b, Add a connection, and Maximum answer length.",
 					"caption": "Settings: the model answering you, under Models."
 				},
 				"tui-settings-workers": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.9 Settings opened on Workers inside PanTerm showing worker routing, concurrency settings, and host configuration.",
-					"caption": "Settings: the default worker's connection, model and thinking level, under Workers."
+					"alt": "PanCode 0.9.9 Settings opened on Workers in the PanCode window showing Workers at once set to Automatic (default) and More options, with detail explaining the automatic worker concurrency limit.",
+					"caption": "Settings: worker concurrency (Workers at once: Automatic) and More options under Workers."
 				},
 				"tui-settings-fleet": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.9 Settings scrolled down Workers inside PanTerm showing local and SSH worker hosts, slot limits, and fleet retries.",
-					"caption": "Settings: worker routing, hosts, and limits under Workers."
+					"alt": "PanCode 0.9.9 Settings opened on Workers in the PanCode window showing Workers at once set to Automatic (default) and More options, with detail on automatic worker concurrency limits.",
+					"caption": "Settings: Workers at once (Automatic) and More options under Workers."
 				},
 				"tui-hub-skill-tdd": {
 					"label": "Browse",
-					"alt": "PanCode 0.9.9 /hub inside PanTerm filtered for the tdd skill, displaying its metadata and install options.",
+					"alt": "PanCode 0.9.9 /hub in the PanCode window filtered for the tdd skill, displaying its metadata and install options.",
 					"caption": "PanHub in Browse mode, filtered to the bundled tdd skill."
 				},
 				"tui-interop": {
 					"label": "/interop",
-					"alt": "PanCode 0.9.9 /hub interop panel inside PanTerm listing detected local coding agents with their launch commands and connect or decline actions.",
-					"caption": "/hub interop lists the coding agents PanCode detected and the entry that connecting would add."
+					"alt": "PanCode 0.9.9 Local coding agents panel in the PanCode window showing detected CLIs (Claude Code, Codex, OpenCode, and GitHub Copilot), Antigravity CLI absent, 0 proposed entries, and setup hints for unavailable ACP and headless routes.",
+					"caption": "/hub interop lists detected coding agents on PATH, their resource inventories, and next steps when ACP or headless routes are not yet configured."
 				},
 				"tui-hub-installed": {
 					"label": "Installed",
-					"alt": "PanCode 0.9.9 /hub inside PanTerm switched to Installed at project scope, showing the installed tdd skill.",
+					"alt": "PanCode 0.9.9 /hub in the PanCode window switched to Installed at project scope, showing the installed tdd skill.",
 					"caption": "Installed at project scope: the skill added to this project."
 				}
 			},
@@ -1011,7 +997,7 @@
 		},
 		{
 			"id": "stills-covers-tui",
-			"summary": "live local AI session inside PanTerm: Panos writes a .pancode/validation.yaml contract, then /usage, /fork and /tree, then telemetry",
+			"summary": "live local AI session in the PanCode window: Panos writes a .pancode/validation.yaml contract, then /usage, /fork and /tree, then telemetry",
 			"title": "Tutorial cover stills in the terminal",
 			"live": true,
 			"settings": ["interface: { mode: fullscreen, home: off }"],
@@ -1059,8 +1045,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240,
 					"pause": 1.5
 				},
@@ -1203,22 +1189,22 @@
 			"shots": {
 				"tui-experiment-contract": {
 					"label": "Contract",
-					"alt": "PanCode 0.9.9 inside PanTerm on calibration-lab: Panos writes a structured .pancode/validation.yaml contract and pauses for review before taking measurements.",
+					"alt": "PanCode 0.9.9 in the PanCode window on calibration-lab: Panos writes a structured .pancode/validation.yaml contract and pauses for review before taking measurements.",
 					"caption": "Panos writes thresholds into .pancode/validation.yaml before anything is measured, and records that nothing was validated."
 				},
 				"tui-usage": {
 					"label": "/usage",
-					"alt": "PanCode 0.9.9 /usage panel inside PanTerm showing session activity, connections, and model usage breakdown.",
-					"caption": "/usage inside PanTerm: session activity, routes, and model usage."
+					"alt": "PanCode 0.9.9 /usage panel opened on the Activity tab in the PanCode window showing workspace session activity, file changes, and session token totals, with tabs for Accounts, Session, Models, Workers, and Health.",
+					"caption": "/usage in the PanCode window on the Activity tab: workspace session activity and token totals, with tabs for Accounts, Session, Models, Workers, and Health."
 				},
 				"tui-tree": {
 					"label": "/tree",
-					"alt": "PanCode 0.9.9 /tree session tree dock inside PanTerm after /fork, showing where the branch forked and listing session turns.",
+					"alt": "PanCode 0.9.9 /tree session tree dock in the PanCode window after /fork, showing where the branch forked and listing session turns.",
 					"caption": "/tree after /fork: the branch records where it came from, and Enter continues from an earlier turn."
 				},
 				"cli-telemetry-session": {
 					"label": "Session record",
-					"alt": "PanCode 0.9.9 inside PanTerm running pancode telemetry why-stopped, verify, and cost --by turn on the recorded session.",
+					"alt": "PanCode 0.9.9 in the PanCode window running pancode telemetry why-stopped, verify, and cost --by turn on the recorded session.",
 					"caption": "The session's record: why it stopped, whether it verifies, and what each turn used."
 				}
 			},
@@ -1232,7 +1218,7 @@
 		},
 		{
 			"id": "stills-covers-poll",
-			"summary": "live local AI session inside PanTerm: /poll asks three participants one question, then Agents panel lists the workers",
+			"summary": "live local AI session in the PanCode window: /poll asks three participants one question, then Agents panel lists the workers",
 			"title": "Poll and worker list",
 			"live": true,
 			"settings": ["interface: { mode: fullscreen, home: off }", "safety: { sandboxUnconfinedLocalWorkers: true }"],
@@ -1259,12 +1245,12 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "voted|\u2713 Done\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "voted|✓ Done\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
-					"pause": 1.0
+					"pause": 1
 				},
 				{
 					"shot": "tui-poll"
@@ -1286,12 +1272,12 @@
 			"shots": {
 				"tui-poll": {
 					"label": "Poll",
-					"alt": "PanCode 0.9.9 inside PanTerm showing a completed /poll across three local AI participants comparing node:test, vitest, and jest with rationales and the vote tally.",
+					"alt": "PanCode 0.9.9 in the PanCode window showing a completed /poll across three local AI participants comparing node:test, vitest, and jest with rationales and the vote tally.",
 					"caption": "/poll seats three participants on one question and counts their independent votes."
 				},
 				"tui-worker-list": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 inside PanTerm after a three-worker poll, listing the completed run and its participants.",
+					"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 in the PanCode window after a three-worker poll, listing the completed run and its participants.",
 					"caption": "Alt+2 opens the in-process Agents hub directly inside PanCode to list and inspect this session's workers."
 				}
 			},
@@ -1331,8 +1317,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "voted|\u2713 Done\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "voted|✓ Done\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
@@ -1355,8 +1341,8 @@
 			"shots": {
 				"tui-worker-list-home": {
 					"label": "Agents",
-					"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 inside PanTerm after a three-participant poll on local AI: lists the completed council run and its participants.",
-					"caption": "Agents panel (Alt+2) after a three-worker poll inside PanTerm."
+					"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 in the PanCode window after a three-participant poll on local AI: lists the completed council run and its participants.",
+					"caption": "Agents panel (Alt+2) after a three-worker poll in the PanCode window."
 				}
 			},
 			"panterm": true,
@@ -1395,8 +1381,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
@@ -1419,8 +1405,8 @@
 			"shots": {
 				"tui-context-home": {
 					"label": "/context",
-					"alt": "PanCode 0.9.9 /context panel inside PanTerm after one turn on local AI: shows the context meter and breakdown of system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, and next-request headroom.",
-					"caption": "/context panel after one turn inside PanTerm."
+					"alt": "PanCode 0.9.9 /context panel in the PanCode window after one turn on local AI: shows the context meter and breakdown of system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, and next-request headroom.",
+					"caption": "/context panel after one turn in the PanCode window."
 				}
 			},
 			"panterm": true,
@@ -1432,7 +1418,7 @@
 		},
 		{
 			"id": "panterm-context-board",
-			"summary": "live multi-turn session inside PanTerm with the /context board open beside the transcript",
+			"summary": "live multi-turn session in the PanCode window with the /context board open beside the transcript",
 			"title": "Live /context board in PanCode",
 			"live": true,
 			"model": "gemma-4-26b",
@@ -1476,8 +1462,8 @@
 					"timeout": 30
 				},
 				{
-					"until": "bookshelf-api \u00b7 idle",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "bookshelf-api · idle",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 360
 				},
 				{
@@ -1494,12 +1480,12 @@
 					"timeout": 30
 				},
 				{
-					"gone": "bookshelf-api \u00b7 idle",
+					"gone": "bookshelf-api · idle",
 					"timeout": 30
 				},
 				{
-					"until": "bookshelf-api \u00b7 idle",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "bookshelf-api · idle",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 360
 				},
 				{
@@ -1516,12 +1502,12 @@
 					"timeout": 30
 				},
 				{
-					"gone": "bookshelf-api \u00b7 idle",
+					"gone": "bookshelf-api · idle",
 					"timeout": 30
 				},
 				{
-					"until": "bookshelf-api \u00b7 idle",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "bookshelf-api · idle",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 360
 				},
 				{
@@ -1538,12 +1524,12 @@
 					"timeout": 30
 				},
 				{
-					"gone": "bookshelf-api \u00b7 idle",
+					"gone": "bookshelf-api · idle",
 					"timeout": 30
 				},
 				{
-					"until": "bookshelf-api \u00b7 idle",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "bookshelf-api · idle",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 360
 				},
 				{
@@ -1556,8 +1542,8 @@
 			"shots": {
 				"panterm-context-board": {
 					"label": "/context board",
-					"alt": "PanCode 0.9.9 /context board open beside a multi-turn session on bookshelf-api inside PanTerm: shows the live context well filled below the compaction trigger line with colored blocks across system, tools, agents, skills, project, messages, and tool results, solid cached and hatched prefill cells, the category legend, and session cache totals.",
-					"caption": "/context board (Alt+K) draws the live context well, category breakdown, and cache state beside the transcript inside PanTerm."
+					"alt": "PanCode 0.9.9 /context board open beside a multi-turn session on bookshelf-api in the PanCode window: shows the live context well filled below the compaction trigger line with colored blocks across system, tools, agents, skills, project, messages, and tool results, solid cached and hatched prefill cells, the category legend, and session cache totals.",
+					"caption": "/context board (Alt+K) draws the live context well, category breakdown, and cache state beside the transcript in the PanCode window."
 				}
 			},
 			"panterm": true,
@@ -2316,12 +2302,12 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
-					"pause": 1.0
+					"pause": 1
 				},
 				{
 					"marker": "sent"
@@ -2391,12 +2377,12 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
-					"pause": 1.0
+					"pause": 1
 				},
 				{
 					"marker": "done"
@@ -2548,8 +2534,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "secret_path_bash|\u2713 (?:Done\\s\u00b7\\s)?\\d",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "secret_path_bash|✓ (?:Done\\s·\\s)?\\d",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240,
 					"pause": 1.5
 				},
@@ -2557,8 +2543,8 @@
 					"marker": "blocked"
 				},
 				{
-					"until": "(?:\u2713 (?:Done\\s\u00b7\\s)?\\d|! Partly done\\s\u00b7)",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ (?:Done\\s·\\s)?\\d|! Partly done\\s·)",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"read": 3,
 					"timeout": 240,
 					"pause": 2
@@ -2658,8 +2644,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:\u2713 (?:Done\\s\u00b7\\s)?\\d|! Partly done\\s\u00b7)",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ (?:Done\\s·\\s)?\\d|! Partly done\\s·)",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240,
 					"pause": 2
 				},
@@ -2767,8 +2753,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
@@ -2800,12 +2786,12 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "Reply from local \u00b7 qwen3\\.8-27b[\\s\\S]*(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "Reply from local · qwen3\\.8-27b[\\s\\S]*(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
-					"pause": 1.0
+					"pause": 1
 				},
 				{
 					"marker": "done"
@@ -2870,12 +2856,12 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:\u2713 Done|! Partly done)\\s\u00b7",
-					"approve": "\u21b5 Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
 				{
-					"pause": 1.0
+					"pause": 1
 				},
 				{
 					"marker": "done"
@@ -3035,7 +3021,7 @@
 		{
 			"id": "gui-desktop",
 			"summary": "the desktop app on the calibration-lab project: a finished build-and-test task, the approval card for git push, then the Start a session page",
-			"title": "PanCode desktop app on GitHub Copilot",
+			"title": "PanCode desktop app",
 			"live": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -3090,7 +3076,7 @@
 				},
 				{
 					"see": "\\d+ tool calls?\\n",
-					"approve": "role=button[name=/^Approve/]",
+					"approve": "role=button[name=/^(?:Confirm: )?Approve/]",
 					"timeout": 240
 				},
 				{

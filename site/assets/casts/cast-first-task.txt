@@ -1,5 +1,5 @@
 A first task in PanCode: fix a failing test and verify
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 == ready
 
@@ -15,7 +15,7 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
    ██████  ██    ██ ███   ██
    ██   ██ ████████ ████  ██
    ██████  ██    ██ ██ ██ ██
-   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9 · Systems software for coding agents
    ██       ██████  ██   ███         awareness  not indexed yet · /context init
                                      last here  no earlier session here
  ██████  ██████  ██████  ███████
@@ -37,44 +37,44 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.                Ctrl+G X dismiss
- autonomy default · ~/…/calibration-lab                                             ctx 262k window │ local · qwen4-35b
+ autonomy default · ~/…/calibration-lab · main                                      ctx 262k window │ local · qwen4-35b
  ? keys · / commands · ↓ workers  → tasks               Try /run to dispatch parallel workers │ PanCode │ Alt+U harness
 
 == done
 
 ○ Fixing absolute-zero test failure                                                                ⚙ qwen4-35b · default
-▣ ~/projects/calibration-lab (home)  + attach                                                                ◷ 2yet live
-  │  24    return kelvin - CELSIUS_KELVIN_OFFSET;
-  │  25 }
+▣ ~/projects/calibration-lab (home)  + attach                                                         session #28g3 live
   │     ...
 
-$ Panos ran `npm test 2>&1 | tail -15`                                                              exit 0 · 15 lines ✓
-  │ … 10 earlier lines · /views
+$ checked test                                                                                      exit 0 · 19 lines ✓
+  │ … 13 earlier lines · /views
   │ ℹ pass 7
   │ ℹ fail 0
   │ ℹ skipped 0
   │ ℹ todo 0
-  │ ℹ duration_ms 59.871367
+  │ ℹ duration_ms 49.396127
 
-│ Thinking · TheThe tests are passing now, so I can wrap this up.
+? declared done                                                                                                       ✓
 
-✦ Fixed and all 7 tests pass.
+│ Thinking · … 2 rows
+│ 7 cases including the absolute zero test passed. Note that the initial test execution was done with operator
+│ approval.
 
-  The cause: kelvinToCelsius in temperature.mjs rejected 0 K with if (kelvin <= 0), but 0 K is absolute zero, not below
-  it — the test calls kelvinToCelsius(0) and expects -273.15°C. The Celsius and Fahrenheit guards in the same file
-  already used < against their zero points, so this one check was just inconsistent with its siblings. The strongest
-  other candidate was a floating-point issue in the conversion math, but the failure trace pointed straight at the
-  guard throwing a RangeError before any arithmetic ran.
+✦ Fixed: kelvinToCelsius was rejecting 0 K itself. Its guard in temperature.mjs:21 read if (kelvin <= 0), treating 0 K
+  as below absolute zero, so assert.equal(kelvinToCelsius(0), -273.15) threw a RangeError before the conversion could
+  run. The other three functions use a strict < comparison, which is the correct convention — 0 K is absolute zero and
+  must convert to -273.15°C.
 
-  The fix was changing kelvin <= 0 to kelvin < 0 at temperature.mjs:22. Negative kelvin values still throw (the
-  "rejects temperatures below absolute zero" test still passes), and npm test now reports 7 pass, 0 fail. The change is
-  uncommitted, in the working tree.
+  I changed the guard to if (kelvin < 0). The "rejects below absolute zero" test doesn't regress: it only asserts that
+  negative kelvin values (-0.001, -1) throw, and those still do.
 
-✓ Done · 6.4s work · 13s waiting on you · 6 calls · new in 6.2k · out 705 · cached 118k · 21:55
+  Reran the declared test check (node --test): all 7 tests pass, including the absolute-zero one.
+
+✓ Done · 9.3s work · 13s waiting on you · 7 calls · new in 6.7k · out 1.1k · cached 143k · 14:05
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  i checks passed; coverage of the change not measured                                                  Ctrl+G X dismiss
- autonomy default · calibration-lab · main*     ctx ▌▒──── 8% │ think on (this model always thinks) │ local · qwen4-35b
+ autonomy default · calibration-lab · main*     ctx ▌▒──── 9% │ think on (this model always thinks) │ local · qwen4-35b
  /views inspects recorded tool calls and full outputs                                                     Alt+U harness

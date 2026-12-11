@@ -1,0 +1,50 @@
+<svg class="research-die" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 490" role="img" aria-label="PanCode's mark in relief. Four engraved facets leave a for-all sign in the space between them.">
+  <defs>
+    <linearGradient id="research-die-green" x1="6" y1="8" x2="26" y2="58" gradientUnits="userSpaceOnUse"><stop class="mark-stop-left-a"/><stop class="mark-stop-left-b" offset="1"/></linearGradient>
+    <linearGradient id="research-die-teal" x1="12" y1="6" x2="52" y2="22" gradientUnits="userSpaceOnUse"><stop class="mark-stop-top-a"/><stop class="mark-stop-top-b" offset="1"/></linearGradient>
+    <linearGradient id="research-die-blue" x1="58" y1="8" x2="38" y2="58" gradientUnits="userSpaceOnUse"><stop class="mark-stop-right-a"/><stop class="mark-stop-right-b" offset="1"/></linearGradient>
+    <linearGradient id="research-die-gold" x1="32" y1="26" x2="32" y2="56" gradientUnits="userSpaceOnUse"><stop class="mark-stop-point-a"/><stop class="mark-stop-point-b" offset="1"/></linearGradient>
+    <linearGradient id="research-die-light" x1="-5" y1="22" x2="62" y2="45" gradientUnits="userSpaceOnUse">
+      <stop class="research-die-shade" stop-opacity=".16"/><stop class="research-die-glint" offset=".38" stop-opacity="0"/>
+      <stop class="research-die-glint" offset=".5" stop-opacity=".34"/><stop class="research-die-glint" offset=".63" stop-opacity=".04"/>
+      <stop class="research-die-shade" offset="1" stop-opacity=".18"/>
+    </linearGradient>
+    <g id="research-die-section">
+      <g data-research-piece="left"><path class="research-die-left" d="M6.04 10.72L30.45 60H18A14 14 0 0 1 4 46V18A14 14 0 0 1 6.04 10.72Z"/></g>
+      <g data-research-piece="top"><path class="research-die-top" d="M18 4H46A14 14 0 0 1 54.34 6.76L46.55 22.5H17.45L9.66 6.76A14 14 0 0 1 18 4Z"/></g>
+      <g data-research-piece="right"><path class="research-die-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18V46A14 14 0 0 1 46 60Z"/></g>
+      <g data-research-piece="point"><path class="research-die-point" d="M19.93 27.5H44.07L32 51.87Z"/></g>
+    </g>
+    <!-- A single engraved curve, stepped across the face like a line engraving. -->
+    <path id="research-die-bur" d="M-10 3C2 4 8 15 18 13C33 10 29-8 45-9S60 6 78-2"/>
+    <g id="research-die-two"><use href="#research-die-bur"/><use href="#research-die-bur" y="0.84"/></g>
+    <g id="research-die-four"><use href="#research-die-two"/><use href="#research-die-two" y="1.68"/></g>
+    <g id="research-die-eight"><use href="#research-die-four"/><use href="#research-die-four" y="3.36"/></g>
+    <g id="research-die-band"><use href="#research-die-eight"/><use href="#research-die-eight" y="6.72"/></g>
+    <pattern id="research-die-etch" width="80" height="13.44" patternUnits="userSpaceOnUse" x="-8">
+      <g class="research-die-etch"><use href="#research-die-band" y="-13.44"/><use href="#research-die-band"/><use href="#research-die-band" y="13.44"/></g>
+    </pattern>
+    <pattern id="research-die-grid" width="18" height="18" patternUnits="userSpaceOnUse"><circle class="research-die-dot" cx="1" cy="1" r="1"/></pattern>
+    <radialGradient id="research-die-fade"><stop offset=".46" class="research-die-mask"/><stop offset="1" class="research-die-mask" stop-opacity="0"/></radialGradient>
+    <mask id="research-die-field" mask-type="alpha"><ellipse cx="310" cy="250" rx="340" ry="265" fill="url(#research-die-fade)"/></mask>
+    <g id="research-die-lamina"><use class="research-die-stock" href="#research-die-section"/><use class="research-die-seam" href="#research-die-section" x=".08" y="-.24"/></g>
+    <g id="research-die-depth"><use href="#research-die-lamina"/><use href="#research-die-lamina" x=".22" y="-.68"/><use href="#research-die-lamina" x=".44" y="-1.36"/></g>
+  </defs>
+  <g aria-hidden="true">
+    <rect width="620" height="490" fill="url(#research-die-grid)" mask="url(#research-die-field)"/>
+    <g class="research-die-platen" transform="matrix(6.12 -1.64 2.65 4.65 27 196)">
+      <rect x="-2" y="-2" width="68" height="68" rx="16" stroke-dasharray=".32 .84"/>
+      <rect x="3" y="3" width="58" height="58" rx="14.5"/>
+      <path d="M7.4 7.6 32 57.4 56.6 7.6M16.2 25h31.6M-5 32h6m-3-3v6m65-3h6m-3-3v6M32-5v6m-3-3h6m-3 65v6m-3-3h6"/>
+    </g>
+    <g data-research-die transform="matrix(6.12 -1.64 2.65 4.65 30 119)">
+      <path class="research-die-channel" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" d="M7.85 8.7 32 57.4 56.15 8.7M15.9 25h32.2"/>
+      <use href="#research-die-depth" x="-1.98" y="6.12"/>
+      <use href="#research-die-depth" x="-1.32" y="4.08"/>
+      <use href="#research-die-depth" x="-.66" y="2.04"/>
+      <use class="research-die-face" href="#research-die-section"/>
+      <use class="research-die-hatch" href="#research-die-section"/>
+      <use class="research-die-sheen" href="#research-die-section"/>
+    </g>
+  </g>
+</svg>

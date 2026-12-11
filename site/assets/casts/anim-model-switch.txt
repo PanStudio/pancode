@@ -1,5 +1,5 @@
 Switch models mid-session with /model
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 == ready
 
@@ -14,7 +14,7 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
    ██ ██ █████ ███ █
    ████  ██ ██ ██ ██
    ██    ██ ██ ██  █
-   ██     ███  ██  █      ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+   ██     ███  ██  █      ◥▼◤ PanCode 0.9.9 · Systems software for coding agents
                           Run /tour or ask "Show me around PanCode"
  ████  ███  ████  █████
 ██    ██ ██ ██ ██ ██
@@ -47,7 +47,7 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 
 
 
-◥▼◤ PanCode 0.9.9-rc.1
+◥▼◤ PanCode 0.9.9
 
 
 
@@ -81,7 +81,7 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 
 
 
-◥▼◤ PanCode 0.9.9-rc.1
+◥▼◤ PanCode 0.9.9
 
 
 

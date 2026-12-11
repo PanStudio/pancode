@@ -258,8 +258,9 @@
 	}
 	// Tab sets: install commands per method or shell. Panels are the children
 	// marked data-tab; without script every panel stays visible under its own
-	// label. Windows visitors start on the Windows panel, whose text says what
-	// works there today. A link to a heading inside a panel opens that panel.
+	// label. Windows visitors start on the Windows panel, which shows both the
+	// native PowerShell and WSL 2 choices without guessing between them. A link
+	// to a heading inside a panel opens that panel.
 	const windows = /Windows/i.test(navigator.userAgentData?.platform ?? navigator.userAgent);
 	for (const [number, set] of [...document.querySelectorAll("[data-tabs]")].entries()) {
 		const panels = [...set.children].filter((child) => child.hasAttribute("data-tab"));

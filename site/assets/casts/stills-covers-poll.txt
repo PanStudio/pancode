@@ -1,10 +1,10 @@
 Poll and worker list
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 == tui-poll
 
 home | threads | folders   │○ Untitled goal                                                                                 ⚙ qwen4-35b · default
-                           │▣ ~/projects/calibration-lab (home)  + attach                                                             ◷ 32fk live
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                      session #3jva live
 ○ Untitled goal            │
   calibration-lab · idle   │
                            │
@@ -19,23 +19,23 @@ home | threads | folders   │○ Untitled goal                                 
                            │
                            │
                            │
-                           │◥▼◤ PanCode 0.9.9-rc.1
+                           │
+                           │◥▼◤ PanCode 0.9.9
                            │
                            │▌ /poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module
                            │▌ package like this one use?
                            │
                            │↳ council · round 1
-                           │  ✓ ◇ ↳ p3 · local · qwen4-35b   3.6s  node:test: node:test. The package is already built for it: package.json decl…
-                           │  ✓ ◇ ↳ p2 · local · qwen4-35b   3.3s  node:test: node:test. The package is a dependency-free ES module (`"type": "…
-                           │  ✓ ◇ ↳ p1 · local · qwen4-35b   3.4s  node:test: node:test. The package already uses it: package.json declares "ty…
-                           │  ✓ ◇ council of 3                     vote: node:test 3–0 · run 2mkoocw9p86t
+                           │  ✓ ◇ ↳ p2 · local · qwen4-35b   4.1s  node:test: node:test. The package is already built around it: package.json h…
+                           │  ✓ ◇ ↳ p3 · local · qwen4-35b   4.5s  node:test: node:test. The package is a zero-dependency ES module (`"type": "…
+                           │  ✓ ◇ ↳ p1 · local · qwen4-35b   4.8s  node:test: node:test. package.json declares "type": "module" with a zero-dep…
+                           │  ✓ ◇ council of 3                     vote: node:test 3–0 · run j7fq8mqeym3k
                            │    │ vote: node:test 3–0
-                           │    │ members p1: /views dispatch:237sfhcg3nnb · p2: /views dispatch:1vpjme1gw8p7 · p3: /views dispatch:2zbxizhie3d8
+                           │    │ members p1: /views dispatch:12b30m0qps9u · p2: /views dispatch:yzpdpthuh5p3 · p3: /views dispatch:3ke2qnxnbrry
                            │
                            │i poll · 2 entries
                            │  │ poll       3 of 3 voted; majority: node:test
                            │  │ node:test  ### 3 (100%)
-                           │
                            │
                            │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
                            │ Ask Panos…
@@ -46,26 +46,26 @@ new                   menu │━━━━━━━━━━━━━━━━�
 == tui-worker-list
 
 home | threads | folders   │○ Untitled goal                                                                                 ⚙ qwen4-35b · default
-                           │▣ ~/projects/calibration-lab (home)  + attach                                                             ◷ 32fk live
+                           │▣ ~/projects/calibration-lab (home)  + attach                                                      session #3jva live
 ○ Untitled goal            │
   calibration-lab · idle   │━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
                            │
                            │  ┌─ Run list ────────────────────────────────────────────────────────────────────────────────────────── 1 entry ─┐
                            │  │   state   agent         time  in  out  now · task                                                             │
                            │  │ ╌╌ Completed · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ │
-                           │  │ ❯ ✓ done  council of 3  3.6s           You are one participant in an opinion poll. Answer from your own judg… │
+                           │  │ ❯ ✓ done  council of 3  4.8s           You are one participant in an opinion poll. Answer from your own judg… │
                            │  └───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
                            │
                            │  ┌─ Selected run ────────────────────────────────────────────────────────────────────────────────────────────────┐
-                           │  │ council of 3 · You are one participant in an opinion poll. Answer from your own judgment, independ… ─── 3.6s  │
+                           │  │ council of 3 · You are one participant in an opinion poll. Answer from your own judgment, independ… ─── 4.8s  │
                            │  │ ❯ p1                                 p2                                   p3                                  │
                            │  │ local · qwen4-35b                    local · qwen4-35b                    local · qwen4-35b                   │
-                           │  │ ✓ answered, not verified · 3.4s · …  ✓ answered, not verified · 3.3s · …  ✓ answered, not verified · 3.6s · … │
-                           │  │ │ node:test: node:test. The package  │ node:test: node:test. The package  │ node:test: node:test. The package │
-                           │  │ │ already uses it: package.json      │ is a dependency-free ES module     │ is already built for it:          │
-                           │  │ │ declares "type": "module" with     │ (`"type": "module"`) whose         │ package.json declares "type":     │
-                           │  │ │ the script "node --test            │ existing suite already runs on     │ "module" with "test": "node       │
-                           │  │ │ … 17 more in /views dispatch:237…  │ … 19 more in /views dispatch:1vp…  │ … 19 more in /views dispatch:2zb… │
+                           │  │ ✓ answered, not verified · 4.8s · …  ✓ answered, not verified · 4.1s · …  ✓ answered, not verified · 4.5s · … │
+                           │  │ │ node:test: node:test.              │ node:test: node:test. The package  │ node:test: node:test. The package │
+                           │  │ │ package.json declares "type":      │ is already built around it:        │ is a zero-dependency ES module    │
+                           │  │ │ "module" with a zero-dependency    │ package.json has no dependencies   │ (`"type": "module"`, no           │
+                           │  │ │ scripts block and "test": "node    │ at all and its test script is      │ dependencies in package.json)     │
+                           │  │ │ … 21 more in /views dispatch:12b…  │ … 17 more in /views dispatch:yzp…  │ … 16 more in /views dispatch:3ke… │
                            │  │ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ │
                            │  │ synthesis                                                                                                     │
                            │  │ local · qwen4-35b                                                                                             │

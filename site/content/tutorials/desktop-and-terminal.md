@@ -1,27 +1,31 @@
-Open PanCode in PanTerm, its bundled terminal window, for the full agentic development environment, or run `pancode` in any terminal emulator. Choose the desktop alpha when you want a browser window for your projects and conversations. It runs on your machine.
+Open PanCode in its own window for the full workspace, or run `pancode` in any terminal emulator. Run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` to open the web workspace on your machine.
 
-## PanCode in PanTerm and the terminal
+## PanCode in its own window and in any terminal
 
-Open PanCode from your app menu, Start Menu, `~/Applications/PanCode.app` or installer choice `1` to boot PanTerm straight into Panos at home, or run bare `pancode` inside any terminal emulator:
+Open PanCode from your app menu, Start Menu, `~/Applications/PanCode.app` or installer choice `1` to open the PanCode window on Panos at home by default (falling back to your terminal when no window can open), or run bare `pancode` inside any terminal emulator:
 
 ```sh
 cd /path/to/your/project
 pancode
 ```
 
-![PanCode 0.9.9 launcher-window home boot inside PanTerm: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.](/assets/tui-boot.webp)
+![PanCode 0.9.9 home boot in the PanCode window: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.](/assets/tui-boot.webp)
 
-PanTerm ships on Linux x64 (glibc 2.28 or newer), WSL x64, macOS (arm64 and x64) and native Windows x64 with its own bundled font, system light and dark themes, monitor refresh-rate tracking, tabs and split panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down in the Tab menu on macOS).
+The PanCode window ships on native Linux x64 (glibc 2.28 or newer), WSL x64, macOS (arm64 and x64) and native Windows x64 with its own bundled font, system light and dark themes, monitor refresh-rate tracking, tabs and split panes (Panos manages splits through the window control channel; on macOS, Split Right and Split Down in the Tab menu also split panes).
 
-Inside fullscreen PanTerm, the mouse-ready `HOME | THREADS | FOLDERS` side rail starts expanded (on `HOME` at home and `THREADS` in a project). Toggle it with `Alt+H` or focus it with `Left` on an empty composer. Projects and sessions open in new PanTerm tabs (focusing open session tabs instead of duplicating), and Panos can open, focus and close agent tabs and panes.
+In a fullscreen PanCode window, the mouse-ready `HOME | THREADS | FOLDERS` side rail starts expanded (on `HOME` at home and `THREADS` in a project). Toggle it with `Alt+H` or focus it with `Left` on an empty composer (both are PanCode TUI bindings).
+
+When window tab control is active, projects and sessions open in new tabs (focusing open session tabs instead of duplicating), and Panos can open, focus and close agent tabs and panes.
 
 ::: capture panterm-home panterm-home-menu panterm-rail panterm-tabs-panes
-PanTerm in practice: home boot, the HOME row menu, the FOLDERS rail, and project tabs with split panes.
+The PanCode window in practice: home boot, the HOME row menu, the FOLDERS rail, and project tabs with split panes.
 :::
 
-On Windows and WSL, closing a running PanTerm window hides it in the notification area instead of ending your session. In every terminal, PanCode combines the conversation, tool calls, permissions, five panels (`Alt+1` Chat, `Alt+2` Agents, `Alt+3` Tasks, `Alt+4` Board, `Alt+5` Views) and the first-run tour (six steps in PanTerm, four outside; replay with `/tour`).
+On Windows (including WSL using the Windows PanCode window), while the notification-area tray icon is active and a tab's session is still running, closing the window hides it to the tray instead of ending your session; choosing Quit PanCode from the tray ends the sessions. On Linux and macOS, closing the window ends its sessions.
 
-![PanCode 0.9.9 inside PanTerm on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.](/assets/tui-verify.webp)
+In every terminal, PanCode combines the conversation, tool calls, permissions, five TUI panels (`Alt+1` Chat, `Alt+2` Agents, `Alt+3` Tasks, `Alt+4` Board, `Alt+5` Views) and the first-run tour (four core steps, plus a side-rail step when the rail is shown and a tabs step when window tab control is active; replay with `/tour`).
+
+![PanCode 0.9.9 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.](/assets/tui-verify.webp)
 
 Each tool call stays on its own line with its result, so you can see what ran before you read the answer. `/views` opens the recorded calls and their output.
 

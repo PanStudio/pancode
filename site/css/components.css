@@ -548,6 +548,11 @@
 	.installer-method .installer-command + .installer-command {
 		margin-block-start: var(--space-2);
 	}
+	.installer-choice + .installer-choice {
+		margin-block-start: var(--space-4);
+		padding-block-start: var(--space-4);
+		border-block-start: 1px solid var(--line);
+	}
 	.installer-note {
 		margin-block-start: var(--space-3);
 		color: var(--muted);

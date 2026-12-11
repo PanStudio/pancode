@@ -1,73 +1,344 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
-/* The overview. Opens with the PanTerm window, varies section rhythm across the five pillars, and closes
-   on the install tabs beside the welcome screen. Only tokens and shared components. */
+/* The overview. Opens on the stone and the workspace inside it, varies section rhythm across the five
+   pillars, and closes on the install tabs beside the welcome screen. Only tokens and shared components. */
 @layer landing {
 	.landing [hidden] {
 		display: none;
 	}
 
-	/* Hero: two-column claim and install line above the full-width PanTerm home window. */
+	/* Hero: the stone opens on the workspace. The mark stands before the claim as the for-all sign stands
+	   before a statement; light behind it leaks through the channel. Static by default: the stone at rest
+	   beside the words, the PanCode window below. Where script runs and motion is welcome the hero becomes a
+	   pinned scene: the stage stays while the words scroll away, the stone splits along its channel and the
+	   window inside it shows three Panos highlights. hero.js opts in with data-live, so a script that never
+	   runs leaves the static hero, and reads --hero-mode back to know which one it drives. The words' row is
+	   one stage tall in both, so the opt-in moves nothing on screen. */
 	.landing-hero {
+		--hero-mode: static;
+		--stage-h: calc(100svh - var(--header));
+		--page-w: min(var(--page), 100% - 6rem);
+		--hero-gap: var(--space-7);
+		--stone: min((var(--page-w) - var(--hero-gap)) * 5 / 12 - var(--space-6), 62svh, 34rem);
+		--hero-core-a: var(--pancode-green100);
+		--hero-core-b: var(--pancode-azure100);
+		--hero-ray-pan: var(--pancode-green400);
+		--hero-ray-mid: var(--pancode-teal400);
+		--hero-ray-code: var(--pancode-azure400);
+		--hero-ray-warm: var(--pancode-amber300);
+		--hero-mote: var(--pancode-ink1);
+		--hero-spark: var(--pancode-amber300);
+		position: relative;
 		display: grid;
-		gap: var(--space-5);
-		padding-block: var(--space-4) var(--space-7);
-		border: 0;
+		grid-template-columns: minmax(0, 1fr);
+		isolation: isolate;
+		overflow: clip;
 	}
-	.hero-top {
+	html[data-theme="light"] .landing-hero {
+		--hero-core-a: var(--pancode-green700);
+		--hero-core-b: var(--pancode-azure700);
+		--hero-ray-pan: var(--pancode-green100);
+		--hero-ray-mid: var(--pancode-azure100);
+		--hero-ray-code: var(--pancode-azure200);
+		--hero-ray-warm: var(--pancode-amber50);
+		--hero-spark: var(--pancode-orange700);
+	}
+	/* The stage carries the ground so the light can screen over it on dark and multiply into it on paper. */
+	.hero-stage {
+		grid-area: 1 / 1;
+		position: relative;
+		z-index: 0;
+		overflow: clip;
+		background: var(--paper);
+	}
+	.hero-light {
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		inline-size: 100%;
+		block-size: 100%;
+		pointer-events: none;
+		mix-blend-mode: screen;
+	}
+	html[data-theme="light"] .hero-light {
+		mix-blend-mode: multiply;
+	}
+	.hero-stone {
+		position: absolute;
+		inset-block-start: 50%;
+		inset-inline-start: calc(
+			(100% - var(--page-w)) /
+			2 +
+			((var(--page-w) - var(--hero-gap)) * 5 / 12 - var(--stone)) /
+			2
+		);
+		inline-size: var(--stone);
+		aspect-ratio: 1;
+		margin-block-start: calc(var(--stone) / -2);
+	}
+	/* The halo under the stone on dark; it resolves to none on light. */
+	.hero-stone::before {
+		content: "";
+		position: absolute;
+		inset: -45%;
+		z-index: -1;
+		background: var(--glow-halo);
+	}
+	.hero-stone-art {
+		display: block;
+		inline-size: 100%;
+		block-size: 100%;
+		overflow: visible;
+	}
+	.hero-trace path {
+		fill: none;
+		stroke-width: 5.6;
+		stroke-dasharray: 100;
+	}
+	.hero-trace-a {
+		stop-color: var(--hero-core-a);
+	}
+	.hero-trace-b {
+		stop-color: var(--hero-core-b);
+	}
+	html[data-theme="light"] .hero-trace {
+		opacity: 0;
+	}
+	.hero-sheen-stop {
+		stop-color: var(--pancode-ink1);
+	}
+	html[data-theme="light"] .hero-sheen-stop {
+		stop-color: var(--pancode-cream1);
+	}
+
+	.hero-copy {
+		grid-area: 1 / 1;
+		position: relative;
+		z-index: 2;
 		display: grid;
-		grid-template-columns: minmax(0, 6.5fr) minmax(0, 5.5fr);
-		gap: var(--space-4) var(--space-7);
-		align-items: start;
+		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+		column-gap: var(--hero-gap);
+		align-items: center;
+		min-block-size: var(--stage-h);
+		padding-block: var(--space-7);
 	}
-	.hero-copy,
-	.hero-try {
+	.hero-words {
+		grid-column: 2;
 		min-inline-size: 0;
 	}
-	.hero-topline {
-		margin: 0 0 var(--space-2);
+	.hero-release {
+		margin: 0 0 var(--space-5);
 	}
-	.hero-copy h1 {
-		font: var(--type-display);
-		font-size: clamp(2.25rem, 3.8vw, 3.6rem);
-		letter-spacing: var(--tracking-display);
+	.hero-words h1 {
 		margin: 0;
+		font-size: clamp(2.75rem, 5.7vw, 5.5rem);
+		line-height: 0.98;
 	}
 	.hero-lede {
-		font: var(--type-body);
-		line-height: 1.5;
+		max-inline-size: 38ch;
+		margin: var(--space-6) 0;
+		font: var(--type-lede);
 		color: var(--ink-soft);
-		margin: 0 0 var(--space-3);
 	}
-	.hero-foot {
+	.hero-words :is(.installer-command, .installer-note) {
+		max-inline-size: 34rem;
+	}
+	.hero-words .installer-note {
+		margin-block-start: var(--space-3);
+	}
+	.hero-links {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: var(--space-2) var(--space-4);
-		margin-block-start: var(--space-2);
+		gap: var(--space-2) var(--space-6);
+		margin: var(--space-4) 0 0;
 	}
-	.hero-foot .installer-note {
-		margin: 0;
+
+	/* The PanCode window. Captures keep their recorded ground; three of them share one cell, so a change of
+	   highlight never moves the page. */
+	.hero-reel {
+		grid-row: 2;
+		grid-column: 1;
+		position: relative;
+		z-index: 2;
+		margin-block: 0 var(--space-8);
 	}
-	.hero-try-links {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2) var(--space-5);
-		margin: 0;
-	}
-	.hero-window {
+	.hero-frame {
+		display: grid;
+		inline-size: min(100%, 68rem);
+		margin-inline: auto;
+		aspect-ratio: 2040 / 1260;
+		overflow: clip;
+		background: var(--pancode-graphite1);
+		border: 1px solid var(--line-control);
 		border-radius: var(--radius-lg);
-		box-shadow: var(--glow-brand-soft);
+		box-shadow: var(--glow-brand-soft), var(--elevation-3);
 	}
-	.hero-window .artifact-body {
-		padding: 0;
+	.hero-shot {
+		grid-area: 1 / 1;
+		inline-size: 100%;
+		block-size: 100%;
+		object-fit: cover;
+		object-position: left top;
 	}
-	.hero-window .artifact-body a {
+	.hero-reel-caption {
+		display: grid;
+		justify-items: center;
+		gap: var(--space-2);
+		margin-block-start: var(--space-4);
+		text-align: center;
+	}
+	.hero-steps {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0 var(--space-5);
+	}
+	.hero-steps button {
+		display: grid;
+		gap: var(--space-2);
+		min-inline-size: 8rem;
+		min-block-size: 2.75rem;
+		padding: var(--space-2) 0;
+		background: transparent;
+		border: 0;
+		border-radius: var(--radius-xs);
+		color: var(--muted);
+		font: var(--type-small);
+		font-weight: 500;
+		text-align: start;
+		transition: color var(--motion-fast) var(--motion-ease);
+	}
+	.hero-steps button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+		color: var(--ink);
+	}
+	.hero-step-bar {
+		position: relative;
 		display: block;
+		block-size: 2px;
+		overflow: clip;
+		background: var(--line-strong);
+		border-radius: var(--radius-pill);
 	}
-	.hero-window .artifact-body img {
-		border-radius: 0;
+	.hero-step-bar::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		background: var(--accent);
+		transform-origin: left;
+		scale: var(--fill, 0) 1;
+	}
+	[aria-pressed="true"] > .hero-step-bar::after {
+		scale: var(--fill, 1) 1;
+	}
+	.hero-caption {
+		max-inline-size: 56ch;
+		margin: 0;
+		color: var(--ink-soft);
+		font: var(--type-small);
+	}
+
+	/* The pinned scene. The stage and the window are two sticky layers over the words' row and a runway row
+	   the visitor scrolls through; their grid area is the whole hero, so they stay pinned until it ends. */
+	@media (prefers-reduced-motion: no-preference) and (min-height: 32rem) {
+		.landing-hero[data-live] {
+			--hero-mode: live;
+			grid-template-rows: auto calc(var(--stage-h) * 2.3);
+		}
+		[data-live] .hero-stage {
+			grid-row: 1 / -1;
+			position: sticky;
+			inset-block-start: var(--header);
+			align-self: start;
+			block-size: var(--stage-h);
+		}
+		[data-live] .hero-reel {
+			grid-row: 1 / -1;
+			position: sticky;
+			inset-block-start: var(--header);
+			z-index: 1;
+			align-self: start;
+			display: grid;
+			align-content: center;
+			inline-size: 100%;
+			block-size: var(--stage-h);
+			margin: 0;
+			pointer-events: none;
+		}
+		/* While the stone is shut the window is unseen, but its steps stay in the tab order: focusing one
+		   scrolls the scene open. */
+		[data-live] .hero-reel:not([data-open]) :is(.hero-frame, .hero-reel-caption) {
+			opacity: 0;
+		}
+		[data-live] .hero-reel[data-open] .hero-reel-caption {
+			pointer-events: auto;
+		}
+		[data-live] .hero-frame {
+			inline-size: min(100% - 2.5rem, (var(--stage-h) - 9rem) * 2040 / 1260, 68rem);
+		}
+		.landing-hero[data-live]:not([data-reel]) .hero-reel {
+			display: none;
+		}
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.hero-stone-art :is(stop, path) {
+			transition:
+				stop-color var(--motion-base) var(--motion-ease),
+				stroke var(--motion-base) var(--motion-ease);
+		}
+	}
+
+	/* Below 1024 px the stone stands above the words. */
+	@media (max-width: 1023px) {
+		.landing-hero {
+			--stone: clamp(9rem, 32vw, 15rem);
+		}
+		.hero-stone {
+			inset-block-start: var(--space-6);
+			inset-inline-start: calc(50% - var(--stone) / 2);
+			margin: 0;
+		}
+		.hero-copy {
+			display: block;
+			padding-block: calc(var(--stone) + var(--space-6) * 2) var(--space-7);
+		}
+		.hero-lede {
+			max-inline-size: 46ch;
+		}
+	}
+	@media (max-width: 1023px) and (prefers-reduced-motion: no-preference) and (min-height: 32rem) {
+		.landing-hero[data-live] {
+			grid-template-rows: auto calc(var(--stage-h) * 2.7);
+		}
+	}
+	@media (max-width: 1100px) {
+		.landing-hero {
+			--page-w: calc(100% - 4rem);
+		}
+	}
+	@media (max-width: 599px) {
+		.landing-hero {
+			--page-w: calc(100% - 2.5rem);
+		}
+		.hero-copy {
+			padding-block: calc(var(--stone) + var(--space-5) * 2) var(--space-6);
+		}
+		.hero-release {
+			margin-block-end: var(--space-3);
+		}
+		.hero-lede {
+			margin-block: var(--space-4) var(--space-5);
+			font: var(--type-body);
+			font-size: 1.05rem;
+		}
+		.hero-reel {
+			margin-block-end: var(--space-7);
+		}
+		.hero-steps {
+			gap: 0 var(--space-4);
+		}
+		.hero-steps button {
+			min-inline-size: 6rem;
+		}
 	}
 
 	/* Command lists set as the terminal sets them: command left, description right. */
@@ -194,7 +465,6 @@
 	}
 
 	@media (max-width: 1023px) {
-		.hero-top,
 		.install-grid {
 			grid-template-columns: minmax(0, 1fr);
 			gap: var(--space-5);
@@ -212,10 +482,6 @@
 		}
 	}
 	@media (max-width: 599px) {
-		.landing-hero {
-			padding-block: var(--space-4) var(--space-6);
-			gap: var(--space-4);
-		}
 		.screens {
 			grid-template-columns: none;
 			grid-auto-flow: column;

@@ -49,7 +49,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, hostname, userInfo } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -144,6 +144,27 @@ const stampedPackagePath = join(scratch, "stamped-package.json");
 writeFileSync(stampedPackagePath, `${JSON.stringify({ ...pancodePackage, version: releaseVersion }, null, "\t")}\n`);
 const sandboxPackagePath =
 	pancode.packageDir === "." ? "/opt/pancode/package.json" : `/opt/pancode/${pancode.packageDir}/package.json`;
+// Stamp GUI client bundles carrying the pre-release version so the web client matches the stamped server.
+const stampedGuiBinds = [];
+if (pancodeVersion !== releaseVersion) {
+	const guiAssetsHost = join(pancode.root, pancode.packageDir, "dist/gui/client/assets");
+	const guiAssetsSandbox =
+		pancode.packageDir === "."
+			? "/opt/pancode/dist/gui/client/assets"
+			: `/opt/pancode/${pancode.packageDir}/dist/gui/client/assets`;
+	if (existsSync(guiAssetsHost)) {
+		const stampedGuiDir = join(scratch, "stamped-gui-assets");
+		mkdirSync(stampedGuiDir, { recursive: true });
+		for (const file of readdirSync(guiAssetsHost)) {
+			if (!file.endsWith(".js")) continue;
+			const raw = readFileSync(join(guiAssetsHost, file), "utf8");
+			if (!raw.includes(pancodeVersion)) continue;
+			const dest = join(stampedGuiDir, file);
+			writeFileSync(dest, raw.replaceAll(pancodeVersion, releaseVersion));
+			stampedGuiBinds.push("--ro-bind", dest, `${guiAssetsSandbox}/${file}`);
+		}
+	}
+}
 const buildNote = [
 	...(pancodeCommit ? [`commit ${pancodeCommit}`] : []),
 	...(pancodeVersion !== releaseVersion ? [`displayed as ${releaseVersion}`] : []),
@@ -541,6 +562,7 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 		"--ro-bind",
 		stampedPackagePath,
 		sandboxPackagePath,
+		...stampedGuiBinds,
 		...(scenario.privateNet ? ["--unshare-net", "--unshare-pid"] : []),
 		...[...(scenario.peers ?? []), ...(scenario.hostTools ?? [])].flatMap((name) => [
 			"--ro-bind",
@@ -1082,7 +1104,7 @@ function renderPanterm({ scenario, outDir, pantermShots }) {
 		const meta = scenario.shots?.[shot.id];
 		if (!meta) throw new Error(`${scenario.id}: PanTerm shot ${shot.id} has no caption in scenarios.json`);
 		const win = shot.window ?? { width: 1360, height: 840, scale: 1.5 };
-		const source = `PanCode ${pancodeVersion}${buildNote ? ` (${buildNote})` : ""} ${installed} captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario ${scenario.id}) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window ${win.width}x${win.height} at ${win.scale ?? 1.5}x scale, dark theme and reduced motion.${
+		const source = `PanCode ${pancodeVersion}${buildNote ? ` (${buildNote})` : ""} ${installed} captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario ${scenario.id}) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window ${win.width}x${win.height} at ${win.scale ?? 1.5}x scale, dark theme and reduced motion.${
 			scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""
 		}${scenario.live ? ` Chat: ${modelOf(scenario).source}.` : " No model."}${
 			scenario.peers ? ` Peer agent CLIs (${scenario.peers.join(", ")}) bound read-only, with no credentials.` : ""
@@ -1095,7 +1117,7 @@ function renderPanterm({ scenario, outDir, pantermShots }) {
 			label: meta.label,
 			alt: versioned(meta.alt),
 			caption: versioned(meta.caption),
-			interface: "PanTerm",
+			interface: "PanCode window",
 			version: releaseVersion,
 			capturedAt: today,
 			source: `${source} Window capture at the "${shot.id}" step.`,
@@ -1204,7 +1226,7 @@ try {
 		const registry = JSON.parse(readFileSync(join(site, "content/captures.json"), "utf8")).captures;
 		const made = new Set(spec.scenarios.flatMap((scenario) => [scenario.id, ...Object.keys(scenario.shots ?? {})]));
 		const left = Object.entries(registry)
-			.filter(([id, entry]) => (entry.interface === "Terminal" || entry.interface === "PanTerm") && !made.has(id))
+			.filter(([id, entry]) => (entry.interface === "Terminal" || entry.interface === "PanCode window") && !made.has(id))
 			.map(([id, entry]) => `${id} (${entry.version})`);
 		if (left.length) console.log(`coverage: no scenario re-records ${left.join(", ")}`);
 		const { checked, misses, notes } = quoteCheck({ scratch: values.publish ? undefined : scratch });

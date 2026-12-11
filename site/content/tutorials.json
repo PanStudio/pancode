@@ -53,8 +53,8 @@
   },
   {
     "slug": "desktop-and-terminal",
-    "title": "PanTerm, terminal or desktop: pick your workspace",
-    "description": "Open PanCode in PanTerm, any terminal or the local browser app. Find the shared model routes and the controls that belong to each interface.",
+    "title": "The PanCode window, any terminal, or the web",
+    "description": "Open PanCode in its own window, in any terminal, or on the web. See the shared model routes and the controls that belong to each surface.",
     "category": "First coding tasks",
     "time": "4 min",
     "author": "Anthony Kougkas",

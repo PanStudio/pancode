@@ -214,6 +214,8 @@ export async function startLocalAiProxy({
 								const choice = obj?.choices?.[0];
 								if (choice?.delta) {
 									if (choice.finish_reason) emitHeld();
+									// LiteLLM repeats reasoning_content as reasoning; passed on unheld, the copy doubles words in the recording.
+									if (typeof choice.delta.reasoning_content === "string") delete choice.delta.reasoning;
 									let modified = false;
 									let suppressed = true;
 									for (const field of ["reasoning_content", "content"]) {

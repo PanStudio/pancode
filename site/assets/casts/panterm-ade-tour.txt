@@ -1,5 +1,5 @@
-First-run onboarding tour inside PanTerm
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+First-run onboarding tour in the PanCode window
+Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 == panterm-tour
 
@@ -18,7 +18,7 @@ Start                      │
   pick a folder            │   ██████  ██    ██ ███   ██
 5 New project…             │   ██   ██ ████████ ████  ██
   create a folder          │   ██████  ██    ██ ██ ██ ██
-6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9 · Systems software for coding agents
   your home folder         │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
                            │                                     last here  no earlier session here
                            │ ██████  ██████  ██████  ███████

@@ -48,7 +48,7 @@ export function altCheck({ scratch, ids, entries } = {}) {
 	const wanted =
 		ids ??
 		Object.keys(registry).filter(
-			(id) => (registry[id].interface === "Terminal" || registry[id].interface === "PanTerm") && madeBy.has(id),
+			(id) => (registry[id].interface === "Terminal" || registry[id].interface === "PanCode window") && madeBy.has(id),
 		);
 	const take = (scenarioId, file) => scratch && join(scratch, scenarioId, "out", file);
 	const misses = [];

@@ -1,0 +1,870 @@
+/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* Tutorials page hero: reactive ∀ quantifier field, clickable four-facet PanCode stone, and
+   synchronized sample-prompt workbench. Loaded exclusively by /learn.html. */
+
+.lh-hero {
+	--lh-tilt-x: 0deg;
+	--lh-tilt-y: 0deg;
+	--lh-open: 0;
+	--lh-scroll: 0;
+	--lh-sheen-x: 50%;
+	--lh-facet-color: var(--pancode-orange400);
+	--lh-stone-glow: var(--pancode-orange400);
+	position: relative;
+	isolation: isolate;
+	overflow: clip;
+	padding-block: clamp(1rem, 1.8vw, 1.45rem) clamp(1.75rem, 3.2vw, 2.75rem);
+	border-block-end: 1px solid var(--line);
+}
+.lh-hero [hidden] {
+	display: none;
+}
+.lh-hero[data-lh-facet="panos"] {
+	--lh-facet-color: var(--pancode-orange400);
+	--lh-stone-glow: var(--pancode-orange400);
+}
+.lh-hero[data-lh-facet="models"] {
+	--lh-facet-color: var(--pancode-green400);
+	--lh-stone-glow: var(--pancode-green400);
+}
+.lh-hero[data-lh-facet="agents"] {
+	--lh-facet-color: var(--pancode-azure400);
+	--lh-stone-glow: var(--pancode-azure400);
+}
+.lh-hero[data-lh-facet="verify"] {
+	--lh-facet-color: var(--pancode-teal400);
+	--lh-stone-glow: var(--pancode-teal400);
+}
+html[data-theme="light"] .lh-hero[data-lh-facet="panos"] {
+	--lh-facet-color: var(--pancode-orange700);
+	--lh-stone-glow: var(--pancode-orange700);
+}
+html[data-theme="light"] .lh-hero[data-lh-facet="models"] {
+	--lh-facet-color: var(--pancode-green700);
+	--lh-stone-glow: var(--pancode-green700);
+}
+html[data-theme="light"] .lh-hero[data-lh-facet="agents"] {
+	--lh-facet-color: var(--pancode-azure700);
+	--lh-stone-glow: var(--pancode-azure700);
+}
+html[data-theme="light"] .lh-hero[data-lh-facet="verify"] {
+	--lh-facet-color: var(--pancode-teal700);
+	--lh-stone-glow: var(--pancode-teal700);
+}
+
+/* Full-bleed reactive ∀ lattice canvas and quiet atmospheric depth behind the hero. */
+.lh-field {
+	position: absolute;
+	inset: 0;
+	z-index: -2;
+	inline-size: 100%;
+	block-size: 100%;
+	display: block;
+	pointer-events: none;
+}
+.lh-atmosphere {
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	pointer-events: none;
+	background:
+		radial-gradient(42rem 30rem at 76% 24%, color-mix(in srgb, var(--lh-stone-glow) 13%, transparent), transparent 70%),
+		radial-gradient(34rem 24rem at 66% 30%, color-mix(in srgb, var(--spectrum-3) 9%, transparent), transparent 72%),
+		linear-gradient(180deg, transparent 80%, var(--paper) 100%);
+	transition: opacity var(--motion-entry) var(--motion-ease);
+}
+html[data-theme="light"] .lh-atmosphere {
+	background:
+		radial-gradient(40rem 28rem at 76% 24%, color-mix(in srgb, var(--lh-stone-glow) 6%, transparent), transparent 68%),
+		linear-gradient(180deg, transparent 84%, var(--paper) 100%);
+}
+
+.lh-inner {
+	position: relative;
+	display: grid;
+	gap: clamp(0.85rem, 1.4vw, 1.15rem);
+}
+
+/* Upper chamber: Tutorials heading & intro on the left, living interactive ∀ stone on the right. */
+.lh-chamber {
+	display: grid;
+	grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.68fr);
+	column-gap: clamp(1.5rem, 3.8vw, 3.25rem);
+	row-gap: var(--space-3);
+	align-items: center;
+}
+.lh-copy {
+	min-inline-size: 0;
+	display: grid;
+	gap: var(--space-3);
+	align-content: center;
+}
+.lh-copy > .eyebrow {
+	display: inline-flex;
+	align-items: center;
+	margin: 0;
+}
+.lh-copy > .eyebrow::before {
+	content: "∀" / "";
+	flex: none;
+	margin-inline-end: 0.6em;
+	color: var(--accent);
+	font-family: var(--font-mono);
+	font-weight: 500;
+}
+.lh-copy h1 {
+	font: var(--type-display);
+	font-size: clamp(2.1rem, 3.45vw, 3.25rem);
+	line-height: 1.03;
+	letter-spacing: var(--tracking-display);
+	margin: 0;
+}
+.lh-copy .lh-lede {
+	font: var(--type-body);
+	font-size: clamp(0.95rem, 1.04vw, 1.03125rem);
+	line-height: 1.54;
+	color: var(--ink-soft);
+	max-inline-size: 58ch;
+	margin: 0;
+}
+.lh-copy .lh-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-3) var(--space-5);
+	margin-block-start: var(--space-1);
+}
+.lh-copy .lh-actions .text-link {
+	margin-block-start: 0;
+}
+
+/* Right column: the four-facet interactive stone + tactile facet controls directly beneath it. */
+.lh-stone-col {
+	min-inline-size: 0;
+	display: grid;
+	justify-items: center;
+	gap: var(--space-2);
+}
+.lh-stone-box {
+	display: grid;
+	place-items: center;
+	perspective: 56rem;
+}
+.lh-stone-stage {
+	position: relative;
+	inline-size: clamp(10.5rem, 15.6vw, 13.75rem);
+	aspect-ratio: 1;
+	display: grid;
+	place-items: center;
+	cursor: pointer;
+	transform-style: preserve-3d;
+	transform: rotateX(var(--lh-tilt-x)) rotateY(var(--lh-tilt-y));
+	transition: transform var(--motion-fast) var(--motion-ease);
+}
+.lh-stone-stage::before {
+	content: "";
+	position: absolute;
+	inset: 14%;
+	border-radius: var(--radius-pill);
+	background: radial-gradient(
+		circle,
+		color-mix(in srgb, var(--lh-stone-glow) 28%, transparent) 0%,
+		color-mix(in srgb, var(--spectrum-3) 12%, transparent) 48%,
+		transparent 74%
+	);
+	opacity: 0.92;
+	pointer-events: none;
+	transition: opacity var(--motion-base) var(--motion-ease);
+}
+html[data-theme="light"] .lh-stone-stage::before {
+	background: radial-gradient(circle, color-mix(in srgb, var(--lh-stone-glow) 11%, transparent) 0%, transparent 68%);
+	opacity: 0.72;
+}
+.lh-stone-svg {
+	inline-size: 100%;
+	block-size: 100%;
+	overflow: visible;
+	display: block;
+}
+.lh-ring {
+	fill: none;
+	stroke: var(--line-strong);
+	stroke-width: 0.34;
+	transform-origin: 32px 32px;
+}
+.lh-ring-outer {
+	stroke-dasharray: 2 3.2;
+	opacity: 0.55;
+}
+.lh-ring-inner {
+	stroke-dasharray: 18 9 3 9;
+	stroke: color-mix(in srgb, var(--lh-facet-color) 52%, var(--line-strong));
+	opacity: 0.68;
+}
+.lh-axis {
+	stroke: var(--line-strong);
+	stroke-width: 0.3;
+	stroke-dasharray: 1.5 2.5;
+	opacity: 0.5;
+}
+html[data-theme="light"] .lh-axis {
+	opacity: 0.34;
+}
+.lh-axis-bar {
+	stroke: color-mix(in srgb, var(--pancode-orange400) 45%, var(--line-strong));
+	opacity: 0.44;
+}
+html[data-theme="light"] .lh-axis-bar {
+	stroke: color-mix(in srgb, var(--pancode-orange700) 40%, var(--line-strong));
+	opacity: 0.32;
+}
+.lh-node-dot {
+	fill: var(--paper);
+	stroke: var(--accent);
+	stroke-width: 0.58;
+}
+.lh-node-right {
+	stroke: var(--secondary);
+}
+.lh-node-apex {
+	stroke: var(--lh-facet-color);
+}
+
+/* The ∀ channel trace inside the negative-space stone cut. */
+.lh-forall-arms,
+.lh-forall-bar {
+	fill: none;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	stroke-width: 0.85;
+	opacity: calc(0.24 + var(--lh-open) * 0.72);
+	transition: opacity var(--motion-base) var(--motion-ease);
+}
+.lh-forall-bar {
+	stroke-width: 0.8;
+}
+html[data-theme="light"] .lh-forall-arms,
+html[data-theme="light"] .lh-forall-bar {
+	opacity: calc(0.15 + var(--lh-open) * 0.72);
+}
+
+/* The four clickable stone facets: exact PanCode geometry parting along the 63.65° ∀ slopes. */
+.lh-facet {
+	transform-origin: 32px 32px;
+	cursor: pointer;
+	transition:
+		transform var(--motion-base) var(--motion-ease),
+		opacity var(--motion-fast) var(--motion-ease);
+}
+.lh-facet-left {
+	transform: translate(calc(var(--lh-open) * -3.2px), calc(var(--lh-open) * 1.1px));
+}
+.lh-facet-top {
+	transform: translate(0, calc(var(--lh-open) * -3.1px));
+}
+.lh-facet-right {
+	transform: translate(calc(var(--lh-open) * 3.2px), calc(var(--lh-open) * 1.1px));
+}
+.lh-facet-point {
+	transform: translate(0, calc(var(--lh-open) * 1.7px)) scale(calc(1 + var(--lh-open) * 0.04));
+}
+.lh-facet-edge {
+	fill: none;
+	stroke: color-mix(in srgb, var(--ink) 38%, transparent);
+	stroke-width: 0.34;
+	stroke-linecap: round;
+	opacity: calc(0.2 + var(--lh-open) * 0.65);
+	transition: opacity var(--motion-base) var(--motion-ease);
+}
+html[data-theme="light"] .lh-facet-edge {
+	stroke: color-mix(in srgb, var(--paper-raised) 74%, transparent);
+}
+.lh-facet-edge-point {
+	stroke: color-mix(in srgb, var(--pancode-amber300) 75%, var(--ink));
+}
+html[data-theme="light"] .lh-facet-edge-point {
+	stroke: color-mix(in srgb, var(--pancode-amber50) 80%, transparent);
+}
+.lh-facet-outline {
+	fill: none;
+	stroke: var(--ink);
+	stroke-width: 0.95;
+	stroke-linejoin: round;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity var(--motion-fast) var(--motion-ease);
+}
+html[data-theme="light"] .lh-facet-outline {
+	stroke: var(--paper-raised);
+}
+
+/* Active, hovered, or keyboard-focused facet lifts along its ∀ vector and illuminates its edge. */
+.lh-hero[data-lh-facet="models"] .lh-facet-left,
+.lh-hero[data-lh-hover="models"] .lh-facet-left {
+	transform: translate(calc((var(--lh-open) * -3.2px) - 2.3px), calc((var(--lh-open) * 1.1px) + 0.75px));
+}
+.lh-hero[data-lh-facet="verify"] .lh-facet-top,
+.lh-hero[data-lh-hover="verify"] .lh-facet-top {
+	transform: translate(0, calc((var(--lh-open) * -3.1px) - 2.4px));
+}
+.lh-hero[data-lh-facet="agents"] .lh-facet-right,
+.lh-hero[data-lh-hover="agents"] .lh-facet-right {
+	transform: translate(calc((var(--lh-open) * 3.2px) + 2.3px), calc((var(--lh-open) * 1.1px) + 0.75px));
+}
+.lh-hero[data-lh-facet="panos"] .lh-facet-point,
+.lh-hero[data-lh-hover="panos"] .lh-facet-point {
+	transform: translate(0, calc((var(--lh-open) * 1.7px) + 1.25px)) scale(calc(1.055 + var(--lh-open) * 0.04));
+}
+
+.lh-hero[data-lh-facet="models"] .lh-facet-left .lh-facet-outline,
+.lh-hero[data-lh-facet="verify"] .lh-facet-top .lh-facet-outline,
+.lh-hero[data-lh-facet="agents"] .lh-facet-right .lh-facet-outline,
+.lh-hero[data-lh-facet="panos"] .lh-facet-point .lh-facet-outline {
+	opacity: 0.42;
+}
+.lh-hero[data-lh-focus="models"] .lh-facet-left .lh-facet-outline,
+.lh-hero[data-lh-focus="verify"] .lh-facet-top .lh-facet-outline,
+.lh-hero[data-lh-focus="agents"] .lh-facet-right .lh-facet-outline,
+.lh-hero[data-lh-focus="panos"] .lh-facet-point .lh-facet-outline {
+	opacity: 0.92;
+}
+
+/* Choreographed opening act (runs only when motion is welcome; heading & prompts paint immediately). */
+@media (prefers-reduced-motion: no-preference) {
+	.lh-hero[data-lh-intro="play"] .lh-forall-arms {
+		stroke-dasharray: 100;
+		stroke-dashoffset: 100;
+		opacity: 1;
+		animation: lh-forall-draw var(--motion-draw) var(--motion-ease) forwards;
+	}
+	.lh-hero[data-lh-intro="play"] .lh-forall-bar {
+		stroke-dasharray: 100;
+		stroke-dashoffset: 100;
+		opacity: 1;
+		animation: lh-forall-draw var(--motion-entry) var(--motion-ease) calc(var(--motion-stagger) * 3) forwards;
+	}
+	.lh-hero[data-lh-intro="play"] .lh-facet-left {
+		animation: lh-facet-left-in var(--motion-draw) var(--motion-ease) calc(var(--motion-stagger) * 2) both;
+	}
+	.lh-hero[data-lh-intro="play"] .lh-facet-top {
+		animation: lh-facet-top-in var(--motion-draw) var(--motion-ease) calc(var(--motion-stagger) * 3) both;
+	}
+	.lh-hero[data-lh-intro="play"] .lh-facet-right {
+		animation: lh-facet-right-in var(--motion-draw) var(--motion-ease) calc(var(--motion-stagger) * 4) both;
+	}
+	.lh-hero[data-lh-intro="play"] .lh-facet-point {
+		animation: lh-facet-point-in var(--motion-draw) var(--motion-ease) calc(var(--motion-stagger) * 6) both;
+	}
+	.lh-hero[data-lh-intro="play"] .lh-reticle {
+		animation: lh-reticle-in var(--motion-draw) var(--motion-ease) calc(var(--motion-stagger) * 5) both;
+	}
+	.lh-hero[data-lh-intro="live"] .lh-ring-outer {
+		animation: lh-orbit-cw calc(var(--motion-flow) * 18) linear infinite;
+	}
+	.lh-hero[data-lh-intro="live"] .lh-ring-inner {
+		animation: lh-orbit-ccw calc(var(--motion-flow) * 13) linear infinite;
+	}
+	.lh-hero[data-lh-paused="true"] .lh-ring-outer,
+	.lh-hero[data-lh-paused="true"] .lh-ring-inner {
+		animation-play-state: paused;
+	}
+	.lh-hero[data-lh-pulse="true"] .lh-forall-arms,
+	.lh-hero[data-lh-pulse="true"] .lh-forall-bar {
+		opacity: 1;
+	}
+}
+@keyframes lh-forall-draw {
+	from {
+		stroke-dashoffset: 100;
+		opacity: 1;
+	}
+	to {
+		stroke-dashoffset: 0;
+		opacity: 0.78;
+	}
+}
+@keyframes lh-facet-left-in {
+	from {
+		opacity: 0;
+		transform: translate(-11px, 4px) scale(0.92);
+	}
+	to {
+		opacity: 1;
+		transform: translate(0, 0) scale(1);
+	}
+}
+@keyframes lh-facet-top-in {
+	from {
+		opacity: 0;
+		transform: translate(0, -10px) scale(0.92);
+	}
+	to {
+		opacity: 1;
+		transform: translate(0, 0) scale(1);
+	}
+}
+@keyframes lh-facet-right-in {
+	from {
+		opacity: 0;
+		transform: translate(11px, 4px) scale(0.92);
+	}
+	to {
+		opacity: 1;
+		transform: translate(0, 0) scale(1);
+	}
+}
+@keyframes lh-facet-point-in {
+	0% {
+		opacity: 0;
+		transform: translate(0, 6px) scale(0.55);
+	}
+	68% {
+		opacity: 1;
+		transform: translate(0, -1px) scale(1.09);
+	}
+	100% {
+		opacity: 1;
+		transform: translate(0, 0) scale(1);
+	}
+}
+@keyframes lh-reticle-in {
+	from {
+		opacity: 0;
+		transform: scale(0.9);
+	}
+	to {
+		opacity: 1;
+		transform: scale(1);
+	}
+}
+@keyframes lh-orbit-cw {
+	to {
+		transform: rotate(360deg);
+	}
+}
+@keyframes lh-orbit-ccw {
+	to {
+		transform: rotate(-360deg);
+	}
+}
+
+/* Keyboard-accessible facet tablist & subtle interactive cue directly beneath the stone. */
+.lh-controls {
+	display: grid;
+	justify-items: center;
+	gap: var(--space-2);
+	min-inline-size: 0;
+}
+.lh-facet-bar {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: var(--space-2);
+}
+.lh-facet-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-block-size: 2.15rem;
+	padding: 0.35rem 0.78rem;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-sm);
+	background: color-mix(in srgb, var(--paper-raised) 88%, transparent);
+	color: var(--muted);
+	font: 500 0.8125rem / 1.2 var(--font-ui);
+	transition:
+		border-color var(--motion-fast) var(--motion-ease),
+		color var(--motion-fast) var(--motion-ease),
+		background-color var(--motion-fast) var(--motion-ease),
+		translate var(--motion-fast) var(--motion-ease);
+}
+.lh-facet-btn:is(:hover, :focus-visible) {
+	border-color: var(--line-control);
+	color: var(--ink);
+	translate: 0 -1px;
+}
+.lh-facet-btn[aria-selected="true"] {
+	border-color: var(--lh-facet-color);
+	background: var(--paper-raised);
+	color: var(--ink);
+}
+.lh-swatch {
+	inline-size: 0.58rem;
+	block-size: 0.58rem;
+	flex: none;
+	border-radius: 2px;
+}
+.lh-swatch-panos {
+	background: var(--pancode-orange400);
+	clip-path: polygon(0 0, 100% 0, 50% 100%);
+	border-radius: 0;
+}
+.lh-swatch-models {
+	background: var(--pancode-green400);
+	clip-path: polygon(0 0, 58% 0, 100% 100%, 0 100%);
+	border-radius: 1px;
+}
+.lh-swatch-agents {
+	background: var(--pancode-azure400);
+	clip-path: polygon(42% 0, 100% 0, 100% 100%, 0 100%);
+	border-radius: 1px;
+}
+.lh-swatch-verify {
+	background: var(--pancode-teal400);
+	clip-path: polygon(0 0, 100% 0, 78% 100%, 22% 100%);
+	border-radius: 1px;
+}
+html[data-theme="light"] .lh-swatch-panos {
+	background: var(--pancode-orange700);
+}
+html[data-theme="light"] .lh-swatch-models {
+	background: var(--pancode-green700);
+}
+html[data-theme="light"] .lh-swatch-agents {
+	background: var(--pancode-azure700);
+}
+html[data-theme="light"] .lh-swatch-verify {
+	background: var(--pancode-teal700);
+}
+.lh-hint {
+	display: inline-flex;
+	align-items: baseline;
+	justify-content: center;
+	gap: var(--space-2);
+	margin: 0;
+	text-align: center;
+	font: 400 0.8rem / 1.4 var(--font-mono);
+	color: var(--muted);
+}
+.lh-hint-sign {
+	color: var(--accent);
+	font-weight: 500;
+	flex: none;
+}
+
+/* Quiet ∀ conduit bridging the stone down into the prompt workbench. */
+.lh-conduit {
+	display: grid;
+	grid-template-columns: 1fr auto 1fr;
+	align-items: center;
+	gap: var(--space-4);
+}
+.lh-conduit-line {
+	block-size: 1px;
+	background: linear-gradient(
+		90deg,
+		transparent,
+		color-mix(in srgb, var(--lh-facet-color) calc(28% + var(--lh-scroll) * 44%), var(--line)) 50%,
+		transparent
+	);
+}
+.lh-conduit-glyph {
+	font: 500 0.8rem / 1 var(--font-mono);
+	color: var(--accent);
+	opacity: calc(0.6 + var(--lh-scroll) * 0.4);
+}
+
+/* Sample Prompts Workbench: one architectural ruled instrument frame with zero-CLS facet panels. */
+.lh-workbench {
+	position: relative;
+	min-inline-size: 0;
+	border: 1px solid color-mix(in srgb, var(--lh-facet-color) 36%, var(--line-strong));
+	border-radius: var(--radius-lg);
+	background: var(--paper-raised);
+	overflow: hidden;
+	box-shadow: var(--glow-brand-soft);
+	transition: border-color var(--motion-base) var(--motion-ease);
+}
+.lh-workbench::before {
+	content: "";
+	position: absolute;
+	inset-block-start: 0;
+	inset-inline: 0;
+	block-size: 2px;
+	z-index: 2;
+	pointer-events: none;
+	background: radial-gradient(
+		28rem 6px at var(--lh-sheen-x) 0,
+		var(--lh-facet-color),
+		color-mix(in srgb, var(--spectrum-3) 38%, transparent) 48%,
+		transparent 82%
+	);
+}
+html[data-theme="light"] .lh-workbench {
+	box-shadow: var(--elevation-2);
+}
+html[data-theme="light"] .lh-workbench::before {
+	background: linear-gradient(
+		90deg,
+		var(--lh-facet-color),
+		color-mix(in srgb, var(--lh-facet-color) 42%, var(--line-strong)) 75%,
+		transparent
+	);
+	opacity: 0.9;
+}
+
+.lh-panels {
+	display: grid;
+	position: relative;
+	min-inline-size: 0;
+}
+.lh-panel {
+	min-inline-size: 0;
+	display: grid;
+	grid-template-rows: auto 1fr;
+}
+
+/* With JavaScript enabled, all four panels share one grid cell from first paint for zero CLS. */
+@media (scripting: enabled) {
+	.lh-panel {
+		grid-area: 1 / 1;
+		transition:
+			opacity var(--motion-base) var(--motion-ease),
+			visibility var(--motion-base) allow-discrete;
+	}
+	.lh-panel[data-lh-active="false"] {
+		opacity: 0;
+		visibility: hidden;
+		pointer-events: none;
+		z-index: 0;
+	}
+	.lh-panel[data-lh-active="true"] {
+		opacity: 1;
+		visibility: visible;
+		z-index: 1;
+	}
+}
+
+/* Without JavaScript, hide interactive-only facet tabs and show every facet's prompts as a clean plain list. */
+@media (scripting: none) {
+	.lh-facet-bar,
+	.lh-hint {
+		display: none;
+	}
+	.lh-panel + .lh-panel {
+		border-block-start: 1px solid var(--line-strong);
+	}
+}
+
+.lh-panel-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-2) var(--space-5);
+	padding: var(--space-3) var(--space-5);
+	background: var(--paper-sunk);
+	border-block-end: 1px solid var(--line);
+}
+.lh-panel-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-2) var(--space-3);
+	min-inline-size: 0;
+}
+.lh-panel-heading {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	margin: 0;
+	font: 600 0.95rem / 1.3 var(--font-ui);
+	letter-spacing: var(--tracking-title);
+	color: var(--ink);
+}
+.lh-panel-desc {
+	margin: 0;
+	font: var(--type-small);
+	color: var(--muted);
+}
+.lh-panel-where {
+	margin: 0;
+	font: 400 0.78rem / 1.4 var(--font-mono);
+	color: var(--muted);
+}
+
+/* Ruled 3-column prompt bench on desktop; crisp stacked rows on narrower screens. */
+.lh-prompt-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.lh-prompt-item {
+	min-inline-size: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-4) var(--space-4);
+	transition: background-color var(--motion-fast) var(--motion-ease);
+}
+.lh-prompt-item + .lh-prompt-item {
+	border-inline-start: 1px solid var(--line);
+}
+.lh-prompt-item:is(:hover, :focus-within) {
+	background: color-mix(in srgb, var(--paper-sunk) 56%, var(--paper-raised));
+}
+.lh-prompt-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+.lh-prompt-title {
+	margin: 0;
+	font: 600 0.9375rem / 1.35 var(--font-ui);
+	letter-spacing: 0;
+	color: var(--ink);
+}
+.lh-copy-btn {
+	flex: none;
+	min-block-size: 1.9rem;
+	padding: 0.3rem 0.6rem;
+}
+.lh-prompt-code {
+	margin: 0;
+	align-self: start;
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--code-border);
+	border-radius: var(--radius-sm);
+	background: var(--code);
+	color: var(--code-ink);
+	font: 400 0.8rem / 1.5 var(--font-mono);
+	overflow-wrap: anywhere;
+}
+.lh-prompt-sigil {
+	color: var(--lh-facet-color);
+	font-weight: 500;
+	flex: none;
+	user-select: none;
+}
+.lh-prompt-body {
+	min-inline-size: 0;
+}
+.lh-prompt-foot {
+	margin: auto 0 0;
+	padding-block-start: var(--space-2);
+	font: var(--type-small);
+	color: var(--muted);
+}
+.lh-tut-link {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 0.35em;
+	color: var(--ink-soft);
+	text-decoration: none;
+	border-block-end: 1px solid var(--line-strong);
+	padding-block-end: 0.1rem;
+	transition:
+		color var(--motion-fast) var(--motion-ease),
+		border-color var(--motion-fast) var(--motion-ease);
+}
+.lh-tut-link:is(:hover, :focus-visible) {
+	color: var(--accent);
+	border-color: var(--accent);
+}
+
+/* Spacing between the Tutorials hero and the Scaling paths section below. */
+.learn-body {
+	padding-block-start: clamp(2.5rem, 5vw, 4rem);
+}
+
+/* Responsive layout across tablet (1024, 768) and phone (390, 320). */
+@media (max-width: 1023px) {
+	.lh-chamber {
+		grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+		column-gap: var(--space-5);
+	}
+	.lh-stone-stage {
+		inline-size: clamp(10.5rem, 23vw, 13.75rem);
+	}
+	.lh-prompt-list {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.lh-prompt-item + .lh-prompt-item {
+		border-inline-start: 0;
+		border-block-start: 1px solid var(--line);
+	}
+}
+@media (max-width: 839px) {
+	.lh-chamber {
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: var(--space-4);
+	}
+	.lh-stone-col {
+		order: -1;
+		gap: var(--space-2);
+	}
+	.lh-stone-stage {
+		inline-size: clamp(8.25rem, 35vw, 11.25rem);
+	}
+	.lh-copy h1 {
+		font-size: clamp(2rem, 8.2vw, 2.9rem);
+	}
+	.lh-copy .lh-lede {
+		font-size: 0.96rem;
+		line-height: 1.5;
+	}
+	.lh-panel-bar {
+		padding: var(--space-3) var(--space-4);
+	}
+	.lh-prompt-item {
+		padding: var(--space-4);
+	}
+}
+@media (max-width: 599px) {
+	.lh-hero {
+		padding-block: var(--space-3) var(--space-5);
+	}
+	.lh-inner {
+		gap: var(--space-3);
+	}
+	.lh-stone-stage {
+		inline-size: clamp(7.25rem, 30vw, 8.75rem);
+	}
+	.lh-facet-bar {
+		gap: 0.35rem;
+	}
+	.lh-facet-btn {
+		gap: 0.35rem;
+		padding: 0.32rem 0.54rem;
+		font-size: 0.78rem;
+		min-block-size: 2.05rem;
+	}
+	.lh-hint {
+		font-size: 0.75rem;
+	}
+	.lh-copy .lh-actions {
+		gap: var(--space-2) var(--space-4);
+	}
+	.lh-panel-where {
+		display: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-hero {
+		--lh-open: 0.16;
+		--lh-scroll: 1;
+	}
+	.lh-stone-stage {
+		transform: none;
+	}
+	.lh-ring-outer,
+	.lh-ring-inner,
+	.lh-facet,
+	.lh-forall-arms,
+	.lh-forall-bar,
+	.lh-reticle {
+		animation: none;
+		transition: none;
+	}
+	.lh-panel {
+		transition: none;
+	}
+}
