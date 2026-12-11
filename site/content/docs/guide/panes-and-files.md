@@ -1,18 +1,48 @@
-# Terminal, files and the Board panel
+# PanTerm, panels, files and the Board
 
-Move between panels, look at files from the composer, and follow results on the Board.
+Use PanCode inside PanTerm with Home, side rails, agent tabs, attach, files and the Board.
 
-## Run PanCode in your terminal
+## PanCode in PanTerm
 
-Bare `pancode` starts the session in the terminal you run it from. It starts no other program. For several sessions, open several terminal tabs or windows, one PanCode in each. To join a running session from a second terminal, run `/attach` in the first and `pancode session attach <id>` in the second.
+Bare `pancode` runs in the terminal you start it from. The installer also places PanTerm, PanCode's own terminal window, beside `pancode` on Linux x64, WSL, macOS and Windows x64, and your app menu or Start Menu opens PanCode in it.
 
-Inside tmux, Zellij, screen or your own Herdr, PanCode runs in that pane like any other program. Inside your own Herdr it also reports its state and session to that Herdr, which can reopen it with `pancode --resume <id>`.
+Inside PanTerm, PanCode runs fullscreen at your monitor's refresh rate with a visible tab strip and bundled font. Inside tmux, Zellij or screen, PanCode runs in that pane like any other program.
+
+## Panos at home and the side rail
+
+Opening PanCode from your app launcher, Start Menu or the installer's choice `1` starts Panos directly in your home folder inside PanTerm, with no pre-boot menu or confirmation. New tabs opened with `+` start independent home sessions, and `/restart` preserves them. Plain terminals in `~` keep the pre-boot Home list (`interface.home: off` skips it).
+
+In fullscreen PanTerm, the side rail starts expanded: on **HOME** in a home-folder session and on **THREADS** in a project. Toggle it with **Alt+H** or focus it with **Left** on an empty composer. Switch between **HOME**, **THREADS** and **FOLDERS** with **Tab**, **Shift+Tab**, `h`, `t`, `f` or header clicks.
+
+**HOME** lists **Recent projects** (or **Projects**), **Resume a session** and **Start** (**Open a folder…**, **New project…**, **Start here**). Projects and resumed sessions open in new PanTerm tabs, and an already-open session tab is focused instead. Without the control channel, rows show fallback hints. **THREADS** manages goal threads and **FOLDERS** browses `~` and `interface.linkedFolders`.
+
+All three views support mouse click, hover, wheel scrolling and right-click menus (**Open in new tab**, **Open here**, **Copy path** in **HOME**). With the rail focused, use `j`/`k` or arrows to move, **Enter** to open, digits `1` to `9` to quick-open in **HOME**, and **Esc** to return to the composer.
+
+Your first interactive launch shows a once-only skippable onboarding tour: six steps in PanTerm and four in other terminals (or a one-line notice in screen-reader and ASCII mode), never on resume. Navigate with mouse or arrow keys, press **Esc** to skip, replay with `/tour`, or press **Enter** on the last step to ask Panos `Show me around PanCode`.
+
+## Agent tabs and panes
+
+Under **THREADS**, the **agents** section lists this session's creator, child sessions, running workers and other live sessions on this machine with their heartbeat state. Open a row's menu to message an agent, focus or open its tab, or close an owned session.
+
+Dispatched workers can open read-only live view tabs while keeping keyboard focus on Panos. Panos manages tabs and split panes (`Cmd+D` and `Cmd+Shift+D`) through the `terminal` tool over `PANTERM_CONTROL`, asking confirmation past 8 tabs or for unowned surfaces, and coordinates sessions through one-hop `agents` mail.
+
+## The window folder hook
+
+When `install.sh` installs PanTerm (without `--no-modify-path`), it adds a `# >>> pancode: window folder report >>>` prompt hook to `~/.bashrc` and `~/.zshrc`. Active only when `PANTERM_PANE` is set, it emits OSC 7 at each prompt so PanTerm tracks every pane's folder, including inside WSL. `pancode uninstall` removes the block cleanly when unchanged.
+
+## Attach to a running session
+
+Run `/attach observe`, `/attach approve` or `/attach pair` to open an owner-only Unix socket (`live/<id>.attach.sock`), then connect from another terminal, over SSH or in a PanTerm `pancode-view` pane with `pancode session attach <id>`.
+
+| Role | What the client can do |
+| --- | --- |
+| `observe` | Watch the live transcript and request `:brief` status |
+| `approve` | Answer approval cards and `ask_user` prompts, run `:ask`, receive `page_operator` alerts and send `talk` check-ins |
+| `pair` | Send operator messages, steers and `:interrupt` (also used by `skill:panvoice`) |
 
 ## Move between panels
 
-The Agents hub, Tasks, the Board panel and Views run inside PanCode in any terminal. On an empty composer, **Down** opens Agents, **Right** opens Tasks, and **Up** recalls earlier messages. In fullscreen mode inside PanTerm, **Left** expands or collapses the side rail. **Alt+1** to **Alt+5** jump to Chat, Agents, Tasks, Board and Views.
-
-Every panel reads the same keys:
+The Agents hub, Tasks, the Board panel and Views run inside PanCode in any terminal. On an empty composer, **Down** opens Agents, **Right** opens Tasks, **Up** recalls earlier messages, and **Left** expands or collapses the PanTerm side rail. **Alt+1** to **Alt+5** jump to Chat, Agents, Tasks, Board and Views.
 
 | Key | What it does |
 | --- | --- |

@@ -317,6 +317,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		...(deps.openRewind ? { openRewind: deps.openRewind } : {}),
 		openMessagePicker: deps.openMessagePicker,
 		openHelp: deps.openHelp,
+		...(deps.openTour ? { openTour: deps.openTour } : {}),
 		openExtensions: deps.openExtensions,
 		...(deps.reloadExtensions ? { reloadExtensions: deps.reloadExtensions } : {}),
 		...(deps.reloadPlugins ? { reloadPlugins: deps.reloadPlugins } : {}),

@@ -1,8 +1,8 @@
-Start `pancode` in the project directory for a terminal session. Choose the desktop alpha when you want a browser window for your projects and conversations. It runs on your machine.
+Open PanCode in PanTerm, its bundled terminal window, for the full agentic development environment, or run `pancode` in any terminal emulator. Choose the desktop alpha when you want a browser window for your projects and conversations. It runs on your machine.
 
-## PanCode in the terminal
+## PanCode in PanTerm and the terminal
 
-Open your repository and launch PanCode:
+Open PanCode from your app menu, Start Menu, `~/Applications/PanCode.app` or installer choice `1` to boot PanTerm straight into Panos at home, or run bare `pancode` inside any terminal emulator:
 
 ```sh
 cd /path/to/your/project
@@ -11,7 +11,11 @@ pancode
 
 ![PanCode terminal at start: the PanCode wordmark beside the version, health ready with the copilot connection healthy, sandbox auto edits, the Ask Panos composer, and a status bar with the calibration-lab workspace on main and copilot · gpt-6-luna.](/assets/tui-boot.webp)
 
-The terminal combines the conversation, tool calls, permissions, and worker activity. Type `/help` to see available commands, or `/model` to choose a model. To be walked through the screen one stop at a time, type `Show me around PanCode`.
+PanTerm ships on Linux x64 (glibc 2.28 or newer), WSL x64, macOS (arm64 and x64) and native Windows x64 with its own bundled font, system light and dark themes, monitor refresh-rate tracking, tabs and split panes (`Cmd+D` and `Cmd+Shift+D`, or Split Right and Split Down in the Tab menu on macOS).
+
+Inside fullscreen PanTerm, the mouse-ready `HOME | THREADS | FOLDERS` side rail starts expanded (on `HOME` at home and `THREADS` in a project). Toggle it with `Alt+H` or focus it with `Left` on an empty composer. Projects and sessions open in new PanTerm tabs (focusing open session tabs instead of duplicating), and Panos can open, focus and close agent tabs and panes.
+
+On Windows and WSL, closing a running PanTerm window hides it in the notification area instead of ending your session. In every terminal, PanCode combines the conversation, tool calls, permissions, five panels (`Alt+1` Chat, `Alt+2` Agents, `Alt+3` Tasks, `Alt+4` Board, `Alt+5` Views) and the first-run tour (six steps in PanTerm, four outside; replay with `/tour`).
 
 ![PanCode in the terminal changing one line of temperature.mjs to fix a failing test, then running the declared test check through verify with exit 0](/assets/tui-verify.webp)
 
@@ -32,7 +36,9 @@ From a terminal, run:
 pancode gui --open
 ```
 
-The command opens the local application with its access link. Open a workspace folder, describe a task, and choose a model and thinking level from the composer.
+The command opens the local application with its access link, and a browser stays signed in for 7 days while the server runs. Open a workspace folder, describe a task, edit routes, and choose a model and thinking level from the composer.
+
+Pass `--listen <ip>` to serve the app on one private network address, such as a tailnet, and use the machine switcher to open another SSH host's PanCode from the same window.
 
 The rail on the left groups tasks by workspace. The Session column on the right shows the workspace's Git state, the model, context, usage, the plan, artifacts, changes, and run records as the task runs.
 

@@ -12,12 +12,12 @@
 ::: compare
 | Mechanism | Source | Default / control |
 | --- | --- | --- |
-| Prefix | [Compiler](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/prompts/compiler.ts), [diagnostics](https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/provider-diagnostics.ts) | On; no switch |
-| Attribution | [Fingerprint](https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/request-structure.ts), [telemetry](https://github.com/PanStudio/pancode/blob/v0.9.1/src/core/cache-telemetry.ts) | On; instrumentation |
-| Tool rounds | [Payload](https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/provider-payload.ts) | On; no switch |
-| Keepalive | [Driver](https://github.com/PanStudio/pancode/blob/v0.9.1/src/engine/cache-keepalive.ts) | On; `chat.cacheKeepalive` |
-| Prewarm | [Prewarm](https://github.com/PanStudio/pancode/blob/v0.9.1/src/session-control/turn-prewarm.ts) | Off; `chat.prewarm` |
-| Capabilities | [Probe](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/providers/capabilities.ts) | On; connection `capabilities` |
+| Prefix | [Compiler](https://github.com/PanStudio/pancode/blob/main/src/domains/prompts/compiler.ts), [diagnostics](https://github.com/PanStudio/pancode/blob/main/src/engine/provider-diagnostics.ts) | On; no switch |
+| Attribution | [Fingerprint](https://github.com/PanStudio/pancode/blob/main/src/engine/request-structure.ts), [telemetry](https://github.com/PanStudio/pancode/blob/main/src/core/cache-telemetry.ts) | On; instrumentation |
+| Tool rounds | [Payload](https://github.com/PanStudio/pancode/blob/main/src/engine/provider-payload.ts) | On; no switch |
+| Keepalive | [Driver](https://github.com/PanStudio/pancode/blob/main/src/engine/cache-keepalive.ts) | On; `chat.cacheKeepalive` |
+| Prewarm | [Prewarm](https://github.com/PanStudio/pancode/blob/main/src/session-control/turn-prewarm.ts) | Off; `chat.prewarm` |
+| Capabilities | [Probe](https://github.com/PanStudio/pancode/blob/main/src/domains/providers/capabilities.ts) | On; connection `capabilities` |
 :::
 
 ## The question

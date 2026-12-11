@@ -261,7 +261,7 @@ lock, which exits 75. `--help` exits 0.
 `install.ps1`, so a CMD user writes PowerShell parameter names such as
 `-Version 0.9.0`. On an interactive desktop session where the graphical app is ready (and neither `--yes`/`-Yes` nor `--no-gui`/`-NoGui` was given), both installers ask `How would you like to start PanCode?` with `1) PanCode (default)`, `2) Desktop app in your browser`, and `3) Later`. Otherwise both end with the next step for this home, then `Desktop app: pancode gui` (omitted under `--no-gui`/`-NoGui`).
 The next step is `PanCode <version> is installed.`, `Next:  cd <your project> && pancode` (on Windows `cd <your project>; pancode`, which Windows PowerShell 5.1 accepts) and one line
-about the first launch, such as `The first launch sets up a model. Found: ANTHROPIC_API_KEY.` or
+about the first launch, such as `The first launch sets up a model and starts a short tour. Found: ANTHROPIC_API_KEY.` or
 `Chat uses <connection> / <model>.` While the launcher
 directory is not on `PATH`, a closing line names the launcher's full path to run until it is.
 
@@ -385,7 +385,7 @@ The installer does not echo the command's JSON report. After a successful setup 
 
 On Linux the background app starts at login and appears in the app menu; under WSL it also adds a Start Menu shortcut and a sign-in entry on Windows. On macOS it installs a LaunchAgent linked to `~/Applications/PanCode.app` (`AssociatedBundleIdentifiers`). On native Windows it installs a Task Scheduler logon task and a Start Menu shortcut. Elsewhere the default is quiet, and an explicit `--gui` (or `PANCODE_INSTALL_GUI=1`) warns `the graphical background service runs on Linux, macOS and Windows only; start it here with: pancode gui`.
 
-Once setup finishes on an interactive desktop session with a ready graphical app (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer asks `How would you like to start PanCode?` with `1) PanCode (default)`, `2) Desktop app in your browser`, and `3) Later`. Choosing 1 says where to open PanCode next time and starts it in this terminal; choosing 2 runs `gui background open`; choosing 3 prints `Run: pancode` (or the launcher path when not on `PATH`). [The desktop app](gui.md) covers the app itself.
+Once setup finishes on an interactive desktop session with a ready graphical app (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer asks `How would you like to start PanCode?` with `1) PanCode (default)`, `2) Desktop app in your browser`, and `3) Later`. Choosing 1 says where to open PanCode next time and opens the PanCode window (PanTerm) when a desktop session and PanTerm launcher are present (via `launch.ps1` on Windows/WSL, `~/Applications/PanCode.app` on macOS, or the installed PanTerm desktop launcher on Linux), falling back to starting `pancode` in this terminal otherwise; choosing 2 runs `gui background open`; choosing 3 prints `Run: pancode` (or the launcher path when not on `PATH`). [The desktop app](gui.md) covers the app itself.
 
 ### Start, change settings, or recover
 
@@ -827,6 +827,39 @@ and exit 1, and `gui` will not take it over.
 An incomplete post-install step makes the bootstrap installer exit nonzero and
 print `pancode upgrade --post-install` as the retry command. The package remains
 installed and the previous version stays available through `--rollback`.
+
+#### Upgrading from 0.9.8
+
+Upgrading an installer-managed 0.9.8 installation with `pancode upgrade` handles
+three transitions automatically ([upgrade.ts](../../src/cli/upgrade.ts),
+[install.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/launcher/install.ts)):
+
+- **PanTerm provisioning.** During `--post-install` on an online installer
+  upgrade, if PanTerm is not yet installed, PanCode invokes the new release's
+  installer with `--panterm-only` (`-PantermOnly` on Windows) to install
+  PanTerm, and adds the window folder report prompt hook when a shell startup
+  file already contains `# added by pancode install.sh`.
+- **Desktop launcher follows upgrade and rollback.** On Linux,
+  `pancode gui launcher install` refreshes a standalone
+  `dev.pancode.PanCode.desktop` entry belonging to the same native installer
+  root, and both `pancode upgrade` and `pancode upgrade --rollback` update that
+  desktop launcher to point at the active or rolled-back version (removing the
+  newer entry first on rollback so an older version such as 0.9.8 recreates its
+  own entry cleanly).
+- **Retired routing keys and `pancode routes plan --apply`.** Settings from
+  0.9.8 that still hold retired routing keys (`presets`, `chat.connection`,
+  `chat.model`, `chat.thinkingLevel`, `fleet.default`, `fleet.defaultHost`,
+  `fleet.adaptiveRouting`, `systemOne.use`, `context.semantic.*`,
+  `context.memory.*`, `context.compaction.model`, `safety.judge.*`,
+  `safety.review.connection`, `chat.steering.triage.*`) are backed up to
+  `settings.yaml.<previous-version>.bak` and removed on post-install or first
+  launch. `pancode upgrade` and `pancode doctor` name those retired keys and
+  point to `pancode routes plan --apply` (after `pancode doctor --fix` when
+  still pending) to route your configured connections into `routes`;
+  `pancode doctor` also directs unrouted `main` and `route *` findings to
+  `pancode routes plan --apply` ([doctor.ts](../../src/cli/doctor.ts),
+  [doctor.ts](../../src/domains/install/doctor.ts),
+  [settings-issues.ts](../../src/core/settings-issues.ts)).
 
 #### Tracking and moving between install methods
 

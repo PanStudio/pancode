@@ -1,8 +1,10 @@
 # Product articles and the personal channel
 
-The product site helps a developer or curious newcomer understand fit, install
-PanCode, connect a suitable model, and complete a useful first task. Lead with
-what the user can do. A research institution is not a product benefit.
+The product site helps a developer or curious newcomer understand PanCode as an
+agentic development environment in PanTerm with Panos at home, and as the same
+engine in any terminal, headless scripts, ACP editors and the desktop app. Lead
+with the first five minutes: install, connect a model, set routes and finish a
+checked first task. A research institution is not a product benefit.
 
 Anthony's personal site, akougkas.io, holds personal essays: the insight and
 judgment behind the work, in the first person. They are not another copy of the

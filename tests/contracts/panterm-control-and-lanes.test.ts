@@ -467,4 +467,40 @@ describe("PanTerm thread tabs", () => {
 			],
 		});
 	});
+
+	it("opens a session tab once with --resume when threadId is null and focuses it on a second call", async () => {
+		const tabs: PantermTabInfo[] = [{ id: "1", selected: true, title: "PanCode" }];
+		const opened: Array<{ cwd?: string; title?: string; program?: string; args?: readonly string[] }> = [];
+		const focused: string[] = [];
+		const deps = {
+			host: {
+				env: { TERM_PROGRAM: "PanTerm", [PANTERM_CONTROL_ENV]: "/tmp/fake-panterm.sock", [PANTERM_TAB_ENV]: "1" },
+				platform: "linux" as const,
+				execPath: "/usr/bin/node",
+				entryScript: "/repo/dist/cli/index.js",
+			},
+			listTabs: async () => tabs,
+			openTab: async (input: (typeof opened)[number]) => {
+				opened.push(input);
+				const tabId = `s-${tabs.length + 1}`;
+				tabs.push({ id: tabId, selected: true, title: input.title ?? "" });
+				return { ok: true as const, tabId };
+			},
+			focusTab: async (tabId: string) => {
+				focused.push(tabId);
+				return { ok: true as const };
+			},
+		};
+		const req = { threadId: null, title: "Compact WAL", home: "/work/zeta", sessionId: "sess-wal-1" };
+		deepStrictEqual(await openThreadTab(req, deps), { ok: true, tab: "opened" });
+		deepStrictEqual(opened[0], {
+			cwd: "/work/zeta",
+			title: "Compact WAL",
+			program: "/usr/bin/node",
+			args: ["/repo/dist/cli/index.js", "--resume", "sess-wal-1"],
+		});
+		tabs[1] = { ...(tabs[1] as PantermTabInfo), title: "renamed" };
+		deepStrictEqual(await openThreadTab(req, deps), { ok: true, tab: "focused" });
+		deepStrictEqual([opened.length, focused], [1, ["s-2"]]);
+	});
 });

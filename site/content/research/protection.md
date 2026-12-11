@@ -10,12 +10,12 @@
 ::: compare
 | Mechanism | Source | Default / control |
 | --- | --- | --- |
-| Admission | [Admission](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/safety/admission.ts) | On; `safety.autonomy` |
-| Fixed blocks | [Floor](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/safety/yolo-floor.ts) | On; no switch |
-| Containment | [Sandbox](https://github.com/PanStudio/pancode/tree/v0.9.1/src/core/sandbox), [snapshots](https://github.com/PanStudio/pancode/tree/v0.9.1/src/domains/workspace-snapshots) | Where available; `safety.sandbox`, `safety.snapshots` |
-| Judge | [Safety judge](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/safety/safety-judge.ts) | On; `safety.judge.enabled` |
-| Flow | [Labels](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/safety/information-flow.ts) | Off; project policy |
-| Tightening | [Settings layers](https://github.com/PanStudio/pancode/blob/v0.9.1/src/core/settings-layers.ts) | On; no switch |
+| Admission | [Admission](https://github.com/PanStudio/pancode/blob/main/src/domains/safety/admission.ts) | On; `safety.autonomy` |
+| Fixed blocks | [Floor](https://github.com/PanStudio/pancode/blob/main/src/domains/safety/yolo-floor.ts) | On; no switch |
+| Containment | [Sandbox](https://github.com/PanStudio/pancode/tree/main/src/core/sandbox), [snapshots](https://github.com/PanStudio/pancode/tree/main/src/domains/workspace-snapshots) | Where available; `safety.sandbox`, `safety.snapshots` |
+| Judge | [Safety judge](https://github.com/PanStudio/pancode/blob/main/src/domains/safety/safety-judge.ts) | On; `safety.judge.enabled` |
+| Flow | [Labels](https://github.com/PanStudio/pancode/blob/main/src/domains/safety/information-flow.ts) | Off; project policy |
+| Tightening | [Settings layers](https://github.com/PanStudio/pancode/blob/main/src/core/settings-layers.ts) | On; no switch |
 :::
 
 ## The question

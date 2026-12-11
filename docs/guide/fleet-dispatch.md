@@ -464,30 +464,23 @@ laptop, sleeping the laptop suspends the orchestrator process and can drop its
 SSH links; running the orchestrator on the workstation keeps both Panos and its
 dispatched workers alive across disconnects and laptop sleep.
 
-#### Recommended setup: `herdr` and PanCode on the workstation
+#### Recommended setup: a persistent multiplexer and PanCode on the workstation
 
-Keep your project checkout, PanCode installation, saved credentials and `herdr`
-on the workstation, and treat the laptop as an SSH terminal client:
+Keep your project checkout, PanCode installation, saved credentials and a terminal multiplexer (`tmux`, `zellij` or `screen`) on the workstation, and treat the laptop as an SSH terminal client:
 
 1. From the laptop, connect to the workstation with a TTY:
    ```sh
    ssh -t workstation
    ```
-2. Start or reattach to your persistent `herdr` session on the workstation (bare
-   `herdr`, or `herdr --session <name>` for a named session), then run `pancode`
-   inside a pane:
+2. Start or reattach to a persistent multiplexer session on the workstation (for example `tmux new -As work`), then run `pancode` inside it:
    ```sh
-   herdr
+   tmux new -As work
    cd /path/to/project
    pancode
    ```
-   PanCode runs in that pane's plain terminal and reports its state and session
-   to your `herdr`, so it can show whether the turn is working, waiting on you or idle.
-3. Detach from `herdr` with Ctrl+B then q before closing the lid, or let the SSH
-   link drop. The `herdr` server, PanCode, in-flight shell commands and
-   dispatched workers keep running on the workstation.
-4. When you return, SSH back into the workstation and run `herdr` (or
-   `herdr session attach <name>`) to see the finished or still-running turn.
+   PanCode runs in that pane's terminal and keeps the full session on the workstation.
+3. Detach from `tmux` with `Ctrl+B` then `d` before closing the lid, or let the SSH link drop. The multiplexer server, PanCode, in-flight shell commands and dispatched workers keep running on the workstation.
+4. When you return, SSH back into the workstation and run `tmux attach -t work` to see the finished or still-running turn.
 
 From that workstation session you can still register additional machines as SSH
 fleet hosts (`fleet.hosts`) over LAN or Tailscale (use
@@ -496,13 +489,13 @@ machines.
 
 #### Bare `pancode` over `ssh -tt`
 
-If you launch bare `pancode` directly over `ssh -tt` (not inside `herdr`,
-`tmux`, `zellij` or `screen`), PanCode runs in that SSH terminal
+If you launch bare `pancode` directly over `ssh -tt` (not inside `tmux`,
+`zellij` or `screen`), PanCode runs in that SSH terminal
 ([The terminal PanCode runs in](panes-and-files.md#the-terminal-pancode-runs-in)).
 When the SSH link drops (`SIGHUP`), PanCode shuts down and exits 129. To keep a
-session running across a dropped link, start it inside your own `herdr` as
-above; to pick a session up again, run `pancode --resume <session id>` or
-`pancode --continue`.
+session running across a dropped link, start it inside `tmux`, `zellij` or
+`screen` as above; to pick a session up again, run `pancode --resume <session id>`
+or `pancode --continue`.
 
 #### Leave work on a host while the laptop sleeps
 
@@ -2593,7 +2586,7 @@ Every inspection command reads durable state only, so it works from a second ter
 
 For the dispatch state as a document, use `pancode fleet status --json`; for one run's telemetry, use `pancode telemetry inspect --run <runId> --json`.
 
-The `view` transcript comes from the run's display feed, `<state>/runs/<runId>/feed.jsonl`, which the orchestrator writes while `fleet.history.journal` is on (the default). The feed is run state: it is redacted, never shared, and removed with the run's ledger row, while the run's telemetry journal keeps only its structural projection. The format is in [Run event journal](../architecture/worker-dispatch-mechanics.md#run-event-journal). A run dispatched with the feed off shows its ledger and run record but no transcript, and the viewer says whether the feed is disabled or missing. The transcript renders each feed row in words: prose as `assistant` with its text, a tool call as `<tool> started` and `<tool> ok|error|blocked in <n>ms` with its call target, a terminal result the host refused as `result rejected: <reason>` followed by the start of what was submitted, other events by their type, and the lifecycle rows as `run opened (<agent>)`, `result (<outcome>, exit <code>)` and `terminal (<outcome>)`. `fleet view` exits 0 after it prints a snapshot or index, or after `--follow` ends. An unknown or ambiguous id, an unknown flag, and an invalid combination (`--json` with `--follow`, `--watch` or a fleet root id) exit 2.
+The `view` transcript comes from the run's display feed, `<state>/runs/<runId>/feed.jsonl`, which the orchestrator writes while `fleet.history.journal` is on (the default). The feed is run state: it is redacted, never shared, and removed with the run's ledger row, while the run's telemetry journal keeps only its structural projection. The format is in [Run event journal](../architecture/worker-dispatch-mechanics.md#run-event-journal). A run dispatched with the feed off shows its ledger and run record but no transcript, and the viewer says whether the feed is disabled or missing. The transcript renders each feed row in words: prose as `assistant` with its text, a tool call as `<tool> started` and `<tool> ok|error|blocked in <n>ms` with its call target, a terminal result the host refused as `result rejected: <reason>` followed by the start of what was submitted, other events by their type, and the lifecycle rows as `run opened (<agent>)`, `result (<outcome>, exit <code>)` and `terminal (<outcome>)`. `fleet view` exits 0 after it prints a snapshot or index, or after `--follow` ends. An unknown or ambiguous id, an unknown flag, and an invalid combination (`--json` with `--follow` or a fleet root id) exit 2.
 
 Given a `fleet-<hex>` root id, `fleet cancel` stops the whole fleet: its owner starts no further step and cancels the steps it is running, and the root's fleet result records the stop as an interruption by `fleet_cancel`. Given a run id, `fleet cancel` acts according to who owns the run. When the owning process is alive, the command leaves a cancel request that the owner's reconciler tick turns into its own abort, so the run settles and seals `canceled` with a full run record. The command waits up to 15 seconds for the seal and exits 0 when it lands. It exits 75 while the request is still pending; the request stays queued and is applied on the owner's next tick. When no live owner is recorded, the command leaves the request, waits the same 15 seconds and reports a note in the `--json` output, because only a process still holding the run can apply it; it never kills a process it cannot confirm. When the owning process is gone, the command terminates the orphaned worker's process group (SIGTERM, then SIGKILL after 3 seconds) once it has confirmed the PID is the run's worker, and refuses to guess when it cannot. It then settles the ledger row from the run's `run.settled` if the owner wrote one, and otherwise settles the row `canceled` without minting a run record. It reports a run that is already terminal with its recorded outcome and exits 0, refuses a run recorded on another host (exit 1), and refuses an invalid run id as a usage error (exit 2).
 

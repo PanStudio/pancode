@@ -26,6 +26,7 @@ pancode run --read-only --cwd /path/to/project "Explain this project's test setu
 | Command | What it opens or does |
 | --- | --- |
 | `/help` | Commands and effective keybindings |
+| `/tour` | Replay the step-by-step onboarding tour (interactive terminal only) |
 | `/model` | Model picker; apply to this session, thread, project, or user scope |
 | `/routes` | Open the routes table, or `/routes use <set>` to switch this session's route set |
 | `/settings` | Settings, grouped by area |
@@ -62,6 +63,7 @@ Alt+letter runs a PanCode action, and **Ctrl+G** then the same letter runs it in
 | Alt+Q | Open the queue to reorder, edit, or remove waiting messages; `a` puts them all back in the draft |
 | Alt+M | Open the model picker |
 | Alt+L | Open PanHub |
+| Alt+H | Expand or collapse the Home, Threads and Folders side rail in PanTerm |
 | Alt+O | Cycle the output detail level |
 | Alt+1 to Alt+5 | Switch to the Chat, Agents, Tasks, Board, or Views panel; the open panel's own key returns to Chat |
 | Alt+U | Open or close the one-page dashboard |

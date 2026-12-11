@@ -9,9 +9,11 @@
 
 import { hydrateHarnessProfile } from "../../core/harness-profile.js";
 import { readPancodeVersion } from "../../core/package-root.js";
+import { isRestartHandoff } from "../../core/restart-status.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { immediateSequence } from "../../core/timers.js";
+import { welcomeSeen } from "../../core/welcome-seen.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
@@ -190,6 +192,20 @@ export function createAppStartup(scope: ApplicationScope) {
 		if (deps.yoloHeldAtBoot === true && yoloActivation !== undefined) {
 			afterPaint(() => {
 				if (!startupAbort.signal.aborted) void yoloActivation.requestHeldAtBoot();
+			});
+		}
+		if (
+			process.stdout.isTTY === true &&
+			!deps.startsResumed &&
+			!deps.opensResumePicker &&
+			!deps.yoloHeldAtBoot &&
+			!isRestartHandoff() &&
+			!welcomeSeen()
+		) {
+			afterPaint(() => {
+				if (!startupAbort.signal.aborted && scope.arcade?.isOpen() !== true) {
+					scope.overlayLifecycle.openTourOverlayState({ firstRun: true });
+				}
 			});
 		}
 		// A second terminal in this folder gets its own session; say so when another

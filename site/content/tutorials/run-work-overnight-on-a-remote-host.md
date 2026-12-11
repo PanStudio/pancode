@@ -1,7 +1,7 @@
 Start long work on a machine that stays on, close your laptop, and collect the result in the same session the next morning. The worker keeps going on its host while the laptop sleeps, and PanCode picks it up when you return.
 
 ::: note Version scope
-Written for PanCode 0.9.9. The host steps were checked with a Linux laptop on 0.9.8. The host is any machine PanCode can reach over SSH, such as a desktop at home or a lab workstation, and it must stay awake.
+Written for PanCode 0.9.9. The host is any machine PanCode can reach over SSH, such as a desktop at home or a lab workstation, and it must stay awake.
 :::
 
 ::: needs
@@ -33,7 +33,7 @@ Setup saves the host, probes it over SSH and stops at a preview. On a fresh host
 ```text
 workstation: checking workstation over SSH
   project root /home/you/projects/app missing on host (provide shared storage or a matching clean checkout at this path); pancode not found on the host's SSH PATH (run 'pancode fleet hosts setup workstation --yes', or set fleet.hosts[].pancodeEntry)
-  Install client PanCode 0.9.8 on workstation (workstation).
+  Install client PanCode 0.9.9 on workstation (workstation).
   …
   Create the project checkout at /home/you/projects/app on workstation: branch main at commit b0710460.
   Transfer a Git bundle of main (…) over SSH; the host needs no access to the project's remote.
@@ -87,7 +87,7 @@ Allow it. The Fleet strip under the prompt shows the run, and Panos is free for 
 
 ### Close the lid
 
-Leave PanCode running and close the lid. Inside tmux or screen you can detach first and close the window as well. Closing a terminal window that runs PanCode directly ends the session, as it would for any program.
+Leave PanCode running and close the lid. On Windows and WSL, closing a running PanTerm window hides it in the notification area instead of ending the session; on Linux or macOS, keep the window open or run inside tmux or screen. To check status or steer from your phone over Tailscale, open `/attach pair` and install `skill:panvoice`.
 :::
 
 ## Come back and collect

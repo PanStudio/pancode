@@ -2321,4 +2321,50 @@ if (action === "activate") {
 		strictEqual(bindings("linux"), undefined, "Linux keeps Ctrl+V for the program");
 		strictEqual(bindings("darwin"), undefined, "macOS keeps Ctrl+V for the program");
 	});
+
+	it("install.sh choice 1 launches the installed window launcher detached and falls back to the terminal launcher", async () => {
+		if (process.platform === "win32") return;
+		const { spawn: ptySpawn } = await import("node-pty");
+		const scratch = mkdtempSync(join(tmpdir(), "pancode-install-choice1-"));
+		cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
+		const [home, binDir] = [join(scratch, "home"), join(scratch, "bin")];
+		const appsDir = join(home, ".local", "share", "applications");
+		for (const d of [appsDir, binDir]) mkdirSync(d, { recursive: true });
+		const [stubWin, stubCli] = [join(binDir, "stub-window"), join(binDir, "stub-cli")];
+		writeFileSync(stubWin, '#!/bin/sh\nprintf "window\\n" > "$WIN_MARKER"\n', { mode: 0o755 });
+		writeFileSync(stubCli, '#!/bin/sh\nprintf "cli\\n" > "$CLI_MARKER"\n', { mode: 0o755 });
+		const fnMatch = /^finish_install\(\) \{[\s\S]*?^\}/mu.exec(
+			readFileSync(join(resolvePackageRoot(), "scripts", "install.sh"), "utf8"),
+		);
+		ok(fnMatch, "finish_install must exist in scripts/install.sh");
+		const fnPath = join(scratch, "finish-install.sh");
+		writeFileSync(fnPath, `${fnMatch[0]}\n`);
+		const manifest = join(appsDir, "dev.pancode.PanCode.desktop.owner.json");
+		const runCase = async (tag: string, withManifest: boolean) => {
+			const [winMarker, cliMarker] = [join(scratch, `win-${tag}`), join(scratch, `cli-${tag}`)];
+			if (withManifest) writeFileSync(manifest, JSON.stringify({ launch: { pantermLauncher: stubWin } }));
+			else rmSync(manifest, { force: true });
+			const driver = `set -eu; log() { :; }; warn() { :; }; is_desktop_session() { return 0; }; app_location() { printf menu; }; report_path() { :; }\n. "${fnPath}"\nassume_yes=0; install_gui=ask; gui_ready=1; gui_windows=0; os=linux; bin_dir="${binDir}"; launcher="${stubCli}"; node_bin="${process.execPath}"; finish_install; wait`;
+			const exitCode = await new Promise<number>((resolve) => {
+				const term = ptySpawn("sh", ["-c", driver], {
+					env: { PATH: process.env.PATH ?? "", HOME: home, DISPLAY: ":99", WIN_MARKER: winMarker, CLI_MARKER: cliMarker },
+				});
+				let out = "";
+				let sent = false;
+				term.onData((chunk) => {
+					out += chunk;
+					if (!sent && out.includes("Choice [1]:")) {
+						sent = true;
+						term.write("1\r");
+					}
+				});
+				term.onExit(({ exitCode: code }) => resolve(code));
+			});
+			for (let i = 0; i < 40 && !existsSync(winMarker) && !existsSync(cliMarker); i++)
+				await new Promise((r) => setTimeout(r, 25));
+			return { exitCode, win: existsSync(winMarker), cli: existsSync(cliMarker) };
+		};
+		deepStrictEqual(await runCase("window", true), { exitCode: 0, win: true, cli: false });
+		deepStrictEqual(await runCase("fallback", false), { exitCode: 0, win: false, cli: true });
+	});
 });

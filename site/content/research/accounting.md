@@ -12,12 +12,12 @@
 ::: compare
 | Mechanism | Source | Default / control |
 | --- | --- | --- |
-| Check freshness | [Effects](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/safety/run-effects.ts), [classifier](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/safety/check-classifier.ts) | On; no switch |
-| Completion | [Contract](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/safety/finish-contract.ts), [finish](https://github.com/PanStudio/pancode/blob/v0.9.1/src/tools/finish.ts) | Advisory; `PANCODE_RIGOR`, `--exit-code` |
-| Grounding | [Grounding](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/dispatch/validation-grounding.ts), [trust](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/evidence/trust-status.ts) | On |
-| Seal and facts | [Seal](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/telemetry/seal.ts), [facts](https://github.com/PanStudio/pancode/blob/v0.9.1/src/core/telemetry/fact.ts) | On |
-| Scientific checks | [Numeric](https://github.com/PanStudio/pancode/blob/v0.9.1/src/tools/verify/numeric.ts), [reproduce](https://github.com/PanStudio/pancode/blob/v0.9.1/src/tools/verify/reproduce-run.ts), [claims](https://github.com/PanStudio/pancode/tree/v0.9.1/src/domains/claims) | Declared in check catalog |
-| Interventions | [Ledger](https://github.com/PanStudio/pancode/blob/v0.9.1/src/domains/middleware/fired-record.ts) | On; instrumentation |
+| Check freshness | [Effects](https://github.com/PanStudio/pancode/blob/main/src/domains/safety/run-effects.ts), [classifier](https://github.com/PanStudio/pancode/blob/main/src/domains/safety/check-classifier.ts) | On; no switch |
+| Completion | [Contract](https://github.com/PanStudio/pancode/blob/main/src/domains/safety/finish-contract.ts), [finish](https://github.com/PanStudio/pancode/blob/main/src/tools/finish.ts) | Advisory; `PANCODE_RIGOR`, `--exit-code` |
+| Grounding | [Grounding](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/validation-grounding.ts), [trust](https://github.com/PanStudio/pancode/blob/main/src/domains/evidence/trust-status.ts) | On |
+| Seal and facts | [Seal](https://github.com/PanStudio/pancode/blob/main/src/domains/telemetry/seal.ts), [facts](https://github.com/PanStudio/pancode/blob/main/src/core/telemetry/fact.ts) | On |
+| Scientific checks | [Numeric](https://github.com/PanStudio/pancode/blob/main/src/tools/verify/numeric.ts), [reproduce](https://github.com/PanStudio/pancode/blob/main/src/tools/verify/reproduce-run.ts), [claims](https://github.com/PanStudio/pancode/tree/main/src/domains/claims) | Declared in check catalog |
+| Interventions | [Ledger](https://github.com/PanStudio/pancode/blob/main/src/domains/middleware/fired-record.ts) | On; instrumentation |
 :::
 
 ## The question

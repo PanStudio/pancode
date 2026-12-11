@@ -103,6 +103,7 @@ type SlashCommandVariant =
 	| { kind: "restart"; continuation?: string }
 	| { kind: "trust" }
 	| { kind: "help"; query?: string }
+	| { kind: "tour" }
 	| { kind: "init"; options: InitCommandOptions }
 	| { kind: "context-clear"; options: ContextClearCommandOptions }
 	| { kind: "context-refresh" }
@@ -681,6 +682,7 @@ interface SessionCommandContext {
 	/** Open the `/fork` picker; `name` names the new session when a turn is picked. */
 	openMessagePicker?: (name?: string) => void;
 	openHelp?: (query?: string) => void;
+	openTour?: () => void;
 	openExtensions?: () => void;
 	openInterop?: () => void;
 	setEditorText?: (text: string) => void;
