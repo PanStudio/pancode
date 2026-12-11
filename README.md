@@ -28,9 +28,9 @@ PanCode is [source-available](LICENSE) from PanStudio.
 
 ## Get started
 
-You need a model that supports tool calling. Linux, macOS and WSL are the
-primary platforms. The installer downloads one verified archive that holds
-PanCode and the Node.js it runs on, and needs no root:
+You need a model that supports tool calling. The installer downloads one
+verified archive that holds PanCode and the Node.js it runs on, and needs no
+root:
 
 ```bash
 curl -fsSL https://pancode.dev/install.sh | sh
@@ -40,16 +40,17 @@ On Windows, PanCode supports two equal paths: run
 `irm https://pancode.dev/install.ps1 | iex` in PowerShell for native Windows
 (no administrator rights, Windows paths, no local OS sandbox), or run the
 `install.sh` command above inside WSL 2 for the Linux toolchain and OS sandbox
-with the native PanCode window.
+(with the native PanCode window on WSL x64).
 
 The installer puts the launcher at `~/.local/bin/pancode` and adds it to
 `PATH` by default on interactive installs (pass `--no-modify-path` or
 `-NoModifyPath` to skip). On an interactive desktop session it also adds a
 PanCode entry to your app launcher, the Start Menu on Windows and WSL, or
 `~/Applications/PanCode.app` on macOS, and sets up the desktop app (pass
-`--no-gui` or `-NoGui` to skip both). On Linux x64 with glibc 2.28 or newer,
-macOS and Windows x64 the entry opens PanCode in its own window, which the
-installer places beside PanCode; elsewhere PanCode runs in your terminal.
+`--no-gui` or `-NoGui` to skip both). On native Linux x64 with glibc 2.28 or
+newer, macOS, native Windows x64 and WSL x64 the entry opens PanCode in its own
+window, which the installer places beside PanCode; elsewhere PanCode runs in
+your terminal.
 
 If your shell cannot find `pancode`, open a new shell or follow the
 installer's `PATH` instruction, then run

@@ -162,10 +162,11 @@ The startup flags `--api-key`, `--no-context-files` (`-nc`), `--no-skills`, `--n
 ### Launch
 
 Bare `pancode` in an interactive terminal boots straight into that terminal.
-Opening PanCode from your app launcher opens the PanCode window straight into a
-Panos session in your home folder (with no pre-boot menu or confirmation),
-fullscreen with the expanded Home, Threads and Folders side rail and agent tabs
-and panes. Several sessions are separate terminal windows or tabs,
+When the PanCode window is available, opening PanCode from your app launcher
+opens it straight into a Panos session in your home folder (with no pre-boot
+menu or confirmation), fullscreen with the expanded Home, Threads and Folders
+side rail and agent tabs and panes; otherwise the launcher opens PanCode in an
+ordinary terminal. Several sessions are separate terminal windows or tabs,
 and a second terminal can inspect the same durable run ledger, journals and
 display feeds directly (`pancode fleet view`) or join a running session with
 `pancode session attach`. See

@@ -30,22 +30,25 @@ Windows supports two equal installation paths:
   downloads `install.ps1`, forwards your arguments, and returns its exit
   status). Both install under `%LOCALAPPDATA%\pancode\install` with the
   `%USERPROFILE%\.local\bin\pancode.exe` launcher and need no administrator
-  rights. PanCode runs tools directly on Windows with Windows paths, using Git
-  Bash for the agent's `bash` tool when Git for Windows is present (skipping
-  the WSL `bash.exe` stub). Windows has no local OS sandbox, so by default
-  shell commands rely on approval rules and local native workers are refused.
+  rights. PanCode runs tools directly on Windows with Windows paths; for the
+  agent's `bash` tool it picks the first eligible `bash.exe` on `PATH` (skipping
+  WSL `bash.exe` stubs under System32 and WindowsApps), then Git for Windows'
+  standard locations. Windows has no local OS sandbox, so by default shell
+  commands rely on approval rules and local native workers are refused.
   `pancode.exe` reads `pancode.launch` beside it and starts the bundled Node
   with your arguments unchanged (copied only when its SHA-256 matches the
-  package pin), whereas an npm or pnpm global install goes through `pancode.cmd`
-  and `cmd.exe` expansion. Running `install.sh` from MSYS, MinGW or Cygwin stops
+  package pin), whereas an npm or pnpm global install undergoes `cmd.exe`
+  expansion when invoked through its `pancode.cmd` shim (PowerShell can invoke
+  `pancode.ps1` instead). Running `install.sh` from MSYS, MinGW or Cygwin stops
   and names the PowerShell command, and relative paths passed to `install.ps1`
   resolve against the PowerShell location.
 - **WSL 2 with the native PanCode window:** run
   `curl -fsSL https://pancode.dev/install.sh | sh` inside a WSL 2 distribution.
   PanCode, `/bin/bash`, your Linux development toolchain and the bubblewrap OS
-  sandbox run in Linux while the PanCode window runs natively on Windows (on
-  WSL x64). Native Windows and WSL installations keep separate homes,
-  credentials, workspace trust and session history.
+  sandbox run in Linux while on WSL x64 the PanCode window runs natively on
+  Windows (WSL ARM64 runs PanCode in your own terminal). Native Windows and WSL
+  installations keep separate homes, credentials, workspace trust and session
+  history.
 
 A checkout or other unbundled source run of a development tree reports its version as
 `<version>-dev (unreleased · source)`. A bundle built from a checkout reports
@@ -72,7 +75,7 @@ a package registry when you install. A bundle is about 85 MB and unpacks to abou
 | `darwin-arm64`, `darwin-x64` | macOS; an x64 shell under Rosetta gets `darwin-arm64` |
 | `win-x64`, `win-arm64` | Windows, installed by `install.ps1` |
 
-The PanCode window is packaged for `linux-x64` (glibc 2.28 or newer), `win-x64` (native Windows x64 and WSL x64), `darwin-arm64` and `darwin-x64` only; Windows ARM64, Linux ARM64, older-glibc Linux and musl run PanCode in your own terminal.
+The PanCode window is packaged for native `linux-x64` (glibc 2.28 or newer), `win-x64` (native Windows x64 and auto-detected WSL x64, selected before any Linux libc check), `darwin-arm64` and `darwin-x64` only; Windows ARM64, WSL ARM64, and native Linux ARM64, older-glibc or musl hosts run PanCode in your own terminal.
 
 Before unpacking, the installer reads that release's `SHA256SUMS` and compares the
 bundle's SHA-256 with the line for it. A mismatch stops the install with

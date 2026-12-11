@@ -295,7 +295,7 @@ Board views load in-process when first shown and on `r`. After a turn in which t
 
 | Key | Default | What it controls |
 | --- | --- | --- |
-| `interface.home` | `"auto"` | `auto` shows the pre-boot Home list when starting in a plain terminal in a home or system folder (the PanCode window boots straight into Panos at home with the HOME side rail); `off` skips the pre-boot list and keeps the startup folder prompt. |
+| `interface.home` | `"auto"` | `auto` shows the pre-boot Home list when starting in a plain terminal in a home or system folder (opening PanCode from its launcher into the PanCode window boots straight into Panos at home with the HOME side rail); `off` skips the pre-boot list and keeps the startup folder prompt. |
 | `interface.linkedFolders` | `[]` | Extra absolute workspace roots shown in the side rail's FOLDERS view and in the Windows Start Menu Jump List (user settings only). |
 | `interface.optionAsAlt` | `"auto"` | `auto`, `both` or `left`: which macOS Option key runs PanCode shortcuts in the PanCode window and the desktop app (user settings only). |
 | `interface.keybindings."pancode.panel.board"` | `alt+4` | Rebind the board key. The leader entry `Ctrl+G` then `4` is fixed. |
