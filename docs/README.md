@@ -31,6 +31,7 @@ and the source disagree, the source in `src/` is authoritative.
 | Install PanCode and connect the first model | [Installation and Lifecycle](guide/installation-and-lifecycle.md) → [Configuration and Connections](guide/configuration-and-connections.md) |
 | Install on an HPC cluster: no root, old glibc, proxies, airgapped mirrors | [HPC clusters](guide/hpc-clusters.md) |
 | Learn the terminal interface, slash commands and `pancode` commands | [Commands and Modes](guide/commands-and-modes.md) |
+| Work inside PanTerm: Panos at home, side rails, agent tabs and panes, the window folder hook, attach, files and the Board | [PanTerm, panels, files and the Board](guide/panes-and-files.md) |
 | Ask PanCode to show you around, and read the recipe it follows | [Show Me Around](guide/show-me-around.md) |
 | Make the shortcuts work in your terminal, editor, multiplexer and keyboard layout | [Keyboard and Terminals](guide/keyboard-and-terminals.md) |
 | Understand what PanCode may read, change, or execute | [Sandbox and Safety](guide/sandbox-and-safety.md) → [Safety Model](architecture/safety-model.md) |
@@ -101,10 +102,10 @@ in your browser.
 | Package manifests and component references | [Authoring Plugins](guide/authoring-plugins.md) |
 | Extensions: code in its own process, capability envelope, sandbox, hooks, runtime tools, commands, workspaces, and lifecycle | [Extensions](guide/harness-extensions.md) |
 | TUI layout, responsive behavior, colors, interaction rules, `/routes`, Agents side rail, dictation, and PanTerm 0.5.32-7 integration | [TUI Design](architecture/tui-design.md) |
-| The terminal a session runs in, several sessions as tabs, and viewing files from the `@` list | [Terminal, files and the Board panel](guide/panes-and-files.md) |
+| PanTerm (PanCode's own window): Panos at home, side rails (`THREADS` and `FOLDERS`), agent tabs and panes, the window folder hook, and viewing files from the `@` list | [PanTerm, panels, files and the Board](guide/panes-and-files.md) |
 | The Board panel and `/views board`: the Data, Chart and Experiment views built from the facts each turn produced | [The Board panel](guide/panes-and-files.md#the-board-panel) |
 | The agent's `browser` tool: pages, Playwright scripts, dev servers, screenshots, host grants and attaching to a running browser | [Browser](guide/tool-usage.md#browser-drive-a-headless-browser-session) |
-| A second terminal on a running session: `/attach observe\|approve\|pair` and `pancode session attach` | [Interactive slash commands](guide/commands-and-modes.md#interactive-slash-commands) |
+| Attach a second terminal, SSH client or PanTerm pane to a running session (`/attach observe\|approve\|pair` and `pancode session attach`) | [Attach to a running session](guide/panes-and-files.md#attach-to-a-running-session) · [Interactive slash commands](guide/commands-and-modes.md#interactive-slash-commands) |
 | The desktop app: starting it, the background app, the installer option, shell layout, approvals, and what the local server exposes | [PanCode on the desktop](guide/gui.md) (alpha) |
 
 ### Extend PanCode: which page
