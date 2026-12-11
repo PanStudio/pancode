@@ -129,7 +129,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 	"pancode.sidebar.toggle": {
 		defaultKeys: "alt+h",
 		label: "Side rail",
-		description: "Expand or collapse the Projects/Fleet side rail in a managed window",
+		description: "Expand or collapse the Home, Threads and Folders side rail in PanTerm",
 		scope: "composer",
 		kind: "toggle",
 		repeat: false,

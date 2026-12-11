@@ -107,6 +107,10 @@ export interface SidebarNavControllerDeps {
 export interface SidebarNavController {
 	/** Read a fresh goals/agents/Settings snapshot on demand (zero work at startup). */
 	readSnapshot(refreshHistory?: boolean): Promise<SidebarNavSnapshot>;
+	/** Current canonical workspace folder, when supplied by the controller. */
+	getCwd?(): string;
+	/** Current session id, when supplied by the controller. */
+	getCurrentSessionId?(): string | null;
 	/** Select and inspect exact `runId` in PanCode's Fleet Runs view, failing closed if exact selection is unavailable. */
 	inspectRun(runId: string): SidebarInspectRunResult;
 	/** Open PanCode's existing Settings overlay without duplicating settings or bypassing active prompts. */
@@ -292,6 +296,8 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 
 	return {
 		readSnapshot,
+		getCwd: currentCwd,
+		getCurrentSessionId: () => deps.getCurrentSession()?.id ?? null,
 		inspectRun,
 		openSettings,
 		runAction,
