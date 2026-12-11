@@ -7,23 +7,15 @@ import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { type LoadResult, loadDomains } from "../core/domain-loader.js";
 import { pancodeWorkspaceRoot } from "../core/project-root.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
-import { approveOperatorProjectInstall, captureProjectInstallBaseline } from "../core/workspace-trust.js";
 import { pancodeConfigDir } from "../core/xdg.js";
-import { envelopeReviewLines, reviewExtensionEnvelope } from "../domains/extensions/envelope-review.js";
 import {
 	assignExtensionModel,
-	disableExtension,
 	discoverExtensionPackages,
 	type ExtensionDiagnostic,
 	type ExtensionScope,
-	enableExtension,
-	type InstalledExtension,
-	installExtension,
 	listExtensionEntries,
 	listInstalledExtensions,
 	readExtensionInstallRecord,
-	removeExtension,
-	syncPackBinaries,
 } from "../domains/extensions/index.js";
 import { extensionInvocation } from "../domains/extensions/operator-commands.js";
 import { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
@@ -40,25 +32,16 @@ import { bundledPluginCatalog } from "../domains/plugins/catalog.js";
 import { readServedPlugins } from "../domains/plugins/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { assignExtensionServiceModel, createExtensionHostServices } from "../tools/extension-host-services.js";
-import { formatColumns, printError, printOk } from "./argv.js";
+import { printError, printOk } from "./argv.js";
+import { leaves as extensionLeaves } from "./specs/extensions.js";
 import { installStopSignals } from "./stop-signals.js";
 
 const HELP = `pancode extensions <command>
 
-Manage PanCode extension packs.
+Author, discover, validate, test, run, and configure PanCode extensions.
 
 Commands:
-  pancode extensions init <id> [--template status|hook|panel|tool|workspace] [--out <path>]
-  pancode extensions validate <path> [--json]
-  pancode extensions test <path>
-  pancode extensions list [--all] [--json] [--user|--project]
-  pancode extensions discover <path> [--json]
-  pancode extensions run <id> <command> [--json] -- [arguments]
-  pancode extensions install <path> [--user|--project] [--force|-f] [--json]
-  pancode extensions enable <id> [--user|--project] [--json]
-  pancode extensions disable <id> [--user|--project] [--json]
-  pancode extensions remove <id> [--user|--project] [--json]
-  pancode extensions services <id> [--model <connection>/<model> [--session-tokens <n>] | --clear] [--user|--project] [--json]
+${extensionLeaves.map((leaf) => `  pancode ${leaf.usage}`).join("\n")}
 
 services shows or sets the model an extension's completions go to. --model records the endpoint the connection
 resolves to now; a call made after it changes is refused until the model is assigned again. --session-tokens
@@ -70,8 +53,6 @@ interface Parsed {
 	positional: string[];
 	scope?: ExtensionScope;
 	json: boolean;
-	all: boolean;
-	force: boolean;
 	help: boolean;
 	model?: string;
 	sessionTokens?: number;
@@ -79,7 +60,7 @@ interface Parsed {
 }
 
 function parse(argv: ReadonlyArray<string>): Parsed {
-	const out: Parsed = { positional: [], json: false, all: false, force: false, help: false, clear: false };
+	const out: Parsed = { positional: [], json: false, help: false, clear: false };
 	let argumentsOnly = false;
 	let valueFor: "--model" | "--session-tokens" | undefined;
 	for (const arg of argv) {
@@ -110,13 +91,6 @@ function parse(argv: ReadonlyArray<string>): Parsed {
 		switch (arg) {
 			case "--json":
 				out.json = true;
-				break;
-			case "--all":
-				out.all = true;
-				break;
-			case "--force":
-			case "-f":
-				out.force = true;
 				break;
 			case "--user":
 				if (out.scope && out.scope !== "user") throw new Error("--user and --project are mutually exclusive");
@@ -158,45 +132,6 @@ function printDiagnostics(diagnostics: ReadonlyArray<ExtensionDiagnostic>): void
 	}
 }
 
-function toolSummary(extension: InstalledExtension): string {
-	// An api-2 extension declares its tools on its runtime, not in capabilities (bt-20 papercut 3).
-	const tools = [
-		...(extension.capabilities?.tools.map((tool) => tool.name) ?? []),
-		...(extension.runtimeV2?.tools.map((tool) => tool.name) ?? []),
-	];
-	return tools.length > 0 ? [...new Set(tools)].join(",") : "-";
-}
-
-function stateLabel(extension: InstalledExtension): string {
-	if (!extension.valid) return "invalid";
-	if (!extension.compatible) return "incompatible";
-	if (!extension.enabled) return "disabled";
-	if (extension.trustBlocked) return "untrusted";
-	if (!extension.effective) return `shadowed:${extension.overriddenBy ?? "higher"}`;
-	return extension.loadable ? "eligible" : "inactive";
-}
-
-function printList(items: ReadonlyArray<InstalledExtension>): void {
-	if (items.length === 0) {
-		process.stdout.write("extensions: none\n");
-		return;
-	}
-	process.stdout.write(
-		`${formatColumns([
-			["id", "scope", "plugin", "state", "version", "tools", "description"],
-			...items.map((extension) => [
-				extension.id,
-				extension.scope,
-				extension.plugin ?? "-",
-				stateLabel(extension),
-				extension.version,
-				toolSummary(extension),
-				extension.description,
-			]),
-		])}\n`,
-	);
-}
-
 export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Promise<number> {
 	if (argv[0] === "init" || argv[0] === "validate" || argv[0] === "test") return authoringCommand(argv);
 	let parsed: Parsed;
@@ -220,29 +155,21 @@ export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Prom
 		process.stderr.write(HELP);
 		return 2;
 	}
-	const scopeOptions = { ...(parsed.scope ? { scope: parsed.scope } : {}) };
 	switch (parsed.command) {
 		case "run":
 			return runOperatorCommand(parsed);
 		case "services":
 			return servicesCommand(parsed);
-		case "list": {
-			const items = listInstalledExtensions(readServedPlugins, process.cwd(), { ...scopeOptions, all: parsed.all });
-			if (parsed.json) {
-				const withTrust = items.map((item) => ({
-					...item,
-					trust: item.trustBlocked ? ("untrusted" as const) : ("trusted" as const),
-				}));
-				process.stdout.write(`${JSON.stringify({ extensions: withTrust }, null, 2)}\n`);
-			} else {
-				printList(items);
-				for (const item of items) printDiagnostics(item.diagnostics);
-			}
-			return 0;
-		}
 		case "discover": {
 			const root = parsed.positional[0];
-			if (!root || parsed.positional.length !== 1) {
+			if (
+				!root ||
+				parsed.positional.length !== 1 ||
+				parsed.scope ||
+				parsed.model !== undefined ||
+				parsed.sessionTokens !== undefined ||
+				parsed.clear
+			) {
 				process.stderr.write("usage: pancode extensions discover <path> [--json]\n");
 				return 2;
 			}
@@ -257,91 +184,6 @@ export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Prom
 			}
 			return candidates.some((candidate) => !candidate.valid) ? 1 : 0;
 		}
-		case "install": {
-			const root = parsed.positional[0];
-			if (!root || parsed.positional.length !== 1) {
-				process.stderr.write("usage: pancode extensions install <path> [--user|--project] [--force|-f] [--json]\n");
-				return 2;
-			}
-			const baseline = parsed.scope === "project" ? captureProjectInstallBaseline(process.cwd(), "extensions") : null;
-			// Read from the manifest before the commit, so the operator sees what the package may do
-			// ahead of the write. A package with no api 2 runtime has no envelope to show.
-			const review = (() => {
-				try {
-					return reviewExtensionEnvelope(resolve(root));
-				} catch {
-					// An unreadable manifest is reported by the install itself.
-					return null;
-				}
-			})();
-			if (review && !parsed.json) {
-				process.stdout.write(`${review.id} ${review.version} would be allowed to:\n`);
-				for (const line of envelopeReviewLines(review)) process.stdout.write(`  ${line}\n`);
-			}
-			// The install applies the envelope just shown, or none when the package declares none.
-			const result = installExtension(resolve(root), {
-				...scopeOptions,
-				force: parsed.force,
-				expectedEnvelopeDigest: review?.digest ?? null,
-			});
-			const approved =
-				baseline !== null &&
-				result.extension !== undefined &&
-				result.contentDigest !== undefined &&
-				approveOperatorProjectInstall(process.cwd(), baseline, [
-					{ id: result.extension.id, contentDigest: result.contentDigest },
-				]);
-			if (parsed.json)
-				process.stdout.write(
-					`${JSON.stringify(review ? { ...result, envelope: review.envelope, envelopeDigest: review.digest } : result, null, 2)}\n`,
-				);
-			else {
-				printDiagnostics(result.diagnostics);
-				if (result.extension) {
-					printOk(`installed ${result.extension.id} (${result.extension.scope})`);
-					if (approved)
-						process.stdout.write(
-							"Project extensions were new or already approved here, so your install keeps them approved. Changes made outside your installs need pancode config trust extensions.\n",
-						);
-					else if (result.extension.scope === "project")
-						process.stdout.write(
-							"Project extensions are not approved for this workspace; review them with pancode config trust extensions.\n",
-						);
-				}
-			}
-			const code = hasErrors(result.diagnostics) ? 1 : 0;
-			return result.extension ? withPackBinaries(result.extension.id, code, parsed.json) : code;
-		}
-		case "enable":
-		case "disable": {
-			const id = parsed.positional[0];
-			if (!id || parsed.positional.length !== 1) {
-				process.stderr.write(`usage: pancode extensions ${parsed.command} <id> [--user|--project] [--json]\n`);
-				return 2;
-			}
-			const result = parsed.command === "enable" ? enableExtension(id, scopeOptions) : disableExtension(id, scopeOptions);
-			if (parsed.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-			else {
-				printDiagnostics(result.diagnostics);
-				if (result.extension) printOk(`${parsed.command}d ${result.extension.id} (${result.extension.scope})`);
-			}
-			return hasErrors(result.diagnostics) ? 1 : 0;
-		}
-		case "remove": {
-			const id = parsed.positional[0];
-			if (!id || parsed.positional.length !== 1) {
-				process.stderr.write("usage: pancode extensions remove <id> [--user|--project] [--json]\n");
-				return 2;
-			}
-			const result = removeExtension(id, scopeOptions);
-			if (parsed.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-			else {
-				printDiagnostics(result.diagnostics);
-				if (result.removed) printOk(`removed ${result.removed.id} (${result.removed.scope})`);
-			}
-			const code = hasErrors(result.diagnostics) ? 1 : 0;
-			return result.removed ? withPackBinaries(result.removed.id, code, parsed.json) : code;
-		}
 		default:
 			printError(`unknown extensions command: ${parsed.command}`);
 			process.stderr.write(HELP);
@@ -349,20 +191,9 @@ export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Prom
 	}
 }
 
-/** The committed install or removal stands; a pinned program that did not download fails the command. */
-async function withPackBinaries(id: string, code: number, json: boolean): Promise<number> {
-	const failures = await syncPackBinaries(id, process.cwd(), {
-		onProgress: (message) => {
-			if (!json) process.stderr.write(`${message}\n`);
-		},
-	});
-	for (const failure of failures) printError(failure.message);
-	return failures.length > 0 ? 1 : code;
-}
-
 async function runOperatorCommand(parsed: Parsed): Promise<number> {
 	const [id, command, ...args] = parsed.positional;
-	if (!id || !command || parsed.scope || parsed.force || parsed.all || parsed.model || parsed.clear) {
+	if (!id || !command || parsed.scope || parsed.model || parsed.sessionTokens !== undefined || parsed.clear) {
 		process.stderr.write("usage: pancode extensions run <id> <command> [--json] -- [arguments]\n");
 		return 2;
 	}
@@ -513,12 +344,12 @@ function absentPackVerb(verb: string, workspace: string): AbsentPackVerb | null 
 			? {
 					pack: installed.id,
 					status: "load-failed",
-					message: `extension:${installed.id} is installed but does not load; pancode extensions list shows why`,
+					message: `extension:${installed.id} is installed but does not load; pancode hub list --kind extension shows why`,
 				}
 			: {
 					pack: installed.id,
 					status: "disabled",
-					message: `extension:${installed.id} is disabled; pancode extensions enable ${installed.id} enables it`,
+					message: `extension:${installed.id} is disabled; pancode hub enable extension:${installed.id} enables it`,
 				};
 	const row = bundledPluginCatalog([]).find((entry) => entry.kind === "extension" && entry.verbs?.includes(verb));
 	return row !== undefined
@@ -691,8 +522,6 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 	if (
 		!id ||
 		parsed.positional.length !== 1 ||
-		parsed.all ||
-		parsed.force ||
 		(parsed.clear && parsed.model !== undefined) ||
 		(parsed.sessionTokens !== undefined && parsed.model === undefined)
 	) {

@@ -58,6 +58,7 @@ export {
 	PluginWriterRefusal,
 	pluginStatePath,
 	readPluginInstallRecord,
+	readPluginInstallState,
 	recordPluginEgressPresetsAdded,
 	removePlugin,
 	repairPluginInstallRecords,

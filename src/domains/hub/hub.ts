@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { readSettings, updateSettings } from "../../core/config.js";
+import { discoveryScore } from "../../core/harness-discovery.js";
 import { type LifecycleContext, recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { gitVia } from "../../core/internal-git-run.js";
@@ -14,6 +15,7 @@ import { pancodeProjectRoot } from "../../core/project-root.js";
 import { runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { type HubDomain, type HubLineageKind, hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import {
 	installExtension,
@@ -32,7 +34,7 @@ import {
 	pluginLocalPath,
 	readPluginCatalog,
 } from "../plugins/catalog.js";
-import type { HubPackEntry, HubRequirementRef } from "../plugins/hub-types.js";
+import type { HubComponentKind, HubPackEntry, HubRequirementRef } from "../plugins/hub-types.js";
 import {
 	installPlugin,
 	type PluginExpectedState,
@@ -42,11 +44,15 @@ import {
 	readPluginInstallRecord,
 } from "../plugins/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
+import { hubQueryMatches } from "./hub-inventory.js";
 import {
+	classifyCatalogOrigin,
 	extensionHubCopy,
 	hubPackBaseDir,
 	installedCopiesNamed,
 	listInstalledHubPacks as listInstalledPlugins,
+	listOperatorCopies,
+	type OperatorHubCopy,
 	readHubInstallRecord,
 } from "./hub-packs.js";
 import { remoteIndexRows } from "./hub-trust.js";
@@ -123,7 +129,101 @@ export function hubEntryPublisher(entry: Pick<HubEntry, "publisher" | "sourceUrl
 	return owner && HUB_PUBLISHER_PATTERN.test(owner) ? owner : "local";
 }
 
-export function discoverHub(options: { catalog?: string; cwd?: string } = {}): HubDiscoveryResult {
+/** True only when a catalog row's identity, recorded catalog source, publisher, and digest all match the installed copy. */
+export function catalogMatchesCopy(
+	entry: HubEntry | undefined,
+	copy: Pick<OperatorHubCopy, "kind" | "name" | "publisher" | "recordedDigest" | "observedDigest" | "record">,
+): entry is HubEntry {
+	if (!entry || entry.origin === "installed" || !copy.record) return false;
+	if (entry.kind !== copy.kind || entry.name !== copy.name) return false;
+	if (!entry.sha256 || copy.recordedDigest !== entry.sha256 || copy.observedDigest !== entry.sha256) return false;
+	if (!copy.publisher || copy.publisher !== hubEntryPublisher(entry)) return false;
+	const origin = copy.record.origin;
+	if (typeof origin !== "object" || origin.kind !== "catalog") return false;
+	if (entry.source) return origin.source === entry.sourceUrl && origin.commit === entry.source.commit;
+	return origin.source === hubEntryRef(entry) || origin.source === entry.sourceUrl;
+}
+
+/** Unbounded operator catalog search with installed-copy annotations, never capped by model/GUI limits. */
+export function searchHubCatalog(options: {
+	cwd: string;
+	catalog?: string;
+	scope?: PluginScope;
+	kind?: HubEntry["kind"];
+	domain?: HubDomain;
+	lineage?: HubLineageKind;
+	provides?: HubComponentKind | "mcp";
+	query?: string;
+}) {
+	const discovery = discoverHub({
+		cwd: options.cwd,
+		...(options.catalog ? { catalog: options.catalog } : {}),
+		includeInstalled: false,
+	});
+	const catalogByRef = new Map(discovery.entries.map((entry) => [hubEntryRef(entry), entry]));
+	const copiesByRef = new Map<string, OperatorHubCopy[]>();
+	for (const copy of listOperatorCopies({
+		cwd: options.cwd,
+		...(options.scope ? { scope: options.scope } : {}),
+		all: true,
+		catalogByRef,
+	})) {
+		copiesByRef.set(copy.ref, [...(copiesByRef.get(copy.ref) ?? []), copy]);
+	}
+	const haystack = (entry: HubEntry) => [
+		entry.description,
+		entry.category,
+		entry.category ? hubDomainLabel(entry.category) : undefined,
+		entry.lineage?.kind,
+		entry.lineage ? hubLineageLabel(entry.lineage) : undefined,
+		entry.lineage?.kind === "curated" ? entry.lineage.upstream : undefined,
+		entry.lineage?.kind === "synthesized" ? entry.lineage.upstreams.join(" ") : undefined,
+		entry.publisher,
+		...(entry.provides ?? []).map((hint) => hint.name),
+		...(entry.triggers ?? []),
+	];
+	const query = options.query ?? "";
+	const entries = discovery.entries.flatMap((entry) => {
+		if (entry.origin === "installed") return [];
+		if (options.kind && entry.kind !== options.kind) return [];
+		if (options.domain && entry.category !== options.domain) return [];
+		if (options.lineage && entry.lineage?.kind !== options.lineage) return [];
+		if (
+			options.provides &&
+			!(
+				entry.provides?.some((hint) => hint.kind === options.provides) ||
+				(entry.kind === "skill" && options.provides === "skill")
+			)
+		)
+			return [];
+		if (query && !hubQueryMatches(query, entry.name, ...haystack(entry))) return [];
+		const classified = classifyCatalogOrigin(entry);
+		return [
+			{
+				...entry,
+				provenance: classified.origin,
+				copies: (copiesByRef.get(hubEntryRef(entry)) ?? []).map((copy) => ({
+					scope: copy.scope,
+					state: copy.state,
+					...(copy.version ? { version: copy.version } : {}),
+					...(copy.update ? { update: copy.update } : {}),
+					...(copy.publisher ? { publisher: copy.publisher } : {}),
+				})),
+				...(classified.format ? { format: classified.format } : {}),
+				publisher: hubEntryPublisher(entry),
+			},
+		];
+	});
+	if (query) {
+		const score = (entry: HubEntry) => discoveryScore(query, entry.name, haystack(entry).filter(Boolean).join(" "));
+		entries.sort((left, right) => score(right) - score(left));
+	}
+	return { entries, diagnostics: discovery.diagnostics };
+}
+
+export function discoverHub(
+	options: { catalog?: string; cwd?: string; includeInstalled?: boolean } = {},
+): HubDiscoveryResult {
 	const diagnostics: string[] = [];
 	const bundledPlugins = bundledPluginCatalog(diagnostics);
 	const remote = offeredRemoteRows(bundledPlugins, diagnostics);
@@ -148,24 +248,26 @@ export function discoverHub(options: { catalog?: string; cwd?: string } = {}): H
 		}
 		byRef.set(hubEntryRef(entry), entry);
 	}
-	for (const plugin of listInstalledPlugins(options.cwd ?? process.cwd(), { all: true })) {
-		const ref = `${plugin.kind ?? "plugin"}:${plugin.id}`;
-		if (byRef.has(ref)) continue;
-		const record = displayInstallRecord(
-			plugin.id,
-			{ ...(options.cwd ? { cwd: options.cwd } : {}), scope: plugin.scope },
-			diagnostics,
-			plugin.kind,
-		);
-		byRef.set(ref, {
-			kind: plugin.kind ?? "plugin",
-			name: plugin.id,
-			version: plugin.version,
-			description: plugin.description,
-			sourceUrl: record?.source ?? plugin.rootPath,
-			origin: "installed",
-			...(plugin.plugin ? { plugin: plugin.plugin } : {}),
-		});
+	if (options.includeInstalled !== false) {
+		for (const plugin of listInstalledPlugins(options.cwd ?? process.cwd(), { all: true })) {
+			const ref = `${plugin.kind ?? "plugin"}:${plugin.id}`;
+			if (byRef.has(ref)) continue;
+			const record = displayInstallRecord(
+				plugin.id,
+				{ ...(options.cwd ? { cwd: options.cwd } : {}), scope: plugin.scope },
+				diagnostics,
+				plugin.kind,
+			);
+			byRef.set(ref, {
+				kind: plugin.kind ?? "plugin",
+				name: plugin.id,
+				version: plugin.version,
+				description: plugin.description,
+				sourceUrl: record?.source ?? plugin.rootPath,
+				origin: "installed",
+				...(plugin.plugin ? { plugin: plugin.plugin } : {}),
+			});
+		}
 	}
 	const refusals: Record<string, string> = {};
 	const entries = [...byRef.values()];
@@ -320,24 +422,6 @@ export function registerHubPack(source: string, options: HubScopeOptions & { for
 	return entry;
 }
 
-/** One workspace view includes available packages and every installed scope. */
-export function hubWorkspace(options: HubScopeOptions & { catalog?: string } = {}) {
-	const discovery = discoverHub(options);
-	const installed = listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true });
-	return {
-		...discovery,
-		entries: discovery.entries.map((entry) => ({
-			...entry,
-			installed: installed
-				.filter((item) => item.id === entry.name && (item.kind ?? "plugin") === entry.kind)
-				.map((item) => ({
-					...item,
-					origin: displayInstallRecord(item.id, { ...options, scope: item.scope }, discovery.diagnostics, item.kind)?.origin,
-				})),
-		})),
-	};
-}
-
 function installedPlugin(entry: Pick<HubEntry, "kind" | "name">, options: HubScopeOptions = {}) {
 	return listInstalledPlugins(options.cwd ?? process.cwd(), {
 		all: true,
@@ -374,9 +458,8 @@ function hubEntryPin(
 	entry: Pick<HubEntry, "kind" | "name">,
 	options: HubScopeOptions = {},
 ): { sha256: string; sourceUrl: string } | undefined {
-	const plugin = installedPlugin(entry, options);
-	if (!plugin) return undefined;
-	const record = displayInstallRecord(entry.name, { ...options, scope: plugin.scope }, [], entry.kind);
+	const scope = installedPlugin(entry, options)?.scope ?? options.scope;
+	const record = displayInstallRecord(entry.name, { ...options, ...(scope ? { scope } : {}) }, [], entry.kind);
 	return record ? { sha256: record.contentDigest, sourceUrl: record.source } : undefined;
 }
 
@@ -671,7 +754,9 @@ export function resolveHubPack(
 	if (entry) return entry;
 	if (parsePluginGithubSource(source))
 		throw new Error("remote plugin installation requires a catalog entry with version and full-tree sha256 pin");
-	throw new Error(`${source} is not a hub pack or a local pack directory; find the name with \`pancode hub search\``);
+	throw new Error(
+		`${source} is not a hub package or a local package directory; find the name with \`pancode hub search\``,
+	);
 }
 
 export function planHubUpdate(
@@ -714,25 +799,22 @@ export function planHubUpdate(
 	return plan;
 }
 
-export function pinHubEntry(entry: HubEntry, options: HubScopeOptions = {}): { sha256: string; sourceUrl: string } {
-	const installed = hubInstallPath(entry, options);
-	const pin = hubEntryPin(entry, options);
-	if (!pin) throw new Error(`plugin is not installed with a verified pin: ${entry.name}`);
-	if (pluginContentDigest(installed) !== pin.sha256)
-		throw new Error(`plugin_local_changes: ${entry.name}; reinstall explicitly to accept changed content`);
-	return pin;
-}
-
 export function hubEntryDrift(
 	entry: Pick<HubEntry, "kind" | "name">,
 	options: HubScopeOptions = {},
-): { status: "clean" | "changed" | "missing" | "unpinned"; expected?: string; observed?: string } {
+): { status: "clean" | "changed" | "missing" | "unpinned"; expected?: string; observed?: string; sourceUrl?: string } {
 	const installed = hubInstallPath(entry, options);
-	if (!existsSync(installed)) return { status: "missing" };
 	const pin = hubEntryPin(entry, options);
+	if (!existsSync(installed))
+		return { status: "missing", ...(pin ? { expected: pin.sha256, sourceUrl: pin.sourceUrl } : {}) };
 	if (!pin) return { status: "unpinned" };
 	const observed = pluginContentDigest(installed);
-	return { status: observed === pin.sha256 ? "clean" : "changed", expected: pin.sha256, observed };
+	return {
+		status: observed === pin.sha256 ? "clean" : "changed",
+		expected: pin.sha256,
+		observed,
+		sourceUrl: pin.sourceUrl,
+	};
 }
 
 const UNCONFIRMED_REMOTE =

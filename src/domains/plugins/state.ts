@@ -115,6 +115,11 @@ function readInstallRecord(id: string, entry: unknown): PluginInstallRecord {
 	return entry as unknown as PluginInstallRecord;
 }
 
+/** Read one scope's plugin install ledger with corrupt/invalid status preserved for drift and diagnostics. */
+export function readPluginInstallState(scope: PluginScope, cwd = process.cwd()) {
+	return readInstallState(PLUGIN_STATE, scope, cwd);
+}
+
 /** Throws only when the file itself cannot be read; an invalid record is left out and named in `invalid`. */
 function readState(scope: PluginScope, cwd: string) {
 	const read = readInstallState(PLUGIN_STATE, scope, cwd);
@@ -437,7 +442,7 @@ function scopeEntries(scope: PluginScope, cwd: string, onlyId?: string): Install
 						}
 					: {
 							type: "error",
-							message: "plugin is not recorded in install state; install it through plugins install",
+							message: "plugin is not recorded in install state; install it through pancode hub install",
 							path: rootPath,
 						},
 			);

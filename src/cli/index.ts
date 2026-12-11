@@ -107,7 +107,7 @@ Setup:
 Project and hub:
   pancode context <verb>       PANCODE.md, codemap, wiki and working set for this project
   pancode agents|tasks|verifiers|memory|claims|store  recipes, tasks, checks, memory, claims, store
-  pancode hub|extensions|mcp|archive  packs, extension authoring, MCP servers, archives
+  pancode hub|extensions|mcp|archive  packages, extension authoring, MCP servers, archives
   pancode programs|interop     pinned programs, external coding agents
   pancode semantic             search
   pancode report|usage         reports to the maintainers, cross-session usage facts

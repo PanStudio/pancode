@@ -20,12 +20,12 @@ Review and import a plugin or a bare skill from a local directory or a
 GitHub tree URL (https://github.com/owner/repo/tree/ref/path). A portable root
 plugin.json is imported as-is (data only). A .claude-plugin/plugin.json or
 .codex-plugin/plugin.json plugin is normalized into a portable PanCode
-pack: skills keep their text and frontmatter names, command markdown becomes
+plugin: skills keep their text and frontmatter names, command markdown becomes
 prompt recipes, Claude agents become read-only PanCode agents. A directory
-holding only a SKILL.md becomes a one-skill pack; one whose instructions use
+holding only a SKILL.md becomes a one-skill package; one whose instructions use
 a script import cannot copy is refused, and hub package keeps it instead.
 Hooks, MCP, LSP, scripts and host settings are reported and never activated.
-Imported packs keep foreign trust; --format (claude, claude-code, or codex)
+Imported packages keep foreign trust; --format (claude, claude-code, or codex)
 disambiguates when both hidden manifests exist. Source files are never changed.
 `;
 

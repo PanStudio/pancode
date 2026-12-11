@@ -2068,7 +2068,7 @@ describe("an installed extension's work services", () => {
 					`pancode drive-plain: --cwd ${absent.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}: not a directory`,
 					"see: pancode drive-plain --help",
 					"pancode arena: extension:arena is not installed; pancode hub install extension:arena installs it",
-					"pancode drive-plain: extension:driver is disabled; pancode extensions enable driver enables it",
+					"pancode drive-plain: extension:driver is disabled; pancode hub enable extension:driver enables it",
 					"",
 				].join("\\n")}$`,
 				"u",

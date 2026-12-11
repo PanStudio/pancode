@@ -1,39 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
-/**
- * Fixed machine-readable projection of this installation's installed skills.
- *
- * `skills list --json` already emits a machine-readable listing, and a GUI host
- * reading it gets two things wrong. Without `--all` it sees only the skills the
- * model may load, which is `trusted && !disableModelInvocation`, so a surface
- * rendering trust and invocability off that payload prints "trusted" and
- * "allowed" on every row and structurally cannot print anything else. And the
- * rows it does get are the full loaded records, carrying the SKILL.md body, the
- * file path, the base directory, and two content hashes, so every consumer has
- * to re-derive the same redaction.
- *
- * This command answers both. It loads once, reports every installed skill
- * whether or not the model can reach it, says which ones it can, and carries
- * only fields that are safe by construction. It is a separate subcommand rather
- * than a flag on `skills inspect`, because that one names a skill and a fixed
- * read a host may run must take no identifier at all.
- *
- * Held back deliberately: the skill body, its file path, its base directory,
- * both hashes, the install and registry URLs, and the free-text loader
- * diagnostics. Whether a skill has an upstream to update from crosses; where
- * that upstream is does not.
- *
- * Marketplace discovery is deliberately not here. `hub list --json` already
- * folds `discoverMarketplaceSkills` into its catalog, so every installable
- * skill already crosses through that read, and a second one would report the
- * same rows under a different name.
- */
+import { isSameOrDescendant } from "../core/path-containment.js";
+/** Skill admission report: human table by default (`--all` adds unmanaged/inactive); `--json` emits the bounded v1 snapshot. */
 
+import { listOperatorCopies } from "../domains/hub/hub-packs.js";
 import {
+	defaultSkillRoots,
 	type HubAuditState,
+	inactiveCopyRemedy,
 	isHubAuditState,
 	loadSkills,
+	modelVisibleSkills,
 	type ResourceDiagnostic,
 	type Skill,
 	type SkillCatalogInvalidReason,
@@ -41,6 +19,7 @@ import {
 } from "../domains/hub/index.js";
 import { helpRequested } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { formatSkillTable } from "./skills.js";
 
 /** Wire bound on the emitted skill list. */
 const MAX_SKILLS_INVENTORY_SKILLS = 64;
@@ -81,7 +60,7 @@ interface SkillsInventorySkill {
 	readonly disallowedTools: readonly string[];
 	/** True when a dispatched worker installed this, rather than the operator. */
 	readonly installedByWorker: boolean;
-	/** True when provenance records an upstream, so `skills update` has something to fetch. */
+	/** True when provenance records an upstream, so `pancode hub update` has something to fetch. */
 	readonly updatable: boolean;
 	readonly audit: SkillAuditState;
 	readonly installedAt: string | null;
@@ -91,7 +70,7 @@ interface SkillsInventorySkill {
 interface SkillsInventorySnapshot {
 	readonly version: 1;
 	readonly generatedAt: string;
-	/** The verdict `skills validate` reaches, from the rule both callers share. */
+	/** The verdict `pancode hub validate` reaches, from the rule both callers share. */
 	readonly valid: boolean;
 	readonly invalidReason: SkillCatalogInvalidReason | null;
 	/** Every installed skill the loader resolved, before the wire bound. */
@@ -183,27 +162,79 @@ function skillsInventorySnapshot(now: () => number = Date.now, cwd: string = pro
 	};
 }
 
-const INVENTORY_HELP = `pancode hub inventory --json
+const INVENTORY_HELP = `pancode hub inventory [--all] [--json]
 
-Print the model-visible skill inventory as one JSON document (version 1):
-every installed skill, whether the model sees it, and loader diagnostics.
+Report skill admission for this workspace. Without --json, prints the table of
+discovered runtime skills (--all includes untrusted, manual, compatibility, and
+inactive skill or plugin copies). With --json, prints the bounded, body-free
+skill inventory document (version 1) for GUI and machine consumers.
 `;
+
+function printHumanInventory(all: boolean): number {
+	const list = loadSkills({
+		cwd: process.cwd(),
+		trustProjectCompatRoots: readSettings().integrations.hub.trustProjectImports,
+	});
+	// Compatibility files remain inspectable with --all, but their diagnostics
+	// do not describe the default inventory of usable PanCode skills.
+	const discoveryRoots = all
+		? []
+		: defaultSkillRoots()
+				.filter((root) => root.source !== "pancode" && root.source !== "plugin")
+				.map((root) => root.path);
+	const diagnostics = list.diagnostics.filter((diagnostic) => {
+		const diagnosticPath = diagnostic.path;
+		return !diagnosticPath || !discoveryRoots.some((root) => isSameOrDescendant(diagnosticPath, root));
+	});
+	const skills = all ? list.items : modelVisibleSkills(list.items);
+	// A damaged, disabled or untrusted package loads no skills, so the rows above
+	// cannot mention it; --all enumerates every installed inactive copy without the JSON cap.
+	const inactive = all
+		? listOperatorCopies({ cwd: process.cwd(), all: true }).filter(
+				(copy) =>
+					(copy.kind === "skill" || copy.kind === "plugin") && copy.state !== "loadable" && copy.state !== "shadowed",
+			)
+		: [];
+	process.stdout.write(
+		formatSkillTable(
+			skills,
+			inactive.map((copy) => [
+				copy.name,
+				copy.scope,
+				"plugin",
+				copy.state,
+				"inactive",
+				copy.remedy ?? inactiveCopyRemedy(copy),
+			]),
+		),
+	);
+	for (const diagnostic of diagnostics) process.stderr.write(`${diagnostic.type}: ${diagnostic.message}\n`);
+	return diagnostics.some((diag) => diag.type === "error") ? 1 : 0;
+}
 
 export function runSkillsInventory(args: ReadonlyArray<string>): number {
 	if (helpRequested(args)) {
 		process.stdout.write(INVENTORY_HELP);
 		return 0;
 	}
-	if (args.length !== 1 || args[0] !== "--json") {
-		const unknown = args.find((arg) => arg.startsWith("-") && arg !== "--json");
-		writeCliFailure({
-			path: ["hub", "inventory"],
-			slug: unknown !== undefined ? "unknown_flag" : "usage",
-			message: unknown !== undefined ? `unknown flag: ${unknown}` : "requires --json",
-			json: args.includes("--json"),
-		});
-		return 2;
+	let json = false;
+	let all = false;
+	for (const arg of args) {
+		if (arg === "--json") json = true;
+		else if (arg === "--all") all = true;
+		else {
+			writeCliFailure({
+				path: ["hub", "inventory"],
+				slug: arg.startsWith("-") ? "unknown_flag" : "usage",
+				message: arg.startsWith("-") ? `unknown flag: ${arg}` : `unexpected argument: ${arg}`,
+				json: args.includes("--json"),
+			});
+			return 2;
+		}
 	}
-	process.stdout.write(`${JSON.stringify(skillsInventorySnapshot(), null, 2)}\n`);
-	return 0;
+	if (json) {
+		process.stdout.write(`${JSON.stringify(skillsInventorySnapshot(), null, 2)}\n`);
+		return 0;
+	}
+	return printHumanInventory(all);
 }

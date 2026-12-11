@@ -929,7 +929,7 @@ function applyStep(plan: HubActionPlan, step: HubPlanStep, baselines: InstallBas
 		return outcome;
 	}
 	// The operator's own project install is approved before anything reads it
-	// back, so the outcome, `config trust` and `hub skills` see one verdict.
+	// back, so the outcome, `config trust` and `hub inventory` see one verdict.
 	const baseline =
 		step.operation === "install" && step.identity.scope === "project"
 			? baselines[step.identity.kind === "extension" ? "extensions" : "plugins"]
