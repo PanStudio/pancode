@@ -137,35 +137,27 @@ export async function sameInstallation(left: string, right: string) {
 	return root !== null && root === nativeInstallRoot(current);
 }
 /**
- * Holds an exclusive lock beside the background directory while `publish` runs. Two app starts
- * that rotate the token at once otherwise interleave their renames, and the manifest one of them
- * moves last blesses the other's launch file, so every later start refuses the setup. A lock whose
- * holder has exited is taken over.
+ * Holds an exclusive sibling state-file lock beside the background directory:
+ * `publish` keeps concurrent token rotations from interleaving renames;
+ * `restart` serializes watcher and upgrade restarts so neither probes mid-boot.
  */
-async function withPublishLock<T>(directory: string, publish: () => Promise<T>): Promise<T> {
-	const target = join(dirname(directory), `.${basename(directory)}.publish`);
+async function withBackgroundLock<T>(
+	directory: string,
+	kind: "publish" | "restart",
+	fn: () => Promise<T>,
+): Promise<T> {
+	const target = join(dirname(directory), `.${basename(directory)}.${kind}`);
+	const timeoutMs = kind === "publish" ? 10_000 : 60_000;
+	const note = kind === "publish" ? "publishing the background setup" : "restarting the background app";
 	try {
-		return await withStateFileLock(target, publish, { timeoutMs: 10_000, note: "publishing the background setup" });
+		return await withStateFileLock(target, fn, { timeoutMs, note });
 	} catch (error) {
 		if (error instanceof StateFileLockTimeoutError)
-			throw new Error(`Another process is changing the background setup (${target}.lock). No files were changed.`);
-		throw error;
-	}
-}
-/**
- * Serializes background restarts across processes so a watcher-triggered
- * `restart --if-idle` and an explicit `pancode upgrade` restart never overlap:
- * otherwise one caller probes while the other is mid-restart, sees an active
- * service that cannot yet answer, and returns `unproven` before the new version
- * finishes booting.
- */
-async function withRestartLock<T>(directory: string, restart: () => Promise<T>): Promise<T> {
-	const target = join(dirname(directory), `.${basename(directory)}.restart`);
-	try {
-		return await withStateFileLock(target, restart, { timeoutMs: 60_000, note: "restarting the background app" });
-	} catch (error) {
-		if (error instanceof StateFileLockTimeoutError)
-			throw new Error(`Another process is restarting the background app (${target}.lock).`);
+			throw new Error(
+				kind === "publish"
+					? `Another process is changing the background setup (${target}.lock). No files were changed.`
+					: `Another process is restarting the background app (${target}.lock).`,
+			);
 		throw error;
 	}
 }
@@ -177,7 +169,7 @@ async function publishOwned(
 	rewriteUnit = true,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	return withPublishLock(directory, async () => {
+	return withBackgroundLock(directory, "publish", async () => {
 		const configText = `${JSON.stringify(config, null, 2)}\n`;
 		const unit = backgroundUnit(config, directory, platform);
 		const unitName = basename(files.unitFile);
@@ -867,7 +859,7 @@ export async function restartBackground(
 ) {
 	if ((await owned(directory, true, platform)).status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
-	return withRestartLock(directory, async () => {
+	return withBackgroundLock(directory, "restart", async () => {
 		let state = await owned(directory, true, platform);
 		if (state.status !== "installed")
 			throw new Error("Background service is not installed. Run pancode gui background install first.");
@@ -952,7 +944,9 @@ export async function restartBackgroundIfIdle(
 	onlyIfStale = false,
 ) {
 	if ((await owned(directory, true, platform)).status === "absent") return { status: "absent" as const };
-	return withRestartLock(directory, async () => {
+	const pin = (current: Installed, target: LaunchPaths) =>
+		pinCurrentLaunch(current, directory, target, control, platform, runPs, windowsFolders, env, wslOptions);
+	return withBackgroundLock(directory, "restart", async () => {
 		let state = await owned(directory, true, platform);
 		if (state.status === "absent") return { status: "absent" as const };
 		const report = serverReport(await probe(state.config.port, state.config.token));
@@ -965,21 +959,7 @@ export async function restartBackgroundIfIdle(
 				activeState === "deactivating" ||
 				activeState === "reloading";
 			// A stopped service starts the upgraded version at its next start, so its launch paths move now.
-			let warning: string | undefined;
-			if (!active && launch) {
-				const pinned = await pinCurrentLaunch(
-					state,
-					directory,
-					launch,
-					control,
-					platform,
-					runPs,
-					windowsFolders,
-					env,
-					wslOptions,
-				);
-				warning = pinned.warning;
-			}
+			const warning = !active && launch ? (await pin(state, launch)).warning : undefined;
 			return {
 				status: "left" as const,
 				reason: active ? ("unproven" as const) : ("stopped" as const),
@@ -987,13 +967,8 @@ export async function restartBackgroundIfIdle(
 				...(warning ? { warning } : {}),
 			};
 		}
-		if (onlyIfStale && !isStaleServer(report)) {
-			return {
-				status: "left" as const,
-				reason: "current" as const,
-				running: report.running,
-			};
-		}
+		if (onlyIfStale && !isStaleServer(report))
+			return { status: "left" as const, reason: "current" as const, running: report.running };
 		if (report.idle !== true)
 			return {
 				status: "left" as const,
@@ -1002,17 +977,7 @@ export async function restartBackgroundIfIdle(
 			};
 		let warning: string | undefined;
 		if (launch) {
-			const pinned = await pinCurrentLaunch(
-				state,
-				directory,
-				launch,
-				control,
-				platform,
-				runPs,
-				windowsFolders,
-				env,
-				wslOptions,
-			);
+			const pinned = await pin(state, launch);
 			state = pinned.state;
 			warning = pinned.warning;
 		}
