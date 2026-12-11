@@ -8,7 +8,7 @@ import { relaunchScript } from "./relaunch-script.js";
 import { RESTART_EXEC_ENV, restartIntentPath } from "./restart-intent.js";
 import { markRestartHandoff } from "./restart-status.js";
 import { activatedNativeSwitch, missingBuildFiles, runningPackageRoot } from "./running-build.js";
-import { LAUNCHER_WINDOW_ENV } from "./terminal-host.js";
+import { LAUNCHER_WINDOW_ENV, terminalHost } from "./terminal-host.js";
 import type { getTerminationCoordinator } from "./termination.js";
 
 export interface RestartTarget {
@@ -212,8 +212,16 @@ export function armRestartHandoff(
 	target?: RestartTarget,
 ): void {
 	const resolved = target ?? resolveRestartTarget();
+	const preserveLauncherWindow = terminalHost().homeSession;
 	termination.setExitHandoff(
-		async () => (await runRelaunch(resolved, { stateDir, ...(execve !== undefined ? { execve } : {}) })).code,
+		async () =>
+			(
+				await runRelaunch(resolved, {
+					stateDir,
+					...(preserveLauncherWindow ? { preserveLauncherWindow: true } : {}),
+					...(execve !== undefined ? { execve } : {}),
+				})
+			).code,
 	);
 }
 
