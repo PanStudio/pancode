@@ -3,7 +3,7 @@
 	"name": "plan-asks",
 	"profile": "v1",
 	"target": "litellm",
-	"model": "mini/qwen3.8-27b-iq4r-v4",
+	"model": "node-a/qwen3.8-27b-iq4r-v4",
 	"run": 0,
 	"surface": "acp",
 	"commit": "3d11e1757",
@@ -160,5 +160,5 @@
 		"tool_calls": 11,
 		"malformed_gateway": 0
 	},
-	"source": "real: mini/qwen3.8-27b-iq4r-v4 v1 run 0 commit 3d11e1757"
+	"source": "real: node-a/qwen3.8-27b-iq4r-v4 v1 run 0 commit 3d11e1757"
 }

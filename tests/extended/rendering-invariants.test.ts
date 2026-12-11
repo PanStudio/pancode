@@ -433,11 +433,11 @@ describe("PanCode rendering invariants", () => {
 			helper: true,
 			agentId: "context-scout",
 			task: "Summarize prior probe benchmarks.",
-			runtime: { kind: "pancode", connectionId: "dynamo", wireModelId: "qwen3.8-27b" },
+			runtime: { kind: "pancode", connectionId: "node-b", wireModelId: "qwen3.8-27b" },
 			text: "",
 			droppedLines: 0,
 			tools: [],
-			attempts: [{ runId: "h1lp3r", connectionLabel: "dynamo/qwen3.8-27b" }],
+			attempts: [{ runId: "h1lp3r", connectionLabel: "node-b/qwen3.8-27b" }],
 			pending: true,
 			startedAtMs: clock,
 		});
@@ -471,11 +471,11 @@ function workerCard(runId: string): WorkerEntryState {
 		runId,
 		origin: "user",
 		agentId: "verifier",
-		runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
+		runtime: { kind: "pancode", connectionId: "node-a", wireModelId: "m" },
 		text: "",
 		droppedLines: 0,
 		tools: [],
-		attempts: [{ runId, connectionLabel: "blade" }],
+		attempts: [{ runId, connectionLabel: "node-a" }],
 		pending: false,
 	};
 }
@@ -2988,7 +2988,7 @@ it("renders aligned helper rows with Standard activity and keeps their identity 
 		task: "Explore the source architecture",
 		runtimeKind: "http",
 		runtimeId: "openai-compat",
-		connectionId: "blade",
+		connectionId: "node-a",
 		wireModelId: "model",
 		pid: null,
 	});
@@ -3052,7 +3052,7 @@ it("renders aligned helper rows with Standard activity and keeps their identity 
 	);
 	// Detailed keeps the settled card whole: the task, the route and its evidence status, and the answer.
 	match(detailed, /^! ◆ ↳ scout +unverified · Explore the source architecture\n/u);
-	match(detailed, /\n {2}│ blade · model · record: unverified; raw output, not admitted as evidence\n/u);
+	match(detailed, /\n {2}│ node-a · model · record: unverified; raw output, not admitted as evidence\n/u);
 	match(detailed, /\n {2}│ full findings/u);
 
 	replayed.result = { outcome: "failed", failureMessage: "Invalid helper result" };
@@ -3141,11 +3141,11 @@ describe("transcript block grammar", () => {
 		parentToolCallId,
 		origin: "agent",
 		agentId: "coder",
-		runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
+		runtime: { kind: "pancode", connectionId: "node-a", wireModelId: "coder" },
 		text: "",
 		droppedLines: 0,
 		tools: [],
-		attempts: [{ runId, connectionLabel: "mini" }],
+		attempts: [{ runId, connectionLabel: "node-a" }],
 		pending: true,
 		startedAtMs: 0,
 	});
@@ -3776,14 +3776,14 @@ describe("transcript block grammar", () => {
 		strictEqual(render("compact").split("\n").length, 1);
 		strictEqual(render("standard").split("\n").length, 1);
 		strictEqual(render("detailed").split("\n").length, 2);
-		match(render("detailed"), /\n {2}│ blade · m · last: read a\.ts$/u);
+		match(render("detailed"), /\n {2}│ node-a · m · last: read a\.ts$/u);
 		doesNotMatch(render("standard"), /last: read/u);
 		doesNotMatch(render("detailed"), /state |\?/u);
 		doesNotMatch(render("compact"), /last:/u);
 		ok(entry.progress);
 		entry.toolCallLimit = 150;
 		entry.progress = { ...entry.progress, toolCalls: 12, processedTokens: 1200 };
-		match(render("detailed"), /blade · m · 12 calls · last: read a\.ts/u);
+		match(render("detailed"), /node-a · m · 12 calls · last: read a\.ts/u);
 		const unknownRoute = { ...entry, runtime: { kind: "acp" as const } };
 		delete unknownRoute.toolCallLimit;
 		const partial = renderWorkerEntryLines(unknownRoute, 80, { detail: transcriptDetail("detailed") });
@@ -3834,7 +3834,7 @@ describe("transcript block grammar", () => {
 			renderWorkerEntryLines(entry(true), 80, { detail: transcriptDetail("detailed") }).join("\n"),
 		);
 		match(live, /^● ◆ scout +running npm test/u);
-		match(live, /\n {2}│ blade · m · last: limitation$/u);
+		match(live, /\n {2}│ node-a · m · last: limitation$/u);
 	});
 
 	it("states a run of one repeated call once, counted, and marks a call object the safety layer cut", () => {
@@ -3894,7 +3894,7 @@ describe("transcript block grammar", () => {
 			detailed.slice(3).some((row) => /verdict/u.test(row)),
 			detailed.join("\n"),
 		);
-		for (const row of detailed.filter((line) => /│ (▹|blade )/u.test(line))) ok(inspected.includes(row), row);
+		for (const row of detailed.filter((line) => /│ (▹|node-a )/u.test(line))) ok(inspected.includes(row), row);
 		doesNotMatch(inspected.join("\n"), /└|\btok\b|… \d+ rows/u);
 		// The answer is whole and as the run returned it.
 		const body = inspected
@@ -4597,11 +4597,11 @@ describe("agent invocations", () => {
 		const state = {
 			runId: `${overrides.assignmentId}-r1`,
 			origin: "agent",
-			runtime: { kind: "pancode", connectionId: "dynamo", wireModelId: "qwen" },
+			runtime: { kind: "pancode", connectionId: "node-b", wireModelId: "qwen" },
 			text: "Found 4 call sites.",
 			droppedLines: 0,
 			tools: [],
-			attempts: [{ runId: `${overrides.assignmentId}-r1`, connectionLabel: "dynamo/qwen" }],
+			attempts: [{ runId: `${overrides.assignmentId}-r1`, connectionLabel: "node-b/qwen" }],
 			pending: false,
 			result: { outcome: "succeeded", durationMs: 38_000, tokenCount: 18_200, toolCalls: 7 },
 			...overrides,
@@ -4732,7 +4732,7 @@ describe("agent invocations", () => {
 			const panel = createChatPanel({ getOutputStyle: () => style, now: () => 50_000 });
 			panel.applyEvent({ type: "agent_start" } as never);
 			const task = "Map every caller of the retry function exported from src/net/retry.js in this repository.";
-			dispatchStart(panel, "d1", { agent: "scout", task, connection: "blade", model: "dynamo/qwopus" });
+			dispatchStart(panel, "d1", { agent: "scout", task, connection: "gateway", model: "node-b/qwopus" });
 			panel.applyWorkerState(
 				card({ assignmentId: "s1", agentId: "scout", parentToolCallId: "d1", helper: true, task, startedAtMs: 39_000 }),
 			);
@@ -4887,11 +4887,11 @@ describe("agent invocations", () => {
 			[`${GLYPH.workerHuman} council · round 1`, `${GLYPH.workerHuman} council · round 2`],
 		);
 		ok(
-			rows.some((row) => /^ {2}! ◇ Architect · dynamo · qwen +unverified · Found 4 call sites\./u.test(row)),
+			rows.some((row) => /^ {2}! ◇ Architect · node-b · qwen +unverified · Found 4 call sites\./u.test(row)),
 			rows.join("\n"),
 		);
 		ok(
-			rows.some((row) => row.startsWith("  ! ◇ Skeptic · dynamo · qwen")),
+			rows.some((row) => row.startsWith("  ! ◇ Skeptic · node-b · qwen")),
 			rows.join("\n"),
 		);
 		doesNotMatch(rows.join("\n"), /^. architect|^. skeptic/mu);
@@ -4960,7 +4960,7 @@ describe("agent invocations", () => {
 		const plain = renderWorkerEntryLines(member, 160, { detail: transcriptDetail("standard"), siblings: [member] })
 			.map(stripTerminalSequences)
 			.join("\n");
-		match(plain, /^ {2}✓ ◇ p2 · dynamo · qwen +yes: 97 is prime/mu, plain);
+		match(plain, /^ {2}✓ ◇ p2 · node-b · qwen +yes: 97 is prime/mu, plain);
 		doesNotMatch(plain, /no tools|no check ran/u, plain);
 	});
 
@@ -5028,7 +5028,7 @@ describe("agent invocations", () => {
 			deepStrictEqual(headers(), [plain(1), plain(2)], "whole answers and a running member need no hint");
 			match(
 				plainRender(panel, 80),
-				/! ◇ Architect · dynamo · qwen +unverified · Yes\./u,
+				/! ◇ Architect · node-b · qwen +unverified · Yes\./u,
 				"each member's row shows its answer",
 			);
 			// One line of 36 columns, wider than what the aligned row leaves for it at 80 columns.
@@ -5066,7 +5066,7 @@ describe("agent invocations", () => {
 				.map(stripTerminalSequences)
 				.find((row) => row.includes("◇ council of"));
 			match(head ?? "", /^ {2}\S ◇ council of 2 /u, synthesis.kind);
-			doesNotMatch(head ?? "", /dynamo\/qwen/u, `${synthesis.kind}: ${head}`);
+			doesNotMatch(head ?? "", /node-b\/qwen/u, `${synthesis.kind}: ${head}`);
 		}
 	});
 
@@ -5097,21 +5097,21 @@ describe("agent invocations", () => {
 			assignmentId: "b1",
 			agentId: "benchmarker",
 			attempts: [
-				{ runId: "b1-r0", connectionLabel: "mini/qwen", outcome: "failed" },
-				{ runId: "b1-r1", connectionLabel: "dynamo/qwen" },
+				{ runId: "b1-r0", connectionLabel: "node-a/qwen", outcome: "failed" },
+				{ runId: "b1-r1", connectionLabel: "node-b/qwen" },
 			],
 		});
 		const rows = renderWorkerEntryLines(entry, 120, { detail: transcriptDetail("standard") }).map(stripTerminalSequences);
 		match(rows[0] ?? "", /^! ◆ benchmarker/u);
 		ok(
-			rows.some((row) => row.includes("↻ failed over → attempt 2 on dynamo/qwen")),
+			rows.some((row) => row.includes("↻ failed over → attempt 2 on node-b/qwen")),
 			rows.join("\n"),
 		);
 		const detailed = renderWorkerEntryLines(entry, 120, { detail: transcriptDetail("detailed") }).map(
 			stripTerminalSequences,
 		);
 		ok(
-			detailed.some((row) => /│ dynamo · qwen · run b1-r1 · attempt 2 · record:/u.test(row)),
+			detailed.some((row) => /│ node-b · qwen · run b1-r1 · attempt 2 · record:/u.test(row)),
 			detailed.join("\n"),
 		);
 	});

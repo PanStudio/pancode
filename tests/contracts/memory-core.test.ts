@@ -2200,8 +2200,8 @@ describe("memory history pacing", () => {
 	});
 
 	it("a 409 stops memory with one route-stopped notice, no chat fallback, and resumes on a resident probe", async () => {
-		const SLOT = "dynamo/cold-memory-test";
-		const CHAT = "mini/chat-memory-test";
+		const SLOT = "node-b/cold-memory-test";
+		const CHAT = "node-a/chat-memory-test";
 		const COLD = `409 model_not_resident: ${SLOT} is not loaded`;
 		const ZERO = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 		const notices: RuntimeNoticePayload[] = [];
@@ -2305,7 +2305,7 @@ describe("memory history pacing", () => {
 			const stoppedNotices = notices.filter((n) => n.kind === "route-stopped");
 			strictEqual(stoppedNotices.length, 1);
 			strictEqual(stoppedNotices[0]?.level, "error");
-			match(stoppedNotices[0]?.message ?? "", /Memory stopped on cold-memory-lab\/dynamo\/cold-memory-test/);
+			match(stoppedNotices[0]?.message ?? "", /Memory stopped on cold-memory-lab\/node-b\/cold-memory-test/);
 			match(stoppedNotices[0]?.message ?? "", /model_not_resident/);
 
 			slotResident = true;

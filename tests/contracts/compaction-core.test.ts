@@ -885,7 +885,7 @@ describe("overflow fit pins the admitted request", () => {
 		});
 	}
 
-	// bt3 drv-rv5: mini measured 36,228 input for turn 1's prose (about 5 characters a token); the resumed turn added
+	// bt3 drv-rv5: node-a measured 36,228 input for turn 1's prose (about 5 characters a token); the resumed turn added
 	// 51,872 characters and was refused at 65,768 + 12,288, though the anchored request (about 50k) fit 65,536.
 	for (const endpoint of ["same", "moved"] as const) {
 		it(`bt3 drv-rv5: a resumed turn is admitted on the measured anchor only on the endpoint that measured it (${endpoint})`, {

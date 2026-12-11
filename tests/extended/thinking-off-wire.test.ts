@@ -19,7 +19,7 @@ describe("thinking off reaches the wire", () => {
 	it("sends reasoning_effort none to LM Studio for an effort-levels family", () => {
 		const resolved = resolveModelRuntimeCapabilities({
 			runtimeId: "lmstudio",
-			modelId: "qwen3.8-27b-dynamo",
+			modelId: "qwen3.8-27b-node-b",
 			capabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true, reasoning: true },
 			quirks: effortLevelsQuirks as never,
 			configuredThinkingLevel: "off",
@@ -44,7 +44,7 @@ describe("thinking off reaches the wire", () => {
 	it("does not touch an active level", () => {
 		const resolved = resolveModelRuntimeCapabilities({
 			runtimeId: "lmstudio",
-			modelId: "qwen3.8-27b-dynamo",
+			modelId: "qwen3.8-27b-node-b",
 			capabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true, reasoning: true },
 			quirks: effortLevelsQuirks as never,
 			configuredThinkingLevel: "medium",
@@ -91,7 +91,7 @@ describe("thinking off reaches the wire", () => {
 		strictEqual(declared.request.undeliverableChatTemplateKwargs?.declaredUnsupported, true);
 	});
 
-	// Issue #268: measured 2026-09-02 on dynamo, enable_thinking:false left 52
+	// Issue #268: measured 2026-09-02 on LM Studio, enable_thinking:false left 52
 	// reasoning tokens on gemma-4-26b-a4b-it and 105 on nemotron-3.5-lightning,
 	// while reasoning_effort:"none" produced 0 on both.
 	it("sends reasoning_effort none to LM Studio for an on-off family", () => {
@@ -280,12 +280,12 @@ describe("thinking off reaches the wire", () => {
 
 	it("maps qwen4-35b-a3b native levels, medium->high, max->xhigh, and off wire controls", () => {
 		const kb = packagedModelCatalog();
-		const qwen4 = kb.lookup("mini/qwen4-35b-a3b", "litellm");
+		const qwen4 = kb.lookup("node-a/qwen4-35b-a3b", "litellm");
 		strictEqual(qwen4?.entry.family, "qwen4-35b-a3b");
 		const resolve = (level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") =>
 			resolveModelRuntimeCapabilities({
 				runtimeId: "litellm",
-				modelId: "mini/qwen4-35b-a3b",
+				modelId: "node-a/qwen4-35b-a3b",
 				capabilities: {
 					...EMPTY_CAPABILITIES,
 					chat: true,
@@ -326,7 +326,7 @@ describe("System One's thinking switch reaches the wire", () => {
 		t.after(() => fetchMock.mock.restore());
 		const channel = createHttpChannel({
 			engine: "test",
-			connection: { id: "zbook", runtime: "lemonade", url: "http://127.0.0.1:13305/api/v1" } as never,
+			connection: { id: "node-d", runtime: "lemonade", url: "http://127.0.0.1:13305/api/v1" } as never,
 			runtime: { id: "lemonade", auth: "none" } as never,
 			model: "m",
 			baseUrl: "http://127.0.0.1:13305/api/v1",

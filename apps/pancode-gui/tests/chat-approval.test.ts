@@ -395,7 +395,7 @@ test("five events about one run fold into one row that carries every reported va
 			runId: "r1",
 			agentId: "reviewer",
 			taskPreview: "Check the diff",
-			host: "blade",
+			host: "node-a",
 			attempt: 1,
 		}),
 		fact("fleet.started", { runId: "r1", agentId: "reviewer" }),
@@ -416,7 +416,7 @@ test("five events about one run fold into one row that carries every reported va
 	assert.equal(run.state, "done");
 	assert.equal(run.agentId, "reviewer");
 	assert.equal(run.taskPreview, "Check the diff");
-	assert.equal(run.host, "blade");
+	assert.equal(run.host, "node-a");
 	assert.equal(run.attempt, 1);
 	assert.equal(run.progressCount, 7);
 	assert.equal(run.progressTruncated, true);
@@ -521,7 +521,7 @@ test("the feed is checked against the server's live runs without inventing what 
 		folded,
 		[
 			{ runId: "both", agentId: "builder", state: "active", host: null },
-			{ runId: "server-only", agentId: "scout", state: "queued", host: "blade" },
+			{ runId: "server-only", agentId: "scout", state: "queued", host: "node-a" },
 		],
 		later,
 	);
@@ -535,7 +535,7 @@ test("the feed is checked against the server's live runs without inventing what 
 	assert.ok(lost && isLiveRun(lost));
 	assert.equal(lost.state, "queued");
 	assert.equal(lost.agentId, "scout");
-	assert.equal(lost.host, "blade");
+	assert.equal(lost.host, "node-a");
 	assert.equal(lost.taskPreview, null);
 	const ended = byId.get("feed-only");
 	assert.ok(ended && !isLiveRun(ended));
@@ -695,7 +695,7 @@ const PLAN_FACTS = {
 	costCeilingUsd: 2.5,
 	costCeilingDisplay: "$2.50",
 	tasks: [
-		{ agent: "scout", task: "Survey the samples", connection: "mini", model: "gemma", dependencies: [] },
+		{ agent: "scout", task: "Survey the samples", connection: "node-a", model: "gemma", dependencies: [] },
 		{
 			agent: "builder",
 			task: "Write the report",
@@ -730,7 +730,7 @@ test("an admitted dispatch plan names every run, its placement and the hash its 
 	assert.deepEqual(
 		preview.rows.map((row) => [row.agent, row.task, row.placement, row.notes]),
 		[
-			["scout", "Survey the samples", "mini · gemma", []],
+			["scout", "Survey the samples", "node-a · gemma", []],
 			[
 				"builder",
 				"Write the report",

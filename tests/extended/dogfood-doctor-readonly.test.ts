@@ -193,7 +193,7 @@ describe("contracts/DOG-001 doctor credential reads", () => {
 
 	it("warns on a Windows credentials ACL that grants another principal and names it, by SID (FX-24)", () => {
 		const file = "C:\\pancode-rl1-acltest\\config\\credentials.yaml";
-		const account = { name: "ZBOOK\\akougk", sid: "S-1-5-21-1-2-3-1001" };
+		const account = { name: "WORKSTATION\\alice", sid: "S-1-5-21-1-2-3-1001" };
 		// The DACL icacls /save writes names principals by SID or SDDL alias, never by a localized name.
 		const owned = "D:PAI(A;;FA;;;SY)(A;ID;FA;;;BA)(A;;FA;;;S-1-5-21-1-2-3-1001)";
 		deepStrictEqual(windowsCredentialsFinding(file, { dacl: owned }, account), {

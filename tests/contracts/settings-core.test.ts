@@ -1390,7 +1390,7 @@ describe("project settings save", () => {
 			const userFile = settingsPath();
 			writeFileSync(
 				userFile,
-				["fleet:", "  hsts: []", "  nodes:", "    - id: blade", "      host: blade.lan", ""].join("\n"),
+				["fleet:", "  hsts: []", "  nodes:", "    - id: node-a", "      host: node-a.lan", ""].join("\n"),
 			);
 			const listed = listUnknownSettingsKeys(userFile);
 			const byPath = new Map(listed.keys.map((entry) => [entry.path, entry]));
@@ -1404,7 +1404,7 @@ describe("project settings save", () => {
 			strictEqual(repaired.removed.length, 1);
 			strictEqual(repaired.removed[0]?.path, "fleet.hsts");
 			const after = readFileSync(userFile, "utf8");
-			ok(after.includes("hosts:\n    - id: blade\n      host: blade.lan\n"), after);
+			ok(after.includes("hosts:\n    - id: node-a\n      host: node-a.lan\n"), after);
 			ok(!after.includes("hsts"), after);
 		} finally {
 			home.restore();

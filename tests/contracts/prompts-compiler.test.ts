@@ -453,7 +453,7 @@ describe("prompt section matrix", () => {
 
 	// The compact-contract rows run a local model with every capability reachable.
 	const localModel = (session: Partial<SessionPromptInputs> = {}): Partial<SessionPromptInputs> => ({
-		provider: "dynamo",
+		provider: "node-b",
 		model: "qwen3.8-27b",
 		contextWindow: 262_144,
 		thinkingGuidance:
@@ -581,7 +581,7 @@ describe("prompt section matrix", () => {
 				"# Coordinator",
 				"# Skills",
 				"pancode_hub",
-				"Provider: dynamo",
+				"Provider: node-b",
 				"Model: qwen3.8-27b",
 				"Context window: 262144",
 				"For this local model",
@@ -2398,7 +2398,7 @@ describe("prompt tier inputs", () => {
 			sessionInputs: {
 				coordinatorCapabilities: [],
 				provider: "litellm",
-				model: "mini/qwen4-35b-a3b",
+				model: "node-a/qwen4-35b-a3b",
 				routeSources: {
 					main: "user",
 					side: "default",
@@ -2431,9 +2431,9 @@ describe("voice register selection by origin", () => {
 	});
 
 	it("selects model.qwen4 for qwen4 models and detects only unambiguous bare sign-offs", () => {
-		strictEqual(modelGuidanceFragmentId("mini/qwen4-35b-a3b"), "model.qwen4");
+		strictEqual(modelGuidanceFragmentId("node-a/qwen4-35b-a3b"), "model.qwen4");
 		strictEqual(modelGuidanceFragmentId("Qwen/Qwen4-35B-A3B"), "model.qwen4");
-		strictEqual(modelGuidanceFragmentId("mini/qwen3.8-27b"), null);
+		strictEqual(modelGuidanceFragmentId("node-a/qwen3.8-27b"), null);
 		for (const yes of ["thanks", "thanks, that's all for now", "ok cool", "cool, thanks!", "bye"]) {
 			strictEqual(isBareSignOff(yes), true, `expected bare sign-off: ${yes}`);
 		}

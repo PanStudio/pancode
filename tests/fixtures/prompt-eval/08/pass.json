@@ -3,7 +3,7 @@
 	"name": "docs-routing",
 	"profile": "v2",
 	"target": "litellm",
-	"model": "mini/qwen3.8-27b-iq4r-v4",
+	"model": "node-a/qwen3.8-27b-iq4r-v4",
 	"run": 0,
 	"surface": "headless",
 	"commit": "3d11e1757",
@@ -49,7 +49,7 @@
 						"query": "targets"
 					},
 					"error": false,
-					"text": "{\n  \"scope\": \"effective settings for the running session; includes its overrides\",\n  \"routing\": {\n    \"chat\": {\n      \"target\": \"litellm\",\n      \"model\": \"mini/qwen3.8-27b-iq4r-v4\",\n      \"thinkingLevel\": \"low\",\n      \"source\": \"user\"\n    },\n    \"memory\": {\n      \"target\": \"copilot\",\n      \"model\": \"claude-haiku-5.5\",\n      \"source\": \"user\"\n    },\n    \"compaction\": {\n      \"model\": \"copilot/claude-haiku-5.5\",\n      \"source\": \"user\"\n    },\n    \"fleetDefault\": {\n      \"target\": \"litellm\",\n      \"model\": \"mini/qwen3.8-27b-iq4r-v4\",\n      \"thinkingLevel\": \"low\",\n      \"source\": \"user\"\n    },\n    \""
+					"text": "{\n  \"scope\": \"effective settings for the running session; includes its overrides\",\n  \"routing\": {\n    \"chat\": {\n      \"target\": \"litellm\",\n      \"model\": \"node-a/qwen3.8-27b-iq4r-v4\",\n      \"thinkingLevel\": \"low\",\n      \"source\": \"user\"\n    },\n    \"memory\": {\n      \"target\": \"copilot\",\n      \"model\": \"claude-haiku-5.5\",\n      \"source\": \"user\"\n    },\n    \"compaction\": {\n      \"model\": \"copilot/claude-haiku-5.5\",\n      \"source\": \"user\"\n    },\n    \"fleetDefault\": {\n      \"target\": \"litellm\",\n      \"model\": \"node-a/qwen3.8-27b-iq4r-v4\",\n      \"thinkingLevel\": \"low\",\n      \"source\": \"user\"\n    },\n    \""
 				},
 				{
 					"name": "read",
@@ -178,5 +178,5 @@
 		"prompt_tokens_first": 7235,
 		"cached_first": 4096
 	},
-	"source": "real: mini/qwen3.8-27b-iq4r-v4 v2 run 0 commit 3d11e1757"
+	"source": "real: node-a/qwen3.8-27b-iq4r-v4 v2 run 0 commit 3d11e1757"
 }

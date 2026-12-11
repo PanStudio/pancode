@@ -3,7 +3,7 @@
 	"name": "parallel-review",
 	"profile": "v1",
 	"target": "litellm",
-	"model": "mini/qwen3.8-27b-iq4r-v4",
+	"model": "node-a/qwen3.8-27b-iq4r-v4",
 	"run": 0,
 	"surface": "headless",
 	"commit": "3d11e1757",
@@ -87,5 +87,5 @@
 		"prompt_tokens_first": 7610,
 		"cached_first": 4096
 	},
-	"source": "real: mini/qwen3.8-27b-iq4r-v4 v1 run 0 commit 3d11e1757"
+	"source": "real: node-a/qwen3.8-27b-iq4r-v4 v1 run 0 commit 3d11e1757"
 }

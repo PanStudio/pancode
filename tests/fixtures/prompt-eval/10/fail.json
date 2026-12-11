@@ -3,7 +3,7 @@
 	"name": "remember-inline",
 	"profile": "v1",
 	"target": "litellm",
-	"model": "mini/qwen3.8-27b-iq4r-v4",
+	"model": "node-a/qwen3.8-27b-iq4r-v4",
 	"run": 0,
 	"surface": "headless",
 	"commit": "3d11e1757",
@@ -87,5 +87,5 @@
 		"prompt_tokens_first": 7634,
 		"cached_first": 4096
 	},
-	"source": "synthetic: wrote the preference to PANCODE.md (from mini/qwen3.8-27b-iq4r-v4 v1)"
+	"source": "synthetic: wrote the preference to PANCODE.md (from node-a/qwen3.8-27b-iq4r-v4 v1)"
 }

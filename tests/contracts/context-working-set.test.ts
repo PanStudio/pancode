@@ -838,7 +838,7 @@ describe("context fold witnesses", () => {
 				writer,
 			});
 			const PROVIDER_CAUSE =
-				"exit code 1; stderr: [worker] provider answered http 400\n400: Invalid model name passed in model=mini/zz";
+				"exit code 1; stderr: [worker] provider answered http 400\n400: Invalid model name passed in model=node-a/zz";
 			let next = 0;
 			const tool = createDispatchTool({
 				dispatch: {
@@ -881,7 +881,7 @@ describe("context fold witnesses", () => {
 					tool.run(
 						{
 							mode: "council",
-							members: labels.map((label) => ({ label, route: "mini" })),
+							members: labels.map((label) => ({ label, route: "node-a" })),
 							rounds: 2,
 							synthesis: "judge",
 							briefing: `Background: ${"context ".repeat(1_400)}`.slice(0, 11_500),
@@ -2921,7 +2921,7 @@ describe("context harness self-awareness scopes", () => {
 								verbs: ["chat" as const],
 								tools: true,
 								images: false,
-								endpoint: "http://mini",
+								endpoint: "http://node-a",
 								singleModelEndpoint: false,
 								residency: "loaded" as const,
 							},
@@ -2932,7 +2932,7 @@ describe("context harness self-awareness scopes", () => {
 								verbs: ["chat" as const],
 								tools: true,
 								images: false,
-								endpoint: "http://dynamo",
+								endpoint: "http://node-b",
 								singleModelEndpoint: false,
 								residency: "loaded" as const,
 							},
@@ -2943,7 +2943,7 @@ describe("context harness self-awareness scopes", () => {
 								verbs: ["chat" as const],
 								tools: true,
 								images: false,
-								endpoint: "http://dynamo",
+								endpoint: "http://node-b",
 								singleModelEndpoint: false,
 								residency: "loaded" as const,
 							},

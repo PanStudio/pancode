@@ -69,8 +69,8 @@ import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { clearScratchPancodeHome, isolatePancodeEnv, newScratchPancodeHome } from "../harness/scratch-env.js";
 
 const HOSTS = [
-	{ id: "blade", host: "blade.lan", maxWorkers: 1 },
-	{ id: "mini", host: "mini.lan", maxWorkers: 1 },
+	{ id: "node-a", host: "node-a.lan", maxWorkers: 1 },
+	{ id: "node-b", host: "node-b.lan", maxWorkers: 1 },
 ];
 
 function transport(id: string, host: string): WorkerTransport {
@@ -127,7 +127,7 @@ describe("fleet lifecycle boundary", () => {
 	it("keeps unpinned work local and honors standing/session pins with failover exclusions", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.fleet.hosts = structuredClone(HOSTS);
-		const usage: Record<string, number> = { blade: 0, mini: 0 };
+		const usage: Record<string, number> = { "node-a": 0, "node-b": 0 };
 		const registry = createFleetRegistry(() => settings.fleet.hosts, {
 			activeWorkers: (hostId) => usage[hostId] ?? 0,
 		});
@@ -138,44 +138,44 @@ describe("fleet lifecycle boundary", () => {
 			transportForHost: (host) => transport(host.id, host.host),
 		});
 		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.host.id, "local");
-		settings.routes.agents = { host: "mini" };
-		usage.blade = 1;
-		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.host.id, "mini");
+		settings.routes.agents = { host: "node-b" };
+		usage["node-a"] = 1;
+		strictEqual(place({ agentId: "coder", executionRole: "builder", task: "build" })?.host.id, "node-b");
 
-		rememberSessionFleetHost("fleet-placement-contract", "blade");
+		rememberSessionFleetHost("fleet-placement-contract", "node-a");
 		const sessionRequest = {
 			agentId: "coder",
 			executionRole: "builder",
 			task: "build",
 			ownerSessionId: "fleet-placement-contract",
 		} as const;
-		strictEqual(place(sessionRequest)?.host.id, "blade");
+		strictEqual(place(sessionRequest)?.host.id, "node-a");
 		strictEqual(place({ ...sessionRequest, host: "local" })?.host.id, "local");
 		const preview = createFleetPlacementPreviewResolver({
 			getSettings: () => settings,
 			fleet: registry,
 			preflightVerdict: () => ({ ok: true, reason: null }),
 		});
-		strictEqual(preview(sessionRequest).host.id, "blade");
+		strictEqual(preview(sessionRequest).host.id, "node-a");
 		const previewBeforeStamp = createFleetPlacementPreviewResolver({
 			getSettings: () => settings,
 			getSessionId: () => "fleet-placement-contract",
 			fleet: registry,
 			preflightVerdict: () => ({ ok: true, reason: null }),
 		});
-		strictEqual(previewBeforeStamp({ agentId: "coder", executionRole: "builder", task: "build" }).host.id, "blade");
+		strictEqual(previewBeforeStamp({ agentId: "coder", executionRole: "builder", task: "build" }).host.id, "node-a");
 		delete settings.routes.agents;
-		registry.recordChannelFailure("blade", "channel closed");
-		strictEqual(registry.recordChannelFailure("blade", "channel closed"), "offline");
+		registry.recordChannelFailure("node-a", "channel closed");
+		strictEqual(registry.recordChannelFailure("node-a", "channel closed"), "offline");
 		const rerouted = place({
 			agentId: "coder",
 			executionRole: "builder",
 			task: "retry",
-			reroutes: [{ attempt: 1, fromHost: "blade", toHost: "", reason: "host classified dead" }],
+			reroutes: [{ attempt: 1, fromHost: "node-a", toHost: "", reason: "host classified dead" }],
 		});
 		strictEqual(rerouted?.host.id, "local");
 		deepStrictEqual(rerouted?.reroutes, [
-			{ attempt: 1, fromHost: "blade", toHost: "local", reason: "host classified dead" },
+			{ attempt: 1, fromHost: "node-a", toHost: "local", reason: "host classified dead" },
 		]);
 	});
 

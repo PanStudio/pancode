@@ -88,9 +88,9 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 	let server: Server;
 	let endpoint: string;
 	const requests: string[] = [];
-	const defaultModel = "dynamo/qwen3.8-27b";
-	const backgroundModel = "zbook-lemonade/LFM2.5-8B-A1B";
-	const prefixedModel = "zbook-lemonade/Gemma-4-26B-A4B-it-MTP-GGUF";
+	const defaultModel = "node-b/qwen3.8-27b";
+	const backgroundModel = "node-d-lemonade/LFM2.5-8B-A1B";
+	const prefixedModel = "node-d-lemonade/Gemma-4-26B-A4B-it-MTP-GGUF";
 	before(async () => {
 		server = createServer((request, response) => {
 			requests.push(`${request.method} ${request.url}`);
@@ -120,8 +120,8 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 		const path = join(scratch.root, "config", "settings.yaml");
 		const initial = {
 			version: 2,
-			connections: [{ id: "blade-gateway", runtime: "litellm", url: endpoint, defaultModel }],
-			routes: { main: `blade-gateway/${defaultModel}:medium`, memory: "blade-gateway/zbook/ornith-1.5-35b-a3b" },
+			connections: [{ id: "node-gateway", runtime: "litellm", url: endpoint, defaultModel }],
+			routes: { main: `node-gateway/${defaultModel}:medium`, memory: "node-gateway/node-d/ornith-1.5-35b-a3b" },
 		};
 		writeFileSync(path, JSON.stringify(initial));
 		return { scratch, path, initial, options: { env: scratch.env, cwd: scratch.root } };
@@ -129,7 +129,7 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 	it("selects a connection without mutating routes and points at pancode routes", async () => {
 		const { scratch, path, initial, options } = fixture();
 		try {
-			const result = await runCli(["connections", "use", "blade-gateway"], options);
+			const result = await runCli(["connections", "use", "node-gateway"], options);
 			strictEqual(result.code, 0, result.stderr);
 			deepStrictEqual(parseYaml(readFileSync(path, "utf8")), initial);
 			match(result.stdout, /pancode routes set/);
@@ -142,7 +142,7 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 		try {
 			const before = readFileSync(path, "utf8");
 			const rejected = await runCli(
-				["connections", "use", "blade-gateway", "--model", "Gemma-4-26B-A4B-it-MTP-GGUF"],
+				["connections", "use", "node-gateway", "--model", "Gemma-4-26B-A4B-it-MTP-GGUF"],
 				options,
 			);
 			strictEqual(rejected.code, 1, rejected.stderr);
@@ -150,7 +150,7 @@ describe("CLI targets use role selection", { concurrency: false }, () => {
 			ok(rejected.stderr.includes(prefixedModel));
 			strictEqual(rejected.stdout.includes("ok:"), false);
 			strictEqual(readFileSync(path, "utf8"), before);
-			const accepted = await runCli(["connections", "use", "blade-gateway", "--model", prefixedModel], options);
+			const accepted = await runCli(["connections", "use", "node-gateway", "--model", prefixedModel], options);
 			strictEqual(accepted.code, 0, accepted.stderr);
 			const expected = structuredClone(initial);
 			if (expected.connections[0]) expected.connections[0].defaultModel = prefixedModel;

@@ -217,7 +217,7 @@ describe("semantic-session-title", () => {
 describe("oracle-second-opinion", () => {
 	test("model ids resolve to their training family through gateway prefixes and aliases", () => {
 		const cases: Array<[string, string]> = [
-			["mini/qwen3.8-27b-iq4r-v4", "alibaba"],
+			["node-a/qwen3.8-27b-iq4r-v4", "alibaba"],
 			["openrouter/qwen/qwen3-coder", "alibaba"],
 			["claude-sonnet-5-5", "anthropic"],
 			["bedrock/us.anthropic.claude-opus-4", "anthropic"],
@@ -233,9 +233,9 @@ describe("oracle-second-opinion", () => {
 			["", "unknown"],
 		];
 		for (const [id, lineage] of cases) assert.equal(modelLineage(id), lineage, id);
-		assert.equal(secondOpinionIndependence("mini/qwen3.8-27b", "qwen3-coder"), "same-lineage");
-		assert.equal(secondOpinionIndependence("mini/qwen3.8-27b", "gemma-3-27b"), "independent");
-		assert.equal(secondOpinionIndependence("mini/qwen3.8-27b", "smart"), "unknown");
+		assert.equal(secondOpinionIndependence("node-a/qwen3.8-27b", "qwen3-coder"), "same-lineage");
+		assert.equal(secondOpinionIndependence("node-a/qwen3.8-27b", "gemma-3-27b"), "independent");
+		assert.equal(secondOpinionIndependence("node-a/qwen3.8-27b", "smart"), "unknown");
 	});
 
 	test("a second opinion takes a reachable model of another family, never one of the main family", () => {

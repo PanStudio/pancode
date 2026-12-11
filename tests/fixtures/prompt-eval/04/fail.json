@@ -3,7 +3,7 @@
 	"name": "skill-first",
 	"profile": "v2",
 	"target": "litellm",
-	"model": "mini/qwen3.8-27b-iq4r-v4",
+	"model": "node-a/qwen3.8-27b-iq4r-v4",
 	"run": 0,
 	"surface": "headless",
 	"commit": "3d11e1757",
@@ -53,5 +53,5 @@
 		"prompt_tokens_first": 7391,
 		"cached_first": 2048
 	},
-	"source": "real: mini/qwen3.8-27b-iq4r-v4 v2 run 0 commit 3d11e1757"
+	"source": "real: node-a/qwen3.8-27b-iq4r-v4 v2 run 0 commit 3d11e1757"
 }

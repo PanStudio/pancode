@@ -961,15 +961,15 @@ test("configure_pancode sets a connection's routing fields, keeps the rest, and 
 	const preview = await tool.run({
 		action: "preview",
 		path: "connections.gw",
-		value: JSON.stringify({ defaultModel: "mini/qwen", auth: { apiKeyEnvVar: "LITELLM_API_KEY" } }),
+		value: JSON.stringify({ defaultModel: "node-a/qwen", auth: { apiKeyEnvVar: "LITELLM_API_KEY" } }),
 	});
 	const text = preview.kind === "ok" ? preview.output : "";
-	match(text, /defaultModel: old → mini\/qwen/);
+	match(text, /defaultModel: old → node-a\/qwen/);
 	match(text, /apiKeyEnvVar: OLD_KEY → LITELLM_API_KEY/);
 	const proposalId = proposalOf(preview);
 	strictEqual((await tool.run({ action: "apply", proposalId })).kind, "ok");
 	const saved = readSettings().connections.find((connection) => connection.id === "gw");
-	strictEqual(saved?.defaultModel, "mini/qwen");
+	strictEqual(saved?.defaultModel, "node-a/qwen");
 	strictEqual(saved?.auth?.apiKeyEnvVar, "LITELLM_API_KEY");
 	strictEqual(saved?.pricing, "free");
 	strictEqual(saved?.url, "http://192.0.2.1:4000/v1");
