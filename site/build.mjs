@@ -36,15 +36,8 @@ await checkPolicy();
 const read = (name) => readFile(join(root, name), "utf8");
 const product = JSON.parse(await read("product.json"));
 // product.version is always the release line (e.g. 0.9.9). product.publishedVersion carries the exact
-// released version (e.g. 0.9.9-rc.2 during an RC, 0.9.9 at final). Until the release scripts stamp the
-// exact RC into publishedVersion, fall back to package.json when it is an RC of this same release line.
-const repoPackageVersion = JSON.parse(await readFile(join(root, "..", "package.json"), "utf8")).version ?? "";
-const exactReleaseVersion = /-rc\.\d+$/u.test(product.publishedVersion ?? "")
-	? product.publishedVersion
-	: product.publishedVersion === product.version && repoPackageVersion.startsWith(`${product.version}-rc.`)
-		? repoPackageVersion
-		: (product.publishedVersion ?? "");
-const isReleaseCandidate = /^\d+\.\d+\.\d+-rc\.\d+$/u.test(exactReleaseVersion);
+// released version (e.g. 0.9.9-rc.2 during an RC, 0.9.9 at final), stamped by scripts/release/build.mjs.
+const isReleaseCandidate = /^\d+\.\d+\.\d+-rc\.\d+$/u.test(product.publishedVersion ?? "");
 const versionBadge = isReleaseCandidate
 	? ' <span aria-hidden="true">·</span> <span class="tag release-rc">release candidate</span>'
 	: "";
