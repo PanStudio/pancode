@@ -832,7 +832,7 @@ installed and the previous version stays available through `--rollback`.
 
 Upgrading an installer-managed 0.9.8 installation with `pancode upgrade` handles
 three transitions automatically ([upgrade.ts](../../src/cli/upgrade.ts),
-[install.ts](../../apps/pancode-gui/server/launcher/install.ts)):
+[install.ts](https://github.com/PanStudio/pancode/blob/main/apps/pancode-gui/server/launcher/install.ts)):
 
 - **PanTerm provisioning.** During `--post-install` on an online installer
   upgrade, if PanTerm is not yet installed, PanCode invokes the new release's
