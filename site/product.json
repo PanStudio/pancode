@@ -16,8 +16,8 @@
 	},
 	"pages": {
 		"/compare.html": {
-			"title": "PanCode vs. a standalone coding agent: what changes",
-			"description": "Keep the coding agents you use. Compare PanTerm, route tables, worker delegation, sandbox boundaries, declared checks and goal threads in one workspace.",
+			"title": "PanCode with your coding agents: what the workspace adds",
+			"description": "Stand on Claude Code, Codex, Antigravity and your models. See what PanCode adds: PanTerm, scoped routes, declared checks, sandbox and goal threads.",
 			"preview": "tui-interop"
 		},
 		"/learn.html": {

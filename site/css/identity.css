@@ -213,6 +213,29 @@
 		grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
 		gap: var(--space-5);
 	}
+	.partner-cards {
+		margin-block-start: var(--space-7);
+	}
+	.partner-card {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-4);
+	}
+	.partner-card h3 {
+		margin: 0;
+	}
+	.partner-card > .btn-ghost {
+		margin-block-start: auto;
+	}
+	.hub-partner {
+		margin-block: var(--space-8) var(--space-6);
+		padding-block-start: var(--space-7);
+		border-block-start: 1px solid var(--line);
+	}
+	.hub-partner .partner-cards {
+		margin-block-start: var(--space-5);
+	}
 	.tutorial-card img {
 		padding: 0;
 		border: 0;
