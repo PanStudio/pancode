@@ -8,13 +8,7 @@ import { skinEpoch } from "../../theme/tokens.js";
 import type { ListOverlayTab } from "../list-overlay-model.js";
 import { type ListOverlayDetailState, padLine, renderDetail } from "./detail-pane.js";
 import { droppedKeys, hintEntries, keyRows, type ListOverlayHintState } from "./hints.js";
-import {
-	filteredItems,
-	type ListOverlayRowsState,
-	renderedRowsFor,
-	renderList,
-	STACKED_LIST_MIN_ROWS,
-} from "./rows.js";
+import { filteredItems, type ListOverlayRowsState, renderList, rowsLayoutFor, STACKED_LIST_MIN_ROWS } from "./rows.js";
 
 /** Fewest rows a stacked detail pane needs to be drawn at all. */
 const STACKED_DETAIL_MIN_ROWS = 2;
@@ -149,7 +143,8 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 
 	// Every list is docked now and the dock's rows are the budget, so a list
 	// fills them rather than stopping at the twelve rows a floating box kept.
-	const renderedRows = renderedRowsFor(filtered);
+	const rowsLayout = rowsLayoutFor(ctx, filtered);
+	const renderedRows = rowsLayout.renderedRows;
 	const paneWanted = hasDetail && (isSplit || ctx.showDetail || paneByTier);
 
 	interface Layout {
@@ -187,7 +182,7 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 				// pane's first word never touch the rule between them.
 				const detailWidth = Math.max(32, Math.floor(width * 0.45)) - 1;
 				const listWidth = width - detailWidth - 3;
-				const listLines = renderList(ctx, listWidth, avail, filtered, renderedRows);
+				const listLines = renderList(ctx, listWidth, avail, filtered, rowsLayout);
 				const detailLines = renderDetail(ctx, detailWidth, avail, selectedItem);
 				const rows = Math.min(avail, Math.max(listLines.length, detailLines.length));
 				const separator = theme.fg("border", GLYPH.rail);
@@ -210,7 +205,7 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 				if (detailCeiling >= STACKED_DETAIL_MIN_ROWS) {
 					const detailLines = renderDetail(ctx, width, detailCeiling, selectedItem);
 					const listMaxLines = Math.max(listFloor, avail - 1 - detailLines.length);
-					lines.push(...renderList(ctx, width, listMaxLines, filtered, renderedRows));
+					lines.push(...renderList(ctx, width, listMaxLines, filtered, rowsLayout));
 					lines.push(...keyLines);
 					lines.push(rule(theme, width));
 					lines.push(...detailLines);
@@ -230,7 +225,7 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 				}
 			}
 			ctx.detailHeadText = "";
-			lines.push(...renderList(ctx, width, avail, filtered, renderedRows, true));
+			lines.push(...renderList(ctx, width, avail, filtered, rowsLayout, true));
 			lines.push(...keyLines);
 			return { lines, headText: "", drawn: false, takeover: false, paneRows: 0 };
 		};
@@ -277,10 +272,15 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 			}
 			return kept;
 		};
-		const first = layout(cap(droppedKeys(ctx, entries, esc, chromeText)));
+		const firstKeys = cap(droppedKeys(ctx, entries, esc, chromeText));
+		const first = layout(firstKeys);
+		if (first.headText.length === 0) return { chrome, final: first, overflow };
 		overflow = 0;
-		const final = layout(cap(droppedKeys(ctx, entries, esc, `${chromeText}\n${first.headText}`)));
-		return { chrome, final, overflow };
+		const nextKeys = cap(droppedKeys(ctx, entries, esc, `${chromeText}\n${first.headText}`));
+		if (nextKeys.length === firstKeys.length && nextKeys.every((line, i) => line === firstKeys[i])) {
+			return { chrome, final: first, overflow };
+		}
+		return { chrome, final: layout(nextKeys), overflow };
 	};
 
 	// The chrome gives way a second time when it would buy the operator a

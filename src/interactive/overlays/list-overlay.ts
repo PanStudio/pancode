@@ -16,7 +16,13 @@ import { GLYPH } from "../theme/index.js";
 import { type RenderMemo, render as renderListOverlay } from "./list-overlay/compose.js";
 import type { DetailMemo } from "./list-overlay/detail-pane.js";
 import { hintEntries } from "./list-overlay/hints.js";
-import { type FilterMemo, filteredItems, type SelectionReserve } from "./list-overlay/rows.js";
+import {
+	type FilterMemo,
+	filteredItems,
+	type ListMetricsMemo,
+	type RowsLayoutMemo,
+	type SelectionReserve,
+} from "./list-overlay/rows.js";
 import type { ListOverlayItem, ListOverlayTab } from "./list-overlay-model.js";
 
 export interface ListOverlayOptions {
@@ -175,6 +181,8 @@ export class ListOverlayView implements Component {
 	 * overlay frame's identity cache, since each frame returned a fresh array.
 	 */
 	filterMemo: FilterMemo | null = null;
+	rowsCache = new WeakMap<ReadonlyArray<ListOverlayItem>, RowsLayoutMemo>();
+	metricsCache = new WeakMap<ReadonlyArray<ListOverlayItem>, ListMetricsMemo>();
 	/** Detail pane memo: one Markdown render per (item, width), not per frame. */
 	detailMemo: DetailMemo | null = null;
 	/** Rendered-frame memo keyed on every render input, for frame-cache identity. */
@@ -222,6 +230,8 @@ export class ListOverlayView implements Component {
 	refreshTabs(): void {
 		const tabs = this.options.tabs;
 		if (!tabs || tabs.length === 0) return;
+		this.rowsCache = new WeakMap();
+		this.metricsCache = new WeakMap();
 		const counts = new Map<string, number>();
 		let activeItems: ReadonlyArray<ListOverlayItem> = [];
 		for (const tab of tabs) {
@@ -308,12 +318,14 @@ export class ListOverlayView implements Component {
 		this.renderMemo = null;
 	}
 
-	/** Switch tabs and rebuild. A tab id this overlay does not carry is ignored. */
+	/** Switch tabs without rebuilding sibling tabs whose counts already stand. */
 	setActiveTab(tabId: string): void {
-		const tabs = this.options.tabs;
-		if (!tabs?.some((tab) => tab.id === tabId)) return;
+		const tab = this.options.tabs?.find((candidate) => candidate.id === tabId);
+		if (!tab) return;
 		this.activeTabId = tabId;
-		this.refreshTabs();
+		const rows = tab.items();
+		this.tabCounts.set(tab.id, tab.count?.(rows) ?? rows.length);
+		this.setItems(rows, true);
 		// After the rows, not before: setItems re-anchors the cursor on the id it
 		// was on, and on a tab switch that id belongs to a list the operator has
 		// left. A new tab starts at its first row.
@@ -355,12 +367,16 @@ export class ListOverlayView implements Component {
 	 * a different entry. The detail scroll survives only while the same id stays
 	 * selected; on any other row it is a position in a document that is gone.
 	 */
-	setItems(items: ReadonlyArray<ListOverlayItem>): void {
+	setItems(items: ReadonlyArray<ListOverlayItem>, preserveTabCache = false): void {
 		const selectedId = filteredItems(this)[this.selectedIndex]?.id;
 		this.items = items;
 		this.itemsEpoch += 1;
 		this.filterMemo = null;
 		this.renderMemo = null;
+		if (!preserveTabCache) {
+			this.rowsCache.delete(items);
+			this.metricsCache.delete(items);
+		}
 		const nextIndex = selectedId === undefined ? -1 : filteredItems(this).findIndex((item) => item.id === selectedId);
 		if (nextIndex === -1) {
 			this.selectIndex(Math.max(0, Math.min(this.selectedIndex, filteredItems(this).length - 1)));
@@ -696,6 +712,9 @@ export class ListOverlayView implements Component {
 	}
 
 	invalidate(): void {
+		this.rowsCache = new WeakMap();
+		this.metricsCache = new WeakMap();
+		this.renderMemo = null;
 		this.input.invalidate();
 	}
 }

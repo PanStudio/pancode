@@ -29,6 +29,7 @@ import type { PluginScope } from "../../domains/plugins/types.js";
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import type { NoticeLevel } from "../command-output.js";
 import { GLYPH } from "../theme/index.js";
+import { skinEpoch } from "../theme/tokens.js";
 import type { HubActionPort } from "./hub-actions.js";
 import { createHubModalFlows } from "./hub-modals.js";
 import {
@@ -203,10 +204,13 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		}
 		return pairsCache ?? undefined;
 	};
+	let tabSetsSkin = skinEpoch();
+	const tabSets = new Map<HubCategory, { set: HubRowSet; items: ListOverlayItem[] }>();
 	const invalidate = (): void => {
 		inventoryCache = null;
 		pairsCache = undefined;
 		inspectionCache = null;
+		tabSets.clear();
 	};
 
 	if (deps.initialScope === undefined && deps.intent !== "install" && deps.importSource === undefined) {
@@ -231,24 +235,16 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		}
 	};
 
-	/** Rows for one category, and the subjects behind them, rebuilt on demand. */
+	/** Rows for one category, cached per inventory/mode/scope/tier outside member drill-in. */
 	let rowSet: HubRowSet = { items: [], subjects: new Map(), notices: 0, truncated: false };
-	const rowsFor = (category: HubCategory): ListOverlayItem[] => {
-		const scoped: HubView = { ...view, category };
-		const set = buildHubRows({
-			inventory: selectForCategory(inventory(), scoped),
-			catalog: inventory(),
-			view: scoped,
-			pairs: pairs(),
-			...(scoped.category === view.category && view.member ? { inspection: inspection() } : {}),
-			...(failure ? { failure } : {}),
-		});
-		if (category === view.category) rowSet = set;
-		return set.items.filter((item) => set.subjects.get(item.id)?.kind !== "notice");
-	};
-
-	/** How many packages a tab lists outside any drill-in, the count its tab states while its rows are members. */
-	const packageCount = (category: HubCategory): number => {
+	const cachedCategorySet = (category: HubCategory): { set: HubRowSet; items: ListOverlayItem[] } => {
+		const epoch = skinEpoch();
+		if (epoch !== tabSetsSkin) {
+			tabSetsSkin = epoch;
+			tabSets.clear();
+		}
+		const cached = tabSets.get(category);
+		if (cached !== undefined) return cached;
 		const scoped: HubView = { ...view, category, member: undefined };
 		const set = buildHubRows({
 			inventory: selectForCategory(inventory(), scoped),
@@ -257,6 +253,33 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			pairs: pairs(),
 			...(failure ? { failure } : {}),
 		});
+		const items = set.items.filter((item) => set.subjects.get(item.id)?.kind !== "notice");
+		const entry = { set, items };
+		tabSets.set(category, entry);
+		return entry;
+	};
+	const rowsFor = (category: HubCategory): ListOverlayItem[] => {
+		if (category === view.category && view.member) {
+			const scoped: HubView = { ...view, category };
+			const set = buildHubRows({
+				inventory: selectForCategory(inventory(), scoped),
+				catalog: inventory(),
+				view: scoped,
+				pairs: pairs(),
+				inspection: inspection(),
+				...(failure ? { failure } : {}),
+			});
+			rowSet = set;
+			return set.items.filter((item) => set.subjects.get(item.id)?.kind !== "notice");
+		}
+		const entry = cachedCategorySet(category);
+		if (category === view.category) rowSet = entry.set;
+		return entry.items;
+	};
+
+	/** How many packages a tab lists outside any drill-in, the count its tab states while its rows are members. */
+	const packageCount = (category: HubCategory): number => {
+		const { set } = cachedCategorySet(category);
 		return set.items.length - set.notices;
 	};
 
@@ -492,7 +515,10 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	// The rows and the pane are bounded by the tier, so a tier change while
 	// the hub is open rebuilds them in place, keeping the cursor and the filter.
 	const unsubscribeTier = onPresentationTierChange(() => {
-		if (!closed) handle.refreshTabs();
+		if (!closed) {
+			tabSets.clear();
+			handle.refreshTabs();
+		}
 	});
 
 	/**
