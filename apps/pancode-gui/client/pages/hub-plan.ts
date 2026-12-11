@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// Pure projections and wording for the GUI hub catalog, domain grouping, shared lineage facts,
-// companion pairing, installed copy inspection, bounded windowing, and reviewed lifecycle plans.
+// Pure projections and wording for the GUI hub catalog, domain grouping, shared lineage/discovery,
+// installed copy inspection, bounded windowing, and reviewed lifecycle plans.
 
 import type { Static } from "typebox";
 import {
-	copySupportsCatalogLineage,
+	buildHubDiscovery,
+	type HubDiscoveryEntry,
+	type HubDiscoveryIndex,
+	hubCompanionNotes,
 	hubLineageFacts,
 	hubLineageSearchTerms,
+	verifiedCatalogForCopy,
 } from "../../../../src/core/views/hub-lineage.js";
 import {
 	HUB_DOMAINS,
@@ -23,6 +27,8 @@ import {
 import type { HubApplyResult, HubInventory, HubPlan } from "../../contracts/hub.js";
 import type { StatusTone } from "../design/status.js";
 
+export { buildHubDiscovery, hubCompanionNotes, verifiedCatalogForCopy };
+
 export type HubPack = Static<typeof HubInventory>["packages"][number];
 export type HubCopy = Static<typeof HubInventory>["copies"][number];
 export type Plan = Static<typeof HubPlan>;
@@ -32,6 +38,8 @@ export type Outcome = Applied["outcomes"][number];
 export type Operation = Plan["operation"];
 export type Scope = "user" | "project";
 export type InstalledFilter = "all" | "user" | "project" | "issues";
+export type BrowseResult = HubDiscoveryEntry<HubPack>;
+export type CompanionIndex = HubDiscoveryIndex<HubPack>;
 
 export interface TerminalStep {
 	label: string;
@@ -42,24 +50,20 @@ export interface PackageFact {
 	label: string;
 	value: string;
 	code?: true;
-}
-
-export interface BrowseResult {
-	pkg: HubPack;
-	companions: HubPack[];
+	notes?: readonly string[];
 }
 
 export interface DomainGroup {
 	id: HubDomain | "other";
 	label: string;
+	total: number;
 	results: BrowseResult[];
 }
 
-export interface CompanionIndex {
-	readonly catalog: readonly HubPack[];
-	readonly catalogByRef: ReadonlyMap<string, HubPack>;
-	readonly pluginByName: ReadonlyMap<string, HubPack>;
-	readonly extensionsByPlugin: ReadonlyMap<string, HubPack[]>;
+export interface InstalledCopyEntry {
+	copy: HubCopy;
+	verified: HubPack | undefined;
+	catalogAlternative: HubPack | undefined;
 }
 
 export const PACKAGE_KINDS = ["skill", "plugin"] as const;
@@ -67,11 +71,7 @@ export const TERMINAL_NOTE =
 	"Extensions are reviewed and changed in the terminal, where their capability envelope is shown for approval. Run one of these, or open /hub in PanCode.";
 
 const KIND_ORDER: Readonly<Record<string, number>> = { plugin: 0, skill: 1, extension: 2 };
-const KIND_LABELS: Readonly<Record<string, string>> = {
-	plugin: "Plugins",
-	skill: "Skills",
-	extension: "Extensions",
-};
+const KIND_LABELS: Readonly<Record<string, string>> = { plugin: "Plugins", skill: "Skills", extension: "Extensions" };
 const VERB: Record<Operation, string> = {
 	install: "Install",
 	update: "Update",
@@ -104,6 +104,7 @@ export const desktopManaged = (pkg: Pick<HubPack, "kind">): boolean =>
 	(PACKAGE_KINDS as readonly string[]).includes(pkg.kind);
 export const applyLabel = (steps: number, pending: boolean): string =>
 	pending ? "Applying…" : `Apply ${steps === 1 ? "this change" : `${steps} changes`}`;
+export const originLabel = (origin: Record<string, unknown>): string => hubOriginLabel(origin as HubOriginShape);
 
 export function copyState(state: string): { label: string; tone: StatusTone } {
 	const tone = COPY_TONES[state];
@@ -128,99 +129,7 @@ export function missingScopes(pkg: HubPack, workspace = true): Scope[] {
 export function lineageBadge(
 	pkg: Pick<HubPack, "lineage"> | undefined,
 ): { kind: HubLineageKind; label: string } | null {
-	if (!pkg?.lineage) return null;
-	return { kind: pkg.lineage.kind, label: hubLineageLabel(pkg.lineage) };
-}
-
-/** Build the catalog and companion lookups once per render so rows never rescan the full catalog. */
-export function buildCompanionIndex(packages: readonly HubPack[]): CompanionIndex {
-	const catalog = packages.filter((pkg) => pkg.catalogOrigin !== "installed");
-	const catalogByRef = new Map<string, HubPack>();
-	const pluginByName = new Map<string, HubPack>();
-	const extensionsByPlugin = new Map<string, HubPack[]>();
-	for (const pkg of catalog) {
-		catalogByRef.set(pkg.ref, pkg);
-		if (pkg.kind === "plugin") pluginByName.set(pkg.name, pkg);
-	}
-	for (const pkg of catalog) {
-		if (pkg.kind !== "extension" || !pkg.plugin) continue;
-		const list = extensionsByPlugin.get(pkg.plugin);
-		if (list) list.push(pkg);
-		else extensionsByPlugin.set(pkg.plugin, [pkg]);
-	}
-	return { catalog, catalogByRef, pluginByName, extensionsByPlugin };
-}
-
-/** Total Browse discovery results after excluding delisted installed-only copies and folding explicit pairs. */
-export function browseDiscoveryCount(packages: readonly HubPack[]): number {
-	return browseDiscoveryResults(buildCompanionIndex(packages), "all").length;
-}
-
-/** Collapse explicit plugin+extension pairs in the same domain into one Browse discovery result unless filtering extensions. */
-function browseDiscoveryResults(index: CompanionIndex, kind: string): BrowseResult[] {
-	const folded = new Set<string>();
-	const companionsByPluginRef = new Map<string, HubPack[]>();
-	if (kind !== "extension") {
-		for (const [pluginName, exts] of index.extensionsByPlugin.entries()) {
-			const plugin = index.pluginByName.get(pluginName);
-			if (!plugin) continue;
-			const paired = exts.filter((ext) => ext.category === plugin.category);
-			if (paired.length === 0) continue;
-			companionsByPluginRef.set(plugin.ref, paired);
-			for (const ext of paired) folded.add(ext.ref);
-		}
-	}
-	return index.catalog
-		.filter((pkg) => !folded.has(pkg.ref))
-		.map((pkg) => ({
-			pkg,
-			companions: pkg.kind === "plugin" ? (companionsByPluginRef.get(pkg.ref) ?? []) : [],
-		}));
-}
-
-/** O(1) companion note lookup using the prebuilt index. */
-export function companionNotes(
-	pkg: Pick<HubPack, "kind" | "name" | "plugin">,
-	index: CompanionIndex,
-): Array<{ ref: string; note: string }> {
-	if (pkg.kind === "extension" && pkg.plugin) {
-		const partner = index.pluginByName.get(pkg.plugin);
-		const installed = partner?.copies.length
-			? `installed (${partner.copies.map((c) => String(c.scope)).join(", ")})`
-			: "not installed";
-		return [{ ref: `plugin:${pkg.plugin}`, note: `Serves plugin:${pkg.plugin} (${installed}).` }];
-	}
-	if (pkg.kind === "plugin") {
-		return (index.extensionsByPlugin.get(pkg.name) ?? []).map((ext) => {
-			const installed = ext.copies.length
-				? `installed (${ext.copies.map((c) => String(c.scope)).join(", ")})`
-				: "optional, not installed";
-			return {
-				ref: ext.ref,
-				note: `Optional companion ${ext.ref} (${installed}). Installing this plugin never installs its extension.`,
-			};
-		});
-	}
-	return [];
-}
-
-/** Catalog row whose official lineage and tier are actually supported by this copy's receipt and digest. */
-export function verifiedCatalogForCopy(copy: HubCopy, index: CompanionIndex): HubPack | undefined {
-	const catalogRow = index.catalogByRef.get(copy.ref);
-	if (!catalogRow) return undefined;
-	const origin = copy.origin as { kind?: string; url?: string; host?: string };
-	return copySupportsCatalogLineage({ ...copy, origin }, catalogRow) ? catalogRow : undefined;
-}
-
-export function copyOriginSentence(origin: Record<string, unknown>): string {
-	return hubOriginLabel(origin as HubOriginShape);
-}
-
-export function originSentence(pkg: HubPack): string {
-	const origin = pkg.origin as HubOriginShape;
-	return origin.kind === undefined && pkg.catalogOrigin === "installed"
-		? "Installed; no catalog row"
-		: hubOriginLabel(origin);
+	return pkg?.lineage ? { kind: pkg.lineage.kind, label: hubLineageLabel(pkg.lineage) } : null;
 }
 
 export function packageDetailFacts(pkg: HubPack, pairs: ReadonlyArray<{ ref: string; note: string }>): PackageFact[] {
@@ -231,7 +140,7 @@ export function packageDetailFacts(pkg: HubPack, pairs: ReadonlyArray<{ ref: str
 		...(pkg.tier ? [{ label: "Review tier", value: pkg.tier }] : []),
 		...(pkg.publisher ? [{ label: "Publisher", value: pkg.publisher }] : []),
 		...(pkg.license ? [{ label: "License", value: pkg.license }] : []),
-		{ label: "Byte origin", value: originSentence(pkg) },
+		{ label: "Byte origin", value: originLabel(pkg.origin) },
 		{ label: "Source", value: pkg.sourceUrl, code: true },
 		...(pkg.verbs?.length ? [{ label: "CLI verbs", value: pkg.verbs.map((name) => `pancode ${name}`).join(", ") }] : []),
 		...pairs.map((pair) => ({ label: "Companion", value: pair.note })),
@@ -247,16 +156,18 @@ export function packageDetailFacts(pkg: HubPack, pairs: ReadonlyArray<{ ref: str
 }
 
 export function copyDetailFacts(
-	copy: HubCopy,
-	verifiedCatalog: HubPack | undefined,
+	entry: InstalledCopyEntry,
 	pairs: ReadonlyArray<{ ref: string; note: string }>,
 ): PackageFact[] {
+	const { copy, verified, catalogAlternative } = entry;
 	const origin = copy.origin as { path?: string; url?: string; catalog?: string; detail?: string };
 	const sourceDetail = [origin.url ?? origin.path, origin.catalog, origin.detail].filter(Boolean).join(" · ");
 	const integrity = copy.recordedDigest
-		? copy.observedDigest && copy.observedDigest !== copy.recordedDigest
-			? `recorded ${copy.recordedDigest.slice(0, 16)}…, observed ${copy.observedDigest.slice(0, 16)}… (content changed)`
-			: copy.recordedDigest
+		? copy.observedDigest
+			? copy.observedDigest !== copy.recordedDigest
+				? `recorded ${copy.recordedDigest.slice(0, 16)}…, observed ${copy.observedDigest.slice(0, 16)}… (content changed)`
+				: copy.recordedDigest
+			: `recorded ${copy.recordedDigest.slice(0, 16)}… (current bytes unverified)`
 		: undefined;
 	return [
 		{ label: "Reference", value: copy.ref, code: true },
@@ -264,52 +175,119 @@ export function copyDetailFacts(
 		{ label: "State", value: copyState(copy.state).label },
 		{ label: "Version", value: copy.version || "Unversioned" },
 		{ label: "Trust", value: copy.trust },
-		...(verifiedCatalog?.category ? [{ label: "Domain", value: hubDomainLabel(verifiedCatalog.category) }] : []),
-		...hubLineageFacts(verifiedCatalog?.lineage).map((fact) => ({ label: fact.label, value: fact.value })),
-		...(verifiedCatalog?.tier ? [{ label: "Review tier", value: verifiedCatalog.tier }] : []),
-		{ label: "Byte origin", value: copyOriginSentence(copy.origin) },
+		...(verified?.category ? [{ label: "Domain", value: hubDomainLabel(verified.category) }] : []),
+		...hubLineageFacts(verified?.lineage).map((fact) => ({ label: fact.label, value: fact.value })),
+		...(verified?.tier ? [{ label: "Review tier", value: verified.tier }] : []),
+		{ label: "Byte origin", value: originLabel(copy.origin) },
 		...(sourceDetail ? [{ label: "Source", value: sourceDetail, code: true as const }] : []),
 		{ label: "Install root", value: copy.root, code: true },
 		...(integrity ? [{ label: "Recorded digest", value: integrity, code: true as const }] : []),
 		...(copy.installedAt ? [{ label: "Installed", value: copy.installedAt }] : []),
 		...(copy.overriddenBy ? [{ label: "Overridden by", value: `${copy.overriddenBy} scope copy` }] : []),
 		...(copy.update ? [{ label: "Update", value: `${copy.update.version} (${copy.update.reason})` }] : []),
+		...(catalogAlternative
+			? [
+					{
+						label: "Catalog alternative",
+						value: `${catalogAlternative.ref}${catalogAlternative.version ? ` v${catalogAlternative.version}` : ""}${catalogAlternative.lineage ? ` (${hubLineageLabel(catalogAlternative.lineage)})` : ""} is a separate catalog offer; this copy did not come from it.`,
+					},
+				]
+			: []),
 		...pairs.map((pair) => ({ label: "Companion", value: pair.note })),
 	];
 }
 
-export function terminalSteps(pkg: HubPack, workspace = true): TerminalStep[] {
-	const steps: TerminalStep[] = [];
-	for (const copy of pkg.copies) {
-		const scope = copy.scope as Scope;
-		for (const operation of copyOperations(String(copy.state))) {
-			steps.push({
-				label: `${verb(operation)} the ${scope} copy`,
-				command: `pancode hub ${operation} ${pkg.ref} --${scope}`,
-			});
-		}
-	}
-	if (pkg.catalogOrigin !== "installed") {
-		for (const scope of missingScopes(pkg, workspace)) {
-			steps.push(
-				scope === "user"
-					? { label: "Install for me", command: `pancode hub install ${pkg.ref}` }
-					: { label: "Install in this project", command: `pancode hub install ${pkg.ref} --project` },
-			);
-		}
-	}
-	return steps;
-}
-
-export function copyTerminalSteps(copy: HubCopy): TerminalStep[] {
+export function copyTerminalSteps(copy: Pick<HubCopy, "ref" | "scope" | "state">): TerminalStep[] {
 	return copyOperations(copy.state).map((operation) => ({
 		label: `${verb(operation)} the ${copy.scope} copy`,
 		command: `pancode hub ${operation} ${copy.ref} --${copy.scope}`,
 	}));
 }
 
+export function terminalSteps(pkg: HubPack, workspace = true): TerminalStep[] {
+	return [
+		...pkg.copies.flatMap((copy) =>
+			copyTerminalSteps({ ref: pkg.ref, scope: copy.scope as Scope, state: String(copy.state) }),
+		),
+		...missingScopes(pkg, workspace).map((scope) =>
+			scope === "user"
+				? { label: "Install for me", command: `pancode hub install ${pkg.ref}` }
+				: { label: "Install in this project", command: `pancode hub install ${pkg.ref} --project` },
+		),
+	];
+}
+
+export function planStepFacts(step: PlanStep): PackageFact[] {
+	const versions = step.versions;
+	const versionValue =
+		versions?.from && versions.to && versions.from !== versions.to
+			? `${versions.from} → ${versions.to}`
+			: (versions?.to ?? versions?.from);
+	const sourceNotes = step.source
+		? [
+				step.source.sha256
+					? `${step.source.staged ? "Staged and verified" : "Not fetched"} · sha256 ${step.source.sha256.slice(0, 16)}…${step.source.commit ? ` · commit ${step.source.commit.slice(0, 12)}` : ""}`
+					: null,
+				[
+					step.source.publisher ? `publisher ${step.source.publisher}` : null,
+					step.source.tier ? `tier ${step.source.tier}` : null,
+					step.source.license ?? null,
+				]
+					.filter(Boolean)
+					.join(" · ") || null,
+			].filter((line): line is string => line !== null)
+		: [];
+	const depNotes = [
+		step.dependencies.missing.length ? `Not installed: ${step.dependencies.missing.join(", ")}` : null,
+		step.dependencies.inactive.length ? `Installed but inactive: ${step.dependencies.inactive.join(", ")}` : null,
+	].filter((line): line is string => line !== null);
+	const formatBreaks = (items: PlanStep["dependents"]["preexisting"]) =>
+		items.map((item) => `${item.ref} (${item.scope}): ${item.missing.join(", ")}`).join("; ");
+	return [
+		...(versionValue ? [{ label: "Version", value: versionValue }] : []),
+		{ label: "Writes to", value: step.destination, code: true },
+		...(step.source
+			? [
+					{
+						label: "Source",
+						value: step.source.sourceUrl,
+						code: true as const,
+						...(sourceNotes.length ? { notes: sourceNotes } : {}),
+					},
+				]
+			: []),
+		...(step.content
+			? [
+					{
+						label: "Provides",
+						value: step.content.resources.length
+							? step.content.resources.map((item) => `${item.kind} ${item.name}${item.valid ? "" : " (invalid)"}`).join(", ")
+							: "No components",
+						...(!step.content.valid ? { notes: ["The package did not validate."] } : {}),
+					},
+				]
+			: []),
+		...(step.requiredBy?.length ? [{ label: "Required by", value: step.requiredBy.join(", ") }] : []),
+		...(step.dependencies.requires.length
+			? [
+					{
+						label: "Requires",
+						value: step.dependencies.requires.join(", "),
+						...(depNotes.length ? { notes: depNotes } : {}),
+					},
+				]
+			: []),
+		...(step.dependents.preexisting.length
+			? [{ label: "Already affected", value: formatBreaks(step.dependents.preexisting) }]
+			: []),
+		...(step.dependents.newlyBroken.length
+			? [{ label: "Would break", value: formatBreaks(step.dependents.newlyBroken) }]
+			: []),
+		{ label: "Recovery", value: step.recovery },
+	];
+}
+
 function packSearchText(pkg: HubPack): string {
-	const provided = (pkg.provides ?? []).map((item) => `${String(item.kind)} ${String(item.name)}`);
 	return [
 		pkg.ref,
 		pkg.kind,
@@ -322,25 +300,17 @@ function packSearchText(pkg: HubPack): string {
 		...(pkg.verbs ?? []),
 		...hubLineageSearchTerms(pkg.lineage),
 		pkg.sourceUrl,
-		originSentence(pkg),
+		originLabel(pkg.origin),
 		...(pkg.requires ?? []),
 		...pkg.copies.map((copy) => `${String(copy.scope)} ${String(copy.state)}`),
-		...provided,
+		...(pkg.provides ?? []).map((item) => `${String(item.kind)} ${String(item.name)}`),
 	].join(" ");
 }
 
-function matchesResult(result: BrowseResult, query: string): boolean {
+function matchesCopy(entry: InstalledCopyEntry, query: string): boolean {
 	const needle = query.trim().toLocaleLowerCase("en-US");
 	if (!needle) return true;
-	return [packSearchText(result.pkg), ...result.companions.map(packSearchText)]
-		.join(" ")
-		.toLocaleLowerCase("en-US")
-		.includes(needle);
-}
-
-function matchesCopy(copy: HubCopy, verifiedCatalog: HubPack | undefined, query: string): boolean {
-	const needle = query.trim().toLocaleLowerCase("en-US");
-	if (!needle) return true;
+	const { copy, verified } = entry;
 	return [
 		copy.ref,
 		copy.kind,
@@ -351,11 +321,11 @@ function matchesCopy(copy: HubCopy, verifiedCatalog: HubPack | undefined, query:
 		copy.version,
 		copy.trust,
 		copy.root,
-		copyOriginSentence(copy.origin),
+		originLabel(copy.origin),
 		copy.recordedDigest ?? "",
 		...copy.diagnostics,
-		...(verifiedCatalog?.category ? [verifiedCatalog.category, hubDomainLabel(verifiedCatalog.category)] : []),
-		...hubLineageSearchTerms(verifiedCatalog?.lineage),
+		...(verified?.category ? [verified.category, hubDomainLabel(verified.category)] : []),
+		...hubLineageSearchTerms(verified?.lineage),
 	]
 		.join(" ")
 		.toLocaleLowerCase("en-US")
@@ -372,37 +342,50 @@ function groupResultsByDomain(results: readonly BrowseResult[]): DomainGroup[] {
 	const groups: DomainGroup[] = [];
 	for (const domain of HUB_DOMAINS) {
 		const rows = sortResults(results.filter((entry) => entry.pkg.category === domain));
-		if (rows.length > 0) groups.push({ id: domain, label: hubDomainLabel(domain), results: rows });
+		if (rows.length > 0) groups.push({ id: domain, label: hubDomainLabel(domain), total: rows.length, results: rows });
 	}
 	const other = sortResults(results.filter((entry) => !entry.pkg.category));
-	if (other.length > 0) groups.push({ id: "other", label: "Other", results: other });
+	if (other.length > 0) groups.push({ id: "other", label: "Other", total: other.length, results: other });
 	return groups;
 }
 
-/** Re-group a bounded window while keeping a pinned selection's domain first when it fell past `limit`. */
-function groupDisplayedResults(displayed: readonly BrowseResult[]): DomainGroup[] {
-	const order: Array<HubDomain | "other"> = [];
+/** Re-group a bounded window using Map insertion order while keeping each domain's full filtered total. */
+function groupDisplayedResults(
+	displayed: readonly BrowseResult[],
+	totals: ReadonlyMap<HubDomain | "other", number>,
+): DomainGroup[] {
 	const byDomain = new Map<HubDomain | "other", BrowseResult[]>();
 	for (const entry of displayed) {
 		const id: HubDomain | "other" = entry.pkg.category ?? "other";
 		const bucket = byDomain.get(id);
 		if (bucket) bucket.push(entry);
-		else {
-			order.push(id);
-			byDomain.set(id, [entry]);
-		}
+		else byDomain.set(id, [entry]);
 	}
-	return order.map((id) => ({
+	return [...byDomain.entries()].map(([id, results]) => ({
 		id,
 		label: id === "other" ? "Other" : hubDomainLabel(id),
-		results: byDomain.get(id) ?? [],
+		total: totals.get(id) ?? results.length,
+		results,
 	}));
 }
 
-export function installedMatchesScope(copy: HubCopy, scopeFilter: InstalledFilter): boolean {
-	if (scopeFilter === "all") return true;
-	if (scopeFilter === "user" || scopeFilter === "project") return copy.scope === scopeFilter;
-	return copy.state !== "loadable";
+function windowPinned<T>(items: readonly T[], limit: number, matchSelected: (item: T) => boolean) {
+	const selectedItem = items.find(matchSelected);
+	let displayed = items.slice(0, limit);
+	if (selectedItem && !displayed.includes(selectedItem)) {
+		displayed = [selectedItem, ...items.slice(0, Math.max(0, limit - 1))];
+	}
+	return { displayed, selectedItem };
+}
+
+function buildKindFacets(items: ReadonlyArray<{ kind: string }>, totalAll: number) {
+	return [
+		{ id: "all", label: "All kinds", count: totalAll },
+		...["skill", "plugin", "extension"].flatMap((k) => {
+			const count = items.filter((item) => item.kind === k).length;
+			return count > 0 ? [{ id: k, label: KIND_LABELS[k] ?? k, count }] : [];
+		}),
+	];
 }
 
 export function browseCatalogView(
@@ -415,10 +398,12 @@ export function browseCatalogView(
 		selected: string | null | undefined;
 		limit: number;
 	},
+	prebuilt?: CompanionIndex,
 ) {
-	const index = buildCompanionIndex(packages);
-	const allDiscovery = browseDiscoveryResults(index, "all");
-	const results = view.kind === "extension" ? browseDiscoveryResults(index, "extension") : allDiscovery;
+	const index = prebuilt ?? buildHubDiscovery(packages);
+	const allDiscovery = index.allResults;
+	const results = view.kind === "extension" ? index.extensionResults : allDiscovery;
+	const needle = view.filter.trim().toLocaleLowerCase("en-US");
 	const visible = results.filter(
 		(entry) =>
 			(view.domain === "all" || (view.domain === "other" ? !entry.pkg.category : entry.pkg.category === view.domain)) &&
@@ -426,55 +411,43 @@ export function browseCatalogView(
 			(view.lineage === "all" ||
 				entry.pkg.lineage?.kind === view.lineage ||
 				entry.companions.some((ext) => ext.lineage?.kind === view.lineage)) &&
-			matchesResult(entry, view.filter),
+			(!needle ||
+				[packSearchText(entry.pkg), ...entry.companions.map(packSearchText)]
+					.join(" ")
+					.toLocaleLowerCase("en-US")
+					.includes(needle)),
 	);
-	const ordered = groupResultsByDomain(visible).flatMap((group) => group.results);
-	const selectedResult = ordered.find(
+	const filteredGroups = groupResultsByDomain(visible);
+	const totals = new Map(filteredGroups.map((group) => [group.id, group.total] as const));
+	const ordered = filteredGroups.flatMap((group) => group.results);
+	const { displayed, selectedItem } = windowPinned(
+		ordered,
+		view.limit,
 		(entry) => entry.pkg.ref === view.selected || entry.companions.some((ext) => ext.ref === view.selected),
 	);
-	let displayed = ordered.slice(0, view.limit);
-	if (selectedResult && !displayed.includes(selectedResult)) {
-		displayed = [selectedResult, ...ordered.slice(0, Math.max(0, view.limit - 1))];
-	}
-	const domainGroups = groupResultsByDomain(allDiscovery);
 	const domains = [
 		{ id: "all", label: "All domains", count: allDiscovery.length },
-		...domainGroups.map((group) => ({ id: group.id, label: group.label, count: group.results.length })),
+		...groupResultsByDomain(allDiscovery).map((group) => ({ id: group.id, label: group.label, count: group.total })),
 	];
-	const presentKinds = ["skill", "plugin", "extension"].filter((k) => index.catalog.some((pkg) => pkg.kind === k));
-	const kinds = [
-		{ id: "all", label: "All kinds", count: allDiscovery.length },
-		...presentKinds.map((k) => ({
-			id: k,
-			label: KIND_LABELS[k] ?? k,
-			count: index.catalog.filter((pkg) => pkg.kind === k).length,
-		})),
-	];
-	const presentLineages = HUB_LINEAGE_KINDS.filter((k) =>
-		allDiscovery.some(
-			(entry) => entry.pkg.lineage?.kind === k || entry.companions.some((ext) => ext.lineage?.kind === k),
-		),
-	);
 	const lineages = [
 		{ id: "all", label: "All provenance", count: allDiscovery.length },
-		...presentLineages.map((k) => ({
-			id: k,
-			label: hubLineageLabel(k),
-			count: allDiscovery.filter(
+		...HUB_LINEAGE_KINDS.flatMap((k) => {
+			const count = allDiscovery.filter(
 				(entry) => entry.pkg.lineage?.kind === k || entry.companions.some((ext) => ext.lineage?.kind === k),
-			).length,
-		})),
+			).length;
+			return count > 0 ? [{ id: k, label: hubLineageLabel(k), count }] : [];
+		}),
 	];
 	return {
 		index,
 		totalCatalog: allDiscovery.length,
 		visible,
-		displayedGroups: groupDisplayedResults(displayed),
+		displayedGroups: groupDisplayedResults(displayed, totals),
 		domains,
-		kinds,
+		kinds: buildKindFacets(index.catalog, allDiscovery.length),
 		lineages,
 		installed: index.catalog.filter((pkg) => pkg.copies.length > 0).length,
-		selectionHidden: !!view.selected && !selectedResult,
+		selectionHidden: !!view.selected && !selectedItem,
 	};
 }
 
@@ -488,46 +461,46 @@ export function installedCatalogView(
 		selected: string | null | undefined;
 		limit: number;
 	},
+	prebuilt?: CompanionIndex,
 ) {
-	const index = buildCompanionIndex(packages);
-	const sorted = [...copies].sort(
-		(a, b) =>
-			a.name.localeCompare(b.name) ||
-			(KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9) ||
-			a.scope.localeCompare(b.scope),
+	const index = prebuilt ?? buildHubDiscovery(packages);
+	const entries: InstalledCopyEntry[] = [...copies]
+		.sort(
+			(a, b) =>
+				a.name.localeCompare(b.name) ||
+				(KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9) ||
+				a.scope.localeCompare(b.scope),
+		)
+		.map((copy) => {
+			const verified = verifiedCatalogForCopy(copy, index.catalogByRef);
+			return { copy, verified, catalogAlternative: verified ? undefined : index.catalogByRef.get(copy.ref) };
+		});
+	const visible = entries.filter((entry) => {
+		const { copy } = entry;
+		if (view.scopeFilter === "user" || view.scopeFilter === "project") {
+			if (copy.scope !== view.scopeFilter) return false;
+		} else if (view.scopeFilter === "issues" && copy.state === "loadable") {
+			return false;
+		}
+		return (view.kind === "all" || copy.kind === view.kind) && matchesCopy(entry, view.filter);
+	});
+	const { displayed, selectedItem } = windowPinned(
+		visible,
+		view.limit,
+		({ copy }) => copyKey(copy) === view.selected || copy.ref === view.selected,
 	);
-	const visible = sorted.filter(
-		(copy) =>
-			installedMatchesScope(copy, view.scopeFilter) &&
-			(view.kind === "all" || copy.kind === view.kind) &&
-			matchesCopy(copy, verifiedCatalogForCopy(copy, index), view.filter),
-	);
-	const selectedCopy = visible.find((copy) => copyKey(copy) === view.selected || copy.ref === view.selected);
-	let displayed = visible.slice(0, view.limit);
-	if (selectedCopy && !displayed.includes(selectedCopy)) {
-		displayed = [selectedCopy, ...visible.slice(0, Math.max(0, view.limit - 1))];
-	}
-	const presentKinds = ["skill", "plugin", "extension"].filter((k) => copies.some((copy) => copy.kind === k));
-	const kinds = [
-		{ id: "all", label: "All kinds", count: copies.length },
-		...presentKinds.map((k) => ({
-			id: k,
-			label: KIND_LABELS[k] ?? k,
-			count: copies.filter((copy) => copy.kind === k).length,
-		})),
-	];
 	return {
 		index,
 		visible,
 		displayed,
-		kinds,
+		kinds: buildKindFacets(copies, copies.length),
 		counts: {
 			all: copies.length,
 			user: copies.filter((copy) => copy.scope === "user").length,
 			project: copies.filter((copy) => copy.scope === "project").length,
 			issues: copies.filter((copy) => copy.state !== "loadable").length,
 		},
-		selectionHidden: !!view.selected && !selectedCopy,
+		selectionHidden: !!view.selected && !selectedItem,
 	};
 }
 

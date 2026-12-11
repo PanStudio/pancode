@@ -242,17 +242,11 @@ export function hubEntries(read: {
 	};
 }
 
-export const hubVisible = (section: InstalledSection, entries: HubEntries, filter: string): HubEntry[] =>
-	(section === "Packages" ? [] : entries[section]).filter((row) => matchesQuery(row.detail, filter));
-
-export function hubViewTabLabel(
-	name: HubViewTab,
-	read: { loaded: boolean; failed: boolean; totalPackages: number | undefined; installedPackages: number | undefined },
-	resolved: boolean,
-): string {
-	const count = !read.loaded ? undefined : name === "Browse" ? read.totalPackages : read.installedPackages;
-	return collectionTabLabel(name, { read: resolved, count, failed: read.failed });
-}
+export const hubVisible = (
+	section: Exclude<InstalledSection, "Packages">,
+	entries: HubEntries,
+	filter: string,
+): HubEntry[] => entries[section].filter((row) => matchesQuery(row.detail, filter));
 
 export function installedSectionLabel(
 	section: InstalledSection,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useQuery } from "@tanstack/react-query";
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, emptyInput } from "../api/client.js";
@@ -18,13 +18,13 @@ import { HubCatalog } from "./hub-catalog.js";
 import {
 	type Agent,
 	agentCard,
+	collectionTabLabel,
 	HUB_VIEWS,
 	type HubViewTab,
 	hubContextCopy,
 	hubEntries,
 	hubSectionRead,
 	hubSource,
-	hubViewTabLabel,
 	hubVisible,
 	INSTALLED_SECTIONS,
 	type InstalledSection,
@@ -34,7 +34,7 @@ import {
 	skillCard,
 	tabAfterKey,
 } from "./hub-model.js";
-import { browseDiscoveryCount } from "./hub-plan.js";
+import { buildHubDiscovery } from "./hub-plan.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 import "./settings.css";
 
@@ -242,9 +242,13 @@ export function HubPage({
 	});
 	const reads = { inventory, agents, extensions, verifiers };
 	const source = activeView === "Browse" ? inventory : reads[hubSource(activeSection)];
-	const showResources = activeView === "Installed" && activeSection !== "Packages";
-	const visible = showResources ? hubVisible(activeSection, entries, filter) : [];
-	const browseCount = inventory.data ? browseDiscoveryCount(inventory.data.packages) : undefined;
+	const resourceSection = activeView === "Installed" && activeSection !== "Packages" ? activeSection : null;
+	const visible = resourceSection ? hubVisible(resourceSection, entries, filter) : [];
+	const discovery = useMemo(
+		() => (inventory.data ? buildHubDiscovery(inventory.data.packages) : undefined),
+		[inventory.data],
+	);
+	const browseCount = discovery?.allResults.length;
 	const installedCount = inventory.data?.copies.length;
 	const tabs = useRef(new Map<HubViewTab, HTMLButtonElement>());
 	const onTabKey = (event: KeyboardEvent) => {
@@ -275,16 +279,11 @@ export function HubPage({
 						}}
 						onClick={() => switchView(name, activeSection, "")}
 					>
-						{hubViewTabLabel(
-							name,
-							{
-								loaded: !!inventory.data,
-								failed: inventory.isError,
-								totalPackages: browseCount,
-								installedPackages: installedCount,
-							},
-							resolved,
-						)}
+						{collectionTabLabel(name, {
+							read: resolved,
+							count: name === "Browse" ? browseCount : installedCount,
+							failed: inventory.isError,
+						})}
 					</button>
 				))}
 			</div>
@@ -358,51 +357,40 @@ export function HubPage({
 						)}
 					</>
 				)}
-				{activeView === "Browse" && inventory.data && (
+				{(activeView === "Browse" || activeSection === "Packages") && inventory.data && (
 					<HubCatalog
-						key={`browse:${id ?? ""}`}
-						client={client}
-						workspaceId={id || null}
-						packages={inventory.data.packages}
-						filter={filter}
-						mode="browse"
-						compact={compact}
-						onReview={onReview}
-					/>
-				)}
-				{activeView === "Installed" && activeSection === "Packages" && inventory.data && (
-					<HubCatalog
-						key={`installed:${id ?? ""}`}
+						key={`${activeView === "Browse" ? "browse" : "installed"}:${id ?? ""}`}
 						client={client}
 						workspaceId={id || null}
 						packages={inventory.data.packages}
 						copies={inventory.data.copies}
+						discovery={discovery}
 						filter={filter}
-						mode="installed"
+						mode={activeView === "Browse" ? "browse" : "installed"}
 						compact={compact}
 						onReview={onReview}
 					/>
 				)}
-				{showResources && source.data && !visible.length && (
+				{resourceSection && source.data && !visible.length && (
 					<PanelEmpty>
 						{filter ? (
 							<>
 								No matches. Try a different search.{" "}
-								<button type="button" onClick={() => switchView("Installed", activeSection, "")}>
+								<button type="button" onClick={() => switchView("Installed", resourceSection, "")}>
 									Clear search
 								</button>
 							</>
 						) : (
-							emptyState.emptyStore(activeSection.toLowerCase().replace(/s$/u, ""), context.where)
+							emptyState.emptyStore(resourceSection.toLowerCase().replace(/s$/u, ""), context.where)
 						)}
 					</PanelEmpty>
 				)}
-				{showResources && source.data && (
+				{resourceSection && source.data && (
 					<p className="hub-result-count" role="status">
-						{visible.length} of {entries[activeSection].length} {activeSection.toLowerCase()} · {context.inventory}
+						{visible.length} of {entries[resourceSection].length} {resourceSection.toLowerCase()} · {context.inventory}
 					</p>
 				)}
-				{showResources && (
+				{resourceSection && (
 					<div className="hub-resources" ref={list} data-searching={filter ? "" : undefined}>
 						{visible.slice(0, page.limit).map((row) => (
 							<article className="hub-resource" key={row.id}>
@@ -418,18 +406,18 @@ export function HubPage({
 									) : row.skill ? (
 										<SkillBody skill={row.skill} />
 									) : (
-										<ResourceBody collection={activeSection} value={row.detail} />
+										<ResourceBody collection={resourceSection} value={row.detail} />
 									)}
 								</details>
 							</article>
 						))}
 					</div>
 				)}
-				{showResources && visible.length > 0 && (
+				{resourceSection && visible.length > 0 && (
 					<InventoryMore
 						total={visible.length}
 						limit={page.limit}
-						label={activeSection.toLowerCase()}
+						label={resourceSection.toLowerCase()}
 						list={list}
 						onMore={page.more}
 					/>

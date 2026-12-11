@@ -11,6 +11,7 @@ export function InventoryMore({
 	list,
 	onMore,
 	unfilteredTotal,
+	rowSelector,
 }: {
 	total: number;
 	limit: number;
@@ -18,6 +19,8 @@ export function InventoryMore({
 	list: RefObject<HTMLElement | null>;
 	onMore: () => void;
 	unfilteredTotal?: number;
+	/** CSS selector for row items inside a grouped container; omitted indexes direct children of `list`. */
+	rowSelector?: string;
 }) {
 	const frame = useRef<number | null>(null);
 	useEffect(
@@ -39,7 +42,10 @@ export function InventoryMore({
 						onMore();
 						frame.current = requestAnimationFrame(() => {
 							frame.current = null;
-							const next = list.current?.children[limit]?.querySelector<HTMLElement>("a, button");
+							const row = rowSelector
+								? list.current?.querySelectorAll<HTMLElement>(rowSelector)[limit]
+								: list.current?.children[limit];
+							const next = row?.querySelector<HTMLElement>("a, button");
 							next?.focus({ preventScroll: true });
 							next?.scrollIntoView({ block: "nearest" });
 						});
