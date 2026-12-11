@@ -173,7 +173,7 @@ export function telemetryView(
 			const reuseQuiet = (entry: OpenRun): RunTelemetryV1 => {
 				const terminal = run.records.at(-1);
 				if (entry.telemetry.settled !== null || terminal?.k === "run.sealed" || terminal?.k === "share.sealed") {
-					return entry.telemetry;
+					return { ...entry.telemetry, generatedAt: new Date().toISOString() };
 				}
 				return runTelemetryAt(runId, run, entry.telemetry);
 			};

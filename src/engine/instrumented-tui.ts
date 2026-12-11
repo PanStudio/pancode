@@ -205,6 +205,10 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 		if (!this.deferredAdmission.request(false)) super.requestViewRender();
 	}
 
+	protected override renderScheduledFrame(): void {
+		if (!this.deferredAdmission.request(false)) super.renderScheduledFrame();
+	}
+
 	override renderNow(force = false): void {
 		this.widthChanges.bypass = true;
 		super.renderNow(force);
@@ -412,6 +416,10 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 
 	protected override requestViewRender(): void {
 		if (!this.deferredAdmission.request(false)) super.requestViewRender();
+	}
+
+	protected override renderScheduledFrame(): void {
+		if (!this.deferredAdmission.request(false)) super.renderScheduledFrame();
 	}
 
 	override renderNow(force = false): void {

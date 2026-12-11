@@ -79,6 +79,7 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 	const cancelTimerHandle =
 		options.clearTimeout ?? ((handle: FrameClockTimerHandle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
 	const scheduleNextTick = options.scheduleNextTick ?? ((callback: () => void) => process.nextTick(callback));
+	const trackLoopTurn = options.scheduleNextTick === undefined;
 
 	let rate = assertFrameRate(options.frameRate ?? DEFAULT_FRAME_RATE);
 	let periodMs = 1_000 / rate;
@@ -90,6 +91,8 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 	let secondFrames = 0;
 	let lastEmitAt = Number.NEGATIVE_INFINITY;
 	let lastEmitEndAt = Number.NEGATIVE_INFINITY;
+	let emittedThisTurn = false;
+	let yieldHandle: ReturnType<typeof setImmediate> | null = null;
 	let gridOrigin = 0;
 	let nextSlot = 1;
 	let scheduledDeadline = 0;
@@ -98,6 +101,17 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 	let timer: FrameClockTimerHandle | null = null;
 	let phase: "idle" | "beforeFrame" | "render" = "idle";
 	let oneShotBeforeFrame = new Set<(nowMs: number) => void>();
+
+	const markEmitted = (): void => {
+		if (!trackLoopTurn) return;
+		emittedThisTurn = true;
+		if (yieldHandle !== null) return;
+		yieldHandle = setImmediate(() => {
+			yieldHandle = null;
+			emittedThisTurn = false;
+		});
+		yieldHandle.unref?.();
+	};
 
 	const slotDeadline = (): number => gridOrigin + (nextSlot * 1_000) / rate;
 
@@ -121,6 +135,7 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 	const emit = (nowMs: number, render?: () => void): void => {
 		pending = false;
 		lastEmitAt = nowMs;
+		markEmitted();
 		frameCount += 1;
 		if (nowMs - secondStart >= 1_000) {
 			secondStart = nowMs;
@@ -162,7 +177,7 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 		nextTickQueued = false;
 		if (!pending) return;
 		const nowMs = getNow();
-		if (nowMs - lastEmitEndAt >= periodMs) {
+		if (!emittedThisTurn && nowMs - lastEmitEndAt >= periodMs) {
 			anchor(nowMs);
 			emit(nowMs);
 			return;
@@ -173,8 +188,8 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 	const arm = (fromEmit = false): void => {
 		if (!pending || nextTickQueued || timer !== null) return;
 		const nowMs = getNow();
-		// Only an idle clock emits on nextTick; a frame that just finished or overran must yield to timers and I/O.
-		if (!fromEmit && nowMs - lastEmitEndAt >= periodMs) {
+		// Only an idle clock that has yielded a real loop turn may emit on nextTick; otherwise yield via timer.
+		if (!fromEmit && !emittedThisTurn && nowMs - lastEmitEndAt >= periodMs) {
 			nextTickQueued = true;
 			scheduleNextTick(onNextTick);
 			return;

@@ -1080,6 +1080,49 @@ describe("stream presentation timing", () => {
 		strictEqual(clock.peakRate, 0);
 	});
 
+	it("yields to timers and setImmediate when 60 Hz microtask demand overruns the frame period", async () => {
+		const clock = createFrameClock({ frameRate: 60 });
+		let frames = 0;
+		let timers = 0;
+		let immediates = 0;
+		let stopped = false;
+		const timer = setInterval(() => {
+			timers += 1;
+		}, 5);
+		const pump = () => {
+			if (stopped) return;
+			immediates += 1;
+			setImmediate(pump);
+		};
+		setImmediate(pump);
+		try {
+			await new Promise<void>((resolve) => {
+				clock.setSink(() => {
+					frames += 1;
+					if (frames >= 8) {
+						clock.cancel();
+						resolve();
+						return;
+					}
+					queueMicrotask(() => {
+						const until = performance.now() + 19;
+						while (performance.now() < until) {
+							// Exceed the 16.67 ms 60 Hz frame period before requesting the next frame.
+						}
+						clock.requestFrame();
+					});
+				});
+				clock.requestFrame();
+			});
+		} finally {
+			stopped = true;
+			clearInterval(timer);
+			clock.cancel();
+		}
+		ok(timers > 0, `expected timers to run during overrunning 60 Hz microtask loop, got ${timers}`);
+		ok(immediates > 0, `expected setImmediate to run during overrunning 60 Hz microtask loop, got ${immediates}`);
+	});
+
 	it("shows the whole first delta of a paced stream at once", () => {
 		const slices: StreamPacerSlice[] = [];
 		const ticks: Array<() => void> = [];

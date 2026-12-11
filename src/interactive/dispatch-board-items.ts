@@ -335,7 +335,6 @@ export function earlierSessionsRule(theme: PancodeTheme, count: number, width: n
 
 /** Use the same folded, sorted council projection for focus as for visible cards. */
 export function selectableBoardRows(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {
-	if (!rows.some((row) => row.council !== undefined)) return [...rows];
 	const byRunId = new Map(rows.map((row) => [row.runId, row]));
 	return dispatchBoardItems(rows).flatMap((item) => {
 		if (item.kind === "run") return [item.row];
