@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { hostname } from "node:os";
 import { basename } from "node:path";
 import { tierPolicy } from "../../core/presentation-tier.js";
 import { processAlive } from "../../core/process-identity.js";
@@ -493,18 +494,23 @@ function createSessionOverlayBox(
 	const noMatchView = new Text("");
 	const { goals, currentCwd } = options;
 	const allEntries = goals ? entries.filter((entry) => entry.kind === "unreadable") : [...entries];
-	// Only sessions that never recorded an end can still have a live owner; track them off the paint path.
+	// Only sessions on this host that never recorded an end can still change liveness; foreign owners are held as observed.
+	const localHost = hostname();
+	const observedOwners = new Map<string, ObservedOwner>();
 	const liveCandidates: SessionMeta[] = [];
 	const seenCandidates = new Set<string>();
 	const trackCandidate = (meta: SessionMeta): void => {
 		if (meta.endedAt !== null || !meta.owner || !Number.isSafeInteger(meta.owner.pid) || seenCandidates.has(meta.id))
 			return;
 		seenCandidates.add(meta.id);
+		if (meta.owner.host !== localHost) {
+			observedOwners.set(meta.id, meta.owner);
+			return;
+		}
 		liveCandidates.push(meta);
 	};
 	for (const goal of goals ?? []) for (const meta of goal.members) trackCandidate(meta);
 	for (const entry of allEntries) if (entry.kind === "session") trackCandidate(entry.meta);
-	const observedOwners = new Map<string, ObservedOwner>();
 	let lastOwnerCheckAt = 0;
 	let ownerTimer: ReturnType<typeof setInterval> | null = null;
 	const stopOwnerTimer = (): void => {
@@ -535,6 +541,15 @@ function createSessionOverlayBox(
 		}
 		if (liveCandidates.length === 0) stopOwnerTimer();
 		return changed;
+	};
+	const refreshOwnersIfDue = (): void => {
+		if (
+			liveCandidates.length > 0 &&
+			(Date.now() - lastOwnerCheckAt >= OWNER_REFRESH_MS ||
+				liveCandidates.some((meta) => meta.owner !== undefined && meta.owner !== null && !processAlive(meta.owner.pid)))
+		) {
+			refreshOwners();
+		}
 	};
 	refreshOwners();
 	let expanded: string | undefined;
@@ -571,6 +586,7 @@ function createSessionOverlayBox(
 			back: () => {
 				input.setValue("");
 				lastQuery = "";
+				refreshOwnersIfDue();
 				applyFilter();
 				options.requestRender?.();
 			},
@@ -592,6 +608,7 @@ function createSessionOverlayBox(
 	box.undoInput = () => {
 		input.applyEdit("undo");
 		lastQuery = input.getValue();
+		refreshOwnersIfDue();
 		applyFilter();
 		return true;
 	};
@@ -654,13 +671,6 @@ function createSessionOverlayBox(
 	}
 
 	function applyFilter(): void {
-		if (
-			liveCandidates.length > 0 &&
-			(Date.now() - lastOwnerCheckAt >= OWNER_REFRESH_MS ||
-				liveCandidates.some((meta) => meta.owner !== undefined && meta.owner !== null && !processAlive(meta.owner.pid)))
-		) {
-			refreshOwners();
-		}
 		// Keep identity through reordering and an empty-result query/undo.
 		selectedSessionId = list.getSelectedItem()?.value ?? selectedSessionId;
 		list = buildList();
@@ -751,6 +761,7 @@ function createSessionOverlayBox(
 		const next = input.getValue();
 		if (next !== lastQuery) {
 			lastQuery = next;
+			refreshOwnersIfDue();
 			applyFilter();
 		}
 	}
