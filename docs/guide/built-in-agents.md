@@ -38,7 +38,7 @@ Recipe IDs are derived from filenames (e.g., `architect.md` -> `architect`). Onl
 *   **Namespace**: Native recipes and ACP delegation agents share one id namespace. A delegation entry in `integrations.externalAgents.entries` whose id equals a native recipe id fails agent startup.
 *   **Quarantine and diagnostics**: A plugin, user, or project recipe that fails parsing or policy validation is quarantined, not loaded. Discovery records at most 256 diagnostics of kind `quarantine`, `ignored`, or `overridden`, each with the file path and reason.
 *   **Timing**: Recipes are discovered when the agents domain starts and again when a plugin resource reload commits a changed plugin generation.
-*   **Playbooks**: The fleet runs playbooks. The builtin playbooks under `src/domains/agents/playbooks/` (among them `build-test`, `build-review`, `sdlc`, `seat-stretch` and `tdd`, whose test-first step declares `expect: red` before a build step and a bounded suite loop) ship inside the package. Enabled-plugin playbooks load next, user playbooks at `<configDir>/playbooks/<name>.md` load after them, and project playbooks at `.pancode/playbooks/<name>.md` take highest precedence. The parser accepts playbook versions 1 through 5. From version 3 an agent step may declare `expect: red`. Version 4 adds enforced per-step `writes` boundaries; version 5 adds plan and gate steps, per-step `connection` or `profile` routes, and the `writers: 1` single-writer declaration. Deterministic code steps reference commands declared in `.pancode/playbooks/commands.yaml`.
+*   **Playbooks**: The fleet runs playbooks. The builtin playbooks under `src/domains/agents/playbooks/` (among them `build-test`, `build-review`, `sdlc`, `seat-stretch` and `tdd`, whose test-first step declares `expect: red` before a build step and a bounded suite loop) ship inside the package. Enabled-plugin playbooks load next, user playbooks at `<configDir>/playbooks/<name>.md` load after them, and project playbooks at `.pancode/playbooks/<name>.md` take highest precedence. Playbooks use schema version 5, with `expect: red` on agent steps, enforced per-step `writes` boundaries, plan and gate steps, per-step `route` defaults, and the `writers: 1` single-writer declaration. Deterministic code steps reference commands declared in `.pancode/playbooks/commands.yaml`.
 
 ---
 
@@ -82,7 +82,7 @@ Internal orchestration helpers and internal process agents. They are hidden from
 
 `scout` declares `product: orientation`, which makes `code_nav` a delivery tool for its reserve window.
 
-The builtin `architect` also serves as the default author for a version 5 playbook `plan` step. In that role it returns the coordinator-owned `delegation-plan` result shape instead of writing its ordinary plan artifact. It may name only agents from the playbook's roster. The coordinator supplies the plan step's connection or profile to every admitted task.
+The builtin `architect` also serves as the default author for a version 5 playbook `plan` step. In that role it returns the coordinator-owned `delegation-plan` result shape instead of writing its ordinary plan artifact. It may name only agents from the playbook's roster. The coordinator supplies the plan step's `route` to every admitted task.
 
 `scout` is bound by a live-grounding contract: its whole final response is one `scout-report` object whose findings each carry the `claim` it observed and the `path:line` that grounds it, and wiki or index content is orientation only, never citable as evidence. A finding that omits `path` and `line` is accepted as an ungrounded lead and never as evidence. The recipe budget of 18 calls is an advisory plan stated in the persona; like every recipe, the run stops at the advisory ceiling or at its handback (see [Budget semantics](#budget-semantics)). Tool calls issued together in one model round count as one round against the synthesis backstop, so a wide parallel batch cannot consume it as separate violations. Dispatch labels its answer `reconnaissance output (advisory leads, not validation evidence):`.
 
@@ -131,9 +131,7 @@ through gateway prefixes such as `openrouter/` or a LiteLLM alias group
 ([model-lineage.ts](../../src/domains/providers/model-lineage.ts)). It then pins
 a healthy model of another family, preferring another connection over another
 model on the chat connection. A model id that names no known family (a gateway
-alias such as `smart`) is never treated as independent. An active preset that routes
-the oracle's slot (`critical`, or the slot its `agents` map pins `oracle` to) keeps that route instead, and a pinned route that
-admission refuses falls back to the default route with a warning. The note
+alias such as `smart`) is never treated as independent. An active route table that explicitly binds `routes.oracle` keeps that route instead, and a pinned route that admission refuses falls back to the default route with a warning. The note
 closes with the advisor's `connection/model` and whether it shares the main
 model's family, so the main agent can tell independent agreement from an echo.
 
@@ -234,11 +232,9 @@ Skills are knowledge attachments declared under `skills: [...]` in the YAML fron
 *   **TUI rendering and control**: Shadow and internal runs show the `↳` sub-process glyph in a subordinate tone instead of a name prefix, and a hollow `◇` or filled `◆` marks whether the operator or the model started a run. The Fleet Runs island and board show the bounded task, run ID, live tools, tokens, priced cost, retry state, and terminal outcome. Select an HTTP/SDK run to steer it or cancel any active worker/retry timer.
 *   **ACP Delegation**: `/run <agent-id>` with an external ACP agent id (or `acp:<id>`) is ACP delegation, which is separate from PanCode fleet subagents.
 
-### Measured agent automation
+### Job selection and measured target ordering
 
-An assignment may request `agent: auto`, but agent choice is advisory by default and is independent of connection/model/runtime/host route activation. The coordinator first removes recipes that fail audience, capability-class, execution-role, tool-surface, result-contract, connection, or policy constraints. Those are hard constraints and never become score weights. The remaining recipes are ranked deterministically with measured evidence and bounded cold-start priors. Until a pair is activated, the agent that runs is the baseline: the recipe of the task's row in the [job table](fleet-dispatch.md#job-table-and-the-reviewer-recipe), which an omitted `agent` resolves through as well.
-
-Active agent selection requires an exact `{agentId, executionRole}` entry in `fleet.adaptiveRouting.agentRoles` and a passing readiness report for that same agent and role. Empty activation settings are the default. If no eligible agent is ready, active automation fails closed instead of falling back to the fixed requested recipe.
+An assignment that omits `agent` or sets `agent: "auto"` classifies the task into a row of the [job table](fleet-dispatch.md#job-table-and-the-reviewer-recipe) and runs that job's recipe (overridable per job with `routes.task.<job>: <agentId>`). When an agent route lists multiple targets with `order: measured` (`routes.<agent>` or `routes.agents`), PanCode preserves every listed target, keeps unmeasured targets (< 6 labeled outcomes) in their listed slot so new targets accrue history, and ranks targets clearing the quality and reliability floors by measured balance ([Measured route ordering](fleet-dispatch.md#measured-route-ordering)).
 
 Scout is the bounded escalation path for broad orientation, not an authority shortcut. Its strict `scout-report` may return grounded findings or a split recommendation with typed subtasks. The coordinator validates the transition, assigns fresh authority and an absolute deadline to each child, and records the decision. A recovery attempt uses the dedicated recovery role and may not silently inherit broader builder authority.
 
@@ -247,14 +243,14 @@ Only the dispatch's `cwd` moves a worker out of the workspace, and only a read-o
 ### ACP Delegation Agents as First-Class Workers
 
 ACP delegation agents (registered under `integrations.externalAgents.entries` in `settings.yaml`) are integrated as first-class workers:
-- **Automatic Routing:** When a task is dispatched to an agent ID matching a configured ACP delegation agent, the dispatch engine automatically routes the execution to that delegation agent.
+- **Automatic Routing:** When a task is dispatched to an agent ID matching a configured ACP delegation agent, or when an agent's route in `routes` targets `acp:<peerId>` (or an Antigravity connection id), the dispatch engine routes execution to that delegation agent.
 - **Dynamic Spec Discovery:** The agent registry synthesizes an AgentSpec for each configured ACP delegation agent. The spec has audience `custom`, capability class `orchestration`, category `explore`, latency class `deep`, no declared tools, project context tier `none`, result contract `external-delegation`, and a 1/0 budget without synthesis. Specs are visible via `pancode agents`. A delegation agent receives project context only when its entry sets `projectContext: "bounded"`.
-- **Antigravity CLI:** The built-in `antigravity` delegation agent runs `agy acp` under the operator's own `agy` login, with model and thinking selection, operator-answered questions and live steering ([Antigravity CLI over ACP](interop.md#antigravity-cli-over-acp)). As a connection on runtime `antigravity` it serves `coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair` and `git-master`, and the read-only shadow recipes `scout`, `beta-scout`, `oracle`, `researcher`, `provenance` and `world-knowledge`, through a preset slot those agents are pinned to; verification, architect and internal recipes, and shadow recipes that write, stay native ([Antigravity as a connection](interop.md#antigravity-as-a-connection)).
+- **Antigravity CLI:** The built-in `antigravity` delegation agent runs `agy acp` under the operator's own `agy` login, with model and thinking selection, operator-answered questions and live steering ([Antigravity CLI over ACP](interop.md#antigravity-cli-over-acp)). As a connection on runtime `antigravity` it serves `coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair` and `git-master`, and the read-only shadow recipes `scout`, `beta-scout`, `oracle`, `researcher`, `provenance` and `world-knowledge`, when those agents are routed to it in `routes` (for example `routes.coder: antigravity` or `routes.scout: antigravity`; `routes.agents` cannot default to it). Verification, architect and internal recipes, and shadow recipes that write, stay native ([Antigravity as a connection](interop.md#antigravity-as-a-connection)).
 
 ### Restricted Shadow Agent Delegation
 
-To ensure security and proper boundary isolation, shadow and internal agents are restricted from being delegated:
-- **shadow/internal Restriction:** The dispatch engine rejects any attempt to run a shadow or internal agent on an external ACP delegation worker, throwing a validation error.
+To ensure security and proper boundary isolation, shadow and internal agents are restricted from external delegation:
+- **shadow/internal Restriction:** The dispatch engine rejects any attempt to run an internal agent, a shadow recipe that writes, or any shadow agent on an external ACP peer, with one exception: read-only shadow recipes (`scout`, `beta-scout`, `oracle`, `researcher`, `provenance`, `world-knowledge`) may run on `agy acp` under `pancode-policy` or `deny-all` governance, where PanCode denies every write and command and stops the run if `agy` leaves default mode.
 
 ### Subscription Worker Runtimes
 
@@ -268,8 +264,8 @@ Interactive TUI:
 
 ```text
 /run coder implement the new command
-/run --connection local-lmstudio --model your-model-id coder fix the failing unit test
-/run --slot harness --tool-profile minimal-local verifier run the regression tests
+/run --route local-lmstudio/your-model-id coder fix the failing unit test
+/run --route copilot/claude-haiku-5.5 --tool-profile minimal-local verifier run the regression tests
 ```
 
 Headless CLI:

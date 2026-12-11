@@ -31,7 +31,7 @@ agent, their directories (`.windsurf/`, `.clinerules/`, `~/.codeium/windsurf/`,
    ```
 
 To give an agent write work as a managed run, add a connection for its headless
-runtime and start it with `/run --connection <id> --worktree <agent> <task>`, so its changes land
+runtime and start it with `/run --route <id> --worktree <agent> <task>`, so its changes land
 on a branch of their own. That agent runs its own tools, which PanCode
 cannot check one by one: user-declared `claude-code` and `codex-cli` connections
 trust write workers by default (set `trustedUnmediated: false` to opt out),
@@ -112,7 +112,7 @@ integrations:
         toolGovernance: pancode-policy
 ```
 
-Keep the rest of your settings when adding these entries. Every headless peer runtime (`claude-code`, `codex-cli`, `opencode-cli`, `pi-cli`) runs its own tool loop, so PanCode cannot mediate its individual calls. User-declared `claude-code` and `codex-cli` connections trust write-capable workers by default (set `trustedUnmediated: false` on the connection in user `settings.yaml` to opt out); `opencode-cli`, `pi-cli` and any other unmediated runtime still require explicit `trustedUnmediated: true` in user `settings.yaml`. Project-declared connections never grant unmediated write trust (even for `claude-code` or `codex-cli`), and a project settings layer that sets `trustedUnmediated` is ignored with a warning. Without `trustedUnmediated: true`, `/run --connection opencode-local` fails admission with `runtime 'opencode-cli' runs its own tool loop and PanCode cannot mediate its individual calls, so it is refused write-capable work`, and a read-only run is refused on every headless peer but Codex whatever `trustedUnmediated` says (see below), so the OpenCode connection needs the opt-in for any headless work. If OpenCode's provider
+Keep the rest of your settings when adding these entries. Every headless peer runtime (`claude-code`, `codex-cli`, `opencode-cli`, `pi-cli`) runs its own tool loop, so PanCode cannot mediate its individual calls. User-declared `claude-code` and `codex-cli` connections trust write-capable workers by default (set `trustedUnmediated: false` on the connection in user `settings.yaml` to opt out); `opencode-cli`, `pi-cli` and any other unmediated runtime still require explicit `trustedUnmediated: true` in user `settings.yaml`. Project-declared connections never grant unmediated write trust (even for `claude-code` or `codex-cli`), and a project settings layer that sets `trustedUnmediated` is ignored with a warning. Without `trustedUnmediated: true`, `/run --route opencode-local` fails admission with `runtime 'opencode-cli' runs its own tool loop and PanCode cannot mediate its individual calls, so it is refused write-capable work`, and a read-only run is refused on every headless peer but Codex whatever `trustedUnmediated` says (see below), so the OpenCode connection needs the opt-in for any headless work. If OpenCode's provider
 uses an environment credential such as `apiKey: "{env:LAB_GATEWAY_KEY}"` in its
 user `opencode.json` or `opencode.jsonc`, the headless connector passes that
 named variable to OpenCode when it is set. For ACP, add
@@ -122,7 +122,7 @@ run record. Unrelated environment secrets stay out of headless CLI children by
 default.
 
 ```text
-/run --connection opencode-local --worktree coder Fix the parser test and report the checks.
+/run --route opencode-local --worktree coder Fix the parser test and report the checks.
 /run acp:opencode Review the proposed parser change and its edge cases.
 ```
 
@@ -139,17 +139,15 @@ result.
 PanCode-managed peer dispatches run at default permissions, even when the main
 session uses yolo. A [read-only run](../architecture/safety-model.md#read-only-runs)
 applies a mediated read-only ceiling, so it is admitted only on a peer whose
-own OS-enforced mode qualifies; `trustedUnmediated` does not broaden that
+own OS-enforced mode or PanCode mediation qualifies; `trustedUnmediated` does not broaden that
 ceiling. This is a selected-runtime guarantee, not a statement about arbitrary
 external processes. Headless Codex runs read-only work under
 `--sandbox read-only`, an OS-level sandbox that refuses every write, so
-`/run --read-only --connection <codex connection>` is admitted; writable work uses
+`/run --read-only --route <codex connection>` is admitted; writable work uses
 `workspace-write`. Claude Code (`--permission-mode plan` with a `--tools`
 list), Pi (`--tools read,grep,find,ls`) and OpenCode rely on a tool list or
 a mode the peer itself honors, so a read-only run on them is refused before
-launch. An ACP peer can write without asking, so `/run --read-only` to an ACP peer is
-refused for every peer, and a delegation from a read-only session is refused
-too. A peer configured with `toolGovernance: agent-managed` is an explicit
+launch. Among ACP peers, `agy acp` is the one peer admitted for read-only work under `pancode-policy` or `deny-all` governance: `agy` stays in its default mode where it asks before every write and command, PanCode denies every one, and the run stops at once if `agy` leaves default mode. Every other ACP peer can write without asking, so `/run --read-only` to any other ACP peer is refused, and a delegation from a read-only session to any other ACP peer is refused too. A peer configured with `toolGovernance: agent-managed` is an explicit
 operator opt-in to peer-owned tools and needs `trustedUnmediated: true` in user
 settings. Delegation is also refused when the
 session carries context restricted by an information-flow rule, because the
@@ -247,8 +245,8 @@ nothing. The operator's answer is stored in `interop.json` under the state
 directory and suppresses a repeat proposal only while the binary, version, and
 recipe are unchanged.
 
-An entry may also carry `roles`, a map from a PanCode agent id to an optional
-`model` and `thinkingLevel`, which routes that agent's dispatches to the peer:
+To route a PanCode agent recipe to a configured ACP peer, target `acp:<peerId>`
+in `routes` (or in `routeSets`, `--route`, or a dispatch's `route` field):
 
 ```yaml
 integrations:
@@ -257,18 +255,15 @@ integrations:
       - id: opencode
         command: opencode
         args: [acp]
-        roles:
-          reviewer: { model: <model-id>, thinkingLevel: high }
+routes:
+  coder: acp:opencode/<model-id>:high
 ```
 
-A dispatch of `reviewer` then runs on `opencode`, taking the role's model and
-thinking level where the request names none. The operator's native choice wins:
-a request that names a connection, slot or agent runtime, or an active preset
-that pins that agent to a slot, keeps the native route. A role belongs to one peer,
-so a later entry that claims the same role, or a role named like a peer id, is
-dropped with a settings warning; `auto` is not an agent id. A shadow or internal
-agent is refused on an external peer with
-`shadow or internal agent '<id>' cannot run on external ACP agent '<peer>'`.
+A dispatch of `coder` then runs on `opencode`, taking the route's model and
+thinking level where the call names none. Shadow and internal agents are refused
+on external ACP peers with
+`shadow or internal agent '<id>' cannot run on external ACP agent '<peer>'`,
+except read-only shadow recipes on `agy acp` (below).
 
 ### Antigravity CLI over ACP
 
@@ -300,9 +295,10 @@ When `agy` offers its own Google sign-in (`oauth-personal`), PanCode sends the
 ACP `authenticate` request for it before opening a session, unless the entry's
 `env` hands `agy` a credential of its own (`GEMINI_API_KEY`, `GOOGLE_API_KEY`,
 `GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_GENAI_USE_VERTEXAI`). When the
-profile has no sign-in, `agy` answers
-`Authentication required`, or `No browser is available here` when it has no
-display to open a sign-in page on, and the run settles `acp_auth_required` with
+profile has no sign-in, or when `agy`'s sign-in ends mid-turn and a prompt
+answers `Authentication required`, `agy` answers
+`Authentication required` (or `No browser is available here` when it has no
+display to open a sign-in page on), and the run settles `acp_auth_required` with
 `Antigravity CLI answered <answer> for this profile; sign in once in a terminal
 with: <command>`. The command is the login for the profile the run used, such as
 `agy acp --gemini-dir /home/me/.gemini --app-data-dir antigravity-cli --login`.
@@ -331,6 +327,9 @@ runtime `antigravity`:
 connections:
   - id: antigravity
     runtime: antigravity
+routes:
+  coder: antigravity
+  scout: antigravity
 ```
 
 Add it with `pancode configure`, **Add a connection**, **A subscription**,
@@ -341,8 +340,11 @@ profile, `env` or governance), and otherwise the stock recipe above, with
 `ANTIGRAVITY_HOME` turned into the two profile flags when it is set. Its model
 list is the `model` option of an `agy` `session/new` on your sign-in: the fleet
 model picker lists it live (one `agy` launch, which unpacks about 1 GB, with no
-prompt sent) and caches it for 24 hours. `pancode doctor` reports the cached
-list and the profile check without starting `agy`.
+prompt sent) and caches it for 24 hours. `pancode doctor` runs a passive check
+without starting `agy`: it verifies the profile's ownership, reports whether a
+sign-in file is present in that profile (and if absent, prints that profile's
+own `agy ... --login` command as informational guidance rather than failing), and
+reports the cached model list.
 
 The connection serves fleet workers whose recipes edit the workspace or only
 read it: `coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair`,
@@ -351,25 +353,24 @@ read it: `coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair`,
 `workspace-edit` or `read-only`. A read-only run needs `pancode-policy` or
 `deny-all` governance: `agy` stays in its default mode, where it asks before
 each write and command, PanCode denies every one, and the run is stopped at once
-if `agy` reports another mode. Route them through a preset: set a worker slot
-of the active preset to the Antigravity connection and pin those agents to that
-slot in the preset's `agents` map. The role map in `pancode configure` leaves
-this connection's role unassigned and says so, rather than move agents onto it. Panos chat,
-memory and compaction need PanCode's own loop, and verification, artifact-write
-and internal recipes, and shadow recipes that write, need guarantees or tools
-that never reach `agy`'s loop, so each is refused before `agy` starts with a
-message naming a native route. The connection cannot be the fleet default, which would take
-every unrouted agent, because `agy` runs on this machine under its owner's
-sign-in. An agent that the `antigravity` entry's `roles` lists while the active
-preset pins it to a slot is refused naming both bindings. `/run antigravity <task>` needs the
-`integrations.externalAgents` entry.
+if `agy` reports another mode. Route those agents explicitly in `routes` (for
+example `pancode routes set coder antigravity` or `routes.scout: antigravity` in
+`settings.yaml`). The computed default route plan (`planRoutes`) never assigns
+`main`, `side` or `agents` to an Antigravity connection, and `routes.agents`
+cannot target an Antigravity connection because it would take every unrouted
+agent under its owner's sign-in. Panos chat, memory and compaction need PanCode's
+own loop, and verification, artifact-write and internal recipes, and shadow
+recipes that write, need guarantees or tools that never reach `agy`'s loop, so
+each is refused before `agy` starts with a message naming a native route.
+`/run antigravity <task>` needs the `integrations.externalAgents` entry.
 
 | Topic | Behavior |
 | --- | --- |
-| Model and thinking | A dispatch to `antigravity` may name a `model` and a `thinking` level, checked against the options `agy` announces for the session. A `<model>-<level>` id such as `gemini-3.8-flash-high` selects the model and its thinking level together. A model `agy` does not offer settles `acp_model_unavailable`, and a level it does not offer for that model settles `acp_thinking_unavailable`; both messages list the offered values. `/run` takes no `--model` or `--thinking` for an external agent, so without a dispatch that names one the agent's own current model answers. |
+| Model and thinking | A route targeting `antigravity` (in `routes`, `--route`, or a `dispatch` `route` field) may name a model and thinking level (`antigravity/<model>[:<thinking>]`), checked against the options `agy` announces for the session. A `<model>-<level>` id such as `gemini-3.8-flash-high` selects the model and its thinking level together. A model `agy` does not offer settles `acp_model_unavailable`, and a level it does not offer for that model settles `acp_thinking_unavailable`; both messages list the offered values. `/run` takes no `--route` for an external agent directly, so without a `routes.<agent>` entry or a `dispatch` `route`, `agy`'s own current model answers. |
 | Questions | A fixed-choice question from `agy` reaches the operator as a card headed `Delegated agent` that reads `antigravity asks: <question>`, with any security warning `agy` attached. Only the operator's own pick goes back. The question is answered cancelled when no operator is attached, at contained `yolo`, or when `fleet.permissions.mode` is `deny` or `fail`. |
 | Steering | A steer to the running delegation is sent to `agy` as another prompt in the same turn, so the turn and its subagents keep running. The steer counts as received when `agy` answers it. |
-| Quota | `agy` records a quota exhaustion in its own store and ends the turn either as if it had finished or with a `refusal` stop reason. After each turn PanCode reads that store, where it recognizes the quota both as a structured `QUOTA_EXHAUSTED` error and in `agy`'s text form, `reason:QUOTA_EXHAUSTED`. The run fails with `Antigravity quota exhausted`, then `for <model>` and `; resets at <time>` when the store names them; a reset delay is read from `quotaResetDelay` or from a `Resets in 4m42s.` message. `agy` maps only the provider's `QUOTA_EXHAUSTED` to `refusal`, so a refusal the store says nothing about fails with `Antigravity quota exhausted; agy refused the turn`. The failure cause is `usage_limit_reached`, and the retry moves to another connection. |
+| Plan quota (`agy usage`) | PanCode reads Antigravity plan limits from `agy usage --json` (supported by `agy` 1.5.22+) with the profile's `HOME` and ambient Google/Gemini keys stripped, surfacing the `5h` and `Weekly` buckets in `/usage`, `pancode telemetry quota` and worker headroom badges without opening the sign-in file contents or calling a Google endpoint. Because `agy usage` reads `$HOME/.gemini/antigravity-cli`, only `agy`'s default location or an `ANTIGRAVITY_HOME` ending in `.gemini/antigravity-cli` has a quota reading. |
+| Quota exhaustion | `agy` records a quota exhaustion in its own store and ends the turn either as if it had finished or with a `refusal` stop reason. After each turn PanCode reads that store, where it recognizes the quota both as a structured `QUOTA_EXHAUSTED` error and in `agy`'s text form, `reason:QUOTA_EXHAUSTED`. The run fails with `Antigravity quota exhausted`, then `for <model>` and `; resets at <time>` when the store names them; a reset delay is read from `quotaResetDelay` or from a `Resets in 4m42s.` message. `agy` maps only the provider's `QUOTA_EXHAUSTED` to `refusal`, so a refusal the store says nothing about fails with `Antigravity quota exhausted; agy refused the turn`. The failure cause is `usage_limit_reached`, and the retry moves to another connection. |
 | Account verification | When the store records a `VALIDATION_REQUIRED` error, the run fails with `acp_account_verification_required` and the message `Antigravity refused the request until this Google account is verified (403 VALIDATION_REQUIRED); verify it at <url>, then run the delegation again. PanCode does not retry it`, naming the Google verification page when `agy` recorded one and `in agy` otherwise. |
 | Tool calls | Under `toolGovernance: pancode-policy`, a `run_command` call is judged as the shell command it runs, entered from its own working directory when it names one, and a `run_workflow` call as the inline script it runs. Reads, searches, fetches and edits are judged on their targets, and any other tool `agy` names is denied as an unknown tool, `agy:<name>`. |
 

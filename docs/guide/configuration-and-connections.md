@@ -12,7 +12,8 @@ The exact contracts live in source: [settings](../../src/core/defaults.ts), [val
 | Use a model running on your own machine or a compute node | [Use a local model server](#use-a-local-model-server) |
 | Understand how an existing home picks a chat route | [Chat route detection](#chat-route-detection) |
 | Apply a lab or site setup file | [Setup files](#setup-files): `pancode configure --import <path-or-https-url>` |
-| Edit saved settings | `pancode configure --settings` or TUI `/settings`; TUI `/config` opens Connections, where **Add a connection** or **Connect by URL** adds one |
+| Inspect, assign, explain or plan model routes | [Routes](#routes): `pancode routes`, `pancode routes plan --apply`, or TUI `/routes` |
+| Edit saved settings | `pancode configure --settings` or TUI `/settings`; TUI `/config` opens Models, where **Add a connection** or **Connect by URL** adds one |
 | Inspect or probe connections | `pancode connections` |
 | Check a model list | `pancode models --connection <id>` |
 | Make a connection report cost | [Pricing and cost provenance](#pricing-and-cost-provenance) |
@@ -58,16 +59,16 @@ The first question is **What do you have?**: **An API key**, **A subscription** 
 2. For a model server or gateway, PanCode performs a passive reachability and model-list probe; this sends no generation request. A key or subscription provider gets no passive check.
 3. PanCode picks the model: the provider's recommended model when its catalog lists one, otherwise the only model a server lists; when a server lists several and none is recommended, you pick from the list. If a discoverable endpoint returns no models, start the server or load a model and choose **Check again**. Typing an unverified wire id is an explicitly advanced fallback.
 4. Test. For chat-eligible runtimes, PanCode sends the model one short test request and saves when it answers: `Testing <connection> / <model> ... answered in <t> s.`, then `Saved. Chat and workers use this model. Change it any time with /model or /config.` A failure shows the provider's message and one fix, with **Try again**, **Change the key or address**, **Save anyway** (saved as not checked) and **Connection and machine details**. That last row opens the review: reachable, live model discovery, catalog/cache fallback and facts not checked, **Choose a different model**, and usable CPUs, available memory and automatic local-worker sizing; its **Save connection** sends the test again. With `--no-verify`, or for a worker-only runtime such as `codex-cli` or `claude-code`, setup ends on that review instead.
-5. The first chat-eligible connection becomes the chat and fleet model; shipped defaults handle the remaining settings. For a Claude, Codex or Copilot subscription connection, setup then offers [subscription model role assignments](#subscription-model-role-map) to fill the slots of one [preset](#presets) in one reviewed batch.
+5. The first chat-eligible connection becomes `routes.main`; shipped defaults and the [computed route plan](#default-route-plan) handle the remaining roles. Setup prints the computed route plan without writing those defaults (they stay computed unless you pin them with `/routes` or `pancode routes set`) and asks once per metered cross-provider suggestion before pinning it.
 6. On a first run, if adoptable user-scope resources (skills, agents, prompts, instructions, MCP servers, hooks or plugins) exist in other coding agents' folders on disk, setup shows an interactive checklist to import selected items into PanCode user scope (adopted skills and agents stay text-only and source folders are never modified) or **Skip for now**.
 
-When PanCode finds routes before asking (a provider key in the environment, a sign-in or key it stored, a saved connection, a model server on a default loopback port, or an installed vendor CLI with an existing login), the first screen is **PanCode found a way to reach a model:** with one row per route and **Set up something else**. Screen one passively detects installed `copilot`, `claude`, `codex` and Antigravity (`agy`) CLIs with existing logins (honoring `PANCODE_INTEROP_HOME`, never starting a login or OAuth flow, and never launching `agy`). `copilot` and `claude` are offered even before their SDK components are installed and install their component on one confirmation; `codex` configures a `codex-cli` worker connection; and `agy` offers only to register `antigravity` as an ACP delegation peer (`integrations.externalAgents.entries`), never Panos chat or fleet. Choosing a chat route skips the provider, address and credential steps and goes to the component check (if needed) and test request, or to the model step when the detection carried no model. The detection rules are in [Chat route detection](#chat-route-detection).
+When PanCode finds routes before asking (a provider key in the environment, a sign-in or key it stored, a saved connection, a model server on a default loopback port, or an installed vendor CLI with an existing login), the first screen is **PanCode found a way to reach a model:** with one row per route and **Set up something else**. Screen one passively detects installed `copilot`, `claude` and `codex` CLIs with existing logins (honoring `PANCODE_INTEROP_HOME` and never starting a login or OAuth flow). `copilot` and `claude` are offered even before their SDK components are installed and install their component on one confirmation, and `codex` configures a `codex-cli` worker connection. Antigravity (`agy acp`) cannot answer chat, so it is added from **Add a connection** once a chat route exists rather than on screen one. Choosing a chat route skips the provider, address and credential steps and goes to the component check (if needed) and test request, or to the model step when the detection carried no model. The detection rules are in [Chat route detection](#chat-route-detection).
 
 When setup still needs something, PanCode says it the same way everywhere (startup, `doctor`, `run`, the footer and the desktop app): one sentence naming what is missing, followed by the command that fixes it, for example `openai has no key or sign-in stored. Run: pancode auth login openai`. In the terminal app the footer and a failed prompt add `(or press Enter on /config)` to a missing sign-in. A chat connection at an address a project's settings chose gets none of your keys, so its sentence says to define the connection in your user settings with its own key variable (`auth.apiKeyEnvVar`) instead of naming a login. It never suggests a well-known variable such as `OPENAI_API_KEY`, since the project picked the address.
 
 `pancode configure --quick` retains the URL-first shortcut. It identifies compatible local runtimes where possible, requires live model discovery, and is intended for users who already know the endpoint.
 
-For saved defaults use `pancode configure --settings`. Each area shows its complete setting catalog in one grouped menu; uncommon controls are not hidden behind a second page. Chat, fleet, and proactive-memory routes select a connection and then offer its discovered/catalog models instead of asking for a handwritten model id. **Use connection default** keeps inheritance, so later changes to that connection’s default also apply to the route. Proactive memory's picker writes the active preset's `memory` slot, and with no preset active it is refused. Its **Chat route · no memory model set** choice unsets the slot, which runs the memory tier on the active chat route. Turn proactive memory off to stop its background model calls. Jump to an area with `pancode configure --section models|chat|workers|context|safety|workspace|advanced`; no other name opens one. Runtime IDs available in the installed build come from `pancode configure --list`.
+For saved defaults use `pancode configure --settings`. Each area shows its complete setting catalog in one grouped menu; uncommon controls are not hidden behind a second page. To assign models to `main`, side roles (`memory`, `compaction`, `judge`, `triage`, `title`, `vision`, `decide`, `embed`, `comms`) or agents, use `/routes` or `pancode routes set` ([Routes](#routes)). Turn `context.memory.enabled` off to stop proactive memory's background model calls. Jump to an area with `pancode configure --section models|chat|workers|context|safety|workspace|advanced`; no other name opens one. Runtime IDs available in the installed build come from `pancode configure --list`.
 
 ## Setup files
 
@@ -91,7 +92,7 @@ fleet: { connection: lab, model: qwen3-coder-480b }
 - The preview lists each connection's address, model and key source, and warns `warning: <id> uses plain http to a public address; prompts and keys cross the network unencrypted` for plain `http` to a host that is not loopback or a private IP address (a cluster hostname such as `gpu-node-07` gets the warning too).
 - On a terminal it asks `Apply these changes? [y/N]`. `--yes` applies without asking, for scripts; without a terminal and without `--yes` it prints the import preview, then exits 2 without applying it.
 - A connection with the same id and different settings is refused unless `--replace` is given. Importing a file that is already saved changes nothing and exits 0.
-- Only the named connections and routes change; other settings, project settings and stored credentials stay as they are. After saving, PanCode prints one line per connection saying whether it is ready or what is missing, such as a key variable not set in this shell.
+- Only the named connections and routes (`routes.main` from `chat` and `routes.agents` from `fleet`) change; other settings, project settings and stored credentials stay as they are. After saving, PanCode prints one line per connection saying whether it is ready or what is missing, such as a key variable not set in this shell.
 - A URL must be `https` (a redirect to anything else is refused); the file may be at most 64 KiB, and the fetch uses the proxy the environment names.
 
 ## Chat route detection
@@ -119,7 +120,7 @@ A non-TTY bare start does not stop on `missing-component`: it prints the first s
 
 The curated model of a route found through steps 1 to 3 is the runtime's `defaultModel`, which is `gpt-6-luna` for `openai` and `openai-codex` and `mercury-3` for `inception`; else a recommended model PanCode names for providers whose models come from the `pi-ai` catalog (`claude-sonnet-5-5` for `anthropic` and `anthropic-max`, `deepseek-v4-pro` for `deepseek`, `gemini-3.8-flash` for `google`, `openai/gpt-oss-120b` for `groq`, `devstral-latest` for `mistral`, `anthropic/claude-sonnet-5.5` for `openrouter`) when the catalog lists it; else the first id of a model list the runtime owns. A runtime with none of these has no curated model, because catalog order is alphabetical and recommends nothing. Its route is listed in the wizard with `choose a model next` and skipped by the startup pick.
 
-[`useDetectedChatRoute`](../../src/cli/detect-chat-routes.ts) applies the pick and prints `Chat: <runtime> / <model> from <source>. Change it with /config.` It writes the connection and the chat route to the user `settings.yaml` only when no chat route exists: `chat.connection` is empty in memory and absent from the saved file. A saved `chat.connection` is the user's choice even when it cannot be used now, so a missing credential, a missing model or a runtime that cannot drive the main agent never starts detection (see the table above). The one saved value that does reach detection is a `chat.connection` naming a connection that is no longer configured, because settings normalization clears it to empty. The detected route then applies to this session alone, the saved value stays as written, and the notice adds `Session only; saved chat route unchanged.` A configured route is never overwritten. Detection skips the connection dedicated to background memory, by id or by URL, because nobody chose it as a chat route.
+[`useDetectedChatRoute`](../../src/cli/detect-chat-routes.ts) applies the pick and prints `Chat: <runtime> / <model> from <source>. Change it with /config.` It writes the connection, `routes.main` and the computed default routes from `planRoutes()` to the user `settings.yaml` only when no `routes.main` is saved. A saved `routes.main` is the user's choice even when it cannot be used now, so a missing credential, a missing model or a runtime that cannot drive the main agent never starts detection (see the table above). When `routes.main` already exists in the saved file, a detected fallback applies to this session alone, the saved value stays as written, and the notice adds `Session only; saved chat route unchanged.` A configured route is never overwritten. Detection skips the connection explicitly routed to `memory`, by id or by URL, because nobody chose it as a chat route.
 
 ## Advanced settings
 
@@ -127,68 +128,138 @@ Configure, desktop app Settings and TUI `/settings` share one set of areas; the 
 
 | Area | Owns |
 | --- | --- |
-| Models | Connections, the chat model, the active preset, reasoning and length, speed, quick switching, model tiers |
-| Chat and display | Output detail, streaming, alerts, retries, transcript, guidance, updates |
-| Workers | The default worker, automatic routing, hosts, limits and retries, run history, loops |
+| Models | Connections, routes, reasoning and length, speed, quick switching, model tiers, funding |
+| Chat and display | Output detail, streaming, alerts, retries, transcript, keyboard, guidance, updates, graphical app |
+| Workers | Automatic routing, hosts, limits and retries, run history, loops |
 | Context and memory | Compaction, working-set eviction, memory, semantic search |
-| Safety and limits | Autonomy, safety judge, approvals, sandbox, review, spending and tool limits |
-| Workspace | Files, Git, task copies, the store, the hub, external agents, plugins |
-| Advanced | Setup tools (version, directories, Run doctor), timing and size limits, experimental engines, raw collections, and the validated full-file editor |
+| Safety and limits | Autonomy, safety judge, worker approvals, sandbox, review, spending and tool limits |
+| Workspace | New windows, Git, task copies, the store, the hub, external agents, plugins |
+| Advanced | Maintenance (version, directories, Run doctor), timing and size limits, context tuning, experimental engines, telemetry, raw collections, and the validated full-file editor |
 
 Settings YAML paths shown in the inventory below are canonical. Use [Configuration reference](configuration-reference.md) for the full settings-key/default map and the owning code for exact types.
 
 ## Strict validation and lifecycle repair
 
-Settings use one strict version-2 schema. Unknown keys and invalid values stop startup with a path-specific diagnostic. Objects merge by key; arrays and scalars replace the lower layer. Project layers are read only after the workspace's project settings are trusted; until then PanCode ignores them and prints a notice, and `pancode config trust settings` shows the captured files and how to approve exactly those bytes. Workspace trust gates five more parts of a project the same way (`safety`, `hooks`, `extensions`, `plugins` and `handbook`); project extensions and hub packs load only after `pancode config trust extensions` or `plugins` approves their install state, as described in [Commands and modes](commands-and-modes.md). Credential-bearing keys (`auth`, `apiKey`, `token`, `secret`, `password`) in project layers are dropped with a diagnostic, except a connection's `auth.apiKeyEnvVar`, which names a variable rather than holding a key: the trust card says the connection sends `$NAME` to its URL, and after trust that variable is the only credential sent there. A project `safety.autonomy` is kept only when it is no looser than the user's level, so it can tighten `yolo` to `default` and never the reverse; a looser value is dropped with a diagnostic. `safety.sandbox`, each mode under `safety.egress`, `safety.snapshots`, `fleet.permissions.mode` and every limit under `safety.limits` and `fleet.limits` follow the same rule, and `integrations.providerPackages` and `integrations.hub.trustProjectImports` are read from user settings only.
+Settings use one strict version-2 schema. Unknown keys and invalid values stop startup with a path-specific diagnostic. Objects merge by key (except `routes`, which resolves narrowest scope first across separate per-scope layers); arrays and scalars replace the lower layer. Project layers are read only after the workspace's project settings are trusted; until then PanCode ignores them and prints a notice, and `pancode config trust settings` shows the captured files and how to approve exactly those bytes. Workspace trust gates five more parts of a project the same way (`safety`, `hooks`, `extensions`, `plugins` and `handbook`); project extensions and hub packs load only after `pancode config trust extensions` or `plugins` approves their install state, as described in [Commands and modes](commands-and-modes.md). Credential-bearing keys (`auth`, `apiKey`, `token`, `secret`, `password`) in project layers are dropped with a diagnostic, except a connection's `auth.apiKeyEnvVar`, which names a variable rather than holding a key: the trust card says the connection sends `$NAME` to its URL, and after trust that variable is the only credential sent there. A project `safety.autonomy` is kept only when it is no looser than the user's level, so it can tighten `yolo` to `default` and never the reverse; a looser value is dropped with a diagnostic. `safety.sandbox`, each mode under `safety.egress`, `safety.snapshots`, `fleet.permissions.mode` and every limit under `safety.limits` and `fleet.limits` follow the same rule, and `integrations.providerPackages` and `integrations.hub.trustProjectImports` are read from user settings only.
 
-A version-1 `settings.yaml` is not read or converted; move it aside and the next run writes a short version-2 file that sets no keys, so every key keeps its built-in default. `pancode doctor --fix` repairs selected installation state. It also rewrites YAML 1.1 `on`/`off` booleans, preserving comments and formatting; plain `doctor` lists that repair without writing it. A key outside the current schema is reported as unknown. `doctor --fix` shows unknown keys and, after confirmation, removes them or renames a suggested typo; it renames `fleet.nodes` and `fleet.defaultNode` to `fleet.hosts` and `fleet.defaultHost` in place, keeping values, and leaves both alone when the new key already exists. See [settings validation](../../src/core/config.ts).
+A version-1 `settings.yaml` is not read or converted; move it aside and the next run writes a short version-2 file that sets no keys, so every key keeps its built-in default. `pancode doctor --fix` repairs selected installation state. It also rewrites YAML 1.1 `on`/`off` booleans, preserving comments and formatting; plain `doctor` lists that repair without writing it. A key outside the current schema is reported as unknown. `doctor --fix` shows unknown keys and, after confirmation, removes them or renames a suggested typo; it renames `fleet.nodes` to `fleet.hosts` in place, keeping values, and leaves both alone when the new key already exists. See [settings validation](../../src/core/config.ts).
 
 ## Live routing vs saved defaults
 
-Saved `chat.connection`, `chat.model`, `chat.thinkingLevel`, `chat.modelPicker.cycleSet`, and `fleet.default.connection`, `.model` and `.thinkingLevel` seed routing at session start, overlaid by the `chat` and `workers` slots of the active [preset](#presets) (`presets.use`, or `--preset` for one launch). Memory, compaction, the safety judge and steering triage take their routes only from the active preset's slots, and otherwise run on the chat route. The active interactive session owns its current route. `/model`, `/thinking`, and `/settings` can change that route; choose apply-this-session, save for this project, or save globally where offered. Project saves write `.pancode/settings.local.yaml` and require existing project settings to be trusted; PanCode approves the exact bytes it writes. A write from another process updates saved defaults but does not redirect a running session. PanCode saves a setting by editing the YAML document in place, so a save changes only the keys that changed. Comments, blank lines, quoting (a quoted `'on'` stays quoted), flow style and list indentation elsewhere in the file are kept.
+Every model call resolves its route through one layered route table (`routes` and `routeSets`), walked narrowest scope first: `call` (`--route`, `--routes`, `--model`, `--thinking`), `session` (`/model`, `/thinking`, `/routes use <set>`), `thread`, `project.local` (`.pancode/settings.local.yaml`), `project` (`.pancode/settings.yaml`), `user` (`settings.yaml`), and `default` (computed from the configured connections).
 
-Other settings apply at the boundary shown in the inventory. The routing classifier is in [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts) and [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts).
+The active interactive session owns its current session-scope pins, and session pins end when their session closes. `/model`, `/thinking`, `/routes` and `/settings` can change a route for this session, or save to `project.local`, `project` or `user` scope where offered. Project saves to `.pancode/settings.local.yaml` require existing project settings to be trusted; PanCode approves the exact bytes it writes. A write from another process updates saved defaults but does not redirect a running session. PanCode saves a setting by editing the YAML document in place, so a save changes only the keys that changed. Comments, blank lines, quoting (a quoted `'on'` stays quoted), flow style and list indentation elsewhere in the file are kept.
 
-## Presets
+Other settings apply at the boundary shown in the inventory. The routing classifier is in [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts), [`src/core/route-layers.ts`](../../src/core/route-layers.ts) and [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts).
 
-A preset is a named template that maps role slots to routes, so one choice switches every model PanCode uses ([routes.ts](../../src/core/routes.ts)). `presets.use` names the active preset; every other key under `presets` is a preset. Each slot holds a route written `connection/model[:thinking]`, the form `/model` reads, and a preset may also carry an `agents` map that moves an agent to another slot.
+## Routes
+
+`routes` maps each role or role group to an ordered chain of targets, and `routeSets` defines named route tables you can switch between in one step ([`routes.ts`](../../src/core/routes.ts), [`route-layers.ts`](../../src/core/route-layers.ts)). The same table shape applies at every scope (`call`, `session`, `thread`, `project.local`, `project`, `user`, `default`), so one resolver (`resolveRoute`) answers every call and explains why that target was chosen.
 
 ```yaml
-presets:
+routes:
   use: copilot
+  memory: local-qwen/qwen4-35b-a3b
+  reviewer:
+    to: [anthropic/claude-sonnet-5.5, openai/gpt-6-sol]
+    order: measured
+  coder:
+    to: copilot/claude-sonnet-5.5
+    host: [gpu-01, local]
+
+routeSets:
   copilot:
-    chat: copilot/claude-opus-5.5:medium
-    workers: copilot/claude-sonnet-5.5
-    harness: copilot/claude-haiku-5.5
-    memory: local-qwen/qwen3-4b
-    agents:
-      reviewer: critical
+    main: copilot/claude-opus-5.5:medium
+    side: copilot/claude-haiku-5.5
+    agents: copilot/claude-sonnet-5.5
+    agents.deep: copilot/claude-opus-5.5
+    vision: copilot/claude-sonnet-5.5
+  local:
+    main: litellm/mini/qwen4-35b-a3b
+    side: litellm/zbook-lemonade/Gemma-4-26B-A4B-it-MTP-GGUF
+    judge: litellm/dynamo/thinkingcap-qwen3.8-27b
+    agents.fast: litellm/mini/qwen4-35b-a3b
+    agents.deep: litellm/dynamo/thinkingcap-qwen3.8-27b
 ```
 
-| Slot | Routes | When the active preset leaves it unset |
+### Roles, groups and lookup order
+
+Every role belongs to one of three groups: `main`, `side` or `agents`.
+
+| Key | Routes | Lookup keys (most specific first) |
 | --- | --- | --- |
-| `chat` | Panos, the main session | `chat.connection`, `chat.model`, `chat.thinkingLevel` |
-| `memory` | Background memory calls | the chat route |
-| `compaction` | Compaction summaries | the chat route |
-| `judge` | The safety judge | the chat route |
-| `triage` | Steering triage | the chat route |
-| `workers` | Every agent not listed below, authored recipes included | `fleet.default` |
-| `critical` | `oracle`, `debugger` | `fleet.default` |
-| `harness` | `scout`, `provenance`, `researcher`, `world-knowledge`, `context-bootstrap`, `wiki-repair` | `fleet.default` |
-| `architect` | `architect` | `fleet.default` |
-| `vision` | The vision sidecar for a text-only chat route | none: the `vision` tool reports that the active preset sets no vision slot |
+| `main` | Panos, the main session | `main` |
+| `memory` | Background proactive memory calls | `memory`, `side` |
+| `compaction` | Portable compaction summaries (waited on; implicit fallback to `main`) | `compaction`, `side` |
+| `judge` | The safety judge (waited on; implicit fallback to `main`) | `judge`, `side` |
+| `triage` | Steering triage (`decide` or `chat`) | `triage`, `side` |
+| `title` | Automatic session naming | `title`, `side` |
+| `vision` | The `vision` sidecar tool for a text-only chat route (requires image input) | `vision`, `side` |
+| `comms` | Interactive attach v2 `talk` / `steer` comms manager (tools enabled) | `comms`, `side` |
+| `decide` | System One decisions (`decide` or `chat`); never inherits `side` | `decide` |
+| `embed` | Semantic index embeddings (`embed`); never inherits `side` | `embed` |
+| `<agentId>` | Any built-in, authored or external agent recipe (for example `coder`, `reviewer`, `scout`) | `<agentId>`, `agents.<latencyClass>`, `agents` |
+| `agents.fast`, `agents.balanced`, `agents.deep` | Agents whose recipe declares that `latencyClass` | matched after `<agentId>`, before `agents` |
+| `side` | Fallback group for side roles other than `decide` and `embed` | matched after the side role's own key |
+| `agents` | Fallback group for all agent roles | matched after `<agentId>` and `agents.<latencyClass>` |
+| `task.<job>` | Names the agent id a built-in job dispatches (for example `task.<job>: <agentId>`) | narrowest scope's `task.<job>` |
 
-PanCode ships no named preset. Setting up a subscription connection in first-run setup or `pancode configure` proposes one named for that connection, with its role map in the slots, and makes it active once you accept. With `presets.use: null`, routing reads the settings in the last column. `pancode --preset <name>` and `pancode run --preset <name>` use another preset for one launch, and `/preset <name>` switches the running session; neither changes `settings.yaml`, and a name the settings do not define is refused with the defined names. Settings → Models → Presets saves `presets.use`. While a preset is active, saving a route from `/model` or `/settings` writes the preset's `chat` or `workers` slot instead of the leaf setting. The `memory`, `compaction`, `judge` and `triage` slots are the only place those four routes are set. A slot's `:thinking` suffix sets the role's thinking level, and a slot without one asks for thinking off. Setting up a dedicated memory route with no preset active is refused with the reason.
+Inside each scope, a direct key in `routes` beats the same key in that scope's active `use` route set. Across scopes, the resolver checks `call`, `session`, `thread`, `project.local`, `project`, `user` and `default` in that order, checking the role's keys from most specific to least specific within each scope. `embed` and `decide` answer only to their own keys because `side` names a chat model, which cannot embed and would turn typed decision calls into chat completions.
 
-A `memory`, `compaction`, `judge` or `triage` slot whose model the connection's last probe saw as not loaded is refused, and that call runs on the chat route instead. `/preset` with no name lists the defined presets and then one row per slot: the resolved route, where it came from (`slot`, `chat`, `fleet default` or `off`), its residency when the probe knew it, and the chat route a cold side slot runs on. `pancode doctor` prints the same table as its `preset <name>` row, a warning when a side slot falls back to chat. A preset's slots and agent pins are edited in `settings.yaml`, or one `presets.<name>.<slot>` at a time through `configure_pancode` after the operator approves the diff.
+### Route entry syntax, chains and fallbacks
 
-A slot that names a connection that is not configured, an unknown slot, or an `agents` pin to something that is not a slot is a settings error: startup stops with the file, line and key until you fix it, as for any invalid value, and `pancode agents validate` reports it too; `pancode connections remove <id>` drops every slot that names the connection. `use` and the names `__proto__`, `constructor` and `prototype` cannot name a preset, and a `presets.use` that names no preset is a settings issue. A trusted project's preset may point its `judge` slot only at a connection your user settings declare; any other project `judge` slot is ignored with a diagnostic, and the rest of `safety.judge` is read from user settings only. A dispatch that names a slot the active preset leaves unset is refused; see [Worker routing](fleet-dispatch.md#worker-routing-presets-slots-and-per-call-pins).
+Each route value is one of three forms:
+
+- A single target string: `connection[/model][:thinking]`, `main`, or `off`. Omit `/model` to use the connection's `defaultModel`. Only recognized thinking levels (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) parse as `:thinking`; other colons stay part of the model id (such as OpenRouter's `model:exacto`).
+- A list of targets: `[primary, fallback1, ...]`, tried in order.
+- A map with `to` (target string or list), `host` (fleet host id or list, preferred first), and `order` (`listed`, the default, or `measured`, valid on agent roles only). Unknown map keys are rejected.
+
+Special rules:
+
+- `off` stands alone (no other targets and no `host`) and disables calls for that role.
+- `main` follows the resolved `main` target, keeping `main`'s thinking level when written explicitly.
+- Placement (`host`) resolves independently from target selection: the first entry in scope/key order that names `host` sets placement even if a wider or narrower entry supplies `to`.
+- `order: measured` lets run history reorder an agent role's target list; `pancode routes --why <role>` prints the per-target ordering reasons.
+- Targets resolving to the same connection and model slot are deduplicated in the chain.
+- Unusable targets (missing connection, unsupported verb, unavailable connection) are skipped with a recorded reason, and resolution continues to the next entry or wider scope so a shared project file can route on different machines.
+- Only `judge` and `compaction` (the two side roles the main turn waits on) get an implicit fallback appended to `main` when `main` is usable and not already in the chain; that implicit fallback clears `main`'s thinking level so the side role keeps its own. Other side roles (`memory`, `triage`, `title`, `vision`, `comms`, `decide`, `embed`) walk their declared chain on classified route or cold-model failures and stop loudly when no target remains rather than silently taking `main`'s slot.
+- To route an agent to a configured external ACP agent, target `acp:<peerId>` (or target an Antigravity connection id directly for workspace-edit and read-only recipes; see [Antigravity as a connection](interop.md#antigravity-as-a-connection)).
+
+### Named route sets (`routeSets`)
+
+`routeSets.<name>` holds a route table with the same keys as `routes`, except `use` is forbidden inside a set (and `__proto__`, `constructor` and `prototype` cannot name a set). Activate a set at any scope:
+
+- In settings YAML: `routes: { use: <name> }`.
+- From the CLI: `pancode routes use <set> [--scope user|project|local]`.
+- For one launch or headless run: `pancode --routes <set>` or `pancode run --routes <set>`.
+- For the running interactive session: `/routes use <set>`.
+
+One-off overrides pass `--route <role=target>` (repeatable) on `pancode` or `pancode run`. Call-scope `--route` and `--routes` flags overlay saved settings without editing any file.
+
+### Managing routes from the CLI and `/routes`
+
+| Command | Effect |
+| --- | --- |
+| `pancode routes [--json]` | Print the resolved route table across roles, groups and scopes. |
+| `pancode routes --why <role> [--json]` | Explain how `<role>` resolved: winning scope and key, fallbacks, measured-order reasons, hosts and skipped steps. |
+| `pancode routes set <role> <target>... [--host <h>...] [--order listed\|measured] [--scope user\|project\|local] [--json]` | Write one role's route at the chosen scope (default `user`; `local` writes `.pancode/settings.local.yaml`, `project` writes `.pancode/settings.yaml`). Warns when a narrower scope shadows the write (`Overridden here by ...`). |
+| `pancode routes clear <role> [--scope user\|project\|local] [--json]` | Clear `<role>` at that scope so wider scopes or computed defaults apply. |
+| `pancode routes use <set> [--scope user\|project\|local] [--json]` | Set `routes.use` to a defined route set at that scope. |
+| `pancode routes plan [--apply] [--scope user\|project\|local] [--json]` | Compute the default route table from configured connections, with reasons, metered proposals and unrouted roles. `--apply` writes `main` (only when `main` is unrouted) and the planned entries to the chosen scope. |
+| `/routes` (TUI) | Open the interactive routes overlay (`Enter` edit, `c` clear at scope, `w` why, `u` switch session route set, `p` inspect and apply computed plan to user settings). On ACP, prints the route sets and resolved standard roles. |
+| `/routes use <set>` (TUI and ACP) | Switch the active session to a defined route set without editing saved files. |
+
+`pancode doctor` checks every resolved role as a `route <role>` row (with `explainRoute` details) and emits a `route swap` warning when active routes target two different models on the same single-model local server. Unrouted `decide`, `embed` and `vision` stay informational; other unrouted roles and skipped explicit targets warn.
+
+### Project trust rule for `judge` and `side`
+
+A trusted project's `routes` and expanded `routeSets` cannot turn off `judge` or route `judge` or `side` to a connection that your user settings do not declare (including routing via `main` when project `main` points at an undeclared connection). Because `side` routes `judge` when `judge` is unset, both keys obey the same rule: any disallowed project `judge` or `side` entry is ignored with a diagnostic, and `pancode routes set --scope project` or `--scope local` refuses to save one. The rest of `safety.judge` is read from user settings only.
 
 ## Settings Center
 
 Open `/settings` in the TUI, `pancode configure --settings`, or Settings in the desktop app. The TUI command `/config` opens `/settings models` (see [commands and modes](commands-and-modes.md)). The TUI starts with **Everyday settings** (common settings, your pins and recent changes), then seven areas: **Models**, **Chat and display**, **Workers**, **Context and memory**, **Safety and limits**, **Workspace**, and **Advanced**. Configure and the desktop app list the same seven areas. A connection is the provider, app or server entry stored under `connections`; the CLI's `pancode connections` commands and the YAML keys use the same name.
 
-Use **Models → Connections → Add a connection** to reopen Guided setup inside the TUI. It runs the same setup flow as configure, including model inventories, passive checks, and review before Save. **Models → Chat model** selects the connection and model that answer you. **Workers → Default worker** selects the connection, model, and thinking level for delegated work; the active preset is under **Models → Presets**. **Safety and limits** opens with **Autonomy**, then **Safety judge**, worker approvals, **Sandbox**, review and spending/tool limits.
+Use **Models → Connections → Add a connection** to reopen Guided setup inside the TUI. It runs the same setup flow as configure, including model inventories, passive checks, and review before Save. **Models → Routes** opens the route controls (or use `/routes` directly to inspect, explain, plan and edit every role). **Safety and limits** opens with **Autonomy**, then **Safety judge**, worker approvals, **Sandbox**, review and spending/tool limits.
 
 Each section keeps related controls together. Configure combines a route's connection and model into one guided action; the TUI offers separate connection and model pickers in the same group. Select **Use connection default** in a TUI or desktop app model picker to clear that route's model override. A blank override in the text fallback has the same meaning; a typed model id is unverified. Turn proactive memory off to disable it.
 
@@ -250,16 +321,11 @@ This inventory lists compiled defaults and selected optional settings in the ver
 
 ### Configure a different model for workers
 
-To configure a different model for workers, open `/settings` and choose
-**Workers**, then **Default worker**, which sets `fleet.default.connection` and
-`fleet.default.model`. To give each kind of agent its own model, set the slots of a
-[preset](#presets); a preset's `workers` slot takes the place of the default worker. These values affect dispatch as shown in the table below; they do not
-change the current chat model. The [fleet dispatch guide](fleet-dispatch.md)
-explains worker route selection.
+To configure a different model for workers, use `/routes` in the TUI or `pancode routes set agents <connection/model>` (or set `routes.agents` in `settings.yaml`). To route by agent latency class or recipe, set `routes.agents.fast`, `routes.agents.balanced`, `routes.agents.deep`, or a specific agent id such as `routes.coder` ([Routes](#routes)). These values affect dispatch without changing `routes.main`. The [fleet dispatch guide](fleet-dispatch.md) explains worker route selection.
 
 ### Fleet
 
-`fleet.rosters.<name>.members` contains two to five members. Each member has a unique `label`, a `connection`, and optional `model`, `thinkingLevel`, `color`, and `agent` (the agent recipe the member runs as in a council; a council run refuses an id no installed agent has). Agent routes live in [presets](#presets).
+`fleet.rosters.<name>.members` contains two to five members. Each member has a unique `label`, a `route` (a target string `connection[/model][:thinking]`, `acp:<peerId>`, or a list of targets), and optional `color` and `agent` (the agent recipe the member runs as in a council; a council run refuses an id no installed agent has). Agent routes live in [Routes](#routes).
 
 | Key | Default | When it applies |
 | --- | --- | --- |
@@ -302,19 +368,17 @@ explains worker route selection.
 | `context.compaction.systemPrompt` | unset | next turn |
 | `context.memory.enabled` | `true` | next turn |
 | `context.memory.sideShare` | `0.15` | next turn; applies to pay-per-token (`metered`) routes only (not subscription-funded or local/free routes): after a session's first three automatic memory calls, a further one is skipped with `side_share` while settled memory output tokens, plus the output budget of each memory call in flight or settled without usage, exceed this share of settled main output tokens, and on a route that reports premium units also while memory premium units exceed this share of main ones; a zero main denominator admits only the three free calls. An operator-requested call (the classifier after a remember, `memory consolidate`) is never skipped. `0` turns the governor off. 0.15 is a design assumption, not a measured optimum, and the governor can refuse a call that would have helped |
-| `context.memory.surfaces.correct` | `rules` | next turn; `rules` keeps the repeated-failure annotation and turn-end reminder with no model call, `model` adds the memory model step on two consecutive tool errors or a loop-guard block. |
-| `context.memory.surfaces.bank` | `rules` | next turn; `rules` writes procedural entries from failures and knowledge from operator statements with no model call, `model` adds the memory model's bank maintenance every `context.memory.cadenceToolCalls` tools. |
+| `context.memory.surfaces.correct` | `model` | next turn; `rules` keeps the repeated-failure annotation and turn-end reminder with no model call, `model` adds the memory model step on two consecutive tool errors or a loop-guard block. |
+| `context.memory.surfaces.bank` | `model` | next turn; `rules` writes procedural entries from failures and knowledge from operator statements with no model call, `model` adds the memory model's bank maintenance every `context.memory.cadenceToolCalls` tools. |
 | `context.memory.cadenceToolCalls` | `10` | next turn |
 | `context.memory.trajectorySteps` | `8` | next turn |
 | `context.memory.maxOutputTokens` | `2000` | next turn |
 | `context.memory.timeoutMs` | `60000` | next turn |
 | `context.memory.surfaces.observe` | `off` | next turn; `on` prepares observation notes for the next compaction. Preparation runs only when the next automatic fold would send history to a separate summary request, starts within 0.15 of the window below the compaction trigger, and stops for the session after two committed folds in a row decline its notes for no gain |
 | `context.memory.surfaces.delivery` | `decision` | next turn for reminders; the `# Memory` section of a running session keeps what it was compiled with. `off` delivers nothing from the store (`memory_recall` still does), `section` only the `# Memory` section, `decision` the section plus reminders at decision points (a failed command, a verification gap, a touched file, the turn's task), `broadcast` those plus the first-change broadcast of every pending lesson. Every lesson is checked when it is loaded for delivery: one whose command no longer resolves or whose quoted span left its file is withheld, and demoted unless an operator approved it |
-| `context.memory.surfaces.lessons` | `agent` | next turn; `memory_note` is attached only to sessions that start under `agent`, so turning `agent` on reaches the tool after a restart, and an attached tool refuses from the next turn once the value changes. `agent` gives the main agent `memory_note`, whose command must have succeeded in the session and whose path must have been read there; a note with neither is kept for `memory_recall` only and is never promoted without the operator. `rules` files a failed command and the next success of the same program and operands that added or removed only bare options, with no workspace change between, as an unverified fix note (a `--flag=value` word is part of what runs, reordered options are the same command, and a help, version or always-succeeding command never pairs); that capture runs under every value but `off`. `side` adds the memory model's lesson pass and completion retention, armed only by such a pair and run at most once per turn. `off` writes nothing. |
+| `context.memory.surfaces.lessons` | `side` | next turn; `memory_note` is attached only to sessions that start under `agent` or `side`, so turning it on reaches the tool after a restart, and an attached tool refuses from the next turn once the value changes. `off` writes nothing. `rules` files a failed command and the next success of the same program and operands that added or removed only bare options, with no workspace change between, as an unverified fix note (a `--flag=value` word is part of what runs, reordered options are the same command, and a help, version or always-succeeding command never pairs); that capture runs under every value but `off`. `agent` adds `memory_note`, whose command must have succeeded in the session and whose path must have been read there (a note with neither is kept for `memory_recall` only and is never promoted without the operator). `side` keeps both and adds one idle lesson step per armed completed task between turns. |
 | `context.memory.surfaces.history` | `off` | next turn; `on` lets the memory model mine this repository's earlier sessions for lessons while the session is idle, charged under `memory.history`. `pancode memory consolidate` is the separate, explicit, model-free pass. |
 | `context.semantic.enabled` | `false` | next turn |
-| `context.semantic.connection` | `null` | next turn or semantic CLI request |
-| `context.semantic.model` | `null` | next turn or semantic CLI request |
 | `context.semantic.assetIdentity` | `null` | next turn or semantic CLI request; changing it selects a new index namespace |
 | `context.semantic.projectorIdentity` | `null` | next turn or semantic CLI request; changing it selects a new index namespace |
 | `context.semantic.canaryFingerprint` | `null` | next turn or semantic CLI request; set by qualification |
@@ -326,17 +390,16 @@ explains worker route selection.
 
 Working-set eviction is the only stage before a summary, and `context.workingSet.enabled: false` turns it off. On a known window under 52,428 tokens, automatic eviction acts at the automatic compaction trigger, before any paid summary, and aims at the same share of the history above the system prompt and tool schemas as `context.workingSet.target` is of `context.compaction.threshold` (75% at the defaults). On those windows a compaction summary asks for at most 8,192 visible output tokens, or `chat.maxOutputTokens` when that is larger ([`pressure.ts`](../../src/domains/context/fold/pressure.ts)).
 
-Compaction summaries run on the active preset's `compaction` slot, or on the chat route when the slot is unset or its model is not loaded. `context.compaction.systemPrompt` is a nonempty UTF-8 prompt file, at most 65,536 bytes, read at compaction time and resolved relative to the session workspace.
+Compaction summaries run on `routes.compaction` (or `routes.side`, with an implicit fallback to `routes.main` when the route fails or its model is not loaded). `context.compaction.systemPrompt` is a nonempty UTF-8 prompt file, at most 65,536 bytes, read at compaction time and resolved relative to the session workspace.
 
-Set the active preset's `memory` slot to give memory a dedicated route. With the slot unset, the memory tier runs on the active chat route and its calls are billed to the chat model. Set `context.memory.enabled: false` to turn proactive memory off. Memory prefers its dedicated route and can use active chat when that route is unavailable and request capacity permits. Known dedicated saturation skips the step rather than initiating failover; neither routing choice edits saved settings.
+Set `routes.memory` (or `routes.side`) to give proactive memory a dedicated route, or set `routes.memory: off` or `context.memory.enabled: false` to stop background memory calls. Semantic embeddings resolve from `routes.embed` alone (never `routes.side`).
 
 ### System One
 
-System One is experimental and off by default, and its keys may change between releases. `systemOne.use` names one route or an ordered list of them: `jev`, `memory`, `main`, a declared engine or a connection. A named route answers the `consult` tool, the judge screen and steering triage, so on a hosted route web and MCP result text leaves the machine at judge time. `systemOne.engines` maps a name you choose to `{ kind, connection, model?, profile? }`, where `kind` is `systemone` or `llm`, `connection` is a `connections[].id` and `profile` (the served model's capability profile, such as `julia-1`) applies only to `systemone`. The [System One guide](system-one.md) explains each key.
+System One is experimental and off by default, and its keys may change between releases. Its route lives in `routes.decide`, which takes one target or an ordered list of targets (`connection[/model]`, `main`, or `off`); `pancode systemone use` writes `routes.decide`, and `pancode run --systemone` sets it at call scope. `routes.decide` never inherits `routes.side`. A connection whose runtime implements `decide` (`systemone`, `typesafe-jev`, or `inception` with `mercury-decide`) runs as `kind: systemone`, and any other chat connection runs as `kind: llm`. A named route answers the `consult` tool and the judge screen (so on a hosted route web and MCP result text leaves the machine at judge time); steering triage reads `routes.triage`. `systemOne.engines` maps a name you choose to `{ kind, connection, model?, profile? }`, where `kind` is `systemone` or `llm`, `connection` is a `connections[].id` and `profile` (the served model's capability profile, such as `julia-1`) applies only to `systemone`, supplying the model and capability profile when `routes.decide` targets that connection. The [System One guide](system-one.md) explains each key.
 
 | Key | Default | When it applies |
 | --- | --- | --- |
-| `systemOne.use` | `null` | restart |
 | `systemOne.engines` | `{}` | next turn |
 
 ### Safety
@@ -424,8 +487,7 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | Key | Default | When it applies |
 | --- | --- | --- |
 | `integrations.hub.trustProjectImports` | `false` | next turn; user layer only; admits explicitly imported foreign skills and prompts at either scope, while loose compatibility roots stay inactive |
-| `integrations.externalAgents.entries` | `[]` | next dispatch |
-| `integrations.externalAgents.entries[].roles` | unset | next dispatch; agent ids this ACP peer runs, each mapped to an optional `model` and `thinkingLevel` the request may still override; a dispatch of a listed role that names no connection, slot or runtime, and that the active preset does not pin to a slot, runs on this peer; a role belongs to one peer, a role named after a peer id is dropped with an issue, and a shadow or internal agent is refused at dispatch |
+| `integrations.externalAgents.entries` | `[]` | next dispatch; route agents to an entry in `routes` with `acp:<id>` (or by connection id for Antigravity) |
 | `integrations.externalAgents.defaults.connectTimeoutMs` | `30000` | next dispatch |
 | `integrations.externalAgents.defaults.turnTimeoutMs` | `0` | next dispatch |
 | `integrations.externalAgents.defaults.permissionTimeoutMs` | `120000` | next dispatch |
@@ -524,8 +586,8 @@ A connection binds an id to a registered runtime, endpoint/auth, model defaults,
         defaultModel: model-id
         auth:
           apiKeyEnvVar: OPENAI_API_KEY
-    chat:
-      connection: lab
+    routes:
+      main: lab
 
 Keep credentials in user settings or the credential store. Project settings deliberately discard credential-bearing keys. A connection that a project layer points at a URL is never sent your stored or environment keys, on turns, side calls, connection probes or System One engines; the run fails naming why, and only a `--api-key` override still applies to it. A connection naming `auth.apiKeyRef` reads from the environment only `auth.apiKeyEnvVar` or its runtime's own variable. A loopback URL is no exception when the connection's runtime needs a credential; only runtimes that need none, such as Ollama, may point at loopback from a project.
 
@@ -544,7 +606,7 @@ for the Sophia and Metis URLs and model IDs.
 | --- | --- |
 | `pancode connections [--json] [--connection <id>]` | List configured connections and status, or only one connection. |
 | `pancode connections --probe` | Probe configured endpoints and refresh discovery. With `--connection <id>` it probes only that connection. |
-| `pancode connections use <id>` | Without role flags, set chat and fleet to the connection default or shared `--model`; preserve memory. With `--orchestrator-model`, `--background-model`, `--fleet-connection` or `--fleet-model`, change only the named roles. `--model` supplies a fallback only for a selected role that needs one. See [command contracts](commands-and-modes.md#cli-commands). |
+| `pancode connections use <id> [--model <id>]` | With `--model`, set the connection's `defaultModel` (verified against its inventory); prints the `pancode routes set` and `pancode routes plan --apply` commands to assign roles. See [command contracts](commands-and-modes.md#cli-commands). |
 | `pancode connections remove <id>`, `rename <old> <new>`, `convert <id> --runtime <runtimeId>` | Maintain connection entries. `remove` also drops the key stored under the connection's own key reference (`connection:<id>`), because nothing can name that key once the connection is gone, and the desktop app's stored copy of the key variable it names (`env:<VAR>`) once no remaining connection names that variable. It keeps a runtime's own key and a key another connection still reads, and its output line says which key it removed or kept. The desktop app's Connections remove runs this command. Settings → Connections → Remove connection in the terminal app does the same when the removal is saved globally; a removal for this session or this project leaves the key. |
 
 `connections --probe --reasoning` and `connections --probe --tools` (with optional `--tools-timeout <duration>`) opt into generating qualification probes; they may load a local model. Use them only when that qualification is intended. Exact accepted flags and restrictions are printed by `pancode connections --help`.
@@ -791,18 +853,18 @@ for it (`src/engine/apis/openai-completions.ts`).
 
 ## Thinking levels for out-of-turn model calls
 
-PanCode supplies a thinking choice for model calls outside the main conversation instead of inferring one from whether the model supports reasoning. Memory retention, compaction, steering triage and the safety judge request the `:thinking` suffix of their preset slot. Memory, compaction and triage request thinking off when the slot has no suffix or is unset, independent of `chat.thinkingLevel` (whose default is `low`). These choices bound auxiliary work without changing the session's saved thinking level. A model may still produce reasoning despite an off request; memory keeps text blocks from the response and accounts for reported usage. See [ai.ts](../../src/engine/ai.ts), the [memory caller](../../src/entry/orchestrator.ts) and [compaction](../../src/domains/memory/compaction/compact.ts).
+PanCode supplies a thinking choice for model calls outside the main conversation instead of inferring one from whether the model supports reasoning. Memory retention, compaction, steering triage, session naming, comms and the safety judge request the `:thinking` suffix of their resolved route target (`routes.memory`, `routes.compaction`, `routes.triage`, `routes.title`, `routes.comms`, `routes.judge`, or `routes.side`). When a route target carries no `:thinking` suffix (including an implicit fallback to `main` for `compaction` or `judge`, which drops `main`'s thinking level), auxiliary roles request thinking off so they do not inherit `main`'s thinking budget. A model may still produce reasoning despite an off request; memory keeps text blocks from the response and accounts for reported usage. See [ai.ts](../../src/engine/ai.ts), the [memory caller](../../src/entry/orchestrator.ts) and [compaction](../../src/domains/memory/compaction/compact.ts).
 
 ## Built-in runtimes
 
-`pancode configure --list` prints the user-facing runtime ids and `pancode configure --list --all` adds the hidden registrations. A runtime descriptor fixes its kind (`http`, `sdk` or `subprocess`), tier, API family and auth method; the registry is [`builtins.ts`](../../src/domains/providers/runtimes/builtins.ts). Only `http` runtimes can drive the main agent, so a chat connection must resolve to one. The `sdk` and `subprocess` runtimes are worker-only and are selected through fleet routes or `/run`. The tier also decides pricing, as [pricing and cost provenance](#pricing-and-cost-provenance) describes.
+`pancode configure --list` prints the user-facing runtime ids and `pancode configure --list --all` adds the hidden registrations. A runtime descriptor fixes its kind (`http`, `sdk`, `subprocess` or `acp`), tier, API family and auth method; the registry is [`builtins.ts`](../../src/domains/providers/runtimes/builtins.ts). Only `http` runtimes can drive the main agent, so `routes.main` must resolve to one. The `sdk`, `subprocess` and `acp` runtimes are worker-only and are selected through agent routes or `/run`. The tier also decides pricing, as [pricing and cost provenance](#pricing-and-cost-provenance) describes.
 
 | Tier | Runtime ids | API family and auth |
 | --- | --- | --- |
 | `cloud` | `openai`, `openai-codex`, `anthropic`, `anthropic-max`, `google`, `mistral`, `groq`, `deepseek`, `openrouter`, `inception`, `alcf` | `openai` uses `openai-responses`, `openai-codex` uses `openai-codex-responses`, `anthropic` and `anthropic-max` use `anthropic-messages`, `google` uses `google-generative-ai`, `mistral` uses `mistral-conversations`, and `groq`, `deepseek`, `openrouter`, `inception` and `alcf` use `openai-completions`. Auth is an API key from the runtime's variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `INCEPTION_API_KEY`), or OAuth for `openai-codex`, `anthropic-max` and `alcf`. |
 | `local-native` | `lmstudio`, `ollama`, `llamacpp`, `vllm`, `sglang`, `lemonade` | `ollama` speaks its native API and needs no key. The others use `openai-completions` with an optional key. They probe the server, report loaded models and serving windows, and price as free. |
 | `protocol` | `openai-compat`, `anthropic-compat`, `litellm` | Generic endpoints that carry no local-server assumptions, over `openai-completions` or `anthropic-messages`. `litellm` is a gateway runtime with per-route capability discovery. They never price as free. |
-| `subscription` | `claude-code`, `claude-sdk`, `codex-cli`, `opencode-cli`, `pi-cli` | Worker-only. `claude-code` runs the installed `claude` CLI and `claude-sdk` the Claude Agent SDK, both on the CLI's own login. For this release the `claude-sdk` paths have been exercised only against a stand-in for the Claude Agent SDK, not against the real package and a live account. `codex-cli`, `opencode-cli` and `pi-cli` run the installed command headlessly under its own login. `claude-code`, `codex-cli`, `opencode-cli` and `pi-cli` run their own tool loop: user-declared `claude-code` and `codex-cli` connections trust write-capable workers by default (set `trustedUnmediated: false` to opt out), while `opencode-cli` and `pi-cli` require `trustedUnmediated: true`. Project-declared connections never inherit unmediated write trust. |
+| `subscription` | `claude-code`, `claude-sdk`, `codex-cli`, `opencode-cli`, `pi-cli`, `antigravity` | Worker-only. `claude-code` runs the installed `claude` CLI and `claude-sdk` the Claude Agent SDK, both on the CLI's own login. For this release the `claude-sdk` paths have been exercised only against a stand-in for the Claude Agent SDK, not against the real package and a live account. `codex-cli`, `opencode-cli` and `pi-cli` run the installed command headlessly under its own login. `claude-code`, `codex-cli`, `opencode-cli` and `pi-cli` run their own tool loop: user-declared `claude-code` and `codex-cli` connections trust write-capable workers by default (set `trustedUnmediated: false` to opt out), while `opencode-cli` and `pi-cli` require `trustedUnmediated: true`. Project-declared connections never inherit unmediated write trust. `antigravity` (`kind: acp`) runs `agy acp` under the user's own `agy` login for workspace-edit and PanCode-enforced read-only workers, including read-only shadow recipes ([Antigravity as a connection](interop.md#antigravity-as-a-connection)). |
 
 `copilot-sdk` is the one `subscription` runtime that is not worker-only. It is an `http`-kind runtime with the `copilot-sdk` API family, so it serves chat, main and worker routes like any connection; [GitHub Copilot](#github-copilot) describes it.
 
@@ -837,29 +899,18 @@ PanCode [adapts the `pi-ai` login flows](../../src/engine/oauth.ts) for `anthrop
 
 OAuth providers, supported worker runtimes, and external-agent delegation have different runtime roles. `openai-codex` and `anthropic-max` are HTTP chat runtimes behind a subscription login. `claude-code`, `claude-sdk` and the `*-cli` runtimes are worker-only and use the installed tool's own login. `auth status` shows which credential source answers for each. Use [Interop](interop.md) for detected coding-agent peers. Runtime descriptors in [`src/domains/providers/runtimes/`](../../src/domains/providers/runtimes/builtins.ts) define their auth method and whether they serve chat or dispatch.
 
-### Subscription model role map
+### Default route plan
 
-When onboarding or adding a subscription connection (`anthropic-max`, `claude-sdk`, `claude-code`, `openai-codex`, `codex-cli`, `copilot-sdk`), PanCode resolves models across seven roles, one per preset slot ([`model-role-map.ts`](../../src/domains/providers/model-role-map.ts), [`configure-onboarding-roles.ts`](../../src/cli/configure-onboarding-roles.ts)):
+Whenever you add a connection (local AI, API key or subscription), PanCode computes a default route table with [`planRoutes`](../../src/domains/providers/route-defaults.ts) ([`configure-onboarding-roles.ts`](../../src/cli/configure-onboarding-roles.ts)) using live model discovery first and the shipped vendor subscription tables ([`model-role-map.ts`](../../src/domains/providers/model-role-map.ts)) when no live list is cached yet.
 
-| Role | Desired class | Preset slot |
-| --- | --- | --- |
-| Panos main chat (`panos-chat`) | `opus-class` | `chat` (chat-eligible HTTP runtimes only) |
-| Critical verdicts (`critical-verdicts`) | `opus-class` | `critical` (`oracle`, `debugger`) |
-| Shadow, bootstrap and harness (`harness-mechanics`) | `haiku-class` | `harness` (`scout`, `provenance`, `researcher`, `world-knowledge`, `context-bootstrap`, `wiki-repair`) |
-| Proactive memory (`memory`) | `haiku-class` | `memory` (chat-eligible HTTP runtimes only) |
-| Portable compaction (`portable-compaction`) | `haiku-class` | `compaction` (chat-eligible HTTP runtimes only) |
-| Verifiers, testers and workers (`workers`) | `sonnet-class` | `workers` (`verifier`, `tester`, `reviewer`, `coder`, `documenter`, `wiki-writer`, `git-master`, and every other agent) |
-| Architect (`architect`) | `fable-class` | `architect` (`architect`) |
-
-The routes go into one [preset](#presets) named for the primary connection, which becomes `presets.use`; slots the role map leaves unassigned, and any `agents` pins, of an existing preset with that name are kept.
-
-Models reported live by the vendor CLI or SDK take precedence over the shipped per-tier subscription table. Within the primary seat's preferred family, missing classes fall back inside the same family first (`fable-class` steps down through `opus-class`, `sonnet-class`, `haiku-class`; `opus-class` tries `sonnet-class`, `fable-class`, `haiku-class`; `sonnet-class` tries `opus-class`, `haiku-class`, `fable-class`; `haiku-class` tries `sonnet-class`, `opus-class`, `fable-class`). If another connected subscription can fill an unassigned role, PanCode surfaces it as an optional proposal and never routes across accounts silently. An Antigravity connection runs `agy`'s own loop over ACP, so the role map leaves its role unassigned and says so: set a slot to it by hand and pin the workspace-edit agents (`tester`, `coder`, `documenter`, `wiki-writer`, `git-master`) to that slot with the preset's `agents` map; every other role is proposed from another subscription or left unassigned ([Antigravity as a connection](interop.md#antigravity-as-a-connection)).
-
-The wizard previews the resulting settings diff through `configure_pancode` (in both the terminal and desktop app) and offers **Apply role assignments**, **Apply with cross-subscription suggestions** (when proposals exist), or **Skip for now**. Accepting applies all changes in one atomic batch with rollback logging in `<state>/settings-changes.jsonl`.
+- Each role's desired size (`fast` -> `small`, `balanced` -> `standard`, `deep` -> `frontier`) picks the best matching model from your flat-rate and local connections without swapping two models on a single-model local server.
+- Onboarding writes only `routes.main`. Computed defaults remain computed at the `default` scope unless you pin them explicitly with `/routes`, `pancode routes set`, or `pancode routes plan --apply`.
+- Metered cross-provider suggestions are never enabled automatically: PanCode asks once per `(role, target)` pair and records a `no` in the state directory so it does not ask again.
+- An Antigravity (`antigravity`) connection runs `agy`'s own loop over ACP, so the default plan never assigns `main`, `side` or `agents` to it. Route eligible workspace-edit and read-only recipes to it explicitly in `routes` ([Antigravity as a connection](interop.md#antigravity-as-a-connection)).
 
 ## GitHub Copilot
 
-A `copilot-sdk` connection sends model calls through the official GitHub Copilot SDK (`@microsoft/copilot-sdk`), as the GitHub account signed in with the official `copilot login`. It is an ordinary connection: `pancode configure` offers it, screen-one onboarding offers it whenever an installed `copilot` CLI has an existing login (installing the SDK component on one confirmation if needed) or the SDK component is already installed with a login, and it can be the chat, main or worker route, chosen with `/model`, `/config`, dispatch `connection`/`model` pins or `run --connection`/`--model`. Its models are the ones the account's Copilot policy has enabled, listed by the SDK at runtime; a model the organization has not enabled is not listed, and PanCode never enables one. A probe that finds an empty list fails with `GitHub Copilot lists no enabled models for this account`. The runtime also serves some models its listing leaves out (Gemini 3.8 Flash on the 1.0.34 runtime). Name such a model on its connection, `run --connection copilot --model gemini-3.8-flash` or `--model copilot/gemini-3.8-flash`, and PanCode sends the id as typed with a note that the connection does not list it; a bare unlisted id with other connections configured fails with a message showing that qualified form. The ACP model picker, and so the desktop app, offers only declared models; add the id to the connection's `wireModels` to offer it there too. Setup and onboarding pick `gpt-6-luna` when the account lists it, as `openai-codex` does, and otherwise the listing's first model; the listing usually starts with `auto`, which lets Copilot choose the model per request. A model the runtime does not serve fails with `Model "<id>" is not available.` followed by the models the account lists.
+A `copilot-sdk` connection sends model calls through the official GitHub Copilot SDK (`@microsoft/copilot-sdk`), as the GitHub account signed in with the official `copilot login`. It is an ordinary connection: `pancode configure` offers it, screen-one onboarding offers it whenever an installed `copilot` CLI has an existing login (installing the SDK component on one confirmation if needed) or the SDK component is already installed with a login, and it can be `routes.main` or any agent or side route, chosen with `/model`, `/routes`, dispatch `route` pins, `pancode --route`, or `pancode run --route` / `--model`. Its models are the ones the account's Copilot policy has enabled, listed by the SDK at runtime; a model the organization has not enabled is not listed, and PanCode never enables one. A probe that finds an empty list fails with `GitHub Copilot lists no enabled models for this account`. The runtime also serves some models its listing leaves out (Gemini 3.8 Flash on the 1.0.34 runtime). Name such a model on its connection, `pancode run --route main=copilot/gemini-3.8-flash` or `pancode run --model copilot/gemini-3.8-flash`, and PanCode sends the id as typed with a note that the connection does not list it; a bare unlisted id with other connections configured fails with a message showing that qualified form. The ACP model picker, and so the desktop app, offers only declared models; add the id to the connection's `wireModels` to offer it there too. Setup and onboarding pick `gpt-6-luna` when the account lists it, as `openai-codex` does, and otherwise the listing's first model; the listing usually starts with `auto`, which lets Copilot choose the model per request. A model the runtime does not serve fails with `Model "<id>" is not available.` followed by the models the account lists.
 
 ```yaml
 connections:
@@ -872,7 +923,7 @@ connections:
 - **Component.** The SDK (`@microsoft/copilot-sdk`, pinned at 2.0.8) and its platform runtime install once as a separate component, about 250 MB on Linux x64, under `<dataDir>/components/copilot-sdk/2.0.8`. Interactive `pancode configure`, screen-one onboarding and `pancode auth login copilot-sdk` offer a one-confirm install (**Install and connect** or **Not now**), and `pancode programs install copilot-sdk` runs it directly. Screen-one detection itself never downloads the SDK: it checks for the `copilot` CLI binary and non-secret login markers passively, and auto-adoption without onboarding skips Copilot until the component is installed. Once a `copilot-sdk` connection is configured, an install, `pancode upgrade` and `pancode upgrade --post-install` restore a missing or broken component, or warn with the command when the download fails ([Installation and lifecycle](installation-and-lifecycle.md#sdk-components-configured-connections-need)). A bare `pancode` whose chat route is a Copilot connection without the component exits 2 with that command ([Chat route detection](#chat-route-detection)), and `pancode doctor` and `pancode auth status` report a broken component with the reinstall command.
 - **Authorization.** Signing in is the authorization, as with the ChatGPT (`openai-codex`) and Claude (`anthropic-max`) subscriptions: PanCode asks no separate question and keeps no consent record. Setup names the account it found, for example `Uses your GitHub Copilot subscription as octocat on github.com; your organization's Copilot policies apply.` Any Copilot plan works (Individual, Pro, Pro+, Business, Enterprise, or a GitHub Enterprise Server host); the plan and the organization's policy decide which models are listed and how requests are counted. Non-interactive `pancode configure` saves the connection and warns when the SDK component or the login is missing.
 - **Tools and prompt.** PanCode's own agent loop runs every tool under its usual permission policy; Copilot's built-in tools are all disabled, and PanCode's compiled prompt replaces Copilot's default system prompt.
-- **Session state and files.** The Copilot runtime keeps its session records under `<cacheDir>/copilot-sdk/sessions/<session id>/`, per OS user. A conversation left idle stays resumable: a later process that continues the same PanCode session (`run --session`, `run --continue`, ACP session load, `/resume`) resumes that Copilot session and sends only the new turn, as long as the transcript still extends what it holds under the same system prompt and the same SDK component version; otherwise it starts a fresh one from the transcript. A conversation left by another SDK component version, including one from before an upgrade, always starts fresh. Moving between branches of the same session (`/tree`, or an ACP client switching branches) keeps an idle conversation open, so returning to a branch resumes it. A fork from the last turn of a parent whose Copilot conversation has settled starts the child from a copy of that conversation when PanCode can prove the child's transcript extends it exactly; any other fork starts a fresh Copilot session from the transcript. PanCode removes the directory when it closes a conversation that is not resumable, when its session is deleted, and in a sweep that keeps the newest 32 resumable conversations and none idle for over 7 days. Every other path reaches the runtime through the SDK's `sessionFs` at its real location and read-only: a write, mkdir, rename or rm outside the session directory is refused, because workspace changes go through PanCode's own tools ([session-fs.ts](../../src/engine/copilot/session-fs.ts)). The cache root and session directory are re-verified before every write and delete, but a window remains between that check and the call that follows, because Node has no descriptor-relative directory calls. Using it needs write access to your own cache directory and a race on each operation.
+- **Session state and files.** The Copilot runtime keeps its session records under `<cacheDir>/copilot-sdk/sessions/<session id>/`, per OS user. A conversation left idle stays resumable: a later process that continues the same PanCode session (`run --resume`, `run --continue`, ACP session load, `/resume`) resumes that Copilot session and sends only the new turn, as long as the transcript still extends what it holds under the same system prompt and the same SDK component version; otherwise it starts a fresh one from the transcript. A conversation left by another SDK component version, including one from before an upgrade, always starts fresh. Moving between branches of the same session (`/tree`, or an ACP client switching branches) keeps an idle conversation open, so returning to a branch resumes it. A fork from the last turn of a parent whose Copilot conversation has settled starts the child from a copy of that conversation when PanCode can prove the child's transcript extends it exactly; any other fork starts a fresh Copilot session from the transcript. PanCode removes the directory when it closes a conversation that is not resumable, when its session is deleted, and in a sweep that keeps the newest 32 resumable conversations and none idle for over 7 days. Every other path reaches the runtime through the SDK's `sessionFs` at its real location and read-only: a write, mkdir, rename or rm outside the session directory is refused, because workspace changes go through PanCode's own tools ([session-fs.ts](../../src/engine/copilot/session-fs.ts)). The cache root and session directory are re-verified before every write and delete, but a window remains between that check and the call that follows, because Node has no descriptor-relative directory calls. Using it needs write access to your own cache directory and a race on each operation.
 - **Context size.** A Copilot route sizes the context from the prompt budget Copilot enforces for its active tier (the long-context tier's budget when the listing publishes one unless `contextTier: default` opts out, otherwise the default tier's budget such as 200K tokens for Claude models), so compaction (including `/compact`) works against that budget. A Copilot prompt-budget or context-limit refusal counts as a context overflow, so the session compacts and retries instead of stopping.
 - **Long-context tier.** A `copilot-sdk` connection defaults to `long_context` when `contextTier` is absent: for any model whose listing publishes a `long_context` tier, PanCode passes `long_context` when it creates the Copilot session and when it switches model, sizes the context from the listing's `billing.tokenPrices.longContext.maxPromptTokens`, and reads the long-context token prices (`longContext.inputPrice`, `outputPrice`, `cacheReadPrice`, `cacheWritePrice`) instead of the default ones. A model whose listing has no long-context tier keeps its default budget, default wire tier, and default prices, and shows no `long context` label. Set `contextTier: default` to opt out to the standard tier. The footer route, the `/model` confirmation and a `pancode doctor` info row show `long context` when the tier is on and the active model lists a `long_context` tier. The key is rejected on any other runtime. It applies from the next turn.
 

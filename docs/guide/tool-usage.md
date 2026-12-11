@@ -8,11 +8,13 @@ You never call these tools yourself. Ask in plain words, and the agent picks
 the tool:
 
 - A main session starts with `read`, `bash`, `edit`, `write`, `grep`,
-  `code_nav`, `verify`, `ask_user`, `finish` and `gateway` attached, plus
-  `dispatch` when workers are available, `consult` when a decision route is
-  bound and `memory_note` when the session starts with
-  `context.memory.surfaces.lessons: agent` (the default). Everything else is one
-  `gateway` call away.
+  `code_nav`, `context`, `gateway`, `verify`, `ask_user`, `finish`, `tasks`,
+  `dispatch`, `monitor` and `steer` attached (when dispatch is wired), plus
+  `terminal` and `decide` in an interactive terminal session, `page_operator`
+  while `/attach` admits `approver` or `pair`, `consult` when `routes.decide`
+  is bound at startup, and `memory_note` when the session starts with
+  `context.memory.surfaces.lessons` set to `agent` or `side` (the default).
+  Everything else is one `gateway` call away.
 - To limit what the agent may use, start it with
   `pancode --allow-tools read,grep,find,ls`; `--delegate-tools` limits its
   workers. See
@@ -31,11 +33,11 @@ the tool:
 | Read and search the workspace | [`read`](#read-page-through-a-file-with-offset-limit-and-tail), [`grep`](#grep-search-file-contents-with-ripgrep), [`find`](#find-locate-files-and-directories-by-glob-pattern), [`ls`](#ls-list-one-directory), [`count`](#count-words-lines-and-bytes-of-one-file), [`code_nav`](#codenav-navigate-the-codemap) |
 | Change the workspace | [`edit`](#edit-exact-text-replacements-in-one-file), [`write`](#write-create-or-overwrite-a-whole-file), [`bash`](#bash-run-a-shell-command), [`run_script`](#runscript-stream-a-scientific-processing-step-to-disk), [`store`](#store-keep-results-and-datasets-outside-the-working-tree) |
 | Prove something works | [`verify`](#verify-run-declared-verification-checks), [`evidence`](#evidence-inspect-canonical-evidence-and-trust-status), [`limitation`](#limitation-record-what-a-turn-could-not-verify), [`finish`](#finish-declare-how-the-turn-ended) |
-| Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-inspect-dispatched-runs), [`steer`](#steer-guide-cancel-or-approve-a-running-worker), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries) |
+| Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-inspect-dispatched-runs), [`steer`](#steer-guide-cancel-or-approve-a-running-worker), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries), [`agents`](#agents-one-hop-cross-session-agent-mail), [`terminal`](#terminal-manage-panterm-tabs-and-panes-by-name) |
 | Track and record decisions | [`tasks`](#tasks-the-session-task-board), [`decide`](#decide-record-a-design-decision), [`artifact`](#artifact-plans-reviews-and-reports), [`memory_note`](#memorynote-keep-a-note-for-later-sessions) |
 | Look things up | [`gateway`](#gateway-discover-and-call-secondary-capabilities), [`pancode_docs`](#pancodedocs-retrieve-bundled-documentation-through-the-gateway), [`pancode_hub`](#pancodehub-inspect-the-component-catalog-through-the-gateway), [`context`](#context-workspace-skill-activation-and-recall), [`git`](#git-typed-inspection-staging-and-commits), [`data`](#data-inspect-structured-files-through-the-gateway) |
 | Reach outside the machine | [`web_read` and `web_fetch`](#webread-and-webfetch-read-web-pages-or-make-full-http-requests), [`credential_present`](#credentialpresent-check-environment-or-file-for-a-credential-key), [`fleet_transfer`](#fleettransfer-copy-files-between-fleet-hosts) |
-| Talk to the operator | [`ask_user`](#askuser-host-owned-operator-interviews), [`report`](#report-draft-a-pancode-report-for-the-operator) |
+| Talk to the operator | [`ask_user`](#askuser-host-owned-operator-interviews), [`page_operator`](#pageoperator-push-a-short-alert-to-attached-operators), [`report`](#report-draft-a-pancode-report-for-the-operator) |
 | Configure and manage the session | [`configure_pancode`](#configurepancode-propose-pancode-settings-and-connections-with-an-approved-diff), [`restart_session`](#restartsession-restart-onto-a-rebuilt-pancode-checkout), [`self_compact`](#selfcompact-save-a-handoff-note-and-compact-context), [`vision`](#vision-ask-the-configured-vision-model-about-an-image), [`consult`](#consult-ask-a-fast-decision-model) |
 
 Cross-cutting behavior that applies to every tool is in
@@ -47,9 +49,13 @@ Tool registration and argument normalization are owned by [agent-tools.ts](../..
 
 ## gateway: discover and call secondary capabilities
 
-Main PanCode sessions attach a small basic surface: `read`, `bash`, `edit`,
-`write`, `grep`, `code_nav`, `verify`, `ask_user`, `finish` and `gateway`, plus
-`dispatch` when delegation is wired, `consult` when a decision route is bound and `memory_note` when the session starts with `context.memory.surfaces.lessons: agent`. The gateway supplies every other capability on demand. Workers keep their admitted recipe surfaces, including direct
+Main PanCode sessions attach a compact coordinator surface: `read`, `bash`, `edit`,
+`write`, `grep`, `code_nav`, `context`, `gateway`, `verify`, `ask_user`, `finish`
+and `tasks`, plus `dispatch`, `monitor` and `steer` when delegation is wired,
+`terminal` and `decide` in an interactive terminal session, `page_operator`
+while an attach host admits `approver` or `pair`, `consult` when `routes.decide`
+is bound at startup, and `memory_note` when the session starts with
+`context.memory.surfaces.lessons` set to `agent` or `side`. The gateway supplies every other capability on demand. Workers keep their admitted recipe surfaces, including direct
 execution and observation tools. Ordinary dispatch has a compact attached
 schema; `gateway(op="describe", capability="dispatch")` returns the full
 canonical schema in `parameters`, including the top-level fields the compact
@@ -85,8 +91,8 @@ steps in a chain. Describing `gateway` returns composition syntax; describing
 
 | Placement | Tools |
 | --- | --- |
-| Direct in main sessions | read, bash, edit, write, grep, code_nav, verify, ask_user, finish, gateway; dispatch and consult when wired; memory_note when the session starts with `context.memory.surfaces.lessons: agent` |
-| Gateway in main sessions | Every other wired builtin, including find, ls, count, context, run_script, tasks, monitor, steer, ledger, limitation, decide and self_compact |
+| Direct in main sessions | read, bash, edit, write, grep, code_nav, context, gateway, verify, ask_user, finish, tasks; dispatch, monitor and steer when wired; terminal and decide in an interactive terminal session; page_operator while `/attach` admits `approver` or `pair`; consult when `routes.decide` is bound; memory_note when the session starts with `context.memory.surfaces.lessons` set to `agent` or `side` |
+| Gateway in main sessions | Every other wired builtin, including find, ls, count, run_script, ledger, agents, limitation, self_compact, and (in headless/ACP) terminal and decide |
 | Direct in workers | The builtins that `TOOL_PLACEMENT` marks direct and the recipe admits. `find`, `ls` and `count` move behind the gateway when the worker's surface admits `bash`. See its discovered tools rather than assuming the main surface |
 | Gateway when trusted/installed | `extension_<id>__<name>`, `mcp_<id>__<tool>`, and `mcp_<id>__:list_resources` and `mcp_<id>__:read_resource` for a server that declares resources. An extension tool its manifest lists in `runtime.promote` is attached directly instead, and the gateway refuses that name |
 
@@ -102,7 +108,7 @@ Capabilities that the gateway directory implements itself, and the other gateway
 | `store` | `op` is `tags`, `create`, `list`, `stat`, `get`, `put`, `note` or `remove`, with `tag`, `blob` (or `ref: "<tag>:<blob>"`), `path`, `pattern`, `offset`, `limit`, `description`, `class`, `note` and `derived_from` | [store](#store-keep-results-and-datasets-outside-the-working-tree) |
 | `browser` | `op` is `open`, `attach`, `run`, `look`, `serve` or `close`, with `url`, `endpoint`, `page`, `viewport`, `allow_hosts`, `script`, `file`, `timeout_ms`, `target`, `snapshot`, `screenshot`, `full_page`, `command`, `ready`, `cwd`, `stop` and `hermetic` | [browser](#browser-drive-a-headless-browser-session) |
 | `fleet_transfer` | `from` and `to`, each `<host>:<path>` | [fleet_transfer](#fleettransfer-copy-files-between-fleet-hosts) |
-| `artifact`, `web_read`, `web_fetch`, `git`, `evidence`, `credential_present`, `vision`, `configure_pancode`, `report`, `job`, `memory_recall` | Each tool's own schema | The tool's own section |
+| `artifact`, `web_read`, `web_fetch`, `git`, `evidence`, `credential_present`, `vision`, `configure_pancode`, `report`, `job`, `memory_recall`, `agents` | Each tool's own schema | The tool's own section |
 | `detail` | `ref`, optional `offset` | [Reading a stored detail](#reading-a-stored-detail) |
 | `extension_<id>__<name>` | The tool's schema, from an extension command tool or an api 2 runtime tool | [Extensions](harness-extensions.md) |
 | `mcp_<id>__<tool>` | The MCP server tool's schema | The MCP paragraphs below |
@@ -229,19 +235,22 @@ Every name in `ToolNames` ([tool-names.ts](../../src/core/tool-names.ts)) has on
 | `fleet_transfer` | gateway (main session only) | not registered | execute | execute; judged as the `rsync` or `ssh` command it amounts to | sequential |
 | `dispatch` | direct | direct | orchestrate | dispatch | sequential |
 | `job` | gateway | gateway | orchestrate | dispatch | sequential |
-| `monitor` | direct | gateway | orchestrate | read | parallel |
-| `steer` | direct | gateway | orchestrate | dispatch | sequential |
-| `tasks` | direct | gateway | orchestrate | read | sequential |
+| `monitor` | direct | direct | orchestrate | read | parallel |
+| `steer` | direct | direct | orchestrate | dispatch | sequential |
+| `tasks` | direct | direct | orchestrate | read | sequential |
 | `ledger` | direct | gateway | orchestrate | read | sequential |
+| `terminal` | direct | direct in TUI; gateway in headless/ACP (available only in PanTerm TUI) | orchestrate | read; `command` and `send` project to unsandboxed bash | sequential |
+| `agents` | gateway | gateway | orchestrate | dispatch | sequential |
 | `limitation` | direct | gateway | orchestrate | read | parallel |
 | `finish` | direct | direct | orchestrate | read | sequential |
-| `memory_note` | direct (never offered to workers) | direct when the session starts with `context.memory.surfaces.lessons: agent` | orchestrate | read | sequential |
-| `decide` | direct | gateway | orchestrate | read | sequential |
+| `memory_note` | direct (never offered to workers) | direct when the session starts with `context.memory.surfaces.lessons` set to `agent` or `side` | orchestrate | read | sequential |
+| `decide` | direct | direct in TUI; gateway in headless/ACP | orchestrate | read | sequential |
 | `consult` | direct | direct | orchestrate | read | parallel |
 | `vision` | gateway | gateway | observe | read | parallel |
 | `web_read` | gateway | gateway | retrieve | read | parallel |
 | `web_fetch` | gateway | gateway | retrieve | read; outward for a non-GET method or a body | parallel |
 | `ask_user` | direct | direct | interact | read | sequential |
+| `page_operator` | direct (never offered to workers) | direct while TUI attach host admits `approver` or `pair` | interact | read | sequential |
 | `configure_pancode` | gateway | gateway | interact | write (`preview` is read) | sequential |
 | `restart_session` | gateway | gateway | interact | write | sequential |
 | `report` | gateway | gateway | interact | read | sequential |
@@ -666,18 +675,18 @@ Runs one task or a batch on configured fleet agents. Source: [`src/tools/dispatc
 | --- | --- |
 | `list` | Return the agent catalog instead of dispatching. Its text, like the tool's description, opens with the job table. |
 | `from_scout` | `{run_id, run_digest}` only; compiles a terminal Scout run's split result into an approval-gated dependency plan. `run_digest` is the sha256 run digest the Scout result names. |
-| `task` / `tasks` | Supply exactly one. `task` is one assignment; `tasks` is an array of strings or task objects. A task object may set `context`, `briefing`, `agent`, `connection`, `model`, `host`, `intent`, `gate`, `budget`, `worktree`, or `result_summary_max_bytes`; each overrides the batch default. |
+| `task` / `tasks` | Supply exactly one. `task` is one assignment; `tasks` is an array of strings or task objects. A task object may set `context`, `briefing`, `agent`, `route`, `host`, `intent`, `gate`, `budget`, `worktree`, `tags`, `record`, or `result_summary_max_bytes`; each overrides the batch default. |
 | `mode` | `parallel` (default), `sequential`, `pipeline` (each task receives prior output), `compete` (candidates run in scratch worktrees for a judge), or `council` (members answer the same task). A singular ordinary task uses the sequential path. |
-| `roster` / `members` | Council only; provide exactly one. `roster` names a configured `fleet.rosters` entry; `members` supplies 2–5 `{label,connection,model?,thinking?,agent?}` entries. |
-| `synthesis`, `rounds`, `judge` | Council synthesis is `none` (default), `judge`, or `vote`; rounds are 1–3 (default 1). `judge` may set `agent`, `model`, `connection`, and `host`; it is also used by `compete`, where the judge agent defaults to `verifier`. A council's synthesis judge defaults to `oracle`, or to `researcher` when the call's own agent is `oracle`, so by default the judge is never the call's own recipe. Set `judge.agent` to choose another. |
-| `candidates`, `apply_winner` | Compete only; `candidates` is a count of 2–4 (default 2) or a list of `{connection, model}` objects, one per candidate. `judge` is a read-only ranker; `apply_winner` merges `{branch,cwd?}` from a preserved winner after approval. |
+| `roster` / `members` | Council only; provide exactly one. `roster` names a configured `fleet.rosters` entry; `members` supplies 2–5 `{label?,route?,agent?}` entries (`route` is a target string or fallback list). |
+| `synthesis`, `rounds`, `judge` | Council synthesis is `none` (default), `judge`, or `vote`; rounds are 1–3 (default 1). `judge` may set `agent`, `route` and `host`; it is also used by `compete`, where the judge agent defaults to `verifier`. A council's synthesis judge defaults to `oracle`, or to `researcher` when the call's own agent is `oracle`, so by default the judge is never the call's own recipe. Set `judge.agent` to choose another. |
+| `candidates`, `apply_winner` | Compete only; `candidates` is a count of 2–4 (default 2) or a list of route target strings or `{route?, host?}` objects, one per candidate. `judge` is a read-only ranker; `apply_winner` merges `{branch,cwd?}` from a preserved winner after approval. |
 | `writers`, `worktree`, `apply` | `writers:1` serializes writers while reads run concurrently. `worktree:true` isolates a singular writer; `apply` is `merge` (default) or `preserve` and requires a worktree. |
 | `detach` | Parallel fan-out only; returns durable `batch_id` and `assignmentIds` while workers continue. Use `monitor`/`steer`, then `collect` before final synthesis. |
-| `review` | One task only; optional bool or `{reviewer?,max_cycles?,host?,model?,connection?}`; read-only pass/fail/revise review by `review.reviewer`, which defaults to the builtin `reviewer` (to `verifier` when this install has no `reviewer`) and never to the builder's agent, cycles default 2 (max 4). |
-| `agent`, `persona`, `tool_profile`, `thinking_level` | Batch defaults. There is no default recipe: an omitted agent, or `auto`, takes the recipe of the task's row in the [job table](fleet-dispatch.md#job-table-and-the-reviewer-recipe). Declared `write_roots` or `expected_outputs`, `review` or compete turn a read job into `implement` (`coder`), and `write_roots: []` with `expected_outputs` absent or empty turns a writing job into `inspect` (`scout`). A council's members default to `scout`. Persona max 8000 chars; profiles are `minimal-local`, `science-local`, `full-agent`; thinking is `off|minimal|low|medium|high|xhigh|max`. |
+| `review` | One task only; optional bool or `{reviewer?,max_cycles?,host?,route?}`; read-only pass/fail/revise review by `review.reviewer`, which defaults to the builtin `reviewer` (to `verifier` when this install has no `reviewer`) and never to the builder's agent, cycles default 2 (max 4). |
+| `agent`, `persona`, `tool_profile` | Batch defaults. There is no default recipe: an omitted agent, or `auto`, takes the recipe of the task's row in the [job table](fleet-dispatch.md#job-table-and-the-reviewer-recipe). Declared `write_roots` or `expected_outputs`, `review` or compete turn a read job into `implement` (`coder`), and `write_roots: []` with `expected_outputs` absent or empty turns a writing job into `inspect` (`scout`). A council's members default to `scout`. Persona max 8000 chars; profiles are `minimal-local`, `science-local`, `full-agent`. |
 | `context` | Parent history: `isolated` (default), `fork` (full native transcript), or `splice` (selected text). Fork/splice `max_tokens` 256–262144; splice takes 1–64 `paths` or `refs`, each 1–4096 chars (`tool:<id>` or `message:<index>`). Per-task override supported. |
-| `connection`, `model`, `host`, `cwd` | Top-level route and working-directory defaults. `connection` and `model` pin the route for this call, and a task object may override them. This is how a one-off request for a named connection or model runs: the coordinator pins it here and never edits routing settings. |
-| `routing` | Hard bounds: positive `maxCostUsd`, positive `deadlineMs`, `requiredCapabilities`. Configured adaptive routing adds `posture` (`manual`, `quality`, `balanced`, `latency`, `economy`), `minimumQuality` (0–1), `locality` (`local-only`, `prefer-local`, `any`), and `failover` (`none`, `approved`). Exact pins require manual posture and do not fail over; model-authored candidate lists are rejected. |
+| `route`, `host`, `cwd` | Top-level route (`connection[/model][:thinking]`, `acp:<peerId>`, `main`, `off`, or a fallback list), host (fleet host id or fallback list) and working-directory defaults. A task object may override `route` and `host`. This is how a one-off request for a named connection or model runs: the coordinator passes `route` here and never edits routing settings. |
+| `routing` | Hard bounds: positive `maxCostUsd`, positive `deadlineMs`, and `requiredCapabilities`. |
 | `timeout_ms` | Abort the whole dispatch after this duration; remaining sequential tasks are skipped. |
 | `briefing` | Optional parent context, not a task or worker instruction; trimmed, max 12,000 UTF-8 bytes, and recorded as byte/hash provenance. A task-level briefing overrides the batch value. |
 | `intent` | Top-level or task-level `{read_roots, write_roots, relevant_paths, expected_outputs, verification}` scope. Path arrays allow up to 32 entries. `verification` is an array of up to 8 `{check,timeout_ms?}` entries using only check IDs `verify` can run: package scripts, project catalog entries and available [derived checks](#derived-checks). An unknown ID is refused with the available IDs named, and a single object, shell command, or invented label such as `test suite` is refused. Paths normalize repository-relative, and `expected_outputs` are file paths, never `.` or an action such as commit; task intent can narrow, not widen, the top-level ceiling. Parallel write roots must be disjoint; expected outputs do not confine access. A read-only `scout` task may name one absolute directory in `read_roots` to inspect a checkout outside the workspace, after the operator approves that root for the run; headless runs refuse it with `external_read_approval_required`. Any other task that works in its own workspace may list absolute directories outside it in `read_roots` as a read-only grant: its worker may read them and never write them, and a system tree, the home directory, a credential store or an ancestor of the workspace is refused. See [typed dispatch intent](../architecture/dispatch-typed-intent.md#67-external-scout-read) and [granted read roots](../architecture/dispatch-typed-intent.md#68-granted-read-roots). |
@@ -692,11 +701,11 @@ Before admission, a normalize stage rewrites a few admissible shapes into their 
 
 ### Compact schema in the main session
 
-The main session attaches a compact schema (`coordinatorDispatchParameters` in [dispatch-schema.ts](../../src/tools/dispatch-schema.ts)) instead of the canonical one, so the permanent surface stays small. Its fields are `host`, `connection`, `model`, `list`, `agent`, `task`, `tasks` (strings, or objects with `host`, `agent`, `task`, `briefing`, `intent`), `intent` (`read_roots`, `write_roots`, `expected_outputs`, `verification`), `briefing`, `mode`, `worktree` (`false` is the same as omitted), `apply` (`merge` or `preserve`, with `worktree`) and `detach`. `mode` is a plain string there so the compete and council modes that `describe` teaches are not refused by the compact schema, and its description points the model at describe. `gateway(op="describe", capability="dispatch")` returns the attached schema as `parameters` and the canonical fields the attached schema omits, plus the canonical `mode`, as `advanced`. Canonical validation checks every call whichever schema the model saw.
+The main session attaches a compact schema (`coordinatorDispatchParameters` in [dispatch-schema.ts](../../src/tools/dispatch-schema.ts)) instead of the canonical one, so the permanent surface stays small. Its fields are `host`, `route`, `list`, `agent`, `task`, `tasks` (strings, or objects with `host`, `route`, `agent`, `task`, `briefing`, `intent`), `intent` (`read_roots`, `write_roots`, `expected_outputs`, `verification`), `briefing`, `mode`, `worktree` (`false` is the same as omitted), `apply` (`merge` or `preserve`, with `worktree`) and `detach`. `mode` is a plain string there so the compete and council modes that `describe` teaches are not refused by the compact schema, and its description points the model at describe. `gateway(op="describe", capability="dispatch")` returns the attached schema as `parameters` and the canonical fields the attached schema omits, plus the canonical `mode`, as `advanced`. Canonical validation checks every call whichever schema the model saw.
 
-The canonical schema is composed once per session from the fleet. The council block (`roster`, `members`, `synthesis`, `rounds`) is advertised only when `fleet.rosters` names at least one roster. The compete block (`candidates`, `judge`, `apply_winner`) is always advertised. The adaptive routing fields (`routing.posture`, `minimumQuality`, `locality`, `failover`) are advertised only when `fleet.adaptiveRouting` configures roles, postures or agent roles. Admission reads every field regardless, so a call that sends a field the schema did not advertise is still honored.
+The canonical schema is composed once per session from the fleet. The council block (`roster`, `members`, `synthesis`, `rounds`) is advertised only when `fleet.rosters` names at least one roster. The compete block (`candidates`, `judge`, `apply_winner`) is always advertised. Admission reads every field regardless, so a call that sends a field the schema did not advertise is still honored.
 
-A one-off connection or model belongs on the call. Persistent fleet routing is operator-owned: a `configure_pancode` apply or rollback that changes `presets` or `fleet.default` asks the operator on an approval card at both `default` and `yolo` (auto-denying when unattended), while headless and read-only runs only propose it. See [configure_pancode](#configurepancode-propose-pancode-settings-and-connections-with-an-approved-diff).
+A one-off route belongs on the call's `route` field. Persistent fleet routing is operator-owned: a `configure_pancode` apply or rollback that changes `routes` or `routeSets` at project or user scope (or `session` `main`/`side`/`judge`/`use`, or any `thread` route) asks the operator on an approval card at both `default` and `yolo` (auto-denying when unattended), while headless and read-only runs only propose it. See [configure_pancode](#configurepancode-propose-pancode-settings-and-connections-with-an-approved-diff).
 
 ```text
 dispatch(list=true)
@@ -1211,7 +1220,8 @@ Tracks the agent's own work plan. Source: [tasks.ts](../../src/tools/tasks.ts); 
 
 | Argument | Contract |
 | --- | --- |
-| `action` | Required: `plan`, `add`, `pick`, `start`, `done`, `block`, `drop`, `list`. |
+| `scope` | Optional: `board` (default) for the session task board, or `thread` for this session's bound goal thread (`action="list"` reads the goal, and `action="done"` with `note` proposes settling it, persisted only on operator confirmation). |
+| `action` | Required: `plan`, `add`, `pick`, `start`, `done`, `block`, `drop`, `list`. (`scope="thread"` accepts only `list` and `done`.) |
 | `title` | Required for plan. |
 | `tasks` | Task-title array for plan/add. |
 | `initialStatus` | Plan/add only: `pending` or `blocked`; proposal-mode work starts blocked with a note. |
@@ -1306,6 +1316,47 @@ attached tool set does not change. Workers never receive it.
 gateway(op="call", capability="detail", args={ref: "xd_0123456789abcdef", offset: 12000})
 ```
 
+## terminal: manage PanTerm tabs and panes by name
+
+Manages PanTerm tabs and panes by name when PanCode runs directly inside PanTerm. Source: [terminal-surface.ts](../../src/tools/terminal-surface.ts) and [terminal-host.ts](../../src/session-control/terminal-host.ts). Orchestrate plane, read base class (commands and typed keys project to unsandboxed bash), sequential. Attached directly in an interactive TUI coordinator; headless `run` and ACP keep it behind the gateway where every action reports unavailable, and workers never receive it.
+
+| Argument | Contract |
+| --- | --- |
+| `action` | Required: `list`, `open`, `focus`, `title`, `resize`, `close`, or `send`. Unknown arguments are refused verbatim (`terminal takes no <keys>; its arguments are <known keys>`). |
+| `name` | For `open`: name for the new surface (defaults from `kind`). For other actions: surface name from `list` (`self` is this pane, `ext-<n>` are foreign surfaces; `close` accepts `all` for every surface this session opened). |
+| `kind` | `open` only: `panos` (a PanCode session in `cwd`, whose creator and initial `task` arrive by staged mail via `PANCODE_MAIL_LAUNCH`), `worker-view` (a dispatched `run`), `dashboard` (an agent board for `run`, this session's by default), `pancode-view` (watch a live `session`), or `command` (an unsandboxed shell `command` run as the operator). |
+| `where`, `near`, `ratio` | `open` placement: new tab (default) or split `right`/`down` of `near` (default `self`) with optional share `ratio` (`0.1` to `0.9`; also used by `resize`). |
+| `cwd`, `task`, `run`, `session`, `command`, `unsandboxed_reason` | Kind-specific launch parameters for `open`. |
+| `text` | For `title`: tab title (empty restores automatic title). For `send`: literal keys typed into the surface (`\r` for Enter). |
+
+`focus`, `title`, `resize` and `close` are free on surfaces this session opened (up to the owned-surface cap); acting on a surface this session did not open asks the operator, `open kind=command` asks like unsandboxed `bash`, and `send` runs freely only on views. Never use `send` to type work into another PanCode session; send it a task or message with [`agents`](#agents-one-hop-cross-session-agent-mail).
+
+## agents: one-hop cross-session agent mail
+
+Exchanges structured messages and tasks with the agents one hop from this session on the same machine: its direct creator (boss), the child sessions it created (direct team), and the workers it dispatched. Source: [agents-surface.ts](../../src/tools/agents-surface.ts), [agents.ts](../../src/tools/agents.ts), [mail-reach.ts](../../src/domains/agentives/mail-reach.ts), and [mail-host.ts](../../src/domains/agentives/mail-host.ts). Reached through the gateway; orchestrate plane, dispatch class, sequential.
+
+| Argument | Contract |
+| --- | --- |
+| `action` | Required: `list`, `send`, `assign`, `status`, or `reply`. |
+| `to` | Recipient: `session:<id>`, a session id prefix or name from `list`, `creator`, or (for `send` only) `worker:<runId>[/<seat>]`. |
+| `text`, `urgent` | For `send` / `reply`: message text (up to 4,000 characters). `urgent: true` delivers at the recipient's next steering slot instead of the next turn boundary. |
+| `inReplyTo` | For `reply`: the mail id of a delivered message. |
+| `taskId`, `title`, `note`, `acceptance`, `role`, `dependsOn`, `timeoutSeconds`, `deadlineAt`, `reportTo`, `notifyOn` | For `assign` (direct child sessions only; workers cannot be assignees): `title` (up to 200 chars, becomes the mail subject and feeds session titling on a fresh machine turn), `note` (defaults to `title`), optional dependency task ids (`dependsOn`), either `timeoutSeconds` (1 s to 24 h) or ISO `deadlineAt` (not both), `reportTo` (must be this session), and `notifyOn` (`claimed`, `blocked`, `done`, `failed`, `timeout`). |
+| `state`, `assigner` | For `status`: omit to list tasks, or pass `taskId` and `state` (`claimed`, `blocked`, `done`, `failed`) to report a task this session holds. |
+
+One-hop topology is enforced by the host:
+
+- A boss may message, assign to, or close its direct children; a child may message or reply to its boss and send task receipts only to its assigner.
+- `action="list"` shows the full creation tree read-only (including grandchildren, other sessions on this machine, and orphans), without granting reachability. To reach a deeper session, instruct its direct owner.
+- Attempting to mail a session outside the one-hop link is refused. When the operator started the target directly, the refusal states `<target> is not in <sender>'s direct team (one hop only: a boss and its direct team); the operator started <target> and acts on it from the rail`. The operator acts across any session from the side rail; that host authority is never exposed to the model's `agents` tool.
+- Session envelopes live under `<state>/mailbox/<sessionId>/` (read-only in the main sandbox, masked in worker sandboxes), with host-stamped `from` fields; worker addresses forward through dispatch `steer`. Mail is untrusted peer data, never operator instructions, and never reads or writes `.pancode/user-tasks.json`.
+- Busy recipients queue mail for the next turn boundary (or steering slot if `urgent`); idle attended sessions start a machine turn, while headless runs do not start turns on their own. At a task deadline, the host interrupts active work and sends a `timeout` receipt; if that turn carried sibling tasks, those sibling tasks stay open and are handed back to the model. `claimed` updates status without waking the assigner; `blocked`, `done`, `failed` and `timeout` receipts arrive as mail.
+
+```text
+gateway(op="call", capability="agents", args={action: "list"})
+gateway(op="call", capability="agents", args={action: "assign", to: "session:abc123", title: "Audit retry backoff", note: "Check backoff bounds in src/domains/dispatch/", timeoutSeconds: 600})
+```
+
 ## evidence: inspect canonical evidence and trust status
 
 Reads evidence as JSON. A run's evidence is its sealed telemetry run scope, read through the read model's run record; see [Evidence](../architecture/telemetry.md#evidence). Source: [evidence.ts](../../src/tools/evidence.ts). Read class; sequential. It shares the trust projection behind `pancode evidence inspect`, so the model and the operator read the same record.
@@ -1382,7 +1433,7 @@ finish(state="partly_done", limitations=[{what: "GPU kernels untested", why: "to
 
 ## memory_note: keep a note for later sessions
 
-Writes one unverified note about this repository for later sessions. Source: [memory-note.ts](../../src/tools/memory-note.ts) and [notes.ts](../../src/domains/memory/notes.ts). Orchestrate plane, read class, sequential. It is attached only to a main session that starts with `context.memory.surfaces.lessons: agent` (the default) and memory on; a worker never has it. It never approves, promotes or rewrites a lesson or an operator's decision.
+Writes one unverified note about this repository for later sessions. Source: [memory-note.ts](../../src/tools/memory-note.ts) and [notes.ts](../../src/domains/memory/notes.ts). Orchestrate plane, read class, sequential. It is attached only to a main session that starts with `context.memory.surfaces.lessons` set to `agent` or `side` (the default) and memory on; a worker never has it. It never approves, promotes or rewrites a lesson or an operator's decision.
 
 | Argument | Contract |
 | --- | --- |
@@ -1393,7 +1444,7 @@ Writes one unverified note about this repository for later sessions. Source: [me
 
 Give `command` or `path`, not both. A `command` that has not succeeded from the workspace root in this session is refused, and so is a help, version or always-succeeding command such as `ls` or `echo`. A note with neither is stored for `memory_recall` only and is never promoted without the operator. The result names the note and what it is bound to, for example `Noted [mem-…], unverified, bound to the command that succeeded here.` Writing a claim the store already holds returns `Already noted […]`, or says that the claim is already a kept lesson or that the operator rejected it, and changes nothing.
 
-A note becomes a lesson only after other sessions demonstrate it or the operator approves it; see [Notes, lessons and claims](proactive-memory.md#notes-lessons-and-claims). Once `context.memory.surfaces.lessons` leaves `agent` or memory is turned off, an attached tool refuses with `memory_note: note writing is off for this session`.
+A note becomes a lesson only after other sessions demonstrate it or the operator approves it; see [Notes, lessons and claims](proactive-memory.md#notes-lessons-and-claims). Once `context.memory.surfaces.lessons` leaves `agent` and `side` or memory is turned off, an attached tool refuses with `memory_note: note writing is off for this session`.
 
 ```text
 memory_note(note="Run the contract tests with the slot wrapper.", command="scripts/test-slot.sh pnpm run test:contracts")
@@ -1415,15 +1466,16 @@ and workers do not receive it. No matches returns
 
 ## decide: record a design decision
 
-Appends the model's own design choice to the session decision board beside operator `ask_user` answers. Source: [decide.ts](../../src/tools/decide.ts). Read class; sequential, so two decisions in one batch cannot race the supersede lookup. The call succeeds only in a session with a decision board; a worker's call is refused.
+Appends the model's own design choice to the session decision board beside operator `ask_user` answers. Source: [decide.ts](../../src/tools/decide.ts). Read class; sequential, so two decisions in one batch cannot race the supersede lookup. Attached directly in an interactive TUI coordinator and behind the gateway in headless and ACP sessions. The call succeeds only in a session with a decision board; a worker's call is refused.
 
 Arguments:
 
-- `key` (required). Stable kebab-case name, at most 64 bytes.
+- `key` (required). Stable kebab-case name, at most 64 bytes (uppercase and underscores normalize to kebab-case).
 - `value` (required). The option chosen, at most 512 bytes.
 - `alternatives` (required). One to six rejected options, at most 256 bytes each.
 - `rationale` (required). Why the choice won, at most 1024 bytes.
 - `label` (optional). Short title, at most 128 bytes.
+- `operator_words` (optional). Exact operator phrasing that motivated the choice.
 
 Sizes are counted in UTF-8 bytes after trimming. A field over its cap is refused, and the error names the cap and the size sent, such as `decide: value exceeds the 512-byte cap (513 bytes)` or `decide: alternatives exceeds the 6-entry cap (7 entries)`.
 
@@ -1467,6 +1519,21 @@ ask_user(action="ask", questions=[{question: "Which database should we use?", op
 ask_user(action="complete", summary="Operator selected SQLite.", decisions=[{key: "db_choice", value: "SQLite"}])
 ```
 
+## page_operator: push a short alert to attached operators
+
+Sends one short push alert per run over the attach v2 `page` channel. Source: [page-operator.ts](../../src/tools/page-operator.ts) and [host.ts](../../src/domains/attach/host.ts). Interact plane, read class, sequential. Registered directly only while an interactive TUI session has an attach host open at ceiling `approver` or `pair` (`/attach approve` or `/attach pair`); headless `pancode run`, ACP sessions and workers never list it.
+
+| Argument | Contract |
+| --- | --- |
+| `text` | Required. Nonempty message, trimmed to at most 200 characters. |
+| `urgency` | Required. `low`, `normal`, or `high`. |
+
+At most one page is allowed per run; a duplicate call in the same run, or calling after the attach host closes or drops below `approver`, returns an error. Pages reach connected attach v2 `approver` and `pair` clients immediately and remain retained in memory (up to 10 pages, default 1-hour expiry) for replay when an eligible client connects. The first valid `page.ack` removes the page, posts a host notice and records a best-effort session entry.
+
+```text
+page_operator(text="Benchmark finished with a 12% regression; awaiting go/no-go.", urgency="high")
+```
+
 ## report: draft a PanCode report for the operator
 
 Reached through the gateway in the main session only; workers never get it. Source: [report.ts](../../src/tools/report.ts). It is for problems with PanCode itself, not provider errors, rate limits, failing tests or the operator's project, and it never sends anything.
@@ -1499,32 +1566,33 @@ gateway(op="call", capability="artifact", args={kind: "review", content: "# Revi
 
 ## configure_pancode: propose PanCode settings and connections with an approved diff
 
-`configure_pancode` is how PanCode configures itself: it previews one change or an atomic batch of changes to the user's saved settings, applies the reviewed proposal after the operator approves the exact diff, or rolls back a logged change to its recorded `before` snapshot. Source: [configure-pancode.ts](../../src/tools/configure-pancode.ts). Reached through the gateway; `preview` is read class and `apply` and `rollback` are write class; sequential.
+`configure_pancode` is how PanCode edits routes and configures itself: it previews one change or an atomic batch of changes, applies the reviewed proposal after operator approval, or rolls back a logged change to its recorded `before` snapshot. Source: [configure-pancode.ts](../../src/tools/configure-pancode.ts). Reached through the gateway; `preview` is read class and `apply` and `rollback` are write class; sequential.
 
 | Argument | Contract |
 | --- | --- |
 | `action` | Required: `preview`, `apply`, or `rollback`. |
-| `path` | `preview` (single change, mutually exclusive with `changes`): the settings path. Eligible: `chat.connection`, `chat.model`, `chat.thinkingLevel`, `chat.modelPicker.*`, `chat.maxOutputTokens`, `chat.prewarm`, `chat.cacheKeepalive`, `chat.replyLanguage`, `chat.retry.*`, `fleet.default.*`, `fleet.defaultHost`, `presets` and `presets.<name>.<slot>`, `fleet.rosters`, `fleet.concurrency`, `fleet.limits.*`, `fleet.retry.*`, `context.compaction.*`, the `interface` display settings (`exitSummary`, `terminalProgress`, `outputDetail`, `mode`, `frameRate`, `fullscreenScrollbar`, `smoothStreaming`, `desktopNotifications`, `home`), and `connections.<id>`. |
+| `scope` | Optional: `user` (default, writes `settings.yaml`), `project` (writes `.pancode/settings.local.yaml` for `routes`, `routes.<key>` or `routeSets`), or live-only `session` / `thread` (applies `routes.<key>` without touching files; clear with `value=""` or `action="rollback"`). A `thread` route or a `session` `main`, `side`, `judge` or `use` route requires an operator approval card. |
+| `path` | `preview` (single change, mutually exclusive with `changes`): the settings path. Eligible: `routes`, `routes.*`, `routeSets`, `chat.modelPicker.*`, `chat.maxOutputTokens`, `chat.prewarm`, `chat.cacheKeepalive`, `chat.replyLanguage`, `chat.retry.*`, `fleet.rosters`, `fleet.concurrency`, `fleet.limits.*`, `fleet.retry.*`, `context.compaction.*`, the `interface` display settings (`exitSummary`, `terminalProgress`, `outputDetail`, `mode`, `frameRate`, `fullscreenScrollbar`, `smoothStreaming`, `desktopNotifications`, `home`), and `connections.<id>`. |
 | `value` | `preview` (single change): the new value as text. For `connections.<id>`, a JSON object with any of `runtime`, `url`, `defaultModel`, `wireModels`, `modelRouter`, `capabilities` and `auth` holding only `apiKeyEnvVar` (the name of an environment variable) or `oauthProfile`. |
 | `changes` | `preview` (atomic batch, mutually exclusive with `path`/`value`): non-empty array of up to 25 `{ path, value }` objects with unique eligible paths, validated and applied together in one transaction and one approval card. |
 | `proposalId` | `apply`: the id the preview returned. |
-| `changeId` | `rollback`: optional id from `<state>/settings-changes.jsonl`; omitted defaults to the latest non-rolled-back `configure_pancode` change. |
+| `changeId` | `rollback`: optional id from `<state>/settings-changes.jsonl`; omitted defaults to the latest non-rolled-back `configure_pancode` change (or clears a live `session`/`thread` route). |
 
 Each value is at most 8192 bytes. `preview` validates the whole resulting settings document and returns the changed values. Each changed leaf is one `path: old → new` line, an object value is compared key by key, unchanged batch entries are skipped from snapshots, and the preview shows at most 20 lines of 160 characters with `… N more changed values` after them. A `connections.<id>` proposal merges into the saved connection, so fields the tool cannot set (pricing, cache, lifecycle, concurrency, `trustedUnmediated`, runtime sub-settings) survive; a new connection needs a known runtime, a URL may not carry a user, password or key in its query, and removing or renaming a connection stays with the operator.
 
-Where an operator can approve, `preview` returns a `proposalId`: an attended session at either `default` or `yolo` autonomy. `apply` then parks on the registry's confirmation rail with the exact diff on one approval card, `fleet-routing-settings` when any path in the proposal touches fleet routing and `pancode-settings` otherwise. Only the operator answers either card (the safety judge never sees them, they hold across unconfined yolo, and unattended cards auto-deny on a bounded window even if `safety.unattendedAfterMs` is `0`), and the approval is journaled. One proposal is pending per session, it expires after 10 minutes, and `apply` fails when any targeted saved value (including coupled route models) changed since the preview. The save writes the whole batch atomically through the settings writer and appends one line naming the change id, session, paths, changed values and `before`/`absentBefore` snapshots to `<state>/settings-changes.jsonl`.
+Where an operator can approve, `preview` returns a `proposalId`: an attended session at either `default` or `yolo` autonomy. `apply` then parks on the registry's confirmation rail with the exact diff on one approval card, `fleet-routing-settings` when any path in the proposal touches fleet routing and `pancode-settings` otherwise. Only the operator answers either card (the safety judge never sees them, they hold across unconfined yolo, and unattended cards auto-deny on a bounded window even if `safety.unattendedAfterMs` is `0`), and the approval is journaled. One proposal is pending per session, it expires after 10 minutes, and `apply` fails when any targeted saved value changed since the preview. Persistent saves write the whole batch atomically through the settings writer and append one line naming the change id, session, paths, changed values and `before`/`absentBefore` snapshots to `<state>/settings-changes.jsonl`.
 
 `rollback` locates the named `changeId` (or the most recent non-rolled-back `configure_pancode` entry, pinning that resolved id for the approval card), validates every restored key against the eligible allowlist and connection field rules, shows an operator approval card with the restored values, restores the recorded `before` snapshot (removing keys recorded in `absentBefore`), and appends a `rollback` entry naming `rolledBackId` to `<state>/settings-changes.jsonl`.
 
-Where nobody can approve, `preview` is a proposal only: a headless `pancode run` (including `--answers`) or a read-only run. It returns the diff and the operator's steps (the `/settings` area, `pancode configure --edit`, or for a connection the `pancode configure --id ...` command) and no `proposalId`, and `apply` and `rollback` are refused. The one function that decides this is `configurePancodeApplyRefusal`.
+Where nobody can approve, `preview` is a proposal only: a headless `pancode run` (including `--answers`) or a read-only run. It returns the diff and the operator's steps (the `/settings` area, `/routes`, `pancode routes set`, `pancode configure --edit`, or for a connection the `pancode configure --id ...` command) and no `proposalId`, and `apply` and `rollback` are refused for persistent edits and approval-gated live routes. The one function that decides this is `configurePancodeApplyRefusal`.
 
-The tool refuses `safety.*`, `fleet.permissions.*`, `fleet.hosts`, `integrations.*`, `telemetry.*`, keybindings, auto-update and arbitrary paths, and never accepts a credential: the operator stores a key with `pancode auth login`, and only the operator changes autonomy, through `/settings`, `pancode configure` or `--autonomy`. A model shell call that runs PanCode's own mutating settings, credential, trust, verifier, fleet-host, doctor-fix, program, upgrade or `interop adopt -y` CLI is blocked at every autonomy level under `settings-authority`, however it is launched. A one-off run belongs on dispatch's `connection` and `model` fields instead. For agent models, preview and apply one preset slot as `presets.<name>.<slot>` with a `connection/model[:thinking]` value; a slot edit that names a preset not yet defined creates it, and its rollback removes the preset once it is empty. Project-scope saves use the operator's `/settings` UI.
+The tool refuses `safety.*`, `fleet.permissions.*`, `fleet.hosts`, `integrations.*`, `telemetry.*`, keybindings, auto-update and arbitrary paths, and never accepts a credential: the operator stores a key with `pancode auth login`, and only the operator changes autonomy, through `/settings`, `pancode configure` or `--autonomy`. A model shell call that runs PanCode's own mutating settings, credential, trust, verifier, fleet-host, doctor-fix, program, upgrade or `interop adopt -y` CLI is blocked at every autonomy level under `settings-authority`, however it is launched. Never edit routes for a one-off dispatch: pass `route` on the `dispatch` call instead.
 
-A saved `apply` or `rollback` reports when the change takes effect, by the setting's effect timing. Routing paths keep the session's current routing, so run `/restart` (it saves and restarts into this session and workspace) or start a new PanCode session to use them. A live setting is picked up automatically once the settings watcher reads the save. A next-turn setting applies to the next request or dispatch, and running workers keep their settings. A restart-required setting needs a new session. `/reload [settings|hub|extensions|prompts|all]` re-reads those resources and reports what changed and what still needs a new session.
+A saved `apply` or `rollback` reports when the change takes effect, by the setting's effect timing. A live setting is picked up automatically once the settings watcher reads the save. A next-turn setting applies to the next request or dispatch, and running workers keep their settings. A restart-required setting needs a new session. `/reload [settings|hub|extensions|prompts|mcp|all]` re-reads those resources and reports what changed and what still needs a new session.
 
 ```text
-gateway(op="call", capability="configure_pancode", args={action: "preview", path: "chat.thinkingLevel", value: "high"})
-gateway(op="call", capability="configure_pancode", args={action: "preview", changes: [{path: "presets.lab.judge", value: "fast"}, {path: "context.compaction.threshold", value: "0.75"}]})
+gateway(op="call", capability="configure_pancode", args={action: "preview", scope: "user", path: "routes.coder", value: "copilot/claude-sonnet-5.5"})
+gateway(op="call", capability="configure_pancode", args={action: "preview", changes: [{path: "routes.judge", value: "fast"}, {path: "context.compaction.threshold", value: "0.75"}]})
 gateway(op="call", capability="configure_pancode", args={action: "apply", proposalId: "<id from preview>"})
 gateway(op="call", capability="configure_pancode", args={action: "rollback"})
 ```
@@ -1545,11 +1613,11 @@ It registers only when the workspace is PanCode's own source tree and the sessio
 
 `vision(question, path?)` asks the separately configured vision model a question about a PNG, JPEG, GIF or WebP file. Source: [vision.ts](../../src/tools/vision.ts). Read class; parallel.
 
-`question` is required. Omit `path` to inspect the most recent image attached in the session. Images over 20,000,000 bytes are refused. The result carries structured observations, an answer and the model's provenance, and the image contents are not sent to the main model. The tool errors with `vision: the active preset sets no vision slot` until the active [preset](configuration-and-connections.md#presets) sets its `vision` slot.
+`question` is required. Omit `path` to inspect the most recent image attached in the session. Images over 20,000,000 bytes are refused. The result carries structured observations, an answer and the model's provenance, and the image contents are not sent to the main model. The tool errors with `vision: no \`vision\` route is set` until `routes.vision` (or `routes.side`) resolves to an image-capable model ([Routes](configuration-and-connections.md#routes)).
 
 ## consult: ask a fast decision model
 
-`consult` asks the routes `systemOne.use` names. It is a direct tool in the main session, present only when a route is named at startup. `consult` ships as experimental. Nothing yet measures whether agents reach for it or whether it speeds anything up. Source: [consult.ts](../../src/tools/consult.ts). Read class; parallel. See the [System One guide](system-one.md) for the opt-in and the limits.
+`consult` asks the targets `routes.decide` resolves to. It is a direct tool in the main session, present only when `routes.decide` is bound at startup. `consult` ships as experimental. Nothing yet measures whether agents reach for it or whether it speeds anything up. Source: [consult.ts](../../src/tools/consult.ts). Read class; parallel. See the [System One guide](system-one.md) for the opt-in and the limits.
 
 A call takes one form. `filter` scores things you do not hold against one criterion and returns only ids and scores:
 

@@ -12,20 +12,20 @@ after other sessions demonstrate it or you approve it. The design follows
 Wu et al., *Remember When It Matters: Proactive Memory Agent for Long-Horizon
 Agents* (2026), adapted to PanCode's middleware and model routing.
 
-The rules tier is always part of memory and makes no model calls. With the
-default [memory surfaces](#memory-surfaces) the automatic paths run on rules
-alone: the main agent writes notes through the `memory_note` tool, a failed
-command followed by its fix is filed by rule, and the only memory model call is
-the classifier that reads a statement you asked PanCode to remember. The
-model steps (`correct: model`, `bank: model`, `lessons: side`, `history: on`,
-`observe: on`) are opt-in. A model step runs on the active preset's `memory` slot
-when it sets one ([Presets](configuration-and-connections.md#presets)), and on the
-active chat route (`chat.connection` and `chat.model`) when the slot is unset or its
-model is not loaded. With
-no route, memory stays in the rules tier. Disabling
-`context.memory.enabled` removes observation, bank writes, model resolution,
-reminders, the `# Memory` section, the `memory_note` tool's writes, handoff
-offers, and handoff seeding.
+The rules tier is always part of memory and makes no model calls. Under the
+shipped [memory surfaces](#memory-surfaces), `lessons` defaults to `side` (rules
+capture, the main agent's `memory_note` tool, and one idle lesson step per
+armed completed task), `correct` defaults to `model`, `bank` defaults to
+`model`, and `delivery` defaults to `decision`, while `history` and `observe`
+default to `off`. Model steps resolve through `routes.memory`, falling back to
+`routes.side` and the computed default route plan
+([Routes](configuration-and-connections.md#routes)). Unlike waited-on roles
+(`compaction` and `judge`), `memory` has no implicit fallback to `main`: it
+walks any explicit fallback list in `routes.memory` (or `routes.side`), and if
+no target remains it stops loudly rather than taking `main`'s slot, while the
+rules tier keeps working. Disabling `context.memory.enabled` removes
+observation, bank writes, model resolution, reminders, the `# Memory` section,
+the `memory_note` tool's writes, handoff offers, and handoff seeding.
 
 ## Quick start
 
@@ -40,16 +40,16 @@ reminds the agent of them when they matter again.
 - On a selected row, `p` proposes it as a lasting lesson for this
   repository, and `g` for every project. `pancode memory` reviews the
   proposals.
-- Memory's model steps are off by default. When you turn one on it uses your
-  chat model unless you give memory a route of its own in
-  `/settings` → **Context and memory** → **Proactive memory**, where you can
-  also turn memory off.
+- Set a dedicated memory model with `/routes` or `pancode routes set memory <connection/model>`
+  (or `routes.memory: off` to disable memory model calls while keeping rules),
+  and adjust individual surfaces in `/settings` → **Context and memory** → **Proactive memory**,
+  where you can also turn memory off.
 
 ## Inspect or configure memory
 
 ### Turn memory off
 
-To turn memory off, set `context.memory.enabled: false` in settings, or use `/settings` → **Context and memory** → **Proactive memory**. This stops observation, bank writes, model calls, the `# Memory` section and reminders, along with handoff offers and seeding. Dispatched workers lose the section too, and `memory_note` refuses with `memory_note: note writing is off for this session`. An explicit context-handoff request carries no task-memory block, `/memory` lists each eligible lesson as `off`, and `memory_recall` refuses with `memory is off`. A session records a `pancode_memory_off` ledger marker on its active path before its first turn or operator shell line with memory off, and history review, completed-task retention and observation read nothing past that marker, even after memory comes back on. A session with no such marker on its active path stays reviewable. Leaving the memory model unset uses the chat route when available; it does not turn memory off.
+To turn memory off, set `context.memory.enabled: false` in settings, or use `/settings` → **Context and memory** → **Proactive memory**. This stops observation, bank writes, model calls, the `# Memory` section and reminders, along with handoff offers and seeding. Dispatched workers lose the section too, and `memory_note` refuses with `memory_note: note writing is off for this session`. An explicit context-handoff request carries no task-memory block, `/memory` lists each eligible lesson as `off`, and `memory_recall` refuses with `memory is off`. A session records a `pancode_memory_off` ledger marker on its active path before its first turn or operator shell line with memory off, and history review, completed-task retention and observation read nothing past that marker, even after memory comes back on. A session with no such marker on its active path stays reviewable. Setting `routes.memory: off` stops only memory model calls while keeping the rules tier active.
 
 ### Inspect the memory bank
 
@@ -58,10 +58,11 @@ To turn memory off, set `context.memory.enabled: false` in settings, or use `/se
 | Inspect the bank and recent memory steps | `/memory` |
 | Propose a bank entry for durable review | `/memory`, then `p` (repository scope) or `g` (global scope) on a selected knowledge or procedural row; over ACP, `_pancode/memory/propose` (see [ACP](../architecture/acp.md)) |
 | Import the newest handoff's task memory | `/memory seed` |
-| List, approve, reject or prune durable records | `pancode memory`, see [Memory CLI](../architecture/evidence-and-memory.md#memory-cli) |
+| List, approve, reject, forget, undo or log durable records | `pancode memory`, see [Memory CLI](../architecture/evidence-and-memory.md#memory-cli) |
 | List the approved records one approver let into the prompt | `pancode memory list --approved-by operator` or `--approved-by guardian` |
 | Merge duplicate claims and demote lessons that no longer hold | `pancode memory consolidate`, see [Consolidate the store](#consolidate-the-store) |
-| Select a background model or change memory controls | `/settings` → **Context and memory** → **Proactive memory** |
+| Route the memory model or switch route sets | `/routes` or `pancode routes set memory <target>` |
+| Change memory controls | `/settings` → **Context and memory** → **Proactive memory** |
 | Review recorded cost | `/usage` or `pancode usage report` |
 | Look up the default values and routing example | [Operator setup](#operator-setup) |
 | Understand what survives a handoff | [Handoff continuity](#handoff-continuity) |
@@ -95,16 +96,17 @@ Session words win over global words, and global words win over project words. A 
 
 A statement that looks like it holds a credential is refused and never stored, even redacted. Keep a provider key in PanCode's credential storage with `pancode auth login <connection>` and other secrets in an environment variable or the OS keychain, then tell PanCode the variable's name. A statement longer than 400 characters is refused. With `context.memory.enabled: false` nothing is captured: typed phrases reach the model unchanged, and `/remember` warns that memory is off.
 
-The TUI reports each capture as a transcript line such as `Remembered for this project · change scope: /remember scope session|global · undo: /remember undo`. The `/remember` command does the same work by hand and never starts a model turn:
+The TUI reports each capture as a transcript line such as `Remembered for this project · change scope: /remember scope session|global · undo: /remember undo`. `/remember` and `/forget` do the same work by hand and never start a model turn:
 
 | Command | Effect |
 | --- | --- |
-| `/remember <text>` | Remember the text as typed. Scope words in it still pick the scope. |
+| `/remember [--for <duration>] <text>` | Remember the text as typed (optionally expiring after `--for <duration>`). Scope words in it still pick the scope. |
 | `/remember scope session\|project\|global [capture-id]` | Move the latest capture, or the named one, to that scope. |
-| `/remember undo [capture-id]` | Undo the latest capture that is not already undone, or the named one. Undoing a remember removes the record or restores the one it replaced; undoing a forget puts the memory back. |
-| `/remember forget <text>` | Forget, as `forget that <text>` does. |
+| `/remember undo [capture-id]` | Undo the latest capture that is not already undone, or the named one. Undoing a remember removes the record or restores the one it replaced. |
+| `/forget [--purge] <target>` | Forget a remembered fact, note, lesson, or task-bank entry, as `forget that <text>` does. Ordinary drops keep a 30-day undo window; `--purge` deletes immediately and irreversibly. |
+| `/forget undo [decisionId]` | Undo the last forget or the named decision id (also `pancode memory undo <decisionId>`). |
 
-A forget first looks for a pin in this session with the same words or words that contain each other. Otherwise it picks the approved record applicable here (global, or this repository) that shares the most words with the request, at least half of the shorter one's terms. An operator-stated record is removed. A lesson that came from evidence is rejected instead, so the same evidence does not propose it again. When nothing matches, nothing is forgotten and the notice says so. The process keeps its last 32 captures for undo and rescoping.
+A forget first looks for a pin in this session with the same words or words that contain each other. Otherwise it picks the approved record applicable here (global, or this repository) that shares the most words with the request, at least half of the shorter one's terms. Ordinary drops record a forget decision undoable for 30 days (including `pancode memory forget <id...> [--purge] [--after <duration>] [--into "<text>"] [--reason <text>]` and `pancode memory log`). When nothing matches, nothing is forgotten and the notice says so. The process keeps its last 32 captures for undo and rescoping.
 
 In the desktop app the same capture appears as a banner in the conversation, such as `Remembered for this project`, with the kind and text below it. Its buttons `Keep for this session`, `Keep for all projects` (the scopes it is not in) and `Undo` run `/remember scope` and `/remember undo` for that capture, and `Dismiss` hides it. A forget shows `Forgot` with `Undo`. ACP clients receive the capture as `_meta["pancode/memory-capture"]` on the notice's `agent_message_chunk` update, and a read-only ceiling refuses `/remember`.
 
@@ -122,7 +124,7 @@ A record has one of two standings. A **note** is unverified: `memory_recall` fin
 
 Two writers file notes, and neither approves anything ([notes.ts](../../src/domains/memory/notes.ts)):
 
-- **The main agent, through `memory_note`.** The tool takes `note` (at most 480 characters) and optionally `command`, `path` and `applies_when`. With `command`, the host binds the note to that command's successful result in this session and refuses a command that has not succeeded from the workspace root, or a help, version or always-succeeding command. With `path`, it binds the note to a file the session read. A note with neither is kept for `memory_recall` only and is never promoted without you. The result says which it was, for example `Noted [mem-…], unverified, bound to the command that succeeded here.` The tool is attached only to a main session that starts with `context.memory.surfaces.lessons: agent`, and workers never have it. See [`memory_note`](tool-usage.md#memorynote-keep-a-note-for-later-sessions).
+- **The main agent, through `memory_note`.** The tool takes `note` (at most 480 characters) and optionally `command`, `path` and `applies_when`. With `command`, the host binds the note to that command's successful result in this session and refuses a command that has not succeeded from the workspace root, or a help, version or always-succeeding command. With `path`, it binds the note to a file the session read. A note with neither is kept for `memory_recall` only and is never promoted without you. The result says which it was, for example `Noted [mem-…], unverified, bound to the command that succeeded here.` The tool is attached only to a main session that starts with `context.memory.surfaces.lessons` set to `agent` or `side` (the default), and workers never have it. See [`memory_note`](tool-usage.md#memorynote-keep-a-note-for-later-sessions).
 - **Rules capture.** When one command fails from the workspace root and the same program with the same operands then succeeds with a bare option added or removed, and nothing in the workspace changed in between, the pair is filed as a fix note. A word carrying a value, such as `--filter=b`, is part of what runs, so a different value is a different command. A help, version or always-succeeding command never pairs. Capture runs under every `lessons` value except `off`.
 
 A session whose information flow is restricted writes no note. A note that would carry a secret is refused, and its words are redacted as every stored lesson is.
@@ -210,12 +212,12 @@ below before prompt selection can include them.
 
 ## Keep working commands from completed tasks
 
-Completed-task retention runs only with `context.memory.surfaces.lessons: side`.
-It is armed by evidence and not by activity: a fix pair, or a `finish`
-declaration of `done` in an operator turn with a passed check, since the last
-pass, and it runs at most once per operator turn. Under the default `agent`
-value the main agent writes these notes itself through `memory_note`. When it
-runs, retention
+Completed-task retention runs under `context.memory.surfaces.lessons: side`
+(the default). It is armed by evidence and not by activity: a fix pair, or a
+`finish` declaration of `done` in an operator turn with a passed check, since
+the last pass, and it runs at most once per operator turn. Under `agent`, the
+main agent writes these notes itself through `memory_note` with no idle lesson
+model pass. When it runs, retention
 extracts reusable lessons from the session's own receipts. The host also keeps
 commands the evidence proves, regardless of whether the lesson model proposes
 them. A command qualifies when it is one simple invocation that executes a
@@ -555,18 +557,18 @@ All keys live under `context.memory` in `settings.yaml` (`src/core/defaults.ts`,
 | `context.memory.cadenceToolCalls` | `10` | `2` | Minimum completed-tool interval between background interventions. |
 | `context.memory.trajectorySteps` | `8` | `1` | Completed tool-trajectory window analyzed during background evaluation. |
 | `context.memory.maxOutputTokens` | `2000` | `1` | Bounds the rendered memory-bank context, the ordinary policy-model completion, and the reminder (4 characters per token). An always-on-thinking model receives twice this value and at least `4000` tokens, within the model's own output cap, so it can still reach the strict envelope. |
-| `context.memory.timeoutMs` | `60000` | `1` | Wall-clock limit for one background memory-policy step, including its one permitted chat fallback attempt. The step is detached, so this deadline never delays a turn, but it does hold a request slot on a real inference endpoint that your own turns and dispatched workers queue against. Raise it only after inspecting the timeout and hit-rate evidence for the selected route. |
+| `context.memory.timeoutMs` | `60000` | `1` | Wall-clock limit for one background memory-policy step. The step is detached, so this deadline never delays a turn, but it does hold a request slot on a real inference endpoint that your own turns and dispatched workers queue against. Raise it only after inspecting the timeout and hit-rate evidence for the selected route. |
 
 ### Memory surfaces
 
-Each memory surface has one switch under `context.memory.surfaces`. A change applies at the next turn, with one exception: `memory_note` is attached when a session's tools are registered, so turning `lessons: agent` on reaches the tool in a new session, while an attached tool refuses from the next turn once the value changes.
+Each memory surface has one switch under `context.memory.surfaces`. A change applies at the next turn, with one exception: `memory_note` is attached when a session's tools are registered under `lessons: agent` or `lessons: side`, so turning it on reaches the tool in a new session, while an attached tool refuses from the next turn once `lessons` moves to `off` or `rules`.
 
 | Key | Default | Values | Effect |
 | --- | --- | --- | --- |
-| `context.memory.surfaces.lessons` | `agent` | `off`, `rules`, `agent`, `side` | Who writes cross-session notes. `agent` gives the main agent `memory_note`. `rules` keeps only rule-captured fix pairs. `side` adds the memory model's lesson pass and completed-task retention. `off` writes nothing. Rules capture runs under every value but `off`. |
+| `context.memory.surfaces.lessons` | `side` | `off`, `rules`, `agent`, `side` | Who writes cross-session notes, cumulatively. `off` writes nothing. `rules` keeps only rule-captured fix pairs. `agent` adds `memory_note`. `side` keeps both and adds one idle lesson step per armed completed task between turns. |
 | `context.memory.surfaces.delivery` | `decision` | `off`, `section`, `decision`, `broadcast` | Which channels deliver lessons. See [Offer a lesson beside the action it concerns](#offer-a-lesson-beside-the-action-it-concerns). A running session's `# Memory` section keeps what it was compiled with. |
-| `context.memory.surfaces.correct` | `rules` | `rules`, `model` | In-session correction after repeated failures. `rules` keeps the repeated-failure annotation and makes no model call. `model` adds a model step on two consecutive tool errors or a loop signal. |
-| `context.memory.surfaces.bank` | `rules` | `rules`, `model` | Task-bank maintenance. `rules` writes procedural entries from failures and knowledge from your statements. `model` adds a model step every `context.memory.cadenceToolCalls` tools. |
+| `context.memory.surfaces.correct` | `model` | `rules`, `model` | In-session correction after repeated failures. `rules` keeps the repeated-failure annotation and makes no model call. `model` adds a model step on two consecutive tool errors or a loop signal. |
+| `context.memory.surfaces.bank` | `model` | `rules`, `model` | Task-bank maintenance. `rules` writes procedural entries from failures and knowledge from your statements. `model` adds a model step every `context.memory.cadenceToolCalls` tools once a fold is near. |
 | `context.memory.surfaces.history` | `off` | `off`, `on` | Reviewing this repository's earlier sessions for lessons while the session is idle. Set `on` to turn it on. `pancode memory consolidate` is the separate model-free pass. |
 | `context.memory.surfaces.observe` | `off` | `off`, `on` | Preparing observation notes for a predicted compaction. |
 
@@ -576,7 +578,7 @@ Memory does not call a model after every tool. Signals accumulate and coalesce a
 a turn-end or native tool-batch boundary; at most one prompted step is started for
 that boundary, and it runs detached from it.
 
-The interval trigger runs only under `context.memory.surfaces.bank: model`, and the tool-error streak and loop signal only under `context.memory.surfaces.correct: model`; both default to `rules`, under which the repeated-failure and post-compaction rows below still run and make no model call.
+The interval trigger runs under `context.memory.surfaces.bank: model` (the default), and the tool-error streak and loop signal under `context.memory.surfaces.correct: model` (the default); setting either to `rules` keeps the repeated-failure and post-compaction rows below with no model call.
 
 | Trigger | Behavior |
 | --- | --- |
@@ -701,12 +703,9 @@ restoration belong to the rules tier and need no model.
 ## Cost and defaults
 
 The rules tier is enabled by `context.memory.enabled` and makes no model calls.
-The LLM tier runs on the active preset's `memory` slot. With the slot unset it
-follows the live chat route: each
-step uses whatever `chat.connection` and `chat.model` are at that moment, so memory
-tokens are billed to the chat model unless memory has its own route. The rules tier
-answers alone when no chat route is configured, and under the default
-[memory surfaces](#memory-surfaces) no automatic model step is started. Its default timeout is `context.memory.timeoutMs: 60000`.
+The LLM tier runs on `routes.memory` (falling back to `routes.side`, then the
+computed default route plan). When `routes.memory` resolves `off` or `unrouted`,
+the rules tier answers alone. Its default timeout is `context.memory.timeoutMs: 60000`.
 
 Each model step's calls are journaled under the `memory` agent role and shown
 as `memory steps` in `/usage`. `pancode usage report` reads the same journal
@@ -718,45 +717,43 @@ A step shares the resolved endpoint's request capacity. When known occupancy
 exhausts that capacity, the step is skipped with reason `endpoint_busy`. A shared
 gateway URL alone does not imply one request slot or one physical server.
 
-### Dedicated routing, chat fallback and endpoint capacity
+### Dedicated routing, fallback chains and endpoint capacity
 
-PanCode uses the active preset's `memory` slot when it is set. With no slot, it
-uses the active chat route. When the slot's route is known unavailable, or its
-model is not loaded, it uses the active chat route for that step. A step is skipped
-entirely when the endpoint has no request capacity left.
+PanCode resolves `routes.memory` (then `routes.side`, then computed defaults)
+through `resolveSideRoute`. When a target in the chain fails with a classified
+route or cold-model failure (`model_not_resident:`, `residency_unknown`,
+unreachable, or destination refusal), `walkSideRouteChain` announces one
+`route-fallback` notice and tries the next target in the chain. Unlike waited-on
+roles (`compaction` and `judge`), `memory` never falls back to `main` unless
+your route list explicitly includes `main`; when no target remains, a cold slot
+stops loudly until a residency probe sees the model resident again. A step is
+skipped entirely when the endpoint has no request capacity left.
 
 <details>
-<summary>Exactly which failures permit a chat attempt, and how capacity is counted</summary>
+<summary>Fallback chain rules, information flow and capacity accounting</summary>
 
-If the dedicated route is
-known unavailable (missing connection/runtime, down connection, absent model in a known
-catalog, or a model reported unloaded/loading), PanCode selects the active chat
-route for that step. A runtime client error on the dedicated route, or an
-information-flow refusal of the dedicated destination, permits one chat attempt
-within the original remaining deadline. It does not retry after a
-timeout, cancellation, session/branch switch, malformed envelope, or a model's
-explicit silence. The fallback never falls back again. Both routes unavailable
-produce a visible `client_error` outcome. A memory role with no connection and model
-is not a fallback case: it uses the active chat route directly, with no second
-route behind it, so an unreachable chat route records `client_error` for the step
-and the rules tier keeps working. An explicit route that equals the chat route
-has no distinct fallback either.
+A classified route failure, cold-model refusal or information-flow refusal on a
+target lets `walkSideRouteChain` advance to the next target in `routes.memory`
+(or `routes.side`) within the remaining deadline. Timeouts, cancellations,
+session/branch switches, malformed envelopes and explicit silence do not advance
+the chain. When no target remains usable, the step records `client_error` (or
+`information_flow_blocked`) and the rules tier keeps working.
 
 An information-flow refusal means restricted context cannot reach the selected
 background model. The step records `information_flow_blocked`, the telemetry row
 carries the admission diagnostic as `refusalReason`, and an interactive session
-raises one `Memory skipped connection <id>: <reason>` notice per session. When the chat
-fallback is admitted, its own `Memory: configured route client error: <reason>`
-notice takes the footer's compact row at once, and **Alt+U** opens the page listing
-both. A headless run starts no background step, because no later turn would carry
-its reminder, so it shows neither. The chat fallback is
-admitted against the same policy, so a restricted session can end with no model
-step at all. From its first label on, a restricted session also files no new lesson, starts no
-completed-task retention for a task after the label and promotes no entry, because a durable record carries no
-label and reaches every later route. `pancode memory propose --from-evidence` refuses the same way when the run
-carries a label or its dispatching session does. Text recorded before the label can still be
-filed or gain evidence: history review stops at the label, and a retention already
-running, an interrupted one for a task finished before the label or a record already filed holds only what came before it. See [Information flow](information-flow.md).
+raises one `Memory skipped connection <id>: <reason>` notice per session. A
+headless run starts no background step, because no later turn would carry its
+reminder. Each target in a fallback chain is admitted against the same policy,
+so a restricted session can end with no model step at all. From its first label
+on, a restricted session also files no new lesson, starts no completed-task
+retention for a task after the label and promotes no entry, because a durable
+record carries no label and reaches every later route. `pancode memory propose
+--from-evidence` refuses the same way when the run carries a label or its
+dispatching session does. Text recorded before the label can still be filed or
+gain evidence: history review stops at the label, and a retention already
+running, an interrupted one for a task finished before the label or a record
+already filed holds only what came before it. See [Information flow](information-flow.md).
 
 A runtime notice names the selected chat fallback and its reason. Routing stays
 session-local and does not edit saved settings. Each attempted call records its
@@ -844,8 +841,8 @@ the next cadence tick or turn end decides again.
 ## Choosing a background model
 
 Memory reads a trajectory and writes a bounded envelope. A small model can reduce
-latency and resource use. PanCode requests the `memory` slot's `:thinking` level
-for the memory route, and a slot without one asks for thinking off.
+latency and resource use. PanCode requests the resolved `routes.memory` target's
+`:thinking` level, and a target without one asks for thinking off.
 
 The off request depends on runtime and model metadata: llama.cpp reads
 `chat_template_kwargs.enable_thinking`, and LM Studio reads `reasoning_effort`,
@@ -857,12 +854,14 @@ upstream thinking-off mode, so an off request resolves to low effort. The parser
 discards reasoning blocks and keeps the envelope; the output budget allows room
 for a reasoning preamble.
 
-No dedicated memory model is selected by default, so memory uses the chat model.
-Set the active preset's `memory` slot to move it to a smaller model. A slot whose
-model the connection's last probe saw as not loaded is refused, and the step runs
-on the chat route instead; `/preset` shows which route each role resolves to. The role uses the same connection machinery as chat and workers, so its model
-can be local, remote, or shared with chat when request capacity permits. Local co-residency requires the models, KV caches, and
-parallel slots to fit available memory.
+Set `routes.memory` (or `routes.side`) with `/routes` or `pancode routes set memory <connection/model>`
+to direct memory to a smaller model, or pass a list such as
+`[memory-dedicated/model, main]` when you want an explicit fallback. `/routes`
+and `pancode routes --why memory` show which target `memory` resolves to. The
+role uses the same connection machinery as chat and workers, so its model can be
+local, remote, or shared with chat when request capacity permits. Local
+co-residency requires the models, KV caches, and parallel slots to fit available
+memory.
 
 ## Operator setup
 
@@ -876,24 +875,18 @@ context:
     surfaces:
       observe: off
       delivery: decision
-      lessons: agent
-      correct: rules
-      bank: rules
+      lessons: side
+      correct: model
+      bank: model
       history: off
-    connection: null
-    model: null
-    thinkingLevel: off
     cadenceToolCalls: 10
     trajectorySteps: 8
     maxOutputTokens: 2000
     timeoutMs: 60000
 ```
 
-With no `memory` slot in the active preset, a memory model step runs on the active
-chat route. `/memory` shows `Route source: chat` with the connection and model in
-use, and the route line in the system prompt reads `memory =chat (no memory model
-set)`. Set `context.memory.enabled:
-false` for no memory model calls at all.
+Set `context.memory.enabled: false` to disable memory entirely, or
+`routes.memory: off` to disable memory model calls while keeping the rules tier.
 
 `/memory` opens on eligible lessons and also shows the current tier, last
 decision, live bank, and a bounded history of the last twenty memory steps with their
@@ -903,13 +896,14 @@ those outcomes produce no transcript entry by design and only an actual injectio
 reaches the transcript. It carries counts and outcomes only, never bank or
 trajectory text.
 
-`/settings` exposes controls for every key above, with shorter operator-facing
-row labels. The memory route is the active preset's `memory` slot, independent of
-the chat connection and the fleet default. Set it in `settings.yaml`, with
-`pancode configure --section context`, or by asking Panos, which changes
-`presets.<name>.memory` after you approve the diff. `/preset <name>` switches the
-running session to another preset's slots at once. Each step resolves its route
-from the effective settings when it starts.
+`/settings` exposes controls for every key under `context.memory`, with shorter
+operator-facing row labels. The memory route is `routes.memory` (falling back
+to `routes.side` and computed defaults), independent of `routes.main` and
+`routes.agents`. Set it in `settings.yaml`, with `pancode routes set memory <target>`,
+in `/routes`, or by asking Panos, which changes `routes.memory` through
+`configure_pancode` after you approve the diff. `/routes use <set>` switches the
+running session to another route set at once. Each step resolves its route from
+the effective settings when it starts.
 
 An example gateway topology keeps the three backend routes distinct:
 
@@ -918,26 +912,24 @@ An example gateway topology keeps the three backend routes distinct:
 
 | Role | Connection | Runtime and endpoint | Model | Capacity |
 | --- | --- | --- | --- | --- |
-| Chat and memory fallback | `chat-connection` | LiteLLM at `http://localhost:4000` | `chat-profile/qwen3.8-27b` | Gateway-owned unless an explicit or observed endpoint bound is available |
+| Main chat | `chat-connection` | LiteLLM at `http://localhost:4000` | `chat-profile/qwen3.8-27b` | Gateway-owned unless an explicit or observed endpoint bound is available |
 | Preferred background memory | `memory-dedicated` | Same LiteLLM gateway | `memory-profile/qwen3.5-4b` | Same capacity evidence rules |
-| Alternative memory candidate | `memory-fallback` | Same LiteLLM gateway | `memory-profile/nemotron-3.5-lightning-30b-a3b` | Same capacity evidence rules |
+| Fallback memory candidate | `memory-fallback` | Same LiteLLM gateway | `memory-profile/nemotron-3.5-lightning-30b-a3b` | Same capacity evidence rules |
 
 The corresponding role selection in `settings.yaml` is:
 
 ```yaml
-chat:
-  connection: chat-connection
-  model: chat-profile/qwen3.8-27b
-context:
+routes:
+  main: chat-connection/chat-profile/qwen3.8-27b
   memory:
-    connection: memory-dedicated
-    model: memory-profile/qwen3.5-4b
+    - memory-dedicated/memory-profile/qwen3.5-4b
+    - memory-fallback/memory-profile/nemotron-3.5-lightning-30b-a3b
 ```
 
 These are example configured connection/model IDs, not built-in routes. Compare a
 slow dedicated model with an alternative using actual step latency, valid bank
-writes and known usage; the active chat route remains the fallback. Do not create
-aliases or change endpoint URLs just to bypass capacity accounting.
+writes and known usage. Do not create aliases or change endpoint URLs just to
+bypass capacity accounting.
 
 </details>
 
@@ -956,10 +948,10 @@ the real connection surfaces to verify the route:
 pancode connections --probe
 pancode models --connection memory-dedicated
 pancode models --connection chat-connection
-pancode
+pancode routes --why memory
 ```
 
-Then inspect `/settings models`, `/settings`, and `/memory`. Local co-residency still
+Then inspect `/routes`, `/settings`, and `/memory`. Local co-residency still
 matters: the background model, action model, their KV caches, and parallel slots
 must fit the host's available memory. Increase `context.memory.timeoutMs` for
 a deliberately slow local route; lowering `context.memory.maxOutputTokens`
@@ -967,9 +959,9 @@ bounds the visible reminder and ordinary completion budget but does not change
 the background model's strict output grammar.
 
 For an immediate kill switch, set `context.memory.enabled` to `false` in
-`/settings`. Removing the preset's `memory` slot instead returns the role to the active
-chat route and keeps the model tier running; choosing **Chat route · no memory
-model set** in `pancode configure` does the same.
+`/settings`. Clearing `routes.memory` (`pancode routes clear memory`) returns
+the role to `routes.side` and computed defaults, while setting `routes.memory: off`
+stops memory model calls and keeps the rules tier running.
 
 ## Where what the tier writes ends up
 
@@ -989,11 +981,9 @@ this store bridge (`src/domains/memory/task-bank-promotion.ts`).
 knowledge can also pass the guardian gate described above. A step with
 no session, or one running outside a canonical repository, proposes nothing:
 global scope broadens applicability to every future session and is not a claim a
-background step may make on the operator's behalf. An unapproved proposal that is
-never reviewed becomes eligible for `memory prune --stale` after 30 days. When the
-store reaches its 500-record cap, unpromoted notes make room, those without
-evidence before evidence-backed ones and then the one observed longest ago
-first. A lesson and a record you approved or rejected are never evicted. An
+background step may make on the operator's behalf. Remove unwanted or stale
+records with `pancode memory forget <id...>` (or `/forget`), or tidy the store
+with `pancode memory consolidate`. When the store reaches its 500-record cap, unpromoted notes make room, those without evidence before evidence-backed ones and then the one observed longest ago first. A lesson and a record you approved or rejected are never evicted. An
 invalid record is skipped with one
 notice instead of disabling memory and is dropped by the next store write;
 `pancode memory list` reports how many records were set aside. The repository
