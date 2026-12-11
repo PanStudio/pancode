@@ -95,8 +95,9 @@ test("production Stage 0 static closure stays within its measured bundle budget"
 	// 16-color pairs, NO_COLOR rules and redesigned first-frame chrome. First-frame speed is still the goal; the cap
 	// only catches a leak. 0.9.6 raised it to 500,000 by maintainer ruling: the first frame gets what a top-notch
 	// experience needs, and a leak through a render module still shows here at several times this number.
-	// 0.9.9 raised it to 525,000 by maintainer ruling after the pre-release Stage 0 closure reached 521,553 B.
-	ok(pancodeBytes <= 525_000, `Stage 0 PanCode source bytes: ${pancodeBytes} > 525,000`);
+	// 0.9.9 raised it to 525,000 by maintainer ruling after the pre-release Stage 0 closure reached 521,553 B;
+	// raised to 530,000 by maintainer ruling on 2026-12-10 for the PanTerm home boot, home rail and first-run tour.
+	ok(pancodeBytes <= 530_000, `Stage 0 PanCode source bytes: ${pancodeBytes} > 530,000`);
 });
 
 test("CLI entry static closure loads no Effect", () => {
