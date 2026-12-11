@@ -457,7 +457,8 @@ function wslPantermControlFindings(fix: boolean, platform: NodeJS.Platform): Doc
 	if (binary === null || runnable(binary)) return [];
 	const receipt = readStrictText(join(dirname(binary), "pancode-install.json"));
 	try {
-		if ((JSON.parse(receipt ?? "null") as { owner?: unknown } | null)?.owner !== "pancode") return [];
+		const parsed = JSON.parse(receipt ?? "null") as { schema?: unknown; owner?: unknown; id?: unknown } | null;
+		if (parsed?.schema !== 1 || parsed.owner !== "pancode" || parsed.id !== "panterm") return [];
 	} catch {
 		return [];
 	}

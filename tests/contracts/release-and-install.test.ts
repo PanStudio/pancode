@@ -923,7 +923,10 @@ if (action === "activate") {
 			const freshStaging = join(ptParent, ".0.5.32-1.incomplete-fresh");
 			for (const dir of [superseded, unownedSibling, staleStaging, freshStaging]) mkdirSync(dir, { recursive: true });
 			writeFileSync(join(superseded, "panterm"), "old");
-			writeFileSync(join(superseded, "pancode-install.json"), JSON.stringify({ owner: "pancode" }));
+			writeFileSync(
+				join(superseded, "pancode-install.json"),
+				JSON.stringify({ schema: 1, owner: "pancode", id: "panterm" }),
+			);
 			writeFileSync(join(unownedSibling, "panterm"), "user");
 			const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
 			utimesSync(staleStaging, twoHoursAgo, twoHoursAgo);
@@ -1347,7 +1350,10 @@ if (action === "activate") {
 		const freshStaging = join(ptParent, ".0.5.32-1.incomplete-fresh");
 		for (const dir of [oldVer, unownedSibling, staleStaging, freshStaging]) mkdirSync(dir, { recursive: true });
 		writeFileSync(join(oldVer, "panterm.exe"), "old");
-		writeFileSync(join(oldVer, "pancode-install.json"), JSON.stringify({ owner: "pancode" }));
+		writeFileSync(
+			join(oldVer, "pancode-install.json"),
+			JSON.stringify({ schema: 1, owner: "pancode", id: "panterm" }),
+		);
 		writeFileSync(join(unownedSibling, "panterm.exe"), "user");
 		const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
 		utimesSync(staleStaging, twoHoursAgo, twoHoursAgo);
@@ -1542,7 +1548,10 @@ if (action === "activate") {
 				const unlockedSibling = join(seeded.dataDir, "tools", "panterm", "0.5.31-1");
 				mkdirSync(unlockedSibling, { recursive: true });
 				writeFileSync(join(unlockedSibling, "panterm.exe"), "MZ-old");
-				writeFileSync(join(unlockedSibling, "pancode-install.json"), JSON.stringify({ owner: "pancode" }));
+				writeFileSync(
+					join(unlockedSibling, "pancode-install.json"),
+					JSON.stringify({ schema: 1, owner: "pancode", id: "panterm" }),
+				);
 				const outsideTarget = join(scope.dir, "outside-junction-target");
 				mkdirSync(outsideTarget, { recursive: true });
 				writeFileSync(join(outsideTarget, "keep.txt"), "do-not-delete\n");
@@ -2188,7 +2197,7 @@ if (action === "activate") {
 				writeFileSync(join(realOutside, "panterm.exe"), "MZ-decoy");
 				writeFileSync(
 					join(realOutside, "pancode-install.json"),
-					JSON.stringify({ owner: "pancode", id: "panterm", distro: "Ubuntu-24.04" }),
+					JSON.stringify({ schema: 1, owner: "pancode", id: "panterm", distro: "Ubuntu-24.04" }),
 				);
 				mkdirSync(join(winLocal, "PanCode"), { recursive: true });
 				symlinkSync(realOutside, join(winLocal, "PanCode", "PanTerm"));

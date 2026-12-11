@@ -44,7 +44,6 @@ param(
 	[switch]$NoAutoUpdate,
 	[switch]$AutoUpdate,
 	[switch]$Rollback,
-	[switch]$PantermOnly,
 	[switch]$LeavePrerelease,
 	[switch]$NoPostInstall,
 	[switch]$Gui,
@@ -213,7 +212,7 @@ function Install-Pancode {
 		if (-not (Test-Path -LiteralPath $receiptPath) -or -not (Test-Path -LiteralPath $binPath)) { return $false }
 		try {
 			$receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
-			if (-not $receipt -or $receipt.owner -ne "pancode") { return $false }
+			if (-not $receipt -or [int]$receipt.schema -ne 1 -or $receipt.owner -ne "pancode" -or $receipt.id -ne "panterm") { return $false }
 			if ([string]$receipt.archiveSha256 -ne $ExpectedArchiveSha) { return $false }
 			if (-not $receipt.binarySha256) { return $false }
 			$binSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $binPath).Hash.ToLowerInvariant()
@@ -269,7 +268,6 @@ function Install-Pancode {
 		Ok "dry run complete; nothing was downloaded or changed"
 		return
 	}
-	if ($Options.PantermOnly -and -not $pantermSupported) { return }
 
 	$manifestFile = Join-Path $installRoot "install.json"
 	if ($Options.Rollback -and -not (Test-Path -LiteralPath $manifestFile)) { Fail "no installer manifest at $manifestFile; nothing to roll back" }
@@ -294,41 +292,13 @@ function Install-Pancode {
 	$lockPid = Join-Path $lock "pid"
 	$lockHost = Join-Path $lock "host"
 	$thisHost = [string]$env:COMPUTERNAME
-	$lockOwned = $true
 	try { New-Item -ItemType Directory -Path $lock -ErrorAction Stop | Out-Null }
 	catch {
 		$ownerPid = ([string](Get-Content -LiteralPath $lockPid -Raw -ErrorAction SilentlyContinue)).Trim()
 		$ownerHost = ([string](Get-Content -LiteralPath $lockHost -Raw -ErrorAction SilentlyContinue)).Trim()
 		$parsed = 0
 		$reclaimed = $false
-		$inherited = $false
-		if ($Options.PantermOnly -and $ownerHost -and $ownerHost -eq $thisHost -and [int]::TryParse($ownerPid, [ref]$parsed) -and $parsed -gt 0) {
-			# Older installers (such as 0.9.8) hold .install-lock across `pancode upgrade --post-install`,
-			# which invokes this script with -PantermOnly. Walk ParentProcessId with creation-time ordering
-			# so a reused Windows PID never masquerades as a live ancestor.
-			try {
-				$cur = $PID
-				$curProc = Get-CimInstance Win32_Process -Filter "ProcessId=$cur" -ErrorAction SilentlyContinue
-				$lockTime = (Get-Item -LiteralPath $lock -ErrorAction SilentlyContinue).LastWriteTime
-				for ($hop = 0; $hop -lt 32 -and $curProc -and $curProc.CreationDate; $hop++) {
-					$parent = [int]$curProc.ParentProcessId
-					if ($parent -le 0 -or $parent -eq $cur) { break }
-					$parentProc = Get-CimInstance Win32_Process -Filter "ProcessId=$parent" -ErrorAction SilentlyContinue
-					if (-not $parentProc -or -not $parentProc.CreationDate -or $parentProc.CreationDate -gt $curProc.CreationDate) { break }
-					if ($parent -eq $parsed) {
-						if ($lockTime -and $parentProc.CreationDate -le $lockTime.AddSeconds(5)) { $inherited = $true }
-						break
-					}
-					$cur = $parent
-					$curProc = $parentProc
-				}
-			} catch {
-				$inherited = $false
-			}
-		}
-		if ($inherited) {
-			$lockOwned = $false
-		} elseif ($ownerHost -and $ownerHost -eq $thisHost -and [int]::TryParse($ownerPid, [ref]$parsed) -and
+		if ($ownerHost -and $ownerHost -eq $thisHost -and [int]::TryParse($ownerPid, [ref]$parsed) -and
 			-not (Get-Process -Id $parsed -ErrorAction SilentlyContinue) -and
 			((Get-Date) - (Get-Item -LiteralPath $lock).LastWriteTime).TotalMinutes -gt 10) {
 			$claim = "$lockPid.reclaim.$PID"
@@ -347,7 +317,7 @@ function Install-Pancode {
 				# Another reclaimer renamed the pid file first; this run stands down as locked.
 			}
 		}
-		if ($lockOwned -and -not $reclaimed) {
+		if (-not $reclaimed) {
 			$who = if ($ownerHost) { $ownerHost } else { "an unrecorded host" }
 			# Exit 75 (EX_TEMPFAIL), not 1: a held lock is another run or a recent
 			# crash, so a background update retries later instead of recording a failure.
@@ -355,17 +325,18 @@ function Install-Pancode {
 			exit 75
 		}
 	}
-	if ($lockOwned) {
-		[IO.File]::WriteAllText($lockHost, $thisHost)
-		[IO.File]::WriteAllText($lockPid, [string]$PID)
-		(Get-Item -LiteralPath $lock).LastWriteTime = Get-Date
-	}
+	[IO.File]::WriteAllText($lockHost, $thisHost)
+	[IO.File]::WriteAllText($lockPid, [string]$PID)
+	(Get-Item -LiteralPath $lock).LastWriteTime = Get-Date
 	$work = $null
 	$launchMode = $null
 	$preExistingChildren = @{}
 	Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" -ErrorAction SilentlyContinue |
 		ForEach-Object { $preExistingChildren[[int]$_.ProcessId] = $true }
 	try {
+	if ((Test-Path -LiteralPath $manifestFile) -and [int](Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json).schema -ne 3) {
+		Fail "$installRoot holds an installation this installer cannot read. Remove that directory (your settings and sessions live elsewhere and stay), or choose another -InstallDir, then rerun."
+	}
 	if ($Options.Rollback) {
 		$old = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
 		$helper = Join-Path $old.current "lib\node_modules\pancode\scripts\native-install.cjs"
@@ -376,9 +347,6 @@ function Install-Pancode {
 	$owner = Join-Path $installRoot ".installer-owner"
 	if (-not (Test-Path -LiteralPath (Join-Path $installRoot "install.json")) -and -not (Test-Path -LiteralPath $owner)) {
 		if (Test-Path -LiteralPath (Join-Path $installRoot "versions")) { Fail "refusing to claim an existing versions directory without installer ownership" }
-	}
-	if ((Test-Path -LiteralPath $manifestFile) -and [int](Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json).schema -ne 3) {
-		Fail "$installRoot holds an installation this installer cannot read. Remove that directory (your settings and sessions live elsewhere and stay), or choose another -InstallDir, then rerun."
 	}
 	$createdOwner = -not (Test-Path -LiteralPath $owner)
 	[IO.File]::WriteAllText($owner, "pancode-installer")
@@ -391,9 +359,6 @@ function Install-Pancode {
 		# Retain every installed version while old sessions may still use it.
 		$manifestPath = Join-Path $installRoot "install.json"
 		$old = if (Test-Path -LiteralPath $manifestPath) { Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json } else { $null }
-		if ($Options.PantermOnly) {
-			if (-not $old -or -not $old.node -or -not (Test-Path -LiteralPath $old.node)) { Fail "no installer manifest at $manifestPath" }
-		}
 		$previous = if ($old -and $old.current -and (Test-Path -LiteralPath $old.current)) { $old.current } else { "" }
 		if ($Options.Bundle) {
 			$bundleFile = $bundleSource
@@ -434,16 +399,14 @@ function Install-Pancode {
 				}
 				Fail "could not read $ReleaseBase/v$resolved/SHA256SUMS ($why); check the network or proxy (HTTPS_PROXY)"
 			}
-			if (-not $Options.PantermOnly) {
-				$expected = (Get-Content -LiteralPath $sums | Where-Object { $_ -match "^([0-9a-f]{64})\s+\*?$([regex]::Escape($asset))$" } | Select-Object -First 1) -replace "\s.*$", ""
-				if (-not $expected) { Fail "PanCode $resolved ships no $build bundle" }
-				$bundleFile = Join-Path $work $asset
-				Say "downloading $asset"
-				try { Get-File "$ReleaseBase/v$resolved/$asset" $bundleFile } catch { Fail "could not download $ReleaseBase/v$resolved/$asset ($(Get-DownloadFailure $_))" }
-				$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundleFile).Hash.ToLowerInvariant()
-				if ($actual -ne $expected) { Fail "$asset has SHA-256 $actual, but the release lists $expected; nothing was installed" }
-				Ok "verified $asset (sha256 $expected)"
-			}
+			$expected = (Get-Content -LiteralPath $sums | Where-Object { $_ -match "^([0-9a-f]{64})\s+\*?$([regex]::Escape($asset))$" } | Select-Object -First 1) -replace "\s.*$", ""
+			if (-not $expected) { Fail "PanCode $resolved ships no $build bundle" }
+			$bundleFile = Join-Path $work $asset
+			Say "downloading $asset"
+			try { Get-File "$ReleaseBase/v$resolved/$asset" $bundleFile } catch { Fail "could not download $ReleaseBase/v$resolved/$asset ($(Get-DownloadFailure $_))" }
+			$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundleFile).Hash.ToLowerInvariant()
+			if ($actual -ne $expected) { Fail "$asset has SHA-256 $actual, but the release lists $expected; nothing was installed" }
+			Ok "verified $asset (sha256 $expected)"
 		}
 
 		# Fetch (or locate beside -Bundle) and verify PanTerm before activating PanCode,
@@ -469,10 +432,7 @@ function Install-Pancode {
 				}
 			}
 			if ($ptMatches.Count -eq 0) {
-				$resolvedBase = ($resolved -split '-')[0]
-				if ([version]$resolvedBase -ge [version]"0.9.9") {
-					Fail "a PanCode component is missing from the release for $resolved; nothing was installed"
-				}
+				Fail "a PanCode component is missing from the release for $resolved; nothing was installed"
 			} elseif ($ptMatches.Count -gt 1) {
 				Fail "a PanCode component failed verification; nothing was installed"
 			} else {
@@ -549,9 +509,6 @@ function Install-Pancode {
 				}
 			}
 		}
-		if ($Options.PantermOnly) {
-			$node = [string]$old.node
-		} else {
 		# Each version prefix records the digest of the bundle it came from, so reinstalling that bundle
 		# activates the prefix again instead of unpacking a second copy beside it.
 		$bundleDigest = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundleFile).Hash.ToLowerInvariant()
@@ -641,7 +598,6 @@ function Install-Pancode {
 		$reported = & $node $entry --version
 		if ($LASTEXITCODE -ne 0) { Fail "active CLI failed version check" }
 		Ok "$reported"
-		}
 
 		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before post-install and GUI
 		# background/Start Menu setup so both find and target PanTerm (I-6 d/e).
@@ -810,7 +766,7 @@ const installInPlace = () => {
 	if (fs.existsSync(existingReceiptPath)) {
 		try {
 			const parsed = JSON.parse(fs.readFileSync(existingReceiptPath, "utf8"));
-			if (parsed && parsed.owner === "pancode") existingReceipt = parsed;
+			if (parsed && parsed.schema === 1 && parsed.owner === "pancode" && parsed.id === "panterm") existingReceipt = parsed;
 		} catch {}
 	}
 	fs.mkdirSync(destDir, { recursive: true });
@@ -821,9 +777,8 @@ const installInPlace = () => {
 	if (existingReceipt && Array.isArray(existingReceipt.files)) {
 		const nextSet = new Set(sortedRel);
 		for (const prev of existingReceipt.files) {
-			const prevPath = typeof prev === "string" ? prev : (prev && typeof prev.path === "string" ? prev.path : "");
-			if (!prevPath || nextSet.has(prevPath) || prevPath.includes("..") || prevPath.startsWith("/")) continue;
-			try { fs.rmSync(path.join(destDir, ...prevPath.split("/")), { force: true }); } catch {}
+			if (typeof prev !== "string" || !prev || nextSet.has(prev) || prev.includes("..") || prev.startsWith("/")) continue;
+			try { fs.rmSync(path.join(destDir, ...prev.split("/")), { force: true }); } catch {}
 		}
 	}
 	writeAtomicWin(existingReceiptPath, Buffer.from(receiptJson, "utf8"));
@@ -889,7 +844,7 @@ for (const entry of fs.readdirSync(parent)) {
 	if (entry.startsWith(".")) continue;
 	try {
 		const siblingReceipt = JSON.parse(fs.readFileSync(path.join(full, "pancode-install.json"), "utf8"));
-		if (siblingReceipt && siblingReceipt.owner === "pancode") {
+		if (siblingReceipt && siblingReceipt.schema === 1 && siblingReceipt.owner === "pancode" && siblingReceipt.id === "panterm") {
 			fs.rmSync(full, { recursive: true, force: true });
 		}
 	} catch {}
@@ -909,7 +864,6 @@ for (const entry of fs.readdirSync(parent)) {
 				Warn "PanCode is installed, but an optional desktop component could not be set up; PanCode will open in your terminal. Rerun the installer to retry: $ptRerun"
 			}
 		}
-		if ($Options.PantermOnly) { return }
 		if (-not $Options.NoPostInstall) {
 			$savedInstallGui = $env:PANCODE_INSTALL_GUI
 			$savedBundle = $env:PANCODE_BUNDLE
@@ -1033,16 +987,14 @@ for (const entry of fs.readdirSync(parent)) {
 			while ($Top -and (Remove-IfEmpty $Path) -and $Path -ne $Top) { $Path = Split-Path -Parent $Path }
 		}
 		$unclaimed = -not (Test-Path -LiteralPath (Join-Path $installRoot "install.json"))
-		if ($lockOwned) {
-			if ($unclaimed) {
-				if ($createdVersions) { Remove-IfEmpty (Join-Path $installRoot "versions") | Out-Null }
-				if ($createdOwner) { Remove-Item -LiteralPath (Join-Path $installRoot ".installer-owner") -Force -ErrorAction SilentlyContinue }
-			}
-			Remove-Item -LiteralPath $lock -Recurse -Force -ErrorAction SilentlyContinue
-			if ($unclaimed) {
-				Remove-CreatedChain $installRoot $createdRootTop
-				Remove-CreatedChain $binDir $createdBinTop
-			}
+		if ($unclaimed) {
+			if ($createdVersions) { Remove-IfEmpty (Join-Path $installRoot "versions") | Out-Null }
+			if ($createdOwner) { Remove-Item -LiteralPath (Join-Path $installRoot ".installer-owner") -Force -ErrorAction SilentlyContinue }
+		}
+		Remove-Item -LiteralPath $lock -Recurse -Force -ErrorAction SilentlyContinue
+		if ($unclaimed) {
+			Remove-CreatedChain $installRoot $createdRootTop
+			Remove-CreatedChain $binDir $createdBinTop
 		}
 	}
 	if ($launchMode -eq "prompt") {
@@ -1106,7 +1058,7 @@ try {
 	Install-Pancode -Options ([pscustomobject]@{
 		Version = $Version; Channel = $Channel; Bundle = $Bundle
 		InstallDir = $InstallDir; BinDir = $BinDir; IncludeClaudeSdk = [bool]$IncludeClaudeSdk; ModifyPath = [bool]$ModifyPath
-		NoModifyPath = [bool]$NoModifyPath; NoAutoUpdate = [bool]$NoAutoUpdate; AutoUpdate = [bool]$AutoUpdate; Rollback = [bool]$Rollback; PantermOnly = [bool]$PantermOnly
+		NoModifyPath = [bool]$NoModifyPath; NoAutoUpdate = [bool]$NoAutoUpdate; AutoUpdate = [bool]$AutoUpdate; Rollback = [bool]$Rollback
 		LeavePrerelease = [bool]$LeavePrerelease; NoPostInstall = [bool]$NoPostInstall; Gui = [bool]$Gui; NoGui = [bool]$NoGui
 		Yes = [bool]$Yes; Force = [bool]$Force; DryRun = [bool]$DryRun
 	})

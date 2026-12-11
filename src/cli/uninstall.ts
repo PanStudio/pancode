@@ -671,11 +671,12 @@ function inspectPantermReceipt(dir: string, expectedWslDistro?: string): Panterm
 		const st = lstatSync(receiptPath);
 		if (!st.isFile() || st.isSymbolicLink()) return "unowned";
 		const parsed = JSON.parse(readFileSync(receiptPath, "utf8")) as {
+			schema?: unknown;
 			owner?: unknown;
 			id?: unknown;
 			distro?: unknown;
 		};
-		if (parsed?.owner !== "pancode" || (parsed.id !== undefined && parsed.id !== "panterm")) {
+		if (parsed?.schema !== 1 || parsed.owner !== "pancode" || parsed.id !== "panterm") {
 			return "unowned";
 		}
 		if (expectedWslDistro !== undefined) {

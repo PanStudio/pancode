@@ -3,8 +3,7 @@
 import { spawn } from "node:child_process";
 import { accessSync, appendFileSync, constants, existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
-import { isDevVersion } from "../core/build-info.js";
+import { basename, dirname, join } from "node:path";
 import { initializePancodeHome } from "../core/init.js";
 import type { ReleaseSource } from "../core/release-version.js";
 import {
@@ -41,7 +40,6 @@ import { restoreConfiguredRuntimeComponents } from "../domains/install/runtime-c
 import { readStateInfo } from "../domains/install/state.js";
 import { updateFingerprint } from "../domains/install/update-check.js";
 import { getVersionInfo } from "../domains/install/version.js";
-import { resolvePantermLocation } from "../lib/panterm/config.js";
 import { printError } from "./argv.js";
 import type { InstallPresenter } from "./install-presenter.js";
 import { createInstallPresenter, formatBytes, measurePath, shortenPath } from "./install-presenter.js";
@@ -486,92 +484,11 @@ function presentBackgroundRestart(presenter: InstallPresenter, result: Backgroun
 	for (const warning of result.warnings ?? []) presenter.warn(warning);
 }
 
-const SHELL_PATH_MARK = "# added by pancode install.sh";
-
-/** True when any shell startup file already holds the installer's marked PATH block (operator opted into rc edits). */
-function shellRcHasInstallerPathBlock(): boolean {
-	const home = homedir();
-	const zdotdir = process.env.ZDOTDIR?.trim();
-	const xdgConfig = process.env.XDG_CONFIG_HOME?.trim();
-	const candidates = [
-		join(home, ".bashrc"),
-		join(home, ".zshrc"),
-		...(zdotdir && isAbsolute(zdotdir) ? [join(zdotdir, ".zshrc")] : []),
-		join(home, ".profile"),
-		join(home, ".config", "fish", "config.fish"),
-		...(xdgConfig && isAbsolute(xdgConfig) ? [join(xdgConfig, "fish", "config.fish")] : []),
-	];
-	for (const file of new Set(candidates)) {
-		try {
-			if (readFileSync(file, "utf8").includes(SHELL_PATH_MARK)) return true;
-		} catch {
-			// Absent or unreadable startup file does not opt into rc edits.
-		}
-	}
-	return false;
-}
-
-/**
- * Provision the release's desktop component (and prompt hook when the user opted into shell rc edits) during
- * `--post-install` when an older installer (such as 0.9.8) activated this release without doing so itself.
- */
-async function provisionInstallerDesktopComponent(
-	installation: Installation,
-	version: string,
-	presenter: InstallPresenter,
-): Promise<void> {
-	const record = installation.installer;
-	if (installation.kind !== "installer" || record === undefined) return;
-	if (parseReleaseVersion(version) === null) return;
-	if (isDevVersion(version) && !process.env.PANCODE_RELEASE_MIRROR?.trim()) return;
-	const windows = process.platform === "win32";
-	const script = join(installation.root, "scripts", windows ? "install.ps1" : "install.sh");
-	if (!existsSync(script)) return;
-	const args = windows
-		? [
-				"-NoProfile",
-				"-ExecutionPolicy",
-				"Bypass",
-				"-File",
-				script,
-				"-PantermOnly",
-				"-Version",
-				version,
-				"-InstallDir",
-				record.root,
-				"-BinDir",
-				dirname(record.launcher),
-			]
-		: [
-				script,
-				"--panterm-only",
-				"--version",
-				version,
-				"--install-dir",
-				record.root,
-				"--bin-dir",
-				dirname(record.launcher),
-				shellRcHasInstallerPathBlock() ? "--modify-path" : "--no-modify-path",
-			];
-	try {
-		await runChildWithOutput(windows ? "powershell.exe" : "sh", args, "desktop component setup", childEnv(), {
-			cwd: packageManagerCwd(record.root),
-		});
-		presenter.completedStep("Verified desktop component");
-	} catch {
-		presenter.warn("Optional desktop component could not be updated; PanCode will open in your terminal");
-	}
-}
-
-/**
- * Refresh an existing standalone Linux desktop entry owned by this installation after an upgrade or rollback.
- * When `previousInstallation` is supplied (rollback), removes the entry owned by `previousInstallation` first
- * so an older target version (such as 0.9.8) can recreate its own desktop entry cleanly.
- */
+/** Refresh an existing standalone Linux desktop entry owned by this installation after an upgrade or rollback. */
 async function refreshStandaloneLinuxDesktopLauncher(
 	targetInstallation: Installation,
 	presenter: InstallPresenter,
-	previousInstallation?: Installation,
+	warnOnFailure = false,
 ): Promise<void> {
 	if (process.platform !== "linux") return;
 	const desktopPrefix = xdgBaseDir(process.env.XDG_DATA_HOME, join(homedir(), ".local/share"));
@@ -583,23 +500,6 @@ async function refreshStandaloneLinuxDesktopLauncher(
 		return;
 	if (!existsSync(join(targetInstallation.root, "dist/gui/server.js"))) return;
 	try {
-		if (previousInstallation !== undefined) {
-			if (!existsSync(join(previousInstallation.root, "dist/gui/server.js"))) return;
-			const statusOut = await runChild(
-				nodeFor(previousInstallation),
-				[previousInstallation.entry, "gui", "launcher", "status", "--prefix", desktopPrefix],
-				"pancode gui launcher status",
-				childEnv(),
-			);
-			const parsed = JSON.parse(statusOut) as { status?: unknown };
-			if (parsed.status !== "installed") return;
-			await runChild(
-				nodeFor(previousInstallation),
-				[previousInstallation.entry, "gui", "launcher", "uninstall", "--prefix", desktopPrefix],
-				"pancode gui launcher uninstall",
-				childEnv(),
-			);
-		}
 		await runChild(
 			nodeFor(targetInstallation),
 			[targetInstallation.entry, "gui", "launcher", "install", "--prefix", desktopPrefix],
@@ -608,7 +508,7 @@ async function refreshStandaloneLinuxDesktopLauncher(
 		);
 		presenter.completedStep("Updated desktop launcher");
 	} catch {
-		if (previousInstallation !== undefined) {
+		if (warnOnFailure) {
 			presenter.warn("Desktop launcher was not updated; run `pancode gui launcher install`");
 		}
 	}
@@ -802,7 +702,7 @@ async function runUpgradeRollback(
 	}
 	// Only the default location is known here; nothing records an app set up in another directory.
 	else if (found === "absent") {
-		await refreshStandaloneLinuxDesktopLauncher(rolledBackInstallation, presenter, installation);
+		await refreshStandaloneLinuxDesktopLauncher(rolledBackInstallation, presenter, true);
 		presenter.commandAdvice(
 			`No desktop app is set up in the default location. One set up with --directory keeps its version until it restarts; to move it to ${toLabel}:`,
 			"pancode gui background restart --if-idle --directory <dir>",
@@ -1256,9 +1156,6 @@ export async function runUpgradeCommand(
 	// A bundle install makes no network call, so its post-install names the missing components instead of fetching them.
 	const offline = opts.postInstall && Boolean(process.env.PANCODE_BUNDLE?.trim());
 	await deps.restoreRuntimeComponents(presenter, { dryRun: false, ...(offline ? { offline } : {}) });
-	if (opts.postInstall && !offline && resolvePantermLocation() === null) {
-		await provisionInstallerDesktopComponent(installation, before, presenter);
-	}
 	if (!opts.postInstall && method === "source") sourceAdvice();
 
 	const after = getVersionInfo().pancode;

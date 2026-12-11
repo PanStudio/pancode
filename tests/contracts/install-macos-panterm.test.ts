@@ -351,7 +351,10 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		const staleStaging = join(ptParent, ".0.5.30-1.replaced-stale");
 		const freshStaging = join(ptParent, ".0.5.32-1.incomplete-fresh");
 		for (const dir of [superseded, unownedSibling, staleStaging, freshStaging]) mkdirSync(dir, { recursive: true });
-		writeFileSync(join(superseded, "pancode-install.json"), JSON.stringify({ owner: "pancode" }));
+		writeFileSync(
+			join(superseded, "pancode-install.json"),
+			JSON.stringify({ schema: 1, owner: "pancode", id: "panterm" }),
+		);
 		writeFileSync(join(unownedSibling, "keep.txt"), "user\n");
 		const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
 		utimesSync(staleStaging, twoHoursAgo, twoHoursAgo);
@@ -487,14 +490,13 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		assert.deepEqual(guiCalls, [{ args: ["gui", "background", "install", "--json"], pantermPresent: true }]);
 	});
 
-	it("validates SHA256SUMS, pre-0.9.9 skips, darwin-x64, universal fat Mach-O, wrong cputype, disallowed PAX xattrs, and chained escaping symlinks", async (t) => {
+	it("validates SHA256SUMS, missing release assets, darwin-x64, universal fat Mach-O, wrong cputype, disallowed PAX xattrs, and chained escaping symlinks", async (t) => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-install-mac-pt-edge-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
 		const darwinArmBin = makeFakeDarwinBin(root, "arm64");
 		const darwinX64Bin = makeFakeDarwinBin(root, "x86_64");
 		const target = "darwin-arm64";
 		const bundle099 = makeFakeBundle(root, "0.9.9", target);
-		const bundle098 = makeFakeBundle(root, "0.9.8", target);
 		const panterm = makeFakePantermArchive(root, "0.5.32-1", target, "edge");
 		const homeBad = join(root, "home-bad");
 		mkdirSync(homeBad, { recursive: true });
@@ -529,14 +531,11 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 			].join("\n"),
 		);
 
-		// 2. Missing macOS asset in 0.9.9 fails before activation; missing in 0.9.8 skips silently.
+		// 2. Missing macOS asset fails before activation.
 		const missingMirror = join(root, "missing-mirror");
 		mkdirSync(join(missingMirror, "v0.9.9"), { recursive: true });
-		mkdirSync(join(missingMirror, "v0.9.8"), { recursive: true });
 		copyFileSync(bundle099, join(missingMirror, `v0.9.9/pancode-0.9.9-${target}.tar.gz`));
-		copyFileSync(bundle098, join(missingMirror, `v0.9.8/pancode-0.9.8-${target}.tar.gz`));
 		writeFileSync(join(missingMirror, "v0.9.9/SHA256SUMS"), `${sha256File(bundle099)}  pancode-0.9.9-${target}.tar.gz\n`);
-		writeFileSync(join(missingMirror, "v0.9.8/SHA256SUMS"), `${sha256File(bundle098)}  pancode-0.9.8-${target}.tar.gz\n`);
 
 		// 3. Offline --bundle without sibling skips quietly; unverified sibling warns and skips; .sha256 sidecar installs darwin-x64 cleanly.
 		const offlineNoPt = join(root, "offline-no-pt");
@@ -629,11 +628,10 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 			]),
 		);
 
-		const [badRes, missing099, skip098, offSkip, unverifiedRes, x64Ok, fatOk, wrongCpuRes, badFatRes, paxRes, evilRes] =
+		const [badRes, missing099, offSkip, unverifiedRes, x64Ok, fatOk, wrongCpuRes, badFatRes, paxRes, evilRes] =
 			await Promise.all([
 				runEdge("bad", ["--version", "0.9.9"], { PANCODE_RELEASE_MIRROR: `file://${badMirror}` }),
 				runEdge("miss99", ["--version", "0.9.9"], { PANCODE_RELEASE_MIRROR: `file://${missingMirror}` }),
-				runEdge("skip98", ["--version", "0.9.8"], { PANCODE_RELEASE_MIRROR: `file://${missingMirror}` }),
 				runEdge("off1", ["--bundle", lonelyBundle]),
 				runEdge("x64-unverified", ["--bundle", x64UnvBundle], {}, darwinX64Bin),
 				runEdge("x64", ["--bundle", x64VerBundle], {}, darwinX64Bin),
@@ -656,9 +654,6 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		);
 		assertNoInternalJargon(missing099, "missing 0.9.9 asset");
 		assert.equal(existsSync(join(root, "install-miss99/install.json")), false);
-
-		assert.equal(skip098.status, 0, `${skip098.stdout}\n${skip098.stderr}`);
-		assertNoInternalJargon(skip098, "pre-0.9.9 skip");
 
 		assert.equal(offSkip.status, 0, `${offSkip.stdout}\n${offSkip.stderr}`);
 		assertNoInternalJargon(offSkip, "offline no sibling");

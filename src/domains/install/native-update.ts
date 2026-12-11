@@ -76,6 +76,7 @@ if (r.status === 0 && restartBackground) {
 			if (
 				typeof server.packageRoot === "string" &&
 				canonical(server.packageRoot).startsWith(versions) &&
+				manifest.schema === 3 &&
 				manifest.kind === "pancode-installer" &&
 				typeof manifest.node === "string" &&
 				typeof manifest.current === "string" &&

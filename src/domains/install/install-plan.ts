@@ -180,10 +180,7 @@ export function installRootServiceFiles(
 		[join(home, "Applications", "PanCode.app", "Contents", "MacOS"), (name) => name === "PanCode"],
 		[
 			join(env.APPDATA || join(home, "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs"),
-			(name) => {
-				const lower = name.toLowerCase();
-				return lower === "pancode.lnk" || lower === "pancode (windows).lnk";
-			},
+			(name) => name.toLowerCase() === "pancode.lnk",
 			true,
 		],
 	];

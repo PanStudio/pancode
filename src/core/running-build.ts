@@ -52,6 +52,7 @@ function activatedPackageRoot(root: string): string {
 	try {
 		const record = JSON.parse(readFileSync(join(dirname(versions), "install.json"), "utf8"));
 		if (
+			record.schema === 3 &&
 			record.kind === "pancode-installer" &&
 			typeof record.current === "string" &&
 			dirname(record.current) === versions &&
@@ -87,7 +88,12 @@ export function activatedNativeSwitch(
 	const versions = dirname(root.slice(0, -(suffix.length + 1)));
 	try {
 		const record = JSON.parse(readFileSync(join(dirname(versions), "install.json"), "utf8"));
-		if (record.kind !== "pancode-installer" || typeof record.current !== "string" || dirname(record.current) !== versions)
+		if (
+			record.schema !== 3 ||
+			record.kind !== "pancode-installer" ||
+			typeof record.current !== "string" ||
+			dirname(record.current) !== versions
+		)
 			return null;
 		const nextRoot = join(record.current, suffix);
 		if (sameDirectory(nextRoot, root) || !existsSync(join(nextRoot, "package.json"))) return null;
