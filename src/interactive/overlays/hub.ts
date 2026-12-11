@@ -490,7 +490,8 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			},
 			c: (item) => {
 				const subject = selected(item);
-				const companion = subject?.kind === "package" ? subject.companions?.[0] : undefined;
+				const companion =
+					subject?.kind === "package" && subject.companions?.length === 1 ? subject.companions[0] : undefined;
 				if (!companion) return;
 				const here = companion.copies.find((copy) => copy.scope === view.scope);
 				if (!here) {

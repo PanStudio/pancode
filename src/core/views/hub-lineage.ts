@@ -1,29 +1,26 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/**
- * Shared pure lineage helpers for the terminal hub and GUI catalog: structured
- * provenance facts, search terms, and receipt+pin verification before attributing
- * an official catalog row's lineage to an installed copy. Browser-safe.
- */
+/** Browser-safe hub projections shared by terminal and desktop: lineage facts, receipt verification, and discovery pairing. */
 
-import { type HubLineage, hubLineageLabel } from "./hub-words.js";
+import { type HubDomain, type HubEntryKind, type HubLineage, hubLineageLabel } from "./hub-words.js";
 
 export interface HubLineageFact {
 	readonly label: string;
 	readonly value: string;
-	/** True for secondary credit lines beneath the primary Provenance badge row. */
 	readonly secondary?: true;
 }
 
 export interface CopyLineageEvidence {
+	readonly ref: string;
 	readonly state: string;
 	readonly version?: string | undefined;
-	readonly origin: { readonly kind?: string; readonly url?: string; readonly host?: string };
+	readonly origin: Record<string, unknown>;
 	readonly recordedDigest?: string | undefined;
 	readonly observedDigest?: string | undefined;
 }
 
 export interface CatalogLineageEvidence {
+	readonly ref: string;
 	readonly catalogOrigin: string;
 	readonly lineage?: HubLineage | undefined;
 	readonly sha256?: string | undefined;
@@ -31,10 +28,28 @@ export interface CatalogLineageEvidence {
 	readonly version?: string | undefined;
 }
 
-/**
- * Structured provenance facts for any of the four editorial lineage kinds.
- * `compact` yields one summary row; default yields the badge row plus credits.
- */
+export interface HubDiscoveryPackage extends CatalogLineageEvidence {
+	readonly kind: HubEntryKind;
+	readonly name: string;
+	readonly category?: HubDomain | undefined;
+	readonly plugin?: string | undefined;
+	readonly copies: ReadonlyArray<{ readonly scope?: unknown }>;
+}
+
+export interface HubDiscoveryEntry<T extends HubDiscoveryPackage> {
+	readonly pkg: T;
+	readonly companions: readonly T[];
+}
+
+export interface HubDiscoveryIndex<T extends HubDiscoveryPackage> {
+	readonly catalog: readonly T[];
+	readonly catalogByRef: ReadonlyMap<string, T>;
+	readonly pluginByName: ReadonlyMap<string, T>;
+	readonly extensionsByPlugin: ReadonlyMap<string, T[]>;
+	readonly allResults: readonly HubDiscoveryEntry<T>[];
+	readonly extensionResults: readonly HubDiscoveryEntry<T>[];
+}
+
 export function hubLineageFacts(
 	lineage: HubLineage | undefined,
 	options: { compact?: boolean; join?: string } = {},
@@ -44,31 +59,33 @@ export function hubLineageFacts(
 	const join = options.join ?? " · ";
 	if (lineage.kind === "native") return [{ label: "Provenance", value: label }];
 	if (lineage.kind === "curated") {
-		if (options.compact) return [{ label: "Provenance", value: `${label} (${lineage.upstream})` }];
-		return [
-			{ label: "Provenance", value: label },
-			{ label: "Upstream", value: `${lineage.upstream} (${lineage.revision})`, secondary: true },
-			{ label: "Upstream license", value: lineage.license, secondary: true },
-			{ label: "Adaptation", value: lineage.adaptation, secondary: true },
-		];
+		return options.compact
+			? [{ label: "Provenance", value: `${label} (${lineage.upstream})` }]
+			: [
+					{ label: "Provenance", value: label },
+					{ label: "Upstream", value: `${lineage.upstream} (${lineage.revision})`, secondary: true },
+					{ label: "Upstream license", value: lineage.license, secondary: true },
+					{ label: "Adaptation", value: lineage.adaptation, secondary: true },
+				];
 	}
 	if (lineage.kind === "synthesized") {
 		const upstreams = lineage.upstreams.join(", ");
-		if (options.compact) return [{ label: "Provenance", value: upstreams ? `${label} (${upstreams})` : label }];
-		return [
-			{ label: "Provenance", value: label },
-			...(upstreams ? [{ label: "Upstreams", value: upstreams, secondary: true as const }] : []),
-			{ label: "Contribution", value: lineage.contribution, secondary: true },
-		];
+		return options.compact
+			? [{ label: "Provenance", value: upstreams ? `${label} (${upstreams})` : label }]
+			: [
+					{ label: "Provenance", value: label },
+					...(upstreams ? [{ label: "Upstreams", value: upstreams, secondary: true as const }] : []),
+					{ label: "Contribution", value: lineage.contribution, secondary: true },
+				];
 	}
-	if (options.compact) return [{ label: "Provenance", value: `${label} (${lineage.publisher})` }];
-	return [
-		{ label: "Provenance", value: label },
-		{ label: "Community source", value: `${lineage.publisher}${join}${lineage.source}`, secondary: true },
-	];
+	return options.compact
+		? [{ label: "Provenance", value: `${label} (${lineage.publisher})` }]
+		: [
+				{ label: "Provenance", value: label },
+				{ label: "Community source", value: `${lineage.publisher}${join}${lineage.source}`, secondary: true },
+			];
 }
 
-/** Searchable tokens contributed by a row's editorial lineage. */
 export function hubLineageSearchTerms(lineage: HubLineage | undefined): string[] {
 	if (!lineage) return [];
 	const base = [lineage.kind, hubLineageLabel(lineage)];
@@ -79,18 +96,73 @@ export function hubLineageSearchTerms(lineage: HubLineage | undefined): string[]
 }
 
 /**
- * Whether an installed copy's own receipt and digest prove it came from an official catalog
- * row's reviewed bytes. Local, imported, drifted, delisted, or version/digest-mismatched
- * copies never inherit an official lineage badge or review tier by name collision alone.
+ * Return the official catalog row ONLY when the installed copy's receipt origin, version,
+ * recorded digest, AND positively observed current-byte digest match that row.
  */
-export function copySupportsCatalogLineage(
+export function verifiedCatalogForCopy<T extends CatalogLineageEvidence>(
 	copy: CopyLineageEvidence,
-	catalog: CatalogLineageEvidence | undefined,
-): boolean {
-	if (!catalog || catalog.catalogOrigin === "installed" || !catalog.lineage || !catalog.sha256) return false;
-	if (copy.state === "damaged" || !copy.recordedDigest || copy.recordedDigest !== catalog.sha256) return false;
-	if (copy.observedDigest !== undefined && copy.observedDigest !== copy.recordedDigest) return false;
-	if (catalog.version && copy.version && copy.version !== catalog.version) return false;
-	if (copy.origin.kind === "bundled") return true;
-	return copy.origin.kind === "remote" && !copy.origin.host && copy.origin.url === catalog.sourceUrl;
+	catalogByRef: ReadonlyMap<string, T>,
+): T | undefined {
+	const catalog = catalogByRef.get(copy.ref);
+	if (!catalog || catalog.catalogOrigin === "installed" || !catalog.lineage || !catalog.sha256) return undefined;
+	if (copy.state === "damaged" || copy.state === "invalid" || !copy.recordedDigest || !copy.observedDigest)
+		return undefined;
+	if (copy.recordedDigest !== catalog.sha256 || copy.observedDigest !== copy.recordedDigest) return undefined;
+	if (catalog.version && copy.version && copy.version !== catalog.version) return undefined;
+	const origin = copy.origin as { kind?: unknown; url?: unknown; host?: unknown };
+	if (origin.kind === "bundled") return catalog;
+	return origin.kind === "remote" && !origin.host && origin.url === catalog.sourceUrl ? catalog : undefined;
+}
+
+export function buildHubDiscovery<T extends HubDiscoveryPackage>(packages: readonly T[]): HubDiscoveryIndex<T> {
+	const catalog = packages.filter((pkg) => pkg.catalogOrigin !== "installed");
+	const catalogByRef = new Map<string, T>();
+	const pluginByName = new Map<string, T>();
+	const extensionsByPlugin = new Map<string, T[]>();
+	for (const pkg of catalog) {
+		catalogByRef.set(pkg.ref, pkg);
+		if (pkg.kind === "plugin") pluginByName.set(pkg.name, pkg);
+	}
+	const folded = new Set<string>();
+	const companionsByPluginRef = new Map<string, T[]>();
+	for (const pkg of catalog) {
+		if (pkg.kind !== "extension" || !pkg.plugin) continue;
+		const list = extensionsByPlugin.get(pkg.plugin);
+		if (list) list.push(pkg);
+		else extensionsByPlugin.set(pkg.plugin, [pkg]);
+		const partner = pluginByName.get(pkg.plugin);
+		if (partner && partner.category === pkg.category) {
+			const paired = companionsByPluginRef.get(partner.ref);
+			if (paired) paired.push(pkg);
+			else companionsByPluginRef.set(partner.ref, [pkg]);
+			folded.add(pkg.ref);
+		}
+	}
+	const allResults: HubDiscoveryEntry<T>[] = [];
+	const extensionResults: HubDiscoveryEntry<T>[] = [];
+	for (const pkg of catalog) {
+		if (pkg.kind === "extension") extensionResults.push({ pkg, companions: [] });
+		if (!folded.has(pkg.ref)) {
+			allResults.push({ pkg, companions: pkg.kind === "plugin" ? (companionsByPluginRef.get(pkg.ref) ?? []) : [] });
+		}
+	}
+	return { catalog, catalogByRef, pluginByName, extensionsByPlugin, allResults, extensionResults };
+}
+
+export function hubCompanionNotes<T extends HubDiscoveryPackage>(
+	pkg: Pick<T, "kind" | "name" | "plugin">,
+	index: Pick<HubDiscoveryIndex<T>, "pluginByName" | "extensionsByPlugin">,
+): Array<{ ref: string; note: string }> {
+	if (pkg.kind === "extension" && pkg.plugin) {
+		const partner = index.pluginByName.get(pkg.plugin);
+		const where = partner?.copies.length
+			? `installed (${partner.copies.map((c) => String(c.scope)).join(", ")})`
+			: "not installed";
+		return [{ ref: `plugin:${pkg.plugin}`, note: `Serves plugin:${pkg.plugin} (${where}).` }];
+	}
+	if (pkg.kind !== "plugin") return [];
+	return (index.extensionsByPlugin.get(pkg.name) ?? []).map((ext) => ({
+		ref: ext.ref,
+		note: `Optional companion ${ext.ref} (${ext.copies.length ? `installed (${ext.copies.map((c) => String(c.scope)).join(", ")})` : "optional, not installed"}). Installing this plugin never installs its extension.`,
+	}));
 }

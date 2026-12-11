@@ -9,7 +9,13 @@
 
 import { readLifecycleReceipts } from "../../core/hub-receipts.js";
 import { type PickerDetail, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
-import { copySupportsCatalogLineage, hubLineageFacts, hubLineageSearchTerms } from "../../core/views/hub-lineage.js";
+import {
+	buildHubDiscovery,
+	type HubDiscoveryIndex,
+	hubLineageFacts,
+	hubLineageSearchTerms,
+	verifiedCatalogForCopy,
+} from "../../core/views/hub-lineage.js";
 import {
 	HUB_DOMAINS,
 	HUB_ENTRY_KINDS,
@@ -115,59 +121,41 @@ interface DetailRows {
 	rest: string[];
 }
 
-function isEntryKind(value: HubCategory): value is HubEntryKind {
-	return (HUB_ENTRY_KINDS as readonly string[]).includes(value);
-}
-
-function hubOriginDetail(origin: HubOrigin): string | undefined {
-	switch (origin.kind) {
-		case "bundled":
-			return origin.catalog;
-		case "remote":
-			return [origin.url, origin.catalog].filter(Boolean).join(FACT_JOIN);
-		case "local":
-			return [origin.path, origin.catalog].filter(Boolean).join(FACT_JOIN);
-		case "imported":
-			return [origin.path, origin.marketplace].filter(Boolean).join(FACT_JOIN);
-		case "core":
-			return "src/domains/agents";
-		default:
-			return origin.detail;
-	}
-}
-
-function hubFormatLabel(format: string | undefined): string {
-	if (format === "claude-code") return "Claude Code format";
-	if (format === "codex") return "Codex format";
-	if (format === "portable") return "Portable plugin format";
-	if (format === "agent-skill") return "Bare Agent Skills directory";
-	return "Format unknown";
-}
-
+const isEntryKind = (value: HubCategory): value is HubEntryKind =>
+	(HUB_ENTRY_KINDS as readonly string[]).includes(value);
 const copyStateWords = (state: string): string => safe(hubCopyStateWords(state));
 const copyPhrase = (scope: string, state: string): string => `${scope}: ${copyStateWords(state)}`;
+const copyStateStatus = (state: string): StatusKind =>
+	state === "loadable" ? "ok" : state === "disabled" ? "warning" : state === "shadowed" ? "cancelled" : "error";
+const availabilityStatus = (availability: HubComponent["availability"]): StatusKind =>
+	availability === "available"
+		? "ok"
+		: availability === "untrusted"
+			? "warning"
+			: availability === "shadowed"
+				? "cancelled"
+				: "error";
 
-function copyStateStatus(state: string): StatusKind {
-	if (state === "loadable") return "ok";
-	if (state === "disabled") return "warning";
-	if (state === "shadowed") return "cancelled";
-	return "error";
+function hubOriginDetail(origin: HubOrigin): string | undefined {
+	if (origin.kind === "bundled") return origin.catalog;
+	if (origin.kind === "remote") return [origin.url, origin.catalog].filter(Boolean).join(FACT_JOIN);
+	if (origin.kind === "local") return [origin.path, origin.catalog].filter(Boolean).join(FACT_JOIN);
+	if (origin.kind === "imported") return [origin.path, origin.marketplace].filter(Boolean).join(FACT_JOIN);
+	return origin.kind === "core" ? "src/domains/agents" : origin.detail;
 }
 
-function availabilityStatus(availability: HubComponent["availability"]): StatusKind {
-	if (availability === "available") return "ok";
-	if (availability === "untrusted") return "warning";
-	if (availability === "shadowed") return "cancelled";
-	return "error";
-}
+const FORMAT_LABELS: Readonly<Record<string, string>> = {
+	"claude-code": "Claude Code format",
+	codex: "Codex format",
+	portable: "Portable plugin format",
+	"agent-skill": "Bare Agent Skills directory",
+};
+const hubFormatLabel = (format: string | undefined): string => (format && FORMAT_LABELS[format]) || "Format unknown";
 
-function lineageChip(theme: PancodeTheme, lineage: HubLineage | undefined): string | null {
+function lineageChip(theme: PancodeTheme, lineage: HubLineage | undefined, prefix = ""): string | null {
 	if (!lineage) return null;
-	return chip(
-		theme,
-		hubLineageLabel(lineage),
-		lineage.kind === "curated" || lineage.kind === "synthesized" ? "info" : "muted",
-	);
+	const label = prefix ? `${prefix}: ${hubLineageLabel(lineage)}` : hubLineageLabel(lineage);
+	return chip(theme, label, lineage.kind === "curated" || lineage.kind === "synthesized" ? "info" : "muted");
 }
 
 function lineageFacts(lineage: HubLineage | undefined, detailed: boolean): Fact[] {
@@ -268,10 +256,6 @@ export interface HubRowActions {
 	reasons: string[];
 }
 
-function ownerScopeOf(record: HubPackRecord, scope: PluginScope): { scope: PluginScope } | undefined {
-	return record.copies.find((copy) => copy.scope === scope);
-}
-
 export function hubRowActions(subject: HubRowSubject, view: HubView): HubRowActions {
 	const none: HubRowActions = {
 		install: false,
@@ -284,7 +268,7 @@ export function hubRowActions(subject: HubRowSubject, view: HubView): HubRowActi
 	};
 	if (subject.kind === "notice") return none;
 	if (subject.kind === "package") {
-		const here = ownerScopeOf(subject.record, view.scope);
+		const here = subject.record.copies.find((copy) => copy.scope === view.scope);
 		const delisted = subject.record.catalogOrigin === "installed";
 		const reasons: string[] = [];
 		if (subject.record.refusal) reasons.push(subject.record.refusal);
@@ -294,7 +278,8 @@ export function hubRowActions(subject: HubRowSubject, view: HubView): HubRowActi
 					? "This installed copy has no catalog offer; manage it from Installed."
 					: `Not in ${view.scope} scope yet, so there is nothing to update or remove; s switches scope.`,
 			);
-		const companion = subject.companions?.[0]?.ref;
+		// Offer the single-key companion shortcut only when there is one unambiguous partner extension.
+		const companion = subject.companions?.length === 1 ? subject.companions[0]?.ref : undefined;
 		return {
 			install: !here && !subject.record.refusal && !delisted,
 			remove: !!here,
@@ -430,7 +415,7 @@ function proseRows(text: string | undefined, width: number): string[] {
 }
 
 interface HubLookup {
-	pack(ref: string): HubPackRecord | undefined;
+	copy(ref: string, scope: PluginScope): HubCopy | undefined;
 	components(ref: string, scope: PluginScope): HubComponent[];
 	copyScopes(ref: string): PluginScope[];
 	requires(ref: string): readonly string[];
@@ -439,7 +424,7 @@ interface HubLookup {
 
 function lookupOf(inventory: () => HubInventory): HubLookup {
 	return {
-		pack: (ref) => inventory().packages.find((record) => record.ref === ref),
+		copy: (ref, scope) => inventory().copies.find((item) => item.ref === ref && item.scope === scope),
 		components: (ref, scope) =>
 			inventory().resources.filter((resource) => resource.owner?.ref === ref && resource.owner.scope === scope),
 		copyScopes: (ref) => inventory().copies.flatMap((copy) => (copy.ref === ref ? [copy.scope] : [])),
@@ -448,9 +433,11 @@ function lookupOf(inventory: () => HubInventory): HubLookup {
 	};
 }
 
-function warningRows(theme: PancodeTheme, warnings: ReadonlyArray<string>, width: number): string[] {
-	return warnings.flatMap((warning) => wrapTextWithAnsi(theme.fg("warning", safe(warning)), Math.max(1, width)));
-}
+const warningRows = (theme: PancodeTheme, warnings: ReadonlyArray<string>, width: number): string[] =>
+	warnings.flatMap((warning) => wrapTextWithAnsi(theme.fg("warning", safe(warning)), Math.max(1, width)));
+
+const warningFacts = (warnings: ReadonlyArray<string>): Fact[] =>
+	warnings.map((warning) => ({ label: "Warning", value: safe(warning), tone: "warning" as const }));
 
 function statusRows(
 	theme: PancodeTheme,
@@ -466,10 +453,6 @@ function statusRows(
 		...actionKeyChips(theme, actions),
 	];
 	return { head: [fitUnits(theme, "", units, width), ...warningRows(theme, warnings, width)], rest: [] };
-}
-
-function warningFacts(warnings: ReadonlyArray<string>): Fact[] {
-	return warnings.map((warning) => ({ label: "Warning", value: safe(warning), tone: "warning" as const }));
 }
 
 function componentSection(
@@ -544,24 +527,26 @@ function companionSection(
 	width: number,
 ): string[] {
 	if (companions.length === 0) return [];
+	const single = companions.length === 1;
 	const rows: string[] = [];
 	for (const ext of companions) {
 		const here = ext.copies.find((copy) => copy.scope === view.scope);
 		const installedText =
 			ext.copies.length === 0 ? "not installed" : ext.copies.map((copy) => copyPhrase(copy.scope, copy.state)).join(", ");
+		const action = single
+			? here
+				? `Press c to manage ${safe(ext.ref)} in ${view.scope} scope (or /hub extensions).`
+				: `Optional executable extension; installing this plugin never installs it. Press c to review ${safe(ext.ref)} separately.`
+			: here
+				? `Installed in ${view.scope} scope; run /hub inspect ${safe(ext.ref)} or open /hub extensions to manage it separately.`
+				: `Optional executable extension; installing this plugin never installs it. Run /hub install ${safe(ext.ref)} or open /hub extensions.`;
 		const facts: Fact[] = [
 			{ label: "Ref", value: safe(ext.ref) },
 			...(ext.version ? [{ label: "Version", value: safe(ext.version) }] : []),
 			...lineageFacts(ext.lineage, false),
 			...(ext.sha256 ? [{ label: "Digest", value: ext.sha256.slice(0, 12), tone: "muted" as const }] : []),
 			{ label: "Installed", value: installedText },
-			{
-				label: "Action",
-				value: here
-					? `Press c to manage ${safe(ext.ref)} in ${view.scope} scope (or /hub extensions).`
-					: `Optional executable extension; installing this plugin never installs it. Press c to review ${safe(ext.ref)} separately.`,
-				tone: "info",
-			},
+			{ label: "Action", value: action, tone: "info" },
 		];
 		rows.push(
 			"",
@@ -574,6 +559,19 @@ function companionSection(
 	return rows;
 }
 
+function copyMatchesCatalogOffer(
+	copy: HubCopy | undefined,
+	record: HubPackRecord,
+	catalogByRef: ReadonlyMap<string, HubPackRecord>,
+): boolean {
+	if (!copy) return false;
+	if (verifiedCatalogForCopy(copy, catalogByRef) !== undefined) return true;
+	return (
+		!record.lineage &&
+		Boolean(record.sha256 && copy.recordedDigest === record.sha256 && copy.observedDigest === record.sha256)
+	);
+}
+
 function packageDetail(
 	record: HubPackRecord,
 	companions: ReadonlyArray<HubPackRecord>,
@@ -581,19 +579,28 @@ function packageDetail(
 	actions: HubRowActions,
 	pairs: HubPairs | undefined,
 	lookup: HubLookup,
+	catalogByRef: ReadonlyMap<string, HubPackRecord>,
 	pick: PickerDetail,
 	width: number,
 ): DetailRows {
 	const theme = pancodeTheme();
 	const hints = record.provides ?? [];
 	const here = record.copies.find((copy) => copy.scope === view.scope);
+	const hereCopy = here ? lookup.copy(record.ref, here.scope) : undefined;
+	const hereMatches = copyMatchesCatalogOffer(hereCopy, record, catalogByRef);
 	const status = [
 		here
-			? statusChip(theme, copyStateStatus(here.state), `installed in ${here.scope} scope, ${copyStateWords(here.state)}`)
+			? hereMatches
+				? statusChip(theme, copyStateStatus(here.state), `installed in ${here.scope} scope, ${copyStateWords(here.state)}`)
+				: statusChip(
+						theme,
+						"warning",
+						`different copy in ${here.scope} scope (${copyStateWords(here.state)}, ${hubOriginLabel(hereCopy?.origin ?? {})}${hereCopy?.version ? ` v${safe(hereCopy.version)}` : ""})`,
+					)
 			: chip(theme, `not installed in ${view.scope} scope`, "muted", GLYPH.phaseWaiting),
-		lineageChip(theme, record.lineage),
+		lineageChip(theme, record.lineage, here && !hereMatches ? "catalog offer" : ""),
 		...companions.map((ext) => chip(theme, `optional ${safe(ext.ref)}`, "info")),
-		here?.update ? statusChip(theme, "warning", hubUpdateLabel(here.update)) : null,
+		hereMatches && here?.update ? statusChip(theme, "warning", hubUpdateLabel(here.update)) : null,
 		record.refusal ? statusChip(theme, "error", "cannot be installed") : null,
 		record.requires?.length ? chip(theme, `needs ${record.requires.map(refWords).join(", ")}`, "warning") : null,
 		record.copies.length > 0 && !here
@@ -617,19 +624,27 @@ function packageDetail(
 			record.copies.length === 0
 				? "none"
 				: record.copies
-						.map(
-							(copy) =>
-								`${copy.scope} (${copyStateWords(copy.state)}${copy.update ? `, ${hubUpdateLabel(copy.update)}` : ""})`,
-						)
+						.map((copy) => {
+							const actual = lookup.copy(record.ref, copy.scope);
+							const matches = copyMatchesCatalogOffer(actual, record, catalogByRef);
+							const extra =
+								!matches && actual
+									? `, different source: ${hubOriginLabel(actual.origin)}${actual.version ? ` v${safe(actual.version)}` : ""}`
+									: copy.update
+										? `, ${hubUpdateLabel(copy.update)}`
+										: "";
+							return `${copy.scope} (${copyStateWords(copy.state)}${extra})`;
+						})
 						.join(", "),
 	};
 	const head = [
 		titleRow(theme, safe(record.name), width, {
-			meta: here?.version
-				? `v${safe(here.version)} installed${here.update && record.version ? `, v${safe(record.version)} available` : ""}`
-				: record.version
-					? `v${safe(record.version)} ${GLYPH.sep} ${record.kind}`
-					: record.kind,
+			meta:
+				hereMatches && here?.version
+					? `v${safe(here.version)} installed${here.update && record.version ? `, v${safe(record.version)} available` : ""}`
+					: record.version
+						? `v${safe(record.version)} ${GLYPH.sep} ${record.kind}`
+						: record.kind,
 		}),
 		...chipRows(theme, status, width),
 		...chipRows(theme, actionKeyChips(theme, actions), width),
@@ -711,6 +726,8 @@ function copyWarnings(copy: HubCopy): string[] {
 
 function copyDetail(
 	copy: HubCopy,
+	verifiedCatalog: HubPackRecord | undefined,
+	catalogAlternative: HubPackRecord | undefined,
 	view: HubView,
 	actions: HubRowActions,
 	pairs: HubPairs | undefined,
@@ -719,8 +736,6 @@ function copyDetail(
 	width: number,
 ): DetailRows {
 	const theme = pancodeTheme();
-	const catalogRow = lookup.pack(copy.ref);
-	const verifiedCatalog = copySupportsCatalogLineage(copy, catalogRow) ? catalogRow : undefined;
 	const flag = (name: string, on: boolean): string => statusChip(theme, on ? "ok" : "error", name);
 	const flags: Array<[string, boolean]> = [
 		["enabled", copy.enabled],
@@ -765,6 +780,17 @@ function copyDetail(
 	};
 	const origin: Fact = { label: "Origin", value: hubOriginLabel(copy.origin) };
 	const root: Fact = { label: "Root", value: safe(copy.root) };
+	const alternativeFact: Fact[] = catalogAlternative
+		? [
+				{
+					label: "Catalog alternative",
+					value: safe(
+						`${catalogAlternative.ref}${catalogAlternative.version ? ` v${catalogAlternative.version}` : ""}${catalogAlternative.lineage ? ` (${hubLineageLabel(catalogAlternative.lineage)})` : ""} is a separate catalog offer; this copy did not come from it.`,
+					),
+					tone: "muted",
+				},
+			]
+		: [];
 	if (pick === "facts")
 		return {
 			head,
@@ -772,7 +798,15 @@ function copyDetail(
 				"",
 				...factRows(
 					theme,
-					[ref, ...lineageFacts(verifiedCatalog?.lineage, false), trust, origin, root, ...warningFacts(warnings)],
+					[
+						ref,
+						...lineageFacts(verifiedCatalog?.lineage, false),
+						trust,
+						origin,
+						root,
+						...alternativeFact,
+						...warningFacts(warnings),
+					],
 					width,
 					FACT_OPTIONS,
 				),
@@ -800,18 +834,19 @@ function copyDetail(
 					? copy.observedDigest === copy.recordedDigest
 						? ", observed identical"
 						: `, observed ${copy.observedDigest.slice(0, 12)} (content changed)`
-					: ""
+					: ", current bytes unverified"
 			}`,
-			...(copy.observedDigest && copy.observedDigest !== copy.recordedDigest ? { tone: "warning" as const } : {}),
+			...(!copy.observedDigest || copy.observedDigest !== copy.recordedDigest ? { tone: "warning" as const } : {}),
 		});
 	if (copy.installedAt) facts.push({ label: "Installed", value: safe(copy.installedAt) });
 	facts.push({ label: "Selected scope", value: view.scope });
-	facts.push(...pairFacts(copy, pairs));
+	facts.push(...alternativeFact);
+	if (verifiedCatalog) facts.push(...pairFacts(copy, pairs));
 	facts.push(...lastReceiptFact(copy.name, copy.scope, copy.kind));
 	for (const diagnostic of copy.diagnostics)
 		facts.push({ label: "Diagnostic", value: statusChip(theme, "warning", safe(diagnostic)) });
-	const requires = lookup.requires(copy.ref);
-	if (requires.length === 0) facts.push({ label: "Requires", value: "none" });
+	const requires = verifiedCatalog ? lookup.requires(copy.ref) : [];
+	if (verifiedCatalog && requires.length === 0) facts.push({ label: "Requires", value: "none" });
 	return {
 		head,
 		rest: [
@@ -1085,77 +1120,29 @@ function hubTruncationNotice(inventory: HubInventory): string | undefined {
 	return `Incomplete results: ${capped.join(", ")} were capped, so an absent row does not prove a package is not installed. Narrow with / search, filter by domain or kind, or run pancode hub inspect <ref>.`;
 }
 
-interface BrowseDiscoveryEntry {
-	record: HubPackRecord;
-	companions: HubPackRecord[];
-}
-
-function browsePackagesFor(inventory: HubInventory, view: HubView): BrowseDiscoveryEntry[] {
+function browsePackagesFor(discovery: HubDiscoveryIndex<HubPackRecord>, view: HubView) {
 	const domainRank = (domain: HubDomain | undefined): number => {
 		if (!domain) return HUB_DOMAINS.length;
 		const index = HUB_DOMAINS.indexOf(domain);
 		return index === -1 ? HUB_DOMAINS.length : index;
 	};
-	// Delisted installed-only copies stay manageable in Installed and never appear as Browse catalog offers.
-	const catalog = inventory.packages.filter((record) => record.catalogOrigin !== "installed");
-	const pluginByName = new Map<string, HubPackRecord>();
-	for (const record of catalog) if (record.kind === "plugin") pluginByName.set(record.name, record);
-	const companionsByPlugin = new Map<string, HubPackRecord[]>();
-	const folded = new Set<string>();
-	if (view.selector !== "extension") {
-		for (const record of catalog) {
-			if (record.kind !== "extension" || !record.plugin) continue;
-			const partner = pluginByName.get(record.plugin);
-			if (!partner || partner.category !== record.category) continue;
-			companionsByPlugin.set(partner.ref, [...(companionsByPlugin.get(partner.ref) ?? []), record]);
-			folded.add(record.ref);
-		}
-	}
-	return catalog
-		.filter((record) => !folded.has(record.ref))
-		.map((record) => ({
-			record,
-			companions: record.kind === "plugin" ? (companionsByPlugin.get(record.ref) ?? []) : [],
-		}))
-		.filter(({ record, companions }) => {
-			if (view.domain && record.category !== view.domain) return false;
-			if (
-				view.lineage &&
-				record.lineage?.kind !== view.lineage &&
-				!companions.some((ext) => ext.lineage?.kind === view.lineage)
-			)
+	const base = view.selector === "extension" ? discovery.extensionResults : discovery.allResults;
+	return base
+		.filter(({ pkg, companions }) => {
+			if (view.domain && pkg.category !== view.domain) return false;
+			if (view.lineage && pkg.lineage?.kind !== view.lineage && !companions.some((e) => e.lineage?.kind === view.lineage))
 				return false;
-			if (view.selector) {
-				if (isEntryKind(view.selector)) {
-					if (record.kind !== view.selector) return false;
-				} else if (!(record.provides ?? []).some((hint) => hint.kind === view.selector)) {
-					return false;
-				}
-			}
-			return true;
+			if (!view.selector) return true;
+			return isEntryKind(view.selector)
+				? pkg.kind === view.selector
+				: (pkg.provides ?? []).some((hint) => hint.kind === view.selector);
 		})
 		.sort(
 			(a, b) =>
-				domainRank(a.record.category) - domainRank(b.record.category) ||
-				a.record.name.localeCompare(b.record.name) ||
-				KIND_ORDER[a.record.kind] - KIND_ORDER[b.record.kind],
+				domainRank(a.pkg.category) - domainRank(b.pkg.category) ||
+				a.pkg.name.localeCompare(b.pkg.name) ||
+				KIND_ORDER[a.pkg.kind] - KIND_ORDER[b.pkg.kind],
 		);
-}
-
-function installedSelectionFor(
-	inventory: HubInventory,
-	view: HubView,
-): { copies: HubCopy[]; resources: HubComponent[] } {
-	const selector = view.selector;
-	const copies = inventory.copies.filter((copy) => {
-		if (!selector) return true;
-		return isEntryKind(selector) ? copy.kind === selector : false;
-	});
-	const resources = inventory.resources.filter((resource) => {
-		if (!selector) return true;
-		return selector === "plugin" || selector === "extension" ? false : resource.kind === selector;
-	});
-	return { copies, resources };
 }
 
 export interface HubRowOptions {
@@ -1201,6 +1188,7 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 	const set: HubRowSet = { items: [], subjects: new Map(), notices: 0, truncated: false };
 	const widths = { scope: 0 };
 	const lookup = lookupOf(() => inventory);
+	const discovery = buildHubDiscovery(inventory.packages);
 	const version = (text: string | undefined): string => (text ? `v${text}` : "");
 
 	if (view.member && inspection) {
@@ -1278,10 +1266,12 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 			set.notices += 1;
 		}
 	} else if (view.mode === "browse") {
-		for (const { record, companions } of browsePackagesFor(inventory, view)) {
+		for (const { pkg: record, companions } of browsePackagesFor(discovery, view)) {
 			const subject: HubRowSubject = { kind: "package", record, ...(companions.length ? { companions } : {}) };
 			const actions = hubRowActions(subject, view);
 			const here = record.copies.find((copy) => copy.scope === view.scope);
+			const hereCopy = here ? lookup.copy(record.ref, here.scope) : undefined;
+			const hereMatches = copyMatchesCatalogOffer(hereCopy, record, discovery.catalogByRef);
 			push(
 				set,
 				`pkg:${record.ref}`,
@@ -1292,8 +1282,9 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 						lead: companions.length > 0 ? `${record.name} [${record.kind} + ext]` : `${record.name} [${record.kind}]`,
 						status: (withScope) => [
 							...worstFirst([
-								here ? copyStateChip(here.scope, here.state, withScope) : undefined,
-								here?.update ? ["warning", hubUpdateLabel(here.update as HubCopyUpdate)] : undefined,
+								here && hereMatches ? copyStateChip(here.scope, here.state, withScope) : undefined,
+								here && !hereMatches ? ["warning", `other copy (${copyStateWords(here.state)})`] : undefined,
+								hereMatches && here?.update ? ["warning", hubUpdateLabel(here.update as HubCopyUpdate)] : undefined,
 								record.refusal ? ["error", "refused"] : undefined,
 							]),
 							...(here
@@ -1302,25 +1293,40 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 										() =>
 											chip(pancodeTheme(), record.copies.length > 0 ? `not in ${view.scope} scope` : "not installed", "muted"),
 									]),
-							...(record.lineage ? [() => lineageChip(pancodeTheme(), record.lineage) ?? ""] : []),
+							...(record.lineage
+								? [() => lineageChip(pancodeTheme(), record.lineage, here && !hereMatches ? "offer" : "") ?? ""]
+								: []),
 							...companions.map((ext) => () => chip(pancodeTheme(), `optional ${safe(ext.ref)}`, "info")),
 						],
 						scope: [...new Set(record.copies.map((copy) => copy.scope))].join(", "),
-						version: version(here?.version ?? record.version),
+						// Show the catalog offer version when the installed copy is from a different source.
+						version: version(hereMatches ? (here?.version ?? record.version) : record.version),
 					},
 					group: record.category ? hubDomainLabel(record.category) : HUB_GROUP_OTHER_DOMAIN,
-					detail: (pick, width) => packageDetail(record, companions, view, actions, pairs, lookup, pick, width),
+					detail: (pick, width) =>
+						packageDetail(record, companions, view, actions, pairs, lookup, discovery.catalogByRef, pick, width),
 				},
 				widths,
 			);
 		}
 	} else {
-		const { copies, resources } = installedSelectionFor(inventory, view);
+		const selector = view.selector;
+		const copies = selector
+			? isEntryKind(selector)
+				? inventory.copies.filter((copy) => copy.kind === selector)
+				: []
+			: inventory.copies;
+		const resources =
+			selector === "plugin" || selector === "extension"
+				? []
+				: selector
+					? inventory.resources.filter((resource) => resource.kind === selector)
+					: inventory.resources;
 		for (const copy of copies) {
 			const subject: HubRowSubject = { kind: "copy", copy };
 			const actions = hubRowActions(subject, view);
-			const catalogRow = lookup.pack(copy.ref);
-			const verifiedCatalog = copySupportsCatalogLineage(copy, catalogRow) ? catalogRow : undefined;
+			const verifiedCatalog = verifiedCatalogForCopy(copy, discovery.catalogByRef);
+			const catalogAlternative = verifiedCatalog ? undefined : discovery.catalogByRef.get(copy.ref);
 			push(
 				set,
 				`copy:${copy.ref}@${copy.scope}`,
@@ -1352,7 +1358,8 @@ export function buildHubRows(options: HubRowOptions): HubRowSet {
 						version: version(copy.version),
 					},
 					group: HUB_GROUP_INSTALLED,
-					detail: (pick, width) => copyDetail(copy, view, actions, pairs, lookup, pick, width),
+					detail: (pick, width) =>
+						copyDetail(copy, verifiedCatalog, catalogAlternative, view, actions, pairs, lookup, pick, width),
 				},
 				widths,
 			);
