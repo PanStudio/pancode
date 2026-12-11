@@ -1,11 +1,26 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	accessSync,
+	cpSync,
+	existsSync,
+	constants as fsConstants,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	type Stats,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse, stringify } from "yaml";
 import type { HubRevocation } from "../../src/core/hub-revocations.js";
+import { safeResourceWrite } from "../../src/core/safe-resource-write.js";
+import { HUB_ENTRY_KINDS } from "../../src/core/views/hub-words.js";
 import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js";
 import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
 import { type HubCatalogBaseline, validateHubCatalog } from "../../src/domains/plugins/catalog.js";
@@ -52,6 +67,7 @@ interface ParsedBaseline {
 }
 
 const BASELINE_SHA256 = /^[a-f0-9]{64}$/u;
+const BASELINE_KINDS = new Set<string>(HUB_ENTRY_KINDS);
 
 function parseBaselineYaml(label: string, text: string): ParsedBaseline {
 	let parsed: unknown;
@@ -64,15 +80,27 @@ function parseBaselineYaml(label: string, text: string): ParsedBaseline {
 		throw new Error(`baseline ${label} must be a mapping containing an entries list`);
 	const doc = parsed as { entries?: unknown; revoked?: unknown };
 	if (!Array.isArray(doc.entries)) throw new Error(`baseline ${label} is missing an entries list`);
-	for (const [index, row] of doc.entries.entries()) {
+	const rowsByRef = new Map<string, RegistryRow>();
+	for (const [index, item] of doc.entries.entries()) {
+		const row = item as { kind?: unknown; name?: unknown; version?: unknown; sha256?: unknown } | null;
 		if (
 			!row ||
 			typeof row !== "object" ||
-			typeof (row as { kind?: unknown }).kind !== "string" ||
-			typeof (row as { name?: unknown }).name !== "string"
+			Array.isArray(row) ||
+			typeof row.kind !== "string" ||
+			!BASELINE_KINDS.has(row.kind) ||
+			typeof row.name !== "string" ||
+			row.name.trim().length === 0 ||
+			typeof row.version !== "string" ||
+			row.version.trim().length === 0 ||
+			typeof row.sha256 !== "string" ||
+			!BASELINE_SHA256.test(row.sha256)
 		) {
-			throw new Error(`baseline ${label}: entries[${index}] must name kind and name`);
+			throw new Error(`baseline ${label}: entries[${index}] must carry valid kind, name, version, and sha256`);
 		}
+		const ref = `${row.kind}:${row.name}`;
+		if (rowsByRef.has(ref)) throw new Error(`baseline ${label}: duplicate entry ${ref}`);
+		rowsByRef.set(ref, row as RegistryRow);
 	}
 	if (doc.revoked !== undefined && !Array.isArray(doc.revoked))
 		throw new Error(`baseline ${label}: revoked must be a list`);
@@ -82,6 +110,7 @@ function parseBaselineYaml(label: string, text: string): ParsedBaseline {
 		if (
 			!record ||
 			typeof record !== "object" ||
+			Array.isArray(record) ||
 			typeof record.sha256 !== "string" ||
 			!BASELINE_SHA256.test(record.sha256)
 		)
@@ -92,13 +121,7 @@ function parseBaselineYaml(label: string, text: string): ParsedBaseline {
 			date: typeof record.date === "string" ? record.date : "",
 		});
 	}
-	const entries = doc.entries as RegistryRow[];
-	return {
-		label,
-		entries,
-		rowsByRef: new Map(entries.map((row) => [`${row.kind}:${row.name}`, row])),
-		revoked,
-	};
+	return { label, entries: [...rowsByRef.values()], rowsByRef, revoked };
 }
 
 function readGitIndexBaseline(ref: string): ParsedBaseline | null {
@@ -146,25 +169,29 @@ try {
 	);
 	process.exit(1);
 }
-const acceptedBaseline = explicitBaseline ?? releaseBaseline;
-if (requireBaseline && !acceptedBaseline && !bootstrapMode) {
+if (requireBaseline && !explicitBaseline) {
 	process.stderr.write(
-		`hub:${checkMode ? "check" : "pin"}: --require-baseline set but no published baseline was found (pass --bootstrap only for initial publication)\n`,
+		`hub:${checkMode ? "check" : "pin"}: --require-baseline requires --baseline or --baseline-file (a release tag never satisfies it)\n`,
 	);
 	process.exit(1);
 }
+const rowReuseBaseline = bootstrapMode
+	? null
+	: verifyChanged || requireBaseline
+		? explicitBaseline
+		: (explicitBaseline ?? releaseBaseline);
 
 // ---------------------------------------------------------------------------
 // 0. Stage each plugin's MCP server (`server.mjs`, `mcp.json`) and Claude Code
 // `.mcp.json` in memory without writing into the repository. Staged copies are
 // validated and hashed below; nothing is promoted to disk until every gate passes.
 // ---------------------------------------------------------------------------
-const servers = await buildPluginServers({ root, check: checkMode, write: false });
+const servers = await buildPluginServers({ root });
 const stagedServerMap = new Map(servers.outputs.map((file) => [file.path, file.content]));
 const claudeForms =
 	servers.errors.length > 0
 		? { changed: [], outputs: [], errors: [] }
-		: generateClaudeMcpFiles({ root, check: checkMode, write: false, stagedFiles: stagedServerMap });
+		: generateClaudeMcpFiles({ root, stagedFiles: stagedServerMap });
 const buildErrors = [...servers.errors, ...claudeForms.errors];
 if (buildErrors.length > 0) {
 	for (const error of buildErrors) process.stderr.write(`hub plugin server error: ${error}\n`);
@@ -190,9 +217,14 @@ if (!checkMode && stagedPackageOutputs.length > 0) {
 		byDir.set(dir, list);
 	}
 	for (const [realDir, files] of byDir) {
-		const copyDir = path.join(stageRoot, path.basename(realDir));
+		const copyDir = path.join(stageRoot, path.relative(root, realDir));
+		mkdirSync(path.dirname(copyDir), { recursive: true });
 		cpSync(realDir, copyDir, { recursive: true, verbatimSymlinks: true });
-		for (const file of files) writeFileSync(path.join(copyDir, file.rel), file.content);
+		for (const file of files) {
+			const stagedTarget = path.join(copyDir, file.rel);
+			rmSync(stagedTarget, { recursive: true, force: true });
+			writeFileSync(stagedTarget, file.content, { flag: "wx" });
+		}
 		stagedDirs.set(realDir, copyDir);
 	}
 }
@@ -648,10 +680,10 @@ if (existsSync(destination)) {
 }
 const merged = mergeCommunityRows(community.files, {
 	committedRows,
-	...(acceptedBaseline ? { baselineRows: acceptedBaseline.rowsByRef } : {}),
+	...(rowReuseBaseline ? { baselineRows: rowReuseBaseline.rowsByRef } : {}),
 	identities: names,
 	check: checkMode,
-	verifyChanged,
+	verifyChanged: verifyChanged || bootstrapMode,
 	bootstrap: bootstrapMode,
 	publishers,
 });
@@ -730,7 +762,6 @@ if (!skillResult.ok) {
 const marketplace = generateHubMarketplace({
 	root,
 	check: checkMode,
-	write: false,
 	indexContent: content,
 	stagedDirs,
 });
@@ -749,6 +780,56 @@ if (!marketplace.ok) {
 	process.exit(1);
 }
 
+function nearestExistingDir(dir: string): string {
+	let cur = dir;
+	while (!existsSync(cur)) {
+		const parent = path.dirname(cur);
+		if (parent === cur) break;
+		cur = parent;
+	}
+	return cur;
+}
+
+function commitStagedOutputs(outputs: ReadonlyArray<{ target: string; content: string }>): void {
+	const planned: Array<{ target: string; content: string; previous: Buffer | null; mode?: number }> = [];
+	for (const { target, content } of outputs) {
+		let previous: Buffer | null = null;
+		let mode: number | undefined;
+		let stat: Stats | undefined;
+		try {
+			stat = lstatSync(target);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+		if (stat) {
+			if (!stat.isFile()) throw new Error(`${path.relative(root, target)}: destination is not a regular file`);
+			accessSync(target, fsConstants.W_OK);
+			previous = readFileSync(target);
+			mode = stat.mode & 0o777;
+		}
+		accessSync(nearestExistingDir(path.dirname(target)), fsConstants.W_OK | fsConstants.X_OK);
+		if (previous !== null && Buffer.from(content, "utf8").equals(previous)) continue;
+		planned.push({ target, content, previous, ...(mode !== undefined ? { mode } : {}) });
+	}
+	const applied: typeof planned = [];
+	try {
+		for (const item of planned) {
+			safeResourceWrite(item.target, item.content, item.mode !== undefined ? { mode: item.mode } : {});
+			applied.push(item);
+		}
+	} catch (error) {
+		for (const item of [...applied].reverse()) {
+			try {
+				if (item.previous === null) rmSync(item.target, { force: true });
+				else safeResourceWrite(item.target, item.previous, item.mode !== undefined ? { mode: item.mode } : {});
+			} catch {
+				// Continue rolling back the remaining files in the output set.
+			}
+		}
+		throw error;
+	}
+}
+
 if (checkMode) {
 	if (!existsSync(destination) || readFileSync(destination, "utf8") !== content) {
 		process.stderr.write("The hub pins are stale; run pnpm hub:pin.\n");
@@ -758,17 +839,17 @@ if (checkMode) {
 		`Verified ${templateTargets.length} authoring templates, ${skillResult.entries.length} normalized skills, ${localEntries.length} full-tree hub pack pins, ${communityEntries.length} community rows against their row files, ${revokedList.revoked.length} revocations, and ${marketplace.entries.length} of ${entries.length} packages published as Claude Code marketplace entries.\n`,
 	);
 } else {
-	// Promote all staged outputs only after every validation and projection succeeded.
-	for (const file of stagedPackageOutputs) {
-		const target = path.join(root, file.path);
-		mkdirSync(path.dirname(target), { recursive: true });
-		writeFileSync(target, file.content);
+	try {
+		commitStagedOutputs([
+			...stagedPackageOutputs.map((file) => ({ target: path.join(root, file.path), content: file.content })),
+			{ target: skillResult.manifestPath, content: skillResult.manifest },
+			{ target: destination, content },
+			{ target: marketplace.path, content: marketplace.content },
+		]);
+	} catch (error) {
+		process.stderr.write(`hub:pin: ${error instanceof Error ? error.message : String(error)}\n`);
+		process.exit(1);
 	}
-	writeFileSync(skillResult.manifestPath, skillResult.manifest, "utf8");
-	mkdirSync(path.dirname(destination), { recursive: true });
-	writeFileSync(destination, content);
-	mkdirSync(path.dirname(marketplace.path), { recursive: true });
-	writeFileSync(marketplace.path, marketplace.content);
 	process.stdout.write(
 		`Validated ${templateTargets.length} templates, refreshed ${skillResult.entries.length} skills, pinned ${entries.length} packs (${fetchedRows} community rows fetched by commit), and published ${marketplace.entries.length} of ${entries.length} as Claude Code marketplace entries.\n`,
 	);

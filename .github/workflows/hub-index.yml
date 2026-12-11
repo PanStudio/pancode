@@ -57,8 +57,10 @@ jobs:
           ref=$(git ls-remote "$remote" refs/heads/gh-pages)
           if [ -n "$ref" ]; then
             git fetch --quiet --depth=1 "$remote" refs/heads/gh-pages:refs/remotes/origin/gh-pages
-            if git cat-file -e refs/remotes/origin/gh-pages:hub-index/index.yaml 2>/dev/null; then
-              git show refs/remotes/origin/gh-pages:hub-index/index.yaml > "$baseline"
+            # ls-tree exits 0 with empty output only on confirmed path absence; any git or object error exits non-zero.
+            tree_entry=$(git ls-tree refs/remotes/origin/gh-pages -- hub-index/index.yaml)
+            if [ -n "$tree_entry" ]; then
+              git cat-file blob refs/remotes/origin/gh-pages:hub-index/index.yaml > "$baseline"
               echo "mode=baseline" >> "$GITHUB_OUTPUT"
               echo "baseline: gh-pages:hub-index/index.yaml"
               exit 0

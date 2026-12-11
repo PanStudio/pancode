@@ -9,14 +9,14 @@
  * refused or unreachable refresh leaves both as they were, so the last
  * verified index and its revocations keep applying.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { readSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { type HubRevocation, parseHubRevocations } from "../../core/hub-revocations.js";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { fsyncDirectory, safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { validateHubCatalog } from "../plugins/catalog.js";
 import type { HubPackEntry } from "../plugins/hub-types.js";
@@ -315,11 +315,9 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 		);
 	let keptEntries: ReadonlyArray<{ kind: string; name: string; version?: string; sha256?: string }> | undefined;
 	if (kept) {
-		const keptFile = path.join(hubIndexDir(stateDir), HUB_INDEX_ASSET);
-		let keptVerified = false;
-		try {
-			const keptBytes = readFileSync(keptFile);
-			if (sha256Hex(keptBytes) === kept.indexSha256) {
+		const keptBytes = readVerifiedIndexBytes(stateDir, kept.indexSha256);
+		if (keptBytes) {
+			try {
 				const parsedKept = parseYaml(keptBytes.toString("utf8")) as { entries?: unknown } | null;
 				if (Array.isArray(parsedKept?.entries)) {
 					keptEntries = parsedKept.entries.filter(
@@ -329,13 +327,12 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 							typeof (entry as { kind?: unknown }).kind === "string" &&
 							typeof (entry as { name?: unknown }).name === "string",
 					);
-					keptVerified = true;
 				}
+			} catch {
+				// Repair is allowed for the known digest; advancing to different bytes requires a verified baseline.
 			}
-		} catch {
-			// Handled below: repair is allowed for the known digest; advancing to different bytes requires a verified baseline.
 		}
-		if (!keptVerified && statement.value.indexSha256 !== kept.indexSha256) {
+		if (keptEntries === undefined && statement.value.indexSha256 !== kept.indexSha256) {
 			return refuse(
 				stateDir,
 				url.href,
@@ -394,13 +391,47 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 	};
 	const changed = kept?.indexSha256 !== state.indexSha256 || kept.certificateSequence !== state.certificateSequence;
 	const dir = hubIndexDir(stateDir);
-	// The kept index is written before the state that names its digest; a reader checks the digest, so a crash
-	// between the two offers no remote rows rather than unverified ones.
-	safeResourceWrite(path.join(dir, HUB_CERTIFICATE_ASSET), certificateBytes);
-	safeResourceWrite(path.join(dir, HUB_ENVELOPE_ASSET), envelopeBytes);
-	safeResourceWrite(path.join(dir, HUB_INDEX_ASSET), indexBytes);
-	safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
+	const pendingRoot = path.join(dir, ".pending");
+	const pendingGen = path.join(pendingRoot, state.indexSha256);
+	const generationFiles: ReadonlyArray<readonly [string, Uint8Array]> = [
+		[HUB_CERTIFICATE_ASSET, certificateBytes],
+		[HUB_ENVELOPE_ASSET, envelopeBytes],
+		[HUB_INDEX_ASSET, indexBytes],
+	];
+	// Stage the new generation beside the active files so a failed hub-trust.json write leaves the prior
+	// verified generation intact; a crash after hub-trust.json lands still finds the verified digest under .pending/.
+	try {
+		for (const [name, bytes] of generationFiles) safeResourceWrite(path.join(pendingGen, name), bytes);
+		safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
+	} catch (err) {
+		rmSync(pendingGen, { recursive: true, force: true });
+		try {
+			rmdirSync(pendingRoot);
+		} catch {
+			// Preserve an older pending generation if one exists.
+		}
+		throw err;
+	}
+	for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
+	fsyncDirectory(dir);
+	rmSync(pendingRoot, { recursive: true, force: true });
 	return { ok: true, changed, state };
+}
+
+function readVerifiedIndexBytes(stateDir: string, expectedSha256: string): Buffer | undefined {
+	const dir = hubIndexDir(stateDir);
+	for (const candidate of [
+		path.join(dir, HUB_INDEX_ASSET),
+		path.join(dir, ".pending", expectedSha256, HUB_INDEX_ASSET),
+	]) {
+		try {
+			const bytes = readFileSync(candidate);
+			if (sha256Hex(bytes) === expectedSha256) return bytes;
+		} catch {
+			// Fall through to the next candidate generation.
+		}
+	}
+	return undefined;
 }
 
 /** Whether `hub install`, `update` or `list` should refresh first. A refusal also counts as a recent attempt. */
@@ -459,14 +490,11 @@ export function remoteIndexRows(
 		return { rows: [], status: "expired", state };
 	}
 	const file = path.join(hubIndexDir(stateDir), HUB_INDEX_ASSET);
-	let bytes: Buffer;
-	try {
-		bytes = readFileSync(file);
-	} catch {
-		return { rows: [], status: "damaged", state };
-	}
-	if (sha256Hex(bytes) !== state.indexSha256) {
-		diagnostics.push(`The hub remote index ${file} does not match its verified digest; run pancode hub refresh`);
+	const bytes = readVerifiedIndexBytes(stateDir, state.indexSha256);
+	if (!bytes) {
+		if (existsSync(file)) {
+			diagnostics.push(`The hub remote index ${file} does not match its verified digest; run pancode hub refresh`);
+		}
 		return { rows: [], status: "damaged", state };
 	}
 	try {

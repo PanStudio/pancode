@@ -16,7 +16,7 @@
  * `pnpm run hub:pin`, before the packs are pinned; `pnpm run hub:check` builds
  * in memory and reports a committed file that differs.
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -149,16 +149,11 @@ async function buildOne(root: string, directory: string): Promise<PluginServerBu
 	};
 }
 
-/** Builds every plugin server; `check` or `write: false` writes nothing and returns staged outputs. */
-export async function buildPluginServers(options: {
-	root: string;
-	check: boolean;
-	write?: boolean;
-}): Promise<PluginServerResult> {
+/** Builds every plugin server in memory and returns staged outputs without writing to disk. */
+export async function buildPluginServers(options: { root: string }): Promise<PluginServerResult> {
 	const changed: string[] = [];
 	const outputs: Array<{ path: string; content: string }> = [];
 	const errors: string[] = [];
-	const shouldWrite = options.write ?? !options.check;
 	for (const directory of pluginDirectories(options.root)) {
 		let built: PluginServerBuild;
 		try {
@@ -169,11 +164,10 @@ export async function buildPluginServers(options: {
 		}
 		for (const file of built.files) {
 			const absolute = path.join(options.root, file.path);
-			const current = existsSync(absolute) ? readFileSync(absolute, "utf8") : null;
+			const current = existsSync(absolute) && lstatSync(absolute).isFile() ? readFileSync(absolute, "utf8") : null;
 			if (current === file.content) continue;
 			changed.push(file.path);
 			outputs.push(file);
-			if (shouldWrite) writeFileSync(absolute, file.content);
 		}
 	}
 	return { changed, outputs, errors };

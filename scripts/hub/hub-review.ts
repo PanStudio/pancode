@@ -403,56 +403,39 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 		}
 	}
 
-	// If the PR also edits hub/index.yaml, verify changed remote rows match the complete regenerated row and
-	// unchanged remote rows match base byte for byte (a PR editing only generated provides/tier/digests fails).
-	const proposedIndex = indexChange?.content !== undefined ? parseCatalogContent(indexChange.content) : undefined;
-	if (indexChange?.content !== undefined) {
-		const baseIndex = parseCatalogContent(indexChange.baseContent) ?? baseCatalog;
-		if (!proposedIndex) {
-			failures.push({ file: "hub/index.yaml", message: "hub/index.yaml could not be parsed as a catalog" });
+	// Parse the candidate hub/index.yaml as received (without collapsing duplicates or filtering out rows).
+	let proposedRaw: { entries: RegistryRow[]; revoked?: unknown } | undefined;
+	if (indexChange) {
+		if (indexChange.content === undefined) {
+			failures.push({ file: "hub/index.yaml", message: "hub/index.yaml cannot be deleted" });
 		} else {
-			const proposedByRef = new Map(proposedIndex.entries.map((row) => [`${row.kind}:${row.name}`, row]));
-			const baseByRef = new Map((baseIndex?.entries ?? []).map((row) => [`${row.kind}:${row.name}`, row]));
-			for (const [ref, regenerated] of regeneratedByRef) {
-				const proposedRow = proposedByRef.get(ref);
-				if (!proposedRow || !sameValue(proposedRow, regenerated)) {
-					failures.push({
-						file: "hub/index.yaml",
-						row: ref,
-						message: "proposed hub/index.yaml row does not match the complete regenerated row from the fetched commit",
-					});
+			try {
+				const parsed = parse(indexChange.content) as { entries?: unknown; revoked?: unknown } | null;
+				if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.entries)) {
+					failures.push({ file: "hub/index.yaml", message: "hub/index.yaml could not be parsed as a catalog" });
+				} else {
+					proposedRaw = { entries: parsed.entries as RegistryRow[], revoked: parsed.revoked };
 				}
-			}
-			for (const [ref, proposedRow] of proposedByRef) {
-				if (proposedRow.source === undefined || changedFileRefs.has(ref) || replacedRefs.has(ref)) continue;
-				const baseRow = baseByRef.get(ref);
-				if (!baseRow || !sameValue(proposedRow, baseRow)) {
-					failures.push({
-						file: "hub/index.yaml",
-						row: ref,
-						message: "unchanged remote row in hub/index.yaml differs from the accepted base",
-					});
-				}
+			} catch {
+				failures.push({ file: "hub/index.yaml", message: "hub/index.yaml could not be parsed as a catalog" });
 			}
 		}
 	}
 
-	// Run the single strict catalog-wide validator across the proposed candidate catalog (bundled rows from the
-	// candidate hub/index.yaml when changed, unchanged remote rows from base, changed remote rows regenerated).
-	// Base entries and revocations serve only as the comparison baseline.
-	if (baseCatalog || proposedIndex || regeneratedByRef.size > 0) {
-		const candidateBundled = proposedIndex
-			? proposedIndex.entries.filter((entry) => entry.source === undefined)
-			: baseEntries.filter((entry) => entry.source === undefined);
-		const candidateRemote = baseEntries.filter(
-			(entry) =>
-				entry.source !== undefined &&
-				!replacedRefs.has(`${entry.kind}:${entry.name}`) &&
-				!regeneratedByRef.has(`${entry.kind}:${entry.name}`),
-		);
-		const proposedEntries: RegistryRow[] = [...candidateBundled, ...candidateRemote, ...regeneratedByRef.values()];
+	// Validate the candidate catalog list as received before indexing it; base serves only as comparison baseline.
+	if (proposedRaw || (!indexChange && (baseCatalog || regeneratedByRef.size > 0))) {
+		const proposedEntries: RegistryRow[] = proposedRaw
+			? proposedRaw.entries
+			: [
+					...baseEntries.filter(
+						(entry) =>
+							entry.source === undefined ||
+							(!replacedRefs.has(`${entry.kind}:${entry.name}`) && !regeneratedByRef.has(`${entry.kind}:${entry.name}`)),
+					),
+					...regeneratedByRef.values(),
+				];
 		const revokedChange = changed.find((item) => item.file === "hub/revoked.yaml");
-		let proposedRevoked: unknown = proposedIndex?.revoked ?? baseRevoked;
+		let proposedRevoked: unknown = proposedRaw ? proposedRaw.revoked : baseRevoked;
 		if (revokedChange?.content !== undefined) {
 			try {
 				proposedRevoked = (parse(revokedChange.content) as { revoked?: unknown } | null)?.revoked;
@@ -462,11 +445,64 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 		}
 		const validated = validateHubCatalog({ entries: proposedEntries, revoked: proposedRevoked }, "hub/index.yaml", {
 			mode: "remote",
-			...(baseCatalog || proposedIndex ? {} : { allowExternalRequires: true }),
+			...(baseCatalog || proposedRaw ? {} : { allowExternalRequires: true }),
 			baseline: { label: "base", entries: baseEntries, revoked: baseRevoked },
 		});
 		for (const message of validated.diagnostics) {
 			failures.push({ file: "hub/index.yaml", message });
+		}
+	}
+
+	// Separately verify remote row membership and exact values in the proposed hub/index.yaml.
+	if (proposedRaw) {
+		const baseIndex = parseCatalogContent(indexChange?.baseContent) ?? baseCatalog;
+		const expectedRemote = new Map<string, RegistryRow>();
+		for (const row of baseIndex?.entries ?? []) {
+			if (row.source === undefined) continue;
+			const ref = `${row.kind}:${row.name}`;
+			if (!replacedRefs.has(ref) && !changedFileRefs.has(ref)) expectedRemote.set(ref, row);
+		}
+		for (const [ref, regenerated] of regeneratedByRef) expectedRemote.set(ref, regenerated);
+
+		const seenRemote = new Set<string>();
+		for (const row of proposedRaw.entries) {
+			if (!row || typeof row !== "object" || row.source === undefined) continue;
+			const ref = `${row.kind}:${row.name}`;
+			if (seenRemote.has(ref)) {
+				failures.push({ file: "hub/index.yaml", row: ref, message: "duplicate remote row in hub/index.yaml" });
+				continue;
+			}
+			seenRemote.add(ref);
+			if (changedFileRefs.has(ref) && !regeneratedByRef.has(ref)) continue;
+			const expected = expectedRemote.get(ref);
+			if (!expected) {
+				failures.push({
+					file: "hub/index.yaml",
+					row: ref,
+					message: replacedRefs.has(ref)
+						? "deleted community row is still present in hub/index.yaml"
+						: "unexpected remote row in hub/index.yaml differs from the accepted base",
+				});
+			} else if (!sameValue(row, expected)) {
+				failures.push({
+					file: "hub/index.yaml",
+					row: ref,
+					message: regeneratedByRef.has(ref)
+						? "proposed hub/index.yaml row does not match the complete regenerated row from the fetched commit"
+						: "unchanged remote row in hub/index.yaml differs from the accepted base",
+				});
+			}
+		}
+		for (const ref of expectedRemote.keys()) {
+			if (!seenRemote.has(ref)) {
+				failures.push({
+					file: "hub/index.yaml",
+					row: ref,
+					message: regeneratedByRef.has(ref)
+						? "proposed hub/index.yaml omits the regenerated remote row from the fetched commit"
+						: "proposed hub/index.yaml omits an unchanged remote row from the accepted base",
+				});
+			}
 		}
 	}
 

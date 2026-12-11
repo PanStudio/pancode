@@ -34,7 +34,7 @@
  * skills" guide.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 import { biomeJson } from "./build-plugin-servers.js";
@@ -171,16 +171,10 @@ export function claudeMcpForm(declaration: unknown): { value: unknown } | { erro
 }
 
 /**
- * Writes each first-party plugin's `.mcp.json` from its `mcp.json`, or with
- * `check` reports each one that differs. `pin-hub.ts` runs it before pinning,
- * so the pinned tree holds the file Claude Code reads.
+ * Derives each first-party plugin's `.mcp.json` from its `mcp.json` in memory
+ * and returns staged outputs without writing to disk.
  */
-export function generateClaudeMcpFiles(options: {
-	root: string;
-	check: boolean;
-	write?: boolean;
-	stagedFiles?: ReadonlyMap<string, string>;
-}): {
+export function generateClaudeMcpFiles(options: { root: string; stagedFiles?: ReadonlyMap<string, string> }): {
 	changed: string[];
 	outputs: Array<{ path: string; content: string }>;
 	errors: string[];
@@ -189,7 +183,6 @@ export function generateClaudeMcpFiles(options: {
 	const changed: string[] = [];
 	const outputs: Array<{ path: string; content: string }> = [];
 	const errors: string[] = [];
-	const shouldWrite = options.write ?? !options.check;
 	if (!existsSync(plugins)) return { changed, outputs, errors };
 	for (const entry of readdirSync(plugins, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
 		if (!entry.isDirectory()) continue;
@@ -211,12 +204,11 @@ export function generateClaudeMcpFiles(options: {
 		}
 		const destination = path.join(plugins, entry.name, ".mcp.json");
 		const content = biomeJson(options.root, destination, form.value);
-		const current = existsSync(destination) ? readFileSync(destination, "utf8") : null;
+		const current = existsSync(destination) && lstatSync(destination).isFile() ? readFileSync(destination, "utf8") : null;
 		if (current === content) continue;
 		const relDest = path.relative(options.root, destination);
 		changed.push(relDest);
 		outputs.push({ path: relDest, content });
-		if (shouldWrite) writeFileSync(destination, content);
 	}
 	return { changed, outputs, errors };
 }
@@ -279,7 +271,6 @@ function portabilityVerdict(directory: string, manifest: PortableManifest): { pu
 interface GenerateMarketplaceOptions {
 	root?: string;
 	check?: boolean;
-	write?: boolean;
 	/** In-memory `hub/index.yaml` text, used so marketplace validation runs before `hub/index.yaml` is written. */
 	indexContent?: string;
 	/** Optional map from real pack directory path to its staged copy holding unpromoted generated files. */
@@ -466,10 +457,6 @@ export function generateHubMarketplace(options: GenerateMarketplaceOptions = {})
 		};
 	}
 
-	if (options.write !== false) {
-		mkdirSync(path.dirname(destination), { recursive: true });
-		writeFileSync(destination, content);
-	}
 	return {
 		ok: true,
 		path: destination,

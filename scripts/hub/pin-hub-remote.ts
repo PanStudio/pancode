@@ -604,7 +604,7 @@ export function mergeCommunityRows(
 					result.errors.push(`${file.file}: hub/index.yaml does not hold the ${ref} row this file states`);
 					continue;
 				}
-				if (baseline && indexRowMatches(row, baseline)) {
+				if (!options.bootstrap && baseline && indexRowMatches(row, baseline)) {
 					if (!sameValue(committed, baseline)) {
 						result.errors.push(
 							`${file.file}: unchanged remote row ${ref} in hub/index.yaml differs from the accepted baseline`,
@@ -614,7 +614,7 @@ export function mergeCommunityRows(
 					result.entries.push(committed);
 					continue;
 				}
-				if (options.verifyChanged) {
+				if (options.verifyChanged || options.bootstrap) {
 					const refreshed = refreshCommunityRow(row, options.deps, {
 						...(options.publishers ? { publishers: options.publishers } : {}),
 					});
