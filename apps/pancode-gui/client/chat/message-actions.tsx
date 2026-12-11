@@ -88,7 +88,7 @@ export function TurnOutcome({
 		<div className="turn-outcome" data-tone={outcome.tone}>
 			<details>
 				<summary className="turn-outcome__line" title="Show the reported accounting for this turn">
-					<StatusMark tone={outcome.tone} label={outcome.label} />
+					<StatusMark tone={outcome.tone} glyph={outcome.glyph} label={outcome.label} />
 					{outcome.facts.map((fact) => (
 						<span className="turn-outcome__fact" key={fact}>
 							{fact}

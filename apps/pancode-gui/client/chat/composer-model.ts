@@ -27,6 +27,7 @@ import type {
 	SteerMode,
 } from "../../contracts/steering.js";
 import { formatDuration } from "../api/clock.js";
+import { STATUS_GLYPHS } from "../design/status-model.js";
 import type { KeyEventLike } from "../interaction/keybindings.js";
 import { attachmentCapabilityIssue } from "./attachment-review-model.js";
 import { type Attachment, attachmentRefusal } from "./attachments-model.js";
@@ -896,17 +897,17 @@ export function tokenRate(perSecond: number): string {
 }
 
 const OUTCOME: Readonly<Record<Turn["status"], { tone: OutcomeTone; glyph: string; label: string }>> = {
-	running: { tone: "running", glyph: "▸", label: "Running" },
-	succeeded: { tone: "success", glyph: "✓", label: "Done" },
-	failed: { tone: "fail", glyph: "✕", label: "Failed" },
+	running: { tone: "running", glyph: STATUS_GLYPHS.running, label: "Running" },
+	succeeded: { tone: "success", glyph: STATUS_GLYPHS.success, label: "Done" },
+	failed: { tone: "fail", glyph: STATUS_GLYPHS.fail, label: "Failed" },
 	// Stopping is not failing, and it is not waiting either: a stopped turn is a neutral report.
-	cancelled: { tone: "neutral", glyph: "–", label: "Canceled" },
+	cancelled: { tone: "neutral", glyph: STATUS_GLYPHS.canceled, label: "Canceled" },
 };
 
 // A succeeded row whose stop reason says the answer is not whole: never a success mark.
 const STOPPED_EARLY: { tone: OutcomeTone; glyph: string; label: string } = {
 	tone: "warn",
-	glyph: "!",
+	glyph: STATUS_GLYPHS.warn,
 	label: "Stopped early",
 };
 
@@ -1036,7 +1037,7 @@ export function turnOutcome(turn: Turn, activity: TurnActivity | number): TurnOu
 	if (unapplied) facts.push(`${notApplied} ${notApplied === 1 ? "change" : "changes"} not applied`);
 	return {
 		tone: unapplied ? "neutral" : shape.tone,
-		glyph: shape.glyph,
+		glyph: unapplied ? "" : shape.glyph,
 		label: shape.label,
 		detail:
 			early && ending !== null

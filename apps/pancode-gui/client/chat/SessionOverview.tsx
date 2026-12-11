@@ -18,7 +18,14 @@ import { Explained } from "../telemetry/Explained.js";
 import { boardView, type PlanRow } from "./board-model.js";
 import { branchView } from "./branch-model.js";
 import { changeCounts, changeLine, summarizeChanges } from "./changes-model.js";
-import { FLEET_STATE_LABELS, FLEET_STATE_TONES, fleetEvidence, foldFleetRuns, isLiveRun } from "./fleet-facts.js";
+import {
+	FLEET_GLYPHS,
+	FLEET_STATE_LABELS,
+	FLEET_STATE_TONES,
+	fleetEvidence,
+	foldFleetRuns,
+	isLiveRun,
+} from "./fleet-facts.js";
 import { summarizeHealth } from "./health.js";
 import {
 	activityLine,
@@ -358,7 +365,11 @@ export function SessionOverview({
 								<li key={run.runId}>
 									<strong>{run.agentId}</strong>
 									<span>{run.taskPreview ?? "Task preview not reported"}</span>
-									<StatusMark tone={FLEET_STATE_TONES[run.state]} label={FLEET_STATE_LABELS[run.state]} />
+									<StatusMark
+										tone={FLEET_STATE_TONES[run.state]}
+										glyph={FLEET_GLYPHS[run.state]}
+										label={FLEET_STATE_LABELS[run.state]}
+									/>
 								</li>
 							))}
 						</ul>

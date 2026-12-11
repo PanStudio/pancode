@@ -342,8 +342,8 @@ test("summarizeActivity attention and the group glyph", () => {
 	assert.equal(summarizeActivity([tool("a", "failed")]).attention, true);
 	assert.equal(summarizeActivity([tool("a", "escalated")]).attention, true);
 	assert.equal(activityGlyph(summarizeActivity([tool("a", "escalated"), tool("b", "failed")])), "!");
-	assert.equal(activityGlyph(summarizeActivity([tool("a", "in_progress"), tool("b", "failed")])), "◐");
-	assert.equal(activityGlyph(summarizeActivity([tool("a", "failed")])), "✕");
+	assert.equal(activityGlyph(summarizeActivity([tool("a", "in_progress"), tool("b", "failed")])), "●");
+	assert.equal(activityGlyph(summarizeActivity([tool("a", "failed")])), "✗");
 	assert.equal(activityGlyph(summarizeActivity([tool("a", "completed")])), "✓");
 });
 

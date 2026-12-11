@@ -770,7 +770,7 @@
 }
 
 /* ---- phone-width hit areas (x090 layout) ----------------------------------------------------- */
-/* The outcome line is a one-line disclosure; at phone width padding makes it a 24px target. */
+/* At phone width padding gives the outcome disclosure a 24px minimum target. */
 @media (max-width: 390px) {
 	summary.turn-outcome__line {
 		min-block-size: 24px;

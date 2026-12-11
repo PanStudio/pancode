@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Problem } from "../../contracts/common.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
+import { STATUS_GLYPHS } from "../design/status-model.js";
 
 export type SessionControlTarget = Readonly<{
 	id: string;
@@ -94,6 +95,7 @@ export type SessionControlNoticeView = Readonly<{
 	completedKeys: string;
 	state: "unresolved" | "sending" | "complete";
 	tone: "warn" | "running" | "neutral" | "success";
+	glyph: string;
 	label: string;
 	summary: string;
 }>;
@@ -109,6 +111,8 @@ export function sessionControlNotice(
 	const needsReview = unresolved.length > 0 || notice !== null;
 	const sending = pending.length > 0;
 	const idle = !needsReview && !sending && latest?.nothingStopped === true;
+	const canceled = !needsReview && !sending && !idle && latest?.action === "stop";
+	const tone = needsReview ? "warn" : sending ? "running" : idle || canceled ? "neutral" : "success";
 	// A settled request is titled by what happened, so a turn cancel reads "Canceled" rather than a generic check.
 	const label = needsReview
 		? "Check session"
@@ -136,7 +140,8 @@ export function sessionControlNotice(
 			.map((row) => row.key)
 			.join(" "),
 		state: needsReview ? "unresolved" : sending ? "sending" : "complete",
-		tone: needsReview ? "warn" : sending ? "running" : idle ? "neutral" : "success",
+		tone,
+		glyph: canceled ? STATUS_GLYPHS.canceled : STATUS_GLYPHS[tone],
 		label,
 		summary,
 	};

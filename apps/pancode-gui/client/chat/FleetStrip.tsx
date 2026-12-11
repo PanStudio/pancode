@@ -182,7 +182,7 @@ function FleetRunRows({ runs, steering }: { runs: readonly FleetRun[]; steering?
 							{note === null ? null : <small className="fleet-run__note">{note}</small>}
 						</span>
 						<span className="fleet-run__state">
-							<StatusMark tone={FLEET_STATE_TONES[run.state]} label={fleetRunDetail(run)} />
+							<StatusMark tone={FLEET_STATE_TONES[run.state]} glyph={FLEET_GLYPHS[run.state]} label={fleetRunDetail(run)} />
 						</span>
 						{steering !== undefined && isLiveRun(run) ? <RunSteer run={run} steering={steering} /> : null}
 					</li>

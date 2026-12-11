@@ -27,7 +27,7 @@ import type { FleetItem } from "../../contracts/fleet-events.js";
 import type { SessionWorkerRun } from "../../contracts/session-overview.js";
 import { formatDuration } from "../api/clock.js";
 import { amount, fields, flag, integer, text } from "../api/narrow.js";
-import type { StatusTone } from "../design/status.js";
+import { STATUS_GLYPHS, type StatusTone } from "../design/status-model.js";
 import { tokensText } from "./session-usage-model.js";
 
 /**
@@ -70,12 +70,12 @@ export interface FleetRun {
  * (`isWorkingRun`); these remain for queued and settled runs and for any record read afterwards.
  */
 export const FLEET_GLYPHS: Readonly<Record<FleetRunState, string>> = {
-	queued: "…",
-	running: "◐",
+	queued: STATUS_GLYPHS.queued,
+	running: STATUS_GLYPHS.running,
 	progress: "◑",
-	done: "✓",
-	failed: "✕",
-	canceled: "■",
+	done: STATUS_GLYPHS.success,
+	failed: STATUS_GLYPHS.fail,
+	canceled: STATUS_GLYPHS.canceled,
 	ended: "○",
 };
 

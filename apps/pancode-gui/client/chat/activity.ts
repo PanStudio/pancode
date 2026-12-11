@@ -6,6 +6,7 @@
 // happening. No server field is added for any of it.
 
 import type { TimelineItem } from "../../contracts/sessions.js";
+import { STATUS_GLYPHS } from "../design/status-model.js";
 import { readGateway, toolNameOf } from "./gateway-model.js";
 import { notApproved, readWire, stoppedRun } from "./tool-presentation.js";
 
@@ -166,32 +167,19 @@ const TOOL_STATUS_LABELS: Readonly<Record<string, string>> = {
 	expired: "expired",
 };
 
-const STATUS_GLYPHS: Readonly<Record<string, string>> = {
-	pending: "…",
-	in_progress: "◐",
-	escalated: "!",
-	completed: "✓",
-	cancelled: "–",
-	failed: "✕",
-	unknown: "?",
-	allowed: "✓",
-	rejected: "✕",
-	expired: "–",
-};
-
 /** An unmapped status is reported verbatim rather than hidden, because it came off the wire. */
 export const toolStatusLabel = (status: string): string => TOOL_STATUS_LABELS[status] ?? status;
-export const statusGlyph = (status: string): string => STATUS_GLYPHS[status] ?? "·";
 
 /** The glyph for the collapsed summary line. Attention outranks progress, which outranks failure. */
 export function activityGlyph(summary: ActivitySummary): string {
-	if (summary.waiting > 0) return "!";
-	if (summary.running > 0) return "◐";
-	if (summary.queued > 0) return "…";
-	if (summary.failed > 0) return "✕";
+	if (summary.waiting > 0) return STATUS_GLYPHS.warn;
+	if (summary.running > 0) return STATUS_GLYPHS.running;
+	if (summary.queued > 0) return STATUS_GLYPHS.queued;
+	if (summary.failed > 0) return STATUS_GLYPHS.fail;
 	if (summary.unknown > 0) return "?";
-	if (summary.completed === 0 && summary.canceled + summary.declined > 0) return "–";
-	return "✓";
+	if (summary.completed === 0 && summary.declined > 0) return "–";
+	if (summary.completed === 0 && summary.canceled > 0) return STATUS_GLYPHS.canceled;
+	return STATUS_GLYPHS.success;
 }
 
 /**

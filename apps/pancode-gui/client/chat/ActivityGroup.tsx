@@ -25,7 +25,6 @@ import {
 	activityOpen,
 	runningItem,
 	showElapsed,
-	statusGlyph,
 	summarizeActivity,
 	toolStatusLabel,
 	workerLabel,
@@ -39,7 +38,7 @@ import { isAwaitingAnswer } from "./permission-state.js";
 import { ReasoningDisclosure } from "./Reasoning.js";
 import { WorkerRunRecord } from "./RunRecordLine.js";
 import { ToolCard } from "./tool-cards.js";
-import { describeTool } from "./tool-presentation.js";
+import { describeTool, statusGlyph } from "./tool-presentation.js";
 import { activityRows, soloActivity } from "./transcript-view-model.js";
 import "./chat-turn.css";
 
