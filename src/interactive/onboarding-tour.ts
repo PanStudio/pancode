@@ -35,7 +35,7 @@ const STEPS: readonly StepRow[] = [
 	[
 		"Meet Panos",
 		"bottom-center",
-		"Panos is your coding agent in PanCode. Type a task, question, or @file path in the composer and press Enter. Use / for commands and ! for shell.",
+		"Panos is your coding agent in PanCode. Type a task or @file and press Enter. Use / for commands, ! for shell.",
 	],
 	[
 		"The side rail",
@@ -52,12 +52,12 @@ const STEPS: readonly StepRow[] = [
 	[
 		"Models and routes",
 		"bottom-right",
-		"The footer shows the active model and connection. Run /routes to assign models per role, /model to switch now, or /config for connections and settings.",
+		"The footer shows your active model and connection. Use /routes for roles, /model to switch, /config for settings.",
 	],
 	[
 		"Approvals and autonomy",
 		"bottom-center",
-		"Approval cards open above the composer for commands or edits outside rules. Press Enter to allow, Esc to deny, or type to steer; use /autonomy to change mode.",
+		"Approval cards open above the composer. Press Enter to allow, Esc to deny, type to steer, or use /autonomy.",
 	],
 	[
 		"Where to go next",
@@ -106,7 +106,7 @@ export function launchOnboardingTour(
 			Math.max(24, tui.terminal.columns),
 			tui.mode === "fullscreen" ? 1 : 0,
 		];
-		const bottom = Math.min(Math.max(5, rows - dockCanvasRows(tui) - 2), Math.max(0, rows - top - 7));
+		const bottom = Math.min(Math.max(5, rows - dockCanvasRows(tui) - 3), Math.max(0, rows - top - 7));
 		const rail = options.getRailWidth?.() ?? 0;
 		const left = Math.min(rail > 0 ? rail + 1 : 2, Math.max(1, cols - 32));
 		return { top, bottom, left, maxHeight: Math.max(6, rows - top - bottom) };
@@ -141,8 +141,9 @@ export function launchOnboardingTour(
 				);
 				nextHits.push(["prompt", lines.length + 1, 2, 2 + visibleWidth(btn)]);
 				lines.push(btn);
+			} else {
+				lines.push("");
 			}
-			lines.push("");
 			const y = lines.length + 1;
 			const back = chip(`${GLYPH.left} Back`, index === 0 ? "disabled" : hovered === "back" ? "active" : "default");
 			const next = isLast ? "" : chip(`Next ${GLYPH.right}`, hovered === "next" ? "active" : "primary");
