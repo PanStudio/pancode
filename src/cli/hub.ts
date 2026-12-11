@@ -105,55 +105,31 @@ import { terminalColumns, truncate, wrapPlain } from "./text-layout.js";
 
 const HELP = `pancode hub <command>
 
-Package manager for skills, plugins, and extensions. A plugin can also carry
-  agents, prompts, and playbooks.
+Package manager for skills, plugins, and extensions. Plugins may also carry
+agents, prompts, and playbooks.
 Common: pancode hub search [query], pancode hub list, pancode hub install <ref>.
 
 Commands:
 ${hubLeaves.map((leaf) => `  pancode ${leaf.usage}`).join("\n")}
 
-Search: searches or browses the catalog (no query lists all catalog packages).
-  --kind selects installable kind (skill, plugin, extension); --domain,
-  --lineage, and --provides narrow by browse domain, provenance, or provided
-  component kind. --from <index.yaml> or --user|--project reads without fetching.
-List: lists installed copies, including those whose catalog row disappeared.
-  --all includes shadowed copies; --kind extension shows served plugins, tools,
-  trust, and diagnostics. Never fetches from the network.
-Inspect: shows one ref or local path with its contents, domain, lineage,
-  partner package, and review facts without fetching remote sources.
-Scope: install and register default to user scope. Other changes pick the
-  project copy when there is one; --user or --project picks exactly that copy.
-  --force (alias -f) overwrites an existing copy or manifest on register,
-  install, update, and package.
-Plans: every change builds one reviewed plan, rechecks it under the scope lock,
-  refuses to break enabled dependents, and reports each step's outcome;
-  --dry-run prints the plan and writes nothing. Running sessions pick up
-  changes after /reload hub (or /reload for extensions).
-Requirements: install first installs, in the same scope, every package the
-  manifest requires that this scope lacks, each from the same indexes and pins;
-  a requirement no index holds, or a cycle, refuses the whole install.
-Updates: a copy behind its catalog row says so; update --all brings every such
-  copy forward except extensions, which are reviewed one at a time.
-Import: reads a portable, Claude Code or Codex plugin, or a bare skill directory,
-  from a path or GitHub tree URL into a foreign-trust package; it never activates
-  hooks, MCP, LSP or scripts.
-Drift: verifies installed copies against their recorded digests and sources,
-  failing on any mismatch without altering pins.
-Components: versioned, body-free rows for discovered skills, agents, prompts and
-  playbooks with owner, origin, availability and invocation; --all adds internal
-  diagnostic agents.
-Inventory: reports skill admission (human table, --all for unmanaged and
-  inactive copies); --json prints the bounded, body-free skill inventory.
-Trust: rows show publisher, tier (core, verified, listed) and licence; a listed
-  package installs with foreign trust. Refresh keeps an index only when its
-  signatures verify against this build's root key; install, update and official
-  search refresh first when the kept index is older than six hours.
-Status: the kept index, its sequences, expiry and revocations.
-Package: writes a plugin.json beside a bare skill's SKILL.md so an ordinary
-  install keeps what it bundles; the skill's own files are not touched.
-Sync: sync fast-forwards the hub catalog from its Git remote and push pushes
-  to it; both need integrations.hub.sync on and a remote confirmed with
-  hub remote confirm <url>.
+Discovery: search browses the catalog (no query lists all; --kind selects
+  skill|plugin|extension; --domain, --lineage, and --provides filter by domain,
+  provenance, or provided component; --from or --user|--project skips refresh).
+  list shows installed copies only (--all includes shadowed copies; never fetches).
+  inspect prints contents, domain, lineage, partner, and review facts offline.
+Lifecycle: install and register default to user scope; other changes target the
+  project copy when present, or the scope selected by --user|--project. --force
+  (-f) overwrites an existing copy or manifest; --dry-run plans without writes.
+  update --all updates outdated copies except extensions, which review singly.
+  Running sessions pick up changes after /reload hub (or /reload for extensions).
+Checks & inventory: drift checks installed digests and sources and fails on
+  drift; components lists discovered runtime resources; inventory reports skill
+  admission (--json emits the bounded, body-free v1 document).
+Trust & sync: refresh verifies signed remote indexes (auto-refreshed after 6h
+  on install, update, and official search); status shows kept sequences, expiry,
+  and revocations. import adopts portable/Claude/Codex plugins or bare skills as
+  foreign trust; package writes plugin.json for a bare skill. sync/push need
+  integrations.hub.sync and hub remote confirm <url>.
 `;
 /** Publisher, tier and licence; a licence outside the verified allowlist is labelled so it reads as a fact to check. */
 function trustLabel(facts: { publisher?: string; tier?: HubTier; license?: string }): string {
@@ -189,6 +165,10 @@ function formatLineage(lineage: HubLineage | undefined): string | undefined {
 	if (lineage.kind === "native") return hubLineageLabel(lineage);
 	if (lineage.kind === "curated")
 		return `${hubLineageLabel(lineage)} (upstream ${lineage.upstream}@${lineage.revision}, ${lineage.license}: ${lineage.adaptation})`;
+	if (lineage.kind === "synthesized") {
+		const sources = lineage.upstreams.length > 0 ? `from ${lineage.upstreams.join(", ")}; ` : "";
+		return `${hubLineageLabel(lineage)} (${sources}${lineage.contribution})`;
+	}
 	return `${hubLineageLabel(lineage)} (${lineage.publisher}, ${lineage.source})`;
 }
 
@@ -258,7 +238,7 @@ function parse(args: ReadonlyArray<string>): Parsed {
 		} else if (arg === "--lineage") {
 			const value = args[++i];
 			if (!value || !(HUB_LINEAGE_KINDS as readonly string[]).includes(value))
-				throw new Error("--lineage requires native, curated, or community");
+				throw new Error(`--lineage requires ${HUB_LINEAGE_KINDS.join(", ")}`);
 			out.lineage = value as HubLineageKind;
 		} else if (arg === "--provides") {
 			const value = args[++i];
@@ -1130,6 +1110,35 @@ function runHubSearch(parsed: Parsed, options: HubCommandOptions, emit: (value: 
 	return 0;
 }
 
+function hubInspectMeta(
+	facts: {
+		category?: HubDomain | undefined;
+		lineage?: HubLineage | undefined;
+		tier?: HubTier | undefined;
+		publisher?: string | undefined;
+		license?: string | undefined;
+		envelopeDigest?: string | undefined;
+		mcpDigest?: string | undefined;
+	},
+	pairs: ReadonlyArray<HubPair>,
+	envelope: ReturnType<typeof reviewExtensionEnvelope>,
+) {
+	return {
+		...(facts.category ? { category: facts.category } : {}),
+		...(facts.lineage ? { lineage: facts.lineage } : {}),
+		...(facts.tier ? { tier: facts.tier } : {}),
+		...(facts.publisher ? { publisher: facts.publisher } : {}),
+		...(facts.license ? { license: facts.license } : {}),
+		...(pairs.length > 0 ? { pairs } : {}),
+		...(envelope
+			? { envelope: envelope.envelope, envelopeDigest: envelope.digest }
+			: facts.envelopeDigest
+				? { envelopeDigest: facts.envelopeDigest }
+				: {}),
+		...(facts.mcpDigest ? { mcpDigest: facts.mcpDigest } : {}),
+	};
+}
+
 function runHubInspect(
 	ref: string,
 	parsed: Parsed,
@@ -1153,6 +1162,13 @@ function runHubInspect(
 		return candidate.valid ? 0 : 1;
 	}
 	const pairsByRef = readHubPairs(options);
+	const readRecord = (targetRef: string) =>
+		readHubInventory({
+			cwd: options.cwd,
+			...(options.catalog ? { catalog: options.catalog } : {}),
+			include: { resources: false, copies: false },
+			ref: targetRef,
+		}).packages[0];
 	// Precedence is a cross-scope fact: list both scopes first, then narrow
 	// to the requested scope, so a user copy shadowed by a project copy never
 	// reads as effective.
@@ -1162,39 +1178,17 @@ function runHubInspect(
 	)[0];
 	if (installed) {
 		const inspection = inspectHubCopy(ref, { ...options, scope: installed.scope });
-		const catalogRecord = readHubInventory({
-			cwd: options.cwd,
-			...(options.catalog ? { catalog: options.catalog } : {}),
-			include: { resources: false, copies: false },
-			ref: inspection.copy.ref,
-		}).packages[0];
+		const catalogRecord = readRecord(inspection.copy.ref);
 		const pairs = pairsByRef.get(inspection.copy.ref) ?? [];
 		const envelope = inspection.copy.kind === "extension" ? reviewExtensionEnvelope(inspection.copy.root) : null;
 		if (parsed.json)
-			emit({
-				...installed,
-				hub: {
-					...inspection,
-					...(catalogRecord?.category ? { category: catalogRecord.category } : {}),
-					...(catalogRecord?.lineage ? { lineage: catalogRecord.lineage } : {}),
-					...(catalogRecord?.tier ? { tier: catalogRecord.tier } : {}),
-					...(catalogRecord?.publisher ? { publisher: catalogRecord.publisher } : {}),
-					...(catalogRecord?.license ? { license: catalogRecord.license } : {}),
-					...(pairs.length > 0 ? { pairs } : {}),
-					...(envelope ? { envelope: envelope.envelope, envelopeDigest: envelope.digest } : {}),
-				},
-			});
+			emit({ ...installed, hub: { ...inspection, ...hubInspectMeta(catalogRecord ?? {}, pairs, envelope) } });
 		else printInspection(installedInspectView(installed, inspection, catalogRecord, pairs, envelope));
 		return installed.valid ? 0 : 1;
 	}
 	const entry = resolveHubPack(ref, options);
 	const entryRef = hubEntryRef(entry);
-	const record = readHubInventory({
-		cwd: options.cwd,
-		...(options.catalog ? { catalog: options.catalog } : {}),
-		include: { resources: false, copies: false },
-		ref: entryRef,
-	}).packages[0];
+	const record = readRecord(entryRef);
 	const pairs = pairsByRef.get(entryRef) ?? [];
 	const isRemote = entry.source !== undefined || /^[a-z][a-z0-9+.-]*:\/\//iu.test(entry.sourceUrl);
 	const localSource = isRemote ? undefined : pluginLocalPath(entry.sourceUrl, options.cwd);
@@ -1209,20 +1203,9 @@ function runHubInspect(
 	}
 	const hubMeta = {
 		...(record ? { origin: record.origin } : {}),
-		...(entry.category ? { category: entry.category } : {}),
-		...(entry.lineage ? { lineage: entry.lineage } : {}),
-		...(entry.tier ? { tier: entry.tier } : {}),
-		publisher: hubEntryPublisher(entry),
-		...(entry.license ? { license: entry.license } : {}),
 		...(record?.format ? { format: record.format } : {}),
 		...(record?.provides || entry.provides ? { provides: record?.provides ?? entry.provides } : {}),
-		...(pairs.length > 0 ? { pairs } : {}),
-		...(envelope
-			? { envelope: envelope.envelope, envelopeDigest: envelope.digest }
-			: entry.envelopeDigest
-				? { envelopeDigest: entry.envelopeDigest }
-				: {}),
-		...(entry.mcpDigest ? { mcpDigest: entry.mcpDigest } : {}),
+		...hubInspectMeta({ ...entry, publisher: hubEntryPublisher(entry) }, pairs, envelope),
 	};
 	emit(candidate ? { ...candidate, hub: hubMeta } : { valid: true, entry, hub: hubMeta, diagnostics: [] });
 	return candidate ? (candidate.valid ? 0 : 1) : 0;

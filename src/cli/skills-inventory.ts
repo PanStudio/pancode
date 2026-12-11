@@ -2,19 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
-/**
- * Skill admission report (`pancode hub inventory [--all] [--json]`).
- *
- * Without `--json`, prints the operator table of discovered runtime skills
- * (model-visible by default, or all discovered skills plus inactive skill and
- * plugin package copies with `--all`).
- *
- * With `--json`, emits one fixed, bounded, body-free projection (version 1) for
- * GUI and machine consumers: every discovered skill with `trusted`,
- * `modelInvocable`, and `modelVisible`, and never raw SKILL.md bodies, file
- * paths, base directories, hashes, install/registry URLs, or free-text loader
- * diagnostics.
- */
+/** Skill admission report: human table by default (`--all` adds unmanaged/inactive); `--json` emits the bounded v1 snapshot. */
 
 import {
 	defaultSkillRoots,
@@ -30,9 +18,9 @@ import {
 	type SkillCatalogInvalidReason,
 	skillCatalogValidity,
 } from "../domains/hub/index.js";
-import { formatColumns } from "./argv.js";
 import { helpRequested } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { formatSkillTable } from "./skills.js";
 
 /** Wire bound on the emitted skill list. */
 const MAX_SKILLS_INVENTORY_SKILLS = 64;
@@ -208,18 +196,10 @@ function printHumanInventory(all: boolean): number {
 			).filter((copy) => copy.kind === "skill" || copy.kind === "plugin")
 		: [];
 	process.stdout.write(
-		formatColumns([
-			["name", "scope", "source", "trust", "invoke", "description"],
-			...skills.map((skill) => [
-				skill.name,
-				skill.scope,
-				skill.source,
-				skill.trusted ? "trusted" : skill.source === "plugin" ? "requires trust" : "import required",
-				!skill.trusted ? "inactive" : skill.disableModelInvocation ? "manual" : "model",
-				skill.description,
-			]),
-			...inactive.map((copy) => [copy.name, copy.scope, "plugin", copy.state, "inactive", inactiveCopyRemedy(copy)]),
-		]),
+		formatSkillTable(
+			skills,
+			inactive.map((copy) => [copy.name, copy.scope, "plugin", copy.state, "inactive", inactiveCopyRemedy(copy)]),
+		),
 	);
 	for (const diagnostic of diagnostics) process.stderr.write(`${diagnostic.type}: ${diagnostic.message}\n`);
 	return diagnostics.some((diag) => diag.type === "error") ? 1 : 0;

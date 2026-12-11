@@ -16,7 +16,7 @@ export const leaves = [
 		summary: "search or browse the package catalog",
 		hidden: false,
 		usage:
-			"hub search [query] [--kind skill|plugin|extension] [--domain <domain>] [--lineage native|curated|community] [--provides skill|agent|prompt|playbook] [--user|--project] [--from <index.yaml>] [--json]",
+			"hub search [query] [--kind skill|plugin|extension] [--domain <domain>] [--lineage native|curated|synthesized|community] [--provides skill|agent|prompt|playbook] [--user|--project] [--from <index.yaml>] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "list"],
