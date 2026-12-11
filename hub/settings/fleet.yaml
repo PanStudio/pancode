@@ -1,6 +1,6 @@
 name: fleet
 description: Multi-worker defaults with tmpfs-capable worktrees without machine-specific wiring.
-pancodeVersion: 0.9.9-rc.1
+pancodeVersion: 0.9.9-rc.2
 settings:
   chat:
     modelPicker:
