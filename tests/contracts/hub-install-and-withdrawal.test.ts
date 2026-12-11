@@ -2,15 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { deepStrictEqual, equal, match, notEqual, ok, rejects, throws } from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path, { join } from "node:path";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { stringify as stringifyYaml } from "yaml";
-import { sha256Hex } from "../../src/core/hash.js";
 import { pancodeConfigDir, pancodeStateDir } from "../../src/core/xdg.js";
 import {
 	extensionBaseDir,
@@ -33,13 +30,6 @@ import { applyHubAction, planHubAction } from "../../src/domains/hub/hub-actions
 import { hubEnvelopeDigest, hubMcpDigest } from "../../src/domains/hub/hub-digests.js";
 import { readHubInventory } from "../../src/domains/hub/hub-inventory.js";
 import { readHubPairs } from "../../src/domains/hub/hub-pairing.js";
-import {
-	HUB_INDEX_PAYLOAD_TYPE,
-	HUB_KEYS_PAYLOAD_TYPE,
-	hubKeyId,
-	hubPublicKeyBase64,
-	signHubEnvelope,
-} from "../../src/domains/hub/hub-signature.js";
 import {
 	HUB_CERTIFICATE_ASSET,
 	HUB_ENVELOPE_ASSET,
@@ -66,6 +56,23 @@ import {
 	removePlugin,
 } from "../../src/domains/plugins/index.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import {
+	assertSnapshotByteIdentical,
+	assetMapFetch,
+	commitTree,
+	createSigningFixture,
+	extensionManifestYaml,
+	initFixtureRepo,
+	makePairedCatalogDoc,
+	mcpJson,
+	pluginManifest,
+	readKeptSnapshot,
+	readOptionalBytes,
+	type SigningFixture,
+	signIndexStatement,
+	skillMd,
+	writeFiles,
+} from "./hub-gate-fixtures.js";
 
 const FIXED_NOW = new Date("2026-12-11T12:00:00.000Z");
 const INDEX_URL = "https://hub.example/hub-index/";
@@ -85,22 +92,7 @@ interface PairFixture {
 	extensionEnvelopeDigest: string;
 }
 
-interface SigningFixture {
-	rootPub: string;
-	signingPrivateKey: KeyObject;
-	certificateBytes: Buffer;
-}
-
-function writeFiles(root: string, files: Record<string, string>): void {
-	for (const [rel, content] of Object.entries(files)) {
-		const target = join(root, rel);
-		mkdirSync(path.dirname(target), { recursive: true });
-		writeFileSync(target, content, "utf8");
-	}
-}
-
-function buildPluginTree(
-	dir: string,
+function pluginTreeFiles(
 	overrides: {
 		name?: string;
 		version?: string;
@@ -109,103 +101,50 @@ function buildPluginTree(
 		mcpArgs?: string[];
 		toolActionClass?: "read" | "execute" | "destructive";
 	} = {},
-): void {
-	const name = overrides.name ?? "acme-desk";
-	const version = overrides.version ?? "1.0.0";
-	const mcpServerId = overrides.mcpServerId ?? "acme-mcp";
-	writeFiles(dir, {
-		"plugin.json": JSON.stringify(
-			{
-				$schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-				name,
-				version,
-				description: "Fixture plugin for install and withdrawal gates.",
-				license: "MIT",
-				extensions: {
-					"dev.pancode": {
-						manifestVersion: 1,
-						resources: { skills: "skills", prompts: "prompts" },
-					},
-				},
-			},
-			null,
-			"\t",
-		),
-		"skills/acme-guide/SKILL.md": [
-			"---",
-			"name: acme-guide",
-			"description: Fixture skill from acme-desk plugin.",
-			"---",
-			"# Acme Guide",
-			"Follow the fixture checklist.",
-		].join("\n"),
-		"prompts/acme-desk/check.md": [
-			"---",
-			"description: Fixture prompt from acme-desk plugin.",
-			"---",
-			"Check the workspace.",
-		].join("\n"),
-		"mcp.json": JSON.stringify(
-			{
-				mcpServers: {
-					[mcpServerId]: {
-						type: "stdio",
-						command: overrides.mcpCommand ?? "node",
-						args: overrides.mcpArgs ?? [`\${PLUGIN_ROOT}/server.mjs`],
-						toolActionClasses: { read_status: overrides.toolActionClass ?? "read" },
-					},
-				},
-			},
-			null,
-			"\t",
-		),
+): Record<string, string> {
+	return {
+		"plugin.json": pluginManifest({
+			name: overrides.name ?? "acme-desk",
+			version: overrides.version ?? "1.0.0",
+			description: "Fixture plugin for install and withdrawal gates.",
+			resources: { skills: "skills", prompts: "prompts" },
+		}),
+		"skills/acme-guide/SKILL.md": skillMd("acme-guide", "Fixture skill from acme-desk plugin."),
+		"prompts/acme-desk/check.md": "---\ndescription: Fixture prompt from acme-desk plugin.\n---\nCheck the workspace.\n",
+		"mcp.json": mcpJson(overrides.mcpCommand ?? "node", overrides.mcpArgs ?? [`\${PLUGIN_ROOT}/server.mjs`], {
+			serverId: overrides.mcpServerId ?? "acme-mcp",
+			toolActionClasses: { read_status: overrides.toolActionClass ?? "read" },
+		}),
 		"server.mjs": "export {};\n",
-	});
+	};
 }
 
-function buildExtensionTree(
-	dir: string,
-	overrides: {
-		id?: string;
-		version?: string;
-		exec?: boolean;
-		plugin?: string;
-	} = {},
-): void {
-	const id = overrides.id ?? "acme-desk";
-	const version = overrides.version ?? "1.0.0";
-	writeFiles(dir, {
-		"pancode-extension.yaml": stringifyYaml({
-			id,
-			name: "Acme Desk Extension",
-			version,
+function extensionTreeFiles(
+	overrides: { id?: string; version?: string; exec?: boolean; plugin?: string } = {},
+): Record<string, string> {
+	return {
+		"pancode-extension.yaml": extensionManifestYaml({
+			id: overrides.id ?? "acme-desk",
+			version: overrides.version ?? "1.0.0",
 			description: "Fixture extension paired with acme-desk plugin.",
-			license: "MIT",
 			plugin: overrides.plugin ?? "acme-desk",
-			runtime: {
-				api: 2,
-				entrypoint: "runtime/extension.mjs",
-				commands: [
-					{ name: "ping", description: "Ping fixture extension." },
-					{ name: "check", description: "Take over acme-desk check prompt.", replaces: "prompt" },
-				],
-				ui: ["toast"],
-				permissions: {
-					fs: { read: [], write: [] },
-					exec: overrides.exec ?? false,
-					net: false,
-				},
-			},
+			entrypoint: "runtime/extension.mjs",
+			commands: [
+				{ name: "ping", description: "Ping fixture extension." },
+				{ name: "check", description: "Take over acme-desk check prompt.", replaces: "prompt" },
+			],
+			ui: ["toast"],
+			exec: overrides.exec ?? false,
 		}),
-		"runtime/extension.mjs": [
-			"export default function extension(api) {",
-			'	api.handle("ping", () => ({ text: "acme-pong" }));',
-			'	api.handle("check", () => ({ text: "acme-check" }));',
-			"}",
-			"",
-		].join("\n"),
-	});
+		"runtime/extension.mjs":
+			'export default function extension(api) {\n\tapi.handle("ping", () => ({ text: "acme-pong" }));\n\tapi.handle("check", () => ({ text: "acme-check" }));\n}\n',
+	};
 }
+
+const buildPluginTree = (dir: string, overrides?: Parameters<typeof pluginTreeFiles>[0]): void =>
+	writeFiles(dir, pluginTreeFiles(overrides));
+const buildExtensionTree = (dir: string, overrides?: Parameters<typeof extensionTreeFiles>[0]): void =>
+	writeFiles(dir, extensionTreeFiles(overrides));
 
 function writeLocalCatalog(file: string, pluginDir: string, extensionDir: string, publisher = "acme"): void {
 	const pluginSha = pluginContentDigest(pluginDir);
@@ -286,54 +225,14 @@ function createLocalBareRepo(
 	pluginDir: string,
 	extensionDir: string,
 ): { repoUrl: string; commit: string } {
-	const workDir = join(parentDir, "repos", "work");
-	const bareDir = join(parentDir, "repos", "acme-desk.git");
-	mkdirSync(join(workDir, "plugin"), { recursive: true });
-	mkdirSync(join(workDir, "extension"), { recursive: true });
-	buildPluginTree(join(workDir, "plugin"));
-	buildExtensionTree(join(workDir, "extension"));
-	// Confirm fixture mirrors match the committed tree hashes.
-	equal(pluginContentDigest(join(workDir, "plugin")), pluginContentDigest(pluginDir));
-	equal(pluginContentDigest(join(workDir, "extension")), pluginContentDigest(extensionDir));
-	const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
-	const git = (args: string[], cwd: string) =>
-		execFileSync("git", args, { cwd, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-	git(["init", "-q", "-b", "main"], workDir);
-	git(["add", "."], workDir);
-	git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "-m", "initial"], workDir);
-	const commit = git(["rev-parse", "HEAD"], workDir);
-	git(["clone", "-q", "--bare", workDir, bareDir], parentDir);
-	return { repoUrl: pathToFileURL(bareDir).href, commit };
-}
-
-function createSigningFixture(): SigningFixture {
-	const root = generateKeyPairSync("ed25519");
-	const signing = generateKeyPairSync("ed25519");
-	const rootPub = hubPublicKeyBase64(root.publicKey);
-	const signingPub = hubPublicKeyBase64(signing.publicKey);
-	const signingId = hubKeyId(signingPub);
-	ok(signingId);
-	const cert = signHubEnvelope(
-		HUB_KEYS_PAYLOAD_TYPE,
-		{
-			sequence: 1,
-			keys: [
-				{
-					keyId: signingId,
-					publicKey: signingPub,
-					notBefore: "2026-01-01T00:00:00.000Z",
-					notAfter: "2027-12-31T00:00:00.000Z",
-				},
-			],
-			revoked: [],
-		},
-		[root.privateKey],
-	);
-	return {
-		rootPub,
-		signingPrivateKey: signing.privateKey,
-		certificateBytes: Buffer.from(`${JSON.stringify(cert, null, "\t")}\n`, "utf8"),
-	};
+	const repo = initFixtureRepo(join(parentDir, "repos"), "https://github.com/acme/acme-desk");
+	const files: Record<string, string> = {};
+	for (const [k, v] of Object.entries(pluginTreeFiles())) files[`plugin/${k}`] = v;
+	for (const [k, v] of Object.entries(extensionTreeFiles())) files[`extension/${k}`] = v;
+	const { commit, digest } = commitTree(repo, files, { message: "initial", subdirs: ["plugin", "extension"] });
+	equal(digest("plugin"), pluginContentDigest(pluginDir));
+	equal(digest("extension"), pluginContentDigest(extensionDir));
+	return { repoUrl: pathToFileURL(repo.bareDir).href, commit };
 }
 
 function buildSignedIndexFetch(
@@ -342,30 +241,12 @@ function buildSignedIndexFetch(
 	indexDoc: { entries: unknown[]; revoked?: unknown[] },
 ): HubAssetFetch {
 	const indexBytes = Buffer.from(stringifyYaml(indexDoc), "utf8");
-	const envelope = signHubEnvelope(
-		HUB_INDEX_PAYLOAD_TYPE,
-		{
-			sequence,
-			generatedAt: "2026-12-11T00:00:00.000Z",
-			expires: "2027-01-10T00:00:00.000Z",
-			commit: COMMIT_HEX,
-			indexPath: "hub/index.yaml",
-			indexSha256: sha256Hex(indexBytes),
-		},
-		[signer.signingPrivateKey],
-	);
-	const envelopeBytes = Buffer.from(`${JSON.stringify(envelope, null, "\t")}\n`, "utf8");
-	const assets = new Map<string, Uint8Array>([
-		[HUB_CERTIFICATE_ASSET, signer.certificateBytes],
-		[HUB_ENVELOPE_ASSET, envelopeBytes],
-		[HUB_INDEX_ASSET, indexBytes],
-	]);
-	return async (url) => {
-		const name = path.posix.basename(url.pathname);
-		const bytes = assets.get(name);
-		if (!bytes) throw new Error(`missing fixture asset ${name}`);
-		return bytes;
-	};
+	const envelopeBytes = signIndexStatement(indexBytes, signer.signingKey, FIXED_NOW, { sequence, commit: COMMIT_HEX });
+	return assetMapFetch({
+		[HUB_CERTIFICATE_ASSET]: signer.certificateBytes,
+		[HUB_ENVELOPE_ASSET]: envelopeBytes,
+		[HUB_INDEX_ASSET]: indexBytes,
+	});
 }
 
 function remotePairIndexDoc(
@@ -373,41 +254,37 @@ function remotePairIndexDoc(
 	revokedDigests: ReadonlyArray<{ sha256: string; reason: string; date: string }> = [],
 ): { entries: unknown[]; revoked: unknown[] } {
 	const revokedSet = new Set(revokedDigests.map((item) => item.sha256));
-	const entries: unknown[] = [];
-	if (!revokedSet.has(fx.pluginSha)) {
-		entries.push({
-			kind: "plugin",
-			publisher: "acme",
-			name: "acme-desk",
-			version: "1.0.0",
-			description: "Fixture plugin for install and withdrawal gates.",
-			category: "developer-tools",
-			lineage: { kind: "community", publisher: "acme", source: "https://github.com/acme/acme-desk" },
-			source: { repo: "https://github.com/acme/acme-desk", commit: COMMIT_HEX, subdir: "plugin" },
-			sha256: fx.pluginSha,
-			license: "MIT",
-			tier: "verified",
-			mcpDigest: fx.pluginMcpDigest,
-		});
-	}
-	if (!revokedSet.has(fx.extensionSha)) {
-		entries.push({
-			kind: "extension",
-			publisher: "acme",
-			name: "acme-desk",
-			version: "1.0.0",
-			description: "Fixture extension paired with acme-desk plugin.",
-			category: "developer-tools",
-			lineage: { kind: "community", publisher: "acme", source: "https://github.com/acme/acme-desk" },
-			source: { repo: "https://github.com/acme/acme-desk", commit: COMMIT_HEX, subdir: "extension" },
-			sha256: fx.extensionSha,
-			license: "MIT",
-			tier: "verified",
-			plugin: "acme-desk",
-			envelopeDigest: fx.extensionEnvelopeDigest,
-		});
-	}
-	return { entries, revoked: [...revokedDigests] };
+	const repo = "https://github.com/acme/acme-desk";
+	return makePairedCatalogDoc({
+		...(!revokedSet.has(fx.pluginSha)
+			? {
+					plugin: {
+						name: "acme-desk",
+						sha256: fx.pluginSha,
+						commit: COMMIT_HEX,
+						repo,
+						subdir: "plugin",
+						category: "developer-tools",
+						mcpDigest: fx.pluginMcpDigest,
+					},
+				}
+			: {}),
+		...(!revokedSet.has(fx.extensionSha)
+			? {
+					extension: {
+						name: "acme-desk",
+						sha256: fx.extensionSha,
+						commit: COMMIT_HEX,
+						repo,
+						subdir: "extension",
+						category: "developer-tools",
+						plugin: "acme-desk",
+						envelopeDigest: fx.extensionEnvelopeDigest,
+					},
+				}
+			: {}),
+		revoked: revokedDigests,
+	});
 }
 
 function installRef(fx: PairFixture, ref: "plugin:acme-desk" | "extension:acme-desk"): void {
@@ -483,10 +360,6 @@ async function startLiveExtension(cwd: string): Promise<OperatorExtensions> {
 
 function assertOperatorNoteIntact(fx: PairFixture): void {
 	equal(readFileSync(fx.notePath, "utf8"), OPERATOR_NOTE);
-}
-
-function readOptionalBytes(file: string): Buffer | undefined {
-	return existsSync(file) ? readFileSync(file) : undefined;
 }
 
 function assertNoTargetOrStateWritten(
@@ -795,6 +668,16 @@ const GATE_CASES: ReadonlyArray<GateCase> = [
 				equal((await operator.invoke(extensionInvocation("acme-desk", "ping"), "", promptsBefore)).text, "acme-pong");
 				equal((await operator.invoke("acme-desk:check", "", promptsBefore)).text, "acme-check");
 
+				// Snapshot originally installed trees, install state, and operator file BEFORE sequence 2 lands.
+				const pluginRoot = join(pluginBaseDir("user", fx.cwd), "acme-desk");
+				const extRoot = join(extensionBaseDir("user", fx.cwd), "acme-desk");
+				const pluginTreeBefore = pluginContentDigest(pluginRoot);
+				const extTreeBefore = pluginContentDigest(extRoot);
+				const pluginStateBefore = readOptionalBytes(pluginStatePath("user", fx.cwd));
+				const extStateBefore = readOptionalBytes(join(extensionBaseDir("user", fx.cwd), "state.json"));
+				const operatorNoteBefore = readOptionalBytes(fx.notePath);
+				ok(pluginStateBefore && extStateBefore && operatorNoteBefore);
+
 				// Deliver sequence 2 signed remote index revoking both pair digests.
 				const seq2 = await refreshRemoteIndex({
 					url: INDEX_URL,
@@ -813,11 +696,14 @@ const GATE_CASES: ReadonlyArray<GateCase> = [
 				equal(seq2.changed, true);
 				equal(readHubTrustState(pancodeStateDir())?.indexSequence, 2);
 				equal(readHubTrustState(pancodeStateDir())?.revoked.length, 2);
-				const trustBytesAfterRevoke = readOptionalBytes(join(pancodeStateDir(), "hub-trust.json"));
-				const indexBytesAfterRevoke = readOptionalBytes(join(pancodeStateDir(), "hub-index", HUB_INDEX_ASSET));
-				const pluginStateAfterRevoke = readOptionalBytes(pluginStatePath("user", fx.cwd));
-				const extStateAfterRevoke = readOptionalBytes(join(extensionBaseDir("user", fx.cwd), "state.json"));
-				ok(trustBytesAfterRevoke && indexBytesAfterRevoke && pluginStateAfterRevoke && extStateAfterRevoke);
+
+				// Withdrawal itself preserved the originally installed trees, install state, and operator file.
+				equal(pluginContentDigest(pluginRoot), pluginTreeBefore);
+				equal(pluginContentDigest(extRoot), extTreeBefore);
+				deepStrictEqual(readOptionalBytes(pluginStatePath("user", fx.cwd)), pluginStateBefore);
+				deepStrictEqual(readOptionalBytes(join(extensionBaseDir("user", fx.cwd), "state.json")), extStateBefore);
+				deepStrictEqual(readOptionalBytes(fx.notePath), operatorNoteBefore);
+				const keptSeq2 = readKeptSnapshot(pancodeStateDir(), fx.notePath);
 
 				// Installed plugin stops loading and cannot be enabled or served.
 				assertPluginUnloaded(fx, liveServer.plugin, /pack_revoked/u);
@@ -844,10 +730,11 @@ const GATE_CASES: ReadonlyArray<GateCase> = [
 				throws(() => commitHubInstallPlan(preStagedExtension), /pack_revoked/u);
 				assertNoTargetOrStateWritten("plugin", "acme-desk", "project", fx.cwd);
 				assertNoTargetOrStateWritten("extension", "acme-desk", "project", fx.cwd);
-				deepStrictEqual(readOptionalBytes(join(pancodeStateDir(), "hub-trust.json")), trustBytesAfterRevoke);
-				deepStrictEqual(readOptionalBytes(join(pancodeStateDir(), "hub-index", HUB_INDEX_ASSET)), indexBytesAfterRevoke);
-				deepStrictEqual(readOptionalBytes(pluginStatePath("user", fx.cwd)), pluginStateAfterRevoke);
-				deepStrictEqual(readOptionalBytes(join(extensionBaseDir("user", fx.cwd), "state.json")), extStateAfterRevoke);
+				assertSnapshotByteIdentical(pancodeStateDir(), fx.notePath, keptSeq2, "post-revocation refusals");
+				equal(pluginContentDigest(pluginRoot), pluginTreeBefore);
+				equal(pluginContentDigest(extRoot), extTreeBefore);
+				deepStrictEqual(readOptionalBytes(pluginStatePath("user", fx.cwd)), pluginStateBefore);
+				deepStrictEqual(readOptionalBytes(join(extensionBaseDir("user", fx.cwd), "state.json")), extStateBefore);
 				assertOperatorNoteIntact(fx);
 			} finally {
 				releaseHubPlan(preStagedPlugin);
