@@ -213,6 +213,7 @@ type SlashCommandVariant =
 	/** `/attach`: open, narrow, widen or close this session's attach socket. */
 	| { kind: "attach"; action: "observe" | "approve" | "pair" | "off" | "status" }
 	| { kind: "board"; action: "toggle" | "hide" | "close" | { view: string } }
+	| { kind: "web" }
 	| { kind: "thinking-set"; level: string }
 	| { kind: "thinking-picker" }
 	| { kind: "model" }
@@ -622,6 +623,8 @@ interface SessionCommandContext {
 	openView?: (filter?: string) => void;
 	/** The attach socket behind `/attach`. Absent outside the interactive terminal. */
 	attach?: AttachOperations;
+	/** Open this session on the web (`/web`). Absent outside interactive mode. */
+	openWeb?: () => Promise<void> | void;
 	/** The shared job control behind `/loop`. Absent where no session-owned job host exists. */
 	jobs?: JobOperations;
 	/** Serialize a local async command so the next admitted slash command observes its committed state. */
