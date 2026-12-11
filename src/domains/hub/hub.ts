@@ -11,6 +11,7 @@ import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocation
 import { gitVia } from "../../core/internal-git-run.js";
 import { publisherCollision } from "../../core/package-publisher.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
+import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -24,6 +25,7 @@ import {
 	reviewExtensionEnvelope,
 } from "../extensions/index.js";
 import {
+	bundledHubIndexPath,
 	bundledPluginCatalog,
 	fetchPluginCommit,
 	fetchPluginSource,
@@ -129,6 +131,18 @@ export function hubEntryPublisher(entry: Pick<HubEntry, "publisher" | "sourceUrl
 	return owner && HUB_PUBLISHER_PATTERN.test(owner) ? owner : "local";
 }
 
+function hubEntryIndexKind(entry: Pick<HubEntry, "origin" | "index">): "bundled" | "remote" | "operator" {
+	if (entry.origin === "index") return "operator";
+	if (entry.index) {
+		try {
+			if (canonicalizeExistingPath(entry.index) === canonicalizeExistingPath(bundledHubIndexPath())) return "bundled";
+		} catch {
+			// Bundled index path unavailable; fall through to verified remote index.
+		}
+	}
+	return "remote";
+}
+
 /** True only when a catalog row's identity, recorded catalog source, publisher, and digest all match the installed copy. */
 export function catalogMatchesCopy(
 	entry: HubEntry | undefined,
@@ -140,6 +154,12 @@ export function catalogMatchesCopy(
 	if (!copy.publisher || copy.publisher !== hubEntryPublisher(entry)) return false;
 	const origin = copy.record.origin;
 	if (typeof origin !== "object" || origin.kind !== "catalog") return false;
+	if (origin.index !== undefined) {
+		const expected = hubEntryIndexKind(entry);
+		const matchesIndex =
+			expected === "operator" ? origin.index === "operator" : origin.index === "bundled" || origin.index === "remote";
+		if (!matchesIndex) return false;
+	}
 	if (entry.source) return origin.source === entry.sourceUrl && origin.commit === entry.source.commit;
 	return origin.source === hubEntryRef(entry) || origin.source === entry.sourceUrl;
 }
@@ -645,6 +665,7 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 					],
 				}
 			: undefined);
+	const origin = hubPlanOrigin(plan);
 	if (plan.entry.kind === "extension") {
 		const result = installExtension(plan.sourceRoot, {
 			...(plan.cwd ? { cwd: plan.cwd } : {}),
@@ -656,8 +677,8 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 			...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
 			...(plan.expectedEnvelopeDigest !== undefined ? { expectedEnvelopeDigest: plan.expectedEnvelopeDigest } : {}),
 			// The staged root is a working copy; the record keeps the catalog ref or local source an update resolves.
-			source: hubPlanOrigin(plan).source,
-			origin: hubPlanOrigin(plan),
+			source: origin.source,
+			origin,
 			publisher: hubEntryPublisher(plan.entry),
 		});
 		return { ...result, ...(result.extension ? { plugin: extensionHubCopy(result.extension) } : {}) };
@@ -672,7 +693,7 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 		expectedKind: plan.entry.kind,
 		...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
 		...(expect ? { expect } : {}),
-		origin: hubPlanOrigin(plan),
+		origin,
 		publisher: hubEntryPublisher(plan.entry),
 		// The tier is honoured only on rows from PanCode's own indexes; other rows keep the writer's default.
 		...(plan.entry.tier ? { trust: plan.entry.tier === "listed" ? ("foreign" as const) : ("trusted" as const) } : {}),
@@ -686,16 +707,22 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
  * that path: an update resolves the catalog again, and a project's state then
  * holds no path of the machine that installed it. A URL source stays as is.
  */
-function hubPlanOrigin(plan: HubInstallPlan): {
-	kind: "catalog" | "github" | "local";
-	source: string;
-	commit?: string;
-} {
-	const catalog = plan.entry.origin === "catalog" || plan.entry.origin === "index";
+function hubPlanOrigin(
+	plan: HubInstallPlan,
+):
+	| { kind: "local" | "github"; source: string; commit?: string }
+	| { kind: "catalog"; source: string; commit?: string; index: "bundled" | "remote" | "operator" } {
+	if (plan.entry.origin === "catalog" || plan.entry.origin === "index") {
+		return {
+			kind: "catalog",
+			source: /^[a-z][a-z0-9+.-]*:\/\//iu.test(plan.entry.sourceUrl) ? plan.entry.sourceUrl : hubEntryRef(plan.entry),
+			index: hubEntryIndexKind(plan.entry),
+			...(plan.commit ? { commit: plan.commit } : {}),
+		};
+	}
 	return {
-		kind: catalog ? "catalog" : parsePluginGithubSource(plan.entry.sourceUrl) ? "github" : "local",
-		source:
-			catalog && !/^[a-z][a-z0-9+.-]*:\/\//iu.test(plan.entry.sourceUrl) ? hubEntryRef(plan.entry) : plan.entry.sourceUrl,
+		kind: parsePluginGithubSource(plan.entry.sourceUrl) ? "github" : "local",
+		source: plan.entry.sourceUrl,
 		...(plan.commit ? { commit: plan.commit } : {}),
 	};
 }

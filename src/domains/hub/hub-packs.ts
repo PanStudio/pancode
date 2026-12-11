@@ -36,6 +36,7 @@ import {
 } from "../plugins/index.js";
 import type { ForeignPackFormat } from "../plugins/types.js";
 import {
+	classifyHubOrigin,
 	copyAvailableUpdate,
 	type HubCopy,
 	type HubOrigin,
@@ -209,41 +210,6 @@ export function classifyCatalogOrigin(entry: HubPackEntry): { origin: HubOrigin;
 		: sourceOrigin(entry.sourceUrl, entry.index, entry.source !== undefined);
 }
 
-function classifyRecordOrigin(record: PluginInstallRecord | undefined): {
-	origin: HubOrigin;
-	format?: ForeignPackFormat;
-} {
-	if (!record) return { origin: { kind: "unknown", detail: "install record unavailable" } };
-	const o = record.origin;
-	if (o === undefined || typeof o === "string") {
-		const src = o ?? record.source;
-		return REMOTE_URL_RE.test(src) || path.isAbsolute(src)
-			? sourceOrigin(src)
-			: { origin: { kind: "unknown", detail: `unclassified source: ${src}` } };
-	}
-	if (o.kind === "catalog" || o.kind === "github" || o.kind === "local")
-		return sourceOrigin(o.source, undefined, o.kind === "github");
-	if (o.kind === "interop")
-		return {
-			origin: {
-				kind: "imported",
-				agent: o.host,
-				path: o.source,
-				...(o.marketplace ? { marketplace: o.marketplace } : {}),
-			},
-			format: o.format ?? "portable",
-		};
-	if (o.kind === "import")
-		return {
-			origin:
-				o.transport === "github"
-					? { kind: "remote", url: o.source, ...(o.host ? { host: o.host } : {}) }
-					: { kind: "local", path: o.source, ...(o.host ? { host: o.host } : {}) },
-			format: o.format,
-		};
-	return { origin: { kind: "unknown", detail: "unrecognized origin record" } };
-}
-
 /** Complete unbounded operator view of one installed copy, built in one discovery pass. */
 export interface OperatorHubCopy extends Omit<HubCopy, "trust"> {
 	description: string;
@@ -291,7 +257,7 @@ export function listOperatorCopies(options: {
 			const ref: HubRequirementRef = `${kind}:${pack.id}`;
 			const state = hubCopyState(pack);
 			const trustBlocked = pack.trustBlocked === true;
-			const classified = classifyRecordOrigin(record);
+			const classified = classifyHubOrigin({ kind: "install-record", record, rootPath: pack.rootPath });
 			const tools = ext
 				? [
 						...new Set([

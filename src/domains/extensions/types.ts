@@ -195,12 +195,21 @@ export interface ExtensionListOptions {
 }
 
 /** Where an installed extension came from, kept so a later update resolves the durable source and not a staging path. */
-export interface ExtensionOrigin {
-	kind: "local" | "catalog" | "github";
-	source: string;
-	/** The exact commit a remote source was fetched at. */
-	commit?: string;
-}
+export type ExtensionOrigin =
+	| {
+			kind: "local" | "github";
+			source: string;
+			/** The exact commit a remote source was fetched at. */
+			commit?: string;
+	  }
+	| {
+			kind: "catalog";
+			source: string;
+			/** The exact commit a remote source was fetched at. */
+			commit?: string;
+			/** Which index supplied the bytes at install time; absent on older receipts (origin unconfirmed). */
+			index?: "bundled" | "remote" | "operator";
+	  };
 
 export interface ExtensionInstallOptions extends ExtensionListOptions {
 	force?: boolean;

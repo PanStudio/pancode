@@ -347,7 +347,7 @@ type HubOriginEvidence =
 	| { kind: "resource-root"; sourceId: string; path: string };
 
 /** One rule shared by CLI, context and UI. Author metadata never reaches it. */
-function classifyHubOrigin(evidence: HubOriginEvidence): {
+export function classifyHubOrigin(evidence: HubOriginEvidence): {
 	origin: HubOrigin;
 	format?: ForeignPackFormat;
 } {
@@ -377,11 +377,29 @@ function classifyHubOrigin(evidence: HubOriginEvidence): {
 		}
 		switch (origin.kind) {
 			case "catalog": {
-				if (parsePluginGithubSource(origin.source))
-					return { origin: { kind: "remote", url: origin.source }, format: "portable" };
-				if (underBundledHub(origin.source))
-					return { origin: { kind: "bundled", catalog: bundledIndex() ?? origin.source }, format: "portable" };
-				return { origin: { kind: "local", path: origin.source }, format: "portable" };
+				const catalog =
+					origin.index === "bundled"
+						? (bundledIndex() ?? "bundled")
+						: origin.index === "remote" || origin.index === "operator"
+							? origin.index
+							: undefined;
+				if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(origin.source) || parsePluginGithubSource(origin.source))
+					return {
+						origin: { kind: "remote", url: origin.source, ...(catalog ? { catalog } : {}) },
+						format: "portable",
+					};
+				if (origin.index === "bundled" || origin.index === "remote")
+					return { origin: { kind: "bundled", catalog: catalog ?? origin.index }, format: "portable" };
+				if (origin.index === "operator")
+					return { origin: { kind: "local", path: origin.source, catalog: "operator" }, format: "portable" };
+				if (path.isAbsolute(origin.source))
+					return underBundledHub(origin.source)
+						? { origin: { kind: "bundled", catalog: bundledIndex() ?? origin.source }, format: "portable" }
+						: { origin: { kind: "local", path: origin.source }, format: "portable" };
+				return {
+					origin: { kind: "unknown", detail: `unconfirmed catalog origin: ${origin.source}` },
+					format: "portable",
+				};
 			}
 			case "github":
 				return { origin: { kind: "remote", url: origin.source }, format: "portable" };

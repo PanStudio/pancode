@@ -101,7 +101,8 @@ export type ForeignPackFormat = (typeof FOREIGN_PACKAGE_FORMATS)[number];
  */
 export type PluginOrigin =
 	| string
-	| { kind: "local" | "catalog" | "github"; source: string; commit?: string }
+	| { kind: "local" | "github"; source: string; commit?: string }
+	| { kind: "catalog"; source: string; commit?: string; index?: "bundled" | "remote" | "operator" }
 	| { kind: "interop"; host: string; source: string; format?: ForeignPackFormat; marketplace?: string }
 	| {
 			kind: "import";

@@ -140,7 +140,11 @@ function originLabel(origin: HubOrigin): string {
 		case "remote":
 			return `remote ${origin.url}`;
 		case "local":
-			return origin.host ? `local (${origin.host}) ${origin.path}` : `local ${origin.path}`;
+			return origin.host
+				? `local (${origin.host}) ${origin.path}`
+				: origin.catalog && !path.isAbsolute(origin.path)
+					? `${origin.catalog} catalog (${origin.path})`
+					: `local ${origin.path}`;
 		case "imported":
 			return `imported from ${origin.agent}${origin.marketplace ? ` (${origin.marketplace})` : ""} ${origin.path}`;
 		case "core":
