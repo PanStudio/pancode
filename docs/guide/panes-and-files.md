@@ -32,23 +32,48 @@ inside PanCode in any terminal. See [The Board panel](#the-board-panel) and
 
 ## Panos at home
 
-Opening a new PanTerm window, or launching `pancode` in your home folder or a
-system folder, opens the Home screen before a session starts
-([home-screen.ts](../../src/cli/home-screen.ts)). Home lists up to six recent
-projects, the two newest sessions of each of the first three, and the actions
-**Open a folder**, **New project** and **Start here**. On Kitty-capable
-terminals such as PanTerm, Home shows the Panos mark image above the wordmark.
-When an upgrade activates a new build, a window waiting on Home relaunches onto
-the new version when it regains focus; a running session never restarts on its
-own. Set `interface.home: off` in user settings to skip Home from the next
-window.
+Opening PanCode from your app launcher, Start Menu, `~/Applications/PanCode.app`
+or the installer's choice `1` opens a PanTerm window that boots straight into a
+Panos session in your home folder ([pancode.ts](../../src/cli/pancode.ts)).
+There is no pre-boot Home menu and no home-folder confirmation prompt there.
+New tabs opened with the tab bar's `+` button start independent home sessions,
+and `/restart` preserves the home session across restart
+([restart-handoff.ts](../../src/core/restart-handoff.ts)). Tabs opened for a
+project folder, a resumed session or a staged child session start directly in
+that target instead.
+
+Plain terminals launched in your home folder or a system folder are unchanged:
+they show the pre-boot Home list before starting a session
+([home-screen.ts](../../src/cli/home-screen.ts),
+[home-entries.ts](../../src/domains/session/home-entries.ts)), with recent
+projects, recent sessions, **Open a folder**, **New project**, **Start here**
+and automatic focus relaunch after an upgrade activates a new build. Set
+`interface.home: off` in user settings to skip that pre-boot Home list in plain
+terminals and keep the startup folder confirmation prompt.
 
 Inside a fullscreen PanTerm window, the collapsible side rail sits beside the
-transcript ([sidebar-rail.ts](../../src/interactive/sidebar-rail.ts)). It starts
-collapsed so the transcript keeps focus. Toggle it with `Alt+H` (`Ctrl+G` then
-`h`), click its edge, or press `←` on an empty composer to expand and focus it.
-`Tab` or clicking the rail header switches between **THREADS** and **FOLDERS**:
+transcript and starts **expanded**
+([interactive-surface.ts](../../src/entry/boot/interactive-surface.ts),
+[sidebar-rail.ts](../../src/interactive/sidebar-rail.ts)): on **HOME** in a
+home-folder session and on **THREADS** in a project session. Toggle it with
+`Alt+H` (`Ctrl+G` then `h`) or by clicking its edge, and focus it with `←` on
+an empty composer or **Focus left rail** in `Ctrl+G`.
 
+The side rail has three views (**HOME**, **THREADS** and **FOLDERS**). Switch
+between them with `Tab`, `Shift+Tab`, `h`, `t`, `f` or by clicking a view tab
+in the rail header:
+
+- **HOME** ([home-rail-actions.ts](../../src/interactive/home-rail-actions.ts),
+  [home-entries.ts](../../src/domains/session/home-entries.ts)) lists **Recent
+  projects** (or discovered **Projects** when no recent session is recorded),
+  **Resume a session** (the two newest sessions of each of the first three
+  recent projects) and **Start** (**Open a folder…**, **New project…**, **Start
+  here**). Activating a project or resumed session opens it in a **new PanTerm
+  tab**; if that session already has an open tab, PanTerm focuses the existing
+  tab instead of duplicating it ([thread-tabs.ts](../../src/lib/panterm/thread-tabs.ts)).
+  When the PanTerm control channel is unavailable, rows show a fallback hint
+  (`no tab`, `opens here` or `no tab ctl`) and fall back to opening in place or
+  printing the shell command.
 - **THREADS** lists open goal threads ordered **Needs you**, **Active** and
   **Parked**, with **Settled** and **Archived** folded below, filtered to the
   current folder unless you switch to all folders. Each goal owns every session
@@ -64,6 +89,14 @@ collapsed so the transcript keeps focus. Toggle it with `Alt+H` (`Ctrl+G` then
   Its menu starts a thread in a folder, attaches a folder to the current thread,
   creates a project, links or unlinks a root, and moves an unused project to
   Trash after confirmation.
+
+All three views support full mouse interaction (click, hover and scroll wheel)
+and keyboard navigation when focused: `↑`/`↓`, `j`/`k` and `PgUp`/`PgDn` move
+through rows, `Enter` activates the selected row, digits `1` to `9` quick-open
+entries in **HOME**, and `Esc` closes an open popup or returns focus to the
+composer. Right-clicking a row (or pressing `m`, Menu, `Shift+F10` or `→` while
+focused) opens its context menu; in **HOME**, row menus offer **Open in new
+tab**, **Open here** and **Copy path**.
 
 ## Agent tabs and panes
 
@@ -238,7 +271,7 @@ Board views load in-process when first shown and on `r`. After a turn in which t
 
 | Key | Default | What it controls |
 | --- | --- | --- |
-| `interface.home` | `"auto"` | `auto` shows the Home screen in new PanCode windows and in home or system folders; `off` skips it from the next window. |
+| `interface.home` | `"auto"` | `auto` shows the pre-boot Home list when starting in a plain terminal in a home or system folder (PanTerm launcher windows boot straight into Panos at home with the HOME side rail); `off` skips the pre-boot list and keeps the startup folder prompt. |
 | `interface.linkedFolders` | `[]` | Extra absolute workspace roots shown in the side rail's FOLDERS view and in the Windows Start Menu Jump List (user settings only). |
 | `interface.optionAsAlt` | `"auto"` | `auto`, `both` or `left`: which macOS Option key runs PanCode shortcuts in PanTerm and the desktop app (user settings only). |
 | `interface.keybindings."pancode.panel.board"` | `alt+4` | Rebind the board key. The leader entry `Ctrl+G` then `4` is fixed. |

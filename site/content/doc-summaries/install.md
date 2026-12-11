@@ -11,7 +11,7 @@ curl -fsSL https://pancode.dev/install.sh | sh
 
 The installer verifies the release bundle's SHA-256 before unpacking it. It includes Node.js, needs no root and writes the launcher to `~/.local/bin/pancode`. Versions live under `~/.local/share/pancode-install` on Linux or `~/Library/Application Support/pancode/install` on macOS.
 
-Linux offers an optional desktop app at the end. The Claude Agent SDK downloads only when you choose to install it.
+On an interactive desktop session, the installer also sets up PanTerm (PanCode's own terminal window) and the optional desktop app. At the closing start prompt, choosing `1) PanCode (default)` opens the PanCode window when a desktop session and PanTerm are present, and otherwise runs `pancode` in your terminal. The Claude Agent SDK downloads only when you choose to install it.
 
 Pass options after `sh -s --`. For example, `--modify-path` adds the launcher directory to your shell profile, `--gui` sets up the desktop app without asking, and `--include-claude-sdk` installs the SDK now:
 
