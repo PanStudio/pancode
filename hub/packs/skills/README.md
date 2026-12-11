@@ -6,7 +6,7 @@ plugins, agents, prompts and playbooks. Bundling a package does not activate it.
 Inside a detected PanCode source checkout, the two self-development skills described
 below are also available directly from their authoring directories.
 
-`hub/packs/skills/` is the canonical source for PanCode's curated skills. The npm
+`hub/packs/skills/` is the canonical source for PanCode's bundled skills. The npm
 package includes the whole `hub/` tree, with this directory and the
 `hub/index.yaml` index.
 The index points to these bundled directories relative to its own location,
@@ -20,7 +20,7 @@ back to this repository; they do not replace the bundled package source.
 pancode hub search research --kind skill
 pancode hub install skill:plan-interview --project --dry-run
 pancode hub install skill:plan-interview --project
-pancode hub skills --all --json
+pancode hub inventory --all --json
 pancode hub update skill:plan-interview --project
 pancode hub disable skill:plan-interview --project
 pancode hub remove skill:plan-interview --project
@@ -84,12 +84,12 @@ installed the skill.
 | `coding/` | Implementation, structural search, prototyping and tests |
 | `context/` | Repository orientation, task handoff and codebase tutoring |
 | `git/` | Tickets, issue fixes, code review, merge conflicts, shipping, worktrees and branch closeout |
-| `meta/` | Skill authoring and workflow capture, extension authoring, skill discovery, PanCode development, credentials and Herdr from a contained session |
+| `meta/` | Skill authoring and workflow capture, extension authoring, skill discovery, PanCode development and Herdr from a contained session |
 | `planning/` | Product requirements, architecture, technical specs, backlog and codebase maps |
-| `research/` | Literature, deep research, report writing, experiments, scientific debugging and modernization |
+| `research/` | Literature, deep research and report writing |
 | `workflow/` | Interviews, sprint planning, design review, team-lead orchestration and PanVoice phone access |
 
-Each complete package contains `plugin.json`, `SKILL.md`, and any supporting
+Source directories organize files on disk; browse domains are assigned per ref in `hub/index.yaml` (`category`). Each complete package contains `plugin.json`, `SKILL.md`, and any supporting
 files. Standalone skill manifests set
 `extensions["dev.pancode"].kind` to `skill`, declare `resources.skills: "."`,
 and declare exactly one skill component at `SKILL.md`. The package name and
