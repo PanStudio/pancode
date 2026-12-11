@@ -3,7 +3,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { hubDomainLabel } from "../../../../src/core/views/hub-words.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
 import { ProblemAlert, reportProblem } from "../design/notifications.js";
@@ -27,12 +26,12 @@ import {
 	kindFacets,
 	lineageBadge,
 	lineageFacets,
-	lineageFacts,
 	missingScopes,
 	type Operation,
 	originSentence,
 	outcomeHeadline,
 	type Plan,
+	packageDetailFacts,
 	pairedRefs,
 	type Scope,
 	scopeCopy,
@@ -44,6 +43,34 @@ import {
 import "./hub.css";
 
 type Request = { operation: Operation; ref: string; scope: Scope };
+type Facet = { id: string; label: string; count: number };
+
+function FacetButtons({
+	facets,
+	active,
+	onPick,
+	prefix = "",
+}: {
+	facets: readonly Facet[];
+	active: string;
+	onPick: (id: string) => void;
+	prefix?: string;
+}) {
+	return (
+		<>
+			{facets.map((facet) => (
+				<button
+					type="button"
+					key={`${prefix}${facet.id}`}
+					aria-pressed={active === facet.id}
+					onClick={() => onPick(facet.id)}
+				>
+					{facet.label} · {facet.count}
+				</button>
+			))}
+		</>
+	);
+}
 
 function PlanReview({ plan }: { plan: Plan }) {
 	return (
@@ -448,7 +475,6 @@ function PackageRow({
 }) {
 	const badge = lineageBadge(pkg);
 	const pairs = pairedRefs(pkg, allPackages);
-	const provenance = lineageFacts(pkg);
 	return (
 		<li aria-label={pkg.ref} data-selected={selected}>
 			<div className="hub-package__identity">
@@ -464,7 +490,7 @@ function PackageRow({
 								{badge.label}
 							</span>
 						)}
-						{pkg.tier && <span className="hub-badge hub-badge--tier">{pkg.tier}</span>}
+						{pkg.tier && <span className="hub-badge">{pkg.tier}</span>}
 					</div>
 				</div>
 				<p title={pkg.description || undefined}>{pkg.description || "No description."}</p>
@@ -555,84 +581,12 @@ function PackageRow({
 					<p>{pkg.description || "No package description supplied."}</p>
 					<h4>Package provenance &amp; contents</h4>
 					<dl className="hub-facts">
-						<div>
-							<dt>Reference</dt>
-							<dd>
-								<code>{pkg.ref}</code>
-							</dd>
-						</div>
-						{pkg.category && (
-							<div>
-								<dt>Domain</dt>
-								<dd>{hubDomainLabel(pkg.category)}</dd>
-							</div>
-						)}
-						{provenance.map((fact) => (
-							<div key={fact.label}>
+						{packageDetailFacts(pkg, pairs).map((fact) => (
+							<div key={`${fact.label}:${fact.value}`}>
 								<dt>{fact.label}</dt>
-								<dd>{fact.value}</dd>
+								<dd>{fact.code ? <code>{fact.value}</code> : fact.value}</dd>
 							</div>
 						))}
-						{pkg.tier && (
-							<div>
-								<dt>Review tier</dt>
-								<dd>{pkg.tier}</dd>
-							</div>
-						)}
-						{pkg.publisher && (
-							<div>
-								<dt>Publisher</dt>
-								<dd>{pkg.publisher}</dd>
-							</div>
-						)}
-						{pkg.license && (
-							<div>
-								<dt>License</dt>
-								<dd>{pkg.license}</dd>
-							</div>
-						)}
-						<div>
-							<dt>Byte origin</dt>
-							<dd>{originSentence(pkg)}</dd>
-						</div>
-						<div>
-							<dt>Source</dt>
-							<dd>
-								<code>{pkg.sourceUrl}</code>
-							</dd>
-						</div>
-						{!!pkg.verbs?.length && (
-							<div>
-								<dt>CLI verbs</dt>
-								<dd>{pkg.verbs.map((name) => `pancode ${name}`).join(", ")}</dd>
-							</div>
-						)}
-						{pairs.map((pair) => (
-							<div key={pair.ref}>
-								<dt>Companion</dt>
-								<dd>{pair.note}</dd>
-							</div>
-						))}
-						<div>
-							<dt>Requires</dt>
-							<dd>{pkg.requires?.length ? pkg.requires.join(", ") : "None"}</dd>
-						</div>
-						<div>
-							<dt>Provides</dt>
-							<dd>
-								{pkg.provides?.length
-									? pkg.provides.map((item) => `${String(item.kind)} ${String(item.name)}`).join(", ")
-									: "No components declared in the catalog"}
-							</dd>
-						</div>
-						{pkg.sha256 && (
-							<div>
-								<dt>Digest</dt>
-								<dd>
-									<code>{pkg.sha256}</code>
-								</dd>
-							</div>
-						)}
 					</dl>
 					{desktopManaged(pkg) && (
 						<p className="panel-note">
@@ -712,153 +666,104 @@ export function HubCatalog({
 		onReview?.();
 		setRequest(input);
 	};
+	const renderRow = (pkg: HubPack) => (
+		<PackageRow
+			key={pkg.ref}
+			pkg={pkg}
+			allPackages={packages}
+			workspaceId={workspaceId}
+			compact={compact}
+			selected={selected === pkg.ref}
+			detailId={detailId}
+			onToggleDetail={() => discover("package", selected === pkg.ref ? null : pkg.ref)}
+			onReview={review}
+		/>
+	);
+	const installedView =
+		mode === "installed" ? installedCatalogView(packages, { scopeFilter, kind, filter, selected }) : null;
+	const browseView = mode === "browse" ? browseCatalogView(packages, { domain, kind, lineage, filter, selected }) : null;
+	const selectionHidden = installedView?.selectionHidden ?? browseView?.selectionHidden ?? false;
 
-	if (mode === "installed") {
-		const { installedAll, visible, counts, selectionHidden } = installedCatalogView(packages, {
-			scopeFilter,
-			kind,
-			filter,
-			selected,
-		});
-		const kinds = kindFacets(installedAll);
-		return (
-			<>
-				<fieldset className="hub-facets">
-					<legend>Scope and state</legend>
-					{INSTALLED_SCOPE_FILTERS.map((entry) => (
-						<button
-							type="button"
-							key={entry.id}
-							aria-pressed={scopeFilter === entry.id}
-							onClick={() => discover("scope", entry.id === "all" ? null : entry.id)}
-						>
-							{entry.label} · {counts[entry.id]}
-						</button>
-					))}
-					{kinds.length > 2 &&
-						kinds.map((facet) => (
-							<button
-								type="button"
-								key={facet.id}
-								aria-pressed={kind === facet.id}
-								onClick={() => discover("kind", facet.id === "all" ? null : facet.id)}
-							>
-								{facet.label} · {facet.count}
-							</button>
-						))}
-					{(scopeFilter !== "all" || kind !== "all") && (
-						<button type="button" onClick={() => clearFilters(["scope", "kind"])}>
-							Clear filters
-						</button>
-					)}
-				</fieldset>
-				{!visible.length && (
-					<p>
-						{installedAll.length
-							? "No installed packages match these filters."
-							: "No packages are installed in user or project scope yet."}
-					</p>
-				)}
-				<p className="hub-result-count" role="status">
-					{visible.length} of {installedAll.length} installed packages
-				</p>
-				{selectionHidden && (
-					<p className="panel-note">
-						The selected package is outside these filters or no longer installed.{" "}
-						<button type="button" onClick={() => discover("package", null)}>
-							Clear selection
-						</button>
-					</p>
-				)}
-				<ul className="hub-packages">
-					{visible.map((pkg) => (
-						<PackageRow
-							key={pkg.ref}
-							pkg={pkg}
-							allPackages={packages}
-							workspaceId={workspaceId}
-							compact={compact}
-							selected={selected === pkg.ref}
-							detailId={detailId}
-							onToggleDetail={() => discover("package", selected === pkg.ref ? null : pkg.ref)}
-							onReview={review}
-						/>
-					))}
-				</ul>
-				{request && (
-					<PlanDialog
-						key={`${request.operation}:${request.scope}:${request.ref}`}
-						client={client}
-						workspaceId={workspaceId}
-						request={request}
-						onClose={() => setRequest(null)}
-					/>
-				)}
-			</>
-		);
-	}
-
-	const { visible, groups, installed, selectionHidden } = browseCatalogView(packages, {
-		domain,
-		kind,
-		lineage,
-		filter,
-		selected,
-	});
-	const domains = domainFacets(packages);
-	const kinds = kindFacets(packages);
-	const lineages = lineageFacets(packages);
-	const hasFilters = domain !== "all" || kind !== "all" || lineage !== "all";
 	return (
 		<>
-			<fieldset className="hub-facets">
-				<legend>Domain</legend>
-				{domains.map((facet) => (
-					<button
-						type="button"
-						key={facet.id}
-						aria-pressed={domain === facet.id}
-						onClick={() => discover("domain", facet.id === "all" ? null : facet.id)}
-					>
-						{facet.label} · {facet.count}
-					</button>
-				))}
-			</fieldset>
-			<fieldset className="hub-facets">
-				<legend>Kind &amp; provenance</legend>
-				{kinds.map((facet) => (
-					<button
-						type="button"
-						key={facet.id}
-						aria-pressed={kind === facet.id}
-						onClick={() => discover("kind", facet.id === "all" ? null : facet.id)}
-					>
-						{facet.label} · {facet.count}
-					</button>
-				))}
-				{lineages.length > 2 &&
-					lineages.map((facet) => (
-						<button
-							type="button"
-							key={`lineage-${facet.id}`}
-							aria-pressed={lineage === facet.id}
-							onClick={() => discover("lineage", facet.id === "all" ? null : facet.id)}
-						>
-							{facet.label} · {facet.count}
-						</button>
-					))}
-				{hasFilters && (
-					<button type="button" onClick={() => clearFilters(["domain", "kind", "lineage"])}>
-						Clear filters
-					</button>
-				)}
-			</fieldset>
-			{!visible.length && (
-				<p>{packages.length ? "No packages match these filters." : "No catalog is configured and nothing is installed."}</p>
+			{installedView ? (
+				<>
+					<fieldset className="hub-facets">
+						<legend>Scope and state</legend>
+						<FacetButtons
+							facets={INSTALLED_SCOPE_FILTERS.map((entry) => ({ ...entry, count: installedView.counts[entry.id] }))}
+							active={scopeFilter}
+							onPick={(id) => discover("scope", id === "all" ? null : id)}
+						/>
+						{kindFacets(installedView.installedAll).length > 2 && (
+							<FacetButtons
+								facets={kindFacets(installedView.installedAll)}
+								active={kind}
+								onPick={(id) => discover("kind", id === "all" ? null : id)}
+								prefix="kind-"
+							/>
+						)}
+						{(scopeFilter !== "all" || kind !== "all") && (
+							<button type="button" onClick={() => clearFilters(["scope", "kind"])}>
+								Clear filters
+							</button>
+						)}
+					</fieldset>
+					{!installedView.visible.length && (
+						<p>
+							{installedView.installedAll.length
+								? "No installed packages match these filters."
+								: "No packages are installed in user or project scope yet."}
+						</p>
+					)}
+					<p className="hub-result-count" role="status">
+						{installedView.visible.length} of {installedView.installedAll.length} installed packages
+					</p>
+				</>
+			) : (
+				browseView && (
+					<>
+						<fieldset className="hub-facets">
+							<legend>Domain</legend>
+							<FacetButtons
+								facets={domainFacets(packages)}
+								active={domain}
+								onPick={(id) => discover("domain", id === "all" ? null : id)}
+							/>
+						</fieldset>
+						<fieldset className="hub-facets">
+							<legend>Kind &amp; provenance</legend>
+							<FacetButtons
+								facets={kindFacets(packages)}
+								active={kind}
+								onPick={(id) => discover("kind", id === "all" ? null : id)}
+								prefix="kind-"
+							/>
+							{lineageFacets(packages).length > 2 && (
+								<FacetButtons
+									facets={lineageFacets(packages)}
+									active={lineage}
+									onPick={(id) => discover("lineage", id === "all" ? null : id)}
+									prefix="lineage-"
+								/>
+							)}
+							{(domain !== "all" || kind !== "all" || lineage !== "all") && (
+								<button type="button" onClick={() => clearFilters(["domain", "kind", "lineage"])}>
+									Clear filters
+								</button>
+							)}
+						</fieldset>
+						{!browseView.visible.length && (
+							<p>
+								{packages.length ? "No packages match these filters." : "No catalog is configured and nothing is installed."}
+							</p>
+						)}
+						<p className="hub-result-count" role="status">
+							{browseView.visible.length} of {packages.length} packages · {browseView.installed} installed
+						</p>
+					</>
+				)
 			)}
-			<p className="hub-result-count" role="status">
-				{visible.length} of {packages.length} packages · {installed} installed
-			</p>
 			{selectionHidden && (
 				<p className="panel-note">
 					The selected package is outside these filters or is no longer available.{" "}
@@ -867,28 +772,18 @@ export function HubCatalog({
 					</button>
 				</p>
 			)}
-			{groups.map((group) => (
-				<section className="hub-domain" key={group.id} aria-labelledby={`${detailId}-domain-${group.id}`}>
-					<h3 className="hub-domain__heading" id={`${detailId}-domain-${group.id}`}>
-						{group.label} <span>{group.packages.length}</span>
-					</h3>
-					<ul className="hub-packages">
-						{group.packages.map((pkg) => (
-							<PackageRow
-								key={pkg.ref}
-								pkg={pkg}
-								allPackages={packages}
-								workspaceId={workspaceId}
-								compact={compact}
-								selected={selected === pkg.ref}
-								detailId={detailId}
-								onToggleDetail={() => discover("package", selected === pkg.ref ? null : pkg.ref)}
-								onReview={review}
-							/>
-						))}
-					</ul>
-				</section>
-			))}
+			{installedView ? (
+				<ul className="hub-packages">{installedView.visible.map(renderRow)}</ul>
+			) : (
+				browseView?.groups.map((group) => (
+					<section className="hub-domain" key={group.id} aria-labelledby={`${detailId}-domain-${group.id}`}>
+						<h3 className="hub-domain__heading" id={`${detailId}-domain-${group.id}`}>
+							{group.label} <span>{group.packages.length}</span>
+						</h3>
+						<ul className="hub-packages">{group.packages.map(renderRow)}</ul>
+					</section>
+				))
+			)}
 			{request && (
 				<PlanDialog
 					key={`${request.operation}:${request.scope}:${request.ref}`}

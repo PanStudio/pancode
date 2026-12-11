@@ -171,41 +171,29 @@ function lineageChip(theme: PancodeTheme, lineage: HubLineage | undefined): stri
 
 function lineageFacts(lineage: HubLineage | undefined, detailed: boolean): Fact[] {
 	if (!lineage) return [];
-	if (lineage.kind === "native") return [{ label: "Provenance", value: hubLineageLabel(lineage) }];
+	const label = hubLineageLabel(lineage);
+	if (lineage.kind === "native") return [{ label: "Provenance", value: label }];
 	if (lineage.kind === "curated") {
-		if (!detailed) {
-			return [{ label: "Provenance", value: `${hubLineageLabel(lineage)} (${safe(lineage.upstream)})` }];
-		}
+		if (!detailed) return [{ label: "Provenance", value: `${label} (${safe(lineage.upstream)})` }];
 		return [
-			{ label: "Provenance", value: hubLineageLabel(lineage) },
+			{ label: "Provenance", value: label },
 			{ label: "Upstream", value: `${safe(lineage.upstream)} (${safe(lineage.revision)})`, tone: "muted" },
 			{ label: "Upstream license", value: safe(lineage.license), tone: "muted" },
 			{ label: "Adaptation", value: safe(lineage.adaptation), tone: "muted" },
 		];
 	}
 	if (lineage.kind === "synthesized") {
-		if (!detailed) {
-			return [
-				{
-					label: "Provenance",
-					value:
-						lineage.upstreams.length > 0
-							? `${hubLineageLabel(lineage)} (${lineage.upstreams.map(safe).join(", ")})`
-							: hubLineageLabel(lineage),
-				},
-			];
-		}
+		const upstreams = lineage.upstreams.map(safe).join(", ");
+		if (!detailed) return [{ label: "Provenance", value: upstreams ? `${label} (${upstreams})` : label }];
 		return [
-			{ label: "Provenance", value: hubLineageLabel(lineage) },
-			...(lineage.upstreams.length > 0
-				? [{ label: "Upstreams", value: lineage.upstreams.map(safe).join(", "), tone: "muted" as const }]
-				: []),
+			{ label: "Provenance", value: label },
+			...(upstreams ? [{ label: "Upstreams", value: upstreams, tone: "muted" as const }] : []),
 			{ label: "Contribution", value: safe(lineage.contribution), tone: "muted" },
 		];
 	}
-	if (!detailed) return [{ label: "Provenance", value: `${hubLineageLabel(lineage)} (${safe(lineage.publisher)})` }];
+	if (!detailed) return [{ label: "Provenance", value: `${label} (${safe(lineage.publisher)})` }];
 	return [
-		{ label: "Provenance", value: hubLineageLabel(lineage) },
+		{ label: "Provenance", value: label },
 		{ label: "Community source", value: `${safe(lineage.publisher)}${FACT_JOIN}${safe(lineage.source)}`, tone: "muted" },
 	];
 }

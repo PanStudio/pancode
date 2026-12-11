@@ -241,7 +241,8 @@ export function HubPage({
 	});
 	const reads = { inventory, agents, extensions, verifiers };
 	const source = activeView === "Browse" ? inventory : reads[hubSource(activeSection)];
-	const visible = activeView === "Installed" ? hubVisible(activeSection, entries, filter) : [];
+	const showResources = activeView === "Installed" && activeSection !== "Packages";
+	const visible = showResources ? hubVisible(activeSection, entries, filter) : [];
 	const installedCount = inventory.data?.packages.filter((pkg) => pkg.copies.length > 0).length;
 	const tabs = useRef(new Map<HubViewTab, HTMLButtonElement>());
 	const onTabKey = (event: KeyboardEvent) => {
@@ -379,7 +380,7 @@ export function HubPage({
 						onReview={onReview}
 					/>
 				)}
-				{activeView === "Installed" && activeSection !== "Packages" && source.data && !visible.length && (
+				{showResources && source.data && !visible.length && (
 					<PanelEmpty>
 						{filter ? (
 							<>
@@ -393,12 +394,12 @@ export function HubPage({
 						)}
 					</PanelEmpty>
 				)}
-				{activeView === "Installed" && activeSection !== "Packages" && source.data && (
+				{showResources && source.data && (
 					<p className="hub-result-count" role="status">
 						{visible.length} of {entries[activeSection].length} {activeSection.toLowerCase()} · {context.inventory}
 					</p>
 				)}
-				{activeView === "Installed" && activeSection !== "Packages" && (
+				{showResources && (
 					<div className="hub-resources" ref={list} data-searching={filter ? "" : undefined}>
 						{visible.slice(0, page.limit).map((row) => (
 							<article className="hub-resource" key={row.id}>
@@ -421,7 +422,7 @@ export function HubPage({
 						))}
 					</div>
 				)}
-				{activeView === "Installed" && activeSection !== "Packages" && visible.length > 0 && (
+				{showResources && visible.length > 0 && (
 					<InventoryMore
 						total={visible.length}
 						limit={page.limit}

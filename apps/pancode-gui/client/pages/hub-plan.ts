@@ -35,6 +35,7 @@ export interface TerminalStep {
 export interface PackageFact {
 	label: string;
 	value: string;
+	code?: true;
 }
 
 export interface DomainGroup {
@@ -133,6 +134,30 @@ export function lineageFacts(pkg: Pick<HubPack, "lineage">): PackageFact[] {
 	return [
 		{ label: "Provenance", value: hubLineageLabel(lineage) },
 		{ label: "Community source", value: `${lineage.publisher} · ${lineage.source}` },
+	];
+}
+
+/** Complete detail facts for one package: provenance credits, tier, origin, companion, requirements, provides, digest. */
+export function packageDetailFacts(pkg: HubPack, pairs: ReadonlyArray<{ ref: string; note: string }>): PackageFact[] {
+	return [
+		{ label: "Reference", value: pkg.ref, code: true },
+		...(pkg.category ? [{ label: "Domain", value: hubDomainLabel(pkg.category) }] : []),
+		...lineageFacts(pkg),
+		...(pkg.tier ? [{ label: "Review tier", value: pkg.tier }] : []),
+		...(pkg.publisher ? [{ label: "Publisher", value: pkg.publisher }] : []),
+		...(pkg.license ? [{ label: "License", value: pkg.license }] : []),
+		{ label: "Byte origin", value: originSentence(pkg) },
+		{ label: "Source", value: pkg.sourceUrl, code: true },
+		...(pkg.verbs?.length ? [{ label: "CLI verbs", value: pkg.verbs.map((name) => `pancode ${name}`).join(", ") }] : []),
+		...pairs.map((pair) => ({ label: "Companion", value: pair.note })),
+		{ label: "Requires", value: pkg.requires?.length ? pkg.requires.join(", ") : "None" },
+		{
+			label: "Provides",
+			value: pkg.provides?.length
+				? pkg.provides.map((item) => `${String(item.kind)} ${String(item.name)}`).join(", ")
+				: "No components declared in the catalog",
+		},
+		...(pkg.sha256 ? [{ label: "Digest", value: pkg.sha256, code: true as const }] : []),
 	];
 }
 
