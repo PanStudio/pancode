@@ -1247,49 +1247,11 @@ const PANTERM_FOLDER_BLOCK = [
 	"# <<< pancode: window folder report <<<",
 ] as const;
 
-/** Exact pre-rename folder-report block written by earlier 0.9.9 pre-release builds before commit 4744044566. */
-const PREVIOUS_PANTERM_FOLDER_BLOCK = [
-	"# >>> pancode: PanTerm folder report >>>",
-	`if [ -n "\${PANTERM_PANE:-}" ]; then`,
-	`\t__pancode_panterm_folder() { local __rc=$?; printf '\\033]7;kitty-shell-cwd://%s%s\\033\\\\' "\${HOSTNAME:-\${HOST:-}}" "$PWD"; return "$__rc"; }`,
-	`\tif [ -n "\${ZSH_VERSION:-}" ]; then`,
-	"\t\tautoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_panterm_folder",
-	`\telif [ -n "\${BASH_VERSION:-}" ]; then`,
-	`\t\tcase ";\${PROMPT_COMMAND:-};" in`,
-	'\t\t\t*";__pancode_panterm_folder;"*) ;;',
-	`\t\t\t*) PROMPT_COMMAND="__pancode_panterm_folder\${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;`,
-	"\t\tesac",
-	"\tfi",
-	"fi",
-	"# <<< pancode: PanTerm folder report <<<",
-] as const;
-
-const FOLDER_BLOCKS: ReadonlyArray<ReadonlyArray<string>> = [PANTERM_FOLDER_BLOCK, PREVIOUS_PANTERM_FOLDER_BLOCK];
-
-/** All 0-based start indexes and lengths of unchanged folder-report blocks in `text`. */
-function markedFolderBlocks(text: ReadonlyArray<string>): Array<{ index: number; length: number }> {
-	const found: Array<{ index: number; length: number }> = [];
-	for (const block of FOLDER_BLOCKS) {
-		const first = block[0];
-		if (first === undefined) continue;
-		let searchFrom = 0;
-		while (searchFrom < text.length) {
-			const index = text.indexOf(first, searchFrom);
-			if (index < 0) break;
-			if (block.every((line, at) => text[index + at] === line)) {
-				found.push({ index, length: block.length });
-				searchFrom = index + block.length;
-			} else {
-				searchFrom = index + 1;
-			}
-		}
-	}
-	return found.sort((a, b) => a.index - b.index);
-}
-
-/** The 0-based index of the first unchanged folder-report block, or null. */
+/** The 0-based index of the PanTerm folder block's first line, when the whole block is still exactly as written. */
 function markedFolderBlock(text: ReadonlyArray<string>): number | null {
-	return markedFolderBlocks(text)[0]?.index ?? null;
+	const index = text.indexOf(PANTERM_FOLDER_BLOCK[0]);
+	if (index < 0) return null;
+	return PANTERM_FOLDER_BLOCK.every((line, at) => text[index + at] === line) ? index : null;
 }
 
 /**
@@ -1388,10 +1350,10 @@ function detectShellRcEdits(binDir: string): ShellRcEdits[] {
 			const content = readFileSync(real, "utf8");
 			const text = content.split("\n");
 			const block = markedPathBlock(text, binDirs);
-			const folders = markedFolderBlocks(text);
+			const folder = markedFolderBlock(text);
 			const lines = text.flatMap((line, index) => {
 				if (index === block || index === (block ?? -2) + 1) return [];
-				if (folders.some((entry) => index >= entry.index && index < entry.index + entry.length)) return [];
+				if (folder !== null && index >= folder && index < folder + PANTERM_FOLDER_BLOCK.length) return [];
 				if (
 					line.includes("pancode") ||
 					line.includes("PANCODE") ||
@@ -1400,8 +1362,8 @@ function detectShellRcEdits(binDir: string): ShellRcEdits[] {
 					return [index + 1];
 				return [];
 			});
-			if (lines.length || block !== null || folders.length > 0)
-				results.push({ file, lines, block: block !== null, folderBlock: folders.length > 0 });
+			if (lines.length || block !== null || folder !== null)
+				results.push({ file, lines, block: block !== null, folderBlock: folder !== null });
 		} catch {
 			// Absent or unreadable says nothing to report.
 		}
@@ -2164,12 +2126,8 @@ export async function runUninstallCommand(
 			for (const { file, folderBlock } of shellEdits) {
 				if (!folderBlock) continue;
 				try {
-					let removedAny = false;
-					for (let pass = 0; pass < 4; pass += 1) {
-						if (!removeMarkedBlock(file, PANTERM_FOLDER_BLOCK.length, markedFolderBlock)) break;
-						removedAny = true;
-					}
-					if (removedAny) presenter.completedStep(`Removed the window folder report from ${shortenPath(file)}`);
+					if (removeMarkedBlock(file, PANTERM_FOLDER_BLOCK.length, markedFolderBlock))
+						presenter.completedStep(`Removed the window folder report from ${shortenPath(file)}`);
 					else {
 						stayed.add(`Window folder report|${file}`);
 						kept.push(`Window folder report: ${shortenPath(file)} (it changed since the listing, so it was left alone)`);

@@ -556,67 +556,12 @@ panterm_folder_rc_files() {
 	if [ "$pt_login" = zsh ] || [ -f "$pt_zshrc" ]; then printf '%s\n' "$pt_zshrc"; fi
 }
 
-# Replace an exact unchanged pre-rename folder-report block in-place with the current block, preserving mode and
-# surrounding bytes. Returns 0 when replaced, 1 when absent or modified.
-replace_legacy_panterm_folder_block() {
-	pt_file="$1"
-	[ -f "$pt_file" ] && [ -n "${node_bin:-}" ] && [ -x "${node_bin:-}" ] || return 1
-	grep -qxF '# >>> pancode: PanTerm folder report >>>' "$pt_file" || return 1
-	"$node_bin" -e '
-const fs = require("node:fs");
-const path = require("node:path");
-const file = process.argv[1];
-const replacement = process.argv[2].replace(/\n$/, "").split("\n");
-const legacy = [
-	"# >>> pancode: PanTerm folder report >>>",
-	"if [ -n \"${PANTERM_PANE:-}\" ]; then",
-	"\t__pancode_panterm_folder() { local __rc=$?; printf '\''\\033]7;kitty-shell-cwd://%s%s\\033\\\\'\'' \"${HOSTNAME:-${HOST:-}}\" \"$PWD\"; return \"$__rc\"; }",
-	"\tif [ -n \"${ZSH_VERSION:-}\" ]; then",
-	"\t\tautoload -Uz add-zsh-hook && add-zsh-hook precmd __pancode_panterm_folder",
-	"\telif [ -n \"${BASH_VERSION:-}\" ]; then",
-	"\t\tcase \";${PROMPT_COMMAND:-};\" in",
-	"\t\t\t*\";__pancode_panterm_folder;\"*) ;;",
-	"\t\t\t*) PROMPT_COMMAND=\"__pancode_panterm_folder${PROMPT_COMMAND:+;$PROMPT_COMMAND}\" ;;",
-	"\t\tesac",
-	"\tfi",
-	"fi",
-	"# <<< pancode: PanTerm folder report <<<",
-];
-const real = fs.realpathSync(file);
-const original = fs.readFileSync(real);
-const lines = original.toString("latin1").split("\n");
-const idx = lines.indexOf(legacy[0]);
-if (idx < 0 || !legacy.every((line, at) => lines[idx + at] === line)) process.exit(1);
-lines.splice(idx, legacy.length, ...replacement);
-const st = fs.statSync(real);
-const tmp = path.join(path.dirname(real), "." + path.basename(real) + ".pancode-" + process.pid + ".tmp");
-let fd = null;
-try {
-	fd = fs.openSync(tmp, "wx", st.mode & 0o7777);
-	fs.writeFileSync(fd, Buffer.from(lines.join("\n"), "latin1"));
-	fs.fchmodSync(fd, st.mode & 0o7777);
-	fs.fsyncSync(fd);
-	fs.closeSync(fd);
-	fd = null;
-	fs.renameSync(tmp, real);
-} catch (err) {
-	if (fd !== null) fs.closeSync(fd);
-	fs.rmSync(tmp, { force: true });
-	throw err;
-}
-' "$pt_file" "$(panterm_folder_block)" </dev/null >/dev/null 2>&1
-}
-
 # Only with PanTerm on this host, and only where the PATH line may go (--no-modify-path keeps every startup file as it is).
 add_panterm_folder_report() {
 	[ "$panterm_changed" = 1 ] || [ "$panterm_reused" = 1 ] || return 0
 	should_modify_path || return 0
 	panterm_folder_rc_files | while IFS= read -r pt_rc; do
 		if [ -f "$pt_rc" ] && grep -qxF '# >>> pancode: window folder report >>>' "$pt_rc"; then
-			continue
-		fi
-		if replace_legacy_panterm_folder_block "$pt_rc"; then
-			ok "PanCode window panes report a shell's folder; updated the prompt hook in $pt_rc"
 			continue
 		fi
 		if mkdir -p "$(dirname "$pt_rc")" && { printf '\n'; panterm_folder_block; } >>"$pt_rc"; then
