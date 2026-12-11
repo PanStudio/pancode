@@ -222,7 +222,7 @@ export function listOmittedRawSettingKeys(
 }
 
 /** Build the portable settings subset strictly from `PORTABLE_SETTING_LEAVES`. */
-export function extractPortableSettings(settings: Readonly<PancodeSettings>): Record<string, unknown> {
+function extractPortableSettings(settings: Readonly<PancodeSettings>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const path of PORTABLE_SETTING_LEAVES) {
 		const value = getAtPath(settings, path);

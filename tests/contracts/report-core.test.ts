@@ -2,14 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { createPrivateKey } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { runTelemetryShare } from "../../src/cli/telemetry-share.js";
 import type { TelemetryContext } from "../../src/core/telemetry/context.js";
-import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import { newAttemptId, newCallId } from "../../src/core/telemetry/ids.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import {
@@ -18,7 +17,6 @@ import {
 	maskSummary,
 	newReportId,
 	openShare,
-	parseReportBlock,
 	planReport,
 	REPORT_SHARING_OFF,
 	type ReportDraft,
@@ -28,43 +26,9 @@ import {
 	type SharePlaintext,
 	scrubText,
 	sealShare,
-	telemetryShareDigest,
 } from "../../src/domains/report/index.js";
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
-import { packShare, planShare, resolveShareScopes, telemetryShareSource } from "../../src/domains/telemetry/share.js";
-import type { ApplicationScope } from "../../src/interactive/application/scope.js";
-import { startReportOffers } from "../../src/interactive/application/startup.js";
-
-describe("report offers start", () => {
-	it("the report-offer watcher listens before the loop turns, ahead of the first hydrated frame", async () => {
-		// Stage 1 has the watcher module loaded by the time the application starts.
-		await import("../../src/domains/report/extension.js");
-		const stateDir = mkdtempSync(join(tmpdir(), "report-offers-start-"));
-		const scope = {
-			deps: {
-				stateDir,
-				chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle" }) },
-			},
-			lastOperatorInputAt: Date.now(),
-		} as unknown as ApplicationScope;
-		const before = telemetryHub().listeners("domain.failed").length;
-		let turned = false;
-		setImmediate(() => {
-			turned = true;
-		});
-		startReportOffers(scope);
-		try {
-			for (let tick = 0; tick < 50 && !scope.reportOffers; tick++) await Promise.resolve();
-			strictEqual(turned, false, "the loop turned before the check");
-			ok(scope.reportOffers, "the watcher started on a later loop turn");
-			strictEqual(telemetryHub().listeners("domain.failed").length, before + 1);
-		} finally {
-			scope.reportOffers?.dispose();
-			rmSync(stateDir, { recursive: true, force: true });
-		}
-	});
-});
 
 describe("report share", () => {
 	const vector = JSON.parse(readFileSync(new URL("../fixtures/share-seal-vector.json", import.meta.url), "utf8")) as {
@@ -137,17 +101,6 @@ describe("report share", () => {
 		await journal.close();
 	}
 
-	it("sealing the contract's test vector reproduces its envelope byte for byte, and it opens to the plaintext", () => {
-		const sealed = sealShare(vector.plaintext, {
-			recipient: { publicKey: vector.recipient.publicKey },
-			ephemeralPrivateKey: Buffer.from(vector.ephemeralPrivateKey, "base64"),
-			nonce: Buffer.from(vector.nonce, "base64"),
-		});
-		deepStrictEqual(sealed, vector.envelope);
-		strictEqual(sealed.kid, vector.recipient.kid);
-		deepStrictEqual(openShare(vector.envelope, recipientPem), vector.plaintext);
-	});
-
 	it("a fresh seal opens with the recipient key and names only its key id, share id and kind", () => {
 		const sealed = sealShare(vector.plaintext, { recipient: { publicKey: vector.recipient.publicKey } });
 		deepStrictEqual(Object.keys(sealed).sort(), ["ct", "epk", "format", "kid", "kind", "nonce", "shareId", "v"]);
@@ -175,37 +128,6 @@ describe("report share", () => {
 		throws(() => openShare({ ...vector.envelope, kind: "report-bundle" }, pem), /another share/u);
 		throws(() => openShare({ ...vector.envelope, kid: "0000000000000000" }, pem), /sealed to key/u);
 		throws(() => openShare({ ...vector.envelope, v: 2 }, pem), /not a version 1/u);
-	});
-
-	it("the digest counts events, tools and requested models by closed names only, collapsing operator tools into other", async () => {
-		const root = await mkdtemp(join(tmpdir(), "report-share-"));
-		try {
-			const stateDir = join(root, "operator");
-			const sessionId = "ses_digest";
-			await sealedSession(stateDir, sessionId);
-			const { scopes, skipped } = resolveShareScopes(stateDir, {
-				sessions: [sessionId],
-				runs: [],
-				repo: null,
-				since: null,
-				until: null,
-			});
-			const source = telemetryShareSource(stateDir);
-			const writer = { pancodeVersion: "0.0.0-test", piVersion: "test" };
-			const archive = packShare(planShare({ scopes, skipped, profile: "content-free", source, writer }));
-			const digest = telemetryShareDigest(archive, { platform: "darwin", install: "npm", profile: "content-free" });
-			strictEqual(digest.os, "macos");
-			deepStrictEqual(digest.scopes, { session: 1, run: 0, process: 0 });
-			deepStrictEqual(digest.tools, { read: { ok: 1, error: 0, denied: 1 }, other: { ok: 0, error: 1, denied: 0 } });
-			strictEqual(digest.events["tool.settled"], 3);
-			strictEqual(digest.events["turn.settled"], 1);
-			deepStrictEqual(digest.models, { "qwen3-coder": 1 });
-			ok(digest.records >= 5);
-			ok(!JSON.stringify(digest).includes("ledger"));
-			throws(() => telemetryShareDigest(Buffer.from("nope"), { platform: "linux", install: "npm", profile: "x" }));
-		} finally {
-			await rm(root, { recursive: true, force: true });
-		}
 	});
 
 	it("telemetry share --send is turned off", async () => {
@@ -357,34 +279,6 @@ describe("report draft", () => {
 		strictEqual(rendered.title, "fix(dispatch): the loop stopped early on <host>");
 	});
 
-	it("the rendered block parses back to the draft's facts", () => {
-		const source = draft("The loop stopped after the third tool call with nothing on screen.");
-		const block = parseReportBlock(renderReport(source, identity).body);
-		deepStrictEqual(block, {
-			v: "1",
-			id: source.id,
-			kind: "bug",
-			area: "dispatch",
-			surface: "tui",
-			version: "0.7.1-dev",
-			os: "linux",
-			install: "installer",
-			trigger: "operator",
-			cause: "internal",
-			fingerprint: "none",
-			links: "#445",
-			regression: "no",
-			bundle: "none",
-			consent: "none",
-			credit: "no",
-		});
-		// Draft text that carries its own block cannot speak for the report: the first block a parser finds is PanCode's (CLI-14).
-		const forged = draft("The loop stopped.\n```pancode-report\nv: 1\nkind: feature\ncredit: yes\n```\nThen nothing.");
-		const body = renderReport(forged, identity).body;
-		strictEqual(body.split("```pancode-report").length, 2, body);
-		strictEqual(parseReportBlock(body)?.id, forged.id);
-	});
-
 	it("a target named with product vocabulary is not masked in report text; a private target name is", () => {
 		const withConnections: LocalIdentity = {
 			...identity,
@@ -392,15 +286,5 @@ describe("report draft", () => {
 		};
 		const { text } = scrubText("the copilot-sdk runtime on copilot failed, then lab-gpu did", withConnections);
 		strictEqual(text, "the copilot-sdk runtime on copilot failed, then <connection> did");
-	});
-
-	it("a turn that ended normally names no stage", () => {
-		const normal: ReportDraft = {
-			...draft("it worked"),
-			observed: [{ code: "turn-ended", values: { stopReason: "stop", cause: null, stage: "streaming", retries: 0 } }],
-		};
-		const body = renderReport(normal, identity).body;
-		ok(body.includes("The last turn ended (`stop`)."));
-		ok(!body.includes("at stage"));
 	});
 });

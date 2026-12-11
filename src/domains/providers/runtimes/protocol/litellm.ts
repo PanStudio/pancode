@@ -168,7 +168,7 @@ function parseOutputLimitSource(value: unknown): OutputLimitSource | undefined {
  * so the caller can tell "the gateway says this model has no vision" apart from
  * "the gateway did not say", and merge accordingly.
  */
-export function capabilitiesFromLiteLLMModelInfo(
+function capabilitiesFromLiteLLMModelInfo(
 	info: Record<string, unknown>,
 	litellmParams?: { allowed_openai_params?: unknown },
 ): Partial<CapabilityFlags> {
@@ -278,7 +278,7 @@ export function capabilitiesFromLiteLLMModelInfo(
  * smallest fully-published value, booleans require unanimous publication, and
  * one explicit false defeats a true. Missing data never becomes a capability.
  */
-export function aggregateLiteLLMCapabilities(rows: ReadonlyArray<Partial<CapabilityFlags>>): Partial<CapabilityFlags> {
+function aggregateLiteLLMCapabilities(rows: ReadonlyArray<Partial<CapabilityFlags>>): Partial<CapabilityFlags> {
 	if (rows.length === 0) return {};
 	const aggregate: Partial<CapabilityFlags> = {};
 	for (const key of ["contextWindow", "maxTokens", "reasoningBudgetCap"] as const) {

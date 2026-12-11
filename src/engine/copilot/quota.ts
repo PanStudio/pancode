@@ -328,7 +328,7 @@ function entryDedupeKey(entry: CopilotQuotaEntry): string {
  * Parse a raw `account.getQuota` payload into normalized entries without inventing defaults.
  * Returns `null` when the payload does not carry a recognized quota container.
  */
-export function parseCopilotQuotaResponse(raw: unknown): CopilotQuotaEntry[] | null {
+function parseCopilotQuotaResponse(raw: unknown): CopilotQuotaEntry[] | null {
 	if (!isRecord(raw)) return null;
 	const hasProviderQuotas = Array.isArray(raw.providerQuotas);
 	const hasSnapshots = isRecord(raw.quotaSnapshots);

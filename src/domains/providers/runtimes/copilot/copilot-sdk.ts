@@ -69,7 +69,7 @@ function rowCapabilities(row: ListedRow, contextWindow = row.contextWindow): Par
  * The capabilities a listed model has on a connection's tier: the long-context window when the connection runs on
  * `long_context` (the default for `copilot-sdk`) and the listing publishes that tier, else the default window.
  */
-export function copilotTierCapabilities(
+function copilotTierCapabilities(
 	row: ListedRow,
 	connection: Pick<ConnectionDescriptor, "runtime" | "contextTier">,
 ): Partial<CapabilityFlags> {

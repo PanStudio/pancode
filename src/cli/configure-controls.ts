@@ -28,7 +28,7 @@ function editText(control: SettingControl, value: unknown): string {
 }
 
 /** Patch under the settings lock; route changes also clear their previous model override. */
-export function saveControl(path: string, input: string): void {
+function saveControl(path: string, input: string): void {
 	updateSavedSettingsDocument((saved) => {
 		const before = validateSettings(saved).settings;
 		const preview = structuredClone(before);

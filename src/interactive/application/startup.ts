@@ -298,7 +298,7 @@ export function createAppStartup(scope: ApplicationScope) {
  * Starts the report-offer watcher. Its listeners go live before the loop turns again: the application can
  * deliver an event (a domain failure at the first hydrated frame) from its next turn on.
  */
-export function startReportOffers(scope: ApplicationScope): void {
+function startReportOffers(scope: ApplicationScope): void {
 	void import("../../domains/report/extension.js")
 		.then(({ startReportOfferWatcher }) => {
 			if (getTerminationCoordinator().getPhase() !== "idle") return;

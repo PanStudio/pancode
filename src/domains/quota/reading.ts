@@ -218,7 +218,7 @@ export function quotaReadingFromMessage(
 }
 
 /** The Copilot account quota the live stream reported, as of its oldest live bucket and fresh for the stream TTL. */
-export function copilotStreamReading(observations: ReadonlyArray<CopilotQuotaObservation>): QuotaReading | null {
+function copilotStreamReading(observations: ReadonlyArray<CopilotQuotaObservation>): QuotaReading | null {
 	const snapshot = copilotStreamSnapshot(observations, STREAM_QUOTA_TTL_MS);
 	if (snapshot?.fetchedAt == null) return null;
 	return { ...quotaReadingFromSnapshot(snapshot, snapshot.fetchedAt, STREAM_QUOTA_TTL_MS), source: "stream-event" };

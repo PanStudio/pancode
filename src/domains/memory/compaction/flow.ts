@@ -228,7 +228,7 @@ async function resolveCompactionTarget(
  * projects nothing, but the session's settled spend may already be at the
  * ceiling, so the check runs whatever the route's pricing.
  */
-export async function admitCompactionSummaryCall(
+async function admitCompactionSummaryCall(
 	admission: CompactionFlowAdmission | undefined,
 	hold: AdmissionHold,
 	signal?: AbortSignal,

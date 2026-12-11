@@ -90,7 +90,7 @@ const liveCacheLanes = new Map<string, Set<number>>();
  * lane of its own, the lowest free one, and the lane rides its spec into that id (FL-17). Workers started one after
  * another all take lane 0, and a batch's lanes are warm for the next batch. Lanes are per process.
  */
-export function claimCacheLane(key: string): { lane: number; release: () => void } {
+function claimCacheLane(key: string): { lane: number; release: () => void } {
 	const live = liveCacheLanes.get(key) ?? new Set<number>();
 	liveCacheLanes.set(key, live);
 	let lane = 0;

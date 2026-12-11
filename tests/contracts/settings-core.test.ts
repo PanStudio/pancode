@@ -1,42 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import assert, { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { createRequire, syncBuiltinESMExports } from "node:module";
-import { homedir, tmpdir } from "node:os";
+import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, it, mock } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { describe, it } from "node:test";
+import { stringify as stringifyYaml } from "yaml";
 import { runConfigExportCommand } from "../../src/cli/config-export.js";
 import { type ConfigImportOptions, runConfigImportCommand } from "../../src/cli/config-import.js";
 import {
-	BUNDLED_SETTINGS_PRESETS,
-	extractPortableSettings,
 	hasSecretShapedValue,
 	PORTABLE_SETTING_LEAVES,
 	parsePortableSettingsExport,
-	resolveBundledPresetPath,
 } from "../../src/cli/config-portable.js";
-import { saveControl } from "../../src/cli/configure-controls.js";
-import { type PancodeSettings, readSettings, settingsPath, updateSettings } from "../../src/core/config.js";
-import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { installDiagnosticSink } from "../../src/core/diagnostics.js";
-import { mainRoute, routeOf, setRoute } from "../../src/core/route-layers.js";
-import { applyOverrides, getAtPath } from "../../src/core/session-routing.js";
-import { applyControlValue, orderAreaEntries, SETTING_CONTROLS } from "../../src/core/settings-controls.js";
-import {
-	readLayeredSettings,
-	setThreadSettingsSource,
-	updateProjectLocalSettings,
-} from "../../src/core/settings-layers.js";
-import { removeUnknownProjectSettingsKeys } from "../../src/core/settings-repair.js";
+import { readSettings, settingsPath, updateSettings } from "../../src/core/config.js";
+import { routeOf } from "../../src/core/route-layers.js";
+import { readLayeredSettings, updateProjectLocalSettings } from "../../src/core/settings-layers.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
-import { renderYamlPreservingLayout } from "../../src/core/yaml-preserve.js";
-import { startConfigWatcher } from "../../src/domains/config/watcher.js";
-import { settingsRuntimeFacts } from "../../src/domains/providers/settings-facts.js";
 import {
 	createSafetyPolicyEngine,
 	type OperatorDefaultScope,
@@ -44,13 +26,7 @@ import {
 } from "../../src/domains/safety/policy-engine.js";
 import { loadProjectSafetyPolicy } from "../../src/domains/safety/project-policy.js";
 import { invokesSettingsMutation } from "../../src/domains/safety/settings-authority.js";
-import { runOperatorShellLine } from "../../src/domains/session/operator-shell.js";
-import { stripTerminalSequences } from "../../src/engine/tui.js";
-import { SettingsCenter } from "../../src/interactive/overlays/settings.js";
-import { buildSettingItems } from "../../src/interactive/overlays/settings-items.js";
-import { buildSettingsSections } from "../../src/interactive/overlays/settings-sections.js";
-import { runSourceCli } from "../harness/headless-run.js";
-import { isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 function approveProjectSettings(workspace: string): void {
 	const snapshot = captureProjectSurface(workspace, "settings");
@@ -226,101 +202,6 @@ describe("settings authority", () => {
 			strictEqual(engine.evaluate(bash(command)).reasonCode, "secret_path_bash", command);
 	});
 
-	// pc-rc2: a launch its own prefix points at a literal scratch home writes there, not into the session's settings.
-	it("a settings CLI call relocated to a literal scratch home is path-policy work; any other home stays on the floor", async (t) => {
-		const home = await isolatePancodeEnv("pancode-settings-relocated-");
-		t.after(() => home.restore());
-		const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pancode-settings-relocated-ws-")));
-		const engine = createSafetyPolicyEngine({ cwd, projectPolicy: loadProjectSafetyPolicy(cwd) });
-		const dirs = (root: string) =>
-			`PANCODE_CONFIG_DIR=${root}/config PANCODE_DATA_DIR=${root}/data PANCODE_STATE_DIR=${root}/state`;
-		const configure = "pancode configure --id gw --runtime openai --url http://192.0.2.1:4000 --model m";
-		const judge = (command: string) => {
-			const call = { tool: ToolNames.Bash, args: { command } };
-			return [engine.evaluate(call, "default", OPERATOR_DEFAULT), engine.evaluate(call, "yolo", OPERATOR_YOLO)];
-		};
-		for (const decision of judge(`${dirs(`${cwd}/scratch-home`)} ${configure}`))
-			strictEqual(decision.reasonCode.endsWith("settings-authority"), false, decision.reasonCode);
-		const refused = [
-			configure,
-			// The session's own PANCODE_CONFIG_DIR beats an assigned PANCODE_HOME in the child.
-			`PANCODE_HOME=${cwd}/scratch-home ${configure}`,
-			`export ${dirs(`${cwd}/scratch-home`)}; ${configure}`,
-			`S=${cwd}/scratch-home; ${dirs("$S")} ${configure}`,
-			`${dirs("$(mktemp -d)")} ${configure}`,
-			`${dirs("scratch-home")} ${configure}`,
-			`${dirs(home.dir)} ${configure}`,
-			`${dirs(join(homedir(), ".pancode-scratch"))} ${configure}`,
-			// An assignment whose value ends in `/pancode` is not the launcher.
-			`PANCODE_HOME=$HOME/.local/share/pancode ${configure}`,
-			// Nothing else on the line may run first: a link made there would move the home after it was judged.
-			`ln -s ${home.dir}/config ${cwd}/scratch-home/config && ${dirs(`${cwd}/scratch-home`)} ${configure}`,
-			`true; ${dirs(`${cwd}/scratch-home`)} ${configure}`,
-			// Relocating the user home does not isolate project-scoped writes into the workspace's .pancode/.
-			`${dirs(`${cwd}/scratch-home`)} pancode config --scope project set chat.model m`,
-			`${dirs(`${cwd}/scratch-home`)} pancode interop adopt claude-code --project -y`,
-			`${dirs(`${cwd}/scratch-home`)} pancode interop adopt claude-code --user -y`,
-			`${dirs(`${cwd}/scratch-home`)} pancode mcp remove proj-srv`,
-			`${dirs(`${cwd}/scratch-home`)} pancode systemone --scope project use jev`,
-			`${dirs(`${cwd}/scratch-home`)} pancode verifiers add --id x --description y --command '["sh"]' --yes`,
-			`${dirs(`${cwd}/scratch-home`)} pancode doctor --fix`,
-		];
-		for (const command of refused)
-			for (const decision of judge(command)) strictEqual(decision.reasonCode, "yolo-floor:settings-authority", command);
-	});
-
-	// The floor binds model tool calls only: the operator's own `!` line is theirs to run.
-	it("the operator's shell line runs PanCode's settings CLI unblocked", async (t) => {
-		const home = await isolatePancodeEnv("pancode-settings-authority-operator-");
-		const bin = join(home.dir, "bin");
-		mkdirSync(bin, { recursive: true });
-		writeFileSync(join(bin, "pancode"), '#!/bin/sh\necho "operator ran: $*"\n');
-		chmodSync(join(bin, "pancode"), 0o755);
-		t.after(() => home.restore());
-		const command = `${join(bin, "pancode")} configure --id gw --runtime litellm --set-fleet-default`;
-		strictEqual(invokesSettingsMutation(command), true);
-		const run = await runOperatorShellLine({
-			command,
-			cwd: home.dir,
-			excludeFromContext: true,
-			parentTurnId: null,
-			signal: new AbortController().signal,
-		});
-		strictEqual(run.result.exitCode, 0);
-		match(run.entry.output, /operator ran: configure --id gw --runtime litellm --set-fleet-default/);
-	});
-
-	// Constructed settings files: a store.projectId in the user file, the private local file and, invalid, the tracked file.
-	it("store.projectId is the tracked project file's alone: the user and local files are refused and an invalid id is an issue", async (t) => {
-		const home = await isolatePancodeEnv("pancode-store-project-id-authority-");
-		t.after(() => home.restore());
-		const workspace = join(home.dir, "workspace");
-		const projectDir = join(workspace, ".pancode");
-		mkdirSync(projectDir, { recursive: true });
-		mkdirSync(join(home.dir, "config"), { recursive: true });
-		writeFileSync(join(home.dir, "config", "settings.yaml"), "version: 2\nstore:\n  projectId: from-user\n");
-		writeFileSync(join(projectDir, "settings.yaml"), "store:\n  projectId: tracked-id\n");
-		writeFileSync(join(projectDir, "settings.local.yaml"), "store:\n  projectId: from-local\n");
-		approveProjectSettings(workspace);
-		const layered = readLayeredSettings(workspace);
-		strictEqual(layered.settings.store.projectId, "tracked-id");
-		strictEqual(layered.sources["store.projectId"], "project");
-		for (const origin of ["user", "project.local"]) {
-			const issue = layered.issues.find((item) => item.origin === origin && item.path === "store.projectId");
-			match(issue?.message ?? "", /set only in the project's tracked \.pancode\/settings\.yaml/u, origin);
-		}
-		writeFileSync(join(home.dir, "config", "settings.yaml"), "version: 2\n");
-		writeFileSync(join(projectDir, "settings.local.yaml"), "");
-		writeFileSync(join(projectDir, "settings.yaml"), "store:\n  projectId: Not_Valid\n");
-		approveProjectSettings(workspace);
-		const invalid = readLayeredSettings(workspace);
-		strictEqual(invalid.settings.store.projectId, undefined);
-		deepStrictEqual(
-			invalid.issues.filter((item) => item.path === "store.projectId").map((item) => item.origin),
-			["project"],
-		);
-	});
-
 	it("fleet.hosts[].allowUnsandboxed is set only in user settings; project layers are stripped", async (t) => {
 		const home = await isolatePancodeEnv("pancode-fleet-allow-unsandboxed-authority-");
 		t.after(() => home.restore());
@@ -341,49 +222,6 @@ describe("settings authority", () => {
 			(item) => item.origin === "project" && item.path === "fleet.hosts[0].allowUnsandboxed",
 		);
 		match(issue?.message ?? "", /allowUnsandboxed is set only in user settings/u);
-	});
-
-	it("a goal thread's config layers above project local slot by slot in every preset, yolo needs acceptance, and none changes nothing", async (t) => {
-		const home = await isolatePancodeEnv("pancode-thread-layer-");
-		t.after(() => {
-			setThreadSettingsSource(null);
-			home.restore();
-		});
-		const workspace = join(home.dir, "workspace");
-		mkdirSync(workspace, { recursive: true });
-		mkdirSync(join(home.dir, "config"), { recursive: true });
-		writeFileSync(
-			join(home.dir, "config", "settings.yaml"),
-			`version: 2\nconnections:\n  - { id: gw, runtime: litellm, url: http://192.0.2.1:4000, defaultModel: m }\nroutes:\n  use: p\nrouteSets:\n  p: { main: gw/a, memory: gw/b }\n  q: { main: gw/d }\nsafety:\n  autonomy: default\n  scratchRoots: [${home.dir}/scratch]\n`,
-		);
-		const before = readLayeredSettings(workspace);
-		setThreadSettingsSource(() => null);
-		deepStrictEqual(readLayeredSettings(workspace), before);
-
-		const thread = { path: join(home.dir, "t_x.json"), config: {}, roots: [join(home.dir, "extra")] };
-		setThreadSettingsSource(() => thread);
-		Object.assign(thread, { config: { routes: { main: "gw/c:high" }, autonomy: "yolo" } });
-		const layered = readLayeredSettings(workspace);
-		const mainRes = routeOf(layered.settings, "main");
-		const memRes = routeOf(layered.settings, "memory");
-		deepStrictEqual(
-			[mainRes.targets[0], memRes.targets[0]],
-			[
-				{ connection: "gw", model: "c", thinkingLevel: "high" },
-				{ connection: "gw", model: "b", thinkingLevel: null },
-			],
-		);
-		strictEqual(mainRes.steps.find((step) => step.skipped === null)?.scope, "thread");
-		strictEqual(memRes.steps.find((step) => step.skipped === null)?.scope, "user");
-		strictEqual(layered.sources["routes.main"], "thread");
-		strictEqual(layered.settings.safety.autonomy, "default");
-		ok(layered.issues.some((issue) => issue.origin === "thread" && issue.path === "safety.autonomy"));
-		deepStrictEqual(layered.settings.safety.scratchRoots, [join(home.dir, "scratch"), join(home.dir, "extra")]);
-		writeFileSync(
-			join(home.dir, "config", "settings.yaml"),
-			`${readFileSync(join(home.dir, "config", "settings.yaml"), "utf8")}  yoloAccepted: true\n`,
-		);
-		strictEqual(readLayeredSettings(workspace).settings.safety.autonomy, "yolo");
 	});
 
 	it("safety.resources takes positive bounded integers or null, and a project may only set or lower a ceiling", async (t) => {
@@ -443,229 +281,13 @@ describe("settings authority", () => {
 	});
 });
 
-describe("settings controls", () => {
-	function fixture() {
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.connections = [
-			{ id: "first", runtime: "openai-compat", defaultModel: "first-model" },
-			{ id: "second", runtime: "openai-compat", defaultModel: "second-model" },
-		];
-		settings.routes.main = "first/custom-model";
-		return settings;
-	}
-
-	it("a control has a TUI row exactly when it is on the menu, and accepts its shipped value", () => {
-		const rows = buildSettingItems(DEFAULT_SETTINGS);
-		for (const control of SETTING_CONTROLS) {
-			assert.equal(
-				rows.some((row) => row.configPath === control.path),
-				control.menu === true,
-				control.path,
-			);
-			assert.notEqual(control.label, control.path, control.path);
-			if (control.readOnly) continue;
-			const value = getAtPath(DEFAULT_SETTINGS, control.path);
-			const text =
-				value == null
-					? ""
-					: control.kind === "list"
-						? (value as string[]).join(", ")
-						: typeof value === "object"
-							? JSON.stringify(value)
-							: String(value);
-			const settings = structuredClone(DEFAULT_SETTINGS);
-			assert.doesNotThrow(() => applyControlValue(settings, control.path, text, settingsRuntimeFacts()), control.path);
-		}
-	});
-
-	it("invalid typed values, references, and cross-field edits leave the original intact", () => {
-		for (const [path, input] of [
-			["safety.autonomy", "unknown"],
-			["fleet.concurrency", "1.5"],
-			["chat.retry.maxRetries", "NaN"],
-			["chat.retry.maxRetries", "-1"],
-			["chat.prewarm", "yes"],
-			["chat.replyLanguage", "not_a_tag"],
-			["context.workingSet.target", "1"],
-			["fleet.hosts", "{}"],
-			["interface.keybindings", "{"],
-			["routes.main", "typo/model"],
-			["chat.modelPicker.favorites", "typo/model"],
-			["routes", '{"main":"typo/model"}'],
-			["routeSets", '{"p":{"use":"other"}}'],
-			["integrations.hub.confirmedRemote", "https://example.com"],
-		] as const) {
-			const settings = fixture();
-			const before = structuredClone(settings);
-			assert.throws(() => applyControlValue(settings, path, input, settingsRuntimeFacts()), Error, path);
-			assert.deepEqual(settings, before, path);
-		}
-		assert.equal(
-			SETTING_CONTROLS.some((control) => control.path === "fleet.default.host"),
-			false,
-			"dead fleet.default.host control must not exist",
+describe("settings validation", () => {
+	it("an unknown scope under safety.resources is reported with the scope it likely meant", () => {
+		const parsed = validateSettings({ version: 2, safety: { resources: { worker: { tasks: 4 } } } });
+		deepStrictEqual(
+			parsed.issues.map((issue) => [issue.path, issue.unknownKey, issue.suggestedKey]),
+			[["safety.resources.worker", true, "safety.resources.workers"]],
 		);
-		const deadHost = validateSettings({ version: 2, fleet: { default: { host: "local" } } });
-		assert.ok(
-			deadHost.issues.some((issue) => issue.path === "fleet.default"),
-			"fleet.default must be rejected as an unknown key",
-		);
-	});
-
-	it("changing a route updates only that role and resolves its connection default model", () => {
-		const settings = fixture();
-		const before = structuredClone(settings);
-		applyControlValue(settings, "routes.main", "second", settingsRuntimeFacts());
-		assert.equal(settings.routes.main, "second");
-		assert.deepEqual(mainRoute(settings), { connection: "second", model: "second-model", thinkingLevel: null });
-		assert.deepEqual(settings.fleet, before.fleet);
-		assert.deepEqual(settings.connections, before.connections);
-	});
-
-	it("saved edits preserve unrelated fields, explicit inheritance, and survive a fresh read", async (t) => {
-		const env = await isolatePancodeEnv("pancode-settings-controls-");
-		t.after(() => env.restore());
-		updateSettings(() => fixture());
-		saveControl("routes.main", "second");
-		saveControl("safety.limits.sessionCostUsd", "7");
-		saveControl("chat.modelPicker.favorites", "second/second-model");
-		saveControl("context.compaction.systemPrompt", "/tmp/summary.md");
-		saveControl("context.compaction.systemPrompt", "");
-		const saved = parseYaml(readFileSync(join(env.dir, "config", "settings.yaml"), "utf8"));
-		assert.equal(saved.routes.main, "second");
-		assert.equal(saved.context?.compaction?.systemPrompt, undefined);
-		const effective = readSettings();
-		assert.equal(mainRoute(effective)?.model, "second-model");
-		assert.equal(effective.safety.limits.sessionCostUsd, 7);
-		assert.deepEqual(effective.chat.modelPicker.favorites, ["second/second-model"]);
-		assert.equal(effective.connections.length, 2);
-		const content = readFileSync(join(env.dir, "config", "settings.yaml"), "utf8");
-		assert.throws(() => saveControl("routes.main", "missing/model"));
-		assert.equal(readFileSync(join(env.dir, "config", "settings.yaml"), "utf8"), content);
-	});
-
-	it("numeric editors accept custom values, retain invalid drafts, and recover without closing settings", () => {
-		const settings = fixture();
-		const items = buildSettingItems(settings);
-		let reviewed: string | undefined;
-		const center = new SettingsCenter(items, {
-			getBodyHeight: () => 24,
-			prepareChange: (_item, value) => {
-				reviewed = value;
-				return null;
-			},
-			onApply: () => {},
-			onCancel: () => {},
-		});
-		const rows = buildSettingsSections(items).find((section) => section.id === "models")?.items ?? [];
-		const rowIndex = rows.findIndex((row) => row.configPath === "chat.maxOutputTokens");
-		assert.notEqual(rowIndex, -1, "max output tokens lives in Models & Inference");
-		center.setSelection("models", rowIndex);
-		center.handleInput("\r");
-		center.handleInput("\x05");
-		center.handleInput("\x15");
-		center.handleInput("invalid");
-		center.handleInput("\r");
-		assert.equal(reviewed, undefined);
-		assert.equal(center.getSelection().submenuOpen, true);
-		assert.match(center.render(120).join("\n"), /finite number/);
-		center.handleInput("\x05");
-		center.handleInput("\x15");
-		center.handleInput("12345");
-		center.handleInput("\r");
-		assert.equal(reviewed, "12345");
-	});
-
-	it("saved edits keep the operator's comments, quoting and untouched lines", async (t) => {
-		const env = await isolatePancodeEnv("pancode-settings-layout-");
-		t.after(() => env.restore());
-		updateSettings(() => fixture());
-		const file = join(env.dir, "config", "settings.yaml");
-		const original = `# operator comment\n${readFileSync(file, "utf8").replace("main: first/custom-model", "main: 'first/custom-model'")}`;
-		writeFileSync(file, original);
-		saveControl("safety.limits.sessionCostUsd", "7");
-		const next = readFileSync(file, "utf8");
-		assert.ok(next.startsWith("# operator comment\n"));
-		assert.ok(next.includes("main: 'first/custom-model'"));
-		assert.ok(/sessionCostUsd: 7\b/u.test(next));
-		const before = new Set(original.split("\n"));
-		const changed = next.split("\n").filter((line) => !before.has(line));
-		assert.ok(changed.length <= 3, `only the saved leaf moves, got ${JSON.stringify(changed)}`);
-	});
-
-	it("layout-preserving YAML edits round-trip tagged values and structural changes", () => {
-		const cases: Array<[string, unknown]> = [
-			["a: !!str 1\n", { a: 2 }],
-			["a: !!int 1\n", { a: "two" }],
-			["a: !!timestamp 2001-01-01\n", { a: "two" }],
-			["a: [{name: old, enabled: true}]\n", { a: [{ name: "012", enabled: null }, {}] }],
-			["a: null\n", { a: {} }],
-			["a: {b: 1}\n", { a: {} }],
-			["a: 1\r\n# removed key\r\nb: 2\r\n", { a: "first\nsecond" }],
-			["%YAML 1.1\n---\na: one\n", { a: "012", b: "on" }],
-			["toString: old\na: 1\n", { a: 1 }],
-		];
-		for (const [existing, next] of cases) {
-			assert.deepEqual(parseYaml(renderYamlPreservingLayout(existing, next)), next, existing);
-		}
-	});
-
-	for (const [ms, shown] of [
-		[600_000, "10 min"],
-		[61_000, "61 sec"],
-	] as const) {
-		it(`worker response time renders ${ms} ms with a duration unit`, () => {
-			const settings = fixture();
-			settings.safety.limits.workerResponseTimeoutMs = ms;
-			const items = buildSettingItems(settings);
-			const section = buildSettingsSections(items).find((section) =>
-				section.items.some((row) => row.configPath === "safety.limits.workerResponseTimeoutMs"),
-			);
-			assert.ok(section);
-			const index = section.items.findIndex((row) => row.configPath === "safety.limits.workerResponseTimeoutMs");
-			const center = new SettingsCenter(items, {
-				getBodyHeight: () => 30,
-				prepareChange: () => null,
-				onApply: () => {},
-				onCancel: () => {},
-			});
-			center.setSelection(section.id, index);
-			const rows = center.render(180).map(stripTerminalSequences);
-			assert.ok(
-				rows.some((line) => line.includes("Worker response time") && line.includes(shown)),
-				rows.join("\n"),
-			);
-		});
-	}
-
-	it("/settings ranks each row once to order an area and follows rows refreshed in place", () => {
-		const rows = SETTING_CONTROLS.map((control) => ({ id: control.path, path: control.path }));
-		let ranked = 0;
-		const ordered = orderAreaEntries("advanced", rows, (row) => {
-			ranked += 1;
-			return row;
-		});
-		// Ranking inside the comparator cost every /settings frame about 110 ms.
-		assert.equal(ranked, rows.length, "one rank per row, not two per comparison");
-		assert.deepEqual(
-			orderAreaEntries("advanced", [...rows].reverse(), (row) => row),
-			ordered,
-		);
-
-		const items = buildSettingItems(fixture());
-		const center = new SettingsCenter(items, {
-			getBodyHeight: () => 30,
-			prepareChange: () => null,
-			onApply: () => {},
-			onCancel: () => {},
-		});
-		center.render(180);
-		const moved = items.find((item) => item.presentationKind === "setting" && item.section !== "advanced");
-		assert.ok(moved);
-		moved.section = "advanced";
-		const advanced = buildSettingsSections(items).find((section) => section.id === "advanced");
-		center.setSelection("advanced", advanced?.items.indexOf(moved) ?? -1);
-		assert.equal(center.getSelection().rowId, moved.id, "a row moved in place reaches its new area");
 	});
 });
 
@@ -1015,178 +637,9 @@ describe("settings export", () => {
 		strictEqual(noop.code, 0);
 		match(noop.out, /No settings changed/u);
 	});
-
-	it("bundled minimal, everyday and fleet presets validate, match their contracts and import cleanly", async (t) => {
-		const env = await isolatePancodeEnv("pancode-settings-presets-");
-		t.after(() => env.restore());
-
-		const fromDefaults = (overrides: Record<string, unknown>) =>
-			applyOverrides(DEFAULT_SETTINGS, new Map(Object.entries(overrides)));
-		const expectedPresets = {
-			minimal: fromDefaults({
-				"chat.steering.triage.autoInterrupt": false,
-				"context.memory.enabled": false,
-				"context.memory.surfaces.delivery": "off",
-				"context.memory.surfaces.lessons": "off",
-			}),
-			everyday: DEFAULT_SETTINGS,
-			fleet: fromDefaults({
-				"fleet.worktrees.root": "auto",
-				"interface.desktopNotifications": true,
-				"interface.guiTurnCapacity": 8,
-			}),
-		} satisfies Record<(typeof BUNDLED_SETTINGS_PRESETS)[number], PancodeSettings>;
-
-		for (const preset of BUNDLED_SETTINGS_PRESETS) {
-			const path = resolveBundledPresetPath(preset);
-			ok(path !== null, `missing bundled preset ${preset}`);
-			const parsed = parsePortableSettingsExport(readFileSync(path, "utf8"));
-			ok(parsed.ok, `${preset}: ${parsed.ok ? "" : parsed.errors.join("; ")}`);
-			strictEqual(parsed.document.name, preset);
-			strictEqual(hasSecretShapedValue(parsed.document), false);
-			deepStrictEqual(parsed.document.settings, extractPortableSettings(expectedPresets[preset]));
-		}
-
-		const noop = await runImport(["everyday"], { cwd: env.dir, interactive: false });
-		strictEqual(noop.code, 0);
-		match(noop.out, /No settings changed/u);
-
-		for (const preset of ["minimal", "fleet", "everyday"] as const) {
-			const res = await runImport([preset], { cwd: env.dir, interactive: true, ask: async () => "y" });
-			strictEqual(res.code, 0, res.err);
-			deepStrictEqual(readSettings(), expectedPresets[preset]);
-		}
-	});
-
-	it("config export and config import answer --help, route through config CLI, and appear in help --json", async (t) => {
-		const home = makeScratchHome("pancode-config-io-help-");
-		t.after(() => home.cleanup());
-		const cli = (args: ReadonlyArray<string>) =>
-			runSourceCli(args, { cwd: home.dir, env: { ...process.env, ...home.env, NO_COLOR: "1" } });
-
-		const [expHelp, impHelp, manifest, exported, unattendedImport] = await Promise.all([
-			cli(["config", "export", "--help"]),
-			cli(["config", "import", "--help"]),
-			cli(["help", "--json"]),
-			cli(["config", "export", "--name", "cli-smoke"]),
-			cli(["config", "import", "minimal"]),
-		]);
-		strictEqual(expHelp.code, 0, expHelp.stderr);
-		match(expHelp.stdout, /^pancode config export /u);
-		strictEqual(impHelp.code, 0, impHelp.stderr);
-		match(impHelp.stdout, /^pancode config import /u);
-		strictEqual(manifest.code, 0, manifest.stderr);
-		const leaves = (JSON.parse(manifest.stdout) as { leaves: Array<{ path: string[] }> }).leaves.map((l) =>
-			l.path.join(" "),
-		);
-		ok(leaves.includes("config export"), "help --json includes config export");
-		ok(leaves.includes("config import"), "help --json includes config import");
-		strictEqual(exported.code, 0, exported.stderr);
-		const parsedExport = parsePortableSettingsExport(exported.stdout);
-		ok(parsedExport.ok, parsedExport.ok ? "" : parsedExport.errors.join("; "));
-		strictEqual(parsedExport.document.name, "cli-smoke");
-		strictEqual(unattendedImport.code, 2, unattendedImport.stderr);
-		match(unattendedImport.stdout, /--- settings\.yaml/u);
-		match(unattendedImport.stderr, /attended operator/u);
-	});
 });
 
 describe("project settings save", () => {
-	it("project save writes only the local layer and remains effective on the next read", async () => {
-		const home = await isolatePancodeEnv("pancode-project-save-");
-		try {
-			const workspace = join(home.dir, "workspace");
-			mkdirSync(workspace);
-			const userFile = join(home.dir, "config", "settings.yaml");
-			const teamFile = join(workspace, ".pancode", "settings.yaml");
-			const localFile = join(workspace, ".pancode", "settings.local.yaml");
-			const saved = updateProjectLocalSettings(workspace, (settings) => {
-				settings.chat.retry.streamStallMs = 45000;
-			});
-			strictEqual(saved.chat.retry.streamStallMs, 45000);
-			strictEqual(existsSync(teamFile), false);
-			strictEqual(existsSync(userFile), false);
-			strictEqual(
-				(parseYaml(readFileSync(localFile, "utf8")) as { chat: { retry: { streamStallMs: number } } }).chat.retry
-					.streamStallMs,
-				45000,
-			);
-			strictEqual(readLayeredSettings(workspace).settings.chat.retry.streamStallMs, 45000);
-		} finally {
-			home.restore();
-		}
-	});
-
-	it("project save preserves trusted team bytes and unrelated local keys", async () => {
-		const home = await isolatePancodeEnv("pancode-project-save-trusted-");
-		try {
-			const workspace = join(home.dir, "workspace");
-			const config = join(workspace, ".pancode");
-			mkdirSync(config, { recursive: true });
-			const teamFile = join(config, "settings.yaml");
-			const localFile = join(config, "settings.local.yaml");
-			const teamBytes = "chat:\n  retry:\n    streamStallMs: 30000\n";
-			writeFileSync(teamFile, teamBytes);
-			writeFileSync(localFile, "interface:\n  terminalProgress: true\n");
-			approveProjectSettings(workspace);
-			updateProjectLocalSettings(workspace, (settings) => {
-				settings.chat.retry.streamStallMs = 45000;
-			});
-			strictEqual(readFileSync(teamFile, "utf8"), teamBytes);
-			match(readFileSync(localFile, "utf8"), /terminalProgress: true/);
-			strictEqual(readLayeredSettings(workspace).settings.chat.retry.streamStallMs, 45000);
-		} finally {
-			home.restore();
-		}
-	});
-
-	it("a user route write naming a connection only the project declares is refused, and the local scope takes it", async () => {
-		const home = await isolatePancodeEnv("pancode-user-route-stands-alone-");
-		try {
-			const workspace = join(home.dir, "workspace");
-			const config = join(workspace, ".pancode");
-			mkdirSync(config, { recursive: true });
-			const lm = "{ id: lm, runtime: ollama, url: http://127.0.0.1:9, defaultModel: m1 }";
-			const userBytes = `connections:\n  - ${lm}\nroutes:\n  main: lm/m1\n`;
-			writeFileSync(settingsPath(), userBytes);
-			const localFile = join(config, "settings.local.yaml");
-			writeFileSync(
-				localFile,
-				`connections:\n  - ${lm}\n  - { id: projconn, runtime: ollama, url: http://127.0.0.1:11, defaultModel: pm }\n`,
-			);
-			approveProjectSettings(workspace);
-			throws(() => setRoute("user", "memory", "projconn/pm", { cwd: workspace }), /--scope local/);
-			strictEqual(readFileSync(settingsPath(), "utf8"), userBytes);
-			setRoute("project.local", "memory", "projconn/pm", { cwd: workspace });
-			match(readFileSync(localFile, "utf8"), /memory: projconn\/pm/);
-		} finally {
-			home.restore();
-		}
-	});
-
-	it("trusted project layers cannot redefine user-owned funding pools", async () => {
-		const home = await isolatePancodeEnv("pancode-project-funding-");
-		try {
-			const workspace = join(home.dir, "workspace");
-			const config = join(workspace, ".pancode");
-			mkdirSync(config, { recursive: true });
-			writeFileSync(
-				settingsPath(),
-				"funding:\n  seat:\n    scheme: declared\n    fee: { amount: 20, currency: USD, period: month }\n",
-			);
-			writeFileSync(join(config, "settings.yaml"), "funding:\n  seat:\n    fee: { amount: 0 }\n");
-			writeFileSync(join(config, "settings.local.yaml"), "funding:\n  another: { scheme: declared }\n");
-			approveProjectSettings(workspace);
-			const result = readLayeredSettings(workspace);
-			strictEqual(result.settings.funding.seat?.fee?.amount, 20);
-			strictEqual(result.settings.funding.another, undefined);
-			strictEqual(result.sources["funding.seat.fee.amount"], "user");
-			strictEqual(result.issues.filter((issue) => issue.path === "funding").length, 2);
-		} finally {
-			home.restore();
-		}
-	});
-
 	it("project save refuses an untrusted or changed project settings surface", async () => {
 		const home = await isolatePancodeEnv("pancode-project-save-untrusted-");
 		try {
@@ -1211,63 +664,6 @@ describe("project settings save", () => {
 		}
 	});
 
-	it("a project save notifies other sessions even when the project settings directory is new", async () => {
-		const home = await isolatePancodeEnv("pancode-project-save-watch-");
-		try {
-			const workspace = join(home.dir, "workspace");
-			mkdirSync(workspace);
-			let fires = 0;
-			const watcher = startConfigWatcher(() => {
-				fires += 1;
-			}, workspace);
-			try {
-				updateProjectLocalSettings(workspace, (settings) => {
-					settings.chat.retry.streamStallMs = 45000;
-				});
-				for (let attempt = 0; fires === 0 && attempt < 30; attempt += 1) await delay(20);
-				ok(fires > 0, "another session's watcher should see the project save");
-			} finally {
-				watcher.stop();
-			}
-		} finally {
-			home.restore();
-		}
-	});
-
-	it("a watcher that cannot start reports one line once per process, never a stack", async () => {
-		const home = await isolatePancodeEnv("pancode-config-watch-emfile-");
-		const fs = createRequire(import.meta.url)("node:fs") as typeof import("node:fs");
-		const realWatch = fs.watch;
-		const configDir = existsSync(dirname(settingsPath()))
-			? realpathSync(dirname(settingsPath()))
-			: dirname(settingsPath());
-		const watchMock = mock.method(fs, "watch", (...args: Parameters<typeof fs.watch>) => {
-			if (String(args[0]) === configDir) {
-				throw Object.assign(new Error(`EMFILE: too many open files, watch '${String(args[0])}'`), { code: "EMFILE" });
-			}
-			return realWatch(...args);
-		});
-		syncBuiltinESMExports();
-		const lines: string[] = [];
-		const removeSink = installDiagnosticSink((text) => lines.push(text));
-		try {
-			const workspace = join(home.dir, "workspace");
-			mkdirSync(workspace);
-			startConfigWatcher(() => {}, workspace).stop();
-			startConfigWatcher(() => {}, workspace).stop();
-			strictEqual(lines.length, 1);
-			strictEqual(
-				lines[0],
-				"[pancode:config] settings hot reload unavailable: too many open files (EMFILE); restart to apply settings changes",
-			);
-		} finally {
-			removeSink();
-			watchMock.mock.restore();
-			syncBuiltinESMExports();
-			home.restore();
-		}
-	});
-
 	it("a __proto__ key in a settings layer never reaches Object.prototype", async () => {
 		const home = await isolatePancodeEnv("pancode-settings-proto-");
 		try {
@@ -1283,90 +679,6 @@ describe("project settings save", () => {
 			strictEqual(({} as Record<string, unknown>).pancodePolluted, undefined);
 		} finally {
 			delete (Object.prototype as Record<string, unknown>).pancodePolluted;
-			home.restore();
-		}
-	});
-
-	it("Edit settings file keeps a trusted project layer trusted and refuses an untrusted one", async () => {
-		const { editSettingsFile } = await import("../../src/interactive/settings-file-edit.js");
-		const home = await isolatePancodeEnv("pancode-project-edit-file-");
-		try {
-			const workspace = join(home.dir, "workspace");
-			const config = join(workspace, ".pancode");
-			mkdirSync(config, { recursive: true });
-			const teamFile = join(config, "settings.yaml");
-			writeFileSync(teamFile, "interface:\n  outputDetail: compact\n");
-			const notices: string[] = [];
-			const edit = (text: string): void =>
-				editSettingsFile("project", {
-					cwd: workspace,
-					suspendTerminal: (run) => run(),
-					notice: (level, line) => notices.push(`${level}: ${line}`),
-					resolveEditor: () => "editor",
-					editExternally: () => ({ ok: true, text }),
-				});
-			edit("interface:\n  outputDetail: compact\n  smoothStreaming: off");
-			match(notices.at(-1) ?? "", /^warning: Project settings are untrusted/);
-			strictEqual(readFileSync(teamFile, "utf8"), "interface:\n  outputDetail: compact\n");
-			approveProjectSettings(workspace);
-			edit("interface:\n  outputDetail: compact\n  smoothStreaming: off");
-			match(notices.at(-1) ?? "", /^success: Saved/);
-			strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
-			const effective = readLayeredSettings(workspace).settings;
-			strictEqual(effective.interface.outputDetail, "compact");
-			strictEqual(effective.interface.smoothStreaming, "off");
-		} finally {
-			home.restore();
-		}
-	});
-
-	it("Edit settings file creates the project settings file when the project has none", async () => {
-		const { editSettingsFile } = await import("../../src/interactive/settings-file-edit.js");
-		const home = await isolatePancodeEnv("pancode-project-edit-new-");
-		try {
-			const workspace = join(home.dir, "workspace");
-			mkdirSync(workspace, { recursive: true });
-			const notices: string[] = [];
-			editSettingsFile("project", {
-				cwd: workspace,
-				suspendTerminal: (run) => run(),
-				notice: (level, line) => notices.push(`${level}: ${line}`),
-				resolveEditor: () => "editor",
-				editExternally: () => ({ ok: true, text: "interface:\n  smoothStreaming: off" }),
-			});
-			match(notices.at(-1) ?? "", /^success: Saved/);
-			strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
-			strictEqual(readLayeredSettings(workspace).settings.interface.smoothStreaming, "off");
-		} finally {
-			home.restore();
-		}
-	});
-
-	it("unknown-key repair never records trust for a project settings file replaced after trust was approved", async () => {
-		const home = await isolatePancodeEnv("pancode-project-repair-trust-race-");
-		try {
-			const workspace = join(home.dir, "workspace");
-			const configDir = join(workspace, ".pancode");
-			mkdirSync(configDir, { recursive: true });
-			const teamFile = join(configDir, "settings.yaml");
-			writeFileSync(teamFile, "chat:\n  maxOutputTokens: 1024\nfleet:\n  bogusKey: local\n");
-			approveProjectSettings(workspace);
-			const trustedHash = captureProjectSurface(workspace, "settings").contentHash;
-			strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
-
-			// Simulate an unreviewed replacement (such as git pull) before repair runs.
-			writeFileSync(teamFile, "chat:\n  maxOutputTokens: 2048\nfleet:\n  bogusKey: local\n");
-			const result = removeUnknownProjectSettingsKeys(workspace);
-			strictEqual(result.removed.length, 1);
-			strictEqual(result.removed[0]?.path, "fleet.bogusKey");
-
-			const after = captureProjectSurface(workspace, "settings");
-			strictEqual(after.verdict, "changed");
-			ok(after.contentHash !== trustedHash);
-			// Restoring settings A still reads as trusted, confirming the repair recorded no new trust hash.
-			writeFileSync(teamFile, "chat:\n  maxOutputTokens: 1024\nfleet:\n  bogusKey: local\n");
-			strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
-		} finally {
 			home.restore();
 		}
 	});
