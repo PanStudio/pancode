@@ -106,7 +106,24 @@ function subjectEnabled(
 	return undefined;
 }
 
-function defaultHubScope(inv: HubInventory): PluginScope {
+function defaultHubScope(inv: HubInventory, focus?: string, intent?: HubOperation): PluginScope {
+	// Resolve an unpinned scope from the focused target's installed copy before falling back across the whole inventory.
+	if (focus && intent !== "install") {
+		const copyMatches = inv.copies.filter((copy) => copy.ref === focus || copy.name === focus);
+		const targetScopes =
+			copyMatches.length > 0
+				? copyMatches
+				: inv.resources.flatMap((resource) =>
+						(resource.key === focus || resource.name === focus) && resource.owner
+							? [{ scope: resource.owner.scope, effective: resource.availability === "available" }]
+							: [],
+					);
+		if (targetScopes.length > 0) {
+			const effective = targetScopes.find((entry) => entry.effective)?.scope;
+			if (effective) return effective;
+			return targetScopes.some((entry) => entry.scope === "user") ? "user" : (targetScopes[0]?.scope ?? "user");
+		}
+	}
 	const scopes = new Set<string>([
 		...inv.copies.map((copy) => copy.scope),
 		...inv.resources.flatMap((resource) => (resource.owner ? [resource.owner.scope] : [])),
@@ -119,14 +136,22 @@ function cycleNext<T>(values: ReadonlyArray<T>, current: T): T {
 	return values[(index + 1) % values.length] as T;
 }
 
-function findFocusRow(set: HubRowSet, focus: string): string | undefined {
-	const target = [...set.subjects.entries()].find(([id, subject]) => {
-		if (subject.kind === "component") return subject.resource.key === focus || subject.resource.name === focus;
-		if (subject.kind === "package") return subject.record.ref === focus || subject.record.name === focus;
-		if (subject.kind === "copy") return subject.copy.ref === focus || subject.copy.name === focus;
-		return id === focus;
-	});
-	return target?.[0];
+function findFocusRow(set: HubRowSet, focus: string, scope: PluginScope): string | undefined {
+	let fallback: string | undefined;
+	for (const [id, subject] of set.subjects.entries()) {
+		if (subject.kind === "copy" && (subject.copy.ref === focus || subject.copy.name === focus)) {
+			if (subject.copy.scope === scope) return id;
+			fallback ??= id;
+		} else if (subject.kind === "package" && (subject.record.ref === focus || subject.record.name === focus)) {
+			return id;
+		} else if (subject.kind === "component" && (subject.resource.key === focus || subject.resource.name === focus)) {
+			if (subject.resource.owner?.scope === scope) return id;
+			fallback ??= id;
+		} else if (id === focus) {
+			return id;
+		}
+	}
+	return fallback;
 }
 
 export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
@@ -188,7 +213,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	};
 
 	if (deps.initialScope === undefined && deps.intent !== "install" && deps.importSource === undefined) {
-		view.scope = defaultHubScope(inventory());
+		view.scope = defaultHubScope(inventory(), deps.focus, deps.intent);
 	}
 
 	const inspection = (): HubCopyInspection | undefined => {
@@ -277,7 +302,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		selected,
 		redraw,
 	});
-	const { manage, importSource, openNotices } = modals;
+	const { manage, manageRef, importSource, openNotices } = modals;
 
 	const use = (item: ListOverlayItem | undefined): void => {
 		const subject = selected(item);
@@ -350,6 +375,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		if (actions.update) entries.push({ key: "u", verb: "update" });
 		if (actions.remove) entries.push({ key: "x", verb: "remove" });
 		if (actions.open) entries.push({ key: "Enter", verb: "members" });
+		if (actions.companion) entries.push({ key: "c", verb: "extension" });
 		if (actions.use) entries.push({ key: "v", verb: "use" });
 		return entries;
 	};
@@ -410,7 +436,8 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 					deps.notice("info", "Domain filtering applies to Browse; press b to switch to Browse.");
 					return;
 				}
-				const available = HUB_DOMAINS.filter((domain) => inventory().packages.some((record) => record.category === domain));
+				const catalog = inventory().packages.filter((record) => record.catalogOrigin !== "installed");
+				const available = HUB_DOMAINS.filter((domain) => catalog.some((record) => record.category === domain));
 				view.domain = cycleNext<HubDomain | undefined>([undefined, ...available], view.domain);
 				deps.notice("info", view.domain ? `Domain filter: ${hubDomainLabel(view.domain)}.` : "Showing all domains.");
 				handle.refreshTabs();
@@ -425,9 +452,8 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 					deps.notice("info", "Provenance filtering applies to Browse; press b to switch to Browse.");
 					return;
 				}
-				const available = HUB_LINEAGE_KINDS.filter((kind) =>
-					inventory().packages.some((record) => record.lineage?.kind === kind),
-				);
+				const catalog = inventory().packages.filter((record) => record.catalogOrigin !== "installed");
+				const available = HUB_LINEAGE_KINDS.filter((kind) => catalog.some((record) => record.lineage?.kind === kind));
 				view.lineage = cycleNext<HubLineageKind | undefined>([undefined, ...available], view.lineage);
 				deps.notice(
 					"info",
@@ -462,6 +488,22 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 				const subject = selected(item);
 				manage(subject && subjectEnabled(subject, view.scope, inventory().copies) === false ? "enable" : "disable", item);
 			},
+			c: (item) => {
+				const subject = selected(item);
+				const companion = subject?.kind === "package" ? subject.companions?.[0] : undefined;
+				if (!companion) return;
+				const here = companion.copies.find((copy) => copy.scope === view.scope);
+				if (!here) {
+					manageRef("install", companion.ref, item.id);
+					return;
+				}
+				view.mode = "installed";
+				view.selector = "extension";
+				view.member = undefined;
+				handle.setActiveTab("installed");
+				const target = findFocusRow(rowSet, companion.ref, view.scope);
+				if (target) handle.selectById(target);
+			},
 		},
 		onClose: deps.onClose,
 	});
@@ -479,7 +521,15 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			return;
 		}
 		if (!deps.focus) return;
-		let targetId = findFocusRow(rowSet, deps.focus);
+		let targetId = findFocusRow(rowSet, deps.focus, view.scope);
+		// A companion extension folded into its plugin's Browse row stays directly addressable via extension selector.
+		if (!targetId && view.mode === "browse" && deps.focus.startsWith("extension:")) {
+			view.selector = "extension";
+			view.domain = undefined;
+			view.lineage = undefined;
+			handle.refreshTabs();
+			targetId = findFocusRow(rowSet, deps.focus, view.scope);
+		}
 		if (!targetId) {
 			const other: HubMode = view.mode === "browse" ? "installed" : "browse";
 			view.mode = other;
@@ -487,7 +537,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			view.selector = undefined;
 			view.lineage = undefined;
 			handle.setActiveTab(other);
-			targetId = findFocusRow(rowSet, deps.focus);
+			targetId = findFocusRow(rowSet, deps.focus, view.scope);
 		}
 		if (!targetId) {
 			deps.notice(

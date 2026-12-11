@@ -36,6 +36,7 @@ export interface HubModalFlowsContext {
 
 export interface HubModalFlows {
 	manage: (operation: HubOperation, item: ListOverlayItem | undefined) => void;
+	manageRef: (operation: HubOperation, ref: string, selectionId?: string) => void;
 	importSource: (source: string) => boolean;
 	openNotices: () => void;
 	releaseChild: () => void;
@@ -79,6 +80,54 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 	 * staged source and writes nothing, and an applied plan comes back with the
 	 * outcome the list is then redrawn against.
 	 */
+	const openPlanReview = (operation: HubOperation, ref: string, selectionId?: string): void => {
+		let plan: HubActionPlan;
+		try {
+			plan = ctx.lifecycle.plan({ operation, ref, scope: ctx.view.scope, cwd: ctx.cwd });
+		} catch (error) {
+			ctx.notice("error", `${refWords(ref)}: ${error instanceof Error ? error.message : String(error)}`);
+			return;
+		}
+		busy = true;
+		const handle = ctx.getHandle();
+		const restore = (): void => {
+			busy = false;
+			if (ctx.isClosed()) return;
+			handle.setHidden(false);
+			handle.focus();
+		};
+		handle.setHidden(true);
+		child = { hide: () => review.hide(), release: () => ctx.lifecycle.release(plan) };
+		const review = openReview(ctx.tui, {
+			plan,
+			columns: ctx.columns(),
+			commit: (accepted, egress) => ctx.lifecycle.apply(accepted, egress ? { egress } : undefined),
+			retryRefresh: () => ctx.lifecycle.retryRefresh(ctx.cwd),
+			onCancel: () => {
+				child = null;
+				ctx.lifecycle.release(plan);
+				restore();
+				ctx.notice("info", `${refWords(ref)}: canceled; nothing was written.`);
+				review.hide();
+			},
+			onDone: (result) => {
+				child = null;
+				restore();
+				const level: NoticeLevel = result.failed > 0 ? "error" : result.committed > 0 ? "success" : "info";
+				const next = result.committed > 0 ? hubRefreshSummary(result.refresh) : "";
+				const said = result.outcomes.length > 0 ? hubOutcomeHeadline(result) : `${refWords(ref)}: nothing changed`;
+				ctx.notice(level, `${said}.${next ? ` ${next}` : ""}`);
+				if (result.committed > 0) ctx.redraw(selectionId);
+				review.hide();
+			},
+		});
+	};
+
+	const manageRef = (operation: HubOperation, ref: string, selectionId?: string): void => {
+		if (busy) return;
+		openPlanReview(operation, ref, selectionId);
+	};
+
 	const manage = (operation: HubOperation, item: ListOverlayItem | undefined): void => {
 		if (busy) return;
 		const subject = ctx.selected(item);
@@ -109,48 +158,7 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 			ctx.notice("warn", reason ?? actions.reasons[0] ?? fallback);
 			return;
 		}
-		let plan: HubActionPlan;
-		try {
-			plan = ctx.lifecycle.plan({ operation, ref, scope: ctx.view.scope, cwd: ctx.cwd });
-		} catch (error) {
-			ctx.notice("error", `${refWords(ref)}: ${error instanceof Error ? error.message : String(error)}`);
-			return;
-		}
-		busy = true;
-		const handle = ctx.getHandle();
-		const selectionId = item?.id;
-		const restore = (): void => {
-			busy = false;
-			if (ctx.isClosed()) return;
-			handle.setHidden(false);
-			handle.focus();
-		};
-		handle.setHidden(true);
-		child = { hide: () => review.hide(), release: () => ctx.lifecycle.release(plan) };
-		const review = openReview(ctx.tui, {
-			plan,
-			columns: ctx.columns(),
-			commit: (accepted, egress) => ctx.lifecycle.apply(accepted, egress ? { egress } : undefined),
-			retryRefresh: () => ctx.lifecycle.retryRefresh(ctx.cwd),
-			onCancel: () => {
-				child = null;
-				ctx.lifecycle.release(plan);
-				restore();
-				ctx.notice("info", `${refWords(ref)}: canceled; nothing was written.`);
-				review.hide();
-			},
-			onDone: (result) => {
-				child = null;
-				restore();
-				const level: NoticeLevel = result.failed > 0 ? "error" : result.committed > 0 ? "success" : "info";
-				const next = result.committed > 0 ? hubRefreshSummary(result.refresh) : "";
-				const said = result.outcomes.length > 0 ? hubOutcomeHeadline(result) : `${refWords(ref)}: nothing changed`;
-				ctx.notice(level, `${said}.${next ? ` ${next}` : ""}`);
-				// A partial batch still redraws: the writes that landed are real.
-				if (result.committed > 0) ctx.redraw(selectionId);
-				review.hide();
-			},
-		});
+		openPlanReview(operation, ref, item?.id);
 	};
 
 	/**
@@ -271,6 +279,7 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 
 	return {
 		manage,
+		manageRef,
 		importSource,
 		openNotices,
 		releaseChild: () => {
