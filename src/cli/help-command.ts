@@ -164,6 +164,7 @@ const RUN_EXIT = [0, 1, 2, 3, 4, 5, 124, 129, 130, 141, 143];
 
 function effectsFor(key: string, verb: string): Effect[] {
 	if (MODEL_WORK.has(key)) return ["read", "write-local", "network", "model"];
+	if (key === "hub search" || key === "hub refresh") return ["read", "write-local", "network"];
 	if (DESTRUCTIVE_VERBS.has(verb)) return ["write-local", "destructive"];
 	if (NETWORK_VERBS.has(verb)) return ["read", "write-local", "network"];
 	if (READ_VERBS.has(verb)) return ["read"];

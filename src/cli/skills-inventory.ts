@@ -61,7 +61,7 @@ interface SkillsInventorySkill {
 	readonly disallowedTools: readonly string[];
 	/** True when a dispatched worker installed this, rather than the operator. */
 	readonly installedByWorker: boolean;
-	/** True when provenance records an upstream, so `skills update` has something to fetch. */
+	/** True when provenance records an upstream, so `pancode hub update` has something to fetch. */
 	readonly updatable: boolean;
 	readonly audit: SkillAuditState;
 	readonly installedAt: string | null;
@@ -71,7 +71,7 @@ interface SkillsInventorySkill {
 interface SkillsInventorySnapshot {
 	readonly version: 1;
 	readonly generatedAt: string;
-	/** The verdict `skills validate` reaches, from the rule both callers share. */
+	/** The verdict `pancode hub validate` reaches, from the rule both callers share. */
 	readonly valid: boolean;
 	readonly invalidReason: SkillCatalogInvalidReason | null;
 	/** Every installed skill the loader resolved, before the wire bound. */

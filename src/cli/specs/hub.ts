@@ -16,7 +16,7 @@ const leaf = (path: readonly [string, ...string[]], usage: string, summary = "")
 export const leaves = [
 	leaf(
 		["hub", "search"],
-		"hub search [query] [--kind skill|plugin|extension] [--domain <domain>] [--lineage native|curated|synthesized|community] [--provides skill|agent|prompt|playbook] [--user|--project] [--from <index.yaml>] [--json]",
+		"hub search [query] [--kind skill|plugin|extension] [--domain <domain>] [--lineage native|curated|synthesized|community] [--provides skill|agent|prompt|playbook|mcp] [--user|--project] [--from <index.yaml>] [--json]",
 		"search or browse the package catalog",
 	),
 	leaf(
