@@ -172,7 +172,7 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	funding:
 		"Optional user-owned fees, grants, payers and electricity facts for reports. Never grants spending authority.",
 	"interface.keybindings": "Custom key overrides layered on the defaults.",
-	"interface.optionAsAlt": "Which macOS Option key runs PanCode shortcuts in PanTerm and the graphical app.",
+	"interface.optionAsAlt": "Which macOS Option key runs PanCode shortcuts in the PanCode window and the graphical app.",
 	"interface.linkedFolders":
 		"Folders outside your home folder that the side rail lists as workspace roots and the Start menu offers.",
 	"integrations.externalAgents.entries": "Other coding agents you can call through /run.",
@@ -258,7 +258,7 @@ export const SETTINGS_HELP_BY_ID: Partial<Record<string, string>> = {
 	"chat.modelPicker.cycleSet":
 		"Choose connections or specific models. The model switch shortcut cycles through this list.",
 	"integrations.providerPackages": "Comma-separated package names, loaded at startup. Restart PanCode after changing.",
-	"interface.linkedFolders": "Comma-separated absolute paths. The side rail's Link project entry adds one.",
+	"interface.linkedFolders": "Comma-separated absolute paths. The side rail's Link entry adds one.",
 	"interface.desktopNotifications":
 		"Supported terminals show a brief desktop alert. Alerts never include your prompt, file paths, or model output.",
 	"safety.review.enabled":

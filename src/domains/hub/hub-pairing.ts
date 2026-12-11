@@ -29,20 +29,70 @@ export interface HubPair {
 
 export type HubPairs = ReadonlyMap<HubRequirementRef, HubPair[]>;
 
-function copiesOf(installed: ReadonlyArray<HubInstalledPack>, kind: "plugin" | "extension", name: string) {
-	return installed
-		.filter((item) => (item.kind ?? "plugin") === kind && item.id === name)
-		.map((item) => ({ scope: item.scope, state: hubCopyState(item) }));
+type PairEntry = Pick<HubEntry, "kind" | "name" | "plugin">;
+
+function pluginPair(
+	plugin: string,
+	catalog: ReadonlyArray<PairEntry>,
+	installed: ReadonlyArray<HubInstalledPack>,
+): HubPair {
+	const copies = installed.filter((item) => (item.kind ?? "plugin") === "plugin" && item.id === plugin);
+	return {
+		ref: `plugin:${plugin}`,
+		role: "plugin",
+		name: plugin,
+		inCatalog: catalog.some((entry) => entry.kind === "plugin" && entry.name === plugin),
+		copies: copies.map((item) => ({ scope: item.scope, state: hubCopyState(item) })),
+		inEffect: copies.some((item) => item.effective && item.enabled),
+	};
+}
+
+function extensionPair(
+	extension: string,
+	plugin: string,
+	catalog: ReadonlyArray<PairEntry>,
+	installed: ReadonlyArray<HubInstalledPack>,
+): HubPair {
+	return {
+		ref: `extension:${extension}`,
+		role: "extension",
+		name: extension,
+		inCatalog: catalog.some((entry) => entry.kind === "extension" && entry.name === extension),
+		copies: installed
+			.filter((item) => item.kind === "extension" && item.id === extension && item.plugin === plugin)
+			.map((item) => ({ scope: item.scope, state: hubCopyState(item) })),
+		inEffect: false,
+	};
 }
 
 /**
- * Pairs for every plugin and extension the catalog or this machine knows. A row
+ * Partner facts for one specific copy (using its own observed `plugin` field)
+ * or catalog entry, keeping catalog membership distinct from installed state.
+ */
+export function pairsForTarget(
+	target: PairEntry,
+	catalog: ReadonlyArray<PairEntry>,
+	installed: ReadonlyArray<HubInstalledPack>,
+	includeCatalogLinks: boolean,
+): HubPair[] {
+	if (target.kind === "extension") return target.plugin ? [pluginPair(target.plugin, catalog, installed)] : [];
+	if (target.kind !== "plugin") return [];
+	const extensions = new Set<string>();
+	for (const item of installed) if (item.kind === "extension" && item.plugin === target.name) extensions.add(item.id);
+	if (includeCatalogLinks)
+		for (const entry of catalog)
+			if (entry.kind === "extension" && entry.plugin === target.name) extensions.add(entry.name);
+	return [...extensions].sort().map((extension) => extensionPair(extension, target.name, catalog, installed));
+}
+
+/**
+ * Read the catalog and this machine's installs once and pair them. A row
  * appears under both ends of its pair, so either side finds the other by ref.
  */
-function hubPairsFrom(
-	catalog: ReadonlyArray<Pick<HubEntry, "kind" | "name" | "plugin">>,
-	installed: ReadonlyArray<HubInstalledPack>,
-): HubPairs {
+export function readHubPairs(options: { cwd?: string; catalog?: string } = {}): HubPairs {
+	const cwd = options.cwd ?? process.cwd();
+	const catalog = discoverHub({ cwd, ...(options.catalog ? { catalog: options.catalog } : {}) }).entries;
+	const installed = listInstalledHubPacks(cwd, { all: true });
 	const serving = new Map<string, Set<string>>();
 	const link = (extension: string, plugin: string | undefined): void => {
 		if (!plugin) return;
@@ -52,42 +102,18 @@ function hubPairsFrom(
 	};
 	for (const entry of catalog) if (entry.kind === "extension") link(entry.name, entry.plugin);
 	for (const item of installed) if (item.kind === "extension") link(item.id, item.plugin);
-	const known = (kind: "plugin" | "extension", name: string): boolean =>
-		catalog.some((entry) => entry.kind === kind && entry.name === name);
 	const pairs = new Map<HubRequirementRef, HubPair[]>();
 	const add = (ref: HubRequirementRef, pair: HubPair): void => {
 		pairs.set(ref, [...(pairs.get(ref) ?? []), pair]);
 	};
 	for (const [plugin, extensions] of serving) {
-		const pluginCopies = installed.filter((item) => (item.kind ?? "plugin") === "plugin" && item.id === plugin);
-		const inEffect = pluginCopies.some((item) => item.effective && item.enabled);
+		const target = pluginPair(plugin, catalog, installed);
 		for (const extension of [...extensions].sort()) {
-			add(`plugin:${plugin}`, {
-				ref: `extension:${extension}`,
-				role: "extension",
-				name: extension,
-				inCatalog: known("extension", extension),
-				copies: copiesOf(installed, "extension", extension),
-				inEffect: false,
-			});
-			add(`extension:${extension}`, {
-				ref: `plugin:${plugin}`,
-				role: "plugin",
-				name: plugin,
-				inCatalog: known("plugin", plugin),
-				copies: copiesOf(installed, "plugin", plugin),
-				inEffect,
-			});
+			add(`plugin:${plugin}`, extensionPair(extension, plugin, catalog, installed));
+			add(`extension:${extension}`, target);
 		}
 	}
 	return pairs;
-}
-
-/** Read the catalog and this machine's installs once and pair them. */
-export function readHubPairs(options: { cwd?: string; catalog?: string } = {}): HubPairs {
-	const cwd = options.cwd ?? process.cwd();
-	const discovery = discoverHub({ cwd, ...(options.catalog ? { catalog: options.catalog } : {}) });
-	return hubPairsFrom(discovery.entries, listInstalledHubPacks(cwd, { all: true }));
 }
 
 function where(pair: HubPair): string {

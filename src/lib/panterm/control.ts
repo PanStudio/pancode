@@ -55,8 +55,9 @@ const RECORD_FIELDS = 9;
 
 const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
 // The channel belongs to the PanTerm process, so a missing one means that PanTerm has exited.
-const CHANNEL_GONE = "PanTerm is no longer running";
-const OUTDATED = "the running PanTerm is older than this PanCode; restart PanTerm to load the installed one";
+const CHANNEL_GONE = "the PanCode window is no longer running";
+const OUTDATED =
+	"the running PanCode window is older than this build; restart the PanCode window to load the installed one";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 const NUL_BYTE = Buffer.from([0]);
 
@@ -105,7 +106,7 @@ function encodeFrame(fields: ReadonlyArray<string>, maxBytes: number): Buffer {
 		const encoded = Buffer.from(field.replaceAll("\0", ""), "utf8");
 		payloadBytes += encoded.byteLength + 1;
 		if (payloadBytes > maxBytes) {
-			throw new RangeError(`PanTerm control frame exceeds ${maxBytes} bytes`);
+			throw new RangeError(`window control frame exceeds ${maxBytes} bytes`);
 		}
 		parts.push(encoded, NUL_BYTE);
 	}
@@ -135,8 +136,8 @@ export function decodeControlFields(payload: Uint8Array): string[] | null {
 export function parseControlReply(fields: ReadonlyArray<string> | null): PantermControlResult<{ value: string[] }> {
 	const [status, ...rest] = fields ?? [];
 	if (status === "ok") return { ok: true, value: rest };
-	if (status !== "error") return failure("failed", "malformed PanTerm control reply");
-	const message = rest[0]?.trim() || "PanTerm control error";
+	if (status !== "error") return failure("failed", "malformed window control reply");
+	const message = rest[0]?.trim() || "window control error";
 	return message.startsWith("unknown request") ? failure("outdated", OUTDATED) : failure("refused", message);
 }
 
@@ -155,7 +156,7 @@ function frameReader(
 			const length = buffered.readUInt32LE(0);
 			if (length === 0 || length > maxBytes) {
 				broken = true;
-				onError(`malformed PanTerm control frame length (${length})`);
+				onError(`malformed window control frame length (${length})`);
 				return;
 			}
 			if (buffered.byteLength < 4 + length) return;
@@ -163,7 +164,7 @@ function frameReader(
 			buffered = buffered.byteLength === 4 + length ? Buffer.alloc(0) : buffered.subarray(4 + length);
 			if (decoded === null) {
 				broken = true;
-				onError("malformed PanTerm control frame");
+				onError("malformed window control frame");
 				return;
 			}
 			onFrame(decoded);
@@ -190,7 +191,7 @@ interface OpenRequest {
 function socketGone(error: NodeJS.ErrnoException): PantermControlFailure {
 	return error.code === "ENOENT" || error.code === "ECONNREFUSED"
 		? failure("not-running", CHANNEL_GONE)
-		: failure("failed", error.message || "PanTerm control socket error");
+		: failure("failed", error.message || "window control socket error");
 }
 
 /** One connection to the socket or pipe carrying `frame`; every reply frame goes to `sink` until it closes. */
@@ -214,7 +215,7 @@ function openSocketRequest(channel: string, frame: Buffer, sink: ReplySink, pass
 	socket.on("connect", () => socket.write(frame));
 	socket.on("data", read);
 	socket.on("error", (error: NodeJS.ErrnoException) => end(socketGone(error)));
-	socket.on("close", () => end(failure("failed", "PanTerm closed the control connection")));
+	socket.on("close", () => end(failure("failed", "the PanCode window closed the control connection")));
 	return {
 		close: () => {
 			ended = true;
@@ -425,7 +426,7 @@ function holdWhileAwaiting(relay: Relay): void {
 function unreachable(message: string | undefined): PantermControlFailure {
 	return /\(os error (?:2|61|111)\)/u.test(message ?? "")
 		? failure("not-running", CHANNEL_GONE)
-		: failure("failed", message?.trim() || "PanTerm control channel unreachable");
+		: failure("failed", message?.trim() || "window control channel unreachable");
 }
 
 async function relayFor(
@@ -480,7 +481,7 @@ async function relayFor(
 			if (sink === undefined) return;
 			if (reply[0] === "unreachable") sink.onEnd(unreachable(reply[1]));
 			else if (reply.length > 0) sink.onFrame(reply);
-			else sink.onEnd(failure("failed", "PanTerm closed the control connection"));
+			else sink.onEnd(failure("failed", "the PanCode window closed the control connection"));
 		},
 		(message) => die(failure("failed", message)),
 	);
@@ -550,7 +551,7 @@ async function connectTransport(
 	options: PantermControlOptions,
 ): Promise<{ readonly ok: true; readonly transport: Transport } | PantermControlFailure> {
 	const env = options.env ?? process.env;
-	if (!isPantermControlAvailable(env)) return failure("unavailable", "PanTerm control channel is unavailable");
+	if (!isPantermControlAvailable(env)) return failure("unavailable", "window control channel is unavailable");
 	const channel = (env[PANTERM_CONTROL_ENV] ?? "").trim();
 	const platform = options.platform ?? process.platform;
 	if (isWindowsNamedPipeChannel(channel) && platform !== "win32") {
@@ -606,7 +607,7 @@ export async function sendPantermControl(
 				request?.close();
 				resolve(result);
 			};
-			const timer = setTimeout(() => settle(failure("timeout", "PanTerm control request timed out")), timeoutMs);
+			const timer = setTimeout(() => settle(failure("timeout", "window control request timed out")), timeoutMs);
 			timer.unref();
 			request = connected.transport.open(
 				fields,
@@ -687,7 +688,7 @@ export async function listPantermSurfaces(
 	if (surfaces !== null) return { ok: true, surfaces };
 	return isControlV1List(reply.value)
 		? failure("outdated", OUTDATED)
-		: failure("failed", "malformed PanTerm control reply");
+		: failure("failed", "malformed window control reply");
 }
 
 /** Every open PanTerm tab in tab order across windows, or why the channel could not list them. */
@@ -719,7 +720,7 @@ function launchFields(
 		}
 		const upper = name.toUpperCase();
 		if (upper.startsWith("PANTERM_") || upper === "WSLENV") {
-			return failure("refused", `${name} is set by PanTerm`);
+			return failure("refused", `${name} is set by the PanCode window`);
 		}
 		env.push(`${name}=${value}`);
 	}
@@ -740,7 +741,7 @@ export async function openPantermTab(
 	);
 	if (!reply.ok) return reply;
 	const [tabId, paneId] = reply.value;
-	if (!tabId || !paneId) return failure("failed", "PanTerm control reply omitted the tab id");
+	if (!tabId || !paneId) return failure("failed", "window control reply omitted the tab id");
 	return { ok: true, tabId, paneId };
 }
 
@@ -765,7 +766,7 @@ export async function splitPantermPane(
 	);
 	if (!reply.ok) return reply;
 	const [paneId] = reply.value;
-	return paneId ? { ok: true, paneId } : failure("failed", "PanTerm control reply omitted the pane id");
+	return paneId ? { ok: true, paneId } : failure("failed", "window control reply omitted the pane id");
 }
 
 async function sendSurfaceRequest(
@@ -775,7 +776,7 @@ async function sendSurfaceRequest(
 	options: PantermControlOptions,
 ): Promise<PantermControlResult> {
 	const trimmed = id.trim();
-	if (trimmed.length === 0) return failure("failed", "a PanTerm tab or pane id is required");
+	if (trimmed.length === 0) return failure("failed", "a window tab or pane id is required");
 	const reply = await sendPantermControl([verb, trimmed, ...rest], options);
 	return reply.ok ? { ok: true } : reply;
 }
@@ -874,7 +875,7 @@ function openEventStream(transport: Transport, timeoutMs: number): EventStream {
 		}
 	};
 	// Unlike the stream, this timer holds the event loop, so a caller awaiting the subscription gets its answer.
-	const timer = setTimeout(() => end(failure("timeout", "PanTerm did not open its event stream")), timeoutMs);
+	const timer = setTimeout(() => end(failure("timeout", "the PanCode window did not open its event stream")), timeoutMs);
 	request = transport.open(
 		["events"],
 		{
@@ -936,7 +937,7 @@ export async function subscribePantermEvents(
 		}
 		if (stream.ended) {
 			stream.subscribers.delete(subscriber);
-			return stream.endReason ?? failure("failed", "PanTerm closed the control connection");
+			return stream.endReason ?? failure("failed", "the PanCode window closed the control connection");
 		}
 		subscriber.confirmed = true;
 		const joined = stream;

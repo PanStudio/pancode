@@ -121,24 +121,14 @@ export function homeEntrySubtitle(entry: HomeEntry, snap: HomeRailSnapshot, now:
 		const full = `${base} ${GLYPH.sep} ${suffix}`;
 		return visibleWidth(full) <= maxWidth ? full : base;
 	};
-	if (entry.kind === "project") {
-		const display = sanitizeCallTargetText(entry.display);
-		if (!snap.hasTabControl) return `no tab ${GLYPH.sep} ${display}`;
+	if (entry.kind === "project" || entry.kind === "resume") {
+		const base = sanitizeCallTargetText(entry.kind === "project" ? entry.display : entry.project);
 		const age = entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null;
-		return withSuffix(display, age ?? (entry.hint ? sanitizeCallTargetText(entry.hint) : null));
+		return withSuffix(base, age ?? (entry.kind === "project" && entry.hint ? sanitizeCallTargetText(entry.hint) : null));
 	}
-	if (entry.kind === "resume") {
-		const project = sanitizeCallTargetText(entry.project);
-		if (!snap.hasTabControl) {
-			return entry.dir === snap.cwd ? `opens here ${GLYPH.sep} ${project}` : `no tab ${GLYPH.sep} ${project}`;
-		}
-		return withSuffix(project, entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null);
-	}
-	if (entry.kind === "open-folder") return snap.hasTabControl ? "pick a folder" : "no tab ctl";
-	if (entry.kind === "new-project") return snap.hasTabControl ? "create a folder" : "no tab ctl";
-	const where =
-		entry.dir === snap.home ? "your home folder" : sanitizeCallTargetText(displayProjectPath(entry.dir, snap.home));
-	return snap.hasTabControl ? where : `here ${GLYPH.sep} ${where}`;
+	if (entry.kind === "open-folder") return "pick a folder";
+	if (entry.kind === "new-project") return "create a folder";
+	return entry.dir === snap.home ? "your home folder" : sanitizeCallTargetText(displayProjectPath(entry.dir, snap.home));
 }
 
 /** Create the HOME rail source factory wired to PanCode's ask card, notifications, clipboard, and PanTerm tab verbs. */
@@ -198,7 +188,7 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 			if (!hasTabControl()) {
 				const cmd = `${shellJoin(["cd", real])} && pancode`;
 				const shown = sanitizeCallTargetText(displayProjectPath(real, canonicalHome));
-				deps.notify("info", created ? `Created ${shown}. Open there: ${cmd}` : `No PanTerm tab channel: ${cmd}`);
+				deps.notify("info", created ? `Created ${shown}. Open there: ${cmd}` : `Open in ${shown}: ${cmd}`);
 				if (created) ctx.onRefresh();
 				return;
 			}
@@ -207,7 +197,7 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 
 		const openSession = async (entry: Extract<HomeEntry, { kind: "resume" }>, inNewTab: boolean): Promise<void> => {
 			if (ctx.getCurrentSessionId() === entry.id) {
-				deps.notify("info", "That session is already open in this tab.");
+				deps.notify("info", "That session is already open.");
 				return;
 			}
 			const real = resolveExistingDir(entry.dir, false);
@@ -263,7 +253,6 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 		const menu = (entry: HomeEntry, snap: HomeRailSnapshot): readonly HomeRowMenuItem[] => {
 			if (entry.kind === "open-folder" || entry.kind === "new-project") return [];
 			const key = homeEntryKey(entry);
-			const noTabs = snap.hasTabControl ? undefined : "no PanTerm channel";
 			const item = (
 				op: "open-tab" | "open-here" | "copy-path",
 				label: string,
@@ -275,23 +264,17 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 				...(disabledReason !== undefined ? { disabledReason } : {}),
 				action: { kind: "home-menu", key, op },
 			});
-			if (entry.kind === "project") {
-				return [
-					item("open-tab", "Open in new tab", noTabs),
-					item("open-here", "Open here", entry.dir === snap.cwd ? "already here" : undefined),
-					item("copy-path", "Copy path"),
-				];
-			}
-			if (entry.kind === "resume") {
-				const isCurrent = snap.currentSessionId === entry.id;
-				const hereReason = isCurrent ? "already open" : entry.dir === snap.cwd ? undefined : "other folder";
-				return [
-					item("open-tab", "Open in new tab", isCurrent ? "already open" : noTabs),
-					item("open-here", "Open here", hereReason),
-					item("copy-path", "Copy path"),
-				];
-			}
-			return [item("open-tab", "Open in new tab", noTabs), item("copy-path", "Copy path")];
+			const isCurrent = entry.kind === "resume" && snap.currentSessionId === entry.id;
+			const items: HomeRowMenuItem[] = [];
+			if (snap.hasTabControl) items.push(item("open-tab", "Open in new tab", isCurrent ? "already open" : undefined));
+			if (entry.kind === "project")
+				items.push(item("open-here", "Open here", entry.dir === snap.cwd ? "already here" : undefined));
+			else if (entry.kind === "resume")
+				items.push(
+					item("open-here", "Open here", isCurrent ? "already open" : entry.dir === snap.cwd ? undefined : "other folder"),
+				);
+			items.push(item("copy-path", "Copy path"));
+			return items;
 		};
 
 		return {
@@ -322,22 +305,18 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 			async run(action, snap) {
 				const entry = snap?.entries.get(action.key);
 				if (entry === undefined) return;
-				if (action.kind === "home-menu") {
+				if (action.kind === "home-menu" && action.op !== "open-tab") {
 					if (action.op === "copy-path" && "dir" in entry) deps.copy(entry.dir);
-					else if (action.op === "open-here") {
-						if (entry.kind === "resume") await openSession(entry, false);
-						else if (entry.kind === "project")
-							deps.notify("info", `Open in that folder: ${shellJoin(["cd", entry.dir])} && pancode`);
-					} else if (entry.kind === "project") await openProjectInNewTab(entry.dir, false);
-					else if (entry.kind === "resume") await openSession(entry, true);
-					else if (entry.kind === "start-here") await openProjectInNewTab(entry.dir, true);
+					else if (action.op === "open-here" && entry.kind === "resume") await openSession(entry, false);
+					else if (action.op === "open-here" && entry.kind === "project")
+						deps.notify("info", `Open in that folder: ${shellJoin(["cd", entry.dir])} && pancode`);
 					return;
 				}
 				if (entry.kind === "project") await openProjectInNewTab(entry.dir, false);
 				else if (entry.kind === "resume") await openSession(entry, true);
-				else if (entry.kind === "open-folder" || entry.kind === "new-project")
-					await promptFolder(entry.kind === "new-project");
-				else if (!hasTabControl()) {
+				else if (entry.kind === "open-folder" || entry.kind === "new-project") {
+					if (action.kind === "home-activate") await promptFolder(entry.kind === "new-project");
+				} else if (action.kind === "home-activate" && !hasTabControl()) {
 					const shown = sanitizeCallTargetText(displayProjectPath(entry.dir, readHome()));
 					deps.notify("info", `Already in ${shown}. New session: ${shellJoin(["cd", entry.dir])} && pancode`);
 				} else await openProjectInNewTab(entry.dir, true);

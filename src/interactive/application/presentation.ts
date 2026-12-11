@@ -6,6 +6,7 @@
  * parts, the setting actions, the notice sinks and the attach controller.
  */
 
+import { canOpenBrowser } from "../../core/open-browser.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
@@ -15,7 +16,7 @@ import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
 import { createAttachController } from "../attach-host.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
-import { appendNotice, TURN_TIMING_ENTRY } from "../command-output.js";
+import { appendNotice, appendReferenceCard, TURN_TIMING_ENTRY } from "../command-output.js";
 import { createFolderReport } from "../folder-report.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
@@ -29,6 +30,7 @@ import { createStaleBuildNotice } from "../stale-build.js";
 import { followTerminalColors } from "../terminal-color-follow.js";
 import { followTerminalRefresh } from "../terminal-refresh-follow.js";
 import { createThreadHeader } from "../thread-header.js";
+import { createWebOpener } from "../web-open.js";
 import { createYoloActivation } from "../yolo-activation.js";
 import type { ApplicationScope } from "./scope.js";
 
@@ -110,6 +112,11 @@ export function createAppPresentation(scope: ApplicationScope) {
 		openViews: () => scope.overlayLifecycle?.openViewOverlayState(),
 		onPanelChanged: () => tui.requestRender(),
 	});
+	const openWeb = createWebOpener({
+		currentSessionId: () => deps.session?.current()?.id ?? deps.chat.getSessionId(),
+		notice: (level, text) => appendNotice(level, text, busNoticeSink),
+		printUrl: (url) => appendReferenceCard({ command: "web", source: "PanCode", kind: "link", text: url }, busNoticeSink),
+	});
 	const threadHeader = deps.session
 		? createThreadHeader({
 				read: (rescan) => scope.goalNav?.read(rescan).find((entry) => entry.row.current) ?? null,
@@ -132,11 +139,14 @@ export function createAppPresentation(scope: ApplicationScope) {
 				canInteract: () => !scope.leaderArmed && scope.overlayLifecycle?.getState() === "closed",
 				turnState: scope.turnState,
 				revealFolder: (path) => scope.sidebarRail?.revealFolder(path) ?? false,
+				...(canOpenBrowser() ? { openWeb } : {}),
 				notify: (text) => notify("info", text, "thread-header"),
 				requestRender: () => tui.requestRender(),
 				onFocusChange: () => scope.refreshPresentationFooter(),
 				subscribe: (listener) => {
-					const stops = THREAD_HEADER_EVENTS.map((event) => deps.bus.subscribe(event, listener));
+					const stops = THREAD_HEADER_EVENTS.map((event) =>
+						deps.bus.subscribe(event, () => listener(event.startsWith("session."))),
+					);
 					return () => {
 						for (const stop of stops) stop();
 					};
@@ -459,6 +469,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		closeJobNotices,
 		loopJobs,
 		attachController,
+		openWeb,
 		stopLivePromptsCache,
 	};
 }

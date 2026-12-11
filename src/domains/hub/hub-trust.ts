@@ -58,6 +58,7 @@ interface HubTrustRefusalRecord {
 	url: string;
 	reason: HubTrustRefusalReason;
 	message: string;
+	diagnostics?: ReadonlyArray<string>;
 }
 
 export type HubAssetFetch = (url: URL, limits: { maxBytes: number; timeoutMs: number }) => Promise<Uint8Array>;
@@ -81,10 +82,6 @@ type HubRefreshResult =
 			url?: string;
 			httpStatus?: number;
 	  };
-
-function stateDirOf(options: { stateDir?: string }): string {
-	return options.stateDir ?? pancodeStateDir();
-}
 
 function hubTrustStatePath(stateDir?: string): string {
 	return path.join(stateDir ?? pancodeStateDir(), "hub-trust.json");
@@ -239,27 +236,37 @@ function refuse(
 	reason: HubTrustRefusalReason,
 	message: string,
 	now: Date,
-	httpStatus?: number,
+	extra: { httpStatus?: number; diagnostics?: ReadonlyArray<string> } = {},
 ): HubRefreshResult {
-	const record: HubTrustRefusalRecord = { at: now.toISOString(), url, reason, message };
+	const file = refusalPath(stateDir);
+	const diagnostics = extra.diagnostics?.length ? extra.diagnostics : undefined;
+	let reported = diagnostics ? `${message}; full list in ${file}` : message;
+	const record: HubTrustRefusalRecord = {
+		at: now.toISOString(),
+		url,
+		reason,
+		message: reported,
+		...(diagnostics ? { diagnostics } : {}),
+	};
 	try {
-		safeResourceWrite(refusalPath(stateDir), `${JSON.stringify(record, null, 2)}\n`);
+		safeResourceWrite(file, `${JSON.stringify(record, null, 2)}\n`);
 	} catch {
 		// Status loses the note; the kept index is untouched either way.
+		if (diagnostics) reported = `${message}; full list could not be saved`;
 	}
 	return {
 		ok: false,
 		reason,
-		message,
+		message: reported,
 		kept: readHubTrustState(stateDir),
 		...(url.length > 0 ? { url } : {}),
-		...(httpStatus !== undefined ? { httpStatus } : {}),
+		...(extra.httpStatus !== undefined ? { httpStatus: extra.httpStatus } : {}),
 	};
 }
 
 /** Fetch, verify and keep the remote index. Never touches the kept copy unless every check passes. */
 export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise<HubRefreshResult> {
-	const stateDir = stateDirOf(options);
+	const stateDir = options.stateDir ?? pancodeStateDir();
 	const now = (options.now ?? (() => new Date()))();
 	const base = options.url ?? configuredHubIndexUrl();
 	if (base === "")
@@ -286,7 +293,7 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 				"unreachable",
 				`could not read ${name}: ${err instanceof Error ? err.message : String(err)}`,
 				now,
-				httpStatus,
+				httpStatus !== undefined ? { httpStatus } : {},
 			);
 		}
 	}
@@ -361,13 +368,13 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 					: {}),
 			});
 			if (!validated.ok) {
-				return refuse(
-					stateDir,
-					url.href,
-					"malformed",
-					`index.yaml failed catalog validation: ${validated.diagnostics.join("; ")}`,
-					now,
-				);
+				const count = validated.diagnostics.length;
+				const first = validated.diagnostics[0] ?? "catalog validation failed";
+				const clipped = first.length <= 180 ? first : `${first.slice(0, 177)}...`;
+				const detail = count <= 1 ? `1 problem; ${clipped}` : `${count} problems; first: ${clipped}`;
+				return refuse(stateDir, url.href, "malformed", `index.yaml failed catalog validation: ${detail}`, now, {
+					diagnostics: validated.diagnostics,
+				});
 			}
 			revoked = validated.revoked;
 		} catch (err) {
@@ -460,7 +467,7 @@ function readVerifiedIndexBytes(stateDir: string, expectedSha256: string): Buffe
 /** Whether `hub install`, `update` or `list` should refresh first. A refusal also counts as a recent attempt. */
 function hubIndexNeedsRefresh(options: { now?: () => Date; stateDir?: string } = {}): boolean {
 	const now = (options.now ?? (() => new Date()))().getTime();
-	const stateDir = stateDirOf(options);
+	const stateDir = options.stateDir ?? pancodeStateDir();
 	const last = Math.max(
 		Date.parse(readHubTrustState(stateDir)?.verifiedAt ?? "") || 0,
 		Date.parse(readHubTrustRefusal(stateDir)?.at ?? "") || 0,
@@ -502,7 +509,7 @@ export function remoteIndexRows(
 	options: { now?: () => Date; stateDir?: string; packsRoot: string; url?: string },
 ): { rows: HubPackEntry[]; status: RemoteIndexStatus; state?: HubTrustState } {
 	if ((options.url ?? configuredHubIndexUrl()) === "") return { rows: [], status: "off" };
-	const stateDir = stateDirOf(options);
+	const stateDir = options.stateDir ?? pancodeStateDir();
 	const state = readHubTrustState(stateDir);
 	if (!state) return { rows: [], status: "none" };
 	const now = (options.now ?? (() => new Date()))().getTime();
