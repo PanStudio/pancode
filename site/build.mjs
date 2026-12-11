@@ -977,6 +977,7 @@ await writeFile(
 );
 await writeFile(join(out, "css/landing.css"), minifyCss(await read("css/landing.css")));
 await writeFile(join(out, "css/art.css"), minifyCss(await read("css/art.css")));
+await writeFile(join(out, "css/learn-hero.css"), minifyCss(await read("css/learn-hero.css")));
 await mkdir(join(out, "js"));
 for (const name of [
 	"site.js",
@@ -985,6 +986,7 @@ for (const name of [
 	"hub.js",
 	"landing.js",
 	"hero.js",
+	"learn-hero.js",
 	...(analyticsId ? ["analytics.js"] : []),
 ])
 	await cp(join(root, "js", name), join(out, "js", name));
