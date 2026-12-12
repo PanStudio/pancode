@@ -5,7 +5,7 @@ This reference outlines diagnosis techniques, why-chain construction, and root-c
 ## Diagnosing Unknown Causes
 
 When an issue does not already pinpoint the root cause:
-1. **Reproduce first**: Write a reproduction test script or minimal test case before altering any application logic. Run it and verify it fails with the expected symptom.
+1. **Reproduce first**: Run the issue's own reproduction, or write a minimal one, before altering any application logic, and watch it fail with the expected symptom.
 2. **Trace the fault**: Follow the call stack or data flow backwards from the failure site to the originating trigger.
 3. **Construct a why-chain**:
    ```

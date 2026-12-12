@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "8238ec4897039cf3e168f6b1a266319fd6ba83b5d332fd24a89bd580b357442c",
-		"rows": 51,
+		"sha256": "50503ce4dab6fc74821ce559f9f7f3b0415fba9d025777af31411aa374682d88",
+		"rows": 50,
 		"revoked": 0
 	},
 	"domains": [
@@ -118,8 +118,8 @@
 			"kind": "skill",
 			"name": "branch-closeout",
 			"publisher": "pancode",
-			"version": "0.2.0",
-			"description": "Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use worktree-merge.",
+			"version": "0.2.1",
+			"description": "Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use team-lead.",
 			"domain": "developer-tools",
 			"lineage": {
 				"kind": "synthesized",
@@ -137,7 +137,7 @@
 					"name": "branch-closeout"
 				}
 			],
-			"sha256": "d4622939d2482c30b10f1067ce54aea70b132657bea0443048d969ace0873e43",
+			"sha256": "ffa0a06f87dffb1a8d9353fbe0feca13af4fd42e10ea29b9660c7d72f85e3c2a",
 			"install": "pancode hub install skill:branch-closeout"
 		},
 		{
@@ -226,7 +226,7 @@
 			"kind": "skill",
 			"name": "file-ticket",
 			"publisher": "pancode",
-			"version": "0.4.0",
+			"version": "0.4.1",
 			"description": "Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue.",
 			"domain": "developer-tools",
 			"lineage": {
@@ -247,7 +247,7 @@
 					"name": "file-ticket"
 				}
 			],
-			"sha256": "b4ac7249f7047137657544e35b167dd17251bd2e791313d451e29d9f3ff56369",
+			"sha256": "6ad4ea80586d871483ada95d1b2ddfdefbcab740f6fc5871b4e7658b29240aba",
 			"install": "pancode hub install skill:file-ticket"
 		},
 		{
@@ -284,8 +284,8 @@
 			"kind": "skill",
 			"name": "fix-issue",
 			"publisher": "pancode",
-			"version": "0.4.0",
-			"description": "Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, fixes test-first, and self-reviews against the acceptance criteria, leaving a verified uncommitted change. Not for filing; use file-ticket. Not for committing or PRs; use ship.",
+			"version": "0.5.0",
+			"description": "Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, reproduces it, fixes it and proves the fix against the acceptance criteria, ending with one local commit on a topic branch. Not for filing; use file-ticket. Not for pushing or PRs; use ship.",
 			"domain": "developer-tools",
 			"lineage": {
 				"kind": "synthesized",
@@ -303,7 +303,7 @@
 					"name": "fix-issue"
 				}
 			],
-			"sha256": "421ded80d1b0a02c207e2a1b2fceff9b46389286f5344e3bb931c9d6e88359f8",
+			"sha256": "c344043478cae638dc6b89aee94af94fec25a69e6c727f7758a4a3b15bffa524",
 			"install": "pancode hub install skill:fix-issue"
 		},
 		{
@@ -472,8 +472,8 @@
 			"kind": "skill",
 			"name": "resolve-merge-conflicts",
 			"publisher": "pancode",
-			"version": "0.5.0",
-			"description": "Resolves a merge, rebase, or cherry-pick stopped on conflicts by reconstructing both sides' intent, validating with the project's own checks, and completing the operation. Not for integrating many branches; use worktree-merge.",
+			"version": "0.5.1",
+			"description": "Resolves a merge, rebase, or cherry-pick stopped on conflicts by reconstructing both sides' intent, validating with the project's own checks, and completing the operation. Not for integrating many branches; use team-lead.",
 			"domain": "developer-tools",
 			"lineage": {
 				"kind": "synthesized",
@@ -491,7 +491,7 @@
 					"name": "resolve-merge-conflicts"
 				}
 			],
-			"sha256": "a8cd385e117180ac8dd2ce82b27604e91fa1cb355e4ae29992f0be6f8d6f0b58",
+			"sha256": "3be3895528084ad9c26606d27cef52c040b000a4a44e153d87476f3c24977e83",
 			"install": "pancode hub install skill:resolve-merge-conflicts"
 		},
 		{
@@ -499,7 +499,7 @@
 			"kind": "skill",
 			"name": "ship",
 			"publisher": "pancode",
-			"version": "0.6.1",
+			"version": "0.6.2",
 			"description": "Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue.",
 			"domain": "developer-tools",
 			"lineage": {
@@ -516,7 +516,7 @@
 					"name": "ship"
 				}
 			],
-			"sha256": "26ba4754477c4305bf75f1bca56f2d7c98bdeb47494209f9067d42a3366573a0",
+			"sha256": "646298643b0ac466786a5bba16c87a29bcd630919e18b5dbde4fdb56093ddd98",
 			"install": "pancode hub install skill:ship"
 		},
 		{
@@ -660,8 +660,8 @@
 			"kind": "skill",
 			"name": "worktree-create",
 			"publisher": "pancode",
-			"version": "0.7.0",
-			"description": "Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use worktree-merge. Not for closeout; use branch-closeout.",
+			"version": "0.7.1",
+			"description": "Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use team-lead. Not for closeout; use branch-closeout.",
 			"domain": "developer-tools",
 			"lineage": {
 				"kind": "synthesized",
@@ -679,35 +679,8 @@
 					"name": "worktree-create"
 				}
 			],
-			"sha256": "e2af15e1777b293fd7ab444b4c2934aad8a5039b73f18b00d99c934112f1c766",
+			"sha256": "438eb60cc1d2994ca82e49837f61a03f12c82d7183c44aa9943f733b7ad79b00",
 			"install": "pancode hub install skill:worktree-create"
-		},
-		{
-			"ref": "skill:worktree-merge",
-			"kind": "skill",
-			"name": "worktree-merge",
-			"publisher": "pancode",
-			"version": "0.7.0",
-			"description": "Integrates finished worktree branches through one throwaway integration branch, testing after each merge and running the full suite before the main line moves, with exact rollback on failure. Not for creating worktrees; use worktree-create. Not for closeout; use branch-closeout.",
-			"domain": "developer-tools",
-			"lineage": {
-				"kind": "synthesized",
-				"upstreams": [],
-				"contribution": "Synthesized cross-model Git worktree integration and verification workflow for PanCode."
-			},
-			"tier": "core",
-			"licence": "LicenseRef-PanCode-1.0",
-			"source": {
-				"path": "hub/packs/skills/git/worktree-merge"
-			},
-			"provides": [
-				{
-					"kind": "skill",
-					"name": "worktree-merge"
-				}
-			],
-			"sha256": "e7922c53a4ec480fd7569b621367e1e7f2183ef2f2e9d636a5edd7eced2b3e56",
-			"install": "pancode hub install skill:worktree-merge"
 		},
 		{
 			"ref": "skill:architecture",
@@ -984,7 +957,7 @@
 			"kind": "skill",
 			"name": "team-lead",
 			"publisher": "pancode",
-			"version": "0.1.1",
+			"version": "0.1.2",
 			"description": "Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review.",
 			"domain": "planning-and-teamwork",
 			"lineage": {
@@ -1001,7 +974,7 @@
 					"name": "team-lead"
 				}
 			],
-			"sha256": "f6300cfb72edcac79b65e7177a861962e06cccb277d75e0cb2789da8ea07765d",
+			"sha256": "89b563621f4d91f73e798d10136150481209ae344e7d61936c47f03fecb49570",
 			"install": "pancode hub install skill:team-lead"
 		},
 		{

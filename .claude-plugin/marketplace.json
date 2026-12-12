@@ -41,8 +41,8 @@
 		{
 			"name": "branch-closeout",
 			"source": "./hub/packs/skills/git/branch-closeout",
-			"description": "Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use worktree-merge.",
-			"version": "0.2.0",
+			"description": "Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use team-lead.",
+			"version": "0.2.1",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -109,7 +109,7 @@
 			"name": "file-ticket",
 			"source": "./hub/packs/skills/git/file-ticket",
 			"description": "Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue.",
-			"version": "0.4.0",
+			"version": "0.4.1",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -124,8 +124,8 @@
 		{
 			"name": "fix-issue",
 			"source": "./hub/packs/skills/git/fix-issue",
-			"description": "Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, fixes test-first, and self-reviews against the acceptance criteria, leaving a verified uncommitted change. Not for filing; use file-ticket. Not for committing or PRs; use ship.",
-			"version": "0.4.0",
+			"description": "Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, reproduces it, fixes it and proves the fix against the acceptance criteria, ending with one local commit on a topic branch. Not for filing; use file-ticket. Not for pushing or PRs; use ship.",
+			"version": "0.5.0",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -237,8 +237,8 @@
 		{
 			"name": "resolve-merge-conflicts",
 			"source": "./hub/packs/skills/git/resolve-merge-conflicts",
-			"description": "Resolves a merge, rebase, or cherry-pick stopped on conflicts by reconstructing both sides' intent, validating with the project's own checks, and completing the operation. Not for integrating many branches; use worktree-merge.",
-			"version": "0.5.0",
+			"description": "Resolves a merge, rebase, or cherry-pick stopped on conflicts by reconstructing both sides' intent, validating with the project's own checks, and completing the operation. Not for integrating many branches; use team-lead.",
+			"version": "0.5.1",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -257,7 +257,7 @@
 			"name": "ship",
 			"source": "./hub/packs/skills/git/ship",
 			"description": "Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue.",
-			"version": "0.6.1",
+			"version": "0.6.2",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -297,7 +297,7 @@
 			"name": "team-lead",
 			"source": "./hub/packs/skills/workflow/team-lead",
 			"description": "Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review.",
-			"version": "0.1.1",
+			"version": "0.1.2",
 			"category": "planning-and-teamwork",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -339,16 +339,8 @@
 		{
 			"name": "worktree-create",
 			"source": "./hub/packs/skills/git/worktree-create",
-			"description": "Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use worktree-merge. Not for closeout; use branch-closeout.",
-			"version": "0.7.0",
-			"category": "developer-tools",
-			"license": "LicenseRef-PanCode-1.0"
-		},
-		{
-			"name": "worktree-merge",
-			"source": "./hub/packs/skills/git/worktree-merge",
-			"description": "Integrates finished worktree branches through one throwaway integration branch, testing after each merge and running the full suite before the main line moves, with exact rollback on failure. Not for creating worktrees; use worktree-create. Not for closeout; use branch-closeout.",
-			"version": "0.7.0",
+			"description": "Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use team-lead. Not for closeout; use branch-closeout.",
+			"version": "0.7.1",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		}

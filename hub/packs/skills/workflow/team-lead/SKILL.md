@@ -26,7 +26,9 @@ Record the target branch and its exact base SHA (`git rev-parse HEAD`). Split fi
 - **Acceptance observation**: the command or live behavior that proves the lane done.
 - **Ordered tasks and stop gates**: where the lane pauses for the operator, plus a size or time bound on any exploratory task (an estimate is not a stop condition).
 
-Done when every lane has a written brief, a disjoint path set and a recorded base SHA.
+When the work is a tracker issue, the issue is the brief: the assignment carries its number, the base SHA, the owned paths, the review tier and the proof to observe, and no brief file is written.
+
+Done when every lane has a brief or an issue, a disjoint path set and a recorded base SHA.
 
 ## 2. Start each lane in its own worktree and tab
 
@@ -64,7 +66,7 @@ Done when you have read the diff, confirmed zero unowned edits and observed the 
 
 Follow [index-free landing and closeout](references/landing.md) to trial-merge, land and clean up:
 
-1. Record exact `<target-sha>` and `<lane-sha>`. Trial-merge in a detached worktree at `<target-sha>` with `TMPDIR` outside the repo and run checks there.
+1. Record exact `<target-sha>` and `<lane-sha>`. When the target moved since the lane's base, trial-merge in a detached worktree at `<target-sha>` with `TMPDIR` outside the repo and run checks there. Otherwise the lane head is the merged tree and its checks stand.
 2. Build the merge commit without touching any shared index: `git merge-tree --write-tree <target-sha> <lane-sha>` (stop on conflict), `git commit-tree <tree> -p <target-sha> -p <lane-sha> -m "<message>"`, and advance only if the target still equals `<target-sha>`: `git merge --ff-only <merge-sha>`. If the target moved, re-trial on the new head; never reset or borrow another lane's index or stash, and never squash away authorship.
 3. Verify the target SHA and rerun the discriminating check on the integrated bytes.
 4. Close the lane immediately in separate commands: close the tab (in PanCode, `terminal` `action="close", name="<lane>"`; otherwise close the lane's tmux window), run `git worktree remove <worktree-path>` (never `rm -rf`), run `git branch -d <lane-branch>` and remove individual lane scratch files. If a safety guard blocks a deletion, stop and report the exact command instead of retrying.

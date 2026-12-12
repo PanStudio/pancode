@@ -14,6 +14,8 @@ Confirm `<lane-sha>` matches the SHA verified in your diff review and in the rev
 
 ## 2. Trial merge in a detached worktree
 
+Skip this step when the target still sits at the lane's base: the lane head is the merged tree and its checks stand.
+
 Never merge directly inside a shared checkout where another session may have a dirty index. Test the integrated tree in a disposable detached worktree with `TMPDIR` outside the repository:
 
 ```sh

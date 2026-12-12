@@ -66,7 +66,7 @@ stop on any of these:
 - On the base branch itself: work must be on a topic branch.
 - Uncommitted changes remain.
 - Canonical-main-only repository: a maintainer clone keeps topic branches
-  local and hands off for local integration (`worktree-merge`); a contributor
+  local and hands off for local integration (`team-lead`); a contributor
   pushes to the fork only.
 - An open PR already exists: print its URL. A merged one: suggest
   `closeout`.

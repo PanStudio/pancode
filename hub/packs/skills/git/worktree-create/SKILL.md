@@ -1,6 +1,6 @@
 ---
 name: worktree-create
-description: Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use worktree-merge. Not for closeout; use branch-closeout.
+description: Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use team-lead. Not for closeout; use branch-closeout.
 license: LicenseRef-PanCode-1.0
 compatibility: git >=2.30.0, POSIX-compatible shell
 allowed-tools: read grep find ls git bash write tasks ask_user verify
@@ -74,7 +74,7 @@ A failure in one worktree does not stop the others; report it.
 ## 4. Report
 
 A table of branch, path, install, health and port. Then: work in the ready
-worktrees; integrate with `worktree-merge`; clean up with `branch-closeout`.
+worktrees; integrate with `team-lead`; clean up with `branch-closeout`.
 Remove a worktree only with `git worktree remove`, never `rm -rf`. In a
 canonical-main-only repository, maintainer branches stay local.
 

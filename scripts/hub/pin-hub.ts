@@ -483,10 +483,6 @@ const BUNDLED_CATALOG_ASSIGNMENTS: Readonly<Record<HubRequirementRef, { category
 		category: "developer-tools",
 		lineage: synthesized("Synthesized cross-model Git worktree creation and isolation workflow for PanCode."),
 	},
-	"skill:worktree-merge": {
-		category: "developer-tools",
-		lineage: synthesized("Synthesized cross-model Git worktree integration and verification workflow for PanCode."),
-	},
 	"skill:extension-authoring": { category: "developer-tools", lineage: NATIVE },
 	"skill:find-skills": {
 		category: "developer-tools",

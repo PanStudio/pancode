@@ -52,8 +52,8 @@ Done when every bullet is filled or marked unknown.
 
 ## 2. Repository and dedup
 
-When the repository is `PanStudio/pancode` and the session is PanCode, stop
-here and draft a PanCode report instead: the `report` capability through
+When the repository is `PanStudio/pancode`, the session is PanCode and the
+working directory is not a checkout of that repository, stop here and draft a PanCode report instead: the `report` capability through
 `gateway` with `action="draft"` (`gateway(op="describe")` gives its fields).
 The operator reviews and sends it; never run `pancode report send` (the
 `report` tool never sends anything).
@@ -84,7 +84,8 @@ The operator reviews and sends it; never run `pancode report send` (the
 ## 4. Confirm every outward action
 
 Show the repository, title, labels, milestone and the complete body, and get
-explicit approval. Creating or commenting on an issue cannot be taken back;
+explicit approval. When the project's instructions grant filing without
+confirmation, file and report the URL. Creating or commenting on an issue cannot be taken back;
 in PanCode, ask with `ask_user` and `exposure: "outward"`, which holds the
 action for the operator. Nothing is created before the answer.
 

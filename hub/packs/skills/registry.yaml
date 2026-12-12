@@ -40,36 +40,32 @@ skills:
   # ── git ──
   - name: branch-closeout
     path: git/branch-closeout
-    version: 0.2.0
-    sha256: b26c0e7a353dc6066217572158cd16a53897d43531eb26832d89245ebb68f59f
+    version: 0.2.1
+    sha256: 599f0e00fb508a4929c7efe3944502b1925f4fcfc686b69efb8e6656d3e76309
   - name: code-review
     path: git/code-review
     version: 0.1.0
     sha256: 98e3f9cf38dc1b6d692fba04e751949520a2c2f8619ae8e05177eb095c2bc122
   - name: file-ticket
     path: git/file-ticket
-    version: 0.4.0
-    sha256: b6945d0595ad59bc0b0d930137cf6ac1b73f99eab3361a20ddeb6ba4288dbf52
+    version: 0.4.1
+    sha256: f1638472c21951f59ccddfaebd45b3a69c50011fa3f01ccd78adf8c7a39f168c
   - name: fix-issue
     path: git/fix-issue
-    version: 0.4.0
-    sha256: 766ac46c0ad7d5cca59df062e4d20155d3369814e3feec9e2971e86f5b8d1c6d
+    version: 0.5.0
+    sha256: e379abb2e600e48a599a525952217eb1ce63b2e8c272909ab940197d651e2b0c
   - name: resolve-merge-conflicts
     path: git/resolve-merge-conflicts
-    version: 0.5.0
-    sha256: 799fe758d049ffcbf908b150fe300d85b2896ca60f4c76af93c6002de2a75f84
+    version: 0.5.1
+    sha256: a484e86c18a52b17602a98610a13263c594592fb590406890fefcbe8ae12a677
   - name: ship
     path: git/ship
-    version: 0.6.1
-    sha256: 1f249edac6d8f08da56c07fa58fc49f4603b157e5d964c5f63111809884f1757
+    version: 0.6.2
+    sha256: 0f7b3612280661bead12cc97eb375b3df31fac344dbf8760eda62d1f1db1e875
   - name: worktree-create
     path: git/worktree-create
-    version: 0.7.0
-    sha256: 4ec7e34e71f21260af035d8c4988f13e33bf5ef384479f5f78a868fc81223ee3
-  - name: worktree-merge
-    path: git/worktree-merge
-    version: 0.7.0
-    sha256: 1ab280c575ed098bdf08e0a3fe36744d7a78b732ee479ed2896a23830af5a7c3
+    version: 0.7.1
+    sha256: 10af037b0a9a2137b43db25f67502d9edcecb5038fdc5ce7e4669c45be9c1d3c
   # ── meta ──
   - name: extension-authoring
     path: meta/extension-authoring
@@ -148,5 +144,5 @@ skills:
     sha256: 9f314e937a4e38c75b2be2c56d87d15d2c0b3d1d615611be3bcd748a9d68ed0d
   - name: team-lead
     path: workflow/team-lead
-    version: 0.1.1
-    sha256: 888719eb2b9e2410a723e37122e85f053f4a2303c5134b7b65c66dc88672e458
+    version: 0.1.2
+    sha256: 958a4ec5da03bfca665f730dd1cf3122a49716a9818695d01949831a6bc50b15

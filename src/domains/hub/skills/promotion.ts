@@ -39,7 +39,7 @@ const TOKEN_FIRE_THRESHOLD = 3;
 /**
  * A description without its referrals. Catalog descriptions end disclaimers
  * with the skill to use instead ("Not for merging finished worktrees; use
- * worktree-merge."). The referral names another skill, so its words are not
+ * team-lead."). The referral names another skill, so its words are not
  * part of what this one does: counting them made `worktree-create` match a
  * request about merging.
  */
