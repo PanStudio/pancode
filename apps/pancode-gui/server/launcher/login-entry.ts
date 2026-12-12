@@ -147,14 +147,13 @@ async function syncStartMaximized(
 		const { defaultBackgroundDir } = await import("./background.js");
 		const dir = await windowsPantermConfigDir(await defaultBackgroundDir(stateDir));
 		if (dir !== null) dirs.add(dir);
-	} else {
+	}
+	if (platform === "darwin" || platform === "linux") {
 		const base = join(stateDir, "panterm");
 		dirs.add(base);
-		if (platform === "linux") {
-			for (const bucket of ["prefixes", "instances"]) {
-				const entries = await readdir(join(base, bucket), { withFileTypes: true }).catch(() => []);
-				for (const entry of entries) if (entry.isDirectory()) dirs.add(join(base, bucket, entry.name, "panterm"));
-			}
+		for (const bucket of platform === "linux" ? ["prefixes", "instances"] : []) {
+			const entries = await readdir(join(base, bucket), { withFileTypes: true }).catch(() => []);
+			for (const entry of entries) if (entry.isDirectory()) dirs.add(join(base, bucket, entry.name, "panterm"));
 		}
 	}
 	for (const dir of dirs) await syncStartMaximizedMarker(dir, maximized);

@@ -10,7 +10,7 @@
 export type ChangeKind = "hotReload" | "nextTurn" | "restartRequired";
 
 const HOT_RELOAD_FIELDS = new Set<string>([
-	// Every settings surface adds or removes the login entry as it saves (gui launcher login).
+	// Every settings surface adds or removes the login entry as it saves (gui launcher sync).
 	"interface.openAtLogin",
 	// The side rail rereads the user file on every FOLDERS refresh; the Start menu takes it at its next launcher write.
 	"interface.linkedFolders",
