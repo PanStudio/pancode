@@ -6,7 +6,10 @@ import path from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
+import { shellJoin } from "../../core/shell-quote.js";
 import { pancodeConfigPath } from "../../core/xdg.js";
+import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
+import { redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
 import { withFrontmatterCache } from "../agents/index.js";
 import { validateHubPack } from "../hub/hub-validation.js";
 import { loadPromptTemplates } from "../hub/prompts/loader.js";
@@ -558,28 +561,31 @@ export function planInteropAdoption(input: {
 				skip(mapping.reason);
 				continue;
 			}
-			const key = `hook:${mapping.destination}:${item.name}`;
-			const conflict = planned.has(key)
-				? `Hook ids for ${item.name} are already planned from another source.`
-				: hookDestinationConflict(mapping.hooks, mapping.destination);
-			if (conflict !== null) {
-				skip(conflict);
-				continue;
+			for (const ported of mapping.entries) {
+				const key = `hook:${mapping.destination}:${ported.hook.id}`;
+				const conflict = planned.has(key)
+					? `Hook id ${ported.hook.id} is already planned from another source.`
+					: hookDestinationConflict([ported.hook], mapping.destination);
+				if (conflict !== null) {
+					skip(conflict);
+					continue;
+				}
+				planned.add(key);
+				plan.entries.push({
+					item,
+					action: "install",
+					id: ported.hook.id,
+					destination: mapping.destination,
+					digest: ported.digest,
+					hooks: [ported.hook],
+					reason:
+						item.scope === "project"
+							? "Ported into the project hooks file; it runs only after `pancode config trust hooks` approves the changed file."
+							: "Ported into your PanCode hooks file: the same shell command, the event as JSON on stdin, exit 2 blocks.",
+					...(ported.notes.length ? { unsupported: ported.notes } : {}),
+				});
 			}
-			planned.add(key);
-			plan.entries.push({
-				item,
-				action: "install",
-				id: `hook:${item.name}`,
-				destination: mapping.destination,
-				digest: mapping.digest,
-				hooks: mapping.hooks,
-				reason:
-					item.scope === "project"
-						? "Ported into the project hooks file; it runs only after `pancode config trust hooks` approves the changed file."
-						: "Ported into your PanCode hooks file: the same shell command, the event as JSON on stdin, exit 2 blocks.",
-				...(mapping.notes.length ? { unsupported: mapping.notes } : {}),
-			});
+			if (mapping.notes.length > 0) skip(`Skipped hooks in ${item.name}: ${mapping.notes.join("; ")}.`);
 			continue;
 		}
 		if (item.kind === "instructions") {
@@ -786,6 +792,22 @@ function plural(count: number, noun: string): string {
 	return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+function safeDisplayLine(value: string): string {
+	return sanitizeMultilineDisplayText(value, true).text.replace(/\n/g, "\\n");
+}
+
+function displayCommand(argv: ReadonlyArray<string>): string {
+	return safeDisplayLine(redactSecretString(shellJoin(argv)));
+}
+
+function displayUrl(url: string): string {
+	return safeDisplayLine(redactUrlCredentials(url));
+}
+
+function isSeparateApprovalKind(kind: InteropInventoryItem["kind"]): boolean {
+	return kind === "hook" || kind === "mcp" || kind === "instructions";
+}
+
 /**
  * The plan an operator approves. Every install is shown in full, since approval covers exactly that text. Skips
  * install nothing, so by default they fold into one line per owning plugin and reason; `verbose` lists each.
@@ -796,32 +818,39 @@ export function renderInteropAdoptionPlan(plan: InteropAdoptionPlan, options: { 
 	return [
 		`Adopt resources from ${plan.host} into PanCode (${plan.scope})?`,
 		...shown.flatMap((entry) => [
-			`${entry.action.toUpperCase()} ${entry.item.kind} ${entry.item.name} (${entry.item.scope})`,
-			`  Source: ${entry.item.path}`,
-			...(entry.destination ? [`  Destination: ${entry.destination}`, `  SHA-256: ${entry.digest}`] : []),
+			`${entry.action.toUpperCase()} ${entry.item.kind} ${safeDisplayLine(entry.item.name)} (${entry.item.scope})`,
+			`  Source: ${safeDisplayLine(entry.item.path)}`,
+			...(entry.destination ? [`  Destination: ${safeDisplayLine(entry.destination)}`, `  SHA-256: ${entry.digest}`] : []),
 			...(entry.hooks ?? []).map(
 				(hook) =>
-					`  Hook ${hook.id}: ${String(hook.on)}${Array.isArray(hook.tools) ? ` [${hook.tools.join(", ")}]` : ""}${hook.once ? " once per session" : ""} runs ${hook.argv.slice(2).join(" ")}`,
+					`  Hook ${safeDisplayLine(hook.id)}: ${String(hook.on)}${Array.isArray(hook.tools) ? ` [${hook.tools.join(", ")}]` : ""}${hook.once ? " once per session" : ""} runs ${displayCommand(hook.argv)}`,
 			),
 			// The approval covers exactly this text, so all of it is shown.
 			...(entry.item.kind === "instructions" && entry.files
-				? Object.values(entry.files).flatMap((text) => text.split("\n").map((line) => `  | ${line}`))
+				? Object.values(entry.files).flatMap((text) =>
+						sanitizeMultilineDisplayText(redactSecretString(text), true)
+							.text.split("\n")
+							.map((line) => `  | ${line}`),
+					)
 				: []),
 			...(entry.server
 				? [
 						...(entry.server.url !== undefined
 							? [
-									`  Server ${entry.server.id}: ${entry.server.url}`,
+									`  Server ${safeDisplayLine(entry.server.id)}: ${displayUrl(entry.server.url)}`,
 									...(Object.keys(entry.server.headerValues).length
 										? [
-												`  Headers (values moved to the credential store for ${mcpOriginOf(entry.server.url)}, not shown): ${Object.keys(entry.server.headerValues).sort().join(", ")}`,
+												`  Headers (values moved to the credential store for ${displayUrl(mcpOriginOf(entry.server.url))}, not shown): ${Object.keys(entry.server.headerValues).sort().map(safeDisplayLine).join(", ")}`,
 											]
 										: []),
 								]
 							: [
-									`  Server ${entry.server.id}: ${[entry.server.command, ...entry.server.args].join(" ")}`,
+									`  Server ${safeDisplayLine(entry.server.id)}: ${displayCommand([entry.server.command, ...entry.server.args])}`,
+									...(entry.server.cwd !== undefined ? [`  Cwd: ${safeDisplayLine(entry.server.cwd)}`] : []),
 									...(Object.keys(entry.server.env).length
-										? [`  Env (values copied, not shown): ${Object.keys(entry.server.env).sort().join(", ")}`]
+										? [
+												`  Env (values copied, not shown): ${Object.keys(entry.server.env).sort().map(safeDisplayLine).join(", ")}`,
+											]
 										: []),
 								]),
 					]
@@ -926,17 +955,28 @@ export function recheckAndPublishPackage(input: {
 export function applyInteropAdoption(
 	plan: InteropAdoptionPlan,
 	approved: boolean,
+	options: { allowBulkSeparate?: boolean } = {},
 ): { installed: string[]; diagnostics: string[] } {
 	const result = { installed: [] as string[], diagnostics: [] as string[] };
 	if (!approved) {
 		result.diagnostics.push("Approval required; nothing installed.");
 		return result;
 	}
+	const installableCount = plan.entries.filter((entry) => entry.action === "install" && entry.id).length;
+	const blockBulkSeparate = installableCount > 1 && options.allowBulkSeparate !== true;
 	for (const entry of plan.entries) {
 		if (entry.action !== "install" || !entry.id) continue;
+		if (blockBulkSeparate && isSeparateApprovalKind(entry.item.kind)) {
+			result.diagnostics.push(
+				`${entry.item.name}: hooks, MCP servers and user instructions require individual approval; not installed in bulk.`,
+			);
+			continue;
+		}
 		if (entry.item.kind === "hook") {
 			try {
-				const written = entry.digest ? applyHookAdoption(entry.item, plan.host, plan.cwd, entry.digest) : undefined;
+				const written = entry.digest
+					? applyHookAdoption(entry.item, plan.host, plan.cwd, entry.id, entry.digest)
+					: undefined;
 				if (written?.ok) result.installed.push(entry.id);
 				else result.diagnostics.push(`${entry.item.name}: ${written?.reason ?? "no reviewed digest"}`);
 			} catch (error) {

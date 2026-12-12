@@ -3,6 +3,7 @@
 /** Discover coding agents and review safe resource adoption without model calls. */
 
 import { createInterface } from "node:readline/promises";
+import { shellJoin } from "../core/shell-quote.js";
 import {
 	ADOPTION_KINDS,
 	type AdoptionKind,
@@ -14,32 +15,79 @@ import {
 	interopAgentKind,
 	planInteropAdoption,
 	renderInteropAdoptionPlan,
+	requiresSeparateReview,
 } from "../domains/interop/index.js";
+import { sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
+import { redactSecretString, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { runInteropInspect } from "./interop-inspect.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
 const ADOPT_PATH = ["interop", "adopt"] as const;
 
+type AdoptionEntry = InteropAdoptionPlan["entries"][number];
+
+function safeDisplay(value: string): string {
+	return sanitizeMultilineDisplayText(value, true).text.replace(/\n/g, "\\n");
+}
+
 /** A plan entry as the CLI prints it: no reviewed bytes, and an MCP server's env and header values as names only. */
-function publicEntry({ files: _files, server, ...entry }: InteropAdoptionPlan["entries"][number]) {
+function publicEntry({ files: _files, server, hooks, ...entry }: AdoptionEntry) {
 	return {
 		...entry,
+		...(hooks
+			? { hooks: hooks.map((hook) => ({ ...hook, argv: hook.argv.map((word) => redactSecretString(word)) })) }
+			: {}),
 		...(server
 			? {
 					server:
 						server.url !== undefined
-							? { id: server.id, url: server.url, headerNames: Object.keys(server.headerValues).sort() }
+							? {
+									id: server.id,
+									url: redactUrlCredentials(server.url),
+									headerNames: Object.keys(server.headerValues).sort(),
+								}
 							: {
 									id: server.id,
-									command: server.command,
-									args: server.args,
+									command: redactSecretString(server.command),
+									args: server.args.map((word) => redactSecretString(word)),
 									envKeys: Object.keys(server.env).sort(),
 									...(server.cwd !== undefined ? { cwd: server.cwd } : {}),
 								},
 				}
 			: {}),
 	};
+}
+
+function separateEntrySummary(entry: AdoptionEntry, index: number): string {
+	const head = `[${index}] ${entry.item.kind} ${safeDisplay(entry.id ?? entry.item.name)} (${entry.item.scope})`;
+	if (entry.hooks?.[0]) return `${head}: ${safeDisplay(redactSecretString(shellJoin(entry.hooks[0].argv)))}`;
+	if (entry.server) {
+		const target =
+			entry.server.url !== undefined
+				? safeDisplay(redactUrlCredentials(entry.server.url))
+				: safeDisplay(redactSecretString(shellJoin([entry.server.command, ...entry.server.args])));
+		return `${head}: ${target}`;
+	}
+	return `${head} -> ${safeDisplay(entry.destination ?? entry.item.path)}`;
+}
+
+function parseNumberSelection(raw: string, max: number): { indices: number[]; invalid?: string } {
+	const trimmed = raw.trim();
+	if (!trimmed) return { indices: [] };
+	const tokens = trimmed.split(/[\s,]+/u).filter(Boolean);
+	const seen = new Set<number>();
+	const indices: number[] = [];
+	for (const token of tokens) {
+		if (!/^\d+$/u.test(token)) return { indices: [], invalid: `invalid selection "${token}"; enter item numbers only` };
+		const num = Number(token);
+		if (num < 1 || num > max) return { indices: [], invalid: `selection ${num} is out of range 1-${max}` };
+		if (!seen.has(num)) {
+			seen.add(num);
+			indices.push(num - 1);
+		}
+	}
+	return { indices };
 }
 
 /**
@@ -130,7 +178,10 @@ async function runAdopt(args: ReadonlyArray<string>): Promise<number> {
 	const host = args[0] === "claude" ? "claude-code" : args[0] === "agy" ? "antigravity" : args[0];
 	const kind = host && !host.startsWith("-") ? interopAgentKind(host as InteropAgentId) : undefined;
 	if (!kind?.inventory) {
-		return failure(ADOPT_PATH, "usage", "name a host: claude-code, codex, antigravity, copilot, opencode", json);
+		const hosts = INTEROP_AGENT_KINDS.filter((entry) => entry.inventory)
+			.map((entry) => entry.id)
+			.join(", ");
+		return failure(ADOPT_PATH, "usage", `name a host: ${hosts}`, json);
 	}
 	let filter: AdoptionKind | undefined;
 	let scope: "user" | "project" | undefined;
@@ -171,7 +222,8 @@ async function runAdopt(args: ReadonlyArray<string>): Promise<number> {
 		...(scope ? { scope } : {}),
 		...(filter ? { kind: filter } : {}),
 	});
-	const installable = plan.entries.some((entry) => entry.action === "install");
+	const installableEntries = plan.entries.filter((entry) => entry.action === "install" && entry.id);
+	const installable = installableEntries.length > 0;
 	if (!json) {
 		process.stdout.write(`${renderInteropAdoptionPlan(plan, { verbose })}\n`);
 		if (inventory.diagnostics.length > 0) process.stdout.write("Not inventoried:\n");
@@ -191,17 +243,67 @@ async function runAdopt(args: ReadonlyArray<string>): Promise<number> {
 		if (json) process.stdout.write(`${JSON.stringify(document([], []))}\n`);
 		return 0;
 	}
-	if (!yes && process.stdin.isTTY && (json || process.stdout.isTTY)) {
-		// Under --json stdout is the document, so the question goes to stderr.
-		if (json) process.stderr.write(`${renderInteropAdoptionPlan(plan, { verbose })}\n`);
-		const rl = createInterface({ input: process.stdin, output: json ? process.stderr : process.stdout });
+	let result: { installed: string[]; diagnostics: string[] };
+	if (yes) {
+		result = applyInteropAdoption(plan, true, { allowBulkSeparate: true });
+	} else if (process.stdin.isTTY && (json || process.stdout.isTTY)) {
+		const promptOut = json ? process.stderr : process.stdout;
+		// Under --json stdout is the document, so the review and questions go to stderr.
+		if (json) promptOut.write(`${renderInteropAdoptionPlan(plan, { verbose })}\n`);
+		const textEntries = installableEntries.filter((entry) => !requiresSeparateReview(entry));
+		const separateEntries = installableEntries.filter((entry) => requiresSeparateReview(entry));
+		const installed: string[] = [];
+		const diagnostics: string[] = [];
+		let approvedAny = false;
+		const rl = createInterface({ input: process.stdin, output: promptOut });
 		try {
-			yes = (await rl.question("Install this plan? [y/N] ")).trim().toLowerCase() === "y";
+			if (textEntries.length > 0) {
+				const answer = (
+					await rl.question(`Install ${textEntries.length} text resource${textEntries.length === 1 ? "" : "s"}? [y/N] `)
+				)
+					.trim()
+					.toLowerCase();
+				if (answer === "y") {
+					approvedAny = true;
+					const applied = applyInteropAdoption({ ...plan, entries: textEntries }, true);
+					installed.push(...applied.installed);
+					diagnostics.push(...applied.diagnostics);
+				}
+			}
+			if (separateEntries.length > 0) {
+				promptOut.write("\nHooks, MCP servers, and user handbook sections require individual opt-in:\n");
+				for (const [index, entry] of separateEntries.entries())
+					promptOut.write(`  ${separateEntrySummary(entry, index + 1)}\n`);
+				let chosen: AdoptionEntry[] = [];
+				if (separateEntries.length === 1) {
+					const only = separateEntries[0] as AdoptionEntry;
+					const answer = (
+						await rl.question(`Approve [1] ${only.item.kind} ${safeDisplay(only.id ?? only.item.name)}? [y/N] `)
+					)
+						.trim()
+						.toLowerCase();
+					if (answer === "y") chosen = [only];
+				} else {
+					const raw = await rl.question("Approve by number (e.g. 1,3; Enter to skip): ");
+					const parsed = parseNumberSelection(raw, separateEntries.length);
+					if (parsed.invalid) diagnostics.push(parsed.invalid);
+					else chosen = parsed.indices.map((index) => separateEntries[index] as AdoptionEntry);
+				}
+				for (const entry of chosen) {
+					approvedAny = true;
+					const applied = applyInteropAdoption({ ...plan, entries: [entry] }, true);
+					installed.push(...applied.installed);
+					diagnostics.push(...applied.diagnostics);
+				}
+			}
 		} finally {
 			rl.close();
 		}
+		if (!approvedAny && diagnostics.length === 0) diagnostics.push("Approval required; nothing installed.");
+		result = { installed, diagnostics };
+	} else {
+		result = applyInteropAdoption(plan, false);
 	}
-	const result = applyInteropAdoption(plan, yes);
 	if (json) process.stdout.write(`${JSON.stringify(document(result.installed, result.diagnostics))}\n`);
 	else for (const id of result.installed) process.stdout.write(`Installed ${id}\n`);
 	for (const diagnostic of result.diagnostics) process.stderr.write(`${diagnostic}\n`);
