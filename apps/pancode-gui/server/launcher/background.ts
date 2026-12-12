@@ -380,16 +380,16 @@ export async function installBackground(
 				await assertWindowsLauncherRemovable(directory, { allowInvalid: true });
 			}
 		}
-		const tailnetChanged = Boolean(state.config.tailnet) !== Boolean(proposed.tailnet);
-		launchMoved = foreign || !sameLaunch(state.config.launch, proposed.launch) || tailnetChanged;
-		if (launchMoved && !tailnetChanged) {
+		launchMoved =
+			foreign ||
+			!sameLaunch(state.config.launch, proposed.launch) ||
+			Boolean(state.config.tailnet) !== Boolean(proposed.tailnet);
+		if (launchMoved) {
 			const running = await (options.probe ?? findLocalServer)(state.config.port, state.config.token);
 			if ((running && running.idle !== true) || (!running && service.ActiveState === "active"))
 				throw new Error(
 					"Background app has active work or cannot report idleness. Finish the work, then run: pancode gui background install --handover",
 				);
-		}
-		if (launchMoved) {
 			const nextTailnet = proposed.tailnet ? { tailnet: true as const } : {};
 			const { tailnet: _ignored, ...rest } = state.config;
 			config = { ...rest, ...nextTailnet, packageRoot: proposed.packageRoot, launch: proposed.launch };
