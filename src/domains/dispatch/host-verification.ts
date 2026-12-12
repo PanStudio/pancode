@@ -39,7 +39,7 @@ import {
 	taskCheckOutput,
 	taskRoots,
 } from "./host-verification-replay.js";
-import { checkDedupeKey, isStaleCheckoutCheck, outputTail, runResolvedCheck } from "./host-verification-runner.js";
+import { checkDedupeKey, outputTail, runResolvedCheck } from "./host-verification-runner.js";
 import {
 	lintFormatScopeArgv,
 	lintScriptFollowUpChecks,
@@ -385,11 +385,8 @@ export function hostVerificationRejection(
 	verification: RunHostVerification | undefined,
 ): { outcomeCode: "host_verification_rejected"; detail: string } | null {
 	if (verification?.status !== "rejected") return null;
-	// Name a failure the run is rejected for, not one its base already has or stale checkout evidence.
+	// Name a failure the run is rejected for, not one its base already has.
 	const failedCheck =
-		verification.checks.find(
-			(check) => check.exitCode !== 0 && !failsTheSameOnBase(check) && !isStaleCheckoutCheck(check),
-		) ??
 		verification.checks.find((check) => check.exitCode !== 0 && !failsTheSameOnBase(check)) ??
 		verification.checks.find((check) => check.exitCode !== 0);
 	return {
@@ -525,19 +522,20 @@ export async function runHostVerification(input: {
 		// A compete candidate's check that never started for a host cause (spawn failure, refusal, no configuration,
 		// shutdown) judged nothing: it is not run, never a rejection (M10a).
 		const judged = results.filter(
-			(check) => check.notRun === undefined || check.notRun === "nothing-changed" || check.notRun === "no-tests",
+			(check) =>
+				check.notRun === undefined ||
+				check.notRun === "nothing-changed" ||
+				check.notRun === "no-tests" ||
+				check.notRun === "checkout-changed",
 		);
 		if (judged.length < results.length && judged.every((check) => check.exitCode === 0)) {
 			return { status: "skipped", reason: "check_not_started", checks: results };
 		}
 	}
-	if (judgedNothingForNoTests(results)) return { status: "skipped", reason: NO_TESTS_COLLECTED_REASON, checks: results };
-	if (
-		results.some(isStaleCheckoutCheck) &&
-		results.every((check) => check.exitCode === 0 || isStaleCheckoutCheck(check))
-	) {
+	if (results.some((check) => check.notRun === "checkout-changed") && results.every((check) => check.exitCode === 0)) {
 		return { status: "skipped", reason: CHECKOUT_CHANGED_REASON, checks: results };
 	}
+	if (judgedNothingForNoTests(results)) return { status: "skipped", reason: NO_TESTS_COLLECTED_REASON, checks: results };
 	return {
 		status: results.every((check) => check.exitCode === 0) ? "verified" : "rejected",
 		checks: results,
@@ -828,7 +826,7 @@ export function createBatchVerificationGate(
 		const attribution: RunHostVerificationAttribution[] = [];
 		const chargedByKey = new Map<string, Set<string>>();
 		for (const [key, entry] of ran) {
-			if (entry.check.exitCode === 0 || isStaleCheckoutCheck(entry.check)) continue;
+			if (entry.check.exitCode === 0) continue;
 			const declarers = distinct.get(key)?.declarers ?? [];
 			const implicated = implicatedPaths(entry.outputExcerpt, entry.check.cwd);
 			const verdict = attributeFailure({ implicated, declarers, wave: members });
@@ -867,11 +865,11 @@ export function createBatchVerificationGate(
 						? { ...shared.check, argv: [...shared.check.argv] }
 						: { ...shared.check, argv: [...shared.check.argv], evidenceRunId: shared.owner },
 				);
-				if (shared.check.exitCode === 0 || isStaleCheckoutCheck(shared.check)) continue;
+				if (shared.check.exitCode === 0) continue;
 				if (chargedByKey.get(key)?.has(member.runId) === true) rejected = true;
 				else unimplicated = true;
 			}
-			const stale = own.some(isStaleCheckoutCheck);
+			const stale = own.some((check) => check.notRun === "checkout-changed");
 			const noTests = judgedNothingForNoTests(own);
 			entry.settle({
 				// `verified` states that every declared check passed, which is what
