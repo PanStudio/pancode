@@ -127,7 +127,7 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		group: "PanCode",
 		kinds: ["voice"],
 		args: {
-			subcommands: { status: {}, start: {}, stop: {}, cancel: {}, models: {}, words: {}, settings: {} },
+			subcommands: { status: {}, start: {}, stop: {}, cancel: {}, models: {}, words: {}, phone: {}, settings: {} },
 		},
 		subcommandDescriptions: {
 			status: "Show voice state, keybinding, recorder, engine, model, and platform requirements",
@@ -136,6 +136,7 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			cancel: "Abort dictation without inserting text",
 			models: "Choose the pinned Moonshine model or a local streaming GGUF verified by SHA-256",
 			words: "Inspect, add, change, or remove saved dictation words and phrase expansions",
+			phone: "Inspect PanVoice phone status, redacted logs, opt-in setup/restart, or open a read-only line",
 			settings: "Open Keyboard settings to change the voice trigger key",
 		},
 		fromArgs(parsed) {
@@ -149,6 +150,7 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				action === "cancel" ||
 				action === "models" ||
 				action === "words" ||
+				action === "phone" ||
 				action === "settings"
 			)
 				return { kind: "voice", action };
