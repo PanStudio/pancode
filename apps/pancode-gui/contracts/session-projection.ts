@@ -24,18 +24,15 @@ function measure(value: string) {
 
 type Bounded = { text: string; bytes: number };
 function bound(value: string, limit: number): Bounded {
-	const bytes = measure(value);
-	if (bytes <= limit) return { text: value, bytes };
-	const budget = limit - MARKER_BYTES;
-	let used = 0,
-		output = "";
-	for (const character of value) {
-		const size = measure(character);
-		if (used + size > budget) break;
-		output += character;
-		used += size;
+	if (value.length <= limit) {
+		const bytes = measure(value);
+		if (bytes <= limit) return { text: value, bytes };
 	}
-	return { text: output + MARKER, bytes: used + MARKER_BYTES };
+	// encodeInto stops at a whole code point and reports both the UTF-16 slice and its UTF-8 size.
+	const { read, written } = encoder.encodeInto(value, new Uint8Array(Math.max(0, limit - MARKER_BYTES)));
+	encodeMeter.calls++;
+	encodeMeter.bytes += read;
+	return { text: value.slice(0, read) + MARKER, bytes: written + MARKER_BYTES };
 }
 export function boundedText(value: string, limit = FIELD_LIMIT) {
 	return bound(value, limit).text;
