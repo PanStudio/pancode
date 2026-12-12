@@ -674,6 +674,31 @@
       }
     ]
   },
+  "assets/guides/cli-data-analytics-setup.webp": {
+    "width": 2268,
+    "height": 864,
+    "sha256": "54fe91858e194debc78ebdb356ad81fc64f04b1cb3dd4c1eb124ae945b16b44c",
+    "variants": [
+      {
+        "path": "assets/responsive/cli-data-analytics-setup-640.webp",
+        "width": 640,
+        "height": 244,
+        "sha256": "b01c69b572e0166c2f2c9631fbdba21b7c862b99bf38e689a2b6489ec9567e4e"
+      },
+      {
+        "path": "assets/responsive/cli-data-analytics-setup-1024.webp",
+        "width": 1024,
+        "height": 390,
+        "sha256": "1372309244f55853a2d0dc376e7fd69495be5468253db7a792ec6866e7f3ec75"
+      },
+      {
+        "path": "assets/responsive/cli-data-analytics-setup-1600.webp",
+        "width": 1600,
+        "height": 610,
+        "sha256": "da4b334f7c2b157d86519a24de361d04ce92c7b9e034e9e355403f5c9733997b"
+      }
+    ]
+  },
   "assets/guides/tui-interop.webp": {
     "width": 2040,
     "height": 1260,

@@ -30,6 +30,7 @@ export const COMMAND_SPECS = {
 	claims: () => import("./claims.js"),
 	semantic: () => import("./semantic.js"),
 	usage: () => import("./usage.js"),
+	analytics: () => import("./analytics.js"),
 	telemetry: () => import("./telemetry.js"),
 	report: () => import("./report.js"),
 	session: () => import("./session.js"),

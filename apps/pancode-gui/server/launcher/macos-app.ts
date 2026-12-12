@@ -33,7 +33,7 @@ import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 
 export const MACOS_APP_NAME = "PanCode.app";
-const MACOS_HOME_ENV_KEYS = [
+const HOME_ENV_KEYS = [
 	"PANCODE_HOME",
 	"PANCODE_CONFIG_DIR",
 	"PANCODE_DATA_DIR",
@@ -96,9 +96,9 @@ export function defaultMacosApplicationsDir(env: NodeJS.ProcessEnv = process.env
 	return join(env.HOME || homedir(), "Applications");
 }
 
-function nonDefaultHomeEnv(env: NodeJS.ProcessEnv = process.env): Array<readonly [string, string]> {
+export function nonDefaultHomeEnv(env: NodeJS.ProcessEnv = process.env): Array<readonly [string, string]> {
 	const out: Array<readonly [string, string]> = [];
-	for (const key of MACOS_HOME_ENV_KEYS) {
+	for (const key of HOME_ENV_KEYS) {
 		const raw = env[key]?.trim();
 		if (raw && isAbsolute(raw)) out.push([key, raw]);
 	}

@@ -33,7 +33,7 @@ export function createAppEditor(scope: ApplicationScope) {
 		scope.appProjection;
 	const steerReceipts = createSteerReceipts({
 		bus: deps.bus,
-		append: (render, isLive) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(render, isLive), "steer-receipt"),
+		append: (render, isLive) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(render, isLive)),
 		requestRender: () => tui.requestRender(),
 	});
 	const editorSubmit = createEditorSubmitController({
@@ -42,7 +42,7 @@ export function createAppEditor(scope: ApplicationScope) {
 		recordFeature,
 		onLocalBashRunning: (running, command, settled) => {
 			// A shell line is the newest history entry, so ↑ recalls it and not a failed turn's prompt above it.
-			if (running) chatRenderer.mutate(() => chatPanel.forgetPromptRecall(), "prompt-recall");
+			if (running) chatRenderer.mutate(() => chatPanel.forgetPromptRecall());
 			presentation.setLocalBashRunning(running, command, settled);
 		},
 		onLocalBashCancelling: presentation.setLocalBashCancelling,
@@ -55,8 +55,7 @@ export function createAppEditor(scope: ApplicationScope) {
 		...(deps.session ? { session: deps.session } : {}),
 		sessionTranscript,
 		chatPanel: {
-			appendReplayBlock: (...args) =>
-				chatRenderer.mutate(() => chatPanel.appendReplayBlock(...args), "editor-command-output"),
+			appendReplayBlock: (...args) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(...args)),
 		},
 		beforeSemanticBoundary: () => chatRenderer.flush(),
 		settleVisibleFrame: (reason) => chatRenderer.flushAndCommit(reason),

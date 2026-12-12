@@ -32,42 +32,28 @@ export function createPresentationLayout(
 		() => scope.telemetrySnapshot,
 		{ failureReview: scope.factsStage.fleetBand, ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) },
 	);
-	let lastPacingMode: string | undefined;
-	let lastPacingActive: boolean | undefined;
+	const autoEligible = processAutoPacingAllowed();
 	const chatRenderer = factories.createChatRenderer({
 		chatPanel,
 		frameClock: deps.tui.frameClock,
 		requestRender,
-		...(deps.resolveStreamIngress && deps.getSettings
+		...(deps.getSettings
 			? {
-					streamIngress: deps.resolveStreamIngress,
-					getSmoothStreamingMode: () => {
-						const current = deps.getSettings?.();
-						const mode = current?.interface.smoothStreaming ?? "off";
-						const pacingActive =
-							mode === "on" || (mode === "auto" && processAutoPacingAllowed(deps.hasObservedBackpressure?.() ?? false));
-						if (mode !== lastPacingMode || pacingActive !== lastPacingActive) {
-							lastPacingMode = mode;
-							lastPacingActive = pacingActive;
-							deps.onSmoothStreamingMode?.(mode, pacingActive);
-						}
-						return mode;
-					},
-					isAutoPacingAllowed: () => processAutoPacingAllowed(deps.hasObservedBackpressure?.() ?? false),
+					getSmoothStreamingMode: () => deps.getSettings?.().interface.smoothStreaming ?? "off",
+					isAutoPacingAllowed: () => autoEligible && !deps.hasObservedBackpressure?.(),
+					...(deps.onPacingChange ? { onPacingChange: deps.onPacingChange } : {}),
 					...(deps.commitFrame ? { commitFrame: deps.commitFrame } : {}),
 				}
 			: {}),
 		...(renderTrace
 			? {
-					visibleEventSequence: (event) => deps.resolveVisibleEventSequence?.(event) ?? null,
 					onQueue: (eventSeq, action) => renderTrace.recordQueue(eventSeq, action),
 					onPanelApplied: (eventSeq) => renderTrace.recordPanelApplied(eventSeq),
 				}
 			: {}),
 	});
 	const io = factories.createIo({
-		appendReplayBlock: (renderBlock) =>
-			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock), "command-output"),
+		appendReplayBlock: (renderBlock) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock)),
 		requestRender: () => {},
 	});
 	const pending: Component = deps.bootPending

@@ -132,6 +132,7 @@ export const HOST_CHECK_NOT_RUN_REASONS = [
 	"nothing-changed",
 	"shutdown",
 	"no-tests",
+	"checkout-changed",
 ] as const;
 export type HostCheckNotRunReason = (typeof HOST_CHECK_NOT_RUN_REASONS)[number];
 

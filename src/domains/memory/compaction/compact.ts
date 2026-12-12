@@ -14,7 +14,6 @@
 import type { ThinkingLevel } from "../../../core/defaults.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { ceilChars } from "../../../core/token-split.js";
-import { pancodeDataDir } from "../../../core/xdg.js";
 import { outputClampMargin } from "../../../engine/ai.js";
 import type { EngineModel } from "../../../engine/types.js";
 import { foldWorkingSet, lazyCodeSkeleton, projectWorkingSet, recallableRefs } from "../../context/index.js";
@@ -29,11 +28,9 @@ import {
 	findCutPoint,
 	formatExactFacts,
 	getLastAssistantUsage,
-	OPERATOR_NOTE_ENTRY,
-	type PreservedUserContext,
+	operatorMessageText,
 	type SessionEntry,
 	serializeConversation,
-	standingOperatorNotes,
 	stripEchoedExactFacts,
 	summaryBudgetAtThinking,
 	summaryOutputBudget,
@@ -43,21 +40,18 @@ import {
 } from "../../session/index.js";
 import { buildLivePrefixUserText, COMPACTION_SYSTEM_PROMPT } from "../compaction-prompts.js";
 import type { MemoryCompactionOffer } from "../contract.js";
-import { forgetTextKey, readMemoryTombstones } from "../forget.js";
 import { observationTracing, traceObservation } from "../observation-events.js";
-import { detectOperatorMemoryIntent, normalizeOperatorStatement } from "../operator-statement.js";
 import { selectBoundedPrefixCut } from "./bounded-prefix.js";
 import { checkedHistorySummary, tagCompactionFailure } from "./checkpoint-validation.js";
 import {
 	carriedUserContext,
 	conversationMessages,
+	cutUserContext,
 	extractFileOps,
 	extractOperatorNotes,
 	findLatestCompactionIndex,
 	formatOperatorNotes,
 	hasConversation,
-	OPERATOR_NOTE_MAX_COUNT,
-	operatorMessageText,
 	preservedOperatorTurnId,
 	priorCompactionContextEntries,
 } from "./ledger-extract.js";
@@ -215,19 +209,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 			return { ...emptyResult("below-summary-room"), noGain: true };
 	}
 
-	// Notes pinned with "remember ... for this session" stand for the whole session, wherever their entry sits;
-	// one the operator undid, unpinned, or forgot leaves the block even when an earlier checkpoint carried it.
-	const pinned = standingOperatorNotes(input.entries);
-	const unpinned = new Set(
-		input.entries.flatMap((entry) => {
-			if (entry.kind !== "custom" || entry.customType !== OPERATOR_NOTE_ENTRY) return [];
-			const data = entry.data as { id?: unknown; text?: unknown } | undefined;
-			if (typeof data?.text !== "string") return [];
-			if (pinned.some((note) => note.id === data.id)) return [];
-			const normalized = normalizeOperatorStatement(data.text);
-			return normalized.length > 0 ? [normalized] : [];
-		}),
-	);
 	const systemPrompt = input.systemPrompt ?? COMPACTION_SYSTEM_PROMPT;
 	if (!Number.isFinite(reserveTokens) || reserveTokens <= 0) {
 		throw new Error("compaction requires a positive finite reserve token budget");
@@ -240,8 +221,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		prevCompactionIndex,
 		boundaryStart,
 		reserveTokens,
-		pinned,
-		unpinned,
 		slices,
 	});
 	// The previous context (the prior checkpoint and the suffix it kept live) shares the slice's tool-result cap and is
@@ -325,8 +304,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 			prevCompactionIndex,
 			boundaryStart,
 			reserveTokens,
-			pinned,
-			unpinned,
 			slices,
 		});
 		({ represent, offersFailed } = createFoldOffers(
@@ -492,36 +469,9 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 	// Keep it in the canonical checkpoint so live replay and resume agree.
 	// A checkpoint's verbatim request belongs to its original turn. Once a new
 	// user turn exists, replay must not present the old request as still active.
-	let userContext: PreservedUserContext | undefined = input.pendingOperatorTurn
+	const userContext = input.pendingOperatorTurn
 		? undefined
-		: carriedUserContext(entries, priorCheckpoint);
-	// Manual compaction has no live active-turn hint after a turn settles.
-	// Preserve the latest operator request if the split removes it as well.
-	let activeUserIndex = -1;
-	for (let index = entries.length - 1; !input.pendingOperatorTurn && index >= 0; index--) {
-		const entry = entries[index];
-		if (entry?.kind !== "message" || entry.role !== "user") continue;
-		if ((entry.payload as { synthetic?: unknown } | null)?.synthetic === true) continue;
-		if (input.preserveUserTurnId === undefined || entry.turnId === input.preserveUserTurnId) {
-			activeUserIndex = index;
-			break;
-		}
-	}
-	const activeUser =
-		activeUserIndex >= 0 && activeUserIndex < cut.firstKeptEntryIndex ? entries[activeUserIndex] : undefined;
-	if (activeUser?.kind === "message" && activeUser.payload && typeof activeUser.payload === "object") {
-		const payload = activeUser.payload;
-		// Composed text can contain transient reminders. Reassert only the
-		// operator's canonical words when present, without normalizing them.
-		const operatorText = "operatorText" in payload ? payload.operatorText : undefined;
-		const text =
-			typeof operatorText === "string" && operatorText.trim().length > 0
-				? operatorText
-				: "text" in payload && typeof payload.text === "string"
-					? payload.text
-					: null;
-		if (text !== null) userContext = { turnId: activeUser.turnId, text };
-	}
+		: (cutUserContext(input, entries, cut.firstKeptEntryIndex) ?? carriedUserContext(entries, priorCheckpoint));
 
 	const summary = `${stripEchoedExactFacts(
 		summaryParts
@@ -642,8 +592,6 @@ function buildCutPresentation({
 	prevCompactionIndex,
 	boundaryStart,
 	reserveTokens,
-	pinned,
-	unpinned,
 	slices,
 }: {
 	input: CompactInput;
@@ -652,36 +600,19 @@ function buildCutPresentation({
 	prevCompactionIndex: number;
 	boundaryStart: number;
 	reserveTokens: number;
-	pinned: ReturnType<typeof standingOperatorNotes>;
-	unpinned: ReadonlySet<string>;
 	slices: ReturnType<typeof buildCutSlices>;
 }) {
 	// The instructions also ride verbatim as an operator note, so they survive
 	// a summarizer that ignores them and carry into later checkpoints (DF-7).
 	const compactInstructions = input.instructions?.trim();
-	const tombstones = readMemoryTombstones(pancodeDataDir());
-	const operatorNotes = [
-		...extractOperatorNotes(
-			[
-				...priorCompactionContextEntries(entries, prevCompactionIndex),
-				...entries.slice(boundaryStart, slices.cut.firstKeptEntryIndex),
-			],
-			compactInstructions ? `/compact: ${compactInstructions}` : undefined,
-			// "Remember that X" is kept as typed, so an undone pin or forgotten durable statement drops the sentence too.
-		).filter((note) => {
-			const normalized = normalizeOperatorStatement(note);
-			if ([...unpinned].some((text) => normalized.includes(text))) return false;
-			if (tombstones.size > 0) {
-				if (tombstones.has(forgetTextKey(note))) return false;
-				const intent = detectOperatorMemoryIntent(note);
-				if (intent?.action === "remember" && tombstones.has(forgetTextKey(intent.text))) return false;
-			}
-			return true;
-		}),
-		...pinned.map((note) => note.text.trim()),
-	]
-		.filter((note, index, all) => all.indexOf(note) === index)
-		.slice(-OPERATOR_NOTE_MAX_COUNT);
+	const operatorNotes = extractOperatorNotes(
+		[
+			...priorCompactionContextEntries(entries, prevCompactionIndex),
+			...entries.slice(boundaryStart, slices.cut.firstKeptEntryIndex),
+		],
+		compactInstructions ? `/compact: ${compactInstructions}` : undefined,
+		input.entries,
+	);
 	// PanCode's own blocks follow the model's text; they are built before the calls so the checkpoint's room counts them.
 	const hidden = recallableRefs(input.entries, workingSet, { keptFrom: slices.cut.firstKeptEntryIndex });
 	const trailer = `${formatOperatorNotes(operatorNotes)}${formatExactFacts(slices.fileOps, slices.compactedEntries, input.cwd, hidden)}`;

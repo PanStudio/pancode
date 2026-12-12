@@ -86,12 +86,15 @@ export async function withVerificationSlot<T>(
 	fn: () => Promise<T>,
 	events: VerificationSlotEvents = {},
 	waitMs: number = VERIFICATION_SLOT_WAIT_MS,
+	signal?: AbortSignal,
 ): Promise<T> {
 	let entered = false;
 	let waiting = false;
 	const enter = (): Promise<T> => {
 		entered = true;
+		signal?.throwIfAborted();
 		events.onTaken?.();
+		signal?.throwIfAborted();
 		return fn();
 	};
 	try {
@@ -99,6 +102,7 @@ export async function withVerificationSlot<T>(
 		ownSlotDir(dir);
 		return await withStateFileLock(join(dir, "dispatch-verification-slot"), enter, {
 			timeoutMs: waitMs,
+			...(signal ? { signal } : {}),
 			note,
 			onContended: () => {
 				if (waiting) return;
@@ -107,7 +111,7 @@ export async function withVerificationSlot<T>(
 			},
 		});
 	} catch (error) {
-		if (entered) throw error;
+		if (entered || signal?.aborted) throw error;
 		events.onUnavailable?.(error);
 		return enter();
 	}

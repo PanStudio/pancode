@@ -145,7 +145,7 @@ export function createOverlayResourceOpeners(deps: OverlayResourceOpenersDeps): 
 				deps.editor.setText(text);
 				deps.tui.requestRender();
 			},
-			notice: (level, text) => deps.getSlashContext().notice(level, text),
+			notice: (level, text, options) => deps.getSlashContext().notice(level, text, options),
 			onClose: deps.closeOverlay,
 		});
 		deps.tui.requestRender();

@@ -29,12 +29,11 @@ import { closingCompletion, completionOfToolResult } from "../../tools/finish.js
 import {
 	type AssistantCallTiming,
 	estimatedUsageForInterruptedTurn,
-	extractText,
-	extractThinking,
 	HOST_STATUS_NOTICE_KEY,
 	hasStructuredToolCall,
 	isEmptyAbortedAssistantMessage,
 	noteWrittenCalls,
+	streamedBlocks,
 	sumRunUsage,
 	terminalFailureFromAssistantMessage,
 	toolCallLabel,
@@ -109,6 +108,37 @@ function enrichToolExecutionEnd(
 	} as Extract<AgentEvent, { type: "tool_execution_end" }>;
 }
 
+function assessStreamGrowth(
+	scope: AgentBuildScope,
+	assessed: { text: number; thinking: number },
+	partial: AgentMessage | undefined,
+	streamed: string,
+	thinking: boolean,
+): void {
+	const { deps, state } = scope.rt;
+	if (state.repetitionAbortReason !== null || state.activeInterruptReason !== null) return;
+	const key = thinking ? "thinking" : "text";
+	// Replacement frames can shrink. Measure growth from what the frame now holds.
+	assessed[key] = Math.min(assessed[key], streamed.length);
+	if (!shouldAssessRepetition(streamed.length, assessed[key])) return;
+	assessed[key] = streamed.length;
+	const repetition = assessRepetition(streamed);
+	const drafting = thinking && repetition.kind === "ok" ? assessDraftLoop(streamed) : repetition;
+	// Reasoning only: no text or call yet, on a route whose server enforces no thinking budget (bt-25).
+	const blocks = Array.isArray(partial?.content) ? partial.content : [];
+	const overrun =
+		thinking &&
+		scope.localRuntime.runtimeResolution.modelRuntime.thinking.budgetEnforcement !== "enforced" &&
+		blocks.every((block) => block.type === "thinking")
+			? thinkingOverrunReason(streamed.length, scope.localRuntime.agent.state.model.maxTokens)
+			: null;
+	const stop = drafting.kind === "repeating" ? repetitionAbortReason(drafting) : overrun;
+	if (stop === null) return;
+	state.repetitionAbortReason = stop;
+	deps.emitNotice(stop, "warning");
+	scope.localRuntime.agent.abort();
+}
+
 export function createAgentEventHandler(
 	scope: AgentBuildScope,
 	calls: CallTelemetry,
@@ -122,6 +152,8 @@ export function createAgentEventHandler(
 	// Per streamed assistant message: how far each block was last checked for repetition. The prose filter
 	// hands every delta a fresh partial object, so the counters reset on the message lifecycle, not identity.
 	const repetitionCheck = { text: 0, thinking: 0 };
+	let text = streamedBlocks("text");
+	let thinkingText = streamedBlocks("thinking");
 	const onAgentEvent = async (event: AgentEvent): Promise<void> => {
 		if (event.type === "agent_start") {
 			scope.runIdentity = deps.turnIdentity?.();
@@ -385,8 +417,11 @@ export function createAgentEventHandler(
 		}
 		if (publicEvent) deps.emit(publicEvent);
 		if (enrichedEvent.type === "message_start") {
+			text = streamedBlocks("text");
+			thinkingText = streamedBlocks("thinking");
 			repetitionCheck.text = 0;
 			repetitionCheck.thinking = 0;
+			state.toolProseAssessedChars = 0;
 		}
 		if (publicEvent?.type === "message_update") {
 			const assistantEvent = publicEvent.assistantMessageEvent as {
@@ -397,39 +432,14 @@ export function createAgentEventHandler(
 			};
 			const isTextDelta = assistantEvent.type === "text_delta";
 			const isThinkingDelta = assistantEvent.type === "thinking_delta";
+			const frame = isTextDelta ? readDiffusionFrame(assistantEvent) : null;
 			const extractedDelta = isTextDelta
-				? extractText(assistantEvent.partial)
+				? (frame?.text ?? text(assistantEvent.partial, assistantEvent.contentIndex))
 				: isThinkingDelta
-					? extractThinking(assistantEvent.partial)
+					? thinkingText(assistantEvent.partial, assistantEvent.contentIndex)
 					: undefined;
-			if (extractedDelta !== undefined && state.repetitionAbortReason === null && state.activeInterruptReason === null) {
-				const thinking = isThinkingDelta;
-				const key = thinking ? "thinking" : "text";
-				const streamed = extractedDelta;
-				// A replacement-style diffusion frame can shorten the text; measure growth from what it now holds.
-				repetitionCheck[key] = Math.min(repetitionCheck[key], streamed.length);
-				if (shouldAssessRepetition(streamed.length, repetitionCheck[key])) {
-					repetitionCheck[key] = streamed.length;
-					const repetition = assessRepetition(streamed);
-					const drafting = thinking && repetition.kind === "ok" ? assessDraftLoop(streamed) : repetition;
-					// Reasoning only: no text or call yet, on a route whose server enforces no thinking budget (bt-25).
-					const blocks: ReadonlyArray<{ type?: unknown }> = Array.isArray(assistantEvent.partial?.content)
-						? assistantEvent.partial.content
-						: [];
-					const overrun =
-						thinking &&
-						scope.localRuntime.runtimeResolution.modelRuntime.thinking.budgetEnforcement !== "enforced" &&
-						blocks.every((block) => block.type === "thinking")
-							? thinkingOverrunReason(streamed.length, scope.localRuntime.agent.state.model.maxTokens)
-							: null;
-					const stop = drafting.kind === "repeating" ? repetitionAbortReason(drafting) : overrun;
-					if (stop !== null) {
-						state.repetitionAbortReason = stop;
-						deps.emitNotice(state.repetitionAbortReason, "warning");
-						scope.localRuntime.agent.abort();
-					}
-				}
-			}
+			if (extractedDelta !== undefined)
+				assessStreamGrowth(scope, repetitionCheck, assistantEvent.partial, extractedDelta, isThinkingDelta);
 			// Some adapters end every call block only when the stream ends, so the calls before a starting one are judged
 			// at its start: their arguments are complete by then, and the stop lands while the flood is still streaming.
 			// A call still marked as streaming its arguments (copilot-sdk's `partialJson`) is skipped until they are final.
@@ -448,8 +458,8 @@ export function createAgentEventHandler(
 			}
 			if (isTextDelta) {
 				const partialText = extractedDelta ?? "";
-				const frame = readDiffusionFrame(assistantEvent);
 				if (frame) {
+					state.toolProseAssessedChars = Math.min(state.toolProseAssessedChars, partialText.length);
 					deps.emit({
 						type: "text_frame",
 						contentIndex: assistantEvent.contentIndex ?? 0,

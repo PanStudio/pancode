@@ -9,6 +9,7 @@ export function hostCheckNotRunNote(notRun: NonNullable<RunHostVerificationCheck
 	if (notRun === "nothing-changed") return "nothing changed under it";
 	if (notRun === "shutdown") return "a shutdown stopped it before it finished";
 	if (notRun === "no-tests") return "its runner collected no tests";
+	if (notRun === "checkout-changed") return "the checkout changed during verification";
 	return "its process could not start";
 }
 

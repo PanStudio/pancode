@@ -208,7 +208,7 @@ function branchEntriesFromParent(
 	const linked = parsed.map(linkedRecordFromEntry);
 	const path = traceAncestry(linked, leafTurnId);
 	const pathIds = new Set(path.map((record) => record.id));
-	const forkPointIndex = parsed.findIndex((entry) => linkedRecordFromEntry(entry).id === leafTurnId);
+	const forkPointIndex = parsed.findIndex((entry) => entry.turnId === leafTurnId);
 	// Forking the current leaf after an idle native cut inherits that cut. Historical selections stay positional (#423).
 	const messageIds = parsed.flatMap((entry) => (entry.kind === "message" ? [entry.turnId] : []));
 	const latestCompaction = [...parsed].reverse().find((entry) => entry.kind === "compactionSummary");
@@ -224,20 +224,24 @@ function branchEntriesFromParent(
 	// history the fork holds, so the fork carries it: dropping it showed its card over a window back at the
 	// pre-compaction size, and the next turn re-ran it (memory-audit 9). A native checkpoint keeps the current-leaf
 	// rule above, and a summary carrying a continuity fold stays behind with the transaction it belongs to.
+	// A cut can widen to bookkeeping before the first retained message. Check the
+	// rows the child actually inherits, not just the message ancestry.
+	const retainedIds = new Set<string>();
 	const carriedCompaction = (entry: CompactionSummaryEntry, index: number) =>
 		entry.parentTurnId === leafTurnId &&
 		(successorIndex < 0 || index < successorIndex) &&
 		entry.providerCheckpoint === undefined &&
 		entry.continuity === undefined &&
-		(entry.firstKeptTurnId.length === 0 || pathIds.has(entry.firstKeptTurnId));
-	const entries = parsed.filter(
-		(entry, index) =>
-			entry === nativeAtLeaf ||
-			(!(isDisplayRecord(entry) && successorIndex >= 0 && index > successorIndex) &&
-				sessionEntryBelongsToPath(entry, pathIds, forkPointIndex >= 0 && index <= forkPointIndex, (summary) =>
-					carriedCompaction(summary, index),
-				)),
-	);
+		(entry.firstKeptTurnId.length === 0 || retainedIds.has(entry.firstKeptTurnId));
+	const entries = parsed.filter((entry, index) => {
+		if (entry === nativeAtLeaf) return true;
+		if (isDisplayRecord(entry) && successorIndex >= 0 && index > successorIndex) return false;
+		const keep = sessionEntryBelongsToPath(entry, pathIds, index <= forkPointIndex, (summary) =>
+			carriedCompaction(summary, index),
+		);
+		if (keep && entry.kind !== "compactionSummary") retainedIds.add(entry.turnId);
+		return keep;
+	});
 	return {
 		parentCurrentPath,
 		entries,

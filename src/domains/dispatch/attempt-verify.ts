@@ -71,7 +71,9 @@ async function runRefusedPackageChecks(
 	attempt: FinalizingAttempt,
 	existing: RunHostVerification | undefined,
 	skipHostChecks: boolean,
-	input: Partial<Pick<Parameters<typeof runResolvedCheck>[0], "slot" | "env" | "shellSandbox" | "onDiagnostic">>,
+	input: Partial<
+		Pick<Parameters<typeof runResolvedCheck>[0], "slot" | "env" | "shellSandbox" | "onDiagnostic" | "signal">
+	>,
 ): Promise<{
 	hostVerification: RunHostVerification | undefined;
 	refusedPackageChecks: RunRefusedPackageCheck[];
@@ -124,59 +126,48 @@ async function runRefusedPackageChecks(
 		for (const e of cardEntries) mark(e.idx, status, ans === null ? "card_not_shown" : undefined);
 		return finish();
 	}
-	const canceled = new AbortController();
-	const watch = setInterval(() => {
-		if (activeRun.aborted) canceled.abort();
-	}, 500);
-	watch.unref?.();
-	const isAborted = () => canceled.signal.aborted || activeRun.aborted;
 	const ran: RunHostVerificationCheck[] = [];
 	const ranResolvedChecks: ResolvedCheck[] = [];
 	const env = input.env ?? process.env;
-	try {
-		for (const [i, entry] of cardEntries.entries()) {
-			if (isAborted()) {
-				mark(entry.idx, "unattended", "aborted");
-				continue;
-			}
-			// Re-canonicalize cwd and target immediately before spawning to block TOCTOU symlink swaps (79).
-			const confined = confinePackageCheck(baseCwd, entry.rawCwd, entry.targetPath);
-			if (!confined) {
-				mark(entry.idx, "unattended", "outside_worktree");
-				continue;
-			}
-			if (!executableAvailableForCheck(entry.argv, confined.cwd, env)) {
-				mark(entry.idx, "unattended", "executable_unavailable");
-				continue;
-			}
-			const resolvedCheck: ResolvedCheck = {
-				check: `${REFUSED_PACKAGE_CHECK_PREFIX}${i + 1}`,
-				argv: entry.argv,
-				cwd: confined.cwd,
-				timeoutMs: 120_000,
-				kind: "command",
-			};
-			const { check } = await runResolvedCheck({
-				...input,
-				runId: envelope.id,
-				index: (req.resolvedVerification?.length ?? 0) + i,
-				resolvedCheck,
-				stateDir: pancodeStateDir(),
-				env,
-				shellSandbox: sandbox,
-				signal: canceled.signal,
-			});
-			// Aborted or unexecuted checks stay unrun and never reject the run.
-			if (isAborted()) mark(entry.idx, "unattended", "aborted");
-			else if (check.notRun !== undefined) mark(entry.idx, "unattended", "not_run");
-			else {
-				ran.push(check);
-				ranResolvedChecks.push(resolvedCheck);
-				mark(entry.idx, "run");
-			}
+	for (const [i, entry] of cardEntries.entries()) {
+		if (activeRun.aborted) {
+			mark(entry.idx, "unattended", "aborted");
+			continue;
 		}
-	} finally {
-		clearInterval(watch);
+		// Re-canonicalize cwd and target immediately before spawning to block TOCTOU symlink swaps (79).
+		const confined = confinePackageCheck(baseCwd, entry.rawCwd, entry.targetPath);
+		if (!confined) {
+			mark(entry.idx, "unattended", "outside_worktree");
+			continue;
+		}
+		if (!executableAvailableForCheck(entry.argv, confined.cwd, env)) {
+			mark(entry.idx, "unattended", "executable_unavailable");
+			continue;
+		}
+		const resolvedCheck: ResolvedCheck = {
+			check: `${REFUSED_PACKAGE_CHECK_PREFIX}${i + 1}`,
+			argv: entry.argv,
+			cwd: confined.cwd,
+			timeoutMs: 120_000,
+			kind: "command",
+		};
+		const { check } = await runResolvedCheck({
+			...input,
+			runId: envelope.id,
+			index: (req.resolvedVerification?.length ?? 0) + i,
+			resolvedCheck,
+			stateDir: pancodeStateDir(),
+			env,
+			shellSandbox: sandbox,
+		});
+		// Aborted, unexecuted or stale checks stay unrun and never reject the run.
+		if (activeRun.aborted) mark(entry.idx, "unattended", "aborted");
+		else if (check.notRun !== undefined) mark(entry.idx, "unattended", "not_run");
+		else {
+			ran.push(check);
+			ranResolvedChecks.push(resolvedCheck);
+			mark(entry.idx, "run");
+		}
 	}
 	if (ran.length === 0) return finish();
 	// Append-only: a refused package check may reject on failure, never upgrade an undeclared run to verified.
@@ -243,8 +234,10 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const { resolvedVerification: _skippedChecks, ...reqWithoutChecks } = req;
 	const verificationWorktree = req.taskWorktree ?? req.candidateWorktree;
 	const sharedVenv = verificationWorktree !== undefined && hasSharedWorktreeVenv(verificationWorktree);
+	const { signal } = rt.control.cancellationFor(rt.control.controlRootOf(envelope.id));
 	const hostVerificationInput = {
 		runId: envelope.id,
+		signal,
 		request: runHostChecks ? req : reqWithoutChecks,
 		workerSuccessful: settling.finalOutcome === "succeeded",
 		...(hostVerificationSandboxPolicy !== undefined ? { shellSandbox: hostVerificationSandboxPolicy } : {}),
@@ -283,6 +276,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	);
 	await compareHostVerificationBase({
 		verification: hostVerification,
+		signal,
 		request:
 			ranResolvedChecks.length > 0
 				? { ...req, resolvedVerification: [...(req.resolvedVerification ?? []), ...ranResolvedChecks] }
@@ -379,6 +373,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 					failedChecks,
 					notRunChecks: observedRunEffects.notRunChecks,
 					checkOutcomes: observedRunEffects.checkOutcomes,
+					...(hostVerification !== undefined ? { hostVerification } : {}),
 					...(expectedRed ? { expectedRed: true } : {}),
 					contract: appliedResultContract,
 					output: finalText,

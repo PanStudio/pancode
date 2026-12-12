@@ -110,20 +110,17 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	const listeners = new Set<(status: AgentStatus) => void>();
 	const unsubscribes: Array<() => void> = [];
 
-	const currentConnection = (): { connectionId: string; modelId: string } => {
+	const currentRoute = () => {
 		const settings = deps.getSettings?.();
 		const main = settings ? mainRoute(settings) : null;
+		const connectionId = main?.connection ?? "";
 		return {
-			connectionId: main?.connection ?? "",
+			connectionId,
 			modelId: main?.model ?? "",
+			localRuntime:
+				!!connectionId &&
+				deps.providers.list().find((entry) => entry.connection.id === connectionId)?.runtime?.tier === "local-native",
 		};
-	};
-
-	const isLocalRuntime = (): boolean => {
-		const connectionId = currentConnection().connectionId;
-		if (!connectionId) return false;
-		const entry = deps.providers.list().find((candidate) => candidate.connection.id === connectionId);
-		return entry?.runtime?.tier === "local-native";
 	};
 
 	const clearSettle = (): void => {
@@ -167,7 +164,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 		settleTimer = setTimeoutFn(() => {
 			if (disposed || status.phase !== "ended") return;
 			const prev = status;
-			status = { ...INITIAL_STATUS, localRuntime: isLocalRuntime() };
+			status = { ...INITIAL_STATUS, localRuntime: currentRoute().localRuntime };
 			notify(prev, status, true);
 		}, SETTLE_MS);
 	};
@@ -189,13 +186,18 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 
 	const apply = (event: StatusInputEvent, force = false): void => {
 		const at = now();
-		const connection = currentConnection();
 		const prev = status;
+		// A delta cannot change the active route. Message boundaries and the
+		// watchdog still sample it, including switches between model rounds.
+		const streaming =
+			event.type === "message_update" ||
+			event.type === "text_delta" ||
+			event.type === "thinking_delta" ||
+			event.type === "text_frame" ||
+			event.type === "tool_execution_update";
 		const next = reduceStatus(prev, event, {
 			now: at,
-			localRuntime: isLocalRuntime(),
-			modelId: connection.modelId,
-			connectionId: connection.connectionId,
+			...(streaming ? { localRuntime: prev.localRuntime } : currentRoute()),
 			runId: deps.chat.getSessionId(),
 			modelRequest: deps.chat.modelRequest?.() ?? null,
 		});
@@ -303,7 +305,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			clearSettle();
 			clearAbortCeiling();
 			const prev = status;
-			status = { ...INITIAL_STATUS, localRuntime: isLocalRuntime() };
+			status = { ...INITIAL_STATUS, localRuntime: currentRoute().localRuntime };
 			notify(prev, status, true);
 		},
 		dispose() {

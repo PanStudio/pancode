@@ -28,7 +28,7 @@ import {
 	requestsAwaitingMain,
 } from "./grant-request-text.js";
 import type { JobOperations } from "./job-types.js";
-import { collectDetachedBatch, collectRuns, durableRunEvidence } from "./monitor-collect.js";
+import { collectRuns, durableRunEvidence } from "./monitor-collect.js";
 import { monitorFleetRoot } from "./monitor-fleet.js";
 import { listJobMonitor, runJobMonitor } from "./monitor-jobs.js";
 import { monitorToolSurface } from "./monitor-surface.js";
@@ -691,8 +691,7 @@ async function runCollect(
 	const changes = observeDispatchChanges(deps.dispatch, operatorMail);
 	try {
 		const startedAt = performance.now();
-		const collectOnce = () =>
-			batchId.length > 0 ? collectDetachedBatch(deps, batchId, ownership) : collectRuns(deps, batchId, runIds, ownership);
+		const collectOnce = () => collectRuns(deps, batchId, runIds, ownership);
 		let revision = changes.revision();
 		let result = await collectOnce();
 		while (result.kind === "ok" && result.details?.complete === false) {

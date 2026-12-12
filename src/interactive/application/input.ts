@@ -509,8 +509,6 @@ export function createAppInput(scope: ApplicationScope) {
 					scope.arcade.handleInput(data);
 					return { consume: true };
 				}
-				scope.lastOperatorInputAt = Date.now();
-				scope.reportOffers?.poke();
 				const overlayState = scope.overlayLifecycle.getState();
 				try {
 					return listener(data);
@@ -527,6 +525,11 @@ export function createAppInput(scope: ApplicationScope) {
 			};
 			if (lease) lease.registerApplicationInput(handleInput);
 			else tui.setApplicationInputPolicy(handleInput);
+		},
+		onOperatorKey: () => {
+			scope.lastOperatorInputAt = Date.now();
+			scope.reportOffers?.poke();
+			scope.overlayLifecycle.noteOperatorPresence();
 		},
 		...(lease
 			? {

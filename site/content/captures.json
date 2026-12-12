@@ -835,6 +835,19 @@
 			"version": "0.9.9",
 			"capturedAt": "2026-12-11",
 			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-tour) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tour\" step."
+		},
+		"cli-data-analytics-setup": {
+			"image": "assets/guides/cli-data-analytics-setup.webp",
+			"original": "assets/guides/cli-data-analytics-setup.png",
+			"width": 2268,
+			"height": 864,
+			"label": "Data analytics pack",
+			"alt": "Terminal output in PanCode 0.9.10: pancode hub install plugin:data-analytics --project installs the bundled data-analytics pack into .pancode/plugins/data-analytics and notes that project installs do not add the pypi egress preset to user settings; pancode hub components --kind skill --source package then lists all nine available skills from analysis-project and charts through grain-check, pandas-descriptive and tableau.",
+			"caption": "Installing plugin:data-analytics at project scope enables its nine analytics skills inside the workspace.",
+			"interface": "Terminal",
+			"version": "0.9.10",
+			"capturedAt": "2026-12-12",
+			"source": "PanCode 0.9.10-dev (commit e369d0b, displayed as 0.9.10) installed on PATH, recorded by site/capture/run.mjs (scenario cli-data-analytics) in a fresh profile: home /home/researcher, host lab, 120x30 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: integrations: { hub: { index: \"\" } }. No model. The sandbox has its own network namespace with only a loopback interface. Still at the \"cli-data-analytics-setup\" marker, rows 1-20, rendered by the site's player at 2x."
 		}
 	}
 }

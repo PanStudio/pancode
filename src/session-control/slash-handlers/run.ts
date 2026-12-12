@@ -185,7 +185,9 @@ async function runAttributed(
 						: existsSync(receipt.worktree.path)
 							? ` · its worktree stays on branch ${receipt.worktree.branch}`
 							: " · its worktree held no changes and was removed";
-			notice("info", `${request.agentId} ${why.startsWith("cancelled") ? why : `cancelled: ${why}`}${kept} · ${view}`);
+			notice("info", `${request.agentId} ${why.startsWith("canceled") ? why : `canceled: ${why}`}${kept} · ${view}`, {
+				cancelled: true,
+			});
 		} else if (receipt.outcome === "stalled") {
 			notice("error", `${request.agentId} ${STALLED_RUN_HEADLINE} · ${view}`);
 		} else if (receipt.exitCode !== 0 || receipt.failureMessage) {
@@ -202,7 +204,7 @@ async function runAttributed(
 			// The run began, so it has a record to inspect; this is its failure, not a refusal to start.
 			notice("error", `${request.agentId} failed: ${msg} · /views dispatch:${runId}`);
 		} else if (err instanceof AdmissionCanceledError) {
-			notice("info", `${request.agentId} cancelled before it started, so nothing ran`);
+			notice("info", `${request.agentId} canceled before it started, so nothing ran`, { cancelled: true });
 		} else {
 			// Nothing started, so this is a refusal to start and has no run to inspect.
 			notice("error", `${command} refused: ${msg.replace(/^dispatch:\s*/u, "")}`);

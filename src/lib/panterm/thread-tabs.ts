@@ -8,9 +8,11 @@
  */
 
 import { readFileSync } from "node:fs";
-import { hostname, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { GLYPH } from "../../core/glyphs.js";
-import { liveSessionView } from "../heartbeat/heartbeat.js";
+import { sameDirectory } from "../../core/leading-cd.js";
+import type { LiveSessionRecord } from "../heartbeat/heartbeat.js";
+import { listLiveSessions, liveSessionView, ownerOnThisHost } from "../heartbeat/heartbeat.js";
 import {
 	focusPantermTab,
 	isPantermControlAvailable,
@@ -18,14 +20,14 @@ import {
 	listPantermSurfaces,
 	openPantermTab,
 	PANTERM_CONTROL_ENV,
+	PANTERM_PANE_ENV,
 	PANTERM_TAB_ENV,
 	type PantermControlOptions,
-	type PantermTabInfo,
-	readPantermTabs,
 } from "./control.js";
-import type { PantermOpenTabRequest } from "./control-types.js";
+import type { PantermOpenTabRequest, PantermSurface } from "./control-types.js";
 
 const MAX_TAB_TITLE_CHARS = 44;
+const TITLE_SEGMENTS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const VALID_WSL_TOKEN = /^[A-Za-z0-9_][\w.-]{0,63}$/u;
 
 export interface PantermTabHost {
@@ -48,9 +50,9 @@ export function pantermTabTitle(text: string): string {
 		.replace(/\p{Cc}+/gu, " ")
 		.replace(/\s+/gu, " ")
 		.trim();
-	return line.length <= MAX_TAB_TITLE_CHARS
-		? line
-		: `${line.slice(0, MAX_TAB_TITLE_CHARS - 1).trimEnd()}${GLYPH.ellipsis}`;
+	if (line.length <= MAX_TAB_TITLE_CHARS) return line;
+	const cut = TITLE_SEGMENTS.segment(line).containing(MAX_TAB_TITLE_CHARS - 1);
+	return `${line.slice(0, cut?.index).trimEnd()}${GLYPH.ellipsis}`;
 }
 
 function wslUser(env: NodeJS.ProcessEnv): string | null {
@@ -110,21 +112,6 @@ export interface ThreadTabRequest {
 
 export type ThreadTabResult = { ok: true; tab: "focused" | "opened" } | { ok: false; error: string };
 
-type TabStep<T extends object = object> = Promise<
-	({ readonly ok: true } & T) | { readonly ok: false; readonly error: string }
->;
-
-export interface ThreadTabDeps {
-	host?: PantermTabHost;
-	listTabs?: () => Promise<PantermTabInfo[] | null>;
-	openTab?: (input: PantermOpenTabRequest, options: PantermControlOptions) => TabStep<{ tabId: string }>;
-	focusTab?: (tabId: string, options: PantermControlOptions) => TabStep;
-}
-
-/** Tabs this process opened, by thread or session: exact even when two entries share a title. */
-const openedByThread = new Map<string, string>();
-const openedBySession = new Map<string, string>();
-
 function sessionAncestors(pid: number): Set<number> {
 	const seen = new Set<number>([pid]);
 	if (process.platform !== "linux") return seen;
@@ -152,77 +139,103 @@ function sessionAncestors(pid: number): Set<number> {
 	return seen;
 }
 
-/** Find a live PanTerm tab running `sessionId` on this host via its heartbeat and PanTerm surface list. */
-async function findLiveSessionTab(
-	sessionId: string,
-	tabs: readonly PantermTabInfo[],
-	self: string | undefined,
-	options: PantermControlOptions,
-): Promise<PantermTabInfo | undefined> {
-	const live = liveSessionView(sessionId);
-	if (live === null || live.stale || live.record.host !== hostname()) return undefined;
-	const raw = await listPantermSurfaces(options);
-	if (!raw.ok) return undefined;
-	const panes = raw.surfaces.filter((surface) => surface.kind === "pane" && surface.tabId !== self);
-	const ancestors = sessionAncestors(live.record.pid);
-	const matchedPane =
-		(live.record.pantermPane !== undefined ? panes.find((pane) => pane.id === live.record.pantermPane) : undefined) ??
-		panes.find((pane) => pane.pid !== null && ancestors.has(pane.pid));
-	if (matchedPane === undefined) return undefined;
-	return tabs.find((tab) => tab.id === matchedPane.tabId);
+function sameFolder(pane: PantermSurface, cwd: string): boolean {
+	return pane.cwd !== "" && (pane.cwd === cwd || sameDirectory(pane.cwd, cwd));
 }
 
-/**
- * Focus the thread's or session's tab when one is open (one this process opened, a live surface running that session,
- * else one titled as the thread/session, never this process's own tab), else open one. Never throws.
- */
-export async function openThreadTab(request: ThreadTabRequest, deps: ThreadTabDeps = {}): Promise<ThreadTabResult> {
-	const host = deps.host ?? processHost();
-	const options = { env: host.env, platform: host.platform };
-	let listError = "The PanCode window did not answer its control channel.";
-	const listTabs =
-		deps.listTabs ??
-		(async () => {
-			const reply = await readPantermTabs(options);
-			if (reply.ok) return reply.value;
-			listError = reply.error;
-			return null;
-		});
-	const openTab = deps.openTab ?? openPantermTab;
-	const focusTab = deps.focusTab ?? focusPantermTab;
-	const title = pantermTabTitle(request.title);
-	const tabs = await listTabs();
-	if (tabs === null) return { ok: false, error: listError };
-	const self = host.env[PANTERM_TAB_ENV]?.trim();
-	const remembered =
-		(request.threadId !== null ? openedByThread.get(request.threadId) : undefined) ??
-		(request.sessionId !== null ? openedBySession.get(request.sessionId) : undefined);
-	const existing =
-		tabs.find((tab) => tab.id === remembered) ??
-		(request.sessionId !== null && deps.listTabs === undefined
-			? await findLiveSessionTab(request.sessionId, tabs, self, options)
-			: undefined) ??
-		(request.threadId !== null || request.sessionId !== null
-			? tabs.find((tab) => tab.id !== self && pantermTabTitle(tab.title) === title && title.length > 0)
-			: undefined);
-	if (existing) {
-		const focused = await focusTab(existing.id, options);
-		if (!focused.ok) return focused;
-		if (request.threadId !== null) openedByThread.set(request.threadId, existing.id);
-		if (request.sessionId !== null) openedBySession.set(request.sessionId, existing.id);
-		return { ok: true, tab: "focused" };
-	}
-	const launch = pantermTabLaunch(
-		request.sessionId !== null ? ["--resume", request.sessionId] : [],
-		{
-			cwd: request.home,
-			title: request.title,
-		},
-		host,
+function matchLivePane(panes: readonly PantermSurface[], record: LiveSessionRecord): PantermSurface | undefined {
+	const { pid, pantermPane, cwd } = record;
+	const ancestors = sessionAncestors(pid);
+	// Pane numbers repeat across windows with different control channels. Prefer process identity;
+	// Windows has no pid, so corroborate its pane id with the session's OSC 7 folder when reported.
+	return (
+		panes.find((p) => p.pid === pid) ??
+		panes.find((p) => p.pid !== null && ancestors.has(p.pid)) ??
+		panes.find(
+			(p) =>
+				p.id === pantermPane && (p.pid === null || process.platform === "darwin") && (p.cwd === "" || sameFolder(p, cwd)),
+		)
 	);
-	const opened = await openTab(launch, options);
-	if (!opened.ok) return opened;
-	if (request.threadId !== null) openedByThread.set(request.threadId, opened.tabId);
-	if (request.sessionId !== null) openedBySession.set(request.sessionId, opened.tabId);
-	return { ok: true, tab: "opened" };
+}
+
+async function focusPane(id: string): Promise<ThreadTabResult> {
+	const focused = await focusPantermTab(id);
+	return focused.ok ? { ok: true, tab: "focused" } : focused;
+}
+
+async function focusExisting(request: ThreadTabRequest, tag: string): Promise<ThreadTabResult | null> {
+	const listed = await listPantermSurfaces();
+	if (!listed.ok) return listed;
+	const self = process.env[PANTERM_PANE_ENV]?.trim();
+	const tab = process.env[PANTERM_TAB_ENV]?.trim();
+	const panes = listed.surfaces.filter(
+		(s) => s.kind === "pane" && !s.exited && (self ? s.id !== self : s.tabId !== tab),
+	);
+	const live = request.sessionId === null ? null : liveSessionView(request.sessionId);
+	if (live !== null) {
+		const owner = ownerOnThisHost(live);
+		if (owner === "alive") {
+			const match = matchLivePane(panes, live.record);
+			if (match) return focusPane(match.id);
+		}
+		if (owner === "alive" || (owner === "foreign" && !live.stale))
+			return { ok: false, error: "This session is open in another terminal; switch to it there." };
+	}
+	// The launch tag survives renames and a restart of the caller, but not the pane it identifies;
+	// skip a tagged pane that another live session now occupies.
+	const tagged = panes.filter((p) => p.tag === tag || p.tag === request.sessionId);
+	if (tagged.length > 0) {
+		const occupied = new Set<string>();
+		for (const view of listLiveSessions().sessions) {
+			if (view.record.id === request.sessionId || ownerOnThisHost(view) !== "alive") continue;
+			const pane = matchLivePane(panes, view.record);
+			if (pane) occupied.add(pane.id);
+		}
+		const known = tagged.find((p) => !occupied.has(p.id));
+		if (known) return focusPane(known.id);
+	}
+	const title = pantermTabTitle(request.title);
+	if (!title) return null;
+	const titled = new Set(
+		listed.surfaces
+			.filter((s) => s.kind === "tab" && s.id !== tab && !s.tag && pantermTabTitle(s.title) === title)
+			.map((s) => s.id),
+	);
+	const matches = panes.filter((p) => p.focused && !p.tag && titled.has(p.tabId) && sameFolder(p, request.home));
+	return matches.length === 1 && matches[0] ? focusPane(matches[0].id) : null;
+}
+
+type OpenTab = (
+	launch: PantermOpenTabRequest,
+	options: PantermControlOptions,
+) => Promise<{ ok: true; tabId: string } | { ok: false; error: string }>;
+
+async function focusOrOpen(request: ThreadTabRequest, tag: string | null, open: OpenTab): Promise<ThreadTabResult> {
+	if (tag !== null) {
+		const focused = await focusExisting(request, tag);
+		if (focused) return focused;
+	}
+	const launch = pantermTabLaunch(request.sessionId !== null ? ["--resume", request.sessionId] : [], {
+		cwd: request.home,
+		title: request.title,
+	});
+	const opened = await open(tag === null ? launch : { ...launch, tag }, {});
+	return opened.ok ? { ok: true, tab: "opened" } : opened;
+}
+
+const opening = new Map<string, Promise<ThreadTabResult>>();
+
+/** Repeated activations before the window answers must not launch competing resumes. */
+export function openThreadTab(
+	request: ThreadTabRequest,
+	{ openTab = openPantermTab }: { openTab?: OpenTab } = {},
+): Promise<ThreadTabResult> {
+	const tag = request.threadId ?? request.sessionId;
+	if (tag === null) return focusOrOpen(request, null, openTab);
+	const key = request.sessionId ?? tag;
+	const pending = opening.get(key);
+	if (pending) return pending;
+	const result = focusOrOpen(request, tag, openTab).finally(() => opening.delete(key));
+	opening.set(key, result);
+	return result;
 }

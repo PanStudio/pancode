@@ -277,7 +277,10 @@ function nextHostValidationAction(receipt: RunResult, readOnly = false): string 
 	if (
 		receipt.hostVerification?.status === "verified" ||
 		receipt.hostVerification?.checks.some(
-			(check) => check.notRun !== "no-tests" && !check.check.startsWith(REFUSED_PACKAGE_CHECK_PREFIX),
+			(check) =>
+				check.notRun !== "no-tests" &&
+				check.notRun !== "checkout-changed" &&
+				!check.check.startsWith(REFUSED_PACKAGE_CHECK_PREFIX),
 		)
 	)
 		return null;

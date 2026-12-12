@@ -30,7 +30,7 @@ import { displayToolCall, gatewayChainSteps } from "../tools/gateway-display.js"
 import { recordedTurnTimings } from "./command-output.js";
 import type { ToolTallySnapshot } from "./footer/widgets.js";
 import type { TurnStopReason, TurnSummary } from "./status/index.js";
-import { turnFailureFacts } from "./status/summary.js";
+import { isGenerationGuardAbort, turnFailureFacts } from "./status/summary.js";
 
 function payloadRecord(value: unknown): Record<string, unknown> | null {
 	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -174,7 +174,13 @@ export function lastTurnSummaryFromLedger(
 		settled.push({ role: "assistant", ...record } as unknown as AgentMessage);
 		notRun = new Set(outputLimitCutOffToolCallIds(record));
 		const reason = stopReasonOf(record.stopReason);
-		if (reason && reason !== "stop") stopReason = reason;
+		// The last reply decides how the turn ended, matching the live summary and transcript receipt.
+		stopReason =
+			reason === null
+				? "stop"
+				: reason === "aborted" && isGenerationGuardAbort(record.pancodeAbortReason)
+					? "generation_guard"
+					: reason;
 		failure = turnFailureFacts(record);
 		connectionId = connectionId ?? nonEmptyString(record, "provider", "api");
 		modelId = modelId ?? nonEmptyString(record, "model");

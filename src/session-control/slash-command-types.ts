@@ -41,7 +41,7 @@ import type { JobOperations } from "../tools/job-types.js";
 import type { ToolProfileName } from "../tools/profiles.js";
 import type { CouncilCommandOptions, CouncilRosters } from "./council.js";
 import type { LoopCommand } from "./loop-command.js";
-import type { NoticeLevel } from "./notice-source.js";
+import type { NoticeLevel, NoticeOptions } from "./notice-source.js";
 import type { OperatorMemoryCommands } from "./operator-memory.js";
 import type { OracleDigestSources } from "./oracle.js";
 import type { PollCommandOptions } from "./poll.js";
@@ -343,7 +343,7 @@ export interface HandleRunDeps {
 	/** Strict recipe facts the run's execution role is derived from. */
 	getAgentRoleFacts?: AgentRoleFactsResolver;
 	io: RunIo;
-	notice: (level: NoticeLevel, text: string) => void;
+	notice: (level: NoticeLevel, text: string, options?: NoticeOptions) => void;
 	/**
 	 * Optional bus for forwarding per-event worker output. When supplied,
 	 * every non-heartbeat event is re-emitted on `"run.progressed"`
@@ -402,7 +402,7 @@ interface SessionCommandContext {
 	/** `extensionId` comes from the command row: an alias such as a prompt takeover carries no `ext:<id>:` prefix. */
 	showExtensionOutput?: (invocation: string, output: ExtensionOutputV2, extensionId: string) => void;
 	io: RunIo;
-	notice: (level: NoticeLevel, text: string) => void;
+	notice: (level: NoticeLevel, text: string, options?: NoticeOptions) => void;
 	dispatch: DispatchContract;
 	getDecisionBoard?: HandleRunDeps["getDecisionBoard"];
 	bus: TelemetryHub;

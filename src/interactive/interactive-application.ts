@@ -41,6 +41,7 @@ import { askOne, createGoalNav } from "./sidebar-goals.js";
 import { createSidebarNavController, sidebarThreadUsage } from "./sidebar-nav.js";
 import { rowNeedsInput } from "./sidebar-nav-model.js";
 import { createSidebarRail, isSidebarRailEligible, type SidebarRail } from "./sidebar-rail.js";
+import type { StreamIngress } from "./stream-pacer.js";
 import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
 
@@ -115,7 +116,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const initialInterface = deps.getSettings?.().interface;
 	const initialFrameRate = initialInterface?.frameRate;
 	const initialSmoothStreaming = initialInterface?.smoothStreaming ?? "off";
-	const initialAutoPacingAllowed = processAutoPacingAllowed(false);
 	const lease = deps.terminalLease;
 	let removeDiagnosticSink = () => {};
 	const shell =
@@ -123,7 +123,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		createProcessInteractiveShell({
 			tuiMode: deps.getSettings?.().interface.mode ?? "regular",
 			streamPacingActive:
-				initialSmoothStreaming === "on" || (initialSmoothStreaming === "auto" && initialAutoPacingAllowed),
+				initialSmoothStreaming === "on" || (initialSmoothStreaming === "auto" && processAutoPacingAllowed()),
 			...(deps.onFirstFrameCommit ? { onFirstFrameCommit: deps.onFirstFrameCommit } : {}),
 		});
 	const { terminal, tui } = shell;
@@ -145,16 +145,12 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			}
 		: null;
 	if (dumpInputWedgeOnTerminate) process.on("SIGTERM", dumpInputWedgeOnTerminate);
-	const visibleEventIngress = new WeakMap<
-		object,
-		{ sequence: number; traceSequence: number; generation: number; ingressAt: number }
-	>();
 	let visibleEventSequence = 0;
 	let visibleEventGeneration = 0;
 	// isStreaming() holds until the submit settles, about 80 ms after agent_end
 	// painted the reply and its "Done" line; the exit guard waits that tail out.
 	let agentRunEnded = true;
-	const recordChatEventIngress = (event: ChatLoopEvent): void => {
+	const recordChatEventIngress = (event: ChatLoopEvent): StreamIngress | undefined => {
 		if (event.type === "agent_end") agentRunEnded = true;
 		if (event.type === "agent_start") {
 			agentRunEnded = false;
@@ -165,21 +161,15 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			return;
 		}
 		if (event.type !== "text_delta" && event.type !== "thinking_delta") return;
-		visibleEventSequence += 1;
-		const ingress = {
-			sequence: visibleEventSequence,
-			traceSequence: visibleEventSequence,
-			generation: visibleEventGeneration,
-			ingressAt: performance.now(),
-		};
-		visibleEventIngress.set(event, ingress);
-		if (renderTrace) {
-			ingress.traceSequence = renderTrace.recordVisibleEvent({
-				kind: event.type === "text_delta" ? "text" : "thinking",
-				contentIndex: event.contentIndex,
-				delta: event.delta,
-			});
-		}
+		const ingressAt = tui.frameClock.now();
+		const sequence = renderTrace
+			? renderTrace.recordVisibleEvent({
+					kind: event.type === "text_delta" ? "text" : "thinking",
+					contentIndex: event.contentIndex,
+					delta: event.delta,
+				})
+			: ++visibleEventSequence;
+		return { sequence, generation: visibleEventGeneration, ingressAt };
 	};
 	let applicationController: ApplicationController;
 	const workspaceFacts = createWorkspaceFacts({
@@ -272,7 +262,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		tui,
 		shell,
 		lease,
-		visibleEventIngress,
 		workspaceFacts,
 		sessionTranscript,
 		readStructuredEntries,

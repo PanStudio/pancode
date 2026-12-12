@@ -86,7 +86,7 @@ export async function admitAcpDelegation(
 	// ACP delegation has no pricing, so `run --require-priced` refuses it here and the model hears why.
 	const delegationUnpriced = requirePricedRefusal("none", `${connectionId}/${wireModelId}`);
 	if (delegationUnpriced !== undefined) throw new Error(`dispatch: admission denied: ${delegationUnpriced}`);
-	await rt.budget.assertBudgetAdmitsRoute(req, { rates: null, pricedBy: "none" }, settings, lifecycle);
+	await rt.budget.assertBudgetAdmitsRoute(req, { rates: null, pricedBy: "none" }, settings, lifecycle, signal);
 
 	const queuedIdentity =
 		req.lineage === undefined && req.runIdHint !== undefined

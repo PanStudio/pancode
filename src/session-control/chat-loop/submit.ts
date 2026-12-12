@@ -163,7 +163,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 				operatorText,
 				images,
 				referencedPaths,
-				turnControlRunIds,
+				turnControl,
 				pendingSkillPolicy,
 				hostSkills,
 				skillsLoadedBeforeTurn,
@@ -182,7 +182,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 				agentRuntime,
 				reservedUserTurnId,
 				images,
-				turnControlRunIds,
+				turnControlRunIds: turnControl?.delivery ? null : (turnControl?.runIds ?? null),
 				pendingSkillPolicy,
 				toolSignature,
 				composeSubmittedText,
@@ -203,7 +203,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 				reservedUserTurnId,
 				operatorText,
 				referencedPaths,
-				turnControlRunIds,
+				turnControl,
 				pendingSkillPolicy,
 				toolSignature,
 				askUserPolicy,
@@ -274,6 +274,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			}
 		} finally {
 			// Settlements land before the lease release flushes, and possibly seals, the session's journal.
+			turn.collection?.abort();
 			middleware.releaseTurnHolds(turnHolds);
 			await turn.turnLease?.release();
 			returnUnstarted();
