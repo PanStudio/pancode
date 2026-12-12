@@ -161,14 +161,16 @@ function openCache(): void {
  * Nested passes (such as agent recipe discovery loading skills) share the outer
  * pass so the cache opens and flushes once instead of rewriting mid-pass.
  */
-export function withFrontmatterCache<T>(load: () => T): T {
-	if (passDepth === 0) openCache();
+export function withFrontmatterCache<T>(load: () => T, readOnly = false): T {
+	if (readOnly) readOnlyDepth += 1;
 	passDepth += 1;
 	try {
+		if (passDepth === 1) openCache();
 		return load();
 	} finally {
 		passDepth -= 1;
 		if (passDepth === 0) flushFrontmatterCache();
+		if (readOnly) readOnlyDepth -= 1;
 	}
 }
 

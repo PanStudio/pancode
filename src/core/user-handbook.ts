@@ -8,7 +8,7 @@
  * ~/.codex/AGENTS.md) into it after review. Both go through this path and cap.
  */
 import path from "node:path";
-import { pancodeConfigDir } from "./xdg.js";
+import { pancodeConfigPath } from "./xdg.js";
 
 const USER_HANDBOOK_FILENAME = "PANCODE.md";
 
@@ -16,5 +16,5 @@ const USER_HANDBOOK_FILENAME = "PANCODE.md";
 export const USER_HANDBOOK_MAX_BYTES = 32 * 1024;
 
 export function pancodeUserHandbookPath(): string {
-	return path.join(pancodeConfigDir(), USER_HANDBOOK_FILENAME);
+	return path.join(pancodeConfigPath(), USER_HANDBOOK_FILENAME);
 }

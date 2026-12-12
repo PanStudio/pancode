@@ -156,6 +156,8 @@ export interface InteropInventoryItem {
 	name: string;
 	path: string;
 	scope: "user" | "project";
+	/** A host's aggregate counter, not an inference from timestamps or copies. */
+	usageCount?: number;
 	plugin?: string;
 	version?: string;
 	marketplace?: string;

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { pancodeConfigDir } from "../../core/xdg.js";
+import { resolvePackageRoot } from "../../core/package-root.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
+import { pancodeConfigPath } from "../../core/xdg.js";
+import { withFrontmatterCache } from "../agents/index.js";
 import { validateHubPack } from "../hub/hub-validation.js";
 import { loadPromptTemplates } from "../hub/prompts/loader.js";
 import { bareSkillIdentity, bareSkillManifest } from "../hub/skills/bare-skill.js";
@@ -16,6 +19,7 @@ import {
 	listInstalledPlugins,
 	PLUGIN_EXTENSION_KEY,
 	PLUGIN_SCHEMA,
+	passDerived,
 	pluginBaseDir,
 	readPluginInstallRecord,
 	readPluginManifest,
@@ -52,6 +56,8 @@ export interface InteropAdoptionEntry {
 	item: InteropInventoryItem;
 	action: "install" | "skip";
 	reason: string;
+	recommendation?: string;
+	alsoFrom?: InteropAgentId[];
 	/** A skip because PanCode already holds this content, so the item is adopted rather than awaiting review. */
 	installed?: true;
 	id?: string;
@@ -417,6 +423,58 @@ function adoptedPackageTrust(item: InteropInventoryItem): "trusted" | "foreign" 
 	return item.scope === "user" ? "trusted" : "foreign";
 }
 
+function digestWithoutManifest(files: Readonly<Record<string, string>>): string {
+	const { "plugin.json": _manifest, ...resources } = files;
+	return digest(resources);
+}
+
+function installedResources(cwd: string) {
+	const installed = listInstalledPlugins(cwd, { all: true });
+	const roots = (key: "skills" | "prompts" | "agents") => [
+		{ path: path.join(pancodeConfigPath(), key), scope: "user" as const },
+		{ path: path.join(pancodeProjectRoot(cwd, key), ".pancode", key), scope: "project" as const },
+		...installed.flatMap((pkg) => {
+			const dir = pkg.resources[key];
+			return dir ? [{ path: path.join(pkg.rootPath, dir), rootPath: pkg.rootPath, scope: "package" as const }] : [];
+		}),
+	];
+	const skills = withFrontmatterCache(() => loadSkills({ cwd, roots: roots("skills") }).items, true);
+	const prompts = loadPromptTemplates({ cwd, roots: roots("prompts") }).items;
+	const skillHashes = new Set(skills.map((skill) => skill.normalizedHash));
+	const skillBodies = new Set(skills.map((skill) => textKey(skill.content)));
+	const promptBodies = new Set(prompts.map((prompt) => textKey(prompt.content)));
+	const agentDirs = [
+		path.join(resolvePackageRoot(), "src", "domains", "agents", "builtins"),
+		...roots("agents").map((root) => root.path),
+	];
+	const installedContent = new Set<string>();
+	const bySource = new Map<string, { id: string; hash: string }>();
+	for (const pkg of installed) {
+		try {
+			const hash = digestWithoutManifest(tree(pkg.rootPath));
+			installedContent.add(hash);
+			if (pkg.origin?.kind === "interop") bySource.set(pkg.origin.source, { id: pkg.id, hash });
+		} catch {
+			// A native pack may contain executables and have no comparable text tree.
+		}
+	}
+	return {
+		installed,
+		skillHashes,
+		skillBodies,
+		promptBodies,
+		installedContent,
+		bySource,
+		agentDirs,
+		skillNames: new Set(skills.map((skill) => skill.name)),
+		promptNames: new Set(prompts.map((prompt) => prompt.name)),
+	};
+}
+
+export function textKey(body: string): string {
+	return body.replaceAll("\r\n", "\n").trim();
+}
+
 export function planInteropAdoption(input: {
 	host: InteropAgentId;
 	inventory: InteropInventory;
@@ -426,51 +484,17 @@ export function planInteropAdoption(input: {
 }): InteropAdoptionPlan {
 	const cwd = path.resolve(input.cwd ?? process.cwd());
 	const scope = input.scope ?? "user";
-	const installed = listInstalledPlugins(cwd, { all: true });
-	const installedSkills = loadSkills({
-		cwd,
-		roots: [
-			{ path: path.join(pancodeConfigDir(), "skills"), scope: "user" },
-			{ path: path.join(cwd, ".pancode/skills"), scope: "project" },
-			...installed.flatMap((pkg) =>
-				pkg.resources.skills
-					? [{ path: path.join(pkg.rootPath, pkg.resources.skills), rootPath: pkg.rootPath, scope: "package" as const }]
-					: [],
-			),
-		],
-	}).items;
-	const installedPrompts = loadPromptTemplates({
-		cwd,
-		roots: [
-			{ path: path.join(pancodeConfigDir(), "prompts"), scope: "user" },
-			{ path: path.join(cwd, ".pancode/prompts"), scope: "project" },
-			...installed.flatMap((pkg) =>
-				pkg.resources.prompts
-					? [{ path: path.join(pkg.rootPath, pkg.resources.prompts), rootPath: pkg.rootPath, scope: "package" as const }]
-					: [],
-			),
-		],
-	}).items;
-	const promptBodies = new Set(
-		installedPrompts.flatMap((prompt) => {
-			try {
-				return [prose(inventoryText(prompt.filePath)).body];
-			} catch {
-				return [];
-			}
-		}),
-	);
-	const installedContent = new Set(
-		installed.flatMap((pkg) => {
-			try {
-				const files = tree(pkg.rootPath);
-				delete files["plugin.json"];
-				return [digest(files)];
-			} catch {
-				return [];
-			}
-		}),
-	);
+	const {
+		installed,
+		skillHashes,
+		skillBodies,
+		promptBodies,
+		installedContent,
+		bySource,
+		agentDirs,
+		skillNames,
+		promptNames,
+	} = passDerived(`interop-installed\0${cwd}`, () => installedResources(cwd));
 	const planned = new Set<string>();
 	/** Source plugins PanCode already holds, so the resources they provide read as adopted too. */
 	const adoptedPlugins = new Set<string>();
@@ -580,16 +604,19 @@ export function planInteropAdoption(input: {
 			continue;
 		}
 		try {
-			if (
-				item.kind === "skill" &&
-				installedSkills.some((skill) => skill.normalizedHash === normalizedSkillHash(inventoryText(item.path)))
-			) {
-				skip("Already installed: same skill content digest.", true);
-				continue;
-			}
-			if (item.kind === "prompt" && promptBodies.has(prose(inventoryText(item.path)).body)) {
-				skip("Already installed: same prompt content digest.", true);
-				continue;
+			if (item.kind === "skill" || item.kind === "prompt") {
+				const raw = inventoryText(item.path);
+				const body = textKey(prose(raw).body);
+				if (!body) {
+					skip("Empty resource body.");
+					continue;
+				}
+				if (
+					item.kind === "skill" ? skillHashes.has(normalizedSkillHash(raw)) || skillBodies.has(body) : promptBodies.has(body)
+				) {
+					skip(`Already installed: same ${item.kind} content.`, true);
+					continue;
+				}
 			}
 			const value = prepared(item, input.host);
 			const missing = unmetRequirements(value.requirements, cwd, scope, vendorOf(value.format));
@@ -600,16 +627,28 @@ export function planInteropAdoption(input: {
 				continue;
 			}
 			const hash = digest(value.files);
+			const previous = bySource.get(path.resolve(item.path));
+			const content = digestWithoutManifest(value.files);
+			if (previous && previous.hash !== content) {
+				skip(`Source changed since import. Review ${previous.id} in the hub before replacing it.`);
+				continue;
+			}
 			if (item.kind === "plugin" && installed.some((pkg) => pkg.id === value.id && pkg.version === value.version)) {
 				planned.add(item.path);
 				adoptedPlugins.add(item.path);
 				skip("Already installed: same package id and version.", true);
 				continue;
 			}
-			const resourceFiles = { ...value.files };
-			delete resourceFiles["plugin.json"];
-			if (Object.keys(resourceFiles).length > 0 && installedContent.has(digest(resourceFiles))) {
+			if (installedContent.has(content)) {
 				skip("Already installed: same content digest.", true);
+				continue;
+			}
+			if (
+				(item.kind === "agent" && agentDirs.some((dir) => existsSync(path.join(dir, `${safeName(item.name)}.md`)))) ||
+				(item.kind === "skill" && skillNames.has(item.name)) ||
+				(item.kind === "prompt" && promptNames.has(safeName(item.name)))
+			) {
+				skip(`PanCode already has a ${item.kind} named ${item.name}; it will not be replaced.`);
 				continue;
 			}
 
