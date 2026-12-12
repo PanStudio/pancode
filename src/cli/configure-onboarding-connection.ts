@@ -104,13 +104,10 @@ export const OFFERED_STEP: Step = {
 			answers.apiKeyEnv = route.connection.auth?.apiKeyEnvVar;
 			answers.credential = answers.apiKeyEnv ? "env" : route.connection.auth?.apiKeyRef ? "keep" : undefined;
 			answers.contextWindow = route.connection.capabilities?.contextWindow;
-			answers.inventory =
-				route.detectedModels && route.detectedModels.length > 0
-					? { models: [...route.detectedModels], source: "probe" }
-					: {
-							models: route.model ? [route.model] : [],
-							source: route.kind === "local-server" ? "probe" : "catalog",
-						};
+			answers.inventory = {
+				models: route.model ? [route.model] : [],
+				source: route.kind === "local-server" ? "probe" : "catalog",
+			};
 			// A detected Copilot or Claude CLI route installs its SDK component (with one confirm) and connects now.
 			if (route.runtime.id === "copilot-sdk" || route.runtime.id === "claude-sdk") {
 				const ready =
@@ -122,14 +119,11 @@ export const OFFERED_STEP: Step = {
 					continue;
 				}
 				if (ready !== "next") return ready;
-				const installedNow = route.needsComponent !== undefined;
 				delete route.needsComponent;
-				if (route.runtime.id === "claude-sdk" || installedNow || !route.detectedModels?.length) {
-					const live = await resolveSupportedWireModels(route.runtime, draftDescriptor(answers, route.runtime, false));
-					if (live.models.length > 0) {
-						answers.inventory = live;
-						answers.model = preferredModelFor(live, supportFor(route.runtime)) ?? live.models[0] ?? answers.model;
-					}
+				const live = await resolveSupportedWireModels(route.runtime, draftDescriptor(answers, route.runtime, false));
+				if (live.models.length > 0) {
+					answers.inventory = live;
+					answers.model = preferredModelFor(live, supportFor(route.runtime)) ?? live.models[0] ?? answers.model;
 				}
 			}
 			wizard.answer("Using", offeredRow(route).label);

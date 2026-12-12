@@ -52,8 +52,6 @@ export interface DetectedChatRoute {
 	needsComponent?: RuntimeComponentId;
 	/** Vendor CLI binary resolved on PATH for CLI-detected routes. */
 	detectedBinary?: string;
-	/** Enabled model ids already read from the provider or SDK during detection. */
-	detectedModels?: ReadonlyArray<string>;
 }
 
 export type OnboardingOfferedRoute = DetectedChatRoute & {
@@ -249,7 +247,6 @@ async function detectChatRoutes(
 				model: login.model,
 				...(!login.componentInstalled ? { needsComponent: "copilot-sdk" as const } : {}),
 				...(login.binary !== undefined ? { detectedBinary: login.binary } : {}),
-				...(login.models !== undefined ? { detectedModels: login.models } : {}),
 			});
 		}
 	}

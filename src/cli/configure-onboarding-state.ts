@@ -222,20 +222,13 @@ export function draftDescriptor(
 
 /** Rows of the first-run list, saying where each route came from in the user's words. */
 export function offeredRow(route: OfferedRoute): { label: string; hint: string } {
-	if (route.needsComponent === "copilot-sdk") {
-		const accountMatch = /\(([^)]+)\)$/u.exec(route.source);
-		const label = accountMatch
-			? `GitHub Copilot CLI (${accountMatch[1]}), install Copilot SDK`
-			: "GitHub Copilot CLI found, install Copilot SDK";
-		return { label, hint: "installs copilot-sdk component and connects in one step" };
-	}
-	if (route.needsComponent === "claude-sdk") {
-		const accountMatch = /\(([^)]+)\)$/u.exec(route.source);
-		const label = accountMatch
-			? `Claude CLI (${accountMatch[1]}), install Claude SDK`
-			: "Claude CLI found, install Claude SDK";
-		return { label, hint: "worker runtime; installs claude-sdk component and connects" };
-	}
+	if (route.needsComponent === "copilot-sdk")
+		return { label: "GitHub Copilot CLI found, install Copilot SDK", hint: "checks sign-in after installation" };
+	if (route.needsComponent === "claude-sdk")
+		return {
+			label: "Claude Code signed in, install Claude SDK",
+			hint: "worker runtime; installs the component and connects",
+		};
 	if (route.runtime.id === "claude-sdk" && route.detectedBinary) {
 		return {
 			label: `Claude Agent SDK, ${route.source}`,

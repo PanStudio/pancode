@@ -69,8 +69,6 @@ export async function prepareCopilotSdk(io: CopilotSetupIo): Promise<CopilotSetu
 interface DetectedCopilotLogin {
 	account?: CopilotAccount;
 	model: string;
-	/** Model ids returned by the SDK when already installed; absent before component install. */
-	models?: string[];
 	/** False when detected from the installed `copilot` CLI before `copilot-sdk` is installed. */
 	componentInstalled: boolean;
 	/** Resolved `copilot` executable on PATH when detected before component install. */
@@ -102,11 +100,7 @@ function copilotCliHint(env: NodeJS.ProcessEnv): DetectedCopilotLogin | null {
 	};
 }
 
-/**
- * A `copilot login` session, for detected-route onboarding. Uses the installed SDK when present, or
- * detects an installed `copilot` CLI and existing login before the `copilot-sdk` component is installed
- * without starting any download or login flow; nothing is billed.
- */
+/** Onboarding asks only for status. Returning users need a verified model before taking a route. */
 export async function detectCopilotLogin(
 	timeoutMs: number,
 	options: { env?: NodeJS.ProcessEnv; inspectComponent?: typeof inspectRuntimeComponent; statusOnly?: boolean } = {},
@@ -138,7 +132,6 @@ export async function detectCopilotLogin(
 			return {
 				account,
 				model,
-				models: models.map((row) => row.id),
 				componentInstalled: true,
 			};
 		} catch {
