@@ -1976,6 +1976,62 @@ export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutato
 	return committed;
 }
 
+function assertNotSymlink(path: string): void {
+	try {
+		if (lstatSync(path).isSymbolicLink()) throw new Error(`project settings path is a symlink: ${path}`);
+	} catch (error) {
+		if (!isRecord(error) || error.code !== "ENOENT") throw error;
+	}
+}
+
+function withProjectLocalSettingsLock<T>(
+	cwd: string,
+	run: (ctx: {
+		localFile: string;
+		readLocalBlob: () => Record<string, unknown>;
+		commitLocal: (saved: unknown) => void;
+	}) => T,
+): T {
+	const root = pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml");
+	const configDir = join(root, ".pancode");
+	const localFile = join(configDir, "settings.local.yaml");
+	assertNotSymlink(configDir);
+	return withStateFileLockSync(localFile, () => {
+		for (const path of [configDir, join(configDir, "settings.yaml"), localFile]) assertNotSymlink(path);
+		const beforeSurface = captureProjectSurface(cwd, "settings");
+		const bothAbsent = beforeSurface.files.every((file) => file.text === null && file.error === undefined);
+		if (beforeSurface.verdict !== "trusted" && !bothAbsent) {
+			throw new Error(
+				`project settings are ${beforeSurface.verdict}; review with pancode config trust settings before saving`,
+			);
+		}
+		const readLocalBlob = (): Record<string, unknown> => {
+			const localIssues: SettingsLayerIssue[] = [];
+			const local = readRawLayer("project.local", localFile, localIssues, beforeSurface.files[1]?.text ?? undefined);
+			if (localIssues.length > 0 || (local.blob === undefined && beforeSurface.files[1]?.text !== null)) {
+				throw new Error("project local settings cannot be parsed for saving");
+			}
+			return local.blob ?? {};
+		};
+		const commitLocal = (saved: unknown): void => {
+			const bytes = renderYamlPreservingLayout(beforeSurface.files[1]?.text ?? null, saved);
+			const teamBefore = beforeSurface.files[0]?.hash;
+			assertOperatorTrustWriter();
+			safeResourceWrite(localFile, bytes, { mode: 0o600 });
+			const afterSurface = captureProjectSurface(cwd, "settings");
+			if (
+				afterSurface.files[0]?.hash !== teamBefore ||
+				afterSurface.files[1]?.text !== bytes ||
+				!afterSurface.contentHash
+			) {
+				throw new Error("project settings changed while saving; review with pancode config trust settings");
+			}
+			recordProjectSurfaceTrust(cwd, "settings", afterSurface.contentHash);
+		};
+		return run({ localFile, readLocalBlob, commitLocal });
+	});
+}
+
 /**
  * Persist one explicit project-scoped settings mutation in the private local
  * layer. The existing settings surface must already be trusted, unless both
@@ -1989,40 +2045,13 @@ export function updateProjectLocalSettings(
 	mutate: SettingsMutator,
 	options: { pin?: string } = {},
 ): PancodeSettings {
-	const root = pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml");
-	const localFile = join(root, ".pancode", "settings.local.yaml");
-	const configDir = join(root, ".pancode");
-	try {
-		if (lstatSync(configDir).isSymbolicLink()) throw new Error(`project settings path is a symlink: ${configDir}`);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-	}
-	return withStateFileLockSync(localFile, () => {
-		for (const path of [configDir, join(configDir, "settings.yaml"), localFile]) {
-			try {
-				if (lstatSync(path).isSymbolicLink()) throw new Error(`project settings path is a symlink: ${path}`);
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			}
-		}
-		const beforeSurface = captureProjectSurface(cwd, "settings");
-		const bothAbsent = beforeSurface.files.every((file) => file.text === null && file.error === undefined);
-		if (beforeSurface.verdict !== "trusted" && !bothAbsent) {
-			throw new Error(
-				`project settings are ${beforeSurface.verdict}; review with pancode config trust settings before saving`,
-			);
-		}
+	return withProjectLocalSettingsLock(cwd, ({ localFile, readLocalBlob, commitLocal }) => {
 		const current = readStrictLayeredSettings(cwd).settings;
 		const candidate = structuredClone(current);
 		const next = mutate(candidate) ?? candidate;
 		const validation = validateSettings(JSON.parse(JSON.stringify(next)));
 		if (validation.issues.length > 0) throw new SettingsValidationError(validation.issues);
-		const localIssues: SettingsLayerIssue[] = [];
-		const local = readRawLayer("project.local", localFile, localIssues, beforeSurface.files[1]?.text ?? undefined);
-		if (localIssues.length > 0 || (local.blob === undefined && beforeSurface.files[1]?.text !== null)) {
-			throw new Error("project local settings cannot be parsed for saving");
-		}
-		const delta = applySettingsDelta(local.blob ?? {}, current, validation.settings);
+		const delta = applySettingsDelta(readLocalBlob(), current, validation.settings);
 		const saved = options.pin !== undefined ? pinSettingsLeaf(delta, validation.settings, options.pin) : delta;
 		const fundingIssues: SettingsLayerIssue[] = [];
 		stripProjectFunding(saved as Record<string, unknown>, "project.local", fundingIssues);
@@ -2060,19 +2089,7 @@ export function updateProjectLocalSettings(
 		) {
 			throw new Error("project settings save would not produce the requested effective settings");
 		}
-		const bytes = renderYamlPreservingLayout(beforeSurface.files[1]?.text ?? null, saved);
-		const teamBefore = beforeSurface.files[0]?.hash;
-		assertOperatorTrustWriter();
-		safeResourceWrite(localFile, bytes, { mode: 0o600 });
-		const afterSurface = captureProjectSurface(cwd, "settings");
-		if (
-			afterSurface.files[0]?.hash !== teamBefore ||
-			afterSurface.files[1]?.text !== bytes ||
-			!afterSurface.contentHash
-		) {
-			throw new Error("project settings changed while saving; review with pancode config trust settings");
-		}
-		recordProjectSurfaceTrust(cwd, "settings", afterSurface.contentHash);
+		commitLocal(saved);
 		const committed = readStrictLayeredSettings(cwd).settings;
 		if (!settingsValuesEqual(committed, validation.settings)) {
 			throw new Error("project settings save was overridden by another settings layer");
@@ -2183,35 +2200,8 @@ export function writeProjectLocalRoutes(
 	cwd: string,
 ): void {
 	const normalized = entries.map(({ key, value }) => ({ key, value: validateRouteWriteEntry(key, value) }));
-	const root = pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml");
-	const localFile = join(root, ".pancode", "settings.local.yaml");
-	const configDir = join(root, ".pancode");
-	try {
-		if (lstatSync(configDir).isSymbolicLink()) throw new Error(`project settings path is a symlink: ${configDir}`);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-	}
-	withStateFileLockSync(localFile, () => {
-		for (const path of [configDir, join(configDir, "settings.yaml"), localFile]) {
-			try {
-				if (lstatSync(path).isSymbolicLink()) throw new Error(`project settings path is a symlink: ${path}`);
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			}
-		}
-		const beforeSurface = captureProjectSurface(cwd, "settings");
-		const bothAbsent = beforeSurface.files.every((file) => file.text === null && file.error === undefined);
-		if (beforeSurface.verdict !== "trusted" && !bothAbsent) {
-			throw new Error(
-				`project settings are ${beforeSurface.verdict}; review with pancode config trust settings before saving`,
-			);
-		}
-		const localIssues: SettingsLayerIssue[] = [];
-		const local = readRawLayer("project.local", localFile, localIssues, beforeSurface.files[1]?.text ?? undefined);
-		if (localIssues.length > 0 || (local.blob === undefined && beforeSurface.files[1]?.text !== null)) {
-			throw new Error("project local settings cannot be parsed for saving");
-		}
-		const saved = mutateRawRoutesBatch(local.blob ?? {}, normalized);
+	withProjectLocalSettingsLock(cwd, ({ localFile, readLocalBlob, commitLocal }) => {
+		const saved = mutateRawRoutesBatch(readLocalBlob(), normalized);
 		const userIssues: SettingsLayerIssue[] = [];
 		const user = readRawLayer("user", settingsPath(), userIssues);
 		const judgeIssues: SettingsLayerIssue[] = [];
@@ -2238,19 +2228,7 @@ export function writeProjectLocalRoutes(
 		if (added.length > 0) {
 			throw new Error(`project route cannot be saved: ${added[0]?.path}: ${added[0]?.message}`);
 		}
-		const bytes = renderYamlPreservingLayout(beforeSurface.files[1]?.text ?? null, saved);
-		const teamBefore = beforeSurface.files[0]?.hash;
-		assertOperatorTrustWriter();
-		safeResourceWrite(localFile, bytes, { mode: 0o600 });
-		const afterSurface = captureProjectSurface(cwd, "settings");
-		if (
-			afterSurface.files[0]?.hash !== teamBefore ||
-			afterSurface.files[1]?.text !== bytes ||
-			!afterSurface.contentHash
-		) {
-			throw new Error("project settings changed while saving; review with pancode config trust settings");
-		}
-		recordProjectSurfaceTrust(cwd, "settings", afterSurface.contentHash);
+		commitLocal(saved);
 	});
 }
 
