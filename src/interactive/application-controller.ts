@@ -38,8 +38,6 @@ export const CLOSED_ACTION_ORDER = [
 export const SURFACE_ACTION_ORDER = [
 	"pancode.suspend",
 	"pancode.output.cycle",
-	// A live microphone must stop from wherever the keyboard is.
-	"pancode.dictation.toggle",
 ] as const satisfies ReadonlyArray<PancodeKeybinding>;
 
 /** Direct panel switches: work from Chat and from any mounted internal panel, never over blocking modals. */
@@ -137,6 +135,10 @@ export interface ApplicationControllerDeps {
 	extensionKey?: (data: string) => boolean;
 	/** A key release (kitty protocol only); dictation's hold ends on it. */
 	keyReleased?: (data: string) => void;
+	/** True while local dictation is preparing, listening, or stopping so its trigger stops from any surface. */
+	isDictationActive?: () => boolean;
+	/** Esc with composer focus cancels active dictation ahead of steer or run cancellation. */
+	cancelDictation?: () => boolean;
 	hasQueuedMessages?: () => boolean;
 	explainProtectedExit?: () => void;
 	/** An Esc was absorbed because it followed one that closed a surface; the run is still going. */
@@ -504,6 +506,14 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			setShutdownArmed(false);
 		}
 		if (deps.leaderKeys.route(data)) return { consume: true };
+		// A live microphone stops from any surface; starting dictation stays composer-only.
+		if (
+			deps.isDictationActive?.() === true &&
+			deps.matchesAction(data, "pancode.dictation.toggle") &&
+			deps.dispatchAction("pancode.dictation.toggle")
+		) {
+			return { consume: true };
+		}
 		// Suspend (#413) and the tier cycle (FX-13) escape every modal owner before it routes the key. The
 		// side-question, context view, cards and dispatch board consume every key they see, and transcript search
 		// forwards everything to its box, so checking after them swallowed the key.
@@ -545,6 +555,10 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		if (deps.getOverlayState() === "closed" && deps.closeGlance?.()) {
 			if (isEscapeKey(data)) lastOwnerEscapeAt = deps.clock.now();
 			deps.requestRender();
+			return { consume: true };
+		}
+		if (isEscapeKey(data) && deps.cancelDictation?.()) {
+			lastOwnerEscapeAt = deps.clock.now();
 			return { consume: true };
 		}
 		if (isEscapeKey(data) && deps.cancelSteerDraft?.()) {

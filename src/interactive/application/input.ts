@@ -15,6 +15,7 @@ import { TuiAltScreen } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
 import { toggleContextBoard } from "../context-board.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
+import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
@@ -31,98 +32,223 @@ function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArra
 	return settings ? resolveAvailableThinkingLevels(deps.providers, settings) : ["off"];
 }
 
-/** Lazy bridge to dictation.ts so an unused microphone costs nothing at boot. */
-function createDictationTrigger(scope: ApplicationScope) {
+type DictationModule = typeof import("../dictation.js");
+type VoiceEdge = "press" | "release" | "stop";
+
+/** Shared lazy controller for keyboard dictation and `/voice` so an unused microphone costs nothing at boot. */
+function createVoiceController(scope: ApplicationScope) {
 	const { tui } = scope;
 	const { keybindings, footer, notify, editor } = scope.appPresentation;
-	let session: Promise<import("../dictation.js").Dictation> | null = null;
-	let loaded: import("../dictation.js").Dictation | null = null;
-	let pending: Array<readonly ["press" | "release" | "cancel", number]> = [];
+	let loading: Promise<{ mod: DictationModule; instance: import("../dictation.js").Dictation }> | null = null;
+	let ready: { mod: DictationModule; instance: import("../dictation.js").Dictation } | null = null;
+	let pending: Array<readonly [VoiceEdge, number]> = [];
 	let disposed = false;
+	let menuOpen = false;
 
-	const forward = (
-		target: import("../dictation.js").Dictation,
-		edge: "press" | "release" | "cancel",
-		at: number,
-	): void => {
-		if (edge === "press") target.press(at);
-		else if (edge === "release") target.release(at);
-		else target.cancel();
+	const keyLabel = (): string => keybindings.actionLabel("pancode.dictation.toggle");
+	const keyDisabled = (): boolean => keybindings.isDisabled("pancode.dictation.toggle");
+	const isComposerBlocked = (): boolean =>
+		scope.overlayLifecycle.getState() !== "closed" || (tui instanceof TuiAltScreen && tui.isSearchFocused);
+	const hasPendingStart = (): boolean => {
+		let active = false;
+		for (const [edge] of pending) active = edge === "press" ? true : edge === "stop" ? false : active;
+		return active;
+	};
+	const isActive = (): boolean => (ready !== null ? ready.instance.phase() !== "idle" : hasPendingStart());
+
+	const forward = (instance: import("../dictation.js").Dictation, edge: VoiceEdge, at: number): void => {
+		if (edge === "press") instance.press(at);
+		else if (edge === "release") instance.release(at);
+		else instance.stop();
 	};
 
-	const trigger = (edge: "press" | "release" | "cancel"): void => {
-		if (disposed) return;
+	const ensureLoaded = (): Promise<{ mod: DictationModule; instance: import("../dictation.js").Dictation }> => {
+		if (loading !== null) return loading;
+		const promise = import("../dictation.js").then((mod) => {
+			const instance = mod.createDictation({
+				keyLabel,
+				status: (text) => {
+					scope.dictationStatus = text;
+					footer.refresh();
+					tui.requestRender();
+				},
+				notify: (level, text) => notify(level, text, "dictation"),
+				confirm: async (question) => {
+					const result = await scope.overlayLifecycle.openTransientAskUserOverlayState([
+						{
+							header: "Dictation",
+							question,
+							fixedChoices: true,
+							options: [{ label: "Install" }, { label: "Not now" }],
+						},
+					]);
+					return result.cancelled !== true && result.answers[0]?.options?.[0] === "Install";
+				},
+				insert: (text) => {
+					const draft = editor.getText();
+					editor.insertTextAtCursor(draft.length > 0 && !/\s$/u.test(draft) ? ` ${text}` : text);
+					tui.requestRender();
+				},
+			});
+			if (disposed) {
+				instance.dispose();
+				return { mod, instance };
+			}
+			const pair = { mod, instance };
+			ready = pair;
+			const queued = pending;
+			pending = [];
+			for (const [edge, at] of queued) forward(instance, edge, at);
+			return pair;
+		});
+		loading = promise;
+		promise.catch((error: unknown) => {
+			if (loading === promise) loading = null;
+			pending = [];
+			if (disposed) return;
+			notify(
+				"warning",
+				`Dictation could not load: ${error instanceof Error ? error.message : String(error)}`,
+				"dictation",
+			);
+		});
+		return promise;
+	};
+
+	const enqueue = (edge: VoiceEdge): void => {
 		const at = performance.now();
-		if (loaded !== null) {
-			forward(loaded, edge, at);
-			return;
-		}
-		if (session === null) {
-			if (edge !== "press") return;
-			pending = [[edge, at]];
-			const loading = import("../dictation.js").then(({ createDictation }) =>
-				createDictation({
-					keyLabel: () => keybindings.actionLabel("pancode.dictation.toggle"),
-					status: (text) => {
-						scope.dictationStatus = text;
-						footer.refresh();
-						tui.requestRender();
-					},
-					notify: (level, text) => notify(level, text, "dictation"),
-					confirm: async (question) => {
-						const result = await scope.overlayLifecycle.openTransientAskUserOverlayState([
-							{
-								header: "Dictation",
-								question,
-								fixedChoices: true,
-								options: [{ label: "Install" }, { label: "Not now" }],
-							},
-						]);
-						return result.cancelled !== true && result.answers[0]?.options?.[0] === "Install";
-					},
-					insert: (text) => {
-						const draft = editor.getText();
-						editor.insertTextAtCursor(draft.length > 0 && !/\s$/u.test(draft) ? ` ${text}` : text);
-						tui.requestRender();
-					},
-				}),
-			);
-			session = loading;
-			loading.then(
-				(instance) => {
-					if (disposed) {
-						instance.dispose();
-						return;
-					}
-					loaded = instance;
-					const queued = pending;
-					pending = [];
-					for (const [kind, ts] of queued) forward(instance, kind, ts);
-				},
-				(error: unknown) => {
-					if (session === loading) session = null;
-					pending = [];
-					if (disposed) return;
-					notify(
-						"warning",
-						`Dictation could not load: ${error instanceof Error ? error.message : String(error)}`,
-						"dictation",
-					);
-				},
-			);
+		if (ready !== null) {
+			forward(ready.instance, edge, at);
 			return;
 		}
 		pending.push([edge, at]);
+		void ensureLoaded();
 	};
+
+	const openMenu = async (mod: DictationModule, instance: import("../dictation.js").Dictation): Promise<void> => {
+		if (menuOpen || disposed) return;
+		menuOpen = true;
+		try {
+			const phase = instance.phase();
+			const readiness = mod.inspectDictationReadiness();
+			const keyText = keyDisabled()
+				? "unbound (/voice settings to bind)"
+				: `${keyLabel()} (tap on/off, hold 400ms+, Esc cancels)`;
+			const recorderNote = typeof readiness.capture === "string" ? "recorder unavailable" : `recorder: ${readiness.capture.name}`;
+			const engineNote = readiness.engineUnsupported
+				? "engine unsupported"
+				: readiness.engineInstalled
+					? "engine installed"
+					: "engine not installed";
+			const modelNote = readiness.modelPresent ? "model cached" : "model not cached";
+			const primary =
+				phase === "idle"
+					? [{ label: "Start dictation", description: "Listen and insert into the composer (never sends)" }]
+					: phase === "listening"
+						? [
+								{ label: "Stop & insert", description: "Finish recording and insert transcript into the composer" },
+								{ label: "Cancel dictation", description: "Abort recording without inserting text" },
+							]
+						: [{ label: "Cancel dictation", description: `Abort ${phase} without inserting text` }];
+			const result = await scope.overlayLifecycle.openTransientAskUserOverlayState([
+				{
+					header: "Voice",
+					question: `State: ${phase} ${GLYPH.sep} Key: ${keyText} ${GLYPH.sep} ${recorderNote}, ${engineNote}, ${modelNote} (untested)`,
+					fixedChoices: true,
+					operator_only: true,
+					options: [
+						...primary,
+						{ label: "Status & platform check", description: "Show readiness, recorder, engine, model, and platform hints" },
+						{ label: "Keybinding settings", description: "Open Keyboard settings (interface.keybindings)" },
+					],
+				},
+			]);
+			if (disposed || result.cancelled === true || result.unavailable === true) return;
+			const picked = result.answers[0]?.options?.[0];
+			if (picked === "Start dictation") command("start");
+			else if (picked === "Stop & insert") command("stop");
+			else if (picked === "Cancel dictation") command("cancel");
+			else if (picked === "Status & platform check") command("status");
+			else if (picked === "Keybinding settings") command("settings");
+		} finally {
+			menuOpen = false;
+		}
+	};
+
+	const command = (action: VoiceSlashAction): void => {
+		if (disposed) return;
+		if (action === "settings") {
+			scope.overlayLifecycle.openSettingsOverlayState("chat", "interface.keybindings");
+			return;
+		}
+		if ((action === "stop" || action === "cancel") && !isActive()) {
+			notify("info", "Voice dictation is not running.", "dictation");
+			return;
+		}
+		void ensureLoaded().then(
+			({ mod, instance }) => {
+				if (disposed) return;
+				if (action === "status") {
+					notify(
+						"info",
+						mod.formatVoiceStatus(instance.phase(), mod.inspectDictationReadiness(), keyLabel(), keyDisabled()),
+						"dictation",
+					);
+				} else if (action === "start") {
+					if (isComposerBlocked()) {
+						notify("info", "Close the active overlay before starting voice dictation.", "dictation");
+					} else if (instance.phase() !== "idle") {
+						notify("info", `Voice dictation is already ${instance.phase()}.`, "dictation");
+					} else {
+						instance.start();
+					}
+				} else if (action === "stop") {
+					const phase = instance.phase();
+					if (phase === "idle") notify("info", "Voice dictation is not running.", "dictation");
+					else if (phase === "stopping") notify("info", "Voice dictation is already transcribing.", "dictation");
+					else {
+						instance.stop();
+						if (phase === "preparing") notify("info", "Voice startup cancelled.", "dictation");
+					}
+				} else if (action === "cancel") {
+					if (instance.cancel()) notify("info", "Voice dictation cancelled.", "dictation");
+					else notify("info", "Voice dictation is not running.", "dictation");
+				} else {
+					void openMenu(mod, instance);
+				}
+			},
+			() => undefined,
+		);
+	};
+
 	return {
-		press: () => trigger("press"),
-		release: () => trigger("release"),
-		cancel: () => trigger("cancel"),
-		dispose: () => {
+		isActive,
+		press: (): boolean => {
+			if (disposed) return false;
+			if (isComposerBlocked()) {
+				if (!isActive()) return false;
+				enqueue("stop");
+				return true;
+			}
+			enqueue("press");
+			return true;
+		},
+		release: (): void => {
+			if (disposed || (ready === null && loading === null)) return;
+			enqueue("release");
+		},
+		cancel: (): boolean => {
+			if (disposed || !isActive()) return false;
+			if (ready !== null) return ready.instance.cancel();
+			pending = [];
+			return true;
+		},
+		command,
+		dispose: (): void => {
 			disposed = true;
 			pending = [];
-			loaded?.dispose();
-			loaded = null;
+			ready?.instance.dispose();
+			ready = null;
 		},
 	};
 }
@@ -240,7 +366,7 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 		);
 	};
-	const dictation = createDictationTrigger(scope);
+	const voice = createVoiceController(scope);
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
@@ -252,7 +378,7 @@ export function createAppInput(scope: ApplicationScope) {
 		},
 		...extensionKeys.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
 		keyReleased: (data) => {
-			if (keybindings.matches(data, "pancode.dictation.toggle")) dictation.release();
+			if (keybindings.matches(data, "pancode.dictation.toggle")) voice.release();
 		},
 		hasQueuedMessages: () => {
 			const queue = deps.chat.queuedMessages();
@@ -359,7 +485,9 @@ export function createAppInput(scope: ApplicationScope) {
 			copyCommand: () => {
 				void commandClipboard.copyLatest();
 			},
-			dictate: dictation.press,
+			dictate: voice.press,
+			isDictationActive: voice.isActive,
+			cancelDictation: voice.cancel,
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),
@@ -473,7 +601,7 @@ export function createAppInput(scope: ApplicationScope) {
 				terminalRefresh.dispose();
 				userTasksInbox?.dispose();
 				attachController.dispose();
-				dictation.dispose();
+				voice.dispose();
 				detachedBatchWake.dispose();
 				interactiveSubscriptions.dispose();
 				exitSummary.dispose();
@@ -586,5 +714,6 @@ export function createAppInput(scope: ApplicationScope) {
 		exitBlocker,
 		exitAfterSettle,
 		undeliveredMessages,
+		voice: voice.command,
 	};
 }

@@ -217,6 +217,8 @@ export interface InteractiveSlashRuntimeDeps {
 	openView: (filter?: string) => void;
 	/** The attach socket behind `/attach`. Absent outside the interactive terminal. */
 	attach?: AttachOperations;
+	/** Local dictation control behind `/voice`. Absent outside the interactive terminal. */
+	voice?: SlashCommandContext["voice"];
 	/** The shared job control behind `/loop`. Absent where no session-owned job host exists. */
 	jobs?: JobOperations;
 	openModel: () => void;
