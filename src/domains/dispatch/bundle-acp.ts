@@ -61,7 +61,7 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 					admissionTicket,
 				),
 			);
-			const spawned = Object.assign(admitted, await spawnAcpPeer(rt, admitted));
+			const spawned = Object.assign(admitted, await spawnAcpPeer(rt, admitted, signal));
 			running = Object.assign(spawned, await openAcpRun(rt, spawned));
 		} catch (error) {
 			// Admission, spawn or run setup threw: no run will seal, so the seat's attempt ends here.

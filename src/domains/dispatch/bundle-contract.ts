@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isAbsolute } from "node:path";
+import { AdmissionCanceledError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { DispatchContract } from "./contract.js";
 import { sealCouncilSynthesis } from "./council-synthesis.js";
@@ -199,7 +200,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 				return;
 			const rootRunId = rt.control.controlRootFor(runId);
 			const run = rt.control.currentAssignmentRun(runId);
-			rt.control.canceledControlRoots.add(rootRunId);
+			rt.control.cancellationFor(rootRunId).abort(new AdmissionCanceledError(reason?.detail));
 			if (reason?.cause === "steer") rt.control.steerCanceledRoots.add(rootRunId);
 			const queued = rt.capacity.pendingCapacity.get(rootRunId);
 			// A fleet member waits for its own slot under its control root without a queued row; with no live

@@ -64,9 +64,11 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		/** The attempt held for this retry when it was scheduled. */
 		heldSeat: AttemptLedgerSeat | null = null,
 	): Promise<void> {
+		const controlRoot = rt.control.controlRootOf(run.runId, run.lineage.rootRunId);
+		const { signal } = rt.control.cancellationFor(controlRoot);
 		if (rt.drain.draining || !rt.retry.retryChainIsLive(run)) {
 			suppressRetrySeat(heldSeat, "canceled", `retry attempt ${attempt} no longer runs: its chain ended`);
-			rt.runs.releaseMemberCapacityDurably(rt.control.controlRootOf(run.runId, run.lineage.rootRunId));
+			rt.runs.releaseMemberCapacityDurably(controlRoot);
 			return;
 		}
 		const excludesHost = decision.excludedRouteParts.includes("host");
@@ -106,7 +108,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		const notRefused =
 			(refused: ReadonlyArray<{ connection: string; model: string }>) => (candidate: DispatchFailoverCandidate) =>
 				!refused.some((entry) => entry.connection === candidate.connection && entry.model === candidate.model);
-		const reasonKey = rt.retry.retryReasonKey(rt.control.controlRootFor(run.runId), attempt);
+		const reasonKey = rt.retry.retryReasonKey(controlRoot, attempt);
 		rt.retry.retryReasons.set(reasonKey, reason);
 		const retrySamples = routeObserver.snapshot().samplesFor;
 		try {
@@ -214,11 +216,9 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				}
 				if (decision.excludedRouteParts.includes("runtime")) delete retryReq.workerRuntime;
 			}
-			const handle = await dispatchRetryAcrossAlternates(run, retryReq, nextRoute, moveReason);
-			// Cancellation can arrive while retry admission is awaiting a handle.
-			if (rt.control.canceledControlRoots.has(rt.control.controlRootOf(run.runId, run.lineage.rootRunId))) {
-				rt.contract.contract.abort(handle.runId);
-			}
+			const handle = await dispatchRetryAcrossAlternates(run, retryReq, nextRoute, moveReason, signal);
+			// A spawned worker can still be opening its running row when cancellation arrives.
+			if (signal.aborted && !rt.runs.active.get(handle.runId)?.aborted) rt.contract.contract.abort(handle.runId);
 			// The assignment folds every attempt into one stream with a reset marker.
 			const marker: AssignmentAttemptStartEvent = {
 				type: "attempt_start",
@@ -239,7 +239,15 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			});
 		} catch (err) {
 			rt.retry.retryReasons.delete(reasonKey);
-			rt.retry.retryBackoff.delete(rt.control.controlRootFor(run.runId));
+			rt.retry.retryBackoff.delete(controlRoot);
+			if (signal.aborted || rt.drain.draining) {
+				suppressRetrySeat(heldSeat, "canceled", `retry attempt ${attempt} canceled during admission`);
+				if (controlRoot === run.lineage.rootRunId)
+					rt.runs.settleAssignmentDurably(asAssignmentId(controlRoot), controlRoot, await run.finalPromise, "canceled");
+				else rt.runs.releaseMemberCapacityDurably(controlRoot);
+				context.bus.emit("run.progressed", { ...activeRunEventIdentity(run), event: { type: "retry_canceled", attempt } });
+				return;
+			}
 			const message = err instanceof Error ? err.message : String(err);
 			const routesRefused = err instanceof RetryRoutesRefusedError;
 			const denial = routesRefused ? message : `retry attempt ${attempt} rejected: ${message}`;
@@ -252,7 +260,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				const previousReceipt = await run.finalPromise;
 				rt.runs.settleAssignmentDurably(
 					asAssignmentId(run.lineage.rootRunId),
-					rt.control.controlRootOf(run.runId),
+					controlRoot,
 					previousReceipt,
 					"failed",
 					denial,
@@ -290,15 +298,16 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		retryReq: DispatchRequest,
 		nextRoute: NextRetryRoute | null,
 		moveReason: string,
+		signal: AbortSignal,
 	): ReturnType<typeof rt.drain.dispatch> {
 		const refused: Array<{ connection: string; model: string; words: string }> = [];
 		for (;;) {
 			try {
-				return await rt.drain.dispatch(
-					retryReq,
-					undefined,
-					run.hostRun === undefined ? undefined : { hostRun: run.hostRun },
-				);
+				signal.throwIfAborted();
+				return await rt.drain.dispatch(retryReq, undefined, {
+					signal,
+					...(run.hostRun === undefined ? {} : { hostRun: run.hostRun }),
+				});
 			} catch (error) {
 				const connection = retryReq.connection;
 				const model = retryReq.model;

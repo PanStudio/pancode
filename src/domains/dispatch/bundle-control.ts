@@ -22,7 +22,15 @@ export function createControlRoots(rt: DispatchRuntime) {
 		string,
 		{ lineage: RunLineage; reservation: DispatchRequest["reservation"]; maxRetries: number; receipt?: RunResult }
 	>();
-	const canceledControlRoots = new Set<string>();
+	const cancellations = new Map<string, AbortController>();
+	function cancellationFor(root: string): AbortController {
+		let controller = cancellations.get(root);
+		if (!controller) {
+			controller = new AbortController();
+			cancellations.set(root, controller);
+		}
+		return controller;
+	}
 	/** Control roots the dispatching session canceled through the steer tool (ns:61). */
 	const steerCanceledRoots = new Set<string>();
 	const memberWork = new Map<string, Set<Promise<unknown>>>();
@@ -159,7 +167,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 
 	return {
 		assignmentRootFor,
-		canceledControlRoots,
+		cancellationFor,
 		controlAttempts,
 		controlRootFor,
 		controlRootForAttempt,
