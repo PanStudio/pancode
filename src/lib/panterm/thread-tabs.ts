@@ -21,6 +21,7 @@ import {
 	PANTERM_CONTROL_ENV,
 	PANTERM_PANE_ENV,
 	PANTERM_TAB_ENV,
+	type PantermControlOptions,
 } from "./control.js";
 import type { PantermOpenTabRequest, PantermSurface } from "./control-types.js";
 
@@ -145,15 +146,7 @@ async function focusPane(id: string): Promise<ThreadTabResult> {
 	return focused.ok ? { ok: true, tab: "focused" } : focused;
 }
 
-async function focusOrOpen(request: ThreadTabRequest, tag: string | null): Promise<ThreadTabResult> {
-	const launch = pantermTabLaunch(request.sessionId !== null ? ["--resume", request.sessionId] : [], {
-		cwd: request.home,
-		title: request.title,
-	});
-	if (tag === null) {
-		const opened = await openPantermTab(launch);
-		return opened.ok ? { ok: true, tab: "opened" } : opened;
-	}
+async function focusExisting(request: ThreadTabRequest, tag: string): Promise<ThreadTabResult | null> {
 	const listed = await listPantermSurfaces();
 	if (!listed.ok) return listed;
 	const self = process.env[PANTERM_PANE_ENV]?.trim();
@@ -181,27 +174,48 @@ async function focusOrOpen(request: ThreadTabRequest, tag: string | null): Promi
 	// The launch tag survives renames and a restart of the caller, but not the pane it identifies.
 	const known = panes.find((p) => p.tag === tag || p.tag === request.sessionId);
 	if (known) return focusPane(known.id);
-	const titled = listed.surfaces.filter(
-		(s) => s.kind === "tab" && s.id !== tab && !s.tag && launch.title && pantermTabTitle(s.title) === launch.title,
+	const title = pantermTabTitle(request.title);
+	if (!title) return null;
+	const titled = new Set(
+		listed.surfaces
+			.filter((s) => s.kind === "tab" && s.id !== tab && !s.tag && pantermTabTitle(s.title) === title)
+			.map((s) => s.id),
 	);
-	const matches = panes.filter(
-		(p) => p.focused && !p.tag && titled.some((t) => t.id === p.tabId) && sameFolder(p, request.home),
-	);
-	if (matches.length === 1 && matches[0]) return focusPane(matches[0].id);
-	const opened = await openPantermTab({ ...launch, tag });
+	const matches = panes.filter((p) => p.focused && !p.tag && titled.has(p.tabId) && sameFolder(p, request.home));
+	return matches.length === 1 && matches[0] ? focusPane(matches[0].id) : null;
+}
+
+type OpenTab = (
+	launch: PantermOpenTabRequest,
+	options: PantermControlOptions,
+) => Promise<{ ok: true; tabId: string } | { ok: false; error: string }>;
+
+async function focusOrOpen(request: ThreadTabRequest, tag: string | null, open: OpenTab): Promise<ThreadTabResult> {
+	if (tag !== null) {
+		const focused = await focusExisting(request, tag);
+		if (focused) return focused;
+	}
+	const launch = pantermTabLaunch(request.sessionId !== null ? ["--resume", request.sessionId] : [], {
+		cwd: request.home,
+		title: request.title,
+	});
+	const opened = await open(tag === null ? launch : { ...launch, tag }, {});
 	return opened.ok ? { ok: true, tab: "opened" } : opened;
 }
 
 const opening = new Map<string, Promise<ThreadTabResult>>();
 
 /** Repeated activations before the window answers must not launch competing resumes. */
-export function openThreadTab(request: ThreadTabRequest): Promise<ThreadTabResult> {
+export function openThreadTab(
+	request: ThreadTabRequest,
+	{ openTab = openPantermTab }: { openTab?: OpenTab } = {},
+): Promise<ThreadTabResult> {
 	const tag = request.threadId ?? request.sessionId;
-	if (tag === null) return focusOrOpen(request, null);
+	if (tag === null) return focusOrOpen(request, null, openTab);
 	const key = request.sessionId ?? tag;
 	const pending = opening.get(key);
 	if (pending) return pending;
-	const result = focusOrOpen(request, tag).finally(() => opening.delete(key));
+	const result = focusOrOpen(request, tag, openTab).finally(() => opening.delete(key));
 	opening.set(key, result);
 	return result;
 }
