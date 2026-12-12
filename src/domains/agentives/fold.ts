@@ -235,8 +235,7 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 	"collective.collect": (acc, entry) => {
 		const { session, pending } = entry.body;
 		const view = acc.view;
-		if (view.collectedBy !== undefined || (view.pendingCollector !== undefined && view.pendingCollector !== session))
-			return;
+		if (view.collectedBy !== undefined) return;
 		if (pending) {
 			view.pendingCollector = session;
 			return;

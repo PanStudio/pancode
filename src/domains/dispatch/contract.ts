@@ -462,7 +462,7 @@ export interface DetachedBatchesContract {
 	markCollected(
 		batchId: string,
 		collectorSessionId?: string | null,
-		mode?: "prepare",
+		preparing?: AbortSignal,
 	): Promise<DetachedBatchRecord | null>;
 	/** Records that the dispatching session learned another session collected the batch. */
 	markOwnerTold?(batchId: string): Promise<void>;

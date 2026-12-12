@@ -17,6 +17,8 @@ export const isRedirectReason = (reason: string | null | undefined): boolean =>
  * crosses between `submit`'s phases as a value.
  */
 export interface SubmitTurn {
+	/** Releases uncommitted collection reservations on every admission exit (#16). */
+	collection?: AbortController;
 	/** The prompt reached the engine, so the submit no longer returns its queued message unstarted. */
 	promptStarted: boolean;
 	/** Ends the foreground-stream registration of the endpoint the turn runs on now; a route move swaps it. */

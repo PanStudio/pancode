@@ -456,6 +456,7 @@ export async function prepareSubmittedTurn(
 
 	let turnControl: TurnControlResult | null = null;
 	if (deps.turnControl) {
+		turn.collection = new AbortController();
 		const controllerAbort = owner;
 		loop.pendingPreTurnRead = controllerAbort;
 		setTurnPreparation("preparing");
@@ -463,7 +464,7 @@ export async function prepareSubmittedTurn(
 		try {
 			turnControl = await deps.turnControl.run({
 				userTurnId: reservedUserTurnId,
-				signal: controllerAbort.signal,
+				signal: AbortSignal.any([controllerAbort.signal, turn.collection.signal]),
 			});
 		} finally {
 			if (loop.pendingPreTurnRead === controllerAbort) loop.pendingPreTurnRead = null;

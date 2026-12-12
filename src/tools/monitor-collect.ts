@@ -258,7 +258,7 @@ export async function collectRuns(
 	batchId: string,
 	runIds: ReadonlyArray<string>,
 	ownership: DispatchOwnership,
-	mode?: "prepare",
+	preparing?: AbortSignal,
 ): Promise<ToolResult> {
 	let rows: CollectRow[];
 	let scope: string;
@@ -421,11 +421,11 @@ export async function collectRuns(
 	let collected = false;
 	if (batchId.length > 0) {
 		const sessionId = ownership.owner.sessionId;
-		const marked = await deps.dispatch.detached?.markCollected(batchId, sessionId, mode).catch((error: unknown) => {
-			if (mode === "prepare") throw error;
+		const marked = await deps.dispatch.detached?.markCollected(batchId, sessionId, preparing).catch((error: unknown) => {
+			if (preparing) throw error;
 			return null;
 		});
-		if (mode === "prepare") {
+		if (preparing) {
 			if (marked?.pendingCollector !== sessionId && marked?.pendingCollector !== null)
 				return { kind: "error", message: `monitor: batch '${batchId}' could not be reserved for this session` };
 		} else {

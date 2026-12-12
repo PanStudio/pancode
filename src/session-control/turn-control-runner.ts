@@ -7,8 +7,12 @@ import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js
 import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import { batchesCollectedElsewhere, collectedElsewhereLine } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
-import { committedCollections, type SessionEntry, type TurnCollection } from "../domains/session/entries.js";
-import { renderCollectedBlock, renderCollectedElsewhereBlock } from "../lib/turn-control/index.js";
+import type { SessionEntry, TurnCollection } from "../domains/session/entries.js";
+import {
+	committedCollections,
+	renderCollectedBlock,
+	renderCollectedElsewhereBlock,
+} from "../lib/turn-control/index.js";
 import { collectRuns } from "../tools/monitor-collect.js";
 import { monitorFleetRoot } from "../tools/monitor-fleet.js";
 import type { ToolInvokeOptions } from "../tools/registry/contract.js";
@@ -96,7 +100,7 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 									signal: input.signal,
 									ownership,
 								})
-							: await collectRuns({ dispatch }, batchId, [], ownership, "prepare");
+							: await collectRuns({ dispatch }, batchId, [], ownership, input.signal);
 						if (outcome.kind !== "ok") throw new Error(outcome.message);
 						if (outcome.details?.complete !== true) throw new Error(`batch ${batchId} has not finished`);
 						if (fleet) runIds.push(batchId);
@@ -125,7 +129,11 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 					if (left > 0) rendered.push(`${left} more finished batch(es) follow at the next turn boundary.`);
 					blocks.push(renderCollectedBlock(rendered.join("\n\n")));
 				} else if (failures.length) deps.emitNotice(`[Collected] unavailable: ${failures.join("; ")}`);
-				if (notices.length) blocks.push(renderCollectedElsewhereBlock(notices.map(collectedElsewhereLine)));
+				if (notices.length) {
+					const { block, count } = renderCollectedElsewhereBlock(notices.map(collectedElsewhereLine));
+					delivery.notices.length = count;
+					if (count) blocks.push(block);
+				}
 				if (!blocks.length) return empty;
 				return {
 					block: blocks.join("\n\n"),

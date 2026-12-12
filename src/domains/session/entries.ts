@@ -33,6 +33,7 @@ import { PROTECTED_ARTIFACT_SOURCES, type ProtectedArtifactSource } from "../../
 import type { PancodeTurnRecord } from "../../engine/session.js";
 import type { AgentMessage, ProviderCheckpointHandle } from "../../engine/types.js";
 import { AUTONOMY_EXPOSURES, type AutonomyExposure } from "../../lib/autonomy/autonomy.js";
+import { HOST_INSERT_CUSTOM_TYPE } from "../../lib/turn-control/render.js";
 import type {
 	ContinuityCheckpointPayload,
 	ContinuityCommitEntry,
@@ -154,7 +155,7 @@ export const IN_RUN_CONTINUATION_ENTRY = "inRunContinuation";
  * used only by a restoration installed at submit, ahead of its user row.
  * `replaces` lists rows render omits because the record stands for them.
  */
-export const HOST_INSERT_CUSTOM_TYPE = "pancode.host-insert";
+export { HOST_INSERT_CUSTOM_TYPE };
 
 const HOST_INSERT_SOURCES = [
 	"reminder",
@@ -175,24 +176,6 @@ export type HostInsertPlace = { before: string } | { after: string };
 export interface TurnCollection {
 	batchIds: string[];
 	notices: string[];
-}
-
-export function committedCollections(entries: ReadonlyArray<SessionEntry>): Set<string> {
-	const delivered = new Set<string>();
-	for (const entry of entries) {
-		const row =
-			entry.kind === "message" && entry.role === "user"
-				? entry.payload
-				: entry.kind === "custom" && entry.customType === HOST_INSERT_CUSTOM_TYPE
-					? entry.data
-					: null;
-		if (!isRecord(row) || !isRecord(row.collection)) continue;
-		const { batchIds, notices } = row.collection;
-		if (!isStringArray(batchIds) || !isStringArray(notices)) continue;
-		for (const id of batchIds) delivered.add(id);
-		for (const id of notices) delivered.add(id);
-	}
-	return delivered;
 }
 
 /** What a restoration install was offered under, so a retry can tell its own install from another. */
