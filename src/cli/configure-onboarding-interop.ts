@@ -60,7 +60,11 @@ async function review(wizard: SetupPicker, plans: InteropAdoptionPlan[]): Promis
 	const items = all.filter((c) => c.entry.action === "install");
 	const held = items.filter((c) => c.entry.contextLimited).length;
 	const order: readonly string[] = ADOPTION_KINDS;
-	items.sort((a, b) => order.indexOf(a.entry.item.kind) - order.indexOf(b.entry.item.kind));
+	items.sort(
+		(a, b) =>
+			(b.entry.recommendedUses ?? 0) - (a.entry.recommendedUses ?? 0) ||
+			order.indexOf(a.entry.item.kind) - order.indexOf(b.entry.item.kind),
+	);
 	const recommended = items.filter((c) => c.entry.recommendation && !requiresSeparateReview(c.entry));
 	const selected = new Map<Choice, Choice>();
 	const single = (choice: Choice): InteropAdoptionPlan => {

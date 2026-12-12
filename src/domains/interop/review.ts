@@ -182,6 +182,7 @@ export function planInteropReview(report: InteropReport, options: ReviewOptions 
 		}
 		remaining -= cost;
 		const used = usage.get(choice.key);
+		if (used && used.count > 0) entry.recommendedUses = used.count;
 		entry.recommendation = choice.newest
 			? entry.alternatives?.length === 1
 				? "The newer of the two copies."

@@ -251,11 +251,13 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 				...(kind ? { kind } : {}),
 				...(contextWindow ? { contextWindow } : {}),
 			});
-			review = plans.flatMap(({ host, entries }) =>
-				entries
-					.filter((entry) => !entry.installed && (!kind || entry.item.kind === kind))
-					.map((entry) => ({ host, entry })),
-			);
+			review = plans
+				.flatMap(({ host, entries }) =>
+					entries
+						.filter((entry) => !entry.installed && (!kind || entry.item.kind === kind))
+						.map((entry) => ({ host, entry })),
+				)
+				.sort((a, b) => (b.entry.recommendedUses ?? 0) - (a.entry.recommendedUses ?? 0));
 			if (!review.length) return ctx.notice("info", "Nothing to review for this kind.");
 		} else {
 			if (!id.startsWith("item:")) return handle.toggleDetail();

@@ -71,6 +71,8 @@ export interface InteropAdoptionEntry extends Partial<Omit<PreparedAdoption, "no
 	action: "install" | "skip";
 	reason: string;
 	recommendation?: string;
+	/** Effective cross-host usage count for a recommended entry; ephemeral review metadata. */
+	recommendedUses?: number;
 	contextLimited?: true;
 	sourceChanged?: true;
 	replacement?: { copy: PluginExpectedCopy; files: Readonly<Record<string, string>> };
