@@ -15,6 +15,7 @@ import {
 	createRemoteTabHostSession,
 	detachRemoteTabHostSession,
 	endRemoteTabHostSession,
+	fenceDeadRemoteTabViewer,
 	inspectRemoteTabHostSession,
 	listManagedRemoteTabs,
 	REMOTE_TAB_EXIT_CODES,
@@ -127,11 +128,15 @@ async function runAttach(args: ReadonlyArray<string>): Promise<number> {
 			args: [resolveManagedPancodeCliEntry(), ...buildRemoteTabHostArgv({ kind: "attach", ref })],
 		},
 		inspectStatus: async () => (await inspectRemoteTabHostSession(ref)).status,
+		onViewerDrop: async () => fenceDeadRemoteTabViewer(ref),
 		...(maxAttempts !== undefined ? { maxAttempts } : {}),
 		...(initialDelayMs !== undefined ? { initialDelayMs } : {}),
 		...(budgetMs !== undefined ? { budgetMs } : {}),
 	});
 	if (result.outcome === "unknown") return REMOTE_TAB_EXIT_CODES.unknown;
+	if (result.outcome === "ended" && result.lastExitCode === REMOTE_TAB_EXIT_CODES.ended) {
+		return REMOTE_TAB_EXIT_CODES.ended;
+	}
 	if (result.outcome === "busy") return REMOTE_TAB_EXIT_CODES.busy;
 	if (result.outcome === "disconnected") return REMOTE_TAB_EXIT_CODES.viewerDropped;
 	return REMOTE_TAB_EXIT_CODES.ok;

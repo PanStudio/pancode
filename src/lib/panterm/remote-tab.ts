@@ -29,6 +29,7 @@ const DEFAULT_RECONNECT_MAX_ATTEMPTS = 5;
 const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 500;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 5_000;
 const DEFAULT_RECONNECT_BUDGET_MS = 30_000;
+const DEFAULT_RECONNECT_HEALTHY_MS = 10_000;
 const SAFE_REMOTE_PANCODE_RE = /^[A-Za-z0-9/._+@-]+$/u;
 
 /** Structurally compatible with `SshHostEndpoint` from dispatch without cross-layer imports. */
@@ -80,10 +81,14 @@ export interface RemoteTabViewerLoopOptions {
 	readonly spawnSpec: RemoteTabViewerSpawnSpec;
 	/** Optional post-exit host status check to distinguish clean detach from ended. */
 	readonly inspectStatus?: () => Promise<RemoteTabLifecycleState>;
+	/** Optional hook run immediately after a retryable viewer drop to fence any orphaned viewer child before backoff. */
+	readonly onViewerDrop?: () => Promise<void>;
 	readonly maxAttempts?: number;
 	readonly initialDelayMs?: number;
 	readonly maxDelayMs?: number;
 	readonly budgetMs?: number;
+	/** Minimum healthy run duration after which a later drop receives a fresh recovery budget. */
+	readonly healthyRunMs?: number;
 	readonly signal?: AbortSignal;
 	readonly onStateChange?: (state: RemoteTabViewerState, attempt: number) => void;
 }
@@ -137,6 +142,9 @@ function remotePancodeBinary(endpoint: RemoteTabSshEndpoint): string {
  * `pancode remote-tab` verbs only.
  */
 export function buildRemoteTabSshArgs(endpoint: RemoteTabSshEndpoint, action: RemoteTabHostAction): string[] {
+	if (endpoint.host.trim().length === 0 || hasControlChars(endpoint.host) || /\s/u.test(endpoint.host)) {
+		throw new Error("ssh endpoint host must be non-empty without control characters or whitespace");
+	}
 	const connectTimeout = endpoint.connectTimeoutSec ?? DEFAULT_SSH_CONNECT_TIMEOUT_SEC;
 	const args: string[] = [
 		"-o",
@@ -159,8 +167,36 @@ export function buildRemoteTabSshArgs(endpoint: RemoteTabSshEndpoint, action: Re
 	if (endpoint.identityFile) args.push("-i", endpoint.identityFile);
 	if (endpoint.user) args.push("-l", endpoint.user);
 	const remoteCommand = shellJoin([remotePancodeBinary(endpoint), ...buildRemoteTabHostArgv(action)]);
-	args.push(endpoint.host, "--", remoteCommand);
+	// Terminate OpenSSH options before destination so host cannot be parsed as a flag and `--` is not sent to remote sh.
+	args.push("--", endpoint.host, remoteCommand);
 	return args;
+}
+
+function startDiscardingTtyInput(): (() => void) | null {
+	const stdin = process.stdin;
+	if (!stdin.isTTY || typeof stdin.setRawMode !== "function") return null;
+	const wasRaw = stdin.isRaw;
+	const discard = (): void => {
+		// Drop bytes entered while disconnected so the kernel PTY buffer never replays them on reattach.
+	};
+	try {
+		// Always issue setRawMode(true) because a dead child viewer may have modified kernel termios outside Node's cache.
+		stdin.setRawMode(true);
+		stdin.on("data", discard);
+		stdin.resume();
+	} catch {
+		return null;
+	}
+	return () => {
+		stdin.off("data", discard);
+		stdin.pause();
+		stdin.unref?.();
+		try {
+			stdin.setRawMode(wasRaw);
+		} catch {
+			// Best-effort restore before spawning the next viewer.
+		}
+	};
 }
 
 function spawnViewerOnce(
@@ -209,8 +245,10 @@ export async function runRemoteTabViewerLoop(options: RemoteTabViewerLoopOptions
 	const initialDelayMs = Math.max(10, options.initialDelayMs ?? DEFAULT_RECONNECT_INITIAL_DELAY_MS);
 	const maxDelayMs = Math.max(initialDelayMs, options.maxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS);
 	const budgetMs = Math.max(initialDelayMs, options.budgetMs ?? DEFAULT_RECONNECT_BUDGET_MS);
+	const healthyRunMs = Math.max(10, options.healthyRunMs ?? DEFAULT_RECONNECT_HEALTHY_MS);
 
 	let attempts = 0;
+	let incidentAttempts = 0;
 	let delayMs = initialDelayMs;
 	let reconnectDeadline: number | null = null;
 	let lastExitCode: number | null = null;
@@ -224,8 +262,11 @@ export async function runRemoteTabViewerLoop(options: RemoteTabViewerLoopOptions
 	for (;;) {
 		if (options.signal?.aborted) return finish("detached");
 		attempts += 1;
+		incidentAttempts += 1;
 		options.onStateChange?.(attempts === 1 ? "attaching" : "reconnecting", attempts);
+		const startedAt = performance.now();
 		const exit = await spawnViewerOnce(options.spawnSpec, options.signal);
+		const runDurationMs = performance.now() - startedAt;
 		lastExitCode = exit.code;
 		lastSignal = exit.signal;
 
@@ -234,29 +275,47 @@ export async function runRemoteTabViewerLoop(options: RemoteTabViewerLoopOptions
 		if (exit.code === REMOTE_TAB_EXIT_CODES.ended) return finish("ended");
 		if (exit.code === REMOTE_TAB_EXIT_CODES.busy) return finish("busy");
 		if (exit.code === REMOTE_TAB_EXIT_CODES.ok && exit.signal === null) {
-			const finalState = options.inspectStatus
-				? await options.inspectStatus().catch(() => "detached" as const)
-				: "detached";
-			return finish(finalState === "ended" ? "ended" : "detached");
+			if (!options.inspectStatus) return finish("detached");
+			const finalState = await options.inspectStatus().catch(() => "unknown" as const);
+			if (finalState === "ended") return finish("ended");
+			if (finalState === "detached") return finish("detached");
+			return finish("unknown");
 		}
-		if (!isRetryableViewerDrop(exit.code, exit.signal) || attempts >= maxAttempts) return finish("disconnected");
+		if (!isRetryableViewerDrop(exit.code, exit.signal)) return finish("disconnected");
 
-		if (options.inspectStatus) {
-			const probed = await options.inspectStatus().catch(() => "unknown" as const);
-			if (probed === "ended" || probed === "unknown") return finish(probed);
+		// A long healthy viewer run earns a fresh recovery budget and backoff window for a later drop.
+		if (runDurationMs >= healthyRunMs) {
+			incidentAttempts = 1;
+			reconnectDeadline = null;
+			delayMs = initialDelayMs;
 		}
+		if (incidentAttempts >= maxAttempts) return finish("disconnected");
 
-		const now = performance.now();
-		reconnectDeadline ??= now + budgetMs;
-		const remaining = reconnectDeadline - now;
-		if (remaining <= 0) return finish("disconnected");
-
-		options.onStateChange?.("reconnecting", attempts);
+		await options.onViewerDrop?.().catch(() => {
+			// Best-effort fencing of orphaned viewer child before discarding input and backing off.
+		});
+		const stopDiscarding = startDiscardingTtyInput();
 		try {
-			await sleep(Math.min(delayMs, remaining), undefined, options.signal ? { signal: options.signal } : undefined);
-		} catch {
-			return finish("detached");
+			if (options.inspectStatus) {
+				// Transient control loss (throw or unknown) must not abort reconnect; only confirmed ended is terminal.
+				const probed = await options.inspectStatus().catch(() => "unknown" as const);
+				if (probed === "ended") return finish("ended");
+			}
+
+			const now = performance.now();
+			reconnectDeadline ??= now + budgetMs;
+			const remaining = reconnectDeadline - now;
+			if (remaining <= 0) return finish("disconnected");
+
+			options.onStateChange?.("reconnecting", attempts);
+			try {
+				await sleep(Math.min(delayMs, remaining), undefined, options.signal ? { signal: options.signal } : undefined);
+			} catch {
+				return finish("detached");
+			}
+			delayMs = Math.min(maxDelayMs, delayMs * 2);
+		} finally {
+			stopDiscarding?.();
 		}
-		delayMs = Math.min(maxDelayMs, delayMs * 2);
 	}
 }
