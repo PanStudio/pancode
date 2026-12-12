@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { type CheckoutRootLookup, createAsyncCheckoutRootLookup } from "../../tools/task-worktree.js";
+import { asDispatchAdmissionError } from "./admission-error.js";
 import { admitAttemptRoute, delegateToAcpPeer, openAttemptAdmission } from "./attempt-admit.js";
 import { createAttemptFold } from "./attempt-fold.js";
 import { failAttemptSeat, seatRequest } from "./attempt-ledger.js";
@@ -37,17 +38,28 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 		const attempt = {} as NativeAttemptState;
 		attempt.admissionTicket = admissionTicket;
 		attempt.checkoutRoot = checkoutRoot ?? (await createAsyncCheckoutRootLookup([req.cwd ?? process.cwd()]));
-		const openedAttempt = Object.assign(
-			attempt,
-			openAttemptAdmission(rt, attempt, req, probeClaims, observer, preparation, settlement),
-		);
+		let openedAttempt: ReturnType<typeof openAttemptAdmission> & NativeAttemptState;
+		try {
+			openedAttempt = Object.assign(
+				attempt,
+				openAttemptAdmission(rt, attempt, req, probeClaims, observer, preparation, settlement),
+			);
+		} catch (error) {
+			throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
+		}
 		const delegated = await delegateToAcpPeer(rt, openedAttempt);
 		if (delegated !== undefined) return delegated;
 		// Seated before capacity admission, so a request that times out in the queue ends its attempt there.
 		attempt.ledgerSeat = await seatRequest(openedAttempt.req);
 		const runningAttempt = await (async () => {
 			try {
-				const admittedAttempt = Object.assign(openedAttempt, await admitAttemptRoute(rt, openedAttempt));
+				let admittedRoute: Awaited<ReturnType<typeof admitAttemptRoute>>;
+				try {
+					admittedRoute = await admitAttemptRoute(rt, openedAttempt);
+				} catch (error) {
+					throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
+				}
+				const admittedAttempt = Object.assign(openedAttempt, admittedRoute);
 				const preparedAttempt = Object.assign(admittedAttempt, await prepareAttemptWorker(rt, admittedAttempt));
 				const spawnedAttempt = Object.assign(preparedAttempt, await spawnAttemptWorker(rt, preparedAttempt));
 				const foldingAttempt = Object.assign(spawnedAttempt, createAttemptFold(rt, spawnedAttempt));

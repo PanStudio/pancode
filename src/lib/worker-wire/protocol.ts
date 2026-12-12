@@ -62,8 +62,10 @@ export const INTERNAL_HELPER_RESULT_KINDS = [
  * Version 3 carries the ledger as acknowledged proposals and credit-paged
  * deltas, so a version 2 worker would post into a channel that never answers
  * and is refused.
+ * Version 4 stamps the parent's clock on SSH `admit` frames and exits 254 to
+ * request detached-stdout spool replay.
  */
-export const WORKER_PROTOCOL_VERSION = 3;
+export const WORKER_PROTOCOL_VERSION = 4;
 
 export { CONTROL_FRAME_PREFIX };
 
@@ -93,6 +95,8 @@ export const WORKER_STDOUT_INCOMPLETE_MARKER = "[worker] bulk output incomplete:
 export const WORKER_STDOUT_FAILURE_MARKER = "[worker] bulk lane failure ";
 /** Followed by the stored exit code and final bulk sequence after replay flushes (#15). */
 export const WORKER_DETACH_EXITED_MARKER = "@pancode-detach-exited/2 ";
+/** Reserved exit status a detached-stdout worker returns so SSH transport replays the spool even when stderr is stalled. */
+export const WORKER_STDOUT_DETACHED_REPLAY_EXIT = 254;
 
 /** Orchestrator event-queue ceiling, in frames, before display frames drop. */
 export const WORKER_EVENT_QUEUE_MAX_FRAMES = 4096;
@@ -121,6 +125,8 @@ export const WORKER_ADMISSION_WAIT_MS = 30_000;
 export interface WorkerAdmitFrame {
 	type: "admit";
 	specDigest: string;
+	/** Parent epoch ms sampled on verified admit for SSH workers so remote timers track parent time monotonically. */
+	now?: number;
 }
 
 /**
@@ -770,8 +776,16 @@ function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
 		return { ok: false, reason: "announce attestation is not an object" };
 	}
 	const record = value;
-	if (record.protocolVersion !== WORKER_PROTOCOL_VERSION) {
-		return { ok: false, reason: `announce protocol version ${String(record.protocolVersion)} is unsupported` };
+	const protocolVersion = record.protocolVersion;
+	if (protocolVersion !== WORKER_PROTOCOL_VERSION) {
+		if (!isPositiveInteger(protocolVersion)) {
+			return { ok: false, reason: "announce protocolVersion must be a positive integer" };
+		}
+		const action =
+			protocolVersion < WORKER_PROTOCOL_VERSION
+				? "the worker is older; upgrade PanCode on the worker host"
+				: "this parent is older; upgrade PanCode on this machine";
+		return { ok: false, reason: `worker protocol ${protocolVersion}, parent ${WORKER_PROTOCOL_VERSION}: ${action}` };
 	}
 	const specVersion = readFiniteNumber(record, "specVersion");
 	if (specVersion === null) return { ok: false, reason: "announce specVersion must be a finite number" };

@@ -44,6 +44,13 @@ export const ACP_MAX_INPUT_LINE_BYTES = 1024 * 1024;
  */
 export const ACP_MAX_OUTPUT_BUFFER_BYTES = 16 * 1024 * 1024;
 
+/**
+ * Largest single stdout line read from an external ACP child process, in UTF-8
+ * bytes. Without a cap, an agent that writes an unterminated stream grows the
+ * pending line buffer without bound.
+ */
+const ACP_MAX_CHILD_STDOUT_LINE_BYTES = 16 * 1024 * 1024;
+
 export const DEFAULT_CANCEL_GRACE_MS = 1_000;
 export const DEFAULT_TERMINATION_GRACE_MS = 500;
 export const DEFAULT_TERMINATION_WAIT_MS = 2_000;
@@ -53,9 +60,13 @@ export const DEFAULT_TERMINATION_WAIT_MS = 2_000;
  * three bytes on one UTF-16 code unit (a surrogate pair is two units and four
  * bytes), so anything at or under a third of the bound cannot exceed it.
  */
+function exceedsLineBytes(value: string, maxBytes: number): boolean {
+	if (value.length <= maxBytes / 3) return false;
+	return Buffer.byteLength(value, "utf8") > maxBytes;
+}
+
 function exceedsInputLineBytes(value: string): boolean {
-	if (value.length <= ACP_MAX_INPUT_LINE_BYTES / 3) return false;
-	return Buffer.byteLength(value, "utf8") > ACP_MAX_INPUT_LINE_BYTES;
+	return exceedsLineBytes(value, ACP_MAX_INPUT_LINE_BYTES);
 }
 
 type NotificationHandler = (params: unknown) => void;
@@ -503,6 +514,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 	readonly terminationScope: AcpTerminationScope = process.platform === "win32" ? "child" : "process-group";
 	private nextId = 1;
 	private buffer = "";
+	private stdoutOversized = false;
 	private isClosed = false;
 	private inputEnded = false;
 	private childHandlesClosed = false;
@@ -665,6 +677,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 	}
 
 	private consumeStdout(chunk: string): void {
+		if (this.stdoutOversized) return;
 		this.buffer += chunk;
 		for (;;) {
 			const idx = this.buffer.indexOf("\n");
@@ -672,8 +685,23 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 			const line = this.buffer.slice(0, idx).trimEnd();
 			this.buffer = this.buffer.slice(idx + 1);
 			if (line.length === 0) continue;
+			if (exceedsLineBytes(line, ACP_MAX_CHILD_STDOUT_LINE_BYTES)) {
+				this.failOversizedStdoutLine();
+				return;
+			}
 			this.handleLine(line);
+			if (this.stdoutOversized) return;
 		}
+		if (exceedsLineBytes(this.buffer, ACP_MAX_CHILD_STDOUT_LINE_BYTES)) {
+			this.failOversizedStdoutLine();
+		}
+	}
+
+	private failOversizedStdoutLine(): void {
+		this.stdoutOversized = true;
+		this.buffer = "";
+		this.closeChannel(new AcpProtocolError(`ACP stdout line exceeded ${ACP_MAX_CHILD_STDOUT_LINE_BYTES} byte limit`));
+		this.signalOwnedScope("SIGTERM");
 	}
 
 	private emitStderr(chunk: string): void {

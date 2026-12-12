@@ -207,9 +207,13 @@ export function analyzeRun(
 	let assessed: Run["assessed"] = null;
 	let firstAt: string | null = null;
 	let lastAt: string | null = null;
+	let hostFirstAt: string | null = null;
 	for (const record of source.records) {
 		if (firstAt === null || record.t < firstAt) firstAt = record.t;
 		if (lastAt === null || record.t > lastAt) lastAt = record.t;
+		if (record.origin === undefined) {
+			if (hostFirstAt === null || record.t < hostFirstAt) hostFirstAt = record.t;
+		}
 		if (record.k === "run.settled" && (!settled || record.t >= settled.at)) settled = { at: record.t, data: record.data };
 		if (record.k === "evidence.assessed" && (!assessed || record.t >= assessed.at))
 			assessed = { at: record.t, data: record.data };
@@ -223,7 +227,7 @@ export function analyzeRun(
 		byAttempt: new Map(attempts.map((attempt) => [attempt.started.attemptId, attempt])),
 		settled,
 		assessed,
-		firstAt,
+		firstAt: hostFirstAt ?? firstAt,
 		lastAt,
 		sessionId: source.records[0]?.ctx.sessionId ?? reference?.ctx.sessionId ?? null,
 		turnId,

@@ -29,7 +29,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { AI_AGENT_NAME } from "../../core/agent-environment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
-import type { WorkerAttestation } from "../../lib/worker-wire/protocol.js";
+import { WORKER_STDOUT_DETACHED_REPLAY_EXIT, type WorkerAttestation } from "../../lib/worker-wire/protocol.js";
 import { validWorkerProcessId, type WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { RemoteOrphanTarget } from "./orphan-recovery.js";
 import type { RunHostIdentity } from "./types.js";
@@ -51,7 +51,7 @@ export type WorkerTransportKind = "local" | "ssh";
  * fleet host was dropped at the seam. Assigning the wider option literal to the
  * narrower parameter is legal, so nothing complained.
  */
-export type WorkerTransportSpawnOptions = Omit<WorkerProcessOptions, "env">;
+export type WorkerTransportSpawnOptions = Omit<WorkerProcessOptions, "env" | "admitClock">;
 
 export interface WorkerTransport {
 	readonly kind: WorkerTransportKind;
@@ -117,7 +117,19 @@ const MAX_QUEUED_SENDS = 64;
 
 /** OpenSSH stderr messages that establish a transport/link drop rather than a remote command signal exit. */
 const SSH_LINK_LOSS_STDERR =
-	/timeout,\s*server\b.*not responding|closed by remote host|broken pipe|connection reset by peer|connection timed out|connection closed by|network is unreachable|no route to host|packet_write_wait/iu;
+	/^(?!\[worker\]|kex_exchange_identification:)(?!.*no matching host key)(?:.*\b(?:timeout,\s*server\b.*not responding|closed by remote host|broken pipe|connection reset|software caused connection abort|connection timed out|operation timed out|connection closed by|connection to \S+(?:\s+port\s+\d+)?\s+(?:closed|timed out)|network is unreachable|network is down|host is down|host is unreachable|no route to host|packet_write_wait|ssh_packet_write_poll|ssh_dispatch_run_fatal|corrupted mac|mux_client_read_packet)|disconnected from\b)/iu;
+
+function isSshLinkLossStderr(stderrTail: string | undefined): boolean {
+	if (!stderrTail) return false;
+	for (const rawLine of stderrTail.split(/\r?\n/u)) {
+		const line = rawLine.trim();
+		if (line.length === 0) continue;
+		// Worker-origin diagnostic lines are never OpenSSH transport disconnects.
+		if (line.startsWith("[worker]")) continue;
+		if (SSH_LINK_LOSS_STDERR.test(line)) return true;
+	}
+	return false;
+}
 
 /**
  * The env whitelist exported to the remote worker. Nothing from the
@@ -213,6 +225,25 @@ function runSshControl(
 	);
 }
 
+const SAFE_CUSTOM_WORKER_ENTRY_RE = /^[A-Za-z0-9/._+@-]+(?: [A-Za-z0-9/._+@-]+)* worker$/u;
+const SAFE_ABS_WORKER_ENTRY_RE = /^\/[A-Za-z0-9/._+@-]+ worker$/u;
+
+function workerIdentityCheck(entry: string): string {
+	const checks = [`case "$cmd" in *pancode-worker*|*pancode*worker*|*worker/entry.*) ok=1 ;; esac`];
+	if (SAFE_CUSTOM_WORKER_ENTRY_RE.test(entry)) {
+		checks.push(`[ "$cmd" = ${shellQuote(entry)} ] && ok=1`);
+		const absEntry = SAFE_ABS_WORKER_ENTRY_RE.test(entry)
+			? entry
+			: entry.startsWith("node ") && SAFE_ABS_WORKER_ENTRY_RE.test(entry.slice(5))
+				? entry.slice(5)
+				: null;
+		if (absEntry !== null) {
+			checks.push(`case "\${cmd%% *}" in node|/*/node) [ "\${cmd#* }" = ${shellQuote(absEntry)} ] && ok=1 ;; esac`);
+		}
+	}
+	return `ok=0; ${checks.join("; ")}; [ "$ok" -eq 1 ] || exit 1`;
+}
+
 /** Terminate a remote worker process group over SSH (TERM with bounded grace, then KILL). Returns null on verified exit. */
 export function killRemoteWorkerGroup(
 	host: SshHostEndpoint,
@@ -228,8 +259,14 @@ export function killRemoteWorkerGroup(
 	}
 	const target = processGroupId !== null ? -processGroupId : pid;
 	if (target === null) return Promise.resolve(null);
+	const checkPid = pid ?? processGroupId;
 	const command = [
 		`kill -0 ${target} 2>/dev/null || exit 0`,
+		// Verify the live pid is still a PanCode worker before signalling so PID reuse cannot kill an unrelated process.
+		// BusyBox ps has no -p, so Linux reads /proc and macOS falls back to wide ps.
+		`cmd=$(tr '\\0' ' ' 2>/dev/null </proc/${checkPid}/cmdline || ps -ww -p ${checkPid} -o args= 2>/dev/null) || exit 1`,
+		`cmd=\${cmd#"\${cmd%%[! ]*}"}; cmd=\${cmd%"\${cmd##*[! ]}"}`,
+		workerIdentityCheck(remoteWorkerEntry(host)),
 		`kill -TERM ${target} 2>/dev/null || exit 1`,
 		`for attempt in 1 2 3; do kill -0 ${target} 2>/dev/null || exit 0; sleep 1; done`,
 		`kill -KILL ${target} 2>/dev/null || { kill -0 ${target} 2>/dev/null && exit 1; exit 0; }`,
@@ -290,6 +327,7 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 			};
 			const worker = spawnWorkerProcess(sshBinary, buildSshArgs(host, buildRemoteWorkerCommand(host, cwd)), sshSpec, {
 				...baseSpawnOpts,
+				admitClock: spawnOpts?.now ?? Date.now,
 				onFrame: (kind) => {
 					if (kind === "bulk") bulkSeq += 1;
 					else if (kind === "gap") evidenceGap = true;
@@ -334,10 +372,12 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 				const unrequested = !abortedByHost && !channelFailureTriggeredCleanup && (result.hostSignals?.length ?? 0) === 0;
 				const preStartFailure =
 					unrequested && remoteAttestation === null && (result.exitCode === 255 || result.signal !== null);
+				const detachedReplay =
+					detach !== undefined && result.exitCode === WORKER_STDOUT_DETACHED_REPLAY_EXIT && result.signal === null;
 				const linkLost =
 					unrequested &&
 					remoteAttestation !== null &&
-					(result.signal !== null || (result.exitCode === 255 && SSH_LINK_LOSS_STDERR.test(result.stderrTail ?? "")))
+					(result.signal !== null || detachedReplay || (result.exitCode === 255 && isSshLinkLossStderr(result.stderrTail)))
 						? remoteAttestation
 						: null;
 
@@ -359,6 +399,7 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 						const fromSeq = bulkSeq;
 						let completion: { exitCode: number; seq: number } | undefined;
 						let acknowledged = false;
+						let failedBeforeAck = false;
 						attachReady = false;
 						const attachWorker = spawnWorkerProcess(
 							sshBinary,
@@ -393,6 +434,8 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 									}
 									// stderr can overtake the last stdout frame (#15).
 									if (!acknowledged && !evidenceGap && !abortedByHost && completion?.seq === bulkSeq) {
+										// A parent slower than the attach's ack window writes this ack to an attach already gone.
+										failedBeforeAck = attachWorker.lastChannelFailure?.() != null;
 										acknowledged = attachWorker.send?.({ type: "attach_ack", seq: bulkSeq }) === true;
 									}
 								},
@@ -412,10 +455,10 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 							!evidenceGap &&
 							completion !== undefined &&
 							completion.seq === bulkSeq &&
-							!reattached.channelFailure &&
+							!failedBeforeAck &&
 							(cleanAttachExit || (linkDroppedAfterAck && (reattached.signal !== null || !reattached.evidenceIncomplete)))
 						) {
-							const { evidenceIncomplete: _ei, ...reattachedKept } = reattached;
+							const { evidenceIncomplete: _ei, channelFailure: _ackWrite, ...reattachedKept } = reattached;
 							const combinedStderr = [result.stderrTail, reattached.stderrTail].filter(Boolean).join("\n");
 							confirmedResult = {
 								...reattachedKept,

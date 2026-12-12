@@ -177,6 +177,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		}
 		identity = detectRunIdentity();
 		const ledgerLineage = publishedLineage(attempt.lineage, hostRun);
+		const announced = attempt.host.kind === "ssh" ? (worker.attestation?.() ?? null) : null;
 		runRegistryRef.update(envelope.id, {
 			status: "running",
 			pid: worker.pid,
@@ -184,10 +185,12 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			assignmentScope: assignmentScopeFor(req, ledgerLineage.depth),
 			identity,
 			host: attempt.host,
+			...(announced !== null ? { remotePid: announced.pid, remoteProcessGroupId: announced.processGroupId } : {}),
 			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
 			...runProvenanceFields(req, lifecycle),
 			...(heartbeatAt ? { heartbeatAt: rt.heartbeat.heartbeatIso(heartbeatAt) } : {}),
 		});
+		attempt.envelope = envelope;
 		observer?.onAdmitted({
 			runId: envelope.id,
 			pid: worker.pid,

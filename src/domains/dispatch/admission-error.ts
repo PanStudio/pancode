@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { WriterSetBusyError } from "./writer-set.js";
+
+/** A dispatch request was refused during admission: no worker started and no model was called. */
+export class DispatchAdmissionError extends Error {
+	readonly code = "admission_refused" as const;
+
+	constructor(message: string, options?: ErrorOptions) {
+		super(message, options);
+		this.name = "DispatchAdmissionError";
+	}
+}
+
 /** A queued assignment was intentionally canceled before it acquired capacity. */
 export class AdmissionCanceledError extends Error {
 	readonly code = "admission_canceled" as const;
@@ -53,4 +65,36 @@ export class CapacityReachedError extends Error {
 		super(message);
 		this.name = "CapacityReachedError";
 	}
+}
+
+/**
+ * Tag an admission-phase failure as {@link DispatchAdmissionError} while
+ * preserving cancellation, session cost ceiling, and already-typed admission errors.
+ */
+export function asDispatchAdmissionError(error: unknown, aborted = false): unknown {
+	if (
+		aborted ||
+		error instanceof DispatchAdmissionError ||
+		error instanceof AdmissionCanceledError ||
+		error instanceof AdmissionTimedOutError ||
+		error instanceof AdmissionLockBusyError ||
+		error instanceof CapacityReachedError ||
+		error instanceof WriterSetBusyError
+	) {
+		return error;
+	}
+	if (error instanceof Error && (error.name === "AbortError" || error.name === "SessionCostCeilingError")) return error;
+	const message = error instanceof Error ? error.message : String(error);
+	return new DispatchAdmissionError(message, error instanceof Error ? { cause: error } : undefined);
+}
+
+/** Whether `error` is a typed dispatch admission refusal: no worker started and no model was called. */
+export function isDispatchAdmissionRefusal(error: unknown): boolean {
+	return (
+		error instanceof DispatchAdmissionError ||
+		error instanceof AdmissionTimedOutError ||
+		error instanceof AdmissionLockBusyError ||
+		error instanceof CapacityReachedError ||
+		error instanceof WriterSetBusyError
+	);
 }

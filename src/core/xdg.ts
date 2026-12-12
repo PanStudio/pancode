@@ -552,7 +552,7 @@ export function pancodeCachePath(): string {
  * removal therefore recreated the state home, so an uninstall that reported
  * success left one behind and the next `pancode` start read state from a home that
  * was supposed to be gone. The live case was the shutdown checkpoint, roughly
- * two minutes late, rebuilding the root around a meta.json and tree.json that
+ * two minutes late, rebuilding the root around a meta.json and current.jsonl that
  * announced `lastCheckpointReason: shutdown`.
  *
  * "Removed" and "never created" are not the same thing, and only the first is a

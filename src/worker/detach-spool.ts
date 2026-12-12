@@ -118,7 +118,7 @@ function touchMtime(path: string, at: Date | number = new Date()): void {
 
 function mtimeAgeMs(path: string): number | null {
 	try {
-		return Math.max(0, Date.now() - statSync(path).mtimeMs);
+		return Math.abs(Date.now() - statSync(path).mtimeMs);
 	} catch {
 		return null;
 	}

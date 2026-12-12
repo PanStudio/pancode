@@ -283,7 +283,7 @@ export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAtte
 		attempt;
 
 	if (req.delegationAgentId) {
-		rt.preview.assertAcpDelegationAdmissible(req, req.delegationAgentId, protectedArtifactState);
+		rt.preview.assertAcpDelegationAdmissible(req, req.delegationAgentId, protectedArtifactState, settings);
 		await rt.capacity.rebindReservationSlot(req, "local", null, UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD, settings);
 		const routeResolution: RouteResolutionSummary = req.routeResolution ?? {
 			role: req.agentId,

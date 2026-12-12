@@ -6,6 +6,7 @@ import { openAcpRun } from "./acp-attempt-run.js";
 import { settleAcpRun } from "./acp-attempt-settle.js";
 import { spawnAcpPeer } from "./acp-attempt-spawn.js";
 import type { AcpDelegationState } from "./acp-attempt-state.js";
+import { asDispatchAdmissionError, DispatchAdmissionError } from "./admission-error.js";
 import { failAttemptSeat, seatRequest } from "./attempt-ledger.js";
 import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -41,13 +42,13 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 				limits !== undefined &&
 				(limits.deadlineAt !== undefined || limits.tokens !== undefined || limits.runs !== undefined)
 			) {
-				throw new Error(
+				throw new DispatchAdmissionError(
 					"dispatch: ACP delegation cannot join a collective with envelope limits (deadline_ms, tokens, or runs); use native workers",
 				);
 			}
-			const admitted = Object.assign(
-				delegation,
-				await admitAcpDelegation(
+			let admittedPayload: Awaited<ReturnType<typeof admitAcpDelegation>>;
+			try {
+				admittedPayload = await admitAcpDelegation(
 					rt,
 					delegation,
 					req,
@@ -59,8 +60,11 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 					hostRun,
 					signal,
 					admissionTicket,
-				),
-			);
+				);
+			} catch (error) {
+				throw asDispatchAdmissionError(error, signal?.aborted === true);
+			}
+			const admitted = Object.assign(delegation, admittedPayload);
 			const spawned = Object.assign(admitted, await spawnAcpPeer(rt, admitted, signal));
 			running = Object.assign(spawned, await openAcpRun(rt, spawned));
 		} catch (error) {
