@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type PancodeSettings, type SettingsReloadFailure, settingsReloadFailure } from "../../core/config.js";
+import {
+	type PancodeSettings,
+	type SettingsMutator,
+	type SettingsReloadFailure,
+	settingsReloadFailure,
+} from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { configureGitCommitAttribution } from "../../core/git-commit-attribution.js";
@@ -110,9 +115,17 @@ export function createConfigBundle(
 		settings: Readonly<PancodeSettings>,
 		source: ConfigChangeSource,
 		scope?: ConfigChangeScope,
+		localMainEdit?: boolean,
 	): void {
 		const diff = diffSettings(previous, settings);
-		const payload: ConfigChangePayload = { diff, settings, previous, source, ...(scope ? { scope } : {}) };
+		const payload: ConfigChangePayload = {
+			diff,
+			settings,
+			previous,
+			source,
+			...(scope ? { scope } : {}),
+			...(localMainEdit ? { localMainEdit: true } : {}),
+		};
 		if (diff.hotReload.length > 0) dispatch("hotReload", payload);
 		if (diff.nextTurn.length > 0) dispatch("nextTurn", payload);
 		if (diff.restartRequired.length > 0) dispatch("restartRequired", payload);
@@ -206,6 +219,30 @@ export function createConfigBundle(
 		},
 	};
 
+	function applyUpdate(mutate: SettingsMutator, source: ConfigChangeSource, scope: "user" | "project"): void {
+		if (!snapshot) throw new Error("config domain not started");
+		const previous = snapshot;
+		let localMainEdit = false;
+		const write = scope === "user" ? updateLayeredSettings : updateProjectLocalSettings;
+		const mainSelection = (s: Readonly<PancodeSettings>) =>
+			JSON.stringify([
+				s.routes.main ?? null,
+				typeof s.routes.use === "string" ? (s.routeSets[s.routes.use]?.main ?? null) : null,
+			]);
+		// Apply the effective-view delta under one lock, comparing raw before/after main selection on the fresh disk state
+		// so an unrelated save that absorbs an external disk edit does not look like an intentional main route switch.
+		const normalized = write(process.cwd(), (candidate) => {
+			const before = mainSelection(candidate);
+			const next = mutate(candidate) ?? candidate;
+			if (mainSelection(next) !== before) localMainEdit = true;
+			assertAgentNamespace(next);
+			return next;
+		});
+		snapshot = settle(normalized, readLayeredSettings(process.cwd()).sources);
+		configureGitCommitAttribution(normalized.integrations.git);
+		dispatchChange(previous, snapshot, source, scope, localMainEdit);
+	}
+
 	const contract: ConfigContract = {
 		reload: onWatcherFire,
 		holdReloads(connections = []) {
@@ -223,33 +260,8 @@ export function createConfigBundle(
 				sourcesFor = { snapshot, sources: readLayeredSettings(process.cwd()).sources };
 			return sourcesFor.sources;
 		},
-		update(mutate, source) {
-			if (!snapshot) throw new Error("config domain not started");
-			const previous = snapshot;
-			// Apply the effective-view delta to the user document under one lock,
-			// then validate it with the project layers before writing. In particular,
-			// a route may name a connection supplied only by this workspace.
-			const normalized = updateLayeredSettings(process.cwd(), (candidate) => {
-				const next = mutate(candidate) ?? candidate;
-				assertAgentNamespace(next);
-				return next;
-			});
-			snapshot = settle(normalized, readLayeredSettings(process.cwd()).sources);
-			configureGitCommitAttribution(normalized.integrations.git);
-			dispatchChange(previous, snapshot, source, "user");
-		},
-		updateProject(mutate, source) {
-			if (!snapshot) throw new Error("config domain not started");
-			const previous = snapshot;
-			const normalized = updateProjectLocalSettings(process.cwd(), (candidate) => {
-				const next = mutate(candidate) ?? candidate;
-				assertAgentNamespace(next);
-				return next;
-			});
-			snapshot = settle(normalized, readLayeredSettings(process.cwd()).sources);
-			configureGitCommitAttribution(normalized.integrations.git);
-			dispatchChange(previous, snapshot, source, "project");
-		},
+		update: (mutate, source) => applyUpdate(mutate, source, "user"),
+		updateProject: (mutate, source) => applyUpdate(mutate, source, "project"),
 		onChange(kind, listener) {
 			listeners.get(kind)?.add(listener);
 			return () => {

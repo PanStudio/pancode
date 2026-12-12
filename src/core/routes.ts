@@ -336,7 +336,12 @@ export function resolveRoute(spec: RoleSpec, context: RouteContext): RouteResolu
 			steps.push({ ...origin, target: ref === "main" ? "main" : formatRouteTarget(ref), skipped });
 			if (skipped === null && target !== null) targets.push(target);
 		}
-		if (targets.length === 0) continue;
+		if (targets.length === 0) {
+			if (spec.group === "main" && (origin.scope === "session" || origin.scope === "call") && entry.to.length > 0) {
+				return resolved("unrouted");
+			}
+			continue;
+		}
 		if (spec.fallsBackToMain && main !== null && !targets.some((taken) => sameTarget(taken, main))) {
 			const skipped = context.unusable(main, spec);
 			steps.push({ ...origin, target: "main", skipped, implicit: true });

@@ -525,6 +525,8 @@ export interface ConfigChangePayload {
 	source: ConfigChangeSource;
 	/** Absent for a file reload, which cannot tell which layer's file changed. */
 	scope?: ConfigChangeScope;
+	/** True when an in-process save itself edited raw `routes.main` or a main-selecting `routes.use`. */
+	localMainEdit?: boolean;
 }
 
 /**

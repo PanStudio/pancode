@@ -3,7 +3,7 @@
 import type { PancodeSettings } from "../core/config.js";
 import { readDispatchScopeNotice } from "../core/dispatch-scope-notice.js";
 import { GLYPH } from "../core/glyphs.js";
-import { routingChangeNotices } from "../core/session-routing.js";
+import { createRoutingNoticeGate } from "../core/session-routing.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type {
 	ConfigReloadFailedPayload,
@@ -132,6 +132,7 @@ function askUserInterviewClosedByToolResult(event: {
 const CACHE_REUSE_NOTICE_KEY = "context.cache.reuse-uncertain";
 
 export function createInteractiveEventProjection(deps: InteractiveEventProjectionDeps): InteractiveEventProjection {
+	const routingNoticeGate = createRoutingNoticeGate();
 	for (const notice of deps.initialNotices ?? []) {
 		const text = notice.trim();
 		if (text.length === 0) continue;
@@ -384,21 +385,24 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 			}
 			deps.requestRender();
 		}),
+		deps.bus.subscribe("session.created", () => routingNoticeGate.reset()),
+		deps.bus.subscribe("session.reattached", () => routingNoticeGate.reset()),
 		deps.bus.subscribe("config.next_turn_scheduled", (payload) => {
-			const event = payload as { diff?: { nextTurn?: string[] }; settings?: Readonly<PancodeSettings> } | null | undefined;
 			const effective = deps.getSettings?.();
-			if (!effective || !event?.settings || !Array.isArray(event.diff?.nextTurn)) return;
-			for (const notice of deps.isReloadReporting?.()
-				? []
-				: routingChangeNotices(event.diff.nextTurn, event.settings, effective, { commandHints: true })) {
-				deps.notify(
-					notice.level,
-					notice.text,
-					notice.kind === "external-divergence" ? "config:routing-divergence" : "config:connection-removed",
-					0,
-				);
+			if (!effective || !payload?.settings || !Array.isArray(payload.diff?.nextTurn)) return;
+			if (!deps.isReloadReporting?.()) {
+				const { emit, cleared } = routingNoticeGate.next(payload, effective, { commandHints: true });
+				if (cleared.includes("active-connection-removed")) deps.dismissNotification("config:connection-removed");
+				for (const notice of emit) {
+					deps.notify(
+						notice.level,
+						notice.text,
+						notice.kind === "external-divergence" ? "config:routing-divergence" : "config:connection-removed",
+						0,
+					);
+				}
 			}
-			if (event.diff.nextTurn.includes("interface.windowStartState"))
+			if (payload.diff.nextTurn.includes("interface.windowStartState"))
 				void import("../lib/panterm/window-launch.js")
 					.then(({ syncWindowSettings }) => syncWindowSettings("windowStartState"))
 					.catch(() => undefined);

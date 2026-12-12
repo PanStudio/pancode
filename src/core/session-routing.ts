@@ -30,8 +30,9 @@ import {
 	type RouteEntryValue,
 	type RouteTableRaw,
 	routeLayersOf,
+	routeOf,
 } from "./route-layers.js";
-import { formatRouteTarget } from "./routes.js";
+import { formatRouteTarget, parseRouteTarget, type RouteTarget } from "./routes.js";
 import type { ThinkingLevel } from "./views/thinking-levels.js";
 
 export interface SessionRoutingState {
@@ -271,61 +272,132 @@ export function applyOverrides(base: Readonly<PancodeSettings>, overrides: Sessi
 	return view;
 }
 
+function sameMainTarget(a: RouteTarget | null, b: RouteTarget | null): boolean {
+	return (
+		(a?.connection ?? null) === (b?.connection ?? null) &&
+		(a?.model ?? null) === (b?.model ?? null) &&
+		(a?.thinkingLevel ?? null) === (b?.thinkingLevel ?? null)
+	);
+}
+
+/** Preserve the session's concrete `main` target on external divergence; release it if saved layers converge back. */
+export function reconcileExternalMainRoute(
+	previousView: Readonly<PancodeSettings>,
+	nextBase: Readonly<PancodeSettings>,
+	routing: SessionRoutingState,
+	preservedByDivergence: boolean,
+): { view: PancodeSettings; preservedByDivergence: boolean } {
+	const candidate = applySessionRouting(nextBase, routing);
+	if (preservedByDivergence) {
+		const kept = mainRoute(candidate);
+		if (kept !== null) {
+			const { main: _dropped, ...otherRoutes } = routing.routes;
+			const unpinned = applySessionRouting(nextBase, { ...routing, routes: otherRoutes });
+			if (sameMainTarget(kept, mainRoute(unpinned))) {
+				delete routing.routes.main;
+				return { view: unpinned, preservedByDivergence: false };
+			}
+		}
+		return { view: candidate, preservedByDivergence: true };
+	}
+	const prevMain = mainRoute(previousView);
+	if (prevMain === null || sameMainTarget(prevMain, mainRoute(candidate))) {
+		return { view: candidate, preservedByDivergence: false };
+	}
+	const hadExplicitMain = Object.hasOwn(routing.routes, "main");
+	routing.routes.main = formatRouteTarget(prevMain);
+	return { view: applySessionRouting(nextBase, routing), preservedByDivergence: !hadExplicitMain };
+}
+
 interface RoutingChangeNotice {
 	kind: "external-divergence" | "active-connection-removed";
 	level: "info" | "warning";
 	text: string;
 }
 
-/**
- * The two advisory notices a running session emits when an external writer
- * moves settings.yaml underneath it.
- */
-export function routingChangeNotices(
-	changedPaths: ReadonlyArray<string>,
-	saved: Readonly<PancodeSettings>,
-	effective: Readonly<PancodeSettings>,
-	options?: { commandHints?: boolean },
-): RoutingChangeNotice[] {
-	const notices: RoutingChangeNotice[] = [];
-	const diverged: string[] = [];
-	const routesTouched = changedPaths.some(
-		(path) => path === "routes" || path.startsWith("routes.") || path === "routeSets" || path.startsWith("routeSets."),
-	);
-	if (routesTouched) {
-		const savedMain = mainRoute(saved);
-		const effectiveMain = mainRoute(effective);
-		if (
-			(savedMain?.connection ?? null) !== (effectiveMain?.connection ?? null) ||
-			(savedMain?.model ?? null) !== (effectiveMain?.model ?? null) ||
-			(savedMain?.thinkingLevel ?? null) !== (effectiveMain?.thinkingLevel ?? null)
-		) {
-			diverged.push("main route");
-		}
-	}
-	if (
-		changedPaths.some((path) => path === "chat.modelPicker.cycleSet") &&
-		saved.chat.modelPicker.cycleSet.join(",") !== effective.chat.modelPicker.cycleSet.join(",")
-	) {
-		diverged.push("Scoped model cycle set");
-	}
-	if (diverged.length > 0) {
-		const hint = options?.commandHints ? " Change live routing via /routes or /model." : "";
-		notices.push({
-			kind: "external-divergence",
-			level: "info",
-			text: `settings.yaml changed (${diverged.join(", ")}). This session keeps its routing; new sessions use the saved defaults.${hint}`,
-		});
-	}
-	const activeConnection = mainRoute(effective)?.connection ?? null;
-	const connectionsTouched = changedPaths.some((path) => path === "connections" || path.startsWith("connections."));
-	if (activeConnection && connectionsTouched && !saved.connections.some((entry) => entry.id === activeConnection)) {
-		const hint = options?.commandHints ? " (/model)" : "";
-		notices.push({
-			kind: "active-connection-removed",
-			level: "warning",
-			text: `active connection '${activeConnection}' was removed from settings.yaml; chat turns will fail until you pick a new connection${hint}.`,
-		});
-	}
-	return notices;
+interface RoutingNoticeEvent {
+	diff?: { nextTurn?: ReadonlyArray<string> };
+	settings?: Readonly<PancodeSettings>;
+	previous?: Readonly<PancodeSettings>;
+	localMainEdit?: boolean;
+}
+
+/** Deduplicate routing notices per session across repeated reloads (for example edit then re-trust). */
+export function createRoutingNoticeGate() {
+	const announced = new Map<RoutingChangeNotice["kind"], string>();
+	const cycleKey = (s: Readonly<PancodeSettings>) => s.chat.modelPicker.cycleSet.join(",");
+	return {
+		reset(): void {
+			announced.clear();
+		},
+		next(
+			payload: RoutingNoticeEvent | null | undefined,
+			effective: Readonly<PancodeSettings>,
+			options?: { commandHints?: boolean },
+		): { emit: RoutingChangeNotice[]; cleared: RoutingChangeNotice["kind"][] } {
+			const saved = payload?.settings;
+			const changed = payload?.diff?.nextTurn;
+			if (!saved || !Array.isArray(changed)) return { emit: [], cleared: [] };
+			const effectiveMain = mainRoute(effective);
+			const savedMain = mainRoute(saved);
+			let activeConn = effectiveMain?.connection ?? null;
+			if (activeConn === null) {
+				const skipped = routeOf(effective, "main").steps.find(
+					(e) => (e.scope === "session" || e.scope === "call") && e.target !== "main" && e.target !== "off",
+				);
+				activeConn = skipped ? (parseRouteTarget(skipped.target)?.connection ?? null) : null;
+			}
+			const touched = (prefix: string) => changed.some((p) => p === prefix || p.startsWith(`${prefix}.`));
+			const connTouched = touched("connections");
+			const activeConnPresent = activeConn === null || saved.connections.some((e) => e.id === activeConn);
+			const connRemoved = connTouched && !activeConnPresent;
+			const mainSame = sameMainTarget(savedMain, effectiveMain);
+			const cycleSame = cycleKey(saved) === cycleKey(effective);
+			const diverged: string[] = [];
+			if (
+				!payload.localMainEdit &&
+				!connRemoved &&
+				effectiveMain !== null &&
+				(connTouched || touched("routes") || touched("routeSets")) &&
+				(payload.previous === undefined || !sameMainTarget(mainRoute(payload.previous), savedMain)) &&
+				!mainSame
+			) {
+				diverged.push("main route");
+			}
+			if (
+				changed.includes("chat.modelPicker.cycleSet") &&
+				(payload.previous === undefined || cycleKey(payload.previous) !== cycleKey(saved)) &&
+				!cycleSame
+			) {
+				diverged.push("Scoped model cycle set");
+			}
+			const cleared: RoutingChangeNotice["kind"][] = [];
+			const maybeClear = (kind: RoutingChangeNotice["kind"], resolved: boolean) => {
+				if (resolved && announced.delete(kind)) cleared.push(kind);
+			};
+			maybeClear("external-divergence", effectiveMain !== null && mainSame && cycleSame);
+			maybeClear("active-connection-removed", activeConnPresent);
+			const emit: RoutingChangeNotice[] = [];
+			const push = (notice: RoutingChangeNotice) => {
+				if (announced.get(notice.kind) === notice.text) return;
+				announced.set(notice.kind, notice.text);
+				emit.push(notice);
+			};
+			if (diverged.length > 0) {
+				push({
+					kind: "external-divergence",
+					level: "info",
+					text: `settings.yaml changed (${diverged.join(", ")}). This session keeps its routing; new sessions use the saved defaults.${options?.commandHints ? " Change live routing via /routes or /model." : ""}`,
+				});
+			}
+			if (connRemoved) {
+				push({
+					kind: "active-connection-removed",
+					level: "warning",
+					text: `active connection '${activeConn}' was removed from settings.yaml; chat turns will fail until you pick a new connection${options?.commandHints ? " (/model)" : ""}.`,
+				});
+			}
+			return { emit, cleared };
+		},
+	};
 }

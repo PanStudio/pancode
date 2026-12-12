@@ -2,13 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { readPancodeVersionLabel } from "../../core/build-info.js";
-import type { PancodeSettings } from "../../core/config.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/defaults.js";
 import { mainRoute, setRoute } from "../../core/route-layers.js";
 import { buildRouteTableSnapshot } from "../../core/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
-import { routingChangeNotices } from "../../core/session-routing.js";
+import { createRoutingNoticeGate } from "../../core/session-routing.js";
 import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
@@ -90,6 +89,7 @@ function createAcpRoutesControl(input: {
 		},
 	};
 }
+
 /** An ACP-served session (and the GUI, which spawns `pancode acp`): serves the wired session over stdio. */
 export async function runAcpSurface(
 	surface: BootSurfaceInput,
@@ -183,22 +183,20 @@ export async function runAcpSurface(
 	const unsubscribeAcpLedgerWake = onHostLedgerAppend((ledger, seq) => {
 		bus.emit("ledger.appended", { ledger, seq });
 	});
+	const routingNoticeGate = createRoutingNoticeGate();
+	let noticedSessionId: string | null = null;
 	const unsubscribeAcpRoutingNotices = bus.subscribe("config.next_turn_scheduled", (payload) => {
-		const evt = payload as { diff?: { nextTurn?: string[] }; settings?: Readonly<PancodeSettings> } | null | undefined;
-		if (!evt?.settings || !Array.isArray(evt.diff?.nextTurn)) return;
-		if (!session?.current()) return;
-		const notices = routingChangeNotices(evt.diff.nextTurn, evt.settings, getCurrentSettings());
-		for (const notice of notices) {
+		const sessionId = session?.current()?.id ?? null;
+		if (!sessionId) return;
+		if (sessionId !== noticedSessionId) {
+			noticedSessionId = sessionId;
+			routingNoticeGate.reset();
+		}
+		for (const data of routingNoticeGate.next(payload, getCurrentSettings()).emit) {
 			try {
-				session.appendEntry({
-					kind: "custom",
-					customType: "pancode.routing-notice",
-					parentTurnId: null,
-					data: { kind: notice.kind, level: notice.level, text: notice.text },
-				});
+				session?.appendEntry({ kind: "custom", customType: "pancode.routing-notice", parentTurnId: null, data });
 			} catch {
-				// Advisory only; a ledger write failure must not affect the
-				// ACP turn loop.
+				// Advisory only; a ledger write failure must not affect the ACP turn loop.
 			}
 		}
 	});
