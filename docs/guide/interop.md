@@ -592,9 +592,11 @@ variables. Project roots are unaffected (`src/core/xdg.ts`).
 | `windsurf` | `~/.codeium/windsurf` | `.windsurf` | Skills, workflows, rules, hooks and MCP |
 | `cline` | `~/.cline`, `~/Documents/Cline` | `.cline`, `.clinerules` | Skills, agents, workflows, rules and MCP |
 
-Aider is detected but has no pack importer. The scanner does not traverse
-session history, download remote catalogs or follow symbolic links. Listing
-a module or hook dialect does not mean PanCode can run it.
+Aider is detected but has no pack importer. OpenCode `.jsonc` files must
+parse as JSON. Loose OpenCode skills without a `SKILL.md` are not imported.
+The scanner does not traverse session history, download remote catalogs or
+follow symbolic links. Listing a module or hook dialect does not mean PanCode
+can run it.
 
 ## Inbound: Review and adopt foreign resources
 

@@ -65,6 +65,7 @@ async function interopInspectSnapshot() {
 												? "skipped"
 												: "review required",
 								...(entry?.recommendation ? { recommendation: entry.recommendation } : {}),
+								...(entry?.sourceChanged ? { sourceChanged: true } : {}),
 								...(entry?.alsoFrom ? { alsoFrom: entry.alsoFrom } : {}),
 							};
 						}),
@@ -129,7 +130,7 @@ export async function runInteropInspect(args: ReadonlyArray<string>): Promise<nu
 			);
 			for (const item of agent.inventory?.items ?? [])
 				process.stdout.write(
-					`  ${item.scope} ${item.kind} ${sanitizeCallTargetText(item.name)}${item.version ? ` @ ${sanitizeCallTargetText(item.version)}` : ""}${item.marketplace ? ` (${sanitizeCallTargetText(item.marketplace)})` : ""}; ${item.recommendation ? `recommended: ${item.recommendation}` : item.adoption}${item.alsoFrom ? ` Also in ${item.alsoFrom.join(", ")}.` : ""}\n`,
+					`  ${item.scope} ${item.kind} ${sanitizeCallTargetText(item.name)}${item.version ? ` @ ${sanitizeCallTargetText(item.version)}` : ""}${item.marketplace ? ` (${sanitizeCallTargetText(item.marketplace)})` : ""}; ${item.sourceChanged ? "source changed" : item.recommendation ? `recommended: ${item.recommendation}` : item.adoption}${item.alsoFrom ? ` Also in ${item.alsoFrom.join(", ")}.` : ""}\n`,
 				);
 		}
 	}

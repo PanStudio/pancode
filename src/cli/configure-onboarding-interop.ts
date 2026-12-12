@@ -4,6 +4,7 @@ import { readSettings } from "../core/config.js";
 import { mainRoute } from "../core/route-layers.js";
 import {
 	ADOPTION_KINDS,
+	adoptionTarget,
 	applyInteropAdoption,
 	detectInteropAgents,
 	type InteropAdoptionPlan,
@@ -16,7 +17,7 @@ import {
 	requiresSeparateReview,
 } from "../domains/interop/index.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
-import { redactSecretString, redactUrlCredentials } from "../lib/secrets/redaction.js";
+import { redactSecretString } from "../lib/secrets/redaction.js";
 import { railPrefix } from "./configure-connection.js";
 import type { Wizard } from "./configure-onboarding-state.js";
 import type { SectionIo } from "./configure-sections.js";
@@ -31,17 +32,19 @@ const label = (id: InteropAgentId) => interopAgentKind(id)?.label ?? id;
 const cost = (choices: Choice[]) => interopContext(choices.map((c) => c.entry));
 
 function subject({ host, entry }: Choice) {
-	const { item, server } = entry;
-	const target = server ? (server.url !== undefined ? redactUrlCredentials(server.url) : server.command) : "";
+	const { item } = entry;
+	const target = adoptionTarget(entry);
 	const kind = item.kind === "mcp" ? "MCP server" : item.kind;
-	return sanitizeCallTargetText(`${label(host)}: 1 ${kind} (${item.name}${target ? `: ${target}` : ""})`);
+	return sanitizeCallTargetText(
+		`${label(host)}${item.scope === "project" ? " (project)" : ""}: 1 ${kind} (${item.name}${target ? `: ${target}` : ""})`,
+	);
 }
 
 function hint({ entry }: Choice) {
 	const also = entry.alsoFrom?.map(label).join(", ");
 	return sanitizeCallTargetText(
 		[
-			entry.recommendation ?? entry.reason,
+			entry.recommendation ? `Recommended: ${entry.recommendation}` : entry.reason,
 			also && `also in ${also}${entry.alternatives?.length ? ", different version" : ""}`,
 			interopContext([entry]),
 		]
@@ -51,9 +54,11 @@ function hint({ entry }: Choice) {
 }
 
 async function review(wizard: Picker, plans: InteropAdoptionPlan[]): Promise<number> {
-	const items = plans.flatMap(({ host, entries }) =>
-		entries.filter((e) => e.action === "install").map((entry) => ({ host, entry })),
-	);
+	const all = plans.flatMap(({ host, entries }) => entries.map((entry) => ({ host, entry })));
+	const changed = all.filter((c) => c.entry.sourceChanged);
+	for (const { entry } of changed) wizard.presenter.note(`${sanitizeCallTargetText(entry.item.name)}: ${entry.reason}`);
+	const items = all.filter((c) => c.entry.action === "install");
+	const held = items.filter((c) => c.entry.contextLimited).length;
 	const order: readonly string[] = ADOPTION_KINDS;
 	items.sort((a, b) => order.indexOf(a.entry.item.kind) - order.indexOf(b.entry.item.kind));
 	const recommended = items.filter((c) => c.entry.recommendation && !requiresSeparateReview(c.entry));
@@ -81,7 +86,11 @@ async function review(wizard: Picker, plans: InteropAdoptionPlan[]): Promise<num
 		for (const message of result.diagnostics) wizard.presenter.warn(sanitizeCallTargetText(message));
 		installed += result.installed.length;
 	};
-	const heading = ["Import your existing setup", "Source files stay unchanged. Reopen in Settings > Workspace."];
+	const heading = [
+		"Import your existing setup",
+		"Source files stay unchanged. Reopen in Settings > Workspace.",
+		...(held ? [`${held} left out of recommendations to save context.`] : []),
+	];
 	const skip = { label: "Skip for now", value: "skip" as const };
 	const quick = {
 		label: `Import recommended (${recommended.length})`,
@@ -92,7 +101,8 @@ async function review(wizard: Picker, plans: InteropAdoptionPlan[]): Promise<num
 		const result = await ask(
 			[
 				...heading,
-				...recommended.map((c) => `${subject(c)}: ${hint(c)}`),
+				...recommended.slice(0, 4).map((c) => `${subject(c)}: ${hint(c)}`),
+				...(recommended.length > 4 ? [`And ${recommended.length - 4} more. Choose individually to see all reasons.`] : []),
 				`${items.length - recommended.length} other items need your choice. Hooks and servers are always separate.`,
 			],
 			[...(recommended.length ? [quick] : []), { label: "Choose individually", value: "more" }, skip],
@@ -103,30 +113,41 @@ async function review(wizard: Picker, plans: InteropAdoptionPlan[]): Promise<num
 			return installed;
 		}
 	}
-	let cursor: number | undefined;
+	let cursor = items.length > 4 ? 0 : undefined;
+	let offset = 0;
+	const pageSize = 100;
 	while (items.length && !wizard.host?.cancelled()) {
-		const choices: SelectChoice<Choice | "quick" | "apply" | "skip">[] = items.map((choice) => {
+		if (offset >= items.length) offset = Math.max(0, offset - pageSize);
+		const page = items.slice(offset, offset + pageSize);
+		const choices: SelectChoice<Choice | "quick" | "apply" | "skip" | "next" | "previous">[] = page.map((choice) => {
 			const pick = selected.get(choice) ?? choice;
 			const mark = requiresSeparateReview(choice.entry) ? "Review" : selected.has(choice) ? "[x]" : "[ ]";
 			return { label: `${mark} ${subject(pick)}`, hint: hint(pick), value: choice };
 		});
 		if (selected.size)
 			choices.push({ label: `Import selected (${selected.size})`, hint: cost([...selected.values()]), value: "apply" });
+		if (offset + page.length < items.length) choices.push({ label: "More items", value: "next" });
+		if (offset) choices.push({ label: "Previous items", value: "previous" });
 		choices.push(skip);
 		if (!selected.size && recommended.length) choices.push(quick);
 		const result = await ask(heading, choices, cursor ?? choices.length - 1);
 		if (result.kind !== "selected" || result.value === "skip") break;
 		const choice = result.value;
+		if (choice === "next" || choice === "previous") {
+			offset += choice === "next" ? pageSize : -pageSize;
+			cursor = 0;
+			continue;
+		}
 		if (choice === "quick" || choice === "apply") {
 			(choice === "quick" ? recommended : [...selected.values()]).forEach(apply);
 			break;
 		}
-		cursor = items.indexOf(choice);
+		cursor = page.indexOf(choice);
 		if (requiresSeparateReview(choice.entry)) {
 			const text = renderInteropAdoptionPlan(single(choice), { verbose: true });
 			if (await confirmSetupChange(wizard, redactSecretString(text), `Import ${subject(choice)}`)) {
 				apply(choice);
-				items.splice(cursor, 1);
+				items.splice(offset + cursor, 1);
 			}
 			continue;
 		}
@@ -146,7 +167,7 @@ async function review(wizard: Picker, plans: InteropAdoptionPlan[]): Promise<num
 			if (!(await confirmSetupChange(wizard, text.join("\n"), `Select ${subject(pick)}`))) continue;
 		}
 		selected.set(choice, pick);
-		cursor = items.length;
+		cursor = page.length;
 	}
 	return installed;
 }

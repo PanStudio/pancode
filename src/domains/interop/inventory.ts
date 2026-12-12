@@ -344,10 +344,16 @@ export function discoverInteropInventory(
 		}
 	}
 	// The same root the skill and prompt loaders read (interopAgentUserDir).
-	const userRoot = interopAgentUserDir(layout, home, env);
+	const agentDir = interopAgentUserDir(layout, home, env);
+	// A host variable pointing into this checkout does not turn repository content into personal instructions.
+	const fromProject = (dir: string) =>
+		!cwdIsHome && layout.projectRoots.some((root) => path.resolve(cwd, root) === path.resolve(dir));
+	const userRoot = agentDir && !fromProject(agentDir) ? agentDir : undefined;
 	const userRoots = [
 		...(userRoot === undefined ? [] : [userRoot]),
-		...(home === null ? [] : (layout.additionalUserRoots ?? []).map((root) => path.join(home, root))),
+		...(home === null
+			? []
+			: (layout.additionalUserRoots ?? []).map((root) => path.join(home, root)).filter((dir) => !fromProject(dir))),
 	];
 	const userRootSet = new Set(userRoots.map((root) => path.resolve(root)));
 	const roots: Array<{ root: string; scope: "user" | "project" }> = [

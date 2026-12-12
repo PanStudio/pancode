@@ -75,6 +75,8 @@ export interface InteropAdoptionEntry {
 	action: "install" | "skip";
 	reason: string;
 	recommendation?: string;
+	contextLimited?: true;
+	sourceChanged?: true;
 	alsoFrom?: InteropAgentId[];
 	alternatives?: Array<{ host: InteropAgentId; entry: InteropAdoptionEntry }>;
 	/** A skip because PanCode already holds this content, so the item is adopted rather than awaiting review. */
@@ -649,7 +651,12 @@ export function planInteropAdoption(input: {
 			const hash = digest(value.files);
 			const content = digestWithoutManifest(value.files);
 			if (previous && previous.hash !== content) {
-				skip(`Source changed since import. Review ${previous.id} in the hub before replacing it.`);
+				plan.entries.push({
+					item,
+					action: "skip",
+					sourceChanged: true,
+					reason: `Source changed since import. Review ${previous.id} in the hub before replacing it.`,
+				});
 				continue;
 			}
 			if (item.kind === "plugin" && installed.some((pkg) => pkg.id === value.id && pkg.version === value.version)) {
@@ -771,12 +778,10 @@ function safeDisplayLine(value: string): string {
 	return sanitizeMultilineDisplayText(value, true).text.replace(/\n/g, "\\n");
 }
 
-function displayCommand(argv: ReadonlyArray<string>): string {
-	return safeDisplayLine(redactSecretString(shellJoin(argv)));
-}
-
-function displayUrl(url: string): string {
-	return safeDisplayLine(redactUrlCredentials(url));
+export function adoptionTarget({ server, hooks }: InteropAdoptionEntry): string {
+	if (server?.url !== undefined) return safeDisplayLine(redactUrlCredentials(server.url));
+	const argv = server ? [server.command, ...server.args] : hooks?.[0]?.argv;
+	return argv ? safeDisplayLine(redactSecretString(shellJoin(argv))) : "";
 }
 
 export function requiresSeparateReview({ item: { kind } }: InteropAdoptionEntry): boolean {
@@ -798,7 +803,7 @@ export function renderInteropAdoptionPlan(plan: InteropAdoptionPlan, options: { 
 			...(entry.destination ? [`  Destination: ${safeDisplayLine(entry.destination)}`, `  SHA-256: ${entry.digest}`] : []),
 			...(entry.hooks ?? []).map(
 				(hook) =>
-					`  Hook ${safeDisplayLine(hook.id)}: ${String(hook.on)}${Array.isArray(hook.tools) ? ` [${hook.tools.join(", ")}]` : ""}${hook.once ? " once per session" : ""} runs ${displayCommand(hook.argv)}`,
+					`  Hook ${safeDisplayLine(hook.id)}: ${String(hook.on)}${Array.isArray(hook.tools) ? ` [${hook.tools.join(", ")}]` : ""}${hook.once ? " once per session" : ""} runs ${adoptionTarget(entry)}`,
 			),
 			// The approval covers exactly this text, so all of it is shown.
 			...(entry.item.kind === "instructions" && entry.files
@@ -810,24 +815,16 @@ export function renderInteropAdoptionPlan(plan: InteropAdoptionPlan, options: { 
 				: []),
 			...(entry.server
 				? [
-						...(entry.server.url !== undefined
+						`  Server ${safeDisplayLine(entry.server.id)}: ${adoptionTarget(entry)}`,
+						...(entry.server.url !== undefined && Object.keys(entry.server.headerValues).length
 							? [
-									`  Server ${safeDisplayLine(entry.server.id)}: ${displayUrl(entry.server.url)}`,
-									...(Object.keys(entry.server.headerValues).length
-										? [
-												`  Headers (values moved to the credential store for ${displayUrl(mcpOriginOf(entry.server.url))}, not shown): ${Object.keys(entry.server.headerValues).sort().map(safeDisplayLine).join(", ")}`,
-											]
-										: []),
+									`  Headers (values moved to the credential store for ${mcpOriginOf(entry.server.url)}, not shown): ${Object.keys(entry.server.headerValues).sort().map(safeDisplayLine).join(", ")}`,
 								]
-							: [
-									`  Server ${safeDisplayLine(entry.server.id)}: ${displayCommand([entry.server.command, ...entry.server.args])}`,
-									...(entry.server.cwd !== undefined ? [`  Cwd: ${safeDisplayLine(entry.server.cwd)}`] : []),
-									...(Object.keys(entry.server.env).length
-										? [
-												`  Env (values copied, not shown): ${Object.keys(entry.server.env).sort().map(safeDisplayLine).join(", ")}`,
-											]
-										: []),
-								]),
+							: []),
+						...(entry.server.url === undefined && entry.server.cwd ? [`  Cwd: ${safeDisplayLine(entry.server.cwd)}`] : []),
+						...(entry.server.url === undefined && Object.keys(entry.server.env).length
+							? [`  Env (values copied, not shown): ${Object.keys(entry.server.env).sort().map(safeDisplayLine).join(", ")}`]
+							: []),
 					]
 				: []),
 			`  ${entry.reason}`,

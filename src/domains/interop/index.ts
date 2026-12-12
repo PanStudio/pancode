@@ -5,6 +5,7 @@ export { foreignAgentDirs, INTEROP_AGENT_KINDS, interopAgentKind } from "../../c
 export type { AdoptionKind, InteropAdoptionPlan } from "./adopt.js";
 export {
 	ADOPTION_KINDS,
+	adoptionTarget,
 	applyInteropAdoption,
 	isAdoptableKind,
 	planInteropAdoption,
