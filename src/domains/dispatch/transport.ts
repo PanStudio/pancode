@@ -225,6 +225,25 @@ function runSshControl(
 	);
 }
 
+const SAFE_CUSTOM_WORKER_ENTRY_RE = /^[A-Za-z0-9/._+@-]+(?: [A-Za-z0-9/._+@-]+)* worker$/u;
+const SAFE_ABS_WORKER_ENTRY_RE = /^\/[A-Za-z0-9/._+@-]+ worker$/u;
+
+function workerIdentityCheck(entry: string): string {
+	const checks = [`case "$cmd" in *pancode-worker*|*pancode*worker*|*worker/entry.*) ok=1 ;; esac`];
+	if (SAFE_CUSTOM_WORKER_ENTRY_RE.test(entry)) {
+		checks.push(`[ "$cmd" = ${shellQuote(entry)} ] && ok=1`);
+		const absEntry = SAFE_ABS_WORKER_ENTRY_RE.test(entry)
+			? entry
+			: entry.startsWith("node ") && SAFE_ABS_WORKER_ENTRY_RE.test(entry.slice(5))
+				? entry.slice(5)
+				: null;
+		if (absEntry !== null) {
+			checks.push(`case "\${cmd%% *}" in node|/*/node) [ "\${cmd#* }" = ${shellQuote(absEntry)} ] && ok=1 ;; esac`);
+		}
+	}
+	return `ok=0; ${checks.join("; ")}; [ "$ok" -eq 1 ] || exit 1`;
+}
+
 /** Terminate a remote worker process group over SSH (TERM with bounded grace, then KILL). Returns null on verified exit. */
 export function killRemoteWorkerGroup(
 	host: SshHostEndpoint,
@@ -244,9 +263,10 @@ export function killRemoteWorkerGroup(
 	const command = [
 		`kill -0 ${target} 2>/dev/null || exit 0`,
 		// Verify the live pid is still a PanCode worker before signalling so PID reuse cannot kill an unrelated process.
-		// BusyBox ps has no -p, so Linux reads /proc and macOS falls back to ps.
-		`cmd=$(tr '\\0' ' ' 2>/dev/null </proc/${checkPid}/cmdline || ps -p ${checkPid} -o args= 2>/dev/null) || exit 1`,
-		`case "$cmd" in *pancode-worker*|*pancode*worker*|*worker/entry.*) ;; *) exit 1 ;; esac`,
+		// BusyBox ps has no -p, so Linux reads /proc and macOS falls back to wide ps.
+		`cmd=$(tr '\\0' ' ' 2>/dev/null </proc/${checkPid}/cmdline || ps -ww -p ${checkPid} -o args= 2>/dev/null) || exit 1`,
+		`cmd=\${cmd#"\${cmd%%[! ]*}"}; cmd=\${cmd%"\${cmd##*[! ]}"}`,
+		workerIdentityCheck(remoteWorkerEntry(host)),
 		`kill -TERM ${target} 2>/dev/null || exit 1`,
 		`for attempt in 1 2 3; do kill -0 ${target} 2>/dev/null || exit 0; sleep 1; done`,
 		`kill -KILL ${target} 2>/dev/null || { kill -0 ${target} 2>/dev/null && exit 1; exit 0; }`,
