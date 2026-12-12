@@ -9,13 +9,16 @@
 import type { QueuedChatMessage } from "../../session-control/chat-loop.js";
 import { parseSlashCommand } from "../../session-control/slash-commands.js";
 import { unguardPastedEditorOperator } from "../editor-bash.js";
-import type { EditorSubmitExpansion } from "../editor-submit.js";
-import type { EditorSubmitScope } from "./scope.js";
+import type { EditorSubmitDeps, EditorSubmitExpansion } from "../editor-submit.js";
 
-export function createEditorInterrupt(
-	scope: Pick<EditorSubmitScope, "deps" | "setLiteralText" | "pendingDrafts" | "captureDraft" | "submitEditorText">,
-) {
-	const { deps, setLiteralText, pendingDrafts, captureDraft, submitEditorText } = scope;
+export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: (text: string) => void) {
+	const { editor } = deps;
+	const pending = new Set<number | string>();
+	const captureDraft = () => {
+		const text = editor.getText();
+		const revision = editor.draftRevision;
+		return { revision, owns: () => editor.draftRevision === revision && editor.getText() === text };
+	};
 	/**
 	 * A slash command is not chat text. Queued or sent as an interrupt it would
 	 * reach the model as a literal "/new" and never run, so while a run is active
@@ -43,16 +46,15 @@ export function createEditorInterrupt(
 		);
 	};
 
-	const interruptFromEditor = (explicitText?: string, entry?: QueuedChatMessage): void => {
-		if (explicitText === undefined && deps.editor.confirmAutocomplete?.() === "applied") {
+	const interruptFromEditor = (entry?: QueuedChatMessage): void => {
+		if (!entry && editor.confirmAutocomplete() === "applied") {
 			deps.ui.requestRender();
 			return;
 		}
 		const streaming = deps.chat.isStreaming();
-		const snapshot = captureDraft();
-		let text = (explicitText ?? deps.editor.getTextForSubmit()).trim();
+		const text = entry ? "" : editor.getTextForSubmit();
 		let flushed = entry;
-		const flushQueue = text.length === 0;
+		const flushQueue = !entry && text.length === 0;
 		if (flushQueue) {
 			// An empty draft with a queue means "send the queue now", running or held
 			// after a stop (#447): the leading run of operator entries becomes one
@@ -66,38 +68,34 @@ export function createEditorInterrupt(
 				deps.notify("warning", `send now refused: ${refusal}`, "steer:refused");
 				return;
 			}
-			text = first.text;
 			flushed = first;
 		}
-		if (streaming && refuseBusyCommand(text, "a send-now")) return;
+		if (streaming && !flushed && refuseBusyCommand(text, "a send-now")) return;
 		if (!streaming && !flushed) {
-			deps.editor.setText("");
-			submitEditorText(text);
+			submitEditorText(editor.addressSubmission(text));
 			deps.ui.requestRender();
 			return;
 		}
-		if (pendingDrafts.has(snapshot.key)) return;
-		pendingDrafts.add(snapshot.key);
+		const snapshot = captureDraft();
+		const key = flushed?.id ?? snapshot.revision;
+		if (pending.has(key)) return;
+		pending.add(key);
+		const literal = unguardPastedEditorOperator(text);
 		void (async () => {
-			// A flushed entry was expanded when it was queued; its display and the
-			// paths it inlined travel with it instead of being expanded again.
-			if (
-				!flushed &&
-				(deps.arcadeEgg?.(unguardPastedEditorOperator(text)) ||
-					(await deps.chat.discoverOperatorEgg?.(unguardPastedEditorOperator(text), deps.askEgg)))
-			) {
-				if (snapshot.owns()) setLiteralText("");
+			if (!flushed && (deps.arcadeEgg?.(literal) || (await deps.chat.discoverOperatorEgg?.(literal, deps.askEgg)))) {
+				if (snapshot.owns()) editor.setText("");
 				return;
 			}
+			// A queued entry is already expanded. Its bytes, display and paths travel together.
 			const submitted: EditorSubmitExpansion = flushed
 				? {
-						text,
+						text: flushed.text,
 						images: [],
 						...(flushed.display ? { display: flushed.display } : {}),
 						...(flushed.referencedPaths ? { workingContextPaths: flushed.referencedPaths } : {}),
 						...(flushed.constraints ? { constraints: flushed.constraints } : {}),
 					}
-				: await deps.expandSubmit(unguardPastedEditorOperator(text));
+				: await deps.expandSubmit(literal);
 			if (submitted.images.length > 0) {
 				deps.io.stderr("[interrupt] image references cannot be sent while a response is streaming\n");
 				return;
@@ -105,27 +103,32 @@ export function createEditorInterrupt(
 			// Enter answers a `/name` that runs nothing with a notice and keeps the
 			// draft; a send-now must not hand the same literal line to the model, where
 			// an extension hook would read it as the command it names (WTF-P, 2026-11-15).
-			const unresolved = !flushed ? unresolvedSlashCommand(text, submitted) : null;
+			const unresolved = !flushed ? unresolvedSlashCommand(literal, submitted) : null;
 			if (unresolved !== null) {
 				deps.notify("warning", unresolved, "command:busy");
 				deps.ui.requestRender();
 				return;
 			}
-			if (!flushed) deps.editor.addToHistory(text);
+			// Cancelling the dialog must leave the cursor, paste registry and history intact.
+			const running = deps.chat.runningToolCalls();
+			const choice =
+				running > 0 && deps.askSendNow && deps.chat.interruptRefusal() === null ? await deps.askSendNow(running) : "stop";
+			if (choice === "cancelled") return;
+			if (!flushed) editor.addToHistory(literal);
 			// The queue stays queued: a send-now does not undo what the operator
 			// already asked for. Held through the cancel, it lands at the new run's
 			// first slot (or with its first model call, for a flush).
 			// A queued entry sent from the navigator leaves the composer alone: a draft there is other work.
 			let cleared: ReturnType<typeof captureDraft> | undefined;
 			if (!flushed && snapshot.owns()) {
-				setLiteralText("");
+				editor.setText("");
 				cleared = captureDraft();
 			}
 			deps.ui.requestRender();
 			// Put the draft back only into the editor this send-now emptied; a
 			// draft the operator started since is theirs.
 			const restoreDraft = (): void => {
-				if (cleared?.owns() && !flushed) setLiteralText(text);
+				if (cleared?.owns()) editor.setLiteralText(literal);
 				deps.ui.requestRender();
 			};
 			// A constrained submission while a turn is live is refused by the chat
@@ -143,32 +146,18 @@ export function createEditorInterrupt(
 					refused = true;
 				},
 			};
-			// A tool call in flight is the one case where "now" has a cost the
-			// operator may not want to pay: ask whether to stop it or to wait for
-			// it. A refused interrupt never reaches the tool, so it is not asked.
-			if (deps.chat.interruptRefusal() === null && deps.chat.runningToolCalls() > 0 && deps.askSendNow) {
-				const choice = await deps.askSendNow(deps.chat.runningToolCalls());
-				if (choice === "cancelled") {
-					restoreDraft();
-					return;
-				}
-				if (choice === "wait") {
-					// The choice promises the head of the queue, whichever slot a queued entry was in. An empty-draft flush sends
-					// only the head the operator confirmed: one that changed while the dialog was open leaves the queue as it is.
-					if (flushQueue && flushed && deps.chat.queueEntries()[0]?.id !== flushed.id) return;
-					const taken = flushed ? deps.chat.removeQueuedEntry(flushed.id, "sent-now") : null;
-					if (flushed && taken === null) return;
-					deps.beforeSemanticBoundary?.("send-now-wait");
-					await deps.chat.submit(submitted.text, { ...common, queueFront: true, ...(taken ? { queued: taken } : {}) });
-					if (refused) restoreDraft();
-					else
-						deps.notify(
-							"info",
-							"queued ahead of everything else; it lands as soon as the running tool returns",
-							"steer:wait",
-						);
-					return;
-				}
+			if (choice === "wait") {
+				// The choice promises the head of the queue, whichever slot a queued entry was in. An empty-draft flush sends
+				// only the head the operator confirmed: one that changed while the dialog was open leaves the queue as it is.
+				if (flushQueue && flushed && deps.chat.queueEntries()[0]?.id !== flushed.id) return;
+				const taken = flushed ? deps.chat.removeQueuedEntry(flushed.id, "sent-now") : null;
+				if (flushed && taken === null) return;
+				deps.beforeSemanticBoundary?.("send-now-wait");
+				await deps.chat.submit(submitted.text, { ...common, queueFront: true, ...(taken ? { queued: taken } : {}) });
+				if (refused) restoreDraft();
+				else
+					deps.notify("info", "queued ahead of everything else; it lands as soon as the running tool returns", "steer:wait");
+				return;
 			}
 			// An interrupt is a fresh prompt, so it carries what the idle path
 			// carries: the launchpad collapse and the expansion's working-context
@@ -220,7 +209,7 @@ export function createEditorInterrupt(
 				const msg = err instanceof Error ? err.message : String(err);
 				deps.io.stderr(`[interrupt] ${msg}\n`);
 			})
-			.finally(() => pendingDrafts.delete(snapshot.key));
+			.finally(() => pending.delete(key));
 	};
 
 	return { interruptFromEditor };

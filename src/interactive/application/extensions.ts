@@ -227,7 +227,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 				fill: (text) => scope.editor.setLiteralText(text),
 				submit: (text) => {
 					scope.editor.setLiteralText(text);
-					scope.editor.onSubmit?.(text);
+					scope.editor.onSubmit?.(scope.editor.getTextForSubmit());
 				},
 			})
 		: undefined;
