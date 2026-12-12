@@ -6,6 +6,7 @@
  */
 
 import type { Editor } from "../engine/tui.js";
+import type { SlashCompletionItem } from "./slash-autocomplete.js";
 
 /**
  * The slice of Pi's Editor the suggestion list needs and keeps private. Pi
@@ -14,7 +15,14 @@ import type { Editor } from "../engine/tui.js";
  * describes the line.
  */
 export interface SuggestionEngine {
-	autocompleteList?: { getSelectedItem(): unknown };
+	autocompleteList?: {
+		items: readonly SlashCompletionItem[];
+		filteredItems: readonly SlashCompletionItem[];
+		selectedIndex: number;
+		getSelectedItem(): SlashCompletionItem | null;
+		getVisibleRange(): { startIndex: number; endIndex: number };
+		getPrimaryColumnWidth(): number;
+	};
 	autocompleteState: unknown;
 	updateAutocomplete?(): void;
 	tryTriggerAutocomplete?(): void;

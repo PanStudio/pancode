@@ -199,6 +199,7 @@ export interface InteractiveInputRuntimeDeps {
 	cancelActiveRun: () => void;
 	editor: {
 		getText(): string;
+		getTextForSubmit(): string;
 		setText(text: string): void;
 		handleInput?(data: string): void;
 		applyEdit?(operation: "undo"): void;
@@ -285,7 +286,7 @@ function buildOverlayKeyDeps(
 		steerComposerInput: typeIntoEditor,
 		isSteerSubmitKey: (input) => matchesKey(input, "enter") || deps.keybindings.matches(input, "tui.input.submit"),
 		submitApprovalSteer: (input) => {
-			const trimmed = unguardPastedEditorOperator(deps.editor.getText()).trim();
+			const trimmed = unguardPastedEditorOperator(deps.editor.getTextForSubmit());
 			if (trimmed.length === 0) return;
 			// Slash commands (overlay openers, /fork, /new) must not run while a tool call is parked (bt-11 p).
 			const kind = parseSlashCommand(trimmed).kind;

@@ -119,7 +119,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 				editor.setRestoredText([restored, current].filter((part) => part.trim().length > 0).join("\n\n"));
 				notify("info", RESTORED_DRAFT_NOTICE, "queue:restored");
 			},
-			sendNow: (entry) => editorSubmit.interruptFromEditor(entry.text, entry),
+			sendNow: editorSubmit.interruptFromEditor,
 			restoreAll: () => editorSubmit.restoreQueuedFollowUpsToEditor(),
 		},
 		getSlashContext: () => slashRuntime.context,
