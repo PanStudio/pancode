@@ -709,10 +709,16 @@ const CONTENT_PARTS = {
 			},
 			{
 				label: "Adopt from Claude Code, Codex and other agents",
-				hint: "reviews skills, agents, prompts and MCP servers",
+				hint: "reviews skills, agents, prompts, hooks, handbooks and MCP servers",
 				run: async (io) => {
-					const { runInteropAdoptionReview } = await import("./interop.js");
-					await runInteropAdoptionReview({ rl: io.rl });
+					const { runWorkspaceInteropImport } = await import("./configure-onboarding-interop.js");
+					await runWorkspaceInteropImport({
+						streams: io.streams,
+						out: io.out,
+						ok: io.ok,
+						warn: io.warn,
+						clearScreen: () => io.rl.clearScreen(),
+					});
 				},
 			},
 			{
