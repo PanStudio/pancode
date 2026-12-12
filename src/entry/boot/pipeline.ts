@@ -483,10 +483,17 @@ async function runBootFoundation(
 		session: sessionStart.session,
 		termination,
 	});
-	if (resumeState.headlessResumeFailure !== null && !options.headless)
+	const savedWorkspaceResumeFatal = options.pantermWorkspace?.savedSessionId !== undefined;
+	if (resumeState.headlessResumeFailure !== null && !options.headless && !savedWorkspaceResumeFatal)
 		sessionStart.initialNotices.push(`Nothing resumed: ${resumeState.headlessResumeFailure}. This is a fresh session.`);
 	else if (resumeState.headlessResumeFailure !== null) {
-		writeRunDiagnostic(`pancode run: ${resumeState.headlessResumeFailure}\n`, resumeState.headlessResumeSlug);
+		if (options.headless) {
+			writeRunDiagnostic(`pancode run: ${resumeState.headlessResumeFailure}\n`, resumeState.headlessResumeSlug);
+		} else {
+			// Release any active Stage 0 terminal lease before explaining a failed saved-tab resume in the pane.
+			await lease?.fail();
+			process.stderr.write(`pancode: cannot open saved workspace tab: ${resumeState.headlessResumeFailure}\n`);
+		}
 		await termination.shutdown(2);
 		return { kind: "exit" as const, result: { exitCode: 2, bootTimeMs: timer.snapshot().totalMs } };
 	}

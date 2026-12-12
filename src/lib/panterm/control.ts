@@ -17,8 +17,9 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { createConnection, Socket } from "node:net";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { readBoundedFileSync } from "../../core/bounded-file.js";
+import { isSafeId } from "../../core/safe-id.js";
 import { terminalHost } from "../../core/terminal-host.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { statOrNull } from "../programs/paths.js";
@@ -33,6 +34,7 @@ import type {
 	PantermSplitRequest,
 	PantermSurface,
 	PantermSurfaceKind,
+	PantermWorkspaceTarget,
 } from "./control-types.js";
 
 /** Environment variable naming the PanTerm Unix socket path or Windows named pipe. */
@@ -656,6 +658,59 @@ export function sendPantermText(
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult> {
 	return sendSurfaceRequest("send", id, [text], options);
+}
+
+const DECIMAL_PANE_ID = /^\d+$/u;
+const CONTROL_CHAR = /\p{Cc}/u;
+const MAX_WORKSPACE_CWD_BYTES = 4096;
+const MAX_WORKSPACE_SESSION_BYTES = 256;
+
+/** Ask PanTerm whether this pane was activated from a saved tab; `target: null` means an ordinary launch. */
+export async function queryPantermWorkspaceTarget(
+	paneId: string,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ target: PantermWorkspaceTarget | null }>> {
+	if (!DECIMAL_PANE_ID.test(paneId)) {
+		return failure("refused", "workspace request requires a decimal pane id");
+	}
+	const reply = await sendPantermControl(["workspace-target", paneId], options);
+	if (!reply.ok) return reply;
+	if (reply.value.length === 0) return { ok: true, target: null };
+	if (reply.value.length === 2) {
+		const [cwd, session] = reply.value;
+		if (cwd !== undefined && session !== undefined) return { ok: true, target: { cwd, session } };
+	}
+	return failure("failed", "malformed window control reply");
+}
+
+/** Report this pane's current validated folder and resumable session id (or `""` when folder-only) to PanTerm. */
+export async function bindPantermWorkspace(
+	paneId: string,
+	target: PantermWorkspaceTarget,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	if (!DECIMAL_PANE_ID.test(paneId)) {
+		return failure("refused", "workspace request requires a decimal pane id");
+	}
+	if (
+		target.cwd.length === 0 ||
+		!isAbsolute(target.cwd) ||
+		Buffer.byteLength(target.cwd, "utf8") > MAX_WORKSPACE_CWD_BYTES ||
+		CONTROL_CHAR.test(target.cwd)
+	) {
+		return failure("refused", "workspace folder must be an absolute path without control characters");
+	}
+	if (
+		Buffer.byteLength(target.session, "utf8") > MAX_WORKSPACE_SESSION_BYTES ||
+		CONTROL_CHAR.test(target.session) ||
+		(target.session.length > 0 && !isSafeId(target.session))
+	) {
+		return failure("refused", "invalid workspace session id");
+	}
+	const reply = await sendPantermControl(["workspace-bind", paneId, target.cwd, target.session], options);
+	if (!reply.ok) return reply;
+	if (reply.value.length !== 0) return failure("failed", "malformed window control reply");
+	return { ok: true };
 }
 
 interface EventSubscriber {

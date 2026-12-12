@@ -80,6 +80,15 @@ export interface BootOptions {
 	 * boot, so the orchestrator receives the full id; `latest` with nothing to continue starts a fresh session.
 	 */
 	resume?: StartupResume;
+	/**
+	 * Directly hosted PanTerm pane workspace recovery state, set only after `workspace-target` succeeded.
+	 * Absent when ineligible or when `workspace-target` failed/refused, so PanCode never binds over an unresolved target.
+	 */
+	pantermWorkspace?: {
+		readonly paneId: string;
+		readonly savedTarget: boolean;
+		readonly savedSessionId?: string;
+	};
 	attach?: StartupAttach;
 	/** Global `--route`/`--routes`/`--model`/`--thinking`: the interactive session's call-scope routes; settings.yaml is untouched. */
 	route?: CallRouteFlags;

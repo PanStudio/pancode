@@ -36,11 +36,24 @@ export function resolveBootResume(input: BootResumeInput) {
 	// A headless `--resume`/`--continue`, or the interactive `--resume <id>`/`--continue`, resolves here, where the
 	// session domain exists. Headless it is a hard requirement: a caller that asked to continue a conversation must not
 	// receive an answer written without that conversation's history. Interactive, a miss opens a fresh session.
-	const requestedResume = options.headless ? options.headless.resumeSession : options.resume;
+	const savedWorkspaceTarget = options.pantermWorkspace?.savedTarget === true;
+	const savedWorkspaceSessionId = options.pantermWorkspace?.savedSessionId;
+	const requestedResume = options.headless
+		? options.headless.resumeSession
+		: savedWorkspaceTarget
+			? undefined
+			: options.resume;
 	let headlessResumeFailure: string | null = null;
 	let headlessResumeSlug: SessionLiveError["slug"] | undefined;
 	let resolvedResumeId: string | undefined;
-	if (requestedResume !== undefined && requestedResume.kind !== "picker") {
+	if (savedWorkspaceSessionId !== undefined) {
+		if (!session) {
+			headlessResumeFailure = "session continuation requires the session domain, which is not loaded";
+		} else {
+			// A saved PanTerm workspace target names an exact validated member ID; never run prefix or name resolution.
+			resolvedResumeId = savedWorkspaceSessionId;
+		}
+	} else if (requestedResume !== undefined && requestedResume.kind !== "picker") {
 		if (!session) {
 			headlessResumeFailure = "session continuation requires the session domain, which is not loaded";
 		} else if (requestedResume.kind === "id") {
@@ -56,20 +69,22 @@ export function resolveBootResume(input: BootResumeInput) {
 		}
 	}
 	const resumeId =
-		resolvedResumeId ?? (interactive ? consumeRestartIntent(pancodeStateDir(), process.cwd()) : undefined);
+		resolvedResumeId ??
+		(interactive && !savedWorkspaceTarget ? consumeRestartIntent(pancodeStateDir(), process.cwd()) : undefined);
 	if (options.headless?.sessionName !== undefined) session?.nameSession(options.headless.sessionName);
 	let resumedSessionAtBoot = false;
 	if (resumeId && session && headlessResumeFailure === null) {
 		try {
 			// A v2 envelope names the session a fork branched from; a no-op unless --output-format json|stream-json.
-			if (requestedResume?.kind !== "picker" && requestedResume?.fork === true)
+			if (savedWorkspaceSessionId === undefined && requestedResume?.kind !== "picker" && requestedResume?.fork === true)
 				noteMainRunV2({ parentSessionId: session.forkFrom(resumeId).parentSessionId ?? resumeId });
 			else session.resume(resumeId);
 			resumedSessionAtBoot = true;
 		} catch (err) {
 			const detail = err instanceof Error ? err.message : String(err);
 			if (err instanceof SessionLiveError) headlessResumeSlug = err.slug;
-			if (requestedResume !== undefined) headlessResumeFailure = `failed to resume session ${resumeId}: ${detail}`;
+			if (savedWorkspaceSessionId !== undefined || requestedResume !== undefined)
+				headlessResumeFailure = `failed to resume session ${resumeId}: ${detail}`;
 			else bootStderr(`PanCode: failed to resume session ${resumeId}: ${detail}\n`);
 		}
 	}

@@ -384,10 +384,15 @@ export function createAppPresentation(scope: ApplicationScope) {
 			return appendNotice(notice.level, notice.text, sink) && inserted;
 		},
 	});
+	const unregisterHostWarnings = deps.registerHostWarningSink?.((text) => {
+		if (!jobNoticesOpen) return;
+		appendNotice("warn", text, busNoticeSink);
+	});
 	const closeJobNotices = (): void => {
 		if (!jobNoticesOpen) return;
 		jobNoticesOpen = false;
 		unregisterJobNotices?.();
+		unregisterHostWarnings?.();
 	};
 	getTerminationCoordinator().onDrain(closeJobNotices);
 	// Job transitions (a pause, an ended job, a matched condition) reach the transcript

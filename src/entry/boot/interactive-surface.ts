@@ -131,6 +131,37 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		});
 		termination.onPersist(() => released);
 	}
+	let hostWarningDeliver: ((text: string) => void) | null = null;
+	const pendingHostWarnings: string[] = [];
+	const deliverHostWarning = (text: string): void => {
+		if (hostWarningDeliver !== null) hostWarningDeliver(text);
+		else pendingHostWarnings.push(text);
+	};
+	const pantermWorkspaceReporter =
+		options.pantermWorkspace !== undefined
+			? (await import("../../lib/panterm/workspace-recovery.js")).createPantermWorkspaceReporter({
+					paneId: options.pantermWorkspace.paneId,
+					bus,
+					getCurrentTarget: () => {
+						const current = session?.current();
+						return current ? { cwd: current.cwd, session: current.id } : null;
+					},
+					initialBind: (() => {
+						const current = session?.current();
+						if (current) return { cwd: current.cwd, session: current.id };
+						if (detectTerminalHost().homeSession || options.resume?.kind === "picker") return null;
+						return { cwd: process.cwd(), session: "" };
+					})(),
+					onWarn: deliverHostWarning,
+				})
+			: null;
+	if (pantermWorkspaceReporter !== null) {
+		let flushed: Promise<void> | undefined;
+		termination.onDrain(() => {
+			flushed = pantermWorkspaceReporter.flush();
+		});
+		termination.onPersist(() => flushed);
+	}
 	await startInteractive({
 		jobs: jobHost.operations,
 		getConnections: () => ({
@@ -281,6 +312,13 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 						: { handedOff: false, reason: "Terminal transcript did not accept the job notice." };
 				},
 			}),
+		registerHostWarningSink: (deliver) => {
+			hostWarningDeliver = deliver;
+			for (const warning of pendingHostWarnings.splice(0)) deliver(warning);
+			return () => {
+				if (hostWarningDeliver === deliver) hostWarningDeliver = null;
+			};
+		},
 		getSettings: getCurrentSettings,
 		getFleetHosts: () => result.getContract("scheduling")?.fleet?.list() ?? [],
 		getRouteBreakers: () => result.getContract("dispatch")?.routeBreakers?.() ?? [],
@@ -368,6 +406,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		},
 	}).finally(() => {
 		outerHerdrReporter?.dispose();
+		pantermWorkspaceReporter?.dispose();
 		userTasksInbox.dispose();
 	});
 	return { exitCode: 0, bootTimeMs: timer.snapshot().totalMs };

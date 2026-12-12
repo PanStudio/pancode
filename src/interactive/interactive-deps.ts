@@ -174,6 +174,8 @@ export interface InteractiveDeps {
 		canDeliver: () => boolean;
 		deliver: (notice: { level: "info" | "warn"; text: string }) => boolean;
 	}) => () => void;
+	/** Host-level warning sink (e.g. stale PanTerm workspace recovery updates) delivered into the live transcript. */
+	registerHostWarningSink?: (deliver: (text: string) => void) => () => void;
 	/** Live PANCODE.md and memory state for the footer Context quadrant. */
 	getContextState?: (cwd?: string) => ContextState;
 	/**
