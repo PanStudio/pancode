@@ -36,10 +36,31 @@ function createDictationTrigger(scope: ApplicationScope) {
 	const { tui } = scope;
 	const { keybindings, footer, notify, editor } = scope.appPresentation;
 	let session: Promise<import("../dictation.js").Dictation> | null = null;
-	const trigger = (edge: "press" | "release"): void => {
+	let loaded: import("../dictation.js").Dictation | null = null;
+	let pending: Array<readonly ["press" | "release" | "cancel", number]> = [];
+	let disposed = false;
+
+	const forward = (
+		target: import("../dictation.js").Dictation,
+		edge: "press" | "release" | "cancel",
+		at: number,
+	): void => {
+		if (edge === "press") target.press(at);
+		else if (edge === "release") target.release(at);
+		else target.cancel();
+	};
+
+	const trigger = (edge: "press" | "release" | "cancel"): void => {
+		if (disposed) return;
+		const at = performance.now();
+		if (loaded !== null) {
+			forward(loaded, edge, at);
+			return;
+		}
 		if (session === null) {
-			if (edge === "release") return;
-			session = import("../dictation.js").then(({ createDictation }) =>
+			if (edge !== "press") return;
+			pending = [[edge, at]];
+			const loading = import("../dictation.js").then(({ createDictation }) =>
 				createDictation({
 					keyLabel: () => keybindings.actionLabel("pancode.dictation.toggle"),
 					status: (text) => {
@@ -66,27 +87,42 @@ function createDictationTrigger(scope: ApplicationScope) {
 					},
 				}),
 			);
+			session = loading;
+			loading.then(
+				(instance) => {
+					if (disposed) {
+						instance.dispose();
+						return;
+					}
+					loaded = instance;
+					const queued = pending;
+					pending = [];
+					for (const [kind, ts] of queued) forward(instance, kind, ts);
+				},
+				(error: unknown) => {
+					if (session === loading) session = null;
+					pending = [];
+					if (disposed) return;
+					notify(
+						"warning",
+						`Dictation could not load: ${error instanceof Error ? error.message : String(error)}`,
+						"dictation",
+					);
+				},
+			);
+			return;
 		}
-		session.then(
-			(loaded) => loaded[edge](),
-			(error: unknown) => {
-				session = null;
-				notify(
-					"warning",
-					`Dictation could not load: ${error instanceof Error ? error.message : String(error)}`,
-					"dictation",
-				);
-			},
-		);
+		pending.push([edge, at]);
 	};
 	return {
 		press: () => trigger("press"),
 		release: () => trigger("release"),
+		cancel: () => trigger("cancel"),
 		dispose: () => {
-			void session?.then(
-				(loaded) => loaded.dispose(),
-				() => undefined,
-			);
+			disposed = true;
+			pending = [];
+			loaded?.dispose();
+			loaded = null;
 		},
 	};
 }
