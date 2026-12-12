@@ -250,7 +250,7 @@ function openRuntimeKeychain(client: CopilotClient): void {
 }
 
 /** A client in PanCode's isolation settings; `keychain` decides whether the runtime may read the system keychain. */
-function createCopilotClient(sdk: CopilotSdkModule, keychain: boolean): CopilotClient {
+export function createCopilotClient(sdk: CopilotSdkModule, keychain: boolean): CopilotClient {
 	// The runtime always runs as its own child: SDK 2.x defaults to an in-process runtime, which has no crash
 	// isolation and no `cliProcess` to watch. The connection is the literal `RuntimeConnection.forSpawnedStdio`
 	// returns, so the SDK's own `RuntimeConnection` value need not be loaded.
