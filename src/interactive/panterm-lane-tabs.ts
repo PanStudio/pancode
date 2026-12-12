@@ -22,6 +22,7 @@ import {
 	listPantermTabs,
 	openPantermTab,
 	PANTERM_LANE_FLAG,
+	PANTERM_PANE_ENV,
 	PANTERM_PARENT_TAB_FLAG,
 	PANTERM_TAB_ENV,
 	type PantermTabInfo,
@@ -173,10 +174,13 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 		}
 	};
 
+	const parentSurfaceId = (): string | undefined =>
+		env[PANTERM_PANE_ENV]?.trim() || env[PANTERM_TAB_ENV]?.trim() || undefined;
+
 	const restoreParentFocus = (): void => {
-		const parentTabId = env[PANTERM_TAB_ENV]?.trim();
-		if (!parentTabId) return;
-		void focusTab(parentTabId).catch(() => {
+		const targetId = parentSurfaceId();
+		if (!targetId) return;
+		void focusTab(targetId).catch(() => {
 			// Best effort: never let focus restoration raise an unhandled rejection.
 		});
 	};
@@ -195,7 +199,7 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 			return;
 		}
 
-		const parentTabId = env[PANTERM_TAB_ENV]?.trim();
+		const parentId = parentSurfaceId();
 		const tag = laneTabTag(activeSessionId, payload.runId);
 		const spec = {
 			...pantermTabLaunch(
@@ -206,7 +210,7 @@ export function createPantermLaneTabs(deps: PantermLaneTabsDeps): PantermLaneTab
 					"--follow",
 					"--all",
 					PANTERM_LANE_FLAG,
-					...(parentTabId ? [PANTERM_PARENT_TAB_FLAG, parentTabId] : []),
+					...(parentId ? [PANTERM_PARENT_TAB_FLAG, parentId] : []),
 					...(deps.stateDir ? ["--state-dir", deps.stateDir] : []),
 				],
 				{ cwd: getCwd(), title: formatLaneTabTitle(payload.agentId, payload.task, payload.runId) },
