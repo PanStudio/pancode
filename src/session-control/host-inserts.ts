@@ -24,6 +24,7 @@ import {
 	type HostInsertRestoration,
 	type HostInsertSource,
 	type SessionEntry,
+	type TurnCollection,
 } from "../domains/session/entries.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import type { AgentMessage } from "../engine/types.js";
@@ -54,6 +55,7 @@ interface HostInsertOptions {
 	/** Rows that may not anchor the record: a stopped reply the record replaces. */
 	exclude?: ReadonlyArray<string>;
 	restoration?: HostInsertRestoration;
+	collection?: TurnCollection;
 	/** The rule that emitted a `reminder` record, kept on the record for audit (X6). */
 	rule?: string;
 }
@@ -135,6 +137,7 @@ export function createHostInserts(deps: HostInsertsDeps): HostInserts {
 			place: typeof anchor === "string" ? { after: anchor } : anchor,
 			...(options.replaces && options.replaces.length > 0 ? { replaces: [...options.replaces] } : {}),
 			...(options.restoration ? { restoration: options.restoration } : {}),
+			...(options.collection ? { collection: options.collection } : {}),
 			...(options.rule !== undefined ? { rule: options.rule } : {}),
 		};
 		append(data);

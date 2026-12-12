@@ -82,6 +82,7 @@ export async function gradeAttemptResult(
 	} = attempt;
 
 	const result = await workerDone;
+	activeRun.workerExited = true;
 	// #425: stop board traffic as soon as the process settles, before receipt work awaits.
 	attempt.unsubscribeAgentLedger?.();
 	attempt.unsubscribeAgentLedger = null;
@@ -383,7 +384,17 @@ export async function gradeAttemptResult(
 		detailNotes.push(observationNote);
 	}
 	settling.sealedResultContractFact = sealedResultContractFact;
+	// Host verification and attended landing can outlive the worker by minutes (#20).
+	const refreshCancellation = (): void => {
+		if (!activeRun.aborted || evidence.abortedByOperator) return;
+		evidence.abortedByOperator = true;
+		evidence.abortCause = activeRun.abortCause;
+		evidence.abortDetail = activeRun.abortDetail;
+		gradeFacts.termination = resolveRunOutcome(evidence);
+		applyGrade(grade(gradeContract, gradeFacts));
+	};
 	return {
+		refreshCancellation,
 		result,
 		finalCallUsage,
 		endedAt,

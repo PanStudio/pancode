@@ -246,6 +246,30 @@ export function captureWorkspaceSnapshot(root: string): WorkspaceSnapshot {
 	};
 }
 
+/** Newly dirty does not mean newly created: clean tracked files were represented by HEAD (#18). */
+export function checkOutputPaths(
+	before: WorkspaceSnapshot,
+	after: WorkspaceSnapshot,
+	previousOutput: (path: string, token: string) => boolean,
+): string[] | null {
+	if (before.root !== after.root || before.head !== after.head) return null;
+	const outputs: string[] = [];
+	for (const [path, token] of before.entries) {
+		const next = after.entries.get(path);
+		if (token === next || token === ABSENT) continue;
+		if (next === undefined || next === ABSENT || !previousOutput(path, token)) return null;
+		outputs.push(path);
+	}
+	const candidates = [...after.entries.keys()].filter((path) => !before.entries.has(path));
+	if (candidates.some((path) => path.includes("\n"))) return null;
+	const baseline = baselineTokens(before.root, before.head, candidates);
+	for (const path of candidates) {
+		if (baseline.get(path) !== ABSENT || after.entries.get(path) === ABSENT) return null;
+		outputs.push(path);
+	}
+	return outputs;
+}
+
 interface WorkspaceChange {
 	path: string;
 	before: string;

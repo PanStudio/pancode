@@ -12,7 +12,13 @@ import type {
 	TaskWorktreeState,
 } from "./task-worktree.js";
 import { restoreRecordedOverlay } from "./task-worktree-overlay.js";
-import { claimAccounted, OWNER_FILE_SUFFIX, replaceMarker, SAFE_RUN_ID } from "./task-worktree-ownership.js";
+import {
+	checkTaskWorktreeHead,
+	claimAccounted,
+	OWNER_FILE_SUFFIX,
+	replaceMarker,
+	SAFE_RUN_ID,
+} from "./task-worktree-ownership.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
 import { git, gitAsync, gitFailureReason, isCanonicalWorktreePathInside } from "./worktree-git.js";
 import { diskWorktreeParent } from "./worktree-root.js";
@@ -91,14 +97,38 @@ function readTaskClaims(canonical: string, allowedParents: ReadonlyArray<string>
 	return claims;
 }
 
+function claimedWorktree(root: string, claim: TaskClaim): TaskWorktree {
+	const { ownerToken, sourceBranch } = claim.marker;
+	if (typeof ownerToken !== "string") throw new Error(`task worktree ${claim.runId} has no ownership token`);
+	return {
+		root,
+		runId: claim.runId,
+		path: claim.path,
+		parent: dirname(claim.path),
+		branch: claim.branch,
+		base: claim.base,
+		...(typeof sourceBranch === "string" && sourceBranch.length > 0 ? { sourceBranch } : {}),
+		ownerToken,
+	};
+}
+
+/** A clean index says nothing about commits left on detached HEAD (#17). */
+function checkRemovalHead(worktree: TaskWorktree, tip: string | null): void {
+	const head = checkTaskWorktreeHead(worktree);
+	if (!head.ok) throw new Error(head.detail);
+	if (tip === null) throw new Error(`the task branch was missing when HEAD ${head.commit} was screened`);
+	if (tip !== head.commit) throw new Error(`checkout HEAD moved from ${tip} to ${head.commit}`);
+}
+
 /**
  * Why a dead owner's worktree must be kept, or null when it holds nothing: no
  * commit beyond its base and no modified, staged, or untracked file. Any git
  * failure is a reason to keep it.
  */
-export function workHeldBy(canonical: string, claim: Pick<TaskClaim, "base" | "branch" | "path">): string | null {
+export function workHeldBy(claim: TaskWorktree): string | null {
 	try {
-		const commits = Number.parseInt(git(canonical, ["rev-list", "--count", `${claim.base}..${claim.branch}`]), 10);
+		const tip = git(claim.root, ["rev-parse", "--verify", `refs/heads/${claim.branch}`]);
+		const commits = Number.parseInt(git(claim.root, ["rev-list", "--count", `${claim.base}..${tip}`]), 10);
 		if (!Number.isSafeInteger(commits)) return "its commits could not be counted";
 		if (commits > 0) {
 			return existsSync(claim.path)
@@ -108,9 +138,11 @@ export function workHeldBy(canonical: string, claim: Pick<TaskClaim, "base" | "b
 		// Gone with a tmpfs root at reboot: whatever was uncommitted went with it.
 		if (!existsSync(claim.path)) return null;
 		const dirty = git(claim.path, ["status", "--porcelain", "--untracked-files=all"]);
-		return dirty.length > 0 ? `${dirty.split("\n").length} uncommitted path(s)` : null;
+		if (dirty.length > 0) return `${dirty.split("\n").length} uncommitted path(s)`;
+		checkRemovalHead(claim, tip);
+		return null;
 	} catch (error) {
-		return `git could not inspect it: ${gitFailureReason(error, "Git inspection failed.")}`;
+		return gitFailureReason(error, error instanceof Error ? error.message : String(error));
 	}
 }
 
@@ -119,7 +151,7 @@ export function workHeldBy(canonical: string, claim: Pick<TaskClaim, "base" | "b
  * or untracked file. Fails toward true, so an unreadable tree keeps every gate that would have applied to it.
  */
 export function taskWorktreeHoldsWork(worktree: TaskWorktree): boolean {
-	return workHeldBy(worktree.root, worktree) !== null;
+	return workHeldBy(worktree) !== null;
 }
 
 function preservedView(
@@ -218,8 +250,10 @@ export function recoverTaskWorktrees(
 	for (const claim of readTaskClaims(canonical, allowedParents ?? [diskWorktreeParent(canonical)])) {
 		if (claim.state !== "active" || claim.owner === null || ownerIsAlive(claim.owner)) continue;
 		try {
-			restoreRecordedOverlay(claim);
-			const held = workHeldBy(canonical, claim);
+			const worktree = claimedWorktree(canonical, claim);
+			const head = Array.isArray(claim.marker.overlay) && existsSync(claim.path) ? checkTaskWorktreeHead(worktree) : null;
+			if (head?.ok !== false) restoreRecordedOverlay(claim);
+			const held = head?.ok === false ? head.detail : workHeldBy(worktree);
 			if (held !== null) {
 				replaceMarker(claim.ownerPath, { ...claim.marker, state: "abandoned" satisfies TaskWorktreeState });
 				result.preserved.push(preservedView(claim, "abandoned", held, canonical));
@@ -235,22 +269,15 @@ export function recoverTaskWorktrees(
 }
 
 /**
- * Whether a claim is still settled, its branch is in HEAD and its working tree, when present, holds no change; false
- * when unreadable. A fleet resume or another cleanup may have taken the claim while it was screened.
+ * A fleet resume or another cleanup may have taken the claim while it was screened.
  */
-function mergedAndClean(
-	canonical: string,
-	claim: Pick<TaskClaim, "branch" | "ownerPath" | "path">,
-	branchExists: boolean,
-): boolean {
-	try {
-		if ((JSON.parse(readFileSync(claim.ownerPath, "utf8")) as { state?: unknown }).state !== "settled") return false;
-		if (branchExists) git(canonical, ["merge-base", "--is-ancestor", `refs/heads/${claim.branch}`, "HEAD"]);
-		return !existsSync(claim.path) || git(claim.path, ["status", "--porcelain", "--untracked-files=all"]).length === 0;
-	} catch {
-		// Not merged, or the tree could not be read: keep it.
-		return false;
-	}
+function mergedAndClean(canonical: string, claim: TaskClaim, tip: string | null): boolean {
+	if ((JSON.parse(readFileSync(claim.ownerPath, "utf8")) as { state?: unknown }).state !== "settled") return false;
+	if (tip !== null) git(canonical, ["merge-base", "--is-ancestor", tip, "HEAD"]);
+	if (!existsSync(claim.path)) return true;
+	if (git(claim.path, ["status", "--porcelain", "--untracked-files=all"]).length !== 0) return false;
+	checkRemovalHead(claimedWorktree(canonical, claim), tip);
+	return true;
 }
 
 /**
@@ -279,24 +306,25 @@ export async function pruneMergedTaskWorktrees(
 	for (const claim of readTaskClaims(canonical, parents)) {
 		if (claim.state !== "settled" || claim.runId === options.excludeRunId) continue;
 		// Screened off the event loop: most settled claims hold unmerged work and stop here.
-		const branch = await gitAsync(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${claim.branch}`]).then(
-			() => "exists" as const,
+		const branch = await gitAsync(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${claim.branch}`]).catch(
 			missingOrUnknown,
 		);
 		if (branch === "unknown") continue;
-		const isAncestor = ["merge-base", "--is-ancestor", `refs/heads/${claim.branch}`, "HEAD"];
+		const tip = branch === "missing" ? null : branch;
 		if (
-			branch === "exists" &&
-			!(await gitAsync(canonical, isAncestor).then(
+			tip !== null &&
+			!(await gitAsync(canonical, ["merge-base", "--is-ancestor", tip, "HEAD"]).then(
 				() => true,
 				() => false,
 			))
 		)
 			continue;
 		// The removal forces, so what permits it is read again beside it, with nothing able to run in between.
-		if (!mergedAndClean(canonical, claim, branch === "exists")) continue;
 		try {
-			removeTaskClaim(canonical, claim, branch === "exists");
+			if (!mergedAndClean(canonical, claim, tip)) continue;
+			if (tip !== null && git(canonical, ["rev-parse", "--verify", `refs/heads/${claim.branch}`]) !== tip)
+				throw new Error(`the task branch moved from ${tip} during pruning`);
+			removeTaskClaim(canonical, claim, tip !== null);
 		} catch (error) {
 			failed.push({ runId: claim.runId, message: error instanceof Error ? error.message : String(error) });
 		}
@@ -326,20 +354,10 @@ export function loadKeptTaskWorktree(
 	);
 	if (claim === undefined || typeof claim.marker.ownerToken !== "string") return null;
 	if (claim.state === "active" && claim.owner !== null && ownerIsAlive(claim.owner)) return { kind: "running" };
-	const sourceBranch = typeof claim.marker.sourceBranch === "string" ? claim.marker.sourceBranch : undefined;
 	const accounted = claimAccounted(claim.marker);
 	return {
 		kind: "kept",
-		worktree: {
-			root: canonical,
-			runId,
-			path: claim.path,
-			parent: dirname(claim.path),
-			branch: claim.branch,
-			base: claim.base,
-			...(sourceBranch !== undefined && sourceBranch.length > 0 ? { sourceBranch } : {}),
-			ownerToken: claim.marker.ownerToken,
-		},
+		worktree: claimedWorktree(canonical, claim),
 		...(accounted !== undefined ? { accounted } : {}),
 	};
 }

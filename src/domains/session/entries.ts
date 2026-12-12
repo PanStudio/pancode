@@ -33,6 +33,7 @@ import { PROTECTED_ARTIFACT_SOURCES, type ProtectedArtifactSource } from "../../
 import type { PancodeTurnRecord } from "../../engine/session.js";
 import type { AgentMessage, ProviderCheckpointHandle } from "../../engine/types.js";
 import { AUTONOMY_EXPOSURES, type AutonomyExposure } from "../../lib/autonomy/autonomy.js";
+import { HOST_INSERT_CUSTOM_TYPE } from "../../lib/turn-control/render.js";
 import type {
 	ContinuityCheckpointPayload,
 	ContinuityCommitEntry,
@@ -154,7 +155,7 @@ export const IN_RUN_CONTINUATION_ENTRY = "inRunContinuation";
  * used only by a restoration installed at submit, ahead of its user row.
  * `replaces` lists rows render omits because the record stands for them.
  */
-export const HOST_INSERT_CUSTOM_TYPE = "pancode.host-insert";
+export { HOST_INSERT_CUSTOM_TYPE };
 
 const HOST_INSERT_SOURCES = [
 	"reminder",
@@ -170,6 +171,12 @@ const HOST_INSERT_SOURCES = [
 export type HostInsertSource = (typeof HOST_INSERT_SOURCES)[number];
 
 export type HostInsertPlace = { before: string } | { after: string };
+
+/** Stored alongside the exact user message or continuation carrying these results (#16). */
+export interface TurnCollection {
+	batchIds: string[];
+	notices: string[];
+}
 
 /** What a restoration install was offered under, so a retry can tell its own install from another. */
 export interface HostInsertRestoration {
@@ -189,6 +196,7 @@ export interface HostInsertRecord {
 	place: HostInsertPlace;
 	replaces?: string[];
 	restoration?: HostInsertRestoration;
+	collection?: TurnCollection;
 	/** The middleware rule that emitted a `reminder` record (X6), such as `nudge.read-streak`. */
 	rule?: string;
 }

@@ -104,7 +104,7 @@ export interface SideQuestionInput extends SideCallAuth {
 	question: string;
 	apiKey?: string;
 	signal?: AbortSignal;
-	/** The mid-stream silence bound (`chat.retry.streamStallMs`); no turn watchdog watches a round. */
+	/** Without a separate first-token allowance, bound both phases by the idle window. */
 	streamIdle?: StreamIdleBound;
 	maxTokens?: number;
 	/**
@@ -457,7 +457,7 @@ async function runRound(
 		};
 		if (input.apiKey !== undefined) options.apiKey = input.apiKey;
 		if (input.signal !== undefined) options.signal = input.signal;
-		if (input.streamIdle !== undefined) options.streamIdle = input.streamIdle;
+		if (input.streamIdle !== undefined) options.streamIdle = { firstTokenMs: input.streamIdle.ms, ...input.streamIdle };
 		if (input.temperature !== undefined) options.temperature = input.temperature;
 		if (input.cacheRetention !== undefined) options.cacheRetention = input.cacheRetention;
 		// The agent loop's convention: "off" sends no reasoning option, which the

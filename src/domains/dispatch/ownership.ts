@@ -90,6 +90,7 @@ export interface OwnedBatchFields {
 
 export interface CollectableBatchFields extends OwnedBatchFields {
 	readonly collectedAt: string | null;
+	readonly pendingCollector?: string | null;
 }
 
 export interface DispatchOwnership {
@@ -192,7 +193,11 @@ export function dispatchOwnership(owner: DispatchOwner): DispatchOwnership {
 		readsRun,
 		seesRun: (run) => readsRun(run) || inProject(run.cwd),
 		ownsBatch,
-		collectsBatch: (batch) => ownsBatch(batch) || (batch.collectedAt === null && inherits(batch)),
+		collectsBatch: (batch) =>
+			ownsBatch(batch) ||
+			(batch.collectedAt === null &&
+				inherits(batch) &&
+				(batch.pendingCollector === undefined || batch.pendingCollector === owner.sessionId)),
 		inherits,
 	};
 }

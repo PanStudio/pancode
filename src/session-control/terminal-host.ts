@@ -510,7 +510,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			}
 			return { ok: true, closed, failed };
 		},
-		focus: (entry) => act((client) => client.focus(entry.id)),
+		focus: (entry) => act((client) => client.focus(entry.paneId ?? entry.id)),
 		async title(entry, text) {
 			if (entry.kind !== "tab") return failure("refused", `'${entry.name}' is a pane; only a tab has a title`);
 			return await act((client) => client.title(entry.id, text));

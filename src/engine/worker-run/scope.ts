@@ -45,10 +45,6 @@ export interface WorkerRunScope {
 	contextPressureCrossed: boolean;
 	readStreakEscalated: number;
 	streakNoteOpen: boolean;
-	// Last HTTP status a provider answered. Pi's error messages drop it on some
-	// APIs (openai-codex keeps only the body text), and the dispatch retry policy
-	// needs it to tell a rejected request from a transient failure.
-	lastProviderHttpStatus: number | null;
 	workerBoundAborted: boolean;
 	abortWorkerForBound: (() => void) | null;
 	// Who aborted the agent, so the call it cut off and the run's diagnostic name the same cause (cf1h-D3).

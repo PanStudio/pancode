@@ -102,6 +102,7 @@ export interface NativeAttemptState {
 	permissionDenialDetail: string | null;
 	refusalLimit: "reached" | "reported" | null;
 	providerErrorMessage: string | null;
+	providerWait?: { delayMs: number; remainingMs: number };
 	externalTelemetry: RunResultDraft["externalTelemetry"];
 	outcomeCode: RunOutcomeCode | null;
 	reportedRepairRounds: number | undefined;

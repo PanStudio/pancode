@@ -58,11 +58,13 @@ export function createDrainMachine(rt: DispatchRuntime) {
 			while (rt.runs.active.size > 0 || dispatching.size > 0) {
 				const runs = Array.from(rt.runs.active.values());
 				for (const run of runs) {
-					if (canceled.has(run.runId)) continue;
+					if (canceled.has(run.runId) || run.sealing) continue;
 					canceled.add(run.runId);
 					rt.runs.emitRunAborted(run, "dispatch_drain");
 					run.aborted = true;
+					rt.control.cancellationFor(rt.control.controlRootOf(run.runId)).abort(new AdmissionCanceledError());
 					rt.grants.grantBroker.revokeRun(run.runId, "the owning session is shutting down");
+					if (run.workerExited) continue;
 					try {
 						run.abort();
 					} catch {

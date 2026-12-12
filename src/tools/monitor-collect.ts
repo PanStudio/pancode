@@ -51,17 +51,6 @@ import {
 	workerTextNonEvidenceNotices,
 } from "./worker-evidence.js";
 
-/** Pending/completed rows, text and board remain in the monitor's existing result/details shape. */
-type CollectOutcome = ToolResult;
-
-export async function collectDetachedBatch(
-	deps: MonitorToolDeps,
-	batchId: string,
-	ownership: DispatchOwnership,
-): Promise<CollectOutcome> {
-	return collectRuns(deps, batchId, [], ownership);
-}
-
 interface DurableRunEvidence {
 	/** The run's settled facts and result object, present only when its seal verifies. */
 	run: FinishedRun | null;
@@ -269,6 +258,7 @@ export async function collectRuns(
 	batchId: string,
 	runIds: ReadonlyArray<string>,
 	ownership: DispatchOwnership,
+	preparing?: AbortSignal,
 ): Promise<ToolResult> {
 	let rows: CollectRow[];
 	let scope: string;
@@ -398,18 +388,6 @@ export async function collectRuns(
 			? null
 			: // Each run's answer is printed with its run, so its findings are not repeated on the board.
 				renderAgentLedgerSection(ledgerBoard, projectReceiptFindings(ledgerRuns, readRun));
-	// The batch is only reported collected when the durable mark actually
-	// persisted; on failure it stays open for a later collect and the result
-	// says so instead of pretending.
-	let collected = false;
-	if (batchId.length > 0) {
-		try {
-			const marked = await deps.dispatch.detached?.markCollected(batchId, ownership.owner.sessionId);
-			collected = marked !== null && marked !== undefined;
-		} catch {
-			collected = false;
-		}
-	}
 	const collectedRows: CollectedRunRow[] = rows.map((row) => ({ ...row, evidence: durableRunEvidence(row.run) }));
 	// A background batch shows the attempts a retry recovered from, as a foreground dispatch result does (FL-9).
 	const failedAttempts = rows.flatMap((row) =>
@@ -439,15 +417,26 @@ export async function collectRuns(
 		answered: (row.evidence.run?.delivered?.output?.text ?? "").length > 0,
 		lines: collectRunLine(row, deps.dispatch),
 	}));
-	const lines = [
-		fitBatchResult(head.join("\n"), blocks, BATCH_RESULT_BYTES, board),
-		...(batchId.length > 0 && !collected
-			? ["", "note: the batch record could not be marked collected; it stays open for a later collect."]
-			: []),
-	];
+	let output = fitBatchResult(head.join("\n"), blocks, BATCH_RESULT_BYTES, board);
+	let collected = false;
+	if (batchId.length > 0) {
+		const sessionId = ownership.owner.sessionId;
+		const marked = await deps.dispatch.detached?.markCollected(batchId, sessionId, preparing).catch((error: unknown) => {
+			if (preparing) throw error;
+			return null;
+		});
+		if (preparing) {
+			if (marked?.pendingCollector !== sessionId && marked?.pendingCollector !== null)
+				return { kind: "error", message: `monitor: batch '${batchId}' could not be reserved for this session` };
+		} else {
+			collected = marked?.collectedAt != null;
+			if (!collected)
+				output += "\n\nnote: the batch record could not be marked collected; it stays open for a later collect.";
+		}
+	}
 	return {
 		kind: "ok",
-		output: lines.join("\n"),
+		output,
 		details: {
 			mode: "collect",
 			...(() => {

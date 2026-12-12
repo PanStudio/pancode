@@ -113,9 +113,6 @@ export function createTranscriptStream(
 			scope.localRuntime.connectionId,
 		);
 		delete scope.localRuntime.lastProviderStatus;
-		const tracking = trackCallFetch(controlled.options?.fetch);
-		scope.callTracking = tracking;
-		tracking.start(currentModel.api, controlled.options?.transport);
 		let invokedAttempt = false;
 		const pinnedPrefix = enginePinnedPrefix(scope.localRuntime.agent);
 		// The payload layer's own decision, read before it acts on it: a compliance-first round is held until done.
@@ -130,6 +127,9 @@ export function createTranscriptStream(
 			controlled,
 			(request) => {
 				const serial = ++scope.requestSerial;
+				const tracking = trackCallFetch(request.options?.fetch);
+				scope.callTracking = tracking;
+				tracking.start(currentModel.api, request.options?.transport);
 				const retry = invokedAttempt;
 				if (retry && scope.modelCall)
 					scope.modelCall =
@@ -197,6 +197,7 @@ export function createTranscriptStream(
 					...(!retry && requestedBillable === false ? { pancodeCopilotBillable: false as const } : {}),
 					// Pi's Google adapters call onResponse only on retried errors, not 2xx responses, so observe status here too.
 					fetch: async (...args: Parameters<typeof tracking.fetch>) => {
+						if (serial > scope.retiredThrough) delete scope.localRuntime.lastProviderStatus;
 						const response = await tracking.fetch(...args);
 						observeResponse(response.status);
 						return response;
@@ -297,7 +298,7 @@ export function createTranscriptStream(
 				const terminal = terminalFailureFromAssistantMessage(message);
 				const reported = normalizeTokenUsage((message.usage ?? {}) as unknown as Record<string, unknown>).observed;
 				const failure = terminal
-					? tracking.failure(terminal.errorMessage, terminal.stopReason === "aborted", reported)
+					? scope.callTracking?.failure(terminal.errorMessage, terminal.stopReason === "aborted", reported)
 					: undefined;
 				const resolution = scope.localRuntime.runtimeResolution;
 				const { rates } = resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId);

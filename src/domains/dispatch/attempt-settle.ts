@@ -19,10 +19,13 @@ export async function startAttemptSettlement(rt: DispatchRuntime, attempt: Final
 			const settling = {} as AttemptSettlementState;
 			const gradedSettlement = Object.assign(settling, await gradeAttemptResult(rt, attempt, settling));
 			const verifiedSettlement = Object.assign(gradedSettlement, await verifyAttemptOnHost(rt, attempt, gradedSettlement));
+			verifiedSettlement.refreshCancellation();
 			const landedSettlement = Object.assign(
 				verifiedSettlement,
 				await landAttemptWorktree(rt, attempt, verifiedSettlement),
 			);
+			landedSettlement.refreshCancellation();
+			activeRun.sealing = true;
 			return await sealAttemptReceipt(rt, attempt, landedSettlement);
 		} catch (error) {
 			await rt.runs.failFinalization(finalizing, attempt, error);

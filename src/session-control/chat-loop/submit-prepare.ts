@@ -29,6 +29,7 @@ import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import { toolResultContextText } from "../../tools/result-disposition.js";
 import { visionObservationText } from "../../tools/vision-sidecar.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
+import type { TurnControlResult } from "../turn-control-runner.js";
 import type { AwaitedTurnStart } from "../turn-middleware.js";
 import { TurnAdmissionError } from "../turn-runtime.js";
 import type { AgentRuntime, ChatLoopRunSnapshot, ChatLoopSubmitState } from "../turn-state.js";
@@ -65,7 +66,7 @@ interface SubmitPrepared {
 	operatorText: string;
 	images: ImageContent[] | undefined;
 	referencedPaths: readonly string[];
-	turnControlRunIds: ReadonlyArray<string> | null;
+	turnControl: TurnControlResult | null;
 	pendingSkillPolicy: PendingSkillToolPolicy | undefined;
 	hostSkills: Array<{ activation: SkillActivation; body: string }>;
 	skillsLoadedBeforeTurn: Set<string>;
@@ -181,7 +182,6 @@ export async function prepareSubmittedTurn(
 		markPreparationStep,
 		middleware,
 		middlewareToolChoice,
-		noteTurnControlCollection,
 		nullRuntimeAdmissionReason,
 		recordCanceledBeforeAdmission,
 		refuseSkillRequests,
@@ -454,22 +454,18 @@ export async function prepareSubmittedTurn(
 		}
 	}
 
-	let turnControlBlock: string | null = null;
-	let turnControlRunIds: ReadonlyArray<string> | null = null;
+	let turnControl: TurnControlResult | null = null;
 	if (deps.turnControl) {
+		turn.collection = new AbortController();
 		const controllerAbort = owner;
 		loop.pendingPreTurnRead = controllerAbort;
 		setTurnPreparation("preparing");
 		markPreparationStep("turn-control");
 		try {
-			const result = await deps.turnControl.run({
+			turnControl = await deps.turnControl.run({
 				userTurnId: reservedUserTurnId,
-				signal: controllerAbort.signal,
+				signal: AbortSignal.any([controllerAbort.signal, turn.collection.signal]),
 			});
-			if (generation !== loop.submitGeneration || loop.disposed) return null;
-			if (!controllerAbort.signal.aborted) noteTurnControlCollection(result);
-			turnControlBlock = result.block;
-			turnControlRunIds = result.runIds;
 		} finally {
 			if (loop.pendingPreTurnRead === controllerAbort) loop.pendingPreTurnRead = null;
 		}
@@ -478,7 +474,7 @@ export async function prepareSubmittedTurn(
 			await recordCanceledBeforeAdmission({
 				userTurnId: reservedUserTurnId,
 				continuation: options.requestContinuation === true,
-				controlRunIds: turnControlRunIds,
+				controlRunIds: turnControl.delivery ? null : turnControl.runIds,
 				submittedAt,
 			});
 			return null;
@@ -581,7 +577,7 @@ export async function prepareSubmittedTurn(
 		}
 	}
 	const composeSubmittedText = () =>
-		[reminderProjection(), turnControlBlock ?? "", skillPreamble, taskMemoryHandoffSource, text]
+		[reminderProjection(), turnControl?.block ?? "", skillPreamble, taskMemoryHandoffSource, text]
 			.filter((part) => part.length > 0)
 			.join("\n\n");
 	const stepLead = stepStarts.begin(
@@ -610,7 +606,7 @@ export async function prepareSubmittedTurn(
 		operatorText,
 		images,
 		referencedPaths,
-		turnControlRunIds,
+		turnControl,
 		pendingSkillPolicy,
 		hostSkills,
 		skillsLoadedBeforeTurn,

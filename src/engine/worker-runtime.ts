@@ -78,7 +78,6 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		contextPressureCrossed: false,
 		readStreakEscalated: 0,
 		streakNoteOpen: false,
-		lastProviderHttpStatus: null,
 		workerBoundAborted: false,
 		abortWorkerForBound: null,
 		workerStopCause: undefined,

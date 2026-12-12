@@ -234,7 +234,6 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		dynamicHash: receiptDraft.dynamicHash ?? null,
 		...(activeRun.heartbeatAt ? { heartbeatAt: rt.heartbeat.heartbeatIso(activeRun.heartbeatAt) } : {}),
 	};
-	activeRun.sealing = true;
 	if (attempt.runJournal === undefined) throw new Error(`run ${envelope.id} has no run journal to settle in`);
 	const receipt = await settleRunResult(
 		runRegistryRef,
@@ -409,6 +408,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		failureClass,
 		contextOverflow,
 		evidence.obligationUnmet,
+		attempt.providerWait,
 	);
 	attempt.assignmentCompleted = true;
 	// The idle tree kept above goes once no retry will run in it.
