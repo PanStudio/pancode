@@ -27,10 +27,10 @@ import {
 } from "../engine/tui.js";
 import { AUTONOMY_LEVELS } from "../lib/autonomy/autonomy.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
-import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
+import { threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
-import { type GoalEntry, openElsewhereNotice } from "./sidebar-goals.js";
+import { type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./sidebar-goals.js";
 import { goalMark } from "./sidebar-nav-model.js";
 import { railBand } from "./sidebar-popup.js";
 import { pancodeTheme, RAIL_MARKS } from "./theme/index.js";
@@ -287,11 +287,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const member = thread.row.members.find((meta) => meta.id === sessionId);
 		if (!member || member.id === deps.current()?.id) return;
 		if (sessionLiveOwner(member) !== null) {
-			// Open in another process: its tab, when PanTerm can find one, is where it lives; a new one starts in the
-			// member's own folder, the only place `--resume` finds it.
-			const tab = threadTabsAvailable()
-				? await openThreadTab({ threadId: thread.row.id, title: thread.row.title, home: member.cwd, sessionId })
-				: null;
+			const tab = threadTabsAvailable() ? await openGoalMemberTab(thread.row, member) : null;
 			if (!tab?.ok) deps.notify(`Session ${short(member.id)} is open in another terminal; switch to it there.`);
 			return;
 		}

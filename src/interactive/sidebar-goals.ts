@@ -32,8 +32,8 @@ import type {
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
 import { liveSessionOwner, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
-import { listPantermTabs, PANTERM_TAB_ENV } from "../lib/panterm/control.js";
-import { openThreadTab, pantermTabTitle, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
+import { openPantermTab } from "../lib/panterm/control.js";
+import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
 import { completedRunFailure, type DispatchBoardRow, isTerminalStatus } from "./dispatch-row-model.js";
 import { isWithin } from "./folder-rail-ops.js";
@@ -128,6 +128,19 @@ export function goalMemberToOpen(
 
 function activity(meta: SessionMeta): string {
 	return meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? "";
+}
+
+/** A live owner prevents a second resume, not a focus by heartbeat after a tab rename. */
+export function openGoalMemberTab(row: ThreadRow, member: SessionMeta) {
+	return openThreadTab(
+		{ threadId: row.id, title: row.title, home: member.cwd, sessionId: member.id },
+		{
+			openTab: async (launch, options) =>
+				sessionLiveOwner(member) === null
+					? openPantermTab(launch, options)
+					: { ok: false, error: `"${row.title}" is open in another PanCode; switch to that window.` },
+		},
+	);
 }
 
 /** One question on the operator's ask card; null when cancelled, timed out or answered by automation. */
@@ -373,21 +386,7 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 		}
 		const member = goalMemberToOpen(entry.row, entry.row.members, home);
 		if (!member) return blocked("This goal has no session to open.");
-		if (sessionLiveOwner(member) !== null) {
-			// Resuming a session another PanCode holds is refused, so only its own tab can show it.
-			const title = pantermTabTitle(entry.row.title);
-			const self = process.env[PANTERM_TAB_ENV]?.trim();
-			const tabs = await listPantermTabs();
-			if (!tabs?.some((tab) => tab.id !== self && pantermTabTitle(tab.title) === title)) {
-				return blocked(`"${entry.row.title}" is open in another PanCode; switch to that window.`);
-			}
-		}
-		const result = await openThreadTab({
-			threadId: entry.row.id,
-			title: entry.row.title,
-			home: member.cwd,
-			sessionId: member.id,
-		});
+		const result = await openGoalMemberTab(entry.row, member);
 		return result.ok ? { status: "done" } : blocked(`Could not open its tab: ${result.error}`);
 	};
 
