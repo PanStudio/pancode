@@ -1238,7 +1238,7 @@ export const Composer = memo(function Composer({
 							) : null}
 							<button
 								type="button"
-								className="composer__labeled-button"
+								className="composer__labeled-button composer__attach"
 								disabled={!canAttach || send.isPending || readingAttachments}
 								title={
 									send.isPending
@@ -1250,7 +1250,7 @@ export const Composer = memo(function Composer({
 								onClick={() => picker.current?.click()}
 							>
 								<Icon name="paperclip" />
-								{readingAttachments ? "Reading…" : "Attach"}
+								<span>{readingAttachments ? "Reading…" : "Attach"}</span>
 							</button>
 							<button
 								type="button"
