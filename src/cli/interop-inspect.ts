@@ -59,9 +59,11 @@ async function interopInspectSnapshot() {
 									? "adopted"
 									: !isAdoptableKind(kind)
 										? "not adoptable"
-										: entry?.action === "skip"
-											? "skipped"
-											: "review required",
+										: !entry
+											? "grouped"
+											: entry.action === "skip"
+												? "skipped"
+												: "review required",
 								...(entry?.recommendation ? { recommendation: entry.recommendation } : {}),
 								...(entry?.alsoFrom ? { alsoFrom: entry.alsoFrom } : {}),
 							};
