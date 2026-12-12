@@ -471,8 +471,6 @@ export async function runHostVerification(input: {
 	onDiagnostic?: (error: unknown) => void;
 	/** Reports each check waiting for and taking the verification slot; see {@link withVerificationSlot}. */
 	slot?: VerificationSlotEvents;
-	/** Paths recorded from workers' `edit` or `write` tool calls, when complete. */
-	workerWrittenPaths?: ReadonlySet<string>;
 }): Promise<RunHostVerification | undefined> {
 	const checks = input.request.resolvedVerification;
 	if (checks === undefined || checks.length === 0) return undefined;
@@ -512,7 +510,6 @@ export async function runHostVerification(input: {
 			...(input.shellSandbox !== undefined ? { shellSandbox: input.shellSandbox } : {}),
 			...(input.onDiagnostic !== undefined ? { onDiagnostic: input.onDiagnostic } : {}),
 			...(input.slot !== undefined ? { slot: input.slot } : {}),
-			...(input.workerWrittenPaths !== undefined ? { workerWrittenPaths: input.workerWrittenPaths } : {}),
 		});
 		results.push(outcome.check);
 	}
@@ -572,8 +569,6 @@ export interface BatchVerificationParticipant {
 	onDiagnostic?: (error: unknown) => void;
 	/** Reports this run's checks waiting for and taking the verification slot. */
 	slot?: VerificationSlotEvents;
-	/** Paths recorded from this worker's `edit` or `write` tool calls, when complete. */
-	workerWrittenPaths?: ReadonlySet<string>;
 }
 
 export interface BatchVerificationGate {
@@ -736,7 +731,6 @@ export function createBatchVerificationGate(
 			...(participant.shellSandbox !== undefined ? { shellSandbox: participant.shellSandbox } : {}),
 			...(participant.onDiagnostic !== undefined ? { onDiagnostic: participant.onDiagnostic } : {}),
 			...(participant.slot !== undefined ? { slot: participant.slot } : {}),
-			...(participant.workerWrittenPaths !== undefined ? { workerWrittenPaths: participant.workerWrittenPaths } : {}),
 		});
 
 	/** Today's value for a member that contributes no check; runs no command. */
@@ -793,14 +787,6 @@ export function createBatchVerificationGate(
 			};
 			for (const member of members) member.signal?.addEventListener("abort", leave);
 			try {
-				const ownerWorktree = owner.request.taskWorktree?.path;
-				const relevantMembers =
-					ownerWorktree !== undefined
-						? members.filter((member) => member.request.taskWorktree?.path === ownerWorktree)
-						: members.filter((member) => member.request.taskWorktree === undefined);
-				const waveWrittenPaths = relevantMembers.every((member) => member.workerWrittenPaths !== undefined)
-					? new Set(relevantMembers.flatMap((member) => [...(member.workerWrittenPaths ?? [])]))
-					: undefined;
 				const outcome = await runResolvedCheck({
 					runId: owner.runId,
 					index: entry.index,
@@ -815,7 +801,6 @@ export function createBatchVerificationGate(
 					// callback would name a run whose artifacts the failure is not under.
 					...(owner.onDiagnostic !== undefined ? { onDiagnostic: owner.onDiagnostic } : {}),
 					slot: { ...waveSlot, onUnavailable: (error) => owner.slot?.onUnavailable?.(error) },
-					...(waveWrittenPaths !== undefined ? { workerWrittenPaths: waveWrittenPaths } : {}),
 				});
 				const survivor = entry.declarers.find((member) => !member.signal?.aborted);
 				if (survivor) ran.set(key, { check: outcome.check, owner: survivor.runId, outputExcerpt: outcome.outputExcerpt });

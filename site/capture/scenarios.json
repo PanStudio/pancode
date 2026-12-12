@@ -3143,6 +3143,90 @@
 			"fixture": "calibration-build",
 			"remote": true,
 			"settings": ["safety: { judge: { enabled: false } }"]
+		},
+		{
+			"id": "cli-data-analytics",
+			"summary": "offline setup of plugin:data-analytics at project scope and listing its bundled skills",
+			"title": "Install the data-analytics pack for a project",
+			"live": false,
+			"stillsOnly": true,
+			"privateNet": true,
+			"cols": 120,
+			"rows": 30,
+			"settings": ["integrations: { hub: { index: \"\" } }"],
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"steps": [
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 15
+				},
+				{
+					"pause": 0.4
+				},
+				{
+					"type": "mkdir -p quarterly-report && cd quarterly-report",
+					"delay": 10
+				},
+				{
+					"pause": 0.2,
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 15
+				},
+				{
+					"keys": ["C-l"]
+				},
+				{
+					"pause": 0.3
+				},
+				{
+					"type": "pancode hub install plugin:data-analytics --project",
+					"delay": 12
+				},
+				{
+					"pause": 0.3,
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "installed plugin:data-analytics[\\s\\S]*\\$\\s*$",
+					"timeout": 60,
+					"pause": 0.8
+				},
+				{
+					"type": "pancode hub components --kind skill --source package",
+					"delay": 12
+				},
+				{
+					"pause": 0.3,
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "tableau[\\s\\S]*\\$\\s*$",
+					"timeout": 60,
+					"pause": 0.8
+				},
+				{
+					"shot": "cli-data-analytics-setup",
+					"rows": [1, 20]
+				},
+				{
+					"type": "exit"
+				},
+				{
+					"keys": ["Enter"]
+				}
+			],
+			"shots": {
+				"cli-data-analytics-setup": {
+					"label": "Data analytics pack",
+					"alt": "Terminal output in PanCode 0.9.10: pancode hub install plugin:data-analytics --project installs the bundled data-analytics pack into .pancode/plugins/data-analytics and notes that project installs do not add the pypi egress preset to user settings; pancode hub components --kind skill --source package then lists all nine available skills from analysis-project and charts through grain-check, pandas-descriptive and tableau.",
+					"caption": "Installing plugin:data-analytics at project scope enables its nine analytics skills inside the workspace."
+				}
+			}
 		}
 	],
 	"local": {

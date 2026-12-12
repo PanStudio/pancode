@@ -5,7 +5,7 @@ import type { RunAssurance } from "../../core/telemetry/run-vocabulary.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { mutationReportDeclaredChecks, mutationReportFailures } from "../agents/result-contract-builder-report.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
-import type { RunHostVerification, RunHostVerificationCheck } from "./types.js";
+import type { RunHostVerificationCheck } from "./types.js";
 
 /**
  * Whether a failed run's task worktree is committed to its branch as a partial
@@ -138,10 +138,8 @@ interface MergeGateInput {
 	notRunChecks?: ReadonlySet<string>;
 	/** Final-tree observed check outcomes; a reported failure settled by an observed pass of the same check is cleared. */
 	checkOutcomes?: ReadonlyMap<string, boolean>;
-	/** Host verification verdict when declared checks were configured for this run. */
-	hostVerification?: Pick<RunHostVerification, "status" | "reason"> & {
-		checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun">>;
-	};
+	/** Host verification checks when declared checks were configured for this run. */
+	hostVerification?: { checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun">> };
 	/** True for an `expect: red` step whose red outcome is host-observed failing checks (K8). */
 	expectedRed?: boolean;
 }
@@ -348,17 +346,11 @@ export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null
 	const staleHostChecks =
 		input.hostVerification?.checks.filter((check) => check.notRun === "checkout-changed").map((check) => check.check) ??
 		[];
-	if (
-		staleHostChecks.length > 0 ||
-		(input.hostVerification?.status === "skipped" && input.hostVerification.reason === "checkout_changed")
-	) {
+	if (staleHostChecks.length > 0) {
 		const named = staleHostChecks.slice(0, 3).map(boundedCheck).join("; ");
-		const listed =
-			staleHostChecks.length > 0
-				? ` (${named}${staleHostChecks.length > 3 ? `; and ${staleHostChecks.length - 3} more` : ""})`
-				: "";
+		const more = staleHostChecks.length > 3 ? `; and ${staleHostChecks.length - 3} more` : "";
 		return {
-			reason: `the checkout changed during host verification, so its declared checks did not judge the result${listed}`,
+			reason: `the checkout changed during host verification, so its declared checks did not judge the result (${named}${more})`,
 			appliesWhen: "once those checks pass on the settled tree",
 		};
 	}

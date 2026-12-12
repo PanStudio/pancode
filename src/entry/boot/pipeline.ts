@@ -25,6 +25,7 @@ import { captureProjectSurface, projectSurfaceTrustNotice } from "../../core/wor
 import type { ConfigContract } from "../../domains/config/contract.js";
 import { createWorktreeBootRecovery } from "../../domains/dispatch/index.js";
 import { ensurePancodeState } from "../../domains/install/index.js";
+import { recordProductStart } from "../../domains/install/product-analytics.js";
 import { createCapabilityGate } from "../../domains/middleware/capability-gate.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { LlmRequestAdmission, OneShotPort } from "../../domains/providers/one-shot.js";
@@ -219,6 +220,7 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 		if (bootRecorded) return;
 		bootRecorded = true;
 		termination.onTerminate(startToolOffloadSweep());
+		void recordProductStart();
 	};
 	// The Stage 0 shell answers the terminal only when the event loop turns.
 	// Boot yields at each phase boundary, so typing, submits, Ctrl+C, resize and

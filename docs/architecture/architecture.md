@@ -23,7 +23,7 @@ src/
 └── worker/          # worker subprocess entry and runtime rehydration
 apps/
 ├── pancode-gui/     # separate workspace package: the graphical application
-└── panterm/         # PanTerm (0.5.32-9), the terminal window: a 16-patch queue over Rio v0.5.32 (Rust, built apart)
+└── panterm/         # PanTerm (0.5.32-10), the terminal window: a 13-patch queue over Rio v0.5.32 (Rust, built apart)
 packages/
 ├── scidata/         # @pancode/scidata, the scientific data library behind the data tools
 ├── sdk/             # @pancode/sdk, the extension API

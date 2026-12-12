@@ -50,7 +50,7 @@ The interactive session, `pancode run` and `pancode acp` enable Node's module co
 
 Output detail never overrides `interface.smoothStreaming` or terminal motion preferences.
 
-The ASCII glyph set (`PANCODE_ASCII=1`, `TERM=dumb` or `TERM=unknown`) and screen-reader mode (`PANCODE_SCREEN_READER=1`) always get the identity header. `TERM=dumb` and `TERM=unknown` also disable color. The thinking meter uses ordinary filled and hollow dots; the Nerd Font brain glyph is opt-in with `PANCODE_NERD_FONT=1` (ignored for screen readers and dumb terminals). Screen-reader mode replaces the meter with exact effort text.
+The ASCII glyph set (`PANCODE_ASCII=1`, `TERM=dumb`, `TERM=unknown`, or a bare `C` or `POSIX` locale) and screen-reader mode (`PANCODE_SCREEN_READER=1`) always get the identity header. `TERM=dumb` and `TERM=unknown` also disable color. The thinking meter uses ordinary filled and hollow dots; the Nerd Font brain glyph is opt-in with `PANCODE_NERD_FONT=1` (ignored for screen readers and dumb terminals). Screen-reader mode replaces the meter with exact effort text.
 
 The Stage 0 welcome and the hydrated welcome share the tier policy. The Detailed deck drawer stays folded while a launchpad is visible. Layout details are in [Welcome launchpad and session header](tui-design.md#41-welcome-launchpad--session-header).
 

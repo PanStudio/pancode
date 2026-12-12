@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "50503ce4dab6fc74821ce559f9f7f3b0415fba9d025777af31411aa374682d88",
+		"sha256": "e6fbcf45288a073d51bde165169a12a0db720370c7cd2930343adcadad2204a2",
 		"rows": 50,
 		"revoked": 0
 	},
@@ -1009,7 +1009,7 @@
 			"kind": "plugin",
 			"name": "data-analytics",
 			"publisher": "pancode",
-			"version": "0.2.2",
+			"version": "0.2.3",
 			"description": "General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook.",
 			"domain": "science-and-data",
 			"lineage": {
@@ -1082,8 +1082,8 @@
 					"name": "tableau"
 				}
 			],
-			"mcpDigest": "51417a125c6ba124363a07a91f9bfa871ce76ad8425d856c68865d5e9997930c",
-			"sha256": "bbbba6cac9a0a488d0a7c99b4aa5c2e93aeaa840a359db99dff962d5545e6777",
+			"mcpDigest": "dabf7858e8e1e448e6d00256273ea780d45589b09cf4ab383808e1b2ba2cf591",
+			"sha256": "3e83d20fec509f88e2a1282184bf75457d7c2c9af192646ee488d8e9cbaf2366",
 			"install": "pancode hub install plugin:data-analytics"
 		},
 		{

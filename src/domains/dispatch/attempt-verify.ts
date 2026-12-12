@@ -72,10 +72,7 @@ async function runRefusedPackageChecks(
 	existing: RunHostVerification | undefined,
 	skipHostChecks: boolean,
 	input: Partial<
-		Pick<
-			Parameters<typeof runResolvedCheck>[0],
-			"slot" | "env" | "shellSandbox" | "onDiagnostic" | "signal" | "workerWrittenPaths"
-		>
+		Pick<Parameters<typeof runResolvedCheck>[0], "slot" | "env" | "shellSandbox" | "onDiagnostic" | "signal">
 	>,
 ): Promise<{
 	hostVerification: RunHostVerification | undefined;
@@ -238,7 +235,6 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const verificationWorktree = req.taskWorktree ?? req.candidateWorktree;
 	const sharedVenv = verificationWorktree !== undefined && hasSharedWorktreeVenv(verificationWorktree);
 	const { signal } = rt.control.cancellationFor(rt.control.controlRootOf(envelope.id));
-	const workerWrittenPaths = settling.authoredPaths !== null ? observedRunEffects.editedPaths : undefined;
 	const hostVerificationInput = {
 		runId: envelope.id,
 		signal,
@@ -248,7 +244,6 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		...(sharedVenv ? { env: { ...process.env, UV_OFFLINE: "1", UV_NO_SYNC: "1" } } : {}),
 		onDiagnostic: (error: unknown) => reportDispatchDiagnostic(`write host verification memo for ${envelope.id}`, error),
 		slot: hostVerificationSlot,
-		...(workerWrittenPaths !== undefined ? { workerWrittenPaths } : {}),
 	};
 	// The hypotheses each declared check tests are bound now, before any of them starts (#406): a check-start
 	// record per bound check enters the project's log, so a slate that lands while they run is not credited.

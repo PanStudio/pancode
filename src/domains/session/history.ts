@@ -21,7 +21,13 @@ import { liveSessionOwner } from "../../lib/heartbeat/live-owner.js";
 import { collectSessionEntries } from "./compaction/session-entries.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 import { resolveSessionCwd } from "./cwd-fallback.js";
-import { isSessionHeader, type LabelEntry, latestLedgerSessionName, type SessionInfoEntry } from "./entries.js";
+import {
+	isSessionHeader,
+	type LabelEntry,
+	latestLedgerSessionName,
+	type SessionEntry,
+	type SessionInfoEntry,
+} from "./entries.js";
 import { type ListingCache, type ListingFacts, openListingCache } from "./listing-cache.js";
 import { resumedSessionRoute } from "./resumed-route.js";
 
@@ -494,11 +500,18 @@ export function listRecentSessionWorkspaces(options: RecentSessionWorkspacesOpti
 			return aKey === bKey ? 0 : aKey > bKey ? -1 : 1;
 		});
 		const newest = metas[0] as SessionMeta;
+		let recentSessions: SessionMeta[] = [];
+		if (sessionsCap > 0) {
+			recentSessions = metas.slice(0, sessionsCap);
+			for (const meta of metas.slice(sessionsCap)) {
+				if (liveSessionOwner(meta) !== null) recentSessions.push(meta);
+			}
+		}
 		found.push({
 			cwd: bucketCwd,
 			sessions: metas.length,
 			lastActivityAt: newest.lastActivityAt ?? newest.createdAt,
-			recentSessions: sessionsCap > 0 ? metas.slice(0, sessionsCap) : [],
+			recentSessions,
 			bucketKey,
 		});
 	}
@@ -710,6 +723,18 @@ export function isOperatorTypedUserPayload(payload: unknown): boolean {
 	const p = payload as { synthetic?: unknown; origin?: unknown; operatorAuthored?: unknown };
 	if (p.synthetic === true) return false;
 	return typeof p.origin !== "string" || p.operatorAuthored === true;
+}
+
+/** A user-role message can also be peer mail, a scheduled job or a continuation nudge. */
+export function isOperatorMessage(entry: SessionEntry): boolean {
+	return entry.kind === "message" && entry.role === "user" && isOperatorTypedUserPayload(entry.payload);
+}
+
+/** Verbatim instructions, retaining line breaks and an explicitly empty operatorText. */
+export function operatorMessageText(entry: SessionEntry): string | null {
+	if (entry.kind !== "message" || !isOperatorMessage(entry)) return null;
+	const typed = (entry.payload as { operatorText?: unknown } | null)?.operatorText;
+	return typeof typed === "string" ? typed : rawMessageText(entry.payload);
 }
 
 /**

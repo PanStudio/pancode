@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### On your phone and in the browser
+
+- Install PanCode on your phone over HTTPS on Tailscale with `pancode gui background install --tailnet`. Only your own Tailscale account can reach it, and `pancode gui --no-open` prints each device's one-time sign-in link.
+- Phone and browser sign-ins over Tailscale survive restarts for up to 7 days of silence. **Settings -> General -> Signed-in devices** lists every remembered device with a **Sign out** button.
+- Narrow phone screens keep headers, approval marks, composer buttons and keyboard navigation usable.
+- An idle browser window reloads by itself after an upgrade, and waits while a turn is running or you have unsent text or attachments.
+- Saved screenshots and images now open right inside the session's Artifacts panel.
+
+### Start screen, window and launchers
+
+- Running and waiting sessions now appear at the top of the start screen, so you can jump straight back to active work.
+- Choose in Settings whether a new PanCode window opens your home folder or your last project, opens maximized or restores its last size, and starts minimized when you sign in.
+- In split panes, the mouse wheel scrolls the pane under your pointer, zoom-in works with shifted `=`, and focus stays where you put it across tab and split changes.
+- The Windows Start Menu entry now opens the PanCode installation it was installed with. Opening folders from WSL or a Linux desktop launcher keeps your home folder and handles spaces in Windows paths.
+
+### Work that no longer gets lost
+
+- Running `/compact` while a turn is still in progress is now refused instead of cutting running tools short.
+- Unsent drafts stay intact when you decide how to send a queued message, switch to or leave a worker, or edit pasted text.
+- Interrupted session renames recover on reopen, two sessions can no longer overwrite each other, and recent turns no longer disappear behind an older branch.
+
+### Everyday use and privacy
+
+- `/attach` now works before your first message, and `pancode --attach` opens an attach line right at launch so another terminal can join immediately.
+- Desktop notifications now tell you whether a turn finished, stopped or failed instead of always saying finished.
+- The data-analytics pack now checks table grain directly on Excel workbooks without exporting a CSV first.
+- `pancode analytics` adds an opt-in choice for usage counts. It starts off and sends nothing in this release.
+
 ## 0.9.9-rc.2 - 2026-12-11
 
 ### Removed and renamed

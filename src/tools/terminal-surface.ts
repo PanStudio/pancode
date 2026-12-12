@@ -163,6 +163,7 @@ function planTarget(
 	const typed = typeof args.text === "string" ? args.text : "";
 	if (typed.length === 0) return refused("action=send needs text, the keys to type");
 	if (typed.includes("\0")) return refused("send text cannot contain a NUL byte");
+	if (entry.exited) return refused(`'${entry.name}' exited with code ${entry.exited.code}; it cannot receive keys`);
 	if (entry.paneId === null) return refused(`'${entry.name}' is a tab of several panes; name one of its panes`);
 	// Only a read-only PanCode view that this process opened itself accepts keys without asking.
 	if (entry.owned && entry.openedHere && entry.launch !== null && TERMINAL_VIEW_KINDS.has(entry.launch))
@@ -304,13 +305,13 @@ async function resolveTerminalAdmission(
 	if (action === undefined || !(TERMINAL_ACTIONS as ReadonlyArray<string>).includes(action))
 		return refused(`action is one of ${TERMINAL_ACTIONS.join(", ")}`);
 	if (action === "list") return { kind: "list" };
+	if (action === "close" && text(args, "name")?.toLowerCase() === TERMINAL_ALL) return { kind: "close-all" };
 	const listed = await deps.host.snapshot();
 	if (!listed.ok)
 		return listed.kind === "unavailable" ? { kind: "unavailable", reason: listed.error } : refused(listed.error);
 	if (action === "open") return await planOpen(args, listed.snapshot, deps.workspace());
 	const name = text(args, "name");
 	if (name === undefined) return refused(`action=${action} needs name; action=list shows the names`);
-	if (action === "close" && name.toLowerCase() === TERMINAL_ALL) return { kind: "close-all" };
 	const entry = listed.snapshot.find(name);
 	if (entry === undefined) return refused(`no surface is named '${name}'; action=list shows the names`);
 	return planTarget(action as TargetAction, entry, args, deps.workspace());

@@ -100,6 +100,7 @@ Setup:
   pancode models [<search>]    list models for configured connections
   pancode auth <verb>          list, check, sign in to or sign out of connections and runtimes
   pancode config inspect [--json]  inspect effective customization and provenance
+  pancode analytics <verb>     inspect or opt in to product analytics (off by default)
   pancode doctor [--fix]       diagnose state; --fix creates or repairs it
   pancode paths|reset|uninstall|upgrade  directories, state recovery, removal, upgrade
   pancode gui                  open the alpha graphical application
@@ -448,6 +449,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	["claims", async (subArgs) => (await import("./claims.js")).runClaimsCommand(subArgs)],
 	["semantic", async (subArgs) => (await import("./semantic.js")).runSemanticCommand(subArgs)],
 	["usage", async (subArgs) => (await import("./usage.js")).runUsageCommand(subArgs)],
+	["analytics", async (subArgs) => (await import("./analytics.js")).runAnalyticsCommand(subArgs)],
 	["telemetry", async (subArgs) => (await import("./telemetry.js")).runTelemetryCommand(subArgs)],
 	["report", async (subArgs) => (await import("./report.js")).runReport(subArgs)],
 	["session", async (subArgs) => (await import("./session.js")).runSessionCommand(subArgs)],

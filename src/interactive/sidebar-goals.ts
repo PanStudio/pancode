@@ -30,8 +30,8 @@ import type {
 	ThreadRun,
 } from "../domains/session/thread-contract.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
-import { liveSessionOwner, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
+import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
+import { otherProcessSessionState, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { openPantermTab } from "../lib/panterm/control.js";
 import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
@@ -286,7 +286,7 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 		const currentId = current?.id ?? null;
 		const waiting = deps.waitingSessionId();
 		const runs = threadRuns(deps.rows());
-		const host = hostname();
+		const self = { host: hostname(), pid: process.pid };
 		// Read the live directory once per projection instead of probing each historical session on disk.
 		const liveViews = new Map(listLiveSessions().sessions.map((view) => [view.record.id, view] as const));
 		const entries: GoalEntry[] = [];
@@ -300,23 +300,10 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 			let openIdle = false;
 			for (const meta of merged) {
 				if (meta.id === currentId) continue;
-				const view = liveViews.get(meta.id);
-				const otherView =
-					view !== undefined &&
-					!view.stale &&
-					ownerOnThisHost(view) !== "gone" &&
-					!(view.record.host === host && view.record.pid === process.pid)
-						? view
-						: null;
-				if (otherView === null) {
-					const owner = liveSessionOwner(meta);
-					if (owner === null || (owner.host === host && owner.pid === process.pid)) continue;
-				}
-				// Another process holds it: a fresh heartbeat says whether it works, waits on its operator or sits idle.
-				const state = otherView?.record.activity?.state;
-				if (state === "awaiting-answer" || state === "awaiting-approval") waitingHere.add(meta.id);
+				const state = otherProcessSessionState(liveViews.get(meta.id), meta, self);
+				if (state === "waiting") waitingHere.add(meta.id);
 				else if (state === "idle") openIdle = true;
-				else live.add(meta.id);
+				else if (state === "running") live.add(meta.id);
 			}
 			const row = projectThread(thread, merged, {
 				currentId,

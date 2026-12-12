@@ -122,7 +122,7 @@ interface OperatorMemoryDeps {
 
 type Placement =
 	| { scope: "session"; noteId: string; replaced: OperatorSessionNote | null }
-	| { scope: DurableOperatorScope; recordId: string; revision: string; previous: MemoryRecord | null };
+	| { scope: DurableOperatorScope; record: MemoryRecord; previous: MemoryRecord | null };
 
 type ForgetCandidate =
 	| { kind: "pin"; id: string; label: string; text: string; note: OperatorSessionNote }
@@ -135,7 +135,6 @@ interface Capture {
 	kind: OperatorStatedKind;
 	/** The operator named the scope; classification never moves it. */
 	explicitScope: boolean;
-	sessionId: string | null;
 	/** Expiry requested via `/remember --for`. */
 	expiresAt?: string;
 	forDuration?: string;
@@ -354,6 +353,7 @@ async function placeDurableRecord(
 	scope: DurableOperatorScope,
 	sessionId: string | null,
 	expiresAt?: string,
+	expected?: MemoryRecord,
 ): Promise<Extract<Placement, { scope: DurableOperatorScope }>> {
 	const write = await rememberOperatorStatement(store.dataDir(), {
 		text,
@@ -361,9 +361,10 @@ async function placeDurableRecord(
 		scope,
 		cwd: store.cwd(),
 		sessionId,
+		...(expected && { expected }),
 		...(expiresAt !== undefined ? { expiresAt } : {}),
 	});
-	return { scope, recordId: write.record.id, revision: memoryRevision(write.record), previous: write.previous };
+	return { scope, ...write };
 }
 
 async function unplaceDurableRecord(
@@ -375,15 +376,24 @@ async function unplaceDurableRecord(
 ): Promise<void> {
 	if (placement.previous === null) {
 		const outcome = await forgetMemory(store.dataDir(), {
-			ids: [placement.recordId],
+			ids: [placement.record.id],
 			mode: "drop",
 			by,
 			reason,
-			expect: { [placement.recordId]: placement.revision },
+			expect: { [placement.record.id]: memoryRevision(placement.record) },
+			// Scope and approval can change without changing the wording revision.
+			writeOptions: {
+				isCurrent: () =>
+					readMemoryStoreSnapshot(store.dataDir()).records.some(
+						(r) =>
+							r.id === placement.record.id &&
+							r.approval?.at === placement.record.approval?.at &&
+							r.scope === placement.record.scope &&
+							r.key === placement.record.key,
+					),
+			},
 		});
-		if (outcome.refused.length > 0 && outcome.dropped.length === 0) {
-			throw new Error(formatRefusalList(outcome));
-		}
+		if (!outcome.dropped.length) throw new Error(formatRefusalList(outcome) || "Statement no longer present.");
 		return;
 	}
 	const previous = placement.previous;
@@ -392,7 +402,8 @@ async function unplaceDurableRecord(
 		text: previous.lesson,
 		kind: previous.provenance?.statedKind ?? "fact",
 		scope: previousScope,
-		cwd: previous.repository?.key ?? store.cwd(),
+		cwd: store.cwd(),
+		expected: placement.record,
 		sessionId: previous.provenance?.sourceSessionId ?? sessionId,
 		...(previous.expiresAt !== undefined ? { expiresAt: previous.expiresAt } : {}),
 	});
@@ -408,6 +419,16 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	const surface = deps.surface ?? (headless ? "headless" : "tui");
 
 	const sessionId = (): string | null => deps.session?.current()?.id ?? null;
+	let owner = sessionId();
+	// The loop outlives a session. Only captures made before the first session may follow it into one.
+	const syncSession = (): void => {
+		const current = sessionId();
+		if (owner !== null && owner !== current) {
+			captures.length = 0;
+			lastCandidates = [];
+		}
+		owner = current;
+	};
 
 	const decisionBy = (): MemoryDecisionBy => ({
 		actor: "operator",
@@ -430,6 +451,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	};
 
 	const notes = (): OperatorSessionNote[] => {
+		syncSession();
 		if (pending.length > 0 && deps.session?.current()) {
 			const queued = pending;
 			pending = [];
@@ -497,10 +519,13 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		expiresAt?: string,
 	): Promise<Placement> => {
 		if (from.scope !== "session" && toScope !== "session") {
-			const moved = await place(store, text, kind, toScope, expiresAt);
-			return moved.scope === "session" ? moved : { ...moved, previous: from.previous };
+			const moved = await placeDurableRecord(store, text, kind, toScope, sessionId(), expiresAt, from.record);
+			return { ...moved, previous: from.previous };
 		}
 		if (from.scope === "session") {
+			if (!notes().some((note) => note.id === from.noteId && note.text === text))
+				throw new Error("The session note changed or was forgotten.");
+			if (toScope === "session") return { ...pin(text, kind), replaced: from.replaced };
 			const moved = await place(store, text, kind, toScope, expiresAt);
 			await unplace(store, from, reason);
 			return moved;
@@ -555,7 +580,8 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			.then(async (verdict) => {
 				clearTimeout(timer);
 				// The operator may have moved or undone it meanwhile; their action wins.
-				if (verdict === null || capture.undone || capture.placement !== placement) return;
+				syncSession();
+				if (verdict === null || !captures.includes(capture) || capture.undone || capture.placement !== placement) return;
 				const scope = capture.explicitScope ? placement.scope : verdict.scope;
 				// A record carrying --for expiry stays durable; never demote it to a session pin.
 				if (capture.expiresAt !== undefined && scope === "session") return;
@@ -591,6 +617,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	): Promise<OperatorMemoryReport> => {
 		const store = deps.store;
 		if (store === undefined || !store.enabled()) return unavailable();
+		syncSession();
 		const expiry = resolveRememberExpiry(intent.scope, options?.forDuration);
 		if (!expiry.ok) return expiry.report;
 		const capture: Capture = {
@@ -598,7 +625,6 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			text: intent.text,
 			kind: intent.kind,
 			explicitScope: intent.scope !== null,
-			sessionId: sessionId(),
 			...(expiry.expiresAt !== undefined ? { expiresAt: expiry.expiresAt } : {}),
 			...(expiry.forDuration !== undefined ? { forDuration: expiry.forDuration } : {}),
 			undone: false,
@@ -639,7 +665,6 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			text: candidate.text,
 			kind: candidate.kind === "record" ? (candidate.record.provenance?.statedKind ?? "fact") : "fact",
 			explicitScope: true,
-			sessionId: sessionId(),
 			undone: false,
 		};
 		try {
@@ -695,6 +720,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	const forget = async (target: string, options?: { purge?: boolean }): Promise<OperatorMemoryReport> => {
 		const store = deps.store;
 		if (store === undefined || !store.enabled()) return unavailable("Not forgotten");
+		syncSession();
 		const trimmed = target.trim();
 		if (trimmed.length === 0)
 			return { level: "warning", text: "usage: /forget <text | #n | id> [--purge] | /forget undo [decisionId]" };
@@ -740,10 +766,12 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		decisionId: string | undefined,
 	): Promise<OperatorMemoryReport> => runUndoDurableDecision(store, decisionId, decisionBy(), captures);
 
-	const find = (captureId?: string): Capture | undefined =>
-		captureId === undefined
+	const find = (captureId?: string): Capture | undefined => {
+		syncSession();
+		return captureId === undefined
 			? [...captures].reverse().find((capture) => !capture.undone)
 			: captures.find((capture) => capture.id === captureId);
+	};
 
 	const undoLocalCapture = async (store: OperatorMemoryStorePort, capture: Capture): Promise<OperatorMemoryReport> => {
 		if (capture.retraction?.kind === "decision") {
@@ -797,6 +825,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		},
 		forget,
 		async undoForget(decisionId) {
+			syncSession();
 			const store = deps.store;
 			if (store === undefined || !store.enabled()) return unavailable("Undo unavailable");
 			if (decisionId !== undefined) {

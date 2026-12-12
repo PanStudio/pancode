@@ -643,7 +643,11 @@ function renderHomeRail(
 				const banded = frame.openMenu === null && frame.band === railActionKey(action);
 				if (row0 >= win.clampedScroll && row0 < win.visibleEnd) {
 					const digit = flat < 9 ? `${flat + 1} ` : "  ";
-					const label = clipPlain(sanitizeCallTargetText(entry.label), textWidth);
+					const mark =
+						entry.kind === "resume" && entry.liveState !== undefined
+							? `${entry.liveState === "waiting" ? GLYPH.warn : GLYPH.running} `
+							: "";
+					const label = clipPlain(`${mark}${sanitizeCallTargetText(entry.label)}`, textWidth);
 					paintAt(
 						row0,
 						`${theme.fg("annotation", digit)}${theme.style(banded ? "selectedOption" : "body", label, { bold: true })}`,
