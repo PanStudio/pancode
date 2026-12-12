@@ -153,7 +153,7 @@ function isLeaf(node: TreeSnapshotNode): boolean {
 }
 
 /**
- * `switchTurn` validates against message-tree nodes only (tree.json), so a
+ * `switchTurn` validates against message-tree nodes derived from `current.jsonl`, so a
  * structural row that /tree draws on top of it (a compaction marker or a
  * fork's returned-from-branch summary) throws "turn not found" if Enter is
  * pressed on it. Before issue #94 the row rendered exactly like a switchable

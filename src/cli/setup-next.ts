@@ -27,6 +27,7 @@ function foundName(candidate: Candidate<ConnectionDescriptor>): string {
 		case "local-server":
 			return `a model server at ${candidate.label}`;
 		case "stored-login":
+			if (candidate.connection.runtime === "copilot-sdk") return "GitHub Copilot CLI";
 			return `a stored sign-in for ${candidate.connection.runtime}`;
 		default:
 			return `connection ${candidate.connection.id}`;

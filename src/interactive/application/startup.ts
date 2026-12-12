@@ -8,6 +8,7 @@
  */
 
 import { hydrateHarnessProfile } from "../../core/harness-profile.js";
+import { INTEROP_REVIEW } from "../../core/interop-agents.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { isRestartHandoff } from "../../core/restart-status.js";
 import { mainRoute } from "../../core/route-layers.js";
@@ -109,7 +110,20 @@ export function createAppStartup(scope: ApplicationScope) {
 			deps.chat.turnPreparation().phase !== "idle" ||
 			deps.dispatch.snapshot().running.length > 0;
 		if (isBusy()) return;
-		void deps.interop?.detect({ cwd: startupWorkspace }).catch(() => {});
+		const inventory = welcomeSeen() && !deps.startsResumed && !deps.startupAttach;
+		void deps.interop
+			?.detect({ cwd: startupWorkspace, inventory })
+			.then(async (report) => {
+				if (!inventory || isBusy()) return;
+				const { planInteropReview } = await import("../../domains/interop/index.js");
+				const plans = planInteropReview(report, { cwd: startupWorkspace, userOnly: true });
+				if (!isBusy() && plans.some((plan) => plan.entries.some((e) => e.action === "install" || e.sourceChanged)))
+					notify("info", `Items from other agents are waiting for review. Open ${INTEROP_REVIEW}.`, "interop");
+			})
+			.catch(() => {
+				if (!startupAbort.signal.aborted)
+					notify("warning", `Could not check other agents. Try ${INTEROP_REVIEW}.`, "interop");
+			});
 		const settings = deps.getSettings?.();
 		if (settings)
 			void import("../startup-background.js")

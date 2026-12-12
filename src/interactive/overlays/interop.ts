@@ -1,96 +1,50 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/**
- * `/hub interop`: the other coding agents on this machine, and what PanCode may do
- * with each. The operator's two questions are "which of these are connected as
- * delegation peers?" and "what can I adopt from them?", so every row leads
- * with its answer as a status chip and the status row keeps the two facts the
- * adoption keys depend on, the destination scope and the kind filter.
- *
- * Nothing here writes until a key says so: `a` appends one delegation entry,
- * `d` records a decline, and `y` installs exactly the reviewed plan.
- */
-
+import { createTwoFilesPatch } from "diff";
 import { readSettings } from "../../core/config.js";
-import type { InteropAgentId, InteropContract, InteropProposal, InteropReport } from "../../domains/interop/index.js";
+import { mainRoute } from "../../core/route-layers.js";
 import {
-	type AdoptionKind,
+	ADOPTION_KINDS,
+	adoptionSuccess,
 	applyInteropAdoption,
 	detectInteropAgents,
 	INHERITED_PROJECT_CONTEXT,
 	type InteropAdoptionPlan,
+	type InteropAgentId,
+	type InteropContract,
+	type InteropReport,
 	interopAgentKind,
+	interopContext,
 	peerModeCapabilities,
-	planInteropAdoption,
+	planInteropReview,
+	renderInteropAdoptionPlan,
 	renderProposalEntry,
+	requiresSeparateReview,
 } from "../../domains/interop/index.js";
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
+import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { displaySafe } from "../display-safe.js";
 import { dateLocal } from "../format-time.js";
-import type { HintEntry } from "../overlay-frame.js";
-import {
-	chip,
-	chipRow,
-	chipRows,
-	choiceRows,
-	commandBlock,
-	type Fact,
-	factRows,
-	fitUnits,
-	keyCap,
-	pancodeTheme,
-	type StatusKind,
-	statusChip,
-	type TableCell,
-	tableRows,
-	titleRow,
-} from "../theme/index.js";
+import { chipRow, commandBlock, pancodeTheme, titleRow, wrapPaths } from "../theme/index.js";
 import { type ListOverlayHandle, openListOverlay } from "./list-overlay.js";
-import { detailWithHead, type ListOverlayItem } from "./list-overlay-model.js";
+import { detailWithHead, groupedByBestMatch, type ListOverlayItem } from "./list-overlay-model.js";
 
-/** @internal exported for contract tests */
-const INTEROP_EMPTY =
-	"No other coding agents detected on this machine. Install one, then `/hub interop` proposes it as a delegation peer.";
+type Surface = NonNullable<SlashCommandContext["interop"]>;
+type Entry = InteropAdoptionPlan["entries"][number];
+type Choice = { host: InteropAgentId; entry: Entry };
+const label = (host: InteropAgentId) => interopAgentKind(host)?.label ?? host;
 
-const GROUP_PROPOSED = "Proposed";
-const GROUP_DETECTED = "Detected";
-const GROUP_CONNECTED = "Connected";
-const GROUP_DECLINED = "Declined";
-const GROUP_INVENTORY = "Inventory";
-const GROUP_ABSENT = "Not installed";
-const GROUP_PLAN = "Adoption plan";
-
-const FACT_OPTIONS = { labelRole: "fieldName" as const, stack: "never" as const };
-
-export interface InteropOverlayDeps {
-	report: () => InteropReport | null;
-	proposals: () => ReadonlyArray<InteropProposal>;
-	configured: () => ReadonlyArray<{ id: string; command: string; args: ReadonlyArray<string> }>;
-	accept: (kind: InteropAgentId) => void;
-	decline: (kind: InteropAgentId) => void;
-	onClose: () => void;
-}
-
-/**
- * The overlay's view of the interop domain, built from the contract alone.
- *
- * Detected and Configured partition the same agents, and the frame that follows
- * a keystroke draws both. Reading the wired peers from the TUI's hot settings
- * snapshot put them a config-watcher tick behind the proposals, which read the
- * file: an accepted agent left Detected immediately and reached Configured only
- * on the next time the overlay was opened. Taking one source is what keeps the
- * two lists describing one moment.
- */
 export function interopOverlaySurface(
 	interop: InteropContract,
 	notify: (level: "success" | "warning", text: string) => void,
-): Omit<InteropOverlayDeps, "onClose"> {
+): Surface {
 	return {
 		report: () => interop.lastReport(),
+		refresh: () => interop.detect({ inventory: true }),
 		proposals: () => {
 			const report = interop.lastReport();
-			return report === null ? [] : interop.proposals(report);
+			return report ? interop.proposals(report) : [];
 		},
 		configured: () => interop.configured(),
 		accept: (kind) => {
@@ -98,635 +52,308 @@ export function interopOverlaySurface(
 			for (const id of result.wired) notify("success", `delegation agent ${id} added`);
 			for (const diagnostic of result.diagnostics) notify("warning", diagnostic);
 		},
-		decline: (kind) => {
-			interop.decline([kind]);
-		},
+		decline: (kind) => interop.decline([kind]),
 	};
 }
 
-/** The adoption settings every `i` reads; the status row states them because they decide what the plan contains. */
-interface AdoptionSettings {
-	scope: "user" | "project";
-	filter: AdoptionKind | undefined;
-}
-
-const KIND_CYCLE: ReadonlyArray<AdoptionKind | undefined> = [undefined, "skill", "agent", "prompt", "plugin"];
-
-const PRESENCE_STATUS: Readonly<Record<"present" | "absent" | "unknown", StatusKind>> = {
-	present: "ok",
-	absent: "error",
-	unknown: "info",
-};
-
-const MODE_STATUS: Readonly<Record<"ready" | "experimental" | "unavailable", StatusKind>> = {
-	ready: "ok",
-	experimental: "warning",
-	unavailable: "error",
-};
-
-function plural(count: number, unit: string): string {
-	if (count === 1) return `${count} ${unit}`;
-	return `${count} ${unit.endsWith("y") ? `${unit.slice(0, -1)}ies` : `${unit}s`}`;
-}
-
-/** The exact argv a peer is launched with, as one line. */
-function commandLine(command: string, args: ReadonlyArray<string>): string {
-	return [command, ...args].join(" ");
-}
-
-/**
- * The launch modes a peer offers, one fact per mode: its status as a chip,
- * the reason, and the next step. Pure projection of the domain's answer.
- */
-function modeFacts(id: InteropAgentId, report: InteropReport | null, configuredIds: ReadonlySet<string>): Fact[] {
-	const kind = interopAgentKind(id);
-	const record = report?.agents.find((agent) => agent.kind === id);
-	if (!kind || !record) return [];
-	const theme = pancodeTheme();
-	// The reasons and next steps quote configured connection ids, which are
-	// operator text; they pass the same seam as the records.
-	return displaySafe(
-		peerModeCapabilities(kind, record, {
-			configuredAcp: configuredIds.has(id),
-			configuredConnections: readSettings().connections,
+function row(id: string, group: string, title: string, summary: string, detail: () => string[]): ListOverlayItem {
+	const [lead, text] = displaySafe([title, summary] as const);
+	return {
+		id,
+		group,
+		label: `${lead} ${text}`,
+		cells: { lead, text },
+		...detailWithHead((width) => {
+			const theme = pancodeTheme();
+			return {
+				head: [titleRow(theme, lead, width, { meta: group })],
+				rest: detail().flatMap((value) =>
+					sanitizeMultilineDisplayText(value, true)
+						.text.split("\n")
+						.flatMap((line) =>
+							/^\s*(?:Hook |Server |[|+-])/u.test(line) ? commandBlock(theme, line, width) : wrapPaths(line, width),
+						),
+				),
+			};
 		}),
-	).map((mode) => ({
-		label: mode.mode,
-		value: `${statusChip(theme, MODE_STATUS[mode.status], mode.status)} ${theme.fg("body", mode.reason)}. ${theme.fg("annotation", `Next: ${mode.setupAction}`)}`,
-	}));
-}
-
-/** Counts per resource kind, in inventory order, as `3 skills`. */
-function kindCounts(items: ReadonlyArray<{ kind: string }>): string[] {
-	const counts = new Map<string, number>();
-	for (const item of items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
-	return [...counts.entries()].map(([kind, count]) => plural(count, kind));
-}
-
-const NOTHING_ADOPTABLE = "nothing adoptable";
-
-function buildItems(deps: InteropOverlayDeps, settings: AdoptionSettings): ListOverlayItem[] {
-	const theme = pancodeTheme();
-	// Every record is neutralized for display once, here, so no field a row or
-	// a pane picks up can carry a terminal control past this seam.
-	const report = displaySafe(deps.report());
-	const configuredAgents = displaySafe(deps.configured());
-	const proposals = displaySafe(deps.proposals());
-	const configuredIds = new Set(configuredAgents.map((agent) => agent.id));
-	const modes = (id: InteropAgentId): Fact[] => modeFacts(id, report, configuredIds);
-	// The domain re-proposes a declined agent whose binary moved or changed
-	// version, so an agent that stands declined and is not proposed again is
-	// declined, whatever fingerprint the version probe computed this time.
-	const declined = (agent: { kind: InteropAgentId; decision?: string }): boolean =>
-		agent.decision === "declined" && !proposals.some((proposal) => proposal.kind === agent.kind);
-
-	const items: ListOverlayItem[] = proposals.map((proposal) => {
-		const command = commandLine(proposal.entry.command, proposal.entry.args);
-		return {
-			id: `proposal:${proposal.kind}`,
-			label: `${proposal.label} ${proposal.entry.id} ${command}`,
-			cells: { lead: proposal.label, text: command },
-			// The status leads, as every row grammar does; the version is the chip a narrow row gives up.
-			get meta() {
-				return chipRow(
-					pancodeTheme(),
-					[
-						chip(pancodeTheme(), "not configured"),
-						proposal.version ? chip(pancodeTheme(), proposal.version, "muted") : null,
-					],
-					80,
-				);
-			},
-			group: GROUP_PROPOSED,
-			...detailWithHead((width) => ({
-				head: [
-					titleRow(theme, `Connect ${proposal.label}`, width, { meta: "proposal" }),
-					...chipRows(
-						theme,
-						[
-							chip(theme, "not configured"),
-							proposal.version ? chip(theme, `version ${proposal.version}`, "muted") : null,
-							proposal.binary ? chip(theme, proposal.binary, "muted") : null,
-						],
-						width,
-					),
-					...choiceRows(
-						theme,
-						[
-							{ key: "a", verb: "connect", consequence: "appends exactly this entry to delegation.agents", tone: "action" },
-							{
-								key: "x",
-								verb: "decline",
-								consequence: "records the decision; PanCode proposes it again when its binary version or path changes",
-							},
-						],
-						width,
-					),
-				],
-				rest: [
-					"",
-					// The YAML is several lines; the block folds each on its own so a long
-					// argument wraps under its gutter instead of carrying a newline into a row.
-					...renderProposalEntry(proposal)
-						.split("\n")
-						.flatMap((line) => commandBlock(theme, line, width, { role: "inlineCode" })),
-					...factRows(
-						theme,
-						[
-							{
-								label: "projectContext",
-								value: `${INHERITED_PROJECT_CONTEXT} (inherited; the peer receives your task text, never the project projection)`,
-							},
-							{
-								label: "toolGovernance",
-								value:
-									"pancode-policy (PanCode mediates permission requests the ACP peer reports; its own tools may not be fully visible)",
-							},
-							...(proposal.needsNetworkInstall
-								? [
-										{
-											label: "Adapter",
-											value: "pinned bridge not verified locally; npx may fetch it on first use",
-											tone: "warning" as const,
-										},
-									]
-								: []),
-							...modes(proposal.kind),
-						],
-						width,
-						FACT_OPTIONS,
-					),
-				],
-			})),
-		};
-	});
-
-	// A present peer with no pending proposal and no standing decision: it has
-	// no ACP recipe, or PanCode reaches it another way. A configured or declined
-	// agent is listed once, under its own group, never here as well; an absent
-	// one is listed last, with the modes that would open once it is installed.
-	const peerRow = (record: InteropReport["agents"][number], group: string): ListOverlayItem | null => {
-		const kind = interopAgentKind(record.kind);
-		if (!kind || kind.binaryNames.length === 0) return null;
-		const text = record.version ?? record.binary ?? (record.presence === "absent" ? "not on PATH" : "version unknown");
-		return {
-			id: `peer:${record.kind}`,
-			label: `${kind.label} ${text}`,
-			cells: { lead: kind.label, text },
-			get meta() {
-				return statusChip(pancodeTheme(), PRESENCE_STATUS[record.presence], record.presence);
-			},
-			group,
-			...detailWithHead((width) => ({
-				head: [
-					titleRow(theme, kind.label, width, { meta: group === GROUP_ABSENT ? "not installed" : "detected" }),
-					...chipRows(
-						theme,
-						[
-							statusChip(theme, PRESENCE_STATUS[record.presence], record.presence),
-							record.version ? chip(theme, `version ${record.version}`, "muted") : null,
-							record.binary ? chip(theme, record.binary, "muted") : null,
-						],
-						width,
-					),
-				],
-				rest: [
-					...(record.presence === "absent"
-						? [
-								theme.fg(
-									"annotation",
-									`No ${kind.binaryNames.join(" or ")} binary is on PATH; the modes below say what each would need.`,
-								),
-							]
-						: kind.acp
-							? []
-							: [
-									theme.fg(
-										"annotation",
-										"No ACP recipe for this agent, so there is nothing to connect; the modes below are how PanCode reaches it.",
-									),
-								]),
-					...factRows(theme, modes(record.kind), width, FACT_OPTIONS),
-				],
-			})),
-		};
 	};
-	for (const record of report?.agents ?? []) {
-		if (proposals.some((proposal) => proposal.kind === record.kind)) continue;
-		if (configuredIds.has(record.kind) || declined(record)) continue;
-		if (record.presence === "absent") continue;
-		const row = peerRow(record, GROUP_DETECTED);
-		if (row) items.push(row);
-	}
+}
 
-	for (const agent of configuredAgents) {
-		const command = commandLine(agent.command, agent.args);
-		items.push({
-			id: `configured:${agent.id}`,
-			label: `${agent.id} ${command}`,
-			cells: { lead: agent.id, text: command },
-			get meta() {
-				return statusChip(pancodeTheme(), "ok", "connected");
-			},
-			group: GROUP_CONNECTED,
-			...detailWithHead((width) => ({
-				head: [
-					titleRow(theme, agent.id, width, { meta: "delegation agent" }),
-					...chipRows(theme, [statusChip(theme, "ok", "connected"), chip(theme, `/run ${agent.id} <task>`, "muted")], width),
-				],
-				rest: [
-					...commandBlock(theme, command, width),
-					...factRows(theme, modes(agent.id as InteropAgentId), width, FACT_OPTIONS),
-				],
-			})),
-		});
-	}
-
-	for (const agent of report?.agents ?? []) {
-		if (!declined(agent)) continue;
-		const when = agent.decidedAt ? dateLocal(agent.decidedAt) : "";
-		const text = agent.binary ?? agent.installDir ?? "";
-		items.push({
-			id: `declined:${agent.kind}`,
-			label: `${interopAgentKind(agent.kind)?.label ?? agent.kind} ${text}`,
-			cells: { lead: interopAgentKind(agent.kind)?.label ?? agent.kind, text },
-			get meta() {
-				return statusChip(pancodeTheme(), "cancelled", `declined ${when}`.trim());
-			},
-			group: GROUP_DECLINED,
-			...detailWithHead((width) => ({
-				head: [
-					titleRow(theme, interopAgentKind(agent.kind)?.label ?? agent.kind, width, { meta: "declined" }),
-					chipRow(theme, [statusChip(theme, "cancelled", `declined ${when}`.trim())], width),
-				],
-				rest: [theme.fg("annotation", "PanCode proposes it again when its binary version or path changes.")],
-			})),
-		});
-	}
-
+function agentRows(surface: Surface | undefined, report: InteropReport | null): ListOverlayItem[] {
+	const configured = surface?.configured() ?? [];
+	const proposals = surface?.proposals() ?? [];
+	const rows: ListOverlayItem[] = [];
+	const connections = readSettings().connections;
+	const modes = (id: string) => {
+		const record = report?.agents.find((agent) => agent.kind === id);
+		const kind = record && interopAgentKind(record.kind);
+		if (!kind || !record) return [];
+		return peerModeCapabilities(kind, record, {
+			configuredAcp: configured.some((agent) => agent.id === id),
+			configuredConnections: connections,
+		}).map((mode) => `${mode.mode}: ${mode.status}. ${mode.reason}. Next: ${mode.setupAction}`);
+	};
 	for (const agent of report?.agents ?? []) {
 		const inventory = agent.inventory;
-		if (!inventory) continue;
-		const counts = kindCounts(inventory.items);
-		const adoptable = inventory.items.length > 0;
-		items.push({
-			id: `inventory:${agent.kind}`,
-			label: `${interopAgentKind(agent.kind)?.label ?? agent.kind} ${counts.join(" ")}`,
-			cells: { lead: interopAgentKind(agent.kind)?.label ?? agent.kind, text: counts.join(", ") || NOTHING_ADOPTABLE },
-			get meta() {
-				// An empty inventory has nothing to plan, so it carries no key cap.
-				return chipRow(
-					pancodeTheme(),
-					[
-						chip(pancodeTheme(), plural(inventory.items.length, "resource"), "muted"),
-						adoptable ? keyCap(pancodeTheme(), "i") : null,
-					],
-					40,
-				);
-			},
-			group: GROUP_INVENTORY,
-			...detailWithHead((width) => {
-				const rows = inventory.items.map((item): TableCell[] => [
-					{ text: item.scope, tone: "muted" },
-					{ text: item.kind, tone: "muted" },
-					{ text: item.name },
-				]);
-				return {
-					head: [
-						titleRow(theme, `Adopt from ${interopAgentKind(agent.kind)?.label ?? agent.kind}`, width, {
-							meta: `inventory ${inventory.status}`,
-						}),
-						...chipRows(
-							theme,
-							[
-								statusChip(theme, PRESENCE_STATUS[agent.presence], agent.presence),
-								agent.version ? chip(theme, `version ${agent.version}`, "muted") : null,
-								...counts.map((count) => chip(theme, count, "neutral")),
-							],
-							width,
-						),
-						...(adoptable
-							? choiceRows(
-									theme,
-									[
-										{
-											key: "i",
-											verb: "plan adoption",
-											consequence: `reviews a plan for ${settings.filter ?? "every kind"} into ${settings.scope} scope; nothing is written`,
-											tone: "action",
-										},
-									],
-									width,
-								)
-							: [theme.fg("annotation", "Nothing adoptable was found, so there is no plan to review.")]),
-					],
-					rest: [
-						...(rows.length > 0
-							? [
-									"",
-									...tableRows(
-										theme,
-										{
-											columns: [
-												{ label: "scope", min: 4, priority: 1 },
-												{ label: "kind", min: 4, priority: 2 },
-												{ label: "name", min: 8, priority: 3, wrap: true },
-											],
-											rows,
-											header: true,
-										},
-										width,
-									),
-								]
-							: []),
-						...inventory.diagnostics.map((diagnostic) => statusChip(theme, "warning", diagnostic)),
-					],
-				};
-			}),
-		});
+		if (!inventory || (!inventory.items.length && !inventory.diagnostics.length)) continue;
+		const { items, diagnostics } = inventory;
+		const detail = () => [
+			"Press Enter to review items across agents. Matching copies appear once.",
+			...items.map((item) => `${item.scope} ${item.kind}: ${item.name}`),
+			...diagnostics,
+		];
+		const summary = `${items.length} ${items.length === 1 ? "item" : "items"}${diagnostics.length ? ", incomplete scan" : ""}`;
+		rows.push(row(`inventory:${agent.kind}`, "Inventory", label(agent.kind), summary, detail));
 	}
-
+	for (const proposal of proposals) {
+		const command = [proposal.entry.command, ...proposal.entry.args].join(" ");
+		const detail = () => [
+			renderProposalEntry(proposal),
+			`Project context: ${INHERITED_PROJECT_CONTEXT}. The peer gets your task, not the project projection.`,
+			"PanCode mediates permission requests but may not see all of the peer's tools.",
+			...(proposal.needsNetworkInstall ? ["The pinned adapter is unverified. npx may fetch it on first use."] : []),
+			...modes(proposal.kind),
+		];
+		rows.push(row(`proposal:${proposal.kind}`, "Proposed", proposal.label, command, detail));
+	}
+	for (const agent of configured) {
+		const command = [agent.command, ...agent.args].join(" ");
+		const detail = () => [`/run acp:${agent.id} <task>`, command, ...modes(agent.id)];
+		rows.push(row(`connected:${agent.id}`, "Connected", agent.id, command, detail));
+	}
 	for (const record of report?.agents ?? []) {
-		if (record.presence !== "absent") continue;
-		if (configuredIds.has(record.kind) || declined(record)) continue;
-		const row = peerRow(record, GROUP_ABSENT);
-		if (row) items.push(row);
-	}
-	return items;
-}
-
-/** The reviewed plan as rows: the approval first, then every entry with its verdict. */
-function planItems(raw: InteropAdoptionPlan): ListOverlayItem[] {
-	const theme = pancodeTheme();
-	const plan = displaySafe(raw);
-	const installs = plan.entries.filter((entry) => entry.action === "install").length;
-	const skips = plan.entries.length - installs;
-	const approval: ListOverlayItem = {
-		id: "approval",
-		label: `Adopt ${plural(installs, "resource")}?`,
-		cells: { lead: `Adopt ${plural(installs, "resource")}?`, text: `from ${plan.host} into ${plan.scope} scope` },
-		get meta() {
-			return chipRow(pancodeTheme(), [keyCap(pancodeTheme(), "y"), keyCap(pancodeTheme(), "b")], 20);
-		},
-		group: GROUP_PLAN,
-		...detailWithHead((width) => ({
-			head: [
-				titleRow(theme, "Install this reviewed plan?", width, { meta: plan.host }),
-				...chipRows(
-					theme,
-					[
-						chip(theme, `${installs} to install`, installs > 0 ? "neutral" : "muted"),
-						chip(theme, `${skips} skipped`, "muted"),
-						chip(theme, `${plan.scope} scope`, "muted"),
-					],
-					width,
-				),
-				...choiceRows(
-					theme,
-					[
-						{
-							key: "y",
-							verb: "approve",
-							consequence:
-								installs > 0
-									? "installs exactly these entries; host files are unchanged and foreign resources keep the project-import trust gate"
-									: "installs nothing, because every entry is skipped",
-							tone: "action",
-						},
-						{ key: "b", verb: "back", consequence: "returns to the agents without installing" },
-					],
-					width,
-				),
-			],
-			rest: [],
-		})),
-	};
-	return [
-		approval,
-		...plan.entries.map(
-			(entry, index): ListOverlayItem => ({
-				id: `plan:${index}`,
-				label: `${entry.action} ${entry.item.name} ${entry.item.kind}`,
-				cells: { lead: entry.item.name, text: entry.reason },
-				get meta() {
-					return chipRow(
-						pancodeTheme(),
-						[
-							entry.action === "install"
-								? statusChip(pancodeTheme(), "ok", "install")
-								: statusChip(pancodeTheme(), "cancelled", "skip"),
-							chip(pancodeTheme(), entry.item.kind, "muted"),
-						],
-						40,
-					);
-				},
-				group: GROUP_PLAN,
-				...detailWithHead((width) => ({
-					head: [
-						titleRow(theme, entry.item.name, width, { meta: entry.item.kind }),
-						chipRow(
-							theme,
-							[
-								entry.action === "install" ? statusChip(theme, "ok", "install") : statusChip(theme, "cancelled", "skip"),
-								chip(theme, `${entry.item.scope} scope at the host`, "muted"),
-							],
-							width,
-						),
-					],
-					rest: factRows(
-						theme,
-						[
-							{ label: "Why", value: entry.reason },
-							{ label: "Source", value: entry.item.path },
-							...(entry.destination ? [{ label: "Destination", value: entry.destination }] : []),
-							...(entry.digest ? [{ label: "SHA-256", value: entry.digest }] : []),
-							...(entry.requirements?.length
-								? [{ label: "Requires", value: entry.requirements.join(", "), tone: "warning" as const }]
-								: []),
-							...(entry.omitted ?? []).map((file) => ({
-								label: "Skipped file",
-								value: `${file}: executable, host-specific, or non-text data`,
-								tone: "warning" as const,
-							})),
-						],
-						width,
-						FACT_OPTIONS,
-					),
-				})),
-			}),
-		),
-	];
-}
-
-/**
- * The persistent row above the list: where adoption writes and which kinds it
- * takes, each with the key that changes it, then the counts. Mode and scope
- * survive every width because they decide what `i` plans.
- */
-function statusLine(
-	settings: AdoptionSettings,
-	counts: { proposed: number; connected: number; declined: number; inventories: number },
-	pending: InteropAdoptionPlan | undefined,
-	width: number,
-): string {
-	const theme = pancodeTheme();
-	// Whole chips drop from the right with the dim ellipsis, never a cut word.
-	const units = (parts: ReadonlyArray<string | null>): string[] =>
-		parts.filter((part): part is string => part !== null && part.length > 0);
-	if (pending) {
-		const installs = pending.entries.filter((entry) => entry.action === "install").length;
-		return fitUnits(
-			theme,
-			"",
-			units([
-				chip(theme, `plan from ${pending.host}`, "accent"),
-				chip(theme, `${installs} to install`, installs > 0 ? "action" : "muted"),
-				`${keyCap(theme, "y")} ${theme.fg("annotation", "approve")}`,
-				`${keyCap(theme, "b")} ${theme.fg("annotation", "back")}`,
-				chip(theme, `${pending.entries.length - installs} skipped`, "muted"),
-				chip(theme, `${pending.scope} scope`, "muted"),
+		const kind = interopAgentKind(record.kind);
+		if (
+			!kind?.binaryNames.length ||
+			configured.some((agent) => agent.id === kind.id) ||
+			proposals.some((p) => p.kind === kind.id)
+		)
+			continue;
+		const declined = surface?.report()?.agents.find((agent) => agent.kind === kind.id)?.decision === "declined";
+		const group = declined ? "Declined" : record.presence === "absent" ? "Not installed" : "Detected";
+		const text = record.binary ?? (record.presence === "absent" ? "Not on PATH" : "Presence unknown");
+		rows.push(
+			row(`peer:${kind.id}`, group, kind.label, text, () => [
+				text,
+				...(record.version ? [`Version ${record.version}`] : []),
+				...(declined
+					? [`Declined ${record.decidedAt ? dateLocal(record.decidedAt) : ""}. Offered again if the binary changes.`]
+					: []),
+				...(!kind.acp ? ["No ACP delegation adapter."] : []),
+				...modes(kind.id),
 			]),
-			width,
 		);
 	}
-	const wide = width >= 72;
-	return fitUnits(
-		theme,
-		"",
-		units([
-			// The scope in effect, then the key that picks the other one.
-			`${theme.fg("annotation", wide ? "Adopts into" : "Scope")} ${theme.fg("fieldValue", settings.scope)} ${keyCap(theme, "s")} ${theme.fg("annotation", settings.scope === "user" ? "project" : "user")}`,
-			`${keyCap(theme, "c")} ${theme.fg("fieldValue", settings.filter ? `${settings.filter}s only` : "all kinds")}`,
-			chip(theme, `${counts.proposed} proposed`, counts.proposed > 0 ? "action" : "muted"),
-			chip(theme, `${counts.connected} connected`, counts.connected > 0 ? "success" : "muted"),
-			counts.declined > 0 ? chip(theme, `${counts.declined} declined`, "muted") : null,
-			counts.inventories > 0 ? chip(theme, plural(counts.inventories, "inventory"), "muted") : null,
-		]),
-		width,
-	);
+	return groupedByBestMatch(rows);
+}
+
+function comparison(entry: Entry): string[] {
+	const before = entry.replacement?.files;
+	const after = entry.files;
+	if (!before || !after) return [];
+	return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((file) => {
+		if (before[file] === after[file]) return [];
+		const old = before[file] ?? "";
+		const next = after[file] ?? "";
+		return [
+			createTwoFilesPatch(`Your copy/${file}`, `Original/${file}`, old, next, "", "", {
+				context: Infinity,
+				maxEditLength: 1000,
+			}) ?? `Your copy/${file}\n${old}\nOriginal/${file}\n${next}`,
+		];
+	});
 }
 
 export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: () => void): OverlayHandle {
-	let closed = false;
-	let fresh: InteropReport | undefined;
-	let pending: InteropAdoptionPlan | undefined;
-	const settings: AdoptionSettings = { scope: "user", filter: undefined };
 	const surface = ctx.interop;
-	const deps: InteropOverlayDeps = surface
-		? { ...surface, onClose }
-		: {
-				report: () => null,
-				proposals: () => [],
-				configured: () => [],
-				accept: () => {},
-				decline: () => {},
-				onClose,
+	let report = surface?.report() ?? null;
+	let scope: InteropAdoptionPlan["scope"] = "user";
+	let filter = -1;
+	let closed = false;
+	let source = "";
+	let returnRow = "";
+	let review: Choice[] = [];
+	let versions: Choice[] = [];
+	const added = new Map<Entry, string>();
+	const approvals = new Map<string, Choice[]>();
+	const cwd = process.cwd();
+	const plan = ({ host, entry }: Choice): InteropAdoptionPlan => ({ host, entries: [entry], scope, cwd });
+	const reset = () => {
+		review = [];
+		versions = [];
+		added.clear();
+		approvals.clear();
+		handle.setItems(agentRows(surface, report));
+		if (source) handle.selectById(source);
+	};
+	const showReview = (focus?: string) => {
+		approvals.clear();
+		const rows: ListOverlayItem[] = [];
+		const recommended = review.filter(
+			({ entry }) => entry.recommendation && !added.has(entry) && !requiresSeparateReview(entry),
+		);
+		if (!versions.length && recommended.length) {
+			approvals.set("recommended", recommended);
+			const detail = () =>
+				recommended.map(({ entry, host }) => `${label(host)}: ${entry.item.name}. ${entry.recommendation}`);
+			const cost = interopContext(recommended.map((c) => c.entry));
+			rows.push(row("recommended", "Recommended", `Import ${recommended.length} across agents`, cost, detail));
+		}
+		(versions.length ? versions : review).forEach((choice, index) => {
+			const { host, entry } = choice;
+			const id = `${versions.length ? "version" : "item"}:${index}`;
+			const group = entry.recommendation ? "Recommended" : entry.replacement ? "Changed" : "Review individually";
+			if (entry.action === "skip" || added.has(entry)) {
+				const message = added.get(entry) ?? entry.reason;
+				rows.push(
+					row(id, entry.action === "skip" ? "Skipped" : group, entry.item.name, message, () => [message, entry.item.path]),
+				);
+				return;
+			}
+			const separate = requiresSeparateReview(entry);
+			if (versions.length || !separate) approvals.set(id, [choice]);
+			const also = entry.alsoFrom?.map(label).join(", ");
+			const note = also ? `Also in ${also}${entry.alternatives?.length ? ", different version" : ""}.` : "";
+			const detail = () => {
+				const lines = [entry.recommendation, note, interopContext([entry])].filter((s): s is string => !!s);
+				if (versions.length && separate)
+					lines.push(entry.replacement ? "Press y to replace your copy." : "Press y to approve this item.");
+				else if (!versions.length && (separate || entry.alternatives)) lines.push("Press Enter to review.");
+				if (versions.length) lines.push(...comparison(entry));
+				lines.push(renderInteropAdoptionPlan(plan(choice), { verbose: true }));
+				if (versions.length && !separate)
+					for (const [file, text] of Object.entries(entry.files ?? {})) if (file.endsWith(".md")) lines.push(text);
+				return lines;
 			};
-	const originalReport = deps.report;
-	deps.report = () => fresh ?? originalReport();
-	let items = buildItems(deps, settings);
-	const counts = (): { proposed: number; connected: number; declined: number; inventories: number } => ({
-		proposed: items.filter((item) => item.group === GROUP_PROPOSED).length,
-		connected: items.filter((item) => item.group === GROUP_CONNECTED).length,
-		declined: items.filter((item) => item.group === GROUP_DECLINED).length,
-		inventories: items.filter((item) => item.group === GROUP_INVENTORY).length,
-	});
-	const close = (): void => {
-		closed = true;
-		pending = undefined;
-		onClose();
-	};
-	// The decision is already on disk; the rows are its projection. They are
-	// replaced rather than mutated in place, because the view memoizes the
-	// frame on the row set and a mutated array left the accepted or declined
-	// agent sitting under its old group until the next keystroke repainted it.
-	// Leaving a plan puts the cursor back on the inventory it came from.
-	const reset = (returnTo?: string): void => {
-		pending = undefined;
-		items = buildItems(deps, settings);
-		handle.setItems(items);
-		if (returnTo !== undefined) handle.selectById(returnTo);
-	};
-	const preview = (item: ListOverlayItem): void => {
-		if (!item.id.startsWith("inventory:") || item.cells?.text === NOTHING_ADOPTABLE) return;
-		const host = item.id.slice("inventory:".length) as InteropAgentId;
-		const inventory = deps.report()?.agents.find((agent) => agent.kind === host)?.inventory;
-		if (!inventory) return;
-		pending = planInteropAdoption({
-			host,
-			inventory,
-			scope: settings.scope,
-			...(settings.filter ? { kind: settings.filter } : {}),
+			rows.push(row(id, group, entry.item.name, `${label(host)}: ${entry.item.kind} ${note}`, detail));
 		});
-		// The plan replaces the agents; a filter typed to reach the inventory
-		// would hide every one of its rows, and the cursor belongs on the
-		// approval, where y and b are answered.
 		handle.clearFilter();
-		handle.setItems(planItems(pending));
-		handle.selectById("approval");
+		handle.setItems(groupedByBestMatch(rows));
+		if (rows[0] && (!focus || !handle.selectById(focus))) handle.selectById(rows[0].id);
+		handle.openDetail();
 	};
-	// Only a proposal row carries a decision. A detected peer without a
-	// proposal used to reach here too, and its row id was recorded as a
-	// declined agent kind.
-	const decide = (item: ListOverlayItem, action: (kind: InteropAgentId) => void): void => {
-		if (!item.id.startsWith("proposal:")) return;
-		action(item.id.slice("proposal:".length) as InteropAgentId);
+	const back = () => {
+		if (!versions.length) return reset();
+		versions = [];
+		showReview(returnRow);
+	};
+	const open = ({ id }: ListOverlayItem) => {
+		if (id.startsWith("inventory:") && report) {
+			source = id;
+			const kind = ADOPTION_KINDS[filter];
+			const routing = ctx.getRouting?.() ?? readSettings();
+			const route = mainRoute(routing);
+			const contextWindow = routing.connections.find((c) => c.id === route?.connection)?.capabilities?.contextWindow;
+			const plans = planInteropReview(report, {
+				cwd,
+				scope,
+				reviewUpdates: true,
+				...(kind ? { kind } : {}),
+				...(contextWindow ? { contextWindow } : {}),
+			});
+			review = plans
+				.flatMap(({ host, entries }) =>
+					entries
+						.filter((entry) => !entry.installed && (!kind || entry.item.kind === kind))
+						.map((entry) => ({ host, entry })),
+				)
+				.sort((a, b) => (b.entry.recommendedUses ?? 0) - (a.entry.recommendedUses ?? 0));
+			if (!review.length) return ctx.notice("info", "Nothing to review for this kind.");
+		} else {
+			if (!id.startsWith("item:")) return handle.toggleDetail();
+			const choice = review[Number(id.slice(5))];
+			if (choice?.entry.action !== "install" || added.has(choice.entry)) return handle.openDetail();
+			returnRow = id;
+			versions = [choice, ...(choice.entry.alternatives ?? [])];
+		}
+		showReview();
+	};
+	const approve = ({ id }: ListOverlayItem) => {
+		const choices = approvals.get(id);
+		if (!choices) return;
+		approvals.clear();
+		for (const choice of choices) {
+			const result = applyInteropAdoption(plan(choice), true);
+			if (result.installed.length) {
+				const primary = versions[0] ?? choice;
+				const message = adoptionSuccess(choice.host, choice.entry);
+				added.set(primary.entry, message);
+				ctx.notice("info", message);
+			}
+			for (const diagnostic of result.diagnostics) ctx.notice("warn", displaySafe(diagnostic));
+		}
+		const focus = versions.length ? returnRow : id;
+		versions = [];
+		showReview(focus);
+	};
+	const decide = ({ id }: ListOverlayItem, action: "accept" | "decline") => {
+		const candidate = surface?.proposals().find((p) => `proposal:${p.kind}` === id);
+		if (!candidate) return;
+		surface?.[action](candidate.kind);
 		reset();
 	};
-
-	const hints = (selected: ListOverlayItem | undefined): HintEntry[] => {
-		if (pending) {
-			return [
-				...(selected?.id === "approval" ? [{ key: "y", verb: "approve plan", short: "approve" }] : []),
-				{ key: "b", verb: "back to agents", short: "back", critical: true },
-			];
-		}
-		if (selected?.id.startsWith("proposal:")) {
-			return [
-				{ key: "a", verb: "connect", critical: true },
-				{ key: "x", verb: "decline", critical: true },
-			];
-		}
-		if (selected?.id.startsWith("inventory:") && selected.cells?.text !== NOTHING_ADOPTABLE)
-			return [{ key: "i", verb: "plan adoption", short: "plan", critical: true }];
-		return [];
+	const actionFor = (id: string) => {
+		const entry = approvals.get(id)?.[0]?.entry;
+		if (!entry) return undefined;
+		if (id === "recommended") return { key: "Enter", verb: "import recommended" };
+		const separate = requiresSeparateReview(entry) || (!versions.length && entry.alternatives);
+		return { key: separate ? "y" : "Enter", verb: entry.replacement ? "replace copy" : "import this" };
 	};
-
 	const handle: ListOverlayHandle = openListOverlay(tui, {
 		markerId: "interop",
 		title: "Local coding agents",
-		items,
+		items: agentRows(surface, report),
 		filterable: true,
 		explicitSearch: true,
 		layout: "split",
-		unit: "rows",
-		emptyMessage: INTEROP_EMPTY,
-		status: (width) => statusLine(settings, counts(), pending, width),
+		tall: true,
+		fullScreen: true,
+		onSelect: (item) => {
+			if (actionFor(item.id)?.key === "Enter") approve(item);
+			else if (versions.length) handle.openDetail();
+			else open(item);
+		},
+		emptyMessage: "No local coding agents detected.",
+		status: (width) =>
+			chipRow(
+				pancodeTheme(),
+				[`Import to ${scope}`, ADOPTION_KINDS[filter] ?? "all kinds", "Sources stay unchanged"],
+				width,
+			),
 		globalHints: [
-			{ key: "s", verb: "adopt into user/project", short: "scope" },
+			{ key: "s", verb: "scope" },
 			{ key: "c", verb: "kinds" },
 		],
 		globalActions: {
 			s: () => {
-				settings.scope = settings.scope === "user" ? "project" : "user";
+				scope = scope === "user" ? "project" : "user";
 				reset();
-				ctx.notice("info", `Adoption destination: ${settings.scope}.`);
+				ctx.notice("info", `Adoption destination: ${scope}.`);
 			},
 			c: () => {
-				settings.filter = KIND_CYCLE[(KIND_CYCLE.indexOf(settings.filter) + 1) % KIND_CYCLE.length];
+				filter = filter + 1 === ADOPTION_KINDS.length ? -1 : filter + 1;
 				reset();
-				ctx.notice("info", `Adoption kind: ${settings.filter ?? "all"}.`);
+				ctx.notice("info", `Adoption kind: ${ADOPTION_KINDS[filter] ?? "all"}.`);
 			},
 		},
-		// E-13: Esc leaves a pending plan for the agent list before it closes; b stays as a second way.
-		onBack: {
-			active: () => pending !== undefined,
-			back: () => {
-				if (pending) reset(`inventory:${pending.host}`);
-			},
+		onBack: { active: () => !!review.length, back },
+		hints: (item) => {
+			const id = item?.id ?? "";
+			if (id.startsWith("proposal:"))
+				return [
+					{ key: "a", verb: "connect" },
+					{ key: "x", verb: "decline" },
+				];
+			if (id.startsWith("inventory:")) return [{ key: "Enter", verb: "review imports" }];
+			if (!review.length) return [];
+			const hints = [{ key: "b", verb: "back" }];
+			const action = actionFor(id);
+			if (action) hints.unshift(action);
+			const itemEntry = id.startsWith("item:") ? review[Number(id.slice(5))]?.entry : undefined;
+			if (itemEntry?.action === "install" && !added.has(itemEntry))
+				hints.unshift({ key: requiresSeparateReview(itemEntry) || itemEntry.alternatives ? "Enter" : "i", verb: "review" });
+			return hints;
 		},
-		hints,
-		// E-21: decline asks once, like every destructive list key.
 		confirmActions: {
 			x: {
 				verb: "decline",
@@ -735,35 +362,29 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 			},
 		},
 		actions: {
-			i: preview,
+			i: open,
 			b: () => {
-				if (pending) reset(`inventory:${pending.host}`);
+				if (review.length) back();
 			},
-			y: () => {
-				if (!pending) return;
-				const plan = pending;
-				pending = undefined;
-				const result = applyInteropAdoption(plan, true);
-				for (const id of result.installed) ctx.notice("info", `Installed ${id}.`);
-				for (const diagnostic of result.diagnostics) ctx.notice("warn", diagnostic);
-				reset(`inventory:${plan.host}`);
-			},
-			a: (item) => decide(item, deps.accept),
-			x: (item) => decide(item, deps.decline),
+			y: approve,
+			a: (item) => decide(item, "accept"),
+			x: (item) => decide(item, "decline"),
 		},
-		onClose: close,
+		onClose: () => {
+			closed = true;
+			onClose();
+		},
 	});
-	void detectInteropAgents({ inventory: true, probeVersion: true })
-		.then((report) => {
-			if (closed) return;
-			fresh = report;
-			if (!pending) {
-				items = buildItems(deps, settings);
-				handle.setItems(items);
+	void (surface?.refresh?.() ?? detectInteropAgents({ inventory: true }))
+		.then((fresh) => {
+			if (!closed) {
+				report = fresh;
+				if (!review.length) reset();
 			}
 		})
 		.catch((error) => {
-			if (!closed) ctx.notice("warn", `Inventory unavailable: ${String(error)}`);
+			if (!closed)
+				ctx.notice("warn", `Inventory unavailable: ${displaySafe(error instanceof Error ? error.message : String(error))}`);
 		});
 	return handle;
 }

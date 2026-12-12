@@ -213,6 +213,7 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 			if (ancestors.has(canonical)) throw new Error("cyclic package resource directory");
 			const visited = new Set([...ancestors, canonical]);
 			for (const item of readdirSync(directory)) {
+				if (item.startsWith(".") || item === "node_modules") continue;
 				const file = path.join(directory, item);
 				if (statSync(file).isDirectory()) scan(file, visited);
 				else if (kind === "skill" ? item === "SKILL.md" : item.endsWith(".md")) discovered.push(file);

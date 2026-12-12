@@ -660,9 +660,11 @@ function filterScope(
 			// A secret that reached a journal never leaves in an archive, whether a value pattern or only its property
 			// name gives it away (#434, A3). Redaction runs first so the projection's output is what the archive holds,
 			// and a verifier can recheck it as a fixed point.
-			// A birth token is a local process identity named like a credential. It means nothing off this machine, and
-			// redacting it would count a secret that was never there on every worker record.
-			const local = row.record.origin ? { ...row.record, origin: { ...row.record.origin, birthToken: null } } : row.record;
+			// A forwarded record's process identity and clock epoch mean nothing off this machine and would link shares
+			// of one worker process just like a segment header's clockOrigin (#434).
+			const local = row.record.origin
+				? { ...row.record, origin: { ...row.record.origin, ...UNLINKABLE_CLOCK } }
+				: row.record;
 			const redacted = redactTelemetryValue(local, tally, true);
 			const projected = projectRecord(redacted, profile, projection, anonymize, options.tally);
 			const record =
@@ -682,7 +684,7 @@ function filterScope(
 				canonicalJsonStrict(projected.data) !== canonicalJsonStrict(redacted.data)
 			)
 				dropped.projected += 1;
-			kept.push(record.origin ? { ...record, origin: { ...record.origin, host: installId } } : record);
+			kept.push(record.origin ? { ...record, origin: { host: installId, ...UNLINKABLE_CLOCK } } : record);
 		}
 	}
 	const refs = new Map<string, string>();

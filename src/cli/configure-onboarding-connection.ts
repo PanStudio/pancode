@@ -68,7 +68,11 @@ export const OFFERED_STEP: Step = {
 			const chosen = answers.detectedChatRoute;
 			const previous = chosen ? answers.offered.findIndex((route) => route.connection === chosen.connection) : -1;
 			const result = await wizard.select<OfferedRoute | "other">({
-				heading: ["", chalk.bold("PanCode found a way to reach a model:")],
+				heading: [
+					"",
+					chalk.bold("PanCode found a way to reach a model:"),
+					...(answers.machine?.summary ?? []).map((line) => chalk.dim(line)),
+				],
 				choices: [
 					...answers.offered.map((route) => ({ value: route, ...offeredRow(route) })),
 					{ value: "other" as const, label: "Set up something else", hint: "an API key, a subscription, or a server" },
@@ -93,7 +97,6 @@ export const OFFERED_STEP: Step = {
 			answers.have = undefined;
 			answers.detectedChatRoute = route;
 			answers.detectedBinary = route.detectedBinary;
-			answers.detectedTier = route.detectedTier;
 			answers.runtime = route.runtime;
 			answers.connectionId = route.connection.id;
 			answers.url = route.connection.url;
@@ -101,13 +104,10 @@ export const OFFERED_STEP: Step = {
 			answers.apiKeyEnv = route.connection.auth?.apiKeyEnvVar;
 			answers.credential = answers.apiKeyEnv ? "env" : route.connection.auth?.apiKeyRef ? "keep" : undefined;
 			answers.contextWindow = route.connection.capabilities?.contextWindow;
-			answers.inventory =
-				route.detectedModels && route.detectedModels.length > 0
-					? { models: [...route.detectedModels], source: "probe" }
-					: {
-							models: route.model ? [route.model] : [],
-							source: route.kind === "local-server" ? "probe" : "catalog",
-						};
+			answers.inventory = {
+				models: route.model ? [route.model] : [],
+				source: route.kind === "local-server" ? "probe" : "catalog",
+			};
 			// A detected Copilot or Claude CLI route installs its SDK component (with one confirm) and connects now.
 			if (route.runtime.id === "copilot-sdk" || route.runtime.id === "claude-sdk") {
 				const ready =
@@ -119,14 +119,11 @@ export const OFFERED_STEP: Step = {
 					continue;
 				}
 				if (ready !== "next") return ready;
-				const installedNow = route.needsComponent !== undefined;
 				delete route.needsComponent;
-				if (route.runtime.id === "claude-sdk" || installedNow || !route.detectedModels?.length) {
-					const live = await resolveSupportedWireModels(route.runtime, draftDescriptor(answers, route.runtime, false));
-					if (live.models.length > 0) {
-						answers.inventory = live;
-						answers.model = preferredModelFor(live, supportFor(route.runtime)) ?? live.models[0] ?? answers.model;
-					}
+				const live = await resolveSupportedWireModels(route.runtime, draftDescriptor(answers, route.runtime, false));
+				if (live.models.length > 0) {
+					answers.inventory = live;
+					answers.model = preferredModelFor(live, supportFor(route.runtime)) ?? live.models[0] ?? answers.model;
 				}
 			}
 			wizard.answer("Using", offeredRow(route).label);
@@ -167,7 +164,7 @@ export const HAVE_STEP: Step = {
 		const choices = answers.mode === "add" ? [...HAVE_CHOICES, LIST_CHOICE] : HAVE_CHOICES;
 		const previous = choices.findIndex((choice) => choice.value === answers.have);
 		const result = await wizard.select<Have>({
-			heading: ["", chalk.bold("What do you have?")],
+			heading: ["", chalk.bold("What do you have?"), ...(answers.machine?.summary ?? []).map((line) => chalk.dim(line))],
 			choices: choices.map((choice) => ({ ...choice })),
 			initialIndex: Math.max(0, previous),
 			railPrefix: wizard.rail,

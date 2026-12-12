@@ -18,9 +18,13 @@ import {
 	spawn,
 	spawnSync,
 } from "node:child_process";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { promisify } from "node:util";
 import { noteBlockingSpan } from "./blocking-span.js";
 import { internalGitArgv } from "./internal-git.js";
+import { isSameOrDescendant } from "./path-containment.js";
 
 /**
  * The one place PanCode starts git on its own (`tests/boundaries/check-boundaries.ts` rule 24). Each function is
@@ -36,6 +40,84 @@ import { internalGitArgv } from "./internal-git.js";
  */
 
 type At<T> = Omit<T, "cwd"> & { cwd?: string | undefined };
+
+const MANAGED_SHIM_DIR_RE = /[/\\]git-hooks[/\\]v\d+-shim$/u;
+let cachedGit: { pathEnv: string; binary: string; realBinary: string } | undefined;
+
+function tryRealpath(target: string): string | null {
+	try {
+		return realpathSync(target);
+	} catch {
+		// Target may not exist; fall back to lexical path checks.
+		return null;
+	}
+}
+
+function excludedWorkspaceRoots(cwd: string | undefined): string[] {
+	const home = path.resolve(homedir());
+	const realHome = tryRealpath(home);
+	const roots = new Set<string>();
+	const add = (dir: string): void => {
+		const resolved = path.resolve(dir);
+		const real = tryRealpath(resolved);
+		// A root that is the home directory or contains it is not a workspace and excludes nothing.
+		if (isSameOrDescendant(home, resolved) || (realHome !== null && real !== null && isSameOrDescendant(realHome, real)))
+			return;
+		roots.add(resolved);
+		if (real !== null) roots.add(real);
+	};
+	try {
+		add(process.cwd());
+	} catch {
+		// Unlinked cwd; rely on options.cwd if provided.
+	}
+	if (cwd) add(cwd);
+	return [...roots];
+}
+
+/**
+ * Resolve the git executable lazily once from absolute PATH entries outside the
+ * working tree so internal calls do not rely on a bare PATH lookup.
+ */
+function resolveInternalGit(cwd: string | undefined): string {
+	const pathEnv = process.env.PATH ?? "";
+	if (cachedGit !== undefined && cachedGit.pathEnv === pathEnv) {
+		if (!cwd) return cachedGit.binary;
+		const resolvedCwd = path.resolve(cwd);
+		if (!isSameOrDescendant(cachedGit.binary, resolvedCwd) && !isSameOrDescendant(cachedGit.realBinary, resolvedCwd)) {
+			return cachedGit.binary;
+		}
+	}
+	const excluded = excludedWorkspaceRoots(cwd);
+	const insideExcluded = (target: string): boolean => excluded.some((root) => isSameOrDescendant(target, root));
+	const delimiter = process.platform === "win32" ? ";" : ":";
+	const names = process.platform === "win32" ? ["git.exe", "git.cmd", "git.bat"] : ["git"];
+	const mode = process.platform === "win32" ? constants.F_OK : constants.X_OK;
+	for (const rawDir of pathEnv.split(delimiter)) {
+		const dir = rawDir.trim().replace(/^"(.*)"$/u, "$1");
+		if (!dir || !path.isAbsolute(dir) || MANAGED_SHIM_DIR_RE.test(dir)) continue;
+		const resolvedDir = path.resolve(dir);
+		const realDir = tryRealpath(resolvedDir);
+		if (insideExcluded(resolvedDir) || (realDir !== null && insideExcluded(realDir))) continue;
+		for (const name of names) {
+			const candidate = path.join(resolvedDir, name);
+			try {
+				if (!statSync(candidate).isFile()) continue;
+				accessSync(candidate, mode);
+			} catch {
+				// Absent, directory, or not executable.
+				continue;
+			}
+			const realBinary = tryRealpath(candidate) ?? candidate;
+			if (insideExcluded(realBinary)) continue;
+			cachedGit = { pathEnv, binary: candidate, realBinary };
+			return candidate;
+		}
+	}
+	const err = new Error("git executable not found outside the workspace") as NodeJS.ErrnoException;
+	err.code = "ENOENT";
+	throw err;
+}
 
 /** `git <subcommand>` past the global options, or `git`: a span label never carries a path or a value. */
 function gitSpanLabel(args: ReadonlyArray<string>): string {
@@ -66,7 +148,9 @@ export function gitExecFileSync(
 	options?: At<ExecFileSyncOptionsWithBufferEncoding>,
 ): Buffer;
 export function gitExecFileSync(args: ReadonlyArray<string>, options: At<ExecFileSyncOptions> = {}): string | Buffer {
-	return blocking(args, () => execFileSync("git", internalGitArgv(args, options.cwd), options));
+	return blocking(args, () =>
+		execFileSync(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), options),
+	);
 }
 
 export function gitSpawnSync(
@@ -81,7 +165,7 @@ export function gitSpawnSync(
 	args: ReadonlyArray<string>,
 	options: At<SpawnSyncOptions> = {},
 ): SpawnSyncReturns<string | Buffer> {
-	return blocking(args, () => spawnSync("git", internalGitArgv(args, options.cwd), options));
+	return blocking(args, () => spawnSync(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), options));
 }
 
 export function gitExecFile(
@@ -89,7 +173,7 @@ export function gitExecFile(
 	options: At<ExecFileOptionsWithStringEncoding>,
 	callback: (error: ExecFileException | null, stdout: string, stderr: string) => void,
 ): ChildProcess {
-	return execFile("git", internalGitArgv(args, options.cwd), options, callback);
+	return execFile(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), options, callback);
 }
 
 const execFileAsync = promisify(execFile);
@@ -106,11 +190,11 @@ export async function gitExecFileAsync(
 	args: ReadonlyArray<string>,
 	options: At<ExecFileOptionsWithStringEncoding> | At<ExecFileOptionsWithBufferEncoding> = {},
 ): Promise<{ stdout: string | Buffer; stderr: string | Buffer }> {
-	return execFileAsync("git", internalGitArgv(args, options.cwd), options);
+	return execFileAsync(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), options);
 }
 
 export function gitSpawn(args: ReadonlyArray<string>, options: At<SpawnOptions> = {}): ChildProcess {
-	return spawn("git", internalGitArgv(args, options.cwd), options);
+	return spawn(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), options);
 }
 
 /**
@@ -123,5 +207,5 @@ export function gitVia<O extends { cwd?: string | undefined } | undefined, R>(
 	args: ReadonlyArray<string>,
 	options: NoInfer<O>,
 ): R {
-	return run("git", internalGitArgv(args, options?.cwd), options);
+	return run(resolveInternalGit(options?.cwd), internalGitArgv(args, options?.cwd), options);
 }

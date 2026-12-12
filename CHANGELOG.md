@@ -16,12 +16,14 @@
 - Choose in Settings whether a new PanCode window opens your home folder or your last project, opens maximized or restores its last size, and starts minimized when you sign in.
 - In split panes, the mouse wheel scrolls the pane under your pointer, zoom-in works with shifted `=`, and focus stays where you put it across tab and split changes.
 - The Windows Start Menu entry now opens the PanCode installation it was installed with. Opening folders from WSL or a Linux desktop launcher keeps your home folder and handles spaces in Windows paths.
+- On first start, import the skills you use in one step. Each hook, server and instruction file needs your approval. If you have both Windows and WSL installs, choose once which one the Start Menu opens.
 
 ### Work that no longer gets lost
 
 - Running `/compact` while a turn is still in progress is now refused instead of cutting running tools short.
 - Unsent drafts stay intact when you decide how to send a queued message, switch to or leave a worker, or edit pasted text.
 - Interrupted session renames recover on reopen, two sessions can no longer overwrite each other, and recent turns no longer disappear behind an older branch.
+- A remote worker's finished answer survives a dropped or stalled SSH connection. A slow SSH start no longer cuts into the time the worker has to report back. If the parent and remote worker run incompatible builds, PanCode refuses the run and tells you which side to upgrade.
 
 ### Everyday use and privacy
 

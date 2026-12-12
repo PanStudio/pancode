@@ -157,7 +157,7 @@ export type TaskBoardMutationResult =
  * The fields a `taskLedger` entry carries beyond the BaseSessionEntry
  * envelope. `appendEntry` fills turnId/timestamp; parentTurnId stays null
  * because ledger snapshots are side-car bookkeeping (like label entries)
- * that never project into tree.json.
+ * that never project into the derived turn tree.
  */
 export interface TaskLedgerEntryFields {
 	kind: "taskLedger";

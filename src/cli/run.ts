@@ -20,7 +20,6 @@ import { getTerminationCoordinator } from "../core/termination.js";
 import { setRunDeadline } from "../core/termination-phase.js";
 import { pancodeDataDir } from "../core/xdg.js";
 import { autonomyCeilingRefusal, yoloRootRefusal } from "../core/yolo-host.js";
-import type { isUserOriginAudienceRefusal } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { RunResult } from "../domains/dispatch/types.js";
@@ -1275,11 +1274,8 @@ async function runDispatch(
 		if (standIn !== null) {
 			process.stderr.write(`pancode run: instead run: ${shadowStandInCommand(parsed, standIn)}\n`);
 		}
-		const refused =
-			// Asking for an agent reserved for internal orchestration is an admission
-			// refusal like any other, and no model was called. Matched against the
-			// refusal the spec's own audience produces, not against failure text at large.
-			await isAdmissionRefusal(msg, failedSpec);
+		const { isDispatchAdmissionRefusal } = await import("../domains/dispatch/admission-error.js");
+		const refused = isDispatchAdmissionRefusal(err);
 		const exitCode = err instanceof SessionCostCeilingError ? SESSION_COST_CEILING_EXIT_CODE : refused ? 2 : 1;
 		const refusedFrame = admissionRefusedFrame(parsed, msg, refused, exitCode);
 		if (refusedFrame !== null) {
@@ -1288,22 +1284,6 @@ async function runDispatch(
 		}
 		return await stopDomains(exitCode);
 	}
-}
-
-/** Whether a dispatch failure is an admission refusal: no worker started and no model was called. */
-async function isAdmissionRefusal(
-	msg: string,
-	failedSpec: Parameters<typeof isUserOriginAudienceRefusal>[0] | null | undefined,
-): Promise<boolean> {
-	const spec = await import("../domains/agents/spec.js");
-	return (
-		(failedSpec ? spec.isUserOriginAudienceRefusal(failedSpec, msg) : false) ||
-		/connection '.+' not found/.test(msg) ||
-		msg.includes("unknown agent recipe") ||
-		msg.includes("admission") ||
-		msg.includes("capability") ||
-		msg.includes("budget")
-	);
 }
 
 /** The structured frame a `run --agent --json` stream carries for a refused admission; null otherwise. */

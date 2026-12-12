@@ -5,10 +5,14 @@ export { foreignAgentDirs, INTEROP_AGENT_KINDS, interopAgentKind } from "../../c
 export type { AdoptionKind, InteropAdoptionPlan } from "./adopt.js";
 export {
 	ADOPTION_KINDS,
+	adoptionSuccess,
+	adoptionTarget,
 	applyInteropAdoption,
 	isAdoptableKind,
 	planInteropAdoption,
+	publicMcpServer,
 	renderInteropAdoptionPlan,
+	requiresSeparateReview,
 } from "./adopt.js";
 export {
 	acceptInteropAgents,
@@ -34,6 +38,7 @@ export {
 	type PeerModeCapability,
 	peerModeCapabilities,
 } from "./peer-modes.js";
+export { interopContext, planInteropReview } from "./review.js";
 export { readInteropReport } from "./state.js";
 export type {
 	InteropAgentId,

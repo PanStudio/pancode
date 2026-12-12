@@ -29,7 +29,7 @@ import { forgetCachedListing } from "../listing-cache.js";
 
 /**
  * Domain-level tree-file helpers. Operates directly on the on-disk artifacts
- * the engine writer owns (`tree.json`, `current.jsonl`, `meta.json`) for the
+ * the engine writer owns (`current.jsonl`, `meta.json`) for the
  * non-current session cases that the higher-level SessionContract methods
  * need: /tree rendering for arbitrary sessions, editLabel on another session,
  * deleteSession tombstoning.
@@ -53,7 +53,7 @@ interface SessionTreeFileBundle {
 }
 
 /**
- * Load the `tree.json` for an arbitrary session plus the resolved labels.
+ * Load the derived turn tree for an arbitrary session plus the resolved labels.
  * Uses the engine reader (openSession) so we do not re-implement its
  * session-directory lookup.
  */
@@ -122,7 +122,7 @@ export function appendEntryToSessionFile(sessionId: string, entry: SessionEntry)
 
 /**
  * Destructively remove the entire session directory (current.jsonl,
- * tree.json, meta.json, plus any sidecars the engine adds in future) and
+ * meta.json, plus any sidecars the engine adds in future) and
  * what extensions and its agent ledgers kept for the session under the state directory.
  * Used by deleteSession when `keepFiles` is not requested.
  */

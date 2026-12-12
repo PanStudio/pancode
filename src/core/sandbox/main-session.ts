@@ -269,6 +269,8 @@ export interface MainSandboxPolicy {
 	 * a private /tmp. Only bubblewrap runs it.
 	 */
 	readOnly?: true;
+	/** Set when the session runs contained YOLO, where unsandboxed reruns go to the safety judge instead of an approval card. */
+	containedYolo?: true;
 }
 
 /**
@@ -2082,11 +2084,17 @@ const SOCKET_REFUSED = /\bEPERM\b|Operation not permitted|(?:can't|cannot|unable
 /** Write refusals the socket filter never causes. */
 const WRITE_ONLY_REFUSED = /\b(?:EROFS|EACCES)\b|Read-only file system|Permission denied/u;
 
+function unsandboxedApprovalGate(policy: MainSandboxPolicy): string {
+	return policy.containedYolo === true
+		? "contained yolo has no approval card, so the safety judge decides or refuses it"
+		: "it runs only if the operator approves it on a card";
+}
+
 /** The rerun a refused Unix socket needs, when this host's launches load the filter that refuses them (#3). */
 function mainSandboxSocketHint(output: string, policy: MainSandboxPolicy): string | null {
 	if (policy.readOnly === true || !SOCKET_REFUSED.test(output)) return null;
 	if (unixSocketHostState(policy.unixSockets, sandboxAvailability()).kind !== "filter") return null;
-	return "sandbox: contained commands cannot create Unix-domain sockets (safety.sandboxUnixSockets: block), so a client of a local server, such as herdr, tmux, Docker or an X display, fails with Operation not permitted or cannot open its display. If it failed because of that, rerun it with unsandboxed: true and unsandboxed_reason naming the socket it needs; it runs only if the operator approves it on a card.";
+	return `sandbox: contained commands cannot create Unix-domain sockets (safety.sandboxUnixSockets: block), so a client of a local server, such as herdr, tmux, Docker or an X display, fails with Operation not permitted or cannot open its display. If it failed because of that, rerun it with unsandboxed: true and unsandboxed_reason naming the socket it needs; ${unsandboxedApprovalGate(policy)}.`;
 }
 
 /** One line for a failed contained command whose output shows a refused write or Unix socket, else null. */
@@ -2104,7 +2112,7 @@ export function mainSandboxWriteHint(output: string, policy: MainSandboxPolicy):
 			: temp === null
 				? ""
 				: ` A tool cache outside these roots, such as uv's ~/.cache/uv or a UV_CACHE_DIR set elsewhere, stays read-only because the tool later runs code from it outside the sandbox: point it at a new directory under ${temp} for this command (UV_CACHE_DIR=${path.join(temp, "uv-cache")}).`;
-	return `sandbox: this command could write only to ${displayWritableRoots(policy.writableRoots)} (git hooks and config, scratch roots' .git and .pancode read-only; editor and agent startup files such as .vscode, .idea, .husky, .claude, .envrc, .mcp.json and .gitmodules read-only even when absent; credentials, credential variables and secret files hidden).${cache} If it failed because of the sandbox, including an edit to one of those startup files, rerun it with unsandboxed: true and unsandboxed_reason saying what the sandbox blocked; it runs only if the operator approves it on a card (PanCode's own settings and credentials are never changed from a shell: propose settings with configure_pancode and leave credentials to the operator); a directory scripts should always write belongs in safety.scratchRoots in the user settings.`;
+	return `sandbox: this command could write only to ${displayWritableRoots(policy.writableRoots)} (git hooks and config, scratch roots' .git and .pancode read-only; editor and agent startup files such as .vscode, .idea, .husky, .claude, .envrc, .mcp.json and .gitmodules read-only even when absent; credentials, credential variables and secret files hidden).${cache} If it failed because of the sandbox, including an edit to one of those startup files, rerun it with unsandboxed: true and unsandboxed_reason saying what the sandbox blocked; ${unsandboxedApprovalGate(policy)} (PanCode's own settings and credentials are never changed from a shell: propose settings with configure_pancode and leave credentials to the operator); a directory scripts should always write belongs in safety.scratchRoots in the user settings.`;
 }
 
 /** The run's own temp directory when it is a writable root, else /tmp when that is one, else null. */

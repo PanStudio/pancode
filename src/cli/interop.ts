@@ -1,209 +1,143 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Discover coding agents and review safe resource adoption without model calls. */
-
 import { createInterface } from "node:readline/promises";
 import {
 	ADOPTION_KINDS,
-	type AdoptionKind,
+	adoptionSuccess,
 	applyInteropAdoption,
 	detectInteropAgents,
 	INTEROP_AGENT_KINDS,
 	type InteropAdoptionPlan,
-	type InteropAgentId,
-	interopAgentKind,
+	interopContext,
+	isAdoptableKind,
 	planInteropAdoption,
+	publicMcpServer,
 	renderInteropAdoptionPlan,
+	requiresSeparateReview,
 } from "../domains/interop/index.js";
+import { sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
+import { askYesNo } from "./ask.js";
 import { runInteropInspect } from "./interop-inspect.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
-const ADOPT_PATH = ["interop", "adopt"] as const;
-
-/** A plan entry as the CLI prints it: no reviewed bytes, and an MCP server's env and header values as names only. */
-function publicEntry({ files: _files, server, ...entry }: InteropAdoptionPlan["entries"][number]) {
-	return {
-		...entry,
-		...(server
-			? {
-					server:
-						server.url !== undefined
-							? { id: server.id, url: server.url, headerNames: Object.keys(server.headerValues).sort() }
-							: {
-									id: server.id,
-									command: server.command,
-									args: server.args,
-									envKeys: Object.keys(server.env).sort(),
-									...(server.cwd !== undefined ? { cwd: server.cwd } : {}),
-								},
-				}
-			: {}),
-	};
-}
-
-/**
- * The configure flow's migration step: one reviewed plan per detected host
- * with an inventory, each applied only on an explicit yes. Without a way to
- * answer it prints the plans and writes nothing.
- */
-export async function runInteropAdoptionReview(io: {
-	rl: { question(query: string): Promise<string> } | null;
-}): Promise<number> {
-	const report = await detectInteropAgents({ inventory: true });
-	let offered = 0;
-	let failed = false;
-	for (const kind of INTEROP_AGENT_KINDS) {
-		const inventory = report.agents.find((agent) => agent.kind === kind.id)?.inventory;
-		if (!kind.inventory || !inventory || inventory.items.length === 0) continue;
-		const plan = planInteropAdoption({ host: kind.id, inventory });
-		if (!plan.entries.some((entry) => entry.action === "install")) continue;
-		offered++;
-		process.stdout.write(`\n${renderInteropAdoptionPlan(plan)}\n`);
-		if (io.rl === null) continue;
-		const yes = (await io.rl.question(`Adopt from ${kind.label}? [y/N] `)).trim().toLowerCase() === "y";
-		if (!yes) continue;
-		const result = applyInteropAdoption(plan, true);
-		for (const id of result.installed) process.stdout.write(`Installed ${id}\n`);
-		for (const diagnostic of result.diagnostics) process.stderr.write(`${diagnostic}\n`);
-		if (result.diagnostics.length > 0) failed = true;
-	}
-	if (offered === 0) process.stdout.write("Nothing new to adopt from other coding agents.\n");
-	else if (io.rl === null)
-		process.stdout.write("\nRun `pancode interop adopt <host>` on a terminal to adopt any of these.\n");
-	return failed ? 1 : 0;
-}
-
-function failure(path: ReadonlyArray<string>, slug: ErrorSlug, message: string, json: boolean, code = 2): number {
-	writeCliFailure({ path, slug, message, json });
-	return code;
-}
-
 const HELP = `pancode interop <subcommand>
 
-Detected external coding agents and how far each one is wired.
-
-Subcommands:
   inspect [--json]              show host inventory and connection state
   adopt <host> [--kind skill|agent|prompt|plugin|mcp|hook|instructions]
                [--project|--user] [--yes|-y] [--dry-run] [--verbose] [--json]
-                                review and adopt a host's skills, agents,
-                                prompts, plugins, hooks, instructions and
-                                stdio or Streamable HTTP MCP servers in one
-                                plan; --json prints the plan and its result as
-                                one document and asks on stderr; skipped
-                                resources fold into one line per plugin
-                                unless --verbose
 
-Notes:
-  inspect changes no host or project files and starts no agent session. Wiring a detected agent
-  as a delegation peer is an explicit review: run \`pancode configure --interop\`.
+Review one agent's resources. --verbose lists each skip. --json asks on stderr.
+Hooks, MCP servers, handbooks and repository content need individual approval or an explicit --kind with --yes.
+To connect a delegation peer, run pancode configure --interop.
 `;
 
-export async function runInteropCommand(args: ReadonlyArray<string>): Promise<number> {
-	const sub = args[0];
-	if (sub === undefined) {
-		process.stderr.write(HELP);
-		return 2;
-	}
-	if (sub === "--help" || sub === "-h") {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	if ((sub === "adopt" || sub === "inspect") && (args.includes("--help") || args.includes("-h"))) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	if (sub === "adopt") return await runAdopt(args.slice(1));
-	if (sub === "inspect") return await runInteropInspect(args.slice(1));
-	const unknownFlag = sub.startsWith("-");
-	return failure(
-		["interop"],
-		unknownFlag ? "unknown_flag" : "unknown_command",
-		unknownFlag ? `unknown flag: ${sub}` : `unknown command: ${sub}`,
-		args.includes("--json"),
-	);
+type Entry = InteropAdoptionPlan["entries"][number];
+const safe = (text: string) => sanitizeMultilineDisplayText(text, true).text;
+
+function publicEntry(value: Entry) {
+	const { files: _files, alternatives: _alternatives, replacement: _replacement, server, ...entry } = value;
+	return server ? { ...entry, server: publicMcpServer(server) } : entry;
 }
 
-async function runAdopt(args: ReadonlyArray<string>): Promise<number> {
+export async function runInteropCommand(args: readonly string[]): Promise<number> {
+	const [sub, source, ...options] = args;
 	const json = args.includes("--json");
-	const host = args[0] === "claude" ? "claude-code" : args[0] === "agy" ? "antigravity" : args[0];
-	const kind = host && !host.startsWith("-") ? interopAgentKind(host as InteropAgentId) : undefined;
-	if (!kind?.inventory) {
-		return failure(ADOPT_PATH, "usage", "name a host: claude-code, codex, antigravity, copilot, opencode", json);
+	const failure = (slug: ErrorSlug, message: string, code = 2) => {
+		writeCliFailure({ path: sub === "adopt" ? ["interop", "adopt"] : ["interop"], slug, message, json });
+		return code;
+	};
+	if (
+		!sub ||
+		sub === "--help" ||
+		sub === "-h" ||
+		((sub === "adopt" || sub === "inspect") && (args.includes("--help") || args.includes("-h")))
+	) {
+		(sub ? process.stdout : process.stderr).write(HELP);
+		return sub ? 0 : 2;
 	}
-	let filter: AdoptionKind | undefined;
-	let scope: "user" | "project" | undefined;
-	let yes = false;
-	let dryRun = false;
-	let verbose = false;
-	for (let i = 1; i < args.length; i++) {
-		const arg = args[i] as string;
-		if (arg === "--kind" || arg.startsWith("--kind=")) {
-			const next = arg === "--kind" ? args[++i] : arg.slice("--kind=".length);
-			if (!next || !(ADOPTION_KINDS as ReadonlyArray<string>).includes(next)) {
-				return failure(ADOPT_PATH, "usage", `--kind must be one of ${ADOPTION_KINDS.join(", ")}`, json);
-			}
-			filter = next as AdoptionKind;
-		} else if (arg === "--project" || arg === "--user") {
-			if (scope) return failure(ADOPT_PATH, "flag_conflict", "choose one destination scope", json);
-			scope = arg === "--project" ? "project" : "user";
-		} else if (arg === "--yes" || arg === "-y") yes = true;
-		else if (arg === "--dry-run") dryRun = true;
-		else if (arg === "--verbose") verbose = true;
-		else if (arg === "--json") continue;
-		else {
-			const unknownFlag = arg.startsWith("-");
-			return failure(
-				ADOPT_PATH,
-				unknownFlag ? "unknown_flag" : "usage",
-				unknownFlag ? `unknown flag: ${arg}` : `unexpected argument: ${arg}`,
-				json,
-			);
-		}
-	}
+	if (sub === "inspect") return runInteropInspect(args.slice(1));
+	if (sub !== "adopt")
+		return sub.startsWith("-")
+			? failure("unknown_flag", `unknown flag: ${sub}`)
+			: failure("unknown_command", `unknown command: ${sub}`);
+	const host = source === "claude" ? "claude-code" : source === "agy" ? "antigravity" : source;
+	const hosts = INTEROP_AGENT_KINDS.filter((kind) => kind.inventory);
+	const kind = hosts.find((h) => h.id === host);
+	if (!kind) return failure("usage", `name a host: ${hosts.map((h) => h.id).join(", ")}`);
+	const flag = { kind: "boolean" } as const;
+	const parsed = parseCommandFlags(options, {
+		kind: { kind: "value" },
+		user: flag,
+		project: flag,
+		yes: { ...flag, short: "y" },
+		"dry-run": flag,
+		verbose: flag,
+		json: flag,
+	});
+	if (!parsed.ok) return failure(parsed.slug, parsed.message);
+	if (parsed.positional.length) return failure("usage", `unexpected argument: ${parsed.positional[0]}`);
+	const { kind: filter, user, project, yes, verbose = false, "dry-run": dryRun = false } = parsed.flags;
+	if (user && project) return failure("flag_conflict", "choose one destination scope");
+	if (filter !== undefined && !isAdoptableKind(filter))
+		return failure("usage", `--kind must be one of ${ADOPTION_KINDS.join(", ")}`);
+	const scope = project ? "project" : "user";
 	const report = await detectInteropAgents({ inventory: true });
-	const inventory = report.agents.find((agent) => agent.kind === kind.id)?.inventory;
-	if (!inventory) return failure(ADOPT_PATH, "not_found", "inventory is unknown", json, 1);
+	const inventory = report.agents.find((a) => a.kind === kind.id)?.inventory;
+	if (!inventory) return failure("not_found", "inventory is unknown", 1);
 	const plan = planInteropAdoption({
 		host: kind.id,
 		inventory,
-		...(scope ? { scope } : {}),
+		scope,
 		...(filter ? { kind: filter } : {}),
 	});
-	const installable = plan.entries.some((entry) => entry.action === "install");
-	if (!json) {
-		process.stdout.write(`${renderInteropAdoptionPlan(plan, { verbose })}\n`);
-		if (inventory.diagnostics.length > 0) process.stdout.write("Not inventoried:\n");
-		for (const diagnostic of inventory.diagnostics) process.stdout.write(`  ${diagnostic}\n`);
+	if (yes && !filter) {
+		for (const entry of plan.entries) {
+			// Repository content is someone else's writing: like hooks and servers it needs its own yes.
+			if (entry.action !== "install" || (!requiresSeparateReview(entry) && entry.item.scope !== "project")) continue;
+			entry.action = "skip";
+			entry.reason = `Needs its own yes. Review with pancode interop adopt ${kind.id} --kind ${entry.item.kind}${project ? " --project" : ""}.`;
+		}
 	}
-	const document = (installed: string[], diagnostics: string[]) => ({
-		version: 1,
-		host: plan.host,
-		scope: plan.scope,
-		dryRun,
-		entries: plan.entries.map(publicEntry),
-		unknown: inventory.diagnostics,
-		installed,
-		diagnostics,
-	});
-	if (dryRun || !installable) {
-		if (json) process.stdout.write(`${JSON.stringify(document([], []))}\n`);
-		return 0;
+	const offered = plan.entries.filter((e) => e.action === "install");
+	const context = interopContext(offered);
+	const interactive = !dryRun && !yes && offered.length && process.stdin.isTTY && (json || process.stdout.isTTY);
+	const output = json ? process.stderr : process.stdout;
+	if (!json || interactive) {
+		if (context) output.write(`Estimated context: ${context}.\n`);
+		output.write(`${safe(renderInteropAdoptionPlan(plan, { verbose }))}\n`);
+		if (inventory.diagnostics.length) output.write(`Not inventoried:\n${inventory.diagnostics.map(safe).join("\n")}\n`);
 	}
-	if (!yes && process.stdin.isTTY && (json || process.stdout.isTTY)) {
-		// Under --json stdout is the document, so the question goes to stderr.
-		if (json) process.stderr.write(`${renderInteropAdoptionPlan(plan, { verbose })}\n`);
-		const rl = createInterface({ input: process.stdin, output: json ? process.stderr : process.stdout });
+	const approved: Entry[] = [];
+	if (interactive) {
+		const rl = createInterface({ input: process.stdin, output });
 		try {
-			yes = (await rl.question("Install this plan? [y/N] ")).trim().toLowerCase() === "y";
+			const text = offered.filter((e) => !requiresSeparateReview(e));
+			if (text.length && (await askYesNo(rl, `Install text resources (${text.length})?`, false))) approved.push(...text);
+			for (const entry of offered.filter(requiresSeparateReview)) {
+				output.write(`${safe(renderInteropAdoptionPlan({ ...plan, entries: [entry] }))}\n`);
+				if (await askYesNo(rl, "Install this item?", false)) approved.push(entry);
+			}
 		} finally {
 			rl.close();
 		}
 	}
-	const result = applyInteropAdoption(plan, yes);
-	if (json) process.stdout.write(`${JSON.stringify(document(result.installed, result.diagnostics))}\n`);
-	else for (const id of result.installed) process.stdout.write(`Installed ${id}\n`);
-	for (const diagnostic of result.diagnostics) process.stderr.write(`${diagnostic}\n`);
-	return result.diagnostics.length > 0 ? 1 : 0;
+	const installed: string[] = [];
+	const diagnostics: string[] = [];
+	if (!dryRun && offered.length) {
+		if (!yes && !approved.length) diagnostics.push("Approval required; nothing installed.");
+		for (const entry of yes ? offered : approved) {
+			const result = applyInteropAdoption({ ...plan, entries: [entry] }, true);
+			if (!json && result.installed.length) output.write(`${adoptionSuccess(kind.id, entry)}\n`);
+			installed.push(...result.installed);
+			diagnostics.push(...result.diagnostics);
+		}
+	}
+	if (json)
+		process.stdout.write(
+			`${JSON.stringify({ version: 1, host: plan.host, scope: plan.scope, dryRun, entries: plan.entries.map(publicEntry), context, unknown: inventory.diagnostics, installed, diagnostics })}\n`,
+		);
+	for (const message of diagnostics) process.stderr.write(`${safe(message)}\n`);
+	return diagnostics.length ? 1 : 0;
 }

@@ -536,7 +536,14 @@ export function OfferedStep({ view, busy, send }: StepProps<Of<"offered">>) {
 	return (
 		<Step
 			title="PanCode found a way to reach a model."
-			lede={<p>Pick a detected runtime, subscription, or connection to continue.</p>}
+			lede={
+				<>
+					{view.summary.map((line) => (
+						<p key={line}>{line}</p>
+					))}
+					<p>Pick a detected runtime, subscription, or connection to continue.</p>
+				</>
+			}
 			actions={
 				view.other ? (
 					<button

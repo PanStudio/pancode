@@ -708,12 +708,9 @@ const CONTENT_PARTS = {
 				},
 			},
 			{
-				label: "Adopt from Claude Code, Codex and other agents",
-				hint: "reviews skills, agents, prompts and MCP servers",
-				run: async (io) => {
-					const { runInteropAdoptionReview } = await import("./interop.js");
-					await runInteropAdoptionReview({ rl: io.rl });
-				},
+				label: "Import from coding agents and set up computers",
+				hint: "look again and choose what to bring into PanCode",
+				run: async (io) => (await import("./configure-onboarding-interop.js")).runWorkspaceInteropImport(io),
 			},
 			{
 				label: "Hub remote sync",

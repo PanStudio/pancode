@@ -16,6 +16,7 @@ import {
 import { keptTaskWorktreeDetail } from "../../tools/task-worktree-preview.js";
 import { prepareWorktreeRootAsync } from "../../tools/worktree-root.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
+import { asDispatchAdmissionError, DispatchAdmissionError } from "./admission-error.js";
 import { withStoreGrantBoundaries } from "./admission-scope.js";
 import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -166,15 +167,19 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			// repository, and a host verification check runs a project command
 			// unconfined; neither leaves the user's files alone.
 			if (constraints.readOnly === true && req.worktree === true && req.taskWorktree === undefined)
-				throw new Error(
+				throw new DispatchAdmissionError(
 					"dispatch: this run is read-only, so it cannot create a task worktree; dispatch without worktree: true",
 				);
 			if (constraints.readOnly === true && (req.resolvedVerification?.length ?? 0) > 0)
-				throw new Error(
+				throw new DispatchAdmissionError(
 					"dispatch: this run is read-only, so it cannot run host verification checks; dispatch without intent.verification",
 				);
 			// Validate before creating worktrees or acquiring writer/capacity leases.
-			rt.preview.previewFixed(req, undefined, rt.route.routeReads(checkoutRoot));
+			try {
+				rt.preview.previewFixed(req, undefined, rt.route.routeReads(checkoutRoot));
+			} catch (error) {
+				throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
+			}
 		}
 		// The role is resolved from the request as admitted, a turn's read-only narrowing included, by the rule the
 		// envelope applies, so the journal, the route tuple and the receipt carry the envelope's role (DESIGN 4.2). A
@@ -261,10 +266,12 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		if (req.worktree === true && req.taskWorktree === undefined) {
 			const requestedCwd = resolvePath(req.cwd ?? process.cwd());
 			const root = checkoutRoot(requestedCwd);
-			if (root === null) throw new Error("worktree_non_git_checkout");
+			if (root === null) throw new DispatchAdmissionError("worktree_non_git_checkout");
 			if (req.taskWorktreeDestination !== undefined && root !== req.taskWorktreeDestination) {
 				writerLease?.release();
-				throw new Error("dispatch: worktree merge destination differs from the approved execution snapshot");
+				throw new DispatchAdmissionError(
+					"dispatch: worktree merge destination differs from the approved execution snapshot",
+				);
 			}
 			// Admission sealed each check's cwd in the source checkout, before any
 			// worktree existed. Verifying there judges the operator's tree, not the
@@ -274,7 +281,9 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				const rel = relative(root, resolvePath(root, check.cwd));
 				if (relativePathEscapes(rel)) {
 					writerLease?.release();
-					throw new Error(`dispatch: host verification check '${check.check}' runs outside the task worktree's checkout`);
+					throw new DispatchAdmissionError(
+						`dispatch: host verification check '${check.check}' runs outside the task worktree's checkout`,
+					);
 				}
 				return rel;
 			});
