@@ -177,16 +177,14 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		},
 		async waitForMember(runId) {
 			const root = rt.control.controlRootFor(runId);
-			await contract.drainMember?.(runId);
-			const receipts: RunResult[] = [];
-			for (const [attemptId, attempt] of rt.control.controlAttempts) {
-				if (rt.control.controlRootsByAttempt.get(attemptId) === root && attempt.receipt !== undefined) {
-					receipts.push(attempt.receipt);
-					// #231's owner now holds the evidence; session control metadata
-					// must not retain full receipts after the fleet collects them.
-					delete attempt.receipt;
-				}
+			// Concurrent collectors share the ordered chain, including retries added while they drain.
+			const chain = rt.control.controlAttempts.get(root)?.chain;
+			try {
+				await contract.drainMember?.(runId);
+			} finally {
+				rt.control.retireMember(root);
 			}
+			const receipts: RunResult[] = chain?.flatMap(({ receipt }) => (receipt ? [receipt] : [])) ?? [];
 			const receipt = receipts.at(-1);
 			if (receipt === undefined) throw new Error(`dispatch: member '${runId}' has no terminal run result`);
 			return { receipt, receipts };

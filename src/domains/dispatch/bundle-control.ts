@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { resolveGuardrail } from "../../core/guardrails.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { forkParentSessionId } from "../session/fork-journal.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -11,17 +12,35 @@ import { ledgerAssignment } from "./ledger-assignment.js";
 import { sessionAncestorIds } from "./ownership.js";
 import type { RunLineage, RunResult } from "./types.js";
 
+interface ControlAttempt {
+	id: string;
+	root: string;
+	chain: ControlAttempt[];
+	lineage: RunLineage;
+	reservation: DispatchRequest["reservation"];
+	maxRetries: number;
+	receipt?: RunResult;
+}
+
 export function createControlRoots(rt: DispatchRuntime) {
 	const { options } = rt;
 	const { assignments } = rt.core;
-	const assignmentRootsByAttempt = new Map<string, string>();
-	// Fleet lineage is shared ancestry, not control ownership. Keep each
-	// member's retry chain distinct without changing persisted lineage.
-	const controlRootsByAttempt = new Map<string, string>();
-	const controlAttempts = new Map<
-		string,
-		{ lineage: RunLineage; reservation: DispatchRequest["reservation"]; maxRetries: number; receipt?: RunResult }
-	>();
+	const controlAttempts = new Map<string, ControlAttempt>();
+	// A shared lineage stays ambiguous even after one of its members is collected (#26).
+	const lineages = new Map<string, { sole: string | null; members: number }>();
+	/** Late steering needs identities, not the receipts or reservation objects (#26). */
+	const recent = new Map<string, string | null>();
+	const remember = (id: string, root: string | null): void => {
+		recent.delete(id);
+		recent.set(id, root);
+		if (recent.size > resolveGuardrail("maxDispatchRuns")) {
+			const oldest = recent.keys().next().value;
+			if (oldest !== undefined) {
+				recent.delete(oldest);
+				steerCanceledRoots.delete(oldest);
+			}
+		}
+	};
 	const cancellations = new Map<string, AbortController>();
 	function cancellationFor(root: string): AbortController {
 		let controller = cancellations.get(root);
@@ -34,7 +53,26 @@ export function createControlRoots(rt: DispatchRuntime) {
 	/** Control roots the dispatching session canceled through the steer tool (ns:61). */
 	const steerCanceledRoots = new Set<string>();
 	const memberWork = new Map<string, Set<Promise<unknown>>>();
-	const controlRootOf = (runId: string, fallback = runId): string => controlRootsByAttempt.get(runId) ?? fallback;
+	const controlRootOf = (runId: string, fallback = runId): string =>
+		controlAttempts.get(runId)?.root ?? recent.get(runId) ?? fallback;
+
+	function retireMember(root: string): void {
+		const first = controlAttempts.get(root);
+		if (!first || memberWork.has(root) || first.chain.some((attempt) => rt.runs.active.has(attempt.id))) return;
+		const assignment = first.lineage.rootRunId;
+		const lineage = lineages.get(assignment);
+		if (lineage) lineage.members--;
+		if (lineage?.members === 0) {
+			lineages.delete(assignment);
+			if (assignment !== root) remember(assignment, lineage.sole);
+		}
+		for (const attempt of first.chain) {
+			if (attempt.id !== root) remember(attempt.id, root);
+			controlAttempts.delete(attempt.id);
+		}
+		cancellations.delete(root);
+		if (steerCanceledRoots.has(root)) remember(root, root);
+	}
 
 	function trackMemberWork(runId: string, operation: Promise<unknown>): void {
 		const root = controlRootOf(runId);
@@ -43,7 +81,10 @@ export function createControlRoots(rt: DispatchRuntime) {
 		work.add(operation);
 		const settled = (): void => {
 			work.delete(operation);
-			if (work.size === 0) memberWork.delete(root);
+			if (work.size !== 0) return;
+			memberWork.delete(root);
+			const first = controlAttempts.get(root);
+			if (first?.lineage.depth === 0 && assignments.get(first.lineage.rootRunId)?.terminalReceipt) retireMember(root);
 		};
 		operation.then(settled, settled);
 	}
@@ -68,22 +109,31 @@ export function createControlRoots(rt: DispatchRuntime) {
 	 * a member, else its own id. A member's capacity lease is keyed by it.
 	 */
 	function controlRootForAttempt(req: DispatchRequest, runId: string): string {
-		const parentRunId = req.lineage?.parentRunId ?? null;
-		if (req.lineage === undefined || parentRunId === null || continuedAttempt(req, req.lineage) === undefined)
-			return runId;
-		return controlRootsByAttempt.get(parentRunId) ?? runId;
+		return req.lineage ? (continuedAttempt(req, req.lineage)?.root ?? runId) : runId;
 	}
 
 	function lineageFor(req: DispatchRequest, runId: string): RunLineage {
 		const lineage = req.lineage ? { ...req.lineage } : { parentRunId: null, rootRunId: runId, attempt: 0, depth: 0 };
-		assignmentRootsByAttempt.set(runId, lineage.rootRunId);
 		const parent = continuedAttempt(req, lineage);
-		controlRootsByAttempt.set(runId, controlRootForAttempt(req, runId));
-		controlAttempts.set(runId, {
+		if (!parent) {
+			const group = lineages.get(lineage.rootRunId);
+			if (group) {
+				group.members++;
+				group.sole = null;
+			} else {
+				lineages.set(lineage.rootRunId, { sole: recent.has(lineage.rootRunId) ? null : runId, members: 1 });
+			}
+		}
+		const attempt: ControlAttempt = {
+			id: runId,
+			root: parent?.root ?? runId,
+			chain: parent?.chain ?? [],
 			lineage,
 			reservation: req.reservation,
 			maxRetries: parent !== undefined ? parent.maxRetries : rt.retry.assignmentPolicyFor(req).maxRetries,
-		});
+		};
+		attempt.chain.push(attempt);
+		controlAttempts.set(runId, attempt);
 		return lineage;
 	}
 
@@ -91,8 +141,8 @@ export function createControlRoots(rt: DispatchRuntime) {
 		if (assignments.get(id) !== null) return id;
 		const live = rt.runs.active.get(id);
 		if (live) return live.lineage.rootRunId;
-		const local = assignmentRootsByAttempt.get(id);
-		if (local !== undefined) return local;
+		const local = controlAttempts.get(id)?.lineage.rootRunId ?? recent.get(id);
+		if (local != null) return local;
 		// After restart the ledger's attempt chain identifies the logical
 		// assignment; a receipt's root may instead name its main host run.
 		const row = rt.runs.ledger?.get(id) ?? null;
@@ -124,16 +174,18 @@ export function createControlRoots(rt: DispatchRuntime) {
 	}
 
 	function controlRootFor(id: string): string {
-		const exact = controlRootsByAttempt.get(id);
-		if (exact !== undefined) return exact;
-		const roots = new Set<string>();
-		for (const [attempt, root] of assignmentRootsByAttempt) {
-			if (root === id) roots.add(controlRootOf(attempt, root));
-		}
-		if (roots.size > 1) {
+		const exact = controlAttempts.get(id);
+		if (exact) return exact.root;
+		const group = lineages.get(id);
+		const root = group ? group.sole : recent.get(id);
+		if (root === null) {
 			throw new Error(`dispatch: '${id}' names multiple fleet members; use a concrete member or assignment id`);
 		}
-		return roots.values().next().value ?? assignmentRootFor(id);
+		if (root !== undefined) return root;
+		// A finished member without a ledger seat must never target another member via its published fleet ancestry.
+		const row = rt.runs.ledger?.get(id);
+		if (row?.lineage && row.lineage.depth > 0) return ledgerAssignment(id, row.ledgerLocator)?.assignmentId ?? id;
+		return assignmentRootFor(id);
 	}
 
 	function currentAssignmentRun(id: string): ActiveRun | null {
@@ -142,12 +194,14 @@ export function createControlRoots(rt: DispatchRuntime) {
 		const exact = rt.runs.active.get(id);
 		if (exact !== undefined) return exact;
 		const rootRunId = controlRootFor(id);
-		let current: ActiveRun | null = null;
-		for (const run of rt.runs.active.values()) {
-			if (controlRootOf(run.runId, run.lineage.rootRunId) !== rootRunId) continue;
-			if (current === null || run.lineage.attempt > current.lineage.attempt) current = run;
+		const chain = controlAttempts.get(rootRunId)?.chain;
+		if (!chain) return null;
+		for (let i = chain.length - 1; i >= 0; i--) {
+			const attempt = chain[i];
+			const run = attempt && rt.runs.active.get(attempt.id);
+			if (run) return run;
 		}
-		return current;
+		return null;
 	}
 
 	// A fork's lineage never changes once stamped, so each complete chain is read
@@ -172,7 +226,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 		controlRootFor,
 		controlRootForAttempt,
 		controlRootOf,
-		controlRootsByAttempt,
+		retireMember,
 		currentAssignmentRun,
 		lineageFor,
 		memberWork,
