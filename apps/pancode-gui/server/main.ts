@@ -459,19 +459,18 @@ export async function main(args = process.argv.slice(2)) {
 				reached = `http://${network[0]}`;
 			}
 		}
-		let tailnetUrl: string | null = null;
-		if (tailnetManager) {
-			const published = await tailnetManager.start(port, !!persistent);
-			if (published.ok) {
-				tailnetUrl = published.access.origin;
-			} else if (!persistent) {
+		// The service manager's local readiness deadline is shorter than the two Tailscale probes combined.
+		if (tailnetManager && !persistent) {
+			const published = await tailnetManager.start(port, false);
+			if (closing) return;
+			if (!published.ok) {
 				console.error(`[pancode:gui] ${published.reason}`);
 				fail(`tailnet error: ${published.reason}`);
 				return;
 			}
 		}
 		// A plain launch uses the service manager for managed apps, even when they listen on the network.
-		await publishListener(port, reached && !persistent ? (address ?? null) : null, !!tailnetUrl && !persistent);
+		await publishListener(port, reached && !persistent ? (address ?? null) : null, !!tailnetManager && !persistent);
 		if (closing) return;
 		accepting = true;
 		// A single-use ticket, never the launch token: the printed link and the opener's argv each spend their own.
@@ -505,6 +504,9 @@ export async function main(args = process.argv.slice(2)) {
 			);
 			void log.write(`Listening at ${reached}.`).catch(failLog);
 		}
+		if (tailnetManager && persistent) await tailnetManager.start(port, true);
+		if (closing) return;
+		const tailnetUrl = tailnetManager?.access?.origin;
 		if (tailnetUrl) {
 			console.log(
 				persistent
