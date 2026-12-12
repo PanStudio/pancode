@@ -51,6 +51,7 @@ export function GeneralPage({ client }: { client: Client }) {
 		enabled: client.signedIn,
 		retry: false,
 	});
+	const remembered = devices.data?.devices ?? [];
 	const revokeDevice = useMutation({
 		mutationFn: (id: string) =>
 			client.call(routes.authRevokeDevice, { params: { id }, query: {}, body: {} }, crypto.randomUUID()),
@@ -226,7 +227,7 @@ export function GeneralPage({ client }: { client: Client }) {
 				</div>
 			</section>
 
-			{meta.data?.tailnetOrigin || (devices.data && devices.data.devices.length > 0) ? (
+			{meta.data?.tailnetOrigin || devices.error || remembered.length > 0 ? (
 				<section className="general__block" aria-labelledby="general-devices">
 					<div className="general__label">
 						<h2 id="general-devices">Signed-in devices</h2>
@@ -247,12 +248,12 @@ export function GeneralPage({ client }: { client: Client }) {
 								Signed-in devices unavailable: {devices.error.message}
 							</RetryAlert>
 						) : null}
-						{devices.data && devices.data.devices.length === 0 ? (
+						{devices.isSuccess && remembered.length === 0 ? (
 							<p>No browsers are currently signed in at the Tailscale address.</p>
 						) : null}
-						{devices.data && devices.data.devices.length > 0 ? (
+						{remembered.length > 0 ? (
 							<ul className="general__reports" aria-label="Signed-in devices">
-								{devices.data.devices.map((device) => (
+								{remembered.map((device) => (
 									<li key={device.id}>
 										<StatusMark tone={device.active ? "success" : "neutral"} label={device.active ? "Connected" : "Idle"} />
 										<span className="general__report-title">
@@ -260,7 +261,12 @@ export function GeneralPage({ client }: { client: Client }) {
 											{device.current ? <small> · this browser</small> : null}
 											<small> · last seen {new Date(device.lastSeen).toLocaleString()}</small>
 										</span>
-										<button type="button" disabled={revokeDevice.isPending} onClick={() => revokeDevice.mutate(device.id)}>
+										<button
+											type="button"
+											aria-label={`Sign out ${device.label}`}
+											disabled={revokeDevice.isPending}
+											onClick={() => revokeDevice.mutate(device.id)}
+										>
 											Sign out
 										</button>
 									</li>
