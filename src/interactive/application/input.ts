@@ -34,6 +34,7 @@ function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArra
 }
 
 type DictationModule = typeof import("../dictation.js");
+type VoiceWordsModule = typeof import("../voice-words.js");
 type PendingCaptureOp =
 	| { readonly kind: "press"; readonly at: number }
 	| { readonly kind: "release"; readonly at: number }
@@ -66,6 +67,8 @@ function createVoiceController(scope: ApplicationScope) {
 	const { keybindings, footer, notify, editor } = scope.appPresentation;
 	let loading: Promise<{ mod: DictationModule; instance: import("../dictation.js").Dictation }> | null = null;
 	let ready: { mod: DictationModule; instance: import("../dictation.js").Dictation } | null = null;
+	let wordsLoading: Promise<VoiceWordsModule> | null = null;
+	let wordsMod: VoiceWordsModule | null = null;
 	let pending: PendingCaptureOp[] = [];
 	let pendingPanel: "menu" | "status" | null = null;
 	let disposed = false;
@@ -97,6 +100,39 @@ function createVoiceController(scope: ApplicationScope) {
 		if (scope.voiceState !== null) publishChrome({ ...scope.voiceState, stopLabel: stopLabel() });
 	});
 
+	const loadWordsModule = (): Promise<VoiceWordsModule> => {
+		if (wordsMod !== null) return Promise.resolve(wordsMod);
+		if (wordsLoading !== null) return wordsLoading;
+		const promise = import("../voice-words.js").then((mod) => {
+			wordsMod = mod;
+			return mod;
+		});
+		wordsLoading = promise;
+		promise.catch(() => {
+			if (wordsLoading === promise) wordsLoading = null;
+		});
+		return promise;
+	};
+
+	const openWords = async (): Promise<void> => {
+		if (panelOpen || disposed) return;
+		panelOpen = true;
+		try {
+			const mod = await loadWordsModule();
+			if (disposed) return;
+			await mod.openVoiceWordsEditor({
+				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+				notify: (level, text) => notify(level, text, "dictation"),
+				isDisposed: () => disposed,
+			});
+		} catch (error) {
+			if (!disposed)
+				notify("warning", `Voice words failed: ${error instanceof Error ? error.message : String(error)}`, "dictation");
+		} finally {
+			panelOpen = false;
+		}
+	};
+
 	const openPanel = async (
 		kind: "menu" | "status",
 		mod: DictationModule,
@@ -104,6 +140,7 @@ function createVoiceController(scope: ApplicationScope) {
 	): Promise<void> => {
 		if (panelOpen || disposed) return;
 		panelOpen = true;
+		let followUp: VoiceSlashAction | null = null;
 		try {
 			const phase = instance.phase();
 			const summary = mod.formatVoiceStatus(phase, keyLabel(), keyDisabled(), terminal.kittyProtocolActive);
@@ -117,12 +154,18 @@ function createVoiceController(scope: ApplicationScope) {
 							]
 						: [{ label: "Cancel dictation", description: `Abort ${phase} without inserting text` }];
 			const closeOption = { label: "Close", description: "Dismiss without changing voice state" };
+			const wordsOption = {
+				label: "Words",
+				description: "Inspect, add, change, or remove saved dictation words and phrase expansions",
+			};
 			const settingsOption = {
 				label: "Keybinding settings",
 				description: "Open Keyboard settings (interface.keybindings)",
 			};
 			const options =
-				kind === "status" ? [closeOption, ...primary, settingsOption] : [...primary, settingsOption, closeOption];
+				kind === "status"
+					? [closeOption, ...primary, wordsOption, settingsOption]
+					: [...primary, wordsOption, settingsOption, closeOption];
 			const result = await scope.overlayLifecycle.openTransientAskUserOverlayState([
 				{
 					header: kind === "status" ? "Voice status" : "Voice",
@@ -139,21 +182,23 @@ function createVoiceController(scope: ApplicationScope) {
 			}
 			if (result.cancelled === true) return;
 			const picked = result.answers[0]?.options?.[0];
-			if (picked === "Start dictation") command("start");
-			else if (picked === "Stop & insert") command("stop");
-			else if (picked === "Cancel dictation") command("cancel");
-			else if (picked === "Keybinding settings") command("settings");
+			if (picked === "Start dictation") followUp = "start";
+			else if (picked === "Stop & insert") followUp = "stop";
+			else if (picked === "Cancel dictation") followUp = "cancel";
+			else if (picked === "Words") followUp = "words";
+			else if (picked === "Keybinding settings") followUp = "settings";
 		} catch (error) {
 			if (!disposed)
 				notify("warning", `Voice panel failed: ${error instanceof Error ? error.message : String(error)}`, "dictation");
 		} finally {
 			panelOpen = false;
 		}
+		if (followUp !== null) command(followUp);
 	};
 
 	const ensureLoaded = (): void => {
 		if (loading !== null) return;
-		const promise = import("../dictation.js").then((mod) => {
+		const promise = Promise.all([import("../dictation.js"), loadWordsModule()]).then(([mod, words]) => {
 			const instance = mod.createDictation({
 				onState: (state) => {
 					if (disposed) return;
@@ -185,8 +230,10 @@ function createVoiceController(scope: ApplicationScope) {
 				},
 				insert: (text) => {
 					if (disposed) return;
-					if (typeof editor.insertDictatedText === "function") editor.insertDictatedText(text);
-					else editor.insertTextAtCursor(text);
+					const applied = words.applySavedVoiceWords(text);
+					if (applied.warning !== undefined) notify("warning", applied.warning, "dictation");
+					if (typeof editor.insertDictatedText === "function") editor.insertDictatedText(applied.text);
+					else editor.insertTextAtCursor(applied.text);
 					tui.requestRender();
 				},
 			});
@@ -232,6 +279,10 @@ function createVoiceController(scope: ApplicationScope) {
 		if (disposed) return;
 		if (action === "settings") {
 			scope.overlayLifecycle.openSettingsOverlayState("chat", "interface.keybindings");
+			return;
+		}
+		if (action === "words") {
+			void openWords();
 			return;
 		}
 		if (action === "start") {
