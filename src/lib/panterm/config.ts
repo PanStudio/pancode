@@ -25,9 +25,8 @@ import {
 	type ThemeBackground,
 } from "../../core/theme-token-hex.js";
 import { stringifyTomlDocument } from "../../core/toml.js";
-import { resolvePancodeDirs } from "../../core/xdg.js";
+import { resolvePancodeDirs, xdgBaseDir } from "../../core/xdg.js";
 import { OPERATOR_PROGRAMS_ENV, programsRoot, statOrNull } from "../programs/paths.js";
-import { resolveProgramBinary } from "../programs/resolve.js";
 
 /** The program PanTerm starts in each window or tab, and its arguments. */
 export interface PantermShell {
@@ -423,6 +422,23 @@ function parseWindowsDrivePath(value: string): { drive: string; rest: string } |
 	return { drive: match[1].toUpperCase(), rest };
 }
 
+function dataToolsDir(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string | undefined {
+	if (platform === process.platform && env === process.env) return programsRoot();
+	const data = env.PANCODE_DATA_DIR?.trim();
+	if (data) return join(data, "tools");
+	const root = env.PANCODE_HOME?.trim();
+	if (root) return join(root, "data", "tools");
+	const home = env.HOME?.trim();
+	if (platform === "darwin")
+		return home ? join(home, "Library", "Application Support", "pancode", "data", "tools") : undefined;
+	if (platform === "win32") {
+		const roaming = env.APPDATA?.trim();
+		return roaming ? join(roaming, "pancode", "data", "tools") : undefined;
+	}
+	const base = xdgBaseDir(env.XDG_DATA_HOME, home ? join(home, ".local", "share") : "");
+	return base ? join(base, "pancode", "tools") : undefined;
+}
+
 /**
  * Resolve this build's exact shipped PanTerm version together with where it was found; null when absent.
  * Never falls back to PATH.
@@ -444,34 +460,7 @@ export function resolvePantermLocation(options?: {
 	const env = options?.env ?? process.env;
 	const fromOverride = findInProgramsDir(env[OPERATOR_PROGRAMS_ENV], platform);
 	if (fromOverride !== null) return { path: fromOverride, source: "programs-dir" };
-	const useProcessLadder = platform === process.platform && (options?.env === undefined || options.env === process.env);
-	if (platform === "darwin") {
-		const darwinToolsDir = env.PANCODE_DATA_DIR?.trim()
-			? join(env.PANCODE_DATA_DIR.trim(), "tools")
-			: env.PANCODE_HOME?.trim()
-				? join(env.PANCODE_HOME.trim(), "data", "tools")
-				: useProcessLadder
-					? programsRoot()
-					: env.HOME?.trim()
-						? join(env.HOME.trim(), "Library", "Application Support", "pancode", "data", "tools")
-						: undefined;
-		const fromDataTools = findInProgramsDir(darwinToolsDir, "darwin");
-		return fromDataTools === null ? null : { path: fromDataTools, source: "vendored" };
-	}
-	const dataToolsDir = env.PANCODE_DATA_DIR?.trim()
-		? join(env.PANCODE_DATA_DIR.trim(), "tools")
-		: useProcessLadder
-			? programsRoot()
-			: platform === "linux" && env.XDG_DATA_HOME?.trim()
-				? join(env.XDG_DATA_HOME.trim(), "pancode", "tools")
-				: platform === "linux" && env.HOME?.trim()
-					? join(env.HOME.trim(), ".local", "share", "pancode", "tools")
-					: undefined;
-	if (useProcessLadder) {
-		const ladder = resolveProgramBinary("panterm");
-		if (ladder.vendoredPath !== null) return { path: ladder.vendoredPath, source: "vendored" };
-	}
-	const fromDataTools = findInProgramsDir(dataToolsDir, platform);
+	const fromDataTools = findInProgramsDir(dataToolsDir(platform, env), platform);
 	if (fromDataTools !== null) return { path: fromDataTools, source: "vendored" };
 	if (platform === "win32") {
 		const local = (options?.localAppData ?? env.LOCALAPPDATA)?.trim();
@@ -503,7 +492,7 @@ export function resolveWindowsPantermLocation(
 	env: NodeJS.ProcessEnv = process.env,
 	localAppData?: string,
 	mountRoot = "/mnt",
-): PantermLocation | null {
+): (PantermLocation & { localPath: string }) | null {
 	const root = mountRoot.replace(/\/+$/u, "");
 	const local = (localAppData ?? env.LOCALAPPDATA)?.trim();
 	if (!local) return null;
@@ -513,7 +502,7 @@ export function resolveWindowsPantermLocation(
 	const wslDir = `${root}/${parsed.drive.toLowerCase()}/${relDir.replaceAll("\\", "/")}`;
 	const wslPath = `${wslDir}/panterm.exe`;
 	if (!isExecutableCandidate(wslPath, "win32") || !hasMatchingPantermReceipt(wslDir)) return null;
-	return { path: `${parsed.drive}:\\${relDir}\\panterm.exe`, source: "contract" };
+	return { path: `${parsed.drive}:\\${relDir}\\panterm.exe`, localPath: wslPath, source: "contract" };
 }
 
 /**

@@ -245,14 +245,6 @@ interface WslManifestResolution {
 	readonly binary: string | null;
 }
 
-function wslContractPanterm(env: NodeJS.ProcessEnv, localAppData?: string, mountRoot = "/mnt"): string | null {
-	const location = resolveWindowsPantermLocation(env, localAppData, mountRoot);
-	const match = location === null ? null : /^([A-Za-z]):[\\/](.+)$/u.exec(location.path);
-	return match?.[1] && match[2]
-		? `${mountRoot.replace(/\/+$/u, "")}/${match[1].toLowerCase()}/${match[2].replaceAll("\\", "/")}`
-		: null;
-}
-
 /** The shipped-version panterm.exe in the LocalAppData recorded by `windows.json`, read without probing Windows. */
 export function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestResolution {
 	const manifestPath = join(resolvePancodeDirs().state, "gui", "background", "windows.json");
@@ -292,7 +284,7 @@ export function resolveWslManifestPanterm(env: NodeJS.ProcessEnv): WslManifestRe
 		Array.isArray(parsed.folders) && typeof parsed.folders[2] === "string" ? parsed.folders[2] : undefined;
 	const binary =
 		localAppData !== undefined && localAppData.trim().length > 0
-			? wslContractPanterm(env, localAppData, mountRoot)
+			? (resolveWindowsPantermLocation(env, localAppData, mountRoot)?.localPath ?? null)
 			: null;
 	return { present: true, binary };
 }
@@ -305,15 +297,17 @@ async function resolveNamedPipeClientBinary(
 	if (explicitBinary && explicitBinary.trim().length > 0) return explicitBinary.trim();
 	const manifest = resolveWslManifestPanterm(env);
 	if (manifest.binary !== null) return manifest.binary;
-	const fromEnv = wslContractPanterm(env);
-	if (fromEnv !== null) return fromEnv;
+	const fromEnv = resolveWindowsPantermLocation(env);
+	if (fromEnv !== null) return fromEnv.localPath;
 	// Keep cmd.exe %LOCALAPPDATA% probe only when windows.json is absent (--no-gui and manual installs omit it).
 	if (manifest.present) return null;
 	if (cachedWslLocalAppData === undefined) {
 		cachedWslLocalAppData = await probeWslLocalAppData(env);
 	}
 	// Never fall back to PATH, profile scans, or a Linux ELF panterm binary for a Windows named pipe.
-	return cachedWslLocalAppData !== null ? wslContractPanterm(env, cachedWslLocalAppData) : null;
+	return cachedWslLocalAppData !== null
+		? (resolveWindowsPantermLocation(env, cachedWslLocalAppData)?.localPath ?? null)
+		: null;
 }
 
 // EACCES from WSL is a panterm.exe left 0644 on a drvfs `metadata` mount, which doctor --fix and the installer
