@@ -326,7 +326,6 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		getPermissionInspection: () => editorChrome.getPermissionInspection?.() ?? "none",
 		getPermissionTerms: () => editorChrome.getPermissionTerms?.() ?? "closed",
 		getTurnPreparation: () => editorChrome.getTurnPreparation?.() ?? "idle",
-		willEnterSteer: (text) => (editorChrome.willEnterSteer ? editorChrome.willEnterSteer(text) : text.trim().length > 0),
 		getDraftOperator: (text) => editorChrome.getDraftOperator?.(text) ?? null,
 		getSteerRecipient: (token) => editorChrome.getSteerRecipient?.(token) ?? null,
 		getQueuedFollowUpCount: () => editorChrome.getQueuedFollowUpCount?.() ?? 0,

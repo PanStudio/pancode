@@ -43,8 +43,6 @@ export interface EditorChrome {
 	getPermissionTerms?: () => PermissionTermsHint;
 	/** Where a consumed prompt sits between the editor and the stream (issue #251). */
 	getTurnPreparation?: () => TurnPreparationPhase;
-	/** Whether the current draft will actually steer PanCode or live dispatch work on Enter. */
-	willEnterSteer?: (text: string) => boolean;
 	/** The draft is a command or a shell line, which Enter never queues for the run. */
 	getDraftOperator?: (text: string) => "command" | "shell" | null;
 	/** The worker a draft's `@target` resolves to, by agent name, and whether it still waits for a slot; null when none. */
@@ -111,7 +109,7 @@ export const SHELL_RAIL_LEARNED_FORMS: Readonly<Record<"shared" | "private", rea
 	private: [`$ private ${GLYPH.sep} Enter runs`, "$ private"],
 };
 
-export function composerMode(chrome: EditorChrome, text: string): ComposerMode {
+export function composerMode(chrome: EditorChrome, willSteer: boolean): ComposerMode {
 	if (chrome.isAwaitingApproval?.() ?? false) return "CONFIRM";
 	if (!(chrome.isStreaming?.() ?? false)) {
 		// A prompt PanCode is holding is not an idle composer. Streaming outranks it
@@ -122,7 +120,6 @@ export function composerMode(chrome: EditorChrome, text: string): ComposerMode {
 		if (preparation === "preparing") return "PREPARING";
 		return "MESSAGE";
 	}
-	const willSteer = chrome.willEnterSteer?.(text) ?? text.trim().length > 0;
 	return willSteer ? "STEER" : "FOLLOW-UP";
 }
 

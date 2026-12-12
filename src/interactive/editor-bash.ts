@@ -32,8 +32,7 @@ export function parseEditorBashCommand(text: string): EditorBashCommand | null {
 	// Commands are an editor-line operator, not a shell-script paste surface.
 	// The paste guard also makes a bracketed-pasted one-liner literal until it
 	// has crossed the editor submit boundary and been routed as a normal prompt.
-	if (text.startsWith(PASTED_EDITOR_OPERATOR_GUARD) || text.includes("\n") || text.includes("\r")) return null;
-	if (!text.startsWith("!")) return null;
+	if (!text.startsWith("!") || text.includes("\n") || text.includes("\r")) return null;
 	const excludeFromContext = text.startsWith("!!");
 	const command = (excludeFromContext ? text.slice(2) : text.slice(1)).trim();
 	if (command.length === 0) return null;

@@ -52,7 +52,7 @@ export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: 
 			return;
 		}
 		const streaming = deps.chat.isStreaming();
-		const text = entry ? "" : editor.getTextForSubmit().trim();
+		const text = entry ? "" : editor.getTextForSubmit();
 		let flushed = entry;
 		const flushQueue = !entry && text.length === 0;
 		if (flushQueue) {

@@ -36,7 +36,7 @@ import {
 	SUGGESTION_PANEL_ROWS,
 } from "./editor-completion.js";
 import { type EditorRailMotion, type EditorRailState, renderEditorRail } from "./editor-rails.js";
-import { steerDraftToken } from "./editor-steer.js";
+import { parseEditorSteerMention, steerDraftToken } from "./editor-steer.js";
 import { type FileView, lastFileViewTop, loadFileView, renderFileView } from "./file-viewer.js";
 import { MOTION_BASE_MS, MOTION_SWEEP_MS, motionClockFor, tuiMotionAllowed } from "./motion.js";
 import { centeredWindow, fitHintEntries, type HintEntry } from "./overlay-frame.js";
@@ -73,6 +73,7 @@ const FILE_VIEW_MIN_ROWS = 6;
 
 export class PancodeEditor extends Editor {
 	private pastedBangOffsets = new Set<number>();
+	private pasteExpansion: { revision: number; visible: string; text: string } | null = null;
 	private bracketedPasteActive = false;
 	private revision = 0;
 	private renderedSkinEpoch = skinEpoch();
@@ -152,10 +153,13 @@ export class PancodeEditor extends Editor {
 	}
 
 	/** Who this draft goes to if it steers a worker, and whether that worker is still running. */
-	steerTarget(text = this.getText()): { agentId: string; live: boolean; queued: boolean } | null {
+	steerTarget(
+		text = this.getTextForSubmit(),
+		operator = this.boardSteer && this.chrome.getDraftOperator?.(text),
+	): { agentId: string; live: boolean; queued: boolean } | null {
 		if (this.boardSteer !== null) {
 			// A slash command or shell line runs as itself, so it never reads as addressed.
-			if (this.chrome.getDraftOperator?.(text)) return null;
+			if (operator) return null;
 			const recipient = this.chrome.getSteerRecipient?.(this.boardSteer.runId) ?? null;
 			return { agentId: this.boardSteer.agentId, live: recipient !== null, queued: recipient?.queued === true };
 		}
@@ -168,7 +172,7 @@ export class PancodeEditor extends Editor {
 	/** The line a submit hands on: a board-addressed draft gets its address back, and anything else passes untouched. */
 	addressSubmission(text: string): string {
 		const run = this.boardSteer;
-		if (run === null || this.steerTarget(text) === null) return text;
+		if (run === null || this.chrome.getDraftOperator?.(text)) return text;
 		this.boardSteer = null;
 		this.sentSteer = run;
 		return `@${run.runId} ${unguardPastedEditorOperator(text)}`;
@@ -185,8 +189,7 @@ export class PancodeEditor extends Editor {
 	 * to, or null when the draft was not steering anyone.
 	 */
 	dropSteerTarget(): string | null {
-		const text = this.getText();
-		const target = this.steerTarget(text);
+		const target = this.steerTarget();
 		if (target === null) return null;
 		if (this.boardSteer !== null) {
 			this.boardSteer = null;
@@ -525,22 +528,22 @@ export class PancodeEditor extends Editor {
 
 	private readFrame(width: number, completing: boolean, docked: boolean) {
 		const text = this.getText();
-		const mode = composerMode(this.chrome, text);
+		const submitted = this.getTextForSubmit(text);
+		const draftOp = this.chrome.getDraftOperator?.(submitted) ?? null;
+		const target = this.steerTarget(submitted, draftOp);
+		const willSteer = submitted.length > 0 && !draftOp && (target !== null || !parseEditorSteerMention(submitted));
+		const mode = composerMode(this.chrome, willSteer);
 		const yolo = this.chrome.getAutonomy?.() === "yolo";
-		const steer = mode === "CONFIRM" ? null : this.steerTarget(text);
+		const steer = mode === "CONFIRM" ? null : target;
 		const note = this.draftNote(width);
 		const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
 		const queueKey = queuedCount > 0 ? (this.chrome.getQueueReviewKeyLabel?.() ?? "") : "";
 		const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
-		const draftOp =
-			(mode === "FOLLOW-UP" || text.trimStart().startsWith("!")) && text.length > 0 && !steer
-				? this.chrome.getDraftOperator?.(text)
-				: null;
 		const compactDoor =
 			text.length === 0 && mode === "MESSAGE" && steer === null && this.chrome.showCompactKeysDoor?.() === true;
 		const inspection = mode === "CONFIRM" ? (this.chrome.getPermissionInspection?.() ?? "none") : "none";
 		const terms = mode === "CONFIRM" ? (this.chrome.getPermissionTerms?.() ?? "closed") : "closed";
-		const shellLearned = text.trimStart().startsWith("!") && this.chrome.isShellDraftLearned?.() === true;
+		const shellLearned = draftOp === "shell" && this.chrome.isShellDraftLearned?.() === true;
 		const railMotion = this.resolveRailMotion(mode === "CONFIRM" ? "attentionRail" : "composerRail", null);
 		const loops = this.chrome.getLoops?.() ?? [];
 		const loopNow = this.chrome.now?.() ?? Date.now();
@@ -550,6 +553,7 @@ export class PancodeEditor extends Editor {
 		const base = `${width}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo}|${!!text}|${steerKey}${this.railMotionKey(railMotion)}`;
 		return {
 			text,
+			submitted,
 			mode,
 			yolo,
 			steer,
@@ -692,26 +696,14 @@ export class PancodeEditor extends Editor {
 	}
 
 	private inputRail(width: number, hiddenLineCount: number, frame: ReturnType<PancodeEditor["readFrame"]>): string {
-		const { text, mode, steer, inspection, terms, loops, loopNow, bottomMotion, shellLearned } = frame;
+		const { text, mode, steer, inspection, terms, loops, loopNow, bottomMotion, shellLearned, submitted, draftOp } =
+			frame;
 		const showingAutocomplete = this.isShowingAutocomplete();
 		const hiddenTotal = this.renderedTopHidden + hiddenLineCount;
-		// Plain single-line non-shell drafts without paste markers never have a shell or line-count lead.
-		const needsLead =
-			mode !== "CONFIRM" &&
-			(hiddenTotal > 0 ||
-				text.includes("[paste #") ||
-				text.trimStart().startsWith("!") ||
-				this.pastedBangOffsets.size > 0);
-		let leadShellKind: "" | "shared" | "private" = "";
+		const leadShellKind = draftOp === "shell" ? (submitted.startsWith("!!") ? "private" : "shared") : "";
 		let leadLineCount = 0;
-		if (needsLead) {
-			// The lead reads the text Enter hands on (pastes expanded, a pasted `!` kept literal), so a one-line
-			// `!echo 1[paste #1 +31 lines]` reads as the 31-line prompt Enter sends, not as a shell line (FX-11b).
-			const submitted = this.getTextForSubmit();
-			if (this.chrome.getDraftOperator?.(submitted) === "shell") {
-				leadShellKind = submitted.trimStart().startsWith("!!") ? "private" : "shared";
-			}
-			const count = submitted.split("\n").length;
+		if (hiddenTotal > 0 || text.includes("[paste #")) {
+			const count = (this.pasteExpansion?.text ?? text).split("\n").length;
 			if (hiddenTotal > 0 || count > this.getLines().length) leadLineCount = count;
 		}
 		const cacheKey = showingAutocomplete
@@ -1404,8 +1396,14 @@ export class PancodeEditor extends Editor {
 	 * Preserve paste provenance for every immediate-send binding, including the
 	 * alternate paths that invoke the submit controller without an Editor Enter.
 	 */
-	getTextForSubmit(): string {
-		return guardPastedEditorOperator(this.getExpandedText(), this.getText(), this.pastedBangOffsets);
+	getTextForSubmit(visible = this.getText()): string {
+		// Both the footer and the rails read this on every paint. Expand an opaque
+		// marker only once per edit, including a paste with the same visible size.
+		if (!visible.includes("[paste #")) this.pasteExpansion = null;
+		else if (this.pasteExpansion?.revision !== this.revision || this.pasteExpansion.visible !== visible) {
+			this.pasteExpansion = { revision: this.revision, visible, text: this.getExpandedText() };
+		}
+		return guardPastedEditorOperator((this.pasteExpansion?.text ?? visible).trim(), visible, this.pastedBangOffsets);
 	}
 
 	/**

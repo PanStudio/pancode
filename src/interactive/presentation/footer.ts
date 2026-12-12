@@ -49,25 +49,17 @@ export function createPresentationFooter(scope: PresentationScope) {
 		getKeyContext: () => {
 			if (dockTop(deps.tui) !== null || scope.composerEditor?.isShowingAutocomplete()) return "surface";
 			if ((deps.getOverlayState?.() ?? "closed") === "closed" && deps.focusedRailHint?.()) return "focus";
-			const text = scope.composerEditor?.getText() ?? "";
-			const trimmed = text.trimStart();
+			const submitted = scope.composerEditor?.getTextForSubmit() ?? "";
 			const streaming = deps.chat.isStreaming();
 			const holding = deps.chat.turnPreparation().phase !== "idle";
 			const localShell = scope.localBashStartedAt !== null;
-			// Fast path for plain non-empty drafts: cannot be a shell (`!`), slash (`/`), or `@agent` steer mention.
-			if (trimmed.length > 0) {
-				const lead = trimmed.charCodeAt(0);
-				if (lead !== 33 /* ! */ && lead !== 47 /* / */ && lead !== 64 /* @ */) {
-					return streaming ? "steer" : holding ? "hold" : localShell ? "shell" : "send";
-				}
-			}
 			// The rail under a draft addressed to a worker already names its Enter and Esc.
-			if (trimmed.length > 0 && scope.composerEditor?.steerTarget(text)) return "surface";
+			if (scope.composerEditor?.steerTarget(submitted)) return "surface";
 			// A stop already asked for owns an empty composer's hint until the work has exited.
-			const stopping = scope.localBashCancelledAt !== null || currentAgentStatus().phase === "cancelling";
-			if (stopping && trimmed.length === 0) return "stopping";
+			if (submitted.length === 0 && (scope.localBashCancelledAt !== null || currentAgentStatus().phase === "cancelling"))
+				return "stopping";
 			const context = draftKeyContext(
-				trimmed.length === 0 ? "" : (scope.composerEditor?.getTextForSubmit() ?? ""),
+				submitted,
 				streaming,
 				holding,
 				localShell,
