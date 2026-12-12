@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { type Event, EventCursor } from "../../contracts/events.js";
 import type { EncodedEvent, EventHub } from "../services/event-hub.js";
+import { MAX_RING_BYTES } from "../services/event-hub.js";
 import { parse } from "./validate.js";
 
 /**
@@ -33,7 +34,7 @@ export function events(context: Context, hub: EventHub, after?: string, present?
 			queuedBytes += bytes;
 			// A retained replay can be the full 8 MiB ring before the first async
 			// write drains. Reserve that burst plus 512 KiB for concurrent live work.
-			if (queuedBytes > 8 * 1024 * 1024 + 512 * 1024) {
+			if (queuedBytes > MAX_RING_BYTES + 512 * 1024) {
 				stop();
 				stream.abort();
 				return;
