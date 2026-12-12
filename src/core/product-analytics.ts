@@ -15,6 +15,15 @@ export interface ProductMeasurement {
 
 const RELEASE = /^(?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,4})(?:-rc\.(?:0|[1-9]\d{0,4}))?$/u;
 
+export function isMeasurementDay(day: unknown): day is string {
+	return (
+		typeof day === "string" &&
+		/^\d{4}-\d{2}-\d{2}$/u.test(day) &&
+		Number.isFinite(Date.parse(day)) &&
+		new Date(day).toISOString().slice(0, 10) === day
+	);
+}
+
 /** Only the closed wire shape is eligible to leave the client or enter the collector. */
 export function isProductMeasurement(value: unknown): value is ProductMeasurement {
 	if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).length !== 7)
@@ -24,10 +33,7 @@ export function isProductMeasurement(value: unknown): value is ProductMeasuremen
 	return (
 		v === 1 &&
 		(event === "install" || event === "upgrade" || event === "active") &&
-		typeof day === "string" &&
-		/^\d{4}-\d{2}-\d{2}$/u.test(day) &&
-		Number.isFinite(Date.parse(day)) &&
-		new Date(day).toISOString().slice(0, 10) === day &&
+		isMeasurementDay(day) &&
 		typeof version === "string" &&
 		RELEASE.test(version) &&
 		(platform === "linux" || platform === "darwin" || platform === "win32") &&
