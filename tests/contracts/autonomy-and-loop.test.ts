@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import type { PancodeSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { readLayeredSettings } from "../../src/core/settings-layers.js";
+import { ToolNames } from "../../src/core/tool-names.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import type { AutonomousCaps, AutonomyHalt, AutonomyWindowDeps } from "../../src/domains/safety/autonomy-window.js";
 import {
+	autonomousCaps,
 	autonomyHaltNotice,
 	createAutonomyWindow,
 	describeOpenDecision,
 	OPEN_DECISION_LIMIT,
 } from "../../src/domains/safety/autonomy-window.js";
 import type { SafetyDecision } from "../../src/domains/safety/contract.js";
+import type { SafetyJudgeNote } from "../../src/domains/safety/safety-judge.js";
+import { createSafetyJudgeHost } from "../../src/entry/safety-judge-host.js";
 import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
+import { createMemorySessionStub } from "../harness/session-loop-fixture.js";
 
 describe("autonomy window", () => {
 	const NO_CAPS: AutonomousCaps = { toolCalls: 0, minutes: 0, tokens: 0 };
@@ -55,6 +62,112 @@ describe("autonomy window", () => {
 			},
 		};
 	}
+
+	test("window lifecycle: continuations, latch, reopen, per-turn counts, and session reset", () => {
+		const fx = windowFixture({ toolCalls: 3 });
+		fx.window.turnStarted();
+		fx.window.toolCall();
+		fx.window.toolCall();
+		strictEqual(fx.window.turnToolCalls(), 2);
+		fx.window.turnSettled();
+		fx.window.turnStarted();
+		strictEqual(fx.window.turnToolCalls(), 0);
+		strictEqual(fx.window.halted(), null);
+		fx.window.toolCall();
+		strictEqual(fx.window.turnToolCalls(), 1);
+		strictEqual(fx.halts.length, 1);
+		deepStrictEqual(
+			{ kind: fx.halts[0]?.kind, limit: fx.halts[0]?.limit, calls: fx.halts[0]?.usage.toolCalls },
+			{ kind: "calls", limit: 3, calls: 3 },
+		);
+		fx.window.toolCall();
+		strictEqual(fx.halts.length, 1, "a halt latches once");
+		fx.window.turnSettled();
+		strictEqual(fx.window.reopen()?.kind, "calls");
+		strictEqual(fx.window.halted(), null);
+		strictEqual(fx.window.usage().toolCalls, 0);
+		strictEqual(fx.window.reopen(), null);
+		// Visit report keeps earlier windows across reopen and session change.
+		fx.window.turnStarted();
+		fx.window.toolCall();
+		fx.advance(1500);
+		fx.window.turnSettled();
+		fx.setSession("s2");
+		fx.window.turnStarted();
+		fx.advance(500);
+		fx.window.turnSettled();
+		deepStrictEqual(
+			{ calls: fx.window.report()?.usage.toolCalls, ms: fx.window.report()?.usage.activeMs },
+			{ calls: 5, ms: 2000 },
+		);
+		deepStrictEqual(fx.window.report(true)?.usage, { toolCalls: 0, activeMs: 500, tokens: 0 });
+		// A new session clears an active halt and starts a fresh window.
+		const fresh = windowFixture({ toolCalls: 2 });
+		fresh.window.toolCall();
+		fresh.window.toolCall();
+		strictEqual(fresh.window.halted()?.kind, "calls");
+		fresh.setSession("s2");
+		strictEqual(fresh.window.halted(), null);
+		fresh.window.toolCall();
+		strictEqual(fresh.window.usage().toolCalls, 1);
+	});
+
+	test("token, minute, countTowardsCap:false, and below-yolo / judge caps", () => {
+		const tokens = windowFixture({ tokens: 1000 });
+		tokens.window.tokens({ total: { value: 600 } });
+		tokens.window.tokens({ total: { value: Number.NaN } });
+		strictEqual(tokens.halts.length, 0);
+		tokens.window.tokens({ total: { value: 400 } });
+		strictEqual(tokens.halts[0]?.kind, "tokens");
+
+		const minutes = windowFixture({ minutes: 1 });
+		minutes.window.turnStarted();
+		minutes.advance(61_000);
+		minutes.window.turnSettled();
+		strictEqual(minutes.halts.length, 0, "a settled turn only accrues time");
+		minutes.window.turnStarted();
+		minutes.window.toolCall();
+		strictEqual(minutes.halts[0]?.kind, "minutes");
+		ok((minutes.halts[0]?.usage.activeMs ?? 0) >= 61_000);
+
+		const finish = windowFixture({ toolCalls: 1, minutes: 1 });
+		finish.window.turnStarted();
+		finish.advance(10_000);
+		finish.window.toolCall({ countTowardsCap: false });
+		strictEqual(finish.window.usage().toolCalls, 0);
+		strictEqual(finish.halts.length, 0);
+		strictEqual(finish.window.halted(), null);
+		finish.advance(51_000);
+		finish.window.toolCall({ countTowardsCap: false });
+		strictEqual(finish.window.usage().toolCalls, 0);
+		strictEqual(finish.halts.length, 1);
+		strictEqual(finish.halts[0]?.kind, "minutes");
+		strictEqual(finish.window.halted()?.kind, "minutes");
+		ok((finish.halts[0]?.usage.activeMs ?? 0) >= 61_000);
+		finish.window.turnSettled();
+		const capEvent = finish.events.find((e) => e.name === "autonomy.cap_reached");
+		strictEqual(capEvent?.payload.kind, "minutes");
+		strictEqual(capEvent?.payload.toolCalls, 0);
+
+		strictEqual(autonomousCaps("default", DEFAULT_SETTINGS.safety.limits), null);
+		deepStrictEqual(autonomousCaps("yolo", DEFAULT_SETTINGS.safety.limits), {
+			toolCalls: DEFAULT_SETTINGS.safety.limits.autonomousToolCalls,
+			minutes: DEFAULT_SETTINGS.safety.limits.autonomousMinutes,
+			tokens: DEFAULT_SETTINGS.safety.limits.autonomousTokens,
+		});
+		const off = windowFixture(null);
+		off.window.toolCall();
+		off.window.haltFor("judge", "3 blocks in a row");
+		strictEqual(off.halts.length, 0);
+		strictEqual(off.window.usage().toolCalls, 0);
+		const zero = windowFixture();
+		for (let i = 0; i < 50; i += 1) zero.window.toolCall();
+		strictEqual(zero.halts.length, 0);
+		zero.window.haltFor("judge", "3 blocks in a row");
+		strictEqual(zero.window.halted()?.kind, "judge");
+		zero.setCaps(null);
+		strictEqual(zero.window.halted(), null);
+	});
 
 	test("open decisions: bounding, clipping, secret/header/quoted-credential scrubbing, and notices", () => {
 		const ask = {
@@ -184,5 +297,47 @@ describe("autonomy window", () => {
 		).settings.safety;
 		strictEqual(tightened.limits.sessionCostUsd, 3);
 		strictEqual(tightened.review.enabled, true);
+	});
+
+	test("the judge host reports its escalation, which a paused yolo window latches as a judge halt", async () => {
+		const { session } = createMemorySessionStub({ id: "session-1" });
+		const escalations: SafetyJudgeNote[] = [];
+		const fx = windowFixture();
+		const rules = ["remote-code", "publish", "unclear", "destroy-data"];
+		const seat = createSafetyJudgeHost({
+			settings: () =>
+				({
+					...DEFAULT_SETTINGS,
+					connections: [{ id: "local", runtime: "litellm", defaultModel: "m" }],
+					routes: { main: "local/m" },
+				}) as PancodeSettings,
+			complete: async () => ({
+				text: JSON.stringify({ verdict: "block", rule: rules.shift(), reason: "Not asked for." }),
+			}),
+			session: () => session,
+			safety: undefined,
+			onEscalation: (note) => {
+				escalations.push(note);
+				fx.window.haltFor("judge", `${note.consecutiveBlocks} blocks in a row`);
+			},
+		});
+		const decision = {
+			kind: "ask",
+			classification: { actionClass: "execute", reasons: [] },
+			confirmationRuleId: "bash-unrecognized",
+			rejection: { short: "asks", detail: "asks", hints: [] },
+		} as const;
+		for (let i = 0; i < 4; i += 1) {
+			await seat.review({
+				tool: ToolNames.Bash,
+				args: { command: `./scripts/sync-assets --all ${i}` },
+				decision,
+				approvalAuthority: "operator",
+				turnId: `u${i}`,
+			});
+		}
+		strictEqual(escalations.length, 1);
+		strictEqual(fx.window.halted()?.kind, "judge");
+		strictEqual(fx.halts.length, 1);
 	});
 });

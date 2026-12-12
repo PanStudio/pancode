@@ -72,7 +72,7 @@ const SAFETY_JUDGE_NOTE_CUSTOM_TYPE = "pancode.safety-judge";
  * never cuts the request that turn carries, while a branch the operator left
  * with /tree stays out because the path still walks parent links.
  */
-function operatorMessagesForJudge(
+export function operatorMessagesForJudge(
 	entries: ReadonlyArray<SessionEntry>,
 	leafTurnId?: string,
 	currentTurnId?: string,
@@ -295,7 +295,7 @@ export function createSafetyJudgeCompletion(deps: {
  * behind a reading nobody waits on. The same connection always does; two connections do when
  * they resolve to one slot key.
  */
-function onJudgeDestination(
+export function onJudgeDestination(
 	providers: Pick<ProvidersContract, "getConnection">,
 	judge: { connectionId: string; model: string | null },
 	destination: EngineDestination,
