@@ -384,6 +384,7 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 						const fromSeq = bulkSeq;
 						let completion: { exitCode: number; seq: number } | undefined;
 						let acknowledged = false;
+						let failedBeforeAck = false;
 						attachReady = false;
 						const attachWorker = spawnWorkerProcess(
 							sshBinary,
@@ -418,6 +419,8 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 									}
 									// stderr can overtake the last stdout frame (#15).
 									if (!acknowledged && !evidenceGap && !abortedByHost && completion?.seq === bulkSeq) {
+										// A parent slower than the attach's ack window writes this ack to an attach already gone.
+										failedBeforeAck = attachWorker.lastChannelFailure?.() != null;
 										acknowledged = attachWorker.send?.({ type: "attach_ack", seq: bulkSeq }) === true;
 									}
 								},
@@ -437,10 +440,10 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 							!evidenceGap &&
 							completion !== undefined &&
 							completion.seq === bulkSeq &&
-							!reattached.channelFailure &&
+							!failedBeforeAck &&
 							(cleanAttachExit || (linkDroppedAfterAck && (reattached.signal !== null || !reattached.evidenceIncomplete)))
 						) {
-							const { evidenceIncomplete: _ei, ...reattachedKept } = reattached;
+							const { evidenceIncomplete: _ei, channelFailure: _ackWrite, ...reattachedKept } = reattached;
 							const combinedStderr = [result.stderrTail, reattached.stderrTail].filter(Boolean).join("\n");
 							confirmedResult = {
 								...reattachedKept,
