@@ -246,6 +246,19 @@ export function captureWorkspaceSnapshot(root: string): WorkspaceSnapshot {
 	};
 }
 
+/** A check may produce new reports, but it cannot certify input it changed or removed (#18). */
+export function onlyAddedPaths(before: WorkspaceSnapshot, after: WorkspaceSnapshot): boolean {
+	if (before.root !== after.root || before.head !== after.head) return false;
+	for (const [path, token] of before.entries) {
+		if (token !== ABSENT && after.entries.get(path) !== token) return false;
+	}
+	// Newly dirty does not mean newly created: a clean tracked file was represented by HEAD.
+	const candidates = [...after.entries.keys()].filter((path) => !before.entries.has(path));
+	if (candidates.some((path) => path.includes("\n"))) return false;
+	const baseline = baselineTokens(before.root, before.head, candidates);
+	return candidates.every((path) => baseline.get(path) === ABSENT && after.entries.get(path) !== ABSENT);
+}
+
 interface WorkspaceChange {
 	path: string;
 	before: string;

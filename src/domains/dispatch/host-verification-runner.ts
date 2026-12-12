@@ -28,6 +28,7 @@ import { checkedTree, memoEvidenceSealed, memoKey, readMemo, storeMemoEntry } fr
 import { nothingChanged, type ResolvedCheck, scopedToTask } from "./host-verification-scope.js";
 import type { RunHostVerificationCheck } from "./types.js";
 import { type VerificationSlotEvents, withVerificationSlot } from "./verification-slot.js";
+import { onlyAddedPaths } from "./write-boundary.js";
 
 export const OUTPUT_TAIL_BYTES = 2_048;
 
@@ -234,8 +235,9 @@ export async function runResolvedCheck(
 	// A judged verdict is never memoized: a memo hit is authenticated only as a sealed exit 0, and a stored pass would
 	// stand in for a judgement against a reference or baseline the fingerprint does not cover.
 	const memoable = resolvedCheck.kind !== "numeric-compare" && resolvedCheck.kind !== "perf-budget";
-	const lookup = (tree: typeof intended) => {
-		if (!tree || !memoable) return { key: null };
+	const lookup = (checkout: typeof intended) => {
+		if (!checkout || !memoable) return { key: null };
+		const { tree } = checkout;
 		const key = memoKey(command, judgmentKey, tree.fingerprint, input.env);
 		const hit = readMemo(input.stateDir).entries.find(
 			(entry) =>
@@ -249,17 +251,16 @@ export async function runResolvedCheck(
 	};
 	const first = lookup(intended);
 	if (first.check) return { check: first.check, outputExcerpt: "" };
-	if (scopedToTask.has(resolvedCheck))
-		return spawnResolvedCheck(input, command, judgmentKey, first.key, intended ?? undefined);
+	if (scopedToTask.has(resolvedCheck)) return spawnResolvedCheck(input, command, judgmentKey, first.key, intended);
 	return withVerificationSlot(
 		note,
 		async () => {
-			const tree = checkedTree(resolvedCheck.cwd);
-			if (tree?.fingerprint !== intended?.fingerprint || tree?.root !== intended?.root) {
+			const checkout = checkedTree(resolvedCheck.cwd);
+			if (checkout?.tree.fingerprint !== intended?.tree.fingerprint || checkout?.tree.root !== intended?.tree.root) {
 				return {
 					check: {
 						check: resolvedCheck.check,
-						argv: command.argv,
+						argv: [...command.argv],
 						cwd: resolvedCheck.cwd,
 						exitCode: 1,
 						durationMs: 0,
@@ -270,10 +271,8 @@ export async function runResolvedCheck(
 					outputExcerpt: "",
 				};
 			}
-			const { key, check } = lookup(tree);
-			return check
-				? { check, outputExcerpt: "" }
-				: spawnResolvedCheck(input, command, judgmentKey, key, tree ?? undefined);
+			const { key, check } = lookup(checkout);
+			return check ? { check, outputExcerpt: "" } : spawnResolvedCheck(input, command, judgmentKey, key, checkout);
 		},
 		input.slot,
 	);
@@ -284,8 +283,9 @@ async function spawnResolvedCheck(
 	command: PlaybookCommand,
 	judgmentKey: string,
 	key: string | null,
-	tree: RunHostVerificationCheck["tree"],
+	checkout: ReturnType<typeof checkedTree>,
 ): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
+	const tree = checkout?.tree;
 	const resolvedCheck = input.resolvedCheck;
 	const judged = resolvedCheck.kind === "numeric-compare" || resolvedCheck.kind === "perf-budget";
 	const captureMaxBytes = judged ? JUDGED_CHECK_MAX_OUTPUT_BYTES : CODE_STEP_CAPTURE_MAX_BYTES;
@@ -409,9 +409,11 @@ async function spawnResolvedCheck(
 		...(judgement.report !== undefined ? { report: judgement.report } : {}),
 		...(tree !== undefined ? { tree } : {}),
 	};
-	if (check.exitCode === 0 && !noTests && tree !== undefined) {
+	if (check.exitCode === 0 && !noTests && checkout !== null) {
 		const after = checkedTree(resolvedCheck.cwd);
-		if (after?.fingerprint !== tree.fingerprint || after.root !== tree.root) {
+		if (after?.tree.fingerprint !== checkout.tree.fingerprint || after.tree.root !== checkout.tree.root) {
+			if (after && onlyAddedPaths(checkout.snapshot, after.snapshot))
+				return { check, outputExcerpt: outcome.report.outputExcerpt };
 			check.exitCode = 1;
 			delete check.report;
 			check.outputTail = "Host verification: checkout changed during execution; the pass is stale.";

@@ -52,9 +52,7 @@ function untrackedCount(root: string): number | undefined {
  * The checkout a check judged: its root, HEAD, a digest of HEAD plus working-tree content, and how many untracked
  * files it held, which HEAD alone does not name.
  */
-export function checkedTree(
-	cwd: string,
-): { root: string; head: string; fingerprint: string; untracked?: number } | null {
+export function checkedTree(cwd: string) {
 	try {
 		const snapshot = captureWorkspaceSnapshot(repositoryRoot(cwd));
 		const fingerprint = sha256Hex(
@@ -64,7 +62,13 @@ export function checkedTree(
 			}),
 		);
 		const untracked = untrackedCount(snapshot.root);
-		return { root: snapshot.root, head: snapshot.head, fingerprint, ...(untracked !== undefined ? { untracked } : {}) };
+		const tree = {
+			root: snapshot.root,
+			head: snapshot.head,
+			fingerprint,
+			...(untracked !== undefined ? { untracked } : {}),
+		};
+		return { tree, snapshot };
 	} catch {
 		return null;
 	}
