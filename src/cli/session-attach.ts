@@ -29,25 +29,20 @@ import {
 	parseAttachEvent,
 } from "../domains/attach/protocol.js";
 import {
+	type AttachOwnerIdentity,
 	attachClientLineReader,
+	attachOwnerState,
 	attachSocketPath,
-	attachSocketReady,
 	connectAttachSocket,
 } from "../domains/attach/socket.js";
-import { listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
+import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
 
 /** Bounded backoff schedule for transient link drops while the session owner stays alive. */
 const RECONNECT_DELAYS_MS = [200, 400, 800, 1_200, 1_600, 2_000] as const;
 
-function ownerStateFor(sessionId: string): "live" | "stopped" | "unknown" {
+function currentOwnerIdentity(sessionId: string): AttachOwnerIdentity | null {
 	const live = listLiveSessions().sessions.find((view) => view.record.id === sessionId);
-	if (live !== undefined) {
-		const hostState = ownerOnThisHost(live);
-		if (hostState === "gone" || live.terminateRequested) return "stopped";
-		if (hostState === "alive") return "live";
-		return live.stale ? "stopped" : "live";
-	}
-	return attachSocketReady(sessionId) ? "live" : "unknown";
+	return live === undefined ? null : { host: live.record.host, pid: live.record.pid, birth: live.record.birth };
 }
 
 const USAGE = `usage: pancode session attach <id> [--role observer|approver|pair] [--label <name>] [--json [--protocol 1|2]]
@@ -132,9 +127,9 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 		let reconnectAttempt = 0;
 		let everAttached = false;
 		let connected = false;
-		let explicitClose = false;
-		let sawHostBye = false;
+		let stopReason: "explicit" | "host-bye" | null = null;
 		let finished = false;
+		let ownerIdentity = currentOwnerIdentity(parsed.id);
 		let stdinClosedBeforeHello = process.stdin.readableEnded;
 		let input: ReturnType<typeof createInterface> | null = null;
 
@@ -160,7 +155,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 			if (activeSocket !== null && !activeSocket.destroyed) activeSocket.write(`${JSON.stringify(value)}\n`);
 		};
 		const leave = (): void => {
-			explicitClose = true;
+			stopReason = "explicit";
 			send({ v: parsed.version, type: "bye" });
 			finish(0);
 		};
@@ -172,28 +167,21 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 			input = createInterface({ input: process.stdin, terminal: false });
 			input.on("line", (line) => {
 				if (finished) return;
-				if (!connected) {
-					if (parsed.json) return;
-					const typed = attachInputCommand(line, view);
-					if ("quit" in typed) leave();
-					else if (!("nothing" in typed)) process.stderr.write("attach: reconnecting; command not sent\n");
-					return;
-				}
 				if (parsed.json) {
-					if (line.trim().length > 0 && activeSocket !== null && !activeSocket.destroyed) {
-						try {
-							const parsedCmd = JSON.parse(line) as { type?: unknown };
-							if (parsedCmd?.type === "bye") explicitClose = true;
-						} catch {
-							// Let the host reject malformed JSON lines cleanly.
-						}
-						activeSocket.write(`${line}\n`);
+					if (!connected || line.trim().length === 0 || activeSocket === null || activeSocket.destroyed) return;
+					try {
+						if ((JSON.parse(line) as { type?: unknown })?.type === "bye") stopReason = "explicit";
+					} catch {
+						// Let the host reject malformed JSON lines cleanly.
 					}
+					activeSocket.write(`${line}\n`);
 					return;
 				}
 				const typed = attachInputCommand(line, view);
-				if ("command" in typed) send({ v: parsed.version, ...typed.command });
-				else if ("quit" in typed) leave();
+				if ("quit" in typed) leave();
+				else if (!connected) {
+					if (!("nothing" in typed)) process.stderr.write("attach: reconnecting; command not sent\n");
+				} else if ("command" in typed) send({ v: parsed.version, ...typed.command });
 				else if ("problem" in typed) process.stderr.write(`attach: ${typed.problem}\n`);
 			});
 			input.on("close", () => {
@@ -209,13 +197,8 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 			});
 		};
 
-		const scheduleReconnect = (initialDisconnect: boolean): void => {
-			if (finished || explicitClose || sawHostBye || parsed.json || !everAttached) {
-				finish(everAttached ? 0 : 1);
-				return;
-			}
-			const state = ownerStateFor(parsed.id);
-			if (state === "stopped" || (state === "unknown" && reconnectAttempt >= 1)) {
+		const scheduleReconnect = (): void => {
+			if (attachOwnerState(parsed.id, ownerIdentity) === "stopped") {
 				process.stderr.write(`attach: session ${parsed.id} owner stopped\n`);
 				finish(1);
 				return;
@@ -228,21 +211,20 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 				finish(1);
 				return;
 			}
-			if (initialDisconnect) {
+			if (reconnectAttempt === 0) {
 				process.stderr.write(`attach: connection lost to session ${parsed.id}; reconnecting…\n`);
 			}
 			reconnectAttempt += 1;
 			clearReconnectTimer();
+			// Stay ref'd so a watcher whose stdin already closed remains alive until reconnect or backoff exhaustion.
 			reconnectTimer = setTimeout(() => {
 				reconnectTimer = null;
-				if (!finished && !explicitClose) openConnection();
+				if (!finished && stopReason === null) openConnection();
 			}, delay);
-			reconnectTimer.unref?.();
 		};
 
 		const openConnection = (): void => {
-			generation += 1;
-			const myGen = generation;
+			const myGen = ++generation;
 			activeSocket?.destroy();
 			const socket = connectAttachSocket(parsed.id);
 			activeSocket = socket;
@@ -265,7 +247,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 					finish(1);
 					return;
 				}
-				if (explicitClose || sawHostBye) {
+				if (stopReason !== null) {
 					finish(0);
 					return;
 				}
@@ -273,13 +255,10 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 					finish(initialError !== undefined ? 1 : 0);
 					return;
 				}
-				scheduleReconnect(reconnectAttempt === 0);
+				scheduleReconnect();
 			};
 
-			socket.on("error", (error: NodeJS.ErrnoException) => {
-				if (myGen !== generation || finished) return;
-				handleDrop(error);
-			});
+			socket.on("error", (error: NodeJS.ErrnoException) => handleDrop(error));
 
 			socket.on("connect", () => {
 				if (myGen !== generation || finished) {
@@ -307,8 +286,10 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 						if (event.type === "hello") {
 							everAttached = true;
 							reconnectAttempt = 0;
+							ownerIdentity ??= currentOwnerIdentity(parsed.id);
+						} else if (event.type === "bye") {
+							stopReason = "host-bye";
 						}
-						if (event.type === "bye") sawHostBye = true;
 						applyAttachEvent(view, event);
 						if (!parsed.json) for (const text of renderAttachEvent(event, view)) process.stdout.write(`${text}\n`);
 					},

@@ -12,6 +12,7 @@
  * host refuses what the role may not send.
  */
 
+import type { AttachKeyedBlock } from "./host.js";
 import {
 	type AttachApprovalView,
 	type AttachBlock,
@@ -25,6 +26,36 @@ import {
 	attachRoleAllows,
 	looksLikeSlashCommand,
 } from "./protocol.js";
+
+/** Deduplicate a replay frame's blocks by stable ledger key (falling back to omitted+index for v1 hosts). */
+export function attachReplayBlocks(
+	blocks: ReadonlyArray<AttachBlock>,
+	omitted: number,
+	keys?: ReadonlyArray<string>,
+): AttachKeyedBlock[] {
+	const out: AttachKeyedBlock[] = [];
+	const seen = new Set<string>();
+	for (let i = 0; i < blocks.length; i += 1) {
+		const block = blocks[i];
+		if (block === undefined) continue;
+		const key = keys?.[i] ?? `replay:${omitted + i}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push({ key, block });
+	}
+	return out;
+}
+
+function pruneAbsent(rendered: Set<string>, active: ReadonlyMap<string, unknown>): string[] {
+	const cleared: string[] = [];
+	for (const id of [...rendered]) {
+		if (!active.has(id)) {
+			rendered.delete(id);
+			cleared.push(id);
+		}
+	}
+	return cleared;
+}
 
 export interface AttachClientView {
 	clientId: string | null;
@@ -99,18 +130,9 @@ export function applyAttachEvent(view: AttachClientView, event: AttachServerEven
 			view.role = event.role;
 			break;
 		case "replay": {
-			const keys = event.keys;
-			const nextBlocks: Array<{ key: string; block: AttachBlock }> = [];
-			const nextKeys = new Set<string>();
-			for (let i = 0; i < event.blocks.length; i += 1) {
-				const block = event.blocks[i] as AttachBlock;
-				const key = keys?.[i] ?? `replay:${event.omitted + i}`;
-				if (nextKeys.has(key)) continue;
-				nextKeys.add(key);
-				nextBlocks.push({ key, block });
-			}
+			const nextBlocks = attachReplayBlocks(event.blocks, event.omitted, event.keys);
 			view.blocks = nextBlocks;
-			view.blockKeys = nextKeys;
+			view.blockKeys = new Set(nextBlocks.map((item) => item.key));
 			view.omitted = event.omitted;
 			break;
 		}
@@ -144,21 +166,10 @@ export function applyAttachEvent(view: AttachClientView, event: AttachServerEven
 		case "presence":
 			if (view.hydrating) {
 				view.hydrating = false;
-				const clearedApprovals: string[] = [];
-				for (const id of [...view.renderedApprovals]) {
-					if (!view.approvals.has(id)) {
-						view.renderedApprovals.delete(id);
-						clearedApprovals.push(id);
-					}
-				}
-				const clearedQuestions: string[] = [];
-				for (const id of [...view.renderedQuestions]) {
-					if (!view.questions.has(id)) {
-						view.renderedQuestions.delete(id);
-						clearedQuestions.push(id);
-					}
-				}
-				view.lastCleared = { approvals: clearedApprovals, questions: clearedQuestions };
+				view.lastCleared = {
+					approvals: pruneAbsent(view.renderedApprovals, view.approvals),
+					questions: pruneAbsent(view.renderedQuestions, view.questions),
+				};
 			}
 			break;
 	}

@@ -17,7 +17,7 @@ import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { assertSafeId } from "../../core/safe-id.js";
-import { liveSessionsDir } from "../../lib/heartbeat/heartbeat.js";
+import { hostOwnerState, listLiveSessions, liveSessionsDir, ownerOnThisHost } from "../../lib/heartbeat/heartbeat.js";
 import type { AttachChannel, AttachConnection, AttachTransport } from "./host.js";
 import { ATTACH_CLIENT_LINE_MAX_BYTES } from "./protocol.js";
 
@@ -189,6 +189,32 @@ export function createUnixSocketTransport(sessionId: string): AttachTransport {
 				});
 			}),
 	};
+}
+
+export interface AttachOwnerIdentity {
+	host: string;
+	pid: number;
+	birth: string | null;
+}
+
+/**
+ * Whether `sessionId`'s owner is proven alive, proven stopped, or unknown.
+ * Never lets a missing heartbeat or dropped socket link alone prove the owner stopped:
+ * only a dead/recycled local PID or an explicit termination request proves stop.
+ */
+export function attachOwnerState(
+	sessionId: string,
+	knownOwner?: AttachOwnerIdentity | null,
+): "live" | "stopped" | "unknown" {
+	const live = listLiveSessions().sessions.find((view) => view.record.id === sessionId);
+	if (live !== undefined) {
+		const hostState = ownerOnThisHost(live);
+		if (hostState === "gone" || live.terminateRequested) return "stopped";
+		if (hostState === "alive") return "live";
+		return live.stale ? "stopped" : "live";
+	}
+	if (knownOwner != null && hostOwnerState(knownOwner) === "gone") return "stopped";
+	return "unknown";
 }
 
 /** Open the client side of a session's attach socket. */

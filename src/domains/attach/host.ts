@@ -110,17 +110,13 @@ export interface AttachSessionSnapshot {
 
 /** The running session, as the hub needs it. */
 export interface AttachSessionPort {
-	sessionId(): string | null;
-	/** The transcript on the active path, oldest first. */
-	transcript(): ReadonlyArray<AttachBlock>;
-	status(): AttachStatus;
-	/** Approval cards waiting for an answer, the one on screen first. */
-	pendingApprovals(): ReadonlyArray<AttachApprovalView>;
 	/**
 	 * Take one synchronous snapshot of the owner (active branch with stable ledger keys, current turn/phase,
 	 * sanitized currently pending approvals and questions), flushing any unsent live blocks to existing clients first.
 	 */
-	snapshot?(): AttachSessionSnapshot;
+	snapshot(): AttachSessionSnapshot;
+	/** Approval cards waiting for an answer, the one on screen first. */
+	pendingApprovals(): ReadonlyArray<AttachApprovalView>;
 	/** Answer one card by id. A card already answered, or never shown, is stale. */
 	resolveApproval(requestId: string, decision: "approve" | "deny", by: AttachActor): AttachApprovalOutcome;
 	/** Open `ask_user` question rounds waiting for an answer, the active one first. */
@@ -234,6 +230,19 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 	let pendingPages: AttachPage[] = [];
 	let closed = false;
 
+	const boundedReplay = (
+		blocks: ReadonlyArray<AttachBlock>,
+		omitted: number,
+		keys?: ReadonlyArray<string>,
+	): Extract<AttachEventBody, { type: "replay" }> => {
+		const start = Math.max(0, blocks.length - REPLAY_TAIL);
+		return {
+			type: "replay",
+			blocks: blocks.slice(start).map(attachBlock),
+			omitted: omitted + start,
+			...(keys !== undefined ? { keys: keys.slice(start) } : {}),
+		};
+	};
 	const encodeForClient = (client: Client, event: AttachEventBody): AttachEventBody => {
 		if (client.version >= 2) return event;
 		switch (event.type) {
@@ -327,15 +336,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		}
 		// Take ONE synchronous snapshot before the client counts as attached: a port that publishes blocks it has not
 		// sent yet does so to clients already here, and this client gets the exact snapshot once, then ordered live deltas.
-		const snap: AttachSessionSnapshot = deps.session.snapshot
-			? deps.session.snapshot()
-			: {
-					sessionId: deps.session.sessionId(),
-					blocks: deps.session.transcript().map((block, index) => ({ key: `idx:${index}`, block })),
-					status: deps.session.status(),
-					pendingApprovals: deps.session.pendingApprovals(),
-					pendingQuestions: deps.session.pendingQuestions?.() ?? [],
-				};
+		const snap = deps.session.snapshot();
 		client.asked = command.role;
 		client.role = role;
 		send(client, {
@@ -346,13 +347,14 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			...manifest(client, role),
 		});
 		replayPages(client);
-		const tail = snap.blocks.slice(-REPLAY_TAIL);
-		send(client, {
-			type: "replay",
-			blocks: tail.map((item) => attachBlock(item.block)),
-			omitted: snap.blocks.length - tail.length,
-			keys: tail.map((item) => item.key),
-		});
+		send(
+			client,
+			boundedReplay(
+				snap.blocks.map((item) => item.block),
+				0,
+				snap.blocks.map((item) => item.key),
+			),
+		);
 		send(client, { type: "status", status: snap.status });
 		for (const request of snap.pendingApprovals) send(client, { type: "approval.open", request });
 		for (const request of snap.pendingQuestions) send(client, { type: "question.open", request });
@@ -644,18 +646,12 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		},
 		publish(event) {
 			if (closed) return;
-			let sent: AttachEventBody;
-			if (event.type === "block") {
-				sent = { ...event, block: attachBlock(event.block) };
-			} else if (event.type === "replay") {
-				const sliceStart = Math.max(0, event.blocks.length - REPLAY_TAIL);
-				const blocks = event.blocks.slice(sliceStart).map(attachBlock);
-				const omitted = event.omitted + sliceStart;
-				const keys = event.keys !== undefined ? event.keys.slice(sliceStart) : undefined;
-				sent = { type: "replay", blocks, omitted, ...(keys !== undefined ? { keys } : {}) };
-			} else {
-				sent = event;
-			}
+			const sent: AttachEventBody =
+				event.type === "block"
+					? { ...event, block: attachBlock(event.block) }
+					: event.type === "replay"
+						? boundedReplay(event.blocks, event.omitted, event.keys)
+						: event;
 			for (const client of clients.values()) if (client.role !== null) send(client, sent);
 		},
 		page(request) {

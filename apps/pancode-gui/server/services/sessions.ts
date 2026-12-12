@@ -311,7 +311,7 @@ export class SessionService {
 				let watchId: string | null = null;
 				const early: Array<unknown> = [];
 				let ended = false;
-				let finish: (() => void) | null = null;
+				let finish: () => void = () => {};
 				const done = new Promise<void>((resolve) => {
 					finish = () => {
 						if (ended) return;
@@ -319,15 +319,15 @@ export class SessionService {
 						resolve();
 					};
 				});
-				const onAbort = () => finish?.();
-				signal.addEventListener("abort", onAbort, { once: true });
+				signal.addEventListener("abort", finish, { once: true });
+				const offClose = client.transport.onClose(finish);
 				const deliver = (params: unknown): void => {
 					if (signal.aborted) return;
 					const update = Value.Clean(AcpAttachUpdateNotificationSchema, structuredClone(params));
 					if (!Value.Check(AcpAttachUpdateNotificationSchema, update)) return;
 					if (watchId === null || update.watchId !== watchId || update.sessionId !== sessionId) return;
 					onFrame("attach.update", update);
-					if (update.event.type === "detached") finish?.();
+					if (update.event.type === "detached") finish();
 				};
 				const offNotification = client.transport.onNotification(ACP_ATTACH_UPDATE_NOTIFICATION, (params) => {
 					if (signal.aborted) return;
@@ -337,14 +337,6 @@ export class SessionService {
 					}
 					deliver(params);
 				});
-				const watchChildExit = async (): Promise<void> => {
-					while (!ended && !signal.aborted) {
-						if (client.transport.closed || (await client.transport.waitForExit(5_000))) {
-							finish?.();
-							return;
-						}
-					}
-				};
 				try {
 					const raw = await client.request<unknown>(ACP_ATTACH_JOIN_METHOD, { sessionId, cwd });
 					const joined = Value.Clean(AcpAttachJoinResultSchema, structuredClone(raw));
@@ -355,13 +347,11 @@ export class SessionService {
 					if (signal.aborted) return;
 					onFrame("attach.snapshot", joined);
 					for (const queued of early.splice(0)) deliver(queued);
-					if (!ended && !signal.aborted) {
-						void watchChildExit();
-						await done;
-					}
+					if (!ended && !signal.aborted && !client.transport.closed) await done;
 				} finally {
 					ended = true;
-					signal.removeEventListener("abort", onAbort);
+					signal.removeEventListener("abort", finish);
+					offClose();
 					offNotification();
 					if (watchId !== null && !client.transport.closed) {
 						await client.request(ACP_ATTACH_LEAVE_METHOD, { watchId, sessionId }, 1_000).catch(() => undefined);

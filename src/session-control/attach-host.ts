@@ -350,6 +350,14 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	});
 	const readKeyedBlocks = (): AttachKeyedBlock[] => readKeyedSessionBlocks(deps.session, sessionId());
 	const readBlocks = (): AttachBlock[] => readKeyedBlocks().map((item) => item.block);
+	const pendingApprovals = () => {
+		const card = screen.cards?.().cardOnScreen() ?? null;
+		return card === null ? [] : [attachApprovalView(card)];
+	};
+	const pendingQuestions = () => {
+		const question = screen.questions?.().questionOnScreen() ?? null;
+		return question === null ? [] : [attachQuestionView(question)];
+	};
 
 	/** Publish what the ledger recorded since the last look, and return the active branch with stable keys. */
 	const refresh = (): AttachKeyedBlock[] => {
@@ -361,13 +369,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			nextKeys.add(item.key);
 			if (!sentKeys.has(item.key)) fresh.push(item);
 		}
-		let branchDiverged = false;
-		for (const priorKey of sentKeys) {
-			if (!nextKeys.has(priorKey)) {
-				branchDiverged = true;
-				break;
-			}
-		}
+		const branchDiverged = [...sentKeys].some((priorKey) => !nextKeys.has(priorKey));
 		// Keep only keys still on the active branch and advance before publishing so a re-entrant refresh never duplicates.
 		sentKeys = nextKeys;
 		if (open !== null) {
@@ -387,16 +389,16 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 
 	const takeSnapshot = (): AttachSessionSnapshot => {
 		const items = refresh();
-		const card = screen.cards?.().cardOnScreen() ?? null;
-		const question = screen.questions?.().questionOnScreen() ?? null;
-		if (card !== null) openCards.add(card.requestId);
-		if (question !== null) openQuestions.add(question.requestId);
+		const approvals = pendingApprovals();
+		const questions = pendingQuestions();
+		for (const item of approvals) openCards.add(item.requestId);
+		for (const item of questions) openQuestions.add(item.requestId);
 		return {
 			sessionId: open?.sessionId ?? sessionId(),
 			blocks: items,
 			status: currentStatus(),
-			pendingApprovals: card === null ? [] : [attachApprovalView(card)],
-			pendingQuestions: question === null ? [] : [attachQuestionView(question)],
+			pendingApprovals: approvals,
+			pendingQuestions: questions,
 		};
 	};
 
@@ -407,12 +409,10 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	const say = (text: string, by: AttachActor, voice: boolean): AttachSayOutcome | Promise<AttachSayOutcome> => {
 		if (by.role !== "pair") return { status: "refused", detail: "only a pair client can message the session" };
 		const origin = `attach pair ${by.clientId}${by.label !== undefined ? ` (${by.label})` : ""}`;
-		if ((screen.cards?.().cardOnScreen() ?? null) !== null)
+		if ((screen.cards?.().cardOnScreen() ?? null) !== null || lastPhase === "tool_blocked")
 			return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
 		if ((screen.questions?.().questionOnScreen() ?? null) !== null)
 			return { status: "refused", detail: "a question is open on the host; it is answered first" };
-		if (lastPhase === "tool_blocked")
-			return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
 		const sent = voice ? withVoiceRegister(text) : text;
 		const taken = (via: string): AttachSayOutcome => {
 			const turnId = deps.chat.activeTurnId() ?? (deps.session?.current() ? deps.session.leafId() : null);
@@ -467,14 +467,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		});
 
 	const port: AttachSessionPort = {
-		sessionId: () => open?.sessionId ?? sessionId(),
-		transcript: () => refresh().map((item) => item.block),
-		status: currentStatus,
 		snapshot: takeSnapshot,
-		pendingApprovals: () => {
-			const card = screen.cards?.().cardOnScreen() ?? null;
-			return card === null ? [] : [attachApprovalView(card)];
-		},
+		pendingApprovals,
 		resolveApproval: (requestId, decision, by) =>
 			screen.cards?.().answerOnScreen(requestId, decision, {
 				decidedBy: `attach:${by.clientId}`,
@@ -482,10 +476,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			})
 				? { status: "resolved" }
 				: { status: "stale" },
-		pendingQuestions: () => {
-			const question = screen.questions?.().questionOnScreen() ?? null;
-			return question === null ? [] : [attachQuestionView(question)];
-		},
+		pendingQuestions,
 		answerQuestion: (requestId, answers, by) =>
 			screen.questions?.().answerOnScreen(requestId, answers, { answeredBy: `attach:${by.clientId}` }) ?? {
 				status: "stale",
@@ -726,23 +717,22 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		},
 	};
 
+	const rebindScreen = (next: AttachScreenPorts): void => {
+		screen = next;
+		if (open !== null) {
+			open.unsubscribeScreen();
+			open.unsubscribeScreen = bindOpenScreen(open.host);
+		}
+	};
+
 	return {
 		pagePort,
 		snapshot: takeSnapshot,
 		bindScreen(ports) {
-			const bound: AttachScreenPorts = { ...ports };
-			screen = bound;
-			if (open !== null) {
-				open.unsubscribeScreen();
-				open.unsubscribeScreen = bindOpenScreen(open.host);
-			}
+			const bound: AttachScreenPorts = { ...deps, ...ports };
+			rebindScreen(bound);
 			return () => {
-				if (screen !== bound) return;
-				screen = deps;
-				if (open !== null) {
-					open.unsubscribeScreen();
-					open.unsubscribeScreen = bindOpenScreen(open.host);
-				}
+				if (screen === bound) rebindScreen(deps);
 			};
 		},
 		async admit(role) {

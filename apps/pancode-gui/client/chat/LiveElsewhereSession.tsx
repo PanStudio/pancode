@@ -5,25 +5,26 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { LiveElsewhere } from "../../contracts/sessions.js";
-import type { AcpAttachJoinResult, AcpAttachUpdateNotification } from "../../contracts/wire.js";
+import type { AcpAttachBlock, AcpAttachJoinResult, AcpAttachUpdateNotification } from "../../contracts/wire.js";
 import type { Client } from "../api/client.js";
 import { formatTime } from "../api/clock.js";
 import { Icon } from "../design/icons.js";
 import { MarkdownContent } from "../render/Markdown.js";
 import {
-	applyLiveObserveReconnecting,
 	applyLiveObserveSnapshot,
-	applyLiveObserveUnavailable,
+	applyLiveObserveStatus,
 	applyLiveObserveUpdate,
 	initialLiveObserveState,
 	liveElsewhereLabel,
+	nextObserveReconnectDelay,
 	observeBlockHeading,
+	observeDisplayState,
 	observePhaseLabel,
 	takeOverExplanation,
 } from "./live-elsewhere-model.js";
 import "./live-elsewhere.css";
 
-const OBSERVE_RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 6_000, 8_000] as const;
+const UNAVAILABLE_MESSAGE = "Live observation is unavailable for this session.";
 
 function parseJson<T>(raw: string): T | null {
 	try {
@@ -31,6 +32,13 @@ function parseJson<T>(raw: string): T | null {
 	} catch {
 		return null;
 	}
+}
+
+function renderBlockBody(block: AcpAttachBlock) {
+	if (block.kind === "response") return <MarkdownContent source={block.text} complete />;
+	if (block.kind === "tool") return <pre className="live-elsewhere__pre">{block.args}</pre>;
+	if (block.kind === "result") return <pre className="live-elsewhere__pre">{block.text}</pre>;
+	return <p className="live-elsewhere__text">{block.text}</p>;
 }
 
 /**
@@ -67,7 +75,6 @@ export function LiveElsewhereSession({
 		let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 		let attempt = 0;
 		let everLive = false;
-		let generation = 0;
 
 		const clearTimer = () => {
 			if (reconnectTimer !== null) {
@@ -79,87 +86,74 @@ export function LiveElsewhereSession({
 			source?.close();
 			source = null;
 		};
-		setObserve(initialLiveObserveState());
-
-		const scheduleReconnect = (reason: string) => {
+		const failOrRetry = (reason: string) => {
 			if (cancelled) return;
-			const delay = OBSERVE_RECONNECT_DELAYS_MS[attempt];
+			const delay = everLive ? nextObserveReconnectDelay(attempt) : undefined;
 			if (delay === undefined) {
-				setObserve((prev) => applyLiveObserveUnavailable(prev, reason));
+				setObserve((prev) => applyLiveObserveStatus(prev, "unavailable", reason));
 				return;
 			}
 			attempt += 1;
-			setObserve((prev) => applyLiveObserveReconnecting(prev, reason));
+			setObserve((prev) => applyLiveObserveStatus(prev, "reconnecting", reason));
 			clearTimer();
 			reconnectTimer = setTimeout(() => {
 				reconnectTimer = null;
 				if (!cancelled) void connect();
 			}, delay);
 		};
-
 		const connect = async () => {
-			generation += 1;
-			const myGen = generation;
 			closeSource();
 			let url: string;
 			try {
 				url = await client.observeSessionUrl(workspaceId, sessionId);
 			} catch (error) {
-				if (cancelled || myGen !== generation) return;
-				const message = error instanceof Error ? error.message : "Could not open the live observer stream.";
-				if (everLive) scheduleReconnect(message);
-				else setObserve((prev) => applyLiveObserveUnavailable(prev, message));
+				failOrRetry(error instanceof Error ? error.message : "Could not open the live observer stream.");
 				return;
 			}
-			if (cancelled || myGen !== generation) return;
+			if (cancelled) return;
 			const next = new EventSource(url);
 			source = next;
-			next.addEventListener("attach.snapshot", (event) => {
-				if (cancelled || myGen !== generation) return;
-				const snapshot = parseJson<AcpAttachJoinResult>((event as MessageEvent<string>).data);
-				if (!snapshot) return;
+			const onJson = <T,>(type: string, handle: (value: T) => void) => {
+				next.addEventListener(type, (event) => {
+					if (cancelled || source !== next) return;
+					const parsed = parseJson<T>((event as MessageEvent<string>).data);
+					if (parsed !== null) handle(parsed);
+				});
+			};
+			onJson<AcpAttachJoinResult>("attach.snapshot", (snapshot) => {
 				everLive = true;
 				attempt = 0;
 				setObserve(() => applyLiveObserveSnapshot(snapshot));
 			});
-			next.addEventListener("attach.update", (event) => {
-				if (cancelled || myGen !== generation) return;
-				const update = parseJson<AcpAttachUpdateNotification>((event as MessageEvent<string>).data);
-				if (!update) return;
+			onJson<AcpAttachUpdateNotification>("attach.update", (update) => {
 				setObserve((prev) => applyLiveObserveUpdate(prev, update));
 				if (update.event.type === "detached") {
 					closeSource();
-					if (!update.event.ownerStopped) scheduleReconnect(update.event.reason);
+					if (!update.event.ownerStopped) failOrRetry(update.event.reason);
 				}
 			});
-			next.addEventListener("attach.unavailable", (event) => {
-				if (cancelled || myGen !== generation) return;
-				const detail = parseJson<{ message?: string }>((event as MessageEvent<string>).data);
+			onJson<{ message?: string }>("attach.unavailable", (detail) => {
 				closeSource();
 				clearTimer();
-				setObserve((prev) =>
-					applyLiveObserveUnavailable(prev, detail?.message ?? "Live observation is unavailable for this session."),
-				);
+				setObserve((prev) => applyLiveObserveStatus(prev, "unavailable", detail.message ?? UNAVAILABLE_MESSAGE));
 			});
 			next.onerror = () => {
-				if (cancelled || myGen !== generation) return;
+				if (cancelled || source !== next) return;
 				closeSource();
-				if (everLive) scheduleReconnect("Connection lost; reconnecting…");
-				else setObserve((prev) => applyLiveObserveUnavailable(prev, "Live observation is unavailable for this session."));
+				failOrRetry(everLive ? "Connection lost; reconnecting…" : UNAVAILABLE_MESSAGE);
 			};
 		};
 
+		setObserve(initialLiveObserveState());
 		void connect();
 		return () => {
 			cancelled = true;
-			generation += 1;
 			clearTimer();
 			closeSource();
 		};
 	}, [client, workspaceId, sessionId]);
 
-	const useSavedFallback =
-		observe.connection === "unavailable" || (observe.connection === "ended" && observe.blocks.length === 0);
+	const { showingLive, useSavedFallback } = observeDisplayState(observe);
 	const transcript = useQuery({
 		queryKey: ["stored-transcript", workspaceId, sessionId],
 		queryFn: () => client.call(routes.storedTranscript, { params, query: {}, body: {} }),
@@ -173,10 +167,6 @@ export function LiveElsewhereSession({
 	});
 	const label = liveElsewhereLabel(live, formatTime(live.since));
 	const busy = takeOver.isPending || resuming;
-	const showingLive =
-		observe.connection === "live" ||
-		observe.connection === "reconnecting" ||
-		(observe.connection === "ended" && observe.blocks.length > 0);
 	return (
 		<div className="live-elsewhere">
 			<div className="task-state live-elsewhere__banner" role="status">
@@ -235,15 +225,7 @@ export function LiveElsewhereSession({
 							{observe.blocks.map(({ key, block }) => (
 								<article key={key} className={`live-elsewhere__block live-elsewhere__block--${block.kind}`}>
 									<header className="live-elsewhere__block-heading">{observeBlockHeading(block)}</header>
-									{block.kind === "response" ? (
-										<MarkdownContent source={block.text} complete />
-									) : block.kind === "tool" ? (
-										<pre className="live-elsewhere__pre">{block.args}</pre>
-									) : block.kind === "result" ? (
-										<pre className="live-elsewhere__pre">{block.text}</pre>
-									) : (
-										<p className="live-elsewhere__text">{block.text}</p>
-									)}
+									{renderBlockBody(block)}
 								</article>
 							))}
 						</div>

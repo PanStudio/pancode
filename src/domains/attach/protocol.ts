@@ -165,7 +165,7 @@ export interface AttachApprovalView {
 	origin: { kind: "main" } | { kind: "worker"; agentId: string; runId: string };
 	reason: string;
 	target?: string;
-	consequence?: ReadonlyArray<string>;
+	consequence?: string[];
 	mutation?: { kind: "write" | "edit"; bytes: number; replacements: number; digest: string };
 }
 
@@ -178,7 +178,7 @@ export interface AttachQuestionOption {
 export interface AttachQuestionItem {
 	question: string;
 	header?: string;
-	options?: ReadonlyArray<AttachQuestionOption>;
+	options?: AttachQuestionOption[];
 	allowFreeText: boolean;
 	multiSelect?: boolean;
 }
@@ -189,7 +189,7 @@ export interface AttachQuestionItem {
  */
 export interface AttachQuestionView {
 	requestId: string;
-	questions: ReadonlyArray<AttachQuestionItem>;
+	questions: AttachQuestionItem[];
 }
 
 /** One question's answer inside a v2 `reply` command; maps 1:1 onto AskUserAnswer.options and value. */
@@ -567,7 +567,16 @@ export function attachApprovalView(view: {
 }
 
 /** One open `ask_user` round reduced to the fields that may leave the host process. */
-export function attachQuestionView(view: AttachQuestionView): AttachQuestionView {
+export function attachQuestionView(view: {
+	requestId: string;
+	questions: ReadonlyArray<{
+		question: string;
+		header?: string;
+		options?: ReadonlyArray<AttachQuestionOption>;
+		allowFreeText: boolean;
+		multiSelect?: boolean;
+	}>;
+}): AttachQuestionView {
 	return {
 		requestId: view.requestId,
 		questions: view.questions.map((item) => {
@@ -643,7 +652,19 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			if (!isRecord(value.status) || typeof value.status.phase !== "string") return null;
 			break;
 		case "approval.open":
-			if (!isRecord(value.request) || typeof value.request.requestId !== "string") return null;
+			if (
+				!isRecord(value.request) ||
+				typeof value.request.requestId !== "string" ||
+				typeof value.request.tool !== "string" ||
+				typeof value.request.actionClass !== "string" ||
+				typeof value.request.reason !== "string" ||
+				!isRecord(value.request.origin) ||
+				(value.request.origin.kind !== "main" &&
+					(value.request.origin.kind !== "worker" ||
+						typeof value.request.origin.agentId !== "string" ||
+						typeof value.request.origin.runId !== "string"))
+			)
+				return null;
 			break;
 		case "approval.closed":
 			if (typeof value.requestId !== "string") return null;
