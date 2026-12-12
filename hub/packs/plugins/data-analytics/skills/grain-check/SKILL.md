@@ -17,6 +17,7 @@ When you need exact duplicate rows, fixed-within-key level mapping, join fan-out
 
 ```bash
 uv run python <base_dir>/scripts/grain_report.py data/transactions.csv
+uv run python <base_dir>/scripts/grain_report.py data/orders.xlsx --sheet orders
 uv run python <base_dir>/scripts/grain_report.py out/joined.csv --key "Order ID" --rows-were 1000
 ```
 

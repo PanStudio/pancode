@@ -1,7 +1,7 @@
 Turn an Excel workbook into a reconciled chart and a short plain-English report without handing your numbers to guesswork. PanCode checks the spreadsheet directly with its built-in `data` tool, runs pinned Python scripts for the chart, and reconciles every total before writing the report.
 
 ::: note Version scope
-Written for PanCode 0.9.10 with `plugin:data-analytics` 0.2.2. Every command and prompt below ran in an isolated workspace with an invented two-sheet stationery workbook (`data/regional-orders.xlsx`) containing `orders` and `targets` sheets.
+Written for PanCode 0.9.10 with `plugin:data-analytics` 0.2.3. Every command and prompt below ran in an isolated workspace with an invented two-sheet stationery workbook (`data/regional-orders.xlsx`) containing `orders` and `targets` sheets.
 :::
 
 ::: needs
@@ -72,11 +72,11 @@ With `.venv` ready, ask PanCode to check the table grain, reconcile fulfilled re
 I ran uv sync --frozen. Now run the grain check, reconcile fulfilled revenue (excluding returned orders) against the targets sheet by region and quarter, cross-check the fulfilled total with the built-in data tool, save a clear matplotlib bar chart PNG at out/revenue-vs-targets.png, and write a short plain-English report at out/quarterly-report.md quoting only printed numbers.
 :::
 
-PanCode loads the `grain-check` and `charts` skills. The bundled `grain_report.py` script currently reads CSV files rather than `.xlsx` directly, so PanCode exports a temporary `out/orders.csv` copy of the `orders` sheet to run the grain check, confirms one row per `order_id`, and flags the returned rows.
+PanCode loads the `grain-check` skill and runs `grain_report.py` directly on `data/regional-orders.xlsx` with `--sheet orders`. The script confirms one row per `order_id`, flags the returned rows, and writes a Board dataset fact pointing straight at the `.xlsx` workbook.
 
 Next, PanCode joins fulfilled order revenue one-to-one against the `targets` sheet in pandas and prints the reconciliation table. It then checks the grand total and every quarter-region sum against the built-in `data` tool (`sum:units*unit_price` filtered to fulfilled orders).
 
-With the totals matching, PanCode saves `out/revenue-vs-targets.png` with zero-based bars, explicit units, value labels and a subtitle stating the excluded returns. It reads the PNG back to verify legibility, then writes `out/quarterly-report.md` quoting only printed figures and caveats such as a partial final quarter.
+With the totals matching, PanCode saves `out/revenue-vs-targets.png` with zero-based bars, explicit units, value labels and a subtitle stating the excluded returns. It reads the PNG back to verify legibility (redrawing if bars overlap), then writes `out/quarterly-report.md` quoting only printed figures and caveats such as a partial final quarter.
 :::
 
 ## Review on the Board and export your prompts
@@ -96,7 +96,6 @@ Your raw workbook in `data/` stays untouched, every headline total is cross-chec
 :::
 
 ::: limits
-- The bundled `grain_report.py` script reads CSV files today and raises a decode error on `.xlsx` files directly, so Excel workbooks need a CSV copy of the sheet first, and the Board's dataset fact then points at that CSV copy.
 - `pancode session prompts` lists files changed by PanCode's own file tools (such as `out/quarterly-report.md`), not files written inside Python scripts run through bash (such as `out/revenue-vs-targets.png`).
 - Installing `plugin:data-analytics --project` does not grant the `pypi` egress preset in user settings; run `uv sync --frozen` in your own terminal or add the preset explicitly when you want sandboxed commands to reach PyPI.
 - If you later want DuckDB SQL or formatted `.xlsx` workbook writing through the pack's optional MCP servers, trust them explicitly with `pancode mcp trust duckdb` and `pancode mcp trust excel`.
