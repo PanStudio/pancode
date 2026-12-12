@@ -96,6 +96,10 @@ export interface AcpInterviewBinding {
 	/** The round's request window; a function when the client negotiates it after the binding attaches. */
 	timeoutMs?: number | (() => number);
 	diagnostics?: (line: string) => void;
+	/** Called when a pending interview opens or closes so host control views stay synchronized. */
+	onPendingChanged?: () => void;
+	/** Host-authoritative check before a direct ACP reply settles an open interview; false leaves it pending. */
+	authorizeDirectReply?: (reply: unknown, meta: { operatorOnly: boolean }) => boolean;
 }
 
 /** MCP elicitations for a client that advertised `pancode/elicitation`, bound like the interview channel. */
@@ -112,6 +116,15 @@ export interface AcpInterviewChannel {
 	cancel(): void;
 	/** Returns the detach function; a later attach replaces an earlier one. */
 	attach(binding: AcpInterviewBinding): () => void;
+	/** Live pending interview requests currently awaiting settlement. */
+	pendingQuestions?(): ReadonlyArray<{ readonly requestId: string; readonly operatorOnly: boolean }>;
+	/** Settle one pending interview by ID after host control authorization; invalid input leaves it open. */
+	answerPending?(
+		interviewId: string,
+		submission: unknown,
+	):
+		| { readonly ok: true }
+		| { readonly ok: false; readonly code: "stale-request" | "invalid-input"; readonly reason: string };
 }
 
 export interface AcpJobNotice {

@@ -427,6 +427,25 @@ function createTourOpener(
 	};
 }
 
+function localAskUserControlGuard(
+	chat: Pick<OverlayLifecycleRuntimeDeps["app"]["chat"], "attach">,
+	getAskUser: () => OverlayAskUserLifecycle | null,
+): () => { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+	return () => {
+		const attach = chat.attach;
+		if (attach === undefined) return { ok: true };
+		const localGrant = attach.checkLocalInputGrant();
+		if (!localGrant.ok) return { ok: false, reason: localGrant.reason };
+		const q = getAskUser()?.questionOnScreen();
+		const auth = attach.authorizeQuestionAnswer({
+			linkId: localGrant.linkId,
+			grantId: localGrant.grantId,
+			...(q?.operatorOnly === true ? { operatorOnly: true } : {}),
+		});
+		return auth.ok ? { ok: true } : { ok: false, reason: auth.reason };
+	};
+}
+
 export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): OverlayLifecycleController {
 	const {
 		tui,
@@ -557,6 +576,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.onAskUserRoundOpened ? { onAskUserRoundOpened: deps.onAskUserRoundOpened } : {}),
 		...(deps.onAskUserRoundClosed ? { onAskUserRoundClosed: deps.onAskUserRoundClosed } : {}),
 		...(deps.openAskUserOverlay ? { openAskUserOverlay: deps.openAskUserOverlay } : {}),
+		canLocalAnswer: localAskUserControlGuard(deps.app.chat, () => overlayAskUser),
 	});
 
 	const overlayModelSelectors = createOverlayModelSelectors({

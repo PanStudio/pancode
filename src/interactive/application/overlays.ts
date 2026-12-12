@@ -199,6 +199,12 @@ export function createAppOverlays(scope: ApplicationScope) {
 	};
 
 	const cancelActiveRun = (): void => {
+		const localGrant = deps.chat.attach?.checkLocalInputGrant();
+		if (localGrant !== undefined && !localGrant.ok) {
+			notify("warning", `Input control is held elsewhere: ${localGrant.reason}`, "control:not-holder");
+			tui.requestRender();
+			return;
+		}
 		operatorExtensions?.cancel();
 		// The stop holds the queue as separate entries and announces it once the run settles (#447).
 		chatRenderer.flush();

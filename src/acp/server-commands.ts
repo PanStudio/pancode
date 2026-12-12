@@ -12,7 +12,7 @@ import {
 	projectExtensions,
 } from "./extensions.js";
 import { boundString } from "./server-bounds.js";
-import { assertParamKeys } from "./server-guards.js";
+import { assertParamKeys, resolveAcpInputGrant } from "./server-guards.js";
 import type { AcpServerScope } from "./server-scope.js";
 import { reportConsentAsk } from "./server-tool-updates.js";
 import { ACP_COMMANDS_INVOKE_METHOD, ACP_COMMANDS_LIST_METHOD } from "./types.js";
@@ -131,6 +131,13 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "command", "argv"]));
 		const session = scope.guards.getSession(request);
+		if (
+			request.command === "context" ||
+			request.command === "compact" ||
+			options.commands?.injectsUserTurn(request.command, request.argv) === true
+		) {
+			resolveAcpInputGrant(options, params);
+		}
 		if (request.command === "context" || request.command === "compact")
 			scope.guards.requireIdle(session, "run a context operation");
 		if (options.commands === undefined) {

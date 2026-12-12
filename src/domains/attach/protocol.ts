@@ -343,6 +343,7 @@ export type AttachEventBody =
 				| "control.rescue";
 			detail: string;
 			requestId?: string;
+			cmdId?: string;
 	  }
 	| {
 			type: "error";
@@ -351,6 +352,7 @@ export type AttachEventBody =
 			message: string;
 			command?: string;
 			id?: string;
+			cmdId?: string;
 	  }
 	| { type: "bye"; reason: string };
 
@@ -390,20 +392,20 @@ export function attachEventReaches(type: AttachEventBody["type"], version: Attac
  */
 export type AttachCommand =
 	| { type: "hello"; role: AttachRole; label?: string }
-	| { type: "approve"; requestId: string }
-	| { type: "deny"; requestId: string }
-	| { type: "reply"; requestId: string; answers: ReadonlyArray<AttachQuestionAnswer> }
+	| { type: "approve"; requestId: string; grantId?: string; cmdId?: string }
+	| { type: "deny"; requestId: string; grantId?: string; cmdId?: string }
+	| { type: "reply"; requestId: string; answers: ReadonlyArray<AttachQuestionAnswer>; grantId?: string; cmdId?: string }
 	| { type: "page.ack"; pageId: string }
 	| { type: "talk"; id: string; text: string; channel: AttachTalkChannel }
 	| { type: "talk.cancel"; id: string }
-	| { type: "say"; text: string }
+	| { type: "say"; text: string; grantId?: string; cmdId?: string }
 	| { type: "ask"; question: string }
-	| { type: "interrupt" }
+	| { type: "interrupt"; grantId?: string; cmdId?: string }
 	| { type: "brief" }
 	| { type: "control.view" }
-	| { type: "control.handover"; targetLinkId: string }
-	| { type: "control.reclaim" }
-	| { type: "control.rescue" }
+	| { type: "control.handover"; targetLinkId: string; grantId?: string; cmdId?: string }
+	| { type: "control.reclaim"; cmdId?: string }
+	| { type: "control.rescue"; cmdId?: string }
 	| { type: "bye" };
 export type AttachCommandType = AttachCommand["type"];
 
@@ -459,11 +461,31 @@ export function parseAttachCommand(
 	return command.ok ? { ok: true, value: { version, command: command.value } } : command;
 }
 
+function parseOptionalToken(
+	value: Record<string, unknown>,
+	key: "grantId" | "cmdId",
+	malformed: (what: string) => AttachParse<never>,
+): AttachParse<string | undefined> {
+	const raw = value[key];
+	if (raw === undefined) return { ok: true, value: undefined };
+	if (typeof raw !== "string" || !REQUEST_ID.test(raw)) return malformed(`${key} must be a valid identifier`);
+	return { ok: true, value: raw };
+}
+
 function parseCommand(
 	value: Record<string, unknown>,
 	fail: (code: AttachErrorCode, message: string) => AttachParse<never>,
 ): AttachParse<AttachCommand> {
 	const malformed = (what: string) => fail("malformed", `${String(value.type)}: ${what}`);
+	const cmdIdParsed = parseOptionalToken(value, "cmdId", malformed);
+	if (!cmdIdParsed.ok) return cmdIdParsed;
+	const grantIdParsed = parseOptionalToken(value, "grantId", malformed);
+	if (!grantIdParsed.ok) return grantIdParsed;
+	const extra = {
+		...(grantIdParsed.value !== undefined ? { grantId: grantIdParsed.value } : {}),
+		...(cmdIdParsed.value !== undefined ? { cmdId: cmdIdParsed.value } : {}),
+	};
+	const cmdExtra = cmdIdParsed.value !== undefined ? { cmdId: cmdIdParsed.value } : {};
 	switch (value.type) {
 		case "hello": {
 			if (!onlyKeys(value, ["role", "label"])) return malformed("unknown field");
@@ -474,13 +496,13 @@ function parseCommand(
 		}
 		case "approve":
 		case "deny": {
-			if (!onlyKeys(value, ["requestId"])) return malformed("unknown field");
+			if (!onlyKeys(value, ["requestId", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.requestId !== "string" || !REQUEST_ID.test(value.requestId))
 				return malformed("requestId names one pending approval");
-			return { ok: true, value: { type: value.type, requestId: value.requestId } };
+			return { ok: true, value: { type: value.type, requestId: value.requestId, ...extra } };
 		}
 		case "reply": {
-			if (!onlyKeys(value, ["requestId", "answers"])) return malformed("unknown field");
+			if (!onlyKeys(value, ["requestId", "answers", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.requestId !== "string" || !REQUEST_ID.test(value.requestId))
 				return malformed("requestId names one pending question round");
 			if (!Array.isArray(value.answers) || value.answers.length === 0 || value.answers.length > 16)
@@ -512,7 +534,7 @@ function parseCommand(
 					...(text !== undefined ? { text } : {}),
 				});
 			}
-			return { ok: true, value: { type: "reply", requestId: value.requestId, answers } };
+			return { ok: true, value: { type: "reply", requestId: value.requestId, answers, ...extra } };
 		}
 		case "page.ack": {
 			if (!onlyKeys(value, ["pageId"])) return malformed("unknown field");
@@ -535,12 +557,12 @@ function parseCommand(
 			return { ok: true, value: { type: "talk.cancel", id: value.id } };
 		}
 		case "say": {
-			if (!onlyKeys(value, ["text"])) return malformed("unknown field");
+			if (!onlyKeys(value, ["text", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.text !== "string" || !validSayText(value.text))
 				return malformed(`text is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
 			if (looksLikeSlashCommand(value.text))
 				return fail("refused", "slash commands stay with the host operator; a pair message is plain text");
-			return { ok: true, value: { type: "say", text: value.text } };
+			return { ok: true, value: { type: "say", text: value.text, ...extra } };
 		}
 		case "ask": {
 			if (!onlyKeys(value, ["question"])) return malformed("unknown field");
@@ -549,15 +571,19 @@ function parseCommand(
 			return { ok: true, value: { type: "ask", question: value.question } };
 		}
 		case "control.handover": {
-			if (!onlyKeys(value, ["targetLinkId"])) return malformed("unknown field");
+			if (!onlyKeys(value, ["targetLinkId", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.targetLinkId !== "string" || !REQUEST_ID.test(value.targetLinkId))
 				return malformed("targetLinkId names one live input-eligible target link");
-			return { ok: true, value: { type: "control.handover", targetLinkId: value.targetLinkId } };
+			return { ok: true, value: { type: "control.handover", targetLinkId: value.targetLinkId, ...extra } };
 		}
-		case "control.view":
+		case "interrupt":
+			if (!onlyKeys(value, ["grantId", "cmdId"])) return malformed("unknown field");
+			return { ok: true, value: { type: "interrupt", ...extra } };
 		case "control.reclaim":
 		case "control.rescue":
-		case "interrupt":
+			if (!onlyKeys(value, ["cmdId"])) return malformed("unknown field");
+			return { ok: true, value: { type: value.type, ...cmdExtra } };
+		case "control.view":
 		case "brief":
 		case "bye":
 			if (!onlyKeys(value, [])) return malformed("unknown field");

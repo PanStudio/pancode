@@ -77,6 +77,10 @@ export interface OverlayAskUserLifecycleDeps {
 	onRoundOpened?(roundId: number, questions: ReadonlyArray<AskUserQuestion>, origin: "main" | "harness"): void;
 	/** The active ask_user round with `roundId` finished or closed. */
 	onRoundClosed?(roundId: number): void;
+	/** Host control check before a local TUI cancel/dismiss settles a model ask_user round. */
+	canLocalAnswer?(): { readonly ok: true } | { readonly ok: false; readonly reason: string };
+	/** Surface a warning when local TUI input is blocked because another screen holds control. */
+	onLocalBlocked?(reason: string): void;
 }
 
 export interface AskUserOpenQuestion {
@@ -299,7 +303,18 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		if (deps.getOverlayState() !== "closed" && deps.getOverlayState() !== "ask-user") return null;
 		if (session) return session;
 		deps.setOverlayState("ask-user");
-		session = openSession(deps.tui, { onCancel: () => pendingCancel?.() });
+		session = openSession(deps.tui, {
+			onCancel: () => pendingCancel?.(),
+			screenKeys: (data) => {
+				if (activeQuestion === null) return [data];
+				const check = deps.canLocalAnswer?.();
+				if (check !== undefined && !check.ok) {
+					deps.onLocalBlocked?.(check.reason);
+					return [];
+				}
+				return [data];
+			},
+		});
 		deps.setOverlayHandle(session);
 		deps.onOperatorParked?.();
 		deps.requestRender();
@@ -310,6 +325,13 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		if (harnessHold !== null) {
 			cardSession?.cancel();
 			return;
+		}
+		if (activeQuestion !== null) {
+			const check = deps.canLocalAnswer?.();
+			if (check !== undefined && !check.ok) {
+				deps.onLocalBlocked?.(check.reason);
+				return;
+			}
 		}
 		cancelledForTurn = true;
 		closeActiveQuestion("cancelled", "operator");

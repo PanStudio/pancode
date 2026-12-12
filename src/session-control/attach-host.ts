@@ -139,9 +139,18 @@ export interface AttachHostModeConfig {
 	readonly onHeadlessCallerExit?: (event: HeadlessCallerExitEvent) => void;
 }
 
+export interface HostDecisionSource {
+	pendingQuestions(): ReadonlyArray<{ readonly requestId: string; readonly operatorOnly?: boolean }>;
+	pendingApprovals(): ReadonlyArray<{ readonly requestId: string; readonly operatorOnly?: boolean }>;
+}
+
 export interface AttachControlSurface {
 	/** Configure whether this host started as interactive or headless (sets the one control machine for the session). */
 	configureHostMode(config: AttachHostModeConfig): SessionControlMachine;
+	/** Register an additional live decision source (e.g. ACP permission/interview bridges) with zero duplication. */
+	setDecisionSource(source: HostDecisionSource | null): void;
+	/** Bump control view sequence and notify observers when runtime work/decision facts changed. */
+	bumpControlView(): void;
 	/** Current host-authoritative control machine for this session. */
 	controlMachine(): SessionControlMachine;
 	/** Current host-authoritative control view scoped to `forLinkId` (defaults to the host's local link). */
@@ -426,8 +435,24 @@ function createHostControlFacade(input: {
 	dispose: () => void;
 } {
 	let modeConfig: AttachHostModeConfig = { mode: "interactive", starterSurface: "tui" };
+	let decisionSource: HostDecisionSource | null = null;
 	let machine: SessionControlMachine | null = null;
 	const listeners = new Set<(control: SessionControlView) => void>();
+
+	const readCombinedFacts = (): SessionControlRuntimeFacts => {
+		const base = input.readFacts();
+		if (decisionSource === null) return base;
+		const extraQ = decisionSource.pendingQuestions();
+		const extraA = decisionSource.pendingApprovals();
+		if (extraQ.length === 0 && extraA.length === 0) return base;
+		const pendingQuestions = [...base.pendingQuestions, ...extraQ];
+		const pendingApprovals = [...base.pendingApprovals, ...extraA];
+		return {
+			work: "waiting-decision",
+			pendingQuestions,
+			pendingApprovals,
+		};
+	};
 
 	const notifyChanged = (): void => {
 		input.getOpenHost()?.broadcastControl();
@@ -449,7 +474,7 @@ function createHostControlFacade(input: {
 		machine = buildHostControlMachine({
 			sessionId: id,
 			modeConfig,
-			readFacts: input.readFacts,
+			readFacts: readCombinedFacts,
 			onChange: notifyChanged,
 		});
 		return machine;
@@ -458,13 +483,21 @@ function createHostControlFacade(input: {
 	return {
 		ensure,
 		notifyChanged,
+		setDecisionSource: (source) => {
+			decisionSource = source;
+			if (machine !== null) machine.bumpViewSeq();
+		},
+		bumpControlView: () => {
+			if (machine !== null) machine.bumpViewSeq();
+			else notifyChanged();
+		},
 		configureHostMode(config) {
 			modeConfig = config;
 			machine?.endSession("host mode configured");
 			machine = buildHostControlMachine({
 				sessionId: input.sessionId() ?? "pending",
 				modeConfig,
-				readFacts: input.readFacts,
+				readFacts: readCombinedFacts,
 				onChange: notifyChanged,
 			});
 			return machine;
@@ -681,6 +714,84 @@ function executeAttachSay(input: {
 	});
 }
 
+function buildAttachSessionPort(input: {
+	deps: AttachControllerDeps;
+	getScreen: () => AttachScreenPorts;
+	takeSnapshot: () => AttachSessionSnapshot;
+	say: (text: string, by: AttachActor, voice: boolean) => AttachSayOutcome | Promise<AttachSayOutcome>;
+	notify: (level: "info" | "warn", text: string) => void;
+	running: () => boolean;
+	ensureControl: () => SessionControlMachine;
+	composeBrief: () => string;
+}): AttachSessionPort {
+	let asking = false;
+	return {
+		snapshot: input.takeSnapshot,
+		pendingApprovals: () => {
+			const card = input.getScreen().cards?.().cardOnScreen() ?? null;
+			return card === null ? [] : [attachApprovalView(card)];
+		},
+		resolveApproval: (requestId, decision, by) =>
+			input
+				.getScreen()
+				.cards?.()
+				.answerOnScreen(requestId, decision, {
+					decidedBy: `attach:${by.clientId}`,
+					name: attachActorName(by),
+				})
+				? { status: "resolved" }
+				: { status: "stale" },
+		pendingQuestions: () => {
+			const question = input.getScreen().questions?.().questionOnScreen() ?? null;
+			return question === null ? [] : [attachQuestionView(question)];
+		},
+		answerQuestion: (requestId, answers, by) =>
+			input
+				.getScreen()
+				.questions?.()
+				.answerOnScreen(requestId, answers, { answeredBy: `attach:${by.clientId}` }) ?? {
+				status: "stale",
+			},
+		say: (text, by) => input.say(text, by, attachRegister("say", by.label) === "voice"),
+		ask: async (question, by, signal) => {
+			if (asking) return { status: "refused", reason: "a side question is already being answered; ask again in a moment" };
+			asking = true;
+			try {
+				const text = attachRegister("ask", by.label) === "voice" ? withVoiceRegister(question) : question;
+				const answer = await input.deps.chat.askSideQuestion(text, { signal, thinkingLevel: "off" });
+				return projectAsideAnswer(answer, (line) => input.notify("warn", line));
+			} finally {
+				asking = false;
+			}
+		},
+		interrupt: (by) => {
+			const machine = input.ensureControl();
+			if (by.linkId === undefined || by.grantId === undefined) {
+				return { status: "refused", detail: "only the current input holder can interrupt the run" };
+			}
+			const check = machine.authorizeInput({
+				sessionId: machine.sessionId,
+				linkId: by.linkId,
+				grantId: by.grantId,
+				kind: "interrupt",
+			});
+			if (!check.ok) return { status: "refused", detail: check.reason };
+			if (!input.running()) return { status: "refused", detail: "no run is active" };
+			const refusal = input.deps.chat.interruptRefusal();
+			if (refusal !== null) return { status: "refused", detail: refusal };
+			input.deps.chat.cancel({ reason: `interrupted by ${attachActorName(by)}` });
+			return { status: "accepted", via: "cancelled" };
+		},
+		brief: input.composeBrief,
+		instruction: () => VOICE_INSTRUCTION,
+		onPageAcked: (page) => {
+			const text = `Paged the operator: ${page.text}`;
+			input.notify("info", text);
+			recordOperatorPageEntry(input.deps.session, text);
+		},
+	};
+}
+
 export function createAttachController(deps: AttachControllerDeps): AttachController {
 	let screen: AttachScreenPorts = deps;
 	let ceiling: AttachRole | null = null;
@@ -698,8 +809,6 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	const openCards = new Set<string>();
 	/** Question rounds published as open and not yet published as closed. */
 	const openQuestions = new Set<string>();
-	/** One side question at a time, as ACP's `_pancode/aside/ask` allows. */
-	let asking = false;
 
 	const now = (): number => (screen.now ?? Date.now)();
 	const notify = (level: "info" | "warn", text: string): void => {
@@ -786,15 +895,18 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		};
 	};
 
-	const bindOpenScreen = (host: AttachHost): (() => void) =>
-		bindAttachScreenListeners(
-			screen,
-			host,
-			() => open?.host === host,
-			openCards,
-			openQuestions,
-			controlFacade.notifyChanged,
-		);
+	let unbindLocalScreen = (): void => {};
+	const bindControlScreen = (ports: AttachScreenPorts): (() => void) => {
+		const offCards = ports.cards?.().onCardShown(() => controlFacade.bumpControlView());
+		const offOpened = ports.questions?.().onQuestionOpened(() => controlFacade.bumpControlView());
+		const offClosed = ports.questions?.().onQuestionClosed(() => controlFacade.bumpControlView());
+		return () => {
+			offCards?.();
+			offOpened?.();
+			offClosed?.();
+		};
+	};
+	unbindLocalScreen = bindControlScreen(screen);
 
 	/** A holder's words into the session: a steer while a run is going, a turn when idle, refused while a decision is open. */
 	const say = (text: string, by: AttachActor, voice: boolean): AttachSayOutcome | Promise<AttachSayOutcome> =>
@@ -824,60 +936,16 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			now,
 		});
 
-	const port: AttachSessionPort = {
-		snapshot: takeSnapshot,
-		pendingApprovals,
-		resolveApproval: (requestId, decision, by) =>
-			screen.cards?.().answerOnScreen(requestId, decision, {
-				decidedBy: `attach:${by.clientId}`,
-				name: attachActorName(by),
-			})
-				? { status: "resolved" }
-				: { status: "stale" },
-		pendingQuestions,
-		answerQuestion: (requestId, answers, by) =>
-			screen.questions?.().answerOnScreen(requestId, answers, { answeredBy: `attach:${by.clientId}` }) ?? {
-				status: "stale",
-			},
-		say: (text, by) => say(text, by, attachRegister("say", by.label) === "voice"),
-		ask: async (question, by, signal) => {
-			if (asking) return { status: "refused", reason: "a side question is already being answered; ask again in a moment" };
-			asking = true;
-			try {
-				const text = attachRegister("ask", by.label) === "voice" ? withVoiceRegister(question) : question;
-				const answer = await deps.chat.askSideQuestion(text, { signal, thinkingLevel: "off" });
-				return projectAsideAnswer(answer, (line) => notify("warn", line));
-			} finally {
-				asking = false;
-			}
-		},
-		interrupt: (by) => {
-			const machine = controlFacade.ensure();
-			if (by.linkId === undefined || by.grantId === undefined) {
-				return { status: "refused", detail: "only the current input holder can interrupt the run" };
-			}
-			const check = machine.authorizeInput({
-				sessionId: machine.sessionId,
-				linkId: by.linkId,
-				grantId: by.grantId,
-				kind: "interrupt",
-			});
-			if (!check.ok) return { status: "refused", detail: check.reason };
-			if (!running()) return { status: "refused", detail: "no run is active" };
-			const refusal = deps.chat.interruptRefusal();
-			if (refusal !== null) return { status: "refused", detail: refusal };
-			deps.chat.cancel({ reason: `interrupted by ${attachActorName(by)}` });
-			return { status: "accepted", via: "cancelled" };
-		},
-		brief: composeBrief,
-		instruction: () => VOICE_INSTRUCTION,
-		onPageAcked: (page) => {
-			const text = `Paged the operator: ${page.text}`;
-			notify("info", text);
-			// The notice is the live row; the entry is the same row after /resume, and never model context.
-			recordOperatorPageEntry(deps.session, text);
-		},
-	};
+	const port: AttachSessionPort = buildAttachSessionPort({
+		deps,
+		getScreen: () => screen,
+		takeSnapshot,
+		say,
+		notify,
+		running,
+		ensureControl: () => controlFacade.ensure(),
+		composeBrief,
+	});
 
 	const commsRound = deps.chat.commsRound;
 	const comms =
@@ -969,12 +1037,13 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				phaseSinceAt = payload.at - Math.max(0, payload.elapsedFromStart);
 			}
 			if (open === null) {
+				controlFacade.bumpControlView();
 				follow();
 				return;
 			}
 			refresh();
 			open.host.publish({ type: "status", status: currentStatus() });
-			controlFacade.notifyChanged();
+			controlFacade.bumpControlView();
 			if (lastPhase !== "idle" && lastPhase !== "ended") return;
 			if (open.host.canTalk() && comms?.hasTalked() && (lastPhase === "ended" || !running())) comms.warm();
 			const onScreen = screen.cards?.().cardOnScreen()?.requestId;
@@ -991,14 +1060,15 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			}
 		}),
 		deps.bus.subscribe("approval.resolved", (payload) => {
-			if (open === null || typeof payload.requestId !== "string" || !openCards.delete(payload.requestId)) return;
-			open.host.publish({
-				type: "approval.closed",
-				requestId: payload.requestId,
-				status: payload.status,
-				...(payload.decidedBy !== undefined ? { decidedBy: payload.decidedBy } : {}),
-			});
-			controlFacade.notifyChanged();
+			if (open !== null && typeof payload.requestId === "string" && openCards.delete(payload.requestId)) {
+				open.host.publish({
+					type: "approval.closed",
+					requestId: payload.requestId,
+					status: payload.status,
+					...(payload.decidedBy !== undefined ? { decidedBy: payload.decidedBy } : {}),
+				});
+			}
+			controlFacade.bumpControlView();
 		}),
 		deps.bus.subscribe("session.turn_switched", () => {
 			if (open === null) return;
@@ -1064,7 +1134,14 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				if (open !== null && open.host.presence().length > 0) refresh();
 			}, REFRESH_MS);
 			timer.unref?.();
-			const unsubscribeScreen = bindOpenScreen(host);
+			const unsubscribeScreen = bindAttachScreenListeners(
+				screen,
+				host,
+				() => open?.host === host,
+				openCards,
+				openQuestions,
+				controlFacade.bumpControlView,
+			);
 			open = {
 				sessionId: id,
 				host,
@@ -1100,16 +1177,29 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 
 	const rebindScreen = (next: AttachScreenPorts): void => {
 		screen = next;
-		if (open !== null) {
-			open.unsubscribeScreen();
-			open.unsubscribeScreen = bindOpenScreen(open.host);
+		unbindLocalScreen();
+		unbindLocalScreen = bindControlScreen(screen);
+		const activeOpen = open;
+		if (activeOpen !== null) {
+			activeOpen.unsubscribeScreen();
+			activeOpen.unsubscribeScreen = bindAttachScreenListeners(
+				screen,
+				activeOpen.host,
+				() => open?.host === activeOpen.host,
+				openCards,
+				openQuestions,
+				controlFacade.bumpControlView,
+			);
 		}
+		controlFacade.bumpControlView();
 	};
 
 	return {
 		pagePort,
 		snapshot: takeSnapshot,
 		configureHostMode: controlFacade.configureHostMode,
+		setDecisionSource: controlFacade.setDecisionSource,
+		bumpControlView: controlFacade.bumpControlView,
 		controlMachine: controlFacade.controlMachine,
 		controlView: controlFacade.controlView,
 		localLinkId: controlFacade.localLinkId,
@@ -1160,6 +1250,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		dispose() {
 			if (disposed) return;
 			disposed = true;
+			unbindLocalScreen();
 			stop("the host terminal is exiting");
 			controlFacade.dispose();
 			for (const unsubscribe of unsubscribers) unsubscribe();

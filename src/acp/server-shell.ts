@@ -16,7 +16,7 @@ import {
 } from "../lib/secrets/redaction.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import { boundString } from "./server-bounds.js";
-import { assertParamKeys } from "./server-guards.js";
+import { assertParamKeys, resolveAcpInputGrant } from "./server-guards.js";
 import { branchesWired } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";
 import { requireShellCommand, shellOutputTail } from "./server-session-input.js";
@@ -36,6 +36,7 @@ export function registerAcpServerShell(scope: AcpServerScope): void {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "command", "excludeFromContext"]));
 		const session = scope.guards.getSession(request);
+		resolveAcpInputGrant(options, params);
 		const label = options.labelOperatorCommand;
 		const durable = options.session;
 		const resetForSession = options.chat.resetForSession;

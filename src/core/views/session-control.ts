@@ -76,7 +76,7 @@ export interface SessionControlPermissions {
 
 /** Host-authoritative control view scoped to one live session and viewing link. */
 export interface SessionControlView {
-	/** Monotonic host control sequence (0 at creation); a viewer ignores older frames on the same link. */
+	/** Monotonic host control sequence (0 at creation); a viewer ignores older or equal-seq frames on the same link. */
 	readonly seq: number;
 	readonly sessionId: string;
 	readonly mode: SessionControlMode;
@@ -85,14 +85,16 @@ export interface SessionControlView {
 	readonly holder: SessionControlLinkSummary | null;
 	readonly lostHolderPrincipalId: string | null;
 	readonly you: SessionControlLinkSummary | null;
+	/** Host-issued holder grant revision, present ONLY in the current holder's own scoped view; never exposed to others. */
+	readonly yourGrantId?: string;
 	readonly links: ReadonlyArray<SessionControlLinkSummary>;
 	readonly transferTargets: ReadonlyArray<string>;
 	readonly permitted: SessionControlPermissions;
 }
 
 /**
- * Accept a newer control view for the current `(sessionId, linkId)` subscription,
- * rejecting foreign sessions, stale links, or out-of-order sequence numbers while
+ * Accept a strictly newer control view for the current `(sessionId, linkId)` subscription,
+ * rejecting foreign sessions, stale links, or older/equal sequence numbers while
  * accepting the initial `seq === 0` view when `current` is null.
  */
 export function foldSessionControlView(
@@ -107,7 +109,7 @@ export function foldSessionControlView(
 	}
 	if (current !== null) {
 		if (current.mode === "ended" && incoming.mode !== "ended") return current;
-		if (incoming.seq < current.seq) return current;
+		if (incoming.seq <= current.seq) return current;
 	}
 	return incoming;
 }

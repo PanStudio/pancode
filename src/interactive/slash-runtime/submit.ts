@@ -39,6 +39,13 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 		submitSeq = ++submitSequence,
 	): Promise<void> => {
 		const stamp = (phase: SubmitPhase): void => deps.onSubmitPhase?.(submitSeq, phase);
+		const localGrant = deps.chat.attach?.checkLocalInputGrant();
+		if (localGrant !== undefined && !localGrant.ok) {
+			if (draft !== undefined) deps.restoreRefusedDraft?.(draft);
+			scope.context.notice("warn", `Input control is held elsewhere: ${localGrant.reason}`);
+			deps.requestRender();
+			return Promise.resolve();
+		}
 		try {
 			// Enter while streaming becomes a steer inside chat.submit. The
 			// queue panel shows it until the engine injects it, and the
@@ -98,6 +105,11 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 				// Enter cleared the editor before this constrained turn was refused
 				// for the live run; the operator keeps the line to resend.
 				...(draft !== undefined && deps.restoreRefusedDraft ? { onRefused: () => deps.restoreRefusedDraft?.(draft) } : {}),
+				...(localGrant?.ok === true && deps.chat.attach !== undefined
+					? {
+							isAdmissionCurrent: () => deps.chat.attach?.checkInputGrant(localGrant.linkId, localGrant.grantId).ok === true,
+						}
+					: {}),
 				onAdmitted: () => {
 					stamp("admission");
 					rowStatus = "committed";
@@ -152,6 +164,14 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 		};
 		try {
 			signal?.throwIfAborted();
+			const preGrant = deps.chat.attach?.checkLocalInputGrant();
+			if (preGrant !== undefined && !preGrant.ok) {
+				draftSettled = true;
+				draft?.cancelled();
+				scope.context.notice("warn", `Input control is held elsewhere: ${preGrant.reason}`);
+				deps.requestRender();
+				return;
+			}
 			// submitChat can be called directly, bypassing command dispatch. Keep
 			// the reserved clear command ahead of skill lookup and installation.
 			const command = parseSlashCommand(text);

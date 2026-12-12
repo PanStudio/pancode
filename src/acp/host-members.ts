@@ -337,6 +337,16 @@ export function createAcpInterviewChannel(
 	let binding: AcpInterviewBinding | null = null;
 	const unattendedWindow = (): number | undefined => channelOptions.unattendedWindowMs?.();
 	const pending = new Set<() => void>();
+	const pendingById = new Map<
+		string,
+		{
+			readonly requestId: string;
+			readonly operatorOnly: boolean;
+			readonly wire: WireQuestion[];
+			readonly original: AskUserQuestion[];
+			readonly settle: (result: AskUserResult) => void;
+		}
+	>();
 	const cancel = (): void => {
 		for (const abort of pending) abort();
 	};
@@ -351,6 +361,7 @@ export function createAcpInterviewChannel(
 		const signal = options?.signal;
 		if (signal?.aborted === true) return cancelled();
 		const interviewId = `interview-${randomUUID()}`;
+		const original = questions.slice(0, MAX_QUESTIONS);
 		const operatorOnly = questions.some((question) => question.operator_only === true);
 		const fallback = options?.unattendedFallback === true;
 		const requestTimeoutMs =
@@ -369,6 +380,18 @@ export function createAcpInterviewChannel(
 			signal?.addEventListener("abort", onAbort, { once: true });
 			pending.add(onAbort);
 		});
+		let resolveDirect: ((result: AskUserResult) => void) | null = null;
+		const directAnswer = new Promise<{ kind: "direct"; result: AskUserResult }>((resolve) => {
+			resolveDirect = (result) => resolve({ kind: "direct", result });
+		});
+		pendingById.set(interviewId, {
+			requestId: interviewId,
+			operatorOnly,
+			wire,
+			original,
+			settle: (result) => resolveDirect?.(result),
+		});
+		bound.onPendingChanged?.();
 		try {
 			const reply = Promise.resolve()
 				.then(() =>
@@ -393,12 +416,25 @@ export function createAcpInterviewChannel(
 					(value) => ({ kind: "reply" as const, value }),
 					(err: unknown) => ({ kind: "failed" as const, err }),
 				);
-			const outcome = await Promise.race([reply, aborted]);
+			let outcome = await Promise.race([reply, aborted, directAnswer]);
+			if (
+				typeof outcome === "object" &&
+				outcome.kind === "reply" &&
+				bound.authorizeDirectReply !== undefined &&
+				!bound.authorizeDirectReply(outcome.value, { operatorOnly })
+			) {
+				// Unauthorized direct reply must leave the exact same pending interview open for the current holder.
+				outcome = await Promise.race([aborted, directAnswer]);
+			}
 			if (outcome === "aborted" || wasCancelled) {
 				// The parked request answers late into a promise nothing awaits; the
 				// notification tells a client that supports it to drop the round.
 				bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, { sessionId, interviewId });
 				return cancelled();
+			}
+			if (outcome.kind === "direct") {
+				bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, { sessionId, interviewId });
+				return outcome.result;
 			}
 			if (outcome.kind === "failed") {
 				bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, { sessionId, interviewId });
@@ -415,13 +451,15 @@ export function createAcpInterviewChannel(
 				);
 				return cancelled();
 			}
-			const result = readResult(outcome.value, wire, questions.slice(0, MAX_QUESTIONS));
+			const result = readResult(outcome.value, wire, original);
 			if (result === null) {
 				bound.diagnostics?.("interview reply did not match the answer contract");
 				return cancelled();
 			}
 			return result;
 		} finally {
+			pendingById.delete(interviewId);
+			bound.onPendingChanged?.();
 			if (onAbort !== undefined) {
 				signal?.removeEventListener("abort", onAbort);
 				pending.delete(onAbort);
@@ -431,6 +469,25 @@ export function createAcpInterviewChannel(
 	return {
 		ask,
 		cancel,
+		pendingQuestions: () =>
+			[...pendingById.values()].map((entry) => ({ requestId: entry.requestId, operatorOnly: entry.operatorOnly })),
+		answerPending: (interviewId, submission) => {
+			const entry = pendingById.get(interviewId);
+			if (entry === undefined) {
+				return { ok: false, code: "stale-request", reason: `interview ${interviewId} is not pending` };
+			}
+			const result = readResult(submission, entry.wire, entry.original);
+			if (result === null) {
+				return {
+					ok: false,
+					code: "invalid-input",
+					reason: "interview reply did not match the answer contract",
+				};
+			}
+			pendingById.delete(interviewId);
+			entry.settle(result);
+			return { ok: true };
+		},
 		attach(next) {
 			cancel();
 			binding = next;

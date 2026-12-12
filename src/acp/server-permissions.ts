@@ -54,11 +54,23 @@ interface AcpWorkerAskPort {
 	withdraw: (sessionId: string, requestId: string) => void;
 }
 
+export type AcpPermissionOptionId = (typeof ACP_PERMISSION_OPTION_IDS)[number];
+
+interface ActivePendingApproval {
+	readonly requestId: string;
+	readonly operatorOnly: boolean;
+	readonly allowSessionScope: boolean;
+	readonly settle: (optionId: AcpPermissionOptionId, actor: { decidedBy: string; name: string }) => void;
+}
+
 /** The one client-facing ask in flight, shared by main-agent and worker asks. */
 interface AcpPermissionQueue {
 	chain: Promise<void>;
 	cancel: ((reason: string) => void) | null;
 	cancelWorkers: (() => void) | null;
+	activePending: ActivePendingApproval | null;
+	onPendingChanged?: () => void;
+	authorizeDirectDecision?: (response: unknown, meta: { operatorOnly: boolean }) => boolean;
 }
 
 function enqueuePermissionRequest(
@@ -284,14 +296,47 @@ function installWorkerAskBridge(
 						(response) => ({ kind: "response" as const, response }),
 						(err: unknown) => ({ kind: "failed" as const, err }),
 					);
+				let resolveDirect:
+					| ((value: { optionId: AcpPermissionOptionId; actor: { decidedBy: string; name: string } }) => void)
+					| null = null;
+				const direct = new Promise<{
+					kind: "direct";
+					optionId: AcpPermissionOptionId;
+					actor: { decidedBy: string; name: string };
+				}>((resolve) => {
+					resolveDirect = (value) => resolve({ kind: "direct", ...value });
+				});
+				const workerOperatorOnly = payload.approvalAuthority === "operator";
+				queue.activePending = {
+					requestId: ask.requestId,
+					operatorOnly: workerOperatorOnly,
+					allowSessionScope: false,
+					settle: (optionId, actor) => resolveDirect?.({ optionId, actor }),
+				};
+				queue.onPendingChanged?.();
 				try {
-					const outcome = await Promise.race([answered, cancelled, settled]);
-					if (outcome.kind === "settled") {
+					let outcome = await Promise.race([answered, cancelled, settled, direct]);
+					if (
+						outcome.kind === "response" &&
+						queue.authorizeDirectDecision !== undefined &&
+						!queue.authorizeDirectDecision(outcome.response, { operatorOnly: workerOperatorOnly })
+					) {
+						outcome = await Promise.race([cancelled, settled, direct]);
+					}
+					if (outcome.kind === "settled" || outcome.kind === "cancelled") {
 						workers.withdraw(sessionId, ask.requestId);
 						return;
 					}
-					if (outcome.kind === "cancelled") {
+					if (outcome.kind === "direct") {
 						workers.withdraw(sessionId, ask.requestId);
+						if (outcome.optionId === "allow-once") {
+							answerWorker("approve");
+							return;
+						}
+						answerWorker("deny");
+						if (outcome.optionId === "reject-and-stop") {
+							input.cancelActivePrompt(`${outcome.actor.name} denied a worker request and stopped the run`);
+						}
 						return;
 					}
 					if (outcome.kind === "failed") {
@@ -329,6 +374,8 @@ function installWorkerAskBridge(
 						);
 					}
 				} finally {
+					if (queue.activePending?.requestId === ask.requestId) queue.activePending = null;
+					queue.onPendingChanged?.();
 					queue.cancel = null;
 				}
 			} finally {
@@ -406,6 +453,42 @@ export interface AcpPermissionBridge {
 	unregister(): void;
 	/** Settles the outstanding permission request, if any, as cancellation. */
 	cancelPending(reason: string): void;
+	/** Live pending approvals currently awaiting settlement. */
+	pendingApprovals(): ReadonlyArray<{ readonly requestId: string; readonly operatorOnly: boolean }>;
+	/** Settle the active pending approval by ID after host control authorization; invalid input leaves it open. */
+	decidePending(
+		requestId: string,
+		optionId: AcpPermissionOptionId,
+		actor: { decidedBy: string; name: string },
+	):
+		| { readonly ok: true }
+		| { readonly ok: false; readonly code: "stale-request" | "invalid-input"; readonly reason: string };
+}
+
+function createPermissionBridgeHandle(queue: AcpPermissionQueue, unregister: () => void): AcpPermissionBridge {
+	return {
+		unregister,
+		cancelPending: (reason: string) => {
+			queue.cancelWorkers?.();
+			queue.cancel?.(reason);
+		},
+		pendingApprovals: () =>
+			queue.activePending === null
+				? []
+				: [{ requestId: queue.activePending.requestId, operatorOnly: queue.activePending.operatorOnly }],
+		decidePending: (requestId, optionId, actor) => {
+			const active = queue.activePending;
+			if (active === null || active.requestId !== requestId) {
+				return { ok: false, code: "stale-request", reason: `approval ${requestId} is not pending` };
+			}
+			if (optionId === "allow-session-scope" && !active.allowSessionScope) {
+				return { ok: false, code: "invalid-input", reason: "session-scope approval was not offered for this request" };
+			}
+			queue.activePending = null;
+			active.settle(optionId, actor);
+			return { ok: true };
+		},
+	};
 }
 
 /**
@@ -553,10 +636,21 @@ export function installPermissionBridge(input: {
 	diagnostics?: (line: string) => void;
 	/** The session ledger a main-agent ask reads the operator's request from. */
 	session?: SessionContract;
+	/** Called whenever a pending approval opens or settles so host control views stay synchronized. */
+	onPendingChanged?: () => void;
+	/** Host-authoritative check before a direct `session/request_permission` reply settles; false keeps it open. */
+	authorizeDirectDecision?: (response: unknown, meta: { operatorOnly: boolean }) => boolean;
 }): AcpPermissionBridge {
 	// One client-facing ask at a time: a main-agent ask and a forwarded worker ask
 	// share this queue because the client holds a single pending permission.
-	const queue: AcpPermissionQueue = { chain: Promise.resolve(), cancel: null, cancelWorkers: null };
+	const queue: AcpPermissionQueue = {
+		chain: Promise.resolve(),
+		cancel: null,
+		cancelWorkers: null,
+		activePending: null,
+		...(input.onPendingChanged !== undefined ? { onPendingChanged: input.onPendingChanged } : {}),
+		...(input.authorizeDirectDecision !== undefined ? { authorizeDirectDecision: input.authorizeDirectDecision } : {}),
+	};
 	const unregisterAskBridge = installWorkerAskBridge(input, queue);
 	const unregisterUnansweredNotice = installUnansweredWorkerAskNotice({
 		...(input.bus !== undefined ? { bus: input.bus } : {}),
@@ -568,15 +662,7 @@ export function installPermissionBridge(input: {
 		unregisterAskBridge();
 		unregisterUnansweredNotice();
 	};
-	if (!input.toolRegistry) {
-		return {
-			unregister: unregisterWorkerAsks,
-			cancelPending: (reason) => {
-				queue.cancelWorkers?.();
-				queue.cancel?.(reason);
-			},
-		};
-	}
+	if (!input.toolRegistry) return createPermissionBridgeHandle(queue, unregisterWorkerAsks);
 	const queuedRequestIds = new Set<string>();
 	const queuedRequestDetails = new Map<string, { tool: string; actionClass: string }>();
 	const unregister = input.toolRegistry.onPermissionRequired((call, decision, meta) => {
@@ -758,6 +844,23 @@ export function installPermissionBridge(input: {
 						settledPoll.unref?.();
 					})
 				: new Promise<never>(() => {});
+			let resolveDirect:
+				| ((value: { optionId: AcpPermissionOptionId; actor: { decidedBy: string; name: string } }) => void)
+				| null = null;
+			const direct = new Promise<{
+				kind: "direct";
+				optionId: AcpPermissionOptionId;
+				actor: { decidedBy: string; name: string };
+			}>((resolve) => {
+				resolveDirect = (value) => resolve({ kind: "direct", ...value });
+			});
+			queue.activePending = {
+				requestId: meta.requestId,
+				operatorOnly: false,
+				allowSessionScope: meta.escapeScope !== undefined,
+				settle: (optionId, actor) => resolveDirect?.({ optionId, actor }),
+			};
+			queue.onPendingChanged?.();
 			try {
 				const answered = Promise.resolve()
 					.then(() =>
@@ -849,7 +952,14 @@ export function installPermissionBridge(input: {
 						(response) => ({ kind: "response" as const, response }),
 						(err: unknown) => ({ kind: "failed" as const, err }),
 					);
-				const outcome = await Promise.race([answered, cancelled, settledElsewhere]);
+				let outcome = await Promise.race([answered, cancelled, settledElsewhere, direct]);
+				if (
+					outcome.kind === "response" &&
+					queue.authorizeDirectDecision !== undefined &&
+					!queue.authorizeDirectDecision(outcome.response, { operatorOnly: false })
+				) {
+					outcome = await Promise.race([cancelled, settledElsewhere, direct]);
+				}
 				if (outcome.kind === "settled") {
 					withdraw();
 					return;
@@ -857,6 +967,29 @@ export function installPermissionBridge(input: {
 				if (outcome.kind === "cancelled") {
 					withdraw();
 					void resolve({ status: "denied", decidedBy: "cancelled", reason: outcome.reason });
+					return;
+				}
+				if (outcome.kind === "direct") {
+					withdraw();
+					const { optionId, actor } = outcome;
+					if (optionId === "reject-and-stop") {
+						const reason = `${actor.name} denied this tool call and stopped the run`;
+						input.cancelActivePrompt(reason);
+						void resolve({ status: "denied", decidedBy: actor.decidedBy, reason }, "stop", () => {
+							queuedRequestIds.clear();
+							queuedRequestDetails.clear();
+						});
+					} else if (optionId === "allow-once") {
+						await resolve({ status: "granted", decidedBy: actor.decidedBy }, "grant");
+					} else if (optionId === "allow-session-scope") {
+						await resolve({ status: "granted", decidedBy: actor.decidedBy }, "grant", undefined, undefined, true);
+					} else {
+						void resolve({
+							status: "denied",
+							decidedBy: actor.decidedBy,
+							reason: `${actor.name} denied this tool call`,
+						});
+					}
 					return;
 				}
 				if (outcome.kind === "response") {
@@ -935,6 +1068,8 @@ export function installPermissionBridge(input: {
 					queuedRequestDetails.clear();
 				});
 			} finally {
+				if (queue.activePending?.requestId === meta.requestId) queue.activePending = null;
+				queue.onPendingChanged?.();
 				if (settledPoll !== undefined) clearInterval(settledPoll);
 				queue.cancel = null;
 				queuedRequestIds.delete(meta.requestId);
@@ -955,14 +1090,8 @@ export function installPermissionBridge(input: {
 			input.diagnostics,
 		);
 	});
-	return {
-		unregister: () => {
-			unregister();
-			unregisterWorkerAsks();
-		},
-		cancelPending: (reason: string) => {
-			queue.cancelWorkers?.();
-			queue.cancel?.(reason);
-		},
-	};
+	return createPermissionBridgeHandle(queue, () => {
+		unregister();
+		unregisterWorkerAsks();
+	});
 }

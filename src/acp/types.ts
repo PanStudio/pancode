@@ -70,6 +70,8 @@ export const ACP_CONTROL_HANDOVER_METHOD = "_pancode/control/handover";
 export const ACP_CONTROL_RECLAIM_METHOD = "_pancode/control/reclaim";
 export const ACP_CONTROL_RESCUE_METHOD = "_pancode/control/rescue";
 export const ACP_CONTROL_STOP_METHOD = "_pancode/control/stop";
+export const ACP_CONTROL_DECIDE_PERMISSION_METHOD = "_pancode/control/decision/decide";
+export const ACP_CONTROL_ANSWER_INTERVIEW_METHOD = "_pancode/control/interview/answer";
 export const ACP_CONTROL_UPDATE_NOTIFICATION = "_pancode/control/update";
 /** `_meta["pancode/prompt"]` on a prompt template's command row: the marks the terminal's palette shows on it. */
 export const ACP_PROMPT_META_KEY = "pancode/prompt";
@@ -771,6 +773,7 @@ export const AcpSessionControlViewSchema = Type.Object(
 		holder: Type.Union([AcpSessionControlLinkSchema, Type.Null()]),
 		lostHolderPrincipalId: Type.Union([Type.String({ maxLength: 128 }), Type.Null()]),
 		you: Type.Union([AcpSessionControlLinkSchema, Type.Null()]),
+		yourGrantId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 		links: Type.Array(AcpSessionControlLinkSchema, { maxItems: 64 }),
 		transferTargets: Type.Array(attachId, { maxItems: 64 }),
 		permitted: AcpSessionControlPermissionsSchema,
@@ -785,10 +788,32 @@ export const AcpControlStateResultSchema = Type.Object(
 		watchId: Type.Optional(attachId),
 		control: AcpSessionControlViewSchema,
 		grantId: Type.Optional(attachId),
+		ownerToken: Type.Optional(attachId),
 	},
 	closed,
 );
 export type AcpControlStateResult = Static<typeof AcpControlStateResultSchema>;
+
+export const AcpControlDecisionResultSchema = Type.Union([
+	Type.Object(
+		{
+			ok: Type.Literal(true),
+			requestId: Type.String({ minLength: 1, maxLength: 128 }),
+			control: AcpSessionControlViewSchema,
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			ok: Type.Literal(false),
+			code: Type.String({ minLength: 1, maxLength: 64 }),
+			reason: Type.String({ maxLength: 512 }),
+			control: Type.Optional(AcpSessionControlViewSchema),
+		},
+		closed,
+	),
+]);
+export type AcpControlDecisionResult = Static<typeof AcpControlDecisionResultSchema>;
 
 export const AcpControlLinkOpenResultSchema = Type.Object(
 	{

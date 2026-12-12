@@ -268,13 +268,14 @@ function executeControlCommand(
 	callbacks: {
 		sendControl: () => void;
 		broadcastControl: () => void;
-		ok: (cmd: "control.handover" | "control.reclaim" | "control.rescue", detail: string) => void;
-		deny: (code: SessionControlDenialCode, message: string, cmd: string) => void;
+		ok: (cmd: "control.handover" | "control.reclaim" | "control.rescue", detail: string, cmdId?: string) => void;
+		deny: (code: SessionControlDenialCode, message: string, cmd: string, cmdId?: string) => void;
 		notice: (level: "info" | "warn", text: string) => void;
 	},
 ): void {
+	const cmdId = "cmdId" in command ? command.cmdId : undefined;
 	if (client.linkId === null) {
-		callbacks.deny("stale-link", "this link is not bound to host control", command.type);
+		callbacks.deny("stale-link", "this link is not bound to host control", command.type, cmdId);
 		return;
 	}
 	if (command.type === "control.view") {
@@ -282,9 +283,10 @@ function executeControlCommand(
 		return;
 	}
 	if (command.type === "control.handover") {
-		const grantId = control.grantFor(client.linkId);
+		// Preserve caller-supplied grantId so a stale handover after a holder round-trip never inherits a fresh grant.
+		const grantId = command.grantId ?? control.grantFor(client.linkId);
 		if (grantId === null) {
-			callbacks.deny("not-holder", "only the current input holder can hand over control", command.type);
+			callbacks.deny("not-holder", "only the current input holder can hand over control", command.type, cmdId);
 			return;
 		}
 		const res = control.handoverControl({
@@ -294,32 +296,32 @@ function executeControlCommand(
 			toLinkId: command.targetLinkId,
 		});
 		if (!res.ok) {
-			callbacks.deny(res.code, res.reason, command.type);
+			callbacks.deny(res.code, res.reason, command.type, cmdId);
 			return;
 		}
 		callbacks.broadcastControl();
-		callbacks.ok("control.handover", `handed input control to ${res.holderLinkId}`);
+		callbacks.ok("control.handover", `handed input control to ${res.holderLinkId}`, cmdId);
 		callbacks.notice("info", `${who(client)} handed input control to ${res.holderLinkId}`);
 		return;
 	}
 	if (command.type === "control.reclaim") {
 		const res = control.reclaimControl({ sessionId: control.sessionId, linkId: client.linkId });
 		if (!res.ok) {
-			callbacks.deny(res.code, res.reason, command.type);
+			callbacks.deny(res.code, res.reason, command.type, cmdId);
 			return;
 		}
 		callbacks.broadcastControl();
-		callbacks.ok("control.reclaim", "reclaimed input control");
+		callbacks.ok("control.reclaim", "reclaimed input control", cmdId);
 		callbacks.notice("info", `${who(client)} reclaimed input control`);
 		return;
 	}
 	const res = control.rescueHeadless({ sessionId: control.sessionId, linkId: client.linkId });
 	if (!res.ok) {
-		callbacks.deny(res.code, res.reason, command.type);
+		callbacks.deny(res.code, res.reason, command.type, cmdId);
 		return;
 	}
 	callbacks.broadcastControl();
-	callbacks.ok("control.rescue", `rescued session ${control.sessionId}`);
+	callbacks.ok("control.rescue", `rescued session ${control.sessionId}`, cmdId);
 	callbacks.notice("warn", `${who(client)} rescued headless session ${control.sessionId}`);
 }
 
@@ -364,6 +366,7 @@ function handleApprovalCommand(
 		command?: string,
 		id?: string,
 		denialCode?: SessionControlDenialCode,
+		cmdId?: string,
 	) => void,
 ): void {
 	const card = deps.session.pendingApprovals().find((request) => request.requestId === command.requestId);
@@ -376,6 +379,7 @@ function handleApprovalCommand(
 				command.type,
 				undefined,
 				"not-holder",
+				command.cmdId,
 			);
 			return;
 		}
@@ -386,7 +390,7 @@ function handleApprovalCommand(
 			...(card?.operatorOnly === true ? { operatorOnly: true } : {}),
 		});
 		if (!check.ok) {
-			error(client, denialToAttachError(check.code), check.reason, command.type, undefined, check.code);
+			error(client, denialToAttachError(check.code), check.reason, command.type, undefined, check.code, command.cmdId);
 			return;
 		}
 	}
@@ -404,11 +408,18 @@ function handleApprovalCommand(
 			command.type,
 			undefined,
 			"stale-request",
+			command.cmdId,
 		);
 		deps.notice("info", `${who(client)} tried to answer request ${command.requestId}, which is not pending`);
 		return;
 	}
-	send(client, { type: "ok", command: command.type, requestId: command.requestId, detail: verb });
+	send(client, {
+		type: "ok",
+		command: command.type,
+		requestId: command.requestId,
+		detail: verb,
+		...(command.cmdId !== undefined ? { cmdId: command.cmdId } : {}),
+	});
 	const origin = card.origin.kind === "worker" ? `${card.origin.agentId}'s ` : "";
 	deps.notice(
 		command.type === "approve" ? "warn" : "info",
@@ -429,6 +440,7 @@ function handleReplyCommand(
 		command?: string,
 		id?: string,
 		denialCode?: SessionControlDenialCode,
+		cmdId?: string,
 	) => void,
 ): void {
 	const pending = deps.session.pendingQuestions?.().find((request) => request.requestId === command.requestId);
@@ -441,6 +453,7 @@ function handleReplyCommand(
 				"reply",
 				undefined,
 				"not-holder",
+				command.cmdId,
 			);
 			return;
 		}
@@ -451,7 +464,7 @@ function handleReplyCommand(
 			...(pending?.operatorOnly === true ? { operatorOnly: true } : {}),
 		});
 		if (!check.ok) {
-			error(client, denialToAttachError(check.code), check.reason, "reply", undefined, check.code);
+			error(client, denialToAttachError(check.code), check.reason, "reply", undefined, check.code, command.cmdId);
 			return;
 		}
 	}
@@ -467,16 +480,23 @@ function handleReplyCommand(
 			"reply",
 			undefined,
 			"stale-request",
+			command.cmdId,
 		);
 		deps.notice("info", `${who(client)} tried to answer question ${command.requestId}, which is not pending`);
 		return;
 	}
 	if (outcome.status === "refused") {
-		error(client, "refused", outcome.detail, "reply");
+		error(client, "refused", outcome.detail, "reply", undefined, undefined, command.cmdId);
 		deps.notice("info", `${who(client)} reply to question ${command.requestId} not taken: ${outcome.detail}`);
 		return;
 	}
-	send(client, { type: "ok", command: "reply", requestId: command.requestId, detail: "answered" });
+	send(client, {
+		type: "ok",
+		command: "reply",
+		requestId: command.requestId,
+		detail: "answered",
+		...(command.cmdId !== undefined ? { cmdId: command.cmdId } : {}),
+	});
 	deps.notice("info", `${who(client)} answered question ${command.requestId}: ${oneLine(outcome.answers.join(" | "))}`);
 }
 
@@ -571,6 +591,87 @@ function handleTalkCommand(
 		);
 }
 
+function authorizeIncomingCommand(
+	deps: AttachHostDeps,
+	client: Client & { role: AttachRole },
+	command: AttachCommand,
+	talkId: string | undefined,
+	cmdId: string | undefined,
+	error: (
+		client: Client,
+		code: AttachErrorCode,
+		message: string,
+		command?: string,
+		id?: string,
+		denialCode?: SessionControlDenialCode,
+		cmdId?: string,
+	) => void,
+): AttachActor | null {
+	const suppliedGrantId = "grantId" in command ? command.grantId : undefined;
+	const controlledInputAction =
+		deps.control !== undefined &&
+		client.linkId !== null &&
+		(command.type === "say" || command.type === "interrupt" || command.type === "reply");
+	// Preserve caller-supplied grantId so a stale action after a holder round-trip is refused as stale-grant.
+	const activeGrantId =
+		deps.control !== undefined && client.linkId !== null
+			? (suppliedGrantId ?? deps.control.grantFor(client.linkId))
+			: null;
+	const grantValid =
+		deps.control !== undefined && client.linkId !== null && activeGrantId !== null
+			? deps.control.checkInputGrant({
+					sessionId: deps.control.sessionId,
+					linkId: client.linkId,
+					grantId: activeGrantId,
+				})
+			: null;
+	if (!attachRoleAllows(client.role, command.type) && !(controlledInputAction && grantValid?.ok === true)) {
+		const denialCode: SessionControlDenialCode | undefined = controlledInputAction
+			? grantValid !== null && !grantValid.ok
+				? grantValid.code
+				: "not-holder"
+			: undefined;
+		const msg =
+			controlledInputAction && grantValid !== null && !grantValid.ok
+				? grantValid.reason
+				: `role ${client.role} cannot ${command.type}`;
+		// Semantic action refusals never disconnect a watching client; protocol errors still use `refuse`.
+		error(
+			client,
+			denialCode !== undefined ? denialToAttachError(denialCode) : "forbidden",
+			msg,
+			command.type,
+			talkId,
+			denialCode,
+			cmdId,
+		);
+		const what =
+			command.type === "approve" || command.type === "deny"
+				? `${command.type} request ${command.requestId}`
+				: command.type === "reply"
+					? `answer question ${command.requestId}`
+					: command.type === "say"
+						? "send a message"
+						: command.type;
+		deps.notice("warn", `${who(client)} (${client.role}) tried to ${what}; refused`);
+		return null;
+	}
+	if (controlledInputAction && (grantValid === null || !grantValid.ok)) {
+		const code: SessionControlDenialCode = grantValid !== null && !grantValid.ok ? grantValid.code : "not-holder";
+		const reason =
+			grantValid !== null && !grantValid.ok ? grantValid.reason : `only the current input holder can ${command.type}`;
+		error(client, denialToAttachError(code), reason, command.type, talkId, code, cmdId);
+		return null;
+	}
+	return {
+		clientId: client.id,
+		role: client.role,
+		...(client.label !== undefined ? { label: client.label } : {}),
+		...(client.linkId !== null ? { linkId: client.linkId } : {}),
+		...(activeGrantId !== null ? { grantId: activeGrantId } : {}),
+	};
+}
+
 export function createAttachHost(deps: AttachHostDeps): AttachHost {
 	let sequence = 0;
 	let pageSequence = 0;
@@ -609,6 +710,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		command?: string,
 		id?: string,
 		denialCode?: SessionControlDenialCode,
+		cmdId?: string,
 	): void => {
 		send(client, {
 			type: "error",
@@ -617,6 +719,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			message,
 			...(command !== undefined ? { command } : {}),
 			...(id !== undefined ? { id } : {}),
+			...(cmdId !== undefined ? { cmdId } : {}),
 		});
 	};
 	const canTalk = (): boolean =>
@@ -758,26 +861,35 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		command: "say" | "interrupt",
 		outcome: AttachSayOutcome,
 		done: (via: string) => string,
+		cmdId?: string,
 	): void => {
 		if (outcome.status === "refused") {
-			error(client, "refused", outcome.detail, command);
+			error(client, "refused", outcome.detail, command, undefined, undefined, cmdId);
 			deps.notice("info", `${who(client)} ${command} not taken: ${outcome.detail}`);
 			return;
 		}
-		send(client, { type: "ok", command, detail: outcome.via });
+		send(client, { type: "ok", command, detail: outcome.via, ...(cmdId !== undefined ? { cmdId } : {}) });
 		deps.notice(command === "interrupt" ? "warn" : "info", `${who(client)} ${done(outcome.via)}`);
 	};
 
-	const say = (client: Client, actor: AttachActor, text: string): void => {
+	const say = (client: Client, actor: AttachActor, text: string, cmdId?: string): void => {
 		const settled = (outcome: AttachSayOutcome) =>
-			settle(client, "say", outcome, (via) => `said (${via}): ${oneLine(text)}`);
+			settle(client, "say", outcome, (via) => `said (${via}): ${oneLine(text)}`, cmdId);
 		const outcome = deps.session.say(text, actor);
 		if (!(outcome instanceof Promise)) {
 			settled(outcome);
 			return;
 		}
 		outcome.then(settled, (thrown: unknown) =>
-			error(client, "internal", thrown instanceof Error ? thrown.message : String(thrown), "say"),
+			error(
+				client,
+				"internal",
+				thrown instanceof Error ? thrown.message : String(thrown),
+				"say",
+				undefined,
+				undefined,
+				cmdId,
+			),
 		);
 	};
 
@@ -824,64 +936,36 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			refuse(client, "already-ready", "this client already said hello", "hello");
 			return;
 		}
-		const controlledInputAction =
-			deps.control !== undefined &&
-			client.linkId !== null &&
-			(command.type === "say" || command.type === "interrupt" || command.type === "reply");
-		const heldGrantId =
-			deps.control !== undefined && client.linkId !== null ? deps.control.grantFor(client.linkId) : null;
-		if (!attachRoleAllows(client.role, command.type) && !(controlledInputAction && heldGrantId !== null)) {
-			const denialCode: SessionControlDenialCode | undefined =
-				controlledInputAction && heldGrantId === null ? "not-holder" : undefined;
-			// Semantic action refusals never disconnect a watching client; protocol errors still use `refuse`.
-			error(client, "forbidden", `role ${client.role} cannot ${command.type}`, command.type, talkId, denialCode);
-			const what =
-				command.type === "approve" || command.type === "deny"
-					? `${command.type} request ${command.requestId}`
-					: command.type === "reply"
-						? `answer question ${command.requestId}`
-						: command.type === "say"
-							? "send a message"
-							: command.type;
-			deps.notice("warn", `${who(client)} (${client.role}) tried to ${what}; refused`);
-			return;
-		}
-		if (controlledInputAction && heldGrantId === null) {
-			error(client, "forbidden", `only the current input holder can ${command.type}`, command.type, talkId, "not-holder");
-			return;
-		}
-		const actor: AttachActor = {
-			clientId: client.id,
-			role: client.role,
-			...(client.label !== undefined ? { label: client.label } : {}),
-			...(client.linkId !== null ? { linkId: client.linkId } : {}),
-			...(heldGrantId !== null ? { grantId: heldGrantId } : {}),
-		};
+		const cmdId = "cmdId" in command ? command.cmdId : undefined;
+		const actor = authorizeIncomingCommand(deps, client as Client & { role: AttachRole }, command, talkId, cmdId, error);
+		if (actor === null) return;
 		switch (command.type) {
 			case "control.view":
 			case "control.handover":
 			case "control.reclaim":
 			case "control.rescue":
 				if (deps.control === undefined) {
-					error(client, "refused", "host control is unavailable on this session", command.type);
+					error(client, "refused", "host control is unavailable on this session", command.type, undefined, undefined, cmdId);
 					return;
 				}
 				executeControlCommand(deps.control, client, command, {
 					sendControl: () => sendControlTo(client),
 					broadcastControl,
-					ok: (cmd, detail) => send(client, { type: "ok", command: cmd, detail }),
-					deny: (code, message, cmd) => error(client, denialToAttachError(code), message, cmd, undefined, code),
+					ok: (cmd, detail, replyCmdId) =>
+						send(client, { type: "ok", command: cmd, detail, ...(replyCmdId !== undefined ? { cmdId: replyCmdId } : {}) }),
+					deny: (code, message, cmd, replyCmdId) =>
+						error(client, denialToAttachError(code), message, cmd, undefined, code, replyCmdId),
 					notice: deps.notice,
 				});
 				return;
 			case "say":
-				say(client, actor, command.text);
+				say(client, actor, command.text, cmdId);
 				return;
 			case "ask":
 				ask(client, actor, command.question);
 				return;
 			case "interrupt":
-				settle(client, "interrupt", deps.session.interrupt(actor), () => "interrupted the run");
+				settle(client, "interrupt", deps.session.interrupt(actor), () => "interrupted the run", cmdId);
 				return;
 			case "brief":
 				send(client, { type: "brief", text: deps.session.brief() });

@@ -24,6 +24,7 @@
  *   removed immediately so a delayed close cannot dislodge a new holder.
  */
 
+import { randomUUID } from "node:crypto";
 import { EXIT_CODES } from "./exit-codes.js";
 import {
 	formatHeadlessTakeoverNotice,
@@ -71,8 +72,8 @@ export interface SessionControlMachineConfig {
 	readonly starter: SessionControlLinkConfig;
 	/** True only when the host process continues independently after a waiting headless caller exits. */
 	readonly independentHost?: boolean;
-	/** Optional explicit incarnation id; defaults to a globally fresh monotonic incarnation per host instance. */
-	readonly incarnation?: number;
+	/** Optional explicit incarnation id; defaults to a fresh process-restart-safe incarnation per host instance. */
+	readonly incarnation?: string;
 	/** Reads the host's live work and pending decisions so control projections never duplicate them. */
 	readonly readFacts?: () => SessionControlRuntimeFacts;
 	/** Notified whenever control state changes; errors thrown by a listener never suppress settlement. */
@@ -104,7 +105,7 @@ export type SessionControlResult<T extends Record<string, unknown> = Record<stri
 
 export interface SessionControlStateSnapshot {
 	readonly sessionId: string;
-	readonly incarnation: number;
+	readonly incarnation: string;
 	readonly ownerPrincipalId: string;
 	readonly mode: SessionControlMode;
 	readonly seq: number;
@@ -116,11 +117,13 @@ export interface SessionControlStateSnapshot {
 
 export interface SessionControlMachine {
 	readonly sessionId: string;
-	readonly incarnation: number;
+	readonly incarnation: string;
 	readonly initialLinkId: string;
 	readonly initialGrantId: string;
 	state(): SessionControlStateSnapshot;
 	controlView(forLinkId?: string, facts?: SessionControlRuntimeFacts): SessionControlView;
+	/** Advance view sequence and notify observers when external runtime facts (work/decisions) changed. */
+	bumpViewSeq(): void;
 	/** Returns the active grantId only when `linkId` currently holds input; otherwise null. */
 	grantFor(linkId: string): string | null;
 	hasLiveLink(linkId: string): boolean;
@@ -216,7 +219,7 @@ interface LiveLink {
 
 interface MachineState {
 	readonly config: SessionControlMachineConfig;
-	readonly incarnation: number;
+	readonly incarnation: string;
 	readonly independentHost: boolean;
 	linkSeq: number;
 	grantSeq: number;
@@ -228,6 +231,11 @@ interface MachineState {
 }
 
 let nextHostIncarnation = 0;
+
+function freshHostIncarnation(): string {
+	nextHostIncarnation += 1;
+	return `${randomUUID().slice(0, 12)}-${nextHostIncarnation}`;
+}
 
 const DEFAULT_FACTS: SessionControlRuntimeFacts = {
 	work: "idle",
@@ -341,6 +349,7 @@ function buildControlView(
 		holder,
 		lostHolderPrincipalId: currentGrant.state === "reserved" ? currentGrant.previousPrincipalId : null,
 		you,
+		...(isHolder && currentGrant.state === "held" ? { yourGrantId: currentGrant.grantId } : {}),
 		links: liveLinks.map((link) => summarizeLink(m, link, heldLinkId)),
 		transferTargets,
 		permitted,
@@ -419,7 +428,7 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 	if (!config.starter.inputEligible) {
 		throw new Error("initial session starter link must be input-eligible");
 	}
-	const incarnation = config.incarnation ?? ++nextHostIncarnation;
+	const incarnation = config.incarnation ?? freshHostIncarnation();
 	const m: MachineState = {
 		config,
 		incarnation,
@@ -486,6 +495,7 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 			liveLinkIds: [...m.links.keys()],
 		}),
 		controlView: (forLinkId, facts) => buildControlView(m, forLinkId, facts),
+		bumpViewSeq: () => notifyChanged(m),
 		grantFor: (linkId) => (m.grant.state === "held" && m.grant.linkId === linkId ? m.grant.grantId : null),
 		hasLiveLink: (linkId) => m.links.has(linkId),
 		admitLink: (input) => {
