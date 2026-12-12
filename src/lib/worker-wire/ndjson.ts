@@ -17,7 +17,7 @@ import { flushStdout } from "../../core/termination.js";
 import {
 	WORKER_BULK_FRAME_MAX_BYTES,
 	WORKER_STDOUT_BACKLOG_MAX_BYTES,
-	WORKER_STDOUT_DETACHED_REPLAY_MARKER,
+	WORKER_STDOUT_DETACHED_REPLAY_EXIT,
 	WORKER_STDOUT_FAILURE_MARKER,
 	WORKER_STDOUT_INCOMPLETE_MARKER,
 } from "./protocol.js";
@@ -174,24 +174,7 @@ export async function drainStdout(): Promise<boolean> {
 export async function exitAfterDrain(code: number): Promise<never> {
 	const complete = await drainStdout();
 	if (stdoutDetached && stdoutSpoolSink !== null && failure === null) {
-		if (!channelDetached) {
-			await new Promise<void>((resolve) => {
-				const timer = setTimeout(resolve, 200);
-				timer.unref?.();
-				try {
-					process.stderr.write(`${WORKER_STDOUT_DETACHED_REPLAY_MARKER}\n`, () => {
-						clearTimeout(timer);
-						resolve();
-					});
-				} catch {
-					// Proceed to exit 255 if stderr itself is closed.
-					clearTimeout(timer);
-					resolve();
-				}
-			});
-			process.exit(255);
-		}
-		process.exit(code);
+		process.exit(channelDetached ? code : WORKER_STDOUT_DETACHED_REPLAY_EXIT);
 	}
 	process.exit(complete || code !== 0 ? code : 1);
 }

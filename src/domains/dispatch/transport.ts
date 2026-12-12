@@ -29,7 +29,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { AI_AGENT_NAME } from "../../core/agent-environment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
-import { WORKER_STDOUT_DETACHED_REPLAY_MARKER, type WorkerAttestation } from "../../lib/worker-wire/protocol.js";
+import { WORKER_STDOUT_DETACHED_REPLAY_EXIT, type WorkerAttestation } from "../../lib/worker-wire/protocol.js";
 import { validWorkerProcessId, type WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { RemoteOrphanTarget } from "./orphan-recovery.js";
 import type { RunHostIdentity } from "./types.js";
@@ -124,7 +124,6 @@ function isSshLinkLossStderr(stderrTail: string | undefined): boolean {
 	for (const rawLine of stderrTail.split(/\r?\n/u)) {
 		const line = rawLine.trim();
 		if (line.length === 0) continue;
-		if (line === WORKER_STDOUT_DETACHED_REPLAY_MARKER) return true;
 		// Worker-origin diagnostic lines are never OpenSSH transport disconnects.
 		if (line.startsWith("[worker]")) continue;
 		if (SSH_LINK_LOSS_STDERR.test(line)) return true;
@@ -360,10 +359,12 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 				const unrequested = !abortedByHost && !channelFailureTriggeredCleanup && (result.hostSignals?.length ?? 0) === 0;
 				const preStartFailure =
 					unrequested && remoteAttestation === null && (result.exitCode === 255 || result.signal !== null);
+				const detachedReplay =
+					detach !== undefined && result.exitCode === WORKER_STDOUT_DETACHED_REPLAY_EXIT && result.signal === null;
 				const linkLost =
 					unrequested &&
 					remoteAttestation !== null &&
-					(result.signal !== null || (result.exitCode === 255 && isSshLinkLossStderr(result.stderrTail)))
+					(result.signal !== null || detachedReplay || (result.exitCode === 255 && isSshLinkLossStderr(result.stderrTail)))
 						? remoteAttestation
 						: null;
 
