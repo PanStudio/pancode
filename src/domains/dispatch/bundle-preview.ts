@@ -170,6 +170,18 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		agentId: string,
 		protectedArtifactState: ProtectedArtifactState,
 	): void {
+		const pinnedHost = req.host?.trim();
+		if (pinnedHost !== undefined && pinnedHost.length > 0 && pinnedHost !== "local") {
+			throw new Error(
+				`dispatch: ACP delegation agent '${agentId}' runs only on host 'local' and cannot be placed on host '${pinnedHost}'; omit host, pass host 'local', or dispatch a native worker`,
+			);
+		}
+		const pinnedHosts = (req.hosts ?? []).map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+		if (pinnedHosts.length > 0 && !pinnedHosts.includes("local")) {
+			throw new Error(
+				`dispatch: ACP delegation agent '${agentId}' runs only on host 'local' and cannot be placed on hosts [${pinnedHosts.join(", ")}]; include 'local' or dispatch a native worker`,
+			);
+		}
 		assertPlannedHostIdentity(req, { id: "local", kind: "local" });
 		assertTurnConstraintCompatibility(req, [], false);
 		assertProtectedArtifactsEnforceable("acp-delegation", false, protectedArtifactState);
