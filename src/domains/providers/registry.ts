@@ -38,7 +38,7 @@ function runtimePluginSpecifier(specifier: string): string {
 	);
 }
 
-export function createRuntimeRegistry(): RuntimeRegistry {
+function createRuntimeRegistry(): RuntimeRegistry {
 	const byId = new Map<string, RuntimeDescriptor>();
 	const canonical = new Set<string>();
 	const pluginIds = new Set<string>();

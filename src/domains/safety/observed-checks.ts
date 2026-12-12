@@ -283,7 +283,7 @@ export function createRunGitHelpersRelay(): {
 }
 
 /** The same fold over any stretch of the session path, from `start` on; `scratchRoots` is `safety.scratchRoots`. */
-export function standingChecksFrom(
+function standingChecksFrom(
 	entries: ReadonlyArray<unknown>,
 	start: number,
 	workspaceRoot: string,

@@ -455,7 +455,7 @@ async function runHeadlessCommand(
  * the operator's installed components and vendored tools, which it reads and never installs into. Loaded only for a
  * verb the operator granted paths, since the readers pull in the session domain.
  */
-export async function runHomes(): Promise<NonNullable<ExtensionWorkOptions["homes"]>> {
+async function runHomes(): Promise<NonNullable<ExtensionWorkOptions["homes"]>> {
 	const [
 		{ OPERATOR_COMPONENTS_ENV, operatorComponentsDir },
 		{ OPERATOR_PROGRAMS_ENV, operatorProgramsRoot },

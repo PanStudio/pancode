@@ -16,7 +16,7 @@ function signedInVia(authType: string | undefined): string {
 }
 
 /** `active`: chat, memory or the fleet routes to a copilot-sdk connection, so a missing login is an error, not a warning. */
-export function copilotSignInFinding(check: CopilotSignInCheck, active = true): DoctorFinding {
+function copilotSignInFinding(check: CopilotSignInCheck, active = true): DoctorFinding {
 	switch (check.kind) {
 		case "signed-in":
 			return {

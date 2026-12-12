@@ -19,7 +19,7 @@ function projectWorkerAnswerText(text: string, completed: boolean, projection?: 
 	).replace(/[\p{Cf}\u0080-\u009f]/gu, "");
 }
 
-export function safeWorkerAnswerText(text: string): string {
+function safeWorkerAnswerText(text: string): string {
 	return projectWorkerAnswerText(text, true);
 }
 

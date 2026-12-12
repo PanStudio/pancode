@@ -215,15 +215,6 @@ function reachesRoot(
 	});
 }
 
-/** Whether one already-placed path lies in, or (for a delete) holds, any of `roots`. */
-export function pancodeFloorReachesRoot(
-	location: string,
-	operation: PathPolicyOperation,
-	roots: ReadonlyArray<string>,
-): boolean {
-	return reachesRoot(location, operation, prepareFloorRoots(roots));
-}
-
 /** The values the command assigns to `name`, unquoted, and the one the session holds. */
 function assignedValues(command: string, name: string): string[] {
 	const values = commandAssignments(command)

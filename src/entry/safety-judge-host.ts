@@ -72,7 +72,7 @@ const SAFETY_JUDGE_NOTE_CUSTOM_TYPE = "pancode.safety-judge";
  * never cuts the request that turn carries, while a branch the operator left
  * with /tree stays out because the path still walks parent links.
  */
-export function operatorMessagesForJudge(
+function operatorMessagesForJudge(
 	entries: ReadonlyArray<SessionEntry>,
 	leafTurnId?: string,
 	currentTurnId?: string,

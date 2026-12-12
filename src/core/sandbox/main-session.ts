@@ -728,7 +728,7 @@ export function mainSandboxGitControlPaths(workspace: string): string[] {
  * Absent git paths are listed read-only too: seatbelt denies creating them,
  * while bubblewrap's -try binds skip them and the spawn plan covers them.
  */
-export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSandboxPolicy {
+function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSandboxPolicy {
 	const git = input.git;
 	const writableRoots = [
 		...new Set([
@@ -854,7 +854,7 @@ function mainSandboxCacheEnv(
  * over it, which never follows a link. A file that cannot be made leaves the
  * variable unset.
  */
-export function mainSandboxNpmUserConfig(
+function mainSandboxNpmUserConfig(
 	cache: string,
 	masks: ReadonlyArray<SandboxMaskedPath>,
 	home: string,
@@ -1106,7 +1106,7 @@ function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = 
  * runtime sockets are masked with the worker sandbox's own list, and the
  * agent socket variable goes with them.
  */
-export function mainSandboxInvocationSpec(
+function mainSandboxInvocationSpec(
 	policy: MainSandboxPolicy,
 	command: SandboxCommand,
 	cwd: string,
@@ -1785,7 +1785,7 @@ function readTempDirEntries(
 	return entries;
 }
 
-export function mainSandboxAgentMasks(
+function mainSandboxAgentMasks(
 	env: NodeJS.ProcessEnv = process.env,
 	tmp: string = "/tmp",
 	tempEntries?: Map<string, ReadonlyArray<Dirent> | null>,

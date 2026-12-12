@@ -110,7 +110,7 @@ function closedLikeSource(rawOutput: string, shown: string): string {
 }
 
 /** Bound a cumulative live snapshot without writing an offload file per tick. */
-export function shapeBashProgress(rawOutput: string, outputBytes: number, policy: BashOutputPolicy): ToolResult {
+function shapeBashProgress(rawOutput: string, outputBytes: number, policy: BashOutputPolicy): ToolResult {
 	const disposition = normalizedBashDisposition(policy);
 	let output: string;
 	if (policy === "metadata-only") {
@@ -192,7 +192,7 @@ function observedLinesDetail(
 }
 
 /** Finalize cap retention before projection so every policy carries the actual outcome. */
-export function bashOutputCapResult(
+function bashOutputCapResult(
 	result: BashCommandResult,
 	policy: BashOutputPolicy,
 	context?: { sessionId?: string; toolResultMaxBytes?: number },

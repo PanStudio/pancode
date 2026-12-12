@@ -19,7 +19,7 @@ import { builtin } from "./builtin-tool-catalog.js";
 import type { ToolRegistry } from "./registry/contract.js";
 import type { ToolSpec } from "./tool-spec.js";
 
-export function createPageOperatorTool(port: AttachPagePort): ToolSpec {
+function createPageOperatorTool(port: AttachPagePort): ToolSpec {
 	// Turns run one at a time, so the last paged turn is the whole one-page-per-run memory.
 	let pagedTurn: string | null = null;
 	return {

@@ -93,7 +93,7 @@ export function printedAnswer(result: HeadlessMainAgentResult): string {
 	return result.text;
 }
 
-export function assistantError(message: AgentMessage | undefined): string | null {
+function assistantError(message: AgentMessage | undefined): string | null {
 	if (!message || typeof message !== "object" || message.role !== "assistant") return null;
 	const stopReason = (message as { stopReason?: unknown }).stopReason;
 	if (stopReason !== "error" && stopReason !== "aborted") return null;

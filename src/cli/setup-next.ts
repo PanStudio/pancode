@@ -54,7 +54,7 @@ function extraMissingComponentLines(
 }
 
 /** The closing lines for the current state; the installer adds the PATH lines after them. */
-export async function nextStepLines(
+async function nextStepLines(
 	probe: { readJson?: (url: string, signal: AbortSignal) => Promise<unknown> } = {},
 	platform: NodeJS.Platform = process.platform,
 	inspect?: RuntimeComponentInspector,

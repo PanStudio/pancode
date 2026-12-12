@@ -63,7 +63,7 @@ function isWiderThanOwnerOnly(mode: number): boolean {
 }
 
 /** Win32 "credentials" row from the file's DACL: warn on any allow ACE beyond the account, SYSTEM and Administrators. */
-export function windowsCredentialsFinding(
+function windowsCredentialsFinding(
 	path: string,
 	acl: WindowsAclRead,
 	account: WindowsAccount,

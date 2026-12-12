@@ -264,7 +264,7 @@ function applyTerminalHostPolicy(
 }
 
 /** Fullscreen engine options for the process terminal. */
-export function fullscreenTuiOptions(terminal: Terminal): TuiAltScreenOptions {
+function fullscreenTuiOptions(terminal: Terminal): TuiAltScreenOptions {
 	const theme = pancodeTheme();
 	return {
 		// A fast wheel spin moves up to six rows per report; an isolated notch moves one.

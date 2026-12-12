@@ -200,7 +200,7 @@ function copilotTierFindings(settings: PancodeSettings | null): DoctorFinding[] 
  * cannot be one. Validation rejects the rest; these depend on where the
  * session runs, so doctor names them instead of letting them drop silently (#419).
  */
-export function scratchRootFindings(
+function scratchRootFindings(
 	workspaceRoot: string,
 	configured: ReadonlyArray<string> | undefined = readUserSettings()?.safety.scratchRoots,
 ): DoctorFinding[] {
@@ -260,7 +260,7 @@ function resourceLimitsFinding(safety: SafetySettings): DoctorFinding {
  * contained call may write; and how yolo runs them: contained yolo as default
  * does, unconfined yolo unsandboxed whatever safety.sandbox says.
  */
-export function shellSandboxFinding(
+function shellSandboxFinding(
 	workspaceRoot: string,
 	safety: SafetySettings | null = readUserSettings()?.safety ?? null,
 ): DoctorFinding {
@@ -485,7 +485,7 @@ const UNROUTED_MAIN =
  * home still exits 0. A home that names a chat connection its route cannot reach
  * gets an error, so a script sees exit 1.
  */
-export function chatReadinessFinding(
+function chatReadinessFinding(
 	untouched: boolean,
 	connectionRows: ReadonlyArray<DoctorFinding>,
 	inspectComponent?: RuntimeComponentInspector,

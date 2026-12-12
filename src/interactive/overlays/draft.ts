@@ -161,7 +161,7 @@ function selectedText(state: DraftOverlayState, width: number, maxLines: number)
 }
 
 /** Pure so the layout is testable without a TUI. */
-export function formatDraftOverlayBody(state: DraftOverlayState, width: number, maxTextLines: number): string[] {
+function formatDraftOverlayBody(state: DraftOverlayState, width: number, maxTextLines: number): string[] {
 	const theme = pancodeTheme();
 	const contentWidth = Math.max(1, Math.floor(width));
 	const lines: string[] = [];

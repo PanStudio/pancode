@@ -235,11 +235,6 @@ interface ResolveAgentToolsInput {
 	envelopeTools?: ReadonlyArray<string>;
 }
 
-interface InvokeWorkerToolOptions {
-	signal?: AbortSignal;
-	telemetry?: ToolTelemetry;
-}
-
 type WorkerAgentToolResult = AgentToolResult<{ kind: "ok" } | { kind: "error" }>;
 type WorkerToolOkDetails = { kind: "ok" } & Record<string, unknown>;
 
@@ -823,37 +818,6 @@ export function effectiveToolNames(input: Omit<ResolveAgentToolsInput, "telemetr
 			? [...names, ToolNames.Gateway]
 			: names,
 	);
-}
-
-/**
- * Direct invocation entry point. Use this when calling a registered tool
- * from outside the agent loop (tests, scripts, RPC). Validates and coerces
- * `rawArgs` once via pi-ai's `validateToolArguments`, then runs the same
- * shared executor that `AgentTool.execute` uses inside the loop.
- *
- * The result mirrors the AgentToolResult an agent would observe; thrown
- * errors mirror the loop's behavior on a blocked or errored verdict.
- */
-export async function invokeRegisteredTool(
-	registry: ToolRegistry,
-	toolName: ToolName,
-	rawArgs: unknown,
-	opts?: InvokeWorkerToolOptions,
-): Promise<WorkerAgentToolResult> {
-	const spec = registry.get(toolName);
-	if (!spec) throw new Error(`tool ${toolName} not registered`);
-	const validated = validateEngineToolArguments(
-		{ name: spec.name, description: spec.description, parameters: spec.parameters },
-		{ type: "toolCall", id: "", name: spec.name, arguments: rawArgs as Record<string, unknown> },
-	) as Record<string, unknown>;
-	const callInput: RunValidatedToolCallInput = {
-		spec,
-		args: validated,
-		registry,
-	};
-	if (opts?.signal) callInput.signal = opts.signal;
-	if (opts?.telemetry) callInput.telemetry = opts.telemetry;
-	return runValidatedToolCall(callInput);
 }
 
 /**

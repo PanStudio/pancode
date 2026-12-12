@@ -265,7 +265,7 @@ export interface DeferredRemovalScriptOptions {
  * while any process whose executable lives under those directories is still running,
  * then prunes empty ancestors non-recursively.
  */
-export function buildDeferredRemovalScript(
+function buildDeferredRemovalScript(
 	installPaths: ReadonlyArray<string>,
 	emptyRoot: string | null,
 	dataCleanup: DeferredDataCleanup | null = null,
@@ -514,7 +514,7 @@ const DEFERRED_SCRIPT_NAME_RE = /^\.uninstall-deferred-.*\.ps1$/iu;
  * leftovers from a prior aborted or interrupted run cannot keep `emptyRoot` non-empty
  * during pruning.
  */
-export function writeDeferredRemovalScriptFile(
+function writeDeferredRemovalScriptFile(
 	paths: ReadonlyArray<string>,
 	emptyRoot: string | null,
 	dataCleanup: DeferredDataCleanup | null = null,
@@ -561,7 +561,7 @@ export function writeDeferredRemovalScriptFile(
  * `%VAR%` once on the command line, never recursively inside an env var's value), and
  * `/d /v:off /s /c` disables AutoRun and delayed `!var!` expansion.
  */
-export function buildDeferredRemovalCmdSpawn(
+function buildDeferredRemovalCmdSpawn(
 	scriptPath: string,
 	baseEnv: NodeJS.ProcessEnv = process.env,
 ): {

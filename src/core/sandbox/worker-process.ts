@@ -218,11 +218,6 @@ function hostWslKind(): "wsl1" | "wsl2" | null {
 	return hostWsl;
 }
 
-/** The escape masks for a filesystem rooted at `root`, without the credential paths. */
-export function runtimeEscapeMasksUnder(root: string, wsl: "wsl1" | "wsl2" | null = null): SandboxMaskedPath[] {
-	return workerSandboxMaskedPaths(runtimeEscapePaths(root, wsl));
-}
-
 /** Existing secret and escape paths, each with the mount kind that hides it. */
 function workerSandboxMaskedPaths(candidates?: ReadonlyArray<string>): SandboxMaskedPath[] {
 	const masks: SandboxMaskedPath[] = [];
@@ -735,7 +730,7 @@ function classifyWorkerSiblingWorktrees(
  * hidden while kept subtrees such as `commonDir` (`<main>/.git`) and nested task
  * worktrees stay accessible.
  */
-export function planAncestorWorktreeRestriction(
+function planAncestorWorktreeRestriction(
 	policy: WorkerSandboxSpec,
 	cwd: string,
 	backend: SandboxBackend,
