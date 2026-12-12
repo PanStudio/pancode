@@ -4,6 +4,7 @@ import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join, win32 } from "node:path";
 import { runCommandVector } from "./safe-exec.js";
+import { wslKind } from "./sandbox/availability.js";
 import { isRecord } from "./type-guards.js";
 
 const WSL_WINDOWS_TAILSCALE = [
@@ -90,7 +91,8 @@ function findTailscaleExecutable(
 			if (isExecutable(candidate, platform, exists)) return candidate;
 		}
 	}
-	if (platform === "linux" && (env.WSL_DISTRO_NAME || env.WSL_INTEROP)) {
+	// A systemd service has none of the WSL variables a terminal gets, so the kernel answers (#7).
+	if (platform === "linux" && wslKind() !== null) {
 		for (const candidate of WSL_WINDOWS_TAILSCALE) {
 			if ((exists ?? existsSync)(candidate) && isExecutable(candidate, platform, exists)) return candidate;
 		}
