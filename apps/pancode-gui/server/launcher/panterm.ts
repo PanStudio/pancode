@@ -14,7 +14,13 @@ import {
 } from "../pancode/http-shims.js";
 import type { LaunchPaths } from "./desktop-entry.js";
 import { missing, sha256Hex } from "./fs-util.js";
-import { posixShellQuote, publishFile, resolveStableLauncher, startMaximizedShellLines } from "./macos-app.js";
+import {
+	nonDefaultHomeEnv,
+	posixShellQuote,
+	publishFile,
+	resolveStableLauncher,
+	startMaximizedShellLines,
+} from "./macos-app.js";
 import { recentProjectFolders } from "./recent-folders.js";
 
 /**
@@ -70,6 +76,9 @@ export function linuxPantermLauncherScript(
 	return `${[
 		"#!/bin/sh",
 		"set -eu",
+		...nonDefaultHomeEnv().map(
+			([key, value]) => `if [ -z "\${${key}:-}" ]; then export ${key}=${posixShellQuote(value)}; fi`,
+		),
 		"find_in_root() {",
 		'  root="$1"',
 		'  [ -n "$root" ] || return 1',
@@ -141,7 +150,7 @@ export function linuxPantermLauncherScript(
 		'  target_dir="$picked"',
 		"fi",
 		'notice_msg=""',
-		"unset PANCODE_LAUNCHER_NOTICE",
+		"unset PANCODE_LAUNCHER_NOTICE PANCODE_LAUNCHER_WINDOW",
 		'if [ -n "$target_dir" ]; then',
 		'  if [ -d "$target_dir" ]; then',
 		'    cd "$target_dir"',
@@ -154,6 +163,9 @@ export function linuxPantermLauncherScript(
 		'    export PANCODE_LAUNCHER_NOTICE="$notice_msg"',
 		'    target_dir=""',
 		"  fi",
+		"fi",
+		`if [ -z "$target_dir" ] && [ -n "\${HOME:-}" ] && [ -d "$HOME" ]; then`,
+		'  cd "$HOME"',
 		"fi",
 		'pt=""',
 		`if [ -n "\${PANCODE_PROGRAMS_DIR:-}" ]; then`,
@@ -169,11 +181,7 @@ export function linuxPantermLauncherScript(
 		...startMaximizedShellLines('"$cfg_dir"', "  "),
 		"  unset HERDR_ENV HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_SOCKET_PATH HERDR_BIN_PATH TMUX TMUX_PANE ZELLIJ ZELLIJ_SESSION_NAME STY",
 		'  if [ -n "$target_dir" ]; then',
-		"    unset PANCODE_LAUNCHER_WINDOW",
 		'    exec "$pt" --config-dir "$cfg_dir" --working-dir "$target_dir"',
-		"  fi",
-		`  if [ -n "\${HOME:-}" ] && [ -d "$HOME" ]; then`,
-		'    cd "$HOME" 2>/dev/null || true',
 		"  fi",
 		"  export PANCODE_LAUNCHER_WINDOW=1",
 		'  exec "$pt" --config-dir "$cfg_dir"',
