@@ -118,6 +118,7 @@ export type RemoteTabVerificationErrorCode =
 	| "missing-ssh-identity"
 	| "ssh-identity-conflict"
 	| "invalid-binding"
+	| "verification-unavailable"
 	| "identity-changed";
 
 export type RemoteTabVerificationResult =
@@ -414,7 +415,8 @@ function parseSshGOutput(
 				proxyCommand = value.length === 0 || value.toLowerCase() === "none" ? "none" : value;
 				break;
 			case "hostkeyalias":
-				hostKeyAlias = value.length === 0 || value.toLowerCase() === "none" ? null : normalizeHostnameToken(value);
+				// OpenSSH uses an explicit HostKeyAlias verbatim (lowercased) without port wrapping.
+				hostKeyAlias = value.length === 0 || value.toLowerCase() === "none" ? null : value.toLowerCase();
 				break;
 			case "userknownhostsfile":
 				userKnownHostsRaw = splitSshConfigWords(value);
@@ -582,6 +584,16 @@ function selectDeterministicIp(
 	return ipv4s[0] ?? ipv6s[0] ?? null;
 }
 
+type TransientTailnetGap =
+	| { readonly kind: "tailscale-unavailable"; readonly reason: string }
+	| {
+			readonly kind: "peer-offline";
+			readonly nodeId: string;
+			readonly publicKey: string;
+			readonly tailnetName: string | null;
+			readonly reason: string;
+	  };
+
 type DestinationClassification =
 	| {
 			readonly ok: true;
@@ -589,6 +601,7 @@ type DestinationClassification =
 			readonly trustClass: RemoteTabTrustClass;
 			readonly outsideReason: string | null;
 			readonly tailnet: VerifiedTailnetPeer | null;
+			readonly transientTailnetGap: TransientTailnetGap | null;
 	  }
 	| {
 			readonly ok: false;
@@ -605,7 +618,10 @@ function classifyDirectDestination(
 		return { ok: false, code: "unresolvable-destination", reason: "Could not resolve SSH destination address." };
 	}
 
-	const classifyOutside = (outsideReason: string): DestinationClassification => {
+	const classifyOutside = (
+		outsideReason: string,
+		transientTailnetGap: TransientTailnetGap | null = null,
+	): DestinationClassification => {
 		const ipv4Count = resolvedIps.filter((entry) => entry.family === 4).length;
 		const ipv6Count = resolvedIps.filter((entry) => entry.family === 6).length;
 		if (ipv4Count > 1 || ipv6Count > 1) {
@@ -619,11 +635,12 @@ function classifyDirectDestination(
 		if (dialAddress === null) {
 			return { ok: false, code: "unresolvable-destination", reason: "No resolved address matches SSH AddressFamily." };
 		}
-		return { ok: true, dialAddress, trustClass: "outside", outsideReason, tailnet: null };
+		return { ok: true, dialAddress, trustClass: "outside", outsideReason, tailnet: null, transientTailnetGap };
 	};
 
 	if (!tailscale.ok) {
-		return classifyOutside(`Tailscale peer state unavailable (${tailscale.reason})`);
+		const reason = `Tailscale peer state unavailable (${tailscale.reason}).`;
+		return classifyOutside(reason, { kind: "tailscale-unavailable", reason });
 	}
 
 	const snapshot: TailscalePeerSnapshot = tailscale.snapshot;
@@ -707,15 +724,24 @@ function classifyDirectDestination(
 			trustClass: "outside",
 			outsideReason: "Tailscale peer is an external shared node outside this tailnet.",
 			tailnet: null,
+			transientTailnetGap: null,
 		};
 	}
 	if (matchedPeer.online !== true) {
+		const reason = "Tailscale peer is not reported online in fresh local Tailscale state.";
 		return {
 			ok: true,
 			dialAddress,
 			trustClass: "outside",
-			outsideReason: "Tailscale peer is not reported online in fresh local Tailscale state.",
+			outsideReason: reason,
 			tailnet: null,
+			transientTailnetGap: {
+				kind: "peer-offline",
+				nodeId: matchedPeer.id,
+				publicKey: matchedPeer.publicKey,
+				tailnetName: snapshot.tailnetName,
+				reason,
+			},
 		};
 	}
 
@@ -737,6 +763,7 @@ function classifyDirectDestination(
 			matchedIp: dialAddress,
 			tailscaleIps: normalizedPeerIps,
 		},
+		transientTailnetGap: null,
 	};
 }
 
@@ -787,6 +814,27 @@ function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean 
 	return true;
 }
 
+function nonTailnetIdentityChanges(bound: VerifiedRemoteTabPeer, current: VerifiedRemoteTabPeer): string[] {
+	const changes: string[] = [];
+	if (bound.fleetId !== current.fleetId) changes.push("fleetId");
+	if (bound.connectionConstraints.resolvedHostname !== current.connectionConstraints.resolvedHostname) {
+		changes.push("resolvedHostname");
+	}
+	if (bound.connectionConstraints.dialAddress !== current.connectionConstraints.dialAddress) {
+		changes.push("dialAddress");
+	}
+	if (bound.connectionConstraints.port !== current.connectionConstraints.port) changes.push("port");
+	if (bound.connectionConstraints.user !== current.connectionConstraints.user) changes.push("user");
+	if (bound.connectionConstraints.proxyMode !== current.connectionConstraints.proxyMode) changes.push("proxyMode");
+	if (bound.connectionConstraints.hostKeyAlias !== current.connectionConstraints.hostKeyAlias) {
+		changes.push("hostKeyAlias");
+	}
+	if (!stringArraysEqual(bound.hostKeyFingerprints, current.hostKeyFingerprints)) {
+		changes.push("hostKeyFingerprints");
+	}
+	return changes;
+}
+
 function compareRemoteTabPeerIdentity(
 	bound: RemoteTabPeerBinding | VerifiedRemoteTabPeer,
 	current: VerifiedRemoteTabPeer,
@@ -811,20 +859,8 @@ function compareRemoteTabPeerIdentity(
 	if (bound.peer !== current.peer) changes.push("peer");
 	if ("connectionConstraints" in bound) {
 		if (bound.trustClass !== current.trustClass) changes.push("trustClass");
-		if (bound.connectionConstraints.resolvedHostname !== current.connectionConstraints.resolvedHostname) {
-			changes.push("resolvedHostname");
-		}
-		if (bound.connectionConstraints.dialAddress !== current.connectionConstraints.dialAddress) {
-			changes.push("dialAddress");
-		}
-		if (bound.connectionConstraints.port !== current.connectionConstraints.port) changes.push("port");
-		if (bound.connectionConstraints.user !== current.connectionConstraints.user) changes.push("user");
-		if (bound.connectionConstraints.proxyMode !== current.connectionConstraints.proxyMode) changes.push("proxyMode");
-		if (bound.connectionConstraints.hostKeyAlias !== current.connectionConstraints.hostKeyAlias) {
-			changes.push("hostKeyAlias");
-		}
-		if (!stringArraysEqual(bound.hostKeyFingerprints, current.hostKeyFingerprints)) {
-			changes.push("hostKeyFingerprints");
+		for (const field of nonTailnetIdentityChanges(bound, current)) {
+			if (!changes.includes(field)) changes.push(field);
 		}
 		if (
 			(bound.tailnet?.nodeId ?? null) !== (current.tailnet?.nodeId ?? null) ||
@@ -962,6 +998,7 @@ export async function verifyRemoteTabEndpoint(
 	let trustClass: RemoteTabTrustClass = "outside";
 	let outsideReason: string | null = null;
 	let tailnet: VerifiedTailnetPeer | null = null;
+	let transientTailnetGap: TransientTailnetGap | null = null;
 
 	if (isProxied) {
 		outsideReason = "Indirect SSH path (ProxyJump or ProxyCommand) cannot be verified as a direct tailnet peer.";
@@ -982,16 +1019,21 @@ export async function verifyRemoteTabEndpoint(
 		trustClass = classified.trustClass;
 		outsideReason = classified.outsideReason;
 		tailnet = classified.tailnet;
+		transientTailnetGap = classified.transientTailnetGap;
 	}
 
-	const lookupHostKeys = (host: string): Promise<KnownHostsLookupResult> =>
-		lookupKnownHostsInFiles(formatKnownHostsLookupToken(host, sshConfig.port), knownHostsFiles, env, options.signal);
+	// OpenSSH uses an explicit HostKeyAlias literally without port wrapping, and
+	// formats nonstandard ports as [host]:port only when HostKeyAlias is unset.
+	// Bind the exact lookup token into HostKeyAlias so preflight and both SSH legs
+	// verify the identical known_hosts entry.
+	const lookupKnownHostsToken = (token: string): Promise<KnownHostsLookupResult> =>
+		lookupKnownHostsInFiles(token, knownHostsFiles, env, options.signal);
 
 	let verifiedHostKeyAlias: string;
 	let hostKeyFingerprints: readonly string[];
 
 	if (sshConfig.hostKeyAlias !== null) {
-		const lookupRes = await lookupHostKeys(sshConfig.hostKeyAlias);
+		const lookupRes = await lookupKnownHostsToken(sshConfig.hostKeyAlias);
 		if (!lookupRes.ok) {
 			return { ok: false, code: "missing-ssh-identity", reason: lookupRes.reason };
 		}
@@ -1005,12 +1047,16 @@ export async function verifyRemoteTabEndpoint(
 		verifiedHostKeyAlias = sshConfig.hostKeyAlias;
 		hostKeyFingerprints = lookupRes.fingerprints;
 	} else {
-		const primaryLookup = await lookupHostKeys(sshConfig.hostname);
+		const primaryToken = formatKnownHostsLookupToken(sshConfig.hostname, sshConfig.port);
+		const primaryLookup = await lookupKnownHostsToken(primaryToken);
 		if (!primaryLookup.ok) {
 			return { ok: false, code: "missing-ssh-identity", reason: primaryLookup.reason };
 		}
-		const secondaryLookup =
-			dialAddress !== null && dialAddress !== sshConfig.hostname ? await lookupHostKeys(dialAddress) : null;
+		const secondaryToken =
+			dialAddress !== null && dialAddress !== sshConfig.hostname
+				? formatKnownHostsLookupToken(dialAddress, sshConfig.port)
+				: null;
+		const secondaryLookup = secondaryToken !== null ? await lookupKnownHostsToken(secondaryToken) : null;
 		if (secondaryLookup !== null && !secondaryLookup.ok) {
 			return { ok: false, code: "missing-ssh-identity", reason: secondaryLookup.reason };
 		}
@@ -1027,13 +1073,13 @@ export async function verifyRemoteTabEndpoint(
 					reason: `SSH known_hosts keys for '${sshConfig.hostname}' and resolved IP '${dialAddress}' do not match.`,
 				};
 			}
-			verifiedHostKeyAlias = sshConfig.hostname;
+			verifiedHostKeyAlias = primaryToken;
 			hostKeyFingerprints = primaryKeys;
 		} else if (primaryKeys.length > 0) {
-			verifiedHostKeyAlias = sshConfig.hostname;
+			verifiedHostKeyAlias = primaryToken;
 			hostKeyFingerprints = primaryKeys;
-		} else if (secondaryKeys.length > 0 && dialAddress !== null) {
-			verifiedHostKeyAlias = dialAddress;
+		} else if (secondaryKeys.length > 0 && secondaryToken !== null) {
+			verifiedHostKeyAlias = secondaryToken;
 			hostKeyFingerprints = secondaryKeys;
 		} else {
 			return {
@@ -1135,7 +1181,27 @@ export async function verifyRemoteTabEndpoint(
 	};
 
 	if (options.expectedBinding !== undefined) {
-		const comparison = compareRemoteTabPeerIdentity(options.expectedBinding, verified);
+		const expected = options.expectedBinding;
+		if (
+			isValidFleetHostId(expected.fleetId) &&
+			isValidPeerDigest(expected.peer) &&
+			"connectionConstraints" in expected &&
+			expected.trustClass === "tailnet" &&
+			expected.tailnet !== null &&
+			transientTailnetGap !== null &&
+			nonTailnetIdentityChanges(expected, verified).length === 0 &&
+			(transientTailnetGap.kind === "tailscale-unavailable" ||
+				(transientTailnetGap.nodeId === expected.tailnet.nodeId &&
+					transientTailnetGap.publicKey === expected.tailnet.publicKey &&
+					transientTailnetGap.tailnetName === expected.tailnet.tailnetName))
+		) {
+			return {
+				ok: false,
+				code: "verification-unavailable",
+				reason: `${transientTailnetGap.reason} Cannot confirm bound tailnet peer identity.`,
+			};
+		}
+		const comparison = compareRemoteTabPeerIdentity(expected, verified);
 		if (!comparison.ok) {
 			return {
 				ok: false,
