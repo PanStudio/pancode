@@ -162,11 +162,14 @@ async function focusExisting(request: ThreadTabRequest, tag: string): Promise<Th
 			const { pid, pantermPane, cwd } = live.record;
 			const ancestors = sessionAncestors(pid);
 			// Pane numbers repeat across windows with different control channels. Prefer process identity;
-			// Windows has no pid, so corroborate its pane id with the session's OSC 7 folder.
+			// Windows has no pid, so corroborate its pane id with the session's OSC 7 folder when reported.
 			const match =
 				panes.find((p) => p.pid === pid) ??
 				panes.find((p) => p.pid !== null && ancestors.has(p.pid)) ??
-				panes.find((p) => p.id === pantermPane && (p.pid === null || process.platform === "darwin") && sameFolder(p, cwd));
+				panes.find(
+					(p) =>
+						p.id === pantermPane && (p.pid === null || process.platform === "darwin") && (p.cwd === "" || sameFolder(p, cwd)),
+				);
 			if (match) return focusPane(match.id);
 		}
 		if (owner === "alive" || (owner === "foreign" && !live.stale))
