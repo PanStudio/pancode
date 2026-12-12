@@ -27,7 +27,10 @@ export async function confirmSetupChange(wizard: SetupPicker, text: string, acti
 		if (wizard.host?.cancelled()) return false;
 		const last = start + size >= lines.length;
 		const answer = await wizard.select({
-			heading: lines.slice(start, start + size),
+			heading: [
+				`Review changes (${Math.floor(start / size) + 1}/${Math.ceil(lines.length / size)})`,
+				...lines.slice(start, start + size),
+			],
 			choices: [
 				{ label: last ? action : "Read more", value: true },
 				{ label: "Back", value: false },
