@@ -39,6 +39,8 @@ import {
 	terminalNameProblem,
 	terminalTag,
 } from "../tools/terminal-registry.js";
+import type { RemoteLaneClient } from "./remote-lane-client.js";
+import { createRemoteLaneHostAdapter, type RemoteLaneHostAdapter } from "./remote-lane-host.js";
 
 /** A failed op: PanTerm's own failure kinds, `unavailable` for every surface that draws into no PanTerm. */
 export type TerminalFailure = PantermControlFailure;
@@ -78,6 +80,8 @@ export interface TerminalProgram {
 export interface TerminalBinding {
 	/** Null while this build carries no PanTerm control v2 client; every op then answers `unavailable`. */
 	readonly client: PantermClient | null;
+	/** Restricted remote-tab lane client when running inside a managed remote-tab herdr pane. */
+	readonly remoteLane?: RemoteLaneClient;
 	/** This PanCode's own tab and pane, as PanTerm told its child. */
 	readonly self: { readonly tabId: string | null; readonly paneId: string | null };
 	/** The argv that runs this same PanCode build. */
@@ -104,6 +108,8 @@ export interface TerminalOpenPlan {
 	readonly name: string;
 	readonly kind: TerminalKind;
 	readonly where: TerminalPlacement;
+	/** Optional remote-lane destination (`"local"` or a fleet host id; absent means the origin host). */
+	readonly destination?: string;
 	/** The PanTerm id to split; absent splits this PanCode's own pane. */
 	readonly nearId?: string;
 	readonly ratio?: number;
@@ -220,11 +226,21 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const listeners = new Set<() => void>();
 	const disposeAbort = new AbortController();
 	let bound: Promise<TerminalBinding | { readonly unavailable: string }> | null = null;
+	let remoteAdapter: RemoteLaneHostAdapter | null = null;
 	let stopEvents: (() => void) | null = null;
 	let eventsBroken = false;
 	let disposed = false;
 
-	const bind = async (): Promise<TerminalResult<{ binding: TerminalBinding; client: PantermClient }>> => {
+	const notifyListeners = (): void => {
+		for (const listener of listeners) listener();
+	};
+
+	const bind = async (): Promise<
+		TerminalResult<
+			| { readonly mode: "local"; readonly binding: TerminalBinding; readonly client: PantermClient }
+			| { readonly mode: "remote-lane"; readonly binding: TerminalBinding; readonly remote: RemoteLaneHostAdapter }
+		>
+	> => {
 		if (surfaceUnavailable !== null) return failure("unavailable", surfaceUnavailable);
 		if (disposed) return failure("unavailable", "the session this terminal host served has ended");
 		bound ??= (options.bind ?? (async () => (await import("./terminal-binding.js")).bindTerminal()))().catch(
@@ -234,8 +250,20 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		);
 		const binding = await bound;
 		if ("unavailable" in binding) return failure("unavailable", binding.unavailable);
+		if (binding.remoteLane !== undefined) {
+			remoteAdapter ??= createRemoteLaneHostAdapter({
+				binding,
+				lane: binding.remoteLane,
+				sessionId: options.sessionId,
+				buildTaskMail: taskMail,
+				launchCheckInMs: LAUNCH_CHECK_IN_MS,
+				disposeSignal: disposeAbort.signal,
+				notifyChange: notifyListeners,
+			});
+			return { ok: true, mode: "remote-lane", binding, remote: remoteAdapter };
+		}
 		if (binding.client === null) return failure("unavailable", NO_CLIENT);
-		return { ok: true, binding, client: binding.client };
+		return { ok: true, mode: "local", binding, client: binding.client };
 	};
 
 	const watch = (client: PantermClient): void => {
@@ -243,7 +271,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		stopEvents = client.subscribe(
 			(event) => {
 				registry.apply(event);
-				for (const listener of listeners) listener();
+				notifyListeners();
 			},
 			(ended) => {
 				stopEvents = null;
@@ -257,6 +285,9 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const snapshot = async (): Promise<TerminalResult<{ snapshot: TerminalSnapshot }>> => {
 		const bound = await bind();
 		if (!bound.ok) return bound;
+		if (bound.mode === "remote-lane") {
+			return { ok: true, snapshot: bound.remote.snapshot() };
+		}
 		const listed = await bound.client.list();
 		if (!listed.ok) return listed;
 		registry.reconcile(listed.surfaces);
@@ -351,6 +382,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const callerAborted = (): boolean => signal?.aborted === true;
 		const bound = await bind();
 		if (!bound.ok) return bound;
+		if (bound.mode === "remote-lane") return await bound.remote.open(plan, signal);
 		if (callerAborted()) return failure("failed", "aborted before opening surface");
 		const { binding, client } = bound;
 		const sessionId = options.sessionId();
@@ -435,12 +467,20 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		};
 	};
 
-	const act = async (call: (client: PantermClient) => Promise<PantermControlResult>): Promise<TerminalResult> => {
+	const actLocal = async (
+		call: (client: PantermClient) => Promise<PantermControlResult>,
+		remoteRefusal: string,
+	): Promise<TerminalResult> => {
 		const bound = await bind();
-		return bound.ok ? await call(bound.client) : bound;
+		if (!bound.ok) return bound;
+		if (bound.mode === "remote-lane") return failure("refused", remoteRefusal);
+		return await call(bound.client);
 	};
 	const close = async (entry: TerminalEntry): Promise<TerminalResult> => {
-		const closed = await act((client) => client.close(entry.id));
+		const bound = await bind();
+		if (!bound.ok) return bound;
+		if (bound.mode === "remote-lane") return await bound.remote.close(entry);
+		const closed = await bound.client.close(entry.id);
 		if (closed.ok) registry.forget(entry.id);
 		return closed;
 	};
@@ -477,6 +517,9 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		},
 		close,
 		async closeOwned() {
+			const bound = await bind();
+			if (!bound.ok) return bound;
+			if (bound.mode === "remote-lane") return await bound.remote.closeOwned();
 			const listed = await snapshot();
 			if (!listed.ok) return listed;
 			const owned = listed.snapshot.entries.filter((entry) => entry.owned);
@@ -495,7 +538,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				if (entry.kind === "tab" && entry.hasForeignPanes) {
 					// Never close an operator's pane inside an owned tab; close only the owned pane when one is absorbed.
 					if (entry.paneId === null) continue;
-					const result = await act((client) => client.close(entry.paneId as string));
+					const result = await bound.client.close(entry.paneId);
 					if (result.ok) {
 						registry.forget(entry.paneId);
 						closed.push(entry.name);
@@ -510,18 +553,24 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			}
 			return { ok: true, closed, failed };
 		},
-		focus: (entry) => act((client) => client.focus(entry.paneId ?? entry.id)),
+		focus: (entry) =>
+			actLocal((client) => client.focus(entry.paneId ?? entry.id), "remote tab lane does not support focus"),
 		async title(entry, text) {
 			if (entry.kind !== "tab") return failure("refused", `'${entry.name}' is a pane; only a tab has a title`);
-			return await act((client) => client.title(entry.id, text));
+			return await actLocal((client) => client.title(entry.id, text), "remote tab lane does not support title");
 		},
 		async resize(entry, ratio) {
 			const pane = paneOf(entry);
-			return pane.ok ? await act((client) => client.resize(pane.paneId, ratio)) : pane;
+			return pane.ok
+				? await actLocal((client) => client.resize(pane.paneId, ratio), "remote tab lane does not support resize")
+				: pane;
 		},
 		async send(entry, text) {
+			const bound = await bind();
+			if (!bound.ok) return bound;
+			if (bound.mode === "remote-lane") return await bound.remote.send(entry, text);
 			const pane = paneOf(entry);
-			return pane.ok ? await act((client) => client.send(pane.paneId, text)) : pane;
+			return pane.ok ? await bound.client.send(pane.paneId, text) : pane;
 		},
 		onChange(listener) {
 			listeners.add(listener);
@@ -532,6 +581,8 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			disposeAbort.abort();
 			stopEvents?.();
 			stopEvents = null;
+			remoteAdapter?.dispose();
+			remoteAdapter = null;
 			listeners.clear();
 		},
 	};

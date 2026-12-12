@@ -219,6 +219,9 @@ async function planOpen(
 	if (kindArg === undefined || !(TERMINAL_KINDS as ReadonlyArray<string>).includes(kindArg))
 		return refused(`action=open needs kind, one of ${TERMINAL_KINDS.join(", ")}`);
 	const kind = kindArg as TerminalKind;
+	if (snapshot.remoteLane === true && kind !== "panos") {
+		return refused("remote tab lane allows only kind=panos launches");
+	}
 	for (const key of KIND_ARG_NAMES)
 		if (args[key] !== undefined && !KIND_ARGS[kind].includes(key))
 			return refused(`${key} does not apply to kind=${kind}`);
@@ -228,6 +231,9 @@ async function planOpen(
 	const where = whereArg as TerminalPlacement;
 	const ratio = ratioOf(args);
 	if (typeof ratio === "string") return refused(ratio);
+	if (snapshot.remoteLane === true && ratio !== undefined) {
+		return refused("remote tab lane splits do not accept ratio");
+	}
 	const nearName = text(args, "near");
 	if (where === "tab" && (nearName !== undefined || ratio !== undefined))
 		return refused("near and ratio apply to a split (where=right or where=down)");
@@ -309,6 +315,9 @@ async function resolveTerminalAdmission(
 	const listed = await deps.host.snapshot();
 	if (!listed.ok)
 		return listed.kind === "unavailable" ? { kind: "unavailable", reason: listed.error } : refused(listed.error);
+	if (listed.snapshot.remoteLane === true && (action === "focus" || action === "title" || action === "resize")) {
+		return refused("remote tab lane supports only list, open (panos), close (detach), and send");
+	}
 	if (action === "open") return await planOpen(args, listed.snapshot, deps.workspace());
 	const name = text(args, "name");
 	if (name === undefined) return refused(`action=${action} needs name; action=list shows the names`);

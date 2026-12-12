@@ -23,8 +23,9 @@ import {
 	resolveManagedPancodeCliEntry,
 } from "../lib/herdr/remote-tab-host.js";
 import { buildRemoteTabHostArgv, runRemoteTabViewerLoop } from "../lib/panterm/remote-tab.js";
+import { runRemoteLaneBridge } from "./remote-lane.js";
 
-const USAGE = `usage: pancode remote-tab <create|attach|status|detach|end|list|cleanup> [options]
+const USAGE = `usage: pancode remote-tab <create|attach|status|detach|end|list|cleanup|lane-bridge> [options]
   internal: manages host-owned persistent herdr sessions for remote tabs
 `;
 
@@ -56,13 +57,31 @@ function lifecycleExitCode(status: RemoteTabLifecycleState, fallback: number): n
 	return fallback;
 }
 
+async function readTicketFromStdin(): Promise<string | null> {
+	const chunks: Buffer[] = [];
+	let total = 0;
+	for await (const chunk of process.stdin) {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+		total += buf.byteLength;
+		if (total > 512) return null;
+		chunks.push(buf);
+	}
+	const raw = Buffer.concat(chunks)
+		.toString("utf8")
+		.replace(/\r?\n$/u, "")
+		.trim();
+	return raw.length > 0 && raw.length <= 256 ? raw : null;
+}
+
 async function runCreate(args: ReadonlyArray<string>): Promise<number> {
 	let cwd: string | undefined;
 	let memberId: string | undefined;
 	let json = false;
+	let ticketStdin = false;
 	for (let i = 0; i < args.length; i += 1) {
 		const arg = args[i] ?? "";
 		if (arg === "--json") json = true;
+		else if (arg === "--ticket-stdin") ticketStdin = true;
 		else if (arg === "--cwd" || arg === "--member") {
 			const value = parseValueFlag(args, i, arg);
 			if (value === null) return REMOTE_TAB_EXIT_CODES.usage;
@@ -74,9 +93,19 @@ async function runCreate(args: ReadonlyArray<string>): Promise<number> {
 			return REMOTE_TAB_EXIT_CODES.usage;
 		}
 	}
+	let mailLaunchToken: string | undefined;
+	if (ticketStdin) {
+		const token = await readTicketFromStdin();
+		if (token === null) {
+			process.stderr.write("pancode remote-tab create: --ticket-stdin requires a non-empty bounded token on stdin\n");
+			return REMOTE_TAB_EXIT_CODES.usage;
+		}
+		mailLaunchToken = token;
+	}
 	const result = await createRemoteTabHostSession({
 		...(cwd !== undefined ? { cwd } : {}),
 		...(memberId !== undefined ? { memberId } : {}),
+		...(mailLaunchToken !== undefined ? { mailLaunchToken } : {}),
 	});
 	if (json) writeJson(result);
 	else if (result.ok) process.stdout.write(`${result.ref}\n`);
@@ -222,6 +251,14 @@ export async function runRemoteTabCommand(args: ReadonlyArray<string>): Promise<
 	if (sub === "attach") return runAttach(rest);
 	if (sub === "status" || sub === "detach" || sub === "end") return runRefSubcommand(sub, rest);
 	if (sub === "list" || sub === "cleanup") return runListOrCleanup(sub, rest);
+	if (sub === "lane-bridge") {
+		const ref = rest[0];
+		if (ref === undefined || rest.length !== 1 || ref.startsWith("-")) {
+			process.stderr.write("pancode remote-tab lane-bridge: expected <ref>\n");
+			return REMOTE_TAB_EXIT_CODES.usage;
+		}
+		return runRemoteLaneBridge(ref);
+	}
 	process.stderr.write(`pancode remote-tab: unknown subcommand '${sub}'\n${USAGE}`);
 	return REMOTE_TAB_EXIT_CODES.usage;
 }

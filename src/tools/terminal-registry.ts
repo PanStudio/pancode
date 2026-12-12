@@ -89,6 +89,8 @@ export interface TerminalEntry {
 	readonly cwd: string;
 	readonly focused: boolean;
 	readonly exited?: { readonly code: number };
+	/** Present only for surfaces backed by a restricted remote-tab lane (detach-only close, no global discovery). */
+	readonly remoteLane?: true;
 }
 
 export interface TerminalSnapshot {
@@ -97,6 +99,8 @@ export interface TerminalSnapshot {
 	readonly owned: number;
 	/** The entry `name` addresses, compared without case. */
 	find(name: string): TerminalEntry | undefined;
+	/** True when this snapshot comes from a restricted remote-tab lane (only `self` and creator-owned handles). */
+	readonly remoteLane?: true;
 }
 
 /** The registry one terminal host keeps: PanTerm's surfaces as last listed or evented, and the names it handed out. */

@@ -151,6 +151,11 @@ export interface RemoteTabStatusReport extends RemoteTabHostIdentity {
 export interface RemoteTabCreateOptions {
 	readonly cwd?: string;
 	readonly memberId?: string;
+	/**
+	 * Optional one-use same-host `PANCODE_MAIL_LAUNCH` token delivered over stdin on creation, written to a mode-0600
+	 * one-shot file consumed and deleted by `launch.sh` before `exec`, and never persisted in metadata or logs.
+	 */
+	readonly mailLaunchToken?: string;
 	readonly herdrBinary?: string;
 	readonly env?: NodeJS.ProcessEnv;
 	/**
@@ -267,6 +272,11 @@ function hostIdentity(): RemoteTabHostIdentity {
 	};
 }
 
+/** Public host build/protocol identity reported by the remote-tab control and lane-bridge endpoints. */
+export function remoteTabHostIdentity(): RemoteTabHostIdentity {
+	return hostIdentity();
+}
+
 function remoteTabsRoot(create: boolean): string {
 	const root = join(create ? pancodeStateDir() : pancodeStatePath(), "remote-tabs");
 	if (create) makeDirectorySync(root, 0o700);
@@ -278,6 +288,15 @@ function remoteTabDir(ref: string, create: boolean): string {
 	const dir = join(remoteTabsRoot(create), ref);
 	if (create) makeDirectorySync(dir, 0o700);
 	return dir;
+}
+
+/** Private Unix domain socket path for host-local lane IPC inside the ref's mode-0700 state directory. */
+export function remoteTabLaneSocketPath(ref: string): string {
+	return join(remoteTabDir(ref, false), "l.sock");
+}
+
+function mailLaunchTokenPathFor(ref: string): string {
+	return join(remoteTabDir(ref, false), "mail-launch.token");
 }
 
 function metaPathFor(ref: string): string {
@@ -993,6 +1012,14 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 	const herdrBinary = options.herdrBinary ?? "herdr";
 	const validated = validateCreateTarget(options.cwd, options.memberId, env);
 	if (!validated.ok) return failCreate("invalid-target", validated.error);
+	const mailLaunchToken = options.mailLaunchToken?.trim();
+	if (
+		mailLaunchToken !== undefined &&
+		mailLaunchToken.length > 0 &&
+		(Buffer.byteLength(mailLaunchToken, "utf8") > MAX_MEMBER_ID_BYTES || !/^[A-Za-z0-9._:-]+$/u.test(mailLaunchToken))
+	) {
+		return failCreate("invalid-target", "invalid mail launch ticket");
+	}
 
 	const probe = await runCommandVector(herdrBinary, ["--version"], {
 		baseEnv: buildHerdrHostEnv(env),
@@ -1024,7 +1051,15 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 		(validated.memberId !== undefined
 			? [process.execPath, cliEntry, "--resume", validated.memberId]
 			: [process.execPath, cliEntry]);
-	safeResourceWrite(launcherPath, `#!/bin/sh\nexec ${launchArgv.map(shellQuote).join(" ")}\n`, {
+	let tokenPrelude = "";
+	if (mailLaunchToken !== undefined && mailLaunchToken.length > 0) {
+		const tokenPath = mailLaunchTokenPathFor(ref);
+		safeResourceWrite(tokenPath, `${mailLaunchToken}\n`, { mode: 0o600, durable: true });
+		chmodSync(tokenPath, 0o600);
+		const quotedTokenPath = shellQuote(tokenPath);
+		tokenPrelude = `if [ -f ${quotedTokenPath} ]; then\n  PANCODE_MAIL_LAUNCH=$(cat ${quotedTokenPath})\n  rm -f ${quotedTokenPath}\n  export PANCODE_MAIL_LAUNCH\nfi\n`;
+	}
+	safeResourceWrite(launcherPath, `#!/bin/sh\n${tokenPrelude}exec ${launchArgv.map(shellQuote).join(" ")}\n`, {
 		mode: 0o700,
 		durable: true,
 	});
@@ -1696,6 +1731,8 @@ export async function endRemoteTabHostSession(
 	}
 
 	markRemoteTabEnded(meta);
+	removeQuietly(remoteTabLaneSocketPath(ref));
+	removeQuietly(mailLaunchTokenPathFor(ref));
 	return { ok: true, ref, status: "ended", livePid: null };
 }
 
