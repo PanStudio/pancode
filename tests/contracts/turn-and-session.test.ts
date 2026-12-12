@@ -1,50 +1,1922 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { getEventListeners } from "node:events";
+import fs, {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	symlinkSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
-import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
-import { sessionRemovalRefusal } from "../../src/domains/session/at-rest.js";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import type { ExtensionHookEvent } from "@pancode/sdk/extension";
+import { DEFAULT_SETTINGS, DEFAULT_WORKING_SET_SETTINGS } from "../../src/core/defaults.js";
+import type { DomainContext } from "../../src/core/domain-loader.js";
+import { ownerTelemetryContext } from "../../src/core/telemetry/context.js";
+import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
+import { validPayload } from "../../src/core/telemetry/events.js";
+import { createTelemetryHub, telemetryHub } from "../../src/core/telemetry/hub.js";
+import { newAttemptId, newCallId } from "../../src/core/telemetry/ids.js";
+import { factKnownValue } from "../../src/core/telemetry/known.js";
+import {
+	telemetryBundlePath,
+	telemetryJournalPath,
+	telemetryRunsDirectory,
+	telemetrySessionDirectory,
+} from "../../src/core/telemetry/paths.js";
+import { templateToolConstraints, turnScopeGuidance } from "../../src/core/turn-constraints.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
+import { foldWorkingSet } from "../../src/domains/context/working-set/fold.js";
+import { resolveRecall, resolveRecallByPath } from "../../src/domains/context/working-set/recall.js";
+import { loadPancodeTraces } from "../../src/domains/context/working-set/replay/load-pancode.js";
+import { replayTrace } from "../../src/domains/context/working-set/replay/runner.js";
+import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
+import {
+	deferAppend,
+	dropDeferredWrite,
+	flushDeferredWrite,
+	flushDeferredWrites,
+} from "../../src/domains/dispatch/deferred-writes.js";
+import { createUnbackedWorkerClaimRegistration } from "../../src/domains/dispatch/nudges/dispatch-nudge.js";
+import { createExplorationNudgeRegistrations } from "../../src/domains/dispatch/nudges/scout-nudge.js";
+import { recoverAbandonedRuns } from "../../src/domains/dispatch/orphan-recovery.js";
+import { appendRunFeed, flushRunFeed, readRunFeed, runFeedPath } from "../../src/domains/dispatch/run-feed.js";
+import {
+	openRunTelemetry,
+	sealTerminalRunJournal,
+	settleOrphanedRunJournal,
+} from "../../src/domains/dispatch/run-telemetry.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
+import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
+import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
+import type { CompactResult } from "../../src/domains/memory/compaction/types.js";
+import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
+import { nextFiringId } from "../../src/domains/middleware/fired-record.js";
+import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
+import type { MiddlewareHookInput } from "../../src/domains/middleware/types.js";
+import { readServedPlugins } from "../../src/domains/plugins/index.js";
+import type { CompiledSessionPrompt } from "../../src/domains/prompts/compiler.js";
+import type { PromptsContract } from "../../src/domains/prompts/contract.js";
+import { sessionStartFacts } from "../../src/domains/prompts/extension.js";
+import { ContextOverflowError } from "../../src/domains/providers/errors.js";
+import type { ProvidersContract, RuntimeDescriptor } from "../../src/domains/providers/index.js";
+import {
+	createRunEffectsRecorder,
+	recordToolExecutionEffects,
+	sessionChangesTree,
+} from "../../src/domains/safety/run-effects.js";
+import { isSessionEntry, type SessionEntry } from "../../src/domains/session/entries.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
-import { forkSessionAtRest } from "../../src/domains/session/tree/fork.js";
-import { createSession, findSessionDir, sessionPaths } from "../../src/engine/session.js";
+import { latestPriorSession } from "../../src/domains/session/history.js";
+import {
+	appendTurn,
+	persistSessionMeta,
+	readCurrentEntries,
+	resumeSessionState,
+	startSession,
+} from "../../src/domains/session/manager.js";
+import {
+	reconcilePendingProtectedArtifacts,
+	stagePendingProtectedArtifact,
+} from "../../src/domains/session/protected-artifact-journal.js";
+import {
+	classifyRecoveryFailure,
+	DEFAULT_RETRY_SETTINGS,
+	isRetryableRecoveryFailure,
+	type RecoveryFailureInput,
+	type RecoveryFailureKind,
+	recoveryAttemptHasOutput,
+	recoveryRetryDelayMs,
+} from "../../src/domains/session/retry.js";
+import { activePath, filterEntriesToActivePath } from "../../src/domains/session/tree/active-path.js";
+import { emptyWorkspaceSnapshot } from "../../src/domains/session/workspace/index.js";
+import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
+import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
+import type { TelemetryContract } from "../../src/domains/telemetry/contract.js";
+import { createSessionJournals } from "../../src/domains/telemetry/session-journals.js";
+import { createEngineAgent } from "../../src/engine/agent.js";
+import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
+import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
+import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../../src/engine/apis/output-budget.js";
+import { filterAssistantProseStream } from "../../src/engine/assistant-prose-stream.js";
+import {
+	callReadWidth,
+	callRepeatsAsRead,
+	createLoopGuardRegistration,
+	INTERACTIVE_LOOP_BLOCK_BUDGET,
+	INTERACTIVE_SAME_CALL_BLOCK_LIMIT,
+} from "../../src/engine/loop-guard.js";
+import {
+	appendSessionFileEntry,
+	CURRENT_SESSION_FORMAT_VERSION,
+	createSession,
+	cwdHash,
+	openSession,
+	readSessionFileEntries,
+	readSessionMeta,
+	resumeSession,
+	sessionPaths,
+} from "../../src/engine/session.js";
+import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
+import { createThrashOutcome } from "../../src/engine/worker-thrash-outcome.js";
+import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { bootRoutePins } from "../../src/entry/boot/settings.js";
+import { buildExtensionPromptGate } from "../../src/entry/extension-runtime-hooks.js";
+import { createSessionSettingsView } from "../../src/entry/session-settings-view.js";
 import { liveRecordPath } from "../../src/lib/heartbeat/heartbeat.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv, isolatePancodeEnvForTest } from "../harness/scratch-env.js";
+import { SessionLiveError } from "../../src/lib/heartbeat/live-owner.js";
+import type { TurnOutcomeRecord } from "../../src/lib/turn-control/index.js";
+import { classifyTurnEnding } from "../../src/session-control/chat-loop/messages.js";
+import type { CreateChatLoopDeps, PromptSubmitInput } from "../../src/session-control/chat-loop.js";
+import { subscribeLoopGuardStop } from "../../src/session-control/loop-guard-interrupt.js";
+import { createTurnOutcomeCollector } from "../../src/session-control/turn-outcome-collector.js";
+import { createTurnRecovery, type TurnRecoveryDeps } from "../../src/session-control/turn-recovery.js";
+import {
+	type AgentRuntime,
+	ContinuationState,
+	createTurnState,
+	type TurnQueuesState,
+} from "../../src/session-control/turn-state.js";
+import { FINISH_REPLY_REQUEST, finishTool, type SealedCompletion } from "../../src/tools/finish.js";
+import { createRegistry } from "../../src/tools/registry.js";
+import { checkTurnStateOwnership } from "../boundaries/check-boundaries.js";
+import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
+import { loopSafety } from "../harness/loop-guard.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { createMemorySessionStub, createSessionLoopFixture } from "../harness/session-loop-fixture.js";
+import { writeSettledRun } from "../harness/settled-run.js";
+
+type CreateAgentFn = NonNullable<CreateChatLoopDeps["createAgent"]>;
+type CreateAgentOpts = Parameters<CreateAgentFn>[0];
+type ScriptedState = Partial<NonNullable<NonNullable<CreateAgentOpts>["initialState"]>> & { messages: AgentMessage[] };
+
+const textMsg = (text: string, extra?: Record<string, unknown>): AgentMessage =>
+	({
+		role: "assistant",
+		content: [{ type: "text", text }],
+		stopReason: "stop",
+		timestamp: Date.now(),
+		...extra,
+	}) as AgentMessage;
+
+const userMsg = (text: string): AgentMessage =>
+	({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }) as AgentMessage;
+
+const newJournals = () =>
+	createSessionJournals(pancodeStateDir(), () => {
+		throw new Error("fixture journal unavailable");
+	});
 
 const readJson = (filePath: string): Record<string, unknown> =>
 	JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;
 
-test("session remove refuses a session another process holds or a fork names as parent, and allows an ended leaf", async (t) => {
-	const env = await isolatePancodeEnvForTest(t, "session-remove-");
-	const at = new Date().toISOString();
-	const parent = createSession({
-		cwd: env.dir,
-		initialEntries: [
-			{ kind: "message", turnId: "u1", parentTurnId: null, timestamp: at, role: "user", payload: { text: "hi" } },
-			{ kind: "message", turnId: "a1", parentTurnId: "u1", timestamp: at, role: "assistant", payload: { content: [] } },
-		],
-	});
-	await parent.writer.close();
-	const child = forkSessionAtRest(parent.meta.id).next;
-	await child.writer.close();
-	const held = createSession({ cwd: env.dir });
-	const heldMeta = join(findSessionDir(held.meta.id), "meta.json");
-	const meta = JSON.parse(readFileSync(heldMeta, "utf8")) as Record<string, unknown>;
-	writeFileSync(heldMeta, JSON.stringify({ ...meta, owner: { pid: 4242, host: "other-host.invalid", birth: null } }));
+const writeJsonl = (filePath: string, rows: ReadonlyArray<unknown>): void =>
+	writeFileSync(filePath, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
 
-	deepStrictEqual(sessionRemovalRefusal(parent.meta.id), { kind: "children", children: [child.meta.id] });
-	deepStrictEqual(sessionRemovalRefusal(held.meta.id), {
-		kind: "live",
-		owner: { pid: 4242, host: "other-host.invalid", birth: null },
+function scriptedAgent(
+	onPrompt: (
+		ctx: {
+			options: CreateAgentOpts;
+			state: ScriptedState;
+			emit: (event: AgentEvent | Record<string, unknown>) => Promise<unknown>;
+			push: (message: AgentMessage) => Promise<void>;
+			agent: { finishTurn?: (turn: { message: AgentMessage; toolResults: AgentMessage[] }) => Promise<unknown> };
+		},
+		input?: unknown,
+	) => Promise<void>,
+	extra?: { init?: (options: CreateAgentOpts) => void; agentProps?: Record<string, unknown> },
+): CreateAgentFn {
+	return ((options: CreateAgentOpts) => {
+		extra?.init?.(options);
+		let listener: (event: AgentEvent) => unknown = () => {};
+		const state: ScriptedState = { ...options?.initialState, messages: [] };
+		const emit = async (event: AgentEvent | Record<string, unknown>) => listener(event as AgentEvent);
+		const push = async (message: AgentMessage) => {
+			state.messages.push(message);
+			await emit({ type: "message_end", message });
+		};
+		const agent = {
+			state,
+			subscribe: (next: typeof listener) => {
+				listener = next;
+				return () => {};
+			},
+			abort() {},
+			clearAllQueues() {},
+			...extra?.agentProps,
+			prompt: (input?: unknown) => onPrompt({ options, state, emit, push, agent }, input),
+		} as {
+			finishTurn?: (turn: { message: AgentMessage; toolResults: AgentMessage[] }) => Promise<unknown>;
+		} & Record<string, unknown>;
+		return { requestCorrelationId: () => undefined, agent };
+	}) as unknown as CreateAgentFn;
+}
+
+describe("turn-outcome-settlement", () => {
+	for (const continuation of [false, true])
+		it(
+			continuation
+				? "a collect continuation persists the controller block in its user turn"
+				: "a faux tool-free turn writes one outcome after assessment",
+			async () => {
+				const scratch = await isolatePancodeEnv("pancode-turn-outcome-");
+				const block = `[Collected]\n${"result".repeat(2000)}\nlast run's pointer`;
+				const collector = createTurnOutcomeCollector();
+				const middleware = createMiddlewareBundle({
+					registrations: [
+						collector,
+						{
+							id: "fixture.completion",
+							description: "record a settled completion",
+							hooks: ["turn_end"],
+							evaluate(input) {
+								collector.recordCompletion(input.turnId ?? null, "ok", 0, []);
+								return [];
+							},
+						},
+					],
+				}).contract;
+				const journals = newJournals();
+				const entries: SessionEntry[] = [];
+				const memory = createMemorySessionStub({
+					id: "outcome-session",
+					cwd: scratch.dir,
+					cwdHash: "outcome-repo",
+					entries,
+				});
+				let storedCount = 0;
+				let reservedUserId: string | undefined;
+				const session: typeof memory.session = continuation
+					? memory.session
+					: {
+							...memory.session,
+							// Non-continuation ignores reserved turn.id so the test proves outcome/parent links use the stored id.
+							append(turn) {
+								if (turn.kind === "user") reservedUserId = turn.id;
+								return memory.session.append({ ...turn, id: `stored-${++storedCount}` });
+							},
+						};
+				const fx = createSessionLoopFixture({
+					session: { entries },
+					deps: {
+						session,
+						middleware,
+						turnOutcomeCollector: collector,
+						...(continuation
+							? {
+									turnControl: {
+										async run() {
+											return { block, runIds: ["run-finished"] };
+										},
+									} as NonNullable<CreateChatLoopDeps["turnControl"]>,
+								}
+							: {}),
+						telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
+						createAgent: scriptedAgent(
+							async ({ emit, push }, text) => {
+								if (continuation) ok(String(text).includes(block), "the agent receives the entire collected block");
+								await emit({ type: "agent_start" });
+								await emit({ type: "turn_start" });
+								const message = textMsg("Which approach?", {
+									usage: {
+										input: 7,
+										output: 5,
+										cacheRead: 0,
+										cacheWrite: 0,
+										totalTokens: 12,
+										cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+									},
+								});
+								await push(message);
+								await emit({ type: "agent_end", messages: [message] });
+							},
+							{
+								// The generic dispatch stub omits the API; a journal target needs the scripted protocol (#434).
+								init: (options) => Object.assign(options?.initialState?.model ?? {}, { api: "openai-responses" }),
+							},
+						),
+					},
+				});
+				try {
+					await fx.loop.submit("Summarize the fixture", { requestContinuation: continuation });
+					const journal = await readCallJournal(telemetrySessionDirectory(pancodeStateDir(), "outcome-session"));
+					const calls = journal.records.filter(({ record }) => record.k === "call.settled");
+					strictEqual(calls.length, 1, JSON.stringify(journal));
+					const call = calls[0]?.record;
+					ok(call?.k === "call.settled");
+					strictEqual(call.data.disposition, "settled");
+					deepStrictEqual(call.data.usage?.input, { kind: "measured", value: 7, source: "provider" });
+					const assistant = fx.entries.find((entry) => entry.kind === "message" && entry.role === "assistant");
+					ok(assistant?.kind === "message");
+					strictEqual((assistant.payload as { callId: string }).callId, call.data.callId);
+					if (continuation) {
+						const user = fx.entries.find((entry) => entry.kind === "message" && entry.role === "user");
+						ok(user?.kind === "message");
+						ok(JSON.stringify(user.payload).includes("[Collected]"));
+						strictEqual((user.payload as { operatorText: string }).operatorText, "Summarize the fixture");
+					}
+					const rows = fx.entries.filter((entry) => entry.kind === "custom" && entry.customType === "turnOutcome");
+					strictEqual(rows.length, 1);
+					const row = rows[0];
+					ok(row?.kind === "custom");
+					const outcome = row.data as TurnOutcomeRecord;
+					const userEntry = fx.entries.find((entry) => entry.kind === "message" && entry.role === "user");
+					ok(userEntry?.kind === "message");
+					if (!continuation) {
+						ok(reservedUserId !== undefined && reservedUserId !== "stored-1");
+					}
+					strictEqual(outcome.turnId, continuation ? userEntry.turnId : "stored-1");
+					strictEqual(outcome.turnIndex, 0);
+					strictEqual(row.parentTurnId, continuation ? assistant.turnId : "stored-2");
+					strictEqual(row.display, false);
+					strictEqual(outcome.coordinator.toolCalls, 0);
+					const { coordinator } = outcome.tokens;
+					deepStrictEqual(
+						[coordinator.input, coordinator.output, coordinator.cacheRead, coordinator.total].map(factKnownValue),
+						[7, 5, 0, 12],
+					);
+					strictEqual(coordinator.total.unknownCount, 0);
+					strictEqual(outcome.completion.decision, "ok");
+					strictEqual(outcome.conversation.clarificationStreak, 1);
+				} finally {
+					await fx.dispose();
+					// The writer stays open between calls; the next iteration reuses this session id (#434).
+					await journals.closeAll();
+					scratch.restore();
+				}
+			},
+		);
+
+	it("the worker honesty rail exempts detached collection but still warns on ordinary turns", async () => {
+		const scratch = await isolatePancodeEnv("pancode-collection-rail-");
+		let source: "injected" | "monitor" | "pending" | "ordinary" = "injected";
+		const warnings: string[] = [];
+		const fx = createSessionLoopFixture({
+			deps: {
+				middleware: createMiddlewareBundle({ registrations: [createUnbackedWorkerClaimRegistration()] }).contract,
+				turnControl: {
+					async run() {
+						const block = source === "injected" ? "[Collected]\nThe scout found the fixture." : null;
+						return { block, runIds: block === null ? [] : ["scout"] };
+					},
+				},
+				createAgent: scriptedAgent(async ({ state, emit, push }) => {
+					state.tools = [{ name: "dispatch" }] as NonNullable<typeof state.tools>;
+					await emit({ type: "agent_start" });
+					await emit({ type: "turn_start" });
+					if (source === "monitor" || source === "pending") {
+						const args = { op: "call", capability: "monitor", args: { mode: "collect", batch_id: "fixture" } };
+						await emit({ type: "tool_execution_start", toolName: "gateway", toolCallId: "collect", args });
+						await emit({
+							type: "tool_execution_end",
+							toolName: "gateway",
+							toolCallId: "collect",
+							isError: false,
+							result: {
+								content: [],
+								details: {
+									capability: "monitor",
+									mode: "collect",
+									batchId: "fixture",
+									complete: source === "monitor",
+									collected: source === "monitor",
+								},
+							},
+						});
+					}
+					const message = textMsg("The scout found the fixture.");
+					await push(message);
+					await emit({ type: "agent_end", messages: [message] });
+				}),
+			},
+		});
+		fx.loop.onEvent((event) => {
+			if (event.type === "notice" && event.text.includes("No dispatch ran this turn")) warnings.push(event.text);
+		});
+		try {
+			for (const mode of ["injected", "monitor", "pending", "ordinary"] as const) {
+				source = mode;
+				warnings.length = 0;
+				await fx.loop.submit("Summarize the fixture.");
+				strictEqual(warnings.length, mode === "pending" || mode === "ordinary" ? 1 : 0, mode);
+			}
+		} finally {
+			await fx.dispose();
+			scratch.restore();
+		}
 	});
-	strictEqual(sessionRemovalRefusal(child.meta.id), null);
+
+	/** Cancels a turn during turn control, before admission, with the Scout's run settling `sealAfterMs` later. */
+	async function cancelBeforeAdmission(
+		sealAfterMs: number,
+		check: (run: { entries: SessionEntry[]; reservedId: string }) => Promise<void>,
+	): Promise<void> {
+		const scratch = await isolatePancodeEnv("pancode-turn-outcome-cancel-");
+		let started: () => void = () => {};
+		const runStarted = new Promise<void>((resolve) => {
+			started = resolve;
+		});
+		let reservedId = "";
+		const fx = createSessionLoopFixture({
+			session: { id: "outcome-session", cwd: scratch.dir, cwdHash: "outcome-repo" },
+			deps: {
+				outcomeDispatch: { getRun: () => ({ id: "scout-1" }) as unknown as ReturnType<DispatchContract["getRun"]> },
+				turnControl: {
+					async run(input: { userTurnId: string; signal: AbortSignal }) {
+						reservedId = input.userTurnId;
+						started();
+						await new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true }));
+						return { block: null, runIds: ["scout-1"] };
+					},
+				} as unknown as NonNullable<CreateChatLoopDeps["turnControl"]>,
+				createAgent: scriptedAgent(async () => {
+					throw new Error("a turn cancelled before admission must not reach the model");
+				}),
+			},
+		});
+		let settlement = Promise.resolve();
+		try {
+			const submitted = fx.loop.submit("Give me a tour of this codebase.");
+			await runStarted;
+			fx.loop.cancel();
+			const m = (value: number) => ({ kind: "measured" as const, value, source: "provider" as const });
+			settlement = sleep(sealAfterMs).then(() =>
+				writeSettledRun(pancodeStateDir(), fixtureReceiptDraft(fixtureEnvelope("scout-1")), {
+					usage: { input: m(40), output: m(2), cacheRead: m(0), cacheWrite: m(0), cacheWrite1h: m(0), reasoning: m(0) },
+					totalTokens: m(42),
+					apiCalls: m(1),
+					pricing: { usd: m(0), pricedBy: "none" },
+				}),
+			);
+			await Promise.all([settlement, submitted.then(() => check({ entries: fx.entries, reservedId }))]);
+		} finally {
+			await fx.dispose();
+			// The settled record is readable before its seal finishes; keep the fixture home until the writer closes (#434).
+			await settlement.finally(() => scratch.restore());
+		}
+	}
+
+	const measured = (value: number) => ({
+		measured: value,
+		estimated: 0,
+		unknownCount: 0,
+		absentCount: 0,
+		coverage: { measured: 1, estimated: 0, unknown: 0 },
+	});
+	const SCOUT_TOKENS = { input: measured(40), output: measured(2), cacheRead: measured(0), total: measured(42) };
+
+	it("a cancel during turn control before admission still yields one cancelled outcome row", async () => {
+		await cancelBeforeAdmission(60, async ({ entries, reservedId }) => {
+			const rows = entries.filter((entry) => entry.kind === "custom" && entry.customType === "turnOutcome");
+			strictEqual(rows.length, 1);
+			const row = rows[0];
+			ok(row?.kind === "custom");
+			const outcome = row.data as TurnOutcomeRecord;
+			strictEqual(outcome.turnId, reservedId);
+			strictEqual(outcome.operator.canceled, true);
+			strictEqual(outcome.stopReason, "aborted");
+			deepStrictEqual(outcome.tokens.workers, SCOUT_TOKENS);
+		});
+	});
+
+	// The settle wait gives up after 2 s; the Scout seals at 2.5 s, so the count arrives as an amend.
+	it("worker tokens that seal after the settle wait amend the cancelled outcome, in the ledger", async () => {
+		await cancelBeforeAdmission(2500, async ({ entries, reservedId }) => {
+			const outcome = entries.find((entry) => entry.kind === "custom" && entry.customType === "turnOutcome");
+			ok(outcome?.kind === "custom");
+			// The Scout had not sealed when the outcome was written, so its tokens are an unknown contribution.
+			strictEqual((outcome.data as TurnOutcomeRecord).tokens.workers.total.unknownCount, 1);
+			const amended = () => entries.find((entry) => entry.kind === "custom" && entry.customType === "turnOutcomeTokens");
+			for (let waited = 0; amended() === undefined && waited < 5000; waited += 50) await sleep(50);
+			const amend = amended();
+			ok(amend?.kind === "custom");
+			strictEqual(amend.parentTurnId, outcome.parentTurnId);
+			strictEqual(amend.display, false);
+			const data = amend.data as { turnId: string; workers: unknown };
+			strictEqual(data.turnId, reservedId);
+			deepStrictEqual(data.workers, SCOUT_TOKENS);
+		});
+	});
+
+	it("continuation state has one owner: a nudge per prompt, carried or resubmitted once, and no outside writes", () => {
+		const c = new ContinuationState();
+		strictEqual(c.request(), true);
+		strictEqual(c.request(), false, "the prompt's one nudge is spent");
+		c.carryIntoRun();
+		strictEqual(c.requested, false);
+		strictEqual(c.takeInRun(), true);
+		strictEqual(c.takeInRun(), false);
+		c.beginPrompt({ requestContinuation: true, yoloContinuation: false });
+		strictEqual(c.nudgeSpent, true, "a continuation prompt keeps the cap");
+		strictEqual(c.request("verification"), true, "the verification nudge has its own cap");
+		strictEqual(c.request("verification"), false);
+		strictEqual(c.takeRequest(), true);
+		c.beginPrompt({ requestContinuation: false, yoloContinuation: false });
+		strictEqual(c.verificationNudgeSpent, false, "an operator prompt resets the verification nudge");
+		strictEqual(c.request(), true);
+		c.dropRequest();
+		strictEqual(c.takeRequest(), false, "a stranded resubmit superseded the request");
+		c.recordStop({ cause: "retries_exhausted", reason: "provider retries ran out" });
+		strictEqual(c.countYoloContinuation(), 1);
+		c.beginPrompt({ requestContinuation: false, yoloContinuation: true });
+		strictEqual(c.stop, null);
+		strictEqual(c.yoloContinuations, 1, "a yolo continuation keeps its count");
+
+		// Type-level only, never called: tsc rejects each write the module views and the owner forbid.
+		const _forbiddenWrites = (view: TurnQueuesState) => {
+			// @ts-expect-error a module's view keeps the fields it only reads readonly
+			view.streaming = true;
+			// @ts-expect-error the owner is never replaced
+			view.continuation = new ContinuationState();
+			// @ts-expect-error continuation fields change only through the owner's methods
+			view.continuation.requested = true;
+		};
+		void _forbiddenWrites;
+
+		const mod = "src/session-control/turn-queues.ts";
+		deepStrictEqual(checkTurnStateOwnership(mod, "state.continuation.takeRequest();\nif (state.streaming) run();\n"), []);
+		for (const source of [
+			"state.pendingRequestContinuation = false;",
+			"state.turnStop = null;",
+			"state.yoloContinuations++;",
+			"(state as any).continuation = other;",
+			'import type { ChatTurnState } from "./turn-state.js";',
+		])
+			ok(checkTurnStateOwnership(mod, source)[0]?.startsWith("rule16:"), source);
+		deepStrictEqual(checkTurnStateOwnership("src/acp/server.ts", "active.continuation = null;"), []);
+		deepStrictEqual(checkTurnStateOwnership("src/session-control/turn-state.ts", "state.turnStop = null;"), []);
+	});
+
+	it("exploration notes settle acted, ignored and moot, and the turn records its read streak (exploration design X4)", async () => {
+		const scratch = await isolatePancodeEnv("pancode-exploration-outcome-");
+		const sessionId = "x4-exploration";
+		const hub = telemetryHub();
+		const settled = new Map<string, { surface: string; outcome: string; admittedIn: string | null; fact: unknown }>();
+		const fired: Array<{ ruleId: string; firingId?: string }> = [];
+		const stops = [
+			hub.subscribe("middleware.fired", (payload, ctx) => {
+				if (ctx?.sessionId === sessionId) fired.push(payload);
+			}),
+			hub.subscribe("surface.settled", (payload, ctx) => {
+				if (ctx?.sessionId !== sessionId) return;
+				ok(validPayload("surface.settled", payload), JSON.stringify(payload));
+				ok(!settled.has(payload.firingId), `settled twice: ${payload.firingId}`);
+				const { surface, outcome, admittedIn, fact } = payload;
+				settled.set(payload.firingId, { surface, outcome, admittedIn, fact });
+			}),
+		];
+		const collector = createTurnOutcomeCollector();
+		const detach = collector.attachLedger(
+			hub,
+			() => sessionId,
+			() => new Set(),
+		);
+		try {
+			const areas = ["alpha", "beta", "gamma"];
+			for (const area of areas) {
+				mkdirSync(join(scratch.dir, area));
+				writeFileSync(join(scratch.dir, area, "notes.md"), "notes\n");
+			}
+			// An operator scratch root inside the workspace: a write there is no edit either.
+			const scratchRoot = join(scratch.dir, "scratch");
+			mkdirSync(scratchRoot);
+			const middleware = createMiddlewareBundle({
+				registrations: [
+					collector,
+					...createExplorationNudgeRegistrations({
+						workspaceRoot: () => scratch.dir,
+						readStreak: {
+							repeatsAsRead: callRepeatsAsRead,
+							readWidth: callReadWidth,
+							changesTree: sessionChangesTree(() => ({ safety: { scratchRoots: [scratchRoot] } })),
+						},
+						readStreakObserver: collector,
+					}),
+				],
+			}).contract;
+			const hook = (input: MiddlewareHookInput) => middleware.runHook({ sessionId, ...input });
+			let calls = 0;
+			const round = (
+				tools: ReadonlyArray<{ name: string; args?: Record<string, unknown>; details?: Record<string, unknown> }>,
+				turnId = "u1",
+			) => {
+				for (const tool of tools) {
+					calls += 1;
+					const toolCallId = `t-${calls}`;
+					const toolArgs = tool.args ?? { path: join(scratch.dir, areas[calls % 3] ?? "alpha", "notes.md") };
+					hook({ hook: "before_tool", turnId, toolName: tool.name, toolCallId, toolArgs });
+					hook({
+						hook: "after_tool",
+						turnId,
+						toolName: tool.name,
+						toolCallId,
+						toolArgs,
+						...(tool.details !== undefined ? { toolResultDetails: tool.details } : {}),
+						metadata: { resultKind: "ok", batchSize: tools.length },
+					});
+				}
+				const callId = newCallId();
+				collector.requestSent(callId, []);
+				return callId;
+			};
+			const reads = (count: number) => Array.from({ length: count }, () => ({ name: "read" }));
+			const firingOf = (ruleId: string, nth = 0) => fired.filter((row) => row.ruleId === ruleId)[nth]?.firingId ?? "";
+			hook({
+				hook: "turn_start",
+				metadata: { userTurnId: "u1", turnOrigin: "operator", activeToolNames: "read,edit,tasks,ask_user,dispatch" },
+			});
+			let surveyCarried = "";
+			for (let i = 0; i < 4; i += 1) surveyCarried = round(reads(3));
+			round([
+				{
+					name: "dispatch",
+					args: { agent: "scout", task: "survey" },
+					details: { mode: "parallel", runs: [{ runId: "run-1", agentId: "scout" }] },
+				},
+			]);
+			for (let i = 0; i < 5; i += 1) round(reads(5));
+			round([{ name: "edit", args: { path: join(scratch.dir, "alpha", "notes.md") } }]);
+			for (let i = 0; i < 4; i += 1) round(reads(5));
+			const ladderCarried = round(reads(5));
+			for (let i = 0; i < 5; i += 1) round(reads(1));
+			round(reads(2));
+			round(reads(2));
+			strictEqual(settled.get(firingOf("nudge.read-streak", 1)), undefined, "nine reads after the note");
+			round(reads(1));
+			strictEqual(settled.get(firingOf("nudge.read-streak", 1))?.outcome, "ignored", "ten reads after the note");
+			const lastCarried = round(reads(5));
+			round([{ name: "write", args: { path: join(dirname(scratch.dir), "x4-outside.txt"), content: "x" } }]);
+			round([{ name: "write", args: { path: join(scratchRoot, "x4-scratch.txt"), content: "x" } }]);
+			hook({ hook: "turn_start", metadata: { userTurnId: "u1", requestContinuation: true } });
+			strictEqual(settled.get(firingOf("nudge.read-streak", 3)), undefined, "open across the continuation");
+			hook({ hook: "turn_end", turnId: "a1", metadata: { userTurnId: "u1" } });
+
+			const outcome = (id: string) => settled.get(id);
+			deepStrictEqual(outcome(firingOf("nudge.scout-survey")), {
+				surface: "nudge.scout-survey",
+				outcome: "acted",
+				admittedIn: surveyCarried,
+				fact: { kind: "receipt", ref: "t-13" },
+			});
+			strictEqual(outcome(firingOf("nudge.read-streak", 0))?.outcome, "acted");
+			deepStrictEqual(outcome(firingOf("nudge.read-streak", 0))?.fact, { kind: "receipt", ref: "t-39" });
+			deepStrictEqual(outcome(firingOf("nudge.read-streak", 1)), {
+				surface: "nudge.read-streak",
+				outcome: "ignored",
+				admittedIn: ladderCarried,
+				fact: { kind: "none" },
+			});
+			deepStrictEqual(
+				outcome(firingOf("nudge.read-streak", 2))?.fact,
+				{ kind: "receipt", ref: "t-71" },
+				"the round of two reads after a single-read round answers the serial note",
+			);
+			deepStrictEqual(outcome(firingOf("nudge.read-streak", 3)), {
+				surface: "nudge.read-streak",
+				outcome: "moot",
+				admittedIn: lastCarried,
+				fact: { kind: "scope-end" },
+			});
+			strictEqual(fired.filter((row) => row.ruleId === "nudge.read-streak").length, 4);
+			strictEqual(settled.size, 5, "every exploration firing settles once");
+			deepStrictEqual(collector.take("u1").exploration, { maxReadStreak: 40, serialRounds: 5, notes: 4 });
+
+			hook({ hook: "turn_start", metadata: { userTurnId: "u5", turnOrigin: "operator" } });
+			round(reads(5), "u5");
+			round(reads(5), "u5");
+			round(reads(3), "u6");
+			deepStrictEqual(collector.take("u5", "u6").exploration, { maxReadStreak: 3, serialRounds: 0, notes: 0 });
+
+			hook({ hook: "turn_start", metadata: { userTurnId: "u7", turnOrigin: "operator" } });
+			const opening = nextFiringId();
+			hub.emit(
+				"middleware.fired",
+				{
+					firingId: opening,
+					hook: "turn_start",
+					phase: "sync",
+					ruleId: "nudge.x4-opening",
+					effects: ["inject_reminder"],
+					severity: "info",
+					evidence: "count:x4@turn",
+				},
+				ownerTelemetryContext({ sessionId }),
+			);
+			collector.requestSent(newCallId(), [opening]);
+			hook({ hook: "turn_start", metadata: { userTurnId: "u7", requestContinuation: true } });
+			strictEqual(settled.get(opening), undefined, "the continuation did not end u7");
+			hook({ hook: "turn_end", turnId: "a7", metadata: { userTurnId: "u7" } });
+			strictEqual(settled.get(opening)?.outcome, "ignored");
+
+			const run = { sessionId: "x4-parent", runId: "run-x4", agent: { role: "worker" as const, id: "run-x4" } };
+			const workerSettled: unknown[] = [];
+			stops.push(
+				hub.subscribe("surface.settled", (payload, ctx) => {
+					if (ctx?.runId !== run.runId) return;
+					ok(validPayload("surface.settled", payload), JSON.stringify(payload));
+					workerSettled.push(payload);
+				}),
+			);
+			const thrash = createThrashOutcome({ context: run });
+			const thrashFiring = thrash.fire();
+			const thrashCarried = newCallId();
+			const emitThrash = (value: object) => thrash.observe(value as AgentEvent);
+			emitThrash({
+				type: "message_end",
+				message: { role: "assistant", callId: thrashCarried, content: [], stopReason: "toolUse" },
+			});
+			for (let i = 0; i < 10; i += 1) {
+				emitThrash({ type: "tool_execution_start", toolCallId: `w-${i}`, toolName: "read", args: { path: "a.ts" } });
+				emitThrash({ type: "tool_execution_end", toolCallId: `w-${i}`, toolName: "read", isError: false });
+			}
+			thrash.end([]);
+
+			const answered = createThrashOutcome({ context: run });
+			const effects = createRunEffectsRecorder(scratch.dir, {
+				onWorkspaceChange: (toolCallId) => answered.changed(toolCallId),
+			});
+			const answeredFiring = answered.fire();
+			const answeredCarried = newCallId();
+			const workerEvent = (value: { type: string } & Record<string, unknown>) => {
+				recordToolExecutionEffects(effects, value);
+				answered.observe(value as unknown as AgentEvent);
+			};
+			const usageMsg = (callId: string, callInvoked: boolean) => ({
+				type: "message_end",
+				message: { role: "assistant", callId, content: [], stopReason: "toolUse", usage: { callInvoked } },
+			});
+			workerEvent(usageMsg(newCallId(), false));
+			workerEvent(usageMsg(answeredCarried, true));
+			const workerCall = (toolCallId: string, toolName: string, args: Record<string, unknown>) => {
+				workerEvent({ type: "tool_execution_start", toolCallId, toolName, args });
+				workerEvent({ type: "tool_execution_end", toolCallId, toolName, isError: false, result: { content: [] } });
+			};
+			workerCall("w-out", "write", { path: join(dirname(scratch.dir), "x4-worker-outside.txt"), content: "x" });
+			workerCall("w-edit", "edit", { path: join(scratch.dir, "alpha", "notes.md"), oldText: "notes", newText: "n" });
+			workerCall("w-read", "read", { path: join(scratch.dir, "beta", "notes.md") });
+			answered.end([]);
+			deepStrictEqual(workerSettled, [
+				{
+					firingId: thrashFiring,
+					surface: "worker.thrash",
+					admittedIn: thrashCarried,
+					outcome: "ignored",
+					fact: { kind: "none" },
+				},
+				{
+					firingId: answeredFiring,
+					surface: "worker.thrash",
+					admittedIn: answeredCarried,
+					outcome: "acted",
+					fact: { kind: "receipt", ref: "w-edit" },
+				},
+			]);
+		} finally {
+			detach();
+			for (const stop of stops) stop();
+			scratch.restore();
+		}
+	});
+
+	// `npm test | head` ends 141 once head stops reading; bash returns it ok (326), but it is never a pass.
+	it("a check a closed pipe ended with exit 141 settles no pass though its result is not an error", async () => {
+		const scratch = await isolatePancodeEnv("pancode-sigpipe-check-");
+		try {
+			const effects = createRunEffectsRecorder(scratch.dir);
+			const args = { command: "npm test | head -5" };
+			recordToolExecutionEffects(effects, { type: "tool_execution_start", toolCallId: "pipe", toolName: "bash", args });
+			recordToolExecutionEffects(effects, {
+				type: "tool_execution_end",
+				toolCallId: "pipe",
+				toolName: "bash",
+				isError: false,
+				result: { content: [], details: { outcome: "nonzero", exitCode: 141 } },
+			});
+			const { checkOutcomes, validationOutcomes } = effects.snapshot();
+			deepStrictEqual(
+				[...checkOutcomes, ...validationOutcomes].filter(([, passed]) => passed),
+				[],
+			);
+		} finally {
+			scratch.restore();
+		}
+	});
 });
 
-describe("session deletion guards", () => {
+describe("turn-recovery-lifecycle", () => {
+	function deferred<T>() {
+		let resolve!: (value: T) => void;
+		const promise = new Promise<T>((done) => {
+			resolve = done;
+		});
+		return { promise, resolve };
+	}
+
+	const stubRuntime = (
+		runtimeId: string,
+		extra: Record<string, unknown> = {},
+		agentExtra: Record<string, unknown> = {},
+	): AgentRuntime =>
+		({
+			runtimeId,
+			runtimeResolution: { contextWindowDetails: { effectiveContextWindow: 131072 } },
+			...extra,
+			agent: { state: { messages: [] }, async continue() {}, async prompt() {}, ...agentExtra },
+		}) as unknown as AgentRuntime;
+
+	const stubRecovery = (overrides: Partial<TurnRecoveryDeps> = {}) =>
+		createTurnRecovery({
+			state: createTurnState(),
+			persistence: { appendRetryStatus() {}, wasPersisted: () => true } as unknown as TurnRecoveryDeps["persistence"],
+			context: { runAutoCompact: async () => true } as unknown as TurnRecoveryDeps["context"],
+			retrySettings: () => DEFAULT_RETRY_SETTINGS,
+			markPersistedUserEcho: async (_text, prompt) => prompt(),
+			emitRetryStatus() {},
+			emitFailureMessage() {},
+			emitNotice() {},
+			...overrides,
+		});
+
+	test("recovery matrix preserves route, output, cancellation and loading policy", async (t) => {
+		type RowOpts = { delay?: number; maxDelayMs?: number; output?: AgentMessage[]; stopDuringWait?: boolean };
+		const cases: Array<[string, RecoveryFailureInput, RecoveryFailureKind, RowOpts?]> = [
+			["cancelled loading request", { runtimeId: "openai", message: "Model is unloaded.", cancelled: true }, "cancelled"],
+			[
+				"LiteLLM pre-output connection",
+				{ runtimeId: "litellm", message: "Connection error." },
+				"connection",
+				{ delay: 2000 },
+			],
+			[
+				"Stop during connection wait",
+				{ runtimeId: "litellm", message: "Connection error." },
+				"connection",
+				{ delay: 2000, stopDuringWait: true },
+			],
+			["LiteLLM HTTP 503", { runtimeId: "litellm", message: "503 Service Unavailable", status: 503 }, "terminal-provider"],
+			["LiteLLM HTTP 429", { runtimeId: "litellm", message: "429 rate limit", status: 429 }, "terminal-provider"],
+			...(
+				[
+					{ type: "text", text: "partial response" },
+					{ type: "thinking", thinking: "partial reasoning" },
+					{ type: "toolCall", id: "call", name: "read", arguments: {} },
+				] as const
+			).map((block): [string, RecoveryFailureInput, RecoveryFailureKind, RowOpts] => [
+				`LiteLLM connection after ${block.type}`,
+				{ runtimeId: "litellm", message: "Connection error." },
+				"terminal-provider",
+				{ output: [{ role: "assistant", content: [block] }] as AgentMessage[] },
+			]),
+			[
+				"LiteLLM connection after tool result",
+				{ runtimeId: "litellm", message: "Connection error." },
+				"terminal-provider",
+				{ output: [{ role: "toolResult", content: [] }] as unknown as AgentMessage[] },
+			],
+			["local loading floor", { runtimeId: "lmstudio", message: "Model is unloaded." }, "model-loading", { delay: 15000 }],
+			[
+				"loading honors operator cap",
+				{ runtimeId: "ollama", message: "model is loading" },
+				"model-loading",
+				{ delay: 5000, maxDelayMs: 5000 },
+			],
+			[
+				"overflow uses compact recovery",
+				{ runtimeId: "litellm", message: "maximum context length exceeded" },
+				"context-overflow",
+			],
+		];
+		for (const [name, input, kind, opts = {}] of cases)
+			await t.test(name, async (c) => {
+				let now = 0;
+				c.mock.timers.enable({ apis: ["setTimeout"] });
+				c.mock.method(performance, "now", () => now);
+				const signal = new AbortController();
+				if (input.cancelled) signal.abort();
+				const cause = new Error(input.message);
+				const failure = classifyRecoveryFailure({
+					...input,
+					cause,
+					hasAttemptOutput: recoveryAttemptHasOutput(opts.output ?? []),
+				});
+				strictEqual(failure.kind, kind);
+				strictEqual(failure.cause, cause);
+				strictEqual(failure.status, input.status);
+				strictEqual(isRetryableRecoveryFailure(failure), opts.delay !== undefined);
+				const settings = { ...DEFAULT_RETRY_SETTINGS, maxRetries: 1, maxDelayMs: opts.maxDelayMs ?? 60000 };
+				if (opts.delay !== undefined) strictEqual(recoveryRetryDelayMs(1, settings, failure), opts.delay);
+				let continues = 0,
+					prompts = 0,
+					compactions = 0;
+				const statuses: string[] = [];
+				const runtime = stubRuntime(
+					input.runtimeId,
+					{},
+					{
+						async continue() {
+							continues++;
+						},
+						async prompt() {
+							prompts++;
+						},
+					},
+				);
+				const recovery = stubRecovery({
+					turnSignal: () => signal.signal,
+					turnIdentity: () => signal,
+					context: {
+						async runAutoCompact() {
+							compactions++;
+							return true;
+						},
+					} as unknown as TurnRecoveryDeps["context"],
+					retrySettings: () => settings,
+					emitRetryStatus: (status) => statuses.push(status.phase),
+				});
+				try {
+					const pending = recovery.runTransientRetryChain(
+						runtime,
+						"request",
+						{ stopReason: "error", errorMessage: input.message },
+						opts.output,
+					);
+					if (opts.stopDuringWait) signal.abort();
+					if (opts.delay !== undefined) {
+						now = opts.delay;
+						c.mock.timers.tick(opts.delay);
+					}
+					await pending;
+					strictEqual(continues, opts.delay !== undefined && !opts.stopDuringWait ? 1 : 0);
+					if (opts.stopDuringWait) strictEqual(statuses.filter((phase) => phase === "cancelled").length, 1);
+					if (kind === "context-overflow") {
+						await recovery.runCompactAndRetry(runtime, "request", new ContextOverflowError(input.message, cause));
+						deepStrictEqual([compactions, prompts], [1, 1]);
+					} else deepStrictEqual([compactions, prompts], [0, 0]);
+					strictEqual(getEventListeners(signal.signal, "abort").length, 0);
+				} finally {
+					recovery.cancelRetryCountdown();
+				}
+			});
+	});
+
+	test("socket drops, closed connections and the WebSocket age limit retry; overflow and content filter stay final (PI-1)", () => {
+		const cases: Array<[string, RecoveryFailureKind]> = [
+			["read ECONNRESET", "transient-provider"],
+			["write EPIPE", "transient-provider"],
+			["connect ETIMEDOUT 1.2.3.4:443", "transient-provider"],
+			["Connection closed.", "transient-provider"],
+			['{"type":"error","error":{"type":"api_error","message":"Connection closed."}}', "transient-provider"],
+			["Responses websocket connection limit reached", "transient-provider"],
+			["websocket_connection_limit_reached", "transient-provider"],
+			["connection reset by peer", "transient-provider"],
+			["maximum context length exceeded; connection closed", "context-overflow"],
+			["provider content filter refused the response (content_filter): Connection closed.", "terminal-provider"],
+		];
+		for (const [message, kind] of cases)
+			strictEqual(classifyRecoveryFailure({ runtimeId: "openai-codex", message }).kind, kind, message);
+	});
+
+	test("the overflow notice says PanCode refused when its own guard stopped the request before sending", async () => {
+		const notices: string[] = [];
+		const runtime = stubRuntime("litellm", {
+			runtimeResolution: { contextWindowDetails: { effectiveContextWindow: 28000 } },
+		});
+		const recovery = stubRecovery({ emitNotice: (text) => notices.push(text) });
+		const local = `${LOCAL_CONTEXT_OVERFLOW_PREFIX}: the request would leave 1 output tokens of a 28000-token window (estimated input 27999), below the usable minimum of 3500.`;
+		await recovery.runCompactAndRetry(runtime, "request", new ContextOverflowError(local, new Error(local)));
+		await recovery.runCompactAndRetry(runtime, "request", new ContextOverflowError("maximum context length exceeded"));
+		ok(notices[0]?.startsWith("[PanCode] PanCode refused this request before sending it"), notices[0]);
+		ok(!notices[0]?.includes("Server rejected"), notices[0]);
+		ok(notices[1]?.startsWith("[PanCode] Server rejected this request"), notices[1]);
+	});
+
+	test("an OAuth rejection refreshes the sent token once, then retries or ends with the login remedy (#427)", async (t) => {
+		const rejection = "Your authentication token has expired. Please try refreshing it.";
+		for (const status of [401, undefined]) {
+			const failure = classifyRecoveryFailure({ runtimeId: "openai-codex", message: rejection, status });
+			strictEqual(failure.kind, "auth");
+			strictEqual(isRetryableRecoveryFailure(failure), false);
+		}
+		for (const refreshed of [true, false])
+			await t.test(refreshed ? "refresh succeeds" : "refresh fails", async () => {
+				const errOf = (m: unknown) => (m as { errorMessage?: string } | undefined)?.errorMessage;
+				const failed = {
+					role: "assistant",
+					content: [],
+					stopReason: "error",
+					errorMessage: rejection,
+				} as unknown as AgentMessage;
+				const state = {
+					messages: [failed] as AgentMessage[],
+					model: { api: "openai-codex-responses", provider: "openai-codex", id: "gpt-6-luna" },
+				};
+				const rejectedKeys: Array<string | undefined> = [];
+				const statuses: Array<{ phase: string; errorMessage?: string }> = [];
+				let continues = 0;
+				const runtime = stubRuntime(
+					"openai-codex",
+					{
+						lastProviderStatus: 401,
+						lastAuthResolution: { providerId: "openai-codex", source: "stored-oauth", apiKey: "stale" },
+						runtimeResolution: { connection: { id: "codex" }, runtime: { id: "openai-codex" } },
+					},
+					{
+						state,
+						async continue() {
+							continues++;
+							state.messages.push(textMsg("ok"));
+						},
+					},
+				);
+				const recovery = stubRecovery({
+					auth: {
+						resolveForConnection: async (_t: unknown, _r: unknown, opts?: { rejectedApiKey?: string }) => {
+							rejectedKeys.push(opts?.rejectedApiKey);
+							return refreshed
+								? { providerId: "openai-codex", available: true, source: "stored-oauth", apiKey: "fresh" }
+								: { providerId: "openai-codex", available: false, source: "stored-oauth", detail: "refresh rejected" };
+						},
+					} as unknown as NonNullable<TurnRecoveryDeps["auth"]>,
+					context: {} as TurnRecoveryDeps["context"],
+					retrySettings: () => ({ ...DEFAULT_RETRY_SETTINGS, enabled: false }),
+					emitRetryStatus: (s) =>
+						statuses.push({ phase: s.phase, ...(s.errorMessage ? { errorMessage: s.errorMessage } : {}) }),
+				});
+				const handled = await recovery.runTransientRetryChain(
+					runtime,
+					"request",
+					{ stopReason: "error", errorMessage: rejection, message: failed },
+					[failed],
+				);
+				strictEqual(handled, true);
+				deepStrictEqual(rejectedKeys, ["stale"], "exactly one forced refresh of the token that was sent");
+				strictEqual(continues, refreshed ? 1 : 0);
+				deepStrictEqual(
+					statuses.map((s) => s.phase),
+					["retrying", refreshed ? "recovered" : "exhausted"],
+				);
+				ok(statuses[0]?.errorMessage?.includes("connection 'codex'"), statuses[0]?.errorMessage);
+				const tail = state.messages.at(-1);
+				if (refreshed) {
+					strictEqual(errOf(tail), undefined, "the rejected round was pruned before the retry");
+					strictEqual(state.messages.length, 1);
+				} else {
+					const remedy = errOf(tail);
+					ok(remedy?.includes("connection 'codex'") && remedy.includes("pancode auth login openai-codex"), remedy);
+					strictEqual(statuses[1]?.errorMessage, remedy);
+					ok(!remedy?.includes("refresh rejected"), "provider refresh diagnostics stay out of the remedy");
+				}
+			});
+	});
+
+	test("a retried request is recorded recovered when it answers, not when the rest of its turn ends (C-26)", async () => {
+		const failed = {
+			role: "assistant",
+			content: [],
+			stopReason: "error",
+			errorMessage: "Connection error.",
+		} as unknown as AgentMessage;
+		const answered = {
+			role: "assistant",
+			content: [{ type: "toolCall", id: "call", name: "read", arguments: {} }],
+			stopReason: "toolUse",
+		} as unknown as AgentMessage;
+		const done = textMsg("done");
+		type Listener = (event: { type: string; message?: AgentMessage }) => unknown;
+		type Round = (turn: { emit(m: AgentMessage): Promise<void>; abort(): void; phases(): string[] }) => Promise<void>;
+		const chain = async (...rounds: Round[]) => {
+			const state = { messages: [failed] as AgentMessage[] };
+			const listeners = new Set<Listener>();
+			const statuses: Array<[string, number]> = [];
+			const controller = new AbortController();
+			const turn = {
+				async emit(message: AgentMessage) {
+					state.messages.push(message);
+					for (const l of listeners) await l({ type: "message_end", message });
+				},
+				abort: () => controller.abort(),
+				phases: () => statuses.map(([phase]) => phase),
+			};
+			const runtime = stubRuntime(
+				"litellm",
+				{ runtimeResolution: { connection: { id: "gw" }, runtime: { id: "litellm" } } },
+				{
+					state,
+					subscribe: (l: Listener) => {
+						listeners.add(l);
+						return () => listeners.delete(l);
+					},
+					async continue() {
+						const round = rounds.shift();
+						ok(round, "no more rounds scripted");
+						await round(turn);
+					},
+				},
+			);
+			const recovery = stubRecovery({
+				context: {} as TurnRecoveryDeps["context"],
+				retrySettings: () => ({ ...DEFAULT_RETRY_SETTINGS, baseDelayMs: 1, maxDelayMs: 1 }),
+				turnSignal: () => controller.signal,
+				emitRetryStatus: (s) => {
+					if (s.phase !== "waiting") statuses.push([s.phase, s.attempt]);
+				},
+			});
+			const handled = await recovery.runTransientRetryChain(
+				runtime,
+				"request",
+				{ stopReason: "error", errorMessage: "Connection error.", message: failed },
+				[failed],
+			);
+			return { handled, statuses, phases: turn.phases(), listeners: listeners.size, messages: state.messages };
+		};
+
+		let atAnswer: string[] = [];
+		const answeredThenDone = await chain(async (turn) => {
+			await turn.emit(answered);
+			atAnswer = turn.phases();
+			await turn.emit(done);
+		});
+		strictEqual(answeredThenDone.handled, true);
+		deepStrictEqual(atAnswer, ["scheduled", "retrying", "recovered"]);
+		deepStrictEqual(
+			answeredThenDone.phases,
+			["scheduled", "retrying", "recovered"],
+			"a second answer records nothing more",
+		);
+		strictEqual(answeredThenDone.listeners, 0);
+
+		const freshLadder = await chain(
+			async (turn) => {
+				await turn.emit(answered);
+				throw new Error("Connection error.");
+			},
+			async (turn) => turn.emit(done),
+		);
+		deepStrictEqual(freshLadder.statuses, [
+			["scheduled", 1],
+			["retrying", 1],
+			["recovered", 1],
+			["scheduled", 1],
+			["retrying", 1],
+			["recovered", 1],
+		]);
+		strictEqual(freshLadder.listeners, 0);
+		const [asked, result, notice, ...rest] = freshLadder.messages;
+		strictEqual(asked, answered);
+		ok(result?.role === "toolResult" && result.toolCallId === "call" && result.isError);
+		ok(notice?.role === "user" && JSON.stringify(notice.content).includes("may have partly run"));
+		deepStrictEqual(rest, [done]);
+
+		const laterRefusal = await chain(async (turn) => {
+			await turn.emit(answered);
+			throw Object.assign(new Error("Bad request."), { status: 400 });
+		});
+		strictEqual(laterRefusal.handled, true);
+		deepStrictEqual(laterRefusal.phases, ["scheduled", "retrying", "recovered"]);
+		strictEqual(laterRefusal.listeners, 0);
+
+		const lateAnswer = await chain(async (turn) => {
+			turn.abort();
+			await turn.emit(answered);
+		});
+		strictEqual(lateAnswer.handled, true);
+		deepStrictEqual(lateAnswer.phases, ["scheduled", "retrying"]);
+		strictEqual(lateAnswer.listeners, 0);
+	});
+
+	test("Stop fences deferred preparation and compaction before model calls or late publication", async (t) => {
+		for (const phase of ["prepare", "compaction"] as const)
+			for (const navigate of [false, true]) {
+				await t.test(`${phase}: Stop${navigate ? " then new session" : " alone"}`, async () => {
+					const scratch = await isolatePancodeEnv("pancode-recovery-lifecycle-");
+					process.env.PANCODE_FORCE_COMPACT = phase === "compaction" ? "1" : "0";
+					const bus = createTelemetryHub();
+					const session = createSessionBundle({ bus, getContract: () => undefined }).contract;
+					const entered = deferred<void>();
+					const prepared = deferred<CompiledSessionPrompt>();
+					const compacted = deferred<CompactResult>();
+					let compactionSignal: AbortSignal | undefined;
+					let modelCalls = 0;
+					let publishedReductions = 0;
+					bus.subscribe("context.pruned", () => {
+						publishedReductions++;
+					});
+					const fx = createSessionLoopFixture({
+						configureSettings: (s) => {
+							s.routes.main = "default/gpt-4o:off";
+							s.context.workingSet.enabled = false;
+						},
+						deps: {
+							session,
+							bus,
+							createAgent: (options) =>
+								createEngineAgent({
+									...options,
+									streamFn: () => {
+										modelCalls++;
+										throw new Error("unexpected model call");
+									},
+								}),
+							...(phase === "prepare"
+								? {
+										prompts: {
+											inputEpoch: () => "fixture",
+											compileSessionPrompt: () => {
+												entered.resolve();
+												return prepared.promise;
+											},
+										} as unknown as PromptsContract,
+									}
+								: {
+										autoCompact: async (_instructions, _trigger, budget) => {
+											compactionSignal = budget?.signal;
+											entered.resolve();
+											const result = await compacted.promise;
+											budget?.signal?.throwIfAborted();
+											return result;
+										},
+									}),
+						},
+					});
+					const model = fx.connection.defaultModel ?? "gpt-4o";
+					session.create({ cwd: scratch.dir, connection: fx.connection.id, model });
+					try {
+						const submitting = fx.loop.submit("deferred synthetic request");
+						await entered.promise;
+						strictEqual(modelCalls, 0);
+						fx.loop.cancel();
+						if (phase === "compaction") strictEqual(compactionSignal?.aborted, true);
+						if (navigate) {
+							session.create({ cwd: scratch.dir, connection: fx.connection.id, model });
+							fx.loop.resetForSession(null);
+						}
+						const currentId = session.current()?.id;
+						const before = JSON.stringify(session.readEntries());
+						prepared.resolve({
+							systemPrompt: "late prepared prompt",
+							systemPromptHash: "late-hash",
+							tokenEstimate: 3,
+							sections: [],
+							fragmentManifest: [],
+						});
+						compacted.resolve({
+							summary: syntheticCompactionSummary("late checkpoint"),
+							tokensBefore: 10000,
+							firstKeptEntryIndex: 0,
+							firstKeptTurnId: null,
+							messagesSummarized: 1,
+							conversationMessagesSummarized: 1,
+							isSplitTurn: false,
+						});
+						await submitting;
+						strictEqual(modelCalls, 0);
+						strictEqual(session.current()?.id, currentId);
+						strictEqual(publishedReductions, 0);
+						ok(!JSON.stringify(session.readEntries()).includes("late-hash"));
+						strictEqual(
+							session.readEntries().some((entry) => entry.kind === "compactionSummary"),
+							false,
+						);
+						if (navigate) strictEqual(JSON.stringify(session.readEntries()), before);
+					} finally {
+						await fx.dispose();
+						await session.close();
+						bus.clear();
+						scratch.restore();
+					}
+				});
+			}
+	});
+});
+
+describe("turn-scope-shell-note", () => {
+	test("a narrowed scope that keeps bash beside the file tools says what the file tools are for", () => {
+		const guidance = turnScopeGuidance(
+			templateToolConstraints({ name: "desk:advance", allowedTools: ["read", "grep", "find", "ls", "bash", "write"] }),
+		);
+		ok(
+			guidance.includes(
+				"bash is admitted for the commands this task runs; use read and grep for files and find/ls through gateway for listings, not shell commands.",
+			),
+			guidance,
+		);
+		strictEqual(
+			turnScopeGuidance(templateToolConstraints({ name: "x", allowedTools: ["bash", "write"] })).includes("admitted for"),
+			false,
+		);
+	});
+});
+
+describe("continuation-last-tool-call", () => {
+	const SECRET = "sk-ant-api03-continuationfixture0123456789abcdefghijklmnop";
+
+	async function stoppedTurn(
+		dir: string,
+		mode: "undeclared" | "declared" | "handover" | "bare" | "rounds" | "narrated" | "continued",
+	) {
+		const declared = mode === "declared" || mode === "handover";
+		const headless = mode === "rounds" || mode === "narrated" || mode === "continued";
+		const journals = newJournals();
+		let queued = false;
+		const submitted: PromptSubmitInput[] = [];
+		const decisions: unknown[] = [];
+		const gates: string[] = [];
+		const toolChoice = createMiddlewareToolChoiceControl();
+		const toolRegistry = createRegistry({ safety: createWorkerSafety() });
+		toolRegistry.register(finishTool);
+		let prompts = 0;
+		const fx = createSessionLoopFixture({
+			session: { id: "continuation-session", cwd: dir, cwdHash: "continuation-repo" },
+			deps: {
+				middlewareToolChoice: toolChoice,
+				toolRegistry,
+				...(headless ? { headless: true } : {}),
+				telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
+				getAutonomy: () => "yolo",
+				promptSubmit: async (input) => {
+					submitted.push(input);
+					return { kind: "pass", text: input.text };
+				},
+				createAgent: scriptedAgent(
+					async ({ options, state, emit, push, agent }, input) => {
+						const emitBudget = () =>
+							fx.bus.emit("safety.tool_budget_exceeded", {
+								tool: "bash",
+								callsThisTurn: 60,
+								softBudget: 60,
+								hardCeiling: 75,
+								interrupted: false,
+								at: Date.now(),
+							});
+						const gate = async (call: { type: "toolCall"; id: string; name: string; arguments: unknown }) => {
+							const assistantMessage = {
+								role: "assistant",
+								content: [{ type: "thinking", thinking: "done" }, call],
+								stopReason: "toolUse",
+								timestamp: Date.now(),
+							} as unknown as AgentMessage;
+							state.messages.push(assistantMessage);
+							const beforeToolCall = (
+								options as unknown as {
+									beforeToolCall?: (ctx: {
+										assistantMessage: unknown;
+										toolCall: unknown;
+									}) => Promise<{ reason?: string } | undefined>;
+								}
+							)?.beforeToolCall;
+							const blocked = await beforeToolCall?.({ assistantMessage, toolCall: call });
+							if (blocked?.reason) {
+								gates.push(blocked.reason);
+								return;
+							}
+							const tool = state.tools?.find((candidate) => candidate.name === call.name);
+							if (!tool) {
+								gates.push("ran");
+								return;
+							}
+							await emit({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: call.arguments });
+							const result = await tool.execute(call.id, call.arguments as Record<string, unknown>);
+							const isError = (result as { isError?: boolean }).isError === true;
+							await emit({ type: "tool_execution_end", toolCallId: call.id, toolName: call.name, result, isError });
+							await push({
+								...result,
+								role: "toolResult",
+								toolName: call.name,
+								toolCallId: call.id,
+								isError,
+								timestamp: Date.now(),
+							} as AgentMessage);
+							gates.push(result.content.find((block) => block.type === "text")?.text ?? "");
+						};
+
+						prompts++;
+						await emit({ type: "agent_start" });
+						await emit({ type: "turn_start" });
+						if (prompts === 2 && mode === "continued") {
+							await push(userMsg(typeof input === "string" ? input : ""));
+							await gate({ type: "toolCall", id: "call-c", name: "finish", arguments: { state: "done" } });
+						}
+						if (prompts === 1) {
+							await push({
+								role: "assistant",
+								content: [
+									{
+										type: "toolCall",
+										id: "call-1",
+										name: "bash",
+										arguments: { command: `curl -H 'x-api-key: ${SECRET}' https://example.invalid`, note: "n".repeat(900) },
+									},
+								],
+								stopReason: "toolUse",
+								timestamp: Date.now(),
+							} as unknown as AgentMessage);
+							await push({
+								role: "toolResult",
+								toolCallId: "call-1",
+								toolName: "bash",
+								content: [{ type: "text", text: "exit 22" }],
+								isError: true,
+								timestamp: Date.now(),
+							} as unknown as AgentMessage);
+							emitBudget();
+							if (mode === "narrated") {
+								await push({
+									role: "assistant",
+									content: [
+										{ type: "text", text: "Let me read package.json." },
+										{ type: "toolCall", id: "call-r", name: "read", arguments: { path: "package.json" } },
+									],
+									stopReason: "toolUse",
+									timestamp: Date.now(),
+								} as unknown as AgentMessage);
+								await gate({ type: "toolCall", id: "call-n", name: "finish", arguments: { state: "done" } });
+							}
+							if (mode === "continued") await push(textMsg("The CI run is still red."));
+						}
+						if (prompts === 1 && declared) {
+							toolChoice.apply([{ kind: "require_tool", toolName: "verify" }]);
+							const message = {
+								role: "assistant",
+								content: [{ type: "toolCall", id: "call-f", name: "finish", arguments: { state: "partly_done" } }],
+								stopReason: "toolUse",
+								toolRounds: [{ kind: "required", toolName: "verify", choice: "auto" }],
+								timestamp: Date.now(),
+							} as unknown as AgentMessage;
+							await push(message);
+							const completion = { state: "partly_done", limitations: [], unverified: [] };
+							const result = { content: [{ type: "text", text: "declared" }], details: { completion }, terminate: true };
+							await emit({ type: "tool_execution_start", toolCallId: "call-f", toolName: "finish", args: completion });
+							await emit({ type: "tool_execution_end", toolCallId: "call-f", toolName: "finish", result, isError: false });
+							queued = mode === "handover";
+							decisions.push(await agent.finishTurn?.({ message, toolResults: [] }));
+							if (mode === "handover") {
+								queued = false;
+								await emit({ type: "turn_start" });
+								await push(userMsg("also update the notes"));
+								toolChoice.apply([{ kind: "require_tool", toolName: "verify" }]);
+								const next = textMsg("Updated.", { toolRounds: [{ kind: "required", toolName: "verify", choice: "auto" }] });
+								await push(next);
+								decisions.push(await agent.finishTurn?.({ message: next, toolResults: [] }));
+								await emit({ type: "agent_end", messages: [next] });
+								return;
+							}
+							await emit({ type: "agent_end", messages: [message] });
+							return;
+						}
+						if (prompts === 2 && mode === "bare") {
+							await push(userMsg(typeof input === "string" ? input : ""));
+							const finish = { type: "toolCall" as const, id: "call-b", name: "finish", arguments: { state: "done" } };
+							await gate({ ...finish, id: "call-r" });
+							await push(userMsg("what changed?"));
+							await gate({ ...finish, id: "call-g" });
+							await gate(finish);
+							const reply = textMsg("Nothing changed: CI is green.");
+							await push(reply);
+							decisions.push(await agent.finishTurn?.({ message: reply, toolResults: [] }));
+							await emit({ type: "agent_end", messages: state.messages });
+							return;
+						}
+						if (mode === "rounds" && (prompts === 2 || prompts === 3)) {
+							(state as { tools?: Array<{ name: string }> }).tools = [{ name: "finish" }];
+							await emit({
+								type: "tool_execution_start",
+								toolCallId: `call-${prompts}`,
+								toolName: "bash",
+								args: { command: "true" },
+							});
+							await emit({
+								type: "tool_execution_end",
+								toolCallId: `call-${prompts}`,
+								toolName: "bash",
+								result: { content: [{ type: "text", text: "ok" }] },
+								isError: false,
+							});
+							const reply = textMsg("Still going.");
+							await push(reply);
+							decisions.push(await agent.finishTurn?.({ message: reply, toolResults: [] }));
+							if (prompts === 2) emitBudget();
+							await emit({ type: "agent_end", messages: [reply] });
+							return;
+						}
+						const message = textMsg("fixture reply");
+						await push(message);
+						await emit({ type: "agent_end", messages: [message] });
+					},
+					{
+						agentProps: {
+							hasQueuedMessages: () => queued,
+							async continue() {
+								throw new Error("the fixture never retries");
+							},
+						},
+					},
+				),
+			},
+		});
+		let sealed: SealedCompletion | null = null;
+		const turns: Array<{ bareFinishRefusals?: number }> = [];
+		const unsubscribe = telemetryHub().subscribe("turn.settled", (payload: unknown) => {
+			turns.push(payload as { bareFinishRefusals?: number });
+		});
+		try {
+			await fx.loop.submit("poll CI until green");
+			await fx.loop.whenSettled();
+			sealed = fx.loop.lastTurnCompletion?.() ?? null;
+		} finally {
+			await fx.dispose();
+			unsubscribe();
+			await journals.flush();
+		}
+		return { submitted, decisions, entries: fx.entries, gates, sealed, turns };
+	}
+
+	test("a continuation's prompt_submit names the last tool call; an operator prompt does not", async (t) => {
+		const scratch = await isolatePancodeEnv("pancode-continuation-call-");
+		t.after(() => scratch.restore());
+		const { submitted } = await stoppedTurn(scratch.dir, "undeclared");
+
+		strictEqual(submitted.length, 2);
+		const [operator, continuation] = submitted;
+		strictEqual(operator?.origin.origin, "operator");
+		strictEqual(operator?.origin.lastToolCall, undefined);
+		strictEqual(continuation?.origin.origin, "continuation");
+		const call = continuation?.origin.lastToolCall;
+		ok(call);
+		strictEqual(call.tool, "bash");
+		strictEqual(call.outcome, "error");
+		const command = String(call.args?.command);
+		ok(!command.includes(SECRET), command);
+		ok(command.startsWith("curl -H"), command);
+		strictEqual(call.args?.note, `${"n".repeat(400)}… (900 chars)`);
+
+		const source = join(scratch.dir, "source");
+		const workspace = join(scratch.dir, "workspace");
+		mkdirSync(source);
+		mkdirSync(workspace);
+		const events: ExtensionHookEvent[] = [];
+		const bridge = createExtensionRuntimeHookBridge();
+		bridge.bind({
+			hook: async (_id, event) => {
+				events.push(event);
+				return { kind: "ok", effects: [] };
+			},
+			notify: () => {},
+		});
+		for (const [id, access] of [
+			["desk", []],
+			["ledger", ["tool-args"]],
+		] as const) {
+			const dir = join(source, id);
+			mkdirSync(dir);
+			writeFileSync(
+				join(dir, "pancode-extension.json"),
+				JSON.stringify({
+					id,
+					name: id,
+					version: "1.0.0",
+					description: "Reads why a continuation started",
+					runtime: {
+						api: 2,
+						entrypoint: "extension.mjs",
+						access,
+						hooks: [{ on: "prompt_submit", timeoutMs: 1000, onTimeout: "pass", onError: "pass" }],
+					},
+				}),
+			);
+			writeFileSync(join(dir, "extension.mjs"), "export default () => {};\n");
+			ok(installExtension(dir, { cwd: workspace, scope: "user" }).extension?.loadable);
+		}
+		const gate = buildExtensionPromptGate(listInstalledExtensions(readServedPlugins, workspace, { all: true }), bridge, {
+			generation: 1,
+			recordReceipt: () => {},
+		});
+		ok(continuation);
+		await gate.run(continuation.typed, true, continuation.origin);
+		const { args: _args, ...withoutArgs } = call;
+		const byAccess = events.map((event) => (event as { lastToolCall?: { args?: unknown } }).lastToolCall);
+		strictEqual(byAccess.length, 2);
+		deepStrictEqual(
+			byAccess.find((entry) => entry?.args === undefined),
+			withoutArgs,
+		);
+		deepStrictEqual(
+			byAccess.find((entry) => entry?.args !== undefined),
+			call,
+		);
+		ok(events.every((event) => event.point === "prompt_submit" && event.origin === "continuation"));
+		events.length = 0;
+		await gate.run(operator?.typed ?? "", true, operator?.origin);
+		ok(events.every((event) => event.point === "prompt_submit" && !("lastToolCall" in event)));
+	});
+
+	test("a turn declared through finish is never continued: no required-tool round, no yolo continuation (FX-38)", async (t) => {
+		const scratch = await isolatePancodeEnv("pancode-continuation-declared-");
+		t.after(() => scratch.restore());
+		const { submitted, decisions } = await stoppedTurn(scratch.dir, "declared");
+		deepStrictEqual(decisions, [undefined]);
+		strictEqual(submitted.length, 1);
+		strictEqual(submitted[0]?.origin.origin, "operator");
+
+		const handover = await stoppedTurn(scratch.dir, "handover");
+		deepStrictEqual(handover.decisions, [undefined, { action: "continue" }]);
+		const rowOf = (pred: (payload: Record<string, unknown>) => boolean) =>
+			handover.entries.findIndex(
+				(entry) => entry.kind === "message" && pred((entry as { payload: Record<string, unknown> }).payload ?? {}),
+			);
+		const terminal = rowOf((p) => p.terminalToolResult === true && p.toolCallId === "call-f");
+		const followUp = rowOf((p) => p.text === "also update the notes");
+		ok(terminal >= 0 && followUp > terminal, `terminal row ${terminal}, follow-up row ${followUp}`);
+	});
+
+	test("a bare finish records its declaration and asks for the reply, counted on turn.settled; the reply ends the turn declared (#316)", async (t) => {
+		const scratch = await isolatePancodeEnv("pancode-continuation-bare-");
+		t.after(() => scratch.restore());
+		const { submitted, decisions, gates, sealed, entries, turns } = await stoppedTurn(scratch.dir, "bare");
+		strictEqual(submitted[1]?.origin.origin, "continuation");
+		const asked = `completion declared: done\n${FINISH_REPLY_REQUEST}\n`;
+		deepStrictEqual(gates, [asked, asked, asked]);
+		deepStrictEqual(
+			turns.map((turn) => turn.bareFinishRefusals ?? 0),
+			[0, 3],
+			JSON.stringify(turns),
+		);
+		strictEqual(sealed?.declared, true);
+		strictEqual(sealed?.claimed, "done");
+		deepStrictEqual(decisions, [undefined]);
+		strictEqual(submitted.length, 2);
+		const retries = entries.flatMap((entry) => {
+			const payload = (entry as { payload?: { toolCallId?: string; protocolRetry?: boolean } }).payload;
+			return entry.kind === "message" && entry.role === "tool_result" && payload?.protocolRetry === true
+				? [payload.toolCallId]
+				: [];
+		});
+		deepStrictEqual(retries, []);
+	});
+
+	test("repeated bare finish with reworded summaries ends undeclared on abort within the repeat-detector bound (attended and headless)", async (t) => {
+		for (const headless of [false, true] as const) {
+			const scratch = await isolatePancodeEnv(`pancode-bare-finish-bound-${headless ? "headless" : "attended"}-`);
+			const faux = registerEngineFauxProvider({
+				api: `bare-finish-bound-${headless ? "headless" : "attended"}`,
+				models: [{ id: "chat" }],
+				tokensPerSecond: 0,
+			});
+			try {
+				const journals = newJournals();
+				let requests = 0;
+				const finish = (index: number) => ({
+					type: "toolCall" as const,
+					id: `fin-${index}`,
+					name: "finish",
+					arguments: { state: "partly_done", unverified: [`reworded summary ${index}`] },
+				});
+				faux.setResponses(
+					Array.from({ length: 20 }, () => () => fauxAssistantMessage(finish(++requests), { stopReason: "toolUse" })),
+				);
+				const capabilities = { chat: true, tools: true, reasoning: false, contextWindow: 131072, maxTokens: 8192 };
+				const runtime = {
+					id: "fixture",
+					displayName: "Fixture",
+					kind: "http",
+					tier: "cloud",
+					apiFamily: "openai-completions",
+					auth: "none",
+					defaultCapabilities: capabilities,
+					synthesizeModel: (_target: unknown, id: string) => faux.getModel(id),
+				} as unknown as RuntimeDescriptor;
+				const connection = {
+					id: "chat-target",
+					runtime: "fixture",
+					url: "https://chat.invalid/v1",
+					defaultModel: "chat",
+					capabilities: { contextWindow: 131072 },
+				};
+				const providers = {
+					list: () => [
+						{
+							connection,
+							runtime,
+							available: true,
+							capabilities,
+							discoveredModels: ["chat"],
+							discoveredModelsSource: "probe",
+							probeCapabilities: null,
+						},
+					],
+					getConnection: () => connection,
+					getRuntime: () => runtime,
+					getDetectedReasoning: () => false,
+				} as unknown as ProvidersContract;
+				const bus = createTelemetryHub();
+				const guard = createLoopGuardRegistration({
+					safety: loopSafety(),
+					bus,
+					turnBlockBudget: INTERACTIVE_LOOP_BLOCK_BUDGET,
+					sameCallBlockLimit: INTERACTIVE_SAME_CALL_BLOCK_LIMIT,
+					turnSynthesisLockout: true,
+				});
+				const middleware = createMiddlewareBundle({ registrations: [guard] }).contract;
+				const toolRegistry = createRegistry({ safety: createWorkerSafety(), middleware });
+				toolRegistry.register(finishTool);
+
+				const settledTurns: Array<{ bareFinishRefusals?: number; noAnswer?: string; terminal?: { cause?: string } }> = [];
+				const unsub = telemetryHub().subscribe("turn.settled", (payload: unknown) => {
+					settledTurns.push(payload as { bareFinishRefusals?: number; noAnswer?: string; terminal?: { cause?: string } });
+				});
+				let finalMessages: AgentMessage[] = [];
+				const fx = createSessionLoopFixture({
+					configureSettings: (s) => {
+						s.connections = [connection];
+						s.routes.main = `${connection.id}/chat:off`;
+					},
+					session: { id: `bare-finish-${headless ? "h" : "a"}`, cwd: scratch.dir, cwdHash: "bare-finish-repo" },
+					deps: {
+						...(headless ? { headless: true } : {}),
+						providers,
+						knownConnections: () => new Set([connection.id]),
+						bus,
+						toolRegistry,
+						middleware,
+						telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
+						createAgent: (options) => createEngineAgent(options),
+						prompts: {
+							inputEpoch: () => 0,
+							compileSessionPrompt: async () => ({
+								systemPrompt: "fixture prompt",
+								systemPromptHash: "fixture",
+								tokenEstimate: 1,
+								sections: [],
+								fragmentManifest: [],
+							}),
+						} as unknown as PromptsContract,
+					},
+				});
+				const unsubStop = subscribeLoopGuardStop(bus, fx.loop);
+				fx.loop.onEvent((event) => {
+					if (event.type === "agent_end") finalMessages = [...event.messages];
+				});
+				try {
+					await fx.loop.submit("finish without replying");
+					await fx.loop.whenSettled();
+					strictEqual(requests, 7, `headless=${headless}: expected 7 requests, got ${requests}`);
+					strictEqual(fx.loop.lastTurnCompletion?.()?.declared, false, `headless=${headless}`);
+					strictEqual(settledTurns.at(-1)?.bareFinishRefusals, 2, `headless=${headless}: ${JSON.stringify(settledTurns)}`);
+					strictEqual(settledTurns.at(-1)?.terminal?.cause, "loop_guard", `headless=${headless}`);
+					deepStrictEqual(
+						classifyTurnEnding(finalMessages.slice(0, -1)),
+						{ kind: "no_answer", cause: "finish_without_reply", toolsRan: 0 },
+						`headless=${headless}`,
+					);
+					const retries = fx.entries.filter(
+						(entry) =>
+							entry.kind === "message" &&
+							entry.role === "tool_result" &&
+							(entry as { payload?: { protocolRetry?: boolean } }).payload?.protocolRetry === true,
+					);
+					deepStrictEqual(retries, [], `headless=${headless}`);
+
+					const reply = { type: "text" as const, text: "The checks are still outstanding." };
+					for (const [responses, claimed] of [
+						[[fauxAssistantMessage(reply)], null],
+						[[fauxAssistantMessage([reply, finish(21)], { stopReason: "toolUse" })], "partly_done"],
+						[[fauxAssistantMessage(finish(22), { stopReason: "toolUse" }), fauxAssistantMessage(reply)], "partly_done"],
+					] as const) {
+						requests = 0;
+						faux.setResponses(
+							responses.map((response) => () => {
+								requests++;
+								return response;
+							}),
+						);
+						await fx.loop.submit("Report status.");
+						await fx.loop.whenSettled();
+						strictEqual(requests, responses.length);
+						strictEqual(fx.loop.lastTurnCompletion?.()?.claimed, claimed);
+					}
+				} finally {
+					unsubStop();
+					await fx.dispose();
+					unsub();
+					await journals.flush();
+				}
+			} finally {
+				faux.unregister();
+				scratch.restore();
+			}
+		}
+		void t;
+	});
+
+	test("a headless turn has replied only when its answer has a reply, read through the turn runtime (CLI-P49)", async (t) => {
+		const scratch = await isolatePancodeEnv("pancode-continuation-headless-reply-");
+		t.after(() => scratch.restore());
+		const asked = [`completion declared: done\n${FINISH_REPLY_REQUEST}\n`];
+		deepStrictEqual((await stoppedTurn(scratch.dir, "narrated")).gates, asked);
+		const continued = await stoppedTurn(scratch.dir, "continued");
+		strictEqual(continued.submitted[1]?.origin.origin, "continuation");
+		deepStrictEqual(continued.gates, asked);
+	});
+
+	test("yolo continuations of one operator prompt share its finish round and nudges (FX-41)", async (t) => {
+		const scratch = await isolatePancodeEnv("pancode-continuation-rounds-");
+		t.after(() => scratch.restore());
+		const { submitted, decisions } = await stoppedTurn(scratch.dir, "rounds");
+		deepStrictEqual(
+			submitted.map((input) => input.origin.origin),
+			["operator", "continuation", "continuation"],
+		);
+		deepStrictEqual(decisions, [{ action: "continue" }, undefined]);
+
+		const caps = new ContinuationState();
+		ok(caps.request());
+		ok(caps.request("verification"));
+		caps.takeRequest();
+		caps.beginPrompt({ requestContinuation: false, yoloContinuation: true });
+		strictEqual(caps.request(), false);
+		strictEqual(caps.request("verification"), false);
+		caps.beginPrompt({ requestContinuation: false, yoloContinuation: false });
+		ok(caps.request());
+	});
+});
+
+describe("contracts/assistant-text-tool-order", () => {
+	const MODEL_ID = "fake-model";
+	const sse = (frames: unknown[]) =>
+		new Response(`${frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("")}data: [DONE]\n\n`, {
+			headers: { "content-type": "text/event-stream" },
+		});
+	const frame = (delta: Record<string, unknown>, finish: string | null = null) => ({
+		id: "chatcmpl-order",
+		object: "chat.completion.chunk",
+		created: 1,
+		model: MODEL_ID,
+		choices: [{ index: 0, delta, finish_reason: finish }],
+	});
+
+	it("releases every held character of the text before the tool call starts", async () => {
+		const model = {
+			id: MODEL_ID,
+			name: MODEL_ID,
+			api: "openai-completions",
+			provider: "fake",
+			baseUrl: "http://127.0.0.1:1/v1",
+			reasoning: false,
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 131072,
+			maxTokens: 4096,
+			compat: { maxTokensField: "max_tokens", supportsUsageInStreaming: true },
+		} satisfies Parameters<typeof openAICompletionsApiProvider.stream>[0];
+		const frames = [
+			...["I'll look at the ", "project first."].map((content) => frame({ content })),
+			frame({
+				tool_calls: [{ index: 0, id: "call-1", type: "function", function: { name: "read", arguments: '{"path":"a"}' } }],
+			}),
+			frame({}, "tool_calls"),
+		];
+		const source = openAICompletionsApiProvider.stream(
+			model,
+			{ messages: [{ role: "user", content: "hi", timestamp: 1 }] },
+			{ apiKey: "sk-test", fetch: async () => sse(frames) },
+		);
+		const events: Array<{ type: string; delta?: string }> = [];
+		for await (const event of filterAssistantProseStream(source, model)) {
+			if (event.type === "error") throw new Error(event.error.errorMessage ?? "stream error");
+			events.push(event.type === "text_delta" ? { type: event.type, delta: event.delta } : { type: event.type });
+		}
+		const toolStart = events.findIndex((event) => event.type === "toolcall_start");
+		strictEqual(toolStart > 0, true);
+		strictEqual(
+			events
+				.slice(0, toolStart)
+				.filter((e) => e.type === "text_delta")
+				.map((e) => e.delta)
+				.join(""),
+			"I'll look at the project first.",
+		);
+		deepStrictEqual(
+			events.slice(toolStart).filter((e) => e.type === "text_delta" && e.delta !== ""),
+			[],
+		);
+	});
+});
+
+describe("session durability boundary", () => {
 	const sessionBundle = () => createSessionBundle({ bus: createTelemetryHub(), getContract: () => undefined });
 	let scratch: IsolatedPancodeEnv;
 
@@ -67,6 +1939,157 @@ describe("session deletion guards", () => {
 			syncBuiltinESMExports();
 		}
 	}
+
+	async function openRunWithJournal(
+		task: string,
+		update: (run: { id: string; startedAt: string }) => Record<string, unknown>,
+		beforeOpen?: (
+			journal: Awaited<ReturnType<typeof openRunTelemetry>>,
+			run: { id: string; startedAt: string },
+		) => Promise<void>,
+	) {
+		const ledger = openRunRegistry({ maxRuns: 10 });
+		const run = ledger.create({
+			agentId: "coder",
+			executionRole: "builder",
+			task,
+			connectionId: "local",
+			wireModelId: "model",
+			runtimeId: "openai",
+			runtimeKind: "http",
+			sessionId: null,
+			cwd: scratch.dir,
+		});
+		ledger.update(run.id, update(run));
+		await ledger.persist();
+		const directory = join(telemetryRunsDirectory(pancodeStateDir()), run.id);
+		const context = { sessionId: null, runId: run.id, agent: { role: "worker" as const, id: run.id } };
+		const journal = await openRunTelemetry(context, directory);
+		if (beforeOpen) await beforeOpen(journal, run);
+		journal.feed({ kind: "open", runId: run.id, agentId: "coder" }, 1_000_000);
+		await journal.close();
+		return { run, directory, context };
+	}
+
+	it("makes atomic appends immediately visible and recovers a torn tail on reopen", () => {
+		const { meta, writer } = createSession({ cwd: scratch.dir });
+		writer.append({
+			id: "t1",
+			parentId: null,
+			at: "2026-06-11T00:00:00.000Z",
+			kind: "user",
+			payload: { text: "before crash" },
+		});
+		const p = sessionPaths(meta).current;
+		strictEqual(readSessionFileEntries(p).length, 2);
+		writeFileSync(p, `${readFileSync(p, "utf8")}{"kind":"mess`, "utf8");
+		resumeSession(meta.id).writer.append({
+			id: "t2",
+			parentId: "t1",
+			at: "2026-06-11T00:00:01.000Z",
+			kind: "user",
+			payload: { text: "after crash" },
+		});
+		const warnings: string[] = [];
+		const entries = readSessionFileEntries(p, { onWarning: (w) => warnings.push(w.message) });
+		strictEqual(warnings.length, 1);
+		strictEqual((entries[1] as { turnId?: string }).turnId, "t1");
+		strictEqual((entries[2] as { turnId?: string }).turnId, "t2");
+	});
+
+	it("writes canonical session provenance", async () => {
+		const { meta, writer } = createSession({ cwd: scratch.dir });
+		await writer.close();
+		strictEqual(typeof readJson(sessionPaths(meta).meta).pancodeVersion, "string");
+	});
+
+	it("persists initial metaExtras in the first meta.json write without overriding engine fields", async () => {
+		const { meta, writer } = createSession({
+			cwd: scratch.dir,
+			metaExtras: { id: "forged-id", sessionFormatVersion: 0, workspace: { cwd: scratch.dir, git: null } },
+		});
+		const persisted = readJson(sessionPaths(meta).meta);
+		strictEqual(persisted.id, meta.id);
+		ok(persisted.id !== "forged-id");
+		strictEqual(persisted.sessionFormatVersion, meta.sessionFormatVersion);
+		deepStrictEqual(persisted.workspace, { cwd: scratch.dir, git: null });
+		await writer.close();
+	});
+
+	it("persists shutdown checkpoint fields and endedAt together in meta.json on extension stop", async () => {
+		const bundle = sessionBundle();
+		const meta = bundle.contract.create({ cwd: scratch.dir });
+		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "hello" } });
+		await bundle.extension.stop?.();
+		const persisted = readJson(sessionPaths(meta).meta);
+		strictEqual(typeof persisted.endedAt, "string");
+		strictEqual(typeof persisted.lastCheckpointAt, "string");
+		strictEqual(persisted.lastCheckpointReason, "shutdown");
+		strictEqual(meta.endedAt, persisted.endedAt);
+		strictEqual(meta.lastCheckpointAt, persisted.lastCheckpointAt);
+		strictEqual(meta.lastCheckpointReason, "shutdown");
+		strictEqual(openSession(meta.id).tree().length, 1);
+	});
+
+	it("createAsync seals the prior session before publishing the successor, serializes concurrent calls, guards switching/forking, and folds thinkingLevel", async () => {
+		const bundle = sessionBundle();
+		const opts = { cwd: scratch.dir, connection: "copilot", model: "gemini-4-neon" };
+		const first = await bundle.contract.createAsync({
+			...opts,
+			thinkingLevel: { level: "high", effectiveLevel: "medium" },
+		});
+		const firstTurn = bundle.contract.append({ parentId: null, kind: "user", payload: { text: "first turn" } });
+		let firstEndedBeforeSecondMeta: boolean | null = null;
+		const [second, third] = await withRenamePatch(
+			(orig) => async (oldPath, newPath) => {
+				const dst = String(newPath);
+				if (firstEndedBeforeSecondMeta === null && dst.endsWith("/meta.json") && !dst.includes(first.id))
+					firstEndedBeforeSecondMeta = typeof readJson(sessionPaths(first).meta).endedAt === "string";
+				return orig(oldPath, newPath);
+			},
+			async () => {
+				const low = { ...opts, thinkingLevel: { level: "low" as const, effectiveLevel: "low" as const } };
+				const p2 = bundle.contract.createAsync(low);
+				const p3 = bundle.contract.createAsync(low);
+				for (const fn of [
+					() => bundle.contract.create({ cwd: scratch.dir }),
+					() => bundle.contract.resume(first.id),
+					() => bundle.contract.switchBranch(first.id),
+					() => bundle.contract.fork(firstTurn.id),
+					() => bundle.contract.forkFrom(first.id),
+				])
+					throws(fn, /already being created/u);
+				return Promise.all([p2, p3]);
+			},
+		);
+		strictEqual(firstEndedBeforeSecondMeta, true);
+		strictEqual(typeof readJson(sessionPaths(second).meta).endedAt, "string");
+		strictEqual(bundle.contract.current()?.id, third.id);
+		const firstThinking = (readSessionFileEntries(sessionPaths(first).current) as Array<Record<string, unknown>>).find(
+			(entry) => entry.kind === "thinkingLevelChange",
+		);
+		strictEqual(firstThinking?.thinkingLevel, "medium");
+		strictEqual(firstThinking?.requestedThinkingLevel, "high");
+		strictEqual(firstThinking?.configurationInitial, true);
+		await bundle.extension.stop?.();
+	});
+
+	it("failed resume does not fence an in-flight background close sealing that session (265af)", async () => {
+		const bundle = sessionBundle();
+		const x = bundle.contract.create({ cwd: scratch.dir });
+		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "turn x" } });
+		bundle.contract.create({ cwd: scratch.dir });
+		const xMetaPath = sessionPaths(x).meta;
+		const foreignMeta = readJson(xMetaPath);
+		foreignMeta.owner = { host: hostname(), pid: process.ppid, birth: null };
+		writeFileSync(xMetaPath, JSON.stringify(foreignMeta, null, 2));
+		throws(
+			() => bundle.contract.resume(x.id),
+			(error: unknown) => error instanceof SessionLiveError && error.slug === "session_live",
+		);
+		await bundle.extension.stop?.();
+		strictEqual(typeof readJson(xMetaPath).endedAt, "string");
+	});
 
 	it("a parked writer cannot delete a session reopened in another bundle of the same process", async () => {
 		const session = sessionBundle().contract;
@@ -146,5 +2169,1451 @@ describe("session deletion guards", () => {
 		await session.close();
 		strictEqual(existsSync(dirname(paths.meta)), false);
 		strictEqual(existsSync(liveRecordPath(parent.id)), false);
+	});
+
+	it("writes canonical protected-artifact seals and reconciles them", () => {
+		const handle = stagePendingProtectedArtifact("protection-session", {
+			kind: "protect",
+			artifact: {
+				path: join(scratch.dir, "REPORT.md"),
+				protectedAt: "2026-09-01T00:00:00.000Z",
+				reason: "verified",
+				source: "validation",
+				validationCommand: "npm test",
+				validationExitCode: 0,
+			},
+			toolName: "verify",
+			turnId: "turn-1",
+		});
+		const record = JSON.parse(readFileSync(handle.path, "utf8")) as typeof handle.record;
+		const payload = {
+			contract: "pancode.protectedArtifact.pending",
+			version: record.version,
+			id: record.id,
+			sessionId: record.sessionId,
+			artifact: {
+				path: record.artifact.path,
+				protectedAt: record.artifact.protectedAt,
+				reason: record.artifact.reason,
+				source: record.artifact.source,
+				validationCommand: record.artifact.validationCommand,
+				validationExitCode: record.artifact.validationExitCode,
+			},
+			context: { parentTurnId: record.context.parentTurnId, toolName: record.context.toolName },
+			createdAt: record.createdAt,
+		};
+		strictEqual(record.integrity.digest, createHash("sha256").update(JSON.stringify(payload), "utf8").digest("hex"));
+		let appended = 0;
+		const reconciled = reconcilePendingProtectedArtifacts({
+			current: () => ({ id: record.sessionId }),
+			appendEntry: () => {
+				appended += 1;
+				return {};
+			},
+			flushAppends: () => {},
+		} as never);
+		strictEqual(reconciled, 1);
+		strictEqual(appended, 1);
+		strictEqual(existsSync(handle.path), false);
+	});
+
+	it("persists a selected branch across close and resumes appends from that leaf", async () => {
+		const first = startSession({ cwd: scratch.dir });
+		const u1 = appendTurn(first, { id: "u1", parentId: null, kind: "user", payload: { text: "u1" } });
+		const a1 = appendTurn(first, { id: "a1", parentId: u1.id, kind: "assistant", payload: { text: "a1" } });
+		appendTurn(first, { id: "u2", parentId: a1.id, kind: "user", payload: { text: "abandoned" } });
+		first.meta.pinnedLeafTurnId = a1.id;
+		persistSessionMeta(first);
+		await first.writer.close();
+		const reopened = resumeSessionState(first.meta.id).state;
+		strictEqual(reopened.meta.pinnedLeafTurnId, a1.id);
+		const alternate = appendTurn(reopened, { id: "u3", parentId: a1.id, kind: "user", payload: { text: "alternate" } });
+		strictEqual(alternate.parentId, a1.id);
+		await reopened.writer.close();
+	});
+
+	it("resumes after a dead owner leaves a stale live record without fencing writes", async () => {
+		const first = startSession({ cwd: scratch.dir });
+		const u1 = appendTurn(first, { id: "u1", parentId: null, kind: "user", payload: { text: "before kill" } });
+		const paths = sessionPaths(first.meta);
+		const livePath = liveRecordPath(first.meta.id);
+		const priorLive = readJson(livePath);
+		await first.writer.close();
+		const deadOwner = { host: hostname(), pid: 999_999_999, birth: null };
+		writeFileSync(paths.meta, JSON.stringify({ ...readJson(paths.meta), endedAt: null, owner: deadOwner }, null, 2));
+		writeFileSync(livePath, `${JSON.stringify({ ...priorLive, ...deadOwner })}\n`);
+		const reopened = resumeSessionState(first.meta.id).state;
+		try {
+			strictEqual(reopened.writer.fenced, false);
+			const resumedLive = readJson(livePath);
+			strictEqual(resumedLive.host, hostname());
+			strictEqual(resumedLive.pid, process.pid);
+			strictEqual(resumedLive.birth, reopened.meta.owner?.birth ?? null);
+			appendTurn(reopened, { id: "u2", parentId: u1.id, kind: "user", payload: { text: "after resume" } });
+			strictEqual((readSessionFileEntries(paths.current).at(-1) as { turnId?: string }).turnId, "u2");
+		} finally {
+			await reopened.writer.close();
+		}
+		strictEqual(typeof readJson(paths.meta).endedAt, "string");
+		strictEqual(existsSync(livePath), false);
+	});
+
+	it("indexes a long ledger without holding its bytes and still catches in-place prefix edits", async () => {
+		const state = startSession({ cwd: scratch.dir });
+		const filler = "x".repeat(1500);
+		let parentId: string | null = null;
+		for (let turn = 0; turn < 200; turn++) {
+			parentId = appendTurn(state, {
+				id: `t${turn}`,
+				parentId,
+				kind: "user",
+				payload: { text: `turn ${turn} ${filler}` },
+			}).id;
+			readCurrentEntries(state);
+		}
+		const p = sessionPaths(state.meta).current;
+		ok(statSync(p).size > 250_000);
+		const buffers = new Set<ArrayBufferLike>();
+		const seen = new Set<object>();
+		const stack: unknown[] = [state.entriesIndex];
+		while (stack.length > 0) {
+			const value = stack.pop();
+			if (typeof value !== "object" || value === null || seen.has(value)) continue;
+			seen.add(value);
+			if (ArrayBuffer.isView(value)) buffers.add(value.buffer);
+			else if (value instanceof ArrayBuffer) buffers.add(value);
+			else for (const key of Reflect.ownKeys(value)) stack.push((value as Record<PropertyKey, unknown>)[key]);
+		}
+		strictEqual(
+			[...buffers].reduce((sum, buffer) => sum + buffer.byteLength, 0),
+			0,
+		);
+		const line = (turnId: string, text: string) =>
+			`${JSON.stringify({ kind: "message", turnId, parentTurnId: parentId, timestamp: "2026-06-11T00:00:00.000Z", role: "user", payload: { text } })}\n`;
+		const before = readCurrentEntries(state);
+		appendFileSync(p, line("external", "appended"));
+		appendTurn(state, { id: "own", parentId: "external", kind: "user", payload: { text: "own" } });
+		const appended = readCurrentEntries(state);
+		deepStrictEqual(
+			appended.slice(before.length).map((entry) => entry.turnId),
+			["external", "own"],
+		);
+		strictEqual(appended[0], before[0]);
+		writeFileSync(p, `${readFileSync(p, "utf8").replace("turn 0 ", "TURN 0 ")}${line("grown", "after edit")}`);
+		const rewritten = readCurrentEntries(state);
+		strictEqual(rewritten.length, appended.length + 1);
+		ok(JSON.stringify(rewritten[0]).includes("TURN 0 "));
+		await state.writer.close();
+	});
+
+	it("keeps the current session open when a resume target cannot be opened", async () => {
+		const current = startSession({ cwd: scratch.dir });
+		appendTurn(current, { id: "current", parentId: null, kind: "user", payload: { text: "current" } });
+		const broken = startSession({ cwd: scratch.dir });
+		await broken.writer.close();
+		const brokenMeta = sessionPaths(broken.meta).meta;
+		writeFileSync(brokenMeta, JSON.stringify({ ...readJson(brokenMeta), sessionFormatVersion: 2 }));
+		throws(() => resumeSessionState(broken.meta.id), /unsupported format version/u);
+		appendTurn(current, { id: "still-current", parentId: "current", kind: "user", payload: { text: "still writable" } });
+		strictEqual(
+			(readSessionFileEntries(sessionPaths(current.meta).current).at(-1) as { turnId?: string }).turnId,
+			"still-current",
+		);
+		strictEqual(current.meta.endedAt, null);
+		await current.writer.close();
+	});
+
+	it("closes an abandoned run deterministically during restart recovery", async () => {
+		const { run, directory } = await openRunWithJournal("interrupted work", (r) => ({
+			status: "running",
+			pid: 999_999,
+			heartbeatAt: r.startedAt,
+		}));
+		const reopened = openRunRegistry({ maxRuns: 10 });
+		const recovered = recoverAbandonedRuns(reopened);
+		strictEqual(recovered.abandoned, 1);
+		strictEqual(reopened.get(run.id)?.status, "dead");
+		strictEqual(reopened.get(run.id)?.outcome, "stalled");
+		ok(reopened.get(run.id)?.endedAt !== null);
+		const [unsettled] = recovered.unsettled;
+		strictEqual(unsettled?.runId, run.id);
+		if (unsettled) await settleOrphanedRunJournal(directory, unsettled.settlement);
+		const settled = (await readCallJournal(directory)).records.filter(({ record }) => record.k === "run.settled");
+		strictEqual(settled.length, 1);
+		strictEqual((settled[0]?.record.data as { terminalReason?: string }).terminalReason, "stalled");
+	});
+
+	it("gives a terminal run whose run.settled never landed the correcting record its row states, heard once on disk", async () => {
+		const { run, directory } = await openRunWithJournal("finalization failed", () => ({
+			status: "failed",
+			outcome: "failed",
+			endedAt: new Date().toISOString(),
+		}));
+		const [unsealed] = recoverAbandonedRuns(openRunRegistry({ maxRuns: 10 }), { journalUnsealed: () => true }).unsealed;
+		strictEqual(unsealed?.runId, run.id);
+		ok(unsealed?.settlement);
+		const heard: Array<{ runId: unknown; outcome: unknown; onDisk: boolean }> = [];
+		const unsubscribe = telemetryHub().subscribe("run.settled", (data, ctx) => {
+			heard.push({
+				runId: ctx?.runId,
+				outcome: data.outcome,
+				onDisk: readFileSync(telemetryJournalPath(directory), "utf8").includes('"run.settled"'),
+			});
+		});
+		try {
+			await sealTerminalRunJournal(directory, unsealed.settlement);
+		} finally {
+			unsubscribe();
+		}
+		deepStrictEqual(heard, [{ runId: run.id, outcome: "failed", onDisk: true }]);
+		const settled = (await readCallJournal(directory)).records.filter(({ record }) => record.k === "run.settled");
+		strictEqual((settled[0]?.record.data as { outcome?: string }).outcome, "failed");
+		ok(existsSync(telemetryBundlePath(directory)), "the corrected journal is sealed");
+	});
+
+	it("closes an abandoned run at its journal's call fold, a call it never settled unknown (FL-24)", async () => {
+		const settledIds = { callId: newCallId(), attemptId: newAttemptId() };
+		const openIds = { callId: newCallId(), attemptId: newAttemptId() };
+		const { run, directory } = await openRunWithJournal(
+			"interrupted work",
+			(r) => ({ status: "running", pid: 999_999, heartbeatAt: r.startedAt }),
+			async (journal, r) => {
+				const context = { sessionId: null, runId: r.id, agent: { role: "worker" as const, id: r.id } };
+				const frame = <K extends "call.started" | "call.settled">(
+					kind: K,
+					data: Parameters<typeof makeTelemetryRecord<K>>[1],
+					ids: { callId: string; attemptId: string },
+					mono: number,
+				) => ({
+					type: "pancode_telemetry",
+					record: {
+						...makeTelemetryRecord(kind, data, { ...context, ...ids }, { t: new Date().toISOString(), mono }),
+						origin: { host: "local-worker", pid: 42, birthToken: "fixture", monoEpochWallMs: 0 },
+					},
+				});
+				const call = (ids: { callId: string; attemptId: string }) => ({
+					...ids,
+					attempt: 0,
+					roundKind: "normal" as const,
+					toolChoice: "auto" as const,
+					connection: {
+						connectionId: "local",
+						runtimeId: "openai",
+						api: "openai",
+						requestedModel: "model",
+						reportedModel: { kind: "unknown" as const, reason: "not-observed" as const },
+					},
+				});
+				const message = {
+					role: "assistant",
+					stopReason: "toolUse",
+					content: [],
+					usage: { input: 1000, output: 100, totalTokens: 1100, cost: { total: 0.01 } },
+				};
+				ok(journal.worker(frame("call.started", call(settledIds), settledIds, 1)));
+				ok(
+					journal.worker(
+						frame(
+							"call.settled",
+							{ ...call(settledIds), stages: { settle: 1 }, ...callSettlementFromMessage(message, "connection-rates") },
+							settledIds,
+							2,
+						),
+					),
+				);
+				ok(journal.worker(frame("call.started", call(openIds), openIds, 3)));
+				while (Date.now() <= Date.parse(r.startedAt)) await sleep(1);
+			},
+		);
+		const reopened = openRunRegistry({ maxRuns: 10 });
+		const recovered = recoverAbandonedRuns(reopened);
+		strictEqual(recovered.abandoned, 1);
+		const row = reopened.get(run.id);
+		const [unsettled] = recovered.unsettled;
+		ok(row?.endedAt && unsettled);
+		ok(Date.parse(row.endedAt) > Date.parse(run.startedAt), "the end is the journal's last display row");
+		const { usage, totalTokens, apiCalls, pricing, callIds, endedAt } = unsettled.settlement.facts;
+		deepStrictEqual(row.spend, { usage, totalTokens, apiCalls, pricing });
+		strictEqual(endedAt, row.endedAt);
+		deepStrictEqual(callIds, [settledIds.callId, openIds.callId].sort());
+		const usd = row.spendSums.usd;
+		ok(
+			Math.abs(usd.measured + usd.estimated - 0.01) < 1e-9,
+			`priced part ${usd.measured + usd.estimated} (abs tol 1e-9)`,
+		);
+		strictEqual(usd.unknownCount, 1);
+		await settleOrphanedRunJournal(directory, unsettled.settlement);
+		const journaled = (await readCallJournal(directory)).records.find(({ record }) => record.k === "run.settled");
+		deepStrictEqual((journaled?.record.data as { callIds?: unknown }).callIds, callIds);
+	});
+
+	it("bounds deferred append handles, finishes mid-flush appends, retires dropped handles, and rejects symlinked directories", async () => {
+		const fdCount = () => (existsSync("/proc/self/fd") ? readdirSync("/proc/self/fd").length : null);
+		await flushDeferredWrites();
+		const baseline = fdCount();
+
+		const burstDir = join(scratch.dir, "burst");
+		const paths = Array.from({ length: 100 }, (_, i) => join(burstDir, `f-${i}.jsonl`));
+		for (const [i, p] of paths.entries()) deferAppend(p, `row-${i}\n`, { mkdirMode: 0o700 });
+		const deadline = Date.now() + 5_000;
+		while (Date.now() < deadline && !paths.every((p) => existsSync(p) && readFileSync(p, "utf8").endsWith("\n")))
+			await sleep(10);
+		for (const [i, p] of paths.entries()) strictEqual(readFileSync(p, "utf8"), `row-${i}\n`);
+		const afterBurst = fdCount();
+		if (baseline !== null && afterBurst !== null)
+			ok(afterBurst - baseline <= 68, `open FD delta ${afterBurst - baseline} exceeded 64-handle cap`);
+		await flushDeferredWrites();
+		const afterFlush = fdCount();
+		if (baseline !== null && afterFlush !== null)
+			ok(afterFlush - baseline <= 4, `open FD delta ${afterFlush - baseline} leaked handles after flush`);
+
+		const midFlush = join(scratch.dir, "mid-flush.jsonl");
+		deferAppend(midFlush, "first\n");
+		const flushing = flushDeferredWrite(midFlush);
+		deferAppend(midFlush, "second\n");
+		await flushing;
+		strictEqual(readFileSync(midFlush, "utf8"), "first\nsecond\n");
+
+		const rotated = join(scratch.dir, "rotated.jsonl");
+		deferAppend(rotated, "v1\n");
+		const waitV1 = Date.now() + 2_000;
+		while (Date.now() < waitV1 && (!existsSync(rotated) || readFileSync(rotated, "utf8") !== "v1\n")) await sleep(5);
+		deferAppend(rotated, "v2\n");
+		const inFlightFlush = flushDeferredWrite(rotated);
+		dropDeferredWrite(rotated);
+		await inFlightFlush;
+		unlinkSync(rotated);
+		deferAppend(rotated, "v3\n");
+		await flushDeferredWrite(rotated);
+		strictEqual(readFileSync(rotated, "utf8"), "v3\n");
+
+		const realDir = join(scratch.dir, "real-dir");
+		const linkDir = join(scratch.dir, "link-dir");
+		mkdirSync(realDir);
+		symlinkSync(realDir, linkDir);
+		let rejected: unknown = null;
+		const blocked = join(linkDir, "blocked.jsonl");
+		deferAppend(blocked, "secret\n", {
+			plainDirectories: [linkDir],
+			onError: (error) => {
+				rejected = error;
+			},
+		});
+		await flushDeferredWrite(blocked);
+		ok(rejected !== null);
+		strictEqual(existsSync(join(realDir, "blocked.jsonl")), false);
+	});
+
+	it("starts a resumed run feed append on a new line when the file ended mid-line", async () => {
+		const runId = "run-torn-tail";
+		const p = runFeedPath(runId);
+		mkdirSync(dirname(p), { recursive: true });
+		const openRow = JSON.stringify({ v: 1, seq: 1, at: "2026-06-11T00:00:00.000Z", kind: "open", runId, agentId: "a" });
+		writeFileSync(p, `${openRow}\n{"v":1,"seq":2,"kind":"eve`, "utf8");
+		appendRunFeed(runId, { kind: "event", type: "pancode_tool_start", tool: "read", callId: "c1" });
+		await flushRunFeed(runId);
+		const read = readRunFeed(runId);
+		strictEqual(read.lines.length, 2);
+		strictEqual(read.lines[0]?.kind, "open");
+		strictEqual(read.lines[1]?.kind, "event");
+		strictEqual(read.lines[1]?.seq, 2);
+	});
+
+	it("replaces a 150k-entry session without throwing a spread RangeError", async () => {
+		const { meta, writer } = createSession({ cwd: scratch.dir });
+		const count = 150_000;
+		const entries = Array.from({ length: count }, (_, i) => ({
+			kind: "message",
+			turnId: `t${i}`,
+			parentTurnId: i === 0 ? null : `t${i - 1}`,
+			timestamp: "2026-06-11T00:00:00.000Z",
+			role: "user",
+			payload: null,
+		}));
+		writer.replaceEntries(entries);
+		await writer.close();
+		strictEqual(openSession(meta.id).tree().length, count);
+	});
+});
+
+describe("session-integrity", () => {
+	const at = "2026-09-17T00:00:00.000Z";
+	const text = "before é中🧪 after";
+	const turn = (id: string, parentId: string | null = null) => ({
+		id,
+		parentId,
+		at,
+		kind: "user" as const,
+		payload: { text },
+	});
+	const entry = (id: string) => ({
+		kind: "message",
+		turnId: id,
+		parentTurnId: null,
+		timestamp: at,
+		role: "user",
+		payload: { text },
+	});
+	const integritySession = (events?: unknown[]) =>
+		createSessionBundle({ bus: { emit: (...args: unknown[]) => events?.push(args) } } as unknown as DomainContext)
+			.contract;
+
+	const descriptorPaths = new Map<number, string>();
+	const syncedPaths: Array<string | undefined> = [];
+	let onAsyncSync: ((path: string) => void) | null = null;
+	function trackFixtureDescriptors(): () => void {
+		const { openSync: open, closeSync: close, fsyncSync: fsync } = fs;
+		const openAsync = fsPromises.open;
+		const toPath = (p: fs.PathLike) => resolve(p instanceof URL ? fileURLToPath(p) : p.toString());
+		fs.openSync = (p, flags, mode) => {
+			const fd = open(p, flags, mode);
+			descriptorPaths.set(fd, toPath(p));
+			return fd;
+		};
+		fs.closeSync = (fd) => {
+			close(fd);
+			descriptorPaths.delete(fd);
+		};
+		fs.fsyncSync = (fd) => {
+			fsync(fd);
+			syncedPaths.push(descriptorPaths.get(fd));
+		};
+		fsPromises.open = async (p, flags, mode) => {
+			const handle = await openAsync(p, flags, mode);
+			const resolved = toPath(p);
+			const sync = handle.sync.bind(handle);
+			handle.sync = async () => {
+				onAsyncSync?.(resolved);
+				await sync();
+				syncedPaths.push(resolved);
+			};
+			return handle;
+		};
+		syncBuiltinESMExports();
+		return () => {
+			Object.assign(fs, { openSync: open, closeSync: close, fsyncSync: fsync });
+			fsPromises.open = openAsync;
+			onAsyncSync = null;
+			descriptorPaths.clear();
+			syncedPaths.length = 0;
+			syncBuiltinESMExports();
+		};
+	}
+
+	function withWriteFault(
+		targetPath: string | RegExp,
+		mode: "short" | "zero" | "throw",
+		run: () => void,
+		prefixBytes = 1,
+	): void {
+		const original = fs.writeSync;
+		let calls = 0;
+		fs.writeSync = ((fd: number, data: Uint8Array | string, offset?: number, length?: number) => {
+			const target = descriptorPaths.get(fd);
+			if (
+				target === undefined ||
+				(typeof targetPath === "string" ? target !== resolve(targetPath) : !targetPath.test(target))
+			)
+				return Reflect.apply(original, fs, [fd, data, offset, length]);
+			calls += 1;
+			if (mode === "zero" && calls > 1) return 0;
+			if (mode === "throw" && calls > 1) throw new Error("injected write failure");
+			const bytes = typeof data === "string" ? Buffer.from(data) : data;
+			return original(fd, bytes, offset ?? 0, Math.min(length ?? bytes.length, prefixBytes));
+		}) as typeof fs.writeSync;
+		syncBuiltinESMExports();
+		try {
+			run();
+			ok(calls > 0, "fault must hit the intended ledger");
+			if (mode !== "short") strictEqual(calls, 2, "write a real prefix before the injected failure");
+		} finally {
+			fs.writeSync = original;
+			syncBuiltinESMExports();
+		}
+	}
+
+	function rereadLedger(): SessionEntry[] {
+		const entries: SessionEntry[] = [];
+		let parent: string | null = null;
+		for (const [id, ref] of [
+			["original", null],
+			["copy-one", "original"],
+			["copy-two", "copy-one"],
+		] as const) {
+			const call = `${id}-call`;
+			entries.push({
+				kind: "message",
+				turnId: call,
+				parentTurnId: parent,
+				timestamp: at,
+				role: "assistant",
+				payload: { content: [{ type: "toolCall", id: call, name: "read", arguments: { path: "a.ts" } }] },
+			});
+			if (ref !== null)
+				entries.push({
+					kind: "contextRecall",
+					turnId: `${id}-recall`,
+					parentTurnId: call,
+					timestamp: at,
+					ref: { entry: ref },
+					trigger: "reread",
+					tokensReadmitted: 1000,
+				});
+			entries.push({
+				kind: "message",
+				turnId: id,
+				parentTurnId: call,
+				timestamp: at,
+				role: "tool_result",
+				payload: {
+					toolName: "read",
+					toolCallId: call,
+					result: {
+						content: [{ type: "text", text: "body".repeat(1000) }],
+						details: ref === null ? {} : { recall: { ref } },
+					},
+				},
+			});
+			parent = id;
+		}
+		entries.push({
+			kind: "message",
+			turnId: "later",
+			parentTurnId: parent,
+			timestamp: at,
+			role: "assistant",
+			payload: { text: "done" },
+		});
+		return entries;
+	}
+
+	describe("session integrity", () => {
+		let scratch: IsolatedPancodeEnv;
+		let restoreDescriptors: () => void;
+		beforeEach(async () => {
+			scratch = await isolatePancodeEnv("pancode-session-integrity-");
+			restoreDescriptors = trackFixtureDescriptors();
+		});
+		afterEach(() => {
+			try {
+				scratch.restore();
+			} finally {
+				restoreDescriptors();
+			}
+		});
+
+		async function assertRefusedTransition(
+			transition: "resume" | "switchBranch",
+			errorRe: RegExp,
+			prepare: (paths: ReturnType<typeof sessionPaths>, candidateId: string) => string[],
+			opts: { seedCandidate?: boolean; expectCurrentMissing?: boolean } = {},
+		): Promise<void> {
+			const events: unknown[] = [];
+			const current = integritySession(events);
+			const old = current.create({ cwd: scratch.dir });
+			events.length = 0;
+			current.append(turn("old"));
+			const candidate = createSession({ cwd: scratch.dir });
+			if (opts.seedCandidate !== false) candidate.writer.append(turn("candidate"));
+			await candidate.writer.close();
+			const oldPaths = sessionPaths(old);
+			const candPaths = sessionPaths(candidate.meta);
+			const preserved = [...prepare(candPaths, candidate.meta.id), oldPaths.meta, oldPaths.current];
+			const before = preserved.map((p) => fs.readFileSync(p));
+			try {
+				throws(() => current[transition](candidate.meta.id), errorRe);
+				if (opts.expectCurrentMissing) strictEqual(existsSync(candPaths.current), false);
+				deepStrictEqual(
+					preserved.map((p) => fs.readFileSync(p)),
+					before,
+				);
+				strictEqual(current.current()?.id, old.id);
+				strictEqual(current.current()?.endedAt, null);
+				deepStrictEqual(events, []);
+				current.append(turn("continued", "old"));
+				deepStrictEqual(
+					openSession(old.id)
+						.tree()
+						.map((node) => node.id),
+					["old", "continued"],
+				);
+				current.tree();
+			} finally {
+				await current.close();
+			}
+		}
+
+		it("counts reread copies as one recall lineage on the active branch", () => {
+			const entries = rereadLedger();
+			const current = foldWorkingSet(entries);
+			strictEqual(current.recalls, 2);
+			strictEqual(current.recallsByRef.get("original"), 2);
+			strictEqual(current.recallsByRef.get("copy-one"), 2);
+			const earlier = foldWorkingSet(entries, "copy-one");
+			strictEqual(earlier.recalls, 1);
+			strictEqual(earlier.recallsByRef.get("original"), 1);
+			strictEqual(earlier.recallsByRef.has("copy-two"), false);
+		});
+
+		it("requires an explicit ref after an evicted read falls behind a summary", () => {
+			const entries = rereadLedger();
+			entries.push({
+				kind: "contextEviction",
+				basis: "request-context",
+				turnId: "eviction",
+				parentTurnId: "later",
+				timestamp: at,
+				policyId: "structural-v2",
+				trigger: "pressure",
+				tokensBefore: 3000,
+				tokensAfter: 2000,
+				pressureBefore: 0.9,
+				snapshotIdBefore: null,
+				evicted: [{ ref: { entry: "original" }, reason: "age_horizon", tokensFreed: 1000, marker: "evicted" }],
+			});
+			strictEqual(resolveRecallByPath(entries, foldWorkingSet(entries), "a.ts", "/project").ok, true);
+			entries.push({
+				kind: "compactionSummary",
+				turnId: "summary",
+				parentTurnId: "later",
+				timestamp: at,
+				summary: "kept",
+				tokensBefore: 2000,
+				firstKeptTurnId: "later",
+			});
+			const view = foldWorkingSet(entries);
+			strictEqual(resolveRecallByPath(entries, view, "a.ts", "/project").ok, false);
+			strictEqual(resolveRecall(entries, view, "original").ok, true, "historical bytes remain recallable by ref");
+		});
+
+		it("preserves recorded recall evidence through loading and replay", async () => {
+			const p = resolve(scratch.dir, "recalls.jsonl");
+			writeJsonl(p, rereadLedger());
+			const trace = (await loadPancodeTraces([p], { filter: false })).traces[0];
+			ok(trace);
+			strictEqual(trace.entries.filter((r) => r.kind === "contextRecall").length, 2);
+			let observed = 0;
+			replayTrace(
+				trace,
+				{
+					id: "structural-v2",
+					select: (input) => {
+						observed = Math.max(observed, input.view.recallsByRef.get("copy-one") ?? 0);
+						return [];
+					},
+				},
+				{
+					policyId: "structural-v2",
+					budgetTokens: 1000,
+					threshold: 0.8,
+					target: 0.6,
+					settings: DEFAULT_WORKING_SET_SETTINGS,
+				},
+			);
+			strictEqual(observed, 2, "the next selection must see the recorded recalls");
+		});
+
+		for (const transition of ["resume", "switchBranch"] as const) {
+			for (const invalid of [{ garbled: true }, { ...entry("bad"), role: "invalid" }, null]) {
+				it(`${transition} refuses schema-invalid JSON without changing either owner or bytes: ${JSON.stringify(invalid)}`, async () => {
+					await assertRefusedTransition(transition, /unreadable entry/u, (p) => {
+						appendFileSync(p.current, `${JSON.stringify(invalid)}\n`);
+						return [p.current, p.meta];
+					});
+				});
+			}
+			for (const version of [CURRENT_SESSION_FORMAT_VERSION - 1, CURRENT_SESSION_FORMAT_VERSION + 1]) {
+				it(`${transition} refuses version ${version} before publishing recovery files`, async () => {
+					await assertRefusedTransition(
+						transition,
+						/unsupported format version|newer PanCode/u,
+						(p, id) => {
+							writeFileSync(p.meta, JSON.stringify({ ...readSessionMeta(id), sessionFormatVersion: version }));
+							fs.renameSync(p.current, `${p.current}.tmp`);
+							return [p.meta, `${p.current}.tmp`];
+						},
+						{ expectCurrentMissing: true },
+					);
+				});
+			}
+			it(`${transition} refuses a ledger without a session header and keeps both lifecycle states`, async () => {
+				await assertRefusedTransition(
+					transition,
+					/no session header/u,
+					(p, id) => {
+						ok(readSessionMeta(id).endedAt);
+						writeJsonl(p.current, [entry("candidate")]);
+						return [p.meta, p.current];
+					},
+					{ seedCandidate: false },
+				);
+			});
+			it(`${transition} reopens in one metadata publication`, async () => {
+				const current = integritySession();
+				const old = current.create({ cwd: scratch.dir });
+				const candidate = createSession({ cwd: scratch.dir });
+				await candidate.writer.close();
+				const paths = sessionPaths(candidate.meta);
+				const before = fs.readFileSync(paths.meta);
+				const rename = fs.renameSync;
+				let publications = 0;
+				let refuse = true;
+				fs.renameSync = (from, to) => {
+					if (resolve(to.toString()) !== resolve(paths.meta)) return rename(from, to);
+					publications += 1;
+					if (refuse) throw new Error("injected metadata publication failure");
+					return rename(from, to);
+				};
+				syncBuiltinESMExports();
+				try {
+					throws(() => current[transition](candidate.meta.id), /injected metadata publication failure/u);
+					deepStrictEqual(fs.readFileSync(paths.meta), before);
+					strictEqual(current.current()?.id, old.id);
+					refuse = false;
+					publications = 0;
+					current[transition](candidate.meta.id);
+					strictEqual(publications, 1);
+					strictEqual(readSessionMeta(candidate.meta.id).endedAt, null);
+					strictEqual(readSessionMeta(candidate.meta.id).sessionFormatVersion, CURRENT_SESSION_FORMAT_VERSION);
+				} finally {
+					fs.renameSync = rename;
+					syncBuiltinESMExports();
+					await current.close();
+				}
+			});
+		}
+
+		for (const version of [
+			CURRENT_SESSION_FORMAT_VERSION - 1,
+			CURRENT_SESSION_FORMAT_VERSION,
+			CURRENT_SESSION_FORMAT_VERSION + 1,
+		]) {
+			it(`admits only the current format version and recovers a torn tail: version ${version}`, async () => {
+				const current = integritySession();
+				const old = current.create({ cwd: scratch.dir });
+				current.append(turn("old"));
+				const candidate = createSession({ cwd: scratch.dir });
+				candidate.writer.append(turn("candidate"));
+				await candidate.writer.close();
+				const paths = sessionPaths(candidate.meta);
+				writeFileSync(paths.meta, JSON.stringify({ ...readSessionMeta(candidate.meta.id), sessionFormatVersion: version }));
+				appendFileSync(paths.current, '{"interrupted":');
+				try {
+					if (version !== CURRENT_SESSION_FORMAT_VERSION) {
+						const before = readFileSync(paths.meta, "utf8");
+						throws(() => current.resume(candidate.meta.id), /unsupported format version|newer PanCode/u);
+						strictEqual(current.current()?.id, old.id);
+						strictEqual(readFileSync(paths.meta, "utf8"), before);
+						current.append(turn("continued", "old"));
+					} else {
+						current.switchBranch(candidate.meta.id);
+						strictEqual(current.current()?.sessionFormatVersion, CURRENT_SESSION_FORMAT_VERSION);
+						current.append(turn("continued", "candidate"));
+						deepStrictEqual(
+							openSession(candidate.meta.id)
+								.turns()
+								.map((v) => (v as { turnId: string }).turnId),
+							["candidate", "continued"],
+						);
+						current.tree();
+					}
+				} finally {
+					await current.close();
+				}
+			});
+		}
+
+		it("reads the skill_retired and refused_prompt_bound evictions in a current ledger", async () => {
+			const current = integritySession();
+			current.create({ cwd: scratch.dir });
+			const candidate = createSession({ cwd: scratch.dir });
+			const paths = sessionPaths(candidate.meta);
+			await candidate.writer.close();
+			appendSessionFileEntry(paths.current, entry("v7-user"));
+			const item = (reason: string) => ({ ref: { entry: "v7-user" }, reason, tokensFreed: 1, marker: "" });
+			appendSessionFileEntry(paths.current, {
+				kind: "contextEviction",
+				basis: "request-context",
+				turnId: "v7-evict",
+				parentTurnId: "v7-user",
+				timestamp: at,
+				policyId: "replay",
+				trigger: "superseded",
+				evicted: [item("skill_retired"), item("refused_prompt_bound")],
+				tokensBefore: 2,
+				tokensAfter: 0,
+				pressureBefore: null,
+				snapshotIdBefore: null,
+			});
+			try {
+				current.switchBranch(candidate.meta.id);
+				strictEqual(current.current()?.sessionFormatVersion, CURRENT_SESSION_FORMAT_VERSION);
+				const read = readSessionFileEntries(paths.current).filter(isSessionEntry);
+				deepStrictEqual(
+					read.flatMap((v) => (v.kind === "contextEviction" ? v.evicted.map((one) => one.reason) : [])),
+					["skill_retired", "refused_prompt_bound"],
+				);
+			} finally {
+				await current.close();
+			}
+		});
+
+		for (const operation of ["append", "replace", "off-current"] as const) {
+			for (const mode of ["short", "zero", "throw"] as const) {
+				it(`${operation} handles ${mode} byte writes without losing a later record`, async () => {
+					const live = createSession({ cwd: scratch.dir });
+					live.writer.append(turn("original"));
+					const paths = sessionPaths(live.meta);
+					const before = fs.readFileSync(paths.current);
+					const write = () => {
+						if (operation === "append") live.writer.append(turn("attempt", "original"));
+						else if (operation === "replace") live.writer.replaceEntries([entry("attempt")]);
+						else appendSessionFileEntry(paths.current, entry("attempt"));
+					};
+					try {
+						withWriteFault(operation === "replace" ? `${paths.current}.tmp` : paths.current, mode, () => {
+							if (mode === "short") write();
+							else throws(write, /no progress|injected write failure/u);
+						});
+						if (mode !== "short") {
+							deepStrictEqual(fs.readFileSync(paths.current), before);
+							if (operation === "replace") strictEqual(existsSync(`${paths.current}.tmp`), false);
+						}
+						const expected =
+							mode === "short" ? (operation === "replace" ? ["attempt"] : ["original", "attempt"]) : ["original"];
+						live.writer.append(turn("continued", expected.at(-1)));
+						expected.push("continued");
+						await live.writer.close();
+						const warnings: unknown[] = [];
+						const records = readSessionFileEntries(paths.current, { onWarning: (w) => warnings.push(w) }).slice(1) as Array<{
+							turnId: string;
+							payload: { text: string };
+						}>;
+						deepStrictEqual(warnings, []);
+						deepStrictEqual(
+							records.map((r) => r.turnId),
+							expected,
+						);
+						ok(records.every((r) => r.payload.text === text));
+						deepStrictEqual(
+							openSession(live.meta.id)
+								.tree()
+								.map((n) => n.id),
+							expected,
+						);
+					} finally {
+						await live.writer.close();
+					}
+				});
+			}
+		}
+
+		it("reports rollback failure and separates its torn bytes before a later append", async () => {
+			const live = createSession({ cwd: scratch.dir });
+			live.writer.append(turn("original"));
+			const paths = sessionPaths(live.meta);
+			const original = fs.ftruncateSync;
+			fs.ftruncateSync = () => {
+				throw new Error("injected rollback failure");
+			};
+			syncBuiltinESMExports();
+			try {
+				withWriteFault(paths.current, "throw", () => {
+					throws(
+						() => live.writer.append(turn("failed", "original")),
+						(error: unknown) => {
+							ok(error instanceof AggregateError);
+							deepStrictEqual(
+								error.errors.map((cause: Error) => cause.message),
+								["injected write failure", "injected rollback failure"],
+							);
+							return true;
+						},
+					);
+				});
+			} finally {
+				fs.ftruncateSync = original;
+				syncBuiltinESMExports();
+			}
+			try {
+				live.writer.append(turn("continued", "original"));
+				await live.writer.close();
+				const warnings: unknown[] = [];
+				const records = readSessionFileEntries(paths.current, { onWarning: (w) => warnings.push(w) }).slice(1) as Array<{
+					turnId: string;
+				}>;
+				strictEqual(warnings.length, 1);
+				deepStrictEqual(
+					records.map((r) => r.turnId),
+					["original", "continued"],
+				);
+				deepStrictEqual(
+					openSession(live.meta.id)
+						.tree()
+						.map((n) => n.id),
+					["original", "continued"],
+				);
+			} finally {
+				await live.writer.close();
+			}
+		});
+
+		it("does not leave an incomplete initial temp file for recovery to promote", () => {
+			withWriteFault(/[\\/]current\.jsonl\.tmp$/u, "zero", () => {
+				throws(() => createSession({ cwd: scratch.dir }), /no progress/u);
+			});
+			const files = readdirSync(scratch.dir, { recursive: true }) as string[];
+			strictEqual(
+				files.some((p) => p.endsWith("meta.json") || p.endsWith("current.jsonl.tmp") || p.endsWith("current.jsonl")),
+				false,
+			);
+		});
+
+		it("resumes a persisted branch pin and appends from that selected leaf", async () => {
+			const current = integritySession();
+			const branch = current.create({ cwd: scratch.dir });
+			current.append(turn("root"));
+			current.append(turn("tip", "root"));
+			current.switchTurn("root");
+			current.create({ cwd: scratch.dir });
+			try {
+				current.resume(branch.id);
+				current.append(turn("alternate", "root"));
+				await current.close();
+				const tree = openSession(branch.id).tree();
+				strictEqual(tree.at(-1)?.parentId, "root");
+				deepStrictEqual(
+					tree.map((n) => n.id),
+					["root", "tip", "alternate"],
+				);
+			} finally {
+				await current.close();
+			}
+		});
+
+		it("shares one frozen active path per ledger snapshot and leaf, extended on append and rebuilt on a branch switch", async () => {
+			const current = integritySession();
+			const meta = current.create({ cwd: scratch.dir });
+			const ids = (rows: ReadonlyArray<SessionEntry>) => rows.map((row) => row.turnId);
+			const active = () => activePath(current.readEntries(), current.leafId(meta.id) ?? undefined);
+			try {
+				current.append(turn("root"));
+				current.append(turn("a", "root"));
+				current.append(turn("b", "a"));
+				const linear = active();
+				ok(Object.isFrozen(linear));
+				strictEqual(active(), linear, "an unchanged snapshot and leaf return the same array");
+				strictEqual(linear, current.readEntries(), "a linear session is its own active path");
+				current.switchTurn("a");
+				deepStrictEqual(ids(active()), ["root", "a"], "navigation re-selects without an append");
+				current.append(turn("c", "a"));
+				current.append(turn("d", "c"));
+				const branched = active();
+				ok(Object.isFrozen(branched));
+				deepStrictEqual(ids(branched), ["root", "a", "c", "d"]);
+				current.append(turn("e", "d"));
+				deepStrictEqual(ids(active()), ["root", "a", "c", "d", "e"]);
+				deepStrictEqual(active(), filterEntriesToActivePath(current.readEntries(), "e"));
+				current.switchTurn("b");
+				deepStrictEqual(ids(active()), ["root", "a", "b"]);
+			} finally {
+				await current.close();
+			}
+		});
+
+		it("retains the original ledger and tree when temp publication fails", async () => {
+			const live = createSession({ cwd: scratch.dir });
+			live.writer.append(turn("original"));
+			const paths = sessionPaths(live.meta);
+			const before = fs.readFileSync(paths.current);
+			const original = fs.renameSync;
+			fs.renameSync = (source, target) => {
+				if (String(target) === paths.current) throw new Error("injected publication failure");
+				return original(source, target);
+			};
+			syncBuiltinESMExports();
+			try {
+				throws(() => live.writer.replaceEntries([entry("replacement")]), /injected publication failure/u);
+			} finally {
+				fs.renameSync = original;
+				syncBuiltinESMExports();
+			}
+			try {
+				deepStrictEqual(fs.readFileSync(paths.current), before);
+				live.writer.append(turn("continued", "original"));
+				await live.writer.close();
+				deepStrictEqual(
+					openSession(live.meta.id)
+						.tree()
+						.map((n) => n.id),
+					["original", "continued"],
+				);
+			} finally {
+				await live.writer.close();
+			}
+		});
+
+		it("retains the debounced flush after a failed append without a later successful append", async (context) => {
+			context.mock.timers.enable({ apis: ["setTimeout"] });
+			const live = createSession({ cwd: scratch.dir });
+			const paths = sessionPaths(live.meta);
+			live.writer.append(turn("accepted"));
+			const before = fs.readFileSync(paths.current);
+			try {
+				withWriteFault(
+					paths.current,
+					"throw",
+					() => throws(() => live.writer.append(turn("failed", "accepted")), /injected write failure/u),
+					3,
+				);
+				syncedPaths.length = 0;
+				context.mock.timers.tick(500);
+				const deadline = Date.now() + 2000;
+				while (syncedPaths.length === 0 && Date.now() < deadline)
+					await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+				deepStrictEqual(syncedPaths, [paths.current]);
+				deepStrictEqual(fs.readFileSync(paths.current), before);
+			} finally {
+				await live.writer.close();
+			}
+		});
+
+		for (const boundary of ["flushAppends", "close"] as const) {
+			for (const failFlush of [false, true]) {
+				it(`retains pending durability after failed append through ${boundary}, flush failure ${failFlush}`, async () => {
+					const live = createSession({ cwd: scratch.dir });
+					const paths = sessionPaths(live.meta);
+					live.writer.append(turn("accepted"));
+					const before = fs.readFileSync(paths.current);
+					withWriteFault(
+						paths.current,
+						"throw",
+						() => throws(() => live.writer.append(turn("failed", "accepted")), /injected write failure/u),
+						3,
+					);
+					deepStrictEqual(fs.readFileSync(paths.current), before);
+					syncedPaths.length = 0;
+					const fsync = fs.fsyncSync;
+					let hits = 0;
+					try {
+						if (failFlush) {
+							const failOnCurrent = (target: string | undefined) => {
+								if (target === paths.current) {
+									hits += 1;
+									throw new Error("injected flush failure");
+								}
+							};
+							fs.fsyncSync = (fd) => {
+								failOnCurrent(descriptorPaths.get(fd));
+								fsync(fd);
+							};
+							if (boundary === "close") onAsyncSync = failOnCurrent;
+							syncBuiltinESMExports();
+							if (boundary === "flushAppends") throws(() => live.writer.flushAppends(), /injected flush failure/u);
+							else await rejects(live.writer[boundary](), /injected flush failure/u);
+							strictEqual(hits, 1);
+							strictEqual(readSessionMeta(live.meta.id).endedAt, null);
+							fs.fsyncSync = fsync;
+							onAsyncSync = null;
+							syncBuiltinESMExports();
+						}
+						const completion = live.writer[boundary]();
+						if (boundary === "close") await completion;
+						ok(syncedPaths.includes(paths.current));
+						if (boundary === "close") {
+							deepStrictEqual(
+								openSession(live.meta.id)
+									.tree()
+									.map((n) => n.id),
+								["accepted"],
+							);
+							ok(readSessionMeta(live.meta.id).endedAt);
+						} else await completion;
+						deepStrictEqual(fs.readFileSync(paths.current), before);
+					} finally {
+						fs.fsyncSync = fsync;
+						onAsyncSync = null;
+						syncBuiltinESMExports();
+						await live.writer.close();
+					}
+				});
+			}
+		}
+
+		for (const rollbackFails of [false, true]) {
+			it(`preserves write and close diagnostics with rollback failure ${rollbackFails}`, async () => {
+				const live = createSession({ cwd: scratch.dir });
+				live.writer.append(turn("accepted"));
+				const paths = sessionPaths(live.meta);
+				const close = fs.closeSync;
+				const truncate = fs.ftruncateSync;
+				let closeHits = 0;
+				fs.closeSync = (fd) => {
+					const target = descriptorPaths.get(fd);
+					close(fd);
+					if (target === paths.current) {
+						closeHits += 1;
+						throw new Error("injected close failure");
+					}
+				};
+				if (rollbackFails)
+					fs.ftruncateSync = () => {
+						throw new Error("injected rollback failure");
+					};
+				syncBuiltinESMExports();
+				try {
+					withWriteFault(
+						paths.current,
+						"throw",
+						() => {
+							throws(
+								() => live.writer.append(turn("failed", "accepted")),
+								(error: unknown) => {
+									ok(error instanceof AggregateError);
+									strictEqual(error.errors[1].message, "injected close failure");
+									if (rollbackFails) {
+										ok(error.errors[0] instanceof AggregateError);
+										deepStrictEqual(
+											error.errors[0].errors.map((cause: Error) => cause.message),
+											["injected write failure", "injected rollback failure"],
+										);
+									} else strictEqual(error.errors[0].message, "injected write failure");
+									return true;
+								},
+							);
+						},
+						3,
+					);
+					strictEqual(closeHits, 1);
+				} finally {
+					fs.closeSync = close;
+					fs.ftruncateSync = truncate;
+					syncBuiltinESMExports();
+				}
+				try {
+					live.writer.flushAppends();
+					live.writer.append(turn("continued", "accepted"));
+					await live.writer.close();
+					const warnings: unknown[] = [];
+					const records = readSessionFileEntries(paths.current, { onWarning: (w) => warnings.push(w) }).slice(1) as Array<{
+						turnId: string;
+					}>;
+					deepStrictEqual(
+						records.map((r) => r.turnId),
+						["accepted", "continued"],
+					);
+					strictEqual(warnings.length, rollbackFails ? 1 : 0);
+				} finally {
+					await live.writer.close();
+				}
+			});
+		}
+	});
+
+	describe("dispatch scope notices", () => {
+		it("persist in the session record so a warning is checkable after the fact", async () => {
+			const scratch = await isolatePancodeEnv("pancode-scope-notice-");
+			const bus = createTelemetryHub();
+			const bundle = createSessionBundle({ bus } as unknown as DomainContext);
+			try {
+				await bundle.extension.start();
+				const message = "warning: parallel tasks declare overlapping intent.write_roots; their changes may conflict:";
+				bus.emit("run.scope_notice_raised", { code: "write_roots_overlap", level: "warning", message });
+				bundle.contract.create({ cwd: scratch.dir });
+				bus.emit("run.scope_notice_raised", { code: "write_roots_overlap", level: "warning", message });
+				bus.emit("run.scope_notice_raised", { code: "not_a_notice", level: "warning", message } as never);
+				const readNotices = () =>
+					bundle.contract.readEntries().filter((e) => e.kind === "custom" && e.customType === "pancode.scope-notice");
+				const notices = readNotices();
+				strictEqual(notices.length, 1);
+				deepStrictEqual((notices[0] as { data?: unknown }).data, {
+					code: "write_roots_overlap",
+					level: "warning",
+					message,
+				});
+				strictEqual(notices[0]?.parentTurnId, null);
+				const t = bundle.contract.append({ id: "turn-1", parentId: null, kind: "user", payload: { text: "go" } });
+				bus.emit("run.scope_notice_raised", { code: "write_roots_overlap", level: "warning", message });
+				const later = readNotices();
+				strictEqual(later.length, 2);
+				strictEqual(later[1]?.parentTurnId, t.id);
+			} finally {
+				await bundle.extension.stop?.();
+				scratch.restore();
+			}
+		});
+	});
+});
+
+describe("prior-session-hint", () => {
+	let env: IsolatedPancodeEnv;
+	beforeEach(async () => {
+		env = await isolatePancodeEnv("pancode-prior-session-");
+	});
+	afterEach(() => env.restore());
+
+	function writePrior(
+		cwd: string,
+		id: string,
+		createdAt: string,
+		endedAt: string | null,
+		rows: ReadonlyArray<Record<string, unknown>>,
+		extraMeta: Record<string, unknown> = {},
+	): void {
+		const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd), id);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "meta.json"),
+			JSON.stringify({
+				id,
+				cwd,
+				cwdHash: cwdHash(cwd),
+				createdAt,
+				endedAt,
+				pancodeVersion: "0.9.2",
+				sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+				...extraMeta,
+			}),
+		);
+		writeJsonl(dirJoin(dir, "current.jsonl"), [
+			{ type: "session", version: CURRENT_SESSION_FORMAT_VERSION, id, timestamp: createdAt, cwd },
+			...rows,
+		]);
+	}
+	const dirJoin = join;
+
+	it("selects a recent closed session with two operator turns, excluding fork ancestors", () => {
+		const cwd = join(env.dir, "project");
+		const now = Date.now();
+		const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+		for (const [id, parent, minutesAgo, count] of [
+			["grandparent", null, 3, 2],
+			["parent", "grandparent", 4, 2],
+			["independent", null, 5, 2],
+			["one-turn", null, 1, 1],
+			["current", "parent", 0, 0],
+			["future-closed", null, -5, 2],
+		] as const) {
+			writePrior(
+				cwd,
+				id,
+				at(30),
+				id === "current" ? null : at(minutesAgo),
+				Array.from({ length: count }, (_, i) => ({
+					kind: "message",
+					turnId: `${id}-${i}`,
+					parentTurnId: null,
+					timestamp: at(30 - i),
+					role: "user",
+					payload: { text: `task ${id}` },
+				})),
+				{ parentSessionId: parent },
+			);
+		}
+		strictEqual(
+			latestPriorSession(cwd, "", now)?.id,
+			"grandparent",
+			"a closed session is eligible without a ten-minute wait",
+		);
+		strictEqual(latestPriorSession(cwd, "current", now)?.id, "independent", "neither fork ancestor is prior");
+		strictEqual(latestPriorSession(cwd, "", now, 1)?.id, "one-turn", "the TUI's last here counts a one-question session");
+		const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
+		match(facts, new RegExp(at(1).replaceAll(".", "\\.")));
+		match(facts, /Answer "last time" from this record; git log is not session history/);
+	});
+
+	// Built from parts so secret scanners do not read the AWS documentation example key as a leak.
+	const awsKey = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+	for (const [label, id, buildRows, expectMatch, expectOmit] of [
+		[
+			"redacts secret-shaped text the prior-session line quotes from another session's first prompt",
+			"earlier",
+			(at: string) =>
+				[0, 1].map((i) => ({
+					kind: "message",
+					turnId: `t${i}`,
+					parentTurnId: null,
+					timestamp: at,
+					role: "user",
+					payload: { text: `use ${awsKey}, MY_API_KEY=hunter2value, --token tokenvalue1 PASSWD=abc123` },
+				})),
+			/Last recorded session here/,
+			new RegExp(`${awsKey}|hunter2value|tokenvalue1|abc123`),
+		],
+		[
+			"a session recorded with memory off offers its id and time, never its words",
+			"unrecorded",
+			(at: string) => [
+				{ parentTurnId: null, timestamp: at, kind: "custom", turnId: "m1", customType: "pancode_memory_off", data: {} },
+				{
+					parentTurnId: null,
+					timestamp: at,
+					kind: "message",
+					turnId: "u1",
+					role: "user",
+					payload: { text: "first prompt words" },
+				},
+				{
+					parentTurnId: null,
+					timestamp: at,
+					kind: "message",
+					turnId: "u2",
+					role: "user",
+					payload: { text: "second prompt" },
+				},
+			],
+			/Last recorded session here, [^:]+:\d+:[^:]+: unrecorded\./,
+			/first prompt words/,
+		],
+		[
+			"a session holding an information-flow restriction offers its id and time, never its words",
+			"labeled",
+			(at: string) => [
+				{
+					parentTurnId: null,
+					timestamp: at,
+					kind: "message",
+					turnId: "u1",
+					role: "user",
+					payload: { text: "first prompt words" },
+				},
+				{
+					parentTurnId: null,
+					timestamp: at,
+					kind: "custom",
+					turnId: "f1",
+					customType: "pancode_flow_restrictions",
+					data: { set: {} },
+				},
+				{ parentTurnId: null, timestamp: at, kind: "sessionInfo", turnId: "n1", name: "name after the read" },
+				{
+					parentTurnId: null,
+					timestamp: at,
+					kind: "message",
+					turnId: "u2",
+					role: "user",
+					payload: { text: "second prompt" },
+				},
+			],
+			/Last recorded session here, [^:]+:\d+:[^:]+: labeled\./,
+			/first prompt words|name after the read/,
+		],
+	] as const) {
+		it(label, () => {
+			const cwd = join(env.dir, "project");
+			const now = Date.now();
+			const at = new Date(now - 60_000).toISOString();
+			writePrior(cwd, id, at, at, buildRows(at));
+			const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
+			match(facts, expectMatch);
+			doesNotMatch(facts, expectOmit);
+		});
+	}
+
+	it("skips a newer unreadable session and still finds the previous readable session", () => {
+		const cwd = join(env.dir, "project");
+		const now = Date.now();
+		const newer = new Date(now - 60_000).toISOString();
+		const older = new Date(now - 120_000).toISOString();
+		writePrior(cwd, "newer-unreadable", newer, newer, [
+			{
+				kind: "modelChange",
+				turnId: "m1",
+				parentTurnId: null,
+				timestamp: newer,
+				provider: "p",
+				modelId: "m",
+				target: "old",
+			},
+		]);
+		writePrior(
+			cwd,
+			"older-readable",
+			older,
+			older,
+			[0, 1].map((i) => ({
+				kind: "message",
+				turnId: `g-${i}`,
+				parentTurnId: null,
+				timestamp: older,
+				role: "user",
+				payload: { text: `readable prompt ${i}` },
+			})),
+		);
+		strictEqual(latestPriorSession(cwd, "current", now)?.id, "older-readable");
+	});
+});
+
+describe("session route pins", () => {
+	it("stay through the first session and a fork, and end when a new session starts", async () => {
+		const env = await isolatePancodeEnv("pancode-session-pins-");
+		const drains: Array<() => void> = [];
+		try {
+			const bus = createTelemetryHub();
+			let current: { id: string; parentSessionId?: string } | null = null;
+			const open = (next: { id: string; parentSessionId?: string }): void => {
+				current = next;
+				bus.emit("session.created", { sessionId: next.id, cwdHash: "", at: 0 });
+			};
+			const sessionRouting = { routes: {} as Record<string, string>, scope: [] };
+			const view = createSessionSettingsView({
+				config: undefined,
+				providers: {} as never,
+				session: { current: () => current, create: () => open({ id: `s${drains.length}-new` }) } as never,
+				bus,
+				startupOverrides: new Map(),
+				sessionRouting,
+				selectModel: (() => undefined) as never,
+				clampThinkingLevel: (() => undefined) as never,
+			});
+			view.start((hook) => drains.push(hook));
+			sessionRouting.routes.judge = "local/small";
+			view.createRoutedSession();
+			strictEqual(sessionRouting.routes.judge, "local/small", "a pick made before the first session survives it");
+			open({ id: "fork", parentSessionId: "s-new" });
+			strictEqual(sessionRouting.routes.judge, "local/small", "a fork keeps its parent's pins");
+			view.createRoutedSession();
+			deepStrictEqual(sessionRouting.routes, {}, "a new session starts from the invocation's own routes");
+		} finally {
+			for (const drain of drains) drain();
+			env.restore();
+		}
+	});
+
+	it("bootRoutePins leaves a side-only route set unpinned and pins sets that name main", () => {
+		const sets = { sideOnly: { memory: "c/m", judge: "c/j" }, withMain: { main: "c/m" } };
+		deepStrictEqual(bootRoutePins({ prompt: "x", routeSet: "sideOnly" }, sets), { route: false, thinking: false });
+		deepStrictEqual(bootRoutePins({ prompt: "x", routeSet: "withMain" }, sets), { route: true, thinking: false });
+		deepStrictEqual(bootRoutePins({ prompt: "x", routes: { main: "c/m" }, thinking: "high" }, sets), {
+			route: true,
+			thinking: true,
+		});
+	});
+
+	it("routedSessionInput reads the reset route view before session.created fires", () => {
+		const base = structuredClone(DEFAULT_SETTINGS);
+		base.connections = [
+			{ id: "conn-a", runtime: "litellm", url: "http://127.0.0.1:4000", defaultModel: "model-a" },
+			{ id: "conn-b", runtime: "litellm", url: "http://127.0.0.1:4001", defaultModel: "model-b" },
+		];
+		base.routes = { main: "conn-a/model-a:low" };
+		const sessionRouting = { routes: {} as Record<string, string>, scope: [] };
+		const view = createSessionSettingsView({
+			config: { get: () => base } as never,
+			providers: { list: () => [], getConnection: () => undefined } as never,
+			session: { current: () => ({ id: "sess-1" }), leafId: () => null } as never,
+			bus: createTelemetryHub(),
+			startupOverrides: new Map(),
+			sessionRouting,
+			selectModel: (() => undefined) as never,
+			clampThinkingLevel: ((level: string) => level) as never,
+		});
+		sessionRouting.routes.main = "conn-b/model-b:high";
+		view.bump();
+		const header = view.routedSessionInput();
+		strictEqual(header.connection, "conn-a");
+		strictEqual(header.model, "model-a");
+		strictEqual(header.thinkingLevel.level, "low");
+		strictEqual(sessionRouting.routes.main, "conn-b/model-b:high");
 	});
 });

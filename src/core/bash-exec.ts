@@ -153,7 +153,7 @@ const SYSTEM_PROGRESS_SCHEDULER: BashProgressScheduler = {
  * boolean: once it starts, re-entrant or queued stream work is rejected while
  * the one final advisory snapshot is still allowed to publish.
  */
-function createBashOutputProgressController(
+export function createBashOutputProgressController(
 	onUpdate?: (progress: BashCommandProgress) => void,
 	scheduler: BashProgressScheduler = SYSTEM_PROGRESS_SCHEDULER,
 	onOutput?: BashOutputListener,
@@ -702,7 +702,7 @@ function onlyDetachedSetsidHolders(groupId: number): boolean {
  * SIGTERM, SIGCONT immediately resumes members so graceful handlers run rather
  * than sitting stopped until the SIGKILL grace timer fires.
  */
-function signalProcessGroup(
+export function signalProcessGroup(
 	pgid: number,
 	signalName: NodeJS.Signals,
 	platform: NodeJS.Platform = process.platform,

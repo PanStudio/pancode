@@ -156,7 +156,16 @@ export function ownerInSameEnvironment(owner: OwnerIdentity): boolean {
 
 export type OwnerState = "alive" | "gone" | "unknown";
 
-const readProcStatus = (pid: number): string => readFileSync(`/proc/${pid}/status`, "utf8");
+type ProcStatusReader = (pid: number) => string;
+
+const readProcStatus: ProcStatusReader = (pid) => readFileSync(`/proc/${pid}/status`, "utf8");
+let procStatusReader = readProcStatus;
+
+/** Replace how `/proc/<pid>/status` is read, so a test can stand in for a kernel without NSpid; null restores it. */
+export function setProcStatusReaderForTesting(reader: ProcStatusReader | null): void {
+	procStatusReader = reader ?? readProcStatus;
+	namespaceScans.clear();
+}
 
 interface NamespaceScan {
 	visible: boolean;
@@ -187,7 +196,7 @@ function scanNamespace(pidNs: string, pid: number): NamespaceScan {
 		let nspid: string[] | undefined;
 		try {
 			nspid = /^NSpid:\s+(.+)$/m
-				.exec(readProcStatus(Number(entry)))?.[1]
+				.exec(procStatusReader(Number(entry)))?.[1]
 				?.trim()
 				.split(/\s+/);
 		} catch {

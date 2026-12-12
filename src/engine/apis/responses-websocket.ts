@@ -148,6 +148,12 @@ export function resetResponsesWebSocketSession(flavor: ResponsesWebSocketFlavor,
 	health.delete(healthKey(flavor, session));
 }
 
+/** Close every socket this process holds and forget every cooldown; for tests and process shutdown. */
+export function closeResponsesWebSockets(): void {
+	for (const [key, lane] of lanes) retire(key, lane, "closed");
+	health.clear();
+}
+
 /**
  * The fields whose change makes the provider read the request as another conversation state, in a stable form.
  * `max_output_tokens` limits only the new response, and the provider applies a changed limit to a continued one, so

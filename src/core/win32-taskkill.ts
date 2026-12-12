@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 
 /** Build the `taskkill.exe /PID <pid> /T [/F]` spawn specification for terminating a Windows process tree. */
-function win32TaskkillSpec(
+export function win32TaskkillSpec(
 	pid: number,
 	force: boolean,
 ): {
