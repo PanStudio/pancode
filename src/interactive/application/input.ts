@@ -35,6 +35,7 @@ function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArra
 
 type DictationModule = typeof import("../dictation.js");
 type VoiceModelsModule = typeof import("../voice-models.js");
+type VoicePhoneModule = typeof import("../voice-phone.js");
 type VoiceWordsModule = typeof import("../voice-words.js");
 type PendingCaptureOp =
 	| { readonly kind: "press"; readonly at: number }
@@ -68,16 +69,31 @@ function createVoiceController(scope: ApplicationScope) {
 	const { keybindings, footer, notify, editor } = scope.appPresentation;
 	let loading: Promise<{ mod: DictationModule; instance: import("../dictation.js").Dictation }> | null = null;
 	let ready: { mod: DictationModule; instance: import("../dictation.js").Dictation } | null = null;
-	let modelsLoading: Promise<VoiceModelsModule> | null = null;
-	let modelsMod: VoiceModelsModule | null = null;
-	let wordsLoading: Promise<VoiceWordsModule> | null = null;
-	let wordsMod: VoiceWordsModule | null = null;
+	let phoneAbort: AbortController | null = null;
 	let pending: PendingCaptureOp[] = [];
 	let pendingPanel: "menu" | "status" | null = null;
 	let disposed = false;
 	let panelOpen = false;
 	let modelsOpen = false;
 	let lastChromeKey = "";
+
+	const lazyModule = <T>(load: () => Promise<T>): (() => Promise<T>) => {
+		let cached: T | null = null;
+		let inflight: Promise<T> | null = null;
+		return () => {
+			if (cached !== null) return Promise.resolve(cached);
+			if (inflight !== null) return inflight;
+			const promise = load().then((mod) => {
+				cached = mod;
+				return mod;
+			});
+			inflight = promise;
+			promise.catch(() => {
+				if (inflight === promise) inflight = null;
+			});
+			return promise;
+		};
+	};
 
 	const keyLabel = (): string => keybindings.actionLabel("pancode.dictation.toggle");
 	const keyDisabled = (): boolean => keybindings.isDisabled("pancode.dictation.toggle");
@@ -105,33 +121,9 @@ function createVoiceController(scope: ApplicationScope) {
 		if (scope.voiceState !== null) publishChrome({ ...scope.voiceState, stopLabel: stopLabel() });
 	});
 
-	const loadModelsModule = (): Promise<VoiceModelsModule> => {
-		if (modelsMod !== null) return Promise.resolve(modelsMod);
-		if (modelsLoading !== null) return modelsLoading;
-		const promise = import("../voice-models.js").then((mod) => {
-			modelsMod = mod;
-			return mod;
-		});
-		modelsLoading = promise;
-		promise.catch(() => {
-			if (modelsLoading === promise) modelsLoading = null;
-		});
-		return promise;
-	};
-
-	const loadWordsModule = (): Promise<VoiceWordsModule> => {
-		if (wordsMod !== null) return Promise.resolve(wordsMod);
-		if (wordsLoading !== null) return wordsLoading;
-		const promise = import("../voice-words.js").then((mod) => {
-			wordsMod = mod;
-			return mod;
-		});
-		wordsLoading = promise;
-		promise.catch(() => {
-			if (wordsLoading === promise) wordsLoading = null;
-		});
-		return promise;
-	};
+	const loadModelsModule = lazyModule<VoiceModelsModule>(() => import("../voice-models.js"));
+	const loadPhoneModule = lazyModule<VoicePhoneModule>(() => import("../voice-phone.js"));
+	const loadWordsModule = lazyModule<VoiceWordsModule>(() => import("../voice-words.js"));
 
 	const openModels = async (): Promise<void> => {
 		if (panelOpen || disposed) return;
@@ -158,6 +150,31 @@ function createVoiceController(scope: ApplicationScope) {
 				notify("warning", `Voice models failed: ${error instanceof Error ? error.message : String(error)}`, "dictation");
 		} finally {
 			modelsOpen = false;
+			panelOpen = false;
+		}
+	};
+
+	const openPhone = async (): Promise<void> => {
+		if (panelOpen || disposed) return;
+		panelOpen = true;
+		const ac = new AbortController();
+		phoneAbort = ac;
+		try {
+			const mod = await loadPhoneModule();
+			if (disposed) return;
+			await mod.openVoicePhonePanel({
+				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+				notify: (level, text) => notify(level, text, "dictation"),
+				isDisposed: () => disposed,
+				signal: ac.signal,
+				attach: scope.appPresentation.attachController,
+				currentSessionId: () => scope.deps.session?.current()?.id ?? scope.deps.chat.getSessionId?.() ?? null,
+			});
+		} catch (error) {
+			if (!disposed)
+				notify("warning", `Voice phone failed: ${error instanceof Error ? error.message : String(error)}`, "dictation");
+		} finally {
+			if (phoneAbort === ac) phoneAbort = null;
 			panelOpen = false;
 		}
 	};
@@ -210,14 +227,18 @@ function createVoiceController(scope: ApplicationScope) {
 				label: "Words",
 				description: "Inspect, add, change, or remove saved dictation words and phrase expansions",
 			};
+			const phoneOption = {
+				label: "Phone (PanVoice)",
+				description: "Inspect PanVoice phone status, redacted logs, opt-in setup/restart, or observer line",
+			};
 			const settingsOption = {
 				label: "Keybinding settings",
 				description: "Open Keyboard settings (interface.keybindings)",
 			};
 			const options =
 				kind === "status"
-					? [closeOption, ...primary, modelsOption, wordsOption, settingsOption]
-					: [...primary, modelsOption, wordsOption, settingsOption, closeOption];
+					? [closeOption, ...primary, modelsOption, wordsOption, phoneOption, settingsOption]
+					: [...primary, modelsOption, wordsOption, phoneOption, settingsOption, closeOption];
 			const result = await scope.overlayLifecycle.openTransientAskUserOverlayState([
 				{
 					header: kind === "status" ? "Voice status" : "Voice",
@@ -239,6 +260,7 @@ function createVoiceController(scope: ApplicationScope) {
 			else if (picked === "Cancel dictation") followUp = "cancel";
 			else if (picked === "Models") followUp = "models";
 			else if (picked === "Words") followUp = "words";
+			else if (picked === "Phone (PanVoice)") followUp = "phone";
 			else if (picked === "Keybinding settings") followUp = "settings";
 		} catch (error) {
 			if (!disposed)
@@ -340,6 +362,10 @@ function createVoiceController(scope: ApplicationScope) {
 		}
 		if (action === "words") {
 			void openWords();
+			return;
+		}
+		if (action === "phone") {
+			void openPhone();
 			return;
 		}
 		if (action === "start") {
@@ -446,6 +472,8 @@ function createVoiceController(scope: ApplicationScope) {
 		command,
 		dispose: (): void => {
 			disposed = true;
+			phoneAbort?.abort();
+			phoneAbort = null;
 			removeKeyReload?.();
 			pending = [];
 			pendingPanel = null;

@@ -50,7 +50,16 @@ import type { CommandArgsSpec, ParsedArgs } from "./slash-spec.js";
 import type { WorkerEntryState } from "./worker-stream.js";
 
 /** Actions supported by `/voice` in the interactive terminal. */
-export type VoiceSlashAction = "menu" | "status" | "start" | "stop" | "cancel" | "models" | "words" | "settings";
+export type VoiceSlashAction =
+	| "menu"
+	| "status"
+	| "start"
+	| "stop"
+	| "cancel"
+	| "models"
+	| "words"
+	| "phone"
+	| "settings";
 
 /**
  * Put a finished worker run's answer into the main agent's context. Bare
