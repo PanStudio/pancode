@@ -58,6 +58,7 @@ export async function inspectInterop(cwd: string, probe: boolean, fixture = fals
 		agents: INTEROP_AGENT_KINDS.map((kind) => {
 			const row = report.agents.find((row) => row.kind === kind.id);
 			const resolved = row ?? resolveOnPath(kind.binaryNames);
+			const inventory = row?.inventory ?? discoverInteropInventory(kind, home ?? homedir(), cwd, home ? {} : process.env);
 			const wiring = !wired
 				? ("unknown" as const)
 				: wired.configured.has(kind.id)
@@ -85,7 +86,21 @@ export async function inspectInterop(cwd: string, probe: boolean, fixture = fals
 				wiring,
 				skillCount: row?.skillCount ?? null,
 				projectArtifacts: row?.projectArtifacts ?? null,
-				inventory: row?.inventory ?? discoverInteropInventory(kind, home ?? homedir(), cwd, home ? {} : process.env),
+				inventory: {
+					...inventory,
+					// Usage counts and review bookkeeping stay with the local planner.
+					items: inventory.items.map(({ kind, name, path, scope, plugin, version, marketplace, installation, enabled }) => ({
+						kind,
+						name,
+						path,
+						scope,
+						plugin,
+						version,
+						marketplace,
+						installation,
+						enabled,
+					})),
+				},
 			};
 		}),
 	};

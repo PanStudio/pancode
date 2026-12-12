@@ -14,6 +14,23 @@ export async function inspectGuiBackground(fix: boolean): Promise<DoctorFinding[
 	return server.inspectGuiBackground(fix);
 }
 
+export async function offerWindowsLauncherChoice(packageRoot?: string): Promise<boolean> {
+	if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+	const entry = join(packageRoot ?? resolvePackageRoot(), "dist/gui/server.js");
+	if (!existsSync(entry)) return false;
+	try {
+		const server = await import(pathToFileURL(entry).href);
+		if (typeof server.offerWindowsLauncherChoice !== "function") return false;
+		return Boolean(
+			await server.offerWindowsLauncherChoice(async (prompt: Parameters<typeof import("./select.js").promptSelect>[0]) =>
+				(await import("./select.js")).promptSelect(prompt),
+			),
+		);
+	} catch {
+		return false;
+	}
+}
+
 const HELP = `PanCode graphical application
 
 Usage:

@@ -5,14 +5,14 @@ import path from "node:path";
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
-import { pancodeStateDir } from "../../core/xdg.js";
+import { pancodeStatePath } from "../../core/xdg.js";
 import type { InteropAgentId, InteropAgentRecord, InteropDecision, InteropPresence, InteropReport } from "./types.js";
 
 const KNOWN_IDS = new Set<string>(INTEROP_AGENT_KINDS.map((kind) => kind.id));
 const PRESENCES = new Set<string>(["present", "absent", "unknown"]);
 
 export function interopStatePath(): string {
-	return path.join(pancodeStateDir(), "interop.json");
+	return path.join(pancodeStatePath(), "interop.json");
 }
 
 function stringField(raw: Record<string, unknown>, key: string): string | undefined {
@@ -85,5 +85,6 @@ export function readInteropReport(): InteropReport | null {
 }
 
 export function writeInteropReport(report: InteropReport): void {
-	safeResourceWrite(interopStatePath(), `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8" });
+	const agents = report.agents.map(({ inventory: _inventory, ...record }) => record);
+	safeResourceWrite(interopStatePath(), `${JSON.stringify({ ...report, agents }, null, 2)}\n`, { encoding: "utf8" });
 }

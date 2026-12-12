@@ -1,167 +1,245 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import chalk from "chalk";
-import type { AdoptionKind, InteropAdoptionPlan, InteropAgentId } from "../domains/interop/index.js";
+import { readSettings } from "../core/config.js";
+import { INTEROP_REVIEW } from "../core/interop-agents.js";
+import { mainRoute } from "../core/route-layers.js";
 import {
+	ADOPTION_KINDS,
+	adoptionSuccess,
+	adoptionTarget,
 	applyInteropAdoption,
 	detectInteropAgents,
-	INTEROP_AGENT_KINDS,
-	planInteropAdoption,
+	type InteropAdoptionPlan,
+	type InteropAgentId,
+	type InteropReport,
+	interopAgentKind,
+	interopContext,
+	planInteropReview,
+	renderInteropAdoptionPlan,
+	requiresSeparateReview,
 } from "../domains/interop/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { redactUrlCredentials } from "../lib/secrets/redaction.js";
+import { railPrefix } from "./configure-connection.js";
 import type { Wizard } from "./configure-onboarding-state.js";
+import type { SectionIo } from "./configure-sections.js";
+import { askSetup, confirmSetupChange, discoverMachine, offerComputers, type SetupPicker } from "./discover-machine.js";
+import { createInstallPresenter } from "./install-presenter.js";
+import { promptSelect, type SelectChoice } from "./select.js";
 
-type InteropAdoptionEntry = InteropAdoptionPlan["entries"][number];
+type Entry = InteropAdoptionPlan["entries"][number];
+type Choice = { host: InteropAgentId; entry: Entry };
+const label = (id: InteropAgentId) => interopAgentKind(id)?.label ?? id;
+const cost = (choices: Choice[]) => interopContext(choices.map((c) => c.entry));
 
-const KIND_ORDER: ReadonlyArray<AdoptionKind> = ["skill", "agent", "prompt", "instructions", "mcp", "hook", "plugin"];
-
-const KIND_HINTS: Readonly<Record<AdoptionKind, string>> = {
-	skill: "text-only; scripts and host settings omitted",
-	agent: "text-only read-only persona; host tools omitted",
-	prompt: "text-only prompt template",
-	instructions: "copied into your PanCode user handbook",
-	mcp: "added to PanCode mcp.yaml (values kept private)",
-	hook: "ported into PanCode hooks",
-	plugin: "text-only portable projection",
-};
-
-function entryLabel(entry: InteropAdoptionEntry): string {
-	const name = sanitizeCallTargetText(entry.item.name);
-	if (entry.server) {
-		const target = entry.server.url ? redactUrlCredentials(entry.server.url) : entry.server.command;
-		return target ? `${name}: ${sanitizeCallTargetText(target)}` : name;
-	}
-	const cmd = entry.hooks?.[0] ? sanitizeCallTargetText(entry.hooks[0].argv.join(" ")) : "";
-	return cmd ? `${name}: ${cmd.length > 40 ? `${cmd.slice(0, 39)}...` : cmd}` : name;
+function identicalSources({ host, entry }: Choice): InteropAgentId[] {
+	if (entry.alternatives?.length || !entry.alsoFrom?.length) return [host];
+	return [...new Set([host, ...entry.alsoFrom])];
 }
 
-interface ImportGroup {
-	readonly plan: InteropAdoptionPlan;
-	readonly entries: ReadonlyArray<InteropAdoptionEntry>;
-	readonly label: string;
-	readonly hint: string;
+function subject(choice: Choice) {
+	const { entry } = choice;
+	const { item } = entry;
+	const target = adoptionTarget(entry);
+	const kind = item.kind === "mcp" ? "MCP server" : item.kind;
+	const sources = identicalSources(choice).map(label).join(" + ");
+	return sanitizeCallTargetText(
+		`${sources}${item.scope === "project" ? " (project)" : ""}: 1 ${kind} (${item.name}${target ? `: ${target}` : ""})`,
+	);
 }
 
-type ChecklistAction = number | "import" | "skip";
+function hint({ host, entry }: Choice, includeRecommendedPrefix = true) {
+	const different = entry.alternatives?.length
+		? entry.alsoFrom
+				?.filter((id) => id !== host)
+				.map(label)
+				.join(", ")
+		: undefined;
+	const reason = entry.recommendation
+		? includeRecommendedPrefix
+			? `Recommended: ${entry.recommendation}`
+			: entry.recommendation
+		: entry.reason;
+	return sanitizeCallTargetText(
+		[reason, different && `Also in ${different}, different version.`, interopContext([entry])].filter(Boolean).join(" "),
+	);
+}
 
-async function collectImportGroups(): Promise<ImportGroup[]> {
-	const report = await detectInteropAgents({ inventory: true });
-	const groups: ImportGroup[] = [];
-	for (const host of INTEROP_AGENT_KINDS) {
-		if (!host.inventory) continue;
-		// Hosts whose CLI is absent still have adoptable data on disk.
-		const inventory = report.agents.find((agent) => agent.kind === host.id)?.inventory;
-		const userItems = inventory?.items.filter((item) => item.scope === "user") ?? [];
-		if (!inventory || userItems.length === 0) continue;
-		// First-run setup configures the user home only; never write project .pancode/ files from an arbitrary cwd.
-		const plan = planInteropAdoption({ host: host.id, inventory: { ...inventory, items: userItems }, scope: "user" });
-		const installable = plan.entries.filter((entry) => entry.action === "install");
-		for (const kind of KIND_ORDER) {
-			const entries = installable.filter((entry) => entry.item.kind === kind);
-			if (entries.length === 0) continue;
-			const noun =
-				kind === "instructions"
-					? "instructions"
-					: kind === "mcp"
-						? entries.length === 1
-							? "MCP server"
-							: "MCP servers"
-						: entries.length === 1
-							? kind
-							: `${kind}s`;
-			const names = entries.map(entryLabel);
-			const preview = names.length > 3 ? `${names.slice(0, 3).join(", ")}, +${names.length - 3} more` : names.join(", ");
-			groups.push({
-				plan,
-				entries,
-				label: `${host.label}: ${entries.length} ${noun} (${preview})`,
-				hint: KIND_HINTS[kind],
-			});
+async function review(wizard: SetupPicker, plans: InteropAdoptionPlan[]): Promise<number> {
+	const all = plans.flatMap(({ host, entries }) => entries.map((entry) => ({ host, entry })));
+	for (const { entry } of all)
+		if (entry.sourceChanged) wizard.presenter.note(`${sanitizeCallTargetText(entry.item.name)}: ${entry.reason}`);
+	const items = all.filter((c) => c.entry.action === "install");
+	const held = items.filter((c) => c.entry.contextLimited).length;
+	const order: readonly string[] = ADOPTION_KINDS;
+	items.sort(
+		(a, b) =>
+			(b.entry.recommendedUses ?? 0) - (a.entry.recommendedUses ?? 0) ||
+			order.indexOf(a.entry.item.kind) - order.indexOf(b.entry.item.kind),
+	);
+	const recommended = items.filter((c) => c.entry.recommendation && !requiresSeparateReview(c.entry));
+	const selected = new Map<Choice, Choice>();
+	const single = (choice: Choice): InteropAdoptionPlan => {
+		const plan = plans.find((p) => p.host === choice.host);
+		if (!plan) throw new Error(`Missing review for ${choice.host}.`);
+		return { ...plan, entries: [choice.entry] };
+	};
+	let installed = 0;
+	const apply = (choice: Choice) => {
+		const result = applyInteropAdoption(single(choice), true);
+		if (result.installed.length) wizard.presenter.completedStep(adoptionSuccess(choice.host, choice.entry));
+		for (const message of result.diagnostics) wizard.presenter.warn(sanitizeCallTargetText(message));
+		installed += result.installed.length;
+	};
+	const heading = ["Import your existing setup", "Source files stay unchanged."];
+	if (held) heading.push(`${held} left out of recommendations to save context.`);
+	const skip = { label: "Skip for now", value: "skip" as const };
+	const quick = {
+		label: `Import recommended (${recommended.length})`,
+		hint: cost(recommended),
+		value: "quick" as const,
+	};
+	const reopen = `Reopen with ${INTEROP_REVIEW}.`;
+	if (items.length > 4) {
+		const separate = items.filter(({ entry }) => requiresSeparateReview(entry));
+		const preview = [...heading];
+		if (recommended.length) {
+			preview.push("Recommended:");
+			for (const c of recommended.slice(0, 4)) {
+				const detail = hint(c, false);
+				preview.push(detail ? `${subject(c)}. ${detail}` : subject(c));
+			}
+		}
+		if (recommended.length > 4)
+			preview.push(`And ${recommended.length - 4} more. Choose individually to see all reasons.`);
+		if (separate.length) {
+			const kindNames = new Map([
+				["mcp", "servers"],
+				["hook", "hooks"],
+				["instructions", "instruction files"],
+			]);
+			const kinds = new Set(separate.map(({ entry }) => kindNames.get(entry.item.kind) ?? entry.item.kind));
+			preview.push(
+				`${separate.length} more ${separate.length === 1 ? "item needs" : "items need"} your own yes (${[...kinds].join(", ")}). See them later with ${INTEROP_REVIEW}.`,
+			);
+		} else preview.push(reopen);
+		const result = await askSetup(wizard, preview, [
+			...(recommended.length ? [quick] : []),
+			{ label: "Choose individually", value: "more" },
+			skip,
+		]);
+		if (result.kind !== "selected" || result.value === "skip") {
+			if (!wizard.host?.cancelled()) wizard.presenter.note(`Import later with ${INTEROP_REVIEW}.`);
+			return 0;
+		}
+		if (result.value === "quick") {
+			recommended.forEach(apply);
+			return installed;
 		}
 	}
-	return groups;
-}
-
-/**
- * Optional final first-run step shared by CLI and GUI: shows a checklist of
- * adoptable user resources found in other coding agents' folders and imports
- * only what the operator checks and confirms. Adopted skills and agents stay
- * text-only through `planInteropAdoption` and `applyInteropAdoption`.
- */
-export async function offerFirstRunInteropImport(wizard: Wizard): Promise<void> {
-	let groups: ImportGroup[];
-	try {
-		groups = await collectImportGroups();
-	} catch {
-		return;
-	}
-	if (groups.length === 0) return;
-
-	const selected = new Set<number>();
-	let initialIndex = 0;
-
-	for (;;) {
-		let selectedEntries = 0;
-		const choices: Array<{ value: ChecklistAction; label: string; hint?: string }> = groups.map((group, index) => {
-			const checked = selected.has(index);
-			if (checked) selectedEntries += group.entries.length;
-			return { value: index, label: `${checked ? "[x]" : "[ ]"} ${group.label}`, hint: group.hint };
+	heading.push(reopen);
+	let cursor = items.length > 4 ? 0 : undefined;
+	let offset = 0;
+	const pageSize = 100;
+	while (items.length && !wizard.host?.cancelled()) {
+		if (offset >= items.length) offset = Math.max(0, offset - pageSize);
+		const page = items.slice(offset, offset + pageSize);
+		const choices: SelectChoice<Choice | "quick" | "apply" | "skip" | "next" | "previous">[] = page.map((choice) => {
+			const pick = selected.get(choice) ?? choice;
+			const mark = requiresSeparateReview(choice.entry) ? "Review" : selected.has(choice) ? "[x]" : "[ ]";
+			return { label: `${mark} ${subject(pick)}`, hint: hint(pick), value: choice };
 		});
-		if (selectedEntries > 0) {
-			choices.push({
-				value: "import",
-				label: `Import selected (${selectedEntries})`,
-				hint: "keeps source folders untouched",
-			});
+		if (selected.size)
+			choices.push({ label: `Import selected (${selected.size})`, hint: cost([...selected.values()]), value: "apply" });
+		if (offset + page.length < items.length) choices.push({ label: "More items", value: "next" });
+		if (offset) choices.push({ label: "Previous items", value: "previous" });
+		choices.push(skip);
+		if (!selected.size && recommended.length) choices.push(quick);
+		const result = await askSetup(wizard, heading, choices, cursor ?? choices.length - 1);
+		if (result.kind !== "selected" || result.value === "skip") {
+			if (!wizard.host?.cancelled()) wizard.presenter.note(`Import later with ${INTEROP_REVIEW}.`);
+			break;
 		}
-		choices.push({ value: "skip", label: "Skip for now", hint: "run `pancode interop adopt` later" });
-
-		const result = await wizard.select<ChecklistAction>({
-			heading: [
-				"",
-				chalk.bold("Import your existing setup"),
-				"Found resources from other coding agents. Adopted skills and agents stay text-only; source folders are never modified.",
-				"Select items to toggle, then choose Import selected or Skip for now.",
-			],
-			choices,
-			initialIndex: Math.min(initialIndex, choices.length - 1),
-			railPrefix: wizard.rail,
-			backLabel: "skip",
-			clearOnExit: true,
-			input: wizard.input,
-			output: wizard.output,
-		});
-
-		if (result.kind !== "selected" || result.value === "skip") return;
-		if (typeof result.value === "number") {
-			if (selected.delete(result.value)) initialIndex = result.value;
-			else {
-				selected.add(result.value);
-				// Move focus to Import selected once at least one item is checked.
-				initialIndex = groups.length;
+		const choice = result.value;
+		if (choice === "next" || choice === "previous") {
+			offset += choice === "next" ? pageSize : -pageSize;
+			cursor = 0;
+			continue;
+		}
+		if (choice === "quick" || choice === "apply") {
+			(choice === "quick" ? recommended : [...selected.values()]).forEach(apply);
+			break;
+		}
+		cursor = page.indexOf(choice);
+		if (requiresSeparateReview(choice.entry)) {
+			const text = renderInteropAdoptionPlan(single(choice), { verbose: true });
+			if (await confirmSetupChange(wizard, text, `Import ${subject(choice)}`)) {
+				apply(choice);
+				items.splice(offset + cursor, 1);
 			}
 			continue;
 		}
-		break;
-	}
-
-	const byHost = new Map<InteropAgentId, { plan: InteropAdoptionPlan; entries: InteropAdoptionEntry[] }>();
-	for (const [index, group] of groups.entries()) {
-		if (!selected.has(index)) continue;
-		const bucket = byHost.get(group.plan.host);
-		if (bucket) bucket.entries.push(...group.entries);
-		else byHost.set(group.plan.host, { plan: group.plan, entries: [...group.entries] });
-	}
-
-	let installedTotal = 0;
-	for (const { plan, entries } of byHost.values()) {
-		const applied = applyInteropAdoption({ ...plan, entries }, true);
-		for (const id of applied.installed) {
-			installedTotal += 1;
-			wizard.presenter.completedStep(`imported ${id}`);
+		if (selected.delete(choice)) continue;
+		let pick = choice;
+		if (choice.entry.alternatives?.length) {
+			const versions = [choice, ...choice.entry.alternatives];
+			const answer = await askSetup(
+				wizard,
+				["Choose one version to review"],
+				versions.map((v) => ({ label: subject(v), hint: hint(v), value: v })),
+			);
+			if (answer.kind !== "selected") continue;
+			pick = answer.value;
+			const text = Object.entries(pick.entry.files ?? {})
+				.filter(([file]) => file.endsWith(".md"))
+				.map(([, body]) => body);
+			if (!(await confirmSetupChange(wizard, text.join("\n"), `Select ${subject(pick)}`))) continue;
 		}
-		for (const diagnostic of applied.diagnostics) wizard.presenter.warn(diagnostic);
+		selected.set(choice, pick);
+		cursor = page.length;
 	}
-	if (installedTotal > 0) wizard.answer("Imported", `${installedTotal} item${installedTotal === 1 ? "" : "s"}`);
+	return installed;
+}
+
+export async function offerFirstRunInteropImport(
+	wizard: Wizard,
+	report?: InteropReport,
+	contextWindow?: number,
+): Promise<void> {
+	try {
+		const plans = planInteropReview(report ?? (await detectInteropAgents({ inventory: true })), {
+			userOnly: true,
+			...(contextWindow ? { contextWindow } : {}),
+		});
+		const count = await review(wizard, plans);
+		if (count) wizard.answer("Imported", `${count} ${count === 1 ? "item" : "items"}`);
+	} catch (error) {
+		wizard.presenter.warn(`Import interrupted: ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+export async function runWorkspaceInteropImport(io: SectionIo): Promise<void> {
+	const machine = await discoverMachine();
+	const settings = readSettings();
+	const main = mainRoute(settings);
+	const contextWindow = settings.connections.find((c) => c.id === main?.connection)?.capabilities?.contextWindow;
+	const plans = planInteropReview(machine.report, contextWindow ? { contextWindow } : {});
+	const hosts = await machine.hosts;
+	io.rl.clearScreen();
+	for (const line of machine.summary) io.out.write(`${line}\n`);
+	if (!io.rl.interactive) {
+		for (const plan of plans) io.out.write(`${renderInteropAdoptionPlan(plan)}\n`);
+		return;
+	}
+	const presenter = createInstallPresenter({ stream: io.out });
+	const wizard = {
+		select: promptSelect,
+		presenter,
+		rail: railPrefix(presenter.isPlain()),
+		input: io.streams.in as NodeJS.ReadStream,
+		output: io.streams.out as NodeJS.WriteStream,
+	};
+	const installed = await review(wizard, plans);
+	if (installed) io.ok(`Imported ${installed}.`);
+	else if (!plans.some((p) => p.entries.some((e) => e.action === "install"))) io.ok("Nothing new to import.");
+	await offerComputers(wizard, hosts);
 }

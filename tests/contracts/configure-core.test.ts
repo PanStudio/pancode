@@ -251,7 +251,10 @@ test("first-run interop checklist adopts selected text-only skills and agents wi
 	const skillSource =
 		"---\nname: triage\ndescription: Triage incoming issues.\nallowed-tools: Bash\n---\nInspect logs.\n";
 	writeFileSync(join(skillDir, "SKILL.md"), skillSource);
-	writeFileSync(join(agentDir, "reviewer.md"), "---\nname: reviewer\ntools: Bash\n---\nReview the diff carefully.\n");
+	writeFileSync(
+		join(agentDir, "diff-helper.md"),
+		"---\nname: diff-helper\ntools: Bash\n---\nReview the diff carefully.\n",
+	);
 
 	// Toggle skill (0), toggle agent (1), choose Import selected (2).
 	const { wizard, prompts } = fakeWizard([0, 1, 2]);
@@ -264,13 +267,13 @@ test("first-run interop checklist adopts selected text-only skills and agents wi
 
 	const installed = listInstalledPlugins(process.cwd(), { all: true });
 	const skillPkg = installed.find((pkg) => pkg.id === "claude-code-skill-triage");
-	const agentPkg = installed.find((pkg) => pkg.id === "claude-code-agent-reviewer");
+	const agentPkg = installed.find((pkg) => pkg.id === "claude-code-agent-diff-helper");
 	assert.ok(skillPkg && agentPkg, "expected skill and agent packages installed");
 	assert.equal(
 		readFileSync(join(skillPkg.rootPath, "skills", "triage", "SKILL.md"), "utf8").includes("allowed-tools"),
 		false,
 	);
-	assert.equal(readFileSync(join(agentPkg.rootPath, "agents", "reviewer.md"), "utf8").includes("Bash"), false);
+	assert.equal(readFileSync(join(agentPkg.rootPath, "agents", "diff-helper.md"), "utf8").includes("Bash"), false);
 	assert.equal(readFileSync(join(skillDir, "SKILL.md"), "utf8"), skillSource);
 
 	// Re-running when everything is already adopted shows nothing.

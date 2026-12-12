@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
 import { mcpCommandOutput, mcpSkillApprovalOutput, mcpSkillRevokeOutput, mcpSurfaceOutput } from "../../cli/mcp.js";
+import { INTEROP_REVIEW } from "../../core/interop-agents.js";
 import { type HubCategory, parseSkillCommand, SKILL_SURFACE_CLEAR_ARG } from "../../domains/hub/index.js";
 import type {
 	BuiltinSlashCommand,
@@ -299,8 +300,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				return {
 					kind: "usage-error",
 					command: "hub",
-					reason:
-						"Use /hub [skills|plugins|extensions|agents|prompts|playbooks], /hub inspect|install|update|enable|disable|remove <ref>, /hub import <path-or-url>, or /hub interop",
+					reason: `Use /hub [skills|plugins|extensions|agents|prompts|playbooks], /hub inspect|install|update|enable|disable|remove <ref>, /hub import <path-or-url>, or ${INTEROP_REVIEW}`,
 				};
 			return { kind: "resources", mode: direct.mode, selector: direct.selector };
 		},

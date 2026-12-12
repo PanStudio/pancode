@@ -60,6 +60,16 @@ import { WorkerHost } from "./worker/host.js";
 export { prepareGuiUninstall } from "./launcher/uninstall.js";
 export { openBrowser } from "./process-policy.js";
 
+export async function offerWindowsLauncherChoice(
+	select: Parameters<typeof import("./launcher/windows.js").offerWindowsLauncherChoice>[1],
+): Promise<boolean> {
+	const [{ defaultBackgroundDir }, { offerWindowsLauncherChoice: offer }] = await Promise.all([
+		import("./launcher/background.js"),
+		import("./launcher/windows.js"),
+	]);
+	return offer(await defaultBackgroundDir(), select);
+}
+
 declare const __PANCODE_GUI_BUNDLED__: boolean;
 const bundled = typeof __PANCODE_GUI_BUNDLED__ !== "undefined" && __PANCODE_GUI_BUNDLED__;
 export async function inspectGuiBackground(fix: boolean) {
