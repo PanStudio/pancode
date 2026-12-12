@@ -293,7 +293,7 @@ function isContentFilterErrorFrame(error: unknown): boolean {
 
 const NON_STREAM_EXCERPT_BYTES = 2048;
 /** A body that opens with an SSE field is a stream whatever its content type says. */
-const SSE_BODY_START = /^\uFEFF?\s*(?:data|event):/u;
+const SSE_BODY_START = /^\uFEFF?\s*(?:data|event|id|retry)?:/u;
 
 function isStreamingRequest(init: RequestInit | undefined): boolean {
 	return typeof init?.body === "string" && /"stream"\s*:\s*true/u.test(init.body);
