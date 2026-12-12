@@ -728,8 +728,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		leaderTargets: targets,
 		dispatchAction: dispatchLeader,
 		...(menu ? { onMenuChange: menu } : {}),
-		isRelease: isKeyRelease,
-		...(deps.tui ? { pageSize: () => (deps.tui ? leaderMenuRows(deps.tui, targets().length) : 10) } : {}),
+		pageSize: (count) => (deps.tui ? leaderMenuRows(deps.tui, count) : 10),
 		onStateChange: (pending) => {
 			deps.onLeaderStateChange?.(pending);
 			deps.refreshFooter();
