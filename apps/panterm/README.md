@@ -1,6 +1,6 @@
 # PanTerm (`apps/panterm/`)
 
-PanTerm (`0.5.32-9` in `upstream.lock`) is PanCode's single-purpose desktop window, maintained as an ordered patch queue (`0001-identity.patch` through `0016-wheel-under-pointer.patch`) over a pinned upstream [Rio](https://github.com/raphamorim/rio) release (`v0.5.32`, commit `54f7f9257ba84af84cccfc087fe4be50da6f1ded`). Rust never enters PanCode's own TypeScript build. Linux x64 and Windows x64 binaries are built via `apps/panterm/build.sh` and packaged as deterministic release archives via `apps/panterm/scripts/pack-archive.py`.
+PanTerm (version in `upstream.lock`) is PanCode's single-purpose desktop window, maintained as an ordered patch queue (`0001-identity.patch` through `0016-wheel-under-pointer.patch`) over a pinned upstream [Rio](https://github.com/raphamorim/rio) release (`v0.5.32`, commit `54f7f9257ba84af84cccfc087fe4be50da6f1ded`). Rust never enters PanCode's own TypeScript build. Linux x64 and Windows x64 binaries are built via `apps/panterm/build.sh` and packaged as deterministic release archives via `apps/panterm/scripts/pack-archive.py`.
 
 ## Layout
 
@@ -138,15 +138,15 @@ python3 -S apps/panterm/scripts/pack-archive.py \
 - Each published archive is accompanied by a `<archive>.sha256` sidecar; `--write-sums` also writes an optional separate `SHA256SUMS` listing only the archives verified in that invocation.
 - Both archives carry zero `rio`-named members and zero `.pdb` files. `pack-archive.py` checks ELF/PE x86_64 binary headers upfront and verifies each staged `.part` archive byte-for-byte against the source binary SHA-256s before publishing it or writing checksums.
 
-## Build verification (`0.5.32-9`, `0001`..`0016`)
+## Build verification
 
 CI builds and verifies all four PanTerm release archives on version-branch pushes (`panterm (linux, windows)` via `apps/panterm/build.sh` and `scripts/pack-archive.py`, and `panterm (macos)` via `apps/panterm/macos/build.sh`):
 
 | Target | Archive | Automated checks |
 | --- | --- | --- |
-| `linux-x64` | `panterm-0.5.32-9-linux-x64.tar.gz` | `generate-icons.py --check`, `check-glyphs.py`, `GLIBC <= 2.28`, zero `GLIBCXX`/`CXXABI`/`libstdc++`, `panterm --version` = `panterm 0.5.32-9`, deterministic archive and inner binary SHA-256 verification |
-| `win-x64` | `panterm-0.5.32-9-win-x64.zip` | `generate-icons.py --check`, `check-glyphs.py`, 8 transparent `ICON` / 1 `GROUP_ICON` / 1 `VERSIONINFO` PE resources, static CRT (zero `MSVCP`/`VCRUNTIME`/`CONCRT`), pinned ConPTY `1.25.261109001` member hashes, deterministic archive and inner binary SHA-256 verification |
-| `darwin-arm64`, `darwin-x64` | `panterm-0.5.32-9-darwin-{arm64,x64}.tar.gz` | `generate-icons.py --check`, `check-glyphs.py`, ad-hoc `codesign`, `PanTerm.app` layout and binary verification |
+| `linux-x64` | `panterm-<version>-linux-x64.tar.gz` | `generate-icons.py --check`, `check-glyphs.py`, `GLIBC <= 2.28`, zero `GLIBCXX`/`CXXABI`/`libstdc++`, `panterm --version` = `panterm <version>`, deterministic archive and inner binary SHA-256 verification |
+| `win-x64` | `panterm-<version>-win-x64.zip` | `generate-icons.py --check`, `check-glyphs.py`, 8 transparent `ICON` / 1 `GROUP_ICON` / 1 `VERSIONINFO` PE resources, static CRT (zero `MSVCP`/`VCRUNTIME`/`CONCRT`), pinned ConPTY `1.25.261109001` member hashes, deterministic archive and inner binary SHA-256 verification |
+| `darwin-arm64`, `darwin-x64` | `panterm-<version>-darwin-{arm64,x64}.tar.gz` | `generate-icons.py --check`, `check-glyphs.py`, ad-hoc `codesign`, `PanTerm.app` layout and binary verification |
 
 Windows interactive window checks (taskbar icon appearance, tray handover, Toast display, hold-on-failed-start, and geometry restore on a Windows desktop) are exercised on a Windows host rather than from headless Linux cross-builds.
 

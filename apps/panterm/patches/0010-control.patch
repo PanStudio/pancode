@@ -1,25 +1,27 @@
-From 2d8c69433775aefe2c9984c48963a6a3213839cc Mon Sep 17 00:00:00 2001
+From 79aa72b0989fc82d78a0afc1873453b9dc1c2081 Mon Sep 17 00:00:00 2001
 From: akougkas <akougkas@users.noreply.github.com>
-Date: Sat, 12 Dec 2026 07:21:03 -0600
+Date: Sat, 12 Dec 2026 07:30:48 -0600
 Subject: [PATCH] panterm: local tab and pane control, events and WSL relay
 
-One channel per config directory. Surface ids, tags, cwd and exit status cross the same framed transport on Unix, Windows and WSL. Launch variables belong to one pane. The protocol is documented in panterm_control.rs.
+The channel, request framing and event semantics live in panterm_control.rs. Tags and launch folders live with the panes and tabs they describe. Select a split only after spawning it, and release its reader resources even when retaining the screen after a failure.
 ---
  frontends/rioterm/Cargo.toml                  |    2 +
- frontends/rioterm/src/application.rs          |   33 +-
+ frontends/rioterm/src/application.rs          |   48 +-
  frontends/rioterm/src/bindings/mod.rs         |   32 +-
- frontends/rioterm/src/context/mod.rs          |   56 +-
- frontends/rioterm/src/layout/mod.rs           |    1 +
- frontends/rioterm/src/layout/panterm_share.rs |   74 +
+ frontends/rioterm/src/context/mod.rs          |  254 ++--
+ frontends/rioterm/src/layout/mod.rs           |   80 +-
+ frontends/rioterm/src/layout/panterm_share.rs |   40 +
  frontends/rioterm/src/main.rs                 |   72 +-
- frontends/rioterm/src/panterm_control.rs      | 1392 +++++++++++++++++
+ frontends/rioterm/src/messenger.rs            |   33 +-
+ frontends/rioterm/src/panterm_control.rs      | 1326 +++++++++++++++++
  frontends/rioterm/src/panterm_policy.rs       |   30 +-
  frontends/rioterm/src/panterm_tray.rs         |    4 +-
+ frontends/rioterm/src/screen/mod.rs           |   42 +-
  rio-vt/src/event/mod.rs                       |    6 +
  rio-vt/src/performer/osc.rs                   |   21 +-
  rio-window/src/platform_impl/macos/menu.rs    |   27 +
  teletypewriter/src/windows/mod.rs             |   38 +-
- 14 files changed, 1705 insertions(+), 83 deletions(-)
+ 16 files changed, 1742 insertions(+), 313 deletions(-)
  create mode 100644 frontends/rioterm/src/layout/panterm_share.rs
  create mode 100644 frontends/rioterm/src/panterm_control.rs
 
@@ -37,7 +39,7 @@ index 3514420..97f65a2 100644
      "Win32_UI_Shell",
      "Win32_UI_WindowsAndMessaging",
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index eb455a6..716d77d 100644
+index eb455a6..88c26f8 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -822,24 +822,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
@@ -76,7 +78,22 @@ index eb455a6..716d77d 100644
              RioEventType::Rio(RioEvent::GlyphProtocolInstalled {
                  route_id,
                  registry,
-@@ -912,6 +898,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -893,12 +879,8 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                         (false, false) => QueryStatus::Free,
+                     };
+                     let resp = format_query_response(cp, status);
+-                    if let Some(item) = route
+-                        .window
+-                        .screen
+-                        .context_manager
+-                        .current_grid_mut()
+-                        .get_by_route_id(route_id)
++                    if let Some(item) =
++                        route.window.screen.ctx_mut().get_by_route_id(route_id)
+                     {
+                         item.context_mut().messenger.send_bytes(resp.into_bytes());
+                     }
+@@ -912,6 +894,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                          .context_manager
                          .record_child_exit(route_id, raw_status);
                  }
@@ -90,7 +107,21 @@ index eb455a6..716d77d 100644
              }
              RioEventType::Rio(RioEvent::CloseTerminal(route_id)) => {
                  if let Some(route) = self.router.routes.get_mut(&window_id) {
-@@ -2551,6 +2544,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -932,13 +921,6 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                         }
+                     }
+ 
+-                    route
+-                        .window
+-                        .screen
+-                        .sugarloaf
+-                        .font_library()
+-                        .remove_glyph_registry(route_id);
+-
+                     if route
+                         .window
+                         .screen
+@@ -2551,6 +2533,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          for route in self.router.routes.values_mut() {
              route.window.sync_refresh_rate();
          }
@@ -98,7 +129,7 @@ index eb455a6..716d77d 100644
          let control_flow = match self.scheduler.update() {
              Some(instant) => ControlFlow::WaitUntil(instant),
              None => ControlFlow::Wait,
-@@ -2610,6 +2604,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2610,6 +2593,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          // replace it with a safe no-op placeholder.
          self.router.clipboard = Clipboard::new_nop();
  
@@ -173,28 +204,104 @@ index 829e62c..e16fc42 100644
  
      key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
-index 6dcfefd..99b50de 100644
+index 6dcfefd..b09e38d 100644
 --- a/frontends/rioterm/src/context/mod.rs
 +++ b/frontends/rioterm/src/context/mod.rs
-@@ -48,6 +48,9 @@ use teletypewriter::{create_pty_with_fork, create_pty_with_spawn};
+@@ -6,7 +6,7 @@ use crate::ansi::CursorShape;
+ use crate::ansi::{KeyboardModes, KeyboardModesApplyBehavior};
+ use crate::context::title::{update_title, ContextTitle};
+ use crate::event::sync::FairMutex;
+-use crate::event::{Msg, RioEvent};
++use crate::event::RioEvent;
+ pub use crate::layout::{ContextDimension, ContextGrid, ContextGridItem};
+ use crate::messenger::Messenger;
+ use crate::performer::handler::Handler;
+@@ -48,6 +48,11 @@ use teletypewriter::{create_pty_with_fork, create_pty_with_spawn};
  
  pub struct Context<T: EventListener> {
      pub route_id: usize,
 +    /// PanTerm control id of the tab holding this pane, shared by every pane of
 +    /// the tab and drawn from the route id counter, so no tab id is a pane id.
 +    pub tab_id: usize,
++    pub tag: String,
++    pub launch_dir: Option<String>,
      pub terminal: Arc<FairMutex<Crosswords<T>>>,
      pub renderable_content: RenderableContent,
      pub messenger: Messenger,
-@@ -197,6 +200,7 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
+@@ -72,13 +77,14 @@ pub struct Context<T: EventListener> {
+     pub exited: bool,
+     /// Decoded exit status recorded when `RioEvent::ChildExited` arrives.
+     pub exit_status: Option<crate::panterm_exit::ChildExitStatus>,
+-    _io_thread: Option<JoinHandle<(Machine<teletypewriter::Pty, T>, performer::State)>>,
++    io_thread: Option<JoinHandle<(Machine<teletypewriter::Pty, T>, performer::State)>>,
+ }
+ 
+ impl<T: rio_backend::event::EventListener> Drop for Context<T> {
+     fn drop(&mut self) {
++        crate::panterm_control::changed();
+         // Shutdown the terminal's PTY.
+-        let _ = self.messenger.channel.send(Msg::Shutdown);
++        self.messenger.shutdown();
+         // Also hang up synchronously: quit paths call process::exit
+         // right after dropping routes, before the reader thread can run
+         // its shutdown escalation. The handle is a no-op once the child
+@@ -118,7 +124,7 @@ impl<T: EventListener> Context<T> {
+         !self.exited
+             && self.exit_status.is_none()
+             && self
+-                ._io_thread
++                .io_thread
+                 .as_ref()
+                 .is_some_and(|handle| !handle.is_finished())
+     }
+@@ -133,6 +139,7 @@ pub struct ContextManagerConfig {
+     #[cfg(test)]
+     pub dead_pty: bool,
+     pub shell: Shell,
++    pub launch_env: Vec<(String, String)>,
+     #[cfg(not(target_os = "windows"))]
+     pub use_fork: bool,
+     pub shell_integration: bool,
+@@ -154,7 +161,6 @@ const DEFAULT_CONTEXT_CAPACITY: usize = 28;
+ pub struct ContextManager<T: EventListener> {
+     contexts: SmallVec<[ContextGrid<T>; DEFAULT_CONTEXT_CAPACITY]>,
+     current_index: usize,
+-    current_route: usize,
+     #[allow(unused)]
+     capacity: usize,
+     event_proxy: T,
+@@ -193,17 +199,19 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
+         0,
+     );
+     let terminal: Arc<FairMutex<Crosswords<T>>> = Arc::new(FairMutex::new(terminal));
+-    let (sender, _receiver) = corcovado::channel::channel();
  
      Context {
          route_id,
 +        tab_id: ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst),
++        tag: String::new(),
++        launch_dir: None,
          #[cfg(not(target_os = "windows"))]
          main_fd: Arc::new(-1),
          #[cfg(not(target_os = "windows"))]
-@@ -237,6 +241,7 @@ pub fn create_mock_context<
+         shell_pid: 1,
+         #[cfg(not(target_os = "windows"))]
+         child_terminator: teletypewriter::ChildTerminator::retired(),
+-        messenger: Messenger::new(sender),
++        messenger: Messenger::default(),
+         renderable_content: RenderableContent::new(Cursor::default()),
+         terminal,
+         rich_text_id,
+@@ -213,7 +221,7 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
+         spawned_program: String::new(),
+         exited: false,
+         exit_status: None,
+-        _io_thread: None,
++        io_thread: None,
+     }
+ }
+ 
+@@ -237,6 +245,7 @@ pub fn create_mock_context<
          rich_text_id,
          dimension,
          &config,
@@ -202,7 +309,7 @@ index 6dcfefd..99b50de 100644
      )
      .unwrap()
  }
-@@ -264,18 +269,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -264,18 +273,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          rich_text_id: usize,
          dimension: ContextDimension,
          config: &ContextManagerConfig,
@@ -229,7 +336,7 @@ index 6dcfefd..99b50de 100644
          }
  
          let cols: u16 = dimension.columns.try_into().unwrap_or(MIN_COLUMNS as u16);
-@@ -295,7 +306,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -295,7 +310,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          terminal.blinking_cursor = cursor_state.1;
          let terminal: Arc<FairMutex<Crosswords<T>>> = Arc::new(FairMutex::new(terminal));
  
@@ -238,12 +345,12 @@ index 6dcfefd..99b50de 100644
              crate::shell_integration::prepare(
                  config.shell.program.as_deref(),
                  &config.shell.args,
-@@ -303,6 +314,14 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -303,6 +318,14 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          } else {
              crate::shell_integration::SpawnIntegration::default()
          };
 +        // Before PanTerm's own ids, which a later entry would override.
-+        integration.env.extend(crate::panterm_control::launch_env());
++        integration.env.extend_from_slice(&config.launch_env);
 +        integration
 +            .env
 +            .push((crate::panterm_control::TAB_ENV.into(), tab_id.to_string()));
@@ -253,15 +360,26 @@ index 6dcfefd..99b50de 100644
          let (shell_program, shell_args) = match &integration.command {
              Some((program, args)) => (program.as_deref(), args.as_slice()),
              None => (
-@@ -398,6 +417,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -398,6 +421,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
  
          let mut context = Context {
              route_id,
 +            tab_id,
++            tag: String::new(),
++            launch_dir: config.working_dir.clone(),
              #[cfg(not(target_os = "windows"))]
              main_fd,
              #[cfg(not(target_os = "windows"))]
-@@ -442,6 +462,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -414,7 +440,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             spawned_program: spawned_program_name(config),
+             exited: false,
+             exit_status: None,
+-            _io_thread: io_thread,
++            io_thread,
+         };
+         context.title = ContextTitle {
+             content: update_title(&config.title.content, &context, None),
+@@ -442,6 +468,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              size,
              &ctx_config,
@@ -269,7 +387,15 @@ index 6dcfefd..99b50de 100644
          ) {
              Ok(context) => context,
              Err(err_message) => {
-@@ -522,6 +543,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -484,7 +511,6 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+         let mut manager = ContextManager {
+             current_index: 0,
+-            current_route: 0,
+             contexts: smallvec![ContextGrid::new(
+                 initial_context,
+                 scaled_margin,
+@@ -522,11 +548,11 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              0,
              ContextDimension::default(),
              &config,
@@ -277,7 +403,95 @@ index 6dcfefd..99b50de 100644
          )?;
  
          Ok(ContextManager {
-@@ -1046,6 +1068,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             current_index: 0,
+-            current_route: 0,
+             contexts: smallvec![ContextGrid::new(
+                 initial_context,
+                 Margin::default(),
+@@ -546,8 +572,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+     /// open instead of discarding error output.
+     pub fn record_child_exit(&mut self, route_id: usize, raw_status: Option<i32>) {
+         if let Some(item) = self.get_by_route_id(route_id) {
+-            item.context_mut().exit_status =
++            let pane = item.context_mut();
++            pane.exit_status =
+                 Some(crate::panterm_exit::ChildExitStatus::from_raw(raw_status));
++            // The reader returns its entire PTY and input queue through the join handle.
++            // A held pane needs only the screen. Retire the raw fd before it can be reused.
++            #[cfg(unix)]
++            {
++                pane.main_fd = Arc::new(-1);
++            }
++            pane.messenger.shutdown();
++            pane.io_thread = None;
+         }
+     }
+ 
+@@ -632,7 +667,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             return false;
+         }
+         self.event_proxy
+-            .send_event(RioEvent::CloseTerminal(self.current_route), self.window_id);
++            .send_event(RioEvent::CloseTerminal(self.current_route()), self.window_id);
+         true
+     }
+ 
+@@ -664,7 +699,10 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             return false;
+         }
+ 
+-        // A whole tab dies.
++        self.remove_tab(tab_index, sugarloaf)
++    }
++
++    pub fn remove_tab(&mut self, tab_index: usize, sugarloaf: &mut Sugarloaf) -> bool {
+         self.contexts[tab_index].remove_from_sugarloaf(sugarloaf);
+         self.contexts.remove(tab_index);
+ 
+@@ -690,7 +728,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+     #[inline]
+     pub fn request_render(&mut self) {
+         self.event_proxy
+-            .send_event(RioEvent::RenderRoute(self.current_route), self.window_id);
++            .send_event(RioEvent::RenderRoute(self.current_route()), self.window_id);
+     }
+ 
+     #[inline]
+@@ -698,7 +736,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         // PrepareRender will force a render for any route that is focused on window
+         // PrepareRenderOnRoute only call render function for specific route ids.
+         self.event_proxy.send_event(
+-            RioEvent::BlinkCursor(scheduled_time, self.current_route),
++            RioEvent::BlinkCursor(scheduled_time, self.current_route()),
+             self.window_id,
+         );
+     }
+@@ -706,7 +744,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+     #[inline]
+     pub fn schedule_render_on_route(&mut self, millis: u64) {
+         self.event_proxy.send_event(
+-            RioEvent::PrepareRenderOnRoute(millis, self.current_route),
++            RioEvent::PrepareRenderOnRoute(millis, self.current_route()),
+             self.window_id,
+         );
+     }
+@@ -748,7 +786,6 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             }
+             keep
+         });
+-        self.current_route = self.contexts[0].current().route_id;
+         self.set_current(0);
+     }
+ 
+@@ -1019,6 +1056,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+     /// nothing visible. One route scan serves every decision. Returns
+     /// whether the strip must repaint.
+     pub fn on_title_change(&mut self, route_id: usize, raw_title: Option<&str>) -> bool {
++        crate::panterm_control::changed();
+         let Some(tab_index) = self.tab_index_for_route(route_id) else {
+             return false;
+         };
+@@ -1046,6 +1084,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          }
      }
  
@@ -302,46 +516,247 @@ index 6dcfefd..99b50de 100644
      /// Re-render tab titles from local state: a config reload can
      /// change the template, and a resize changes `{{columns}}`/
      /// `{{lines}}`. OSC title and OSC 7 changes arrive via
-@@ -1350,11 +1390,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1111,16 +1167,15 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+     /// time, so a queued poke can never overwrite a newer title with a
+     /// stale snapshot, and redundant pokes dedupe at the sink.
+     fn sync_window_title(&mut self) {
++        crate::panterm_control::changed();
+         self.event_proxy
+             .send_event(RioEvent::SyncWindowTitle, self.window_id);
+     }
  
-             #[cfg(target_os = "windows")]
+-    /// Point `current_route` at the pane the user now sees and poke the
+-    /// titlebar. Every displayed-pane change (tab switch, split
++    /// Refresh the displayed pane and titlebar. Every pane change (tab switch, split
+     /// selection, split death, new splits) funnels here so the titlebar
+     /// can never be left showing a pane that is not on screen.
+     fn sync_current_route(&mut self) {
+-        self.current_route = self.current().route_id;
+         if self.current().title_dirty {
+             let template = self.config.title.content.clone();
+             let context = self.contexts[self.current_index].current_mut();
+@@ -1214,23 +1269,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             return;
+         }
+ 
+-        let index_to_remove = self.current_index;
+-        let mut should_set_current = false;
+-        if index_to_remove > 1 {
+-            self.set_current(self.current_index - 1);
+-        } else {
+-            should_set_current = true;
+-        }
+-
+-        // Remove all rich text from the grid before removing the context
+-        self.contexts[index_to_remove].remove_from_sugarloaf(sugarloaf);
+-        self.contexts.remove(index_to_remove);
+-
+-        if should_set_current {
+-            self.set_current(0);
+-        }
+-
+-        self.keep_only_active_context_visible(sugarloaf);
++        self.remove_tab(self.current_index, sugarloaf);
+     }
+ 
+     #[inline]
+@@ -1240,7 +1279,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+     #[inline]
+     pub fn current_route(&self) -> usize {
+-        self.current_route
++        self.current().route_id
+     }
+ 
+     #[inline]
+@@ -1329,66 +1368,47 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         self.set_current(target);
+     }
+ 
+-    pub fn split(
+-        &mut self,
+-        rich_text_id: usize,
+-        split_down: bool,
+-        sugarloaf: &mut Sugarloaf,
+-    ) {
+-        let mut working_dir = self.config.working_dir.clone();
+-        if self.config.cwd {
+-            #[cfg(not(target_os = "windows"))]
+-            {
+-                let current_context = self.current();
+-                if let Ok(path) = teletypewriter::foreground_process_path(
+-                    *current_context.main_fd,
+-                    current_context.shell_pid,
+-                ) {
+-                    working_dir = Some(path.to_string_lossy().to_string());
+-                }
+-            }
+-
+-            #[cfg(target_os = "windows")]
++    fn spawn_config(&self, pane: &Context<T>) -> ContextManagerConfig {
++        #[cfg(unix)]
++        if self.config.cwd && pane.has_live_child() {
++            if let Ok(path) =
++                teletypewriter::foreground_process_path(*pane.main_fd, pane.shell_pid)
              {
 -                // if let Ok(path) = teletypewriter::foreground_process_path() {
 -                //     working_dir =
 -                //         Some(path.to_string_lossy().to_string());
 -                // }
 -                working_dir = None;
-+                // Preserve any configured `working_dir` when Windows cwd
-+                // introspection is unavailable instead of clearing it to None.
++                return ContextManagerConfig {
++                    working_dir: Some(path.to_string_lossy().into_owned()),
++                    ..self.config.clone()
++                };
              }
          }
++        #[cfg(windows)]
++        let _ = pane;
++        self.config.clone()
++    }
  
-@@ -1373,6 +1410,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
-             rich_text_id,
-             self.current().dimension,
-             &cloned_config,
-+            Some(self.current().tab_id),
-         ) {
-             Ok(new_context) => {
-                 let new_route_id = new_context.route_id;
-@@ -1437,6 +1475,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+-        let mut cloned_config = self.config.clone();
+-        if working_dir.is_some() {
+-            cloned_config.working_dir = working_dir;
+-        }
+-
+-        let current = self.current();
+-        let cursor = current.cursor_from_ref();
+-
+-        match ContextManager::create_context(
+-            (&cursor, current.renderable_content.has_blinking_enabled),
++    pub fn split_at(
++        &mut self,
++        index: usize,
++        node: taffy::NodeId,
++        down: bool,
++        share: f32,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), Box<dyn Error>> {
++        let pane = self.contexts[index].get(node).ok_or("no pane")?.context();
++        let context = Self::create_context(
++            (&pane.cursor_from_ref(), pane.renderable_content.has_blinking_enabled),
+             self.event_proxy.clone(),
+             self.window_id,
+-            rich_text_id,
+-            self.current().dimension,
+-            &cloned_config,
+-        ) {
+-            Ok(new_context) => {
+-                let new_route_id = new_context.route_id;
+-                if split_down {
+-                    self.contexts[self.current_index].split_down(new_context, sugarloaf);
+-                } else {
+-                    self.contexts[self.current_index].split_right(new_context, sugarloaf);
+-                }
+-
+-                self.current_route = new_route_id;
+-                self.sync_window_title();
+-            }
+-            Err(..) => {
+-                tracing::error!("not able to create a new context");
+-            }
++            next_rich_text_id(),
++            pane.dimension,
++            &self.spawn_config(pane),
++            Some(pane.tab_id),
++        )?;
++        self.contexts[index].split_panel(node, down, share, context, sugarloaf)?;
++        if index != self.current_index {
++            self.switch_context_visibility(sugarloaf, self.current_index, index);
+         }
++        self.set_current(index);
++        Ok(())
+     }
+ 
+     pub fn split_from_config(
+@@ -1406,6 +1426,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         );
+ 
+         let context_manager_config = ContextManagerConfig {
++            launch_env: Vec::new(),
+             #[cfg(test)]
+             dead_pty: false,
+             cwd: config.navigation.current_working_directory,
+@@ -1437,16 +1458,15 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              self.current().dimension,
              &context_manager_config,
 +            Some(self.current().tab_id),
          ) {
              Ok(new_context) => {
-                 let new_route_id = new_context.route_id;
-@@ -1508,6 +1547,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+-                let new_route_id = new_context.route_id;
+-                if split_down {
+-                    self.contexts[self.current_index].split_down(new_context, sugarloaf);
+-                } else {
+-                    self.contexts[self.current_index].split_right(new_context, sugarloaf);
++                let grid = &mut self.contexts[self.current_index];
++                if let Err(err) =
++                    grid.split_panel(grid.current, split_down, 0.5, new_context, sugarloaf)
++                {
++                    tracing::error!("cannot split pane: {err}");
+                 }
+-
+-                self.current_route = new_route_id;
+                 self.sync_window_title();
+             }
+             Err(..) => {
+@@ -1457,29 +1477,11 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+     #[inline]
+     pub fn add_context(&mut self, redirect: bool, rich_text_id: usize) {
+-        let mut working_dir = self.config.working_dir.clone();
+-        if self.config.cwd {
+-            #[cfg(not(target_os = "windows"))]
+-            {
+-                let current_context = self.current();
+-                if let Ok(path) = teletypewriter::foreground_process_path(
+-                    *current_context.main_fd,
+-                    current_context.shell_pid,
+-                ) {
+-                    working_dir = Some(path.to_string_lossy().to_string());
+-                }
+-            }
+-
+-            #[cfg(target_os = "windows")]
+-            {
+-                // Preserve any configured `working_dir` when Windows cwd
+-                // introspection is unavailable instead of clearing it to None.
+-            }
+-        }
++        let config = self.spawn_config(self.current());
+ 
+         if self.config.is_native {
+             self.event_proxy
+-                .send_event(RioEvent::CreateNativeTab(working_dir), self.window_id);
++                .send_event(RioEvent::CreateNativeTab(config.working_dir), self.window_id);
+             return;
+         }
+ 
+@@ -1487,11 +1489,6 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         if size < self.capacity {
+             let last_index = self.contexts.len();
+ 
+-            let mut cloned_config = self.config.clone();
+-            if working_dir.is_some() {
+-                cloned_config.working_dir = working_dir;
+-            }
+-
+             let current = self.current();
+             let cursor = current.cursor_from_ref();
+             let mut dimension = current.dimension;
+@@ -1507,7 +1504,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+                 self.window_id,
                  rich_text_id,
                  dimension,
-                 &cloned_config,
+-                &cloned_config,
++                &config,
 +                None,
              ) {
                  Ok(new_context) => {
                      let previous_scaled_margin =
 diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
-index 741eed6..675f14c 100644
+index 741eed6..723790e 100644
 --- a/frontends/rioterm/src/layout/mod.rs
 +++ b/frontends/rioterm/src/layout/mod.rs
 @@ -1,5 +1,6 @@
@@ -351,82 +766,213 @@ index 741eed6..675f14c 100644
  
  use crate::context::Context;
  use crate::mouse::Mouse;
+@@ -109,6 +110,7 @@ pub struct ContextGrid<T: EventListener> {
+     pub width: f32,
+     pub height: f32,
+     pub current: NodeId,
++    pub tag: String,
+     pub scaled_margin: Margin,
+     // custom_title has priority over the active panel's computed title.
+     pub custom_title: Option<String>,
+@@ -229,6 +231,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         let mut grid = Self {
+             inner,
+             current: panel_node,
++            tag: String::new(),
+             scaled_margin,
+             custom_title: None,
+             custom_color: None,
+@@ -592,20 +595,14 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         }
+     }
+ 
+-    fn try_split_right(&mut self) -> Result<NodeId, TaffyError> {
+-        self.split_panel(taffy::FlexDirection::Row)
+-    }
+-
+-    fn try_split_down(&mut self) -> Result<NodeId, TaffyError> {
+-        self.split_panel(taffy::FlexDirection::Column)
+-    }
+-
+-    fn split_panel(
++    pub fn split_panel(
+         &mut self,
+-        direction: taffy::FlexDirection,
+-    ) -> Result<NodeId, TaffyError> {
+-        // Current is already the NodeId
+-        let current_node = self.current;
++        current_node: NodeId,
++        down: bool,
++        share: f32,
++        context: Context<T>,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), TaffyError> {
+         if !self.inner.contains_key(&current_node) {
+             return Err(TaffyError::InvalidInputNode(self.root_node));
+         }
+@@ -619,7 +616,11 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         let scale = self.scale;
+         let container_style = Style {
+             display: Display::Flex,
+-            flex_direction: direction,
++            flex_direction: if down {
++                taffy::FlexDirection::Column
++            } else {
++                taffy::FlexDirection::Row
++            },
+             flex_basis: current_style.flex_basis,
+             flex_grow: current_style.flex_grow,
+             flex_shrink: current_style.flex_shrink,
+@@ -631,15 +632,8 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         };
+         let container_node = self.tree.new_leaf(container_style)?;
+ 
+-        // Reset the current panel to flexible sizing inside the new container
+-        let mut reset_style = current_style;
+-        reset_style.flex_basis = taffy::Dimension::auto();
+-        reset_style.flex_grow = 1.0;
+-        reset_style.flex_shrink = 1.0;
+-        self.tree.set_style(current_node, reset_style)?;
+-
+-        // Create the new panel node
+         let new_node = self.tree.new_leaf(self.create_panel_style())?;
++        self.set_split_weights(new_node, current_node, share)?;
+ 
+         // Get the index of current_node in its parent
+         let children = self.tree.children(parent_node)?;
+@@ -660,7 +654,10 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+             self.tree.add_child(parent_node, container_node)?;
+         }
+ 
+-        Ok(new_node)
++        self.inner.insert(new_node, ContextGridItem::new(context));
++        self.current = new_node;
++        self.apply_taffy_layout(sugarloaf);
++        Ok(())
+     }
+ 
+     fn set_panel_size(
+@@ -751,7 +748,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+                             }
+ 
+                             let _ = self.tree.remove_child(child, grandchild);
+-                            let _ = self.tree.remove_child(node, child);
++                            let _ = self.tree.remove(child);
+                             let _ =
+                                 self.tree.insert_child_at_index(node, idx, grandchild);
+                             collapsed = true;
+@@ -759,7 +756,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+                         }
+                     } else if grandchildren.is_empty() {
+                         // Empty container — remove it
+-                        let _ = self.tree.remove_child(node, child);
++                        let _ = self.tree.remove(child);
+                         collapsed = true;
+                         break;
+                     } else {
+@@ -929,7 +926,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+ 
+             let winsize =
+                 crate::renderer::utils::terminal_dimensions(&item.val.dimension);
+-            let _ = item.val.messenger.send_resize(winsize);
++            item.val.messenger.send_resize(winsize);
+ 
+             // The reflow damages the Crosswords, but the present gate reads
+             // `pending_update.is_dirty()` and skips the panel before reading
+@@ -1388,6 +1385,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+             sugarloaf.clear_image_overlays_for(id);
+         }
+         if let Some(route_id) = route_id {
++            sugarloaf.font_library().remove_glyph_registry(route_id);
+             sugarloaf.remove_route_images(route_id);
+         }
+ 
+@@ -1412,35 +1410,6 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         }
+     }
+ 
+-    pub fn split_right(&mut self, context: Context<T>, sugarloaf: &mut Sugarloaf) {
+-        if !self.inner.contains_key(&self.current) {
+-            return;
+-        }
+-
+-        // Create taffy node first, then item
+-        if let Ok(new_node) = self.try_split_right() {
+-            let new_context = ContextGridItem::new(context);
+-            self.inner.insert(new_node, new_context);
+-            self.apply_taffy_layout(sugarloaf);
+-            self.current = new_node;
+-        }
+-    }
+-
+-    /// Split down - create new panel below using Taffy
+-    pub fn split_down(&mut self, context: Context<T>, sugarloaf: &mut Sugarloaf) {
+-        if !self.inner.contains_key(&self.current) {
+-            return;
+-        }
+-
+-        // Create taffy node first, then item
+-        if let Ok(new_node) = self.try_split_down() {
+-            let new_context = ContextGridItem::new(context);
+-            self.inner.insert(new_node, new_context);
+-            self.apply_taffy_layout(sugarloaf);
+-            self.current = new_node;
+-        }
+-    }
+-
+     pub fn move_divider_up(&mut self, amount: f32, sugarloaf: &mut Sugarloaf) -> bool {
+         if self.panel_count() <= 1 {
+             return false;
+@@ -1671,6 +1640,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     /// overlays and the images they drew.
+     pub fn remove_from_sugarloaf(&self, sugarloaf: &mut Sugarloaf) {
+         for item in self.inner.values() {
++            sugarloaf.font_library().remove_glyph_registry(item.val.route_id);
+             sugarloaf.clear_image_overlays_for(item.val.rich_text_id);
+             sugarloaf.remove_route_images(item.val.route_id);
+         }
 diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
 new file mode 100644
-index 0000000..1437836
+index 0000000..c17cc06
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm_share.rs
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,40 @@
 +//! PanTerm control: set a pane's share of the split that holds it.
 +
 +use super::ContextGrid;
 +use rio_backend::event::EventListener;
 +use rio_backend::sugarloaf::Sugarloaf;
-+use taffy::{style_helpers::length, FlexDirection};
++use taffy::{NodeId, TaffyError};
 +
 +impl<T: EventListener> ContextGrid<T> {
-+    /// Give `route_id`'s pane `share` (0..1) of its parent split along the split's axis; its
-+    /// siblings divide the rest in their current proportions.
++    // Each split wraps exactly two children, even when a child is itself a split.
++    pub(super) fn set_split_weights(
++        &mut self,
++        node: NodeId,
++        other: NodeId,
++        share: f32,
++    ) -> Result<(), TaffyError> {
++        self.set_panel_size(node, Some(share), None)?;
++        self.set_panel_size(other, Some(1.0 - share), None)
++    }
++
 +    pub fn set_share(
 +        &mut self,
-+        route_id: usize,
++        node: NodeId,
 +        share: f32,
 +        sugarloaf: &mut Sugarloaf,
 +    ) -> Result<(), String> {
-+        let node = self
-+            .inner
-+            .iter()
-+            .find(|(_, item)| item.val.route_id == route_id)
-+            .map(|(key, _)| *key)
-+            .ok_or_else(|| format!("no pane {route_id}"))?;
 +        let parent = self
 +            .tree
 +            .parent(node)
 +            .filter(|&parent| parent != self.root_node)
 +            .ok_or("the pane is not split")?;
 +        let siblings = self.tree.children(parent).map_err(|err| err.to_string())?;
-+        if siblings.len() < 2 {
++        let [a, b] = siblings.as_slice() else {
 +            return Err("the pane is not split".into());
-+        }
-+        let row = self
-+            .tree
-+            .style(parent)
-+            .map_err(|err| err.to_string())?
-+            .flex_direction
-+            == FlexDirection::Row;
-+        let extent = |tree: &taffy::TaffyTree<()>, id| {
-+            tree.layout(id)
-+                .map(|layout| {
-+                    if row {
-+                        layout.size.width
-+                    } else {
-+                        layout.size.height
-+                    }
-+                })
-+                .unwrap_or(0.0)
 +        };
-+        let others: f32 = siblings
-+            .iter()
-+            .filter(|&&id| id != node)
-+            .map(|&id| extent(&self.tree, id))
-+            .sum();
-+        let count = (siblings.len() - 1) as f32;
-+        for &id in &siblings {
-+            let grow = if id == node {
-+                share
-+            } else if others > 0.0 {
-+                (1.0 - share) * extent(&self.tree, id) / others
-+            } else {
-+                (1.0 - share) / count
-+            };
-+            let mut style = self.tree.style(id).map_err(|err| err.to_string())?.clone();
-+            style.flex_basis = length(0.0_f32);
-+            style.flex_grow = grow;
-+            style.flex_shrink = 1.0;
-+            self.tree
-+                .set_style(id, style)
-+                .map_err(|err| err.to_string())?;
-+        }
++        self.set_split_weights(node, if *a == node { *b } else { *a }, share)
++            .map_err(|err| err.to_string())?;
 +        self.apply_taffy_layout(sugarloaf);
 +        Ok(())
 +    }
@@ -549,12 +1095,72 @@ index ea08f92..ee21fb1 100644
      #[cfg(windows)]
      unsafe {
          FreeConsole();
+diff --git a/frontends/rioterm/src/messenger.rs b/frontends/rioterm/src/messenger.rs
+index 4b57a5c..695e971 100644
+--- a/frontends/rioterm/src/messenger.rs
++++ b/frontends/rioterm/src/messenger.rs
+@@ -2,13 +2,22 @@ use crate::event::Msg;
+ use rio_backend::event::WindowSize;
+ use std::borrow::Cow;
+ 
++#[derive(Default)]
+ pub struct Messenger {
+-    pub channel: corcovado::channel::Sender<Msg>,
++    channel: Option<corcovado::channel::Sender<Msg>>,
+ }
+ 
+ impl Messenger {
+     pub fn new(channel: corcovado::channel::Sender<Msg>) -> Messenger {
+-        Messenger { channel }
++        Messenger {
++            channel: Some(channel),
++        }
++    }
++
++    pub fn shutdown(&mut self) {
++        if let Some(channel) = self.channel.take() {
++            let _ = channel.send(Msg::Shutdown);
++        }
+     }
+ 
+     #[inline]
+@@ -18,20 +27,20 @@ impl Messenger {
+ 
+     #[inline]
+     pub fn send_write<B: Into<Cow<'static, [u8]>>>(&self, bytes: B) {
+-        let bytes = bytes.into();
+-        // terminal hangs if we send 0 bytes through.
+-        if bytes.is_empty() {
+-            return;
+-        }
++        self.try_write(bytes.into());
++    }
+ 
+-        let _ = self.channel.send(Msg::Input(bytes));
++    pub fn try_write(&self, bytes: Cow<'static, [u8]>) -> bool {
++        // A zero-length write would stall the PTY.
++        self.channel.as_ref().is_some_and(|channel| {
++            bytes.is_empty() || channel.send(Msg::Input(bytes)).is_ok()
++        })
+     }
+ 
+     #[inline]
+-    pub fn send_resize(&self, new_size: WindowSize) -> Result<&str, String> {
+-        match self.channel.send(Msg::Resize(new_size)) {
+-            Ok(..) => Ok("Resized"),
+-            Err(..) => Err("Error sending message".to_string()),
++    pub fn send_resize(&self, new_size: WindowSize) {
++        if let Some(channel) = &self.channel {
++            let _ = channel.send(Msg::Resize(new_size));
+         }
+     }
+ }
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000..8d4a0b0
+index 0000000..8cfa2a7
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,1392 @@
+@@ -0,0 +1,1326 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -588,8 +1194,8 @@ index 0000000..8d4a0b0
 +//! - `events`: `ok`, then one frame per event on the same connection: `opened` and a record,
 +//!   `closed`/`kind`/`id`/`tab`, `exited`/`pane`/`code`, `focus`/`kind`/`id`, `title`/`kind`/`id`/`title`.
 +//!
-+//! Each change to a launch request's fields renames its verb (0010's `new`, 0012's `open` and
-+//! `split`), so a client never has an older PanTerm run a field as the program: it answers the
++//! Each change to a launch request's fields renames its verb, so a client never has
++//! an older PanTerm run a field as the program: it answers the
 +//! new verb as an unknown request instead.
 +//!
 +//! `n` counts the `NAME=value` fields after it, which the new pane's program gets on top of
@@ -611,6 +1217,7 @@ index 0000000..8d4a0b0
 +use std::collections::BTreeMap;
 +use std::io::{self, Read, Write};
 +use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicBool, Ordering};
 +use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 +use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 +use std::time::Duration;
@@ -631,16 +1238,13 @@ index 0000000..8d4a0b0
 +/// The socket path or pipe name this instance owns.
 +static CHANNEL: OnceLock<PathBuf> = OnceLock::new();
 +
-+/// What a surface's creator said about it: its tag, and the directory a pane opened in.
-+struct Meta {
-+    tag: String,
-+    cwd: String,
++// Focus, layout and rename changes converge on the native title update.
++// Hidden OSC changes and removed panes also need a diff, ordinary key/paint events do not.
++static CHANGED: AtomicBool = AtomicBool::new(false);
++
++pub fn changed() {
++    CHANGED.store(true, Ordering::Relaxed);
 +}
-+
-+static META: Mutex<BTreeMap<usize, Meta>> = Mutex::new(BTreeMap::new());
-+
-+/// The variables a control `open-tab` or `open-pane` names, held only while it spawns its pane.
-+static LAUNCH_ENV: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 +
 +/// A surface as event subscribers last heard of it.
 +struct Seen {
@@ -735,6 +1339,7 @@ index 0000000..8d4a0b0
 +    let id = hub.next_id;
 +    let (sender, receiver) = std::sync::mpsc::sync_channel(SUBSCRIBER_QUEUE);
 +    hub.subscribers.push((id, sender));
++    changed();
 +    Some(Subscription { id, receiver })
 +}
 +
@@ -831,25 +1436,6 @@ index 0000000..8d4a0b0
 +        }
 +        Err(err) => tracing::warn!("control channel unavailable: {err}"),
 +    }
-+}
-+
-+/// What the pane being spawned adds to PanTerm's environment (`ContextManager::create_context`):
-+/// the variables a control request named, plus on Windows a `WSLENV` that also names them. Empty
-+/// for every pane a control request did not open.
-+pub fn launch_env() -> Vec<(String, String)> {
-+    #[allow(unused_mut)]
-+    let mut env = std::mem::take(&mut *lock(&LAUNCH_ENV));
-+    #[cfg(windows)]
-+    if !env.is_empty() {
-+        let mut names: Vec<String> = std::env::var("WSLENV")
-+            .ok()
-+            .filter(|list| !list.is_empty())
-+            .into_iter()
-+            .collect();
-+        names.extend(env.iter().map(|(name, _)| name.clone()));
-+        env.push(("WSLENV".into(), names.join(":")));
-+    }
-+    env
 +}
 +
 +fn resolve_channel(config_dir: Option<&Path>) -> io::Result<PathBuf> {
@@ -1326,6 +1912,7 @@ index 0000000..8d4a0b0
 +    cwd: String,
 +    pid: String,
 +    exit: String,
++    tag: String,
 +}
 +
 +fn exit_code(status: crate::panterm_exit::ChildExitStatus) -> i64 {
@@ -1352,7 +1939,8 @@ index 0000000..8d4a0b0
 +#[cfg(not(windows))]
 +fn pane_process<T: EventListener>(pane: &Context<T>) -> (String, String) {
 +    if *pane.main_fd < 0 {
-+        return (String::new(), String::new());
++        let pid = pane.exit_status.map(|_| pane.shell_pid.to_string());
++        return (reported_directory(pane).unwrap_or_default(), pid.unwrap_or_default());
 +    }
 +    let cwd = reported_directory(pane).unwrap_or_else(|| {
 +        teletypewriter::foreground_process_path(*pane.main_fd, pane.shell_pid)
@@ -1389,6 +1977,7 @@ index 0000000..8d4a0b0
 +                cwd: String::new(),
 +                pid: String::new(),
 +                exit: String::new(),
++                tag: grid.tag.clone(),
 +            });
 +            for key in grid.get_ordered_keys() {
 +                let Some(item) = grid.contexts().get(&key) else {
@@ -1397,6 +1986,11 @@ index 0000000..8d4a0b0
 +                let pane = item.context();
 +                let (cwd, pid, exit) = if details(pane.route_id) {
 +                    let (cwd, pid) = pane_process(pane);
++                    let cwd = if cwd.is_empty() {
++                        pane.launch_dir.clone().unwrap_or_default()
++                    } else {
++                        cwd
++                    };
 +                    let exit = pane
 +                        .exit_status
 +                        .map(|status| exit_code(status).to_string())
@@ -1414,6 +2008,7 @@ index 0000000..8d4a0b0
 +                    cwd,
 +                    pid,
 +                    exit,
++                    tag: pane.tag.clone(),
 +                });
 +            }
 +        }
@@ -1421,22 +2016,17 @@ index 0000000..8d4a0b0
 +    out
 +}
 +
-+fn record_fields(record: Record, meta: &BTreeMap<usize, Meta>) -> Vec<String> {
-+    let known = meta.get(&record.id);
-+    let cwd = match known {
-+        Some(known) if record.cwd.is_empty() && record.kind == "pane" => known.cwd.clone(),
-+        _ => record.cwd,
-+    };
++fn record_fields(record: Record) -> Vec<String> {
 +    vec![
 +        record.kind.into(),
 +        record.id.to_string(),
 +        record.tab.to_string(),
 +        if record.focused { "1" } else { "0" }.into(),
 +        record.title,
-+        cwd,
++        record.cwd,
 +        record.pid,
 +        record.exit,
-+        known.map(|known| known.tag.clone()).unwrap_or_default(),
++        record.tag,
 +    ]
 +}
 +
@@ -1444,6 +2034,9 @@ index 0000000..8d4a0b0
 +/// surface that became focused, a new title. Runs after every event batch and control request;
 +/// the first run after a subscription only records where the subscriber starts.
 +pub fn sync(router: &mut Router<'_>) {
++    if !CHANGED.swap(false, Ordering::Relaxed) {
++        return;
++    }
 +    let mut hub = lock(&HUB);
 +    if hub.subscribers.is_empty() {
 +        hub.seen = None;
@@ -1453,7 +2046,6 @@ index 0000000..8d4a0b0
 +    let now = surfaces(router, |id| {
 +        previous.as_ref().is_some_and(|seen| !seen.contains_key(&id))
 +    });
-+    let mut meta: Option<MutexGuard<'_, BTreeMap<usize, Meta>>> = None;
 +    let mut frames: Vec<Vec<String>> = Vec::new();
 +    let mut seen = BTreeMap::new();
 +    for record in now {
@@ -1461,9 +2053,8 @@ index 0000000..8d4a0b0
 +        let title = match previous.as_ref().map(|previous| previous.get(&id)) {
 +            Some(None) => {
 +                let title = record.title.clone();
-+                let meta_ref = meta.get_or_insert_with(|| lock(&META));
 +                let mut opened = vec!["opened".to_string()];
-+                opened.extend(record_fields(record, meta_ref));
++                opened.extend(record_fields(record));
 +                frames.push(opened);
 +                title
 +            }
@@ -1495,7 +2086,6 @@ index 0000000..8d4a0b0
 +    }
 +    for (id, old) in previous.into_iter().flatten() {
 +        if !seen.contains_key(&id) {
-+            meta.get_or_insert_with(|| lock(&META)).remove(&id);
 +            frames.push(vec![
 +                "closed".into(),
 +                old.kind.into(),
@@ -1504,7 +2094,6 @@ index 0000000..8d4a0b0
 +            ]);
 +        }
 +    }
-+    drop(meta);
 +    hub.seen = Some(seen);
 +    for frame in frames {
 +        broadcast(&mut hub, &frame);
@@ -1534,26 +2123,6 @@ index 0000000..8d4a0b0
 +            exit_code(status).to_string(),
 +        ],
 +    );
-+}
-+
-+/// Record a new surface's tag and directory, and forget surfaces that are gone.
-+fn remember(router: &mut Router<'_>, ids: &[usize], tag: &str, cwd: &str) {
-+    let live: std::collections::BTreeSet<usize> =
-+        surfaces(router, |_| false).iter().map(|record| record.id).collect();
-+    let mut meta = lock(&META);
-+    meta.retain(|id, _| live.contains(id));
-+    if tag.is_empty() && cwd.is_empty() {
-+        return;
-+    }
-+    for &id in ids {
-+        meta.insert(
-+            id,
-+            Meta {
-+                tag: tag.into(),
-+                cwd: cwd.into(),
-+            },
-+        );
-+    }
 +}
 +
 +/// The window, tab index and (for a pane) grid node of surface `id`.
@@ -1615,8 +2184,7 @@ index 0000000..8d4a0b0
 +    screen.mark_dirty();
 +}
 +
-+/// Run `open` with the spawn config pointed at `cwd` and `command` (empty: defaults) and the
-+/// pane's `env` held for `launch_env`, then restore both.
++/// Only this spawn gets the request's command, directory and environment.
 +fn with_launch<'s, R>(
 +    screen: &mut Screen<'s>,
 +    cwd: &str,
@@ -1639,9 +2207,14 @@ index 0000000..8d4a0b0
 +            config.use_fork = false;
 +        }
 +    }
-+    *lock(&LAUNCH_ENV) = env;
++    config.launch_env = env;
++    #[cfg(windows)]
++    if !config.launch_env.is_empty() {
++        let mut names: Vec<String> = std::env::var("WSLENV").into_iter().collect();
++        names.extend(config.launch_env.iter().map(|(name, _)| name.clone()));
++        config.launch_env.push(("WSLENV".into(), names.join(":")));
++    }
 +    let opened = open(screen);
-+    lock(&LAUNCH_ENV).clear();
 +    screen.context_manager.config = saved;
 +    opened
 +}
@@ -1689,14 +2262,10 @@ index 0000000..8d4a0b0
 +fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, String> {
 +    let (verb, args) = request.split_first().ok_or("empty request")?;
 +    match (verb.as_str(), args) {
-+        ("list", []) => {
-+            let records = surfaces(router, |_| true);
-+            let meta = lock(&META);
-+            Ok(records
-+                .into_iter()
-+                .flat_map(|record| record_fields(record, &meta))
-+                .collect())
-+        }
++        ("list", []) => Ok(surfaces(router, |_| true)
++            .into_iter()
++            .flat_map(record_fields)
++            .collect()),
 +        ("open-tab", [cwd, title, tag, launch @ ..]) => {
 +            let (env, command) = launch_fields(launch)?;
 +            let Router {
@@ -1715,8 +2284,9 @@ index 0000000..8d4a0b0
 +                tabs.set_custom_title(tabs.current_index(), Some(title.clone()));
 +            }
 +            let (tab, pane) = (tabs.current().tab_id, tabs.current().route_id);
++            tabs.current_grid_mut().tag = tag.clone();
++            tabs.current_mut().tag = tag.clone();
 +            route.request_redraw();
-+            remember(router, &[tab, pane], tag, cwd);
 +            Ok(vec![tab.to_string(), pane.to_string()])
 +        }
 +        ("open-pane", [target, dir, ratio, cwd, tag, launch @ ..]) => {
@@ -1726,70 +2296,41 @@ index 0000000..8d4a0b0
 +                "down" => true,
 +                _ => return Err(format!("bad split direction {dir:?}")),
 +            };
-+            let share = if ratio.is_empty() {
-+                None
++            let share = if ratio.is_empty() { 0.5 } else { parse_share(ratio)? };
++            let (route, index, node) = if target.is_empty() {
++                let route = focused(router.routes.values_mut())?;
++                let index = route.window.screen.ctx().current_index();
++                (route, index, None)
 +            } else {
-+                Some(parse_share(ratio)?)
-+            };
-+            let route = if target.is_empty() {
-+                focused(router.routes.values_mut())?
-+            } else {
-+                let (route, index, node) = find(router, target)?;
-+                select(&mut route.window.screen, index, node);
-+                route
++                find(router, target)?
 +            };
 +            let screen = &mut route.window.screen;
-+            let before = screen.context_manager.current_grid_len();
 +            with_launch(screen, cwd, env, command, |screen| {
-+                if down {
-+                    screen.split_down();
-+                } else {
-+                    screen.split_right();
-+                }
-+            });
-+            if screen.context_manager.current_grid_len() == before {
-+                return Err("the pane did not start".into());
-+            }
++                let tabs = &mut screen.context_manager;
++                let node = node.unwrap_or_else(|| tabs.contexts_mut()[index].current);
++                tabs.split_at(index, node, down, share, &mut screen.sugarloaf)
++            })
++            .map_err(|err| format!("the pane did not start: {err}"))?;
++            screen.context_manager.current_mut().tag = tag.clone();
 +            let pane = screen.context_manager.current().route_id;
-+            if let Some(share) = share {
-+                screen.context_manager.current_grid_mut().set_share(
-+                    pane,
-+                    share,
-+                    &mut screen.sugarloaf,
-+                )?;
-+            }
++            screen.refresh_titles();
 +            screen.mark_dirty();
 +            route.request_redraw();
-+            remember(router, &[pane], tag, cwd);
 +            Ok(vec![pane.to_string()])
 +        }
 +        ("close", [id]) => {
 +            let (route, index, node) = find(router, id)?;
 +            let screen = &mut route.window.screen;
-+            let tab_count = screen.context_manager.len();
-+            let grid = &screen.context_manager.contexts_mut()[index];
-+            let pane_count = grid.len();
-+            let panes: Vec<usize> = match node {
-+                Some(node) => grid
-+                    .contexts()
-+                    .get(&node)
-+                    .map(|item| item.context().route_id)
-+                    .into_iter()
-+                    .collect(),
-+                None => grid
-+                    .contexts()
-+                    .values()
-+                    .map(|item| item.context().route_id)
-+                    .collect(),
-+            };
-+            if tab_count == 1 && panes.len() == pane_count {
-+                return Err("the last tab closes the window".into());
-+            }
-+            for pane in panes {
-+                screen.sugarloaf.font_library().remove_glyph_registry(pane);
-+                screen
-+                    .context_manager
-+                    .should_close_context_manager(pane, &mut screen.sugarloaf);
++            let tabs = &mut screen.context_manager;
++            let grid = &tabs.contexts_mut()[index];
++            if let Some(node) = node.filter(|_| grid.len() > 1) {
++                let pane = grid.get(node).ok_or("no pane")?.context().route_id;
++                tabs.should_close_context_manager(pane, &mut screen.sugarloaf);
++            } else {
++                if tabs.len() == 1 {
++                    return Err("the last tab closes the window".into());
++                }
++                tabs.remove_tab(index, &mut screen.sugarloaf);
 +            }
 +            screen.refresh_titles();
 +            let count = screen.context_manager.len();
@@ -1829,12 +2370,7 @@ index 0000000..8d4a0b0
 +            };
 +            let screen = &mut route.window.screen;
 +            let grid = &mut screen.context_manager.contexts_mut()[index];
-+            let pane = grid
-+                .contexts()
-+                .get(&node)
-+                .map(|item| item.context().route_id)
-+                .ok_or("no pane")?;
-+            grid.set_share(pane, share, &mut screen.sugarloaf)?;
++            grid.set_share(node, share, &mut screen.sugarloaf)?;
 +            screen.mark_dirty();
 +            route.request_redraw();
 +            Ok(Vec::new())
@@ -1847,7 +2383,11 @@ index 0000000..8d4a0b0
 +                None => Some(grid.current()),
 +            }
 +            .ok_or("no pane")?;
-+            pane.messenger.send_write(text.clone().into_bytes());
++            if !pane.has_live_child()
++                || !pane.messenger.try_write(text.clone().into_bytes().into())
++            {
++                return Err("the pane's program has exited".into());
++            }
 +            Ok(Vec::new())
 +        }
 +        // `serve` registered the subscriber; the `sync` in `handle` records where it starts.
@@ -2043,6 +2583,91 @@ index 3daecf9..1ddc2b7 100644
          let dir = dunce::canonicalize(config_dir).unwrap_or_else(|_| config_dir.to_path_buf());
          let mut hasher = DefaultHasher::new();
          dir.to_string_lossy().to_lowercase().hash(&mut hasher);
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index f3f8f69..73ad261 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -246,6 +246,7 @@ impl Screen<'_> {
+         );
+ 
+         let context_manager_config = context::ContextManagerConfig {
++            launch_env: Vec::new(),
+             #[cfg(test)]
+             dead_pty: false,
+             cwd: config.navigation.current_working_directory,
+@@ -623,8 +624,6 @@ impl Screen<'_> {
+         } else {
+             self.sugarloaf.clear_background_image();
+         }
+-
+-        self.resize_all_contexts();
+     }
+ 
+     #[inline]
+@@ -654,7 +653,6 @@ impl Screen<'_> {
+             .update_dimensions(&mut self.sugarloaf);
+ 
+         self.mark_dirty();
+-        self.resize_all_contexts();
+         self.refresh_titles();
+         // Reflowed cursor displacement is layout, not travel.
+         self.renderer.trail_cursor.snap();
+@@ -758,24 +756,6 @@ impl Screen<'_> {
+         self
+     }
+ 
+-    #[inline]
+-    pub fn resize_all_contexts(&mut self) {
+-        // whenever a resize update happens: it will stored in
+-        // the next layout, so once the messenger.send_resize triggers
+-        // the wakeup from pty it will also trigger a sugarloaf.render()
+-        // and then eventually a render with the new layout computation.
+-        for context_grid in self.context_manager.contexts_mut() {
+-            for context in context_grid.contexts_mut().values_mut() {
+-                let ctx = context.context_mut();
+-                let mut terminal = ctx.terminal.lock();
+-                terminal.resize::<ContextDimension>(ctx.dimension);
+-                drop(terminal);
+-                let winsize = crate::renderer::utils::terminal_dimensions(&ctx.dimension);
+-                let _ = ctx.messenger.send_resize(winsize);
+-            }
+-        }
+-    }
+-
+     #[inline]
+     pub fn scroll_bottom_when_cursor_not_visible(&mut self) {
+         let mut terminal = self.ctx_mut().current_mut().terminal.lock();
+@@ -1641,19 +1621,21 @@ impl Screen<'_> {
+     }
+ 
+     pub fn split_right(&mut self) {
+-        let rich_text_id = next_rich_text_id();
+-        self.context_manager
+-            .split(rich_text_id, false, &mut self.sugarloaf);
+-
+-        self.refresh_titles();
+-        self.mark_dirty();
++        self.split_current(false);
+     }
+ 
+     pub fn split_down(&mut self) {
+-        let rich_text_id = next_rich_text_id();
+-        self.context_manager
+-            .split(rich_text_id, true, &mut self.sugarloaf);
++        self.split_current(true);
++    }
+ 
++    fn split_current(&mut self, down: bool) {
++        let tabs = &mut self.context_manager;
++        let index = tabs.current_index();
++        let node = tabs.current_grid().current;
++        if let Err(err) = tabs.split_at(index, node, down, 0.5, &mut self.sugarloaf) {
++            tracing::error!("cannot split pane: {err}");
++            return;
++        }
+         self.refresh_titles();
+         self.mark_dirty();
+     }
 diff --git a/rio-vt/src/event/mod.rs b/rio-vt/src/event/mod.rs
 index 0e4e9f6..cf6a5ef 100644
 --- a/rio-vt/src/event/mod.rs
