@@ -36,6 +36,8 @@ import {
 	installIdentity,
 	launcherWinsOnPath,
 } from "../domains/install/install-plan.js";
+import type { ProductAnalyticsOptions } from "../domains/install/product-analytics.js";
+import { recordProductEvent } from "../domains/install/product-analytics.js";
 import { restoreConfiguredRuntimeComponents } from "../domains/install/runtime-components.js";
 import { readStateInfo } from "../domains/install/state.js";
 import { updateFingerprint } from "../domains/install/update-check.js";
@@ -257,6 +259,78 @@ function installedVersionAt(prefix: string): string | null {
 	} catch {
 		return null;
 	}
+}
+
+function packageVersionAtRoot(packageRoot: string): string | null {
+	try {
+		const pkg = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { version?: unknown };
+		return typeof pkg.version === "string" ? pkg.version : null;
+	} catch {
+		return null;
+	}
+}
+
+function isInstallerPostInstallEnv(env: NodeJS.ProcessEnv): boolean {
+	const value = env.PANCODE_INSTALL_GUI;
+	return value === "0" || value === "1" || value === "ask";
+}
+
+function resolveDirectUpgradeAnalyticsEvent(input: {
+	method: Installation["kind"];
+	beforeVersion: string;
+	targetVersion: string | null;
+	activeInstallation: Installation;
+	env: NodeJS.ProcessEnv;
+}): { event: "upgrade"; version: string } | null {
+	const { method, beforeVersion, targetVersion, activeInstallation, env } = input;
+	if (method !== "npm" && method !== "installer") return null;
+	if (env.PANCODE_BUNDLE?.trim() || activeInstallation.installer?.pinSource === "bundle-file") return null;
+	if (targetVersion === null || compareReleaseVersions(targetVersion, beforeVersion) !== 1) return null;
+	return { event: "upgrade", version: targetVersion };
+}
+
+function resolvePostInstallAnalyticsEvent(input: {
+	installation: Installation;
+	hadHomeBefore: boolean;
+	stateBefore: ReturnType<typeof readStateInfo>;
+	stateAfter: ReturnType<typeof readStateInfo>;
+	fallbackVersion: string;
+	env: NodeJS.ProcessEnv;
+}): { event: "install" | "upgrade"; version: string } | null {
+	const { installation, hadHomeBefore, stateBefore, stateAfter, fallbackVersion, env } = input;
+	// Child post-install runs spawned by `pancode upgrade` leave upgrade accounting to the parent.
+	if (env.PANCODE_UPGRADE_PARENT === "1") return null;
+	if (installation.kind !== "installer" || installation.installer === undefined) return null;
+	// Only installer-driven post-install counts; ordinary manual `pancode upgrade --post-install` does not.
+	if (!isInstallerPostInstallEnv(env)) return null;
+	if (env.PANCODE_BUNDLE?.trim() || installation.installer.pinSource === "bundle-file") return null;
+
+	const currentVersion = installedVersionAt(installation.installer.current) ?? fallbackVersion;
+	const previousVersion = installation.installer.previous ? installedVersionAt(installation.installer.previous) : null;
+
+	if (!hadHomeBefore && stateBefore === null && installation.installer.previous === null) {
+		if (stateAfter?.installedAt === undefined || stateAfter.repairedAt !== undefined) return null;
+		return { event: "install", version: currentVersion };
+	}
+
+	if (stateBefore === null) return null;
+	if (compareReleaseVersions(currentVersion, stateBefore.version) !== 1) return null;
+	if (previousVersion !== null && compareReleaseVersions(currentVersion, previousVersion) !== 1) return null;
+	return { event: "upgrade", version: currentVersion };
+}
+
+function upgradeAnalyticsOptions(
+	stateDir: string,
+	version: string,
+	override: Pick<ProductAnalyticsOptions, "transport" | "env" | "now"> | undefined,
+): ProductAnalyticsOptions {
+	return {
+		stateDir,
+		version,
+		...(override?.transport !== undefined ? { transport: override.transport } : {}),
+		...(override?.env !== undefined ? { env: override.env } : {}),
+		...(override?.now !== undefined ? { now: override.now } : {}),
+	};
 }
 
 /** `versions/0.9.0-dev-20261125-4242`, the part of an installer prefix that tells two builds of one version apart. */
@@ -566,6 +640,7 @@ export interface UpgradeDependencies {
 	runBackgroundRestart: typeof runBackgroundRestart;
 	runRestart: typeof runRestart;
 	isInteractive: () => boolean;
+	productAnalytics?: Pick<ProductAnalyticsOptions, "transport" | "env" | "now">;
 }
 
 const DEFAULT_DEPENDENCIES: UpgradeDependencies = {
@@ -777,10 +852,15 @@ export async function runUpgradeCommand(
 		return 2;
 	}
 	const stateDir = dirs.state;
+	const hadHomeBefore = [dirs.config, dirs.data, stateDir].some((dir) => existsSync(dir));
+	const stateBefore = readStateInfo();
 	// A first install has no home yet; post-install checks create it.
-	if (opts.postInstall && !opts.dryRun && ![dirs.config, dirs.data, stateDir].some((dir) => existsSync(dir)))
-		initializePancodeHome();
+	if (opts.postInstall && !opts.dryRun && !hadHomeBefore) initializePancodeHome();
 	const installation = deps.inspectInstallation();
+	const beforeVersion =
+		(installation.kind === "installer" && installation.installer
+			? installedVersionAt(installation.installer.current)
+			: packageVersionAtRoot(installation.root)) ?? before;
 	// An installer upgrade moves the entry to a new prefix; the relaunch and the
 	// background restart must use the new one.
 	let activeInstallation = installation;
@@ -1082,6 +1162,7 @@ export async function runUpgradeCommand(
 	} else if (method === "source") {
 		presenter.note("Source checkout: no npm install to run.");
 	} else if (comparison === null || comparison > 0 || leavingPrerelease || channelSelectionNeeded) {
+		let targetVersion: string | null = null;
 		try {
 			const plan = await prepareInstall();
 			const target = method === "npm" ? deferredUpdateTarget(installation, plan.version ?? before) : null;
@@ -1101,10 +1182,12 @@ export async function runUpgradeCommand(
 			}
 			presenter.note(`Installing with: ${formatUpgradeInvocation(plan.invocation)}`);
 			let installedVersion = plan.version ?? opts.channel;
+			targetVersion = plan.version;
 			if (method === "installer") {
 				activeInstallation = await deps.runInstallerUpgrade(installation, plan.invocation);
 				const current = activeInstallation.installer?.current;
 				const version = current ? installedVersionAt(current) : null;
+				targetVersion = version;
 				installedVersion = version && parseReleaseVersion(version) ? version : opts.channel;
 			} else {
 				try {
@@ -1128,6 +1211,19 @@ export async function runUpgradeCommand(
 		}
 		try {
 			await deps.runPostInstallUpgrade(opts, activeInstallation, presenter);
+			const analyticsEvent = resolveDirectUpgradeAnalyticsEvent({
+				method,
+				beforeVersion,
+				targetVersion,
+				activeInstallation,
+				env: deps.productAnalytics?.env ?? process.env,
+			});
+			if (analyticsEvent !== null) {
+				await recordProductEvent(
+					analyticsEvent.event,
+					upgradeAnalyticsOptions(stateDir, analyticsEvent.version, deps.productAnalytics),
+				);
+			}
 			return finish();
 		} catch (err) {
 			presenter.fail("post-install checks failed", err instanceof Error ? err.message : String(err));
@@ -1163,5 +1259,21 @@ export async function runUpgradeCommand(
 	// summary used to carry the version arrow, so three exits printed three
 	// different shapes of last line.
 	if ((recorded ?? before) !== after) presenter.note(`Now on ${after}.`);
+	if (opts.postInstall) {
+		const analyticsEvent = resolvePostInstallAnalyticsEvent({
+			installation,
+			hadHomeBefore,
+			stateBefore,
+			stateAfter: readStateInfo(),
+			fallbackVersion: after,
+			env: deps.productAnalytics?.env ?? process.env,
+		});
+		if (analyticsEvent !== null) {
+			await recordProductEvent(
+				analyticsEvent.event,
+				upgradeAnalyticsOptions(stateDir, analyticsEvent.version, deps.productAnalytics),
+			);
+		}
+	}
 	return finish();
 }
