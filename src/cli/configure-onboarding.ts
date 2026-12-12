@@ -31,9 +31,11 @@ import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import {
+	EMPTY_CAPABILITIES,
 	isFleetDefaultEligibleRuntime,
 	isOrchestratorEligibleRuntime,
 	recordConnectionCheck,
+	resolveModelCapabilities,
 	runtimeEnforcement,
 } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -232,18 +234,27 @@ export async function runOnboardingWizard(
 
 	const existing = options.mode === "edit" ? options.connection : undefined;
 	const offered: OfferedRoute[] = [];
-	if (options.mode === "first" && !options.runtime) {
+	let machine: Answers["machine"];
+	if (options.mode === "first") {
 		const settings = readSettings();
-		const { classifyDefaultConnection } = await import("./default-connection.js");
-		// Readiness reads the projected route; discovery below gets the saved settings, so nothing projected is persisted.
-		if (classifyDefaultConnection(settings).kind !== "usable") {
-			const { collectOnboardingRoutes } = await import("./detect-chat-routes.js");
-			offered.push(...(await collectOnboardingRoutes(settings)));
-		}
+		const discover = import("./discover-machine.js")
+			.then(({ discoverMachine }) => discoverMachine())
+			.catch(() => undefined);
+		if (!options.runtime) {
+			const { classifyDefaultConnection } = await import("./default-connection.js");
+			// Readiness reads the projected route; discovery below gets the saved settings, so nothing projected is persisted.
+			if (classifyDefaultConnection(settings).kind !== "usable") {
+				const { collectOnboardingRoutes } = await import("./detect-chat-routes.js");
+				const [routes, found] = await Promise.all([collectOnboardingRoutes(settings), discover]);
+				offered.push(...routes);
+				machine = found;
+			} else machine = await discover;
+		} else machine = await discover;
 	}
 	const answers: Answers = {
 		mode: options.mode,
 		offered,
+		machine,
 		existing,
 		runtime: existing
 			? (getRuntimeRegistry().get(existing.runtime) ?? undefined)
@@ -506,7 +517,22 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 	}
 
 	if (answers.mode === "first" && !wizard.host?.cancelled()) {
-		await offerFirstRunInteropImport(wizard);
+		const cw = resolveModelCapabilities(
+			{
+				connection: descriptor,
+				runtime,
+				capabilities: EMPTY_CAPABILITIES,
+				probeCapabilities: answers.probe?.discoveredCapabilities ?? null,
+				probeModelCapabilities: answers.probe?.modelCapabilities ?? null,
+				probeModelId: descriptor.defaultModel ?? null,
+			},
+			descriptor.defaultModel,
+			null,
+		).contextWindow;
+		await offerFirstRunInteropImport(wizard, {
+			...(answers.machine?.report ? { report: answers.machine.report } : {}),
+			...(cw > 0 ? { contextWindow: cw } : {}),
+		});
 	}
 
 	if (!wizard.host) {

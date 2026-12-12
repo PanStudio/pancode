@@ -13,6 +13,7 @@ import { buildDescriptor, connectionApiKeyRef } from "./configure-connection.js"
 import type { ConfigureWizardHost } from "./configure-host.js";
 import type { ConfigureCategory } from "./configure-layout.js";
 import type { DetectedChatRoute, OnboardingOfferedRoute } from "./detect-chat-routes.js";
+import type { discoverMachine } from "./discover-machine.js";
 import type { InstallPresenter } from "./install-presenter.js";
 
 export interface OnboardingStreams {
@@ -32,11 +33,11 @@ export interface Answers {
 	mode: "first" | "add" | "edit";
 	/** Routes PanCode found before the first question, best first; only the first-run flow offers them. */
 	offered: OfferedRoute[];
+	/** Local machine inventory and computer summary read once at first start and reused after Save. */
+	machine?: Awaited<ReturnType<typeof discoverMachine>> | undefined;
 	detectedChatRoute?: DetectedChatRoute | undefined;
 	/** Vendor CLI executable resolved on PATH when the route came from CLI detection. */
 	detectedBinary?: string | undefined;
-	/** Subscription tier detected from non-secret vendor CLI metadata, when available. */
-	detectedTier?: string | undefined;
 	/** The first-run flow's "What do you have?" answer. */
 	have?: Have | undefined;
 	/** The key screen supplied the credential, so the credential screens are not asked. */
@@ -271,7 +272,6 @@ export function offeredRow(route: OfferedRoute): { label: string; hint: string }
 export function clearConnection(answers: Answers): void {
 	answers.detectedChatRoute = undefined;
 	answers.detectedBinary = undefined;
-	answers.detectedTier = undefined;
 	answers.category = undefined;
 	answers.runtime = undefined;
 	answers.connectionId = undefined;
