@@ -46,7 +46,6 @@ export function createControlLane(
 	gate: Pick<AttestationGate, "failAttestation" | "clearAnnounceDeadline" | "releaseHeldFrames">,
 	send: StdinLane["send"],
 	ledger: LedgerPager | null,
-	sampleAdmitNow?: () => number,
 ): ControlLane {
 	const { opts, approved, appendStderr, stampHeartbeat, forceOwnedKill } = scope;
 	const { failAttestation, clearAnnounceDeadline, releaseHeldFrames } = gate;
@@ -127,7 +126,7 @@ export function createControlLane(
 			// The worker holds its model run until this frame names the digest it
 			// attested. A worker the admit cannot reach would only wait out its own
 			// bound, so it is stopped here instead of holding its slot.
-			const admitNow = sampleAdmitNow?.();
+			const admitNow = opts?.admitClock?.();
 			const admit: WorkerAdmitFrame = {
 				type: "admit",
 				specDigest: approved.specDigest,

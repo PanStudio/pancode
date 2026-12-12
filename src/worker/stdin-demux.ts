@@ -219,39 +219,9 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 	let channelCloseHandler: (() => void) | null = null;
 	let channelCloseDelivered = false;
 	let channelClosedAfterSpec = false;
-	// Undefined until an admit frame arrives; `digest` null means unusable digest, `now` null means invalid clock.
-	let admitted: { digest: string | null; now: (() => number) | null | undefined } | undefined;
-	let admission: {
-		expected: string;
-		requireClock: boolean;
-		resolve: (clock: (() => number) | undefined) => void;
-		reject: (err: Error) => void;
-		timer: ReturnType<typeof setTimeout>;
-	} | null = null;
-
-	function admissionVerdict(expected: string, requireClock: boolean): Error | null {
-		if (admitted === undefined || admitted.digest === null) {
-			return new Error("the admit frame carried no spec digest");
-		}
-		if (admitted.digest !== expected) {
-			return new Error(
-				`the admit frame names spec digest ${admitted.digest.slice(0, 12)}, but this worker attested ${expected.slice(0, 12)}`,
-			);
-		}
-		if (admitted.now === null || (requireClock && admitted.now === undefined)) {
-			return new Error("the admit frame carried no usable parent clock");
-		}
-		return null;
-	}
-
-	function finishAdmission(error: Error | null): void {
-		const wait = admission;
-		if (wait === null) return;
-		admission = null;
-		clearTimeout(wait.timer);
-		if (error === null) wait.resolve(admitted?.now ?? undefined);
-		else wait.reject(error);
-	}
+	type AdmitArrival = { digest: string | null; now: number | null | undefined; at: number };
+	let admitted: AdmitArrival | undefined;
+	let admitWaiter: ((result: AdmitArrival | Error) => void) | null = null;
 
 	function deliverChannelClose(): void {
 		if (channelCloseDelivered || channelCloseHandler === null) return;
@@ -346,20 +316,15 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 				droppedLines += 1;
 				return;
 			}
-			const digest = value.specDigest;
-			const validDigest = typeof digest === "string" && SHA256_HEX.test(digest) ? digest : null;
-			let clock: (() => number) | null | undefined;
-			if (value.now !== undefined) {
-				if (typeof value.now === "number" && Number.isFinite(value.now) && value.now > 0) {
-					const parentNow = value.now;
-					const admittedAtMono = performance.now();
-					clock = () => parentNow + (performance.now() - admittedAtMono);
-				} else {
-					clock = null;
-				}
-			}
-			admitted = { digest: validDigest, now: clock };
-			if (admission !== null) finishAdmission(admissionVerdict(admission.expected, admission.requireClock));
+			const digest = typeof value.specDigest === "string" && SHA256_HEX.test(value.specDigest) ? value.specDigest : null;
+			const now =
+				value.now === undefined
+					? undefined
+					: typeof value.now === "number" && Number.isFinite(value.now) && value.now > 0
+						? value.now
+						: null;
+			admitted = { digest, now, at: performance.now() };
+			admitWaiter?.(admitted);
 			return;
 		}
 		droppedLines += 1;
@@ -435,7 +400,7 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 				return;
 			}
 			channelClosedAfterSpec = true;
-			finishAdmission(new Error("the control channel closed before the orchestrator admitted this worker"));
+			admitWaiter?.(new Error("the control channel closed before the orchestrator admitted this worker"));
 			deliverChannelClose();
 		},
 		reopen(): void {
@@ -461,22 +426,41 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			holdHandler = handler;
 		},
 		onLedgerDelta: ledgerDeltas.on,
-		awaitAdmission(expectedDigest: string, timeoutMs: number, requireClock = false): Promise<(() => number) | undefined> {
-			if (admission !== null) return Promise.reject(new Error("admission is already being awaited"));
-			if (admitted !== undefined) {
-				const error = admissionVerdict(expectedDigest, requireClock);
-				return error === null ? Promise.resolve(admitted.now ?? undefined) : Promise.reject(error);
+		async awaitAdmission(
+			expectedDigest: string,
+			timeoutMs: number,
+			requireClock = false,
+		): Promise<(() => number) | undefined> {
+			if (admitWaiter !== null) throw new Error("admission is already being awaited");
+			let frame = admitted;
+			if (frame === undefined) {
+				if (closed) throw new Error("the control channel closed before the orchestrator admitted this worker");
+				frame = await new Promise<AdmitArrival>((resolve, reject) => {
+					const settle = (result: AdmitArrival | Error): void => {
+						if (admitWaiter !== settle) return;
+						admitWaiter = null;
+						clearTimeout(timer);
+						if (result instanceof Error) reject(result);
+						else resolve(result);
+					};
+					const timer = setTimeout(
+						() => settle(new Error(`no admit frame arrived within ${timeoutMs} ms of the announce`)),
+						timeoutMs,
+					);
+					admitWaiter = settle;
+				});
 			}
-			if (closed) {
-				return Promise.reject(new Error("the control channel closed before the orchestrator admitted this worker"));
-			}
-			return new Promise<(() => number) | undefined>((resolve, reject) => {
-				const timer = setTimeout(
-					() => finishAdmission(new Error(`no admit frame arrived within ${timeoutMs} ms of the announce`)),
-					timeoutMs,
+			if (frame.digest === null) throw new Error("the admit frame carried no spec digest");
+			if (frame.digest !== expectedDigest) {
+				throw new Error(
+					`the admit frame names spec digest ${frame.digest.slice(0, 12)}, but this worker attested ${expectedDigest.slice(0, 12)}`,
 				);
-				admission = { expected: expectedDigest, requireClock, resolve, reject, timer };
-			});
+			}
+			if (frame.now === null || (requireClock && frame.now === undefined)) {
+				throw new Error("the admit frame carried no usable parent clock");
+			}
+			const { now, at } = frame;
+			return now === undefined ? undefined : () => now + (performance.now() - at);
 		},
 		droppedLineCount(): number {
 			return droppedLines;

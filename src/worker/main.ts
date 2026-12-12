@@ -501,15 +501,14 @@ async function main(): Promise<number> {
 	// identity, so no model call may happen before its admit arrives. Steers
 	// and permission decisions that land meanwhile stay queued in the demux,
 	// and the heartbeat keeps the stall watchdog fed through the wait.
-	let parentClock: (() => number) | undefined;
 	try {
-		parentClock = await demux.awaitAdmission(attestedDigest, WORKER_ADMISSION_WAIT_MS, spec.detach !== undefined);
+		const parentClock = await demux.awaitAdmission(attestedDigest, WORKER_ADMISSION_WAIT_MS, spec.detach !== undefined);
+		if (parentClock !== undefined) input.now = parentClock;
 	} catch (err) {
 		process.stderr.write(`[worker] not admitted: ${err instanceof Error ? err.message : String(err)}\n`);
 		stopHeartbeat();
 		return 2;
 	}
-	if (parentClock !== undefined) input.now = parentClock;
 	if (spec.detach !== undefined) {
 		try {
 			detachSpool = openWorkerDetachSpool({
@@ -592,7 +591,7 @@ async function main(): Promise<number> {
 			// reattaches on waking, and the run's time limit already bounds one whose client never returns.
 			const deadlineAt = spec.limits.time?.deadlineAt;
 			detachedCapMs =
-				typeof deadlineAt === "number" ? Math.max(1_000, deadlineAt - (parentClock ?? Date.now)()) : DETACHED_ORPHAN_CAP_MS;
+				typeof deadlineAt === "number" ? Math.max(1_000, deadlineAt - (input.now ?? Date.now)()) : DETACHED_ORPHAN_CAP_MS;
 			detachedSinceAt = performance.now();
 			return;
 		}

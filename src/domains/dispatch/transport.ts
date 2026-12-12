@@ -51,7 +51,7 @@ export type WorkerTransportKind = "local" | "ssh";
  * fleet host was dropped at the seam. Assigning the wider option literal to the
  * narrower parameter is legal, so nothing complained.
  */
-export type WorkerTransportSpawnOptions = Omit<WorkerProcessOptions, "env">;
+export type WorkerTransportSpawnOptions = Omit<WorkerProcessOptions, "env" | "admitClock">;
 
 export interface WorkerTransport {
 	readonly kind: WorkerTransportKind;
@@ -327,7 +327,7 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 			};
 			const worker = spawnWorkerProcess(sshBinary, buildSshArgs(host, buildRemoteWorkerCommand(host, cwd)), sshSpec, {
 				...baseSpawnOpts,
-				admitClock: true,
+				admitClock: spawnOpts?.now ?? Date.now,
 				onFrame: (kind) => {
 					if (kind === "bulk") bulkSeq += 1;
 					else if (kind === "gap") evidenceGap = true;

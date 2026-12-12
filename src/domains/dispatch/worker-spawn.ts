@@ -294,8 +294,8 @@ export interface WorkerProcessOptions {
 	attachHandshake?: { initialFrame: unknown; attestation: WorkerAttestation };
 	/** SSH replay advances only on accepted frames. An interior gap cannot be repaired by replaying a suffix. */
 	onFrame?: (frame: "bulk" | "control" | "heartbeat" | "gap" | { exitCode: number; seq: number }) => void;
-	/** SSH transport only: stamp parent `now()` on the verified `admit` frame so remote workers project parent time. */
-	admitClock?: boolean;
+	/** SSH transport only: parent clock stamped on the verified `admit` frame so remote workers project parent time. */
+	admitClock?: () => number;
 }
 
 /**
@@ -480,13 +480,7 @@ function attachWorkerChannel(
 	} = gate;
 	const ledgerPager = spec.ledger === undefined ? null : createLedgerPager(scope, stdinLane, spec.ledger.view);
 	if (ledgerPager !== null) stdinLane.onIdle(ledgerPager.pump);
-	const { handleControlLine } = createControlLane(
-		scope,
-		gate,
-		send,
-		ledgerPager,
-		opts?.admitClock === true ? now : undefined,
-	);
+	const { handleControlLine } = createControlLane(scope, gate, send, ledgerPager);
 
 	let malformedStdoutLines = 0;
 	let stderrTail = Buffer.alloc(0);

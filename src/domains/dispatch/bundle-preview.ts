@@ -160,13 +160,6 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		return { spec, capabilityMismatch };
 	}
 
-	// An external ACP agent runs its own tools where no extension tool hook
-	// reaches, so any blocking hook refuses it whatever tools the hook names.
-	// Preview shares it so a plan never shows a delegation dispatch refuses.
-	/**
-	 * Refuses an ACP delegation whose guarantees the external agent cannot keep. Dispatch admission and preview share
-	 * it, so a plan never shows a delegation dispatch refuses.
-	 */
 	function describeHostOrigin(origin: RouteOrigin | null): string {
 		if (origin === null) return "";
 		const field = origin.set !== undefined ? `routeSets.${origin.set}.${origin.key}.host` : `routes.${origin.key}.host`;
@@ -177,6 +170,13 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		return ` (from ${scope} ${field})`;
 	}
 
+	// An external ACP agent runs its own tools where no extension tool hook
+	// reaches, so any blocking hook refuses it whatever tools the hook names.
+	// Preview shares it so a plan never shows a delegation dispatch refuses.
+	/**
+	 * Refuses an ACP delegation whose guarantees the external agent cannot keep. Dispatch admission and preview share
+	 * it, so a plan never shows a delegation dispatch refuses.
+	 */
 	function assertAcpDelegationAdmissible(
 		req: DispatchRequest,
 		agentId: string,
