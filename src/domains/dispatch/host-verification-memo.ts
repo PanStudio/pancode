@@ -9,7 +9,7 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { PLAYBOOK_COMMAND_BASE_ENV, type PlaybookCommand } from "../agents/playbook-commands.js";
 import { readVerifiedRun } from "../telemetry/run-record.js";
 import type { RunHostVerificationCheck } from "./types.js";
-import { captureWorkspaceSnapshot } from "./write-boundary.js";
+import { captureWorkspaceSnapshot, checkOutputPaths } from "./write-boundary.js";
 
 // Earlier passes could name the checkout from before the slot wait (#18).
 const MEMO_VERSION = 4;
@@ -23,6 +23,7 @@ interface MemoEntry {
 interface MemoFile {
 	version: typeof MEMO_VERSION;
 	entries: MemoEntry[];
+	outputs?: Record<string, string>;
 }
 
 function repositoryRoot(cwd: string): string {
@@ -34,7 +35,7 @@ function repositoryRoot(cwd: string): string {
 }
 
 /** Untracked files git does not ignore under `root`; undefined when git cannot list them. */
-function untrackedCount(root: string): number | undefined {
+function untrackedPaths(root: string): Set<string> | undefined {
 	try {
 		const listed = gitExecFileSync(["-C", root, "ls-files", "--others", "--exclude-standard", "-z"], {
 			encoding: "utf8",
@@ -42,7 +43,7 @@ function untrackedCount(root: string): number | undefined {
 			timeout: 30_000,
 			maxBuffer: 64 * 1024 * 1024,
 		});
-		return listed.split("\0").filter((entry) => entry.length > 0).length;
+		return new Set(listed.split("\0").filter((entry) => entry.length > 0));
 	} catch {
 		return undefined;
 	}
@@ -61,14 +62,14 @@ export function checkedTree(cwd: string) {
 				entries: [...snapshot.entries.entries()].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
 			}),
 		);
-		const untracked = untrackedCount(snapshot.root);
+		const untracked = untrackedPaths(snapshot.root);
 		const tree = {
 			root: snapshot.root,
 			head: snapshot.head,
 			fingerprint,
-			...(untracked !== undefined ? { untracked } : {}),
+			...(untracked !== undefined ? { untracked: untracked.size } : {}),
 		};
-		return { tree, snapshot };
+		return { tree, snapshot, untracked };
 	} catch {
 		return null;
 	}
@@ -101,6 +102,47 @@ export function storeMemoEntry(stateDir: string, entry: MemoEntry): void {
 		memo.entries = [entry, ...memo.entries.filter((candidate) => candidate.key !== entry.key)].slice(0, 512);
 		writeMemo(stateDir, memo);
 	});
+}
+
+/** Remember only bytes produced by this check, never a verdict. A worker edit breaks the match (#18). */
+export function checkOnlyWroteOutputs(
+	stateDir: string,
+	judgment: string,
+	before: NonNullable<ReturnType<typeof checkedTree>>,
+	after: NonNullable<ReturnType<typeof checkedTree>>,
+	onDiagnostic?: (error: unknown) => void,
+): boolean {
+	const key = (path: string) => sha256Hex(JSON.stringify([judgment, before.tree.root, path]));
+	const previous = readMemo(stateDir).outputs;
+	const outputs = checkOutputPaths(
+		before.snapshot,
+		after.snapshot,
+		(path, token) =>
+			before.untracked?.has(path) === true && after.untracked?.has(path) === true && previous?.[key(path)] === token,
+	);
+	if (!outputs) return false;
+	const fresh = new Map<string, string>();
+	for (const path of outputs) {
+		const token = after.snapshot.entries.get(path);
+		if (after.untracked?.has(path) && token?.startsWith("blob:")) fresh.set(key(path), token);
+	}
+	if (fresh.size > 0) {
+		try {
+			withStateFileLockSync(memoPath(stateDir), () => {
+				const memo = readMemo(stateDir);
+				const recent = new Map(Object.entries(memo.outputs ?? {}));
+				for (const [id, token] of fresh) {
+					recent.delete(id);
+					recent.set(id, token);
+				}
+				memo.outputs = Object.fromEntries([...recent].slice(-512));
+				writeMemo(stateDir, memo);
+			});
+		} catch (error) {
+			onDiagnostic?.(error);
+		}
+	}
+	return true;
 }
 
 /**

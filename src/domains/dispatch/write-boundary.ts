@@ -246,17 +246,28 @@ export function captureWorkspaceSnapshot(root: string): WorkspaceSnapshot {
 	};
 }
 
-/** A check may produce new reports, but it cannot certify input it changed or removed (#18). */
-export function onlyAddedPaths(before: WorkspaceSnapshot, after: WorkspaceSnapshot): boolean {
-	if (before.root !== after.root || before.head !== after.head) return false;
+/** Newly dirty does not mean newly created: clean tracked files were represented by HEAD (#18). */
+export function checkOutputPaths(
+	before: WorkspaceSnapshot,
+	after: WorkspaceSnapshot,
+	previousOutput: (path: string, token: string) => boolean,
+): string[] | null {
+	if (before.root !== after.root || before.head !== after.head) return null;
+	const outputs: string[] = [];
 	for (const [path, token] of before.entries) {
-		if (token !== ABSENT && after.entries.get(path) !== token) return false;
+		const next = after.entries.get(path);
+		if (token === next || token === ABSENT) continue;
+		if (next === undefined || next === ABSENT || !previousOutput(path, token)) return null;
+		outputs.push(path);
 	}
-	// Newly dirty does not mean newly created: a clean tracked file was represented by HEAD.
 	const candidates = [...after.entries.keys()].filter((path) => !before.entries.has(path));
-	if (candidates.some((path) => path.includes("\n"))) return false;
+	if (candidates.some((path) => path.includes("\n"))) return null;
 	const baseline = baselineTokens(before.root, before.head, candidates);
-	return candidates.every((path) => baseline.get(path) === ABSENT && after.entries.get(path) !== ABSENT);
+	for (const path of candidates) {
+		if (baseline.get(path) !== ABSENT || after.entries.get(path) === ABSENT) return null;
+		outputs.push(path);
+	}
+	return outputs;
 }
 
 interface WorkspaceChange {

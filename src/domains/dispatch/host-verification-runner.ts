@@ -24,11 +24,17 @@ import {
 } from "../../tools/verify/scripts.js";
 import type { PlaybookCommand } from "../agents/playbook-commands.js";
 import { CODE_STEP_CAPTURE_MAX_BYTES, CODE_STEP_CLEANUP_FAILURES, runCodeStep } from "./code-step.js";
-import { checkedTree, memoEvidenceSealed, memoKey, readMemo, storeMemoEntry } from "./host-verification-memo.js";
+import {
+	checkedTree,
+	checkOnlyWroteOutputs,
+	memoEvidenceSealed,
+	memoKey,
+	readMemo,
+	storeMemoEntry,
+} from "./host-verification-memo.js";
 import { nothingChanged, type ResolvedCheck, scopedToTask } from "./host-verification-scope.js";
 import type { RunHostVerificationCheck } from "./types.js";
 import { type VerificationSlotEvents, withVerificationSlot } from "./verification-slot.js";
-import { onlyAddedPaths } from "./write-boundary.js";
 
 export const OUTPUT_TAIL_BYTES = 2_048;
 
@@ -449,7 +455,7 @@ async function spawnResolvedCheck(
 	if (check.exitCode === 0 && !noTests && checkout !== null) {
 		const after = checkedTree(resolvedCheck.cwd);
 		if (after?.tree.fingerprint !== checkout.tree.fingerprint || after.tree.root !== checkout.tree.root) {
-			if (after && onlyAddedPaths(checkout.snapshot, after.snapshot))
+			if (after && checkOnlyWroteOutputs(input.stateDir, judgmentKey, checkout, after, input.onDiagnostic))
 				return { check, outputExcerpt: outcome.report.outputExcerpt };
 			check.exitCode = 1;
 			delete check.report;
