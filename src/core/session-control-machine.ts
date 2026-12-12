@@ -28,7 +28,6 @@ import {
 	type SessionControlDenialCode,
 	type SessionControlEventBody,
 	type SessionControlFrame,
-	type SessionControlGrantState,
 	type SessionControlLinkSummary,
 	type SessionControlMessageRecord,
 	type SessionControlMode,
@@ -225,8 +224,486 @@ interface LiveLink {
 	canStop: boolean;
 }
 
+interface MachineState {
+	readonly config: SessionControlMachineConfig;
+	readonly epoch: number;
+	readonly independentHost: boolean;
+	linkSeq: number;
+	grantSeq: number;
+	messageSeq: number;
+	eventSeq: number;
+	mode: SessionControlMode;
+	work: SessionControlWorkState;
+	workBeforeDecision: "idle" | "running";
+	grant: SessionControlGrant;
+	headlessCaller: HeadlessCallerState;
+	readonly links: Map<string, LiveLink>;
+	readonly messages: SessionControlMessageRecord[];
+	readonly messageKeys: Set<string>;
+	readonly pendingQuestions: Map<string, SessionControlPendingQuestion>;
+	readonly closedQuestions: Map<string, "answered" | "cancelled" | "expired">;
+	readonly pendingApprovals: Map<string, SessionControlPendingApproval>;
+	readonly closedApprovals: Map<string, "granted" | "denied" | "expired">;
+}
+
 function deny(code: SessionControlDenialCode, reason: string): SessionControlResult<never> {
 	return { ok: false, code, reason };
+}
+
+function isLiveLink(link: LiveLink | undefined): link is LiveLink {
+	return link !== undefined && link.connected && link.admitted;
+}
+
+function nextLinkId(m: MachineState): string {
+	m.linkSeq += 1;
+	return `lnk-${m.epoch}-${m.linkSeq}`;
+}
+
+function nextGrantId(m: MachineState): string {
+	m.grantSeq += 1;
+	return `g-${m.epoch}-${m.grantSeq}`;
+}
+
+function summarizeLink(m: MachineState, link: LiveLink): SessionControlLinkSummary {
+	return {
+		linkId: link.linkId,
+		principalId: link.principalId,
+		principalKind: link.principalKind,
+		surface: link.surface,
+		...(link.label !== undefined ? { label: link.label } : {}),
+		isOwner: link.principalId === m.config.ownerPrincipalId,
+		inputEligible: link.inputEligible,
+		canApprove: link.canApprove,
+		canAnswerOperatorOnly: link.canAnswerOperatorOnly,
+		canRescueHeadless: link.canRescueHeadless,
+		canStop: link.canStop,
+		holdsInput: m.grant.state === "held" && m.grant.linkId === link.linkId,
+	};
+}
+
+function canLinkRescue(m: MachineState, link: LiveLink): boolean {
+	return (
+		m.mode === "headless" &&
+		m.headlessCaller.status === "waiting" &&
+		m.independentHost &&
+		isLiveLink(link) &&
+		link.inputEligible &&
+		link.canRescueHeadless &&
+		(link.principalKind === "human" || link.principalKind === "panos-agent")
+	);
+}
+
+function buildControlView(m: MachineState, forLinkId?: string): SessionControlView {
+	const liveLinks = [...m.links.values()].filter(isLiveLink);
+	const holderLink = m.grant.state === "held" ? m.links.get(m.grant.linkId) : undefined;
+	const holder = isLiveLink(holderLink) ? summarizeLink(m, holderLink) : null;
+	const viewerLink = forLinkId !== undefined ? m.links.get(forLinkId) : undefined;
+	const viewer = isLiveLink(viewerLink) ? viewerLink : null;
+	const you = viewer !== null ? summarizeLink(m, viewer) : null;
+	const transferTargets =
+		m.mode === "interactive" && m.grant.state === "held"
+			? liveLinks.filter((link) => link.inputEligible && link.linkId !== m.grant.linkId).map((link) => link.linkId)
+			: [];
+	const isHolder = viewer !== null && m.grant.state === "held" && m.grant.linkId === viewer.linkId;
+	const hasAnswerableQuestion =
+		viewer !== null &&
+		[...m.pendingQuestions.values()].some((q) => !q.operatorOnly || viewer.canAnswerOperatorOnly);
+	const hasDecidableApproval =
+		viewer !== null &&
+		[...m.pendingApprovals.values()].some((a) => !a.operatorOnly || viewer.canAnswerOperatorOnly);
+	const permitted: SessionControlPermissions = {
+		input: m.mode === "interactive" && isHolder,
+		steer: m.mode === "interactive" && isHolder && m.work === "running",
+		interrupt: m.mode === "interactive" && isHolder && m.work !== "idle",
+		answerQuestion: m.mode === "interactive" && isHolder && hasAnswerableQuestion,
+		approve: m.mode !== "ended" && viewer !== null && viewer.canApprove && hasDecidableApproval,
+		handover: m.mode === "interactive" && isHolder && transferTargets.length > 0,
+		reclaim:
+			m.mode === "interactive" &&
+			m.grant.state === "reserved" &&
+			viewer !== null &&
+			viewer.inputEligible &&
+			viewer.principalId === m.config.ownerPrincipalId,
+		rescueHeadless: viewer !== null && canLinkRescue(m, viewer),
+		stop: m.mode !== "ended" && viewer !== null && viewer.canStop,
+	};
+	return {
+		sessionId: m.config.sessionId,
+		mode: m.mode,
+		work: m.work,
+		grantState: m.grant.state,
+		holder,
+		lostHolderPrincipalId: m.grant.state === "reserved" ? m.grant.previousPrincipalId : null,
+		you,
+		links: liveLinks.map((link) => summarizeLink(m, link)),
+		transferTargets,
+		permitted,
+	};
+}
+
+function emitBroadcast(m: MachineState, buildBody: (linkId: string) => SessionControlEventBody): void {
+	m.eventSeq += 1;
+	const seq = m.eventSeq;
+	if (m.config.onFrame === undefined) return;
+	for (const link of m.links.values()) {
+		if (!isLiveLink(link)) continue;
+		m.config.onFrame({
+			seq,
+			sessionId: m.config.sessionId,
+			linkId: link.linkId,
+			...buildBody(link.linkId),
+		});
+	}
+}
+
+function emitControlChanged(m: MachineState): void {
+	emitBroadcast(m, (linkId) => ({ type: "control.changed", control: buildControlView(m, linkId) }));
+}
+
+function restoreWorkAfterDecisionClose(m: MachineState): void {
+	if (m.pendingQuestions.size === 0 && m.pendingApprovals.size === 0 && m.work === "waiting-decision") {
+		m.work = m.workBeforeDecision;
+		emitBroadcast(m, () => ({ type: "work.changed", work: m.work }));
+	}
+}
+
+function releaseHeadlessCallerOnce(
+	m: MachineState,
+	reason: HeadlessCallerExitEvent["reason"],
+	exitCode: number,
+	notice: string | null,
+): HeadlessCallerExitEvent | null {
+	if (m.headlessCaller.status !== "waiting") return null;
+	const exitEvent: HeadlessCallerExitEvent = {
+		sessionId: m.config.sessionId,
+		reason,
+		exitCode,
+		notice,
+	};
+	m.headlessCaller = {
+		status: "released",
+		exitCount: m.headlessCaller.exitCount + 1,
+		lastExit: exitEvent,
+	};
+	m.config.onHeadlessCallerExit?.(exitEvent);
+	return exitEvent;
+}
+
+function checkSession(m: MachineState, sessionId: string): SessionControlResult<Record<string, never>> | null {
+	if (m.mode === "ended") return deny("session-ended", `session ${m.config.sessionId} has ended`);
+	if (sessionId !== m.config.sessionId) {
+		return deny("session-mismatch", `action targeted session ${sessionId}, not ${m.config.sessionId}`);
+	}
+	return null;
+}
+
+function checkInputGrant(
+	m: MachineState,
+	input: { readonly sessionId: string; readonly linkId: string; readonly grantId: string },
+): SessionControlResult<{ readonly linkId: string; readonly grantId: string }> {
+	const sessionErr = checkSession(m, input.sessionId);
+	if (sessionErr !== null) return sessionErr;
+	const link = m.links.get(input.linkId);
+	if (link === undefined || !link.connected) return deny("stale-link", `link ${input.linkId} is not connected`);
+	if (!link.admitted) return deny("not-admitted", `link ${input.linkId} is not admitted`);
+	if (!link.inputEligible) return deny("not-eligible", `link ${input.linkId} is not input-eligible`);
+	if (m.grant.state !== "held") return deny("not-holder", "input control is currently reserved after holder loss");
+	if (m.grant.linkId !== input.linkId) return deny("not-holder", `link ${input.linkId} does not hold input control`);
+	if (m.grant.grantId !== input.grantId) {
+		return deny("stale-grant", `grant ${input.grantId} is no longer the current input grant`);
+	}
+	return { ok: true, linkId: input.linkId, grantId: input.grantId };
+}
+
+function finalizeSessionEnd(
+	m: MachineState,
+	reason: string,
+	callerSettlement?: { reason: HeadlessCallerExitEvent["reason"]; exitCode: number },
+): { callerExit?: HeadlessCallerExitEvent } {
+	for (const requestId of [...m.pendingQuestions.keys()]) {
+		m.pendingQuestions.delete(requestId);
+		m.closedQuestions.set(requestId, "cancelled");
+	}
+	for (const requestId of [...m.pendingApprovals.keys()]) {
+		m.pendingApprovals.delete(requestId);
+		m.closedApprovals.set(requestId, "expired");
+	}
+	m.mode = "ended";
+	m.work = "idle";
+	m.grant = { state: "ended" };
+	const liveRecipients = [...m.links.values()].filter(isLiveLink);
+	for (const link of m.links.values()) link.connected = false;
+	m.eventSeq += 1;
+	const seq = m.eventSeq;
+	if (m.config.onFrame !== undefined) {
+		for (const recipient of liveRecipients) {
+			m.config.onFrame({
+				seq,
+				sessionId: m.config.sessionId,
+				linkId: recipient.linkId,
+				type: "session.ended",
+				reason,
+				control: buildControlView(m, recipient.linkId),
+			});
+		}
+	}
+	const callerExit =
+		callerSettlement !== undefined
+			? releaseHeadlessCallerOnce(m, callerSettlement.reason, callerSettlement.exitCode, null)
+			: releaseHeadlessCallerOnce(m, "canceled", EXIT_CODES.sigterm, null);
+	return callerExit !== null ? { callerExit } : {};
+}
+
+function buildSnapshot(m: MachineState, linkId: string): SessionControlSnapshot {
+	return {
+		type: "snapshot",
+		seq: m.eventSeq,
+		sessionId: m.config.sessionId,
+		linkId,
+		control: buildControlView(m, linkId),
+		messages: [...m.messages],
+		pendingQuestions: [...m.pendingQuestions.values()],
+		pendingApprovals: [...m.pendingApprovals.values()],
+	};
+}
+
+function applyHandover(
+	m: MachineState,
+	input: { readonly sessionId: string; readonly fromLinkId: string; readonly grantId: string; readonly toLinkId: string },
+): SessionControlResult<{ readonly grantId: string; readonly holderLinkId: string }> {
+	const sessionErr = checkSession(m, input.sessionId);
+	if (sessionErr !== null) return sessionErr;
+	if (m.mode === "headless") {
+		return deny("headless-requires-rescue", "headless sessions require explicit rescue, not handover");
+	}
+	const heldCheck = checkInputGrant(m, {
+		sessionId: input.sessionId,
+		linkId: input.fromLinkId,
+		grantId: input.grantId,
+	});
+	if (!heldCheck.ok) return heldCheck;
+	if (input.toLinkId === input.fromLinkId) {
+		return deny("invalid-target", "handover target must be a different live link");
+	}
+	const target = m.links.get(input.toLinkId);
+	if (!isLiveLink(target)) {
+		return deny("invalid-target", `target link ${input.toLinkId} is not connected and admitted`);
+	}
+	if (!target.inputEligible) return deny("not-eligible", `target link ${input.toLinkId} is not input-eligible`);
+	const freshGrantId = nextGrantId(m);
+	m.grant = { state: "held", grantId: freshGrantId, linkId: target.linkId, principalId: target.principalId };
+	emitControlChanged(m);
+	return { ok: true, grantId: freshGrantId, holderLinkId: target.linkId };
+}
+
+function applyReclaim(
+	m: MachineState,
+	input: { readonly sessionId: string; readonly linkId: string },
+): SessionControlResult<{ readonly grantId: string; readonly holderLinkId: string }> {
+	const sessionErr = checkSession(m, input.sessionId);
+	if (sessionErr !== null) return sessionErr;
+	if (m.mode === "headless") {
+		return deny("headless-requires-rescue", "headless sessions require explicit rescue, not owner reclaim");
+	}
+	const link = m.links.get(input.linkId);
+	if (link === undefined || !link.connected) return deny("stale-link", `link ${input.linkId} is not connected`);
+	if (!link.admitted) return deny("not-admitted", `link ${input.linkId} is not admitted`);
+	if (link.principalId !== m.config.ownerPrincipalId) {
+		return deny("not-owner", "only the verified session owner can reclaim control");
+	}
+	if (!link.inputEligible) return deny("not-eligible", `owner link ${input.linkId} is not input-eligible`);
+	if (m.grant.state !== "reserved") {
+		return deny("holder-still-active", "input control is still held; owner reclaim requires confirmed holder loss");
+	}
+	const freshGrantId = nextGrantId(m);
+	m.grant = { state: "held", grantId: freshGrantId, linkId: link.linkId, principalId: link.principalId };
+	emitControlChanged(m);
+	return { ok: true, grantId: freshGrantId, holderLinkId: link.linkId };
+}
+
+function applyRescueHeadless(
+	m: MachineState,
+	input: { readonly sessionId: string; readonly linkId: string },
+): SessionControlResult<{
+	readonly grantId: string;
+	readonly holderLinkId: string;
+	readonly callerExit: HeadlessCallerExitEvent;
+}> {
+	const sessionErr = checkSession(m, input.sessionId);
+	if (sessionErr !== null) return sessionErr;
+	if (m.mode !== "headless" || m.headlessCaller.status !== "waiting") {
+		return deny("not-headless", "only a live watched headless job can be rescued");
+	}
+	if (!m.independentHost) {
+		return deny("host-not-independent", "host cannot continue independently after headless caller exits");
+	}
+	const link = m.links.get(input.linkId);
+	if (link === undefined || !link.connected) return deny("stale-link", `link ${input.linkId} is not connected`);
+	if (!link.admitted) return deny("not-admitted", `link ${input.linkId} is not admitted`);
+	if (link.principalKind !== "human" && link.principalKind !== "panos-agent") {
+		return deny("not-authorized", "only an authorized human or Panos agent watching the job can rescue it");
+	}
+	if (!link.canRescueHeadless) {
+		return deny("not-authorized", `link ${input.linkId} is not authorized to rescue a headless job`);
+	}
+	if (!link.inputEligible) return deny("not-eligible", `link ${input.linkId} is not input-eligible`);
+	if (m.grant.state === "held") {
+		const jobLink = m.links.get(m.grant.linkId);
+		if (jobLink !== undefined && jobLink.principalKind === "headless-job") jobLink.connected = false;
+	}
+	const freshGrantId = nextGrantId(m);
+	m.mode = "interactive";
+	m.grant = { state: "held", grantId: freshGrantId, linkId: link.linkId, principalId: link.principalId };
+	const callerExit = releaseHeadlessCallerOnce(
+		m,
+		"rescued",
+		HEADLESS_TAKEOVER_EXIT_CODE,
+		formatHeadlessTakeoverNotice(m.config.sessionId),
+	);
+	if (callerExit === null) return deny("caller-already-released", "headless caller was already released");
+	emitControlChanged(m);
+	return { ok: true, grantId: freshGrantId, holderLinkId: link.linkId, callerExit };
+}
+
+function applySubmitInput(
+	m: MachineState,
+	input: {
+		readonly sessionId: string;
+		readonly linkId: string;
+		readonly grantId: string;
+		readonly kind: "message" | "steer" | "interrupt";
+		readonly text?: string;
+		readonly messageKey?: string;
+	},
+): SessionControlResult<{ readonly messageKey?: string }> {
+	const heldCheck = checkInputGrant(m, {
+		sessionId: input.sessionId,
+		linkId: input.linkId,
+		grantId: input.grantId,
+	});
+	if (!heldCheck.ok) return heldCheck;
+	if (input.kind === "interrupt") {
+		if (m.work === "idle") return deny("invalid-work-state", "no active turn to interrupt");
+		for (const requestId of [...m.pendingQuestions.keys()]) {
+			m.pendingQuestions.delete(requestId);
+			m.closedQuestions.set(requestId, "cancelled");
+			emitBroadcast(m, () => ({
+				type: "question.closed",
+				requestId,
+				status: "cancelled",
+				answeredBy: input.linkId,
+			}));
+		}
+		for (const requestId of [...m.pendingApprovals.keys()]) {
+			m.pendingApprovals.delete(requestId);
+			m.closedApprovals.set(requestId, "expired");
+			emitBroadcast(m, () => ({ type: "approval.closed", requestId, status: "expired" }));
+		}
+		m.work = "idle";
+		m.workBeforeDecision = "idle";
+		emitBroadcast(m, () => ({ type: "work.changed", work: m.work }));
+		emitControlChanged(m);
+		return { ok: true };
+	}
+	const rawText = input.text;
+	if (rawText === undefined || rawText.trim().length === 0) {
+		return deny("invalid-input", "input text must be non-empty");
+	}
+	if (m.pendingQuestions.size > 0 || m.pendingApprovals.size > 0 || m.work === "waiting-decision") {
+		return deny("decision-pending", "a pending decision must be settled before sending input");
+	}
+	const key = input.messageKey ?? `msg-${m.epoch}-${++m.messageSeq}`;
+	if (m.messageKeys.has(key)) return deny("duplicate-request", `message key ${key} was already applied`);
+	if (input.kind === "message") {
+		if (m.work !== "idle") return deny("invalid-work-state", "turn is already running; steer instead");
+		const record: SessionControlMessageRecord = { key, kind: "message", text: rawText, linkId: input.linkId };
+		m.messageKeys.add(key);
+		m.messages.push(record);
+		m.work = "running";
+		m.workBeforeDecision = "running";
+		emitBroadcast(m, () => ({ type: "message.added", message: record }));
+		emitBroadcast(m, () => ({ type: "work.changed", work: m.work }));
+		emitControlChanged(m);
+		return { ok: true, messageKey: key };
+	}
+	if (m.work !== "running") return deny("invalid-work-state", "cannot steer while no turn is running");
+	const record: SessionControlMessageRecord = { key, kind: "steer", text: rawText, linkId: input.linkId };
+	m.messageKeys.add(key);
+	m.messages.push(record);
+	emitBroadcast(m, () => ({ type: "message.added", message: record }));
+	return { ok: true, messageKey: key };
+}
+
+function applyAnswerQuestion(
+	m: MachineState,
+	input: {
+		readonly sessionId: string;
+		readonly linkId: string;
+		readonly grantId: string;
+		readonly requestId: string;
+		readonly answer: string;
+	},
+): SessionControlResult<{ readonly requestId: string }> {
+	const heldCheck = checkInputGrant(m, {
+		sessionId: input.sessionId,
+		linkId: input.linkId,
+		grantId: input.grantId,
+	});
+	if (!heldCheck.ok) return heldCheck;
+	const question = m.pendingQuestions.get(input.requestId);
+	if (question === undefined) return deny("stale-request", `question ${input.requestId} is not pending`);
+	const link = m.links.get(input.linkId);
+	if (link === undefined) return deny("stale-link", `link ${input.linkId} is not connected`);
+	if (question.operatorOnly && !link.canAnswerOperatorOnly) {
+		return deny("operator-only", `question ${input.requestId} is restricted to an authorized operator`);
+	}
+	if (input.answer.trim().length === 0) return deny("invalid-input", "question answer must be non-empty");
+	m.pendingQuestions.delete(input.requestId);
+	m.closedQuestions.set(input.requestId, "answered");
+	emitBroadcast(m, () => ({
+		type: "question.closed",
+		requestId: input.requestId,
+		status: "answered",
+		answeredBy: input.linkId,
+	}));
+	restoreWorkAfterDecisionClose(m);
+	emitControlChanged(m);
+	return { ok: true, requestId: input.requestId };
+}
+
+function applyDecideApproval(
+	m: MachineState,
+	input: {
+		readonly sessionId: string;
+		readonly linkId: string;
+		readonly requestId: string;
+		readonly decision: "approve" | "deny";
+	},
+): SessionControlResult<{ readonly requestId: string }> {
+	const sessionErr = checkSession(m, input.sessionId);
+	if (sessionErr !== null) return sessionErr;
+	const link = m.links.get(input.linkId);
+	if (link === undefined || !link.connected) return deny("stale-link", `link ${input.linkId} is not connected`);
+	if (!link.admitted) return deny("not-admitted", `link ${input.linkId} is not admitted`);
+	// Separate permission check: holding input never adds approval rights.
+	if (!link.canApprove) return deny("not-authorized", `link ${input.linkId} does not hold approval rights`);
+	const approval = m.pendingApprovals.get(input.requestId);
+	if (approval === undefined) return deny("stale-request", `approval ${input.requestId} is not pending`);
+	if (approval.operatorOnly && !link.canAnswerOperatorOnly) {
+		return deny("operator-only", `approval ${input.requestId} is restricted to an authorized operator`);
+	}
+	const status = input.decision === "approve" ? "granted" : "denied";
+	m.pendingApprovals.delete(input.requestId);
+	m.closedApprovals.set(input.requestId, status);
+	emitBroadcast(m, () => ({
+		type: "approval.closed",
+		requestId: input.requestId,
+		status,
+		decidedBy: input.linkId,
+	}));
+	restoreWorkAfterDecisionClose(m);
+	emitControlChanged(m);
+	return { ok: true, requestId: input.requestId };
 }
 
 /** Resume requires proof the previous owner ended; an unreachable or foreign host is never proof. */
@@ -238,31 +715,34 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 	if (!config.starter.inputEligible) {
 		throw new Error("initial session starter link must be input-eligible");
 	}
-	const epoch = config.epoch ?? 1;
-	const independentHost = config.independentHost === true;
-	let linkSeq = 0;
-	let grantSeq = 0;
-	let messageSeq = 0;
-	let eventSeq = 0;
-	const nextLinkId = (): string => `lnk-${epoch}-${++linkSeq}`;
-	const nextGrantId = (): string => `g-${epoch}-${++grantSeq}`;
-
 	const startWork: "idle" | "running" = config.initialWork ?? (config.initialMode === "headless" ? "running" : "idle");
-	let mode: SessionControlMode = config.initialMode;
-	let work: SessionControlWorkState = startWork;
-	let workBeforeDecision: "idle" | "running" = startWork;
-
-	const links = new Map<string, LiveLink>();
-	const messages: SessionControlMessageRecord[] = [];
-	const messageKeys = new Set<string>();
-	const pendingQuestions = new Map<string, SessionControlPendingQuestion>();
-	const closedQuestions = new Map<string, "answered" | "cancelled" | "expired">();
-	const pendingApprovals = new Map<string, SessionControlPendingApproval>();
-	const closedApprovals = new Map<string, "granted" | "denied" | "expired">();
-
-	const initialLinkId = nextLinkId();
-	const initialGrantId = nextGrantId();
-	links.set(initialLinkId, {
+	const m: MachineState = {
+		config,
+		epoch: config.epoch ?? 1,
+		independentHost: config.independentHost === true,
+		linkSeq: 0,
+		grantSeq: 0,
+		messageSeq: 0,
+		eventSeq: 0,
+		mode: config.initialMode,
+		work: startWork,
+		workBeforeDecision: startWork,
+		grant: { state: "ended" },
+		headlessCaller:
+			config.initialMode === "headless"
+				? { status: "waiting", exitCount: 0, lastExit: null }
+				: { status: "none", exitCount: 0, lastExit: null },
+		links: new Map(),
+		messages: [],
+		messageKeys: new Set(),
+		pendingQuestions: new Map(),
+		closedQuestions: new Map(),
+		pendingApprovals: new Map(),
+		closedApprovals: new Map(),
+	};
+	const initialLinkId = nextLinkId(m);
+	const initialGrantId = nextGrantId(m);
+	m.links.set(initialLinkId, {
 		linkId: initialLinkId,
 		principalId: config.starter.principalId,
 		principalKind: config.starter.principalKind,
@@ -276,223 +756,12 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 		canRescueHeadless: config.starter.canRescueHeadless,
 		canStop: config.starter.canStop,
 	});
-	let grant: SessionControlGrant = {
+	m.grant = {
 		state: "held",
 		grantId: initialGrantId,
 		linkId: initialLinkId,
 		principalId: config.starter.principalId,
 	};
-	let headlessCaller: HeadlessCallerState =
-		config.initialMode === "headless"
-			? { status: "waiting", exitCount: 0, lastExit: null }
-			: { status: "none", exitCount: 0, lastExit: null };
-
-	const isLiveLink = (link: LiveLink | undefined): link is LiveLink =>
-		link !== undefined && link.connected && link.admitted;
-
-	const summarizeLink = (link: LiveLink): SessionControlLinkSummary => ({
-		linkId: link.linkId,
-		principalId: link.principalId,
-		principalKind: link.principalKind,
-		surface: link.surface,
-		...(link.label !== undefined ? { label: link.label } : {}),
-		isOwner: link.principalId === config.ownerPrincipalId,
-		inputEligible: link.inputEligible,
-		canApprove: link.canApprove,
-		canAnswerOperatorOnly: link.canAnswerOperatorOnly,
-		canRescueHeadless: link.canRescueHeadless,
-		canStop: link.canStop,
-		holdsInput: grant.state === "held" && grant.linkId === link.linkId,
-	});
-
-	const canLinkRescue = (link: LiveLink): boolean =>
-		mode === "headless" &&
-		headlessCaller.status === "waiting" &&
-		independentHost &&
-		isLiveLink(link) &&
-		link.inputEligible &&
-		link.canRescueHeadless &&
-		(link.principalKind === "human" || link.principalKind === "panos-agent");
-
-	const buildControlView = (forLinkId?: string): SessionControlView => {
-		const liveLinks = [...links.values()].filter(isLiveLink);
-		const holderLink = grant.state === "held" ? links.get(grant.linkId) : undefined;
-		const holder = isLiveLink(holderLink) ? summarizeLink(holderLink) : null;
-		const viewerLink = forLinkId !== undefined ? links.get(forLinkId) : undefined;
-		const viewer = isLiveLink(viewerLink) ? viewerLink : null;
-		const you = viewer !== null ? summarizeLink(viewer) : null;
-		const transferTargets =
-			mode === "interactive" && grant.state === "held"
-				? liveLinks.filter((link) => link.inputEligible && link.linkId !== grant.linkId).map((link) => link.linkId)
-				: [];
-		const isHolder = viewer !== null && grant.state === "held" && grant.linkId === viewer.linkId;
-		const hasAnswerableQuestion =
-			viewer !== null &&
-			[...pendingQuestions.values()].some((q) => !q.operatorOnly || viewer.canAnswerOperatorOnly);
-		const hasDecidableApproval =
-			viewer !== null &&
-			[...pendingApprovals.values()].some((a) => !a.operatorOnly || viewer.canAnswerOperatorOnly);
-		const permitted: SessionControlPermissions = {
-			input: mode === "interactive" && isHolder,
-			steer: mode === "interactive" && isHolder && work === "running",
-			interrupt: mode === "interactive" && isHolder && work !== "idle",
-			answerQuestion: mode === "interactive" && isHolder && hasAnswerableQuestion,
-			approve: mode !== "ended" && viewer !== null && viewer.canApprove && hasDecidableApproval,
-			handover: mode === "interactive" && isHolder && transferTargets.length > 0,
-			reclaim:
-				mode === "interactive" &&
-				grant.state === "reserved" &&
-				viewer !== null &&
-				viewer.inputEligible &&
-				viewer.principalId === config.ownerPrincipalId,
-			rescueHeadless: viewer !== null && canLinkRescue(viewer),
-			stop: mode !== "ended" && viewer !== null && viewer.canStop,
-		};
-		const grantState: SessionControlGrantState = grant.state;
-		return {
-			sessionId: config.sessionId,
-			mode,
-			work,
-			grantState,
-			holder,
-			lostHolderPrincipalId: grant.state === "reserved" ? grant.previousPrincipalId : null,
-			you,
-			links: liveLinks.map(summarizeLink),
-			transferTargets,
-			permitted,
-		};
-	};
-
-	const emitBroadcast = (buildBody: (linkId: string) => SessionControlEventBody): void => {
-		eventSeq += 1;
-		const seq = eventSeq;
-		if (config.onFrame === undefined) return;
-		for (const link of links.values()) {
-			if (!isLiveLink(link)) continue;
-			config.onFrame({
-				seq,
-				sessionId: config.sessionId,
-				linkId: link.linkId,
-				...buildBody(link.linkId),
-			});
-		}
-	};
-
-	const emitControlChanged = (): void => {
-		emitBroadcast((linkId) => ({ type: "control.changed", control: buildControlView(linkId) }));
-	};
-
-	const restoreWorkAfterDecisionClose = (): void => {
-		if (pendingQuestions.size === 0 && pendingApprovals.size === 0 && work === "waiting-decision") {
-			work = workBeforeDecision;
-			emitBroadcast(() => ({ type: "work.changed", work }));
-		}
-	};
-
-	const releaseHeadlessCallerOnce = (
-		reason: HeadlessCallerExitEvent["reason"],
-		exitCode: number,
-		notice: string | null,
-	): HeadlessCallerExitEvent | null => {
-		if (headlessCaller.status !== "waiting") return null;
-		const exitEvent: HeadlessCallerExitEvent = {
-			sessionId: config.sessionId,
-			reason,
-			exitCode,
-			notice,
-		};
-		headlessCaller = {
-			status: "released",
-			exitCount: headlessCaller.exitCount + 1,
-			lastExit: exitEvent,
-		};
-		config.onHeadlessCallerExit?.(exitEvent);
-		return exitEvent;
-	};
-
-	const checkSession = (sessionId: string): SessionControlResult<Record<string, never>> | null => {
-		if (mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
-		if (sessionId !== config.sessionId) {
-			return deny("session-mismatch", `action targeted session ${sessionId}, not ${config.sessionId}`);
-		}
-		return null;
-	};
-
-	const checkInputGrant = (input: {
-		readonly sessionId: string;
-		readonly linkId: string;
-		readonly grantId: string;
-	}): SessionControlResult<{ readonly linkId: string; readonly grantId: string }> => {
-		const sessionErr = checkSession(input.sessionId);
-		if (sessionErr !== null) return sessionErr;
-		const link = links.get(input.linkId);
-		if (link === undefined || !link.connected) {
-			return deny("stale-link", `link ${input.linkId} is not connected`);
-		}
-		if (!link.admitted) return deny("not-admitted", `link ${input.linkId} is not admitted`);
-		if (!link.inputEligible) return deny("not-eligible", `link ${input.linkId} is not input-eligible`);
-		if (grant.state !== "held") {
-			return deny("not-holder", "input control is currently reserved after holder loss");
-		}
-		if (grant.linkId !== input.linkId) {
-			return deny("not-holder", `link ${input.linkId} does not hold input control`);
-		}
-		if (grant.grantId !== input.grantId) {
-			return deny("stale-grant", `grant ${input.grantId} is no longer the current input grant`);
-		}
-		return { ok: true, linkId: input.linkId, grantId: input.grantId };
-	};
-
-	const finalizeSessionEnd = (
-		reason: string,
-		callerSettlement?: { reason: HeadlessCallerExitEvent["reason"]; exitCode: number },
-	): { callerExit?: HeadlessCallerExitEvent } => {
-		const openQuestionIds = [...pendingQuestions.keys()];
-		const openApprovalIds = [...pendingApprovals.keys()];
-		for (const requestId of openQuestionIds) {
-			pendingQuestions.delete(requestId);
-			closedQuestions.set(requestId, "cancelled");
-		}
-		for (const requestId of openApprovalIds) {
-			pendingApprovals.delete(requestId);
-			closedApprovals.set(requestId, "expired");
-		}
-		mode = "ended";
-		work = "idle";
-		grant = { state: "ended" };
-		const liveRecipients = [...links.values()].filter(isLiveLink);
-		for (const link of links.values()) link.connected = false;
-		eventSeq += 1;
-		const seq = eventSeq;
-		if (config.onFrame !== undefined) {
-			for (const recipient of liveRecipients) {
-				config.onFrame({
-					seq,
-					sessionId: config.sessionId,
-					linkId: recipient.linkId,
-					type: "session.ended",
-					reason,
-					control: buildControlView(recipient.linkId),
-				});
-			}
-		}
-		const callerExit =
-			callerSettlement !== undefined
-				? releaseHeadlessCallerOnce(callerSettlement.reason, callerSettlement.exitCode, null)
-				: releaseHeadlessCallerOnce("canceled", EXIT_CODES.sigterm, null);
-		return callerExit !== null ? { callerExit } : {};
-	};
-
-	const buildSnapshot = (linkId: string): SessionControlSnapshot => ({
-		type: "snapshot",
-		seq: eventSeq,
-		sessionId: config.sessionId,
-		linkId,
-		control: buildControlView(linkId),
-		messages: [...messages],
-		pendingQuestions: [...pendingQuestions.values()],
-		pendingApprovals: [...pendingApprovals.values()],
-	});
 
 	return {
 		sessionId: config.sessionId,
@@ -501,32 +770,32 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 		state: () => ({
 			sessionId: config.sessionId,
 			ownerPrincipalId: config.ownerPrincipalId,
-			mode,
-			work,
-			grant,
-			independentHost,
-			headlessCaller,
-			eventSeq,
-			messages: [...messages],
-			pendingQuestions: [...pendingQuestions.values()],
-			closedQuestions: new Map(closedQuestions),
-			pendingApprovals: [...pendingApprovals.values()],
-			closedApprovals: new Map(closedApprovals),
+			mode: m.mode,
+			work: m.work,
+			grant: m.grant,
+			independentHost: m.independentHost,
+			headlessCaller: m.headlessCaller,
+			eventSeq: m.eventSeq,
+			messages: [...m.messages],
+			pendingQuestions: [...m.pendingQuestions.values()],
+			closedQuestions: new Map(m.closedQuestions),
+			pendingApprovals: [...m.pendingApprovals.values()],
+			closedApprovals: new Map(m.closedApprovals),
 		}),
-		controlView: buildControlView,
-		grantFor: (linkId) => (grant.state === "held" && grant.linkId === linkId ? grant.grantId : null),
+		controlView: (forLinkId) => buildControlView(m, forLinkId),
+		grantFor: (linkId) => (m.grant.state === "held" && m.grant.linkId === linkId ? m.grant.grantId : null),
 		snapshotFor: (linkId) => {
-			if (mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
-			const link = links.get(linkId);
+			if (m.mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
+			const link = m.links.get(linkId);
 			if (link === undefined || !link.connected) return deny("stale-link", `link ${linkId} is not connected`);
 			if (!link.admitted) return deny("not-admitted", `link ${linkId} is not admitted`);
-			return { ok: true, snapshot: buildSnapshot(linkId) };
+			return { ok: true, snapshot: buildSnapshot(m, linkId) };
 		},
 		admitLink: (input) => {
-			const sessionErr = checkSession(input.sessionId);
+			const sessionErr = checkSession(m, input.sessionId);
 			if (sessionErr !== null) return sessionErr;
-			const linkId = nextLinkId();
-			links.set(linkId, {
+			const linkId = nextLinkId(m);
+			m.links.set(linkId, {
 				linkId,
 				principalId: input.principalId,
 				principalKind: input.principalKind,
@@ -540,16 +809,14 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 				canRescueHeadless: input.canRescueHeadless,
 				canStop: input.canStop,
 			});
-			emitControlChanged();
-			return { ok: true, linkId, snapshot: buildSnapshot(linkId) };
+			emitControlChanged(m);
+			return { ok: true, linkId, snapshot: buildSnapshot(m, linkId) };
 		},
 		updateLinkRights: (input) => {
-			const sessionErr = checkSession(input.sessionId);
+			const sessionErr = checkSession(m, input.sessionId);
 			if (sessionErr !== null) return sessionErr;
-			const link = links.get(input.linkId);
-			if (link === undefined || !link.connected) {
-				return deny("stale-link", `link ${input.linkId} is not connected`);
-			}
+			const link = m.links.get(input.linkId);
+			if (link === undefined || !link.connected) return deny("stale-link", `link ${input.linkId} is not connected`);
 			if (input.admitted !== undefined) link.admitted = input.admitted;
 			if (input.inputEligible !== undefined) link.inputEligible = input.inputEligible;
 			if (input.canApprove !== undefined) link.canApprove = input.canApprove;
@@ -557,363 +824,118 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 			if (input.canRescueHeadless !== undefined) link.canRescueHeadless = input.canRescueHeadless;
 			if (input.canStop !== undefined) link.canStop = input.canStop;
 			if (!link.admitted) link.connected = false;
-			if (grant.state === "held" && grant.linkId === link.linkId && (!link.connected || !link.inputEligible)) {
-				grant = {
+			if (m.grant.state === "held" && m.grant.linkId === link.linkId && (!link.connected || !link.inputEligible)) {
+				m.grant = {
 					state: "reserved",
-					lostGrantId: grant.grantId,
-					previousPrincipalId: grant.principalId,
+					lostGrantId: m.grant.grantId,
+					previousPrincipalId: m.grant.principalId,
 				};
 			}
-			emitControlChanged();
-			return { ok: true, control: buildControlView(link.linkId) };
+			emitControlChanged(m);
+			return { ok: true, control: buildControlView(m, link.linkId) };
 		},
 		loseLink: (input) => {
-			const sessionErr = checkSession(input.sessionId);
+			const sessionErr = checkSession(m, input.sessionId);
 			if (sessionErr !== null) return sessionErr;
-			const link = links.get(input.linkId);
-			if (link === undefined || !link.connected) {
-				return deny("stale-link", `link ${input.linkId} is already disconnected`);
-			}
+			const link = m.links.get(input.linkId);
+			if (link === undefined || !link.connected) return deny("stale-link", `link ${input.linkId} is already disconnected`);
 			link.connected = false;
-			const wasHolder = grant.state === "held" && grant.linkId === link.linkId;
-			if (wasHolder && grant.state === "held") {
-				grant = {
+			const wasHolder = m.grant.state === "held" && m.grant.linkId === link.linkId;
+			if (wasHolder && m.grant.state === "held") {
+				m.grant = {
 					state: "reserved",
-					lostGrantId: grant.grantId,
-					previousPrincipalId: grant.principalId,
+					lostGrantId: m.grant.grantId,
+					previousPrincipalId: m.grant.principalId,
 				};
 			}
-			emitControlChanged();
+			emitControlChanged(m);
 			return { ok: true, wasHolder };
 		},
-		handoverControl: (input) => {
-			const sessionErr = checkSession(input.sessionId);
-			if (sessionErr !== null) return sessionErr;
-			if (mode === "headless") {
-				return deny("headless-requires-rescue", "headless sessions require explicit rescue, not handover");
-			}
-			const heldCheck = checkInputGrant({
-				sessionId: input.sessionId,
-				linkId: input.fromLinkId,
-				grantId: input.grantId,
-			});
-			if (!heldCheck.ok) return heldCheck;
-			if (input.toLinkId === input.fromLinkId) {
-				return deny("invalid-target", "handover target must be a different live link");
-			}
-			const target = links.get(input.toLinkId);
-			if (!isLiveLink(target)) {
-				return deny("invalid-target", `target link ${input.toLinkId} is not connected and admitted`);
-			}
-			if (!target.inputEligible) {
-				return deny("not-eligible", `target link ${input.toLinkId} is not input-eligible`);
-			}
-			// Retire old grant before issuing a fresh one.
-			const freshGrantId = nextGrantId();
-			grant = {
-				state: "held",
-				grantId: freshGrantId,
-				linkId: target.linkId,
-				principalId: target.principalId,
-			};
-			emitControlChanged();
-			return { ok: true, grantId: freshGrantId, holderLinkId: target.linkId };
-		},
-		reclaimControl: (input) => {
-			const sessionErr = checkSession(input.sessionId);
-			if (sessionErr !== null) return sessionErr;
-			if (mode === "headless") {
-				return deny("headless-requires-rescue", "headless sessions require explicit rescue, not owner reclaim");
-			}
-			const link = links.get(input.linkId);
-			if (link === undefined || !link.connected) return deny("stale-link", `link ${input.linkId} is not connected`);
-			if (!link.admitted) return deny("not-admitted", `link ${input.linkId} is not admitted`);
-			if (link.principalId !== config.ownerPrincipalId) {
-				return deny("not-owner", "only the verified session owner can reclaim control");
-			}
-			if (!link.inputEligible) {
-				return deny("not-eligible", `owner link ${input.linkId} is not input-eligible`);
-			}
-			if (grant.state !== "reserved") {
-				return deny("holder-still-active", "input control is still held; owner reclaim requires confirmed holder loss");
-			}
-			const freshGrantId = nextGrantId();
-			grant = {
-				state: "held",
-				grantId: freshGrantId,
-				linkId: link.linkId,
-				principalId: link.principalId,
-			};
-			emitControlChanged();
-			return { ok: true, grantId: freshGrantId, holderLinkId: link.linkId };
-		},
-		rescueHeadless: (input) => {
-			const sessionErr = checkSession(input.sessionId);
-			if (sessionErr !== null) return sessionErr;
-			if (mode !== "headless" || headlessCaller.status !== "waiting") {
-				return deny("not-headless", "only a live watched headless job can be rescued");
-			}
-			if (!independentHost) {
-				return deny("host-not-independent", "host cannot continue independently after headless caller exits");
-			}
-			const link = links.get(input.linkId);
-			if (link === undefined || !link.connected) return deny("stale-link", `link ${input.linkId} is not connected`);
-			if (!link.admitted) return deny("not-admitted", `link ${input.linkId} is not admitted`);
-			if (link.principalKind !== "human" && link.principalKind !== "panos-agent") {
-				return deny("not-authorized", "only an authorized human or Panos agent watching the job can rescue it");
-			}
-			if (!link.canRescueHeadless) {
-				return deny("not-authorized", `link ${input.linkId} is not authorized to rescue a headless job`);
-			}
-			if (!link.inputEligible) {
-				return deny("not-eligible", `link ${input.linkId} is not input-eligible`);
-			}
-			// Retire the headless job link and grant, replace with the rescuer's fresh grant, and release caller once.
-			if (grant.state === "held") {
-				const jobLink = links.get(grant.linkId);
-				if (jobLink !== undefined && jobLink.principalKind === "headless-job") jobLink.connected = false;
-			}
-			const freshGrantId = nextGrantId();
-			mode = "interactive";
-			grant = {
-				state: "held",
-				grantId: freshGrantId,
-				linkId: link.linkId,
-				principalId: link.principalId,
-			};
-			const callerExit = releaseHeadlessCallerOnce(
-				"rescued",
-				HEADLESS_TAKEOVER_EXIT_CODE,
-				formatHeadlessTakeoverNotice(config.sessionId),
-			);
-			if (callerExit === null) {
-				return deny("caller-already-released", "headless caller was already released");
-			}
-			emitControlChanged();
-			return { ok: true, grantId: freshGrantId, holderLinkId: link.linkId, callerExit };
-		},
-		checkInputGrant,
-		submitInput: (input) => {
-			const heldCheck = checkInputGrant({
-				sessionId: input.sessionId,
-				linkId: input.linkId,
-				grantId: input.grantId,
-			});
-			if (!heldCheck.ok) return heldCheck;
-			if (input.kind === "interrupt") {
-				if (work === "idle") return deny("invalid-work-state", "no active turn to interrupt");
-				for (const requestId of [...pendingQuestions.keys()]) {
-					pendingQuestions.delete(requestId);
-					closedQuestions.set(requestId, "cancelled");
-					emitBroadcast(() => ({
-						type: "question.closed",
-						requestId,
-						status: "cancelled",
-						answeredBy: input.linkId,
-					}));
-				}
-				for (const requestId of [...pendingApprovals.keys()]) {
-					pendingApprovals.delete(requestId);
-					closedApprovals.set(requestId, "expired");
-					emitBroadcast(() => ({
-						type: "approval.closed",
-						requestId,
-						status: "expired",
-					}));
-				}
-				work = "idle";
-				workBeforeDecision = "idle";
-				emitBroadcast(() => ({ type: "work.changed", work }));
-				emitControlChanged();
-				return { ok: true };
-			}
-			const rawText = input.text;
-			if (rawText === undefined || rawText.trim().length === 0) {
-				return deny("invalid-input", "input text must be non-empty");
-			}
-			if (pendingQuestions.size > 0 || pendingApprovals.size > 0 || work === "waiting-decision") {
-				return deny("decision-pending", "a pending decision must be settled before sending input");
-			}
-			const key = input.messageKey ?? `msg-${epoch}-${++messageSeq}`;
-			if (messageKeys.has(key)) {
-				return deny("duplicate-request", `message key ${key} was already applied`);
-			}
-			if (input.kind === "message") {
-				if (work !== "idle") return deny("invalid-work-state", "turn is already running; steer instead");
-				const record: SessionControlMessageRecord = {
-					key,
-					kind: "message",
-					text: rawText,
-					linkId: input.linkId,
-				};
-				messageKeys.add(key);
-				messages.push(record);
-				work = "running";
-				workBeforeDecision = "running";
-				emitBroadcast(() => ({ type: "message.added", message: record }));
-				emitBroadcast(() => ({ type: "work.changed", work }));
-				emitControlChanged();
-				return { ok: true, messageKey: key };
-			}
-			if (work !== "running") return deny("invalid-work-state", "cannot steer while no turn is running");
-			const record: SessionControlMessageRecord = {
-				key,
-				kind: "steer",
-				text: rawText,
-				linkId: input.linkId,
-			};
-			messageKeys.add(key);
-			messages.push(record);
-			emitBroadcast(() => ({ type: "message.added", message: record }));
-			return { ok: true, messageKey: key };
-		},
+		handoverControl: (input) => applyHandover(m, input),
+		reclaimControl: (input) => applyReclaim(m, input),
+		rescueHeadless: (input) => applyRescueHeadless(m, input),
+		checkInputGrant: (input) => checkInputGrant(m, input),
+		submitInput: (input) => applySubmitInput(m, input),
 		openQuestion: (input) => {
-			if (mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
-			if (pendingQuestions.has(input.requestId) || closedQuestions.has(input.requestId)) {
+			if (m.mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
+			if (m.pendingQuestions.has(input.requestId) || m.closedQuestions.has(input.requestId)) {
 				return deny("duplicate-request", `question ${input.requestId} already exists`);
 			}
 			const question: SessionControlPendingQuestion = {
 				requestId: input.requestId,
 				operatorOnly: input.operatorOnly === true,
 			};
-			if (work !== "waiting-decision") workBeforeDecision = work;
-			pendingQuestions.set(input.requestId, question);
-			work = "waiting-decision";
-			emitBroadcast(() => ({ type: "question.opened", question }));
-			emitControlChanged();
+			if (m.work !== "waiting-decision") m.workBeforeDecision = m.work;
+			m.pendingQuestions.set(input.requestId, question);
+			m.work = "waiting-decision";
+			emitBroadcast(m, () => ({ type: "question.opened", question }));
+			emitControlChanged(m);
 			return { ok: true, requestId: input.requestId };
 		},
-		answerQuestion: (input) => {
-			const heldCheck = checkInputGrant({
-				sessionId: input.sessionId,
-				linkId: input.linkId,
-				grantId: input.grantId,
-			});
-			if (!heldCheck.ok) return heldCheck;
-			const question = pendingQuestions.get(input.requestId);
-			if (question === undefined) {
-				return deny("stale-request", `question ${input.requestId} is not pending`);
-			}
-			const link = links.get(input.linkId);
-			if (link === undefined) return deny("stale-link", `link ${input.linkId} is not connected`);
-			if (question.operatorOnly && !link.canAnswerOperatorOnly) {
-				return deny("operator-only", `question ${input.requestId} is restricted to an authorized operator`);
-			}
-			if (input.answer.trim().length === 0) {
-				return deny("invalid-input", "question answer must be non-empty");
-			}
-			pendingQuestions.delete(input.requestId);
-			closedQuestions.set(input.requestId, "answered");
-			emitBroadcast(() => ({
-				type: "question.closed",
-				requestId: input.requestId,
-				status: "answered",
-				answeredBy: input.linkId,
-			}));
-			restoreWorkAfterDecisionClose();
-			emitControlChanged();
-			return { ok: true, requestId: input.requestId };
-		},
+		answerQuestion: (input) => applyAnswerQuestion(m, input),
 		closeQuestion: (input) => {
-			if (mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
-			if (!pendingQuestions.has(input.requestId)) {
+			if (m.mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
+			if (!m.pendingQuestions.has(input.requestId)) {
 				return deny("stale-request", `question ${input.requestId} is not pending`);
 			}
-			pendingQuestions.delete(input.requestId);
-			closedQuestions.set(input.requestId, input.status);
-			emitBroadcast(() => ({
-				type: "question.closed",
-				requestId: input.requestId,
-				status: input.status,
-			}));
-			restoreWorkAfterDecisionClose();
-			emitControlChanged();
+			m.pendingQuestions.delete(input.requestId);
+			m.closedQuestions.set(input.requestId, input.status);
+			emitBroadcast(m, () => ({ type: "question.closed", requestId: input.requestId, status: input.status }));
+			restoreWorkAfterDecisionClose(m);
+			emitControlChanged(m);
 			return { ok: true, requestId: input.requestId };
 		},
 		openApproval: (input) => {
-			if (mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
-			if (pendingApprovals.has(input.requestId) || closedApprovals.has(input.requestId)) {
+			if (m.mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
+			if (m.pendingApprovals.has(input.requestId) || m.closedApprovals.has(input.requestId)) {
 				return deny("duplicate-request", `approval ${input.requestId} already exists`);
 			}
 			const approval: SessionControlPendingApproval = {
 				requestId: input.requestId,
 				operatorOnly: input.operatorOnly === true,
 			};
-			if (work !== "waiting-decision") workBeforeDecision = work;
-			pendingApprovals.set(input.requestId, approval);
-			work = "waiting-decision";
-			emitBroadcast(() => ({ type: "approval.opened", approval }));
-			emitControlChanged();
+			if (m.work !== "waiting-decision") m.workBeforeDecision = m.work;
+			m.pendingApprovals.set(input.requestId, approval);
+			m.work = "waiting-decision";
+			emitBroadcast(m, () => ({ type: "approval.opened", approval }));
+			emitControlChanged(m);
 			return { ok: true, requestId: input.requestId };
 		},
-		decideApproval: (input) => {
-			const sessionErr = checkSession(input.sessionId);
-			if (sessionErr !== null) return sessionErr;
-			const link = links.get(input.linkId);
-			if (link === undefined || !link.connected) return deny("stale-link", `link ${input.linkId} is not connected`);
-			if (!link.admitted) return deny("not-admitted", `link ${input.linkId} is not admitted`);
-			// Separate permission check: holding input never adds approval rights.
-			if (!link.canApprove) {
-				return deny("not-authorized", `link ${input.linkId} does not hold approval rights`);
-			}
-			const approval = pendingApprovals.get(input.requestId);
-			if (approval === undefined) {
-				return deny("stale-request", `approval ${input.requestId} is not pending`);
-			}
-			if (approval.operatorOnly && !link.canAnswerOperatorOnly) {
-				return deny("operator-only", `approval ${input.requestId} is restricted to an authorized operator`);
-			}
-			const status = input.decision === "approve" ? "granted" : "denied";
-			pendingApprovals.delete(input.requestId);
-			closedApprovals.set(input.requestId, status);
-			emitBroadcast(() => ({
-				type: "approval.closed",
-				requestId: input.requestId,
-				status,
-				decidedBy: input.linkId,
-			}));
-			restoreWorkAfterDecisionClose();
-			emitControlChanged();
-			return { ok: true, requestId: input.requestId };
-		},
+		decideApproval: (input) => applyDecideApproval(m, input),
 		closeApproval: (input) => {
-			if (mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
-			if (!pendingApprovals.has(input.requestId)) {
+			if (m.mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
+			if (!m.pendingApprovals.has(input.requestId)) {
 				return deny("stale-request", `approval ${input.requestId} is not pending`);
 			}
-			pendingApprovals.delete(input.requestId);
-			closedApprovals.set(input.requestId, input.status);
-			emitBroadcast(() => ({
-				type: "approval.closed",
-				requestId: input.requestId,
-				status: input.status,
-			}));
-			restoreWorkAfterDecisionClose();
-			emitControlChanged();
+			m.pendingApprovals.delete(input.requestId);
+			m.closedApprovals.set(input.requestId, input.status);
+			emitBroadcast(m, () => ({ type: "approval.closed", requestId: input.requestId, status: input.status }));
+			restoreWorkAfterDecisionClose(m);
+			emitControlChanged(m);
 			return { ok: true, requestId: input.requestId };
 		},
 		finishWork: () => {
-			if (mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
-			if (work !== "running") return deny("invalid-work-state", "no running turn to complete");
-			work = "idle";
-			workBeforeDecision = "idle";
-			if (mode === "headless" && headlessCaller.status === "waiting") {
-				const ended = finalizeSessionEnd("headless job completed", {
+			if (m.mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
+			if (m.work !== "running") return deny("invalid-work-state", "no running turn to complete");
+			m.work = "idle";
+			m.workBeforeDecision = "idle";
+			if (m.mode === "headless" && m.headlessCaller.status === "waiting") {
+				const ended = finalizeSessionEnd(m, "headless job completed", {
 					reason: "completed",
 					exitCode: EXIT_CODES.success,
 				});
 				return { ok: true, ...ended };
 			}
-			emitBroadcast(() => ({ type: "work.changed", work }));
-			emitControlChanged();
+			emitBroadcast(m, () => ({ type: "work.changed", work: m.work }));
+			emitControlChanged(m);
 			return { ok: true };
 		},
 		settleHeadlessCaller: (input) => {
-			if (mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
-			if (mode !== "headless" || headlessCaller.status !== "waiting") {
+			if (m.mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
+			if (m.mode !== "headless" || m.headlessCaller.status !== "waiting") {
 				return deny("caller-already-released", "headless caller is not waiting");
 			}
-			const ended = finalizeSessionEnd(`headless job ${input.reason}`, {
+			const ended = finalizeSessionEnd(m, `headless job ${input.reason}`, {
 				reason: input.reason,
 				exitCode: input.exitCode,
 			});
@@ -923,18 +945,18 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 			return { ok: true, callerExit: ended.callerExit };
 		},
 		stopSession: (input) => {
-			const sessionErr = checkSession(input.sessionId);
+			const sessionErr = checkSession(m, input.sessionId);
 			if (sessionErr !== null) return sessionErr;
-			const link = links.get(input.linkId);
+			const link = m.links.get(input.linkId);
 			if (link === undefined || !link.connected) return deny("stale-link", `link ${input.linkId} is not connected`);
 			if (!link.admitted) return deny("not-admitted", `link ${input.linkId} is not admitted`);
 			if (!link.canStop) return deny("not-authorized", `link ${input.linkId} is not authorized to stop this session`);
-			const ended = finalizeSessionEnd(input.reason ?? "stopped by authorized link");
+			const ended = finalizeSessionEnd(m, input.reason ?? "stopped by authorized link");
 			return { ok: true, ...ended };
 		},
 		endSession: (reason) => {
-			if (mode === "ended") return deny("session-ended", `session ${config.sessionId} has already ended`);
-			const ended = finalizeSessionEnd(reason);
+			if (m.mode === "ended") return deny("session-ended", `session ${config.sessionId} has already ended`);
+			const ended = finalizeSessionEnd(m, reason);
 			return { ok: true, ...ended };
 		},
 	};
