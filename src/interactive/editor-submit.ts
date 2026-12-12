@@ -427,7 +427,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 			} else {
 				// Resolution and dispatch failures are correctable rejections. Pi
 				// has already cleared the editor, so explicitly restore the draft.
-				deps.editor.setText(literalText);
+				setLiteralText(literalText);
 			}
 			deps.ui.requestRender();
 			return;

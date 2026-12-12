@@ -16,8 +16,12 @@ export interface EditorBashCommand {
  */
 const PASTED_EDITOR_OPERATOR_GUARD = MARKER.pastedOperatorGuard;
 
-export function guardPastedEditorOperator(text: string): string {
-	return `${PASTED_EDITOR_OPERATOR_GUARD}${text}`;
+export function guardPastedEditorOperator(text: string, visible: string, pasted: ReadonlySet<number>): string {
+	if (!text.trimStart().startsWith("!")) return text;
+	// A leading bang that only appears after expansion came from a paste, even
+	// after undo or after the editor renumbered the remaining paste markers.
+	const first = visible.search(/\S/u);
+	return visible[first] !== "!" || pasted.has(first) ? `${PASTED_EDITOR_OPERATOR_GUARD}${text}` : text;
 }
 
 export function unguardPastedEditorOperator(text: string): string {
@@ -39,11 +43,17 @@ export function parseEditorBashCommand(text: string): EditorBashCommand | null {
 export function remapPastedBangOffsets(
 	before: string,
 	after: string,
-	offsets: ReadonlySet<number>,
+	offsets: Set<number>,
 	markInsertedAsPasted: boolean,
+	cursor: { line: number; col: number },
 ): Set<number> {
+	// Inserting or deleting next to an identical bang has two valid diffs.
+	// The cursor is at the end of an insertion or the start of a deletion.
+	let lineStart = 0;
+	for (let line = 0; line < cursor.line; line++) lineStart = after.indexOf("\n", lineStart) + 1;
+	const editStart = lineStart + cursor.col - Math.max(0, after.length - before.length);
 	let prefix = 0;
-	while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix += 1;
+	while (prefix < editStart && before[prefix] === after[prefix]) prefix += 1;
 	let beforeEnd = before.length;
 	let afterEnd = after.length;
 	while (beforeEnd > prefix && afterEnd > prefix && before[beforeEnd - 1] === after[afterEnd - 1]) {
@@ -52,7 +62,7 @@ export function remapPastedBangOffsets(
 	}
 
 	const next = new Set<number>();
-	const shift = afterEnd - prefix - (beforeEnd - prefix);
+	const shift = afterEnd - beforeEnd;
 	for (const offset of offsets) {
 		if (offset < prefix) next.add(offset);
 		else if (offset >= beforeEnd) next.add(offset + shift);
@@ -63,9 +73,4 @@ export function remapPastedBangOffsets(
 		}
 	}
 	return next;
-}
-
-export function startsWithPastedOperator(text: string, pastedBangOffsets: ReadonlySet<number>): boolean {
-	const first = text.search(/\S/u);
-	return first >= 0 && text[first] === "!" && pastedBangOffsets.has(first);
 }

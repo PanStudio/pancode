@@ -25,12 +25,7 @@ import {
 	dockSpringFor,
 	dockTop,
 } from "./dock.js";
-import {
-	guardPastedEditorOperator,
-	remapPastedBangOffsets,
-	startsWithPastedOperator,
-	unguardPastedEditorOperator,
-} from "./editor-bash.js";
+import { guardPastedEditorOperator, remapPastedBangOffsets, unguardPastedEditorOperator } from "./editor-bash.js";
 import type { SuggestionEngine } from "./editor-completion.js";
 import {
 	cursorAwaitsSlashArgument,
@@ -116,7 +111,6 @@ export class PancodeEditor extends Editor {
 	private autoOpenPending = false;
 	/** The list `suggestionArmed` was decided for; a new list from a later key is armed. */
 	private armingList: unknown = null;
-	private pastedOperatorTokens = new Set<string>();
 	/**
 	 * The text is untouched since it came back from the queue. The next key is the
 	 * one that can run it together with a command: `/settings` then `/usage` once
@@ -141,7 +135,7 @@ export class PancodeEditor extends Editor {
 	/** Restored queues and external buffers are literal editor content. */
 	setLiteralText(text: string): void {
 		this.setText(text);
-		this.pastedBangOffsets = new Set([...text.matchAll(/!/gu)].map((match) => match.index));
+		this.pastedBangOffsets = new Set([...this.getText().matchAll(/!/gu)].map((match) => match.index));
 	}
 
 	setRestoredText(text: string): void {
@@ -232,7 +226,21 @@ export class PancodeEditor extends Editor {
 			this.followSuggestionsAfterKill(before);
 		}
 		this.revision += 1;
-		this.pastedBangOffsets = remapPastedBangOffsets(before, this.getText(), this.pastedBangOffsets, operation === "undo");
+		this.trackEdit(before, operation === "undo");
+	}
+
+	override insertTextAtCursor(text: string): void {
+		if (!text) return;
+		const before = this.getText();
+		super.insertTextAtCursor(text);
+		this.trackEdit(before, true);
+		this.revision += 1;
+		this.restoredDraft = false;
+	}
+
+	private trackEdit(before: string, literal: boolean, after = this.getText()): void {
+		if ((this.pastedBangOffsets.size === 0 && !literal) || before === after) return;
+		this.pastedBangOffsets = remapPastedBangOffsets(before, after, this.pastedBangOffsets, literal, this.getCursor());
 	}
 
 	/** The dock registry key; the base class keeps its own reference under a wider type. */
@@ -657,8 +665,7 @@ export class PancodeEditor extends Editor {
 			(hiddenTotal > 0 ||
 				text.includes("[paste #") ||
 				text.trimStart().startsWith("!") ||
-				this.pastedBangOffsets.size > 0 ||
-				this.pastedOperatorTokens.size > 0);
+				this.pastedBangOffsets.size > 0);
 		let leadShellKind: "" | "shared" | "private" = "";
 		let leadShellLearned = false;
 		let leadLineCount = 0;
@@ -1421,16 +1428,7 @@ export class PancodeEditor extends Editor {
 	 * alternate paths that invoke the submit controller without an Editor Enter.
 	 */
 	getTextForSubmit(): string {
-		const text = this.getExpandedText();
-		return this.startsWithLiteralOperator() ? guardPastedEditorOperator(text) : text;
-	}
-
-	private startsWithLiteralOperator(): boolean {
-		const visible = this.getText();
-		return (
-			startsWithPastedOperator(visible, this.pastedBangOffsets) ||
-			[...this.pastedOperatorTokens].some((token) => visible.trimStart().startsWith(token))
-		);
+		return guardPastedEditorOperator(this.getExpandedText(), this.getText(), this.pastedBangOffsets);
 	}
 
 	/**
@@ -1460,7 +1458,7 @@ export class PancodeEditor extends Editor {
 		if (outcome === "none") return "none";
 		this.revision += 1;
 		const textAfter = this.getText();
-		this.pastedBangOffsets = remapPastedBangOffsets(textBefore, textAfter, this.pastedBangOffsets, false);
+		this.trackEdit(textBefore, false, textAfter);
 		if (textAfter !== textBefore) this.restoredDraft = false;
 		// A command row that runs bare is the one row Enter runs: `/con` Enter opens the context view.
 		// A bare `/` typed no command, so its first row is not a choice: Enter only completes it.
@@ -1551,10 +1549,8 @@ export class PancodeEditor extends Editor {
 			this.parkedDraft = this.getExpandedText();
 			this.restoredDraft = false;
 			this.pastedBangOffsets.clear();
-			this.pastedOperatorTokens.clear();
 			super.setText("");
 		}
-		const parkedBeforeInput = this.parkedDraft;
 		const openedPaste = data.includes("\x1b[200~");
 		const closedPaste = data.includes("\x1b[201~");
 		const pasteMutation = this.bracketedPasteActive || openedPaste;
@@ -1594,66 +1590,48 @@ export class PancodeEditor extends Editor {
 		const killsText = KILL_ACTIONS.some((action) => keybindings.matches(data, action));
 		const closesSuggestions = keybindings.matches(data, "tui.select.cancel") || acceptsTab;
 		if (closesSuggestions) this.autocompleteDockOpen = false;
-		// Pi expands and trims the buffer immediately before onSubmit. Envelope a
-		// pasted bang draft for that synchronous handoff so the Bash parser can
-		// distinguish it from a typed operator; the submit controller unwraps it
-		// before sending the literal prompt onward.
-		if (this.startsWithLiteralOperator() && keybindings.matches(data, "tui.input.submit")) {
-			const pastedText = this.getTextForSubmit();
-			this.pastedBangOffsets.clear();
-			this.bracketedPasteActive = false;
-			super.setText(pastedText);
-			super.handleInput(data);
-			return;
-		}
 		const completingTab = this.isShowingAutocomplete() && acceptsTab;
-		const textBeforeCompletion = completingTab ? this.getText() : "";
-		super.handleInput(data);
+		const revision = this.revision;
+		const submit = this.onSubmit;
+		// Pi decides whether Enter submits or inserts a newline. Guard only the
+		// synchronous handoff, never the buffer, its cursor or its undo history.
+		if (submit && (keybindings.matches(data, "tui.input.submit") || keybindings.matches(data, "tui.input.newLine"))) {
+			this.onSubmit = (text) => submit(guardPastedEditorOperator(text, textBeforeInput, this.pastedBangOffsets));
+			try {
+				super.handleInput(data);
+			} finally {
+				this.onSubmit = submit;
+			}
+		} else super.handleInput(data);
+		// A submit callback can replace the draft, including its paste provenance.
+		if (revision !== this.revision) return;
 		if (killsText) this.followSuggestionsAfterKill(textBeforeInput);
-		if (completingTab && this.getText() !== textBeforeCompletion) {
+		if (completingTab && this.getText() !== textBeforeInput) {
 			this.reopenAfterCompletion();
 		} else if (data === " " && !pasteMutation && !super.isShowingAutocomplete() && cursorAwaitsSlashArgument(this)) {
 			// A space after a command or subcommand asks what comes next.
 			this.reopenSuggestions(true);
 		}
 		const textAfterInput = this.getText();
-		// A parked draft that came back during this key is still untouched.
-		if (textAfterInput !== textBeforeInput && this.parkedDraft === parkedBeforeInput) this.restoredDraft = false;
-		this.pastedBangOffsets = remapPastedBangOffsets(
+		if (textAfterInput !== textBeforeInput) this.restoredDraft = false;
+		this.trackEdit(
 			textBeforeInput,
+			pasteMutation ||
+				(textAfterInput.includes("!") &&
+					(keybindings.matches(data, "tui.editor.undo") ||
+						keybindings.matches(data, "tui.editor.yank") ||
+						keybindings.matches(data, "tui.editor.yankPop"))),
 			textAfterInput,
-			this.pastedBangOffsets,
-			pasteMutation,
 		);
 		if (openedPaste) this.bracketedPasteActive = true;
 		if (closedPaste) this.bracketedPasteActive = false;
 		if (this.parkedDraft !== null && this.getText().length === 0) this.setText("");
-		if (pasteMutation && textAfterInput !== this.getExpandedText()) {
-			// A large paste is represented by an opaque visible token. Remember the
-			// inserted token through edits and undo, without depending on its format.
-			let start = 0;
-			while (
-				start < textBeforeInput.length &&
-				start < textAfterInput.length &&
-				textBeforeInput[start] === textAfterInput[start]
-			)
-				start++;
-			let oldEnd = textBeforeInput.length,
-				end = textAfterInput.length;
-			while (oldEnd > start && end > start && textBeforeInput[oldEnd - 1] === textAfterInput[end - 1]) {
-				oldEnd--;
-				end--;
-			}
-			const token = textAfterInput.slice(start, end).trimStart();
-			if (token && !token.startsWith("!")) this.pastedOperatorTokens.add(token);
-		}
 	}
 
 	override setText(text: string): void {
 		this.revision += 1;
 		this.autoOpenPending = false;
 		this.autocompleteDockOpen = false;
-		this.pastedOperatorTokens.clear();
 		this.pastedBangOffsets.clear();
 		this.bracketedPasteActive = false;
 		this.restoredDraft = false;
