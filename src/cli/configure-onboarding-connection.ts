@@ -93,7 +93,6 @@ export const OFFERED_STEP: Step = {
 			answers.have = undefined;
 			answers.detectedChatRoute = route;
 			answers.detectedBinary = route.detectedBinary;
-			answers.detectedTier = route.detectedTier;
 			answers.runtime = route.runtime;
 			answers.connectionId = route.connection.id;
 			answers.url = route.connection.url;

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { get } from "node:http";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { isAbsolute } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
@@ -20,13 +20,11 @@ import {
 import { formatRouteTarget, resolveRoute, SIDE_ROLES } from "../core/routes.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
-import { isRecord } from "../core/type-guards.js";
-import { explicitAgentHome, interopDisabled } from "../core/xdg.js";
+import { explicitAgentHome, interopDisabled, interopUserHome } from "../core/xdg.js";
 import type { RuntimeComponentId } from "../domains/install/components.js";
-import type { inspectRuntimeComponent } from "../domains/install/index.js";
+import { inspectRuntimeComponent } from "../domains/install/index.js";
 import type { Candidate } from "../domains/install/setup-status.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
-import { detectClaudeLogin, readSmallJsonFile, resolveForeignHome } from "../domains/providers/claude-setup.js";
 import { detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
 import { offeredAsChatModel, planRoutes } from "../domains/providers/index.js";
@@ -56,8 +54,6 @@ export interface DetectedChatRoute {
 	detectedBinary?: string;
 	/** Enabled model ids already read from the provider or SDK during detection. */
 	detectedModels?: ReadonlyArray<string>;
-	/** Subscription tier inferred from non-secret vendor CLI metadata, when present. */
-	detectedTier?: string;
 }
 
 export type OnboardingOfferedRoute = DetectedChatRoute & {
@@ -167,10 +163,12 @@ async function detectChatRoutes(
 		headless = false,
 		env,
 		inspectComponent,
+		copilotCheck = "models",
 	}: {
 		headless?: boolean;
 		env?: NodeJS.ProcessEnv;
 		inspectComponent?: typeof inspectRuntimeComponent;
+		copilotCheck?: "status" | "models" | "off";
 	} = {},
 ): Promise<DetectedChatRoute[]> {
 	const registry = getRuntimeRegistry();
@@ -226,9 +224,16 @@ async function detectChatRoutes(
 	}
 	// Headless keeps the Copilot keychain closed and must not send prompts to whoever owns a loopback port.
 	if (headless) return routes;
+	const local = localModels(readJson);
 	const copilot = runtimes.find((entry) => entry.id === "copilot-sdk");
-	if (copilot && !settings.connections.some((connection) => connection.runtime === copilot.id)) {
-		const login = await detectCopilotLogin(3_000, {
+	if (
+		copilotCheck !== "off" &&
+		!interopDisabled(env) &&
+		copilot &&
+		!settings.connections.some((connection) => connection.runtime === copilot.id)
+	) {
+		const login = await detectCopilotLogin(copilotCheck === "status" ? 1500 : 3000, {
+			statusOnly: copilotCheck === "status",
 			...(env !== undefined ? { env } : {}),
 			...(inspectComponent !== undefined ? { inspectComponent } : {}),
 		});
@@ -236,11 +241,7 @@ async function detectChatRoutes(
 			const connection = buildDescriptor(copilot, deriveConnectionId(copilot.id, settings.connections), {
 				model: login.model,
 			});
-			const source = login.componentInstalled
-				? `copilot login (${login.account.login})`
-				: login.account.login
-					? `copilot CLI login (${login.account.login})`
-					: "copilot CLI login";
+			const source = login.account ? `copilot login (${login.account.login})` : "Copilot CLI found";
 			routes.push({
 				source,
 				runtime: copilot,
@@ -252,7 +253,7 @@ async function detectChatRoutes(
 			});
 		}
 	}
-	const served = await localModels(readJson);
+	const served = await local;
 	// One row per address: several runtimes share a default port, and a server answers as one of them.
 	const byOrigin = new Map<string, RuntimeDescriptor[]>();
 	for (const id of Object.keys(DEFAULT_PORTS)) {
@@ -288,48 +289,38 @@ function candidateSource(route: DetectedChatRoute): Candidate["source"] {
 	return "stored-login";
 }
 
-async function detectCodexCliLogin(env: NodeJS.ProcessEnv): Promise<{ binary: string; label?: string } | null> {
-	if (interopDisabled(env)) return null;
-	const binary = findExecutableOnPath("codex", { env });
-	if (!binary) return null;
-	const home = resolveForeignHome(env);
-	const codexHome = explicitAgentHome("CODEX_HOME", env) ?? (home ? join(home, ".codex") : null);
-	if (codexHome) {
-		const raw = readSmallJsonFile(join(codexHome, "auth.json"));
-		if (isRecord(raw)) {
-			const tokens = raw.tokens;
-			if (isRecord(tokens) && typeof tokens.access_token === "string" && tokens.access_token.trim().length > 0) {
-				return { binary, label: "ChatGPT" };
-			}
-			if (typeof raw.OPENAI_API_KEY === "string" && raw.OPENAI_API_KEY.trim().length > 0) {
-				return { binary, label: "API key" };
-			}
-		}
+/** Only the vendor can attest a login. Ask outside the workspace and discard the response, including account details. */
+async function signedInBinary(cli: "claude" | "codex", env: NodeJS.ProcessEnv): Promise<string | null> {
+	const explicit = cli === "claude" ? env.CLAUDE_CODE_EXECUTABLE?.trim() : undefined;
+	const binary = explicit && existsSync(explicit) ? explicit : findExecutableOnPath(cli, { env });
+	const home = env.PANCODE_INTEROP_HOME?.trim()
+		? interopUserHome(env)
+		: env.HOME || env.USERPROFILE || interopUserHome(env);
+	if (!binary || !isAbsolute(binary) || !home || !isAbsolute(home) || !existsSync(home)) return null;
+	const variable = cli === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+	const root = explicitAgentHome(variable, env);
+	const status = await runCommandVector(binary, cli === "claude" ? ["auth", "status"] : ["login", "status"], {
+		cwd: home,
+		workspaceRoot: home,
+		timeoutMs: 1500,
+		killGraceMs: 100,
+		maxOutputBytes: 4096,
+		env: {
+			HOME: home,
+			USERPROFILE: home,
+			...(env.PATH ? { PATH: env.PATH } : {}),
+			...(root ? { [variable]: root } : {}),
+			CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+		},
+	});
+	if (status.timedOut || status.outputCapped || status.exitCode !== 0) return null;
+	if (cli === "codex") return /^\s*logged in\b/imu.test(`${status.stdout}\n${status.stderr}`) ? binary : null;
+	try {
+		return JSON.parse(status.stdout)?.loggedIn === true ? binary : null;
+	} catch {
+		// An older binary without JSON auth status cannot confirm a login.
+		return null;
 	}
-	// When auth.json is absent, Codex may keep credentials in the OS keyring; check status without starting login.
-	if (!explicitAgentHome("CODEX_HOME", env)) {
-		try {
-			const cwd = process.cwd();
-			const statusEnv: Record<string, string> = {};
-			if (home) statusEnv.HOME = home;
-			if (env.USERPROFILE?.trim()) statusEnv.USERPROFILE = env.USERPROFILE;
-			if (env.XDG_CONFIG_HOME?.trim()) statusEnv.XDG_CONFIG_HOME = env.XDG_CONFIG_HOME;
-			if (env.PATH) statusEnv.PATH = env.PATH;
-			const status = await runCommandVector(binary, ["login", "status"], {
-				cwd,
-				workspaceRoot: cwd,
-				timeoutMs: 1_500,
-				maxOutputBytes: 4096,
-				...(env !== process.env ? { baseEnv: statusEnv } : { env: statusEnv }),
-			});
-			if (!status.timedOut && status.exitCode === 0 && /\blogged in\b/iu.test(`${status.stdout}\n${status.stderr}`)) {
-				return { binary };
-			}
-		} catch {
-			// Status check unavailable: treat as not signed in.
-		}
-	}
-	return null;
 }
 
 /**
@@ -340,48 +331,41 @@ async function detectCodexCliLogin(env: NodeJS.ProcessEnv): Promise<{ binary: st
 async function detectInstalledCliRuntimes(
 	settings: Readonly<PancodeSettings>,
 	env: NodeJS.ProcessEnv = process.env,
-	inspectComponent?: typeof inspectRuntimeComponent,
+	inspectComponent = inspectRuntimeComponent,
 ): Promise<OnboardingOfferedRoute[]> {
 	if (interopDisabled(env)) return [];
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 	const offered: OnboardingOfferedRoute[] = [];
 
-	const claudeSdk = registry.get("claude-sdk");
-	if (claudeSdk && !settings.connections.some((connection) => connection.runtime === claudeSdk.id)) {
-		const login = detectClaudeLogin(env, inspectComponent);
-		if (login) {
-			const support = buildProviderSupportEntry(claudeSdk);
-			const model = support.modelHints.includes("claude-sonnet-5-5") ? "claude-sonnet-5-5" : "sonnet";
-			const connection = buildDescriptor(claudeSdk, deriveConnectionId(claudeSdk.id, settings.connections), { model });
-			offered.push({
-				kind: "stored-login",
-				source: login.label ? `claude CLI login (${login.label})` : "claude CLI login",
-				runtime: claudeSdk,
-				connection,
-				model,
-				...(!login.componentInstalled ? { needsComponent: "claude-sdk" as const } : {}),
-				detectedBinary: login.binary,
-				...(login.tier !== undefined ? { detectedTier: login.tier } : {}),
-			});
-		}
-	}
-
-	const codexCli = registry.get("codex-cli");
-	if (codexCli && !settings.connections.some((connection) => connection.runtime === codexCli.id)) {
-		const login = await detectCodexCliLogin(env);
-		if (login) {
-			const model = codexCli.knownModels?.[0] ?? "codex-cli-default";
-			const connection = buildDescriptor(codexCli, deriveConnectionId(codexCli.id, settings.connections), { model });
-			offered.push({
-				kind: "stored-login",
-				source: login.label ? `codex CLI login (${login.label})` : "codex CLI login",
-				runtime: codexCli,
-				connection,
-				model,
-				detectedBinary: login.binary,
-			});
-		}
+	const candidates = await Promise.all(
+		(["claude", "codex"] as const).map(async (cli) => {
+			const runtime = registry.get(cli === "claude" ? "claude-sdk" : "codex-cli");
+			if (!runtime || settings.connections.some((connection) => connection.runtime === runtime.id)) return null;
+			const binary = await signedInBinary(cli, env);
+			return binary ? { cli, runtime, binary } : null;
+		}),
+	);
+	for (const candidate of candidates) {
+		if (!candidate) continue;
+		const { cli, runtime, binary } = candidate;
+		const model =
+			cli === "claude"
+				? buildProviderSupportEntry(runtime).modelHints.includes("claude-sonnet-5-5")
+					? "claude-sonnet-5-5"
+					: "sonnet"
+				: (runtime.knownModels?.[0] ?? "codex-cli-default");
+		offered.push({
+			kind: "stored-login",
+			source: `${cli} CLI login`,
+			runtime,
+			connection: buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), { model }),
+			model,
+			...(cli === "claude" && inspectComponent("claude-sdk").state !== "installed"
+				? { needsComponent: "claude-sdk" as const }
+				: {}),
+			detectedBinary: binary,
+		});
 	}
 
 	return offered;
@@ -394,10 +378,12 @@ async function rankChatRoutes(
 		readJson?: typeof readLoopbackJson;
 		env?: NodeJS.ProcessEnv;
 		inspectComponent?: typeof inspectRuntimeComponent;
+		copilotCheck?: "status" | "off";
 	} = {},
 ): Promise<Array<DetectedChatRoute & { kind: Candidate<ConnectionDescriptor>["source"]; owner?: string }>> {
 	const routes = await detectChatRoutes(settings, options.readJson, {
 		headless: options.headless ?? false,
+		copilotCheck: options.copilotCheck ?? "off",
 		...(options.env !== undefined ? { env: options.env } : {}),
 		...(options.inspectComponent !== undefined ? { inspectComponent: options.inspectComponent } : {}),
 	});
@@ -453,9 +439,10 @@ export async function collectOnboardingRoutes(
 		inspectComponent?: typeof inspectRuntimeComponent;
 	} = {},
 ): Promise<OnboardingOfferedRoute[]> {
-	const chatRoutes = await rankChatRoutes(settings, options);
-	if (options.headless) return chatRoutes;
-	const cliRoutes = await detectInstalledCliRuntimes(settings, options.env, options.inspectComponent);
+	const [chatRoutes, cliRoutes] = await Promise.all([
+		rankChatRoutes(settings, { ...options, copilotCheck: "status" }),
+		options.headless ? [] : detectInstalledCliRuntimes(settings, options.env, options.inspectComponent),
+	]);
 	return [...chatRoutes, ...cliRoutes];
 }
 
