@@ -383,10 +383,9 @@ export function updateSavedSettingsDocument(
 export function savedYoloConfinementUnnamed(): boolean {
 	if (!existsSync(settingsPath())) return false;
 	const saved = readSavedDocument();
-	if (saved === null || typeof saved !== "object" || Array.isArray(saved)) return false;
-	const safety = (saved as { safety?: unknown }).safety;
-	if (safety === undefined) return true;
-	return safety !== null && typeof safety === "object" && !Array.isArray(safety) && !("yoloConfinement" in safety);
+	if (!isRecord(saved)) return false;
+	if (saved.safety === undefined) return true;
+	return isRecord(saved.safety) && !("yoloConfinement" in saved.safety);
 }
 
 /**
