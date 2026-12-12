@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { closeSync, constants, fchmodSync, openSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { isMeasurementDay, isProductMeasurement, type ProductMeasurement } from "../../src/core/product-analytics.ts";
 
 export const MAX_BODY_BYTES = 1024;
+// Before live use, add noise and rate limiting: forged receipts can lift a small group above the threshold.
+// A fronting proxy sees the IP address. Disclose this on the privacy page.
+// Every send needs a hard time limit.
 const MIN_PUBLISHED_COUNT = 20;
 const DIMENSIONS = ["version", "platform", "arch"] as const;
 
@@ -23,6 +27,14 @@ function json(status: number, payload: object, headers: Record<string, string> =
 }
 
 export function createCollector({ dbPath = ":memory:", now = () => new Date() } = {}) {
+	if (dbPath !== ":memory:") {
+		const fd = openSync(dbPath, constants.O_CREAT | constants.O_RDWR | (constants.O_NOFOLLOW ?? 0), 0o600);
+		try {
+			fchmodSync(fd, 0o600);
+		} finally {
+			closeSync(fd);
+		}
+	}
 	const db = new DatabaseSync(dbPath);
 	db.exec(`
 		PRAGMA journal_mode = WAL;

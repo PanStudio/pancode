@@ -865,8 +865,6 @@ for (const entry of fs.readdirSync(parent)) {
 			}
 		}
 		if (-not $Options.NoPostInstall) {
-			$savedTransition = $env:PANCODE_INSTALL_TRANSITION
-			$env:PANCODE_INSTALL_TRANSITION = if (-not $old -and $createdOwner) { "fresh" } elseif ($previous -and $previous -ne $final) { "changed" } else { "none" }
 			$savedInstallGui = $env:PANCODE_INSTALL_GUI
 			$savedBundle = $env:PANCODE_BUNDLE
 			$env:PANCODE_INSTALL_GUI = $installGui
@@ -875,7 +873,6 @@ for (const entry of fs.readdirSync(parent)) {
 			try {
 				& $node $entry upgrade --post-install
 			} finally {
-				if ($null -eq $savedTransition) { Remove-Item Env:PANCODE_INSTALL_TRANSITION -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_TRANSITION = $savedTransition }
 				if ($null -eq $savedInstallGui) { Remove-Item Env:PANCODE_INSTALL_GUI -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_GUI = $savedInstallGui }
 				if ($null -eq $savedBundle) { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue } else { $env:PANCODE_BUNDLE = $savedBundle }
 			}

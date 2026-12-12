@@ -36,8 +36,6 @@ import {
 	installIdentity,
 	launcherWinsOnPath,
 } from "../domains/install/install-plan.js";
-import type { ProductTransport } from "../domains/install/product-analytics.js";
-import { recordProductEvent } from "../domains/install/product-analytics.js";
 import { restoreConfiguredRuntimeComponents } from "../domains/install/runtime-components.js";
 import { readStateInfo } from "../domains/install/state.js";
 import { updateFingerprint } from "../domains/install/update-check.js";
@@ -258,21 +256,6 @@ function installedVersionAt(prefix: string): string | null {
 		return typeof pkg.version === "string" ? pkg.version : null;
 	} catch {
 		return null;
-	}
-}
-
-function recordNativeActivation(installation: Installation, transport?: ProductTransport): void {
-	const record = installation.installer;
-	if (!transport || !record || record.pinSource === "bundle-file" || process.env.PANCODE_UPGRADE_PARENT === "1") return;
-	const transition = process.env.PANCODE_INSTALL_TRANSITION;
-	const version = installedVersionAt(record.current);
-	if (!version) return;
-	if (transition === "fresh" && record.previous === null) {
-		void recordProductEvent("install", { version, transport });
-	} else if (transition === "changed" && record.previous) {
-		const previous = installedVersionAt(record.previous);
-		if (previous && compareReleaseVersions(version, previous) === 1)
-			void recordProductEvent("upgrade", { version, transport });
 	}
 }
 
@@ -583,7 +566,6 @@ export interface UpgradeDependencies {
 	runBackgroundRestart: typeof runBackgroundRestart;
 	runRestart: typeof runRestart;
 	isInteractive: () => boolean;
-	productTransport?: ProductTransport;
 }
 
 const DEFAULT_DEPENDENCIES: UpgradeDependencies = {
@@ -1100,7 +1082,6 @@ export async function runUpgradeCommand(
 	} else if (method === "source") {
 		presenter.note("Source checkout: no npm install to run.");
 	} else if (comparison === null || comparison > 0 || leavingPrerelease || channelSelectionNeeded) {
-		let installedVersion: string;
 		try {
 			const plan = await prepareInstall();
 			const target = method === "npm" ? deferredUpdateTarget(installation, plan.version ?? before) : null;
@@ -1119,7 +1100,7 @@ export async function runUpgradeCommand(
 				return 75;
 			}
 			presenter.note(`Installing with: ${formatUpgradeInvocation(plan.invocation)}`);
-			installedVersion = plan.version ?? opts.channel;
+			let installedVersion = plan.version ?? opts.channel;
 			if (method === "installer") {
 				activeInstallation = await deps.runInstallerUpgrade(installation, plan.invocation);
 				const current = activeInstallation.installer?.current;
@@ -1147,9 +1128,6 @@ export async function runUpgradeCommand(
 		}
 		try {
 			await deps.runPostInstallUpgrade(opts, activeInstallation, presenter);
-			if (deps.productTransport && compareReleaseVersions(installedVersion, before) === 1) {
-				void recordProductEvent("upgrade", { version: installedVersion, transport: deps.productTransport });
-			}
 			return finish();
 		} catch (err) {
 			presenter.fail("post-install checks failed", err instanceof Error ? err.message : String(err));
@@ -1185,6 +1163,5 @@ export async function runUpgradeCommand(
 	// summary used to carry the version arrow, so three exits printed three
 	// different shapes of last line.
 	if ((recorded ?? before) !== after) presenter.note(`Now on ${after}.`);
-	if (opts.postInstall && !offline) recordNativeActivation(installation, deps.productTransport);
 	return finish();
 }

@@ -2123,13 +2123,6 @@ main() {
 		pin="$installed_version"
 		pin_source=bundle-file
 	fi
-	# Activation preserves the old rollback target on a reinstall, so the new manifest alone cannot identify one.
-	install_transition=none
-	if [ ! -f "$install_root/install.json" ] && [ "${created_owner:-0}" = 1 ]; then
-		install_transition=fresh
-	elif prior_prefix="$(manifest_field current)" && [ -n "$prior_prefix" ] && [ "$prior_prefix" != "$final_prefix" ]; then
-		install_transition=changed
-	fi
 	"$node_bin" "$helper" activate "$install_root" "$final_prefix" "$launcher" "$channel" "$pin" "$auto_update" "$post_install" "$pin_source" </dev/null || {
 		# A reused prefix may be the active or previous version, which this run did not bring.
 		[ "$reused" = 1 ] || : >"$final_prefix/$FAILED_CANDIDATE_MARK"
@@ -2147,7 +2140,7 @@ main() {
 		# --no-gui reaches the post-install too, so it leaves an existing desktop setup and its shortcut alone (F-C17).
 		# A bundle install makes no network call, so the post-install restores no SDK component from npm (PANCODE_BUNDLE).
 		# bundle_file is set by an online download too, so only --bundle or PANCODE_BUNDLE sets it here.
-		PANCODE_INSTALL_TRANSITION="$install_transition" PANCODE_BUNDLE="${bundle_arg:+$bundle_file}" PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
+		PANCODE_BUNDLE="${bundle_arg:+$bundle_file}" PANCODE_INSTALL_GUI="$install_gui" "$node_bin" "$entry" upgrade --post-install </dev/null || fail "PanCode is installed, but local initialization needs attention; run: $launcher upgrade --post-install. Previous binary remains available via --rollback."
 	fi
 	offer_gui
 	warn_about_shadowing_pancode
