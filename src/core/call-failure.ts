@@ -178,6 +178,7 @@ export function trackCallFetch(fetchImpl: typeof globalThis.fetch = (url, init) 
 	};
 	return {
 		fetch,
+		httpStatus: (): number | null => status,
 		retryAfterMs: (): number | null => retryAfterMs,
 		rateLimitResetAt: (): string | null => rateLimitResetAt,
 		observesResponses: (): boolean => !unobservedTransportStarted,

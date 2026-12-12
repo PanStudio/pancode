@@ -24,6 +24,7 @@ import {
 	utimesSync,
 	writeSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { createInterface } from "node:readline";
@@ -335,6 +336,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	const inboxFd = openSync(paths.inbox, APPEND_FLAGS, 0o600);
 	touchMtime(paths.inbox);
 	let stdinClosed = false;
+	let finalSeq: number | undefined;
 	let acked = false;
 	let resolveAck = (): void => {};
 	const ackPromise = new Promise<void>((r) => {
@@ -342,9 +344,12 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	});
 	void (async () => {
 		for await (const line of lines) {
-			if (parseJsonObject(line)?.type === "attach_ack") {
-				acked = true;
-				resolveAck();
+			const frame = parseJsonObject(line);
+			if (frame?.type === "attach_ack") {
+				if (finalSeq !== undefined && frame.seq === finalSeq) {
+					acked = true;
+					resolveAck();
+				}
 				continue;
 			}
 			ignoreFailure(() => writeAll(inboxFd, `${line}\n`));
@@ -353,16 +358,42 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 		resolveAck();
 	})();
 
-	let seenSeq = 0;
 	let seenControlSeq = 0;
 	let stdoutBroken = false;
 	process.stdout.on("error", () => {
 		stdoutBroken = true;
 	});
-	const drainBulk = createLineTail(paths.bulk, (line) => {
-		seenSeq += 1;
-		if (seenSeq > fromSeq && !stdoutBroken) process.stdout.write(`${line}\n`);
-	});
+	// Count complete frames on raw bytes. A reconnect starts at the last newline
+	// the parent accepted, even if the pipe failed halfway through a UTF-8 frame (#15).
+	let offset = 0;
+	let seenSeq = 0;
+	let atBoundary = true;
+	const drainBulk = async (): Promise<boolean> => {
+		const file = await open(paths.bulk, fsConstants.O_RDONLY | O_NOFOLLOW);
+		try {
+			const { size } = await file.stat();
+			if (size < offset) throw new Error("bulk spool shrank during replay");
+			while (offset < size) {
+				if (stdoutBroken || stdinClosed) return false;
+				const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, size - offset));
+				const { bytesRead } = await file.read(chunk, 0, chunk.length, offset);
+				if (bytesRead === 0) throw new Error("unexpected end of bulk spool");
+				offset += bytesRead;
+				const bytes = chunk.subarray(0, bytesRead);
+				atBoundary = bytes.at(-1) === 10;
+				let start = seenSeq < fromSeq ? bytesRead : 0;
+				for (let i = bytes.indexOf(10); i !== -1; i = bytes.indexOf(10, i + 1)) {
+					if (++seenSeq === fromSeq) start = i + 1;
+				}
+				if (start < bytesRead && !process.stdout.write(bytes.subarray(start))) {
+					if ((await flushStdout(process.stdout, 2_000)).kind !== "flushed") return false;
+				}
+			}
+			return true;
+		} finally {
+			await file.close();
+		}
+	};
 	const drainStderr = createLineTail(paths.stderr, (line) => {
 		if (isControlLine(line)) {
 			seenControlSeq += 1;
@@ -382,37 +413,43 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	emitIfWorkerFresh();
 	const hb = setInterval(emitIfWorkerFresh, ATTACH_HEARTBEAT_MS).unref();
 
-	const finish = async (code: number, message?: string): Promise<number> => {
-		drainBulk(true);
-		drainStderr(true);
-		if (message !== undefined) process.stderr.write(`[worker] ${message}\n`);
-		await flushStdout(process.stdout, 2_000);
+	const failure = (code: number, message: string): number => {
+		process.stderr.write(`[worker] ${message}\n`);
 		return code;
 	};
 	try {
-		while (!stdoutBroken) {
-			drainBulk();
-			drainStderr();
+		while (!stdoutBroken && !stdinClosed) {
 			const latest = readMeta(paths.meta);
-			if (latest === null) return finish(ATTACH_EXIT_SPOOL_GONE, `detached worker spool for run '${runId}' disappeared`);
+			if (latest === null) return failure(ATTACH_EXIT_SPOOL_GONE, `detached worker spool for run '${runId}' disappeared`);
+			drainStderr(latest.state === "exited");
+			if (!(await drainBulk())) return failure(255, "detached replay interrupted or stalled");
 			if (latest.state === "exited") {
+				if (!atBoundary || seenSeq < fromSeq) return failure(255, "incomplete bulk spool");
+				if ((await flushStdout(process.stdout, 2_000)).kind !== "flushed" || stdoutBroken || stdinClosed)
+					return failure(255, "detached replay did not flush");
 				const exitCode = latest.exitCode ?? 1;
-				await finish(exitCode);
-				process.stderr.write(`${WORKER_DETACH_EXITED_MARKER}${exitCode}\n`);
-				if (!acked && !stdinClosed) await Promise.race([ackPromise, sleep(2_000)]);
-				if (acked) rmSync(paths.dir, { recursive: true, force: true });
+				finalSeq = seenSeq;
+				process.stderr.write(`${WORKER_DETACH_EXITED_MARKER}${exitCode} ${finalSeq}\n`);
+				await Promise.race([ackPromise, sleep(2_000, undefined, { ref: false })]);
+				if (!acked) return failure(255, "detached replay was not acknowledged");
+				rmSync(paths.dir, { recursive: true, force: true });
 				return exitCode;
 			}
-			if (!targetAlive(latest.pid))
-				return finish(ATTACH_EXIT_UNEXPECTED, `detached worker pid ${latest.pid} exited unexpectedly`);
+			if (!targetAlive(latest.pid)) {
+				if (readMeta(paths.meta)?.state === "exited") continue;
+				return failure(ATTACH_EXIT_UNEXPECTED, `detached worker pid ${latest.pid} exited unexpectedly`);
+			}
 			const age = mtimeAgeMs(paths.meta);
 			if (age !== null && age > WORKER_HEARTBEAT_DEAD_MS) {
-				return finish(ATTACH_EXIT_STALE, `detached worker pid ${latest.pid} heartbeat stale (${Math.round(age / 1000)}s)`);
+				if (readMeta(paths.meta)?.state === "exited") continue;
+				return failure(ATTACH_EXIT_STALE, `detached worker pid ${latest.pid} heartbeat stale (${Math.round(age / 1000)}s)`);
 			}
 			if (stdinClosed) return 255;
 			await sleep(TAIL_POLL_MS);
 		}
 		return 255;
+	} catch (error) {
+		return failure(255, `detached replay failed: ${error instanceof Error ? error.message : String(error)}`);
 	} finally {
 		clearInterval(hb);
 		rl.close();

@@ -9,7 +9,7 @@
 
 import { performance } from "node:perf_hooks";
 import { ToolNames } from "../../core/tool-names.js";
-import type { HostInsertSource } from "../../domains/session/entries.js";
+import type { HostInsertSource, TurnCollection } from "../../domains/session/entries.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { FINISH_DECLARATION_REMINDER, finishRoundDue } from "../../tools/finish.js";
 import {
@@ -208,9 +208,14 @@ export function createContinuation(scope: AgentBuildScope) {
 	// a fresh per-turn tool count, the turn controller's collection, a
 	// turn_start marked as a continuation, and the buffered continuation
 	// reminders as model-only context.
-	const pushHostInsert = (source: HostInsertSource, message: AgentMessage, options?: { rule: string }): void => {
-		if (deps.hostInserts) deps.hostInserts.insert(scope.localRuntime, source, [message], options);
-		else scope.localRuntime.agent.state.messages.push(message);
+	const pushHostInsert = (
+		source: HostInsertSource,
+		message: AgentMessage,
+		options?: { rule?: string; collection?: TurnCollection },
+	): boolean => {
+		if (deps.hostInserts) return deps.hostInserts.insert(scope.localRuntime, source, [message], options) !== null;
+		scope.localRuntime.agent.state.messages.push(message);
+		return false;
 	};
 	const deliverInRunContinuation = async (signal?: AbortSignal): Promise<boolean> => {
 		if (!state.continuation.takeInRun()) return false;
@@ -220,9 +225,9 @@ export function createContinuation(scope: AgentBuildScope) {
 		state.turnCallsDone = [];
 		state.turnCollectedDetachedBatch = false;
 		middlewareToolChoice.reset();
-		let block: string | null = null;
+		let prepared: Awaited<ReturnType<NonNullable<typeof deps.prepareInRunContinuation>>> = null;
 		try {
-			block = (await deps.prepareInRunContinuation?.(signal)) ?? null;
+			prepared = (await deps.prepareInRunContinuation?.(signal)) ?? null;
 		} catch {
 			// Collection is best effort; the continuation reminder still goes out.
 		}
@@ -232,11 +237,14 @@ export function createContinuation(scope: AgentBuildScope) {
 		// framing, and the orientation block quotes scout findings.
 		// Buffered reminders wait for the next unlocked request: they may ask for a tool.
 		const locked = state.synthesisToolLock || state.toolBudgetLock;
-		const content = [locked ? "" : middleware.flushPendingReminders(), block]
+		const content = [locked ? "" : middleware.flushPendingReminders(), prepared?.block ?? null]
 			.filter((part): part is string => part !== null && part.length > 0)
 			.join("\n\n");
 		if (content.length === 0) return false;
-		pushHostInsert("continuation", { role: "user", content, timestamp: Date.now() });
+		const message: AgentMessage = { role: "user", content, timestamp: Date.now() };
+		const written = pushHostInsert("continuation", message, prepared?.delivery ? { collection: prepared.delivery } : {});
+		if (written) void prepared?.acknowledge?.();
+		prepared?.committed();
 		persistence.appendInRunContinuation();
 		return true;
 	};

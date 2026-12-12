@@ -6,18 +6,19 @@ import { engineRetryDelayMs } from "../../engine/ai.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
 import { asAssignmentId } from "./assignment.js";
 import { holdRetrySeat, suppressRetrySeat } from "./attempt-ledger.js";
+import type { NativeAttemptState } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { activeRunEventIdentity } from "./bundle-support.js";
 import type { ActiveRun, RetryQueueEntry, RetryScheduleResult } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
-import { decideRetry, type FailureClass, failureClassWords } from "./failure-classification.js";
+import { decideRetry, type FailureClass, failureClassWords, type RetryDecision } from "./failure-classification.js";
 import { OBLIGATION_RETRY_LIMIT, type Obligation } from "./obligation.js";
 import { assignmentStatusForOutcome } from "./outcome.js";
 import * as recovery from "./recovery-candidates.js";
 import { getDispatchReservation } from "./reservation-store.js";
-import { type PlannedRetryRoute, planObligationRetry, planOverflowRetry } from "./retry-route-plan.js";
+import { nextChainTarget, type PlannedRetryRoute, planObligationRetry, planOverflowRetry } from "./retry-route-plan.js";
 import { hasPotentiallyMutatingAttempt } from "./tool-stats.js";
 import { RETRYABLE_OUTCOMES, type RunOutcome, type RunResult } from "./types.js";
 import type { DispatchFailoverMode } from "./validation.js";
@@ -87,7 +88,10 @@ export function createRetryMachine(rt: DispatchRuntime) {
 
 	/** A reserved plan member owns its retry chain independently of the shared fleet root assignment. */
 	function retryChainIsLive(run: ActiveRun): boolean {
-		if (run.aborted || rt.control.canceledControlRoots.has(rt.control.controlRootOf(run.runId, run.lineage.rootRunId)))
+		if (
+			run.aborted ||
+			rt.control.cancellationFor(rt.control.controlRootOf(run.runId, run.lineage.rootRunId)).signal.aborted
+		)
 			return false;
 		const reservation = run.req.reservation;
 		if (reservation === undefined) return assignments.get(run.lineage.rootRunId)?.status === "running";
@@ -101,6 +105,46 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		}
 	}
 
+	/** Connection the scheduled retry will use, so a provider wait applies only when staying on the failed connection. */
+	function nextRetryConnection(
+		run: ActiveRun,
+		decision: RetryDecision,
+		plannedRoutes: ReadonlyArray<PlannedRetryRoute>,
+		samplesFor: ReturnType<typeof rt.core.routeObserver.snapshot>["samplesFor"],
+	): string | null {
+		if (plannedRoutes.length > 0) return plannedRoutes[0]?.connection ?? run.connectionId;
+		const mode = failoverModeFor(run.req);
+		if (mode === "none") return run.connectionId;
+		if (mode === "approved") {
+			try {
+				return rt.retryRun.approvedRetryCandidates(run, decision)[0]?.connection ?? null;
+			} catch {
+				// No eligible envelope candidate; executeRetry will settle the refusal without reusing run.connectionId.
+				return null;
+			}
+		}
+		const excludedParts = decision.excludedRouteParts.filter(
+			(part): part is "connection" | "model" => part === "connection" || part === "model",
+		);
+		if (excludedParts.length === 0) return run.connectionId;
+		const probeReq: DispatchRequest = {
+			...run.req,
+			lineage: {
+				parentRunId: run.runId,
+				rootRunId: run.lineage.rootRunId,
+				attempt: run.lineage.attempt + 1,
+				depth: run.lineage.depth,
+			},
+		};
+		const alternate = nextChainTarget(
+			{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor },
+			run,
+			probeReq,
+			{ excludedParts },
+		);
+		return alternate?.connection ?? run.connectionId;
+	}
+
 	function maybeScheduleRetry(
 		run: ActiveRun,
 		outcome: RunOutcome,
@@ -110,6 +154,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		contextOverflow = false,
 		currentRetryReason: string | null = null,
 		unmetObligation?: Obligation,
+		providerWait?: NativeAttemptState["providerWait"],
 	): RetryScheduleResult {
 		if (rt.drain.draining) return { scheduled: false };
 		const rootRunId = run.lineage.rootRunId;
@@ -247,7 +292,22 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		const backoffDelayMs = engineRetryDelayMs(RETRY_BACKOFF_BASE_MS, RETRY_BACKOFF_CAP_MS, backoffAttempt);
 		// An in-flight assignment is governed by maxRetries and backoff alone. The
 		// connection cooldown it just created protects new work, not this chain.
-		const delayMs = Math.max(backoffDelayMs, decision.retryAfterMs ?? 0);
+		// Provider-requested waits hold only when the retry stays on the same connection.
+		const sameConnectionWait =
+			providerWait !== undefined && nextRetryConnection(run, decision, plannedRoutes, retrySamples) === run.connectionId
+				? providerWait
+				: undefined;
+		const delayMs = Math.max(backoffDelayMs, decision.retryAfterMs ?? 0, sameConnectionWait?.delayMs ?? 0);
+		if (
+			sameConnectionWait &&
+			(delayMs > sameConnectionWait.remainingMs || now() + delayMs >= (run.req.assignmentDeadlineAt ?? Infinity))
+		) {
+			retryBackoff.delete(controlRoot);
+			return {
+				scheduled: false,
+				settlementDetail: "the provider wait exceeds the remaining retry budget or assignment deadline",
+			};
+		}
 		const attempt = run.lineage.attempt + 1;
 		const reason = overflowReason ?? (detail !== null ? `${outcome}: ${detail}` : outcome);
 		const dueAt = now() + delayMs;
@@ -312,6 +372,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		failureClass: FailureClass,
 		contextOverflow = false,
 		unmetObligation?: Obligation,
+		providerWait?: NativeAttemptState["providerWait"],
 	): boolean {
 		const controlAttempt = rt.control.controlAttempts.get(run.runId);
 		if (controlAttempt !== undefined && run.lineage.depth > 0) controlAttempt.receipt = receipt;
@@ -337,6 +398,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			contextOverflow,
 			retryReason,
 			unmetObligation,
+			providerWait,
 		);
 		if (retry.scheduled) return true;
 		const currentStatus = assignments.get(assignment.id)?.status;

@@ -78,11 +78,12 @@ export function createRunTable(rt: DispatchRuntime) {
 
 	/** Release a member's capacity lease durably without settling the assignment. */
 	function releaseMemberCapacityDurably(controlRoot: string): void {
-		void trackDurableWrite(
+		const release = trackDurableWrite(
 			rt.capacity.capacityAdmission.releaseAssignmentAsync(controlRoot).catch((error) => {
 				reportDispatchDiagnostic(`release capacity for member ${controlRoot}`, error);
 			}),
 		);
+		rt.control.trackMemberWork(controlRoot, release);
 	}
 
 	/** Release the settling member's lease, keyed by `controlRoot`, then settle its assignment. */
@@ -93,7 +94,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		status: "succeeded" | "failed" | "canceled",
 		outcomeDetail?: string,
 	): void {
-		void trackDurableWrite(
+		const settlement = trackDurableWrite(
 			(async () => {
 				try {
 					await rt.capacity.capacityAdmission.releaseAssignmentAsync(controlRoot);
@@ -108,6 +109,7 @@ export function createRunTable(rt: DispatchRuntime) {
 				}
 			})(),
 		);
+		rt.control.trackMemberWork(controlRoot, settlement);
 	}
 
 	function requireLedger(): RunRegistry {

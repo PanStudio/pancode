@@ -11,8 +11,8 @@
  * `streamIdle`, whose window is `chat.retry.streamStallMs` (180 s by default), the same setting with the same meaning;
  * absent or zero waits forever. A worker now fails that silence at the stall window as a retryable stall.
  *
- * The bound arms at the call's first generation delta (silence before it is a first-token question, which belongs to
- * the watchdogs) and every later event or raw provider event pushes the deadline out. When it passes, the inner call is
+ * Side rounds also bound the wait for a first generation delta (#23). Once it arrives every later event or raw
+ * provider event pushes the idle deadline out. When it passes, the inner call is
  * aborted and this stream settles itself with the watchdog's own words, so a transport that ignores the abort cannot
  * hang the caller and the retry ladders read it as the transient timeout it is.
  */
@@ -34,6 +34,8 @@ import { zeroUsage } from "./types.js";
 const STREAM_STALL_ABORT_REASON = "stream_stall";
 
 export interface StreamIdleBound {
+	/** Only for rounds without a first-token watchdog; zero disables that phase. */
+	firstTokenMs?: number;
 	/** Silence allowed between stream events once output has begun; zero or less disables the bound. */
 	ms: number;
 	/** The connection named in the stall message, as the main turn's watchdog names it. */
@@ -100,14 +102,14 @@ export function boundStreamIdle<T extends StreamOptions>(
 	if (options === undefined || !("streamIdle" in options)) return invoke(options);
 	const { streamIdle: bound, ...rest } = options;
 	const inner = rest as unknown as T;
-	if (bound === undefined || !(bound.ms > 0)) return invoke(inner);
+	if (bound === undefined || (!(bound.ms > 0) && bound.firstTokenMs === undefined)) return invoke(inner);
 
 	const output = createAssistantMessageEventStream();
 	const controller = new AbortController();
 	const signal = inner.signal ? AbortSignal.any([inner.signal, controller.signal]) : controller.signal;
 	let lastPartial: AssistantMessage | undefined;
 	let lastEventAt = clock.now();
-	let armed = false;
+	let awaitingFirst = true;
 	let settled = false;
 	let timer: unknown = null;
 
@@ -127,41 +129,54 @@ export function boundStreamIdle<T extends StreamOptions>(
 		if (timer !== null) clock.clearTimeout(timer);
 		timer = null;
 	};
-	const stall = (idleMs: number): void => {
+	const stop = (reason: "aborted" | "error", errorMessage: string): void => {
+		if (settled) return;
 		settled = true;
-		const errorMessage = streamStallMessage(bound.connectionId, idleMs, false);
-		const message: AssistantMessage & { pancodeAbortReason: string } = {
+		clear();
+		inner.signal?.removeEventListener("abort", cancel);
+		const message = {
 			...basis(),
-			stopReason: "error",
+			stopReason: reason,
 			errorMessage,
-			pancodeAbortReason: STREAM_STALL_ABORT_REASON,
+			...(reason === "error"
+				? { pancodeAbortReason: awaitingFirst ? "stream_stall_first_token" : STREAM_STALL_ABORT_REASON }
+				: {}),
 		};
-		output.push({ type: "error", reason: "error", error: message });
+		output.push({ type: "error", reason, error: message });
 		output.end(message);
 		controller.abort(new Error(errorMessage));
 	};
+	const cancel = () => stop("aborted", "Request canceled");
 	const schedule = (delayMs: number): void => {
 		timer = clock.setTimeout(
 			() => {
 				timer = null;
 				if (settled) return;
 				const idleMs = clock.now() - lastEventAt;
-				if (idleMs < bound.ms) schedule(bound.ms - idleMs);
-				else stall(idleMs);
+				const limit = awaitingFirst ? (bound.firstTokenMs ?? 0) : bound.ms;
+				if (idleMs < limit) schedule(limit - idleMs);
+				else stop("error", streamStallMessage(bound.connectionId, idleMs, awaitingFirst));
 			},
 			Math.max(1, delayMs),
 		);
 	};
 	const touch = (event?: AssistantMessageEvent): void => {
-		lastEventAt = clock.now();
-		if (!armed && event !== undefined && hasAssistantGenerationDelta(event)) {
-			armed = true;
-			schedule(bound.ms);
+		if (awaitingFirst) {
+			if (!event || !hasAssistantGenerationDelta(event)) return;
+			awaitingFirst = false;
+			clear();
+			if (bound.ms > 0) schedule(bound.ms);
 		}
+		lastEventAt = clock.now();
 	};
 
 	void (async () => {
 		try {
+			if (bound.firstTokenMs !== undefined) {
+				if (inner.signal?.aborted) return cancel();
+				inner.signal?.addEventListener("abort", cancel, { once: true });
+				if (bound.firstTokenMs > 0) schedule(bound.firstTokenMs);
+			}
 			const source = invoke({
 				...inner,
 				signal,
@@ -190,6 +205,8 @@ export function boundStreamIdle<T extends StreamOptions>(
 			output.push({ type: "error", reason: message.stopReason as "aborted" | "error", error: message });
 			output.end(message);
 		} finally {
+			settled = true;
+			inner.signal?.removeEventListener("abort", cancel);
 			clear();
 		}
 	})();

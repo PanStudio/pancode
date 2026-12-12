@@ -63,6 +63,7 @@ export async function landAttemptWorktree(
 
 	if (
 		req.taskWorktree !== undefined &&
+		!activeRun.aborted &&
 		(settling.finalOutcome === "succeeded" || failedVerification || cappedPartial || assuranceHeld)
 	) {
 		const authorship =
@@ -90,12 +91,15 @@ export async function landAttemptWorktree(
 				rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()),
 			);
 		const commitAgentId = lifecycle.runRole === "builder" ? lifecycle.recipe?.id : undefined;
+		const apply =
+			mergeWithheld || attendedMergeNeedsCard || failedVerification || cappedPartial || assuranceHeld
+				? "preserve"
+				: (req.apply ?? "merge");
+		// Once the host starts applying to the source checkout it cannot promise to undo it (#20).
+		if (apply === "merge") activeRun.sealing = true;
 		worktreeReceipt = await applyTaskWorktree({
 			worktree: req.taskWorktree,
-			apply:
-				mergeWithheld || attendedMergeNeedsCard || failedVerification || cappedPartial || assuranceHeld
-					? "preserve"
-					: (req.apply ?? "merge"),
+			apply,
 			protectedPaths,
 			commitMessage: taskCommitMessage,
 			...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),
@@ -224,8 +228,10 @@ export async function landAttemptWorktree(
 				// fleet land's checks, so no sandboxed agent ever needs to run it.
 				try {
 					// A live claim reads as a running task to fleet land; the closing settle repeats this harmlessly.
-					settleTaskWorktree(req.taskWorktree, preview);
 					await options?.beforeLandSnapshot?.(req.taskWorktree.root).catch(() => undefined);
+					if (activeRun.aborted) throw new Error("run canceled before landing");
+					activeRun.sealing = true;
+					settleTaskWorktree(req.taskWorktree, preview);
 					const landed = await landHeldTaskBranch({
 						worktree: req.taskWorktree,
 						preview,
@@ -256,7 +262,8 @@ export async function landAttemptWorktree(
 							: `operator land refused: ${refused}. Branch ${req.taskWorktree.branch} is preserved; inspect it before landing.`,
 					};
 				}
-			} else if (card?.choice === "discard") {
+			} else if (card?.choice === "discard" && !activeRun.aborted) {
+				activeRun.sealing = true;
 				const discard = discardTaskWorktree(req.taskWorktree, preview);
 				if (discard.outcome === "discarded") {
 					worktreeDiscarded = true;

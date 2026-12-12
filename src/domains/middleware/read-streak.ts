@@ -96,10 +96,7 @@ export interface ReadStreakClassifiers {
 	): boolean;
 	/** How many reads a read-class call makes (`callReadWidth`): one per pipeline of a bash chain, otherwise one. */
 	readWidth(toolName: string, args: unknown): number;
-	/**
-	 * Whether a call changed the workspace (`callChangesTree` in run-effects): the finish gate's reading, with a named
-	 * write outside the workspace or in a scratch root changing nothing.
-	 */
+	/** Whether a call made non-scratch progress (`callChangesTree` in run-effects). */
 	changesTree(toolName: string, args: Record<string, unknown> | undefined, cwd: string): boolean;
 }
 
@@ -310,7 +307,6 @@ export function createReadStreakRegistration(deps: {
 		}
 		if (call.toolName === ToolNames.Dispatch) return call.args?.list === true ? "other" : "progress";
 		const root = deps.workspaceRoot?.() ?? process.cwd();
-		// A write outside the workspace or in a scratch root is not the edit the note asks for.
 		if (call.toolName === ToolNames.Edit || call.toolName === ToolNames.Write)
 			return input.toolResultDetails?.unchanged !== true && deps.classifiers.changesTree(call.toolName, call.args, root)
 				? "progress"

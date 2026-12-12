@@ -86,6 +86,7 @@ export async function collectCollective(
 	collective: string,
 	collectorSessionId?: string | null,
 	root?: string,
+	delivery?: { prepare: boolean; canReplace(session: string): boolean },
 ): Promise<CollectiveView | undefined> {
 	const collector =
 		collectorSessionId !== undefined && collectorSessionId !== null && collectorSessionId.length > 0
@@ -96,13 +97,23 @@ export async function collectCollective(
 		(ledger) => {
 			const view = ledger.collective(collective);
 			if (view === undefined || ledger.state !== "open") return;
+			const session = collector ?? SESSIONLESS_COLLECTOR;
 			if (view.collectedBy === undefined) {
+				// Recheck inside the writer: two forks may both have seen an abandoned preparation (#16).
+				if (view.pendingCollector === session && delivery?.prepare) return;
+				if (
+					view.pendingCollector !== undefined &&
+					view.pendingCollector !== session &&
+					!delivery?.canReplace(view.pendingCollector)
+				)
+					return;
 				ledger.record({
 					collective,
-					body: { kind: "collective.collect", session: collector ?? SESSIONLESS_COLLECTOR },
+					body: { kind: "collective.collect", session, ...(delivery?.prepare ? { pending: true } : {}) },
 				});
 				return;
 			}
+			if (delivery?.prepare) return;
 			const ownerSession = view.detached?.session ?? null;
 			if (
 				collector !== null &&

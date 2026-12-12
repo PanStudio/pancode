@@ -10,7 +10,7 @@
  * writer's job, under the ledger lock.
  */
 import { createHash } from "node:crypto";
-import { type Dirent, readdirSync, readFileSync } from "node:fs";
+import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
@@ -90,6 +90,16 @@ export function listSegments(dir: string): number[] {
 		.filter((n): n is string => n !== undefined)
 		.map(Number)
 		.sort((a, b) => a - b);
+}
+
+/** Appends need not touch the directory; replacement can keep both size and mtime (#25). */
+export function ledgerFilesVersion(dir: string): string {
+	return listSegments(dir)
+		.map((segment) => {
+			const stat = statSync(segmentPath(dir, segment), { bigint: true });
+			return `${segment}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+		})
+		.join("/");
 }
 
 export function encodeLedgerLine(value: SegmentHeader | FlowLine | LedgerEntry | MailLine): Buffer {

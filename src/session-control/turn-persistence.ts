@@ -20,7 +20,7 @@ import type { MiddlewareToolChoiceControl } from "../domains/middleware/index.js
 import { noteAnthropicStreamQuota, noteCodexStreamQuota } from "../domains/quota/index.js";
 import { endpointDigest } from "../domains/session/context-accounting.js";
 import type { SessionContract, TurnInput } from "../domains/session/contract.js";
-import type { BudgetBlockData, SessionEntry } from "../domains/session/entries.js";
+import type { BudgetBlockData, SessionEntry, TurnCollection } from "../domains/session/entries.js";
 import { BUDGET_BLOCK_ENTRY, IN_RUN_CONTINUATION_ENTRY } from "../domains/session/entries.js";
 import { appendSessionThinkingLevel } from "../domains/session/thinking-route.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
@@ -155,6 +155,7 @@ export interface TurnPersistence {
 		operatorAuthored?: boolean,
 		/** The framed batch's members, so a `/resume` draws each one as the live transcript did. */
 		queuedMembers?: ReadonlyArray<QueuedMemberView>,
+		collection?: TurnCollection,
 	): string | null;
 	appendBudgetBlock(block: BudgetBlockData): void;
 	appendInRunContinuation(): void;
@@ -538,6 +539,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			origin,
 			operatorAuthored,
 			queuedMembers,
+			collection,
 		): string | null {
 			if (!deps.session) return null;
 			if (!deps.session.current()) {
@@ -560,6 +562,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			}
 			if (origin !== undefined) payload.origin = origin;
 			if (origin !== undefined && operatorAuthored === true) payload.operatorAuthored = true;
+			if (collection) payload.collection = collection;
 			if (synthetic) {
 				payload.synthetic = true;
 				payload.source = "middleware_request_continuation";
@@ -571,6 +574,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			});
 			state.lastTurnId = userTurn.id;
 			state.activeUserTurnId = userTurn.id;
+			if (collection) deps.session.flushAppends?.();
 			state.synthesisToolLock = false;
 			state.toolBudgetLock = false;
 			const sessionId = deps.session.current()?.id ?? null;

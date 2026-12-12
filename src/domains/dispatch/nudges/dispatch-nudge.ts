@@ -14,6 +14,7 @@ import type {
 	MiddlewareHookRegistration,
 } from "../../middleware/index.js";
 import type { DispatchContract } from "../contract.js";
+import type { DetachedBatchRecord } from "../detached-batches.js";
 import { refusedCallsWords } from "../failure-headline.js";
 import { fleetRootResultNotSavedMessage, isFleetRootId } from "../fleet-root-record.js";
 import type { FleetRunLauncher } from "../fleet-run-launcher.js";
@@ -354,18 +355,19 @@ function incrementTerminalOutcome(counts: DetachedTerminalOutcomeCounts, outcome
 export function openDetachedBatchViews(
 	dispatch: Pick<DispatchContract, "detached" | "getRun" | "owner" | "assignments">,
 	only?: Iterable<string>,
+	snapshot?: ReadonlyArray<DetachedBatchRecord>,
 ): DetachedBatchNudgeView[] {
 	const detached = dispatch.detached;
 	if (!detached) return [];
 	let records: ReturnType<typeof detached.list>;
 	try {
-		// `list` folds every ledger on the machine; named batches read only their own.
+		// Turn control already took a snapshot; a named wake reads only its batches.
 		records =
 			only === undefined
-				? detached.list()
+				? (snapshot ?? detached.list())
 				: [...only].flatMap((id) => {
 						const record = detached.get(id);
-						return record !== null && record.collectedAt === null ? [record] : [];
+						return record !== null ? [record] : [];
 					});
 	} catch {
 		return [];
@@ -373,7 +375,12 @@ export function openDetachedBatchViews(
 	// Nothing named reaches no owner: a deferred contract's owner() throws and starts the engine load.
 	if (records.length === 0) return [];
 	const ownership = dispatchOwnership(dispatchOwnerOf(dispatch));
-	const owned = records.filter((record) => ownership.collectsBatch(record));
+	const owned = records.filter(
+		(record) =>
+			record.collectedAt === null &&
+			ownership.collectsBatch(record) &&
+			(record.pendingCollector == null || record.pendingCollector === ownership.owner.sessionId),
+	);
 	return owned.map((record) => {
 		let terminal = 0;
 		const terminalOutcomes: DetachedTerminalOutcomeCounts = {};
@@ -415,8 +422,9 @@ export function uncollectedFleetRootViews(
 export function finishedDetachedBatchIds(
 	dispatch: Pick<DispatchContract, "detached" | "getRun" | "owner" | "assignments">,
 	fleetRuns?: Pick<FleetRunLauncher, "uncollected"> | null,
+	snapshot?: ReadonlyArray<DetachedBatchRecord>,
 ): ReadonlyArray<string> {
-	return [...openDetachedBatchViews(dispatch), ...uncollectedFleetRootViews(fleetRuns)]
+	return [...openDetachedBatchViews(dispatch, undefined, snapshot), ...uncollectedFleetRootViews(fleetRuns)]
 		.filter((view) => view.total > 0 && view.terminal >= view.total)
 		.map((view) => view.id);
 }
@@ -446,19 +454,11 @@ interface CollectedElsewhereView {
  * the runs are still in the background.
  */
 export function batchesCollectedElsewhere(
-	dispatch: Pick<DispatchContract, "detached" | "getRun" | "owner" | "assignments">,
-	fallbackSessionId?: string | null,
+	dispatch: Pick<DispatchContract, "getRun" | "assignments">,
+	sessionId: string | null,
+	records: ReadonlyArray<DetachedBatchRecord>,
 ): CollectedElsewhereView[] {
-	const detached = dispatch.detached;
-	if (!detached) return [];
-	const sessionId = dispatchOwnerOf(dispatch, fallbackSessionId).sessionId;
 	if (sessionId === null) return [];
-	let records: ReturnType<typeof detached.list>;
-	try {
-		records = detached.list({ includeCollected: true });
-	} catch {
-		return [];
-	}
 	return records.flatMap((record) => {
 		const collectedBy = record.collectedBy;
 		if (record.sessionId !== sessionId || record.collectedAt === null || record.ownerToldAt !== undefined) return [];

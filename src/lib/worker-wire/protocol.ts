@@ -91,8 +91,8 @@ export const WORKER_STDOUT_INCOMPLETE_MARKER = "[worker] bulk output incomplete:
  * code and the frame type being written, so the host records worker.channel_failed without reading prose (#425).
  */
 export const WORKER_STDOUT_FAILURE_MARKER = "[worker] bulk lane failure ";
-/** Stderr prefix `pancode worker --attach` writes only after observing confirmed `state:"exited"` in meta.json. */
-export const WORKER_DETACH_EXITED_MARKER = "@pancode-detach-exited/1 ";
+/** Followed by the stored exit code and final bulk sequence after replay flushes (#15). */
+export const WORKER_DETACH_EXITED_MARKER = "@pancode-detach-exited/2 ";
 
 /** Orchestrator event-queue ceiling, in frames, before display frames drop. */
 export const WORKER_EVENT_QUEUE_MAX_FRAMES = 4096;

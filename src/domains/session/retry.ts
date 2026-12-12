@@ -159,6 +159,7 @@ function isHardTerminalError(errorMessage: string): boolean {
 	return (
 		errorMessage.startsWith(`${SESSION_COST_CEILING_REASON}:`) ||
 		isHarmonyTerminalFailure(errorMessage) ||
+		isProviderContentFilter(errorMessage) ||
 		isCopilotRefusal(errorMessage)
 	);
 }
@@ -179,7 +180,6 @@ function isSubscriptionRateLimitOrQuotaSignal(errorMessage: string | null | unde
 	if (!errorMessage) return status === 429;
 	if (
 		isHardTerminalError(errorMessage) ||
-		isProviderContentFilter(errorMessage) ||
 		isEngineContextOverflow(errorMessage) ||
 		isProviderAuthRejection(errorMessage, status) ||
 		NON_PROVIDER_QUOTA_PATTERN.test(errorMessage)
@@ -239,6 +239,13 @@ export interface RecoveryFailureInput {
 	status?: unknown;
 }
 
+/** A successful response can still break mid-stream; only error statuses decide retryability (#22). */
+function httpFailure(status: unknown): "transient-provider" | "terminal-provider" | undefined {
+	const code = typeof status === "string" ? Number(status) : status;
+	if (typeof code !== "number" || !Number.isInteger(code) || code < 400 || code >= 600) return undefined;
+	return code === 408 || code === 429 || code >= 500 ? "transient-provider" : "terminal-provider";
+}
+
 /** Preserve route policy at the recovery boundary, before any backoff decision. */
 export function classifyRecoveryFailure(input: RecoveryFailureInput): RecoveryFailure {
 	const subscription = isSubscriptionRuntime(input.runtimeId);
@@ -247,7 +254,11 @@ export function classifyRecoveryFailure(input: RecoveryFailureInput): RecoveryFa
 	// PanCode's own ceiling refused the request before any provider saw it. Its
 	// dollar amounts can contain "500", which the provider pattern reads as a
 	// server error, and another attempt meets the same ceiling (#423).
-	else if (input.message.startsWith(`${SESSION_COST_CEILING_REASON}:`) || isCopilotRefusal(input.message))
+	else if (
+		input.message.startsWith(`${SESSION_COST_CEILING_REASON}:`) ||
+		isCopilotRefusal(input.message) ||
+		isProviderContentFilter(input.message)
+	)
 		kind = "terminal-provider";
 	else if (!subscription && isProviderQuotaExhausted(input.message)) kind = "terminal-provider";
 	else if (input.contextOverflow ?? isEngineContextOverflow(input.message)) kind = "context-overflow";
@@ -262,7 +273,10 @@ export function classifyRecoveryFailure(input: RecoveryFailureInput): RecoveryFa
 	else if (MODEL_LOADING_PATTERN.test(input.message)) kind = "model-loading";
 	// Copilot's empty response names another attempt as its remedy; it gets the same bounded ladder (bt finding 8).
 	else if (input.runtimeId === "copilot-sdk" && isCopilotTransientFailure(input.message)) kind = "transient-provider";
-	else kind = isEngineRetryableAssistantError(input.message) ? "transient-provider" : "terminal-provider";
+	else
+		kind =
+			httpFailure(input.status) ??
+			(isEngineRetryableAssistantError(input.message) ? "transient-provider" : "terminal-provider");
 	return {
 		kind,
 		message: input.message,
@@ -314,9 +328,13 @@ function isTransientProviderMessage(errorMessage: string | null | undefined): er
  * A provider naming a rate limit, or a subscription seat naming a quota window, which only time clears.
  * Pay-per-token quota/billing exhaustion stays terminal, and overload wording keeps the capped ladder (M-9).
  */
-export function isRateLimitErrorMessage(errorMessage: string | null | undefined, runtimeId?: string): boolean {
-	if (isSubscriptionRuntime(runtimeId)) return isSubscriptionRateLimitOrQuotaSignal(errorMessage);
-	return isTransientProviderMessage(errorMessage) && NAMED_RATE_LIMIT_PATTERN.test(errorMessage);
+export function isRateLimitFailure(failure: RecoveryFailure): boolean {
+	const { message, runtimeId, status } = failure;
+	if (failure.kind !== "transient-provider" && failure.kind !== "terminal-provider") return false;
+	if (isSubscriptionRuntime(runtimeId)) return isSubscriptionRateLimitOrQuotaSignal(message, status);
+	if (isHardTerminalError(message) || isProviderQuotaExhausted(message)) return false;
+	if (httpFailure(status)) return status === 429 || status === "429";
+	return isEngineRetryableAssistantError(message) && NAMED_RATE_LIMIT_PATTERN.test(message);
 }
 
 /** What a connection's refusal says it is waiting on. Only its own words count: a bare 503 names nothing. */
@@ -324,7 +342,7 @@ export type RetryWaitCause = "model-loading" | "capacity" | "rate-limit";
 
 export function retryWaitCause(failure: RecoveryFailure): RetryWaitCause | null {
 	if (failure.kind === "model-loading") return "model-loading";
-	if (isRateLimitErrorMessage(failure.message, failure.runtimeId)) return "rate-limit";
+	if (isRateLimitFailure(failure)) return "rate-limit";
 	return isTransientProviderMessage(failure.message) && CAPACITY_PATTERN.test(failure.message) ? "capacity" : null;
 }
 
@@ -371,20 +389,31 @@ export function failureRetryAfterMs(
 	const structuredReset = futureResetWaitMs([facts?.retryUntil, facts?.resetAt], nowMs);
 	if (structuredReset !== null) return structuredReset;
 	if (!errorMessage) return null;
-	const named = errorMessage.match(
-		/(?:retry[- ]after[:=\s]+|try again in\s+|please retry in\s+|retry in\s+|resets? in\s+|server requested\s+)(\d+(?:\.\d+)?)\s*(?:(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|h)\b)?/i,
-	);
-	if (named?.[1]) {
-		const unit = (named[2] ?? "s").toLowerCase();
-		const scale =
-			unit.startsWith("ms") || unit.startsWith("milli")
-				? 1
-				: unit.startsWith("h")
-					? 3_600_000
-					: unit.startsWith("m")
-						? 60_000
-						: 1000;
-		return Number(named[1]) * scale;
+	const named =
+		/(?:retry[- ]after[:=\s]+|try again in\s+|(?:please )?retry in\s+|resets? in\s+|server requested\s+)(?=\d)/iu.exec(
+			errorMessage,
+		);
+	if (named) {
+		// Sticky matching consumes adjacent components (1m30s), never unrelated numbers later in the error.
+		const part = /(\d+(?:\.\d+)?)\s*(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|h)(?![a-z])\s*/iuy;
+		const start = named.index + named[0].length;
+		part.lastIndex = start;
+		let total = 0;
+		for (let match = part.exec(errorMessage); match; match = part.exec(errorMessage)) {
+			const unit = match[2]?.toLowerCase() ?? "";
+			const scale =
+				unit.startsWith("ms") || unit.startsWith("milli")
+					? 1
+					: unit.startsWith("h")
+						? 3_600_000
+						: unit.startsWith("m")
+							? 60_000
+							: 1000;
+			total += Number(match[1]) * scale;
+		}
+		if (total > 0) return Math.ceil(total);
+		const bare = /^\d+(?:\.\d+)?\b/u.exec(errorMessage.slice(start));
+		if (bare) return Math.ceil(Number(bare[0]) * 1000);
 	}
 	return futureResetWaitMs(
 		[
@@ -401,17 +430,17 @@ export function failureRetryAfterMs(
  * The wait a provider stated for a failure that time can clear; null when it stated none. On pay-per-token routes
  * spent billing quota or a bad request stays terminal; on subscription seats rate-limit and quota reset waits hold.
  */
-export function statedRetryWaitMs(
-	message: unknown,
-	errorMessage: string | null | undefined,
-	runtimeId?: string,
-	nowMs?: number,
-): number | null {
-	if (!errorMessage || isHardTerminalError(errorMessage)) return null;
-	const eligible = isSubscriptionRuntimeContext(runtimeId, message)
-		? isSubscriptionRateLimitOrQuotaSignal(errorMessage) || isEngineRetryableAssistantError(errorMessage)
-		: !isProviderQuotaExhausted(errorMessage) && isEngineRetryableAssistantError(errorMessage);
-	if (!eligible) return null;
+export function statedRetryWaitMs(message: unknown, failure: RecoveryFailure, nowMs?: number): number | null {
+	const { message: errorMessage, runtimeId, status } = failure;
+	if (failure.kind !== "transient-provider" && failure.kind !== "terminal-provider") return null;
+	if (isHardTerminalError(errorMessage)) return null;
+	if (failure.kind === "terminal-provider") {
+		if (httpFailure(status) === "terminal-provider") return null;
+		const eligible = isSubscriptionRuntimeContext(runtimeId, message)
+			? isSubscriptionRateLimitOrQuotaSignal(errorMessage, status) || isEngineRetryableAssistantError(errorMessage)
+			: isTransientProviderMessage(errorMessage);
+		if (!eligible) return null;
+	}
 	const wait = failureRetryAfterMs(message, errorMessage, nowMs);
 	return wait !== null && wait > 0 ? wait : null;
 }

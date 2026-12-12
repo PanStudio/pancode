@@ -259,7 +259,9 @@ export async function runCouncil(
 				});
 			}, limit);
 		}
-		const abort = (): void => deps.dispatch.abort(handle.runId, PARENT_CANCEL);
+		const abort = (): void => {
+			deps.dispatch.abort(handle.runId, PARENT_CANCEL);
+		};
 		signal?.addEventListener("abort", abort, { once: true });
 		try {
 			const [summary, receipt] = await Promise.all([

@@ -9,9 +9,10 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { PLAYBOOK_COMMAND_BASE_ENV, type PlaybookCommand } from "../agents/playbook-commands.js";
 import { readVerifiedRun } from "../telemetry/run-record.js";
 import type { RunHostVerificationCheck } from "./types.js";
-import { captureWorkspaceSnapshot } from "./write-boundary.js";
+import { captureWorkspaceSnapshot, checkOutputPaths } from "./write-boundary.js";
 
-const MEMO_VERSION = 3;
+// Earlier passes could name the checkout from before the slot wait (#18).
+const MEMO_VERSION = 4;
 
 interface MemoEntry {
 	key: string;
@@ -22,6 +23,7 @@ interface MemoEntry {
 interface MemoFile {
 	version: typeof MEMO_VERSION;
 	entries: MemoEntry[];
+	outputs?: Record<string, string>;
 }
 
 function repositoryRoot(cwd: string): string {
@@ -33,7 +35,7 @@ function repositoryRoot(cwd: string): string {
 }
 
 /** Untracked files git does not ignore under `root`; undefined when git cannot list them. */
-function untrackedCount(root: string): number | undefined {
+function untrackedPaths(root: string): Set<string> | undefined {
 	try {
 		const listed = gitExecFileSync(["-C", root, "ls-files", "--others", "--exclude-standard", "-z"], {
 			encoding: "utf8",
@@ -41,7 +43,7 @@ function untrackedCount(root: string): number | undefined {
 			timeout: 30_000,
 			maxBuffer: 64 * 1024 * 1024,
 		});
-		return listed.split("\0").filter((entry) => entry.length > 0).length;
+		return new Set(listed.split("\0").filter((entry) => entry.length > 0));
 	} catch {
 		return undefined;
 	}
@@ -51,9 +53,7 @@ function untrackedCount(root: string): number | undefined {
  * The checkout a check judged: its root, HEAD, a digest of HEAD plus working-tree content, and how many untracked
  * files it held, which HEAD alone does not name.
  */
-export function checkedTree(
-	cwd: string,
-): { root: string; head: string; fingerprint: string; untracked?: number } | null {
+export function checkedTree(cwd: string) {
 	try {
 		const snapshot = captureWorkspaceSnapshot(repositoryRoot(cwd));
 		const fingerprint = sha256Hex(
@@ -62,8 +62,14 @@ export function checkedTree(
 				entries: [...snapshot.entries.entries()].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
 			}),
 		);
-		const untracked = untrackedCount(snapshot.root);
-		return { root: snapshot.root, head: snapshot.head, fingerprint, ...(untracked !== undefined ? { untracked } : {}) };
+		const untracked = untrackedPaths(snapshot.root);
+		const tree = {
+			root: snapshot.root,
+			head: snapshot.head,
+			fingerprint,
+			...(untracked !== undefined ? { untracked: untracked.size } : {}),
+		};
+		return { tree, snapshot, untracked };
 	} catch {
 		return null;
 	}
@@ -96,6 +102,72 @@ export function storeMemoEntry(stateDir: string, entry: MemoEntry): void {
 		memo.entries = [entry, ...memo.entries.filter((candidate) => candidate.key !== entry.key)].slice(0, 512);
 		writeMemo(stateDir, memo);
 	});
+}
+
+function recordCheckOutputs(
+	stateDir: string,
+	key: (path: string) => string,
+	after: NonNullable<ReturnType<typeof checkedTree>>,
+	outputs: ReadonlyArray<string>,
+	onDiagnostic?: (error: unknown) => void,
+): void {
+	const fresh = new Map<string, string>();
+	for (const path of outputs) {
+		const token = after.snapshot.entries.get(path);
+		if (after.untracked?.has(path) && token?.startsWith("blob:")) fresh.set(key(path), token);
+	}
+	if (fresh.size === 0) return;
+	try {
+		withStateFileLockSync(memoPath(stateDir), () => {
+			const memo = readMemo(stateDir);
+			const recent = new Map(Object.entries(memo.outputs ?? {}));
+			for (const [id, token] of fresh) {
+				recent.delete(id);
+				recent.set(id, token);
+			}
+			memo.outputs = Object.fromEntries([...recent].slice(-512));
+			writeMemo(stateDir, memo);
+		});
+	} catch (error) {
+		onDiagnostic?.(error);
+	}
+}
+
+/**
+ * Remember only bytes produced by this check, never a verdict. A worker edit breaks the match (#18).
+ * Returns "matched" when every change is a new or previously recorded check output, "recorded_untracked"
+ * when only untracked files changed (recording the bytes just written so one rerun can recognize a report
+ * the worker wrote before the host check), and "changed" otherwise.
+ */
+export function checkOnlyWroteOutputs(
+	stateDir: string,
+	judgment: string,
+	before: NonNullable<ReturnType<typeof checkedTree>>,
+	after: NonNullable<ReturnType<typeof checkedTree>>,
+	onDiagnostic?: (error: unknown) => void,
+): "matched" | "recorded_untracked" | "changed" {
+	const key = (path: string) => sha256Hex(JSON.stringify([judgment, before.tree.root, path]));
+	const previous = readMemo(stateDir).outputs;
+	const matched = checkOutputPaths(
+		before.snapshot,
+		after.snapshot,
+		(path, token) =>
+			before.untracked?.has(path) === true && after.untracked?.has(path) === true && previous?.[key(path)] === token,
+	);
+	if (matched !== null) {
+		recordCheckOutputs(stateDir, key, after, matched, onDiagnostic);
+		return "matched";
+	}
+	const untracked = checkOutputPaths(
+		before.snapshot,
+		after.snapshot,
+		(path) => before.untracked?.has(path) === true && after.untracked?.has(path) === true,
+	);
+	if (untracked !== null && untracked.length > 0 && untracked.every((path) => after.untracked?.has(path) === true)) {
+		recordCheckOutputs(stateDir, key, after, untracked, onDiagnostic);
+		return "recorded_untracked";
+	}
+	return "changed";
 }
 
 /**

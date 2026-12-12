@@ -24,12 +24,27 @@ import {
 } from "../../tools/verify/scripts.js";
 import type { PlaybookCommand } from "../agents/playbook-commands.js";
 import { CODE_STEP_CAPTURE_MAX_BYTES, CODE_STEP_CLEANUP_FAILURES, runCodeStep } from "./code-step.js";
-import { checkedTree, memoEvidenceSealed, memoKey, readMemo, storeMemoEntry } from "./host-verification-memo.js";
+import {
+	checkedTree,
+	checkOnlyWroteOutputs,
+	memoEvidenceSealed,
+	memoKey,
+	readMemo,
+	storeMemoEntry,
+} from "./host-verification-memo.js";
 import { nothingChanged, type ResolvedCheck, scopedToTask } from "./host-verification-scope.js";
 import type { RunHostVerificationCheck } from "./types.js";
 import { type VerificationSlotEvents, withVerificationSlot } from "./verification-slot.js";
 
 export const OUTPUT_TAIL_BYTES = 2_048;
+
+const STALE_CHECKOUT_SLOT_TAIL = "Host verification: checkout changed while waiting for the slot; nothing ran.";
+const STALE_CHECKOUT_EXEC_TAIL = "Host verification: checkout changed during execution; the pass is stale.";
+
+/** Whether a check result reflects stale checkout evidence rather than a product failure (#18). */
+export function isStaleCheckoutCheck(check: Pick<RunHostVerificationCheck, "outputTail">): boolean {
+	return check.outputTail === STALE_CHECKOUT_SLOT_TAIL || check.outputTail === STALE_CHECKOUT_EXEC_TAIL;
+}
 
 export function outputTail(value: string): string {
 	const bytes = Buffer.from(value, "utf8");
@@ -115,6 +130,7 @@ function judgeResolvedCheck(
 async function runSealedReproduce(
 	resolvedCheck: ResolvedCheck,
 	shellSandbox: MainSandboxPolicy | undefined,
+	signal?: AbortSignal,
 ): Promise<RunHostVerificationCheck> {
 	const sealed = resolvedCheck.reproduce;
 	const argv = [...resolvedCheck.argv];
@@ -138,6 +154,7 @@ async function runSealedReproduce(
 		timeoutMs: resolvedCheck.timeoutMs,
 		spec: sealed.spec,
 		workspaceRoot: root,
+		...(signal ? { signal } : {}),
 		...(sealed.referenceSha256 !== undefined ? { referenceSha256: sealed.referenceSha256 } : {}),
 		...(shellSandbox !== undefined ? { shellSandbox } : {}),
 	});
@@ -196,13 +213,42 @@ interface ResolvedCheckRun {
 export async function runResolvedCheck(
 	input: ResolvedCheckRun,
 ): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
+	try {
+		input.signal?.throwIfAborted();
+		const outcome = await checkInSlot(input);
+		input.signal?.throwIfAborted();
+		return outcome;
+	} catch (error) {
+		if (!input.signal?.aborted) throw error;
+		const { check, argv, cwd } = input.resolvedCheck;
+		return {
+			check: {
+				check,
+				argv: [...argv],
+				cwd,
+				exitCode: 1,
+				durationMs: 0,
+				memo: false,
+				notRun: "shutdown",
+				outputTail: "Host verification canceled.",
+			},
+			outputExcerpt: "",
+		};
+	}
+}
+
+async function checkInSlot(
+	input: ResolvedCheckRun,
+): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
 	const resolvedCheck = input.resolvedCheck;
 	const note = `host verification ${resolvedCheck.check} for run ${input.runId}`;
 	if (resolvedCheck.kind === "reproduce") {
 		const check = await withVerificationSlot(
 			note,
-			() => runSealedReproduce(resolvedCheck, input.shellSandbox),
+			() => runSealedReproduce(resolvedCheck, input.shellSandbox, input.signal),
 			input.slot,
+			undefined,
+			input.signal,
 		);
 		return { check, outputExcerpt: check.outputTail };
 	}
@@ -230,47 +276,52 @@ export async function runResolvedCheck(
 		description: `Host verification check ${resolvedCheck.check}.`,
 	};
 	const judgmentKey = checkDedupeKey(resolvedCheck);
-	const tree = checkedTree(resolvedCheck.cwd) ?? undefined;
-	const fingerprint = tree?.fingerprint ?? null;
+	const intended = checkedTree(resolvedCheck.cwd);
 	// A judged verdict is never memoized: a memo hit is authenticated only as a sealed exit 0, and a stored pass would
 	// stand in for a judgement against a reference or baseline the fingerprint does not cover.
 	const memoable = resolvedCheck.kind !== "numeric-compare" && resolvedCheck.kind !== "perf-budget";
-	const key = fingerprint === null || !memoable ? null : memoKey(command, judgmentKey, fingerprint, input.env);
-	const memoHit = (): { check: RunHostVerificationCheck; outputExcerpt: string } | undefined => {
-		const hit =
-			key === null || fingerprint === null
-				? undefined
-				: readMemo(input.stateDir).entries.find(
-						(entry) =>
-							entry.key === key &&
-							entry.check.exitCode === 0 &&
-							memoEvidenceSealed(input.stateDir, entry, resolvedCheck.check, fingerprint),
-					);
-		if (hit === undefined) return undefined;
-		// A memo hit is always a pass, so no caller ever needs its output for
-		// attribution; the empty excerpt says the fresh output does not exist.
-		// The tree is stamped fresh on a hit: the memo matched this tree's content,
-		// but its stored entry names whichever checkout first produced the pass (F6).
-		return {
-			check: {
-				...hit.check,
-				argv: [...hit.check.argv],
-				memo: true,
-				evidenceRunId: hit.runId,
-				...(tree !== undefined ? { tree } : {}),
-			},
-			outputExcerpt: "",
-		};
+	const lookup = (checkout: typeof intended) => {
+		if (!checkout || !memoable) return { key: null };
+		const { tree } = checkout;
+		const key = memoKey(command, judgmentKey, tree.fingerprint, input.env);
+		const hit = readMemo(input.stateDir).entries.find(
+			(entry) =>
+				entry.key === key &&
+				entry.check.exitCode === 0 &&
+				memoEvidenceSealed(input.stateDir, entry, resolvedCheck.check, tree.fingerprint),
+		);
+		// Stamp the current checkout, not the one that first produced the pass (F6).
+		const check = hit && { ...hit.check, argv: [...hit.check.argv], memo: true, evidenceRunId: hit.runId, tree };
+		return { key, check };
 	};
-	const hit = memoHit();
-	if (hit !== undefined) return hit;
-	// A check scoped to the task's own files is small; every other one takes the slot, and a pass another
-	// process stored for this tree while this one waited answers it.
-	if (scopedToTask.has(resolvedCheck)) return spawnResolvedCheck(input, command, judgmentKey, key, tree);
+	const first = lookup(intended);
+	if (first.check) return { check: first.check, outputExcerpt: "" };
+	if (scopedToTask.has(resolvedCheck)) return spawnResolvedCheck(input, command, judgmentKey, first.key, intended);
 	return withVerificationSlot(
 		note,
-		async () => memoHit() ?? (await spawnResolvedCheck(input, command, judgmentKey, key, tree)),
+		async () => {
+			const checkout = checkedTree(resolvedCheck.cwd);
+			if (checkout?.tree.fingerprint !== intended?.tree.fingerprint || checkout?.tree.root !== intended?.tree.root) {
+				return {
+					check: {
+						check: resolvedCheck.check,
+						argv: [...command.argv],
+						cwd: resolvedCheck.cwd,
+						exitCode: 1,
+						durationMs: 0,
+						memo: false,
+						notRun: "refused" as const,
+						outputTail: STALE_CHECKOUT_SLOT_TAIL,
+					},
+					outputExcerpt: "",
+				};
+			}
+			const { key, check } = lookup(checkout);
+			return check ? { check, outputExcerpt: "" } : spawnResolvedCheck(input, command, judgmentKey, key, checkout);
+		},
 		input.slot,
+		undefined,
+		input.signal,
 	);
 }
 
@@ -279,8 +330,10 @@ async function spawnResolvedCheck(
 	command: PlaybookCommand,
 	judgmentKey: string,
 	key: string | null,
-	tree: RunHostVerificationCheck["tree"],
+	checkout: ReturnType<typeof checkedTree>,
+	allowUntrackedRetry = true,
 ): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
+	const tree = checkout?.tree;
 	const resolvedCheck = input.resolvedCheck;
 	const judged = resolvedCheck.kind === "numeric-compare" || resolvedCheck.kind === "perf-budget";
 	const captureMaxBytes = judged ? JUDGED_CHECK_MAX_OUTPUT_BYTES : CODE_STEP_CAPTURE_MAX_BYTES;
@@ -310,6 +363,7 @@ async function spawnResolvedCheck(
 			: await runProvenanceProbes(numeric.provenance, {
 					cwd: resolvedCheck.cwd,
 					workspaceRoot: resolvedCheck.cwd,
+					...(input.signal ? { signal: input.signal } : {}),
 					...(input.shellSandbox !== undefined ? { shellSandbox: input.shellSandbox } : {}),
 				});
 	const seed = numeric?.seed;
@@ -325,6 +379,7 @@ async function spawnResolvedCheck(
 	// Every run is judged; one that fails to execute or to be judged ends the repetition, while one outside the
 	// tolerance is recorded and the rest still run, so the spread covers every run that produced a payload.
 	for (let run = 1; run <= runCount; run += 1) {
+		input.signal?.throwIfAborted();
 		const outcome = await runCodeStep({
 			stepId: runCount > 1 ? `${stepId}-run${run}` : stepId,
 			command: runCommand,
@@ -335,6 +390,7 @@ async function spawnResolvedCheck(
 			...(input.shellSandbox !== undefined ? { shellSandbox: input.shellSandbox } : {}),
 			...(input.signal !== undefined ? { signal: input.signal } : {}),
 		});
+		input.signal?.throwIfAborted();
 		durationMs += outcome.record.durationMs;
 		// outputTruncated also covers the report excerpt; only capture loss prevents judgement.
 		let judgement: Judgement =
@@ -404,6 +460,27 @@ async function spawnResolvedCheck(
 		...(judgement.report !== undefined ? { report: judgement.report } : {}),
 		...(tree !== undefined ? { tree } : {}),
 	};
+	input.signal?.throwIfAborted();
+	if (check.exitCode === 0 && !noTests && checkout !== null) {
+		const after = checkedTree(resolvedCheck.cwd);
+		if (after?.tree.fingerprint !== checkout.tree.fingerprint || after.tree.root !== checkout.tree.root) {
+			const outputChange = after
+				? checkOnlyWroteOutputs(input.stateDir, judgmentKey, checkout, after, input.onDiagnostic)
+				: "changed";
+			if (outputChange === "matched") return { check, outputExcerpt: outcome.report.outputExcerpt };
+			if (outputChange === "recorded_untracked" && allowUntrackedRetry && after !== null) {
+				const retryKey =
+					resolvedCheck.kind !== "numeric-compare" && resolvedCheck.kind !== "perf-budget"
+						? memoKey(command, judgmentKey, after.tree.fingerprint, input.env)
+						: null;
+				return spawnResolvedCheck(input, command, judgmentKey, retryKey, after, false);
+			}
+			check.exitCode = 1;
+			delete check.report;
+			check.outputTail = STALE_CHECKOUT_EXEC_TAIL;
+			return { check, outputExcerpt: "" };
+		}
+	}
 	if (check.exitCode === 0 && !noTests && key !== null && checkDedupeKey(resolvedCheck) === judgmentKey) {
 		try {
 			storeMemoEntry(input.stateDir, { key, runId: input.runId, check });

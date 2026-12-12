@@ -201,7 +201,7 @@ interface RunEffectsRecorderOptions {
 	sessionVerifiers?: ReadonlyArray<SessionVerifier>;
 	/**
 	 * Fires once for each successful call, a chain step on its own, that changed the workspace as the exploration notes
-	 * read it ({@link callChangesTree}), so a write outside `cwd` or in a scratch root never fires it (X4).
+	 * read it ({@link callChangesTree}), so a scratch write never fires it (X4).
 	 */
 	onWorkspaceChange?(toolCallId: string): void;
 	/** Precomputed {@link gitRunsConfiguredHelpers} answer so async spawn never forks git synchronously (265c). */
@@ -394,7 +394,7 @@ export function checkOutputReader(
 	/** Git's ignore and tracking answers, shared by every reader of one run and never kept past it (x6-7). */
 	gitAnswers = new Map<string, boolean>(),
 	startedAt?: number,
-): CheckOutputReader & { outsideOrScratch(base: string): (target: string) => boolean } {
+): CheckOutputReader & { outsideOrScratch(base: string, countExternal?: boolean): (target: string) => boolean } {
 	const git = (args: string[], target: string, answer: (status: number | null) => boolean): boolean => {
 		const key = `${args[0]}\0${target}`;
 		let known = gitAnswers.get(key);
@@ -430,20 +430,21 @@ export function checkOutputReader(
 			.replace(/\$\{(TMPDIR|HOME)\}|\$(TMPDIR|HOME)(?![A-Za-z0-9_])/gu, (_, braced, bare) => env[braced ?? bare] || "\0");
 		return /^~|[$`\0]/u.test(expanded) ? null : expanded;
 	};
-	const landsOutside = (resolved: string, inTreeScratch: boolean): boolean => {
-		if (!isSameOrDescendant(resolved, cwd)) return true;
-		// A temp dir or scratch root inside the workspace holds a check's logs, but a write there changes the tree (x8-4).
-		if (!inTreeScratch) return false;
-		if (isSameOrDescendant(resolved, tmpdir()) && !isSameOrDescendant(cwd, tmpdir())) return true;
+	const inScratch = (resolved: string): boolean => {
+		// A checkout under a temp root is still a workspace; its siblings are still scratch.
+		const inWorkspace = isSameOrDescendant(resolved, cwd);
+		const contains = (root: string) =>
+			isSameOrDescendant(resolved, root) && !(inWorkspace && isSameOrDescendant(cwd, root));
+		if (contains(tmpdir())) return true;
 		scratch ??= effectiveScratchRoots(configuredScratchRoots, cwd);
-		return scratch.some((root) => isSameOrDescendant(resolved, root) && !isSameOrDescendant(cwd, root));
+		return scratch.some(contains);
 	};
 	const reader = (base: string, logs?: ReadonlySet<string>) => (target: string) => {
 		if (/\.log$/u.test(target)) return true;
 		const expanded = expand(target);
 		if (expanded === null) return false;
 		const resolved = path.resolve(base, expanded);
-		if (landsOutside(resolved, true)) return true;
+		if (!isSameOrDescendant(resolved, cwd) || inScratch(resolved)) return true;
 		if (gitIgnores(resolved)) return true;
 		return logs?.has(target) === true && !changedByRun.has(resolved) && untracked(resolved) && !predatesRun(resolved);
 	};
@@ -454,24 +455,23 @@ export function checkOutputReader(
 		outside(base: string) {
 			return (target: string) => {
 				const expanded = expand(target);
-				return expanded !== null && landsOutside(path.resolve(base, expanded), false);
+				return expanded !== null && !isSameOrDescendant(path.resolve(base, expanded), cwd);
 			};
 		},
-		/** As `outside`, but a target in the temp dir or a scratch root inside the workspace lands outside it too (X4). */
-		outsideOrScratch(base: string) {
+		outsideOrScratch(base: string, countExternal = false) {
 			return (target: string) => {
 				const expanded = expand(target);
-				return expanded !== null && landsOutside(path.resolve(base, expanded), true);
+				if (expanded === null) return false;
+				const resolved = path.resolve(base, expanded);
+				return (!countExternal && !isSameOrDescendant(resolved, cwd)) || inScratch(resolved);
 			};
 		},
 	});
 }
 
 /**
- * Whether a call changed the workspace as the exploration notes read progress (exploration design 3.4, X4): the
- * finish gate's reading ({@link classifyCall}), except that a named write landing outside `cwd`, in the temp dir or in
- * a scratch root leaves the tree as it was, so a scratch file is never the edit a note asked for. The read-streak rule
- * resets on it, and a worker's thrash note settles `acted` on it.
+ * Progress for the exploration notes (X4). A direct edit can be the requested task even outside `cwd`.
+ * Scratch output never counts, and a shell command still has to change the workspace.
  */
 export function callChangesTree(
 	toolName: string,
@@ -479,7 +479,7 @@ export function callChangesTree(
 	cwd: string,
 	options: { env?: NodeJS.ProcessEnv; scratchRoots?: ReadonlyArray<string>; gitHelpers?: boolean } = {},
 ): boolean {
-	const outputTarget = workspaceOutputTarget(cwd, options);
+	const outputTarget = workspaceOutputTarget(cwd, options, toolName === ToolNames.Edit || toolName === ToolNames.Write);
 	return classifyCall(toolName, args, { cwd, outputTarget, gitHelpers: options.gitHelpers === true }).changesTree;
 }
 
@@ -487,11 +487,12 @@ export function callChangesTree(
 function workspaceOutputTarget(
 	cwd: string,
 	options: { env?: NodeJS.ProcessEnv; scratchRoots?: ReadonlyArray<string> } = {},
+	countExternal = false,
 ): CheckOutputReader {
 	const reader = checkOutputReader(cwd, options.env, options.scratchRoots);
 	return Object.assign((base: string, logs?: ReadonlySet<string>) => reader(base, logs), {
 		changed: reader.changed,
-		outside: reader.outsideOrScratch,
+		outside: (base: string) => reader.outsideOrScratch(base, countExternal),
 	});
 }
 

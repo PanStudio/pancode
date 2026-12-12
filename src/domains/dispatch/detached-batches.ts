@@ -20,16 +20,24 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { pancodeStateDir } from "../../core/xdg.js";
+import { readSessionFileEntries, sessionCurrentPath, sessionRecorded } from "../../engine/session.js";
 import { registeredLiveOwner } from "../../lib/heartbeat/live-owner.js";
-import type { CollectiveView } from "../agentives/index.js";
+import { committedCollections } from "../../lib/turn-control/index.js";
+import type { CollectiveView, LedgerSource } from "../agentives/index.js";
 import {
 	collectCollective,
 	detachCollective,
 	foldLedger,
+	heldLedger,
+	ledgerDir,
+	ledgerFilesVersion,
 	listHostLedgerIds,
 	normalizeLedgerId,
 	openCollective,
-	readLedgerSource,
+	readAgentLedgerFiles,
 	SESSIONLESS_COLLECTOR,
 	tellCollectiveOwner,
 } from "../agentives/index.js";
@@ -55,6 +63,8 @@ export interface DetachedBatchRecord {
 	createdAt: string;
 	/** ISO timestamp when the batch's results were collected; null while open. */
 	collectedAt: string | null;
+	/** Reserved for automatic insertion but not yet committed to that session (#16). */
+	pendingCollector?: string | null;
 	/** Session that first collected the batch, when the collector named one. */
 	collectedBy?: string;
 	/**
@@ -142,27 +152,52 @@ function projectDetachedBatch(ledgerId: string, view: CollectiveView): DetachedB
 		...(detached.cwd !== undefined ? { cwd: detached.cwd } : {}),
 		createdAt: detached.at,
 		collectedAt: view.collectedAt ?? null,
+		...(view.pendingCollector !== undefined
+			? { pendingCollector: view.pendingCollector === SESSIONLESS_COLLECTOR ? null : view.pendingCollector }
+			: {}),
 		...(collectedBy !== undefined ? { collectedBy } : {}),
 		...(view.toldAt !== undefined ? { ownerToldAt: view.toldAt } : {}),
 		...(view.policy.form === "peers" ? { board: { ledger: ledgerId, collective: view.id } } : {}),
 	};
 }
 
-function readLedgerDetachedBatches(ledgerId: string): Array<{ collective: string; record: DetachedBatchRecord }> {
-	let source: ReturnType<typeof readLedgerSource>;
+type LedgerBatch = { collective: string; record: DetachedBatchRecord };
+const projections = new Map<
+	string,
+	{ version: string; last: LedgerSource["entries"][number] | undefined; batches: LedgerBatch[] }
+>();
+
+function readLedgerDetachedBatches(ledgerId: string): LedgerBatch[] {
+	const dir = ledgerDir(ledgerId);
+	const live = heldLedger(ledgerId);
+	const last = live?.source.entries.at(-1);
+	let version: string;
+	let views: CollectiveView[];
 	try {
-		source = readLedgerSource(ledgerId);
+		version = ledgerFilesVersion(dir);
+		const prior = projections.get(dir);
+		if (prior?.version === version && prior.last === last) return prior.batches;
+		// A new owner may have appended since our last flush. Only the writer's unflushed suffix can be ahead of disk.
+		const disk = readAgentLedgerFiles(ledgerId);
+		views =
+			live && live.source.epoch >= disk.epoch && live.source.entries.length > disk.entries.length
+				? live.collectiveViews()
+				: foldLedger(disk.entries).collectives;
 	} catch {
 		return [];
 	}
-	if (source.entries.length === 0) return [];
-	const folded = foldLedger(source.entries);
-	const out: Array<{ collective: string; record: DetachedBatchRecord }> = [];
-	for (const view of folded.collectives) {
+	const batches: LedgerBatch[] = [];
+	for (const view of views) {
 		const record = projectDetachedBatch(ledgerId, view);
-		if (record !== null) out.push({ collective: view.id, record });
+		if (record !== null) batches.push({ collective: view.id, record });
 	}
-	return out;
+	projections.delete(dir);
+	projections.set(dir, { version, last, batches });
+	if (projections.size > 512) {
+		const oldest = projections.keys().next().value;
+		if (oldest !== undefined) projections.delete(oldest);
+	}
+	return batches;
 }
 
 function locateDetachedBatch(
@@ -183,6 +218,35 @@ function locateDetachedBatch(
 /** Another live process owns the batch's session, and so its ledger (spec 7.2, D16). */
 function ownedElsewhere(record: DetachedBatchRecord): boolean {
 	return record.sessionId !== null && registeredLiveOwner(record.sessionId) !== null;
+}
+
+const preparations = new Map<string, AbortSignal>();
+const preparationKey = (id: string, session: string) => JSON.stringify([pancodeStateDir(), id, session]);
+
+/** A stopped collector has either delivered the result or left it for another session (#16). */
+function pendingDelivery(id: string, session: string): "held" | "open" | { at: string } {
+	const signal = preparations.get(preparationKey(id, session));
+	if (signal && !signal.aborted) return "held";
+	if (session === SESSIONLESS_COLLECTOR) return "open";
+	if (registeredLiveOwner(session)) return "held";
+	const state = pancodeStateDir();
+	if (!existsSync(join(state, "sessions")) || !sessionRecorded(state, session)) return "open";
+	try {
+		const at = committedCollections(readSessionFileEntries(sessionCurrentPath(session))).get(id);
+		return at === undefined ? "open" : { at };
+	} catch {
+		// An unreadable session is not evidence that its result went undelivered.
+		return "held";
+	}
+}
+
+function deliveryView(record: DetachedBatchRecord): DetachedBatchRecord {
+	if (record.pendingCollector === undefined) return record;
+	const { pendingCollector, ...batch } = record;
+	const delivery = pendingDelivery(record.id, pendingCollector ?? SESSIONLESS_COLLECTOR);
+	if (delivery === "held") return record;
+	if (delivery === "open" || pendingCollector === null) return batch;
+	return { ...batch, collectedBy: pendingCollector, collectedAt: delivery.at };
 }
 
 export async function registerDetachedBatch(input: RegisterDetachedBatchInput): Promise<DetachedBatchRecord> {
@@ -227,8 +291,9 @@ export async function registerDetachedBatch(input: RegisterDetachedBatchInput): 
 export function listDetachedBatches(opts?: { includeCollected?: boolean }): ReadonlyArray<DetachedBatchRecord> {
 	const batches: DetachedBatchRecord[] = [];
 	for (const ledgerId of listHostLedgerIds()) {
-		for (const { record } of readLedgerDetachedBatches(ledgerId)) {
-			if (opts?.includeCollected === true || record.collectedAt === null) batches.push(record);
+		for (const entry of readLedgerDetachedBatches(ledgerId)) {
+			const record = deliveryView(entry.record);
+			if (opts?.includeCollected === true || record.collectedAt === null) batches.push(structuredClone(record));
 		}
 	}
 	batches.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -236,7 +301,8 @@ export function listDetachedBatches(opts?: { includeCollected?: boolean }): Read
 }
 
 export function getDetachedBatch(batchId: string): DetachedBatchRecord | null {
-	return locateDetachedBatch(batchId)?.record ?? null;
+	const located = locateDetachedBatch(batchId);
+	return located ? structuredClone(deliveryView(located.record)) : null;
 }
 
 /**
@@ -247,11 +313,37 @@ export function getDetachedBatch(batchId: string): DetachedBatchRecord | null {
 export async function markDetachedBatchCollected(
 	batchId: string,
 	collectorSessionId?: string | null,
+	preparing?: AbortSignal,
 ): Promise<DetachedBatchRecord | null> {
 	const located = locateDetachedBatch(batchId);
 	if (located === null || ownedElsewhere(located.record)) return null;
-	const view = await collectCollective(located.ledger, located.collective, collectorSessionId);
-	return view === undefined ? null : projectDetachedBatch(located.ledger, view);
+	// The first user append can itself create a session. Finish a project-only
+	// reservation under the identity it had before that append.
+	const collector = located.record.pendingCollector === null ? null : collectorSessionId;
+	const key = preparationKey(batchId, collector ?? SESSIONLESS_COLLECTOR);
+	const release = () => {
+		if (preparations.get(key) === preparing) preparations.delete(key);
+	};
+	if (preparing) {
+		preparing.throwIfAborted();
+		preparations.set(key, preparing);
+		preparing.addEventListener("abort", release, { once: true });
+	}
+	let reserved = false;
+	try {
+		const view = await collectCollective(located.ledger, located.collective, collector, undefined, {
+			prepare: preparing !== undefined,
+			canReplace: (session) => pendingDelivery(batchId, session) === "open",
+		});
+		reserved = preparing !== undefined && view?.pendingCollector === (collector ?? SESSIONLESS_COLLECTOR);
+		if (!preparing && view?.collectedBy !== undefined) preparations.delete(key);
+		return view === undefined ? null : projectDetachedBatch(located.ledger, view);
+	} finally {
+		if (!reserved) {
+			preparing?.removeEventListener("abort", release);
+			release();
+		}
+	}
 }
 
 /** Records `collective.told` once the dispatching session learned another session collected the batch. */

@@ -52,9 +52,19 @@ function foldProviderFailure(
 	errorMessage: string | null,
 	inPlaceRecovery: boolean,
 ): void {
+	delete attempt.providerWait;
 	if (errorMessage !== null) {
 		attempt.failureMessage = errorMessage;
 		attempt.providerErrorMessage = errorMessage;
+		const { retryAfterMs, retryWaitRemainingMs } = message;
+		if (
+			inPlaceRecovery &&
+			typeof retryAfterMs === "number" &&
+			retryAfterMs > 0 &&
+			typeof retryWaitRemainingMs === "number"
+		) {
+			attempt.providerWait = { delayMs: retryAfterMs, remainingMs: retryWaitRemainingMs };
+		}
 		return;
 	}
 	if (!inPlaceRecovery || attempt.providerErrorMessage === null) return;

@@ -102,22 +102,22 @@ function cancel(deps: SteerToolDeps, runId: string): ToolResult {
 	// run, which keys no assignment, so a hosted attempt waiting on its retry read as finished (bt-45 follow-up).
 	const assignment = deps.dispatch.assignments?.getStored(runId) ?? null;
 	if (!run && !assignment) return { kind: "error", message: `steer: unknown run or assignment '${runId}'` };
-	if (assignment?.status === "running") {
-		const assignmentId = assignment.assignmentId;
-		deps.dispatch.abort(assignmentId, STEER_CANCEL);
+	const assignmentId = assignment?.status === "running" ? assignment.assignmentId : undefined;
+	if (assignmentId === undefined && (!run || TERMINAL_STATUSES.has(run.status))) {
+		return {
+			kind: "error",
+			message: `steer: run or assignment '${runId}' already finished (state=${assignment?.status ?? run?.outcome ?? run?.status ?? "unknown"}); nothing to cancel`,
+		};
+	}
+	if (deps.dispatch.abort(assignmentId ?? runId, STEER_CANCEL) === "too_late")
+		return { kind: "error", message: `steer: too late to cancel '${runId}'; landing or sealing has started` };
+	if (assignmentId !== undefined) {
 		return {
 			kind: "ok",
 			output: `cancellation signalled for assignment ${assignmentId}; its current attempt will finalize and no future attempt will start.`,
 			details: { action: "cancel", runId: assignmentId, assignmentId },
 		};
 	}
-	if (!run || TERMINAL_STATUSES.has(run.status)) {
-		return {
-			kind: "error",
-			message: `steer: run or assignment '${runId}' already finished (state=${assignment?.status ?? run?.outcome ?? run?.status ?? "unknown"}); nothing to cancel`,
-		};
-	}
-	deps.dispatch.abort(runId, STEER_CANCEL);
 	return {
 		kind: "ok",
 		output: `cancellation signalled for run ${runId}; the run finalizes with outcome=canceled and its run record notes the cancellation.`,
