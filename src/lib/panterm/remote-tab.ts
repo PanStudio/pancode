@@ -172,30 +172,55 @@ export function buildRemoteTabSshArgs(endpoint: RemoteTabSshEndpoint, action: Re
 	return args;
 }
 
-function startDiscardingTtyInput(): (() => void) | null {
+interface TtyInputDiscarder {
+	readonly start: () => void;
+	readonly handoff: () => void;
+	readonly restore: () => void;
+}
+
+function createTtyInputDiscarder(): TtyInputDiscarder {
 	const stdin = process.stdin;
-	if (!stdin.isTTY || typeof stdin.setRawMode !== "function") return null;
-	const wasRaw = stdin.isRaw;
+	let active = false;
+	let rawChanged = false;
+	let originalRaw = false;
 	const discard = (): void => {
-		// Drop bytes entered while disconnected so the kernel PTY buffer never replays them on reattach.
+		// Drop bytes entered while disconnected or starting so the kernel PTY buffer never replays them on attach.
 	};
-	try {
-		// Always issue setRawMode(true) because a dead child viewer may have modified kernel termios outside Node's cache.
-		stdin.setRawMode(true);
-		stdin.on("data", discard);
-		stdin.resume();
-	} catch {
-		return null;
-	}
-	return () => {
+	const detachReader = (): void => {
+		if (!active) return;
+		active = false;
 		stdin.off("data", discard);
 		stdin.pause();
 		stdin.unref?.();
-		try {
-			stdin.setRawMode(wasRaw);
-		} catch {
-			// Best-effort restore before spawning the next viewer.
-		}
+	};
+	return {
+		start: (): void => {
+			if (!stdin.isTTY || typeof stdin.setRawMode !== "function") return;
+			if (!rawChanged) originalRaw = stdin.isRaw;
+			try {
+				// Always issue setRawMode(true) because a dead child viewer may have modified kernel termios outside Node's cache.
+				stdin.setRawMode(true);
+				rawChanged = true;
+				if (!active) {
+					active = true;
+					stdin.on("data", discard);
+					stdin.resume();
+				}
+			} catch {
+				// Best-effort discard; leave stdin untouched if termios cannot be modified.
+			}
+		},
+		handoff: detachReader,
+		restore: (): void => {
+			detachReader();
+			if (!rawChanged) return;
+			rawChanged = false;
+			try {
+				stdin.setRawMode(originalRaw);
+			} catch {
+				// Best-effort restore when leaving the supervisor or handing off without a probe.
+			}
+		},
 	};
 }
 
@@ -204,6 +229,7 @@ interface SpawnViewerOptions {
 	readonly inspectStatus?: () => Promise<RemoteTabLifecycleState>;
 	readonly firstProbeDelayMs?: number;
 	readonly repeatProbeDelayMs?: number;
+	readonly steadyRepeatProbeDelayMs?: number;
 	readonly onAttached?: () => void;
 }
 
@@ -223,6 +249,7 @@ function spawnViewerOnce(
 		let exited = false;
 		let attachedObservedAt: number | null = null;
 		let probeTimer: ReturnType<typeof setTimeout> | null = null;
+		let probeCount = 0;
 
 		const clearProbeTimer = (): void => {
 			if (probeTimer !== null) {
@@ -236,6 +263,11 @@ function spawnViewerOnce(
 			probeTimer = setTimeout(() => {
 				probeTimer = null;
 				if (exited || attachedObservedAt !== null || options.inspectStatus === undefined) return;
+				probeCount += 1;
+				const nextDelay =
+					probeCount < 20
+						? (options.repeatProbeDelayMs ?? 1_000)
+						: Math.max(options.repeatProbeDelayMs ?? 1_000, options.steadyRepeatProbeDelayMs ?? 1_000);
 				void options
 					.inspectStatus()
 					.then((status) => {
@@ -245,11 +277,11 @@ function spawnViewerOnce(
 							options.onAttached?.();
 							return;
 						}
-						scheduleProbe(options.repeatProbeDelayMs ?? 1_000);
+						scheduleProbe(nextDelay);
 					})
 					.catch(() => {
 						if (!exited && attachedObservedAt === null) {
-							scheduleProbe(options.repeatProbeDelayMs ?? 1_000);
+							scheduleProbe(nextDelay);
 						}
 					});
 			}, delayMs);
@@ -310,56 +342,89 @@ export async function runRemoteTabViewerLoop(options: RemoteTabViewerLoopOptions
 		options.onStateChange?.(outcome, attempts);
 		return { outcome, attempts, lastExitCode, lastSignal };
 	};
+	const ttyDiscarder = createTtyInputDiscarder();
+	const fastProbeDelayMs = Math.max(10, Math.min(Math.floor(healthyRunMs / 5), 50));
+	const steadyProbeDelayMs = Math.max(20, Math.min(Math.floor(healthyRunMs / 4), 2_000));
 
-	for (;;) {
-		if (options.signal?.aborted) return finish("detached");
-		if (reconnectDeadline !== null && performance.now() >= reconnectDeadline) return finish("disconnected");
-		attempts += 1;
-		incidentAttempts += 1;
-		const currentAttempt = attempts;
-		options.onStateChange?.(currentAttempt === 1 ? "attaching" : "reconnecting", currentAttempt);
-		const viewerRun = await spawnViewerOnce(options.spawnSpec, {
-			...(options.signal !== undefined ? { signal: options.signal } : {}),
-			...(!preSpawnWasAttached && options.inspectStatus !== undefined
-				? {
-						inspectStatus: options.inspectStatus,
-						firstProbeDelayMs: Math.max(10, Math.min(Math.floor(healthyRunMs / 5), 500)),
-						repeatProbeDelayMs: Math.max(20, Math.min(Math.floor(healthyRunMs / 4), 2_000)),
-						onAttached: () => options.onStateChange?.("attached", currentAttempt),
+	try {
+		for (;;) {
+			if (options.signal?.aborted) return finish("detached");
+			if (reconnectDeadline !== null && performance.now() >= reconnectDeadline) return finish("disconnected");
+			if (preSpawnWasAttached && options.inspectStatus !== undefined) {
+				const rechecked = await options.inspectStatus().catch(() => "unknown" as const);
+				if (options.signal?.aborted) return finish("detached");
+				if (rechecked === "ended") return finish("ended");
+				const remaining = reconnectDeadline === null ? fastProbeDelayMs : reconnectDeadline - performance.now();
+				if (remaining <= 0) return finish("disconnected");
+				if (rechecked !== "detached") {
+					try {
+						const waitMs = Math.min(fastProbeDelayMs, remaining);
+						await sleep(waitMs, undefined, options.signal ? { signal: options.signal } : undefined);
+					} catch {
+						return finish("detached");
 					}
-				: {}),
-		});
-		const exitAt = performance.now();
-		preSpawnWasAttached = false;
-		lastExitCode = viewerRun.code;
-		lastSignal = viewerRun.signal;
+					continue;
+				}
+				preSpawnWasAttached = false;
+			}
+			attempts += 1;
+			incidentAttempts += 1;
+			const currentAttempt = attempts;
+			const probeStartup = options.inspectStatus !== undefined;
+			if (probeStartup) ttyDiscarder.start();
+			else ttyDiscarder.restore();
+			options.onStateChange?.(currentAttempt === 1 ? "attaching" : "reconnecting", currentAttempt);
+			const viewerRun = await spawnViewerOnce(options.spawnSpec, {
+				...(options.signal !== undefined ? { signal: options.signal } : {}),
+				...(probeStartup
+					? {
+							inspectStatus: options.inspectStatus,
+							firstProbeDelayMs: fastProbeDelayMs,
+							repeatProbeDelayMs: fastProbeDelayMs,
+							steadyRepeatProbeDelayMs: steadyProbeDelayMs,
+							onAttached: () => {
+								ttyDiscarder.handoff();
+								options.onStateChange?.("attached", currentAttempt);
+							},
+						}
+					: {}),
+			});
+			const exitAt = performance.now();
+			preSpawnWasAttached = false;
+			lastExitCode = viewerRun.code;
+			lastSignal = viewerRun.signal;
 
-		if (options.signal?.aborted) return finish("detached");
-		if (viewerRun.code === REMOTE_TAB_EXIT_CODES.unknown) return finish("unknown");
-		if (viewerRun.code === REMOTE_TAB_EXIT_CODES.ended) return finish("ended");
-		if (viewerRun.code === REMOTE_TAB_EXIT_CODES.busy) return finish("busy");
-		if (viewerRun.code === REMOTE_TAB_EXIT_CODES.ok && viewerRun.signal === null) {
-			if (!options.inspectStatus) return finish("detached");
-			const finalState = await options.inspectStatus().catch(() => "unknown" as const);
-			if (finalState === "ended") return finish("ended");
-			if (finalState === "detached") return finish("detached");
-			return finish("unknown");
-		}
-		if (!isRetryableViewerDrop(viewerRun.code, viewerRun.signal)) return finish("disconnected");
+			if (options.signal?.aborted) return finish("detached");
+			if (viewerRun.code === REMOTE_TAB_EXIT_CODES.unknown) return finish("unknown");
+			if (viewerRun.code === REMOTE_TAB_EXIT_CODES.ended) return finish("ended");
+			if (viewerRun.code === REMOTE_TAB_EXIT_CODES.busy) return finish("busy");
+			if (viewerRun.code === REMOTE_TAB_EXIT_CODES.ok && viewerRun.signal === null) {
+				if (!options.inspectStatus) return finish("detached");
+				const finalState = await options.inspectStatus().catch(() => "unknown" as const);
+				if (finalState === "ended") return finish("ended");
+				if (finalState === "detached") return finish("detached");
+				return finish("unknown");
+			}
+			if (!isRetryableViewerDrop(viewerRun.code, viewerRun.signal)) return finish("disconnected");
 
-		// Only a demonstrably attached run lasting >= healthyRunMs earns a fresh recovery budget and backoff window.
-		if (viewerRun.attachedObservedAt !== null && exitAt - viewerRun.attachedObservedAt >= healthyRunMs) {
-			incidentAttempts = 1;
-			reconnectDeadline = null;
-			delayMs = initialDelayMs;
-		}
-		if (incidentAttempts >= maxAttempts) return finish("disconnected");
+			// Only a demonstrably attached run lasting >= healthyRunMs earns a fresh recovery budget and backoff window.
+			if (viewerRun.attachedObservedAt !== null && exitAt - viewerRun.attachedObservedAt >= healthyRunMs) {
+				incidentAttempts = 1;
+				reconnectDeadline = null;
+				delayMs = initialDelayMs;
+			}
+			if (incidentAttempts >= maxAttempts) {
+				if (options.inspectStatus) {
+					const probed = await options.inspectStatus().catch(() => "unknown" as const);
+					if (probed === "ended") return finish("ended");
+				}
+				return finish("disconnected");
+			}
 
-		await options.onViewerDrop?.().catch(() => {
-			// Best-effort fencing of orphaned viewer child before discarding input and backing off.
-		});
-		const stopDiscarding = startDiscardingTtyInput();
-		try {
+			ttyDiscarder.start();
+			await options.onViewerDrop?.().catch(() => {
+				// Best-effort fencing of orphaned viewer child before discarding input and backing off.
+			});
 			if (options.inspectStatus) {
 				// Transient control loss (throw or unknown) must not abort reconnect; only confirmed ended is terminal.
 				const probed = await options.inspectStatus().catch(() => "unknown" as const);
@@ -380,8 +445,8 @@ export async function runRemoteTabViewerLoop(options: RemoteTabViewerLoopOptions
 			}
 			if (performance.now() >= reconnectDeadline) return finish("disconnected");
 			delayMs = Math.min(maxDelayMs, delayMs * 2);
-		} finally {
-			stopDiscarding?.();
 		}
+	} finally {
+		ttyDiscarder.restore();
 	}
 }
