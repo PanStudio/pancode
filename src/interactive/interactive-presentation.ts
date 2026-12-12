@@ -154,6 +154,8 @@ export interface InteractivePresentationDeps {
 	getLeaderArmed?: () => boolean;
 	/** Whether a Ctrl+C armed the double tap and its window is still open. */
 	getShutdownArmed?: () => boolean | string;
+	/** Active local voice state (phase, setup detail, stop control); null while idle. */
+	getVoiceState?: () => import("./footer/widgets.js").VoiceChromeState | null;
 	/** Whether a permission prompt owns the keyboard, for the composer's CONFIRM rail. */
 	isAwaitingApproval?: () => boolean;
 	/** True while focus is in the explicit steer composer under an open approval card. */

@@ -424,6 +424,8 @@ export function renderDeckDrawer(
 			? String(Math.floor(state.now / 1000))
 			: "static";
 
+	const voice = state.session.voice ?? null;
+	const voiceKey = `${voice?.phase ?? ""}:${voice?.detail ?? ""}:${voice?.stopLabel ?? ""}:${actionKeyLabel("pancode.dictation.toggle") ?? ""}`;
 	const memoKey =
 		options.themeOverride === undefined && state.factsRevision !== undefined
 			? [
@@ -433,6 +435,7 @@ export function renderDeckDrawer(
 					tierRevision(),
 					skinEpoch(),
 					state.factsRevision,
+					voiceKey,
 					extensionFactsKey(state.extensionFacts),
 					timeKey,
 				].join("|")
@@ -471,6 +474,21 @@ export function renderDeckDrawer(
 		(state.status.phase === "writing" || state.status.phase === "thinking" || state.status.phase === "waiting_model");
 
 	const statusPills: string[] = [];
+	if (voice !== null) {
+		const voiceLabel =
+			voice.phase === "preparing"
+				? "voice setup"
+				: voice.phase === "listening"
+					? w >= 92
+						? `listening (${clean(voice.stopLabel)})`
+						: "listening"
+					: "transcribing";
+		statusPills.push(
+			theme.style(voice.phase === "listening" ? "wordmark" : "warning", `${GLYPH.running} ${voiceLabel}`, {
+				bold: true,
+			}),
+		);
+	}
 	if (unresolved.length > 0) {
 		statusPills.push(
 			theme.style(
@@ -533,6 +551,10 @@ export function renderDeckDrawer(
 		const cachePill =
 			cacheShare !== null && policy.evidence ? `${sep}${theme.fg("annotation", `${cacheShare} cache`)}` : "";
 		statusPills.push(`${theme.fg("success", `${GLYPH.ok} idle`)}${cachePill}`);
+		if (w >= 92) {
+			const voiceTrigger = actionKeyLabel("pancode.dictation.toggle");
+			if (voiceTrigger !== null) statusPills.push(theme.fg("keyboardHint", `${voiceTrigger} dictate`));
+		}
 	}
 	if (activeWorkers.length > 0 && w >= 88) {
 		const fleetKey = actionKeyLabel("pancode.panel.agents");
@@ -816,7 +838,13 @@ export function renderDeckDrawer(
 
 	const visibleRows = rows.slice(0, maxRows);
 	const live =
-		busy || compacting || activeWorkers.length > 0 || bgCalls.length > 0 || ctxActivityRunning || unresolved.length > 0;
+		voice !== null ||
+		busy ||
+		compacting ||
+		activeWorkers.length > 0 ||
+		bgCalls.length > 0 ||
+		ctxActivityRunning ||
+		unresolved.length > 0;
 	const topRail = paintRaisedSurfaceRow(
 		baseTheme,
 		paintSpectrumRule(baseTheme, Math.max(1, w - 2), live ? GLYPH.laneRule : GLYPH.rule),

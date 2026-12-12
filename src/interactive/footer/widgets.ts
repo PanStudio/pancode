@@ -35,6 +35,15 @@ export interface WorkspaceFacts {
 	remote: string | null;
 }
 
+export type VoicePhase = "idle" | "preparing" | "listening" | "stopping";
+
+/** Active voice capture state published to footer and Alt+U deck (never carries partial transcript words). */
+export interface VoiceChromeState {
+	readonly phase: Exclude<VoicePhase, "idle">;
+	readonly detail?: string;
+	readonly stopLabel: string;
+}
+
 export interface SessionFacts {
 	name?: string | null;
 	connection: string | null;
@@ -55,6 +64,8 @@ export interface SessionFacts {
 	 * open. A string is the exact line to show, with the time left and what happens to a draft.
 	 */
 	shutdownArmed?: boolean | string;
+	/** Active local dictation state (phase, setup detail, effective stop control); null/absent while idle. */
+	voice?: VoiceChromeState | null;
 	/**
 	 * Skills whose tool surface stays armed across turns. Shown on the compact
 	 * line while it lasts, so a narrowed tool set is never implicit.

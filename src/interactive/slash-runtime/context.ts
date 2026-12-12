@@ -158,6 +158,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		...(deps.openWeb ? { openWeb: deps.openWeb } : {}),
 		openView: deps.openView,
 		...(deps.attach ? { attach: deps.attach } : {}),
+		...(deps.voice ? { voice: deps.voice } : {}),
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		setThinkingLevel: (level) => {
 			const settings = deps.getSettings?.();

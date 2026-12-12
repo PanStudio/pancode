@@ -40,8 +40,8 @@ export interface KeyBindingDeps {
 	copyCommand?: () => void;
 	/** Empty the composer; false when there is no draft to clear. */
 	clearDraft?: () => boolean;
-	/** Start or stop dictation into the draft. */
-	dictate?: () => void;
+	/** Start or stop dictation into the draft; returns false when blocked by a non-composer surface. */
+	dictate?: () => boolean;
 	interruptWithMessage: () => void;
 	restoreQueuedFollowUps: () => void;
 	openQueueNavigator: () => void;
@@ -89,9 +89,7 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 		case "pancode.editor.clear":
 			return deps.clearDraft?.() ?? false;
 		case "pancode.dictation.toggle":
-			if (!deps.dictate) return false;
-			deps.dictate();
-			return true;
+			return deps.dictate?.() ?? false;
 		case "pancode.message.interrupt":
 			deps.interruptWithMessage();
 			return true;

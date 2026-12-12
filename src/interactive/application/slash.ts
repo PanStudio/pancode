@@ -259,6 +259,7 @@ export function createAppSlash(scope: ApplicationScope) {
 			scope.overlayLifecycle.openViewOverlayState(filter);
 		},
 		attach: attachController,
+		voice: (action) => scope.appInput.voice(action),
 		openWeb: scope.appPresentation.openWeb,
 		...(loopJobs ? { jobs: loopJobs.jobs } : {}),
 		openModel: () => scope.overlayLifecycle.openModelOverlayState(),
