@@ -1211,6 +1211,12 @@
 	height: 1lh;
 	overflow: hidden;
 }
+/* An oversized first shortcut must also wrap out when the draft estimate leaves too little room. */
+.composer__keys::before {
+	content: "";
+	height: 1lh;
+	margin-inline-end: -0.3em;
+}
 .composer__attached {
 	flex: none;
 	margin-inline-start: 0.3em;
@@ -1220,11 +1226,13 @@
 	display: inline;
 }
 .composer__keyboard-hint .keycaps kbd {
+	display: inline-block;
+	vertical-align: top;
 	min-width: 0;
 	padding: 0 var(--space-1);
 	border-bottom-width: 1px;
 	font-size: inherit;
-	line-height: inherit;
+	line-height: 1;
 }
 .composer__keyboard-hint .keycaps kbd + kbd {
 	margin-inline-start: var(--space-1);
