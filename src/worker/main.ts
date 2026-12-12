@@ -52,7 +52,13 @@ import type { WorkerHookTransport } from "../engine/worker-extension-hooks.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types.js";
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
 import { attestedToolNames, attestedToolSchemaSignature } from "../engine/worker-tools.js";
-import { configureStdoutSpool, emitEvent, exitAfterDrain, onStdoutFailure } from "../lib/worker-wire/ndjson.js";
+import {
+	configureStdoutSpool,
+	drainStdout,
+	emitEvent,
+	exitAfterDrain,
+	onStdoutFailure,
+} from "../lib/worker-wire/ndjson.js";
 import { createPeerDataInbox } from "../lib/worker-wire/peer-data.js";
 import {
 	endpointIdentityHash,
@@ -617,10 +623,13 @@ async function main(): Promise<number> {
 		stopHeartbeat();
 		const dropped = demux.droppedLineCount();
 		if (dropped > 0) process.stderr.write(`[worker] dropped ${dropped} unrecognized stdin line(s) after the spec\n`);
+		// Drain stdout before finishing the spool so a silent link stall or EPIPE during drain flips stdout into
+		// detached spool mode and preserves the exited spool for `--attach` replay.
+		const drained = detachSpool !== null ? await drainStdout() : true;
 		const keepForAttach = !capFired && !signalAbort.signal.aborted && (channelDetached || configureStdoutSpool());
 		// A run that finished while its client was away rests: it exits and leaves its spool, marked exited with its
 		// code, as the evidence and notice `pancode worker --attach` replays whenever the client comes back.
-		detachSpool?.finish(finalExitCode, keepForAttach);
+		detachSpool?.finish(drained || finalExitCode !== 0 ? finalExitCode : 1, keepForAttach);
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);
 	}

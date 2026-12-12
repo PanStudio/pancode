@@ -112,6 +112,10 @@ export function emitEvent(event: unknown): void {
 		if (stdoutDetached) return;
 	}
 	if (process.stdout.writableLength + bytes > WORKER_STDOUT_BACKLOG_MAX_BYTES) {
+		if (stdoutSpoolSink !== null) {
+			stdoutDetached = true;
+			return;
+		}
 		failOutput(
 			`the unwritten stdout backlog would pass ${WORKER_STDOUT_BACKLOG_MAX_BYTES} bytes (${process.stdout.writableLength} pending)`,
 			"backlog-full",
@@ -139,12 +143,18 @@ export function emitEvent(event: unknown): void {
  */
 const DRAIN_STDOUT_TIMEOUT_MS = 2000;
 
-async function drainStdout(): Promise<boolean> {
+export async function drainStdout(): Promise<boolean> {
+	if (stdoutDetached && stdoutSpoolSink !== null) return failure === null;
 	const flush = await flushStdout(process.stdout, DRAIN_STDOUT_TIMEOUT_MS);
-	if (flush.kind === "timed-out")
+	if (flush.kind === "timed-out") {
+		if (stdoutSpoolSink !== null) {
+			stdoutDetached = true;
+			return failure === null;
+		}
 		failOutput(`${WORKER_STDOUT_UNDRAINED_REASON} ${DRAIN_STDOUT_TIMEOUT_MS} ms`, "undrained");
-	else if (flush.kind === "failed")
-		failOutput(`stdout write failed: ${flush.error.message}`, "write-failed", flush.error);
+	} else if (flush.kind === "failed") {
+		handleWriteError(`stdout write failed: ${flush.error.message}`, flush.error);
+	}
 	return failure === null;
 }
 
