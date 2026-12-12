@@ -174,6 +174,8 @@ describe("dispatch heartbeat and finalization", () => {
 		writeFileSync(join(project, "input.txt"), "expected\n");
 		execFileSync("git", ["init", "-q", "-b", "main", project]);
 		const checkLog = join(project, "check-runs.log");
+		// Git ignores the log, so the check's own write does not leave the checkout changed under its pass (#18).
+		writeFileSync(join(project, ".gitignore"), "check-runs.log\n");
 		const check = {
 			check: "test",
 			argv: [
