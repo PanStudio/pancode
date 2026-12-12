@@ -18,7 +18,12 @@ import {
 	SESSION_FILE_MODE,
 	sessionPaths,
 } from "../../engine/session.js";
-import { registeredLiveOwner, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
+import {
+	liveSessionRefusal,
+	registeredLiveOwner,
+	SessionLiveError,
+	sessionLiveOwner,
+} from "../../lib/heartbeat/live-owner.js";
 import type { SessionMeta } from "./contract.js";
 import type { SessionInfoEntry } from "./entries.js";
 import { newTurnId } from "./manager.js";
@@ -63,14 +68,13 @@ export function renameSessionAtRest(sessionId: string, name: string): PancodeSes
 }
 
 /**
- * Name a session this process does not hold, such as another conversation an ACP client labels. The name lands in
- * meta.json as well as the ledger, because `/resume <name>` and `run --resume` resolve names from meta.json (#443).
+ * Name a session this process does not hold, such as another conversation an ACP client labels. Refuses a session
+ * held open by another live process so its writer cannot overwrite metadata or diverge from the ledger; otherwise
+ * the name lands in meta.json as well as the ledger (#443).
  */
 export function nameOtherSession(sessionId: string, name: string): void {
-	const metaPath = sessionPaths(readSessionMeta(sessionId)).meta;
-	withStateFileLockSync(metaPath, () =>
-		writeSessionName(sessionId, metaPath, readSessionMeta(sessionId) as SessionMeta, name),
-	);
+	const owner = renameSessionAtRest(sessionId, name);
+	if (owner) throw new SessionLiveError(liveSessionRefusal(sessionId, owner));
 }
 
 /** The ledger's name entry and meta.json's name, written together under the caller's state lock (#443). */
