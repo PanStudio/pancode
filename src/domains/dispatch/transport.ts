@@ -117,7 +117,20 @@ const MAX_QUEUED_SENDS = 64;
 
 /** OpenSSH stderr messages that establish a transport/link drop rather than a remote command signal exit. */
 const SSH_LINK_LOSS_STDERR =
-	/timeout,\s*server\b.*not responding|closed by remote host|broken pipe|connection reset|software caused connection abort|connection timed out|operation timed out|connection closed by|connection to \S+(?:\s+port\s+\d+)?\s+closed|network is unreachable|network is down|host is down|host is unreachable|no route to host|packet_write_wait|ssh_dispatch_run_fatal|corrupted mac|mux_client_read_packet/iu;
+	/^(?!\[worker\]|kex_exchange_identification:)(?!.*no matching host key)(?:.*\b(?:timeout,\s*server\b.*not responding|closed by remote host|broken pipe|connection reset|software caused connection abort|connection timed out|operation timed out|connection closed by|connection to \S+(?:\s+port\s+\d+)?\s+(?:closed|timed out)|network is unreachable|network is down|host is down|host is unreachable|no route to host|packet_write_wait|ssh_packet_write_poll|ssh_dispatch_run_fatal|corrupted mac|mux_client_read_packet)|disconnected from\b)/iu;
+
+function isSshLinkLossStderr(stderrTail: string | undefined): boolean {
+	if (!stderrTail) return false;
+	for (const rawLine of stderrTail.split(/\r?\n/u)) {
+		const line = rawLine.trim();
+		if (line.length === 0) continue;
+		if (line === WORKER_STDOUT_DETACHED_REPLAY_MARKER) return true;
+		// Worker-origin diagnostic lines are never OpenSSH transport disconnects.
+		if (line.startsWith("[worker]")) continue;
+		if (SSH_LINK_LOSS_STDERR.test(line)) return true;
+	}
+	return false;
+}
 
 /**
  * The env whitelist exported to the remote worker. Nothing from the
@@ -346,13 +359,10 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 				const unrequested = !abortedByHost && !channelFailureTriggeredCleanup && (result.hostSignals?.length ?? 0) === 0;
 				const preStartFailure =
 					unrequested && remoteAttestation === null && (result.exitCode === 255 || result.signal !== null);
-				const stderrTail = result.stderrTail ?? "";
 				const linkLost =
 					unrequested &&
 					remoteAttestation !== null &&
-					(result.signal !== null ||
-						(result.exitCode === 255 &&
-							(stderrTail.includes(WORKER_STDOUT_DETACHED_REPLAY_MARKER) || SSH_LINK_LOSS_STDERR.test(stderrTail))))
+					(result.signal !== null || (result.exitCode === 255 && isSshLinkLossStderr(result.stderrTail)))
 						? remoteAttestation
 						: null;
 
