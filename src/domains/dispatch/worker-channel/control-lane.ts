@@ -106,8 +106,8 @@ export function createControlLane(
 	function handleControlLine(line: string): void {
 		const frame = parseControlFrame(line);
 		if (!frame.ok) {
-			appendStderr(`[worker] rejected control frame: ${frame.reason}\n`);
 			if (!scope.announceAccepted) failAttestation(`Invalid worker attestation: ${frame.reason}`);
+			else appendStderr(`[worker] rejected control frame: ${frame.reason}\n`);
 			return;
 		}
 		stampHeartbeat();
@@ -126,7 +126,13 @@ export function createControlLane(
 			// The worker holds its model run until this frame names the digest it
 			// attested. A worker the admit cannot reach would only wait out its own
 			// bound, so it is stopped here instead of holding its slot.
-			if (!send({ type: "admit", specDigest: approved.specDigest } satisfies WorkerAdmitFrame)) {
+			const admitNow = opts?.admitClock?.();
+			const admit: WorkerAdmitFrame = {
+				type: "admit",
+				specDigest: approved.specDigest,
+				...(admitNow !== undefined ? { now: admitNow } : {}),
+			};
+			if (!send(admit)) {
 				forceOwnedKill();
 				return;
 			}

@@ -4,6 +4,7 @@
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { UnsupportedResponseSchemaError } from "../../core/response-schema.js";
+import type { RouteOrigin } from "../../core/routes.js";
 import type { ToolName } from "../../core/tool-names.js";
 import {
 	endpointIdentityHash,
@@ -47,6 +48,7 @@ import { type EffectiveSettings, judgeRoutedPermit, resolveDispatchEnvelopeStage
 import { dispatchResultContract } from "./execution-role.js";
 import { architectPlanOutsideWriteRoots } from "./intent-compatibility.js";
 import { resolveDispatchPathScope } from "./path-scope.js";
+import { resolveDispatchHosts } from "./placement.js";
 import { parseRouteOriginString, routeResolutionSummary } from "./route-decision.js";
 import { planCardLimits, resolveRunWall, runWallCapMs } from "./run-limits.js";
 import {
@@ -158,6 +160,16 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		return { spec, capabilityMismatch };
 	}
 
+	function describeHostOrigin(origin: RouteOrigin | null): string {
+		if (origin === null) return "";
+		const field = origin.set !== undefined ? `routeSets.${origin.set}.${origin.key}.host` : `routes.${origin.key}.host`;
+		const scope =
+			origin.scope === "user" || origin.scope === "project" || origin.scope === "project.local"
+				? `${origin.scope} settings`
+				: origin.scope;
+		return ` (from ${scope} ${field})`;
+	}
+
 	// An external ACP agent runs its own tools where no extension tool hook
 	// reaches, so any blocking hook refuses it whatever tools the hook names.
 	// Preview shares it so a plan never shows a delegation dispatch refuses.
@@ -169,7 +181,20 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		req: DispatchRequest,
 		agentId: string,
 		protectedArtifactState: ProtectedArtifactState,
+		settings: EffectiveSettings = getEffectiveSettings(),
 	): void {
+		const { hosts: resolvedHosts, placedBy } = resolveDispatchHosts(
+			req,
+			settings,
+			options?.getSessionId?.() ?? null,
+			agents.get(req.agentId)?.latencyClass,
+		);
+		if (resolvedHosts.length > 0 && !resolvedHosts.includes("local")) {
+			const placement = resolvedHosts.length === 1 ? `host '${resolvedHosts[0]}'` : `hosts [${resolvedHosts.join(", ")}]`;
+			throw new Error(
+				`dispatch: ACP delegation agent '${agentId}' runs only on host 'local' and cannot be placed on ${placement}${describeHostOrigin(placedBy)}; set host 'local', include 'local', or dispatch a native worker`,
+			);
+		}
 		assertPlannedHostIdentity(req, { id: "local", kind: "local" });
 		assertTurnConstraintCompatibility(req, [], false);
 		assertProtectedArtifactsEnforceable("acp-delegation", false, protectedArtifactState);
@@ -277,6 +302,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				req,
 				req.delegationAgentId,
 				protectedArtifactStateForRequest(getProtectedArtifactState(), req),
+				settings,
 			);
 			const lifecycle = resolveAcpDelegationLifecycle(
 				{ agents, ledgerAssignmentsFor: rt.runs.ledgerAssignmentsFor, projectContext, safety },

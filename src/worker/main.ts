@@ -52,7 +52,13 @@ import type { WorkerHookTransport } from "../engine/worker-extension-hooks.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types.js";
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
 import { attestedToolNames, attestedToolSchemaSignature } from "../engine/worker-tools.js";
-import { configureStdoutSpool, emitEvent, exitAfterDrain, onStdoutFailure } from "../lib/worker-wire/ndjson.js";
+import {
+	configureStdoutSpool,
+	drainStdout,
+	emitEvent,
+	exitAfterDrain,
+	onStdoutFailure,
+} from "../lib/worker-wire/ndjson.js";
 import { createPeerDataInbox } from "../lib/worker-wire/peer-data.js";
 import {
 	endpointIdentityHash,
@@ -496,7 +502,8 @@ async function main(): Promise<number> {
 	// and permission decisions that land meanwhile stay queued in the demux,
 	// and the heartbeat keeps the stall watchdog fed through the wait.
 	try {
-		await demux.awaitAdmission(attestedDigest, WORKER_ADMISSION_WAIT_MS);
+		const parentClock = await demux.awaitAdmission(attestedDigest, WORKER_ADMISSION_WAIT_MS, spec.detach !== undefined);
+		if (parentClock !== undefined) input.now = parentClock;
 	} catch (err) {
 		process.stderr.write(`[worker] not admitted: ${err instanceof Error ? err.message : String(err)}\n`);
 		stopHeartbeat();
@@ -510,9 +517,11 @@ async function main(): Promise<number> {
 				pid: process.pid,
 				onSpoolError: (err, spoolDir) => {
 					const msg = err instanceof Error ? err.message : String(err);
+					const stdoutWasDetached = configureStdoutSpool();
 					configureStdoutSpool(null);
 					detachSpool = null;
-					if (channelDetached) {
+					if (channelDetached || stdoutWasDetached) {
+						process.stderr.write(`[worker] detach spool write failed (${msg}); aborting run\n`);
 						abortOnce("internal");
 						armForceExit();
 					} else {
@@ -581,7 +590,8 @@ async function main(): Promise<number> {
 			// The run keeps working to its own deadline rather than a short orphan cap: a client asleep overnight
 			// reattaches on waking, and the run's time limit already bounds one whose client never returns.
 			const deadlineAt = spec.limits.time?.deadlineAt;
-			detachedCapMs = typeof deadlineAt === "number" ? Math.max(1_000, deadlineAt - Date.now()) : DETACHED_ORPHAN_CAP_MS;
+			detachedCapMs =
+				typeof deadlineAt === "number" ? Math.max(1_000, deadlineAt - (input.now ?? Date.now)()) : DETACHED_ORPHAN_CAP_MS;
 			detachedSinceAt = performance.now();
 			return;
 		}
@@ -617,10 +627,14 @@ async function main(): Promise<number> {
 		stopHeartbeat();
 		const dropped = demux.droppedLineCount();
 		if (dropped > 0) process.stderr.write(`[worker] dropped ${dropped} unrecognized stdin line(s) after the spec\n`);
+		// Drain stdout before finishing the spool so a silent link stall or EPIPE during drain flips stdout into
+		// detached spool mode and preserves the exited spool for `--attach` replay.
+		const drained = detachSpool !== null ? await drainStdout() : true;
 		const keepForAttach = !capFired && !signalAbort.signal.aborted && (channelDetached || configureStdoutSpool());
 		// A run that finished while its client was away rests: it exits and leaves its spool, marked exited with its
 		// code, as the evidence and notice `pancode worker --attach` replays whenever the client comes back.
-		detachSpool?.finish(finalExitCode, keepForAttach);
+		detachSpool?.finish(drained || finalExitCode !== 0 ? finalExitCode : 1, keepForAttach);
+		if (!keepForAttach && detachSpool !== null && configureStdoutSpool()) configureStdoutSpool(null);
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);
 	}

@@ -140,18 +140,23 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			monotonicNow,
 			onModelLoaded,
 			onAnnounce: (attestation: { host: string; machine?: string; pid: number; processGroupId: number | null }) => {
+				if (attempt.host.kind !== "ssh") return;
 				const merged = resolveAttestedHost(attempt.host, attestation, preflightMachineForHost);
-				if (merged === attempt.host) return;
 				attempt.host = merged;
 				const runId = attempt.envelope?.id;
 				if (runId !== undefined) {
 					const active = rt.runs.active.get(runId);
 					if (active) active.host = merged;
-					rt.runs.ledger?.update(runId, {
-						host: merged,
-						remotePid: attestation.pid,
-						remoteProcessGroupId: attestation.processGroupId,
-					});
+					const ledger = rt.runs.ledger;
+					if (ledger) {
+						ledger.update(runId, {
+							host: merged,
+							remotePid: attestation.pid,
+							remoteProcessGroupId: attestation.processGroupId,
+						});
+						// Persist remote pid/pgid immediately so startup recovery can reap an abandoned SSH worker after a crash.
+						void rt.runs.persistLedgerInBackground(ledger, runId);
+					}
 				}
 			},
 			onChannelFailure: (fact: EventPayload<"worker.channel_failed">) => attempt.runJournal?.channel(fact),

@@ -17,6 +17,7 @@ import { flushStdout } from "../../core/termination.js";
 import {
 	WORKER_BULK_FRAME_MAX_BYTES,
 	WORKER_STDOUT_BACKLOG_MAX_BYTES,
+	WORKER_STDOUT_DETACHED_REPLAY_EXIT,
 	WORKER_STDOUT_FAILURE_MARKER,
 	WORKER_STDOUT_INCOMPLETE_MARKER,
 } from "./protocol.js";
@@ -29,11 +30,22 @@ let failureHandler: ((reason: string) => void) | null = null;
 let errorListenerInstalled = false;
 let stdoutSpoolSink: ((line: string) => void) | null = null;
 let stdoutDetached = false;
+let channelDetached = false;
 
 /** Configure the stdout spool (`sink` to mirror, `"detached"` for spool-only, `null` to disable) and return detached state. */
 export function configureStdoutSpool(mode?: ((line: string) => void) | "detached" | null): boolean {
-	if (mode === "detached") stdoutDetached = true;
-	else if (mode !== undefined) stdoutSpoolSink = mode;
+	if (mode === "detached") {
+		stdoutDetached = true;
+		channelDetached = true;
+	} else if (mode === null) {
+		stdoutSpoolSink = null;
+		// Once stdout detached into the spool, disabling the spool leaves an unrecoverable gap on stdout.
+		if (stdoutDetached) {
+			failOutput("detach spool disabled after stdout detached", "write-failed");
+		}
+	} else if (mode !== undefined) {
+		stdoutSpoolSink = mode;
+	}
 	return stdoutDetached;
 }
 
@@ -112,6 +124,10 @@ export function emitEvent(event: unknown): void {
 		if (stdoutDetached) return;
 	}
 	if (process.stdout.writableLength + bytes > WORKER_STDOUT_BACKLOG_MAX_BYTES) {
+		if (stdoutSpoolSink !== null) {
+			stdoutDetached = true;
+			return;
+		}
 		failOutput(
 			`the unwritten stdout backlog would pass ${WORKER_STDOUT_BACKLOG_MAX_BYTES} bytes (${process.stdout.writableLength} pending)`,
 			"backlog-full",
@@ -139,18 +155,26 @@ export function emitEvent(event: unknown): void {
  */
 const DRAIN_STDOUT_TIMEOUT_MS = 2000;
 
-async function drainStdout(): Promise<boolean> {
+export async function drainStdout(): Promise<boolean> {
+	if (stdoutDetached) return failure === null && stdoutSpoolSink !== null;
 	const flush = await flushStdout(process.stdout, DRAIN_STDOUT_TIMEOUT_MS);
-	if (flush.kind === "timed-out")
+	if (flush.kind === "timed-out") {
+		if (stdoutSpoolSink !== null) {
+			stdoutDetached = true;
+			return failure === null;
+		}
 		failOutput(`${WORKER_STDOUT_UNDRAINED_REASON} ${DRAIN_STDOUT_TIMEOUT_MS} ms`, "undrained");
-	else if (flush.kind === "failed")
-		failOutput(`stdout write failed: ${flush.error.message}`, "write-failed", flush.error);
+	} else if (flush.kind === "failed") {
+		handleWriteError(`stdout write failed: ${flush.error.message}`, flush.error);
+	}
 	return failure === null;
 }
 
 /** Exit after draining stdout; an incomplete trail turns a clean code into 1. */
 export async function exitAfterDrain(code: number): Promise<never> {
-	if (stdoutDetached && stdoutSpoolSink !== null) process.exit(code);
 	const complete = await drainStdout();
+	if (stdoutDetached && stdoutSpoolSink !== null && failure === null) {
+		process.exit(channelDetached ? code : WORKER_STDOUT_DETACHED_REPLAY_EXIT);
+	}
 	process.exit(complete || code !== 0 ? code : 1);
 }
