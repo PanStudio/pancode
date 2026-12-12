@@ -3,7 +3,13 @@
 import { hostname } from "node:os";
 import { Value } from "typebox/value";
 import { CollectivesDeltas, type CollectivesDeltasRequest, CollectivesSnapshot } from "../../contracts/collectives.js";
-import { type LiveElsewhere, SessionSummary, StoredTranscript, type TakeOverResult } from "../../contracts/sessions.js";
+import {
+	HostStartedSession,
+	type LiveElsewhere,
+	SessionSummary,
+	StoredTranscript,
+	type TakeOverResult,
+} from "../../contracts/sessions.js";
 import {
 	ACP_SESSION_LIST_METHOD,
 	ACP_SESSION_META_KEY,
@@ -29,18 +35,7 @@ const holderText = (live: LiveElsewhere) => `${SURFACE_WORDS[live.surface]} (pid
 const liveConflict = (live: LiveElsewhere) =>
 	new AppProblem("conflict", `${holderText(live)}. Take it over to continue here.`);
 
-export interface HostStartedSession {
-	readonly id: string;
-	readonly workspaceId: string;
-	readonly host: string;
-	readonly cwd: string;
-	readonly pid: number;
-	readonly surface: "tui" | "run" | "acp";
-	readonly state: "live" | "stale" | "terminating" | "ended";
-	readonly startedAt: string;
-	readonly attachAvailable: boolean;
-	readonly deduplicated: boolean;
-}
+export type { HostStartedSession };
 
 export interface HostListedSession {
 	readonly id: string;
@@ -62,34 +57,12 @@ function parseHostStartedSession(raw: unknown, workspaceId: string): HostStarted
 	const doc = raw as { ok?: unknown; deduplicated?: unknown; session?: unknown };
 	if (doc.ok !== true || typeof doc.session !== "object" || doc.session === null)
 		throw new AppProblem("operation_failed", "Host session start did not return a live session.");
-	const { id, host, cwd, pid, surface, state, startedAt, attachAvailable } = doc.session as Record<string, unknown>;
-	if (
-		typeof id !== "string" ||
-		id.length === 0 ||
-		typeof host !== "string" ||
-		typeof cwd !== "string" ||
-		typeof pid !== "number" ||
-		!Number.isSafeInteger(pid) ||
-		pid <= 0 ||
-		(surface !== "tui" && surface !== "run" && surface !== "acp") ||
-		(state !== "live" && state !== "stale" && state !== "terminating" && state !== "ended") ||
-		typeof startedAt !== "string" ||
-		typeof attachAvailable !== "boolean"
-	) {
-		throw new AppProblem("operation_failed", "Host session start returned incomplete session identity.");
-	}
-	return {
-		id,
-		workspaceId,
-		host,
-		cwd,
-		pid,
-		surface,
-		state,
-		startedAt,
-		attachAvailable,
-		deduplicated: doc.deduplicated === true,
-	};
+	return projected(
+		HostStartedSession,
+		{ ...(doc.session as Record<string, unknown>), workspaceId, deduplicated: doc.deduplicated === true },
+		"operation_failed",
+		"Host session start returned incomplete session identity.",
+	);
 }
 
 function parseHostListedSessions(raw: unknown): HostListedSession[] {

@@ -55,7 +55,7 @@ import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
 import { SessionConfig, SetConfigOption } from "./session-config.js";
 import { SessionOverview } from "./session-overview.js";
-import { SessionSnapshot, SessionSummary, StoredTranscript, TakeOverResult } from "./sessions.js";
+import { HostStartedSession, SessionSnapshot, SessionSummary, StoredTranscript, TakeOverResult } from "./sessions.js";
 import {
 	CommandCatalog,
 	CommandRequest,
@@ -549,6 +549,15 @@ export const sessionRoutes = {
 		response: SessionSnapshot,
 		summary: "Start a supervised ACP session",
 		...runtimeRoutes.newSession,
+	}),
+	startHostSession: defineRoute({
+		...post,
+		status: 200,
+		params: operationParams,
+		body: Type.Object({ resume: Type.Optional(Id) }, { additionalProperties: false }),
+		response: HostStartedSession,
+		summary: "Start a host-owned PanCode session without opening an ACP chat child",
+		...runtimeRoutes.startHostSession,
 	}),
 	loadSession: defineRoute({
 		...post,

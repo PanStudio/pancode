@@ -232,6 +232,16 @@ export function sessionRoutes(
 			return opened;
 		}),
 	);
+	register(app, hub, routes.startHostSession, ({ params, body }, context) => {
+		const key = idempotencyKey(context);
+		return commands.run(`session.host-start:${params.id}`, key, body, () =>
+			sessions.startHost(params.id, {
+				...(body.resume !== undefined ? { resume: body.resume } : {}),
+				requestId: key,
+				signal: context.req.raw.signal,
+			}),
+		);
+	});
 	register(app, hub, routes.storedTranscript, ({ params }) => sessions.transcript(params.id, params.sessionId));
 	register(app, hub, routes.takeOverSession, ({ params }, context) =>
 		commands.run(`session.take-over:${params.sessionId}`, idempotencyKey(context), params, () =>

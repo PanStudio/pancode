@@ -7,7 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { useNavigate } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
-import type { Workspace } from "../../contracts/sessions.js";
+import type { HostStartedSession, Workspace } from "../../contracts/sessions.js";
 import { type Client, emptyInput } from "../api/client.js";
 import { sessionBuffer } from "../api/sessions.js";
 import { rememberOwnDraft } from "../shell/own-drafts.js";
@@ -18,9 +18,15 @@ export interface ProjectLaunch {
 	open(projectPath: string, startConversation: boolean): void;
 	/** Start a new conversation in a project already opened here. */
 	start(workspaceId: string): void;
+	/** Start a host-owned PanCode session in this project without opening an ACP chat child. */
+	startHost(workspaceId: string): void;
 	readonly busy: boolean;
 	/** The project a conversation is starting in, for its button's "Starting…". */
 	readonly starting: string | null;
+	/** The project a host-owned session is starting in. */
+	readonly startingHost: string | null;
+	/** The most recently started host-owned session, if any. */
+	readonly hostStarted: HostStartedSession | null;
 	readonly error: Error | null;
 }
 
@@ -37,6 +43,16 @@ export function useProjectLaunch(client: Client): ProjectLaunch {
 			queries.setQueryData(["session", session.id], sessionBuffer(session.id).snapshot(session));
 			void queries.invalidateQueries({ queryKey: ["sessions"] });
 			void navigate(`/sessions/${session.id}`);
+		},
+		onSettled: () => {
+			inFlight.current = false;
+		},
+	});
+	const startHost = useMutation({
+		mutationFn: (workspaceId: string) =>
+			client.call(routes.startHostSession, { params: { id: workspaceId }, query: {}, body: {} }),
+		onSuccess: (started) => {
+			void queries.invalidateQueries({ queryKey: ["session-history", started.workspaceId] });
 		},
 		onSettled: () => {
 			inFlight.current = false;
@@ -59,19 +75,19 @@ export function useProjectLaunch(client: Client): ProjectLaunch {
 			inFlight.current = false;
 		},
 	});
+	const launchOnce = (run: () => void) => {
+		if (inFlight.current) return;
+		inFlight.current = true;
+		run();
+	};
 	return {
-		open: (projectPath, startConversation) => {
-			if (inFlight.current) return;
-			inFlight.current = true;
-			open.mutate({ projectPath, startConversation });
-		},
-		start: (workspaceId) => {
-			if (inFlight.current) return;
-			inFlight.current = true;
-			start.mutate(workspaceId);
-		},
-		busy: open.isPending || start.isPending,
+		open: (projectPath, startConversation) => launchOnce(() => open.mutate({ projectPath, startConversation })),
+		start: (workspaceId) => launchOnce(() => start.mutate(workspaceId)),
+		startHost: (workspaceId) => launchOnce(() => startHost.mutate(workspaceId)),
+		busy: open.isPending || start.isPending || startHost.isPending,
 		starting: start.isPending ? start.variables : null,
-		error: open.error ?? start.error,
+		startingHost: startHost.isPending ? startHost.variables : null,
+		hostStarted: startHost.data ?? null,
+		error: open.error ?? start.error ?? startHost.error,
 	};
 }

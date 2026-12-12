@@ -194,6 +194,7 @@ export const routes = {
 	workspaceFile: { method: "GET", path: "/api/workspaces/:id/file" },
 	sessionHistory: { method: "GET", path: "/api/workspaces/:id/sessions" },
 	newSession: { method: "POST", path: "/api/workspaces/:id/sessions" },
+	startHostSession: { method: "POST", path: "/api/workspaces/:id/host-sessions" },
 	loadSession: { method: "POST", path: "/api/sessions/:id/load" },
 	storedTranscript: {
 		method: "GET",

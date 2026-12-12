@@ -27305,6 +27305,180 @@
 				}
 			}
 		},
+		"/api/workspaces/{id}/host-sessions": {
+			"post": {
+				"operationId": "startHostSession",
+				"summary": "Start a host-owned PanCode session without opening an ACP chat child",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						}
+					},
+					{
+						"name": "X-Pancode-Epoch",
+						"in": "header",
+						"required": false,
+						"schema": {
+							"type": "string"
+						},
+						"description": "Expected server epoch. A mismatch refuses the command before admission; refresh server state before retrying."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"resume": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": [
+										"id",
+										"workspaceId",
+										"host",
+										"cwd",
+										"pid",
+										"surface",
+										"state",
+										"startedAt",
+										"attachAvailable",
+										"deduplicated"
+									],
+									"properties": {
+										"id": {
+											"type": "string",
+											"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+										},
+										"workspaceId": {
+											"type": "string",
+											"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+										},
+										"host": {
+											"type": "string",
+											"maxLength": 255
+										},
+										"cwd": {
+											"type": "string",
+											"maxLength": 4096
+										},
+										"pid": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"surface": {
+											"anyOf": [
+												{
+													"type": "string",
+													"const": "tui"
+												},
+												{
+													"type": "string",
+													"const": "run"
+												},
+												{
+													"type": "string",
+													"const": "acp"
+												}
+											]
+										},
+										"state": {
+											"anyOf": [
+												{
+													"type": "string",
+													"const": "live"
+												},
+												{
+													"type": "string",
+													"const": "stale"
+												},
+												{
+													"type": "string",
+													"const": "terminating"
+												},
+												{
+													"type": "string",
+													"const": "ended"
+												}
+											]
+										},
+										"startedAt": {
+											"type": "string"
+										},
+										"attachAvailable": {
+											"type": "boolean"
+										},
+										"deduplicated": {
+											"type": "boolean"
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
 		"/api/sessions/{id}/load": {
 			"post": {
 				"operationId": "loadSession",
