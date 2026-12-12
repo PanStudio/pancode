@@ -7,7 +7,7 @@ import { stdin as defaultInput, stdout as defaultOutput } from "node:process";
 import { createInterface } from "node:readline/promises";
 import chalk from "chalk";
 
-import { terminalColumns, wrapPlain } from "./text-layout.js";
+import { displayWidth, terminalColumns, wrapCells, wrapPlain } from "./text-layout.js";
 
 interface InstallPresenterOptions {
 	json?: boolean;
@@ -143,6 +143,8 @@ export class InstallPresenter {
 	private readonly in: NodeJS.ReadableStream;
 	private readonly promptOut: NodeJS.WritableStream;
 	private readonly columns: number;
+	/** True when a stream, option or $COLUMNS supplies an actual terminal width rather than the 80-col fallback. */
+	private readonly knownWidth: boolean;
 	private readonly report: InstallReport;
 	private lastBlock: Block | null = null;
 	private emitted = false;
@@ -157,6 +159,12 @@ export class InstallPresenter {
 		this.promptOut = options.promptStream ?? process.stderr;
 		// terminalColumns also reads $COLUMNS, so a piped or captured run can be
 		// told how wide it is instead of being pinned to 80.
+		const streamColumns = (stream as { columns?: number | undefined }).columns;
+		const envColumns = Number(process.env.COLUMNS);
+		this.knownWidth =
+			options.columns !== undefined ||
+			(typeof streamColumns === "number" && Number.isFinite(streamColumns)) ||
+			(Number.isFinite(envColumns) && envColumns > 0);
 		this.columns = options.columns ?? terminalColumns(stream as { columns?: number | undefined });
 		this.report = {
 			command: "",
@@ -311,8 +319,13 @@ export class InstallPresenter {
 		this.report.steps.push({ type: "completed", message: text });
 		if (this.json) return;
 		this.open("completed");
-		if (this.plain) this.out.write(`  ✓ ${text}\n`);
-		else this.out.write(`${chalk.green("◇")}  ${text}\n`);
+		const prefix = this.plain ? "  ✓ " : `${chalk.green("◇")}  `;
+		const continuation = this.plain ? "    " : `${chalk.cyan("│")}  `;
+		const budget = Math.max(1, this.columns - displayWidth(prefix));
+		const lines = this.knownWidth && displayWidth(text) > budget ? wrapCells(text, budget) : [text];
+		lines.forEach((line, index) => {
+			this.out.write(`${index === 0 ? prefix : continuation}${line}\n`);
+		});
 	}
 
 	warn(text: string): void {

@@ -85,7 +85,7 @@ import type { InstallPresenter } from "./install-presenter.js";
 import { createInstallPresenter, shortenPath } from "./install-presenter.js";
 import { canSelect, promptSelect, promptText } from "./select.js";
 import { credentialFileProtection, credentialWriteFailed } from "./shared.js";
-import { truncate } from "./text-layout.js";
+import { terminalColumns, truncate } from "./text-layout.js";
 
 /**
  * Whether the wizard can run at all. Without a terminal on both ends there is
@@ -181,7 +181,7 @@ export async function runOnboardingWizard(
 		: railWriter(streams.out);
 	const presenter = createInstallPresenter({ stream: writer.stream, ...(host ? { plain: true } : {}) });
 	const rail = railPrefix(presenter.isPlain());
-	const columns = (streams.out as { columns?: number }).columns ?? 80;
+	const columns = terminalColumns(streams.out as { columns?: number | undefined });
 	const wizard: Wizard = {
 		goingBack: false,
 		select: host?.select.bind(host) ?? promptSelect,
@@ -501,7 +501,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 	if (typeof answers.tested === "object")
 		presenter.completedStep(
 			answers.mode === "first"
-				? "Saved. Chat and workers use this model. Change it any time with /model or /config."
+				? "Change the model any time with /model or /config."
 				: "Saved. The model answered its test request.",
 		);
 	else if (answers.tested === "skipped") presenter.warn(`${connectionId} was saved without a passed test request.`);
