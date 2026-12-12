@@ -6,7 +6,7 @@ import type { SessionEntry } from "../domains/session/entries.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { redactUrlCredentials } from "../lib/secrets/redaction.js";
-import type { NoticeLevel, NoticeSource } from "../session-control/notice-source.js";
+import type { NoticeLevel, NoticeOptions, NoticeSource } from "../session-control/notice-source.js";
 import type { PromptReferenceCard, RunIo } from "../session-control/slash-command-types.js";
 import { CARD_CALLOUT_MAX_WIDTH, CARD_GUTTER, cardRows } from "./card.js";
 import { renderNoticeRow } from "./renderers/notice.js";
@@ -15,7 +15,7 @@ import { renderTranscriptReport, type TranscriptReport, transcriptReportFromText
 import { GLYPH, pancodeTheme } from "./theme/index.js";
 import { type TranscriptDetailPolicy, transcriptDetail } from "./transcript-detail.js";
 
-export type { NoticeLevel } from "../session-control/notice-source.js";
+export type { NoticeLevel, NoticeOptions } from "../session-control/notice-source.js";
 
 const NOTICE_MARKS = { info: "info", success: "success", warn: "warning", error: "error" } as const;
 
@@ -31,6 +31,7 @@ export function appendNotice(
 	text: string,
 	sink: CommandOutputSink,
 	source?: NoticeSource,
+	options?: NoticeOptions,
 ): boolean {
 	// A notice can quote an error, and Node's own fetch error quotes the whole URL (#446).
 	const normalized = redactUrlCredentials(text).replace(/\r/g, "").trimEnd();
@@ -41,7 +42,7 @@ export function appendNotice(
 			renderCommandReport(report, width, detail?.style, unbounded === true),
 		);
 	} else {
-		const mark = level === "info" && /^\S+ cancelled\b/u.test(normalized) ? "cancelled" : NOTICE_MARKS[level];
+		const mark = options?.cancelled === true ? "cancelled" : NOTICE_MARKS[level];
 		sink.appendReplayBlock((width, _detail, unbounded) => {
 			// A reminder keeps its own one-row gist; /views keeps every token whole.
 			const whole = unbounded === true || (source === "reminder" && width >= 8);

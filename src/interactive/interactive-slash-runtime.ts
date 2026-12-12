@@ -325,11 +325,17 @@ export function createInteractiveSlashRuntime(deps: InteractiveSlashRuntimeDeps)
 		return oracleBriefingFromEntries(deps.readStructuredEntries(sessionId), leafTurnId);
 	};
 
-	const appendCommandNotice: SlashCommandContext["notice"] = (level, text) => {
-		appendNotice(level, text, {
-			appendReplayBlock: (renderBlock) => deps.chatPanel.appendReplayBlock(renderBlock),
-			requestRender: deps.requestRender,
-		});
+	const appendCommandNotice: SlashCommandContext["notice"] = (level, text, options) => {
+		appendNotice(
+			level,
+			text,
+			{
+				appendReplayBlock: (renderBlock) => deps.chatPanel.appendReplayBlock(renderBlock),
+				requestRender: deps.requestRender,
+			},
+			undefined,
+			options,
+		);
 	};
 
 	const scope: SlashRuntimeScope = {

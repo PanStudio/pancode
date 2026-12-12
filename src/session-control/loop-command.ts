@@ -845,6 +845,7 @@ export interface LoopNotice {
 	level: NoticeLevel;
 	text: string;
 	kind?: LoopNoticeKind;
+	cancelled?: true;
 }
 
 function reportedOf(job: JobRecord): ReportedJob {
@@ -895,7 +896,7 @@ function endedNotice(job: JobRecord): LoopNotice {
 			};
 		}
 		case "canceled":
-			return { level: "info", text: `loop ${loopLabel(job)} canceled after ${runs}` };
+			return { level: "info", text: `loop ${loopLabel(job)} canceled after ${runs}`, cancelled: true };
 		default:
 			return { level: "info", text: `loop ${loopLabel(job)} ended after ${runs}` };
 	}

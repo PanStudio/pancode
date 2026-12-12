@@ -404,7 +404,13 @@ export function createAppPresentation(scope: ApplicationScope) {
 				) {
 					return;
 				}
-				appendNotice(notice.level, notice.text, busNoticeSink);
+				appendNotice(
+					notice.level,
+					notice.text,
+					busNoticeSink,
+					undefined,
+					notice.cancelled ? { cancelled: true } : undefined,
+				);
 			})
 		: undefined;
 	// `/attach`: a second terminal watches this session, answers its card, or pairs.
