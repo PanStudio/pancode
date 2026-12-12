@@ -111,9 +111,18 @@ export function checkCiWorkflow(): void {
 		fail("ci-scripts", "preserve the panterm (macos) job name that tested-run.mjs requires");
 	if (
 		!pantermMacos?.steps?.some((step) => step.run?.includes("scripts/ci/panterm-reuse.mjs fetch macos")) ||
-		!pantermMacos?.steps?.some((step) => step.run?.includes("apps/panterm/macos/build.sh"))
+		!pantermMacos?.steps?.some(
+			(step) =>
+				step.run?.includes("apps/panterm/macos/build.sh") &&
+				step.run.includes("--target all") &&
+				step.run.includes("darwin-arm64") &&
+				step.run.includes("darwin-x64"),
+		)
 	)
-		fail("ci-scripts", "panterm-macos must support SHA-256-pinned reuse and full macOS source rebuild");
+		fail(
+			"ci-scripts",
+			"panterm-macos must support SHA-256-pinned reuse and build/check both darwin-arm64 and darwin-x64 archives",
+		);
 	if (
 		!pantermMacos?.steps?.some(
 			(step) => step.uses?.startsWith("actions/upload-artifact@") && step.with?.name === "panterm-macos",
@@ -126,9 +135,22 @@ export function checkCiWorkflow(): void {
 		fail("ci-scripts", "preserve the panterm (linux, windows) job name that tested-run.mjs requires");
 	if (
 		!pantermLinuxWin?.steps?.some((step) => step.run?.includes("scripts/ci/panterm-reuse.mjs fetch linux-win")) ||
-		!pantermLinuxWin?.steps?.some((step) => step.run?.includes("apps/panterm/build.sh"))
+		!pantermLinuxWin?.steps?.some((step) => step.run?.includes("scripts/ci/panterm-reuse.mjs check-glyphs")) ||
+		!pantermLinuxWin?.steps?.some(
+			(step) =>
+				step.run?.includes("apps/panterm/build.sh") &&
+				step.run.includes("x86_64-unknown-linux-gnu") &&
+				step.run.includes("x86_64-pc-windows-msvc") &&
+				step.run.includes("--accept-ms-crt-sdk-license") &&
+				step.run.includes("apps/panterm/scripts/pack-archive.py") &&
+				step.run.includes("linux-x64.tar.gz") &&
+				step.run.includes("win-x64.zip"),
+		)
 	)
-		fail("ci-scripts", "panterm-linux-win must support SHA-256-pinned reuse and full Linux/Windows source rebuild");
+		fail(
+			"ci-scripts",
+			"panterm-linux-win must support SHA-256-pinned reuse with glyph verification and build/pack/check both linux-x64 and win-x64 archives",
+		);
 	if (
 		!pantermLinuxWin?.steps?.some(
 			(step) => step.uses?.startsWith("actions/upload-artifact@") && step.with?.name === "panterm-linux-win",
@@ -139,6 +161,23 @@ export function checkCiWorkflow(): void {
 	const buildNeeds = Array.isArray(jobs.build?.needs) ? jobs.build.needs : jobs.build?.needs ? [jobs.build.needs] : [];
 	for (const dep of ["classify", "build-npm", "panterm-macos", "panterm-linux-win"])
 		if (!buildNeeds.includes(dep)) fail("ci-scripts", `build must consume ${dep}`);
+	for (const artifact of ["panterm-macos", "panterm-linux-win"]) {
+		if (
+			!jobs.build?.steps?.some(
+				(step) => step.uses?.startsWith("actions/download-artifact@") && step.with?.name === artifact,
+			)
+		)
+			fail("ci-scripts", `build must download the ${artifact} artifact`);
+	}
+	if (
+		!jobs.build?.steps?.some(
+			(step) =>
+				step.run?.includes("scripts/release/build.mjs") &&
+				step.run.includes('--panterm-dir "$RUNNER_TEMP/panterm-macos"') &&
+				step.run.includes('--panterm-dir "$RUNNER_TEMP/panterm-linux-win"'),
+		)
+	)
+		fail("ci-scripts", "build must pass both panterm-macos and panterm-linux-win --panterm-dir flags to build.mjs");
 
 	const tested = jobs["tested-run"];
 	const publish = jobs.publish;
@@ -159,8 +198,44 @@ export function checkCiWorkflow(): void {
 		})
 	)
 		fail("ci-scripts", "publish holds read-only contents and actions plus OIDC identity for npm and attestations");
+	const pinnedNpmInstall = /^npm install --global npm@\d+\.\d+\.\d+$/u;
+	const publishSteps = publish?.steps ?? [];
+	const pinnedIndex = publishSteps.findIndex((step) => typeof step.run === "string" && pinnedNpmInstall.test(step.run));
+	const checkedPublishSteps =
+		pinnedIndex >= 0
+			? publishSteps.map((step, index) => {
+					if (index !== pinnedIndex) return step;
+					const { run: _run, ...rest } = step;
+					return rest;
+				})
+			: publishSteps;
+	if (/pnpm|npm (?:install|pack|ci)\b|build\.mjs/u.test(JSON.stringify([tested?.steps, checkedPublishSteps])))
+		fail("ci-scripts", "a release ships the files the push run tested; it installs and builds nothing");
 	if (/NPM_TOKEN|NODE_AUTH_TOKEN/u.test(readRoot(".github/workflows/ci.yml")))
 		fail("ci-scripts", "npm is published through trusted publishing; no workflow holds an npm token");
+	const labels = parseYaml(readRoot(".github/workflows/report-labels.yml")) as {
+		permissions?: Record<string, string>;
+		jobs?: Record<
+			string,
+			{
+				permissions?: unknown;
+				"continue-on-error"?: boolean;
+				steps?: Array<{ "continue-on-error"?: boolean; run?: string; uses?: string; with?: { script?: string } }>;
+			}
+		>;
+	};
+	if (!isDeepStrictEqual(labels.permissions, { contents: "read", issues: "write" }))
+		fail("ci-scripts", "report-labels.yml may only read contents and write issues");
+	for (const job of Object.values(labels.jobs ?? {})) {
+		if (job.permissions !== undefined) fail("ci-scripts", "report-labels.yml jobs inherit the workflow permissions");
+		if (job["continue-on-error"]) fail("ci-scripts", "gate jobs must propagate failures");
+		for (const step of job.steps ?? []) {
+			if (step["continue-on-error"]) fail("ci-scripts", "steps must propagate failures and lifecycle hooks");
+			if (step.uses && !/@[0-9a-f]{40}$/u.test(step.uses)) fail("ci-scripts", `report-labels.yml must pin ${step.uses}`);
+			if (`${step.run ?? ""}${step.with?.script ?? ""}`.includes("${{"))
+				fail("ci-scripts", "report-labels.yml must not interpolate expressions into a step");
+		}
+	}
 	if (existsSync(join(root, ".github/workflows/pages.yml")))
 		fail("ci-scripts", "keep the existing gh-pages deployment without a duplicate main-triggered workflow");
 

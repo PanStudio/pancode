@@ -367,6 +367,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci/panterm-reuse.mjs fetch linux-win --out "$RUNNER_TEMP/panterm-linux-win"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
+        with:
+          path: ${{ runner.temp }}/panterm-fonts
+          key: panterm-fonts-${{ hashFiles('apps/panterm/upstream.lock') }}
+      - name: Check src/ glyphs against pinned PanTerm embedded fonts
+        if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
+        run: node scripts/ci/panterm-reuse.mjs check-glyphs --cache-dir "$RUNNER_TEMP/panterm-fonts"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ needs.classify.outputs.panterm_reuse != 'true' }}
         with:
           path: |
@@ -396,7 +404,12 @@ jobs:
             --target x86_64-unknown-linux-gnu \
             --work-dir "$RUNNER_TEMP/panterm-work" \
             --out-dir "$RUNNER_TEMP/panterm-out"
+          # Reclaim ~3.3 GiB of Linux target artifacts (while keeping target/release host
+          # proc-macros and cached toolchains) before Windows downloads and builds.
           rm -rf "$RUNNER_TEMP/panterm-work/target/x86_64-unknown-linux-gnu"
+          # Operator-approved: accepts the Microsoft Visual Studio CRT and Windows SDK license via
+          # --accept-ms-crt-sdk-license. The VS channel URL moves, and build.sh checks its SHA-256 against
+          # apps/panterm/upstream.lock before cargo-xwin fetches anything, so a channel update fails closed.
           apps/panterm/build.sh \
             --target x86_64-pc-windows-msvc \
             --work-dir "$RUNNER_TEMP/panterm-work" \

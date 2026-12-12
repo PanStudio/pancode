@@ -9,16 +9,22 @@
  *       and `panterm_tree` to stdout and GITHUB_OUTPUT.
  *
  *   node scripts/ci/panterm-reuse.mjs fetch <macos|linux-win> --out <dir>
- *       Downloads the pinned version-branch PanTerm archives, verifies every file's
- *       SHA-256 against scripts/ci/panterm-pins.json (and its .sha256 sidecar), and
- *       fails closed on any mismatch or missing archive.
+ *       Downloads the pinned version-branch PanTerm archives (pinned run or pinned
+ *       GitHub Release), verifies every file's SHA-256 against scripts/ci/panterm-pins.json
+ *       (and its .sha256 sidecar), and fails closed on any mismatch or missing archive.
+ *
+ *   node scripts/ci/panterm-reuse.mjs check-glyphs [--cache-dir <dir>]
+ *       Fetches the fonts pinned in apps/panterm/upstream.lock (verified by SHA-256)
+ *       and runs apps/panterm/scripts/check-glyphs.py against src/ so reused PanTerm
+ *       archives cannot ship a missing glyph added to src/.
  *
  *   node scripts/ci/panterm-reuse.mjs --check
  *       Validates panterm-pins.json against apps/panterm/upstream.lock.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -26,9 +32,9 @@ import { readPantermLockVersion } from "../release/panterm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const PINS_PATH = fileURLToPath(new URL("./panterm-pins.json", import.meta.url));
+const LOCK_PATH = join(root, "apps/panterm/upstream.lock");
 const SHA256_RE = /^[0-9a-f]{64}$/u;
 const ZERO_SHA = /^0+$/u;
-const VERSION_BRANCH_RE = /^v[0-9][0-9][0-9]*/u;
 
 const git = (args) =>
 	execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -69,14 +75,8 @@ export function classifyChangedPaths(paths) {
 }
 
 function changedPathsSince(base) {
-	if (!base || ZERO_SHA.test(base)) {
-		// Force-push or brand-new branch: inspect HEAD~1 if present, else fall back to full.
-		try {
-			return git(["diff", "--name-only", "HEAD~1", "HEAD"]).split("\n").filter(Boolean);
-		} catch {
-			return [];
-		}
-	}
+	// No usable base (brand-new branch or force push): fall back to full CI rather than classifying HEAD~1 alone.
+	if (!base || ZERO_SHA.test(base)) return [];
 	try {
 		return git(["diff", "--name-only", `${base}...HEAD`])
 			.split("\n")
@@ -114,33 +114,15 @@ function ghJson(apiPath) {
 	return JSON.parse(execFileSync("gh", ["api", apiPath], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
 }
 
-function findVersionBranchRunWithArtifact(repo, artifactName, pins) {
-	// 1. Check the pinned version-branch run first.
+function hasUnexpiredPinnedArtifact(repo, artifactName, pins) {
+	// Check only the pinned version-branch run; once it expires, go straight to the pinned GitHub Release
+	// whose assets carry the exact SHA-256 digests in panterm-pins.json.
 	try {
 		const arts = ghJson(`repos/${repo}/actions/runs/${pins.sourceRunId}/artifacts?name=${artifactName}&per_page=20`);
-		const match = (arts.artifacts ?? []).find((a) => a.name === artifactName && !a.expired);
-		if (match) return pins.sourceRunId;
+		return (arts.artifacts ?? []).some((a) => a.name === artifactName && !a.expired);
 	} catch {
-		// Fall through to scanning recent successful version-branch runs.
+		return false;
 	}
-	// 2. Scan recent successful push runs of ci.yml on version branches whose apps/panterm tree matches.
-	try {
-		const runs = ghJson(`repos/${repo}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=30`);
-		for (const run of runs.workflow_runs ?? []) {
-			if (!VERSION_BRANCH_RE.test(run.head_branch ?? "")) continue;
-			try {
-				const runTree = git(["rev-parse", `${run.head_sha}:apps/panterm`]);
-				if (runTree !== pins.treeSha) continue;
-			} catch {
-				continue;
-			}
-			const arts = ghJson(`repos/${repo}/actions/runs/${run.id}/artifacts?name=${artifactName}&per_page=20`);
-			if ((arts.artifacts ?? []).some((a) => a.name === artifactName && !a.expired)) return run.id;
-		}
-	} catch {
-		// Fall through to GitHub Release fallback.
-	}
-	return null;
 }
 
 function fetchGroup(group, outDir) {
@@ -162,14 +144,15 @@ function fetchGroup(group, outDir) {
 	rmSync(dest, { recursive: true, force: true });
 	mkdirSync(dest, { recursive: true });
 
-	const runId = findVersionBranchRunWithArtifact(repo, artifactName, pins);
-	if (runId !== null) {
-		console.log(`Downloading ${artifactName} from version-branch run ${runId} (tree ${pins.treeSha.slice(0, 12)})`);
-		execFileSync("gh", ["run", "download", String(runId), "--repo", repo, "--name", artifactName, "--dir", dest], {
-			stdio: "inherit",
-		});
+	if (hasUnexpiredPinnedArtifact(repo, artifactName, pins)) {
+		console.log(`Downloading ${artifactName} from pinned run ${pins.sourceRunId} (tree ${pins.treeSha.slice(0, 12)})`);
+		execFileSync(
+			"gh",
+			["run", "download", String(pins.sourceRunId), "--repo", repo, "--name", artifactName, "--dir", dest],
+			{ stdio: "inherit" },
+		);
 	} else if (pins.sourceReleaseTag) {
-		console.log(`Actions artifact expired; downloading pinned ${group} assets from release ${pins.sourceReleaseTag}`);
+		console.log(`Pinned Actions artifact unavailable; downloading ${group} assets from release ${pins.sourceReleaseTag}`);
 		for (const [, spec] of entries) {
 			execFileSync(
 				"gh",
@@ -178,7 +161,7 @@ function fetchGroup(group, outDir) {
 			);
 		}
 	} else {
-		throw new Error(`no unexpired version-branch artifact or pinned release found for ${artifactName}`);
+		throw new Error(`no unexpired pinned artifact or release tag found for ${artifactName}`);
 	}
 
 	// Verify every expected archive byte-for-byte against its pinned SHA-256 and write exact .sha256 sidecars.
@@ -202,6 +185,90 @@ function fetchGroup(group, outDir) {
 	}
 }
 
+function readPinnedFonts() {
+	const raw = execFileSync(
+		"python3",
+		[
+			"-S",
+			"-c",
+			"import json, sys, tomllib\nwith open(sys.argv[1], 'rb') as f:\n    print(json.dumps(tomllib.load(f)['fonts']))",
+			LOCK_PATH,
+		],
+		{ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+	);
+	return JSON.parse(raw);
+}
+
+function ensurePinnedDownload(url, expectedSha256, destPath) {
+	if (existsSync(destPath) && sha256File(destPath) === expectedSha256) return;
+	const tmp = `${destPath}.tmp.${process.pid}`;
+	rmSync(tmp, { force: true });
+	execFileSync("curl", ["-fsSL", "--retry", "3", "-o", tmp, url], { stdio: "inherit" });
+	const actual = sha256File(tmp);
+	if (actual !== expectedSha256) {
+		rmSync(tmp, { force: true });
+		throw new Error(`SHA-256 mismatch for ${url}: got ${actual}, expected ${expectedSha256}`);
+	}
+	writeFileSync(destPath, readFileSync(tmp));
+	rmSync(tmp, { force: true });
+}
+
+function extractVerifiedMember(tarFlag, archivePath, member, expectedSha256, outPath) {
+	const bytes = execFileSync("tar", [tarFlag, archivePath, "-O", member], {
+		maxBuffer: 64 * 1024 * 1024,
+		stdio: ["ignore", "pipe", "inherit"],
+	});
+	const actual = createHash("sha256").update(bytes).digest("hex");
+	if (actual !== expectedSha256) {
+		throw new Error(`SHA-256 mismatch for ${member}: got ${actual}, expected ${expectedSha256}`);
+	}
+	writeFileSync(outPath, bytes);
+}
+
+/** Verify src/ glyphs against the exact fonts pinned in apps/panterm/upstream.lock during archive reuse. */
+function checkGlyphs(cacheDirArg) {
+	const fonts = readPinnedFonts();
+	const jb = fonts.jetbrains_mono;
+	const dv = fonts.dejavu;
+	const cacheDir = cacheDirArg ? resolve(cacheDirArg) : mkdtempSync(join(tmpdir(), "panterm-fonts-"));
+	const ownCache = !cacheDirArg;
+	const stageDir = mkdtempSync(join(tmpdir(), "panterm-glyph-stage-"));
+	try {
+		mkdirSync(cacheDir, { recursive: true });
+		const jbArchive = join(cacheDir, `JetBrainsMono-${jb.version}.tar.xz`);
+		const dvArchive = join(cacheDir, `dejavu-fonts-ttf-${dv.version}.tar.bz2`);
+		ensurePinnedDownload(jb.url, jb.sha256, jbArchive);
+		ensurePinnedDownload(dv.url, dv.sha256, dvArchive);
+
+		const jbFont = join(stageDir, "JetBrainsMonoNerdFontMono-Regular.ttf");
+		const dvMono = join(stageDir, "DejaVuSansMono.ttf");
+		const dvSans = join(stageDir, "DejaVuSans.ttf");
+		extractVerifiedMember("-xJf", jbArchive, jb.regular_member, jb.regular_sha256, jbFont);
+		extractVerifiedMember("-xjf", dvArchive, dv.mono_member, dv.mono_sha256, dvMono);
+		extractVerifiedMember("-xjf", dvArchive, dv.sans_member, dv.sans_sha256, dvSans);
+
+		execFileSync(
+			"python3",
+			[
+				"-S",
+				join(root, "apps/panterm/scripts/check-glyphs.py"),
+				"--repo",
+				root,
+				"--font",
+				jbFont,
+				"--font",
+				dvMono,
+				"--font",
+				dvSans,
+			],
+			{ stdio: "inherit" },
+		);
+	} finally {
+		rmSync(stageDir, { recursive: true, force: true });
+		if (ownCache) rmSync(cacheDir, { recursive: true, force: true });
+	}
+}
+
 function checkPins() {
 	const pins = readPantermPins();
 	const lockVersion = readPantermLockVersion();
@@ -221,6 +288,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 			options: {
 				base: { type: "string" },
 				out: { type: "string" },
+				"cache-dir": { type: "string" },
 				check: { type: "boolean", default: false },
 			},
 		});
@@ -228,8 +296,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		if (values.check || cmd === "check") checkPins();
 		else if (cmd === "classify") classify(values.base);
 		else if (cmd === "fetch" && arg && values.out) fetchGroup(arg, values.out);
+		else if (cmd === "check-glyphs") checkGlyphs(values["cache-dir"]);
 		else
-			throw new Error("usage: panterm-reuse.mjs classify [--base <sha>] | fetch <macos|linux-win> --out <dir> | --check");
+			throw new Error(
+				"usage: panterm-reuse.mjs classify [--base <sha>] | fetch <macos|linux-win> --out <dir> | check-glyphs [--cache-dir <dir>] | --check",
+			);
 	} catch (error) {
 		console.error(`panterm-reuse: ${error instanceof Error ? error.message : String(error)}`);
 		process.exitCode = 1;
