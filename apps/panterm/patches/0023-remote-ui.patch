@@ -1,0 +1,1615 @@
+Subject: [PATCH] panterm: add remote host chooser, noneditable badges, recovery grouping, and frontend guards
+
+Route native New Tab triggers (strip button, keyboard, palette, tray, macOS menu)
+through an in-memory destination chooser when remote hosts exist while bypassing
+it for zero peers and programmatic opens. Render noneditable host badges on single,
+multi, narrow, dragged and saved tabs; group recovery rail rows by host and folder;
+show disconnected/detached/ended lifecycle states and Reattach/Detach/End/Orphans
+controls; and block frontend openers and remote host events.
+---
+ frontends/rioterm/src/application.rs          |  57 +-
+ frontends/rioterm/src/renderer/island.rs      | 743 ++++++++++++++++++++++++--
+ frontends/rioterm/src/renderer/island/rail.rs |  93 +++-
+ frontends/rioterm/src/renderer/mod.rs         |   4 +
+ frontends/rioterm/src/router/mod.rs           |  65 +++
+ frontends/rioterm/src/screen/mod.rs           | 144 ++++-
+ 6 files changed, 1014 insertions(+), 92 deletions(-)
+
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index bc7f78a335b0377d835aec18b48ece8946aac19a..02208b01129b2334f03b2aebcb1bfc2d99e0e192 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -194,6 +194,16 @@ impl Application<'_> {
+     /// BEL from `route_id`: the audio bell, and the tab indicator when
+     /// the tab is not the one being looked at.
+     fn ring_bell(&mut self, window_id: rio_backend::event::WindowId, route_id: usize) {
++        if self.router.routes.get_mut(&window_id).is_some_and(|route| {
++            route
++                .window
++                .screen
++                .context_manager
++                .get_by_route_id(route_id)
++                .is_some_and(|item| item.context().is_remote())
++        }) {
++            return;
++        }
+         if self.config.bell.audio {
+             self.handle_audio_bell();
+         }
+@@ -238,6 +248,12 @@ impl Application<'_> {
+             return;
+         };
+         let manager = &mut route.window.screen.context_manager;
++        if manager
++            .get_by_route_id(route_id)
++            .is_some_and(|item| item.context().is_remote())
++        {
++            return;
++        }
+         if manager.tab_index_for_route(route_id).is_none() {
+             return;
+         }
+@@ -846,7 +862,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                         .or_else(|| routes.iter().next())
+                         .map(|(id, _)| *id);
+                     if let Some(route) = target_id.and_then(|id| routes.get_mut(&id)) {
+-                        route.window.screen.create_tab(clipboard);
++                        route.window.screen.request_new_tab(clipboard);
+                         reveal(route);
+                     } else {
+                         let _ = crate::panterm_tray::take_start_hidden();
+@@ -866,7 +882,16 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 route_id,
+                 registry,
+             }) => {
+-                if let Some(route) = self.router.routes.get(&window_id) {
++                if let Some(route) = self.router.routes.get_mut(&window_id) {
++                    if route
++                        .window
++                        .screen
++                        .ctx_mut()
++                        .get_by_route_id(route_id)
++                        .is_some_and(|item| item.context().is_remote())
++                    {
++                        return;
++                    }
+                     route
+                         .window
+                         .screen
+@@ -877,6 +902,15 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+             }
+             RioEventType::Rio(RioEvent::GlyphProtocolQuery { route_id, cp }) => {
+                 if let Some(route) = self.router.routes.get_mut(&window_id) {
++                    if route
++                        .window
++                        .screen
++                        .ctx_mut()
++                        .get_by_route_id(route_id)
++                        .is_some_and(|item| item.context().is_remote())
++                    {
++                        return;
++                    }
+                     use rio_backend::ansi::glyph_protocol::{
+                         format_query_response, QueryStatus,
+                     };
+@@ -1095,6 +1129,16 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 self.handle_title_change(window_id, route_id, Some(&title));
+             }
+             RioEventType::Rio(RioEvent::CurrentDirectoryChanged(route_id)) => {
++                if self.router.routes.get_mut(&window_id).is_some_and(|route| {
++                    route
++                        .window
++                        .screen
++                        .context_manager
++                        .get_by_route_id(route_id)
++                        .is_some_and(|item| item.context().is_remote())
++                }) {
++                    return;
++                }
+                 self.handle_title_change(window_id, route_id, None);
+             }
+             RioEventType::Rio(RioEvent::SyncWindowTitle) => {
+@@ -1140,16 +1184,19 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     // the background) must not have OSC 52 silently
+                     // dropped by an is_focused that never initialized.
+                     if route.window.is_focused || !route.window.focus_seen {
+-                        let text = format(clipboard.get(clipboard_type).as_str());
+                         // Route the paste back to the panel that asked for it
+                         // (OSC 52 reply), not whichever panel happens to be
+-                        // focused now.
++                        // focused now. Remote panes never read the local clipboard.
+                         if let Some(item) = route
+                             .window
+                             .screen
+                             .context_manager
+                             .get_by_route_id(route_id)
+                         {
++                            if item.context().is_remote() {
++                                return;
++                            }
++                            let text = format(clipboard.get(clipboard_type).as_str());
+                             item.val.messenger.send_bytes(text.into_bytes());
+                         }
+                     }
+@@ -2593,7 +2640,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 route
+                     .window
+                     .screen
+-                    .create_tab(&mut self.router.clipboard);
++                    .request_new_tab(&mut self.router.clipboard);
+             }
+             MenuAction::CloseTab => {
+                 route
+diff --git a/frontends/rioterm/src/renderer/island.rs b/frontends/rioterm/src/renderer/island.rs
+index 4b39c329017ccb68d467f2257263dfcc8b543921..61add65311852aadcee0373d80f7dc7e4d52c8df 100644
+--- a/frontends/rioterm/src/renderer/island.rs
++++ b/frontends/rioterm/src/renderer/island.rs
+@@ -9,6 +9,7 @@
+ pub(crate) mod rail;
+ 
+ use crate::context::ContextManager;
++use crate::panterm_remote::{AttachmentState, RemoteAction};
+ use crate::panterm_tab::{TabStatus, TabStyle, SWATCHES};
+ use crate::panterm_workspace::Binding;
+ use crate::renderer::helpers::spring::Spring;
+@@ -54,11 +55,191 @@ const ISLAND_MARGIN_RIGHT: f32 = 8.0;
+ 
+ const RESUME_WIDTH: f32 = 184.0;
+ const RESUME_HEIGHT: f32 = 34.0;
++const REMOTE_ACTION_WIDTH: f32 = 88.0;
++const REMOTE_ACTION_HEIGHT: f32 = 26.0;
++const REMOTE_ACTION_GAP: f32 = 8.0;
++const NEW_TAB_BUTTON_WIDTH: f32 = 24.0;
++const BADGE_FONT_SIZE: f32 = 10.5;
++const BADGE_PAD_X: f32 = 5.0;
++const BADGE_GAP: f32 = 5.0;
++const BADGE_HEIGHT: f32 = 17.0;
++const CHOOSER_WIDTH: f32 = 264.0;
++const CHOOSER_ROW_HEIGHT: f32 = 30.0;
++const CHOOSER_PADDING: f32 = 8.0;
++
++#[derive(Clone, Debug)]
++pub struct TabChooser {
++    pub local_label: String,
++    pub hosts: Vec<String>,
++    pub selected: usize,
++}
++
++impl TabChooser {
++    fn count(&self) -> usize {
++        1 + self.hosts.len()
++    }
++
++    fn label_at(&self, idx: usize) -> Option<&str> {
++        if idx == 0 {
++            Some(&self.local_label)
++        } else {
++            self.hosts.get(idx - 1).map(String::as_str)
++        }
++    }
++
++    fn destination_at(&self, idx: usize) -> Option<Option<String>> {
++        if idx == 0 {
++            Some(None)
++        } else {
++            self.hosts.get(idx - 1).map(|id| Some(id.clone()))
++        }
++    }
++}
++
++pub enum TabChooserClick {
++    Selected(Option<String>),
++    Dismissed,
++    Ignored,
++}
++
++pub enum ColorPickerOutcome {
++    Consumed,
++    Ignored,
++    RemoteAction(usize, RemoteAction),
++}
++
++fn new_tab_button_rect(
++    layout: &TabStripLayout,
++    window_width: f32,
++    scale_factor: f32,
++    num_tabs: usize,
++) -> (f32, f32, f32, f32) {
++    let logical_w = window_width / scale_factor;
++    let max_x = (logical_w - ISLAND_MARGIN_RIGHT - NEW_TAB_BUTTON_WIDTH).max(layout.left_margin);
++    let x = if num_tabs <= 1 {
++        max_x
++    } else {
++        (layout.left_margin + layout.tabs_width + 4.0).min(max_x)
++    };
++    let y = TAB_INSET_Y;
++    let h = ISLAND_HEIGHT - TAB_INSET_Y * 2.0;
++    (x, y, NEW_TAB_BUTTON_WIDTH, h)
++}
++
++pub fn new_tab_button_hit(
++    layout: &TabStripLayout,
++    window_width: f32,
++    scale_factor: f32,
++    num_tabs: usize,
++    mx: f32,
++    my: f32,
++) -> bool {
++    let (x, y, w, h) = new_tab_button_rect(layout, window_width, scale_factor, num_tabs);
++    (x..=x + w).contains(&mx) && (y..=y + h).contains(&my)
++}
++
++fn prepare_host_badge<'a>(
++    sugarloaf: &mut Sugarloaf,
++    badge: &'a str,
++    max_avail: f32,
++) -> (Cow<'a, str>, f32, f32) {
++    if badge.is_empty() || max_avail <= BADGE_PAD_X * 2.0 + 4.0 {
++        return (Cow::Borrowed(""), 0.0, 0.0);
++    }
++    let badge_cap = if max_avail < 56.0 {
++        max_avail
++    } else {
++        (max_avail * 0.55).max(36.0).min(max_avail)
++    };
++    let max_text_w = (badge_cap - BADGE_PAD_X * 2.0).max(0.0);
++    let attrs = Attributes::default();
++    let fitted = fit_title_with_widths(badge, max_text_w, |c| {
++        sugarloaf.char_advance(c, attrs, BADGE_FONT_SIZE)
++    });
++    let opts = DrawOpts {
++        font_size: BADGE_FONT_SIZE,
++        ..DrawOpts::default()
++    };
++    let text_w = sugarloaf.text_mut().measure(&fitted, &opts);
++    let pill_w = (text_w + BADGE_PAD_X * 2.0).min(badge_cap);
++    let total_w = if pill_w + BADGE_GAP <= max_avail {
++        pill_w + BADGE_GAP
++    } else {
++        pill_w
++    };
++    (fitted, pill_w, total_w)
++}
++
++#[allow(clippy::too_many_arguments)]
++fn draw_host_badge(
++    sugarloaf: &mut Sugarloaf,
++    fitted: &str,
++    x: f32,
++    pill_w: f32,
++    text_color: [f32; 4],
++    order: u8,
++) {
++    if fitted.is_empty() || pill_w <= 0.0 {
++        return;
++    }
++    let pill_y = (ISLAND_HEIGHT - BADGE_HEIGHT) / 2.0;
++    let fill = [text_color[0], text_color[1], text_color[2], 0.16];
++    sugarloaf.rounded_rect(None, x, pill_y, pill_w, BADGE_HEIGHT, fill, 0.0, 4.0, order);
++    let opts = DrawOpts {
++        font_size: BADGE_FONT_SIZE,
++        color: color_u8(text_color),
++        ..DrawOpts::default()
++    };
++    let text_y = pill_y + (BADGE_HEIGHT - BADGE_FONT_SIZE) / 2.0;
++    sugarloaf
++        .text_mut()
++        .draw(x + BADGE_PAD_X, text_y, fitted, &opts);
++}
++
++struct FittedTabLabel<'a> {
++    badge: Cow<'a, str>,
++    badge_pill_w: f32,
++    badge_total_w: f32,
++    title: Cow<'a, str>,
++    title_w: f32,
++}
++
++fn fit_tab_badge_and_title<'a>(
++    sugarloaf: &mut Sugarloaf,
++    badge: Option<&'a str>,
++    raw_title: &'a str,
++    avail_width: f32,
++    title_opts: &DrawOpts,
++    has_leading_mark: bool,
++) -> FittedTabLabel<'a> {
++    let (badge, badge_pill_w, badge_total_w) = match badge {
++        Some(label) => prepare_host_badge(sugarloaf, label, avail_width),
++        None => (Cow::Borrowed(""), 0.0, 0.0),
++    };
++    let max_text_width = (avail_width - badge_total_w).max(0.0);
++    let title = if (has_leading_mark || badge_total_w > 0.0) && max_text_width == 0.0 {
++        Cow::Borrowed("")
++    } else {
++        fit_title_to_width(sugarloaf, raw_title, max_text_width)
++    };
++    let title_w = if title.is_empty() {
++        0.0
++    } else {
++        sugarloaf.text_mut().measure(&title, title_opts)
++    };
++    FittedTabLabel {
++        badge,
++        badge_pill_w,
++        badge_total_w,
++        title,
++        title_w,
++    }
++}
+ 
+ fn resume_position(left: f32, width: f32, height: f32) -> (f32, f32) {
+     let x = (left + width - RESUME_WIDTH) / 2.0;
+     let y = ((height + ISLAND_HEIGHT) / 2.0 + 16.0).max(ISLAND_HEIGHT + 64.0);
+-    (x, y.min((height - RESUME_HEIGHT - 8.0).max(ISLAND_HEIGHT)))
++    (x, y.min((height - RESUME_HEIGHT - 44.0).max(ISLAND_HEIGHT)))
+ }
+ 
+ pub fn resume_hit(left: f32, width: f32, height: f32, mx: f32, my: f32) -> bool {
+@@ -66,6 +247,91 @@ pub fn resume_hit(left: f32, width: f32, height: f32, mx: f32, my: f32) -> bool
+     (x..=x + RESUME_WIDTH).contains(&mx) && (y..=y + RESUME_HEIGHT).contains(&my)
+ }
+ 
++fn remote_action_rects(
++    left: f32,
++    width: f32,
++    height: f32,
++) -> [(RemoteAction, &'static str, f32, f32, f32, f32); 2] {
++    let (rx, ry) = resume_position(left, width, height);
++    let total_w = REMOTE_ACTION_WIDTH * 2.0 + REMOTE_ACTION_GAP;
++    let start_x = rx + (RESUME_WIDTH - total_w) / 2.0;
++    let y = ry + RESUME_HEIGHT + 10.0;
++    [
++        (
++            RemoteAction::End,
++            "End",
++            start_x,
++            y,
++            REMOTE_ACTION_WIDTH,
++            REMOTE_ACTION_HEIGHT,
++        ),
++        (
++            RemoteAction::Orphans,
++            "Orphans",
++            start_x + REMOTE_ACTION_WIDTH + REMOTE_ACTION_GAP,
++            y,
++            REMOTE_ACTION_WIDTH,
++            REMOTE_ACTION_HEIGHT,
++        ),
++    ]
++}
++
++pub fn remote_card_action_hit(
++    left: f32,
++    width: f32,
++    height: f32,
++    mx: f32,
++    my: f32,
++) -> Option<RemoteAction> {
++    for (action, _, x, y, w, h) in remote_action_rects(left, width, height) {
++        if (x..=x + w).contains(&mx) && (y..=y + h).contains(&my) {
++            return Some(action);
++        }
++    }
++    None
++}
++
++fn draw_remote_live_banner(
++    sugarloaf: &mut Sugarloaf,
++    tabs: &ContextManager<EventProxy>,
++    width: f32,
++    bg: [f32; 4],
++) {
++    let current = tabs.current();
++    if !current.has_live_child() {
++        return;
++    }
++    let Some(remote) = current.remote.as_ref() else {
++        return;
++    };
++    let Some(banner) = remote.status_banner() else {
++        return;
++    };
++    let light = luminance(bg) > 0.5;
++    let fill = if light {
++        [0.92, 0.87, 0.72, 0.96]
++    } else {
++        [0.24, 0.20, 0.12, 0.96]
++    };
++    let ink = if light {
++        [30, 26, 18, 255]
++    } else {
++        [244, 232, 200, 255]
++    };
++    let text = format!("[{}] {}", remote.target.id, banner);
++    let opts = DrawOpts {
++        font_size: TITLE_FONT_SIZE,
++        color: ink,
++        ..DrawOpts::default()
++    };
++    let bar_h = 26.0;
++    sugarloaf.rect(None, 0.0, ISLAND_HEIGHT, width, bar_h, fill, 0.0, 6);
++    let line = fit_title_to_width(sugarloaf, &text, (width - 24.0).max(0.0));
++    let ui = sugarloaf.text_mut();
++    let w = ui.measure(&line, &opts);
++    ui.draw((width - w) / 2.0, ISLAND_HEIGHT + 6.0, &line, &opts);
++}
++
+ fn draw_resume(
+     sugarloaf: &mut Sugarloaf,
+     tabs: &ContextManager<EventProxy>,
+@@ -74,11 +340,14 @@ fn draw_resume(
+     height: f32,
+     bg: [f32; 4],
+ ) {
+-    let binding = &tabs.current().workspace;
+-    let Some(target) = binding.offer() else {
++    let current = tabs.current();
++    let remote_activatable = current.is_remote_activatable();
++    let binding = &current.workspace;
++    let local_offer = binding.offer();
++    if local_offer.is_none() && !remote_activatable {
+         return;
+-    };
+-    let failed = matches!(binding, Binding::Failed(_));
++    }
++    let failed = matches!(binding, Binding::Failed(_)) || (remote_activatable && current.exited);
+     let left = rail::width(tabs, width, height);
+     let (x, y) = resume_position(left, width, height);
+     let light = luminance(bg) > 0.5;
+@@ -92,22 +361,45 @@ fn draw_resume(
+     } else {
+         [0.27, 0.83, 0.86, 1.0]
+     };
+-    let label = if failed {
+-        "Retry (Enter)"
+-    } else if target.cwd.is_empty() {
+-        "Open PanCode (Enter)"
+-    } else if target.session.is_empty() {
+-        "Open folder (Enter)"
+-    } else {
+-        "Resume (Enter)"
+-    };
+     let title = tabs.displayed_title_for_current_tab();
+-    let detail = if failed {
+-        "Could not resume. Check the folder and conversation."
+-    } else if target.cwd.is_empty() {
+-        "New session only. The previous command was not saved."
++    let (heading, detail, label) = if let Some(remote) =
++        remote_activatable.then(|| current.remote.as_ref()).flatten()
++    {
++        let heading = format!("[{}] {}", remote.target.id, title);
++        let status = remote.status_banner().unwrap_or("Saved remote tab");
++        let loc = if remote.target.cwd.is_empty() {
++            "Remote Home"
++        } else {
++            remote.target.cwd.as_str()
++        };
++        let detail = format!("{status} · {loc}");
++        let label = if remote.attachment == AttachmentState::Ended {
++            "New session (Enter)"
++        } else {
++            "Reattach (Enter)"
++        };
++        (heading, detail, label)
+     } else {
+-        &target.cwd
++        let Some(target) = local_offer else {
++            return;
++        };
++        let label = if failed {
++            "Retry (Enter)"
++        } else if target.cwd.is_empty() {
++            "Open PanCode (Enter)"
++        } else if target.session.is_empty() {
++            "Open folder (Enter)"
++        } else {
++            "Resume (Enter)"
++        };
++        let detail = if failed {
++            "Could not resume. Check the folder and conversation.".to_string()
++        } else if target.cwd.is_empty() {
++            "New session only. The previous command was not saved.".to_string()
++        } else {
++            target.cwd.clone()
++        };
++        (title, detail, label)
+     };
+     let opts = DrawOpts {
+         font_size: TITLE_FONT_SIZE,
+@@ -120,19 +412,20 @@ fn draw_resume(
+     let budget = (width - left - 48.0).clamp(0.0, 580.0);
+     if failed {
+         // Leave the child's original diagnostic visible outside the retry card.
++        let card_h = if remote_activatable { 150.0 } else { 115.0 };
+         sugarloaf.rounded_rect(
+             None,
+             (left + width - budget) / 2.0 - 12.0,
+             y - 64.0,
+             budget + 24.0,
+-            115.0,
++            card_h,
+             bg,
+             0.0,
+             9.0,
+             4,
+         );
+     }
+-    for (text, dy) in [(title.as_str(), -53.0), (detail, -30.0)] {
++    for (text, dy) in [(heading.as_str(), -53.0), (detail.as_str(), -30.0)] {
+         let line = fit_title_to_width(sugarloaf, text, budget);
+         let ui = sugarloaf.text_mut();
+         let w = ui.measure(&line, &opts);
+@@ -146,6 +439,19 @@ fn draw_resume(
+     let ui = sugarloaf.text_mut();
+     let w = ui.measure(label, &button);
+     ui.draw((left + width - w) / 2.0, y + 9.0, label, &button);
++    if remote_activatable {
++        let secondary_fill = if light {
++            [0.0, 0.0, 0.0, 0.09]
++        } else {
++            [1.0, 1.0, 1.0, 0.12]
++        };
++        for (_, btn_label, bx, by, bw, bh) in remote_action_rects(left, width, height) {
++            sugarloaf.rounded_rect(None, bx, by, bw, bh, secondary_fill, 0.0, 6.0, 5);
++            let ui = sugarloaf.text_mut();
++            let tw = ui.measure(btn_label, &opts);
++            ui.draw(bx + (bw - tw) / 2.0, by + 6.0, btn_label, &opts);
++        }
++    }
+ }
+ 
+ /// Color picker constants
+@@ -166,6 +472,23 @@ const PICKER_PIN_Y: f32 = ISLAND_HEIGHT
+     + PICKER_INPUT_HEIGHT;
+ const PICKER_HEIGHT: f32 =
+     PICKER_PIN_Y - ISLAND_HEIGHT + PICKER_INPUT_HEIGHT + PICKER_PADDING;
++const PICKER_REMOTE_ROW_GAP: f32 = 4.0;
++const PICKER_REMOTE_ROWS: usize = 3;
++const PICKER_REMOTE_EXTRA_HEIGHT: f32 =
++    PICKER_REMOTE_ROWS as f32 * (PICKER_INPUT_HEIGHT + PICKER_REMOTE_ROW_GAP);
++
++fn picker_height_for(is_remote: bool) -> f32 {
++    if is_remote {
++        PICKER_HEIGHT + PICKER_REMOTE_EXTRA_HEIGHT
++    } else {
++        PICKER_HEIGHT
++    }
++}
++
++fn picker_remote_row_y(row: usize) -> f32 {
++    PICKER_PIN_Y + PICKER_INPUT_HEIGHT + PICKER_REMOTE_ROW_GAP
++        + row as f32 * (PICKER_INPUT_HEIGHT + PICKER_REMOTE_ROW_GAP)
++}
+ 
+ fn picker_content_x(tab_x: f32, tab_width: f32, logical_width: f32) -> f32 {
+     (tab_x + (tab_width - PICKER_WIDTH) / 2.0).clamp(
+@@ -599,6 +922,8 @@ pub struct Island {
+     /// Cursor is over the active island's close button — draws the
+     /// hover backdrop. Updated on every cursor move by `Screen`.
+     close_hover: bool,
++    /// Open destination chooser for native New Tab when remote hosts exist.
++    tab_chooser: Option<TabChooser>,
+ }
+ 
+ impl Island {
+@@ -635,7 +960,181 @@ impl Island {
+             slide_springs: FxHashMap::default(),
+             last_anim_frame: Instant::now(),
+             close_hover: false,
++            tab_chooser: None,
++        }
++    }
++
++    pub fn is_tab_chooser_open(&self) -> bool {
++        self.tab_chooser.is_some()
++    }
++
++    pub fn open_tab_chooser(&mut self, local_label: String, hosts: Vec<String>) {
++        self.color_picker_tab = None;
++        self.tab_chooser = Some(TabChooser {
++            local_label,
++            hosts,
++            selected: 0,
++        });
++    }
++
++    pub fn close_tab_chooser(&mut self) {
++        self.tab_chooser = None;
++    }
++
++    pub fn move_tab_chooser(&mut self, down: bool) {
++        let Some(chooser) = self.tab_chooser.as_mut() else {
++            return;
++        };
++        let count = chooser.count();
++        if count == 0 {
++            return;
++        }
++        chooser.selected = if down {
++            (chooser.selected + 1) % count
++        } else if chooser.selected == 0 {
++            count - 1
++        } else {
++            chooser.selected - 1
++        };
++    }
++
++    pub fn selected_tab_chooser_destination(&self) -> Option<Option<String>> {
++        self.tab_chooser
++            .as_ref()
++            .and_then(|c| c.destination_at(c.selected))
++    }
++
++    fn chooser_window(chooser: &TabChooser) -> (usize, usize) {
++        let count = chooser.count();
++        let rows = count.min(12);
++        let start = chooser
++            .selected
++            .saturating_sub(rows / 2)
++            .min(count.saturating_sub(rows));
++        (start, rows)
++    }
++
++    fn chooser_rect(chooser: &TabChooser, width: f32, height: f32) -> (f32, f32, f32, f32) {
++        let (_, rows) = Self::chooser_window(chooser);
++        let h = CHOOSER_PADDING * 2.0 + 24.0 + rows as f32 * CHOOSER_ROW_HEIGHT + 22.0;
++        let w = CHOOSER_WIDTH.min((width - 24.0).max(160.0));
++        let x = (width - w) / 2.0;
++        let y = (ISLAND_HEIGHT + 12.0).min((height - h - 8.0).max(ISLAND_HEIGHT));
++        (x, y, w, h)
++    }
++
++    pub fn handle_tab_chooser_click(
++        &mut self,
++        mx: f32,
++        my: f32,
++        width: f32,
++        height: f32,
++    ) -> TabChooserClick {
++        let Some(chooser) = self.tab_chooser.as_ref() else {
++            return TabChooserClick::Ignored;
++        };
++        let (x, y, w, h) = Self::chooser_rect(chooser, width, height);
++        if !(x..=x + w).contains(&mx) || !(y..=y + h).contains(&my) {
++            self.tab_chooser = None;
++            return TabChooserClick::Dismissed;
++        }
++        let list_y = y + CHOOSER_PADDING + 24.0;
++        let (start, rows) = Self::chooser_window(chooser);
++        if my >= list_y {
++            let slot = ((my - list_y) / CHOOSER_ROW_HEIGHT) as usize;
++            if slot < rows {
++                if let Some(dest) = chooser.destination_at(start + slot) {
++                    self.tab_chooser = None;
++                    return TabChooserClick::Selected(dest);
++                }
++            }
++        }
++        TabChooserClick::Ignored
++    }
++
++    fn render_tab_chooser(
++        &self,
++        sugarloaf: &mut Sugarloaf,
++        width: f32,
++        height: f32,
++        bg: [f32; 4],
++    ) {
++        let Some(chooser) = self.tab_chooser.as_ref() else {
++            return;
++        };
++        let (x, y, w, h) = Self::chooser_rect(chooser, width, height);
++        let light = luminance(bg) > 0.5;
++        let panel_bg = if light {
++            [0.96, 0.97, 0.98, 0.98]
++        } else {
++            [0.13, 0.14, 0.16, 0.98]
++        };
++        let accent = if light {
++            [0.02, 0.40, 0.47, 1.0]
++        } else {
++            [0.27, 0.83, 0.86, 1.0]
++        };
++        let ink = if light {
++            [22, 30, 36, 255]
++        } else {
++            [233, 242, 244, 255]
++        };
++        let mut quiet = ink;
++        quiet[3] = 175;
++        sugarloaf.rounded_rect(None, x - 1.0, y - 1.0, w + 2.0, h + 2.0, accent, 0.0, 9.0, 14);
++        sugarloaf.rounded_rect(None, x, y, w, h, panel_bg, 0.0, 8.0, 14);
++        let title_opts = DrawOpts {
++            font_size: TITLE_FONT_SIZE,
++            color: ink,
++            ..DrawOpts::default()
++        };
++        let quiet_opts = DrawOpts {
++            font_size: BADGE_FONT_SIZE,
++            color: quiet,
++            ..DrawOpts::default()
++        };
++        sugarloaf
++            .text_mut()
++            .draw(x + CHOOSER_PADDING + 4.0, y + CHOOSER_PADDING + 2.0, "New tab destination", &title_opts);
++        let list_y = y + CHOOSER_PADDING + 24.0;
++        let (start, rows) = Self::chooser_window(chooser);
++        for slot in 0..rows {
++            let idx = start + slot;
++            let Some(label) = chooser.label_at(idx) else {
++                continue;
++            };
++            let ry = list_y + slot as f32 * CHOOSER_ROW_HEIGHT;
++            let row_opts = if idx == chooser.selected {
++                sugarloaf.rounded_rect(
++                    None,
++                    x + CHOOSER_PADDING,
++                    ry + 1.0,
++                    w - CHOOSER_PADDING * 2.0,
++                    CHOOSER_ROW_HEIGHT - 2.0,
++                    accent,
++                    0.0,
++                    5.0,
++                    15,
++                );
++                DrawOpts {
++                    font_size: TITLE_FONT_SIZE,
++                    color: color_u8(swatch_ink(accent)),
++                    ..DrawOpts::default()
++                }
++            } else {
++                title_opts.clone()
++            };
++            let line = fit_title_to_width(sugarloaf, label, w - CHOOSER_PADDING * 2.0 - 16.0);
++            sugarloaf
++                .text_mut()
++                .draw(x + CHOOSER_PADDING + 8.0, ry + 8.0, &line, &row_opts);
+         }
++        sugarloaf.text_mut().draw(
++            x + CHOOSER_PADDING + 4.0,
++            y + h - 18.0,
++            "Enter to open · Esc to cancel",
++            &quiet_opts,
++        );
+     }
+ 
+     /// Set whether the cursor hovers the active island's close button.
+@@ -1018,7 +1517,7 @@ impl Island {
+         let (window_width, window_height, scale_factor) = dimensions;
+         let num_tabs = context_manager.len();
+         let current_tab_index = context_manager.current_index();
+-        if !self.is_color_picker_open() {
++        if !self.is_color_picker_open() && !self.is_tab_chooser_open() {
+             draw_resume(
+                 sugarloaf,
+                 context_manager,
+@@ -1027,6 +1526,12 @@ impl Island {
+                 window_height / scale_factor,
+                 bg_color,
+             );
++            draw_remote_live_banner(
++                sugarloaf,
++                context_manager,
++                window_width / scale_factor,
++                bg_color,
++            );
+         }
+ 
+         // Immediate-mode: no cached ids to hide. If we early-return
+@@ -1155,18 +1660,22 @@ impl Island {
+             // onto the title would shape the whole title in the emoji font.
+             let bell = context_manager.bell(tab_index);
+             let bell_width = if bell { BELL_DOT_SIZE + BELL_GAP } else { 0.0 };
++            let badge_raw = context_manager.tab_host_badge(tab_index);
+ 
+-            let max_text_width = if single {
++            let avail_width = if single {
+                 single_title_budget(window_width, scale_factor, left_margin) - bell_width
+             } else {
+                 tab_width - TAB_PADDING_X * 2.0 - bell_width
+             }
+             .max(0.0);
+-            let title = if bell && max_text_width == 0.0 {
+-                Cow::Borrowed("")
+-            } else {
+-                fit_title_to_width(sugarloaf, &raw_title, max_text_width)
+-            };
++            let fitted = fit_tab_badge_and_title(
++                sugarloaf,
++                badge_raw.as_deref(),
++                &raw_title,
++                avail_width,
++                &title_opts,
++                bell,
++            );
+ 
+             // UI text always paints in a final pass above every rect,
+             // so the floating tab's opaque background can't occlude
+@@ -1180,10 +1689,9 @@ impl Island {
+ 
+             if !hidden_by_drag {
+                 // Measure → centre → draw. Immediate mode, no cached
+-                // text_id bookkeeping. The bell mark and the title are
+-                // centred as one group.
+-                let text_width =
+-                    sugarloaf.text_mut().measure(&title, &title_opts) + bell_width;
++                // text_id bookkeeping. The bell mark, noneditable host badge,
++                // and title are centred as one group.
++                let text_width = bell_width + fitted.badge_total_w + fitted.title_w;
+                 let text_x = if single {
+                     single_title_x(window_width, scale_factor, text_width, left_margin)
+                 } else {
+@@ -1219,12 +1727,24 @@ impl Island {
+                         BELL_DOT_ORDER,
+                     );
+                 }
+-                sugarloaf.text_mut().draw(
+-                    text_x + bell_width,
+-                    text_y,
+-                    &title,
+-                    &title_opts,
+-                );
++                if fitted.badge_pill_w > 0.0 {
++                    draw_host_badge(
++                        sugarloaf,
++                        &fitted.badge,
++                        text_x + bell_width,
++                        fitted.badge_pill_w,
++                        text_color,
++                        1,
++                    );
++                }
++                if !fitted.title.is_empty() {
++                    sugarloaf.text_mut().draw(
++                        text_x + bell_width + fitted.badge_total_w,
++                        text_y,
++                        &fitted.title,
++                        &title_opts,
++                    );
++                }
+             }
+ 
+             // Nothing is drawn behind a lone title.
+@@ -1259,7 +1779,7 @@ impl Island {
+             );
+ 
+             draw_island_marks(sugarloaf, style, ix, iw, text_color, 1);
+-            if context_manager.saved_target(tab_index).is_some() && iw >= 14.0 {
++            if context_manager.is_saved_or_remote_activatable(tab_index) && iw >= 14.0 {
+                 let center = ix + iw / 2.0;
+                 sugarloaf.line(
+                     center - 4.0,
+@@ -1295,6 +1815,18 @@ impl Island {
+             x_position += tab_width;
+         }
+ 
++        // Draw native '+' New Tab button in the strip.
++        {
++            let (bx, by, bw, bh) =
++                new_tab_button_rect(&layout, window_width, scale_factor, num_tabs);
++            let cx = bx + bw / 2.0;
++            let cy = by + bh / 2.0;
++            let arm = 4.5;
++            let plus_color = self.inactive_text_color;
++            sugarloaf.line(cx - arm, cy, cx + arm, cy, 1.5, 0.0, plus_color, 2);
++            sugarloaf.line(cx, cy - arm, cx, cy + arm, 1.5, 0.0, plus_color, 2);
++        }
++
+         // Draw the floating (dragged) tab above the slot tabs.
+         if let (Some(drag_idx), Some(floating_x)) = (drag_index, floating_left) {
+             let (ix, iy, iw, ih, radius) = island_rect(floating_x, tab_width);
+@@ -1350,19 +1882,43 @@ impl Island {
+             }
+ 
+             let raw_title = self.get_title_for_tab(context_manager, drag_idx);
+-            if !raw_title.is_empty() {
+-                let max_text_width = (tab_width - TAB_PADDING_X * 2.0).max(0.0);
+-                let title = fit_title_to_width(sugarloaf, &raw_title, max_text_width);
++            let badge_raw = context_manager.tab_host_badge(drag_idx);
++            if !raw_title.is_empty() || badge_raw.is_some() {
++                let avail = (tab_width - TAB_PADDING_X * 2.0).max(0.0);
+                 let title_opts = DrawOpts {
+                     font_size: TITLE_FONT_SIZE,
+                     color: color_u8(ink),
+                     ..DrawOpts::default()
+                 };
+-                let ui = sugarloaf.text_mut();
+-                let text_width = ui.measure(&title, &title_opts);
++                let fitted = fit_tab_badge_and_title(
++                    sugarloaf,
++                    badge_raw.as_deref(),
++                    &raw_title,
++                    avail,
++                    &title_opts,
++                    false,
++                );
++                let text_width = fitted.badge_total_w + fitted.title_w;
+                 let text_x = floating_x + (tab_width - text_width) / 2.0;
+                 let text_y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.);
+-                ui.draw(text_x, text_y, &title, &title_opts);
++                if fitted.badge_pill_w > 0.0 {
++                    draw_host_badge(
++                        sugarloaf,
++                        &fitted.badge,
++                        text_x,
++                        fitted.badge_pill_w,
++                        ink,
++                        12,
++                    );
++                }
++                if !fitted.title.is_empty() {
++                    sugarloaf.text_mut().draw(
++                        text_x + fitted.badge_total_w,
++                        text_y,
++                        &fitted.title,
++                        &title_opts,
++                    );
++                }
+             }
+         }
+ 
+@@ -1379,10 +1935,23 @@ impl Island {
+                     sugarloaf,
+                     x,
+                     context_manager.tab_style(picker_tab),
++                    context_manager.is_remote_tab(picker_tab),
++                    context_manager.tab_has_live_child(picker_tab),
++                    context_manager.remote_is_ended(picker_tab),
+                 );
+             }
+         }
+ 
++        // Render destination chooser overlay if open
++        if self.is_tab_chooser_open() {
++            self.render_tab_chooser(
++                sugarloaf,
++                window_width / scale_factor,
++                window_height / scale_factor,
++                bg_color,
++            );
++        }
++
+         // Render the progress bar below the island
+         self.render_progress_bar(sugarloaf, window_width, scale_factor, ISLAND_HEIGHT);
+     }
+@@ -1506,18 +2075,20 @@ impl Island {
+         window_width: f32,
+         num_tabs: usize,
+         context_manager: &mut ContextManager<EventProxy>,
+-    ) -> bool {
++    ) -> ColorPickerOutcome {
+         let picker_tab = match self.color_picker_tab {
+             Some(t) if t < num_tabs => t,
+             Some(_) => {
+                 self.dismiss_color_picker();
+-                return false;
++                return ColorPickerOutcome::Ignored;
+             }
+-            None => return false,
++            None => return ColorPickerOutcome::Ignored,
+         };
+ 
+         let mouse_x_unscaled = mouse_x / scale_factor;
+         let mouse_y_unscaled = mouse_y / scale_factor;
++        let is_remote = context_manager.is_remote_tab(picker_tab);
++        let picker_height = picker_height_for(is_remote);
+ 
+         // Compute the same tab layout as render()
+         let TabStripLayout {
+@@ -1531,11 +2102,11 @@ impl Island {
+         let picker_y = ISLAND_HEIGHT;
+ 
+         // Check if click is within picker vertical range
+-        if mouse_y_unscaled < picker_y || mouse_y_unscaled > picker_y + PICKER_HEIGHT {
++        if mouse_y_unscaled < picker_y || mouse_y_unscaled > picker_y + picker_height {
+             // Click outside picker — apply rename and close
+             self.apply_rename(context_manager);
+             self.color_picker_tab = None;
+-            return false;
++            return ColorPickerOutcome::Ignored;
+         }
+ 
+         let picker_start_x =
+@@ -1550,7 +2121,28 @@ impl Island {
+             let target = context_manager.set_tab_style(picker_tab, style);
+             self.cancel_drag();
+             self.remap_tab_move(picker_tab, target, tab_width);
+-            return true;
++            return ColorPickerOutcome::Consumed;
++        }
++
++        if is_remote
++            && (picker_start_x..=picker_start_x + PICKER_WIDTH).contains(&mouse_x_unscaled)
++        {
++            let first_action = if context_manager.tab_has_live_child(picker_tab) {
++                RemoteAction::Detach
++            } else {
++                RemoteAction::Reattach
++            };
++            for (row, action) in [
++                (0, first_action),
++                (1, RemoteAction::End),
++                (2, RemoteAction::Orphans),
++            ] {
++                let ry = picker_remote_row_y(row);
++                if (ry..=ry + PICKER_INPUT_HEIGHT).contains(&mouse_y_unscaled) {
++                    self.close_color_picker(context_manager);
++                    return ColorPickerOutcome::RemoteAction(picker_tab, action);
++                }
++            }
+         }
+ 
+         // Check each swatch
+@@ -1567,7 +2159,7 @@ impl Island {
+                 context_manager.set_custom_color(picker_tab, Some(*color));
+                 self.apply_rename(context_manager);
+                 self.color_picker_tab = None;
+-                return true;
++                return ColorPickerOutcome::Consumed;
+             }
+         }
+ 
+@@ -1582,11 +2174,11 @@ impl Island {
+             context_manager.set_custom_color(picker_tab, None);
+             self.apply_rename(context_manager);
+             self.color_picker_tab = None;
+-            return true;
++            return ColorPickerOutcome::Consumed;
+         }
+ 
+         // Clicked in picker area but not on a swatch
+-        true
++        ColorPickerOutcome::Consumed
+     }
+ 
+     /// Render the color picker dropdown below a tab
+@@ -1595,6 +2187,9 @@ impl Island {
+         sugarloaf: &mut Sugarloaf,
+         content_x: f32,
+         style: TabStyle,
++        is_remote: bool,
++        has_live_child: bool,
++        is_ended: bool,
+     ) {
+         let padding = PICKER_PADDING;
+         let bg_y = ISLAND_HEIGHT;
+@@ -1610,7 +2205,7 @@ impl Island {
+             bg_x,
+             bg_y,
+             bg_width,
+-            PICKER_HEIGHT,
++            picker_height_for(is_remote),
+             [0.15, 0.15, 0.15, 1.0],
+             0.0,
+             4.0,
+@@ -1733,6 +2328,44 @@ impl Island {
+                 ..DrawOpts::default()
+             },
+         );
++        if is_remote {
++            let first_label = if has_live_child {
++                "Detach"
++            } else if is_ended {
++                "New session"
++            } else {
++                "Reattach"
++            };
++            let row_opts = DrawOpts {
++                font_size: PICKER_INPUT_FONT_SIZE,
++                color: [240, 240, 240, 255],
++                ..DrawOpts::default()
++            };
++            for (row, label) in [
++                (0, first_label),
++                (1, "End session"),
++                (2, "Manage orphans"),
++            ] {
++                let ry = picker_remote_row_y(row);
++                sugarloaf.rounded_rect(
++                    None,
++                    content_x,
++                    ry,
++                    inner_width,
++                    PICKER_INPUT_HEIGHT,
++                    [0.24, 0.24, 0.24, 1.0],
++                    0.0,
++                    3.0,
++                    10,
++                );
++                sugarloaf.text_mut().draw(
++                    content_x + text_inset,
++                    ry + (PICKER_INPUT_HEIGHT - PICKER_INPUT_FONT_SIZE) / 2.0,
++                    label,
++                    &row_opts,
++                );
++            }
++        }
+         let text_x = input_x + text_inset;
+         let max_text_width = input_width - text_inset * 2.0;
+         let text_y = input_y + (PICKER_INPUT_HEIGHT - PICKER_INPUT_FONT_SIZE) / 2.0;
+diff --git a/frontends/rioterm/src/renderer/island/rail.rs b/frontends/rioterm/src/renderer/island/rail.rs
+index dedcedaf0ca84f81b6c5a8ab3a9fd1a2545d8dbf..bd61df7e3292f19debd5573fcbae27cdfe3176c4 100644
+--- a/frontends/rioterm/src/renderer/island/rail.rs
++++ b/frontends/rioterm/src/renderer/island/rail.rs
+@@ -1,4 +1,5 @@
+-//! Navigation for saved tabs, never an overlay on the running PanCode rail.
++//! Navigation for saved and detached tabs, grouped by host and folder.
++//! Never draws an overlay over a live terminal or failed child's output.
+ use super::{fit_title_to_width, island_fills, ContextManager, DrawOpts, EventProxy};
+ use super::{Sugarloaf, TabStatus, ISLAND_HEIGHT};
+ 
+@@ -44,26 +45,68 @@ pub(crate) fn width(tabs: &ContextManager<EventProxy>, w: f32, h: f32) -> f32 {
+     }
+ }
+ 
++struct RowMeta<'a> {
++    host_id: &'a str,
++    cwd: &'a str,
++    has_conversation: bool,
++    status_note: Option<&'static str>,
++}
++
++fn row_meta(tabs: &ContextManager<EventProxy>, index: usize) -> Option<RowMeta<'_>> {
++    if let Some(target) = tabs.saved_target(index) {
++        return Some(RowMeta {
++            host_id: "",
++            cwd: target.cwd.as_str(),
++            has_conversation: !target.session.is_empty(),
++            status_note: None,
++        });
++    }
++    let remote = tabs.saved_remote_target(index)?;
++    let status_note = tabs.remote_status_banner(index);
++    Some(RowMeta {
++        host_id: remote.id.as_str(),
++        cwd: remote.cwd.as_str(),
++        has_conversation: !remote.member.is_empty(),
++        status_note,
++    })
++}
++
+ fn rows(tabs: &ContextManager<EventProxy>, view: View) -> Vec<usize> {
+     let mut rows: Vec<_> = (0..tabs.len())
+         .filter(|&i| {
+-            tabs.saved_target(i).is_some_and(|target| match view {
++            row_meta(tabs, i).is_some_and(|meta| match view {
+                 View::Home => true,
+-                View::Threads => !target.session.is_empty(),
+-                View::Projects => !target.cwd.is_empty(),
++                View::Threads => meta.has_conversation,
++                View::Projects => !meta.cwd.is_empty(),
+             })
+         })
+         .collect();
+-    match view {
+-        View::Home => {
+-            rows.sort_by_key(|&i| tabs.tab_style(i).status != TabStatus::Failed)
+-        }
+-        View::Threads => (),
+-        // Group by the full recorded path, never just a possibly shared basename.
+-        View::Projects => {
+-            rows.sort_by_key(|&i| tabs.saved_target(i).map(|t| t.cwd.as_str()))
+-        }
+-    }
++    // Group recovery rows by host + folder; on Home bring failed/disconnected rows forward.
++    rows.sort_by(|&a, &b| {
++        let ma = row_meta(tabs, a);
++        let mb = row_meta(tabs, b);
++        let prio_a = view == View::Home
++            && !matches!(
++                tabs.tab_style(a).status,
++                TabStatus::Failed | TabStatus::Waiting
++            );
++        let prio_b = view == View::Home
++            && !matches!(
++                tabs.tab_style(b).status,
++                TabStatus::Failed | TabStatus::Waiting
++            );
++        let key_a = (
++            prio_a,
++            ma.as_ref().map_or("", |m| m.host_id),
++            ma.as_ref().map_or("", |m| m.cwd),
++        );
++        let key_b = (
++            prio_b,
++            mb.as_ref().map_or("", |m| m.host_id),
++            mb.as_ref().map_or("", |m| m.cwd),
++        );
++        key_a.cmp(&key_b)
++    });
+     rows
+ }
+ 
+@@ -163,7 +206,7 @@ pub(super) fn draw(
+         return;
+     }
+     for (slot, &index) in visible(&rows, selected, height).iter().enumerate() {
+-        let Some(target) = tabs.saved_target(index) else {
++        let Some(meta) = row_meta(tabs, index) else {
+             continue;
+         };
+         let y = FIRST + slot as f32 * ROW;
+@@ -185,30 +228,38 @@ pub(super) fn draw(
+             surface.rounded_rect(None, 16.0, y + 9.0, 4.0, 26.0, color, 0.0, 2.0, 3);
+         }
+         let name = tabs.displayed_title_for_tab(index);
+-        let folder = target
++        let folder = meta
+             .cwd
+             .rsplit(['/', '\\'])
+             .find(|part| !part.is_empty())
+-            .unwrap_or(&target.cwd);
+-        let kind = if !target.session.is_empty() {
++            .unwrap_or(meta.cwd);
++        let kind = if let Some(note) = meta.status_note {
++            note
++        } else if meta.has_conversation {
+             "Conversation"
+-        } else if !target.cwd.is_empty() {
++        } else if !meta.cwd.is_empty() {
+             "Folder"
++        } else if !meta.host_id.is_empty() {
++            "Remote Home"
+         } else {
+             "New session"
+         };
+         let (title, subtitle) = match view {
+             View::Home => (name.as_str(), kind),
+-            View::Threads => (name.as_str(), folder),
++            View::Threads => (name.as_str(), if folder.is_empty() { "Home" } else { folder }),
+             View::Projects => (folder, name.as_str()),
+         };
++        let host_prefix = tabs
++            .tab_host_badge(index)
++            .map(|h| format!("{h} · "))
++            .unwrap_or_default();
+         let pin = if style.pinned { "Pinned / " } else { "" };
+         let retry = if style.status == TabStatus::Failed {
+             "Retry / "
+         } else {
+             ""
+         };
+-        let detail = format!("{retry}{pin}{subtitle}");
++        let detail = format!("{host_prefix}{retry}{pin}{subtitle}");
+         let title = fit_title_to_width(surface, title, WIDTH - 48.0);
+         let detail = fit_title_to_width(surface, &detail, WIDTH - 48.0);
+         let text = surface.text_mut();
+diff --git a/frontends/rioterm/src/renderer/mod.rs b/frontends/rioterm/src/renderer/mod.rs
+index 065609ba5c2ccd0e441bfe8d12e08bc6ee296e20..e9ddc8c9c22ceb625fcaeb7e5e99b3768b06590a 100644
+--- a/frontends/rioterm/src/renderer/mod.rs
++++ b/frontends/rioterm/src/renderer/mod.rs
+@@ -442,6 +442,10 @@ impl Renderer {
+             && !self.command_palette.is_enabled()
+             && !self.search.is_active()
+             && !self.confirm_quit.is_active()
++            && !self
++                .island
++                .as_ref()
++                .is_some_and(|island| island.is_tab_chooser_open())
+     }
+ 
+     #[inline]
+diff --git a/frontends/rioterm/src/router/mod.rs b/frontends/rioterm/src/router/mod.rs
+index ab28012656f70b7021beeb2d55edc6fd651d1f5c..07f01a40bc90587a912e83a25be3a0c4a3ff6875 100644
+--- a/frontends/rioterm/src/router/mod.rs
++++ b/frontends/rioterm/src/router/mod.rs
+@@ -36,6 +36,8 @@ const RIO_TITLE: &str = env!("PANTERM_WINDOW_TITLE");
+ /// priority order (see [`Route::active_modal`]).
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Modal {
++    /// The native New Tab destination chooser.
++    TabChooser,
+     /// The island tab-rename input (a text sink).
+     IslandRename,
+     /// The command palette (a text sink).
+@@ -186,6 +188,16 @@ impl Route<'_> {
+     /// hover/click, the application.rs pointer handlers) still walk
+     /// their own overlay checks and need separate wiring.
+     pub fn active_modal(&self) -> Option<Modal> {
++        if self
++            .window
++            .screen
++            .renderer
++            .island
++            .as_ref()
++            .is_some_and(|island| island.is_tab_chooser_open())
++        {
++            return Some(Modal::TabChooser);
++        }
+         if self
+             .window
+             .screen
+@@ -279,6 +291,59 @@ impl Route<'_> {
+             return false;
+         };
+         match modal {
++            Modal::TabChooser => {
++                if key_event.state == ElementState::Pressed {
++                    match &key_event.logical_key {
++                        Key::Named(NamedKey::Escape) => {
++                            if let Some(ref mut island) =
++                                self.window.screen.renderer.island
++                            {
++                                island.close_tab_chooser();
++                            }
++                        }
++                        Key::Named(NamedKey::ArrowUp) => {
++                            if let Some(ref mut island) =
++                                self.window.screen.renderer.island
++                            {
++                                island.move_tab_chooser(false);
++                            }
++                        }
++                        Key::Named(NamedKey::ArrowDown | NamedKey::Tab) => {
++                            if let Some(ref mut island) =
++                                self.window.screen.renderer.island
++                            {
++                                island.move_tab_chooser(true);
++                            }
++                        }
++                        Key::Named(NamedKey::Enter) => {
++                            let picked = self
++                                .window
++                                .screen
++                                .renderer
++                                .island
++                                .as_mut()
++                                .and_then(|island| {
++                                    let dest = island.selected_tab_chooser_destination();
++                                    island.close_tab_chooser();
++                                    dest
++                                });
++                            if let Some(dest) = picked {
++                                match dest {
++                                    Some(host_id) => self
++                                        .window
++                                        .screen
++                                        .create_remote_tab(&host_id, clipboard),
++                                    None => self.window.screen.create_tab(clipboard),
++                                }
++                            }
++                        }
++                        _ => (),
++                    }
++                    self.request_overlay_redraw();
++                }
++                true
++            }
++
+             Modal::IslandRename => {
+                 if let Some(ref mut island) = self.window.screen.renderer.island {
+                     island.handle_rename_input(
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index 61a3276968b14ab45da8f9541630ea9cf0b944a6..c3df6a96af92c4ead707a6833540b5415ba12788 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -832,7 +832,8 @@ impl Screen<'_> {
+         let mode = self.get_mode();
+         let mods = self.modifiers.state();
+ 
+-        if self.ctx().current().workspace.offer().is_some()
++        if (self.ctx().current().workspace.offer().is_some()
++            || self.ctx().current().is_remote_activatable())
+             && mods.is_empty()
+             && !self.search_active()
+             && !self.hint_state.is_active()
+@@ -1358,7 +1359,7 @@ impl Screen<'_> {
+                         self.close_split_or_tab(clipboard);
+                     }
+                     Act::TabCreateNew => {
+-                        self.create_tab(clipboard);
++                        self.request_new_tab(clipboard);
+                     }
+                     Act::TabCloseCurrent => {
+                         self.close_tab(clipboard);
+@@ -1753,6 +1754,40 @@ impl Screen<'_> {
+         }
+     }
+ 
++    pub fn request_new_tab(&mut self, clipboard: &mut Clipboard) {
++        let hosts = crate::panterm_remote::tab_hosts_snapshot();
++        if hosts.ids.is_empty() {
++            self.create_tab(clipboard);
++            return;
++        }
++        if let Some(ref mut island) = self.renderer.island {
++            island.open_tab_chooser(hosts.local_label, hosts.ids);
++            self.mark_dirty();
++        } else {
++            self.create_tab(clipboard);
++        }
++    }
++
++    pub fn create_remote_tab(&mut self, host_id: &str, clipboard: &mut Clipboard) {
++        let num_tabs = self.ctx().len();
++        let old_index = self.context_manager.current_index();
++        self.resize_top_or_bottom_line(num_tabs + 1);
++
++        #[cfg(not(target_os = "macos"))]
++        self.context_manager.contexts_mut()[old_index]
++            .update_dimensions(&mut self.sugarloaf);
++
++        if let Err(err) = self
++            .context_manager
++            .create_remote_tab(host_id, &mut self.sugarloaf)
++        {
++            tracing::error!("{err}");
++            self.resize_top_or_bottom_line(self.ctx().len());
++        }
++        self.cancel_search(clipboard);
++        self.mark_dirty();
++    }
++
+     pub fn create_tab(&mut self, clipboard: &mut Clipboard) {
+         let redirect = true;
+ 
+@@ -2150,6 +2185,9 @@ impl Screen<'_> {
+     #[inline]
+     /// Update hint highlighting based on mouse position and modifiers
+     pub fn update_highlighted_hints(&mut self) -> bool {
++        if self.context_manager.current().is_remote() {
++            return self.clear_highlighted_hint();
++        }
+         // Check if any hint configuration has matching modifiers
+         let should_highlight = self.hints_config.iter().any(|hint_config| {
+             hint_config.mouse.enabled && self.modifiers_match(&hint_config.mouse.mods)
+@@ -2486,6 +2524,9 @@ impl Screen<'_> {
+         // (Copy) would otherwise leave the underline painted until
+         // unrelated output touches those rows.
+         self.clear_highlighted_hint();
++        if self.context_manager.current().is_remote() {
++            return;
++        }
+         self.execute_hint_action(&latched, clipboard);
+     }
+ 
+@@ -3020,13 +3061,44 @@ impl Screen<'_> {
+         let num_tabs = self.context_manager.len();
+         let island_visible = self.renderer.navigation.island_visible(num_tabs);
+ 
++        if self
++            .renderer
++            .island
++            .as_ref()
++            .is_some_and(|i| i.is_tab_chooser_open())
++        {
++            let width = window_width / scale_factor;
++            let height = self.sugarloaf.window_size().height / scale_factor;
++            let x = mouse_x as f32 / scale_factor;
++            let y = mouse_y as f32 / scale_factor;
++            let click = if is_right_click {
++                if let Some(ref mut island) = self.renderer.island {
++                    island.close_tab_chooser();
++                }
++                island::TabChooserClick::Dismissed
++            } else if let Some(ref mut island) = self.renderer.island {
++                island.handle_tab_chooser_click(x, y, width, height)
++            } else {
++                island::TabChooserClick::Ignored
++            };
++            if let island::TabChooserClick::Selected(dest) = click {
++                match dest {
++                    Some(host_id) => self.create_remote_tab(&host_id, clipboard),
++                    None => self.create_tab(clipboard),
++                }
++            }
++            self.mark_dirty();
++            return true;
++        }
++
+         let picking = self
+             .renderer
+             .island
+             .as_ref()
+             .is_some_and(|i| i.is_color_picker_open());
+-        if !picking && !is_right_click && self.ctx().current().workspace.offer().is_some()
+-        {
++        let activatable = self.ctx().current().workspace.offer().is_some()
++            || self.ctx().current().is_remote_activatable();
++        if !picking && !is_right_click && activatable {
+             let width = window_width / scale_factor;
+             let height = self.sugarloaf.window_size().height / scale_factor;
+             let x = mouse_x as f32 / scale_factor;
+@@ -3046,23 +3118,55 @@ impl Screen<'_> {
+                 self.resume_saved_tab();
+                 return true;
+             }
++            if self.ctx().current().is_remote_activatable() {
++                if let Some(action) =
++                    island::remote_card_action_hit(left, width, height, x, y)
++                {
++                    let idx = self.context_manager.current_index();
++                    if let Err(err) = self
++                        .context_manager
++                        .trigger_remote_action(idx, action, &mut self.sugarloaf)
++                    {
++                        tracing::error!("{err}");
++                    }
++                    self.mark_dirty();
++                    return true;
++                }
++            }
+         }
+ 
+-        if let Some(ref mut island) = self.renderer.island {
++        let picker_outcome = if let Some(ref mut island) = self.renderer.island {
+             if island.is_color_picker_open() {
+-                let consumed = island.handle_color_picker_click(
++                island.handle_color_picker_click(
+                     mouse_x as f32,
+                     mouse_y as f32,
+                     scale_factor,
+                     window_width,
+                     num_tabs,
+                     &mut self.context_manager,
+-                );
+-                if consumed {
+-                    self.mark_dirty();
+-                    return true;
++                )
++            } else {
++                island::ColorPickerOutcome::Ignored
++            }
++        } else {
++            island::ColorPickerOutcome::Ignored
++        };
++        match picker_outcome {
++            island::ColorPickerOutcome::Consumed => {
++                self.mark_dirty();
++                return true;
++            }
++            island::ColorPickerOutcome::RemoteAction(tab, action) => {
++                if let Err(err) = self
++                    .context_manager
++                    .trigger_remote_action(tab, action, &mut self.sugarloaf)
++                {
++                    tracing::error!("{err}");
+                 }
++                self.mark_dirty();
++                return true;
+             }
++            island::ColorPickerOutcome::Ignored => {}
+         }
+ 
+         // Check if click is within island height
+@@ -3110,6 +3214,21 @@ impl Screen<'_> {
+ 
+         let layout = self.island_tab_layout(num_tabs);
+         let x_in_tabs = mouse_x_unscaled - layout.left_margin;
++        let mouse_y_unscaled = mouse_y as f32 / scale_factor;
++
++        if !is_right_click
++            && island::new_tab_button_hit(
++                &layout,
++                window_width,
++                scale_factor,
++                num_tabs,
++                mouse_x_unscaled,
++                mouse_y_unscaled,
++            )
++        {
++            self.request_new_tab(clipboard);
++            return true;
++        }
+ 
+         if !is_right_click
+             && self.is_close_press_tail(mouse_x_unscaled)
+@@ -4030,7 +4149,7 @@ impl Screen<'_> {
+     ) {
+         use crate::renderer::command_palette::PaletteAction;
+         match action {
+-            PaletteAction::TabCreate => self.create_tab(clipboard),
++            PaletteAction::TabCreate => self.request_new_tab(clipboard),
+             PaletteAction::TabClose => self.close_tab(clipboard),
+             PaletteAction::TabCloseUnfocused => {
+                 if self.ctx().len() > 1 {
+@@ -5127,6 +5246,9 @@ impl Screen<'_> {
+         hint_match: &crate::hints::HintMatch,
+         clipboard: &mut Clipboard,
+     ) {
++        if self.context_manager.current().is_remote() {
++            return;
++        }
+         use rio_backend::config::hints::{HintAction, HintCommand, HintInternalAction};
+ 
+         match &hint_match.hint.action {
