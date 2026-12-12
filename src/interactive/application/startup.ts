@@ -12,6 +12,7 @@ import { INTEROP_REVIEW } from "../../core/interop-agents.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { isRestartHandoff } from "../../core/restart-status.js";
 import { mainRoute } from "../../core/route-layers.js";
+import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { immediateSequence } from "../../core/timers.js";
 import { welcomeSeen } from "../../core/welcome-seen.js";
@@ -96,6 +97,30 @@ export function createAppStartup(scope: ApplicationScope) {
 	if (!operatorExtensions) scope.finishExtensionStartup();
 	const startupWorkspace = process.cwd();
 	const startupSession = deps.session?.current() ?? null;
+	if (
+		!deps.startsResumed &&
+		!deps.opensResumePicker &&
+		!deps.startupAttach &&
+		deps.session !== undefined &&
+		startupSession === null &&
+		!deps.session.pendingCreate() &&
+		managedHerdrRef() !== null
+	) {
+		void import("../../lib/herdr/remote-tab-host.js")
+			.then(({ isManagedRemoteTabSession }) => {
+				if (
+					!startupAbort.signal.aborted &&
+					deps.session?.current() === null &&
+					!deps.session.pendingCreate() &&
+					isManagedRemoteTabSession()
+				) {
+					deps.session.reserveId?.();
+				}
+			})
+			.catch(() => {
+				// Best-effort reservation; ordinary lazy session creation still handles the first turn.
+			});
+	}
 	const prepareStartup = () => {
 		const startupConfiguration = JSON.stringify(deps.getSettings?.());
 		const isBusy = () =>

@@ -14,7 +14,12 @@ import { applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { withRunOverrides } from "../core/run-overrides.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
 import { readLayeredSettings, readStrictLayeredSettings, type SettingsOrigin } from "../core/settings-layers.js";
-import { consumeLauncherWindowMarker, reportHomeSession, terminalHost } from "../core/terminal-host.js";
+import {
+	consumeLauncherWindowMarker,
+	managedHerdrRef,
+	reportHomeSession,
+	terminalHost,
+} from "../core/terminal-host.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import type { BootOptions } from "../entry/boot-options.js";
 import {
@@ -670,8 +675,10 @@ export async function runPancodeCommand(
 		// One card for the repository's own configuration, before anything reads it into the session (S-76).
 		const trustCheck = precheckProjectTrust(process.cwd());
 		if (trustCheck.hasUntrustedSurface) {
+			const managedLaunch =
+				managedHerdrRef() !== null && (await import("../lib/herdr/remote-tab-host.js")).isManagedRemoteTabSession();
 			const { launchTrustNotices, runProjectTrustCard } = await import("./project-trust-card.js");
-			const outcome = await runProjectTrustCard(process.cwd());
+			const outcome = managedLaunch ? "skipped" : await runProjectTrustCard(process.cwd());
 			// Quitting the card opens no session, like declining the workspace check.
 			if (outcome === "quit") return 1;
 			if (outcome === "trusted" || (typeof outcome === "object" && outcome.kind === "partial")) {

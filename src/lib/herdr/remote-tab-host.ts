@@ -14,7 +14,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import * as net from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -40,6 +40,7 @@ import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
+import { managedHerdrRef } from "../../core/terminal-host.js";
 import { asRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, pancodeStatePath, xdgBaseDir } from "../../core/xdg.js";
 
@@ -72,6 +73,12 @@ const END_CONFIRM_WAIT_MS = 2_000;
 export type RemoteTabActivity = "idle" | "working" | "blocked" | "unknown";
 export type RemoteTabLifecycleState = "attached" | "detached" | "ended" | "unknown";
 
+interface HerdrServerIdentity {
+	readonly process: OwnerIdentity;
+	readonly apiSocketDev: string;
+	readonly apiSocketIno: string;
+}
+
 interface RemoteTabHostMetadata {
 	readonly version: typeof REMOTE_TAB_PROTOCOL_VERSION;
 	readonly ref: string;
@@ -86,6 +93,7 @@ interface RemoteTabHostMetadata {
 	readonly ownerPidNs?: string | null;
 	readonly ownerBootId?: string | null;
 	readonly creator?: OwnerIdentity;
+	readonly herdrServer?: HerdrServerIdentity;
 	readonly createdAt: string;
 	readonly state: "creating" | "live" | "ended";
 	readonly endedAt?: string;
@@ -210,6 +218,18 @@ export interface RemoteTabActionResult {
 
 export function isSafeRemoteTabRef(ref: string): boolean {
 	return REMOTE_TAB_REF_RE.test(ref);
+}
+
+/**
+ * Whether `env` runs inside a PanCode-managed private `pc-<ref>` herdr pane
+ * backed by active host metadata under our state dir, never matching ordinary
+ * terminals or user herdr panes.
+ */
+export function isManagedRemoteTabSession(env: NodeJS.ProcessEnv = process.env): boolean {
+	const ref = managedHerdrRef(env);
+	if (ref === null) return false;
+	const metaState = readMetadataState(ref);
+	return metaState.kind === "valid" && (metaState.meta.state === "creating" || metaState.meta.state === "live");
 }
 
 export function hasControlChars(value: string): boolean {
@@ -424,6 +444,10 @@ function readMetadataState(ref: string): MetadataReadResult {
 		return { kind: "malformed", error: "invalid remote-tab metadata schema" };
 	}
 	const creator = raw.creator !== undefined ? parseOwnerRecord(raw.creator) : null;
+	const herdrServer = raw.herdrServer !== undefined ? parseHerdrServerIdentity(raw.herdrServer) : null;
+	if (raw.herdrServer !== undefined && herdrServer === null) {
+		return { kind: "malformed", error: "invalid herdrServer identity" };
+	}
 	return {
 		kind: "valid",
 		meta: {
@@ -440,6 +464,7 @@ function readMetadataState(ref: string): MetadataReadResult {
 			...(typeof raw.ownerPidNs === "string" || raw.ownerPidNs === null ? { ownerPidNs: raw.ownerPidNs } : {}),
 			...(typeof raw.ownerBootId === "string" || raw.ownerBootId === null ? { ownerBootId: raw.ownerBootId } : {}),
 			...(creator !== null ? { creator } : {}),
+			...(herdrServer !== null ? { herdrServer } : {}),
 			createdAt: raw.createdAt,
 			state: raw.state,
 			...(typeof raw.endedAt === "string" ? { endedAt: raw.endedAt } : {}),
@@ -463,6 +488,76 @@ function parseOwnerRecord(value: unknown): OwnerIdentity | null {
 		pidNs: typeof rec.pidNs === "string" ? rec.pidNs : null,
 		bootId: typeof rec.bootId === "string" ? rec.bootId : null,
 	};
+}
+
+function parseHerdrServerIdentity(value: unknown): HerdrServerIdentity | null {
+	const rec = asRecord(value);
+	if (rec === null) return null;
+	const proc = parseOwnerRecord(rec.process);
+	if (
+		proc === null ||
+		!Number.isInteger(proc.pid) ||
+		proc.pid <= 0 ||
+		typeof rec.apiSocketDev !== "string" ||
+		!/^\d+$/u.test(rec.apiSocketDev) ||
+		typeof rec.apiSocketIno !== "string" ||
+		!/^\d+$/u.test(rec.apiSocketIno)
+	) {
+		return null;
+	}
+	return { process: proc, apiSocketDev: rec.apiSocketDev, apiSocketIno: rec.apiSocketIno };
+}
+
+function readSocketIdentity(socketPath: string): { readonly dev: string; readonly ino: string } | null {
+	try {
+		const st = lstatSync(socketPath, { bigint: true });
+		if (!st.isSocket()) return null;
+		return { dev: st.dev.toString(), ino: st.ino.toString() };
+	} catch {
+		return null;
+	}
+}
+
+function captureHerdrServerIdentity(
+	serverPid: number | undefined,
+	apiSocketPath: string,
+): HerdrServerIdentity | undefined {
+	if (serverPid === undefined || !Number.isInteger(serverPid) || serverPid <= 0) return undefined;
+	const birthToken = processBirthToken(serverPid);
+	if (BIRTH_TOKEN_SOURCE_AVAILABLE && birthToken === null) return undefined;
+	const proc: OwnerIdentity = { ...ownerIdentity(), pid: serverPid, birthToken };
+	if (liveOwnerState(proc) !== "alive") return undefined;
+	const socketId = readSocketIdentity(apiSocketPath);
+	if (socketId === null) return undefined;
+	return { process: proc, apiSocketDev: socketId.dev, apiSocketIno: socketId.ino };
+}
+
+function verifyManagedHerdrServerIdentity(meta: RemoteTabHostMetadata, env: NodeJS.ProcessEnv): string | null {
+	const expected = meta.herdrServer;
+	if (expected === undefined) return "managed herdr server identity is unavailable";
+	if (BIRTH_TOKEN_SOURCE_AVAILABLE && expected.process.birthToken === null) {
+		return "managed herdr server birth token is unavailable";
+	}
+	const serverState = liveOwnerState(expected.process);
+	if (serverState !== "alive") {
+		return serverState === "gone"
+			? "managed herdr server is no longer the original instance"
+			: "managed herdr server identity could not be verified";
+	}
+	const local = ownerIdentity();
+	if (
+		BIRTH_TOKEN_SOURCE_AVAILABLE &&
+		(!expected.process.pidNs || local.pidNs === null || expected.process.pidNs === local.pidNs) &&
+		processBirthToken(expected.process.pid) !== expected.process.birthToken
+	) {
+		return "managed herdr server process identity could not be verified";
+	}
+	const currentSocket = readSocketIdentity(herdrSocketPaths(meta.ref, env).api);
+	if (currentSocket === null) return "managed herdr API socket is unavailable";
+	if (currentSocket.dev !== expected.apiSocketDev || currentSocket.ino !== expected.apiSocketIno) {
+		return "managed herdr API socket does not match original server instance";
+	}
+	return null;
 }
 
 function liveOwnerState(identity: OwnerIdentity): OwnerState {
@@ -979,6 +1074,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 			await cleanupPartial();
 			return failCreate("failed", `herdr server for ${herdrSession} did not become ready`);
 		}
+		const herdrServer = captureHerdrServerIdentity(serverChild.pid, sockets.api);
 
 		const created = await herdrSocketRpc(sockets.api, "workspace.create", {
 			cwd: validated.cwd,
@@ -1029,6 +1125,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 			...(localOwner.env !== undefined ? { ownerEnv: localOwner.env } : {}),
 			ownerPidNs: localOwner.pidNs,
 			ownerBootId: localOwner.bootId,
+			...(herdrServer !== undefined ? { herdrServer } : {}),
 			createdAt,
 			state: "live",
 		});
@@ -1475,6 +1572,103 @@ async function waitForOwnerGone(meta: RemoteTabHostMetadata): Promise<boolean> {
 	return liveOwnerState(storedOwner) === "gone";
 }
 
+function markRemoteTabEnded(meta: RemoteTabHostMetadata): void {
+	const dir = remoteTabDir(meta.ref, false);
+	removeFileQuietly(join(dir, "lease.json"));
+	removeFileQuietly(join(dir, "launch.sh"));
+	removeFileQuietly(join(dir, "herdr.toml"));
+	writeMetadata({ ...meta, state: "ended", endedAt: meta.endedAt ?? new Date().toISOString() });
+}
+
+interface VerifiedSessionOwner {
+	readonly host: string;
+	readonly pid: number;
+	readonly birth: string | null;
+}
+
+function metaMatchesVerifiedOwner(
+	meta: RemoteTabHostMetadata,
+	owner: VerifiedSessionOwner,
+	localHost: string,
+): boolean {
+	if (meta.state !== "live" || meta.ownerPid <= 0 || meta.ownerPid !== owner.pid) return false;
+	if ((meta.ownerHost ?? localHost) !== owner.host) return false;
+	if (!BIRTH_TOKEN_SOURCE_AVAILABLE) return true;
+	return meta.ownerBirthToken !== null && owner.birth !== null && meta.ownerBirthToken === owner.birth;
+}
+
+/**
+ * Find the single PanCode-managed remote-tab ref whose metadata owns `owner`.
+ * Reads only metadata under our state root; never discovers sessions by name.
+ */
+export function findManagedRemoteTabForOwner(owner: VerifiedSessionOwner): string | null {
+	const root = remoteTabsRoot(false);
+	if (!existsSync(root)) return null;
+	const localHost = ownerIdentity().host;
+	for (const entry of readdirSync(root, { withFileTypes: true })) {
+		if (!entry.isDirectory() || !isSafeRemoteTabRef(entry.name)) continue;
+		const metaState = readMetadataState(entry.name);
+		if (metaState.kind !== "valid") continue;
+		if (metaMatchesVerifiedOwner(metaState.meta, owner, localHost)) return metaState.meta.ref;
+	}
+	return null;
+}
+
+/**
+ * Tear down only the private `pc-<ref>` herdr host owned by a verified owner
+ * after that owner was terminated or exited. Delegates to the live-owner end
+ * path if the owner is still alive, and refuses on any identity mismatch or
+ * unverified state.
+ */
+export async function finalizeManagedRemoteTabForOwner(
+	ref: string,
+	owner: VerifiedSessionOwner,
+	options: { readonly herdrBinary?: string; readonly env?: NodeJS.ProcessEnv } = {},
+): Promise<RemoteTabActionResult> {
+	const env = options.env ?? process.env;
+	const herdrBinary = options.herdrBinary ?? "herdr";
+	const fail = (error: string): RemoteTabActionResult => ({ ok: false, ref, status: "unknown", livePid: null, error });
+	if (!isSafeRemoteTabRef(ref)) return fail(`invalid remote-tab ref '${ref}'`);
+	const metaState = readMetadataState(ref);
+	if (metaState.kind !== "valid") return fail(`remote tab '${ref}' is unknown`);
+	const meta = metaState.meta;
+	if (meta.state === "ended") return { ok: true, ref, status: "ended", livePid: null };
+	if (!metaMatchesVerifiedOwner(meta, owner, ownerIdentity().host)) {
+		return fail(`remote tab '${ref}' owner identity does not match`);
+	}
+
+	await waitForOwnerGone(meta);
+	const liveness = liveOwnerState(storedOwnerIdentity(meta));
+	if (liveness === "alive") return endRemoteTabHostSession(ref, options);
+	if (liveness !== "gone") return fail(`remote tab '${ref}' owner liveness could not be verified`);
+
+	const checkServer = (): RemoteTabActionResult | null => {
+		const mismatch = verifyManagedHerdrServerIdentity(meta, env);
+		return mismatch === null ? null : fail(`remote tab '${ref}' ${mismatch}`);
+	};
+	const beforeProbe = checkServer();
+	if (beforeProbe !== null) return beforeProbe;
+
+	const probe = await probeHerdrPane(ref, meta.paneId, env);
+	if (probe.kind !== "pane-gone") {
+		return fail(`remote tab '${ref}' pane state could not be confirmed ended`);
+	}
+
+	const beforeFence = checkServer();
+	if (beforeFence !== null) return beforeFence;
+
+	await fenceDeadRemoteTabViewer(ref);
+
+	const beforeStop = checkServer();
+	if (beforeStop !== null) return beforeStop;
+
+	const stopped = await stopAndDeleteManagedHerdrSession(ref, herdrBinary, env);
+	if (!stopped.confirmed) return fail(stopped.error ?? `failed to stop managed herdr session for '${ref}'`);
+
+	markRemoteTabEnded(meta);
+	return { ok: true, ref, status: "ended", livePid: null };
+}
+
 /**
  * Explicitly end a PanCode-owned remote-tab session: require verified live
  * owner identity and confirmed detach before stopping and deleting only its
@@ -1560,11 +1754,7 @@ export async function endRemoteTabHostSession(
 		};
 	}
 
-	const dir = remoteTabDir(ref, false);
-	removeFileQuietly(join(dir, "lease.json"));
-	removeFileQuietly(join(dir, "launch.sh"));
-	removeFileQuietly(join(dir, "herdr.toml"));
-	writeMetadata({ ...meta, state: "ended", endedAt: meta.endedAt ?? new Date().toISOString() });
+	markRemoteTabEnded(meta);
 	return { ok: true, ref, status: "ended", livePid: null };
 }
 
