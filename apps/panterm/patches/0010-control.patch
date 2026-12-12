@@ -1,4 +1,4 @@
-From 79aa72b0989fc82d78a0afc1873453b9dc1c2081 Mon Sep 17 00:00:00 2001
+From 08d38e831f964a2c1b9a89d37b7e6077c4f02b1f Mon Sep 17 00:00:00 2001
 From: akougkas <akougkas@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 07:30:48 -0600
 Subject: [PATCH] panterm: local tab and pane control, events and WSL relay
@@ -13,7 +13,7 @@ The channel, request framing and event semantics live in panterm_control.rs. Tag
  frontends/rioterm/src/layout/panterm_share.rs |   40 +
  frontends/rioterm/src/main.rs                 |   72 +-
  frontends/rioterm/src/messenger.rs            |   33 +-
- frontends/rioterm/src/panterm_control.rs      | 1326 +++++++++++++++++
+ frontends/rioterm/src/panterm_control.rs      | 1329 +++++++++++++++++
  frontends/rioterm/src/panterm_policy.rs       |   30 +-
  frontends/rioterm/src/panterm_tray.rs         |    4 +-
  frontends/rioterm/src/screen/mod.rs           |   42 +-
@@ -21,7 +21,7 @@ The channel, request framing and event semantics live in panterm_control.rs. Tag
  rio-vt/src/performer/osc.rs                   |   21 +-
  rio-window/src/platform_impl/macos/menu.rs    |   27 +
  teletypewriter/src/windows/mod.rs             |   38 +-
- 16 files changed, 1742 insertions(+), 313 deletions(-)
+ 16 files changed, 1745 insertions(+), 313 deletions(-)
  create mode 100644 frontends/rioterm/src/layout/panterm_share.rs
  create mode 100644 frontends/rioterm/src/panterm_control.rs
 
@@ -204,7 +204,7 @@ index 829e62c..e16fc42 100644
  
      key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
-index 6dcfefd..b09e38d 100644
+index 6dcfefd..2df7601 100644
 --- a/frontends/rioterm/src/context/mod.rs
 +++ b/frontends/rioterm/src/context/mod.rs
 @@ -6,7 +6,7 @@ use crate::ansi::CursorShape;
@@ -366,7 +366,7 @@ index 6dcfefd..b09e38d 100644
              route_id,
 +            tab_id,
 +            tag: String::new(),
-+            launch_dir: config.working_dir.clone(),
++            launch_dir: None,
              #[cfg(not(target_os = "windows"))]
              main_fd,
              #[cfg(not(target_os = "windows"))]
@@ -1157,10 +1157,10 @@ index 4b57a5c..695e971 100644
  }
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000..8cfa2a7
+index 0000000..523796c
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,1326 @@
+@@ -0,0 +1,1329 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -2286,6 +2286,7 @@ index 0000000..8cfa2a7
 +            let (tab, pane) = (tabs.current().tab_id, tabs.current().route_id);
 +            tabs.current_grid_mut().tag = tag.clone();
 +            tabs.current_mut().tag = tag.clone();
++            tabs.current_mut().launch_dir = (!cwd.is_empty()).then(|| cwd.clone());
 +            route.request_redraw();
 +            Ok(vec![tab.to_string(), pane.to_string()])
 +        }
@@ -2312,6 +2313,8 @@ index 0000000..8cfa2a7
 +            })
 +            .map_err(|err| format!("the pane did not start: {err}"))?;
 +            screen.context_manager.current_mut().tag = tag.clone();
++            screen.context_manager.current_mut().launch_dir =
++                (!cwd.is_empty()).then(|| cwd.clone());
 +            let pane = screen.context_manager.current().route_id;
 +            screen.refresh_titles();
 +            screen.mark_dirty();
