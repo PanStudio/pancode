@@ -28,9 +28,7 @@ export interface DispatchSteeringDeps {
 	/** Stop a fleet plan this session runs; the answer says whether a stop was sent and, when not, why. */
 	cancelPlan?: (rootId: string) => "stopping" | "already-stopping" | "settled" | "not-owned" | "unknown";
 	editor: {
-		getText(): string;
-		setText(text: string): void;
-		markSteerTarget?(run: { runId: string; agentId: string }): void;
+		markSteerTarget(run: { runId: string; agentId: string }): void;
 		focused: boolean;
 	};
 	closeOverlay: () => void;
@@ -69,16 +67,8 @@ export function createDispatchSteering(deps: DispatchSteeringDeps): DispatchStee
 			);
 			return;
 		}
-		const draft = deps.editor.getText();
 		deps.closeOverlay();
-		// An editor that can hold the address keeps it out of the text and names the worker on its rail.
-		if (deps.editor.markSteerTarget) {
-			deps.editor.setText(draft);
-			deps.editor.markSteerTarget({ runId: row.runId, agentId: row.agentId });
-		} else {
-			const prefix = `@${row.runId} `;
-			deps.editor.setText(draft.length > 0 ? `${prefix}${draft}` : prefix);
-		}
+		deps.editor.markSteerTarget({ runId: row.runId, agentId: row.agentId });
 		deps.editor.focused = true;
 		deps.requestRender();
 	};
