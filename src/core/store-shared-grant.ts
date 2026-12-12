@@ -22,6 +22,7 @@ import {
 	type StoreRootSpec,
 } from "@pancode/store";
 import type { StoreBackendSetting } from "./defaults.js";
+import { relativePathEscapes } from "./path-containment.js";
 import {
 	storeBackendKind,
 	storeProjectIdFor,
@@ -46,7 +47,7 @@ export interface SharedStoreGrant {
 
 function isUnder(root: string, target: string): boolean {
 	const relative = path.relative(root, target);
-	return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+	return relative !== "" && !relativePathEscapes(relative);
 }
 
 /** The configured root a tag directory lies under, the deepest when roots nest. */
