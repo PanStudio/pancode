@@ -1,0 +1,468 @@
+From 14f8854fcbef8b47dbc9db805da3079d50a44905 Mon Sep 17 00:00:00 2001
+From: PanTerm Builder <panterm@pancode.dev>
+Date: Sat, 12 Dec 2026 06:09:40 -0600
+Subject: [PATCH] panterm: route mouse wheel and trackpad scroll to pane under
+ pointer
+
+What PanCode gets:
+- Wheel and trackpad scrolling (vertical and horizontal) targets the
+  split pane under the pointer without selecting that pane or moving
+  keyboard focus.
+- Programs requesting mouse reports receive wheel events with cell
+  coordinates inside the hovered pane using that pane's own modes
+  (SGR, normal/UTF-8, X10, alternate scroll); plain shell panes scroll
+  their own history and notify their own scrollbar.
+- Leftover sub-cell scroll distance is scoped to the last scrolled
+  pane's route_id and cleared on pane switch so remainders never jump
+  across panes.
+- Pointer over a divider, margin, tab bar, or outside the window, and
+  drag selections or resize/scrollbar/tab drags in progress, stay on
+  the selected pane.
+---
+ frontends/rioterm/src/application.rs |  21 +--
+ frontends/rioterm/src/layout/mod.rs  |  36 ++++-
+ frontends/rioterm/src/mouse/mod.rs   |   9 ++
+ frontends/rioterm/src/screen/mod.rs  | 198 +++++++++++++++++++++++----
+ 4 files changed, 220 insertions(+), 44 deletions(-)
+
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index 0bb25ec..e437065 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -1831,6 +1831,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+             }
+ 
+             WindowEvent::CursorLeft { .. } => {
++                route.window.screen.mouse.inside_window = false;
+                 if route.window.screen.clear_close_button_hover() {
+                     route.request_redraw();
+                 }
+@@ -1852,6 +1853,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 route.window.screen.mouse.x = x;
+                 route.window.screen.mouse.y = y;
+                 route.window.screen.mouse.raw_y = position.y;
++                route.window.screen.mouse.inside_window = true;
+ 
+                 if route.path != RoutePath::Terminal
+                     || route.window.screen.renderer.confirm_quit.is_active()
+@@ -2164,28 +2166,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+ 
+                 match delta {
+                     MouseScrollDelta::LineDelta(columns, lines) => {
+-                        // One wheel notch is one line/column. Convert
+-                        // with the cell size: scroll() divides the
+-                        // accumulated pixels by it, and converting
+-                        // with font_size (smaller than a cell) made
+-                        // single notches floor to zero lines (#1350).
+-                        let cell =
+-                            route.window.screen.ctx().current().dimension.dimension;
+-                        if cell.width > 0.0 && cell.height > 0.0 {
+-                            let new_scroll_px_x = columns * cell.width;
+-                            let new_scroll_px_y = lines * cell.height;
+-                            route
+-                                .window
+-                                .screen
+-                                .scroll(new_scroll_px_x as f64, new_scroll_px_y as f64);
+-                        }
++                        route.window.screen.scroll_lines(columns, lines);
+                     }
+                     MouseScrollDelta::PixelDelta(mut lpos) => {
+                         match phase {
+                             TouchPhase::Started => {
+                                 // Reset offset to zero.
+-                                route.window.screen.mouse.accumulated_scroll =
+-                                    Default::default();
++                                route.window.screen.reset_mouse();
+                             }
+                             TouchPhase::Moved => {
+                                 // When the angle between (x, 0) and (x, y) is lower than ~25 degrees
+diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
+index 675f14c..f3e8c45 100644
+--- a/frontends/rioterm/src/layout/mod.rs
++++ b/frontends/rioterm/src/layout/mod.rs
+@@ -248,7 +248,11 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     }
+ 
+     #[inline]
+-    #[allow(dead_code)]
++    pub fn get(&self, key: NodeId) -> Option<&ContextGridItem<T>> {
++        self.inner.get(&key)
++    }
++
++    #[inline]
+     pub fn get_mut(&mut self, key: NodeId) -> Option<&mut ContextGridItem<T>> {
+         self.inner.get_mut(&key)
+     }
+@@ -1096,6 +1100,36 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         }
+     }
+ 
++    #[inline]
++    pub fn current_node(&self) -> NodeId {
++        if self.inner.contains_key(&self.current) {
++            self.current
++        } else if let Some(root) = self.root {
++            root
++        } else {
++            self.current
++        }
++    }
++
++    pub fn context_with_computed_dimension(
++        &self,
++        node_id: NodeId,
++    ) -> Option<(&Context<T>, Margin)> {
++        let item = self.inner.get(&node_id)?;
++        let margin = if self.inner.len() <= 1 {
++            self.scaled_margin
++        } else {
++            let [abs_x, abs_y, _, _] = item.layout_rect;
++            Margin {
++                left: self.scaled_margin.left + abs_x,
++                top: self.scaled_margin.top + abs_y,
++                right: self.scaled_margin.right,
++                bottom: self.scaled_margin.bottom,
++            }
++        };
++        Some((&item.val, margin))
++    }
++
+     pub fn current_context_with_computed_dimension(&self) -> (&Context<T>, Margin) {
+         let len = self.inner.len();
+         if len <= 1 {
+diff --git a/frontends/rioterm/src/mouse/mod.rs b/frontends/rioterm/src/mouse/mod.rs
+index 0ab2eb9..ee16c60 100644
+--- a/frontends/rioterm/src/mouse/mod.rs
++++ b/frontends/rioterm/src/mouse/mod.rs
+@@ -27,6 +27,13 @@ pub struct Mouse {
+     pub last_click_button: MouseButton,
+     pub click_state: ClickState,
+     pub accumulated_scroll: AccumulatedScroll,
++    /// `route_id` of the pane that owns `accumulated_scroll`, so sub-cell
++    /// remainder never leaks when the pointer moves to a different pane.
++    pub accumulated_scroll_route: Option<usize>,
++    /// True after `CursorMoved` delivers coordinates inside the window and
++    /// until `CursorLeft`, so wheel events outside the window stay on the
++    /// selected pane.
++    pub inside_window: bool,
+     pub square_side: Side,
+     pub inside_text_area: bool,
+     /// Cursor X in physical pixels. `f64` so subpixel precision from
+@@ -67,6 +74,8 @@ impl Default for Mouse {
+             inside_text_area: Default::default(),
+             on_border: false,
+             accumulated_scroll: AccumulatedScroll::default(),
++            accumulated_scroll_route: None,
++            inside_window: false,
+             x: 0.0,
+             y: 0.0,
+             raw_y: 0.0,
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index 0be4374..5b6e679 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -466,6 +466,7 @@ impl Screen<'_> {
+     #[inline]
+     pub fn reset_mouse(&mut self) {
+         self.mouse.accumulated_scroll = crate::mouse::AccumulatedScroll::default();
++        self.mouse.accumulated_scroll_route = None;
+     }
+ 
+     #[inline]
+@@ -3468,17 +3469,22 @@ impl Screen<'_> {
+         }
+     }
+ 
+-    fn sgr_mouse_report(&mut self, pos: Pos, button: u8, state: ElementState) {
++    fn sgr_mouse_report_for(
++        &mut self,
++        node_id: taffy::NodeId,
++        pos: Pos,
++        button: u8,
++        state: ElementState,
++    ) {
+         let c = match state {
+             ElementState::Pressed => 'M',
+             ElementState::Released => 'm',
+         };
+ 
+         let msg = format!("\x1b[<{};{};{}{}", button, pos.col + 1, pos.row + 1, c);
+-        self.ctx_mut()
+-            .current_mut()
+-            .messenger
+-            .send_write(msg.into_bytes());
++        if let Some(item) = self.context_manager.current_grid_mut().get_mut(node_id) {
++            item.context_mut().messenger.send_write(msg.into_bytes());
++        }
+     }
+ 
+     #[inline]
+@@ -3494,12 +3500,40 @@ impl Screen<'_> {
+ 
+     #[inline]
+     pub fn mouse_report(&mut self, button: u8, state: ElementState) {
+-        let terminal = self.ctx().current().terminal.lock();
++        let current = self.context_manager.current_grid().current_node();
++        self.mouse_report_for(current, button, state);
++    }
++
++    fn mouse_report_for(
++        &mut self,
++        node_id: taffy::NodeId,
++        button: u8,
++        state: ElementState,
++    ) {
++        let Some((context, margin)) = self
++            .context_manager
++            .current_grid()
++            .context_with_computed_dimension(node_id)
++        else {
++            return;
++        };
++        let context_dimension = context.dimension;
++        let terminal = context.terminal.lock();
+         let display_offset = terminal.display_offset();
+         let mode = terminal.mode();
+         drop(terminal);
+ 
+-        let pos = self.mouse_position(display_offset);
++        let pos = calculate_mouse_position(
++            &self.mouse,
++            display_offset,
++            (context_dimension.columns, context_dimension.lines),
++            margin.left,
++            margin.top,
++            (
++                context_dimension.cell.cell_width,
++                context_dimension.cell.cell_height,
++            ),
++        );
+ 
+         // Assure the mouse pos is not in the scrollback.
+         if pos.row < 0 {
+@@ -3515,9 +3549,9 @@ impl Screen<'_> {
+         if mode.contains(Mode::MOUSE_REPORT_X10) {
+             if state == ElementState::Pressed && button <= 2 {
+                 if mode.contains(Mode::SGR_MOUSE) {
+-                    self.sgr_mouse_report(pos, button, state);
++                    self.sgr_mouse_report_for(node_id, pos, button, state);
+                 } else {
+-                    self.normal_mouse_report(pos, button);
++                    self.normal_mouse_report_for(node_id, mode, pos, button);
+                 }
+             }
+ 
+@@ -3539,18 +3573,24 @@ impl Screen<'_> {
+ 
+         // Report mouse events.
+         if mode.contains(Mode::SGR_MOUSE) {
+-            self.sgr_mouse_report(pos, button + mods, state);
++            self.sgr_mouse_report_for(node_id, pos, button + mods, state);
+         } else if let ElementState::Released = state {
+-            self.normal_mouse_report(pos, 3 + mods);
++            self.normal_mouse_report_for(node_id, mode, pos, 3 + mods);
+         } else {
+-            self.normal_mouse_report(pos, button + mods);
++            self.normal_mouse_report_for(node_id, mode, pos, button + mods);
+         }
+     }
+ 
+     #[inline]
+-    fn normal_mouse_report(&mut self, position: Pos, button: u8) {
++    fn normal_mouse_report_for(
++        &mut self,
++        node_id: taffy::NodeId,
++        mode: Mode,
++        position: Pos,
++        button: u8,
++    ) {
+         let Pos { row, col } = position;
+-        let utf8 = self.get_mode().contains(Mode::UTF8_MOUSE);
++        let utf8 = mode.contains(Mode::UTF8_MOUSE);
+ 
+         let max_point = if utf8 { 2015 } else { 223 };
+ 
+@@ -3579,7 +3619,9 @@ impl Screen<'_> {
+             msg.push(32 + 1 + row.0 as u8);
+         }
+ 
+-        self.ctx_mut().current_mut().messenger.send_write(msg);
++        if let Some(item) = self.context_manager.current_grid_mut().get_mut(node_id) {
++            item.context_mut().messenger.send_write(msg);
++        }
+     }
+ 
+     #[inline]
+@@ -3617,20 +3659,115 @@ impl Screen<'_> {
+         }
+     }
+ 
++    fn scroll_target_node(&self) -> taffy::NodeId {
++        let grid = self.context_manager.current_grid();
++        let current = grid.current_node();
++        if grid.len() <= 1 || !self.mouse.inside_window {
++            return current;
++        }
++
++        if self.resize_state.is_some()
++            || self.renderer.scrollbar.is_dragging()
++            || self
++                .renderer
++                .island
++                .as_ref()
++                .is_some_and(|i| i.is_dragging())
++        {
++            return current;
++        }
++
++        // Keep an in-progress drag selection anchored to the pane it started in.
++        let drag_button_pressed =
++            self.mouse.left_button_state == ElementState::Pressed
++                || self.mouse.right_button_state == ElementState::Pressed;
++        if drag_button_pressed
++            && (self.modifiers.state().shift_key()
++                || !self.mouse_mode()
++                || !self.selection_is_empty())
++        {
++            return current;
++        }
++
++        use crate::renderer::island::ISLAND_HEIGHT;
++        let island_height_px = (ISLAND_HEIGHT * self.sugarloaf.scale_factor()) as f64;
++        if self
++            .renderer
++            .navigation
++            .chrome_band_reserved(self.context_manager.len())
++            && self.mouse.y <= island_height_px
++        {
++            return current;
++        }
++
++        let x = self.mouse.x as f32;
++        let y = self.mouse.y as f32;
++        if grid.find_border_at_position(x, y).is_some() {
++            return current;
++        }
++
++        grid.find_context_at_position(x, y).unwrap_or(current)
++    }
++
++    #[inline]
++    pub fn scroll_lines(&mut self, columns: f32, lines: f32) {
++        // One wheel notch is one line/column. Convert with the target pane's
++        // cell size so panes with different zoom levels scroll cleanly (#1350).
++        let target = self.scroll_target_node();
++        let Some(cell) = self
++            .context_manager
++            .current_grid()
++            .get(target)
++            .map(|item| item.context().dimension.dimension)
++        else {
++            return;
++        };
++        if cell.width > 0.0 && cell.height > 0.0 {
++            let new_scroll_px_x = columns as f64 * cell.width as f64;
++            let new_scroll_px_y = lines as f64 * cell.height as f64;
++            self.scroll_node(target, new_scroll_px_x, new_scroll_px_y);
++        }
++    }
++
+     #[inline]
+     pub fn scroll(&mut self, new_scroll_x_px: f64, new_scroll_y_px: f64) {
++        let target = self.scroll_target_node();
++        self.scroll_node(target, new_scroll_x_px, new_scroll_y_px);
++    }
++
++    fn scroll_node(
++        &mut self,
++        target: taffy::NodeId,
++        new_scroll_x_px: f64,
++        new_scroll_y_px: f64,
++    ) {
+         // Scrolling slides different text under the pointer while the
+         // viewport cell stays the same, so the hover-probe dedup key
+         // must not suppress the next probe.
+         self.last_hint_probe = None;
+ 
+-        let dim = self.context_manager.current().dimension.dimension;
++        let Some((dim, route_id, mode)) =
++            self.context_manager.current_grid().get(target).map(|item| {
++                let ctx = item.context();
++                (
++                    ctx.dimension.dimension,
++                    ctx.route_id,
++                    ctx.terminal.lock().mode(),
++                )
++            })
++        else {
++            return;
++        };
+         let width = dim.width as f64;
+         let height = dim.height as f64;
+         if !(width > 0.0 && height > 0.0) {
+             return;
+         }
+-        let mode = self.get_mode();
++
++        if self.mouse.accumulated_scroll_route != Some(route_id) {
++            self.mouse.accumulated_scroll = Default::default();
++            self.mouse.accumulated_scroll_route = Some(route_id);
++        }
+ 
+         const MOUSE_WHEEL_UP: u8 = 64;
+         const MOUSE_WHEEL_DOWN: u8 = 65;
+@@ -3649,7 +3786,7 @@ impl Screen<'_> {
+             let lines = (self.mouse.accumulated_scroll.y / height).abs() as usize;
+ 
+             for _ in 0..lines {
+-                self.mouse_report(code, ElementState::Pressed);
++                self.mouse_report_for(target, code, ElementState::Pressed);
+             }
+ 
+             let code = if new_scroll_x_px > 0. {
+@@ -3660,7 +3797,7 @@ impl Screen<'_> {
+             let columns = (self.mouse.accumulated_scroll.x / width).abs() as usize;
+ 
+             for _ in 0..columns {
+-                self.mouse_report(code, ElementState::Pressed);
++                self.mouse_report_for(target, code, ElementState::Pressed);
+             }
+         } else if mode.contains(Mode::ALT_SCREEN | Mode::ALTERNATE_SCROLL)
+             && !self.modifiers.state().shift_key()
+@@ -3693,7 +3830,11 @@ impl Screen<'_> {
+             }
+ 
+             if !content.is_empty() {
+-                self.ctx_mut().current_mut().messenger.send_write(content);
++                if let Some(item) =
++                    self.context_manager.current_grid_mut().get_mut(target)
++                {
++                    item.context_mut().messenger.send_write(content);
++                }
+             }
+         } else {
+             self.mouse.accumulated_scroll.y +=
+@@ -3701,12 +3842,17 @@ impl Screen<'_> {
+             let lines = (self.mouse.accumulated_scroll.y / height) as i32;
+ 
+             if lines != 0 {
+-                let current = self.context_manager.current_mut();
+-                let rich_text_id = current.rich_text_id;
+-                let mut terminal = current.terminal.lock();
+-                terminal.scroll_display(Scroll::Delta(lines));
+-                drop(terminal);
+-                self.renderer.scrollbar.notify_scroll(rich_text_id);
++                if let Some(item) =
++                    self.context_manager.current_grid_mut().get_mut(target)
++                {
++                    let ctx = item.context_mut();
++                    let rich_text_id = ctx.rich_text_id;
++                    let mut terminal = ctx.terminal.lock();
++                    terminal.scroll_display(Scroll::Delta(lines));
++                    drop(terminal);
++                    ctx.renderable_content.pending_update.set_dirty();
++                    self.renderer.scrollbar.notify_scroll(rich_text_id);
++                }
+             }
+         }
+ 

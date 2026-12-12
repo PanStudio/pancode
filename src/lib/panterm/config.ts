@@ -106,7 +106,7 @@ type PantermKeyOs = "linux" | "win32" | "darwin";
 
 /**
  * Window-owned key allowlist per OS (read by both config generation and the build-time TUI collision check in
- * `scripts/ci/check-hygiene.ts`). Every other default binding of PanTerm 0.5.32-8 is unbound via `ReceiveChar` so the
+ * `scripts/ci/check-hygiene.ts`). Every other default binding of PanTerm 0.5.32-9 is unbound via `ReceiveChar` so the
  * key reaches PanCode.
  */
 export const PANTERM_KEY_ALLOWLIST = {
