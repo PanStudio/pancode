@@ -862,6 +862,7 @@ export const Composer = memo(function Composer({
 			<form
 				className="composer composer--conversation"
 				data-steering={steerChoice ? "" : undefined}
+				data-unsent-attachments={readingAttachments || attachments.length > 0 ? "" : undefined}
 				onSubmit={(event) => {
 					event.preventDefault();
 					submit();

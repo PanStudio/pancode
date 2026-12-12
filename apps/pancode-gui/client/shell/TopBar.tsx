@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ReactNode } from "react";
 import { Icon } from "../design/icons.js";
+import { SIDEBAR_ID } from "../design/navigation.js";
 import { chordHint } from "./chords.js";
 import { InlineRename } from "./InlineRename.js";
 import { useShell } from "./shell-context.js";
@@ -30,8 +31,10 @@ export function TopBar({
 					type="button"
 					className="wb-icon"
 					aria-label="Show sidebar"
+					aria-controls={SIDEBAR_ID}
+					aria-expanded={shell?.sidebarExpanded}
 					title={`Show sidebar (${chordHint("sidebar")})`}
-					onClick={() => shell?.revealSidebar()}
+					onClick={(event) => shell?.revealSidebar(event.currentTarget)}
 				>
 					<Icon name="sidebar" />
 				</button>

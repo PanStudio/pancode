@@ -7,11 +7,15 @@
 import { type RefObject, useEffect, useRef } from "react";
 
 export const FOCUSABLE_SELECTOR =
-	'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+	'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])';
 
 function focusableWithin(container: HTMLElement): HTMLElement[] {
 	return [...container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter(
-		(element) => !element.hidden && element.getAttribute("aria-hidden") !== "true",
+		(element) =>
+			element.tabIndex >= 0 &&
+			!element.matches(":disabled") &&
+			!element.closest('[inert], [aria-hidden="true"]') &&
+			element.checkVisibility({ visibilityProperty: true }),
 	);
 }
 
@@ -30,7 +34,7 @@ function containTabKey(event: KeyboardEvent, container: HTMLElement): void {
 	const first = focusable[0];
 	const last = focusable.at(-1);
 	if (!first || !last) return;
-	const outside = !container.contains(document.activeElement);
+	const outside = document.activeElement === container || !container.contains(document.activeElement);
 	if (event.shiftKey && (document.activeElement === first || outside)) {
 		event.preventDefault();
 		last.focus();
@@ -60,7 +64,7 @@ export function useFocusTrap(
 		if (!active) return;
 		const opener = latest.current.returnTo ?? document.activeElement;
 		const previouslyFocused = opener instanceof HTMLElement ? opener : null;
-		const landing = initial?.current ?? container.current?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? null;
+		const landing = initial?.current ?? (container.current && focusableWithin(container.current)[0]);
 		(landing ?? container.current)?.focus();
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (latest.current.owns && !latest.current.owns()) return;

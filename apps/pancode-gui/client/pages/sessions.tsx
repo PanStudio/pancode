@@ -223,7 +223,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 		onSuccess: (snapshot) => {
 			for (const key of SESSION_CACHES) queries.removeQueries({ queryKey: [key, id] });
 			advanceSessionReadScope(id);
-			queries.setQueryData(["session", id], sessionBuffer(id).snapshot(snapshot) ?? snapshot);
+			queries.setQueryData(["session", id], sessionBuffer(id).snapshot(snapshot));
 			void queries.invalidateQueries({ queryKey: ["sessions"] });
 			void queries.invalidateQueries({ queryKey: ["session-history", snapshot.workspaceId] });
 		},

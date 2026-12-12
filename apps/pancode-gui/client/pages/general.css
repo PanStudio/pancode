@@ -29,6 +29,7 @@
 }
 .general__control {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: var(--space-4);
 	justify-items: start;
 	min-width: 0;
@@ -73,6 +74,7 @@
 .general__report-title {
 	flex: 1 1 12rem;
 	min-width: 0;
+	overflow-wrap: anywhere;
 }
 .general__report-title small {
 	color: var(--ink-muted);

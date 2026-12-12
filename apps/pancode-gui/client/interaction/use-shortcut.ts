@@ -54,11 +54,11 @@ export function isTopLayer(id: string): boolean {
 	return layers.at(-1)?.id === id;
 }
 
-/** True while any layer is claimed. The shell reads this to inert and hide the obscured background. */
-export function useLayersActive(): boolean {
+/** Whether a layer covers the caller. The shell's own navigation drawer must not inert itself. */
+export function useLayersActive(ownLayer?: string): boolean {
 	return useSyncExternalStore(
 		subscribe,
-		() => layers.length > 0,
+		() => layers.length > 0 && layers.at(-1)?.id !== ownLayer,
 		() => false,
 	);
 }
@@ -66,7 +66,7 @@ export function useLayersActive(): boolean {
 export interface ShortcutOptions {
 	/** Default true. Pass the precondition: an approval exists, a turn is running. */
 	readonly enabled?: boolean;
-	/** A layer id from `useShortcutLayer`: the binding fires only while that layer is the innermost. */
+	/** Bind inside this layer instead of the default scope, but only while it is the innermost. */
 	readonly layer?: string;
 }
 
@@ -88,9 +88,8 @@ export function useShortcut(
 		if (!enabled) return;
 		const binding = KEYBINDINGS[id];
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (activeScope() !== binding.scope) return;
-			if (layer !== undefined && !isTopLayer(layer)) return;
-			if (event.repeat || !matchesShortcut(binding, event)) return;
+			if (layer === undefined ? activeScope() !== binding.scope : !isTopLayer(layer)) return;
+			if (event.defaultPrevented || event.repeat || !matchesShortcut(binding, event)) return;
 			event.preventDefault();
 			latest.current(event);
 		};

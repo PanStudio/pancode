@@ -25,6 +25,10 @@ export const Meta = Type.Object(
 		host: Type.String(),
 		/** The exact build the server loaded, or null when it runs from source. One client drives two servers only when their builds agree. */
 		build: Type.Union([Type.String(), Type.Null()]),
+		/** The published HTTPS tailnet origin when `--tailnet` is active, or null. */
+		tailnetOrigin: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+		/** One plain sentence explaining why `--tailnet` could not publish, or null. */
+		tailnetError: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 	},
 	{ additionalProperties: false },
 );

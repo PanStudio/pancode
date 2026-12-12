@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join, win32 } from "node:path";
+import { runCommandVector } from "./safe-exec.js";
+import { isRecord } from "./type-guards.js";
+
+const WSL_WINDOWS_TAILSCALE = [
+	"/mnt/c/Program Files/Tailscale/tailscale.exe",
+	"/mnt/c/Program Files (x86)/Tailscale/tailscale.exe",
+] as const;
+
+const MACOS_TAILSCALE_BUNDLES = [
+	"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+	"Applications/Tailscale.app/Contents/MacOS/Tailscale",
+] as const;
+
+const DNS_NAME_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/u;
+const OPERATOR_ERROR_RE =
+	/access denied|serve config denied|--operator|permission denied|operation not permitted|must be root|requires root/iu;
+const HTTPS_OFF_RE = /https is not enabled|enable https|certdomains|magicdns|certificate/iu;
+const SIGNED_OUT_RE =
+	/logged out|needslogin|not logged in|failed to connect to local tailscaled|tailscaled is not running|stopped/iu;
+
+export type TailscaleFailureCode =
+	| "missing"
+	| "signed_out"
+	| "https_off"
+	| "operator_required"
+	| "ports_busy"
+	| "invalid";
+
+export interface TailscaleStatus {
+	executable: string;
+	dnsName: string;
+	ownerLogin: string;
+	httpsEnabled: boolean;
+}
+
+export type TailscaleStatusResult =
+	| { ok: true; status: TailscaleStatus }
+	| { ok: false; code: TailscaleFailureCode; reason: string };
+
+export type TailscaleServePortResult =
+	| { ok: true; port: 443 | 8443 }
+	| { ok: false; code: "operator_required" | "ports_busy" | "signed_out" | "invalid"; reason: string };
+
+function isExecutable(candidate: string, platform: NodeJS.Platform, exists?: (path: string) => boolean): boolean {
+	if (exists) return exists(candidate);
+	try {
+		const info = statSync(candidate);
+		if (!info.isFile()) return false;
+		// Windows binaries accessed natively or through WSL interop do not rely on POSIX execute bits.
+		if (platform === "win32" || candidate.toLowerCase().endsWith(".exe")) return true;
+		accessSync(candidate, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Find the Tailscale CLI on PATH, in the macOS app bundle, or through Windows/WSL paths. */
+function findTailscaleExecutable(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+	exists?: (path: string) => boolean,
+): string | null {
+	const dirs = (env.PATH ?? "").split(delimiter).filter(Boolean);
+	const names = platform === "win32" ? ["tailscale.exe", "tailscale"] : ["tailscale"];
+	for (const dir of dirs) {
+		for (const name of names) {
+			const candidate = join(dir, name);
+			if (isExecutable(candidate, platform, exists)) return candidate;
+		}
+	}
+	if (platform === "darwin") {
+		const home = env.HOME || homedir();
+		const candidates = [MACOS_TAILSCALE_BUNDLES[0], join(home, MACOS_TAILSCALE_BUNDLES[1])];
+		for (const candidate of candidates) {
+			if (isExecutable(candidate, platform, exists)) return candidate;
+		}
+	}
+	if (platform === "win32") {
+		const candidates = [
+			win32.join(env.ProgramFiles || "C:\\Program Files", "Tailscale", "tailscale.exe"),
+			win32.join(env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Tailscale", "tailscale.exe"),
+		];
+		for (const candidate of candidates) {
+			if (isExecutable(candidate, platform, exists)) return candidate;
+		}
+	}
+	if (platform === "linux" && (env.WSL_DISTRO_NAME || env.WSL_INTEROP)) {
+		for (const candidate of WSL_WINDOWS_TAILSCALE) {
+			if ((exists ?? existsSync)(candidate) && isExecutable(candidate, platform, exists)) return candidate;
+		}
+	}
+	return null;
+}
+
+function normalizeDnsName(raw: unknown): string | null {
+	if (typeof raw !== "string") return null;
+	const clean = raw.trim().replace(/\.$/u, "").toLowerCase();
+	if (!clean || clean.length > 253 || !DNS_NAME_RE.test(clean)) return null;
+	return clean;
+}
+
+/** Parse `tailscale status --json` into this computer's tailnet name, owner login and HTTPS readiness. */
+function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusResult {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return {
+			ok: false,
+			code: "invalid",
+			reason: "Tailscale returned invalid status output. Update Tailscale and try again.",
+		};
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return {
+			ok: false,
+			code: "invalid",
+			reason: "Tailscale returned invalid status output. Update Tailscale and try again.",
+		};
+	}
+	const data = parsed as Record<string, unknown>;
+	if (data.BackendState !== "Running") {
+		return {
+			ok: false,
+			code: "signed_out",
+			reason: "Tailscale is signed out or not running on this computer.",
+		};
+	}
+	const self = data.Self && typeof data.Self === "object" ? (data.Self as Record<string, unknown>) : null;
+	const dnsName = normalizeDnsName(self?.DNSName);
+	const userId = self?.UserID;
+	const users = data.User && typeof data.User === "object" ? (data.User as Record<string, unknown>) : null;
+	const userEntry =
+		userId !== undefined && userId !== null && users
+			? (users[String(userId)] as Record<string, unknown> | undefined)
+			: undefined;
+	const ownerLogin =
+		typeof userEntry?.LoginName === "string" && userEntry.LoginName.trim().length > 0 ? userEntry.LoginName.trim() : null;
+	if (!dnsName || !ownerLogin) {
+		return {
+			ok: false,
+			code: "signed_out",
+			reason: "Tailscale is signed out or did not report this computer's tailnet name and owner.",
+		};
+	}
+	const certDomains = Array.isArray(data.CertDomains)
+		? data.CertDomains.map((domain) => normalizeDnsName(domain)).filter((domain): domain is string => domain !== null)
+		: [];
+	const httpsEnabled = certDomains.includes(dnsName);
+	return {
+		ok: true,
+		status: {
+			executable,
+			dnsName,
+			ownerLogin,
+			httpsEnabled,
+		},
+	};
+}
+
+function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [key, value] of Object.entries(env)) {
+		if (value !== undefined) out[key] = value;
+	}
+	return out;
+}
+
+/** Read this computer's Tailscale status without modifying any Tailscale configuration. */
+export async function readTailscaleStatus(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): Promise<TailscaleStatusResult> {
+	const executable = findTailscaleExecutable(env, platform);
+	if (!executable) {
+		return {
+			ok: false,
+			code: "missing",
+			reason: "Tailscale is not installed on this computer.",
+		};
+	}
+	const result = await runCommandVector(executable, ["status", "--json"], {
+		timeoutMs: 10_000,
+		maxOutputBytes: 2_000_000,
+		env: definedEnv(env),
+	});
+	if (result.exitCode !== 0) {
+		return {
+			ok: false,
+			code: "signed_out",
+			reason: "Tailscale is signed out or not running on this computer.",
+		};
+	}
+	return parseTailscaleStatus(result.stdout, executable);
+}
+
+/** Foreground publishers own ports under their session ids, alongside the persistent top-level entries. */
+function pickTailscaleServePort(raw: string): TailscaleServePortResult {
+	const invalid = { ok: false, code: "invalid", reason: "Tailscale returned invalid serve status output." } as const;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return invalid;
+	}
+	if (!isRecord(parsed)) return invalid;
+	const foreground = parsed.Foreground ?? {};
+	if (!isRecord(foreground)) return invalid;
+	const taken = new Set<number>();
+	for (const config of [parsed, ...Object.values(foreground)]) {
+		if (!isRecord(config)) return invalid;
+		const tcp = config.TCP ?? {};
+		const web = config.Web ?? {};
+		if (!isRecord(tcp) || !isRecord(web)) return invalid;
+		for (const port of Object.keys(tcp)) taken.add(Number(port));
+		for (const key of Object.keys(web)) {
+			const match = /:(\d+)$/u.exec(key);
+			if (match) taken.add(Number(match[1]));
+		}
+	}
+	for (const port of [443, 8443] as const) if (!taken.has(port)) return { ok: true, port };
+	return {
+		ok: false,
+		code: "ports_busy",
+		reason: "Tailscale serve ports 443 and 8443 are both already in use on this computer.",
+	};
+}
+
+/** Check `tailscale serve status --json` and pick 443 or 8443 without modifying existing entries. */
+export async function readTailscaleServePort(
+	executable: string,
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): Promise<TailscaleServePortResult> {
+	const result = await runCommandVector(executable, ["serve", "status", "--json"], {
+		timeoutMs: 10_000,
+		maxOutputBytes: 512_000,
+		env: definedEnv(env),
+	});
+	if (result.exitCode !== 0) {
+		const combined = `${result.stderr}\n${result.stdout}`;
+		if (platform === "linux" && OPERATOR_ERROR_RE.test(combined)) {
+			return {
+				ok: false,
+				code: "operator_required",
+				reason: "Tailscale needs operator permission on Linux; run: sudo tailscale set --operator=$USER",
+			};
+		}
+		if (SIGNED_OUT_RE.test(combined)) {
+			return {
+				ok: false,
+				code: "signed_out",
+				reason: "Tailscale is signed out or not running on this computer.",
+			};
+		}
+		return {
+			ok: false,
+			code: "invalid",
+			reason: "Could not read Tailscale serve status on this computer.",
+		};
+	}
+	return pickTailscaleServePort(result.stdout);
+}
+
+/** The exact published HTTPS origin for this computer's tailnet name and serve port. */
+export function tailscaleOrigin(dnsName: string, servePort: 443 | 8443): string {
+	return servePort === 443 ? `https://${dnsName}` : `https://${dnsName}:${servePort}`;
+}
+
+/** Map `tailscale serve` failure output to one plain sentence naming the cause. */
+export function tailscaleServeFailureReason(stderr: string, platform: NodeJS.Platform = process.platform): string {
+	if (platform === "linux" && OPERATOR_ERROR_RE.test(stderr)) {
+		return "Tailscale needs operator permission on Linux; run: sudo tailscale set --operator=$USER";
+	}
+	if (HTTPS_OFF_RE.test(stderr)) {
+		return "HTTPS is turned off for your tailnet; enable HTTPS certificates in Tailscale's DNS settings.";
+	}
+	if (SIGNED_OUT_RE.test(stderr)) {
+		return "Tailscale is signed out or not running on this computer.";
+	}
+	const firstLine = stderr
+		.split(/\r?\n/u)
+		.map((line) => line.trim())
+		.find((line) => line.length > 0);
+	return firstLine
+		? `Tailscale serve could not publish this address (${firstLine.slice(0, 160)}).`
+		: "Tailscale serve could not publish this address.";
+}

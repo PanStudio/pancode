@@ -32,6 +32,7 @@ import {
 } from "../pancode/http-shims.js";
 import { controlService, isSshSession, openApp, spawnBackgroundRestart } from "../process-policy.js";
 import type { WindowAnswer } from "../relaunch-model.js";
+import { readTailnetDeviceSummaries } from "../services/clients.js";
 import {
 	type BackgroundConfig,
 	backgroundPaths,
@@ -84,6 +85,14 @@ const serverReport = (meta: unknown) => ({
 	build:
 		meta && typeof meta === "object" && typeof (meta as LocalServerMeta).build === "string"
 			? ((meta as LocalServerMeta).build as string)
+			: null,
+	tailnetOrigin:
+		meta && typeof meta === "object" && typeof (meta as LocalServerMeta).tailnetOrigin === "string"
+			? ((meta as LocalServerMeta).tailnetOrigin as string)
+			: null,
+	tailnetError:
+		meta && typeof meta === "object" && typeof (meta as LocalServerMeta).tailnetError === "string"
+			? ((meta as LocalServerMeta).tailnetError as string)
 			: null,
 });
 /**
@@ -260,6 +269,7 @@ const currentToken = (files: Files, expected: BackgroundConfig) => async () => {
 	if (
 		current.port !== expected.port ||
 		current.listen !== expected.listen ||
+		Boolean(current.tailnet) !== Boolean(expected.tailnet) ||
 		current.packageRoot !== expected.packageRoot ||
 		!sameRoots(current.roots, expected.roots)
 	)
@@ -370,15 +380,22 @@ export async function installBackground(
 				await assertWindowsLauncherRemovable(directory, { allowInvalid: true });
 			}
 		}
-		launchMoved = foreign || !sameLaunch(state.config.launch, proposed.launch);
+		launchMoved =
+			foreign ||
+			!sameLaunch(state.config.launch, proposed.launch) ||
+			Boolean(state.config.tailnet) !== Boolean(proposed.tailnet);
 		if (launchMoved) {
 			const running = await (options.probe ?? findLocalServer)(state.config.port, state.config.token);
 			if ((running && running.idle !== true) || (!running && service.ActiveState === "active"))
 				throw new Error(
 					"Background app has active work or cannot report idleness. Finish the work, then run: pancode gui background install --handover",
 				);
+			const nextTailnet = proposed.tailnet ? { tailnet: true as const } : {};
+			const { tailnet: _ignored, ...rest } = state.config;
+			config = { ...rest, ...nextTailnet, packageRoot: proposed.packageRoot, launch: proposed.launch };
+		} else {
+			config = state.config;
 		}
-		config = launchMoved ? { ...state.config, packageRoot: proposed.packageRoot, launch: proposed.launch } : state.config;
 	}
 	const desktopConfig = state.status === "installed" ? state.config : config;
 	let hasLinuxDesktop = false;
@@ -519,6 +536,10 @@ export async function backgroundStatus(
 		origin: `http://127.0.0.1:${port}`,
 		configuredListen: state.config.listen ?? null,
 		network: networkReady ? network.origin : null,
+		configuredTailnet: state.config.tailnet === true,
+		tailnet: report.tailnetOrigin,
+		tailnetError: report.tailnetError,
+		tailnetDevices: readTailnetDeviceSummaries(state.config.roots.state),
 		active: service.ActiveState ?? "unknown",
 		enabled: service.UnitFileState ?? "unknown",
 		pid: Number(service.MainPID) || null,
@@ -561,6 +582,7 @@ export async function inspectBackground(
 		state.config.desktopPrefix,
 		undefined,
 		state.config.listen,
+		state.config.tailnet,
 	);
 	const foreign = !(await sameInstallation(state.config.packageRoot, config.packageRoot));
 	const moved = !sameLaunch(state.config.launch, config.launch);
@@ -727,7 +749,14 @@ async function pinCurrentLaunch(
 	env?: NodeJS.ProcessEnv,
 	wslOptions?: { mountRoot?: string; wsl?: boolean },
 ): Promise<{ state: Installed; warning?: string }> {
-	const proposed = await newBackgroundConfig(state.config.port, launch, state.config.desktopPrefix);
+	const proposed = await newBackgroundConfig(
+		state.config.port,
+		launch,
+		state.config.desktopPrefix,
+		undefined,
+		state.config.listen,
+		state.config.tailnet,
+	);
 	if (!(await sameInstallation(state.config.packageRoot, proposed.packageRoot)))
 		throw new Error(
 			"Background setup belongs to another installation and its launch paths were left unchanged. Finish active work, then run: pancode gui background install --handover",
@@ -823,6 +852,22 @@ export async function networkTicketUrl(directory: string, url: string, platform:
 	// Ask over loopback with the network Host: the app admits it only after the network listener binds.
 	const ticket = await launchTicket(port, state.config.token, network.host);
 	return ticket ? `${network.href}#ticket=${ticket}` : null;
+}
+/**
+ * The secure Tailscale launch link with a 10-minute one-time ticket when the background app has published
+ * a tailnet address; null when tailnet access is off or not currently published.
+ */
+export async function tailnetTicketUrl(directory: string, url: string, platform: NodeJS.Platform = process.platform) {
+	const state = await ownedForReuse(directory, platform);
+	if (state.status !== "installed" || !state.config.tailnet) return null;
+	const local = new URL(url);
+	const port = Number(local.port || 80);
+	const meta = await findLocalServer(port, state.config.token);
+	if (!meta?.tailnetOrigin) return null;
+	const ticket = await launchTicket(port, state.config.token, undefined, true);
+	if (!ticket) return null;
+	const secure = new URL(local.pathname, meta.tailnetOrigin);
+	return `${secure.href}#ticket=${ticket}`;
 }
 /** Ask the background app whether a window is live and, with `path`, to show that page in it. */
 export async function showBackgroundPage(
@@ -1259,6 +1304,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 			prefix: { type: "string" },
 			port: { type: "string" },
 			listen: { type: "string" },
+			tailnet: { type: "boolean" },
 			open: { type: "boolean" },
 			"new-window": { type: "boolean" },
 			"if-idle": { type: "boolean" },
@@ -1268,7 +1314,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		},
 	});
 	const usage =
-		"Usage: pancode gui background install|status|start|open [--new-window]|restart [--if-idle]|stop|uninstall [--directory <absolute private directory>] [install: --port <port> --listen <ip address> --prefix <XDG data directory> --open --handover]";
+		"Usage: pancode gui background install|status|start|open [--new-window]|restart [--if-idle]|stop|uninstall [--directory <absolute private directory>] [install: --port <port> --listen <ip address> --tailnet --prefix <XDG data directory> --open --handover]";
 	// The installer's launcher hands `gui background` straight to the desktop manager, past the CLI's own --help.
 	if (values.help) {
 		process.stdout.write(`${usage}\n`);
@@ -1282,9 +1328,13 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		throw new Error(usage);
 	if (
 		command !== "install" &&
-		(values.prefix !== undefined || values.port !== undefined || values.listen !== undefined || values.open !== undefined)
+		(values.prefix !== undefined ||
+			values.port !== undefined ||
+			values.listen !== undefined ||
+			values.tailnet !== undefined ||
+			values.open !== undefined)
 	)
-		throw new Error("--port, --listen, --prefix and --open apply to background install only.");
+		throw new Error("--port, --listen, --tailnet, --prefix and --open apply to background install only.");
 	if (command !== "restart" && values["if-idle"] !== undefined)
 		throw new Error("--if-idle applies to background restart only.");
 	if (command !== "install" && values.handover !== undefined)
@@ -1337,7 +1387,13 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 				: installed.status === "installed"
 					? installed.config.listen
 					: undefined;
-		const config = await newBackgroundConfig(port, launch, prefix, undefined, listen);
+		const tailnet =
+			values.tailnet !== undefined
+				? values.tailnet
+				: installed.status === "installed"
+					? installed.config.tailnet
+					: undefined;
+		const config = await newBackgroundConfig(port, launch, prefix, undefined, listen, tailnet);
 		const result = await installBackground(directory, config, undefined, undefined, {
 			handover: values.handover === true,
 			platform: hostPlatform,
@@ -1426,6 +1482,8 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		console.log(`[pancode:gui] ${url}`);
 		const away = await networkTicketUrl(directory, url, hostPlatform);
 		if (away) console.log(`[pancode:gui] From another machine: ${away}`);
+		const secure = await tailnetTicketUrl(directory, url, hostPlatform);
+		if (secure) console.log(`[pancode:gui] On Tailscale: ${secure}`);
 		return;
 	}
 	// Print a manual fallback, and fail so the Windows host can display the captured error.

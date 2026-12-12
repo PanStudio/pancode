@@ -12,7 +12,19 @@ declare module "hono" {
 	interface ContextVariableMap {
 		/** The client this request is attributed to; set for every authenticated API request. */
 		pancodeClient: ClientRecord;
+		/** True when this request arrived at the server's published Tailscale address on loopback. */
+		pancodeTailnet: boolean;
 	}
+}
+
+/** The one published Tailscale HTTPS address this server accepts on its loopback listener. */
+export interface TailnetAccess {
+	/** Lowercase authority (`host` or `host:8443`) as Tailscale sends it in Host. */
+	host: string;
+	/** Exact HTTPS origin (`https://host` or `https://host:8443`). */
+	origin: string;
+	/** Tailscale login of this computer's owner, matched against `Tailscale-User-Login`. */
+	ownerLogin: string;
 }
 
 const streams = Object.values(routes)
@@ -61,15 +73,37 @@ export function auth(
 	clients: ClientRegistry,
 	/** Hosts a `--listen` listener also answers to (`networkHosts`); none for a loopback-only server. */
 	network: () => readonly string[] = () => [],
+	/** The one Tailscale HTTPS address this server published itself; null when off or unavailable. */
+	tailnet: () => TailnetAccess | null = () => null,
 ): MiddlewareHandler {
 	return async (context, next) => {
-		const host = context.req.header("host") ?? new URL(context.req.url).host;
-		if (host !== new URL(origin()).host && !network().includes(host))
+		const host = (context.req.header("host") ?? new URL(context.req.url).host).toLowerCase();
+		const loopbackHost = new URL(origin()).host;
+		const activeTailnet = tailnet();
+		const onLoopback = (context.env as { pancodeListener?: string } | undefined)?.pancodeListener !== "network";
+		const isLoopback = host === loopbackHost;
+		const isNetwork = !isLoopback && network().includes(host);
+		const isTailnet = !isLoopback && !isNetwork && activeTailnet !== null && host === activeTailnet.host;
+		if (!isLoopback && !isNetwork && !isTailnet)
 			throw new AppProblem("unauthorized", "Host must be an address this server listens on.", 421);
+		if (isTailnet) {
+			if (!onLoopback)
+				throw new AppProblem("unauthorized", "Tailnet address is only accepted on the loopback listener.", 421);
+			// The Tailscale login header narrows who may reach the app; it never signs a browser in.
+			const login = context.req.header("tailscale-user-login")?.trim().toLowerCase() ?? "";
+			if (!login || login !== activeTailnet.ownerLogin.toLowerCase())
+				throw new AppProblem("unauthorized", "Tailnet access is restricted to this computer's Tailscale owner.", 421);
+		}
 		// A page calls only the origin it was loaded from, whichever of this server's addresses that is.
 		const requestOrigin = context.req.header("origin");
-		if (requestOrigin && requestOrigin !== `http://${host}`)
-			throw new AppProblem("unauthorized", "Origin must match the address the request was sent to.");
+		const expectedOrigin = isTailnet ? activeTailnet.origin : `http://${host}`;
+		if (requestOrigin && requestOrigin !== expectedOrigin)
+			throw new AppProblem(
+				"unauthorized",
+				"Origin must match the address the request was sent to.",
+				isTailnet ? 421 : 401,
+			);
+		context.set("pancodeTailnet", isTailnet);
 		// One set for API responses, problem responses, the SSE stream and static
 		// assets alike; a second copy anywhere else would only drift from this one.
 		for (const [name, value] of Object.entries(SECURITY_HEADERS)) context.header(name, value);

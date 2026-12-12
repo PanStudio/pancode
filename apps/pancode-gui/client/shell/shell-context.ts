@@ -4,9 +4,9 @@ import { createContext, useContext } from "react";
 
 /** What a page may ask of the workbench around it. */
 export interface ShellApi {
-	readonly sidebarCollapsed: boolean;
+	readonly sidebarExpanded: boolean;
 	/** Desktop collapses the rail; a phone opens it as a drawer. Pages call this and need not know which. */
-	revealSidebar(): void;
+	revealSidebar(from?: HTMLElement): void;
 	/** Start a task in the current project, or open the workspace chooser when there is none. */
 	startTask(): void;
 	openWorkspace(): void;

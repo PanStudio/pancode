@@ -8,11 +8,12 @@ import { API_VERSION } from "../contracts/runtime.js";
 import { routes } from "../contracts/runtime-routes.js";
 import type { SessionSummary } from "../contracts/sessions.js";
 import { useTokenRejected } from "./api/auth-state.js";
-import { BUNDLE_VERSION } from "./api/bundle-version.js";
+import { BUNDLE_BUILD, BUNDLE_VERSION } from "./api/bundle-version.js";
 import type { Client } from "./api/client.js";
 import { type ConnectionState, subscribe } from "./api/events.js";
 import { sessionQuery } from "./api/session-query.js";
 import { lastTokenWasRefused } from "./api/token.js";
+import { stores as draftStores } from "./chat/draft-registry.js";
 import { Icon } from "./design/icons.js";
 import { RouteFocus, SIDEBAR_ID, useSidebarCollapsed } from "./design/navigation.js";
 import { dismissAll, LiveRegions, NoticeToasts, notify, useNotices } from "./design/notifications.js";
@@ -24,8 +25,10 @@ import { appCommands, liveStopTarget, type PaletteTask } from "./interaction/com
 import { focusComposerSoon } from "./interaction/focus-return.js";
 import { useKeyboardSettingsBoot } from "./interaction/keyboard-context.js";
 import { HelpFrame, PaletteFrame, preloadDialogs } from "./interaction/LazyDialogs.js";
-import { useLayersActive, useShortcut } from "./interaction/use-shortcut.js";
+import { useFocusTrap } from "./interaction/use-focus-trap.js";
+import { isTopLayer, useLayersActive, useShortcut, useShortcutLayer } from "./interaction/use-shortcut.js";
 import { useSetupStatus } from "./pages/connection-onboarding.js";
+import { homeDraft } from "./pages/home-draft.js";
 import { onReportRequest, type ReportRequest } from "./report/report-events.js";
 import { offerNotice } from "./report/report-model.js";
 import { ASIDE_DOCK_QUERY, toggleAside, useAsideExpanded } from "./shell/aside-state.js";
@@ -44,7 +47,7 @@ import {
 	wizardModeFor,
 	workspacesByRecency,
 } from "./shell/shell-model.js";
-import { staleBundle } from "./shell/stale-bundle-model.js";
+import { canAutoReloadStale, staleBundle } from "./shell/stale-bundle-model.js";
 import { useApplyTheme } from "./shell/theme.js";
 import { WindowTitlebar } from "./shell/WindowTitlebar.js";
 import { appWindow, launchedPath, openAppWindow, whenFocused } from "./shell/windows.js";
@@ -99,17 +102,15 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 	}, [helpOpen]);
 	const openReport = useCallback(() => setReportRequest({}), []);
 	const [workspaceOpen, setWorkspaceOpen] = useState(false);
-	const [drawer, setDrawer] = useState(false);
+	const [drawerOpener, setDrawerOpener] = useState<HTMLElement | null>(null);
 	const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
 	const notices = useNotices();
 	const [search] = useSearchParams();
 	const [firstRun, setFirstRun] = useState(false);
 	// The first-run wizard's "Explore without a model": every page but the chat ones opens without a connection.
 	const [exploring, setExploring] = useState(false);
-	// A dialog or the palette claims a keyboard layer. While one is claimed, the page behind it must
-	// not be reachable by Tab either, or the focus order silently leaves the thing that has focus.
-	const layered = useLayersActive();
 	const refused = useTokenRejected() || (!client.signedIn && lastTokenWasRefused());
+	const authed = client.signedIn && !refused;
 	const meta = useQuery({
 		...metaQuery(client),
 		staleTime: Number.POSITIVE_INFINITY,
@@ -198,50 +199,35 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 		if (snapshot?.workspaceId) rememberWorkspace(snapshot.workspaceId);
 	}, [snapshot?.workspaceId]);
 
-	const closeDrawer = useCallback(() => setDrawer(false), []);
-	// The phone drawer is modal: the page behind it goes inert, so focus has to move into it on open
-	// or Escape has nowhere to land, and it returns to the control that opened it on close.
-	const drawerOpener = useRef<HTMLElement | null>(null);
+	const sidebar = useRef<HTMLDivElement>(null);
+	const drawer = phone && authed && wizardMode === null && drawerOpener !== null;
+	const sidebarExpanded = phone ? drawer : !sidebarCollapsed;
+	const drawerLayer = useShortcutLayer("dialog", drawer);
+	const layered = useLayersActive(drawerLayer);
+	const closeDrawer = useCallback(() => setDrawerOpener(null), []);
+	useFocusTrap(sidebar, drawer, undefined, { returnTo: drawerOpener, owns: () => isTopLayer(drawerLayer) });
+	useShortcut("escape", closeDrawer, { layer: drawerLayer, enabled: drawer });
 	useEffect(() => {
-		if (!phone) return;
-		if (drawer) {
-			const active = document.activeElement;
-			drawerOpener.current = active instanceof HTMLElement && active !== document.body ? active : null;
-			requestAnimationFrame(() =>
-				document
-					.getElementById(SIDEBAR_ID)
-					?.querySelector<HTMLElement>("a[href], button:not([disabled]), [tabindex]:not([tabindex='-1'])")
-					?.focus(),
-			);
-			const dismiss = (event: KeyboardEvent) => {
-				if (event.key === "Escape") setDrawer(false);
-			};
-			document.addEventListener("keydown", dismiss);
-			return () => document.removeEventListener("keydown", dismiss);
-		}
-		const opener = drawerOpener.current;
-		drawerOpener.current = null;
-		// A navigation from the drawer hands focus to the new page; only a plain dismissal returns it.
-		requestAnimationFrame(() => {
-			const active = document.activeElement;
-			const stranded = active === null || active === document.body || !!active.closest(`#${SIDEBAR_ID}`);
-			if (stranded && opener?.isConnected) opener.focus();
-		});
-	}, [drawer, phone]);
+		if (!drawer && drawerOpener) closeDrawer();
+	}, [drawer, drawerOpener, closeDrawer]);
 	const actions = useSessionActions(client, closeDrawer);
 	const previousPath = useRef(location.pathname);
 	useEffect(() => {
 		if (previousPath.current !== location.pathname) {
-			setDrawer(false);
+			closeDrawer();
 			setWorkspaceOpen(false);
 		}
 		previousPath.current = location.pathname;
-	}, [location.pathname]);
+	}, [location.pathname, closeDrawer]);
 
-	const revealSidebar = useCallback(() => {
-		if (phone) setDrawer((open) => !open);
-		else toggleSidebar();
-	}, [phone, toggleSidebar]);
+	const revealSidebar = useCallback(
+		(from?: HTMLElement) => {
+			if (!phone) return toggleSidebar();
+			const active = from ?? document.activeElement;
+			setDrawerOpener((current) => (current ? null : active instanceof HTMLElement ? active : document.body));
+		},
+		[phone, toggleSidebar],
+	);
 	const startTask = useCallback(() => {
 		if (activeWorkspaceId) {
 			actions.newTask(activeWorkspaceId);
@@ -286,7 +272,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 	// A browser tab reserves the chord for a private window; only an app window may claim it.
 	useShortcut("newWindow", openWindow, { enabled: appWindow() });
 	useShortcut("help", openHelp);
-	useShortcut("sidebar", revealSidebar);
+	useShortcut("sidebar", () => revealSidebar(), drawer ? { layer: drawerLayer } : {});
 	useShortcut("newTask", startTask);
 	useShortcut("openWorkspace", openWorkspace);
 	useShortcut("hub", () => void navigate("/hub"));
@@ -418,7 +404,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 	);
 	const shell = useMemo<ShellApi>(
 		() => ({
-			sidebarCollapsed,
+			sidebarExpanded,
 			revealSidebar,
 			startTask,
 			openWorkspace,
@@ -428,7 +414,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 			asideSlot: docked && pageAside ? asideSlot : null,
 		}),
 		[
-			sidebarCollapsed,
+			sidebarExpanded,
 			revealSidebar,
 			startTask,
 			openWorkspace,
@@ -453,7 +439,33 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 			</p>
 		</div>
 	) : null;
-	const stale = staleBundle(BUNDLE_VERSION, meta.data?.pancode);
+	const stale = staleBundle(BUNDLE_VERSION, meta.data?.pancode, BUNDLE_BUILD, meta.data?.build);
+	const hasRunningTurn =
+		runningTurnId !== null ||
+		(overview.isSuccess && !overview.isFetching
+			? overview.data.sessions.some((item) => item.currentTurnId !== null)
+			: undefined);
+	useEffect(() => {
+		if (!stale || !meta.isSuccess || connection !== "Connected" || meta.data.epoch !== client.currentEpoch()) return;
+		const home = homeDraft();
+		const hasDraft =
+			home.pending !== null ||
+			home.text.length > 0 ||
+			Array.from(draftStores.values()).some((store) => store.snapshot().text.length > 0) ||
+			document.querySelector("[data-unsent-attachments]") !== null ||
+			Array.from(document.querySelectorAll("textarea")).some((field) => !field.readOnly && field.value.length > 0);
+		if (!canAutoReloadStale({ hasDraft, hasRunningTurn })) return;
+		const serverKey = meta.data.build ?? meta.data.pancode;
+		const reloadGuardKey = "pancode-auto-reloaded-build";
+		try {
+			if (sessionStorage.getItem(reloadGuardKey) === serverKey) return;
+			sessionStorage.setItem(reloadGuardKey, serverKey);
+		} catch {
+			// Without a durable loop guard, leave the manual reload notice in place.
+			return;
+		}
+		window.location.reload();
+	}, [client, connection, stale, meta.isSuccess, meta.data, hasRunningTurn]);
 	const staleNotice = stale ? (
 		<div className="app-update-notice" role="status">
 			<strong>{stale.title}</strong>
@@ -500,7 +512,6 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 			</p>
 		</div>
 	) : null;
-	const authed = client.signedIn && !refused;
 	if (wizardMode !== null && authed && meta.data?.apiVersion === API_VERSION)
 		return (
 			<div className="app-setup">
@@ -525,6 +536,24 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 				<LiveRegions />
 			</div>
 		);
+	const navigation = authed ? (
+		<SessionSidebar
+			client={client}
+			local={local}
+			remoteHost={meta.data?.host}
+			version={meta.data?.pancode}
+			platform={meta.data?.platform}
+			actions={actions}
+			connection={connection}
+			activeWorkspaceId={activeWorkspaceId}
+			onOpenWorkspace={openWorkspace}
+			onSearch={openPalette}
+			onToggle={phone ? closeDrawer : toggleSidebar}
+			onNavigate={closeDrawer}
+			onHelp={openHelp}
+		/>
+	) : null;
+	const rail = { className: "wb-sidebar", id: SIDEBAR_ID, "aria-label": "PanCode navigation and settings" };
 	return (
 		<div
 			className="wb"
@@ -554,36 +583,18 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 					Skip to message box
 				</a>
 			) : null}
-			<aside
-				className="wb-sidebar"
-				id={SIDEBAR_ID}
-				aria-label="PanCode navigation and settings"
-				inert={layered || (phone && !drawer)}
-				onKeyDown={(event) => {
-					if (event.key === "Escape" && drawer) setDrawer(false);
-				}}
-			>
-				{authed ? (
-					<SessionSidebar
-						client={client}
-						local={local}
-						remoteHost={meta.data?.host}
-						version={meta.data?.pancode}
-						platform={meta.data?.platform}
-						actions={actions}
-						connection={connection}
-						activeWorkspaceId={activeWorkspaceId}
-						onOpenWorkspace={openWorkspace}
-						onSearch={openPalette}
-						onToggle={revealSidebar}
-						onNavigate={closeDrawer}
-						onHelp={openHelp}
-					/>
-				) : null}
-				{authed && !phone && !collapsed ? (
-					<Splitter spec={LEFT_SIDEBAR} edge="end" label="Resize sidebar" host=".wb" onCollapse={toggleSidebar} />
-				) : null}
-			</aside>
+			{phone ? (
+				<div {...rail} ref={sidebar} role="dialog" aria-modal="true" tabIndex={-1} inert={layered || !drawer}>
+					{navigation}
+				</div>
+			) : (
+				<aside {...rail} inert={layered}>
+					{navigation}
+					{authed && !collapsed ? (
+						<Splitter spec={LEFT_SIDEBAR} edge="end" label="Resize sidebar" host=".wb" onCollapse={toggleSidebar} />
+					) : null}
+				</aside>
+			)}
 			<button type="button" className="wb-scrim" aria-label="Close sidebar" tabIndex={-1} onClick={closeDrawer} />
 			<div className="wb-stage" data-mode={mode} inert={layered || (phone && drawer)}>
 				<div className="wb-float">
@@ -592,7 +603,8 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 						className="wb-icon"
 						aria-label="Show sidebar"
 						aria-controls={SIDEBAR_ID}
-						onClick={revealSidebar}
+						aria-expanded={sidebarExpanded}
+						onClick={(event) => revealSidebar(event.currentTarget)}
 					>
 						<Icon name="sidebar" />
 					</button>

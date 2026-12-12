@@ -33,6 +33,11 @@ const httpModules = new Map([
 		new Set(["renderCompactCount", "renderCount", "renderFact", "renderUsdLimit", "renderUsdSpend"]),
 	],
 	["src/core/running-build.ts", new Set(["registerRunningBuild", "pendingInstalledVersion"])],
+	["src/core/safe-resource-write.ts", new Set(["safeResourceWrite"])],
+	[
+		"src/core/tailscale.ts",
+		new Set(["readTailscaleServePort", "readTailscaleStatus", "tailscaleOrigin", "tailscaleServeFailureReason"]),
+	],
 	// Launcher file reads share the bounded, non-blocking, regular-file-only reader with `doctor`.
 	["src/core/bounded-file.ts", new Set(["readBoundedFile"])],
 	// The exact loaded build, so a remote host's GUI is driven by this client only when both builds agree.
