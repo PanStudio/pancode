@@ -34,6 +34,7 @@ function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArra
 }
 
 type DictationModule = typeof import("../dictation.js");
+type VoiceModelsModule = typeof import("../voice-models.js");
 type VoiceWordsModule = typeof import("../voice-words.js");
 type PendingCaptureOp =
 	| { readonly kind: "press"; readonly at: number }
@@ -67,12 +68,15 @@ function createVoiceController(scope: ApplicationScope) {
 	const { keybindings, footer, notify, editor } = scope.appPresentation;
 	let loading: Promise<{ mod: DictationModule; instance: import("../dictation.js").Dictation }> | null = null;
 	let ready: { mod: DictationModule; instance: import("../dictation.js").Dictation } | null = null;
+	let modelsLoading: Promise<VoiceModelsModule> | null = null;
+	let modelsMod: VoiceModelsModule | null = null;
 	let wordsLoading: Promise<VoiceWordsModule> | null = null;
 	let wordsMod: VoiceWordsModule | null = null;
 	let pending: PendingCaptureOp[] = [];
 	let pendingPanel: "menu" | "status" | null = null;
 	let disposed = false;
 	let panelOpen = false;
+	let modelsOpen = false;
 	let lastChromeKey = "";
 
 	const keyLabel = (): string => keybindings.actionLabel("pancode.dictation.toggle");
@@ -82,6 +86,7 @@ function createVoiceController(scope: ApplicationScope) {
 		scope.overlayLifecycle.getState() !== "closed" || (tui instanceof TuiAltScreen && tui.isSearchFocused);
 	const hasPendingCapture = (): boolean => pending.some((op) => op.kind === "press" || op.kind === "start");
 	const isActive = (): boolean => (ready !== null ? ready.instance.phase() !== "idle" : hasPendingCapture());
+	const isModelSwitchBlocked = (): boolean => (ready !== null ? ready.instance.isBusy() : hasPendingCapture());
 
 	const publishChrome = (next: VoiceChromeState | null): void => {
 		const nextKey = next === null ? "" : `${next.phase}|${next.detail ?? ""}|${next.stopLabel}`;
@@ -100,6 +105,20 @@ function createVoiceController(scope: ApplicationScope) {
 		if (scope.voiceState !== null) publishChrome({ ...scope.voiceState, stopLabel: stopLabel() });
 	});
 
+	const loadModelsModule = (): Promise<VoiceModelsModule> => {
+		if (modelsMod !== null) return Promise.resolve(modelsMod);
+		if (modelsLoading !== null) return modelsLoading;
+		const promise = import("../voice-models.js").then((mod) => {
+			modelsMod = mod;
+			return mod;
+		});
+		modelsLoading = promise;
+		promise.catch(() => {
+			if (modelsLoading === promise) modelsLoading = null;
+		});
+		return promise;
+	};
+
 	const loadWordsModule = (): Promise<VoiceWordsModule> => {
 		if (wordsMod !== null) return Promise.resolve(wordsMod);
 		if (wordsLoading !== null) return wordsLoading;
@@ -112,6 +131,35 @@ function createVoiceController(scope: ApplicationScope) {
 			if (wordsLoading === promise) wordsLoading = null;
 		});
 		return promise;
+	};
+
+	const openModels = async (): Promise<void> => {
+		if (panelOpen || disposed) return;
+		if (isModelSwitchBlocked()) {
+			notify("info", "Wait until voice dictation is idle before changing the speech model.", "dictation");
+			return;
+		}
+		panelOpen = true;
+		modelsOpen = true;
+		try {
+			const mod = await loadModelsModule();
+			if (disposed) return;
+			await mod.openVoiceModelsPicker({
+				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+				notify: (level, text) => notify(level, text, "dictation"),
+				isDisposed: () => disposed,
+				isBusy: isModelSwitchBlocked,
+				onSelectionChanged: () => {
+					ready?.instance.invalidateModel();
+				},
+			});
+		} catch (error) {
+			if (!disposed)
+				notify("warning", `Voice models failed: ${error instanceof Error ? error.message : String(error)}`, "dictation");
+		} finally {
+			modelsOpen = false;
+			panelOpen = false;
+		}
 	};
 
 	const openWords = async (): Promise<void> => {
@@ -154,6 +202,10 @@ function createVoiceController(scope: ApplicationScope) {
 							]
 						: [{ label: "Cancel dictation", description: `Abort ${phase} without inserting text` }];
 			const closeOption = { label: "Close", description: "Dismiss without changing voice state" };
+			const modelsOption = {
+				label: "Models",
+				description: "Choose the pinned Moonshine model or a local streaming GGUF verified by SHA-256",
+			};
 			const wordsOption = {
 				label: "Words",
 				description: "Inspect, add, change, or remove saved dictation words and phrase expansions",
@@ -164,8 +216,8 @@ function createVoiceController(scope: ApplicationScope) {
 			};
 			const options =
 				kind === "status"
-					? [closeOption, ...primary, wordsOption, settingsOption]
-					: [...primary, wordsOption, settingsOption, closeOption];
+					? [closeOption, ...primary, modelsOption, wordsOption, settingsOption]
+					: [...primary, modelsOption, wordsOption, settingsOption, closeOption];
 			const result = await scope.overlayLifecycle.openTransientAskUserOverlayState([
 				{
 					header: kind === "status" ? "Voice status" : "Voice",
@@ -185,6 +237,7 @@ function createVoiceController(scope: ApplicationScope) {
 			if (picked === "Start dictation") followUp = "start";
 			else if (picked === "Stop & insert") followUp = "stop";
 			else if (picked === "Cancel dictation") followUp = "cancel";
+			else if (picked === "Models") followUp = "models";
 			else if (picked === "Words") followUp = "words";
 			else if (picked === "Keybinding settings") followUp = "settings";
 		} catch (error) {
@@ -281,11 +334,19 @@ function createVoiceController(scope: ApplicationScope) {
 			scope.overlayLifecycle.openSettingsOverlayState("chat", "interface.keybindings");
 			return;
 		}
+		if (action === "models") {
+			void openModels();
+			return;
+		}
 		if (action === "words") {
 			void openWords();
 			return;
 		}
 		if (action === "start") {
+			if (modelsOpen) {
+				notify("info", "Finish choosing a voice model before starting voice dictation.", "dictation");
+				return;
+			}
 			if (isComposerBlocked()) {
 				notify("info", "Close the active overlay before starting voice dictation.", "dictation");
 				return;
@@ -345,7 +406,7 @@ function createVoiceController(scope: ApplicationScope) {
 	return {
 		isActive,
 		press: (): boolean => {
-			if (disposed) return false;
+			if (disposed || modelsOpen) return false;
 			if (isComposerBlocked()) {
 				if (!isActive()) return false;
 				if (ready !== null) ready.instance.stop();

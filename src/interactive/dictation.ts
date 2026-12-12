@@ -12,21 +12,26 @@ import { pathToFileURL } from "node:url";
 import type * as TranscribeCpp from "transcribe-cpp";
 import { GLYPH } from "../core/glyphs.js";
 import { loadPinnedAsset } from "../core/pinned-asset.js";
-import { resolvePancodeDirs } from "../core/xdg.js";
 import { stageNpmComponent } from "../domains/install/component-npm-stage.js";
 import { componentInstallDir, componentSearchDirs, usesOperatorComponents } from "../domains/install/components.js";
 import { inspectInstallation } from "../domains/install/install-method.js";
 import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import type { VoicePhase } from "./footer/widgets.js";
+import {
+	formatVoiceModelStatus,
+	PINNED_VOICE_MODEL,
+	pinnedVoiceModelFilePath,
+	readVoiceModelSelection,
+	type VoiceModelSelection,
+	verifyLocalVoiceModel,
+	voiceModelCacheKey,
+} from "./voice-models.js";
 
 const ENGINE = {
 	pkg: "transcribe-cpp",
 	version: "0.6.0",
 	entry: join("node_modules", "transcribe-cpp", "dist", "index.js"),
 };
-const MODEL_FILE = "moonshine-streaming-tiny-Q8_0.gguf";
-const MODEL_URL = `https://huggingface.co/handy-computer/moonshine-streaming-tiny-gguf/resolve/4125c28c22a76494162094ab3566387cd92fb2f5/${MODEL_FILE}`;
-const MODEL_SHA256 = "930e4622ad3a24158b91406c30c977fa6a26b34cb32d6ac3e57cfb23383a869e";
 const HOLD_MS = 400;
 const STOP_GRACE_MS = 1_500;
 
@@ -47,6 +52,8 @@ export interface DictationHost {
 
 export interface Dictation {
 	phase(): DictationPhase;
+	isBusy(): boolean;
+	invalidateModel(): void;
 	press(at?: number): void;
 	release(at?: number): void;
 	start(): boolean;
@@ -63,7 +70,40 @@ type Attempt = {
 	abort(): void;
 };
 
-const modelFilePath = (): string => join(resolvePancodeDirs().data, "voice", "models", MODEL_FILE);
+type LoadedVoiceModel = {
+	readonly instance: TranscribeCpp.TranscribeModel;
+	readonly selection: VoiceModelSelection;
+};
+
+function hasIncompatibleCapabilities(loaded: TranscribeCpp.TranscribeModel): boolean {
+	const roles = (loaded as { roles?: readonly string[] }).roles;
+	if (Array.isArray(roles) && !roles.includes("asr")) return true;
+	const caps = (loaded as { capabilities?: { supportsStreaming?: boolean } }).capabilities;
+	if (caps !== undefined && caps.supportsStreaming === false) return true;
+	return false;
+}
+
+async function installSpeechEngine(): Promise<string> {
+	await stageNpmComponent({
+		target: componentInstallDir(ENGINE.pkg, ENGINE.version),
+		packageName: ENGINE.pkg,
+		version: ENGINE.version,
+		// npm fetches only this host's native package; koffi ships prebuilt binaries.
+		npmArgs: ["--include=optional", "--ignore-scripts"],
+		lockTimeoutMs: 10 * 60_000,
+		isInstalled: (target) => existsSync(join(target, ENGINE.entry)),
+		npmFailureMessage: (r) => `Installing the dictation engine failed: ${r.stderr || r.stdout}`,
+		// Checked on disk rather than importing so a loaded DLL cannot pin the staging dir on Windows.
+		afterNpm: async ({ staging }) => {
+			const natives = join(staging, "node_modules", "@transcribe-cpp");
+			if (!existsSync(natives) || readdirSync(natives).length === 0)
+				throw new Error(`npm installed no native ${ENGINE.pkg} build for ${process.platform}-${process.arch}.`);
+		},
+	});
+	const installed = engineEntry();
+	if (installed === null) throw new Error("The speech engine installed but could not be found.");
+	return installed;
+}
 
 // Package exports only an `import` condition, so require.resolve cannot locate it; the pinned version fixes the path.
 const engineEntry = (): string | null =>
@@ -152,7 +192,6 @@ export function formatVoiceStatus(
 	const unsupported = engineUnsupported();
 	const capture = resolveCapture();
 	const engineInstalled = engineEntry() !== null;
-	const modelPresent = existsSync(modelFilePath());
 	const setupHint = describeSetupHint(unsupported);
 	const keyText = keyDisabled
 		? "unbound (/voice settings to bind; Esc cancels)"
@@ -176,9 +215,7 @@ export function formatVoiceStatus(
 			: usesOperatorComponents()
 				? `${ENGINE.pkg}@${ENGINE.version} (not installed; unavailable in operator-components mode)`
 				: `${ENGINE.pkg}@${ENGINE.version} (not installed; prompts before download)`;
-	const modelText = modelPresent
-		? `${MODEL_FILE} (present on disk; hash verified on start)`
-		: `${MODEL_FILE} (not downloaded; prompts before download)`;
+	const modelText = formatVoiceModelStatus(readVoiceModelSelection());
 	return [
 		`State: ${phase}`,
 		`Trigger: ${keyText}`,
@@ -199,8 +236,10 @@ function toFloat(bytes: Buffer): Float32Array {
 export function createDictation(host: DictationHost): Dictation {
 	let engine: typeof TranscribeCpp | null = null;
 	let model: TranscribeCpp.TranscribeModel | null = null;
-	let modelLoad: Promise<TranscribeCpp.TranscribeModel | null> | null = null;
+	let cachedModelKey: string | null = null;
+	let modelLoad: Promise<LoadedVoiceModel | null> | null = null;
 	let modelStage: string | null = null;
+	let modelGeneration = 0;
 	let current: Attempt | null = null;
 	let disposed = false;
 
@@ -219,16 +258,115 @@ export function createDictation(host: DictationHost): Dictation {
 		emitIdle();
 		host.notify("warning", error instanceof Error ? error.message : String(error));
 	};
+	const clearCachedModel = (): void => {
+		if (model !== null) {
+			model.dispose();
+			model = null;
+		}
+		cachedModelKey = null;
+	};
+	const invalidateModel = (): void => {
+		modelGeneration += 1;
+		// Do not dispose a native model underneath an active capture attempt.
+		if (current === null || current.phase === "closed") clearCachedModel();
+		else cachedModelKey = null;
+	};
 
-	const loadModel = async (): Promise<TranscribeCpp.TranscribeModel | null> => {
-		if (model) return model;
+	const loadModel = async (): Promise<LoadedVoiceModel | null> => {
 		if (modelLoad) return modelLoad;
-		modelLoad = (async (): Promise<TranscribeCpp.TranscribeModel | null> => {
+		const gen = modelGeneration;
+		const stale = (): boolean => disposed || gen !== modelGeneration;
+		modelLoad = (async (): Promise<LoadedVoiceModel | null> => {
+			const selected = readVoiceModelSelection();
+			if (!selected.ok) {
+				clearCachedModel();
+				throw new Error(
+					`Voice model selection is invalid (${selected.error}). Run /voice models to select the pinned Moonshine model or a local .gguf file.`,
+				);
+			}
+			const { selection } = selected;
+			const targetKey = voiceModelCacheKey(selection);
+			if (model !== null && cachedModelKey !== targetKey) clearCachedModel();
+
+			if (selection.kind === "local") {
+				const verifyLocalOrThrow = async (): Promise<boolean> => {
+					setLoadStatus(`Verifying the local speech model${GLYPH.ellipsis}`);
+					const verified = await verifyLocalVoiceModel(selection, () => stale() || current === null);
+					if (stale()) return false;
+					if (!verified.ok) {
+						if (verified.reason === "cancelled") return false;
+						// Never reuse a warm cached model when the underlying file is missing, unreadable, or modified.
+						clearCachedModel();
+						throw new Error(verified.error);
+					}
+					return true;
+				};
+				if (model !== null && cachedModelKey === targetKey) {
+					if (!(await verifyLocalOrThrow())) return null;
+					return model !== null && cachedModelKey === targetKey ? { instance: model, selection } : null;
+				}
+				const unsupported = engineUnsupported();
+				if (unsupported) throw new Error(unsupported);
+				let entry = engineEntry();
+				if (entry === null) {
+					// Refuse missing, unreadable, or tampered local files before prompting or installing the engine.
+					if (!(await verifyLocalOrThrow())) return null;
+					if (usesOperatorComponents()) throw new Error("Dictation's speech engine is not installed for this run.");
+					if (
+						!(await host.confirm(
+							`Dictation needs the transcribe.cpp speech engine (${ENGINE.pkg}@${ENGINE.version}, about 70 MB), downloaded once. Install now?`,
+						)) ||
+						stale() ||
+						current === null
+					)
+						return null;
+					setLoadStatus(`Installing the speech engine${GLYPH.ellipsis}`);
+					entry = await installSpeechEngine();
+					if (stale() || current === null) return null;
+				}
+				engine ??= (await import(pathToFileURL(entry).href)) as typeof TranscribeCpp;
+				if (stale() || current === null) return null;
+				// Verify immediately before native load after any setup or import wait (single hash when engine was installed).
+				if (!(await verifyLocalOrThrow())) return null;
+				if (current === null) return null;
+				setLoadStatus(`Loading the local speech model${GLYPH.ellipsis}`);
+				let loaded: TranscribeCpp.TranscribeModel;
+				try {
+					loaded = await engine.TranscribeModel.load(selection.path);
+				} catch (error) {
+					const detail = error instanceof Error ? error.message : String(error);
+					throw new Error(
+						`Could not load local voice model (${detail}). Choose a compatible streaming ASR .gguf file or switch to pinned Moonshine with /voice models.`,
+					);
+				}
+				if (stale()) {
+					loaded.dispose();
+					return null;
+				}
+				if (hasIncompatibleCapabilities(loaded)) {
+					loaded.dispose();
+					throw new Error(
+						"Selected local voice model does not support streaming speech recognition. Choose a compatible streaming ASR .gguf file or switch to pinned Moonshine with /voice models.",
+					);
+				}
+				model = loaded;
+				cachedModelKey = targetKey;
+				return { instance: loaded, selection };
+			}
+
+			if (model !== null && cachedModelKey === targetKey) {
+				return { instance: model, selection };
+			}
 			const unsupported = engineUnsupported();
 			if (unsupported) throw new Error(unsupported);
 			let entry = engineEntry();
-			const modelPath = modelFilePath();
-			const modelAsset = { label: "the dictation speech model", url: MODEL_URL, sha256: MODEL_SHA256, path: modelPath };
+			const modelPath = pinnedVoiceModelFilePath();
+			const modelAsset = {
+				label: "the dictation speech model",
+				url: PINNED_VOICE_MODEL.url,
+				sha256: PINNED_VOICE_MODEL.sha256,
+				path: modelPath,
+			};
 			const needEngine = entry === null;
 			let modelState: "missing" | "corrupt" | "valid" = "missing";
 			if (existsSync(modelPath)) {
@@ -240,58 +378,44 @@ export function createDictation(host: DictationHost): Dictation {
 					modelState = "corrupt";
 				}
 			}
-			if (disposed) return null;
+			if (stale()) return null;
 			if (needEngine && usesOperatorComponents())
 				throw new Error("Dictation's speech engine is not installed for this run.");
 			if (needEngine || modelState !== "valid") {
 				const parts = [
 					...(needEngine ? [`the transcribe.cpp speech engine (${ENGINE.pkg}@${ENGINE.version}, about 70 MB)`] : []),
 					...(modelState === "missing"
-						? [`the English speech model (${MODEL_FILE}, 50 MB)`]
+						? [`the English speech model (${PINNED_VOICE_MODEL.file}, 50 MB)`]
 						: modelState === "corrupt"
-							? [`a fresh copy of the English speech model (${MODEL_FILE}, 50 MB; existing file failed hash check)`]
+							? [
+									`a fresh copy of the English speech model (${PINNED_VOICE_MODEL.file}, 50 MB; existing file failed hash check)`,
+								]
 							: []),
 				];
-				if (!(await host.confirm(`Dictation needs ${parts.join(" and ")}, downloaded once. Install now?`)) || disposed)
+				if (!(await host.confirm(`Dictation needs ${parts.join(" and ")}, downloaded once. Install now?`)) || stale())
 					return null;
 			}
 			if (entry === null) {
 				setLoadStatus(`Installing the speech engine${GLYPH.ellipsis}`);
-				await stageNpmComponent({
-					target: componentInstallDir(ENGINE.pkg, ENGINE.version),
-					packageName: ENGINE.pkg,
-					version: ENGINE.version,
-					// npm fetches only this host's native package; koffi ships prebuilt binaries.
-					npmArgs: ["--include=optional", "--ignore-scripts"],
-					lockTimeoutMs: 10 * 60_000,
-					isInstalled: (target) => existsSync(join(target, ENGINE.entry)),
-					npmFailureMessage: (r) => `Installing the dictation engine failed: ${r.stderr || r.stdout}`,
-					// Checked on disk rather than importing so a loaded DLL cannot pin the staging dir on Windows.
-					afterNpm: async ({ staging }) => {
-						const natives = join(staging, "node_modules", "@transcribe-cpp");
-						if (!existsSync(natives) || readdirSync(natives).length === 0)
-							throw new Error(`npm installed no native ${ENGINE.pkg} build for ${process.platform}-${process.arch}.`);
-					},
-				});
-				if (disposed) return null;
-				entry = engineEntry();
-				if (entry === null) throw new Error("The speech engine installed but could not be found.");
+				entry = await installSpeechEngine();
+				if (stale()) return null;
 			}
 			engine ??= (await import(pathToFileURL(entry).href)) as typeof TranscribeCpp;
-			if (disposed) return null;
+			if (stale()) return null;
 			if (modelState !== "valid") {
 				setLoadStatus(`Downloading the speech model (50 MB)${GLYPH.ellipsis}`);
 				await loadPinnedAsset(modelAsset, { timeoutMs: 10 * 60_000 });
-				if (disposed) return null;
+				if (stale()) return null;
 			}
 			setLoadStatus(`Loading the speech model${GLYPH.ellipsis}`);
 			const loaded = await engine.TranscribeModel.load(modelPath);
-			if (disposed) {
+			if (stale()) {
 				loaded.dispose();
 				return null;
 			}
 			model = loaded;
-			return model;
+			cachedModelKey = targetKey;
+			return { instance: loaded, selection };
 		})().finally(() => {
 			modelLoad = null;
 			modelStage = null;
@@ -338,8 +462,22 @@ export function createDictation(host: DictationHost): Dictation {
 					abortPrep();
 					return;
 				}
-				pendingSession = loaded.createSession();
-				stream = await pendingSession.stream({ commitPolicy: "stable_prefix" });
+				try {
+					pendingSession = loaded.instance.createSession();
+					stream = await pendingSession.stream({ commitPolicy: "stable_prefix" });
+				} catch (error) {
+					const s = pendingSession;
+					pendingSession = null;
+					s?.dispose();
+					if (loaded.selection.kind === "local") {
+						if (model === loaded.instance) clearCachedModel();
+						const detail = error instanceof Error ? error.message : String(error);
+						throw new Error(
+							`Selected local voice model failed to start streaming (${detail}). Choose a compatible streaming ASR .gguf file or switch to pinned Moonshine with /voice models.`,
+						);
+					}
+					throw error;
+				}
 				if (disposed || current !== attempt || attempt.phase !== "preparing") {
 					stream.reset();
 					stream = null;
@@ -503,6 +641,10 @@ export function createDictation(host: DictationHost): Dictation {
 		phase() {
 			return current === null || current.phase === "closed" ? "idle" : current.phase;
 		},
+		isBusy() {
+			return (current !== null && current.phase !== "closed") || modelLoad !== null;
+		},
+		invalidateModel,
 		press(at = performance.now()) {
 			if (disposed) return;
 			const active = current;
@@ -538,9 +680,9 @@ export function createDictation(host: DictationHost): Dictation {
 		},
 		dispose() {
 			disposed = true;
+			modelGeneration += 1;
 			current?.abort();
-			model?.dispose();
-			model = null;
+			clearCachedModel();
 		},
 	};
 }
