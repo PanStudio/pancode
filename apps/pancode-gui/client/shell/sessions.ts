@@ -104,7 +104,7 @@ export function useSessionActions(client: Client, afterNavigate?: () => void): S
 		onSuccess: (session, request) => {
 			advanceSessionReadScope(session.id);
 			for (const key of SESSION_CACHES) queries.removeQueries({ queryKey: [key, session.id] });
-			queries.setQueryData(["session", session.id], sessionBuffer(session.id).snapshot(session) ?? session);
+			queries.setQueryData(["session", session.id], sessionBuffer(session.id).snapshot(session));
 			void queries.invalidateQueries({ queryKey: ["sessions"] });
 			void queries.invalidateQueries({ queryKey: ["session-overview"] });
 			if (request.window) return openAppWindow(`/sessions/${session.id}`);

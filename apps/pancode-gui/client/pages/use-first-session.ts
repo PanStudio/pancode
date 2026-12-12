@@ -127,5 +127,5 @@ export async function reconcileFirstSession(client: Client) {
 	const request = homeDraft().pending;
 	if (!request?.sessionId) return null;
 	const session = await client.call(routes.session, { params: { id: request.sessionId }, query: {}, body: {} });
-	return sessionBuffer(session.id).snapshot(session) ?? session;
+	return sessionBuffer(session.id).snapshot(session);
 }

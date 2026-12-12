@@ -39,7 +39,7 @@ export function sessionQuery(client: Client, id: string) {
 				if (!presence.open) throw notOpenHere(id);
 			}
 			const snapshot = await client.call(routes.session, { params: { id }, query: {}, body: {} }, undefined, signal);
-			return sessionBuffer(id).snapshot(snapshot) ?? snapshot;
+			return sessionBuffer(id).snapshot(snapshot);
 		},
 		// The event stream keeps the snapshot current: deltas fold into it, a revision gap and a reconnect
 		// invalidate it, and invalidation refetches an active query whatever its staleTime.

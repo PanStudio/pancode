@@ -438,45 +438,48 @@ export class SessionBuffer {
 	private snapshotValue: SessionSnapshot | undefined;
 	private pending = new Map<number, { event: SessionDelta; bytes: number }>();
 	private pendingBytes = 0;
-	private overflow = false;
+	private latestRevision = 0;
 	get value() {
 		return this.snapshotValue;
 	}
 	get hasGap() {
-		return this.overflow || this.pending.size > 0;
+		return this.latestRevision > (this.snapshotValue?.revision ?? 0);
 	}
 	event(event: SessionDelta) {
-		if (event.payload.revision <= (this.snapshotValue?.revision ?? -1)) return this.snapshotValue;
-		if (this.pending.has(event.payload.revision)) return this.drain();
+		const { revision } = event.payload;
+		if (revision <= (this.snapshotValue?.revision ?? -1) || this.pending.has(revision)) return this.snapshotValue;
+		// A full queue may have to drop deltas. Only catching up to the newest one closes that gap.
+		this.latestRevision = Math.max(this.latestRevision, revision);
+		if (this.snapshotValue && revision === this.snapshotValue.revision + 1)
+			return this.drain(applySessionDelta(this.snapshotValue, event));
 		const bytes = measure(JSON.stringify(event));
-		this.pending.set(event.payload.revision, { event, bytes });
+		this.pending.set(revision, { event, bytes });
 		this.pendingBytes += bytes;
 		if (this.pending.size > 4096 || this.pendingBytes > 8 * 1024 * 1024) {
 			this.pending.clear();
 			this.pendingBytes = 0;
-			this.overflow = true;
 		}
-		return this.drain();
+		return this.snapshotValue;
 	}
 	snapshot(value: SessionSnapshot) {
-		this.overflow = false;
-		if (!this.snapshotValue || value.revision >= this.snapshotValue.revision) this.snapshotValue = value;
-		for (const revision of this.pending.keys())
-			if (revision <= (this.snapshotValue?.revision ?? -1)) this.remove(revision);
-		return this.drain();
+		// Query observers can echo the same revision with copied rows. Retain the measured projection.
+		if (this.snapshotValue && value.revision <= this.snapshotValue.revision) return this.snapshotValue;
+		for (const revision of this.pending.keys()) if (revision <= value.revision) this.remove(revision);
+		return this.drain(value);
 	}
 	private remove(revision: number) {
 		const held = this.pending.get(revision);
 		if (held) this.pendingBytes -= held.bytes;
 		this.pending.delete(revision);
 	}
-	private drain() {
-		if (!this.snapshotValue) return undefined;
+	private drain(state: SessionSnapshot) {
 		while (true) {
-			const next = this.pending.get(this.snapshotValue.revision + 1);
-			if (!next) return this.snapshotValue;
+			const next = this.pending.get(state.revision + 1);
+			if (!next) break;
 			this.remove(next.event.payload.revision);
-			this.snapshotValue = applySessionDelta(this.snapshotValue, next.event);
+			state = applySessionDelta(state, next.event);
 		}
+		this.snapshotValue = state;
+		return state;
 	}
 }

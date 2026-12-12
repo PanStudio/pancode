@@ -89,7 +89,7 @@ export function TrustReview({
 			// The view route re-reads trust in a resting task and restarts its engine when the report changed.
 			await client.call(routes.viewSession, task, crypto.randomUUID());
 			const snapshot = await client.call(routes.session, task);
-			queries.setQueryData(["session", sessionId], sessionBuffer(sessionId).snapshot(snapshot) ?? snapshot);
+			queries.setQueryData(["session", sessionId], sessionBuffer(sessionId).snapshot(snapshot));
 			return afterTrust(
 				true,
 				ignoredSurfaces(snapshot.telemetry?.trust).some((group) => group.surface === surface),

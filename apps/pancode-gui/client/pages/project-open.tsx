@@ -34,8 +34,7 @@ export function useProjectLaunch(client: Client): ProjectLaunch {
 			client.call(routes.newSession, { params: { id: workspaceId }, query: {}, body: {} }),
 		onSuccess: (session) => {
 			rememberOwnDraft(session.id);
-			sessionBuffer(session.id).snapshot(session);
-			queries.setQueryData(["session", session.id], session);
+			queries.setQueryData(["session", session.id], sessionBuffer(session.id).snapshot(session));
 			void queries.invalidateQueries({ queryKey: ["sessions"] });
 			void navigate(`/sessions/${session.id}`);
 		},

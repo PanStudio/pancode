@@ -47,7 +47,7 @@ export function useSessionControls(client: Client) {
 					undefined,
 					meta.epoch,
 				);
-				const accepted = sessionBuffer(snapshot.id).snapshot(snapshot) ?? snapshot;
+				const accepted = sessionBuffer(snapshot.id).snapshot(snapshot);
 				queries.setQueryData(["session", snapshot.id], accepted);
 				const closed = observedControlOutcome(original, accepted);
 				store.patch(original.key, {
@@ -118,7 +118,7 @@ export function useSessionControls(client: Client) {
 			store.patch(key, { stage: "sending", message: "Reading the original session's recorded state…" });
 			try {
 				const snapshot = await client.call(routes.session, { ...emptyInput, params: { id: request.sessionId } });
-				const accepted = sessionBuffer(snapshot.id).snapshot(snapshot) ?? snapshot;
+				const accepted = sessionBuffer(snapshot.id).snapshot(snapshot);
 				queries.setQueryData(["session", snapshot.id], accepted);
 				const outcome = observedControlOutcome(request, accepted);
 				store.patch(key, {
