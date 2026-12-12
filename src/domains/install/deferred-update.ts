@@ -138,7 +138,7 @@ function onPath(name: string): string | null {
  * node; a bare pnpm on Windows is a `.cmd` shim, which goes through
  * packageManagerLaunch so cmd.exe runs it with a vetted argument list.
  */
-function pnpmAddLaunch(
+export function pnpmAddLaunch(
 	pnpm: string,
 	spec: string,
 	platform: NodeJS.Platform = process.platform,

@@ -281,7 +281,7 @@ export function inspectInstallation(entryPath = process.argv[1], fallbackRoot = 
 	return { ...base, kind: "unknown" };
 }
 
-function npmInstallArgs(installation: Installation, channel: string): string[] {
+export function npmInstallArgs(installation: Installation, channel: string): string[] {
 	if (installation.kind !== "npm" || !installation.prefix)
 		throw new Error(
 			"Automatic upgrade requires an identified npm global installation. Use the original package manager.",

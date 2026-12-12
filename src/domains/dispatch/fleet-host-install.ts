@@ -33,7 +33,7 @@ interface FleetHostInstallPlan {
  * directory (its default pack destination) and names the package root by a
  * relative spec rather than passing the destination path.
  */
-function fleetPackLaunch(
+export function fleetPackLaunch(
 	root: string,
 	directory: string,
 	platform: NodeJS.Platform = process.platform,

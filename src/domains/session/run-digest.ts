@@ -27,7 +27,7 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 /** Pure fold over what a run persisted; `loadRunDigest` reads those inputs from the run's own state root. */
-function foldRunDigest(
+export function foldRunDigest(
 	sessionId: string | null,
 	entries: ReadonlyArray<SessionEntry>,
 	records: ReadonlyArray<TelemetryRecord>,
