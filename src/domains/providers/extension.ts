@@ -32,6 +32,7 @@ import { credentialsPresent } from "./credentials.js";
 import { recordEndpointSlotsFromStatus } from "./endpoint-capacity.js";
 import { probeCapabilitiesForModel, withholdUnreportedServingWindow } from "./model-capabilities.js";
 import { compareConfiguredModelProfiles } from "./model-profiles.js";
+import { isModelRoutedRuntime } from "./model-routed-provider.js";
 import { loadPluginRuntimes } from "./plugins.js";
 import { probeToolCall } from "./probe/tool-call.js";
 import { createProfileKnowledgeBase } from "./profile-knowledge.js";
@@ -806,12 +807,13 @@ export function createProvidersBundle(
 			const selectedModelId = probeResult.ok ? probeCandidateModelId(connection) : null;
 			const selectedCapabilities = selectedModelId ? probeResult.modelCapabilities?.[selectedModelId] : undefined;
 			if (selectedModelId && selectedCapabilities && probeResult.capabilityModelId !== selectedModelId) {
-				// Serving slots belong to the endpoint, not the model; per-model rows never carry them.
-				const slots = probeResult.discoveredCapabilities?.parallelSlots;
+				// A router's selected deployment cannot set a bound for its siblings.
+				const { parallelSlots = probeResult.discoveredCapabilities?.parallelSlots, ...caps } = selectedCapabilities;
 				probeResult = {
 					...probeResult,
 					capabilityModelId: selectedModelId,
-					discoveredCapabilities: { ...(slots !== undefined ? { parallelSlots: slots } : {}), ...selectedCapabilities },
+					discoveredCapabilities:
+						parallelSlots === undefined || isModelRoutedRuntime(connection.runtime) ? caps : { ...caps, parallelSlots },
 				};
 			}
 			options?.signal?.throwIfAborted();
