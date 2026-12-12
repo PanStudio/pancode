@@ -1,19 +1,13 @@
 # Coding agent interoperability
 
-PanCode can delegate a task to an installed coding agent, discover resources held
-by Claude Code, Codex, Antigravity CLI, GitHub Copilot CLI, and OpenCode, and
-adopt safe text resources into the hub after approval. The canonical
+PanCode can delegate work to installed coding agents and import resources from
+their folders. You can import text even after uninstalling the other program.
+Connecting a peer and copying its resources are separate decisions. The canonical
 `hub/` packs this repository ships are also installable by Claude Code
 and loadable by Codex without a converted copy. Inspection and adoption use
-zero model tokens. Gemini, Cursor, and the shared Agent Skills convention
-retain their existing presence detection; this inventory does not extend their
-capabilities. Windsurf, Cline and Aider are detected the same way and get a row
-on the Interop page. `context init` and `context init --adopt` read their
-instruction sources, along with Cursor rules and GitHub Copilot instruction
-files, and write nothing into those agents' directories
-([context engine](../architecture/context-engine.md)). As for every registered
-agent, their directories (`.windsurf/`, `.clinerules/`, `~/.codeium/windsurf/`,
-`~/Documents/Cline/` and `~/.aider/`) are default no-write paths for PanCode's tools.
+no model calls. `context init --adopt` is the separate route for project rules
+([context engine](../architecture/context-engine.md)). The source directories
+are default no-write paths for PanCode's tools.
 
 `detectInteropAgents` in [detect.ts](../../src/domains/interop/detect.ts) discovers local agents. The [hub architecture](../architecture/panhub.md) explains pack trust.
 
@@ -538,6 +532,32 @@ discover only a root `skills/` directory, the standalone packages carry a root
 root `plugin.json` is present. Publishing one would claim a compatibility that
 does not exist.
 
+## First start
+
+The installer does not import anything. The first connection wizard in the terminal
+and desktop app looks for model servers on fixed loopback addresses, agent files
+and other computers. It offers your own configured routes and sign-ins too.
+Claude Code and Codex answer `claude auth status` and `codex login status`.
+The installed Copilot SDK can report its own account; without it, a CLI and a
+local configuration file are a setup hint, not proof of sign-in. PanCode does
+not open another agent's sign-in files, start a login or run a task to look around.
+
+After saving a connection, review your own resources. **Import recommended**
+copies only the suggested text into your user configuration. You can instead
+choose individual items or skip with Esc. Hooks, servers and user instructions
+require separate reviews. Project resources are not part of this first import.
+
+Computer names come from literal `Host` entries in your SSH config, local
+`Include` files under `~/.ssh`, and the local Tailscale status. No SSH command
+runs until you select a computer. Picking one saves the host and checks it over
+SSH. Review any proposed worker installation or project checkout before it runs.
+This can take several minutes. Skip to start working without contacting anyone.
+
+Open **Workspace** in `pancode configure --section workspace` to look again.
+A new installation or a changed file does not restart onboarding. Imported
+packs are snapshots. If the source changes, review the differences yourself,
+remove the old pack in the hub and import again. No sync job overwrites your copy.
+
 ## Inspect installed hosts
 
 ```bash
@@ -545,23 +565,12 @@ pancode interop inspect
 pancode interop inspect --json
 ```
 
-Inspection reports binary presence, a bounded version probe (or unknown),
-connection and ACP adapter state, peer modes, and resource counts derived from
-the disk inventory. User and current-project resources are distinguished. A
-presence probe that cannot answer reports `unknown`, never `absent`. The JSON
-form is `{version: 1, generatedAt, detectedAt, knownKinds, agents}`, where
-`knownKinds` counts the registered agent kinds; each agent carries `id`, `label`,
-`presence`, `version`, `hasUserDirectory`, `acp`, `adapter`, `headless`,
-`modes`, `configured`, `decision`, `decidedAt`, `decisionStale`,
-`proposed`, `needsNetworkInstall`, and an `inventory` of counts and items with an
-`adoption` word read from the same plan `pancode interop adopt <host> --dry-run` builds: `adopted` when PanCode
-already holds the content, `not adoptable` when no adoption path exists, and `review required` otherwise.
-JSON omits native source paths and declaration values,
-including MCP credentials. Any other argument exits 2.
-A cache directory establishes available content; installation and activation
-remain unknown unless a host's installation registry establishes them.
-Malformed, unreadable, symbolic-link, oversized, or unsupported configurations
-produce an unknown inventory diagnostic instead of an invented zero.
+Inspection checks PATH and disk, without running the agents. Versions are
+recorded observations or unknown. The desktop Interop page can explicitly
+request a version probe. JSON reports presence, wiring, user and project
+counts, recommendations and context estimates without source paths or
+declaration values. A cache does not establish installation or activation.
+An incomplete scan reports `unknown`, not an invented zero.
 
 With `PANCODE_INTEROP_HOME` unset, foreign user roots resolve from the
 operator's home even when `PANCODE_HOME` relocates PanCode. A path selects
@@ -569,32 +578,40 @@ another home; `PANCODE_INTEROP_HOME=none` disables foreign user roots and
 sibling quota credentials, including roots named by agent-specific home
 variables. Project roots are unaffected (`src/core/xdg.ts`).
 
-The scanner reads these configuration layouts, honoring the named host home
-variable when present. An explicit fixture home ignores process host overrides.
-It never traverses session history or starts a conversational agent.
-
-| Host | User root | Project roots | Inventory and evidence commands |
+| Source ID | User root | Current project | What to look for |
 | --- | --- | --- | --- |
-| Claude Code | `~/.claude` (`CLAUDE_CONFIG_DIR`) | `.claude` | Skills, agents, commands, output styles, hooks, MCP (including `~/.claude.json` and project-root `.mcp.json`); installed plugin paths, versions and marketplace from `plugins/installed_plugins.json`. Evidence: `claude --version`, `claude plugin list --json`. |
-| Codex | `~/.codex` (`CODEX_HOME`), shared `~/.agents` | `.codex`, `.agents` | Skills, TOML agents, legacy prompts, hooks, MCP, plugin cache and plugin configuration. Evidence: `codex --version`, `codex plugin list --json`. |
-| Antigravity CLI | `~/.gemini/antigravity-cli` (`ANTIGRAVITY_HOME`) | `.agents` | Skills, agents, commands, plugins, import manifest, hooks, MCP. Evidence: `agy --version`, `agy plugin list`. Imported commands may already be converted into skills. |
-| GitHub Copilot CLI | `~/.copilot` (`COPILOT_HOME`) | `.github`, `.copilot` | Skills, agents, commands, hooks, MCP, plugin directories and local directory marketplaces in `settings.json`. Remote marketplace source paths remain unknown when no local installation is found. Evidence: `copilot plugin list`. |
-| OpenCode | `~/.config/opencode` (`OPENCODE_CONFIG_DIR`, or `XDG_CONFIG_HOME/opencode`) | `.opencode` | Skills, singular/plural agent and command directories, MCP declarations and `opencode.json` at the project root, JavaScript/TypeScript plugins and tools. Evidence: `opencode --version`, `opencode agent list`. JSONC that cannot be parsed as JSON is reported unknown. |
+| `claude-code` | `~/.claude` (`CLAUDE_CONFIG_DIR`) | `.claude` | Skills, agents, commands, handbook, output styles, hooks, MCP (also `~/.claude.json` and project `.mcp.json`), installed plugins |
+| `codex` | `~/.codex` (`CODEX_HOME`) | `.codex` | Skills, TOML agents, prompts, handbook, `hooks.json`, MCP, cached plugins and their enablement |
+| `agents` | `~/.agents` | `.agents` | Shared `skills/` used by Codex, Copilot and others |
+| `copilot` | `~/.copilot` (`COPILOT_HOME`) | `.github`, `.copilot` | Skills, agents, prompts, commands, instructions, hooks, MCP and locally available plugins |
+| `gemini` | `~/.gemini` under `GEMINI_CLI_HOME` or home | `.gemini` | Skills, agents, TOML commands, handbook, hooks and MCP |
+| `cursor` | `~/.cursor` | `.cursor` | Skills, agents, commands, rules, hooks and MCP |
+| `opencode` | `~/.config/opencode` (`OPENCODE_CONFIG_DIR` or XDG) | `.opencode` | Skills, agents, commands, MCP, JavaScript and TypeScript modules |
+| `antigravity` | `~/.gemini/antigravity-cli` (`ANTIGRAVITY_HOME`) | `.agents` | Skills, agents, commands, plugins, import manifest, hooks and MCP |
+| `pi` | `~/.pi/agent` | `.pi` | Skills, prompts, agents, instructions and extension files |
+| `windsurf` | `~/.codeium/windsurf` | `.windsurf` | Skills, workflows, rules, hooks and MCP |
+| `cline` | `~/.cline`, `~/Documents/Cline` | `.cline`, `.clinerules` | Skills, agents, workflows, rules and MCP |
 
-The evidence commands in the last column are the host's own listing commands,
-recorded for an operator to run. Inspection never runs them: a host's startup can
-import executable modules, and OpenCode's agent listing in particular is not
-invoked against an operator profile. The only process Inspection starts is
-`<binary> --version`, inside a scratch directory with scratch home and
-`XDG_*` directories, a 2-second limit, and 4 KiB of output, so alias or log side
-effects cannot change the operator's home or project. The `listing` field is
-therefore always `unknown`.
+Aider is detected but has no pack importer. The scanner does not traverse
+session history, download remote catalogs or follow symbolic links. Listing
+a module or hook dialect does not mean PanCode can run it.
 
 ## Inbound: Review and adopt foreign resources
 
 ### Adopt resources from an installed host
 
-During first-run setup (terminal and desktop app), if adoptable user-scope resources exist in other coding agents' directories on disk, PanCode offers an interactive checklist to import selected items into user scope (adopted skills and agents stay text-only and source directories are never modified). Later, `pancode configure --section workspace` offers "Adopt from Claude Code, Codex and other agents": it shows the adoption plan of each host that has adoptable data on disk (even when that host's CLI binary is not installed) and asks before applying it. Without a terminal it prints the plans and writes nothing.
+The shared review groups matching text across agents. Different versions under
+one name make one choice. It prefers the newest complete personal version.
+Already installed equivalents and reserved agent names are not offered.
+Generated files, packages, known-unused items and resources that depend on
+omitted features stay out of the recommended set. Claude's aggregate skill
+counts can move a skill up the list. Missing usage data from another agent is
+not evidence of use or disuse.
+
+The suggested set fits within 5% of the known context window, capped at
+2,048 tokens. With no window available the cap alone applies. This estimates
+four characters per token for the projected text if you use it all. Skills,
+agents and prompts load on demand; handbook text costs context every session.
 
 ```bash
 pancode interop adopt claude-code --dry-run
@@ -603,8 +620,7 @@ pancode interop adopt claude-code --kind plugin --user --yes
 pancode interop adopt copilot --kind prompt --user
 ```
 
-The host names are `claude-code`, `codex`, `antigravity`, `copilot`, and
-`opencode`; `claude` and `agy` are accepted aliases. `--kind` selects `skill`,
+Use the source ID in the table. `--kind` selects `skill`,
 `agent`, `prompt`, `plugin`, `mcp`, `hook`, or `instructions`. The destination defaults to user scope;
 `--project` chooses the current project's packs, and naming both scopes is
 refused. Destination scope does not filter source scope: every matching
@@ -656,8 +672,6 @@ including the workspace's first, and the adopted package stays unloaded until
 `--user` adoption needs no workspace approval. Same plugin id/version or matching
 installed package content is skipped; identifier collisions are not replaced.
 Hub integrity checks, drift detection, disable, and removal apply normally.
-To refresh a foreign source, remove the old pack and review a new adoption plan; no host files are ever
-moved, removed, or modified.
 
 ## Inbound: Install or import an explicit foreign package (Claude Code, Codex)
 
@@ -706,9 +720,11 @@ in `default`, and `--dry-run` never asks.
 
 Open `/hub interop` to inspect inventory or connect an external delegation peer.
 Inventory detail folds behind Enter and wraps in the scrolling detail pane.
-Select a host, press `p` for a project destination or `u` for user, and press `c`
-to cycle the kind filter. Press `i` to review the full adoption plan, then `y`
-to approve it or `b` to return without installing. Escape closes the overlay.
-Connection remains a separate action: `a` connects a proposed peer and `d`
+Press `s` to switch between user and project destinations and `c` to cycle
+resource kinds. On an inventory row press `i` to review across all agents.
+Press `y` on the recommended set or on an individual text item to import it.
+Use `i` on an item to compare versions or open a command or handbook review;
+`y` there approves only that item. Press `b` to go back without importing.
+Connection remains a separate action: `a` connects a proposed peer and `x`
 declines it. `/hub agents` browses the hub's own agents and is a separate
 surface from this one.
