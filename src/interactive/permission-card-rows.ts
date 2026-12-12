@@ -445,8 +445,12 @@ export function islandBackRows(
 	}
 	const authority = workerGrantAuthority(view);
 	if (authority !== null) facts.push({ label: "authority", value: authority });
+	// The first Esc closes these terms. Only the next Esc reaches the call.
+	const choices = permissionChoices(view, presentation, mainTurn).map((choice) =>
+		choice.key === "Esc" ? { ...choice, key: "Esc twice" } : choice,
+	);
 	return [
-		...choiceRows(theme, permissionChoices(view, presentation, mainTurn), width),
+		...choiceRows(theme, choices, width),
 		...wrapTextWithAnsi(theme.fg("decisionExplanation", timerWords(view, countdown)), width),
 		...alignedFacts(theme, facts, width),
 	];

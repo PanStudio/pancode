@@ -230,7 +230,14 @@ function composeBody(
 			Math.max(questionFloor, Math.min(body.length, MIN_QUESTION_ROWS)),
 	);
 	const ledger = renderAnswerLedger(ctx, width, ledgerBudget, fit);
-	const fixed = fixedTop.length + gap.length + control.length + legend.length + status.length + ledger.length;
+	let fixed = fixedTop.length + gap.length + control.length + legend.length + status.length + ledger.length;
+	// Keep the decision tier pinned. On a short card, page the remaining details with the question
+	// before they can push the focused option below the last visible row.
+	if (details.length > 1 && fixed + MIN_QUESTION_ROWS > maxRows) {
+		const explanations = fixedTop.splice(strip.length + 1);
+		body.push(...explanations);
+		fixed -= explanations.length;
+	}
 
 	const regionRows = Math.max(1, Math.min(body.length, maxRows - fixed));
 	const overflows = holdScroll || body.length > regionRows;
