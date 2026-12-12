@@ -230,46 +230,51 @@ export async function runResolvedCheck(
 		description: `Host verification check ${resolvedCheck.check}.`,
 	};
 	const judgmentKey = checkDedupeKey(resolvedCheck);
-	const tree = checkedTree(resolvedCheck.cwd) ?? undefined;
-	const fingerprint = tree?.fingerprint ?? null;
+	const intended = checkedTree(resolvedCheck.cwd);
 	// A judged verdict is never memoized: a memo hit is authenticated only as a sealed exit 0, and a stored pass would
 	// stand in for a judgement against a reference or baseline the fingerprint does not cover.
 	const memoable = resolvedCheck.kind !== "numeric-compare" && resolvedCheck.kind !== "perf-budget";
-	const key = fingerprint === null || !memoable ? null : memoKey(command, judgmentKey, fingerprint, input.env);
-	const memoHit = (): { check: RunHostVerificationCheck; outputExcerpt: string } | undefined => {
-		const hit =
-			key === null || fingerprint === null
-				? undefined
-				: readMemo(input.stateDir).entries.find(
-						(entry) =>
-							entry.key === key &&
-							entry.check.exitCode === 0 &&
-							memoEvidenceSealed(input.stateDir, entry, resolvedCheck.check, fingerprint),
-					);
-		if (hit === undefined) return undefined;
-		// A memo hit is always a pass, so no caller ever needs its output for
-		// attribution; the empty excerpt says the fresh output does not exist.
-		// The tree is stamped fresh on a hit: the memo matched this tree's content,
-		// but its stored entry names whichever checkout first produced the pass (F6).
-		return {
-			check: {
-				...hit.check,
-				argv: [...hit.check.argv],
-				memo: true,
-				evidenceRunId: hit.runId,
-				...(tree !== undefined ? { tree } : {}),
-			},
-			outputExcerpt: "",
-		};
+	const lookup = (tree: typeof intended) => {
+		if (!tree || !memoable) return { key: null };
+		const key = memoKey(command, judgmentKey, tree.fingerprint, input.env);
+		const hit = readMemo(input.stateDir).entries.find(
+			(entry) =>
+				entry.key === key &&
+				entry.check.exitCode === 0 &&
+				memoEvidenceSealed(input.stateDir, entry, resolvedCheck.check, tree.fingerprint),
+		);
+		// Stamp the current checkout, not the one that first produced the pass (F6).
+		const check = hit && { ...hit.check, argv: [...hit.check.argv], memo: true, evidenceRunId: hit.runId, tree };
+		return { key, check };
 	};
-	const hit = memoHit();
-	if (hit !== undefined) return hit;
-	// A check scoped to the task's own files is small; every other one takes the slot, and a pass another
-	// process stored for this tree while this one waited answers it.
-	if (scopedToTask.has(resolvedCheck)) return spawnResolvedCheck(input, command, judgmentKey, key, tree);
+	const first = lookup(intended);
+	if (first.check) return { check: first.check, outputExcerpt: "" };
+	if (scopedToTask.has(resolvedCheck))
+		return spawnResolvedCheck(input, command, judgmentKey, first.key, intended ?? undefined);
 	return withVerificationSlot(
 		note,
-		async () => memoHit() ?? (await spawnResolvedCheck(input, command, judgmentKey, key, tree)),
+		async () => {
+			const tree = checkedTree(resolvedCheck.cwd);
+			if (tree?.fingerprint !== intended?.fingerprint || tree?.root !== intended?.root) {
+				return {
+					check: {
+						check: resolvedCheck.check,
+						argv: command.argv,
+						cwd: resolvedCheck.cwd,
+						exitCode: 1,
+						durationMs: 0,
+						memo: false,
+						notRun: "refused" as const,
+						outputTail: "Host verification: checkout changed while waiting for the slot; nothing ran.",
+					},
+					outputExcerpt: "",
+				};
+			}
+			const { key, check } = lookup(tree);
+			return check
+				? { check, outputExcerpt: "" }
+				: spawnResolvedCheck(input, command, judgmentKey, key, tree ?? undefined);
+		},
 		input.slot,
 	);
 }
@@ -404,6 +409,15 @@ async function spawnResolvedCheck(
 		...(judgement.report !== undefined ? { report: judgement.report } : {}),
 		...(tree !== undefined ? { tree } : {}),
 	};
+	if (check.exitCode === 0 && !noTests && tree !== undefined) {
+		const after = checkedTree(resolvedCheck.cwd);
+		if (after?.fingerprint !== tree.fingerprint || after.root !== tree.root) {
+			check.exitCode = 1;
+			delete check.report;
+			check.outputTail = "Host verification: checkout changed during execution; the pass is stale.";
+			return { check, outputExcerpt: "" };
+		}
+	}
 	if (check.exitCode === 0 && !noTests && key !== null && checkDedupeKey(resolvedCheck) === judgmentKey) {
 		try {
 			storeMemoEntry(input.stateDir, { key, runId: input.runId, check });

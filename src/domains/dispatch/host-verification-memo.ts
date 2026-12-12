@@ -11,7 +11,8 @@ import { readVerifiedRun } from "../telemetry/run-record.js";
 import type { RunHostVerificationCheck } from "./types.js";
 import { captureWorkspaceSnapshot } from "./write-boundary.js";
 
-const MEMO_VERSION = 3;
+// Earlier passes could name the checkout from before the slot wait (#18).
+const MEMO_VERSION = 4;
 
 interface MemoEntry {
 	key: string;
