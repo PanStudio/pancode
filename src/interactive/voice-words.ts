@@ -22,8 +22,8 @@ const MAX_PHRASE_LEN = 200;
 const MAX_TEXT_LEN = 400;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: reject C0/DEL/C1 control bytes in user voice words.
 const CONTROL_CHAR = /[\u0000-\u001f\u007f-\u009f]/u;
-const WORD_CHAR = /[\p{L}\p{N}_]/u;
-const WHITESPACE = /\s/u;
+const REGEX_META = /[.*+?^${}()|[\]\\]/gu;
+const AT_START_BOUNDARY = /(?<![\p{L}\p{N}\p{M}_])/uy;
 
 interface VoiceWordEntry {
 	readonly heard: string;
@@ -38,9 +38,15 @@ type MutationResult =
 	| { readonly ok: true; readonly entries: VoiceWordEntry[] }
 	| {
 			readonly ok: false;
-			readonly kind: "malformed" | "duplicate" | "missing" | "limit" | "io";
+			readonly kind: "malformed" | "duplicate" | "stale" | "limit" | "io";
 			readonly error: string;
 	  };
+
+interface EntryChangeSpec {
+	readonly expectedTarget?: VoiceWordEntry;
+	readonly expectedDest?: VoiceWordEntry | null;
+	readonly next: VoiceWordEntry | null;
+}
 
 export interface VoiceWordsEditorHost {
 	readonly ask: AskUserHandler;
@@ -57,6 +63,10 @@ function voiceWordsFilePath(): string {
 	return join(resolvePancodeDirs().data, "voice", "words.json");
 }
 
+function escapeLiteral(text: string): string {
+	return text.replace(REGEX_META, "\\$&");
+}
+
 function normalizeHeard(raw: string): string | null {
 	if (CONTROL_CHAR.test(raw)) return null;
 	const collapsed = raw.trim().replace(/\s+/gu, " ");
@@ -71,8 +81,21 @@ function normalizeReplacement(raw: string): string | null {
 	return trimmed;
 }
 
-function heardKey(heard: string): string {
-	return heard.toLowerCase();
+function exactHeardRegex(heard: string): RegExp {
+	return new RegExp(`^${escapeLiteral(heard)}$`, "iu");
+}
+
+function sameHeard(a: string, b: string): boolean {
+	return exactHeardRegex(a).test(b);
+}
+
+function sameEntry(a: VoiceWordEntry | undefined, b: VoiceWordEntry): boolean {
+	return a !== undefined && a.heard === b.heard && a.text === b.text;
+}
+
+function findHeardIndex(entries: ReadonlyArray<VoiceWordEntry>, heard: string): number {
+	const exact = exactHeardRegex(heard);
+	return entries.findIndex((entry) => exact.test(entry.heard));
 }
 
 function readVoiceWordsFile(filePath: string): ReadWordsResult {
@@ -91,7 +114,8 @@ function readVoiceWordsFile(filePath: string): ReadWordsResult {
 			return { ok: false, path: filePath, error: `exceeds the ${MAX_ENTRIES}-entry limit` };
 		}
 		const entries: VoiceWordEntry[] = [];
-		const seen = new Set<string>();
+		// Bucket by full case fold (strictly coarser than /iu simple fold) and verify with /iu exact regex.
+		const buckets = new Map<string, string[]>();
 		for (const item of parsed.entries) {
 			if (!isRecord(item) || typeof item.heard !== "string" || typeof item.text !== "string") {
 				return { ok: false, path: filePath, error: "contains an invalid entry" };
@@ -101,9 +125,14 @@ function readVoiceWordsFile(filePath: string): ReadWordsResult {
 			if (heard === null || text === null) {
 				return { ok: false, path: filePath, error: "contains an empty, oversized, or control-character entry" };
 			}
-			const key = heardKey(heard);
-			if (seen.has(key)) return { ok: false, path: filePath, error: "contains duplicate heard phrases" };
-			seen.add(key);
+			const bucketKey = heard.toUpperCase().toLowerCase();
+			const bucket = buckets.get(bucketKey);
+			const exact = exactHeardRegex(heard);
+			if (bucket?.some((prev) => exact.test(prev))) {
+				return { ok: false, path: filePath, error: "contains duplicate heard phrases" };
+			}
+			if (bucket) bucket.push(heard);
+			else buckets.set(bucketKey, [heard]);
 			entries.push({ heard, text });
 		}
 		return { ok: true, path: filePath, entries };
@@ -114,101 +143,78 @@ function readVoiceWordsFile(filePath: string): ReadWordsResult {
 	}
 }
 
-function mutateVoiceWords(filePath: string, transform: (entries: VoiceWordEntry[]) => MutationResult): MutationResult {
+function commitVoiceWordChange(filePath: string, spec: EntryChangeSpec): MutationResult {
 	try {
 		return withStateFileLockSync(filePath, () => {
 			const loaded = readVoiceWordsFile(filePath);
 			if (!loaded.ok) return { ok: false, kind: "malformed", error: loaded.error };
-			const next = transform([...loaded.entries]);
-			if (!next.ok) return next;
-			if (next.entries.length > MAX_ENTRIES) {
+			const entries = [...loaded.entries];
+
+			let targetIdx = -1;
+			if (spec.expectedTarget !== undefined) {
+				targetIdx = findHeardIndex(entries, spec.expectedTarget.heard);
+				if (!sameEntry(entries[targetIdx], spec.expectedTarget)) {
+					return { ok: false, kind: "stale", error: "stale" };
+				}
+			}
+
+			if (spec.next === null) {
+				if (targetIdx >= 0) entries.splice(targetIdx, 1);
+			} else if (spec.expectedDest !== undefined) {
+				const destIdx = findHeardIndex(entries, spec.next.heard);
+				if (spec.expectedDest === null) {
+					if (destIdx >= 0) return { ok: false, kind: "duplicate", error: "duplicate" };
+					if (targetIdx >= 0) entries[targetIdx] = spec.next;
+					else entries.push(spec.next);
+				} else {
+					if (destIdx < 0 || !sameEntry(entries[destIdx], spec.expectedDest)) {
+						return { ok: false, kind: "stale", error: "stale" };
+					}
+					if (targetIdx >= 0) {
+						entries[targetIdx] = spec.next;
+						if (destIdx !== targetIdx) entries.splice(destIdx, 1);
+					} else {
+						entries[destIdx] = spec.next;
+					}
+				}
+			} else if (targetIdx >= 0) {
+				entries[targetIdx] = spec.next;
+			}
+
+			if (entries.length > MAX_ENTRIES) {
 				return { ok: false, kind: "limit", error: `At most ${MAX_ENTRIES} saved words are supported.` };
 			}
-			safeResourceWrite(filePath, `${JSON.stringify({ version: WORDS_VERSION, entries: next.entries }, null, "\t")}\n`, {
-				mode: 0o600,
-			});
-			return next;
+			const payload = `${JSON.stringify({ version: WORDS_VERSION, entries }, null, "\t")}\n`;
+			if (Buffer.byteLength(payload, "utf8") > MAX_WORDS_BYTES) {
+				return { ok: false, kind: "limit", error: "Saved words file would exceed the 256 KiB size limit." };
+			}
+			safeResourceWrite(filePath, payload, { mode: 0o600 });
+			return { ok: true, entries };
 		});
 	} catch (error) {
 		return { ok: false, kind: "io", error: error instanceof Error ? error.message : String(error) };
 	}
 }
 
-function codePointBefore(input: string, index: number): string {
-	const lo = input.charCodeAt(index - 1);
-	if (lo >= 0xdc00 && lo <= 0xdfff && index >= 2) {
-		const hi = input.charCodeAt(index - 2);
-		if (hi >= 0xd800 && hi <= 0xdbff) return input.slice(index - 2, index);
-	}
-	return input[index - 1] ?? "";
-}
-
-function codePointAtIndex(input: string, index: number): string {
-	const cp = input.codePointAt(index);
-	return cp === undefined ? "" : String.fromCodePoint(cp);
-}
-
-function matchLiteralAt(input: string, start: number, lowerPattern: string): number {
-	let pos = start;
-	let patPos = 0;
-	while (patPos < lowerPattern.length) {
-		if (pos >= input.length) return -1;
-		const ch = codePointAtIndex(input, pos);
-		if (ch.length === 0) return -1;
-		const lowerCh = ch.toLowerCase();
-		if (!lowerPattern.startsWith(lowerCh, patPos)) return -1;
-		pos += ch.length;
-		patPos += lowerCh.length;
-	}
-	return pos;
-}
-
-interface CompiledWord {
-	readonly parts: readonly string[];
-	readonly text: string;
-}
-
-function matchCompiledWordAt(input: string, start: number, word: CompiledWord): number {
-	const first = word.parts[0];
-	if (first === undefined) return -1;
-	let pos = matchLiteralAt(input, start, first);
-	if (pos === -1) return -1;
-	for (let p = 1; p < word.parts.length; p += 1) {
-		const wsStart = pos;
-		while (pos < input.length) {
-			const ch = codePointAtIndex(input, pos);
-			if (!WHITESPACE.test(ch)) break;
-			pos += ch.length;
-		}
-		if (pos === wsStart) return -1;
-		const part = word.parts[p];
-		if (part === undefined) return -1;
-		pos = matchLiteralAt(input, pos, part);
-		if (pos === -1) return -1;
-	}
-	if (pos < input.length && WORD_CHAR.test(codePointAtIndex(input, pos))) return -1;
-	return pos;
-}
-
 function applyVoiceWords(input: string, entries: ReadonlyArray<VoiceWordEntry>): string {
 	if (input.length === 0 || entries.length === 0) return input;
-	const compiled: CompiledWord[] = [...entries]
+	const compiled = [...entries]
 		.sort((a, b) => b.heard.length - a.heard.length)
 		.map((entry) => ({
-			parts: entry.heard.toLowerCase().split(" "),
+			re: new RegExp(`${entry.heard.split(" ").map(escapeLiteral).join("\\s+")}(?![\\p{L}\\p{N}\\p{M}_])`, "iyu"),
 			text: entry.text,
 		}));
 	let out = "";
 	let i = 0;
 	while (i < input.length) {
-		const startOk = i === 0 || !WORD_CHAR.test(codePointBefore(input, i));
-		if (startOk) {
+		AT_START_BOUNDARY.lastIndex = i;
+		if (AT_START_BOUNDARY.test(input)) {
 			let bestEnd = -1;
 			let bestText = "";
 			for (const word of compiled) {
-				const end = matchCompiledWordAt(input, i, word);
-				if (end > bestEnd) {
-					bestEnd = end;
+				word.re.lastIndex = i;
+				if (word.re.exec(input) !== null && word.re.lastIndex > bestEnd) {
+					bestEnd = word.re.lastIndex;
 					bestText = word.text;
 				}
 			}
@@ -218,9 +224,10 @@ function applyVoiceWords(input: string, entries: ReadonlyArray<VoiceWordEntry>):
 				continue;
 			}
 		}
-		const ch = codePointAtIndex(input, i);
-		out += ch;
-		i += ch.length;
+		const cp = input.codePointAt(i);
+		const step = cp !== undefined && cp > 0xffff ? 2 : 1;
+		out += input.slice(i, i + step);
+		i += step;
 	}
 	return out;
 }
@@ -270,8 +277,8 @@ function reportMutationFailure(
 		host.notify("warning", `Saved voice words file was left untouched (${result.error}). Fix or remove ${filePath}.`);
 	} else if (result.kind === "duplicate") {
 		host.notify("warning", "A saved word for that phrase already exists; nothing was overwritten.");
-	} else if (result.kind === "missing") {
-		host.notify("info", "That saved word was already removed.");
+	} else if (result.kind === "stale") {
+		host.notify("warning", "That saved word changed or was removed concurrently; reopen /voice words and try again.");
 	} else {
 		host.notify("warning", `Could not save voice words: ${result.error}`);
 	}
@@ -308,13 +315,8 @@ async function runAddFlow(
 		);
 		return;
 	}
-	const key = heardKey(heard);
-	const existing = current.find((entry) => heardKey(entry.heard) === key);
-	let replace = false;
-	if (existing !== undefined) {
-		replace = await confirmReplaceExisting(host, existing);
-		if (!replace) return;
-	}
+	const existing = current[findHeardIndex(current, heard)];
+	if (existing !== undefined && !(await confirmReplaceExisting(host, existing))) return;
 	const textReply = await askOne(host, {
 		header: "Replacement text",
 		question: `Literal text to insert when "${heard}" is recognized.\nExample: PanCode`,
@@ -328,18 +330,12 @@ async function runAddFlow(
 		);
 		return;
 	}
-	const saved = mutateVoiceWords(filePath, (entries) => {
-		const idx = entries.findIndex((entry) => heardKey(entry.heard) === key);
-		if (idx >= 0) {
-			if (!replace) return { ok: false, kind: "duplicate", error: "duplicate" };
-			entries[idx] = { heard, text };
-			return { ok: true, entries };
-		}
-		entries.push({ heard, text });
-		return { ok: true, entries };
+	const saved = commitVoiceWordChange(filePath, {
+		expectedDest: existing ?? null,
+		next: { heard, text },
 	});
 	if (!saved.ok) return reportMutationFailure(host, saved, filePath);
-	host.notify("info", replace ? "Saved word updated." : "Saved word added.");
+	host.notify("info", existing !== undefined ? "Saved word updated." : "Saved word added.");
 }
 
 async function runEditEntryFlow(
@@ -348,7 +344,6 @@ async function runEditEntryFlow(
 	target: VoiceWordEntry,
 	current: ReadonlyArray<VoiceWordEntry>,
 ): Promise<void> {
-	const targetKey = heardKey(target.heard);
 	const action = await askOne(host, {
 		header: "Edit saved word",
 		question: `Current mapping: ${target.heard} ${GLYPH.next} ${target.text}`,
@@ -375,12 +370,9 @@ async function runEditEntryFlow(
 			);
 			return;
 		}
-		const saved = mutateVoiceWords(filePath, (entries) => {
-			const idx = entries.findIndex((entry) => heardKey(entry.heard) === targetKey);
-			const existing = idx >= 0 ? entries[idx] : undefined;
-			if (existing === undefined) return { ok: false, kind: "missing", error: "missing" };
-			entries[idx] = { heard: existing.heard, text };
-			return { ok: true, entries };
+		const saved = commitVoiceWordChange(filePath, {
+			expectedTarget: target,
+			next: { heard: target.heard, text },
 		});
 		if (!saved.ok) return reportMutationFailure(host, saved, filePath);
 		host.notify("info", "Saved word updated.");
@@ -400,24 +392,13 @@ async function runEditEntryFlow(
 			);
 			return;
 		}
-		const newKey = heardKey(heard);
-		let replaceConflict = false;
-		if (newKey !== targetKey) {
-			const conflict = current.find((entry) => heardKey(entry.heard) === newKey);
-			if (conflict !== undefined) {
-				replaceConflict = await confirmReplaceExisting(host, conflict);
-				if (!replaceConflict) return;
-			}
-		}
-		const saved = mutateVoiceWords(filePath, (entries) => {
-			const idx = entries.findIndex((entry) => heardKey(entry.heard) === targetKey);
-			const existing = idx >= 0 ? entries[idx] : undefined;
-			if (existing === undefined) return { ok: false, kind: "missing", error: "missing" };
-			const conflictIdx = newKey === targetKey ? -1 : entries.findIndex((entry) => heardKey(entry.heard) === newKey);
-			if (conflictIdx >= 0 && !replaceConflict) return { ok: false, kind: "duplicate", error: "duplicate" };
-			entries[idx] = { heard, text: existing.text };
-			if (conflictIdx >= 0) entries.splice(conflictIdx, 1);
-			return { ok: true, entries };
+		const sameKey = sameHeard(heard, target.heard);
+		const conflict = sameKey ? undefined : current[findHeardIndex(current, heard)];
+		if (conflict !== undefined && !(await confirmReplaceExisting(host, conflict))) return;
+		const saved = commitVoiceWordChange(filePath, {
+			expectedTarget: target,
+			...(sameKey ? {} : { expectedDest: conflict ?? null }),
+			next: { heard, text: target.text },
 		});
 		if (!saved.ok) return reportMutationFailure(host, saved, filePath);
 		host.notify("info", "Saved word updated.");
@@ -434,12 +415,7 @@ async function runEditEntryFlow(
 			],
 		});
 		if (confirm.status !== "ok" || confirm.option !== "Remove saved word") return;
-		const saved = mutateVoiceWords(filePath, (entries) => {
-			const idx = entries.findIndex((entry) => heardKey(entry.heard) === targetKey);
-			if (idx === -1) return { ok: false, kind: "missing", error: "missing" };
-			entries.splice(idx, 1);
-			return { ok: true, entries };
-		});
+		const saved = commitVoiceWordChange(filePath, { expectedTarget: target, next: null });
 		if (!saved.ok) return reportMutationFailure(host, saved, filePath);
 		host.notify("info", "Saved word removed.");
 	}
@@ -462,7 +438,7 @@ export async function openVoiceWordsEditor(host: VoiceWordsEditorHost): Promise<
 		});
 		return;
 	}
-	const entryLabels = loaded.entries.map((entry) => `${entry.heard} ${GLYPH.next} ${entry.text}`);
+	const entryLabels = loaded.entries.map((entry, idx) => `${idx + 1}. ${entry.heard} ${GLYPH.next} ${entry.text}`);
 	const question = [
 		`Saved words (${loaded.entries.length}): applied after final dictation only.`,
 		`Example: "pan code" ${GLYPH.next} "PanCode" (whole phrase, case-insensitive, literal text).`,
