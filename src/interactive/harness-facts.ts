@@ -50,6 +50,7 @@ import type {
 	SessionFacts,
 	ShellSettlement,
 	ToolTallySnapshot,
+	VoiceChromeState,
 } from "./footer/widgets.js";
 import type { QuotaProviders } from "./quota-view.js";
 
@@ -187,6 +188,7 @@ interface HarnessNoticeFacts {
 	readonly ended: ReadonlyArray<Notification>;
 	readonly leaderArmed: boolean;
 	readonly shutdownArmed: boolean | string;
+	readonly voice: VoiceChromeState | null;
 	readonly dismissKeyLabel: string | undefined;
 }
 
@@ -303,6 +305,7 @@ export interface HarnessFactsProducers {
 	getBackgroundCalls?: () => ReadonlyArray<BackgroundCall>;
 	getLeaderArmed?: () => boolean;
 	getShutdownArmed?: () => boolean | string;
+	getVoiceState?: () => VoiceChromeState | null;
 	getActiveEggs?: () => readonly string[];
 	getActiveSkillSurface?: () => ReadonlyArray<string>;
 	getAutonomyStatus?: () => AutonomyStatus | null;
@@ -582,6 +585,7 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		sameArray(prev.notices.ended, next.notices.ended) &&
 		prev.notices.leaderArmed === next.notices.leaderArmed &&
 		prev.notices.shutdownArmed === next.notices.shutdownArmed &&
+		sameRecord(prev.notices.voice, next.notices.voice) &&
 		prev.notices.dismissKeyLabel === next.notices.dismissKeyLabel &&
 		prev.extensions.lifecycleHint === next.extensions.lifecycleHint &&
 		prev.learned.revision === next.learned.revision &&
@@ -898,6 +902,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 				ended: producers.getEndedNotifications?.() ?? [],
 				leaderArmed: producers.getLeaderArmed?.() ?? false,
 				shutdownArmed: producers.getShutdownArmed?.() ?? false,
+				voice: producers.getVoiceState?.() ?? null,
 				dismissKeyLabel: producers.getDismissKeyLabel?.(),
 			},
 			extensions: {

@@ -115,6 +115,8 @@ export interface FooterDashboardDeps {
 	getLeaderArmed?: () => boolean;
 	/** Whether a Ctrl+C armed the double tap and its window is still open. */
 	getShutdownArmed?: () => boolean | string;
+	/** Active local voice state (phase, setup detail, stop control); null while idle. */
+	getVoiceState?: () => import("./widgets.js").VoiceChromeState | null;
 	/** Skills whose tool surface is armed across turns; the compact line names them. */
 	getActiveEggs?: () => readonly string[];
 	getActiveSkillSurface?: () => ReadonlyArray<string>;
@@ -238,6 +240,7 @@ function factsSourceFromDeps(deps: FooterDashboardDeps): HarnessFactsSource {
 		...(deps.getBackgroundCalls ? { getBackgroundCalls: deps.getBackgroundCalls } : {}),
 		...(deps.getLeaderArmed ? { getLeaderArmed: deps.getLeaderArmed } : {}),
 		...(deps.getShutdownArmed ? { getShutdownArmed: deps.getShutdownArmed } : {}),
+		...(deps.getVoiceState ? { getVoiceState: deps.getVoiceState } : {}),
 		...(deps.getActiveEggs ? { getActiveEggs: deps.getActiveEggs } : {}),
 		...(deps.getActiveSkillSurface ? { getActiveSkillSurface: deps.getActiveSkillSurface } : {}),
 		...(deps.getAutonomyStatus ? { getAutonomyStatus: deps.getAutonomyStatus } : {}),

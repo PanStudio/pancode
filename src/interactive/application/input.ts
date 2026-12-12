@@ -16,6 +16,7 @@ import { autonomyRank } from "../../lib/autonomy/autonomy.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import { toggleContextBoard } from "../context-board.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
+import type { VoiceChromeState } from "../footer/widgets.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
@@ -69,13 +70,32 @@ function createVoiceController(scope: ApplicationScope) {
 	let pendingPanel: "menu" | "status" | null = null;
 	let disposed = false;
 	let panelOpen = false;
+	let lastChromeKey = "";
 
 	const keyLabel = (): string => keybindings.actionLabel("pancode.dictation.toggle");
 	const keyDisabled = (): boolean => keybindings.isDisabled("pancode.dictation.toggle");
+	const stopLabel = (): string => (keyDisabled() ? "/voice stop" : keyLabel());
 	const isComposerBlocked = (): boolean =>
 		scope.overlayLifecycle.getState() !== "closed" || (tui instanceof TuiAltScreen && tui.isSearchFocused);
 	const hasPendingCapture = (): boolean => pending.some((op) => op.kind === "press" || op.kind === "start");
 	const isActive = (): boolean => (ready !== null ? ready.instance.phase() !== "idle" : hasPendingCapture());
+
+	const publishChrome = (next: VoiceChromeState | null): void => {
+		const nextKey = next === null ? "" : `${next.phase}|${next.detail ?? ""}|${next.stopLabel}`;
+		if (nextKey === lastChromeKey) return;
+		lastChromeKey = nextKey;
+		scope.voiceState = next;
+		footer.refresh();
+		tui.requestRender();
+	};
+	const clearVisuals = (): void => {
+		const previewChanged = editor.setVoicePreview?.(null) ?? false;
+		publishChrome(null);
+		if (previewChanged) tui.requestRender();
+	};
+	const removeKeyReload = keybindings.onReload?.(() => {
+		if (scope.voiceState !== null) publishChrome({ ...scope.voiceState, stopLabel: stopLabel() });
+	});
 
 	const openPanel = async (
 		kind: "menu" | "status",
@@ -135,11 +155,20 @@ function createVoiceController(scope: ApplicationScope) {
 		if (loading !== null) return;
 		const promise = import("../dictation.js").then((mod) => {
 			const instance = mod.createDictation({
-				keyLabel,
-				status: (text) => {
-					scope.dictationStatus = text;
-					footer.refresh();
-					tui.requestRender();
+				onState: (state) => {
+					if (disposed) return;
+					const previewChanged =
+						editor.setVoicePreview?.(state.phase === "listening" ? (state.preview ?? null) : null) ?? false;
+					if (state.phase === "idle") {
+						publishChrome(null);
+					} else {
+						publishChrome({
+							phase: state.phase,
+							...(state.detail !== undefined ? { detail: state.detail } : {}),
+							stopLabel: stopLabel(),
+						});
+					}
+					if (previewChanged) tui.requestRender();
 				},
 				notify: (level, text) => notify(level, text, "dictation"),
 				confirm: async (question) => {
@@ -156,8 +185,8 @@ function createVoiceController(scope: ApplicationScope) {
 				},
 				insert: (text) => {
 					if (disposed) return;
-					const draft = editor.getText();
-					editor.insertTextAtCursor(draft.length > 0 && !/\s$/u.test(draft) ? ` ${text}` : text);
+					if (typeof editor.insertDictatedText === "function") editor.insertDictatedText(text);
+					else editor.insertTextAtCursor(text);
 					tui.requestRender();
 				},
 			});
@@ -305,10 +334,12 @@ function createVoiceController(scope: ApplicationScope) {
 		command,
 		dispose: (): void => {
 			disposed = true;
+			removeKeyReload?.();
 			pending = [];
 			pendingPanel = null;
 			ready?.instance.dispose();
 			ready = null;
+			clearVisuals();
 		},
 	};
 }
@@ -407,11 +438,16 @@ export function createAppInput(scope: ApplicationScope) {
 		return target.focus();
 	};
 	const focusRail = (side: "left" | "right"): boolean => focusOwner(railAt(side));
+	const voice = createVoiceController(scope);
+	const unsubscribeSessionVoice = deps.bus?.subscribe?.("session.reattached", () => {
+		voice.cancel();
+	});
 	const suspendProcess = (): void => {
 		if (process.platform === "win32") {
 			notify("info", "Suspend is not supported on Windows.", "keyboard:suspend");
 			return;
 		}
+		voice.cancel();
 		// Fullscreen leaves the alternate screen as it found the shell's: stopping
 		// otherwise reprints the whole transcript, draft included, into the shell's
 		// scrollback on every Ctrl+Z. Inline mode moves below its frame first.
@@ -426,7 +462,6 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 		);
 	};
-	const voice = createVoiceController(scope);
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
@@ -661,6 +696,7 @@ export function createAppInput(scope: ApplicationScope) {
 				terminalRefresh.dispose();
 				userTasksInbox?.dispose();
 				attachController.dispose();
+				unsubscribeSessionVoice?.();
 				voice.dispose();
 				detachedBatchWake.dispose();
 				interactiveSubscriptions.dispose();
@@ -775,5 +811,6 @@ export function createAppInput(scope: ApplicationScope) {
 		exitAfterSettle,
 		undeliveredMessages,
 		voice: voice.command,
+		cancelVoice: voice.cancel,
 	};
 }

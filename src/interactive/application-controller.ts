@@ -505,15 +505,16 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			lastCtrlCAt = 0;
 			setShutdownArmed(false);
 		}
-		if (deps.leaderKeys.route(data)) return { consume: true };
-		// A live microphone stops from any surface; starting dictation stays composer-only.
+		// A live microphone stops from any surface, including while Ctrl+G leader is armed; starting stays composer-only.
 		if (
 			deps.isDictationActive?.() === true &&
 			deps.matchesAction(data, "pancode.dictation.toggle") &&
 			deps.dispatchAction("pancode.dictation.toggle")
 		) {
+			deps.leaderKeys.reset();
 			return { consume: true };
 		}
+		if (deps.leaderKeys.route(data)) return { consume: true };
 		// Suspend (#413) and the tier cycle (FX-13) escape every modal owner before it routes the key. The
 		// side-question, context view, cards and dispatch board consume every key they see, and transcript search
 		// forwards everything to its box, so checking after them swallowed the key.

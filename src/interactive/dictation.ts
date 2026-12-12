@@ -17,6 +17,7 @@ import { stageNpmComponent } from "../domains/install/component-npm-stage.js";
 import { componentInstallDir, componentSearchDirs, usesOperatorComponents } from "../domains/install/components.js";
 import { inspectInstallation } from "../domains/install/install-method.js";
 import { findExecutableOnPath } from "../lib/programs/resolve.js";
+import type { VoicePhase } from "./footer/widgets.js";
 
 const ENGINE = {
 	pkg: "transcribe-cpp",
@@ -29,15 +30,20 @@ const MODEL_SHA256 = "930e4622ad3a24158b91406c30c977fa6a26b34cb32d6ac3e57cfb2338
 const HOLD_MS = 400;
 const STOP_GRACE_MS = 1_500;
 
+export type DictationPhase = VoicePhase;
+
+export interface DictationState {
+	readonly phase: DictationPhase;
+	readonly detail?: string;
+	readonly preview?: string;
+}
+
 export interface DictationHost {
-	keyLabel(): string;
-	status(text: string | null): void;
+	onState(state: DictationState): void;
 	notify(level: "info" | "warning", text: string): void;
 	confirm(question: string): Promise<boolean>;
 	insert(text: string): void;
 }
-
-export type DictationPhase = "idle" | "preparing" | "listening" | "stopping";
 
 export interface Dictation {
 	phase(): DictationPhase;
@@ -198,23 +204,19 @@ export function createDictation(host: DictationHost): Dictation {
 	let current: Attempt | null = null;
 	let disposed = false;
 
-	const setStatus = (attempt: Attempt, text: string | null): void => {
-		if (!disposed && current === attempt && attempt.phase !== "closed") host.status(text);
+	const emit = (attempt: Attempt, state: DictationState): void => {
+		if (!disposed && current === attempt && attempt.phase !== "closed") host.onState(state);
 	};
-	const setLoadStatus = (text: string): void => {
-		modelStage = text;
-		if (!disposed && current?.phase === "preparing") host.status(text);
+	const emitIdle = (): void => {
+		if (!disposed) host.onState({ phase: "idle" });
 	};
-	const listening = (attempt: Attempt, text: string): void => {
-		const tail = text.length > 48 ? `${GLYPH.ellipsis}${text.slice(-47)}` : text;
-		setStatus(
-			attempt,
-			`${GLYPH.running} Listening${tail ? ` ${GLYPH.sep} ${tail}` : ""} ${GLYPH.sep} ${host.keyLabel()} inserts`,
-		);
+	const setLoadStatus = (detail: string): void => {
+		modelStage = detail;
+		if (!disposed && current?.phase === "preparing") host.onState({ phase: "preparing", detail });
 	};
 	const fail = (error: unknown): void => {
 		if (disposed) return;
-		host.status(null);
+		emitIdle();
 		host.notify("warning", error instanceof Error ? error.message : String(error));
 	};
 
@@ -301,9 +303,9 @@ export function createDictation(host: DictationHost): Dictation {
 		let pendingSession: TranscribeCpp.Session | null = null;
 		const abortPrep = (): void => {
 			if (attempt.phase !== "preparing") return;
-			setStatus(attempt, null);
 			attempt.phase = "closed";
 			if (current === attempt) current = null;
+			emitIdle();
 			const s = pendingSession;
 			pendingSession = null;
 			s?.dispose();
@@ -323,12 +325,13 @@ export function createDictation(host: DictationHost): Dictation {
 			if (typeof capture === "string") {
 				attempt.phase = "closed";
 				if (current === attempt) current = null;
+				emitIdle();
 				if (!disposed) host.notify("warning", capture);
 				return;
 			}
 			let stream: TranscribeCpp.Stream | null = null;
 			try {
-				if (modelStage !== null) setStatus(attempt, modelStage);
+				emit(attempt, modelStage !== null ? { phase: "preparing", detail: modelStage } : { phase: "preparing" });
 				const loaded = await loadModel();
 				if (disposed || current !== attempt || attempt.phase !== "preparing") return;
 				if (loaded === null) {
@@ -398,14 +401,14 @@ export function createDictation(host: DictationHost): Dictation {
 				attempt.abort = () => {
 					if (aborted) return;
 					aborted = true;
-					setStatus(attempt, null);
 					killChild();
 					cleanup();
+					emitIdle();
 				};
 				attempt.finish = () => {
 					if (attempt.phase !== "listening" || aborted) return;
 					attempt.phase = "stopping";
-					setStatus(attempt, `Transcribing${GLYPH.ellipsis}`);
+					emit(attempt, { phase: "stopping" });
 					const closed = new Promise<void>((resolve) => {
 						if (child.exitCode !== null || child.signalCode !== null) return resolve();
 						child.once("close", () => resolve());
@@ -423,8 +426,8 @@ export function createDictation(host: DictationHost): Dictation {
 							await ownedStream.finalize();
 							if (aborted || disposed) return;
 							const text = ownedStream.text.full.trim();
-							setStatus(attempt, null);
 							cleanup();
+							emitIdle();
 							if (text) host.insert(text);
 							else host.notify("info", "Dictation heard no speech.");
 						} catch (error) {
@@ -462,7 +465,7 @@ export function createDictation(host: DictationHost): Dictation {
 							const text = ownedStream.text.full.trim();
 							if (text !== shown) {
 								shown = text;
-								listening(attempt, text);
+								emit(attempt, { phase: "listening", preview: text });
 							}
 						} catch (error) {
 							if (aborted || disposed || feedError !== null) return;
@@ -481,7 +484,7 @@ export function createDictation(host: DictationHost): Dictation {
 					const reason = stderr.match(/\S[^\r\n]*/u)?.[0]?.trim() ?? `${capture.file} exited with code ${code}`;
 					died(`No microphone input: ${reason}`);
 				});
-				listening(attempt, "");
+				emit(attempt, { phase: "listening", preview: "" });
 			} catch (error) {
 				stream?.reset();
 				const s = pendingSession;

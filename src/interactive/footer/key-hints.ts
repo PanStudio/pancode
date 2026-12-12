@@ -102,7 +102,7 @@ function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts): str
 	}
 	switch (context) {
 		case "idle":
-			return ["? keys", "/ commands", ...catalogEntries([IDLE_MODEL])];
+			return ["? keys", "/ commands", ...catalogEntries([IDLE_MODEL, "pancode.dictation.toggle"])];
 		case "recover":
 			// After a failed turn the two ways forward are the receipt's and the status bar's, so the row states them too (N1).
 			return [`${GLYPH.up} recalls prompt`, ...catalogEntries([IDLE_MODEL])];
