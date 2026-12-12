@@ -95,7 +95,7 @@ export class PancodeEditor extends Editor {
 	/** The file the viewer last read, how far it has scrolled, and the body rows it drew. */
 	private fileView: { file: FileView; label: string; top: number; rows: number } | null = null;
 	private autocompleteRowMap: number[] | null = null;
-	private autocompleteSourceStart = 0;
+	private paintedList: { list: SuggestionEngine["autocompleteList"]; start: number } | null = null;
 	/** The line a suggestion list was built for, stamped when the list first shows. */
 	private suggestionStamp: { list: unknown; text: string; line: number; col: number } | null = null;
 	/**
@@ -371,14 +371,14 @@ export class PancodeEditor extends Editor {
 	/** The row the list has selected. The engine keeps its list private and the dock already reads its rendered rows. */
 	private selectedSuggestion(): SlashCompletionItem | null {
 		if (!this.syncSuggestionArming()) return null;
-		const item = this.suggestionEngine().autocompleteList?.getSelectedItem() as SlashCompletionItem | null | undefined;
+		const item = this.suggestionEngine().autocompleteList?.getSelectedItem();
 		return item?.path ? item : null;
 	}
 
 	/** The selected row of an open `@` list when it is a file or folder on disk. */
 	private selectedFileRow(): SlashCompletionItem | null {
 		if (!this.isShowingAutocomplete() || !this.syncSuggestionArming()) return null;
-		const item = this.suggestionEngine().autocompleteList?.getSelectedItem() as SlashCompletionItem | null | undefined;
+		const item = this.suggestionEngine().autocompleteList?.getSelectedItem();
 		return item?.file ? item : null;
 	}
 
@@ -438,7 +438,7 @@ export class PancodeEditor extends Editor {
 		if (list === undefined || engine.autocompleteState === null) return true;
 		if (list !== this.armingList) {
 			this.armingList = list;
-			const items = (list as { items?: ReadonlyArray<SlashCompletionItem> }).items ?? [];
+			const { items } = list;
 			const unchosen =
 				items.length > 0 &&
 				(items.every((item) => item.describedOnly === true || item.lettersOnly === true) ||
@@ -1022,8 +1022,8 @@ export class PancodeEditor extends Editor {
 		}
 		rows.push(rule(theme, width));
 		rowMap.push(-1);
-		this.autocompleteSourceStart = border + 1;
-		const suggestions = lines.slice(this.autocompleteSourceStart);
+		const sourceStart = border + 1;
+		const suggestions = lines.slice(sourceStart);
 		const last = suggestions.at(-1);
 		const hasCount = last !== undefined && /^\s*\(\d+\/\d+\)\s*$/u.test(stripTerminalSequences(last));
 		const engineItems = hasCount ? suggestions.slice(0, -1) : suggestions;
@@ -1059,21 +1059,15 @@ export class PancodeEditor extends Editor {
 		// Slash rows are composed here from the engine's own list, so the tier applies on the next frame, the group word
 		// sits at the row end where room allows, and a cut description ends in an ellipsis instead of a silent cut.
 		const policy = tierPolicy();
-		const list = this.suggestionEngine().autocompleteList as
-			| {
-					filteredItems?: ReadonlyArray<Partial<SlashCompletionItem>>;
-					selectedIndex?: number;
-					getVisibleRange?(): { startIndex: number; endIndex: number };
-					getPrimaryColumnWidth?(): number;
-			  }
-			| undefined;
+		const list = this.suggestionEngine().autocompleteList;
+		this.paintedList = { list, start: sourceStart };
 		// An unarmed list has no focused row: the engine drew its window with no selection, so the range is read the same way.
 		const armed = this.syncSuggestionArming();
 		const keptIndex = list?.selectedIndex;
 		if (!armed && list !== undefined) list.selectedIndex = -1;
 		let range: { startIndex: number; endIndex: number } | undefined;
 		try {
-			range = list?.getVisibleRange?.();
+			range = list?.getVisibleRange();
 		} finally {
 			if (!armed && list !== undefined && keptIndex !== undefined) list.selectedIndex = keptIndex;
 		}
@@ -1090,7 +1084,7 @@ export class PancodeEditor extends Editor {
 		const widestPath = visible.some((item) => item.file !== undefined)
 			? Math.max(...visible.map((item) => visibleWidth(item.label ?? "") + 2))
 			: 0;
-		const column = Math.max(list?.getPrimaryColumnWidth?.() ?? 32, Math.min(Math.floor(rowRoom / 2), widestPath));
+		const column = Math.max(list?.getPrimaryColumnWidth() ?? 32, Math.min(Math.floor(rowRoom / 2), widestPath));
 		const minDescription = 10;
 		// The group words share one right-hand slot, shown on every row or none: descriptions keep this many cells first.
 		const groupFloor = 40;
@@ -1167,7 +1161,7 @@ export class PancodeEditor extends Editor {
 			rowMap.push(sourceRow);
 		};
 		for (let index = start; index < end; index++)
-			appendSuggestion(items[index] ?? "", this.autocompleteSourceStart + index);
+			appendSuggestion(items[index] ?? "", sourceStart + index);
 		// The count row exists only when the list overflows, which is when the page keys move it.
 		if (hasCount && listRoom > 1 && last !== undefined)
 			appendSuggestion(
@@ -1191,16 +1185,35 @@ export class PancodeEditor extends Editor {
 
 	override handleMouse(event: Parameters<Editor["handleMouse"]>[0]): ReturnType<Editor["handleMouse"]> {
 		this.surfaceCache = null;
-		this.suggestionsAreStale();
 		const rowMap = this.autocompleteRowMap;
 		if (rowMap === null) return super.handleMouse(event);
 		const sourceRow = rowMap[event.y] ?? -1;
 		if (sourceRow < 0) return event.type === "click" ? { handled: true } : undefined;
-		return super.handleMouse({
+		const stale = this.suggestionsAreStale();
+		const suggestion = this.paintedList !== null && sourceRow >= this.paintedList.start;
+		// A provider can replace the list between a paint and a click. Its token
+		// ranges belong to that new list, not the row the operator saw.
+		if (suggestion && (stale || this.paintedList?.list !== this.suggestionEngine().autocompleteList)) {
+			return { handled: true };
+		}
+		const gutter = suggestion || this.paintedList === null ? PancodeEditor.DOCK_GUTTER : 0;
+		const before = this.getText();
+		const result = super.handleMouse({
 			...event,
 			y: sourceRow,
-			x: sourceRow >= this.autocompleteSourceStart ? event.x - 2 : event.x,
+			x: event.x - gutter,
+			width: Math.max(1, event.width - 2 * gutter),
 		});
+		if (suggestion && result?.handled) {
+			this.suggestionArmed = true;
+			if (this.getText() !== before) {
+				this.revision += 1;
+				this.restoredDraft = false;
+				this.trackEdit(before, false);
+				this.reopenAfterCompletion();
+			}
+		}
+		return result;
 	}
 
 	private paintComposerBody(
@@ -1252,7 +1265,7 @@ export class PancodeEditor extends Editor {
 		// The border and wrap need a few columns; narrower would overflow the stack.
 		if (width < 3) return [" ".repeat(Math.max(0, width))];
 		this.autocompleteRowMap = null;
-		this.autocompleteSourceStart = Number.POSITIVE_INFINITY;
+		this.paintedList = null;
 		const text = this.getText();
 		const mode = composerMode(this.chrome, text);
 		const docked = dockTop(this.dockHost);
@@ -1339,9 +1352,7 @@ export class PancodeEditor extends Editor {
 			this.autocompleteRowMap = lines.map(() => -1);
 			return this.paintComposerBody(lines, width, bodyEnd, "menuOption");
 		}
-		const list = this.syncSuggestionArming()
-			? undefined
-			: (this.suggestionEngine().autocompleteList as { selectedIndex?: number } | undefined);
+		const list = this.syncSuggestionArming() ? undefined : this.suggestionEngine().autocompleteList;
 		const keptIndex = list?.selectedIndex;
 		// An unarmed list draws no cursor mark; the engine marks the row at its selected index.
 		if (list !== undefined) list.selectedIndex = -1;
