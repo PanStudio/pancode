@@ -34,11 +34,14 @@ const DAEMON_STATES = new Set([
 	"unknown",
 	"not-installed",
 ]);
-const ALLOWED_ACTIONS = new Set(["install", "restart", "logs"] as const);
 const REDACTED_LOG_LINE =
 	/^(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z )?\[(?:emerg|alert|crit|err|warn|notice|info|debug|unknown)\] (?:service starting|service started|service stopping|service stopped|service failed|service exited|server process started|server process exited|server starting|server ready|server listening|server shutting down|server stopped|\[redacted\])$/u;
 
 type PanVoiceAction = "install" | "restart" | "logs";
+
+function isPanVoiceAction(value: unknown): value is PanVoiceAction {
+	return value === "install" || value === "restart" || value === "logs";
+}
 
 interface PanVoiceWatch {
 	readonly session: string;
@@ -60,9 +63,7 @@ interface PanVoiceStatus {
 	readonly next: string | null;
 }
 
-type ControlResult<T> =
-	| { readonly ok: true; readonly data: T }
-	| { readonly ok: false; readonly aborted?: true; readonly error: string };
+type ControlResult<T> = { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: string };
 
 type LiveAttachRole = "observer" | "approver" | "pair";
 
@@ -150,7 +151,6 @@ function parseControlEnvelope(stdout: string): { ok: true; envelope: ControlEnve
 }
 
 function parsePanVoiceStatus(envelope: ControlEnvelope): ControlResult<PanVoiceStatus> {
-	if (!envelope.ok) return { ok: false, error: envelope.error ?? "PanVoice status failed." };
 	const record = envelope.raw;
 	if (
 		typeof record.daemon !== "string" ||
@@ -186,10 +186,7 @@ function parsePanVoiceStatus(envelope: ControlEnvelope): ControlResult<PanVoiceS
 	}
 	const actions: PanVoiceAction[] = [];
 	for (const item of record.actions) {
-		if (typeof item === "string" && ALLOWED_ACTIONS.has(item as PanVoiceAction)) {
-			const action = item as PanVoiceAction;
-			if (!actions.includes(action)) actions.push(action);
-		}
+		if (isPanVoiceAction(item) && !actions.includes(item)) actions.push(item);
 	}
 	const reason = typeof record.reason === "string" ? sanitizeText(record.reason) || null : null;
 	const next = typeof record.next === "string" ? sanitizeText(record.next) || null : null;
@@ -215,24 +212,10 @@ function parsePanVoiceStatus(envelope: ControlEnvelope): ControlResult<PanVoiceS
 }
 
 function parsePanVoiceLogs(envelope: ControlEnvelope): ControlResult<readonly string[]> {
-	if (!envelope.ok) return { ok: false, error: envelope.error ?? "Could not read PanVoice logs." };
 	if (!Array.isArray(envelope.raw.lines)) {
 		return { ok: false, error: "PanVoice logs payload is missing its lines array." };
 	}
 	return { ok: true, data: envelope.raw.lines.map(sanitizePanVoiceLogLine) };
-}
-
-function parsePanVoiceInstall(
-	envelope: ControlEnvelope,
-): ControlResult<{ readonly url: string | null; readonly urlRejected: boolean }> {
-	if (!envelope.ok) return { ok: false, error: envelope.error ?? "PanVoice setup failed." };
-	const verifiedUrl = verifyPanVoiceUrl(envelope.raw.url);
-	return { ok: true, data: { url: verifiedUrl.url, urlRejected: verifiedUrl.rejected } };
-}
-
-function parsePanVoiceRestart(envelope: ControlEnvelope): ControlResult<null> {
-	if (!envelope.ok) return { ok: false, error: envelope.error ?? "PanVoice restart failed." };
-	return { ok: true, data: null };
 }
 
 function panvoiceChildEnv(): Record<string, string> {
@@ -245,25 +228,35 @@ function panvoiceChildEnv(): Record<string, string> {
 }
 
 async function runPanVoiceControl<T>(
+	host: VoicePhoneHost,
 	bin: string,
-	args: readonly string[],
-	timeoutMs: number,
-	signal: AbortSignal,
+	subcommand: "status" | PanVoiceAction,
+	fallbackError: string,
 	parse: (envelope: ControlEnvelope) => ControlResult<T>,
-): Promise<ControlResult<T>> {
-	const result = await runCommandVector(bin, [...args, "--json"], {
+): Promise<ControlResult<T> | null> {
+	const timeoutMs = subcommand === "status" || subcommand === "logs" ? QUERY_TIMEOUT_MS : ACTION_TIMEOUT_MS;
+	const result = await runCommandVector(bin, [subcommand, "--json"], {
 		timeoutMs,
-		signal,
+		signal: host.signal,
 		maxOutputBytes: MAX_CONTROL_OUTPUT_BYTES,
 		env: panvoiceChildEnv(),
 	});
-	if (result.aborted || signal.aborted) return { ok: false, aborted: true, error: "Cancelled." };
-	if (result.timedOut) return { ok: false, error: `panvoice ${args[0] ?? ""} timed out.` };
+	if (host.isDisposed() || result.aborted || host.signal.aborted) return null;
+	if (result.timedOut) return { ok: false, error: `panvoice ${subcommand} timed out.` };
 	if (!result.launched) return { ok: false, error: sanitizeText(result.failure ?? "Could not run panvoice.") };
 	const parsed = parseControlEnvelope(result.stdout);
 	if (!parsed.ok) return parsed;
+	if (!parsed.envelope.ok) return { ok: false, error: parsed.envelope.error ?? fallbackError };
 	return parse(parsed.envelope);
 }
+
+const LIVE_ROLE_NAMES: Readonly<Record<string, LiveAttachRole>> = {
+	observer: "observer",
+	observe: "observer",
+	approver: "approver",
+	approve: "approver",
+	pair: "pair",
+};
 
 function inspectLiveAttach(attach: VoicePhoneAttachHost | undefined): LiveAttachSnapshot {
 	if (!attach || typeof attach.status !== "function") {
@@ -274,24 +267,32 @@ function inspectLiveAttach(attach: VoicePhoneAttachHost | undefined): LiveAttach
 		return { state: "off", label: "off (not listening)" };
 	}
 	const armed = /^attach admits up to (observer|approver|pair)\b/u.exec(raw);
-	if (armed?.[1]) {
-		const role = armed[1] as LiveAttachRole;
-		return { state: "armed", role, label: `armed (${role}, opens after first message); /attach off stops it` };
+	const armedRole = armed?.[1] !== undefined ? LIVE_ROLE_NAMES[armed[1]] : undefined;
+	if (armedRole !== undefined) {
+		return {
+			state: "armed",
+			role: armedRole,
+			label: `armed (${armedRole}, opens after first message); /attach off stops it`,
+		};
 	}
 	const open = /^attach open \(\/attach (observe|approve|pair)\) at [^:]+: (.+?)\. Join with:/u.exec(raw);
-	if (open?.[1] && open[2]) {
-		const role: LiveAttachRole = open[1] === "observe" ? "observer" : open[1] === "approve" ? "approver" : "pair";
-		return { state: "open", role, label: `open (${role}; ${sanitizeText(open[2], 120)}); /attach off closes it` };
+	const openRole = open?.[1] !== undefined ? LIVE_ROLE_NAMES[open[1]] : undefined;
+	if (openRole !== undefined && open?.[2] !== undefined) {
+		return {
+			state: "open",
+			role: openRole,
+			label: `open (${openRole}; ${sanitizeText(open[2], 120)}); /attach off closes it`,
+		};
 	}
 	return { state: "open", label: "open (existing line preserved); /attach off closes it" };
 }
 
-function formatWatchedSummary(watched: readonly PanVoiceWatch[], currentSessionId: string | null): string[] {
+function formatWatchedSummary(watched: readonly PanVoiceWatch[], currentSessionWatched: boolean): string[] {
 	if (watched.length === 0) return ["Saved PanVoice watches (not live): none"];
 	const items = watched.slice(0, MAX_WATCHED_SHOWN).map((w) => (w.host ? `${w.session}@${w.host}` : w.session));
 	const more = watched.length > MAX_WATCHED_SHOWN ? `, +${watched.length - MAX_WATCHED_SHOWN} more` : "";
 	const lines = [`Saved PanVoice watches (not live): ${watched.length} saved (${items.join(", ")}${more})`];
-	if (currentSessionId !== null && watched.some((w) => w.session === currentSessionId && w.host === null)) {
+	if (currentSessionWatched) {
 		lines.push(
 			"  Current session is in saved watches (PanVoice reconnects saved watches requesting pair; PanCode refuses while off and caps open lines).",
 		);
@@ -315,8 +316,8 @@ async function askOne(
 }
 
 async function showRedactedLogs(host: VoicePhoneHost, bin: string): Promise<void> {
-	const res = await runPanVoiceControl(bin, ["logs"], QUERY_TIMEOUT_MS, host.signal, parsePanVoiceLogs);
-	if (host.isDisposed() || (!res.ok && res.aborted)) return;
+	const res = await runPanVoiceControl(host, bin, "logs", "Could not read PanVoice logs.", parsePanVoiceLogs);
+	if (res === null) return;
 	if (!res.ok) {
 		host.notify("warning", `Could not read PanVoice logs: ${res.error}`);
 		return;
@@ -326,9 +327,9 @@ async function showRedactedLogs(host: VoicePhoneHost, bin: string): Promise<void
 		tail.length === 0
 			? "No redacted PanVoice service logs available."
 			: [
-					...(res.data.length > tail.length
-						? [`Showing last ${tail.length} of ${res.data.length} redacted lifecycle lines:`]
-						: [`Redacted lifecycle logs (${tail.length}):`]),
+					res.data.length > tail.length
+						? `Showing last ${tail.length} of ${res.data.length} redacted lifecycle lines:`
+						: `Redacted lifecycle logs (${tail.length}):`,
 					...tail,
 				].join("\n");
 	await askOne(host, {
@@ -378,9 +379,12 @@ async function runOptInInstall(
 			{ label: "Set up PanVoice", description: "Install and start the PanVoice user service" },
 		],
 	});
-	if (confirm.status !== "ok" || confirm.option !== "Set up PanVoice" || host.isDisposed()) return;
-	const res = await runPanVoiceControl(bin, ["install"], ACTION_TIMEOUT_MS, host.signal, parsePanVoiceInstall);
-	if (host.isDisposed() || (!res.ok && res.aborted)) return;
+	if (confirm.status !== "ok" || confirm.option !== "Set up PanVoice") return;
+	const res = await runPanVoiceControl(host, bin, "install", "PanVoice setup failed.", (env) => ({
+		ok: true,
+		data: verifyPanVoiceUrl(env.raw.url),
+	}));
+	if (res === null) return;
 	if (!res.ok) {
 		host.notify("warning", `Could not set up PanVoice: ${res.error}`);
 		return;
@@ -390,8 +394,8 @@ async function runOptInInstall(
 		return;
 	}
 	host.notify(
-		res.data.urlRejected ? "warning" : "info",
-		res.data.urlRejected
+		res.data.rejected ? "warning" : "info",
+		res.data.rejected
 			? "PanVoice set up, but its reported URL failed verification; run /voice phone to inspect status."
 			: "PanVoice set up. No verified HTTPS URL reported yet; run /voice phone to inspect status.",
 	);
@@ -418,9 +422,12 @@ async function runOptInRestart(
 			{ label: "Restart PanVoice", description: "Restart panvoice.service now" },
 		],
 	});
-	if (confirm.status !== "ok" || confirm.option !== "Restart PanVoice" || host.isDisposed()) return;
-	const res = await runPanVoiceControl(bin, ["restart"], ACTION_TIMEOUT_MS, host.signal, parsePanVoiceRestart);
-	if (host.isDisposed() || (!res.ok && res.aborted)) return;
+	if (confirm.status !== "ok" || confirm.option !== "Restart PanVoice") return;
+	const res = await runPanVoiceControl(host, bin, "restart", "PanVoice restart failed.", () => ({
+		ok: true,
+		data: null,
+	}));
+	if (res === null) return;
 	if (!res.ok) {
 		host.notify("warning", `Could not restart PanVoice: ${res.error}`);
 		return;
@@ -454,7 +461,7 @@ async function runOpenObserverLine(
 			{ label: "Open observer line", description: "Open read-only observer attach from off" },
 		],
 	});
-	if (confirm.status !== "ok" || confirm.option !== "Open observer line" || host.isDisposed()) return;
+	if (confirm.status !== "ok" || confirm.option !== "Open observer line") return;
 	// Re-check live state right before admitting so any line opened concurrently is preserved unchanged.
 	if (inspectLiveAttach(host.attach).state !== "off") {
 		host.notify("info", "An attach line is already open for this terminal; left unchanged.");
@@ -484,8 +491,8 @@ export async function openVoicePhonePanel(host: VoicePhoneHost): Promise<void> {
 		return;
 	}
 
-	const statusRes = await runPanVoiceControl(bin, ["status"], QUERY_TIMEOUT_MS, host.signal, parsePanVoiceStatus);
-	if (host.isDisposed() || (!statusRes.ok && statusRes.aborted)) return;
+	const statusRes = await runPanVoiceControl(host, bin, "status", "PanVoice status failed.", parsePanVoiceStatus);
+	if (statusRes === null) return;
 	if (!statusRes.ok) {
 		await askOne(host, {
 			header: "Voice phone (PanVoice)",
@@ -513,7 +520,7 @@ export async function openVoicePhonePanel(host: VoicePhoneHost): Promise<void> {
 		`PanVoice ${st.version}: ${st.daemon} (${flags})`,
 		`Verified URL: ${urlLine}`,
 		`Live session line: ${liveAttach.label}`,
-		...formatWatchedSummary(st.watched, sessionId),
+		...formatWatchedSummary(st.watched, currentSessionWatched),
 		...(st.missing.length > 0 ? [`Missing: ${st.missing.join(", ")}`] : []),
 		...(st.reason ? [`Note: ${st.reason}`] : []),
 		...(st.next ? [`Next: ${st.next}`] : []),

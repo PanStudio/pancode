@@ -69,19 +69,31 @@ function createVoiceController(scope: ApplicationScope) {
 	const { keybindings, footer, notify, editor } = scope.appPresentation;
 	let loading: Promise<{ mod: DictationModule; instance: import("../dictation.js").Dictation }> | null = null;
 	let ready: { mod: DictationModule; instance: import("../dictation.js").Dictation } | null = null;
-	let modelsLoading: Promise<VoiceModelsModule> | null = null;
-	let modelsMod: VoiceModelsModule | null = null;
-	let phoneLoading: Promise<VoicePhoneModule> | null = null;
-	let phoneMod: VoicePhoneModule | null = null;
 	let phoneAbort: AbortController | null = null;
-	let wordsLoading: Promise<VoiceWordsModule> | null = null;
-	let wordsMod: VoiceWordsModule | null = null;
 	let pending: PendingCaptureOp[] = [];
 	let pendingPanel: "menu" | "status" | null = null;
 	let disposed = false;
 	let panelOpen = false;
 	let modelsOpen = false;
 	let lastChromeKey = "";
+
+	const lazyModule = <T>(load: () => Promise<T>): (() => Promise<T>) => {
+		let cached: T | null = null;
+		let inflight: Promise<T> | null = null;
+		return () => {
+			if (cached !== null) return Promise.resolve(cached);
+			if (inflight !== null) return inflight;
+			const promise = load().then((mod) => {
+				cached = mod;
+				return mod;
+			});
+			inflight = promise;
+			promise.catch(() => {
+				if (inflight === promise) inflight = null;
+			});
+			return promise;
+		};
+	};
 
 	const keyLabel = (): string => keybindings.actionLabel("pancode.dictation.toggle");
 	const keyDisabled = (): boolean => keybindings.isDisabled("pancode.dictation.toggle");
@@ -109,47 +121,9 @@ function createVoiceController(scope: ApplicationScope) {
 		if (scope.voiceState !== null) publishChrome({ ...scope.voiceState, stopLabel: stopLabel() });
 	});
 
-	const loadModelsModule = (): Promise<VoiceModelsModule> => {
-		if (modelsMod !== null) return Promise.resolve(modelsMod);
-		if (modelsLoading !== null) return modelsLoading;
-		const promise = import("../voice-models.js").then((mod) => {
-			modelsMod = mod;
-			return mod;
-		});
-		modelsLoading = promise;
-		promise.catch(() => {
-			if (modelsLoading === promise) modelsLoading = null;
-		});
-		return promise;
-	};
-
-	const loadPhoneModule = (): Promise<VoicePhoneModule> => {
-		if (phoneMod !== null) return Promise.resolve(phoneMod);
-		if (phoneLoading !== null) return phoneLoading;
-		const promise = import("../voice-phone.js").then((mod) => {
-			phoneMod = mod;
-			return mod;
-		});
-		phoneLoading = promise;
-		promise.catch(() => {
-			if (phoneLoading === promise) phoneLoading = null;
-		});
-		return promise;
-	};
-
-	const loadWordsModule = (): Promise<VoiceWordsModule> => {
-		if (wordsMod !== null) return Promise.resolve(wordsMod);
-		if (wordsLoading !== null) return wordsLoading;
-		const promise = import("../voice-words.js").then((mod) => {
-			wordsMod = mod;
-			return mod;
-		});
-		wordsLoading = promise;
-		promise.catch(() => {
-			if (wordsLoading === promise) wordsLoading = null;
-		});
-		return promise;
-	};
+	const loadModelsModule = lazyModule<VoiceModelsModule>(() => import("../voice-models.js"));
+	const loadPhoneModule = lazyModule<VoicePhoneModule>(() => import("../voice-phone.js"));
+	const loadWordsModule = lazyModule<VoiceWordsModule>(() => import("../voice-words.js"));
 
 	const openModels = async (): Promise<void> => {
 		if (panelOpen || disposed) return;
