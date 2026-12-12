@@ -231,6 +231,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			if (priorPreserved) {
 				if (priorMain !== undefined) sessionRouting.routes.main = priorMain;
 				preservedMainByDivergence = true;
+				cachedSettingsView = null;
 			}
 			throw error;
 		}
