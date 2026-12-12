@@ -23,6 +23,7 @@ import { createEditorInterrupt } from "./editor-submit/interrupt.js";
 import type { EditorSubmitScope } from "./editor-submit/scope.js";
 import type { ShellSettlement } from "./footer/widgets.js";
 import type { ChatDraft } from "./interactive-slash-runtime.js";
+import type { PancodeEditor } from "./pancode-editor.js";
 
 export const RESTORED_DRAFT_NOTICE = "Back in the composer, not sent. A / or ! command first keeps it aside.";
 
@@ -68,22 +69,20 @@ export interface EditorSubmitExpansion {
 	promptRefusal?: string;
 }
 
-interface EditorSubmitEditor {
-	getText(): string;
-	/** Draft spelling for an immediate send, including any editor provenance envelope. */
-	getTextForSubmit(): string;
-	getExpandedText?(): string;
-	readonly draftRevision?: number;
-	setLiteralText?(text: string): void;
-	/** Literal text that came back from the queue, which the next command must not append to. */
-	setRestoredText?(text: string): void;
-	setText(text: string): void;
-	/** Confirm an open autocomplete menu before an Alt+S interrupt sends a partial draft. */
-	confirmAutocomplete?(): "none" | "applied" | "submit";
-	/** The worker a just-submitted line was addressed to from Fleet Runs, when `target` is that hidden address. */
-	sentSteerAgent?(target: string): string | null;
-	addToHistory(text: string): void;
-}
+type EditorSubmitEditor = Pick<
+	PancodeEditor,
+	| "getText"
+	| "getTextForSubmit"
+	| "getExpandedText"
+	| "draftRevision"
+	| "setLiteralText"
+	| "setRestoredText"
+	| "setText"
+	| "confirmAutocomplete"
+	| "addressSubmission"
+	| "sentSteerAgent"
+	| "addToHistory"
+>;
 
 interface EditorSubmitUi {
 	start(): void;
@@ -177,8 +176,7 @@ export interface EditorSubmitController {
 	 * refusals (attached dispatch, parked permission ask), which degrade the
 	 * message to next-slot delivery with a notice.
 	 */
-	/** `entry` names the queued entry `text` came from; it leaves the queue only when its prompt is sent. */
-	interruptFromEditor(text?: string, entry?: QueuedChatMessage): void;
+	interruptFromEditor(entry?: QueuedChatMessage): void;
 	restoreQueuedFollowUpsToEditor(): void;
 	hasActiveEditorBash(): boolean;
 	cancelActiveEditorBash(): boolean;
@@ -196,34 +194,17 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		activeEditorBash: null,
 		markEditorBashStop: null,
 		activeEditorBashSettlement: null,
-		get setLiteralText() {
-			return setLiteralText;
-		},
-		get pendingDrafts() {
-			return pendingDrafts;
-		},
-		get captureDraft() {
-			return captureDraft;
-		},
-		get submitEditorText() {
-			return submitEditorText;
-		},
 	};
 
 	const { runEditorBash } = createEditorBash(scope);
 
-	const setLiteralText = (text: string): void => {
-		if (deps.editor.setLiteralText) deps.editor.setLiteralText(text);
-		else deps.editor.setText(text);
-	};
 	const openExternalEditorForInput = (explicitText?: string): boolean => {
 		const command = (deps.resolveEditor ?? resolveExternalEditor)();
 		if (!command) {
 			deps.io.stderr("[editor] no external editor configured; set VISUAL or EDITOR\n");
 			return false;
 		}
-		const currentText =
-			explicitText ?? deps.editor.getExpandedText?.() ?? unguardPastedEditorOperator(deps.editor.getTextForSubmit());
+		const currentText = explicitText ?? deps.editor.getExpandedText();
 		let result: ExternalEditResult;
 		try {
 			deps.ui.stop();
@@ -234,23 +215,10 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 			deps.ui.start();
 			deps.ui.requestRender(true);
 		}
-		if (result.ok) setLiteralText(result.text ?? "");
+		if (result.ok) deps.editor.setLiteralText(result.text ?? "");
 		else if (result.error) deps.io.stderr(`[editor] ${result.error}\n`);
 		deps.ui.requestRender(true);
 		return result.ok;
-	};
-
-	// A snapshot remains owned until expansion and admission finish. A second
-	// press on that same snapshot is inert; a newer draft has its own identity.
-	const pendingDrafts = new Set<string>();
-	const captureDraft = () => {
-		const text = deps.editor.getText();
-		const revision = deps.editor.draftRevision;
-		const key = JSON.stringify([revision, text]);
-		return {
-			key,
-			owns: () => deps.editor.getText() === text && deps.editor.draftRevision === revision,
-		};
 	};
 
 	const runningDispatchRefs = (): RunningDispatchRef[] => {
@@ -264,7 +232,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 
 	const submitEditorSteerMention = (mention: { target: string; text: string }): EditorSteerSubmission => {
 		// A draft addressed from Fleet Runs never showed its run id, so its notices name the worker.
-		const boardAgent = deps.editor.sentSteerAgent?.(mention.target) ?? null;
+		const boardAgent = deps.editor.sentSteerAgent(mention.target);
 		const addressee = boardAgent ?? `@${mention.target}`;
 		let running: RunningDispatchRef[] = [];
 		try {
@@ -346,7 +314,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 	};
 
 	const restoreDraftIfEmpty = (literalText: string): void => {
-		if (deps.editor.getText().trim().length === 0) setLiteralText(literalText);
+		if (deps.editor.getText().trim().length === 0) deps.editor.setLiteralText(literalText);
 	};
 
 	// A chat line enters history only once its attachments expand; a cancelled
@@ -370,7 +338,10 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 			return;
 		}
 		// The arcade egg draws over the TUI and hands it back untouched, launchpad included.
-		if (deps.arcadeEgg?.(literalText)) return;
+		if (deps.arcadeEgg?.(literalText)) {
+			deps.editor.setText("");
+			return;
+		}
 		deps.collapseLaunchpadBeforeSubmit?.();
 		// An @ mention of a path, not an @agent steer: the token has a / or a dot.
 		if (/(?:^|\s)@[\w~-]*[./][\w./-]+/u.test(literalText)) deps.recordFeature?.("@");
@@ -393,7 +364,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		const addressed =
 			bareToken === trimmed.slice(1) ? runningDispatchRefs().find((run) => run.runId === bareToken) : undefined;
 		if (addressed) {
-			const hidden = deps.editor.sentSteerAgent?.(addressed.runId) ?? null;
+			const hidden = deps.editor.sentSteerAgent(addressed.runId);
 			deps.notify(
 				"info",
 				`Type the guidance for ${addressed.agentId}${hidden === null ? " after the address" : ""}, then Enter`,
@@ -404,7 +375,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 			return;
 		}
 		// The same empty draft after its worker ended is still no prompt for the model.
-		const endedAgent = bareToken === trimmed.slice(1) ? deps.editor.sentSteerAgent?.(bareToken) : null;
+		const endedAgent = bareToken === trimmed.slice(1) ? deps.editor.sentSteerAgent(bareToken) : null;
 		if (endedAgent) {
 			deps.notify(
 				"warning",
@@ -417,7 +388,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		}
 		const steerMention = parseEditorSteerMention(trimmed);
 		if (steerMention) {
-			const hiddenAddress = deps.editor.sentSteerAgent?.(steerMention.target) ?? null;
+			const hiddenAddress = deps.editor.sentSteerAgent(steerMention.target);
 			const submission = submitEditorSteerMention(steerMention);
 			if (submission === "accepted") {
 				deps.recordFeature?.("steer");
@@ -427,7 +398,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 			} else {
 				// Resolution and dispatch failures are correctable rejections. Pi
 				// has already cleared the editor, so explicitly restore the draft.
-				deps.editor.setText(literalText);
+				deps.editor.setLiteralText(literalText);
 			}
 			deps.ui.requestRender();
 			return;
@@ -528,7 +499,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		deps.ui.requestRender();
 	};
 
-	const { interruptFromEditor } = createEditorInterrupt(scope);
+	const { interruptFromEditor } = createEditorInterrupt(deps, submitEditorText);
 
 	const restoreQueuedFollowUpsToEditor = (): void => {
 		const restored = deps.chat.clearQueuedFollowUps();
@@ -536,11 +507,10 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 			deps.notify("info", "nothing is queued to restore", "queue:empty");
 			return;
 		}
-		const currentText = deps.editor.getExpandedText?.() ?? deps.editor.getText();
+		const currentText = deps.editor.getExpandedText();
 		const queuedText = restored.join("\n\n");
 		const text = [queuedText, currentText].filter((part) => part.trim().length > 0).join("\n\n");
-		if (deps.editor.setRestoredText) deps.editor.setRestoredText(text);
-		else setLiteralText(text);
+		deps.editor.setRestoredText(text);
 		deps.notify("info", RESTORED_DRAFT_NOTICE, "queue:restored");
 		deps.ui.requestRender();
 	};

@@ -10,7 +10,7 @@ import { COMPACT_KEYS_DOOR_LIFETIME } from "../footer/teaching.js";
 import { formatKeyLabel } from "../keybinding-manager.js";
 import type { EditorChrome } from "../pancode-editor-model.js";
 import { GLYPH } from "../theme/index.js";
-import { draftOperator, willEnterSteerActiveWork } from "./draft.js";
+import { draftOperator } from "./draft.js";
 import type { PresentationScope } from "./scope.js";
 
 export function createPresentationEditor(scope: PresentationScope) {
@@ -27,7 +27,6 @@ export function createPresentationEditor(scope: PresentationScope) {
 		...(deps.getPermissionInspection ? { getPermissionInspection: deps.getPermissionInspection } : {}),
 		...(deps.getPermissionTerms ? { getPermissionTerms: deps.getPermissionTerms } : {}),
 		getTurnPreparation: () => deps.chat.turnPreparation().phase,
-		willEnterSteer: (text) => willEnterSteerActiveWork(deps, text),
 		getDraftOperator: draftOperator,
 		getSteerRecipient: (token) => {
 			try {
