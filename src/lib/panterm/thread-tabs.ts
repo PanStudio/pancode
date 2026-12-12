@@ -26,6 +26,7 @@ import {
 import type { PantermOpenTabRequest, PantermSurface } from "./control-types.js";
 
 const MAX_TAB_TITLE_CHARS = 44;
+const TITLE_SEGMENTS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const VALID_WSL_TOKEN = /^[A-Za-z0-9_][\w.-]{0,63}$/u;
 
 export interface PantermTabHost {
@@ -48,9 +49,9 @@ export function pantermTabTitle(text: string): string {
 		.replace(/\p{Cc}+/gu, " ")
 		.replace(/\s+/gu, " ")
 		.trim();
-	return line.length <= MAX_TAB_TITLE_CHARS
-		? line
-		: `${line.slice(0, MAX_TAB_TITLE_CHARS - 1).trimEnd()}${GLYPH.ellipsis}`;
+	if (line.length <= MAX_TAB_TITLE_CHARS) return line;
+	const cut = TITLE_SEGMENTS.segment(line).containing(MAX_TAB_TITLE_CHARS - 1);
+	return `${line.slice(0, cut?.index).trimEnd()}${GLYPH.ellipsis}`;
 }
 
 function wslUser(env: NodeJS.ProcessEnv): string | null {
