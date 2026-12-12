@@ -74,7 +74,7 @@ interface Continuation {
 	key: string;
 	input: unknown[];
 	responseId: string;
-	outputItems: number;
+	outputItems: string[];
 }
 
 interface Lane {
@@ -182,17 +182,31 @@ function producedItem(item: unknown): boolean {
 	return item.type === "reasoning" || item.type === "function_call" || item.type === "custom_tool_call";
 }
 
+/** Pi replays the text without annotations and rebuilds calls. Never elide an edited reply or a sibling branch. */
+function replayKey(item: unknown): string {
+	if (!isRecord(item) || !producedItem(item) || typeof item.id !== "string" || !item.id) return "";
+	if (item.type === "reasoning") return sha256Hex(JSON.stringify(item));
+	if (item.type === "message") {
+		if (!Array.isArray(item.content)) return "";
+		const text = item.content.map((part) => (isRecord(part) ? (part.text ?? part.refusal) : null));
+		return sha256Hex(JSON.stringify([item.type, item.id, item.phase, text]));
+	}
+	return sha256Hex(
+		JSON.stringify([item.type, item.id, item.call_id, item.name, item.namespace, item.arguments, item.input]),
+	);
+}
+
 /** The new items when `input` extends the conversation the lane holds, or undefined when only a full frame fits. */
 function deltaOf(continuation: Continuation, key: string, input: unknown[]): unknown[] | undefined {
 	if (continuation.key !== key) return undefined;
 	const held = continuation.input;
 	const produced = continuation.outputItems;
-	if (input.length <= held.length + produced) return undefined;
+	if (input.length <= held.length + produced.length) return undefined;
 	for (let index = 0; index < held.length; index += 1) {
 		if (JSON.stringify(input[index]) !== JSON.stringify(held[index])) return undefined;
 	}
-	if (!input.slice(held.length, held.length + produced).every(producedItem)) return undefined;
-	const rest = input.slice(held.length + produced);
+	if (!produced.every((id, index) => id && id === replayKey(input[held.length + index]))) return undefined;
+	const rest = input.slice(held.length + produced.length);
 	// A produced item past the count means the transcript holds output the provider's response did not.
 	if (producedItem(rest[0])) return undefined;
 	return rest;
@@ -337,7 +351,7 @@ interface ExchangeEnd {
 	/** The socket failed after the stream began. */
 	failure?: Error;
 	terminal?: Payload;
-	outputItems: number;
+	outputItems: string[];
 }
 
 function frameData(data: unknown): string {
@@ -361,7 +375,7 @@ function exchange(
 	return new Promise((resolve, reject) => {
 		let started = false;
 		let finished = false;
-		let outputItems = 0;
+		const outputItems: string[] = [];
 		let controller: ReadableStreamDefaultController<Uint8Array>;
 		const head: Payload[] = [];
 		const end = (keep: boolean, error?: Error, terminal?: Payload) => {
@@ -414,7 +428,7 @@ function exchange(
 				resolve({ first: event, body });
 			}
 			push(event.type === "error" ? refusalEvent(event) : event);
-			if (event.type === "response.output_item.done") outputItems += 1;
+			if (event.type === "response.output_item.done") outputItems.push(replayKey(event.item));
 			if (event.type === "error") {
 				end(false);
 				return;
@@ -606,7 +620,12 @@ export function responsesWebSocketFetch(options: ResponsesWebSocketFetchOptions)
 				}
 				owned.busy = false;
 				const response = isRecord(terminal?.response) ? terminal.response : undefined;
-				if (options.continuation && terminal?.type === "response.completed" && typeof response?.id === "string")
+				if (
+					options.continuation &&
+					terminal?.type === "response.completed" &&
+					typeof response?.id === "string" &&
+					(!Array.isArray(response.output) || response.output.length === outputItems.length)
+				)
 					owned.continuation = { key, input: fullInput, responseId: response.id, outputItems };
 				if (!keep || owned.socket.readyState !== OPEN) {
 					if (laneKey) retire(laneKey, owned, "done");
