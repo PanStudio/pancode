@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ClientCredential, ClientIdentity, TailnetDevice } from "../../contracts/auth.js";
 import { sha256Hex } from "../launcher/fs-util.js";
@@ -83,8 +83,7 @@ function readPersistedTailnetDevices(file: string, now: number): PersistedTailne
 			info.nlink !== 1 ||
 			info.size > MAX_TAILNET_DEVICES_BYTES ||
 			(process.platform !== "win32" && (info.mode & 0o077) !== 0) ||
-			(process.getuid && info.uid !== process.getuid()) ||
-			realpathSync(file) !== file
+			(process.getuid && info.uid !== process.getuid())
 		)
 			return [];
 		const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
