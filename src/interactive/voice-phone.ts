@@ -14,6 +14,7 @@ import type { AskUserHandler, AskUserQuestion } from "../tools/ask-user.js";
 
 const CONTROL_SCHEMA_VERSION = 1;
 const QUERY_TIMEOUT_MS = 15_000;
+const ACTION_TIMEOUT_MS = 30_000;
 const MAX_CONTROL_OUTPUT_BYTES = 64 * 1024;
 const MAX_DISPLAY_LOGS = 20;
 const MAX_TEXT_LEN = 240;
@@ -221,6 +222,19 @@ function parsePanVoiceLogs(envelope: ControlEnvelope): ControlResult<readonly st
 	return { ok: true, data: envelope.raw.lines.map(sanitizePanVoiceLogLine) };
 }
 
+function parsePanVoiceInstall(
+	envelope: ControlEnvelope,
+): ControlResult<{ readonly url: string | null; readonly urlRejected: boolean }> {
+	if (!envelope.ok) return { ok: false, error: envelope.error ?? "PanVoice setup failed." };
+	const verifiedUrl = verifyPanVoiceUrl(envelope.raw.url);
+	return { ok: true, data: { url: verifiedUrl.url, urlRejected: verifiedUrl.rejected } };
+}
+
+function parsePanVoiceRestart(envelope: ControlEnvelope): ControlResult<null> {
+	if (!envelope.ok) return { ok: false, error: envelope.error ?? "PanVoice restart failed." };
+	return { ok: true, data: null };
+}
+
 function panvoiceChildEnv(): Record<string, string> {
 	const env: Record<string, string> = {};
 	for (const key of ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_HOME"] as const) {
@@ -325,6 +339,132 @@ async function showRedactedLogs(host: VoicePhoneHost, bin: string): Promise<void
 	});
 }
 
+function buildWatchRestoreGuardLines(
+	st: PanVoiceStatus,
+	liveAttach: LiveAttachSnapshot,
+	currentSessionWatched: boolean,
+): string[] {
+	const lines: string[] = [];
+	if (st.watched.length > 0) {
+		lines.push(
+			`Saved-watch guard: PanVoice has ${st.watched.length} saved watch${st.watched.length === 1 ? "" : "es"}. Starting or restarting PanVoice triggers its saved-watch rewatcher, which requests pair (refused while /attach is off and capped by each open session's live ceiling).`,
+		);
+	}
+	if (currentSessionWatched && liveAttach.state !== "off" && liveAttach.state !== "unavailable") {
+		lines.push(
+			`This session is in saved watches and its live line is currently ${liveAttach.role ?? "open"}; PanVoice may reconnect up to that live role.`,
+		);
+	}
+	return lines;
+}
+
+async function runOptInInstall(
+	host: VoicePhoneHost,
+	bin: string,
+	st: PanVoiceStatus,
+	liveAttach: LiveAttachSnapshot,
+	currentSessionWatched: boolean,
+): Promise<void> {
+	const confirm = await askOne(host, {
+		header: "Set up PanVoice",
+		question: [
+			"Run `panvoice install --json` to write PanVoice's user env and systemd unit, start `panvoice.service`, and configure Tailscale Serve HTTPS?",
+			"This does not open this PanCode session's attach line.",
+			...buildWatchRestoreGuardLines(st, liveAttach, currentSessionWatched),
+		].join("\n"),
+		fixedChoices: true,
+		options: [
+			{ label: "Cancel", description: "Leave PanVoice unconfigured" },
+			{ label: "Set up PanVoice", description: "Install and start the PanVoice user service" },
+		],
+	});
+	if (confirm.status !== "ok" || confirm.option !== "Set up PanVoice" || host.isDisposed()) return;
+	const res = await runPanVoiceControl(bin, ["install"], ACTION_TIMEOUT_MS, host.signal, parsePanVoiceInstall);
+	if (host.isDisposed() || (!res.ok && res.aborted)) return;
+	if (!res.ok) {
+		host.notify("warning", `Could not set up PanVoice: ${res.error}`);
+		return;
+	}
+	if (res.data.url !== null) {
+		host.notify("info", `PanVoice set up. Verified URL: ${res.data.url}`);
+		return;
+	}
+	host.notify(
+		res.data.urlRejected ? "warning" : "info",
+		res.data.urlRejected
+			? "PanVoice set up, but its reported URL failed verification; run /voice phone to inspect status."
+			: "PanVoice set up. No verified HTTPS URL reported yet; run /voice phone to inspect status.",
+	);
+}
+
+async function runOptInRestart(
+	host: VoicePhoneHost,
+	bin: string,
+	st: PanVoiceStatus,
+	liveAttach: LiveAttachSnapshot,
+	currentSessionWatched: boolean,
+): Promise<void> {
+	const confirm = await askOne(host, {
+		header: "Restart PanVoice",
+		question: [
+			"Run `panvoice restart --json` to restart `panvoice.service`?",
+			...(st.watched.length === 0
+				? ["Restarting reloads PanVoice's daemon; any saved watches reconnect only to sessions with an open /attach line."]
+				: buildWatchRestoreGuardLines(st, liveAttach, currentSessionWatched)),
+		].join("\n"),
+		fixedChoices: true,
+		options: [
+			{ label: "Cancel", description: "Leave PanVoice running as it is" },
+			{ label: "Restart PanVoice", description: "Restart panvoice.service now" },
+		],
+	});
+	if (confirm.status !== "ok" || confirm.option !== "Restart PanVoice" || host.isDisposed()) return;
+	const res = await runPanVoiceControl(bin, ["restart"], ACTION_TIMEOUT_MS, host.signal, parsePanVoiceRestart);
+	if (host.isDisposed() || (!res.ok && res.aborted)) return;
+	if (!res.ok) {
+		host.notify("warning", `Could not restart PanVoice: ${res.error}`);
+		return;
+	}
+	host.notify("info", "Restarted panvoice.service.");
+}
+
+async function runOpenObserverLine(
+	host: VoicePhoneHost,
+	st: PanVoiceStatus,
+	currentSessionWatched: boolean,
+): Promise<void> {
+	if (!host.attach?.admit) return;
+	const confirm = await askOne(host, {
+		header: "Open read-only phone line",
+		question: [
+			"Open this terminal's `/attach` line in read-only observer mode?",
+			"Observer clients can view transcript, status, and sanitized cards, and request brief summaries.",
+			"The phone cannot approve, deny, reply to questions, steer, interrupt, or act by voice.",
+			...(st.url ? [`Verified URL: ${st.url}`] : []),
+			...(currentSessionWatched
+				? [
+						"This session is in PanVoice's saved watches: PanVoice's rewatcher asks for pair, which PanCode caps strictly to observer.",
+					]
+				: []),
+			"Run `/attach off` at any time to close the line.",
+		].join("\n"),
+		fixedChoices: true,
+		options: [
+			{ label: "Cancel", description: "Keep this terminal's attach line off" },
+			{ label: "Open observer line", description: "Open read-only observer attach from off" },
+		],
+	});
+	if (confirm.status !== "ok" || confirm.option !== "Open observer line" || host.isDisposed()) return;
+	// Re-check live state right before admitting so any line opened concurrently is preserved unchanged.
+	if (inspectLiveAttach(host.attach).state !== "off") {
+		host.notify("info", "An attach line is already open for this terminal; left unchanged.");
+		return;
+	}
+	const outcome = await host.attach.admit("observer");
+	if (host.isDisposed()) return;
+	host.notify(outcome.level === "info" ? "info" : "warning", outcome.text);
+}
+
 /** Local transient operator-only panel for `/voice phone` and the Voice menu's `Phone (PanVoice)` action. */
 export async function openVoicePhonePanel(host: VoicePhoneHost): Promise<void> {
 	if (host.isDisposed()) return;
@@ -361,6 +501,8 @@ export async function openVoicePhonePanel(host: VoicePhoneHost): Promise<void> {
 	}
 
 	const st = statusRes.data;
+	const sessionId = host.currentSessionId();
+	const currentSessionWatched = sessionId !== null && st.watched.some((w) => w.session === sessionId && w.host === null);
 	const flags = [
 		st.configured ? "configured" : "unconfigured",
 		st.reachable ? "reachable" : "unreachable",
@@ -371,7 +513,7 @@ export async function openVoicePhonePanel(host: VoicePhoneHost): Promise<void> {
 		`PanVoice ${st.version}: ${st.daemon} (${flags})`,
 		`Verified URL: ${urlLine}`,
 		`Live session line: ${liveAttach.label}`,
-		...formatWatchedSummary(st.watched, host.currentSessionId()),
+		...formatWatchedSummary(st.watched, sessionId),
 		...(st.missing.length > 0 ? [`Missing: ${st.missing.join(", ")}`] : []),
 		...(st.reason ? [`Note: ${st.reason}`] : []),
 		...(st.next ? [`Next: ${st.next}`] : []),
@@ -379,6 +521,24 @@ export async function openVoicePhonePanel(host: VoicePhoneHost): Promise<void> {
 	];
 
 	const options: Array<{ label: string; description: string }> = [];
+	if (st.ready && liveAttach.state === "off" && typeof host.attach?.admit === "function") {
+		options.push({
+			label: "Open read-only line (observer)",
+			description: "Confirm and open observer-only /attach from off (no approvals or voice actions)",
+		});
+	}
+	if (st.actions.includes("install")) {
+		options.push({
+			label: "Set up PanVoice",
+			description: "Confirm and run panvoice install --json (systemd user service + Tailscale Serve)",
+		});
+	}
+	if (st.actions.includes("restart")) {
+		options.push({
+			label: "Restart PanVoice",
+			description: "Confirm and run panvoice restart --json",
+		});
+	}
 	if (st.actions.includes("logs")) {
 		options.push({ label: "View redacted logs", description: "Show recent redacted PanVoice lifecycle logs" });
 	}
@@ -391,7 +551,13 @@ export async function openVoicePhonePanel(host: VoicePhoneHost): Promise<void> {
 		options,
 	});
 	if (reply.status !== "ok" || reply.option === undefined || reply.option === "Close") return;
-	if (reply.option === "View redacted logs") {
+	if (reply.option === "Open read-only line (observer)") {
+		await runOpenObserverLine(host, st, currentSessionWatched);
+	} else if (reply.option === "Set up PanVoice") {
+		await runOptInInstall(host, bin, st, liveAttach, currentSessionWatched);
+	} else if (reply.option === "Restart PanVoice") {
+		await runOptInRestart(host, bin, st, liveAttach, currentSessionWatched);
+	} else if (reply.option === "View redacted logs") {
 		await showRedactedLogs(host, bin);
 	}
 }
