@@ -189,13 +189,14 @@ export async function offerFirstRunInteropImport(
 }
 
 export async function runWorkspaceInteropImport(io: SectionIo): Promise<void> {
-	const { report, summary, hosts } = await discoverMachine();
+	const machine = await discoverMachine();
 	const settings = readSettings();
 	const main = mainRoute(settings);
 	const contextWindow = settings.connections.find((c) => c.id === main?.connection)?.capabilities?.contextWindow;
-	const plans = planInteropReview(report, contextWindow ? { contextWindow } : {});
+	const plans = planInteropReview(machine.report, contextWindow ? { contextWindow } : {});
+	const hosts = await machine.hosts;
 	io.rl.clearScreen();
-	for (const line of summary) io.out.write(`${line}\n`);
+	for (const line of machine.summary) io.out.write(`${line}\n`);
 	if (!io.rl.interactive) {
 		for (const plan of plans)
 			io.out.write(`${sanitizeMultilineDisplayText(renderInteropAdoptionPlan(plan), true).text}\n`);

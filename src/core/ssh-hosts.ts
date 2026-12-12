@@ -13,14 +13,26 @@ export function sshHostAliases(home: string): string[] {
 		if (seen.size >= 32 || hosts.size >= 128 || seen.has(file) || !isStrictDescendant(file, root)) return;
 		seen.add(file);
 		const stat = lstatSync(file, { throwIfNoEntry: false });
+		if (stat?.isSymbolicLink() && file === path.join(root, "config"))
+			throw new Error("~/.ssh/config is a symbolic link. PanCode does not follow it.");
 		if (!stat?.isFile() || stat.size > 256 * 1024 || !isStrictDescendant(realpathSync(file), realpathSync(root))) return;
+		const gitHost = /^(?:ssh\.)?(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com|codeberg\.org)\.?$/iu;
+		let aliases: string[] = [];
 		for (const line of readFileSync(file, "utf8").split(/\r?\n/u)) {
-			const match = /^\s*(host|include)(?:\s*=\s*|\s+)([^#]+)/iu.exec(line);
+			const match = /^\s*(host|include|hostname|match)(?:\s*=\s*|\s+)([^#]+)/iu.exec(line);
 			if (!match?.[2]) continue;
+			const directive = match[1]?.toLowerCase();
+			if (directive === "host" || directive === "match") aliases = [];
+			if (directive === "match") continue;
 			for (const word of match[2].match(/"[^"]*"|[^\s]+/gu) ?? []) {
 				const value = word.replace(/^"(.*)"$/u, "$1");
-				if (match[1]?.toLowerCase() === "host") {
-					if (/^[a-z0-9_][a-z0-9_.-]{0,252}$/iu.test(value)) hosts.add(value);
+				if (directive === "hostname") {
+					if (gitHost.test(value)) for (const alias of aliases) hosts.delete(alias);
+				} else if (directive === "host") {
+					if (/^[a-z0-9_][a-z0-9_.-]{0,252}$/iu.test(value) && !gitHost.test(value)) {
+						aliases.push(value);
+						hosts.add(value);
+					}
 					if (hosts.size >= 128) return;
 				} else if (!/[*?[\]%$]/u.test(value)) {
 					read(value.startsWith("~/") ? path.resolve(home, value.slice(2)) : path.resolve(root, value));

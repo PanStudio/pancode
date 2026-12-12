@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { effectiveSettings } from "../core/settings-layers.js";
 import { sshHostAliases } from "../core/ssh-hosts.js";
+import { localTailscalePeers } from "../core/tailscale.js";
 import { interopUserHome } from "../core/xdg.js";
-import { discoverTailscaleHosts } from "../domains/dispatch/fleet-host-discovery.js";
 import { detectInteropAgents, interopAgentKind } from "../domains/interop/index.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
@@ -64,30 +64,34 @@ export async function discoverMachine() {
 			);
 		}
 	}
-	const [report, peers] = await Promise.all([
-		detectInteropAgents({ inventory: true }),
-		home
-			? discoverTailscaleHosts().catch((error: unknown) => {
-					const message = error instanceof Error ? error.message : String(error);
-					if (!message.includes("CLI is unavailable")) summary.push("Tailscale peers unavailable.");
-					return [];
-				})
-			: [],
-	]);
-	for (const peer of peers) {
-		const name = peer.magicDns ?? peer.addresses[0];
-		if (name && ![name, peer.name, ...peer.addresses].some((id) => computers.has(id.toLowerCase())))
-			computers.set(name.toLowerCase(), name);
-	}
+	const peers = home
+		? localTailscalePeers().catch(() => {
+				summary.push("Tailscale peers unavailable.");
+				return [];
+			})
+		: Promise.resolve([]);
+	const hosts = peers.then((found) => {
+		for (const { host, aliases } of found) {
+			if (!aliases.some((id) => computers.has(id.toLowerCase()))) computers.set(host.toLowerCase(), host);
+		}
+		return [...computers.values()];
+	});
+	const report = await detectInteropAgents({ inventory: true });
 	const agents = report.agents.flatMap((agent) => {
 		const label = interopAgentKind(agent.kind)?.label ?? agent.kind;
 		if (agent.presence === "present") return [label];
 		return agent.inventory?.items.length ? [`${label} files`] : [];
 	});
 	if (agents.length) summary.unshift(`On this computer: ${preview(agents)}.`);
-	const hosts = [...computers.values()];
-	if (hosts.length) summary.push(`Other computers (not contacted): ${preview(hosts)}.`);
-	return { report, summary, hosts };
+	return {
+		report,
+		hosts,
+		get summary() {
+			return computers.size
+				? [...summary, `Other computers (not contacted): ${preview([...computers.values()])}.`]
+				: summary;
+		},
+	};
 }
 
 export async function offerComputers(wizard: SetupPicker, hosts: readonly string[]): Promise<void> {

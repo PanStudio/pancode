@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { isIP } from "node:net";
 import { homedir } from "node:os";
-import { delimiter, join, win32 } from "node:path";
+import { delimiter, isAbsolute, join, resolve, win32 } from "node:path";
 import { runCommandVector } from "./safe-exec.js";
 import { wslKind } from "./sandbox/availability.js";
 import { isRecord } from "./type-guards.js";
@@ -70,6 +71,8 @@ function findTailscaleExecutable(
 	const dirs = (env.PATH ?? "").split(delimiter).filter(Boolean);
 	const names = platform === "win32" ? ["tailscale.exe", "tailscale"] : ["tailscale"];
 	for (const dir of dirs) {
+		if ((!isAbsolute(dir) && !(platform === "win32" && win32.isAbsolute(dir))) || resolve(dir) === process.cwd())
+			continue;
 		for (const name of names) {
 			const candidate = join(dir, name);
 			if (isExecutable(candidate, platform, exists)) return candidate;
@@ -105,6 +108,30 @@ function normalizeDnsName(raw: unknown): string | null {
 	const clean = raw.trim().replace(/\.$/u, "").toLowerCase();
 	if (!clean || clean.length > 253 || !DNS_NAME_RE.test(clean)) return null;
 	return clean;
+}
+
+/** The welcome screen needs peer addresses, not a signed-in Serve owner or HTTPS setup. */
+export async function localTailscalePeers() {
+	const executable = findTailscaleExecutable();
+	if (!executable) return [];
+	const result = await runCommandVector(executable, ["status", "--json"], {
+		timeoutMs: 1200,
+		killGraceMs: 0,
+		maxOutputBytes: 1_000_000,
+	});
+	if (result.exitCode !== 0 || result.timedOut || result.outputCapped) throw new Error("Tailscale status unavailable.");
+	const status: unknown = JSON.parse(result.stdout);
+	if (!isRecord(status) || status.BackendState !== "Running" || !isRecord(status.Peer)) return [];
+	return Object.values(status.Peer)
+		.slice(0, 128)
+		.flatMap((peer) => {
+			if (!isRecord(peer)) return [];
+			const addresses = Array.isArray(peer.TailscaleIPs)
+				? peer.TailscaleIPs.filter((ip): ip is string => typeof ip === "string" && isIP(ip) !== 0)
+				: [];
+			const host = normalizeDnsName(peer.DNSName) ?? addresses[0];
+			return host ? [{ host, aliases: [host, normalizeDnsName(peer.HostName) ?? "", ...addresses] }] : [];
+		});
 }
 
 /** Parse `tailscale status --json` into this computer's tailnet name, owner login and HTTPS readiness. */
