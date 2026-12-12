@@ -457,6 +457,14 @@ function installedResources(cwd: string) {
 		}),
 	];
 	const skills = withFrontmatterCache(() => loadSkills({ cwd, roots: roots("skills") }).items, true);
+	const bundled = withFrontmatterCache(
+		() =>
+			loadSkills({
+				cwd,
+				roots: [{ path: path.join(resolvePackageRoot(), "hub", "packs"), scope: "package" }],
+			}).items,
+		true,
+	);
 	const prompts = loadPromptTemplates({ cwd, roots: roots("prompts") }).items;
 	const skillHashes = new Set(skills.map((skill) => skill.normalizedHash));
 	const skillBodies = new Set(skills.map((skill) => textKey(skill.content)));
@@ -480,6 +488,7 @@ function installedResources(cwd: string) {
 		installed,
 		skillHashes,
 		skillBodies,
+		bundledSkills: new Set(bundled.flatMap((skill) => [`name:${skill.name}`, `body:${textKey(skill.content)}`])),
 		promptBodies,
 		installedContent,
 		bySource,
@@ -506,6 +515,7 @@ export function planInteropAdoption(input: {
 		installed,
 		skillHashes,
 		skillBodies,
+		bundledSkills,
 		promptBodies,
 		installedContent,
 		bySource,
@@ -637,6 +647,10 @@ export function planInteropAdoption(input: {
 					item.kind === "skill" ? skillHashes.has(normalizedSkillHash(raw)) || skillBodies.has(body) : promptBodies.has(body)
 				) {
 					skip(`Already installed: same ${item.kind} content.`, true);
+					continue;
+				}
+				if (item.kind === "skill" && (bundledSkills.has(`name:${item.name}`) || bundledSkills.has(`body:${body}`))) {
+					skip("PanCode already ships this skill in the hub.");
 					continue;
 				}
 			}

@@ -604,16 +604,16 @@ can run it.
 
 The shared review groups matching text across agents. Different versions under
 one name make one choice. It prefers the newest complete personal version.
-Already installed equivalents and reserved agent names are not offered.
+Equivalents in installed packs, skills shipped with PanCode and reserved agent names are not offered.
 Generated files, packages, known-unused items and resources that depend on
 omitted features stay out of the recommended set. Claude's aggregate skill
-counts can move a skill up the list. Missing usage data from another agent is
-not evidence of use or disuse.
+counts can move a skill up the list. An identical copy with unknown usage
+does not erase a recorded zero. A positive count takes precedence.
 
 The suggested set fits within 5% of the known context window, capped at
 2,048 tokens. With no window available the cap alone applies. This estimates
-four characters per token for the projected text if you use it all. Skills,
-agents and prompts load on demand; handbook text costs context every session.
+four characters per token for names, descriptions and handbook text. The
+bodies of skills, agents and prompts cost extra only when you use them.
 
 ```bash
 pancode interop adopt claude-code --dry-run
