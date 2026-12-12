@@ -780,7 +780,6 @@ async function runBootRuntime(
 		memoryOwner: domains.memoryOwner,
 		memoryWorkspaceRoot: memory.memoryWorkspaceRoot,
 		options,
-		persistProjectMutation: settings.persistProjectMutation,
 		persistSavedMutation: settings.persistSavedMutation,
 		projectKeymap: seams.projectKeymap,
 		providers,

@@ -6,7 +6,6 @@ import { GLYPH } from "../core/glyphs.js";
 import { createRoutingNoticeGate } from "../core/session-routing.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type {
-	ConfigChangeSource,
 	ConfigReloadFailedPayload,
 	LoopBlockedPayload,
 	RuntimeNoticePayload,
@@ -389,16 +388,10 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 		deps.bus.subscribe("session.created", () => routingNoticeGate.reset()),
 		deps.bus.subscribe("session.reattached", () => routingNoticeGate.reset()),
 		deps.bus.subscribe("config.next_turn_scheduled", (payload) => {
-			const event = payload as
-				| { diff?: { nextTurn?: string[] }; settings?: Readonly<PancodeSettings>; source?: ConfigChangeSource }
-				| null
-				| undefined;
 			const effective = deps.getSettings?.();
-			if (!effective || !event?.settings || !Array.isArray(event.diff?.nextTurn)) return;
-			if (!deps.isReloadReporting?.() && (event.source === undefined || event.source === "file")) {
-				const { emit, cleared } = routingNoticeGate.next(event.diff.nextTurn, event.settings, effective, {
-					commandHints: true,
-				});
+			if (!effective || !payload?.settings || !Array.isArray(payload.diff?.nextTurn)) return;
+			if (!deps.isReloadReporting?.()) {
+				const { emit, cleared } = routingNoticeGate.next(payload, effective, { commandHints: true });
 				if (cleared.includes("active-connection-removed")) deps.dismissNotification("config:connection-removed");
 				for (const notice of emit) {
 					deps.notify(
@@ -409,7 +402,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 					);
 				}
 			}
-			if (event.diff.nextTurn.includes("interface.windowStartState"))
+			if (payload.diff.nextTurn.includes("interface.windowStartState"))
 				void import("../lib/panterm/window-launch.js")
 					.then(({ syncWindowSettings }) => syncWindowSettings("windowStartState"))
 					.catch(() => undefined);

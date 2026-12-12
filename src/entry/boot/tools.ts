@@ -123,7 +123,6 @@ interface BootToolsInput {
 	memoryOwner: MemoryRuntime;
 	memoryWorkspaceRoot: () => string;
 	options: BootOptions;
-	persistProjectMutation: SessionSettingsView["persistProjectMutation"];
 	persistSavedMutation: SessionSettingsView["persistSavedMutation"];
 	projectKeymap: (settings: Readonly<PancodeSettings>) => KeymapView;
 	providers: ProvidersContract;
@@ -187,7 +186,6 @@ export function registerBootTools(input: BootToolsInput) {
 		memoryOwner,
 		memoryWorkspaceRoot,
 		options,
-		persistProjectMutation,
 		persistSavedMutation,
 		projectKeymap,
 		providers,
@@ -390,7 +388,7 @@ export function registerBootTools(input: BootToolsInput) {
 		...(config?.updateProject
 			? {
 					updateProjectSettings: (mutate) => {
-						persistProjectMutation(mutate, "settings-ui");
+						config.updateProject?.(mutate, "settings-ui");
 						return config.get();
 					},
 				}

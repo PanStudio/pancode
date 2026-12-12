@@ -96,8 +96,7 @@ export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.
 			try {
 				const attached = watch(dir, { persistent: false }, (_event, filename) => {
 					attach(true);
-					if (!matches(filename)) return;
-					schedule();
+					if (matches(filename)) schedule();
 				});
 				watcher = attached;
 				attached.on("error", () => {
@@ -112,22 +111,14 @@ export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.
 			}
 			if (notify) schedule();
 		};
-		return {
-			attach,
-			stop(): void {
-				watcher?.close();
-				watcher = null;
-			},
-		};
+		return { attach, stop: () => watcher?.close() };
 	};
 	const projectDirWatcher = createOptionalDirWatcher(
 		projectDir,
-		(filename) => filename === null || filename === "settings.yaml" || filename === "settings.local.yaml",
+		(f) => f === null || f === "settings.yaml" || f === "settings.local.yaml",
 	);
-	const trustDirWatcher = createOptionalDirWatcher(
-		trustDir,
-		(filename) => filename === null || filename === trustRecordFile(),
-	);
+	const trustDirWatcher = createOptionalDirWatcher(trustDir, (f) => f === null || f === trustRecordFile());
+	const dirWatchers = [projectDirWatcher, trustDirWatcher];
 
 	try {
 		// Watch the config directory, not the file: settings writes go through
@@ -135,18 +126,14 @@ export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.
 		// pinned to. The exact-name filter also keeps .lock and .tmp-* churn
 		// from other PanCode processes out of the reload path.
 		userWatcher = watch(resolveExisting(dirname(path)), { persistent: false }, (_event, filename) => {
-			if (filename === "workspace-trust") {
-				trustDirWatcher.attach(true);
-				return;
-			}
+			if (filename === "workspace-trust") return trustDirWatcher.attach(true);
 			if (filename !== null && filename !== settingsFile) return;
 			schedule();
 		});
 	} catch (err) {
 		reportSetupFailure(err);
 	}
-	projectDirWatcher.attach(false);
-	trustDirWatcher.attach(false);
+	for (const w of dirWatchers) w.attach(false);
 	// Y7: a directory watch follows its inode after rename. Keep the parent
 	// watch and identity poll alive so replacement never strands that handle.
 	try {
@@ -161,12 +148,11 @@ export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.
 	}
 	// The directories can appear between the first check and the parent watch
 	// starting, and the parent watch can miss them entirely.
-	projectDirWatcher.attach(true);
-	trustDirWatcher.attach(true);
-	dirPoll = setInterval(() => {
-		projectDirWatcher.attach(true);
-		trustDirWatcher.attach(true);
-	}, PROJECT_DIR_POLL_MS);
+	const attachDirs = () => {
+		for (const w of dirWatchers) w.attach(true);
+	};
+	attachDirs();
+	dirPoll = setInterval(attachDirs, PROJECT_DIR_POLL_MS);
 	dirPoll.unref();
 
 	return {
@@ -176,8 +162,7 @@ export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.
 			dirPoll = null;
 			if (debounceTimer) clearTimeout(debounceTimer);
 			userWatcher?.close();
-			projectDirWatcher.stop();
-			trustDirWatcher.stop();
+			for (const w of dirWatchers) w.stop();
 			workspaceWatcher?.close();
 			userWatcher = null;
 			workspaceWatcher = null;
