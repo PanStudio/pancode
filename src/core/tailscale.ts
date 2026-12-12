@@ -48,6 +48,37 @@ export type TailscaleServePortResult =
 	| { ok: true; port: 443 | 8443 }
 	| { ok: false; code: "operator_required" | "ports_busy" | "signed_out" | "invalid"; reason: string };
 
+export interface TailscalePeerRecord {
+	readonly id: string;
+	readonly publicKey: string;
+	readonly dnsName: string | null;
+	readonly tailscaleIps: readonly string[];
+	readonly online: boolean | null;
+	readonly shareeNode: boolean;
+}
+
+export interface TailscalePeerSnapshot {
+	readonly executable: string;
+	readonly tailnetName: string | null;
+	readonly self: TailscalePeerRecord;
+	readonly peers: readonly TailscalePeerRecord[];
+}
+
+export type TailscalePeerSnapshotResult =
+	| { readonly ok: true; readonly snapshot: TailscalePeerSnapshot }
+	| {
+			readonly ok: false;
+			readonly code: "missing" | "signed_out" | "unavailable" | "invalid";
+			readonly reason: string;
+	  };
+
+export interface ReadTailscalePeerSnapshotOptions {
+	readonly env?: NodeJS.ProcessEnv;
+	readonly platform?: NodeJS.Platform;
+	readonly timeoutMs?: number;
+	readonly signal?: AbortSignal;
+}
+
 function isExecutable(candidate: string, platform: NodeJS.Platform, exists?: (path: string) => boolean): boolean {
 	if (exists) return exists(candidate);
 	try {
@@ -227,6 +258,110 @@ export async function readTailscaleStatus(
 		};
 	}
 	return parseTailscaleStatus(result.stdout, executable);
+}
+
+function parseTailscalePeerRecord(raw: unknown): TailscalePeerRecord | null {
+	if (!isRecord(raw)) return null;
+	const id = typeof raw.ID === "string" ? raw.ID.trim() : "";
+	const publicKey = typeof raw.PublicKey === "string" ? raw.PublicKey.trim() : "";
+	const tailscaleIps = Array.isArray(raw.TailscaleIPs)
+		? raw.TailscaleIPs.map((ip) => (typeof ip === "string" ? ip.trim() : "")).filter(
+				(ip) => ip.length > 0 && isIP(ip) !== 0,
+			)
+		: [];
+	if (!id || !publicKey || tailscaleIps.length === 0) return null;
+	return {
+		id,
+		publicKey,
+		dnsName: normalizeDnsName(raw.DNSName),
+		tailscaleIps,
+		online: typeof raw.Online === "boolean" ? raw.Online : null,
+		shareeNode: raw.ShareeNode === true,
+	};
+}
+
+function parseTailscalePeerSnapshot(raw: string, executable: string): TailscalePeerSnapshotResult {
+	const invalid = { ok: false, code: "invalid", reason: "Tailscale returned invalid status output." } as const;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return invalid;
+	}
+	if (!isRecord(parsed)) return invalid;
+	if (parsed.BackendState !== "Running") {
+		return {
+			ok: false,
+			code: "signed_out",
+			reason: "Tailscale is signed out or not running on this computer.",
+		};
+	}
+	const self = parseTailscalePeerRecord(parsed.Self);
+	if (self === null) {
+		return {
+			ok: false,
+			code: "signed_out",
+			reason: "Tailscale is signed out or did not report this computer's peer identity.",
+		};
+	}
+	const currentTailnet = isRecord(parsed.CurrentTailnet) ? parsed.CurrentTailnet : null;
+	const tailnetName =
+		typeof currentTailnet?.Name === "string" && currentTailnet.Name.trim().length > 0 ? currentTailnet.Name.trim() : null;
+	const peers: TailscalePeerRecord[] = [];
+	if (isRecord(parsed.Peer)) {
+		for (const entry of Object.values(parsed.Peer)) {
+			const peer = parseTailscalePeerRecord(entry);
+			if (peer !== null) peers.push(peer);
+		}
+	}
+	return {
+		ok: true,
+		snapshot: {
+			executable,
+			tailnetName,
+			self,
+			peers,
+		},
+	};
+}
+
+/** Read a fresh local Tailscale peer snapshot with stable node identities and assigned tailnet IPs. */
+export async function readTailscalePeerSnapshot(
+	options: ReadTailscalePeerSnapshotOptions = {},
+): Promise<TailscalePeerSnapshotResult> {
+	const env = options.env ?? process.env;
+	const platform = options.platform ?? process.platform;
+	const executable = findTailscaleExecutable(env, platform);
+	if (!executable) {
+		return {
+			ok: false,
+			code: "missing",
+			reason: "Tailscale is not installed on this computer.",
+		};
+	}
+	const result = await runCommandVector(executable, ["status", "--json"], {
+		timeoutMs: options.timeoutMs ?? 2_500,
+		killGraceMs: 200,
+		maxOutputBytes: 2_000_000,
+		env: definedEnv(env),
+		...(options.signal !== undefined ? { signal: options.signal } : {}),
+	});
+	if (result.timedOut || result.aborted || result.outputCapped || result.exitCode !== 0) {
+		const combined = `${result.stderr}\n${result.stdout}`;
+		if (SIGNED_OUT_RE.test(combined)) {
+			return {
+				ok: false,
+				code: "signed_out",
+				reason: "Tailscale is signed out or not running on this computer.",
+			};
+		}
+		return {
+			ok: false,
+			code: "unavailable",
+			reason: "Fresh local Tailscale peer status is unavailable.",
+		};
+	}
+	return parseTailscalePeerSnapshot(result.stdout, executable);
 }
 
 /** Foreground publishers own ports under their session ids, alongside the persistent top-level entries. */
