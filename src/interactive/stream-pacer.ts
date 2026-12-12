@@ -31,7 +31,7 @@ interface StreamPacerOptions {
 
 interface QueueItem {
 	delta: Admission;
-	/** End offsets in the original string. ASCII needs no index, except for CRLF. */
+	/** End offsets in the original string. ASCII and whole folded items need no index. */
 	ends: number[] | null;
 	offset: number;
 	remaining: number;
@@ -64,7 +64,7 @@ export function createStreamPacer(options: StreamPacerOptions) {
 	const { frameClock, onSlice, onDiscard } = options;
 	let mode = options.mode;
 	let queue: QueueItem[] = [];
-	let queuedGraphemes = 0;
+	let visibleGraphemes = 0;
 	let queuedBytes = 0;
 	let lastSequence = -Infinity;
 	let firstFrame = true;
@@ -76,13 +76,19 @@ export function createStreamPacer(options: StreamPacerOptions) {
 
 	const release = (item: QueueItem, budget: number): number => {
 		const { delta, offset, remaining } = item;
-		let take = delta.folded ? remaining : Math.min(remaining, budget, MAX_SLICE_GRAPHEMES);
+		if (delta.folded) {
+			queue.shift();
+			queuedBytes -= item.bytes;
+			onSlice({ ...delta, finalForItem: true });
+			return 0;
+		}
+		let take = Math.min(remaining, budget, MAX_SLICE_GRAPHEMES);
 		const start = position(item, offset);
 		let text = delta.text.slice(start, position(item, offset + take));
 		let bytes = item.ends === null ? take : take === remaining ? item.bytes : Buffer.byteLength(text);
 		// Only unusually large clusters can exceed the byte cap within 64
 		// graphemes. Never split one, even when it alone exceeds the cap.
-		if (!delta.folded && bytes > MAX_SLICE_BYTES && take > 1) {
+		if (bytes > MAX_SLICE_BYTES && take > 1) {
 			const limit = take;
 			take = 0;
 			bytes = 0;
@@ -96,20 +102,20 @@ export function createStreamPacer(options: StreamPacerOptions) {
 			text = delta.text.slice(start, position(item, offset + take));
 		}
 		queuedBytes -= bytes;
-		queuedGraphemes -= take;
+		visibleGraphemes -= take;
 		item.bytes -= bytes;
 		item.offset += take;
 		item.remaining -= take;
 		if (item.remaining === 0) queue.shift();
 		onSlice({ ...delta, text, finalForItem: item.remaining === 0 });
-		return delta.folded ? 0 : take;
+		return take;
 	};
 
 	const drain = (discard: boolean): void => {
 		if (!queue.length) return;
 		const detached = queue;
 		queue = [];
-		queuedGraphemes = 0;
+		visibleGraphemes = 0;
 		queuedBytes = 0;
 		for (const item of detached) {
 			if (discard) onDiscard(item.delta.sequence);
@@ -131,7 +137,7 @@ export function createStreamPacer(options: StreamPacerOptions) {
 		if (!head) return;
 		const left = window - Math.max(0, now - head.delta.ingressAt);
 		const ticks = Math.max(1, Math.ceil(left / frameClock.periodMs));
-		let budget = firstFrame ? MAX_SLICE_GRAPHEMES : Math.ceil(queuedGraphemes / ticks);
+		let budget = firstFrame ? MAX_SLICE_GRAPHEMES : Math.ceil(visibleGraphemes / ticks);
 		firstFrame = false;
 		while (queue[0] && (budget > 0 || queue[0].delta.folded)) budget -= release(queue[0], budget);
 		if (queue.length) frameClock.requestBeforeFrame(stepOnFrame);
@@ -167,17 +173,22 @@ export function createStreamPacer(options: StreamPacerOptions) {
 				lastBurstAt = delta.ingressAt;
 				if (gap !== null) cadence += (gap - cadence) * CADENCE_WEIGHT;
 			}
-			const ends = indexGraphemes(delta.text);
-			const remaining = ends?.length ?? delta.text.length;
-			const bytes = ends === null ? remaining : Buffer.byteLength(delta.text);
+			// Folded reasoning must keep its place but has no visible animation
+			// budget. Bound its memory without segmenting it or rushing earlier text.
+			const ends = delta.folded ? null : indexGraphemes(delta.text);
+			const remaining = delta.folded ? 0 : (ends?.length ?? delta.text.length);
+			const bytes = Buffer.byteLength(delta.text);
 			if (!queue.length) {
 				firstFrame = true;
 				frameClock.requestBeforeFrame(stepOnFrame);
 			}
 			queue.push({ delta, ends, offset: 0, remaining, bytes });
-			queuedGraphemes += remaining;
+			visibleGraphemes += remaining;
 			queuedBytes += bytes;
-			while (queue[0] && (queuedGraphemes > MAX_QUEUE_GRAPHEMES || queuedBytes > MAX_QUEUE_BYTES)) {
+			while (
+				queue[0] &&
+				(visibleGraphemes > MAX_QUEUE_GRAPHEMES || queue.length > MAX_QUEUE_GRAPHEMES || queuedBytes > MAX_QUEUE_BYTES)
+			) {
 				release(queue[0], MAX_SLICE_GRAPHEMES);
 			}
 		},
