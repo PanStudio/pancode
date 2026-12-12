@@ -11,11 +11,11 @@ import {
 	interopContext,
 	isAdoptableKind,
 	planInteropAdoption,
+	publicMcpServer,
 	renderInteropAdoptionPlan,
 	requiresSeparateReview,
 } from "../domains/interop/index.js";
 import { sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
-import { isSecretArgKey, redactSecretString, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { askYesNo } from "./ask.js";
 import { runInteropInspect } from "./interop-inspect.js";
 import { writeCliFailure } from "./lib/json-out.js";
@@ -28,37 +28,15 @@ const HELP = `pancode interop <subcommand>
                [--project|--user] [--yes|-y] [--dry-run] [--verbose] [--json]
 
 Review one agent's resources. --verbose lists each skip. --json asks on stderr.
-Hooks, MCP servers and handbooks have separate prompts. --yes approves the whole plan.
+Hooks, MCP servers and handbooks need individual approval or an explicit --kind with --yes.
 To connect a delegation peer, run pancode configure --interop.
 `;
 
 type Entry = InteropAdoptionPlan["entries"][number];
 const safe = (text: string) => sanitizeMultilineDisplayText(text, true).text;
 
-function publicEntry({ files: _files, alternatives: _alternatives, hooks, server, ...entry }: Entry) {
-	const args = (argv: string[]) =>
-		argv.map((word, i) => (i && isSecretArgKey(argv[i - 1] ?? "") ? "[redacted]" : redactSecretString(word)));
-	if (hooks) return { ...entry, hooks: hooks.map((h) => ({ ...h, argv: args(h.argv) })) };
-	if (!server) return entry;
-	if (server.url !== undefined)
-		return {
-			...entry,
-			server: {
-				id: server.id,
-				url: redactUrlCredentials(server.url),
-				headerNames: Object.keys(server.headerValues).sort(),
-			},
-		};
-	return {
-		...entry,
-		server: {
-			id: server.id,
-			command: redactSecretString(server.command),
-			args: args(server.args),
-			envKeys: Object.keys(server.env).sort(),
-			cwd: server.cwd,
-		},
-	};
+function publicEntry({ files: _files, alternatives: _alternatives, server, ...entry }: Entry) {
+	return server ? { ...entry, server: publicMcpServer(server) } : entry;
 }
 
 export async function runInteropCommand(args: readonly string[]): Promise<number> {
@@ -117,6 +95,13 @@ export async function runInteropCommand(args: readonly string[]): Promise<number
 		...(scope ? { scope } : {}),
 		...(filter ? { kind: filter } : {}),
 	});
+	if (yes && !filter) {
+		for (const entry of plan.entries) {
+			if (entry.action !== "install" || !requiresSeparateReview(entry)) continue;
+			entry.action = "skip";
+			entry.reason = `${entry.id} requires separate approval. Review with pancode interop adopt ${kind.id} --kind ${entry.item.kind}${scope ? ` --${scope}` : ""}.`;
+		}
+	}
 	const offered = plan.entries.filter((e) => e.action === "install");
 	const context = interopContext(offered);
 	const interactive = !dryRun && !yes && offered.length && process.stdin.isTTY && (json || process.stdout.isTTY);

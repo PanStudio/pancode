@@ -9,7 +9,7 @@ import { pancodeProjectRoot } from "../../core/project-root.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { pancodeConfigPath } from "../../core/xdg.js";
 import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
-import { redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
+import { isSecretArgKey, redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
 import { withFrontmatterCache } from "../agents/index.js";
 import { validateHubPack } from "../hub/hub-validation.js";
 import { loadPromptTemplates } from "../hub/prompts/loader.js";
@@ -778,10 +778,33 @@ function safeDisplayLine(value: string): string {
 	return sanitizeMultilineDisplayText(value, true).text.replace(/\n/g, "\\n");
 }
 
+/** Redact literal argument values, never a shell program or part of a command. */
+export function publicMcpServer(server: AdoptedMcpServer) {
+	const { id } = server;
+	if (server.url !== undefined) {
+		const url = redactUrlCredentials(server.url);
+		return { id, url, masked: url !== server.url, headerNames: Object.keys(server.headerValues).sort() };
+	}
+	const args = server.args.map((word, i, argv) => {
+		if (!/^[\w./:@=+?,-]+$/u.test(word)) return word;
+		const flag = argv[i - 1] ?? "";
+		return /^--?[\w-]+$/u.test(flag) && isSecretArgKey(flag) ? "[redacted]" : redactSecretString(word);
+	});
+	return {
+		id,
+		command: server.command,
+		args,
+		masked: args.some((word, i) => word !== server.args[i]),
+		envKeys: Object.keys(server.env).sort(),
+		cwd: server.cwd,
+	};
+}
+
 export function adoptionTarget({ server, hooks }: InteropAdoptionEntry): string {
-	if (server?.url !== undefined) return safeDisplayLine(redactUrlCredentials(server.url));
-	const argv = server ? [server.command, ...server.args] : hooks?.[0]?.argv;
-	return argv ? safeDisplayLine(redactSecretString(shellJoin(argv))) : "";
+	if (!server) return hooks?.[0] ? safeDisplayLine(shellJoin(hooks[0].argv)) : "";
+	const shown = publicMcpServer(server);
+	const target = shown.url !== undefined ? shown.url : shellJoin([shown.command, ...shown.args]);
+	return safeDisplayLine(target) + (shown.masked ? " (a value is masked)" : "");
 }
 
 export function requiresSeparateReview({ item: { kind } }: InteropAdoptionEntry): boolean {
@@ -823,7 +846,9 @@ export function renderInteropAdoptionPlan(plan: InteropAdoptionPlan, options: { 
 							: []),
 						...(entry.server.url === undefined && entry.server.cwd ? [`  Cwd: ${safeDisplayLine(entry.server.cwd)}`] : []),
 						...(entry.server.url === undefined && Object.keys(entry.server.env).length
-							? [`  Env (values copied, not shown): ${Object.keys(entry.server.env).sort().map(safeDisplayLine).join(", ")}`]
+							? [
+									`  Environment keys can change which code runs (values copied, not shown): ${Object.keys(entry.server.env).sort().map(safeDisplayLine).join(", ")}`,
+								]
 							: []),
 					]
 				: []),

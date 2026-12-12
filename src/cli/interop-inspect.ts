@@ -18,7 +18,8 @@ async function interopInspectSnapshot() {
 	const settings = readSettings();
 	const proposals = new Set(interopProposals(report, settings).map((proposal) => proposal.kind));
 	const entries = planInteropReview(report).flatMap((plan) => plan.entries);
-	const adoption = new Map(entries.map((entry) => [entry.item, entry]));
+	const adoption = new Map(entries.filter((e) => e.action === "skip").map((entry) => [entry.item, entry]));
+	for (const entry of entries) if (entry.action === "install") adoption.set(entry.item, entry);
 	const recommended = entries.filter((entry) => entry.recommendation);
 	const configured = new Set(settings.integrations.externalAgents.entries.map((agent) => agent.id));
 	const configuredRuntimes = new Set(settings.connections.map((connection) => connection.runtime));

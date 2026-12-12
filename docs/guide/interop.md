@@ -634,9 +634,12 @@ skipping it. Its SHA-256 identifies the reviewed projection; the hub engine
 also records its standard full-tree integrity pin when publishing the pack.
 `--dry-run` prints the plan and writes nothing. Otherwise PanCode asks
 for approval in a terminal. Without a terminal, the plan remains unexecuted
-unless `--yes` was supplied. An explicit `--yes` approves that command's
-whole plan, including hooks or MCP servers if present. Review with `--dry-run`
-and narrow it with `--kind` first. Declining installs nothing. Installation rechecks
+unless `--yes` was supplied. Without `--kind`, `--yes` skips hooks, MCP servers
+and user handbooks and prints how to review them. An explicit kind such as
+`--kind hook --yes` approves **every** matching entry, including project sources.
+Use `--dry-run` first. Hook commands appear in full, including in `--json`.
+MCP reviews mark masked literal values and name environment keys that can
+change what runs. Declining installs nothing. Installation rechecks
 the source against the reviewed content; a changed source requires a new plan.
 Each pack publishes atomically through the hub engine; a multi-pack
 plan may report successful packs alongside failures, and any diagnostic exits 1.

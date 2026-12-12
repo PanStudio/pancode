@@ -17,7 +17,6 @@ import {
 	requiresSeparateReview,
 } from "../domains/interop/index.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
-import { redactSecretString } from "../lib/secrets/redaction.js";
 import { railPrefix } from "./configure-connection.js";
 import type { Wizard } from "./configure-onboarding-state.js";
 import type { SectionIo } from "./configure-sections.js";
@@ -145,7 +144,7 @@ async function review(wizard: Picker, plans: InteropAdoptionPlan[]): Promise<num
 		cursor = page.indexOf(choice);
 		if (requiresSeparateReview(choice.entry)) {
 			const text = renderInteropAdoptionPlan(single(choice), { verbose: true });
-			if (await confirmSetupChange(wizard, redactSecretString(text), `Import ${subject(choice)}`)) {
+			if (await confirmSetupChange(wizard, text, `Import ${subject(choice)}`)) {
 				apply(choice);
 				items.splice(offset + cursor, 1);
 			}
@@ -199,7 +198,7 @@ export async function runWorkspaceInteropImport(io: SectionIo): Promise<void> {
 	for (const line of summary) io.out.write(`${line}\n`);
 	if (!io.rl.interactive) {
 		for (const plan of plans)
-			io.out.write(`${sanitizeMultilineDisplayText(redactSecretString(renderInteropAdoptionPlan(plan)), true).text}\n`);
+			io.out.write(`${sanitizeMultilineDisplayText(renderInteropAdoptionPlan(plan), true).text}\n`);
 		return;
 	}
 	const presenter = createInstallPresenter({ stream: io.out });

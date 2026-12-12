@@ -9,6 +9,7 @@ export {
 	applyInteropAdoption,
 	isAdoptableKind,
 	planInteropAdoption,
+	publicMcpServer,
 	renderInteropAdoptionPlan,
 	requiresSeparateReview,
 } from "./adopt.js";
