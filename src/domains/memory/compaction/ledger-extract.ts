@@ -111,17 +111,12 @@ export function priorCompactionContextEntries(
 	const compaction = entries[compactionIndex];
 	if (compaction?.kind !== "compactionSummary") return [];
 
-	let firstKeptIndex = -1;
-	if (compaction.firstKeptTurnId.length > 0) {
-		for (let index = 0; index < compactionIndex; index++) {
-			if (entries[index]?.turnId === compaction.firstKeptTurnId) {
-				firstKeptIndex = index;
-				break;
-			}
-		}
-	}
-
-	const retainedSuffix = firstKeptIndex >= 0 ? entries.slice(firstKeptIndex, compactionIndex) : [];
+	if (!compaction.firstKeptTurnId) return [compaction];
+	const first = entries.findIndex((entry) => entry.turnId === compaction.firstKeptTurnId);
+	if (first < 0) return [compaction];
+	// A portable cut over the original ledger can straddle a native checkpoint.
+	// Replay keeps only the latest summary, so the next paid pass must do the same.
+	const retainedSuffix = entries.slice(first, compactionIndex).filter((entry) => entry.kind !== "compactionSummary");
 	// Put the summary first: semantically it precedes the retained suffix even
 	// though append-only session order stores the summary after that suffix.
 	return [compaction, ...retainedSuffix];
