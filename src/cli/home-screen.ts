@@ -115,9 +115,10 @@ function formatEntryHint(entry: HomeEntry, narrow: boolean, now: number): string
 	}
 	if (entry.kind === "resume") {
 		const project = sanitizeCallTargetText(entry.project);
-		if (narrow) return project;
+		const head = entry.liveState !== undefined ? `${entry.liveState} ${GLYPH.sep} ${project}` : project;
+		if (narrow) return head;
 		const age = entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null;
-		return age !== null && age !== "—" ? `${project}  ${age}` : project;
+		return age !== null && age !== "—" ? `${head}  ${age}` : head;
 	}
 	return sanitizeCallTargetText(entry.hint);
 }
@@ -131,9 +132,13 @@ function buildSelectChoices(
 	for (const section of sections) {
 		for (const entry of section.entries) {
 			const hint = formatEntryHint(entry, narrow, now);
+			const mark =
+				entry.kind === "resume" && entry.liveState !== undefined
+					? `${entry.liveState === "waiting" ? GLYPH.warn : GLYPH.running} `
+					: "";
 			choices.push({
 				value: entry,
-				label: sanitizeCallTargetText(entry.label),
+				label: `${mark}${sanitizeCallTargetText(entry.label)}`,
 				...(hint !== undefined ? { hint } : {}),
 				...(narrow ? {} : { section: section.title }),
 			});
