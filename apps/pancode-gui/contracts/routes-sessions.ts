@@ -575,6 +575,15 @@ export const sessionRoutes = {
 		summary: "A saved session's history as Markdown, read from its ledger without starting an engine",
 		...runtimeRoutes.storedTranscript,
 	}),
+	observeSession: defineRoute({
+		...get,
+		params: Type.Object({ id: Id, sessionId: Id }, { additionalProperties: false }),
+		query: Type.Object({ ticket: Type.Optional(Type.String({ maxLength: 64 })) }, { additionalProperties: false }),
+		response: Type.String(),
+		stream: true,
+		summary: "Read-only live observer stream for a session held open by another local process",
+		...runtimeRoutes.observeSession,
+	}),
 	takeOverSession: defineRoute({
 		...post,
 		status: 200,

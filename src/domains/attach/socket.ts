@@ -26,6 +26,8 @@ const SOCKET_PATH_MAX_BYTES = 103;
 export const ATTACH_WINDOWS_ERROR = "attach needs a Unix domain socket, which this build does not use on Windows";
 /** A client that reads this far behind the host is dropped rather than buffered without bound. */
 const CLIENT_BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
+/** Largest single NDJSON line a client buffers from a host before treating the link as corrupt/overflowed. */
+export const ATTACH_SERVER_LINE_MAX_BYTES = 2 * 1024 * 1024;
 
 export function attachSocketPath(sessionId: string): string {
 	assertSafeId(sessionId, "session");
@@ -61,8 +63,12 @@ function ownerOnlyDir(dir: string): void {
 	if ((stat.mode & 0o077) !== 0) chmodSync(dir, 0o700);
 }
 
-/** Split a byte stream into lines, refusing one longer than the protocol allows. */
-function lineReader(onLine: (line: string) => void, onOverflow: () => void): (chunk: Buffer) => void {
+/** Split a byte stream into lines, refusing one longer than `maxBytes`. */
+function boundedLineReader(
+	maxBytes: number,
+	onLine: (line: string) => void,
+	onOverflow: () => void,
+): (chunk: Buffer) => void {
 	let pending = "";
 	return (chunk) => {
 		pending += chunk.toString("utf8");
@@ -73,11 +79,19 @@ function lineReader(onLine: (line: string) => void, onOverflow: () => void): (ch
 			pending = pending.slice(end + 1);
 			if (line.length > 0) onLine(line);
 		}
-		if (Buffer.byteLength(pending, "utf8") > ATTACH_CLIENT_LINE_MAX_BYTES) {
+		if (Buffer.byteLength(pending, "utf8") > maxBytes) {
 			pending = "";
 			onOverflow();
 		}
 	};
+}
+
+/** Client-side bounded line splitter for host NDJSON events on an attach socket. */
+export function attachClientLineReader(
+	onLine: (line: string) => void,
+	onOverflow: () => void,
+): (chunk: Buffer) => void {
+	return boundedLineReader(ATTACH_SERVER_LINE_MAX_BYTES, onLine, onOverflow);
 }
 
 export function createUnixSocketTransport(sessionId: string): AttachTransport {
@@ -130,7 +144,8 @@ export function createUnixSocketTransport(sessionId: string): AttachTransport {
 					channel = accept(connection);
 					socket.on(
 						"data",
-						lineReader(
+						boundedLineReader(
+							ATTACH_CLIENT_LINE_MAX_BYTES,
 							(line) => channel?.receive(line),
 							() => socket.destroy(),
 						),

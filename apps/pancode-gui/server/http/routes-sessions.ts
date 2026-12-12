@@ -4,10 +4,12 @@ import type { Hono } from "hono";
 import { routes } from "../../contracts/routes.js";
 import type { Commands } from "../services/commands.js";
 import type { EventHub } from "../services/event-hub.js";
+import { AppProblem } from "../services/problem.js";
 import type { SessionControls } from "../services/session-control.js";
 import type { SessionService } from "../services/sessions.js";
 import { TranscriptDownload } from "../services/transcript-download.js";
 import { requestClient } from "./auth.js";
+import { observeStream } from "./sse.js";
 import { idempotencyKey, register } from "./validate.js";
 export function sessionRoutes(
 	app: Hono,
@@ -243,6 +245,13 @@ export function sessionRoutes(
 		);
 	});
 	register(app, hub, routes.storedTranscript, ({ params }) => sessions.transcript(params.id, params.sessionId));
+	register(app, hub, routes.observeSession, async ({ params }, context) => {
+		await workspaces.get(params.id);
+		if (supervisor.knows(params.sessionId)) {
+			throw new AppProblem("conflict", "Session is already open in this server.");
+		}
+		return observeStream(context, (send, signal) => sessions.observe(params.id, params.sessionId, send, signal));
+	});
 	register(app, hub, routes.takeOverSession, ({ params }, context) =>
 		commands.run(`session.take-over:${params.sessionId}`, idempotencyKey(context), params, () =>
 			sessions.takeOver(params.id, params.sessionId),

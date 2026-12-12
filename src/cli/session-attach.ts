@@ -13,6 +13,7 @@
  */
 
 import { lstatSync } from "node:fs";
+import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
 import {
 	applyAttachEvent,
@@ -27,7 +28,27 @@ import {
 	type AttachRole,
 	parseAttachEvent,
 } from "../domains/attach/protocol.js";
-import { attachSocketPath, connectAttachSocket } from "../domains/attach/socket.js";
+import {
+	attachClientLineReader,
+	attachSocketPath,
+	attachSocketReady,
+	connectAttachSocket,
+} from "../domains/attach/socket.js";
+import { listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
+
+/** Bounded backoff schedule for transient link drops while the session owner stays alive. */
+const RECONNECT_DELAYS_MS = [200, 400, 800, 1_200, 1_600, 2_000] as const;
+
+function ownerStateFor(sessionId: string): "live" | "stopped" | "unknown" {
+	const live = listLiveSessions().sessions.find((view) => view.record.id === sessionId);
+	if (live !== undefined) {
+		const hostState = ownerOnThisHost(live);
+		if (hostState === "gone" || live.terminateRequested) return "stopped";
+		if (hostState === "alive") return "live";
+		return live.stale ? "stopped" : "live";
+	}
+	return attachSocketReady(sessionId) ? "live" : "unknown";
+}
 
 const USAGE = `usage: pancode session attach <id> [--role observer|approver|pair] [--label <name>] [--json [--protocol 1|2]]
 
@@ -105,69 +126,203 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 		return 1;
 	}
 	return new Promise<number>((resolve) => {
-		const socket = connectAttachSocket(parsed.id);
-		let attached = false;
+		let generation = 0;
+		let activeSocket: Socket | null = null;
+		let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+		let reconnectAttempt = 0;
+		let everAttached = false;
+		let connected = false;
+		let explicitClose = false;
+		let sawHostBye = false;
 		let finished = false;
+		let stdinClosedBeforeHello = process.stdin.readableEnded;
 		let input: ReturnType<typeof createInterface> | null = null;
+
+		const clearReconnectTimer = (): void => {
+			if (reconnectTimer !== null) {
+				clearTimeout(reconnectTimer);
+				reconnectTimer = null;
+			}
+		};
 		const finish = (code: number): void => {
 			if (finished) return;
 			finished = true;
+			clearReconnectTimer();
+			generation += 1;
 			input?.close();
-			process.off("SIGINT", interrupt);
-			socket.destroy();
+			process.off("SIGINT", leave);
+			process.off("SIGTERM", leave);
+			activeSocket?.destroy();
+			activeSocket = null;
 			resolve(code);
 		};
 		const send = (value: unknown): void => {
-			if (!socket.destroyed) socket.write(`${JSON.stringify(value)}\n`);
+			if (activeSocket !== null && !activeSocket.destroyed) activeSocket.write(`${JSON.stringify(value)}\n`);
 		};
-		const interrupt = (): void => {
+		const leave = (): void => {
+			explicitClose = true;
 			send({ v: parsed.version, type: "bye" });
 			finish(0);
 		};
-		process.on("SIGINT", interrupt);
-		socket.on("error", (error: NodeJS.ErrnoException) => {
-			if (attached) {
-				finish(1);
-				return;
-			}
-			const closed = error.code === "ENOENT" || error.code === "ECONNREFUSED";
-			process.stderr.write(
-				closed
-					? `pancode session attach: session ${parsed.id} is not open for attach on this host (${path}); its operator runs /attach observe, /attach approve or /attach pair first\n`
-					: `pancode session attach: ${error.message}\n`,
-			);
-			finish(1);
-		});
-		socket.on("connect", () => {
-			send({
-				v: parsed.version,
-				type: "hello",
-				role: parsed.role,
-				...(parsed.label !== undefined ? { label: parsed.label } : {}),
-			});
+		process.on("SIGINT", leave);
+		process.on("SIGTERM", leave);
+
+		const ensureInput = (): void => {
+			if (input !== null) return;
 			input = createInterface({ input: process.stdin, terminal: false });
 			input.on("line", (line) => {
+				if (finished) return;
+				if (!connected) {
+					if (parsed.json) return;
+					const typed = attachInputCommand(line, view);
+					if ("quit" in typed) leave();
+					else if (!("nothing" in typed)) process.stderr.write("attach: reconnecting; command not sent\n");
+					return;
+				}
 				if (parsed.json) {
-					if (line.trim().length > 0 && !socket.destroyed) socket.write(`${line}\n`);
+					if (line.trim().length > 0 && activeSocket !== null && !activeSocket.destroyed) {
+						try {
+							const parsedCmd = JSON.parse(line) as { type?: unknown };
+							if (parsedCmd?.type === "bye") explicitClose = true;
+						} catch {
+							// Let the host reject malformed JSON lines cleanly.
+						}
+						activeSocket.write(`${line}\n`);
+					}
 					return;
 				}
 				const typed = attachInputCommand(line, view);
 				if ("command" in typed) send({ v: parsed.version, ...typed.command });
-				else if ("quit" in typed) interrupt();
+				else if ("quit" in typed) leave();
 				else if ("problem" in typed) process.stderr.write(`attach: ${typed.problem}\n`);
 			});
-		});
-		const lines = createInterface({ input: socket, terminal: false });
-		// The socket's own error listener reports a failure; the reader over it re-emits that error and must not throw.
-		lines.on("error", () => undefined);
-		lines.on("line", (line) => {
-			const event = parseAttachEvent(line);
-			if (parsed.json) process.stdout.write(`${line}\n`);
-			if (event === null) return;
-			if (event.type === "hello") attached = true;
-			applyAttachEvent(view, event);
-			if (!parsed.json) for (const text of renderAttachEvent(event, view)) process.stdout.write(`${text}\n`);
-		});
-		socket.on("close", () => finish(attached ? 0 : 1));
+			input.on("close", () => {
+				if (finished) return;
+				if (!everAttached) {
+					stdinClosedBeforeHello = true;
+					return;
+				}
+				if (process.stdin.isTTY === true || !stdinClosedBeforeHello) {
+					// Explicit EOF after attach leaves cleanly; piped `/dev/null` that ended before hello keeps watching.
+					leave();
+				}
+			});
+		};
+
+		const scheduleReconnect = (initialDisconnect: boolean): void => {
+			if (finished || explicitClose || sawHostBye || parsed.json || !everAttached) {
+				finish(everAttached ? 0 : 1);
+				return;
+			}
+			const state = ownerStateFor(parsed.id);
+			if (state === "stopped" || (state === "unknown" && reconnectAttempt >= 1)) {
+				process.stderr.write(`attach: session ${parsed.id} owner stopped\n`);
+				finish(1);
+				return;
+			}
+			const delay = RECONNECT_DELAYS_MS[reconnectAttempt];
+			if (delay === undefined) {
+				process.stderr.write(
+					`attach: lost connection to session ${parsed.id} after ${RECONNECT_DELAYS_MS.length} reconnect attempts\n`,
+				);
+				finish(1);
+				return;
+			}
+			if (initialDisconnect) {
+				process.stderr.write(`attach: connection lost to session ${parsed.id}; reconnecting…\n`);
+			}
+			reconnectAttempt += 1;
+			clearReconnectTimer();
+			reconnectTimer = setTimeout(() => {
+				reconnectTimer = null;
+				if (!finished && !explicitClose) openConnection();
+			}, delay);
+			reconnectTimer.unref?.();
+		};
+
+		const openConnection = (): void => {
+			generation += 1;
+			const myGen = generation;
+			activeSocket?.destroy();
+			const socket = connectAttachSocket(parsed.id);
+			activeSocket = socket;
+			connected = false;
+			let handledDrop = false;
+
+			const handleDrop = (initialError?: NodeJS.ErrnoException): void => {
+				if (handledDrop || myGen !== generation || finished) return;
+				handledDrop = true;
+				connected = false;
+				if (!everAttached) {
+					if (initialError !== undefined) {
+						const closed = initialError.code === "ENOENT" || initialError.code === "ECONNREFUSED";
+						process.stderr.write(
+							closed
+								? `pancode session attach: session ${parsed.id} is not open for attach on this host (${path}); its operator runs /attach observe, /attach approve or /attach pair first\n`
+								: `pancode session attach: ${initialError.message}\n`,
+						);
+					}
+					finish(1);
+					return;
+				}
+				if (explicitClose || sawHostBye) {
+					finish(0);
+					return;
+				}
+				if (parsed.json) {
+					finish(initialError !== undefined ? 1 : 0);
+					return;
+				}
+				scheduleReconnect(reconnectAttempt === 0);
+			};
+
+			socket.on("error", (error: NodeJS.ErrnoException) => {
+				if (myGen !== generation || finished) return;
+				handleDrop(error);
+			});
+
+			socket.on("connect", () => {
+				if (myGen !== generation || finished) {
+					socket.destroy();
+					return;
+				}
+				connected = true;
+				send({
+					v: parsed.version,
+					type: "hello",
+					role: parsed.role,
+					...(parsed.label !== undefined ? { label: parsed.label } : {}),
+				});
+				ensureInput();
+			});
+
+			socket.on(
+				"data",
+				attachClientLineReader(
+					(line) => {
+						if (myGen !== generation || finished) return;
+						const event = parseAttachEvent(line);
+						if (parsed.json) process.stdout.write(`${line}\n`);
+						if (event === null) return;
+						if (event.type === "hello") {
+							everAttached = true;
+							reconnectAttempt = 0;
+						}
+						if (event.type === "bye") sawHostBye = true;
+						applyAttachEvent(view, event);
+						if (!parsed.json) for (const text of renderAttachEvent(event, view)) process.stdout.write(`${text}\n`);
+					},
+					() => {
+						if (myGen !== generation || finished) return;
+						process.stderr.write("attach: host event exceeded frame size bound; dropping connection\n");
+						socket.destroy();
+					},
+				),
+			);
+
+			socket.on("close", () => handleDrop());
+		};
+
+		openConnection();
 	});
 }

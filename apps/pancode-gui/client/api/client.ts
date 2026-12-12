@@ -38,6 +38,13 @@ export function createClient(
 		return query;
 	};
 	let epoch: string | undefined;
+	const mintStreamTicket = async (): Promise<string> => {
+		try {
+			return await credentials.ticket();
+		} catch (error) {
+			throw error instanceof CredentialProblem ? new ApiProblem(error.problem) : error;
+		}
+	};
 	return {
 		/** Whether this document opened with anything that can open a client. */
 		signedIn: credentials.available(),
@@ -53,15 +60,18 @@ export function createClient(
 		/** The event stream's address: a ticket from this app opens it, never a bearer in the URL. */
 		async eventsUrl(after?: string) {
 			const query = boundQuery();
-			let ticket: string;
-			try {
-				ticket = await credentials.ticket();
-			} catch (error) {
-				throw error instanceof CredentialProblem ? new ApiProblem(error.problem) : error;
-			}
-			query.set("ticket", ticket);
+			query.set("ticket", await mintStreamTicket());
 			if (after !== undefined) query.set("after", after);
 			return `${prefix}${routes.events.path}?${query}`;
+		},
+		/** Read-only observer stream for a live session held by another process, authenticated by single-use ticket. */
+		async observeSessionUrl(workspaceId: string, sessionId: string) {
+			const query = boundQuery();
+			query.set("ticket", await mintStreamTicket());
+			const path = routes.observeSession.path
+				.replace(":id", encodeURIComponent(workspaceId))
+				.replace(":sessionId", encodeURIComponent(sessionId));
+			return `${prefix}${path}?${query}`;
 		},
 		/** `signal` cancels the request itself; a cancelled call rejects with the abort, never as "server unavailable". */
 		async call<R extends Route>(

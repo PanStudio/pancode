@@ -13,8 +13,8 @@ import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
+import { createAttachController } from "../../session-control/attach-host.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
-import { createAttachController } from "../attach-host.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, appendReferenceCard, TURN_TIMING_ENTRY } from "../command-output.js";
 import { createFolderReport } from "../folder-report.js";
@@ -418,22 +418,29 @@ export function createAppPresentation(scope: ApplicationScope) {
 				);
 			})
 		: undefined;
-	// `/attach`: a second terminal watches this session, answers its card, or pairs.
-	const attachController = createAttachController({
-		bus: deps.bus,
-		chat: deps.chat,
-		...(deps.session ? { session: deps.session } : {}),
+	// `/attach`: the shared chat loop owns attach lifecycle and snapshots; the terminal injects its thin screen ports.
+	const attachScreenPorts = {
 		cards: () => scope.overlayLifecycle.permissionCards(),
 		questions: () => scope.overlayLifecycle.askUserQuestions(),
-		notice: (level, text) => appendNotice(level, text, busNoticeSink),
-		showTurn: (text, origin) => scope.showMachineTurn(text, origin),
+		notice: (level: "info" | "warn", text: string) => appendNotice(level, text, busNoticeSink),
+		showTurn: (text: string, origin: string) => scope.showMachineTurn(text, origin),
 		dispatch: deps.dispatch,
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
 		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
 		getLastTurnSummary: () => presentation.harnessFacts.settlements().lastTurn,
-		comms: { chat: deps.chat, ...(deps.recallForComms ? { recall: deps.recallForComms } : {}) },
-	});
+		...(deps.recallForComms ? { recallForComms: deps.recallForComms } : {}),
+	};
+	const attachController =
+		deps.chat.attach ??
+		createAttachController({
+			bus: deps.bus,
+			chat: deps.chat,
+			...(deps.session ? { session: deps.session } : {}),
+			...attachScreenPorts,
+		});
+	const unbindAttachScreen = deps.chat.bindAttachScreen?.(attachScreenPorts);
+	if (unbindAttachScreen) getTerminationCoordinator().onDrain(unbindAttachScreen);
 	deps.registerAttachPagePort?.(attachController.pagePort);
 
 	return {

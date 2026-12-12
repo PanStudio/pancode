@@ -211,6 +211,10 @@ export interface AttachPage {
 export interface AttachStatus {
 	/** The agent status machine's phase (`idle`, `streaming`, `tool_blocked`, ...). */
 	phase: string;
+	/** Active turn id when running, or null between turns (v2). */
+	turnId?: string | null;
+	/** Active branch leaf turn id on the ledger, or null when none yet (v2). */
+	leafTurnId?: string | null;
 }
 
 export interface AttachPresenceEntry {
@@ -273,8 +277,8 @@ export type AttachEventBody =
 	| { type: "hello"; clientId: string; sessionId: string | null; role: AttachRole; manifest?: AttachManifest }
 	| { type: "role"; role: AttachRole; manifest?: AttachManifest }
 	| { type: "presence"; clients: AttachPresenceEntry[] }
-	| { type: "replay"; blocks: AttachBlock[]; omitted: number }
-	| { type: "block"; block: AttachBlock }
+	| { type: "replay"; blocks: AttachBlock[]; omitted: number; keys?: string[] }
+	| { type: "block"; block: AttachBlock; key?: string }
 	| { type: "status"; status: AttachStatus }
 	| { type: "approval.open"; request: AttachApprovalView }
 	| { type: "approval.closed"; requestId: string; status: "granted" | "denied" | "expired"; decidedBy?: string }
@@ -298,7 +302,17 @@ export type AttachServerEvent = { v: AttachProtocolVersion } & AttachEventBody;
 /** Live events the host session publishes to every attached client; `question.*` and `event` reach v2 clients only. */
 export type AttachLiveEvent = Extract<
 	AttachEventBody,
-	{ type: "block" | "status" | "approval.open" | "approval.closed" | "question.open" | "question.closed" | "event" }
+	{
+		type:
+			| "replay"
+			| "block"
+			| "status"
+			| "approval.open"
+			| "approval.closed"
+			| "question.open"
+			| "question.closed"
+			| "event";
+	}
 >;
 
 /** Whether a client at `version` receives an event of this type. */
@@ -494,17 +508,25 @@ function clip(text: string): string {
 /** The host reminders a request opens with; the model reads them, an attached client reads the operator's words. */
 const LEADING_REMINDERS = /^(?:<system-reminder>\n[\s\S]*?\n<\/system-reminder>(?:\n\n|$))+/u;
 
-/** A transcript block bounded for the wire. */
+/** A transcript block bounded for the wire, stripped to its closed protocol fields. */
 export function attachBlock(block: AttachBlock): AttachBlock {
 	switch (block.kind) {
 		case "tool":
-			return { ...block, args: clip(block.args) };
+			return { kind: "tool", name: block.name, args: clip(block.args), viaGateway: block.viaGateway };
 		case "request":
-			return { ...block, text: clip(block.text.replace(LEADING_REMINDERS, "")) };
-		case "note":
+			return { kind: "request", text: clip(block.text.replace(LEADING_REMINDERS, "")) };
 		case "response":
+			return { kind: "response", text: clip(block.text), reasoning: block.reasoning, model: block.model };
 		case "result":
-			return { ...block, text: clip(block.text) };
+			return {
+				kind: "result",
+				name: block.name,
+				text: clip(block.text),
+				failed: block.failed,
+				viaGateway: block.viaGateway,
+			};
+		case "note":
+			return { kind: "note", title: block.title, text: clip(block.text) };
 	}
 }
 
@@ -605,9 +627,20 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			break;
 		case "replay":
 			if (!Array.isArray(value.blocks)) return null;
+			if (
+				value.keys !== undefined &&
+				(!Array.isArray(value.keys) ||
+					value.keys.length !== value.blocks.length ||
+					!value.keys.every((key) => typeof key === "string"))
+			)
+				return null;
 			break;
 		case "block":
 			if (!isRecord(value.block)) return null;
+			if (value.key !== undefined && typeof value.key !== "string") return null;
+			break;
+		case "status":
+			if (!isRecord(value.status) || typeof value.status.phase !== "string") return null;
 			break;
 		case "approval.open":
 			if (!isRecord(value.request) || typeof value.request.requestId !== "string") return null;
