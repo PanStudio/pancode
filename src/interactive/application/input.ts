@@ -46,11 +46,13 @@ function matchesTriggerRelease(
 ): boolean {
 	for (const key of keys) {
 		if (matchesKeyFn(data, key)) return true;
-		const parts = key.split("+");
-		if (parts.length < 2) continue;
-		const base = parts[parts.length - 1] as KeyId;
+		const trailingPlus = key.endsWith("++");
+		const parts = trailingPlus ? key.slice(0, -2).split("+") : key.split("+");
+		if (!trailingPlus && parts.length < 2) continue;
+		const base = (trailingPlus ? "+" : parts[parts.length - 1]) as KeyId;
+		const mods = trailingPlus ? parts : parts.slice(0, -1);
 		if (matchesKeyFn(data, base)) return true;
-		for (const mod of parts.slice(0, -1)) {
+		for (const mod of mods) {
 			if (matchesKeyFn(data, `${mod}+${base}` as KeyId)) return true;
 		}
 	}
@@ -95,8 +97,12 @@ function createVoiceController(scope: ApplicationScope) {
 							]
 						: [{ label: "Cancel dictation", description: `Abort ${phase} without inserting text` }];
 			const closeOption = { label: "Close", description: "Dismiss without changing voice state" };
-			const settingsOption = { label: "Keybinding settings", description: "Open Keyboard settings (interface.keybindings)" };
-			const options = kind === "status" ? [closeOption, ...primary, settingsOption] : [...primary, settingsOption, closeOption];
+			const settingsOption = {
+				label: "Keybinding settings",
+				description: "Open Keyboard settings (interface.keybindings)",
+			};
+			const options =
+				kind === "status" ? [closeOption, ...primary, settingsOption] : [...primary, settingsOption, closeOption];
 			const result = await scope.overlayLifecycle.openTransientAskUserOverlayState([
 				{
 					header: kind === "status" ? "Voice status" : "Voice",

@@ -78,9 +78,7 @@ function engineUnsupported(): string | null {
 }
 
 /** First capture program on PATH emitting 16 kHz mono s16le PCM to stdout, or a user-facing reason none can run. */
-function resolveCapture(
-	env: NodeJS.ProcessEnv = process.env,
-): { name: string; file: string; args: string[] } | string {
+function resolveCapture(env: NodeJS.ProcessEnv = process.env): { name: string; file: string; args: string[] } | string {
 	if (!env.PULSE_SERVER) {
 		if (env.SSH_CONNECTION || env.SSH_TTY)
 			return "Dictation records the machine PanCode runs on, and this session is over SSH. Dictate in a local PanCode.";
@@ -159,7 +157,11 @@ export function formatVoiceStatus(
 		typeof capture === "string"
 			? capture.startsWith("Dictation needs ")
 				? "none found on PATH"
-				: capture
+				: capture.includes("over SSH")
+					? "unavailable over SSH without PULSE_SERVER"
+					: capture.startsWith("WSL has no audio server")
+						? "unavailable (no WSLg PulseServer or PULSE_SERVER)"
+						: capture
 			: `${capture.name} (${capture.file}; mic untested)`;
 	const engineText = unsupported
 		? `${ENGINE.pkg}@${ENGINE.version} (${unsupported})`
