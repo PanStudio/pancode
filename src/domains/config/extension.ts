@@ -4,6 +4,7 @@ import {
 	type PancodeSettings,
 	type SettingsMutator,
 	type SettingsReloadFailure,
+	settingsReadPath,
 	settingsReloadFailure,
 } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
@@ -11,7 +12,7 @@ import type { DomainBundle, DomainContext, DomainExtension } from "../../core/do
 import { configureGitCommitAttribution } from "../../core/git-commit-attribution.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../../core/guardrails.js";
 import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
-import { keepRouteLayers } from "../../core/route-layers.js";
+import { attachRouteLayers, keepRouteLayers, routeLayersOf } from "../../core/route-layers.js";
 import { pinRunSettings } from "../../core/run-overrides.js";
 import type { ChangeKind } from "../../core/settings-change-kind.js";
 import { formatSettingsLayerWarning } from "../../core/settings-layer-diagnostics.js";
@@ -19,9 +20,15 @@ import {
 	readLayeredSettings,
 	readStrictLayeredSettings,
 	type SettingsOrigin,
+	settingsSourceFor,
 	updateLayeredSettings,
 	updateProjectLocalSettings,
 } from "../../core/settings-layers.js";
+import {
+	filterSnapshotKnownAgentRoutes,
+	type SnapshotRouteBaseline,
+	type SnapshotRouteNotice,
+} from "../../core/settings-validate-sections.js";
 import type { ConfigChangePayload, ConfigChangeScope, ConfigChangeSource } from "../../core/telemetry/live-events.js";
 import { onHostInterfaceChange, withHostInterface } from "../../core/terminal-host.js";
 import { assertAgentIdNamespace } from "./agent-namespace.js";
@@ -55,8 +62,10 @@ export function createConfigBundle(
 	let watcher: ConfigWatcher | null = null;
 	let stopHostFollow: (() => void) | null = null;
 	let snapshot: PancodeSettings | null = null;
+	let routeBaseline: SnapshotRouteBaseline | null = null;
 	let reloadFailure: string | null = null;
 	let projectWarning: string | null = null;
+	let knownAgentWarning: string | null = null;
 	let reloadsHeld = options.holdReloads === true;
 	let reloadPending = false;
 	const sessionConnections = new Map<string, PancodeSettings["connections"][number]>();
@@ -72,6 +81,28 @@ export function createConfigBundle(
 	 * The snapshot a layered read becomes: session connections kept, run pins and the terminal host's interface values
 	 * for keys no layer sets (terminal-host.ts), with the sources that decided which keys those are.
 	 */
+	function captureRouteBaseline(settings: Readonly<PancodeSettings>): SnapshotRouteBaseline {
+		return {
+			routes: structuredClone(settings.routes),
+			routeSets: structuredClone(settings.routeSets),
+			routeLayers: structuredClone(routeLayersOf(settings, { includeDefault: false })),
+		};
+	}
+
+	function formatKnownAgentNotices(
+		notices: ReadonlyArray<SnapshotRouteNotice>,
+		sources: Readonly<Record<string, SettingsOrigin>> | undefined,
+	): string | null {
+		if (notices.length === 0) return null;
+		const userFile = settingsReadPath();
+		const originLabel = (notice: SnapshotRouteNotice): string => {
+			const origin = notice.origin ?? (sources ? settingsSourceFor(sources, notice.path) : "user");
+			return origin === "user" || origin === "built-in" ? userFile : origin;
+		};
+		const detail = notices.map((n) => `${originLabel(n)}: ${n.path}: ${n.message}`).join("; ");
+		return `[pancode:config] ${detail}; continuing with valid settings`;
+	}
+
 	function settle(settings: PancodeSettings, sources: Record<string, SettingsOrigin>): PancodeSettings {
 		const settled = withHostInterface(retainSessionConnections(settings), (path) => sources[path] !== undefined);
 		sourcesFor = { snapshot: settled, sources };
@@ -176,9 +207,28 @@ export function createConfigBundle(
 		}
 		publishReloadFailure(null);
 		snapshot = settle(next, nextSources);
+		routeBaseline = captureRouteBaseline(snapshot);
+		knownAgentWarning = null;
 		configureGitCommitAttribution(next.integrations.git);
 		if (!prev) return;
 		dispatchChange(prev, snapshot, "file");
+	}
+
+	function syncKnownAgents(): void {
+		if (!snapshot || !routeBaseline) return;
+		const externalAgentIds = new Set(snapshot.integrations.externalAgents.entries.map((entry) => entry.id));
+		const filtered = filterSnapshotKnownAgentRoutes(routeBaseline, externalAgentIds);
+		const currentSources = sourcesFor?.snapshot === snapshot ? sourcesFor.sources : undefined;
+		const warning = formatKnownAgentNotices(filtered.notices, currentSources);
+		if (warning !== null && warning !== knownAgentWarning) writeDiagnostic(warning);
+		knownAgentWarning = warning;
+		const nextSnapshot = structuredClone(snapshot);
+		keepConnectionOrigins(snapshot.connections, nextSnapshot.connections);
+		nextSnapshot.routes = filtered.routes;
+		nextSnapshot.routeSets = filtered.routeSets;
+		attachRouteLayers(nextSnapshot, filtered.routeLayers);
+		snapshot = nextSnapshot;
+		if (currentSources !== undefined) sourcesFor = { snapshot: nextSnapshot, sources: currentSources };
 	}
 
 	const extension: DomainExtension = {
@@ -203,6 +253,7 @@ export function createConfigBundle(
 				if (projectWarning !== null) writeDiagnostic(projectWarning);
 				snapshot = settle(layered.settings, layered.sources);
 			}
+			routeBaseline = captureRouteBaseline(snapshot);
 			configureGitCommitAttribution(snapshot.integrations.git);
 			// A command that loads domains without the session composition root (fleet, init, the context wiki)
 			// still honors the operator's limits; a session's effective view replaces this projection.
@@ -239,12 +290,15 @@ export function createConfigBundle(
 			return next;
 		});
 		snapshot = settle(normalized, readLayeredSettings(process.cwd()).sources);
+		routeBaseline = captureRouteBaseline(snapshot);
+		knownAgentWarning = null;
 		configureGitCommitAttribution(normalized.integrations.git);
 		dispatchChange(previous, snapshot, source, scope, localMainEdit);
 	}
 
 	const contract: ConfigContract = {
 		reload: onWatcherFire,
+		syncKnownAgents,
 		holdReloads(connections = []) {
 			for (const connection of connections) sessionConnections.set(connection.id, connection);
 			reloadsHeld = true;

@@ -1571,7 +1571,13 @@ function buildPerOriginRouteLayers(
 			}
 		}
 		const built = buildRouteLayer(scope, rawRoutes, effectiveRouteSets);
-		const layer: RouteLayer = { ...built, table: filterKnownAgentRouteTable(built.table, externalAgentIds) };
+		const layer: RouteLayer = {
+			...built,
+			table: filterKnownAgentRouteTable(built.table, externalAgentIds),
+			...(built.set !== undefined
+				? { set: { ...built.set, table: filterKnownAgentRouteTable(built.set.table, externalAgentIds) } }
+				: {}),
+		};
 		if (
 			Object.keys(layer.table.routes).length > 0 ||
 			Object.keys(layer.table.tasks).length > 0 ||
