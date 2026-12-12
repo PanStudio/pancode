@@ -145,6 +145,8 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 			clearReconnectTimer();
 			generation += 1;
 			input?.close();
+			process.stdin.pause();
+			if ("unref" in process.stdin && typeof process.stdin.unref === "function") process.stdin.unref();
 			process.off("SIGINT", leave);
 			process.off("SIGTERM", leave);
 			activeSocket?.destroy();
