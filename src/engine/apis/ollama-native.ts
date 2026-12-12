@@ -618,12 +618,14 @@ function runStream(
 					flushChannel();
 					closeActiveText();
 					closeActiveThinking();
-					output.usage.input = response.prompt_eval_count ?? 0;
-					output.usage.output = response.eval_count ?? 0;
+					const count = (n: unknown) => (typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0);
+					output.usage.input = count(response.prompt_eval_count);
+					output.usage.output = count(response.eval_count);
 					output.usage.totalTokens = output.usage.input + output.usage.output;
-					const reasoningTokens = estimateReasoningTokens(output.content);
+					const reasoningTokens = Math.min(estimateReasoningTokens(output.content), output.usage.output);
 					if (reasoningTokens > 0) {
 						(output.usage as Usage & { reasoningTokens?: number }).reasoningTokens = reasoningTokens;
+						output.usage.reasoningTokensField = "estimated";
 					}
 					calculateEngineCost(model, output.usage);
 					doneReason = response.done_reason;
