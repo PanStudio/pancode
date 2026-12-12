@@ -81,6 +81,7 @@ export interface OverlayAskUserLifecycleDeps {
 
 export interface AskUserOpenQuestion {
 	requestId: string;
+	operatorOnly?: boolean;
 	questions: ReadonlyArray<{
 		question: string;
 		header?: string;
@@ -112,8 +113,10 @@ function notifyListeners<T>(listeners: ReadonlySet<(value: T) => void>, value: T
 }
 
 function toOpenQuestion(requestId: string, questions: ReadonlyArray<AskUserQuestion>): AskUserOpenQuestion {
+	const operatorOnly = questions.some((item) => item.operator_only === true);
 	return {
 		requestId,
+		...(operatorOnly ? { operatorOnly: true } : {}),
 		questions: questions.map((item) => {
 			const options = item.options?.length
 				? item.options.map((o) => ({

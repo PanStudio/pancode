@@ -9,7 +9,7 @@ import { tokenizeLoopLine } from "../session-control/loop-command.js";
 import { ACP_TURN_FAILED_MESSAGE, AcpRequestError, acpErrorMessage } from "./errors.js";
 import { compactUsage, sessionUsageTotals, turnUsageMeta } from "./live-telemetry.js";
 import { safeStoredString } from "./server-bounds.js";
-import { assertCeilingEnforceable } from "./server-guards.js";
+import { assertCeilingEnforceable, resolveAcpInputGrant } from "./server-guards.js";
 import { routingSnapshot } from "./server-open.js";
 import type { AcpPromptExpansion } from "./server-options.js";
 import {
@@ -92,6 +92,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 	options.transport.onRequest("session/prompt", async (params): Promise<AcpPromptResponse> => {
 		scope.guards.requireInitialized();
 		const session = scope.guards.getSession(params);
+		const capturedGrant = resolveAcpInputGrant(options, params);
 		const promptCeiling = requestCeiling(params, "ACP prompt ceiling");
 		assertCeilingEnforceable(options, promptCeiling);
 		if (scope.contextCommandInFlight !== null || session.activePrompt || options.chat.isStreaming()) {
@@ -263,15 +264,24 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 			} else if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(plainText))) {
 				active.sawTurnEnd = true;
 			} else if (options.expandPrompt === undefined) {
-				await options.chat.submit(
-					withResources(sentText, resources),
-					resources.names.length > 0
+				if (capturedGrant !== null && options.chat.attach !== undefined) {
+					const liveCheck = options.chat.attach.checkInputGrant(capturedGrant.linkId, capturedGrant.grantId);
+					if (!liveCheck.ok) throw new AcpRequestError(-32002, liveCheck.reason, { code: liveCheck.code });
+				}
+				await options.chat.submit(withResources(sentText, resources), {
+					...(resources.names.length > 0
 						? {
 								display: { text: sentText, note: attachedNote(resources.names) },
 								...(resources.paths.length > 0 ? { workingContextPaths: resources.paths } : {}),
 							}
-						: undefined,
-				);
+						: {}),
+					...(capturedGrant !== null && options.chat.attach !== undefined
+						? {
+								isAdmissionCurrent: () =>
+									options.chat.attach?.checkInputGrant(capturedGrant.linkId, capturedGrant.grantId).ok === true,
+							}
+						: {}),
+				});
 			} else {
 				let expansion: AcpPromptExpansion | undefined;
 				const expansionAbort = new AbortController();
@@ -305,12 +315,22 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 							},
 						};
 					}
+					if (capturedGrant !== null && options.chat.attach !== undefined) {
+						const liveCheck = options.chat.attach.checkInputGrant(capturedGrant.linkId, capturedGrant.grantId);
+						if (!liveCheck.ok) throw new AcpRequestError(-32002, liveCheck.reason, { code: liveCheck.code });
+					}
 					await options.chat.submit(expansion.text, {
 						...(expansion.images.length > 0 ? { images: expansion.images } : {}),
 						...(expansion.workingContextPaths.length > 0 ? { workingContextPaths: expansion.workingContextPaths } : {}),
 						...(expansion.pendingSkillRequests.length > 0 ? { pendingSkillRequests: expansion.pendingSkillRequests } : {}),
 						...(expansion.display ? { display: expansion.display } : {}),
 						...(expansion.constraints ? { constraints: expansion.constraints } : {}),
+						...(capturedGrant !== null && options.chat.attach !== undefined
+							? {
+									isAdmissionCurrent: () =>
+										options.chat.attach?.checkInputGrant(capturedGrant.linkId, capturedGrant.grantId).ok === true,
+								}
+							: {}),
 					});
 				}
 			}

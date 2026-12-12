@@ -1,23 +1,35 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Read-only ACP attach observer (`_pancode/attach/join`, `_pancode/attach/leave`,
- * `_pancode/attach/update`).
+ * ACP live attach observer (`_pancode/attach/join`, `_pancode/attach/leave`,
+ * `_pancode/attach/action`, `_pancode/attach/update`) and host-authoritative
+ * session control methods (`_pancode/control/*`).
  *
- * Connects as a strictly read-only `observer` to an already-admitted local live
- * session's Unix attach socket after validating initialization, canonical
- * workspace membership, and the shared live session listing (not saved history
- * alone, so fresh live sessions with no saved turns are observable too).
+ * Passive `_pancode/attach/join` connects strictly as `role: "observer"` to an
+ * already-admitted local live session's Unix attach socket after validating
+ * initialization, canonical workspace membership, and the shared live listing.
+ * A refused action returns a structured refusal and never disconnects a viewer.
  *
- * Binds no ACP-owned session, never touches `session/load` or `session/resume`,
- * relaxes no foreign-owner checks, and exposes no remote action channel.
+ * Locally-owned ACP sessions (including GUI-owned sessions with multiple
+ * browser clients) register per-client host links directly on the host's
+ * `ChatLoop.attach` control machine so every screen shares one authority.
  */
 
 import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import type { SessionControlLinkConfig } from "../core/session-control-machine.js";
+import { isRecord } from "../core/type-guards.js";
+import {
+	foldSessionControlView,
+	type SessionControlView,
+	type SessionLinkSurface,
+	type SessionPrincipalKind,
+} from "../core/views/session-control.js";
 import { applyAttachEvent, attachReplayBlocks, createAttachClientView } from "../domains/attach/client.js";
 import {
 	ATTACH_PROTOCOL_VERSION,
+	type AttachCommand,
+	type AttachQuestionAnswer,
 	type AttachServerEvent,
 	attachApprovalView,
 	attachQuestionView,
@@ -31,32 +43,81 @@ import {
 	connectAttachSocket,
 } from "../domains/attach/socket.js";
 import { listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
+import type { AttachControlSurface } from "../session-control/attach-host.js";
 import { AcpRequestError } from "./errors.js";
 import { requireBoundedClientString } from "./server-bounds.js";
 import { assertParamKeys, sessionIdOf } from "./server-guards.js";
 import type { AcpServerScope } from "./server-scope.js";
 import {
+	ACP_ATTACH_ACTION_METHOD,
 	ACP_ATTACH_JOIN_METHOD,
 	ACP_ATTACH_LEAVE_METHOD,
 	ACP_ATTACH_UPDATE_NOTIFICATION,
+	ACP_CONTROL_ELIGIBILITY_METHOD,
+	ACP_CONTROL_HANDOVER_METHOD,
+	ACP_CONTROL_LINK_CLOSE_METHOD,
+	ACP_CONTROL_LINK_OPEN_METHOD,
+	ACP_CONTROL_RECLAIM_METHOD,
+	ACP_CONTROL_RESCUE_METHOD,
+	ACP_CONTROL_STATE_METHOD,
+	ACP_CONTROL_STOP_METHOD,
+	ACP_CONTROL_UPDATE_NOTIFICATION,
+	type AcpAttachActionResult,
 	type AcpAttachEvent,
 	type AcpAttachJoinResult,
 	type AcpAttachLeaveResult,
 	type AcpAttachUpdateNotification,
+	type AcpControlActionResult,
+	type AcpControlLinkCloseResult,
+	type AcpControlLinkOpenResult,
+	type AcpControlStateResult,
+	type AcpSessionControlView,
 } from "./types.js";
 
 const JOIN_TIMEOUT_MS = 5_000;
+const ACTION_TIMEOUT_MS = 10_000;
 const MAX_ACTIVE_WATCHES = 4;
 
-interface WatchEntry {
+type WatchCommandAck =
+	| { readonly ok: true; readonly detail: string; readonly requestId?: string }
+	| { readonly ok: false; readonly code: string; readonly reason: string };
+
+interface PendingWatchAck {
+	readonly command: string;
+	readonly resolve: (ack: WatchCommandAck) => void;
+	readonly timer: ReturnType<typeof setTimeout>;
+}
+
+interface ActiveWatch {
 	readonly watchId: string;
 	readonly sessionId: string;
+	clientId: string | null;
+	linkId: string | null;
+	control: SessionControlView | null;
+	pendingAck: PendingWatchAck | null;
 	closed: boolean;
+	sendCommand(command: AttachCommand): Promise<WatchCommandAck>;
 	tearDown(sendBye: boolean): void;
 }
 
 function attachError(code: string, message: string, rpcCode = -32002): AcpRequestError {
 	return new AcpRequestError(rpcCode, message, { code });
+}
+
+function toAcpControl(view: SessionControlView): AcpSessionControlView {
+	return {
+		seq: view.seq,
+		sessionId: view.sessionId,
+		mode: view.mode,
+		work: view.work,
+		grantState: view.grantState,
+		holder: view.holder === null ? null : { ...view.holder },
+		lostHolderPrincipalId: view.lostHolderPrincipalId,
+		you: view.you === null ? null : { ...view.you },
+		links: view.links.map((link) => ({ ...link })),
+		transferTargets: [...view.transferTargets],
+		permitted: { ...view.permitted },
+	};
 }
 
 function mapLiveAttachEvent(event: AttachServerEvent, nextKey: () => string): AcpAttachEvent | null {
@@ -69,6 +130,8 @@ function mapLiveAttachEvent(event: AttachServerEvent, nextKey: () => string): Ac
 				blocks: attachReplayBlocks(event.blocks, event.omitted, event.keys),
 				omitted: event.omitted,
 			};
+		case "control":
+			return { type: "control", control: toAcpControl(event.control) };
 		case "approval.open":
 			return { type: "approval.open", request: attachApprovalView(event.request) };
 		case "question.open":
@@ -86,15 +149,382 @@ function mapLiveAttachEvent(event: AttachServerEvent, nextKey: () => string): Ac
 	}
 }
 
+function parseWatchAction(raw: unknown): AttachCommand {
+	if (!isRecord(raw) || typeof raw.type !== "string") {
+		throw new AcpRequestError(-32602, "action must be an object with a type", { code: "invalid_params" });
+	}
+	switch (raw.type) {
+		case "say": {
+			const text = requireBoundedClientString(raw.text, "action.text", 8_192);
+			return { type: "say", text };
+		}
+		case "interrupt":
+			return { type: "interrupt" };
+		case "approve":
+		case "deny": {
+			const requestId = requireBoundedClientString(raw.requestId, "action.requestId", 128);
+			return { type: raw.type, requestId };
+		}
+		case "reply": {
+			const requestId = requireBoundedClientString(raw.requestId, "action.requestId", 128);
+			if (!Array.isArray(raw.answers) || raw.answers.length === 0 || raw.answers.length > 16) {
+				throw new AcpRequestError(-32602, "action.answers must be a non-empty array", { code: "invalid_params" });
+			}
+			const answers: AttachQuestionAnswer[] = raw.answers.map((entry) => {
+				if (!isRecord(entry)) {
+					throw new AcpRequestError(-32602, "each answer must be an object", { code: "invalid_params" });
+				}
+				const options =
+					entry.options === undefined
+						? undefined
+						: Array.isArray(entry.options) && entry.options.every((o) => typeof o === "string")
+							? entry.options
+							: (() => {
+									throw new AcpRequestError(-32602, "answer.options must be an array of strings", {
+										code: "invalid_params",
+									});
+								})();
+				const text = entry.text === undefined ? undefined : requireBoundedClientString(entry.text, "answer.text", 8_192);
+				if (options === undefined && text === undefined) {
+					throw new AcpRequestError(-32602, "each answer needs options or text", { code: "invalid_params" });
+				}
+				return {
+					...(options !== undefined ? { options } : {}),
+					...(text !== undefined ? { text } : {}),
+				};
+			});
+			return { type: "reply", requestId, answers };
+		}
+		default:
+			throw new AcpRequestError(-32602, "action.type must be say, interrupt, reply, approve or deny", {
+				code: "invalid_params",
+			});
+	}
+}
+
+function parseOptionalSurface(raw: unknown): SessionLinkSurface {
+	if (raw === undefined) return "gui";
+	if (raw === "tui" || raw === "attach" || raw === "acp" || raw === "gui" || raw === "headless" || raw === "voice") {
+		return raw;
+	}
+	throw new AcpRequestError(-32602, "invalid link surface", { code: "invalid_params" });
+}
+
+function parseOptionalPrincipalKind(raw: unknown): SessionPrincipalKind {
+	if (raw === undefined) return "human";
+	if (raw === "human" || raw === "panos-agent") return raw;
+	throw new AcpRequestError(-32602, "principalKind must be human or panos-agent", { code: "invalid_params" });
+}
+
+function requireOwnedAttach(scope: AcpServerScope, sessionId: string): AttachControlSurface {
+	if (!scope.sessions.has(sessionId)) {
+		throw new AcpRequestError(-32002, `session ${sessionId} is not owned by this ACP process`, {
+			code: "session_not_found",
+		});
+	}
+	const attach = scope.options.chat.attach;
+	if (attach === undefined) {
+		throw new AcpRequestError(-32002, "host session control is unavailable on this ACP server", {
+			code: "control_unavailable",
+		});
+	}
+	return attach;
+}
+
+function requireBoundWatch(watches: ReadonlyMap<string, ActiveWatch>, watchId: string, sessionId: string): ActiveWatch {
+	const watch = watches.get(watchId);
+	if (watch === undefined || watch.closed || watch.sessionId !== sessionId) {
+		throw new AcpRequestError(-32002, `watch ${watchId} is not active for session ${sessionId}`, {
+			code: "stale_watch",
+		});
+	}
+	return watch;
+}
+
+function settlePendingAck(watch: ActiveWatch, ack: WatchCommandAck): void {
+	const pending = watch.pendingAck;
+	if (pending === null) return;
+	watch.pendingAck = null;
+	clearTimeout(pending.timer);
+	pending.resolve(ack);
+}
+
+function registerControlRpcHandlers(scope: AcpServerScope, watches: ReadonlyMap<string, ActiveWatch>): void {
+	const { options } = scope;
+
+	options.transport.onRequest(ACP_CONTROL_STATE_METHOD, (params): AcpControlStateResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "watchId", "linkId"]));
+		const sessionId = sessionIdOf(request);
+		if (request.watchId !== undefined) {
+			const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+			const watch = requireBoundWatch(watches, watchId, sessionId);
+			if (watch.control === null) {
+				throw new AcpRequestError(-32002, `control state is unavailable for watch ${watchId}`, {
+					code: "control_unavailable",
+				});
+			}
+			return { sessionId, watchId, control: toAcpControl(watch.control) };
+		}
+		const attach = requireOwnedAttach(scope, sessionId);
+		const linkId =
+			request.linkId !== undefined ? requireBoundedClientString(request.linkId, "linkId", 128) : attach.localLinkId();
+		const control = attach.controlView(linkId);
+		const grantId = attach.controlMachine().grantFor(linkId);
+		return {
+			sessionId,
+			control: toAcpControl(control),
+			...(grantId !== null ? { grantId } : {}),
+		};
+	});
+
+	options.transport.onRequest(ACP_CONTROL_LINK_OPEN_METHOD, (params): AcpControlLinkOpenResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(
+			params,
+			new Set([
+				"sessionId",
+				"label",
+				"principalId",
+				"principalKind",
+				"surface",
+				"inputEligible",
+				"canApprove",
+				"canAnswerOperatorOnly",
+				"canStop",
+			]),
+		);
+		const sessionId = sessionIdOf(request);
+		const attach = requireOwnedAttach(scope, sessionId);
+		const principalKind = parseOptionalPrincipalKind(request.principalKind);
+		const surface = parseOptionalSurface(request.surface);
+		const label = request.label !== undefined ? requireBoundedClientString(request.label, "label", 64) : undefined;
+		const principalId =
+			request.principalId !== undefined
+				? requireBoundedClientString(request.principalId, "principalId", 128)
+				: "host-owner";
+		const config: SessionControlLinkConfig = {
+			principalId,
+			principalKind,
+			surface,
+			...(label !== undefined ? { label } : {}),
+			inputEligible: request.inputEligible !== false,
+			canApprove: request.canApprove !== false,
+			canAnswerOperatorOnly: principalKind === "human" && request.canAnswerOperatorOnly !== false,
+			canRescueHeadless: false,
+			canStop: request.canStop !== false,
+		};
+		const opened = attach.openLink(config);
+		if (!opened.ok) throw new AcpRequestError(-32002, opened.reason, { code: opened.code });
+		return { sessionId, linkId: opened.linkId, control: toAcpControl(opened.control) };
+	});
+
+	options.transport.onRequest(ACP_CONTROL_LINK_CLOSE_METHOD, (params): AcpControlLinkCloseResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "linkId", "reason"]));
+		const sessionId = sessionIdOf(request);
+		const attach = requireOwnedAttach(scope, sessionId);
+		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
+		const reason = request.reason !== undefined ? requireBoundedClientString(request.reason, "reason", 256) : undefined;
+		const closed = attach.closeLink(linkId, reason);
+		return {
+			sessionId,
+			closed: closed.ok,
+			wasHolder: closed.ok ? closed.wasHolder : false,
+			control: toAcpControl(attach.controlView()),
+		};
+	});
+
+	options.transport.onRequest(ACP_CONTROL_ELIGIBILITY_METHOD, (params): AcpControlActionResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "targetLinkId", "inputEligible"]));
+		const sessionId = sessionIdOf(request);
+		const attach = requireOwnedAttach(scope, sessionId);
+		const targetLinkId = requireBoundedClientString(request.targetLinkId, "targetLinkId", 128);
+		if (typeof request.inputEligible !== "boolean") {
+			throw new AcpRequestError(-32602, "inputEligible must be a boolean", { code: "invalid_params" });
+		}
+		const res = attach.grantEligibility(targetLinkId, request.inputEligible);
+		if (!res.ok) {
+			return { ok: false, code: res.code, reason: res.reason, control: toAcpControl(attach.controlView()) };
+		}
+		return { ok: true, control: toAcpControl(attach.controlView()) };
+	});
+
+	options.transport.onRequest(ACP_CONTROL_HANDOVER_METHOD, async (params): Promise<AcpControlActionResult> => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "watchId", "fromLinkId", "grantId", "targetLinkId"]));
+		const sessionId = sessionIdOf(request);
+		const targetLinkId = requireBoundedClientString(request.targetLinkId, "targetLinkId", 128);
+		if (request.watchId !== undefined) {
+			const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+			const watch = requireBoundWatch(watches, watchId, sessionId);
+			const ack = await watch.sendCommand({ type: "control.handover", targetLinkId });
+			const control = watch.control !== null ? toAcpControl(watch.control) : undefined;
+			if (!ack.ok) {
+				return { ok: false, code: ack.code, reason: ack.reason, ...(control !== undefined ? { control } : {}) };
+			}
+			if (control === undefined) {
+				throw new AcpRequestError(-32002, "watch has no control view after handover", {
+					code: "control_unavailable",
+				});
+			}
+			return { ok: true, control, holderLinkId: targetLinkId };
+		}
+		const attach = requireOwnedAttach(scope, sessionId);
+		const hasExplicitFrom = request.fromLinkId !== undefined;
+		const fromLinkId = hasExplicitFrom
+			? requireBoundedClientString(request.fromLinkId, "fromLinkId", 128)
+			: attach.localLinkId();
+		const grantId =
+			request.grantId !== undefined
+				? requireBoundedClientString(request.grantId, "grantId", 128)
+				: hasExplicitFrom
+					? null
+					: attach.localGrantId();
+		if (grantId === null) {
+			return {
+				ok: false,
+				code: "not-holder",
+				reason: "a valid current grantId is required to hand over control",
+				control: toAcpControl(attach.controlView(fromLinkId)),
+			};
+		}
+		const res = attach.handoverControl(fromLinkId, grantId, targetLinkId);
+		if (!res.ok) {
+			return { ok: false, code: res.code, reason: res.reason, control: toAcpControl(attach.controlView(fromLinkId)) };
+		}
+		return {
+			ok: true,
+			grantId: res.grantId,
+			holderLinkId: res.holderLinkId,
+			control: toAcpControl(res.control),
+		};
+	});
+
+	options.transport.onRequest(ACP_CONTROL_RECLAIM_METHOD, async (params): Promise<AcpControlActionResult> => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "watchId", "linkId"]));
+		const sessionId = sessionIdOf(request);
+		if (request.watchId !== undefined) {
+			const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+			const watch = requireBoundWatch(watches, watchId, sessionId);
+			const ack = await watch.sendCommand({ type: "control.reclaim" });
+			const control = watch.control !== null ? toAcpControl(watch.control) : undefined;
+			if (!ack.ok) {
+				return { ok: false, code: ack.code, reason: ack.reason, ...(control !== undefined ? { control } : {}) };
+			}
+			if (control === undefined) {
+				throw new AcpRequestError(-32002, "watch has no control view after reclaim", {
+					code: "control_unavailable",
+				});
+			}
+			return { ok: true, control, ...(watch.linkId !== null ? { holderLinkId: watch.linkId } : {}) };
+		}
+		const attach = requireOwnedAttach(scope, sessionId);
+		const linkId =
+			request.linkId !== undefined ? requireBoundedClientString(request.linkId, "linkId", 128) : attach.localLinkId();
+		const res = attach.reclaimControl(linkId);
+		if (!res.ok) {
+			return { ok: false, code: res.code, reason: res.reason, control: toAcpControl(attach.controlView(linkId)) };
+		}
+		return {
+			ok: true,
+			grantId: res.grantId,
+			holderLinkId: res.holderLinkId,
+			control: toAcpControl(res.control),
+		};
+	});
+
+	options.transport.onRequest(ACP_CONTROL_RESCUE_METHOD, async (params): Promise<AcpControlActionResult> => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "watchId"]));
+		const sessionId = sessionIdOf(request);
+		const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+		const watch = requireBoundWatch(watches, watchId, sessionId);
+		const ack = await watch.sendCommand({ type: "control.rescue" });
+		const control = watch.control !== null ? toAcpControl(watch.control) : undefined;
+		if (!ack.ok) {
+			return { ok: false, code: ack.code, reason: ack.reason, ...(control !== undefined ? { control } : {}) };
+		}
+		if (control === undefined) {
+			throw new AcpRequestError(-32002, "watch has no control view after rescue", {
+				code: "control_unavailable",
+			});
+		}
+		return { ok: true, control, ...(watch.linkId !== null ? { holderLinkId: watch.linkId } : {}) };
+	});
+
+	options.transport.onRequest(ACP_CONTROL_STOP_METHOD, (params): AcpControlActionResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "linkId", "grantId", "reason"]));
+		const sessionId = sessionIdOf(request);
+		const attach = requireOwnedAttach(scope, sessionId);
+		const hasExplicitLink = request.linkId !== undefined;
+		const linkId = hasExplicitLink ? requireBoundedClientString(request.linkId, "linkId", 128) : attach.localLinkId();
+		const grantId =
+			request.grantId !== undefined
+				? requireBoundedClientString(request.grantId, "grantId", 128)
+				: hasExplicitLink
+					? null
+					: attach.localGrantId();
+		const reason = request.reason !== undefined ? requireBoundedClientString(request.reason, "reason", 256) : undefined;
+		if (grantId === null) {
+			return {
+				ok: false,
+				code: "not-holder",
+				reason: "a valid current grantId is required to stop this session",
+				control: toAcpControl(attach.controlView(linkId)),
+			};
+		}
+		const res = attach.stopSession({ linkId, grantId, ...(reason !== undefined ? { reason } : {}) });
+		if (!res.ok) {
+			return { ok: false, code: res.code, reason: res.reason, control: toAcpControl(attach.controlView(linkId)) };
+		}
+		const session = scope.sessions.get(sessionId);
+		if (session !== undefined) scope.control.cancelSession(session, reason ?? "session stopped");
+		return { ok: true, control: toAcpControl(attach.controlView(linkId)) };
+	});
+
+	options.transport.onRequest(ACP_ATTACH_ACTION_METHOD, async (params): Promise<AcpAttachActionResult> => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "watchId", "action"]));
+		const sessionId = sessionIdOf(request);
+		const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+		const watch = requireBoundWatch(watches, watchId, sessionId);
+		const command = parseWatchAction(request.action);
+		const ack = await watch.sendCommand(command);
+		const control = watch.control !== null ? toAcpControl(watch.control) : undefined;
+		if (!ack.ok) {
+			return { ok: false, code: ack.code, reason: ack.reason, ...(control !== undefined ? { control } : {}) };
+		}
+		return {
+			ok: true,
+			detail: ack.detail,
+			...(ack.requestId !== undefined ? { requestId: ack.requestId } : {}),
+			...(control !== undefined ? { control } : {}),
+		};
+	});
+}
+
 export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): void } {
 	const { options } = scope;
-	const watches = new Map<string, WatchEntry>();
+	const watches = new Map<string, ActiveWatch>();
 	let nextWatchSeq = 0;
 	let disposed = false;
 
 	const emitUpdate = (notification: AcpAttachUpdateNotification): void => {
 		if (!disposed) options.transport.notify(ACP_ATTACH_UPDATE_NOTIFICATION, notification);
 	};
+
+	const unsubscribeLocalControl =
+		options.chat.attach?.onControlChanged((control) => {
+			if (disposed || !scope.sessions.has(control.sessionId)) return;
+			options.transport.notify(ACP_CONTROL_UPDATE_NOTIFICATION, {
+				sessionId: control.sessionId,
+				control: toAcpControl(control),
+			});
+		}) ?? (() => {});
 
 	const findLiveLocalOwner = (sessionId: string) => {
 		const live = listLiveSessions().sessions.find((entry) => entry.record.id === sessionId);
@@ -165,13 +595,14 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 			let readyToEmit = false;
 			let socketEnded = false;
 
-			const cleanup = (sendBye: boolean): void => {
+			const cleanup = (sendBye: boolean, reason = "watch closed before host replied"): void => {
 				if (watch.closed) return;
 				watch.closed = true;
 				socketEnded = true;
 				clearTimeout(joinTimer);
 				queuedLive.length = 0;
 				watches.delete(watchId);
+				settlePendingAck(watch, { ok: false, code: "stale-link", reason });
 				if (sendBye && !socket.destroyed) {
 					try {
 						socket.write(`${JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "bye" })}\n`);
@@ -185,14 +616,47 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 			const failJoin = (code: string, message: string, sendBye = false): void => {
 				if (settled) return;
 				settled = true;
-				cleanup(sendBye);
+				cleanup(sendBye, message);
 				reject(attachError(code, message));
 			};
 
-			const watch: WatchEntry = {
+			const watch: ActiveWatch = {
 				watchId,
 				sessionId,
+				clientId: null,
+				linkId: null,
+				control: null,
+				pendingAck: null,
 				closed: false,
+				sendCommand: (command) =>
+					new Promise<WatchCommandAck>((resolveAck) => {
+						if (watch.closed || socket.destroyed) {
+							resolveAck({ ok: false, code: "stale-link", reason: "watch is no longer connected" });
+							return;
+						}
+						if (watch.pendingAck !== null) {
+							resolveAck({ ok: false, code: "refused", reason: "another action is already awaiting host acknowledgement" });
+							return;
+						}
+						const timer = setTimeout(() => {
+							settlePendingAck(watch, {
+								ok: false,
+								code: "timeout",
+								reason: `timed out waiting for host acknowledgement of ${command.type}`,
+							});
+						}, ACTION_TIMEOUT_MS);
+						timer.unref?.();
+						watch.pendingAck = { command: command.type, resolve: resolveAck, timer };
+						try {
+							socket.write(`${JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, ...command })}\n`);
+						} catch (error) {
+							settlePendingAck(watch, {
+								ok: false,
+								code: "stale-link",
+								reason: error instanceof Error ? error.message : String(error),
+							});
+						}
+					}),
 				tearDown: (sendBye) => {
 					if (!settled)
 						failJoin("attach_unavailable", disposed ? "ACP transport closed" : "attach watch cancelled", sendBye);
@@ -214,11 +678,12 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 				}
 				if (watch.closed || socketEnded) return;
 				socketEnded = true;
+				settlePendingAck(watch, { ok: false, code: "stale-link", reason });
 				socket.destroy();
 				const ownerStopped = attachOwnerState(sessionId, ownerIdentity) === "stopped";
 				emitOrQueue(() => {
 					if (watch.closed) return;
-					cleanup(false);
+					cleanup(false, reason);
 					emitUpdate({
 						watchId,
 						sessionId,
@@ -239,13 +704,46 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 				}
 				const event = parseAttachEvent(line);
 				if (event === null) return;
-				if (event.type === "bye" || event.type === "error") {
-					onDrop("attach_refused", event.type === "bye" ? event.reason : event.message);
+				if (event.type === "bye") {
+					onDrop("attach_refused", event.reason);
 					return;
 				}
 				if (settled) {
+					if (event.type === "ok") {
+						if (watch.pendingAck !== null && watch.pendingAck.command === event.command) {
+							settlePendingAck(watch, {
+								ok: true,
+								detail: event.detail,
+								...(event.requestId !== undefined ? { requestId: event.requestId } : {}),
+							});
+						}
+						return;
+					}
+					// A refused action returns a structured refusal to the pending caller and NEVER disconnects a viewer.
+					if (event.type === "error") {
+						if (watch.pendingAck !== null && (event.command === undefined || event.command === watch.pendingAck.command)) {
+							settlePendingAck(watch, {
+								ok: false,
+								code: event.denialCode ?? event.code,
+								reason: event.message,
+							});
+						}
+						return;
+					}
+					if (event.type === "control") {
+						watch.control = foldSessionControlView(watch.control, event.control, sessionId, watch.linkId);
+						const folded = watch.control;
+						if (folded !== null) {
+							emitOrQueue(() => emitUpdate({ watchId, sessionId, event: { type: "control", control: toAcpControl(folded) } }));
+						}
+						return;
+					}
 					const mapped = mapLiveAttachEvent(event, () => `live:${view.nextSyntheticKey++}`);
 					if (mapped !== null) emitOrQueue(() => emitUpdate({ watchId, sessionId, event: mapped }));
+					return;
+				}
+				if (event.type === "error") {
+					onDrop("attach_refused", event.message);
 					return;
 				}
 				if (event.type === "hello" && (event.sessionId !== sessionId || event.role !== "observer")) {
@@ -261,12 +759,16 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 						return;
 					}
 					applyAttachEvent(view, event);
+					watch.clientId = view.clientId;
+					watch.linkId = view.linkId;
+					watch.control = view.control;
 					settled = true;
 					clearTimeout(joinTimer);
 					resolve({
 						watchId,
 						sessionId,
 						clientId: view.clientId,
+						...(view.linkId !== null ? { linkId: view.linkId } : {}),
 						role: "observer",
 						owner,
 						snapshot: {
@@ -275,6 +777,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 							status: view.status ?? { phase: "idle" },
 							pendingApprovals: [...view.approvals.values()].map(attachApprovalView),
 							pendingQuestions: [...view.questions.values()].map(attachQuestionView),
+							...(view.control !== null ? { control: toAcpControl(view.control) } : {}),
 						},
 					});
 					// Flush live frames arriving in the same read after the transport writes the join response.
@@ -328,10 +831,13 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 		return { left };
 	});
 
+	registerControlRpcHandlers(scope, watches);
+
 	return {
 		dispose() {
 			if (disposed) return;
 			disposed = true;
+			unsubscribeLocalControl();
 			for (const watch of [...watches.values()]) watch.tearDown(true);
 			watches.clear();
 		},

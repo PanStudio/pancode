@@ -19,8 +19,17 @@
 import { projectAsideAnswer } from "../acp/aside.js";
 import { projectSessionBoard } from "../acp/board.js";
 import { dispatchIdentity, jobEventPayload, runEndPayload } from "../acp/server-event-frames.js";
+import {
+	createSessionControlMachine,
+	type HeadlessCallerExitEvent,
+	type SessionControlLinkConfig,
+	type SessionControlMachine,
+	type SessionControlResult,
+	type SessionControlRuntimeFacts,
+} from "../core/session-control-machine.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { DispatchCompletedPayload, DispatchFailedPayload } from "../core/telemetry/live-events.js";
+import type { SessionControlView, SessionLinkSurface } from "../core/views/session-control.js";
 import { type AttachBriefLastTurn, composeAttachBrief } from "../domains/attach/brief.js";
 import { createCommsManager } from "../domains/attach/comms.js";
 import type {
@@ -123,7 +132,90 @@ export interface AttachControllerDeps extends AttachScreenPorts {
 		Partial<Pick<SessionContract, "appendEntry">>;
 }
 
-export interface AttachController extends AttachOperations {
+export interface AttachHostModeConfig {
+	readonly mode: "interactive" | "headless";
+	readonly independentHost?: boolean;
+	readonly starterSurface?: SessionLinkSurface;
+	readonly onHeadlessCallerExit?: (event: HeadlessCallerExitEvent) => void;
+}
+
+export interface AttachControlSurface {
+	/** Configure whether this host started as interactive or headless (sets the one control machine for the session). */
+	configureHostMode(config: AttachHostModeConfig): SessionControlMachine;
+	/** Current host-authoritative control machine for this session. */
+	controlMachine(): SessionControlMachine;
+	/** Current host-authoritative control view scoped to `forLinkId` (defaults to the host's local link). */
+	controlView(forLinkId?: string): SessionControlView;
+	/** The host's own initial local link ID (e.g. TUI terminal or ACP connection starter). */
+	localLinkId(): string;
+	/** Current grant ID if the host's own local link holds input; otherwise null. */
+	localGrantId(): string | null;
+	/** Admit an authenticated per-client link on this host (e.g. a GUI client on a GUI-owned ACP session). */
+	openLink(
+		config: SessionControlLinkConfig,
+	): SessionControlResult<{ readonly linkId: string; readonly control: SessionControlView }>;
+	/** Disconnect a per-client host link; holder loss moves the grant to reserved. */
+	closeLink(linkId: string, reason?: string): SessionControlResult<{ readonly wasHolder: boolean }>;
+	/** Explicitly grant or revoke input eligibility for one live link without widening the global role ceiling. */
+	grantEligibility(
+		targetLinkId: string,
+		inputEligible: boolean,
+	): SessionControlResult<{ readonly control: SessionControlView }>;
+	/** Explicitly hand over input control from the current holder to a different live eligible link. */
+	handoverControl(
+		fromLinkId: string,
+		grantId: string,
+		targetLinkId: string,
+	): SessionControlResult<{
+		readonly grantId: string;
+		readonly holderLinkId: string;
+		readonly control: SessionControlView;
+	}>;
+	/** Verified owner reclaim after confirmed holder loss (`grantState === "reserved"`). */
+	reclaimControl(linkId: string): SessionControlResult<{
+		readonly grantId: string;
+		readonly holderLinkId: string;
+		readonly control: SessionControlView;
+	}>;
+	/** Explicitly rescue a watched headless job from an admitted eligible watcher. */
+	rescueHeadless(linkId: string): SessionControlResult<{
+		readonly grantId: string;
+		readonly holderLinkId: string;
+		readonly callerExit: HeadlessCallerExitEvent;
+		readonly control: SessionControlView;
+	}>;
+	/** Re-check a captured `(linkId, grantId)` against the live host control machine. */
+	checkInputGrant(
+		linkId: string,
+		grantId: string,
+	): SessionControlResult<{ readonly linkId: string; readonly grantId: string }>;
+	/** Check whether the host's local link currently holds input control. */
+	checkLocalInputGrant(): SessionControlResult<{ readonly linkId: string; readonly grantId: string }>;
+	authorizeInput(input: {
+		readonly linkId: string;
+		readonly grantId: string;
+		readonly kind: "message" | "steer" | "interrupt";
+	}): SessionControlResult<{ readonly linkId: string; readonly grantId: string }>;
+	authorizeQuestionAnswer(input: {
+		readonly linkId: string;
+		readonly grantId: string;
+		readonly operatorOnly?: boolean;
+	}): SessionControlResult<{ readonly linkId: string; readonly grantId: string }>;
+	authorizeApproval(input: {
+		readonly linkId: string;
+		readonly grantId: string;
+		readonly operatorOnly?: boolean;
+	}): SessionControlResult<{ readonly linkId: string; readonly grantId: string }>;
+	stopSession(input: {
+		readonly linkId: string;
+		readonly grantId: string;
+		readonly reason?: string;
+	}): SessionControlResult<{ readonly callerExit?: HeadlessCallerExitEvent }>;
+	/** Subscribe to local host control view updates (emitted whenever links, grants, or work state change). */
+	onControlChanged(listener: (control: SessionControlView) => void): () => void;
+}
+
+export interface AttachController extends AttachOperations, AttachControlSurface {
 	/** What `page_operator` pages through; it can page only while attach is open up to pair or approver. */
 	readonly pagePort: AttachPagePort;
 	/** Take one synchronous bounded snapshot of the owner's active branch, phase/turn, and pending requests. */
@@ -278,12 +370,194 @@ function recordOperatorPageEntry(session: AttachControllerDeps["session"], text:
 	}
 }
 
+const HOST_OWNER_PRINCIPAL = "host-owner";
+
+function buildHostControlMachine(input: {
+	sessionId: string;
+	modeConfig: AttachHostModeConfig;
+	readFacts: () => SessionControlRuntimeFacts;
+	onChange: () => void;
+}): SessionControlMachine {
+	const isHeadless = input.modeConfig.mode === "headless";
+	const starter: SessionControlLinkConfig = isHeadless
+		? {
+				principalId: `headless-job:${input.sessionId}`,
+				principalKind: "headless-job",
+				surface: "headless",
+				label: "headless-job",
+				inputEligible: true,
+				canApprove: false,
+				canAnswerOperatorOnly: false,
+				canRescueHeadless: false,
+				canStop: false,
+			}
+		: {
+				principalId: HOST_OWNER_PRINCIPAL,
+				principalKind: "human",
+				surface: input.modeConfig.starterSurface ?? "tui",
+				label: input.modeConfig.starterSurface ?? "host",
+				inputEligible: true,
+				canApprove: true,
+				canAnswerOperatorOnly: true,
+				canRescueHeadless: true,
+				canStop: true,
+			};
+	return createSessionControlMachine({
+		sessionId: input.sessionId,
+		ownerPrincipalId: HOST_OWNER_PRINCIPAL,
+		initialMode: input.modeConfig.mode,
+		starter,
+		...(input.modeConfig.independentHost === true ? { independentHost: true } : {}),
+		readFacts: input.readFacts,
+		onChange: input.onChange,
+		...(input.modeConfig.onHeadlessCallerExit !== undefined
+			? { onHeadlessCallerExit: input.modeConfig.onHeadlessCallerExit }
+			: {}),
+	});
+}
+
+function createHostControlFacade(input: {
+	sessionId: () => string | null;
+	readFacts: () => SessionControlRuntimeFacts;
+	getOpenHost: () => AttachHost | null;
+}): AttachControlSurface & {
+	ensure: (explicitSessionId?: string) => SessionControlMachine;
+	notifyChanged: () => void;
+	dispose: () => void;
+} {
+	let modeConfig: AttachHostModeConfig = { mode: "interactive", starterSurface: "tui" };
+	let machine: SessionControlMachine | null = null;
+	const listeners = new Set<(control: SessionControlView) => void>();
+
+	const notifyChanged = (): void => {
+		input.getOpenHost()?.broadcastControl();
+		if (machine === null || listeners.size === 0) return;
+		const view = machine.controlView(machine.initialLinkId);
+		for (const listener of listeners) {
+			try {
+				listener(view);
+			} catch {
+				// A broken control observer never disrupts host state or other listeners.
+			}
+		}
+	};
+
+	const ensure = (explicitSessionId?: string): SessionControlMachine => {
+		const id = explicitSessionId ?? input.sessionId() ?? "pending";
+		if (machine !== null && machine.sessionId === id) return machine;
+		if (machine !== null && machine.sessionId !== "pending") machine.endSession("session switched");
+		machine = buildHostControlMachine({
+			sessionId: id,
+			modeConfig,
+			readFacts: input.readFacts,
+			onChange: notifyChanged,
+		});
+		return machine;
+	};
+
+	return {
+		ensure,
+		notifyChanged,
+		configureHostMode(config) {
+			modeConfig = config;
+			machine?.endSession("host mode configured");
+			machine = buildHostControlMachine({
+				sessionId: input.sessionId() ?? "pending",
+				modeConfig,
+				readFacts: input.readFacts,
+				onChange: notifyChanged,
+			});
+			return machine;
+		},
+		controlMachine: () => ensure(),
+		controlView: (forLinkId) => {
+			const m = ensure();
+			return m.controlView(forLinkId ?? m.initialLinkId);
+		},
+		localLinkId: () => ensure().initialLinkId,
+		localGrantId: () => {
+			const m = ensure();
+			return m.grantFor(m.initialLinkId);
+		},
+		openLink: (config) => {
+			const m = ensure();
+			return m.admitLink({ sessionId: m.sessionId, ...config });
+		},
+		closeLink: (linkId, reason) => {
+			const m = ensure();
+			return m.loseLink({ sessionId: m.sessionId, linkId, ...(reason !== undefined ? { reason } : {}) });
+		},
+		grantEligibility: (targetLinkId, inputEligible) => {
+			const host = input.getOpenHost();
+			if (host !== null) {
+				const fromHost = host.grantEligibility(targetLinkId, inputEligible);
+				if (fromHost !== null) return fromHost;
+			}
+			const m = ensure();
+			return m.updateLinkRights({ sessionId: m.sessionId, linkId: targetLinkId, inputEligible });
+		},
+		handoverControl: (fromLinkId, grantId, targetLinkId) => {
+			const m = ensure();
+			const res = m.handoverControl({ sessionId: m.sessionId, fromLinkId, grantId, toLinkId: targetLinkId });
+			return res.ok ? { ...res, control: m.controlView(fromLinkId) } : res;
+		},
+		reclaimControl: (linkId) => {
+			const m = ensure();
+			const res = m.reclaimControl({ sessionId: m.sessionId, linkId });
+			return res.ok ? { ...res, control: m.controlView(linkId) } : res;
+		},
+		rescueHeadless: (linkId) => {
+			const m = ensure();
+			const res = m.rescueHeadless({ sessionId: m.sessionId, linkId });
+			return res.ok ? { ...res, control: m.controlView(linkId) } : res;
+		},
+		checkInputGrant: (linkId, grantId) => {
+			const m = ensure();
+			return m.checkInputGrant({ sessionId: m.sessionId, linkId, grantId });
+		},
+		checkLocalInputGrant: () => {
+			const m = ensure();
+			const grantId = m.grantFor(m.initialLinkId);
+			if (grantId === null) {
+				return { ok: false, code: "not-holder", reason: "local host link does not currently hold input control" };
+			}
+			return m.checkInputGrant({ sessionId: m.sessionId, linkId: m.initialLinkId, grantId });
+		},
+		authorizeInput: (req) => {
+			const m = ensure();
+			return m.authorizeInput({ sessionId: m.sessionId, ...req });
+		},
+		authorizeQuestionAnswer: (req) => {
+			const m = ensure();
+			return m.authorizeQuestionAnswer({ sessionId: m.sessionId, ...req });
+		},
+		authorizeApproval: (req) => {
+			const m = ensure();
+			return m.authorizeApproval({ sessionId: m.sessionId, ...req });
+		},
+		stopSession: (req) => {
+			const m = ensure();
+			return m.stopSession({ sessionId: m.sessionId, ...req });
+		},
+		onControlChanged: (listener) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		dispose: () => {
+			machine?.endSession("host disposed");
+			machine = null;
+			listeners.clear();
+		},
+	};
+}
+
 function bindAttachScreenListeners(
 	screen: AttachScreenPorts,
 	host: AttachHost,
 	isHostCurrent: () => boolean,
 	openCards: Set<string>,
 	openQuestions: Set<string>,
+	notifyControl: () => void,
 ): () => void {
 	const cardsPort = screen.cards?.();
 	const currentCard = cardsPort?.cardOnScreen() ?? null;
@@ -295,11 +569,13 @@ function bindAttachScreenListeners(
 		if (!isHostCurrent()) return;
 		openCards.add(view.requestId);
 		host.publish({ type: "approval.open", request: attachApprovalView(view) });
+		notifyControl();
 	});
 	const offQuestionOpened = questionsPort?.onQuestionOpened((view) => {
 		if (!isHostCurrent()) return;
 		openQuestions.add(view.requestId);
 		host.publish({ type: "question.open", request: attachQuestionView(view) });
+		notifyControl();
 	});
 	const offQuestionClosed = questionsPort?.onQuestionClosed((event) => {
 		if (!isHostCurrent() || !openQuestions.delete(event.requestId)) return;
@@ -309,12 +585,100 @@ function bindAttachScreenListeners(
 			status: event.status,
 			...(event.answeredBy !== undefined ? { answeredBy: event.answeredBy } : {}),
 		});
+		notifyControl();
 	});
 	return () => {
 		offCards?.();
 		offQuestionOpened?.();
 		offQuestionClosed?.();
 	};
+}
+
+function executeAttachSay(input: {
+	text: string;
+	by: AttachActor;
+	voice: boolean;
+	deps: AttachControllerDeps;
+	screen: AttachScreenPorts;
+	lastPhase: string;
+	running: () => boolean;
+	getOpen: () => Open | null;
+	isDisposed: () => boolean;
+	machine: SessionControlMachine;
+	currentMachine: () => SessionControlMachine;
+}): AttachSayOutcome | Promise<AttachSayOutcome> {
+	const { text, by, voice, deps, screen, lastPhase, machine } = input;
+	const capturedLinkId = by.linkId;
+	const capturedGrantId = by.grantId;
+	if (capturedLinkId === undefined || capturedGrantId === undefined) {
+		return { status: "refused", detail: "only the current input holder can message the session" };
+	}
+	const grantCheck = machine.checkInputGrant({
+		sessionId: machine.sessionId,
+		linkId: capturedLinkId,
+		grantId: capturedGrantId,
+	});
+	if (!grantCheck.ok) return { status: "refused", detail: grantCheck.reason };
+	const origin = `attach ${by.role} ${by.clientId}${by.label !== undefined ? ` (${by.label})` : ""}`;
+	if ((screen.cards?.().cardOnScreen() ?? null) !== null)
+		return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
+	if ((screen.questions?.().questionOnScreen() ?? null) !== null)
+		return { status: "refused", detail: "a question is open on the host; it is answered first" };
+	if (lastPhase === "tool_blocked")
+		return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
+	const sent = voice ? withVoiceRegister(text) : text;
+	const taken = (via: string): AttachSayOutcome => {
+		const turnId = deps.chat.activeTurnId() ?? (deps.session?.current() ? deps.session.leafId() : null);
+		return { status: "accepted", via, ...(turnId !== null ? { turnId } : {}) };
+	};
+	if (input.running()) {
+		const liveCheck = machine.checkInputGrant({
+			sessionId: machine.sessionId,
+			linkId: capturedLinkId,
+			grantId: capturedGrantId,
+		});
+		if (!liveCheck.ok) return { status: "refused", detail: liveCheck.reason };
+		return deps.chat.steer(sent, { text, note: origin }, origin, { operatorAuthored: true })
+			? taken("steer")
+			: { status: "refused", detail: "the session is between runs; send it again in a moment" };
+	}
+	const at = input.getOpen();
+	return new Promise((resolve) => {
+		let settled = false;
+		const settle = (outcome: AttachSayOutcome) => {
+			if (settled) return;
+			settled = true;
+			resolve(outcome);
+		};
+		deps.chat
+			.submit(sent, {
+				display: { text, note: origin },
+				origin,
+				operatorAuthored: true,
+				isAdmissionCurrent: () =>
+					input.getOpen() === at &&
+					!input.isDisposed() &&
+					input.currentMachine() === machine &&
+					machine.checkInputGrant({
+						sessionId: machine.sessionId,
+						linkId: capturedLinkId,
+						grantId: capturedGrantId,
+					}).ok,
+				onAdmitted: () => {
+					if (settled) return;
+					screen.showTurn?.(text, origin);
+					settle(taken("turn"));
+				},
+			})
+			.then(
+				() => settle({ status: "refused", detail: "the session's admission declined the turn" }),
+				(error: unknown) =>
+					settle({
+						status: "refused",
+						detail: `the turn was not admitted: ${error instanceof Error ? error.message : String(error)}`,
+					}),
+			);
+	});
 }
 
 export function createAttachController(deps: AttachControllerDeps): AttachController {
@@ -343,6 +707,26 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	};
 	const sessionId = (): string | null => deps.chat.getSessionId() ?? deps.session?.current()?.id ?? null;
 	const running = (): boolean => deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle";
+	const controlFacade = createHostControlFacade({
+		sessionId: () => open?.sessionId ?? sessionId(),
+		getOpenHost: () => open?.host ?? null,
+		readFacts: () => {
+			const card = screen.cards?.().cardOnScreen() ?? null;
+			const question = screen.questions?.().questionOnScreen() ?? null;
+			const pendingApprovals = card === null ? [] : [{ requestId: card.requestId }];
+			const pendingQuestions =
+				question === null
+					? []
+					: [{ requestId: question.requestId, ...(question.operatorOnly === true ? { operatorOnly: true } : {}) }];
+			const work =
+				pendingApprovals.length > 0 || pendingQuestions.length > 0 || lastPhase === "tool_blocked"
+					? "waiting-decision"
+					: running()
+						? "running"
+						: "idle";
+			return { work, pendingQuestions, pendingApprovals };
+		},
+	});
 	const currentStatus = (): AttachStatus => ({
 		phase: lastPhase,
 		turnId: deps.chat.activeTurnId(),
@@ -403,56 +787,30 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	};
 
 	const bindOpenScreen = (host: AttachHost): (() => void) =>
-		bindAttachScreenListeners(screen, host, () => open?.host === host, openCards, openQuestions);
+		bindAttachScreenListeners(
+			screen,
+			host,
+			() => open?.host === host,
+			openCards,
+			openQuestions,
+			controlFacade.notifyChanged,
+		);
 
-	/** A pair's words into the session: a steer while a run is going, a turn when idle, refused while a card is open. */
-	const say = (text: string, by: AttachActor, voice: boolean): AttachSayOutcome | Promise<AttachSayOutcome> => {
-		if (by.role !== "pair") return { status: "refused", detail: "only a pair client can message the session" };
-		const origin = `attach pair ${by.clientId}${by.label !== undefined ? ` (${by.label})` : ""}`;
-		if ((screen.cards?.().cardOnScreen() ?? null) !== null || lastPhase === "tool_blocked")
-			return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
-		if ((screen.questions?.().questionOnScreen() ?? null) !== null)
-			return { status: "refused", detail: "a question is open on the host; it is answered first" };
-		const sent = voice ? withVoiceRegister(text) : text;
-		const taken = (via: string): AttachSayOutcome => {
-			const turnId = deps.chat.activeTurnId() ?? (deps.session?.current() ? deps.session.leafId() : null);
-			return { status: "accepted", via, ...(turnId !== null ? { turnId } : {}) };
-		};
-		if (running()) {
-			return deps.chat.steer(sent, { text, note: origin }, origin, { operatorAuthored: true })
-				? taken("steer")
-				: { status: "refused", detail: "the session is between runs; send it again in a moment" };
-		}
-		const at = open;
-		return new Promise((resolve) => {
-			let settled = false;
-			const settle = (outcome: AttachSayOutcome) => {
-				if (settled) return;
-				settled = true;
-				resolve(outcome);
-			};
-			deps.chat
-				.submit(sent, {
-					display: { text, note: origin },
-					origin,
-					operatorAuthored: true,
-					isAdmissionCurrent: () => open === at && !disposed,
-					onAdmitted: () => {
-						if (settled) return;
-						screen.showTurn?.(text, origin);
-						settle(taken("turn"));
-					},
-				})
-				.then(
-					() => settle({ status: "refused", detail: "the session's admission declined the turn" }),
-					(error: unknown) =>
-						settle({
-							status: "refused",
-							detail: `the turn was not admitted: ${error instanceof Error ? error.message : String(error)}`,
-						}),
-				);
+	/** A holder's words into the session: a steer while a run is going, a turn when idle, refused while a decision is open. */
+	const say = (text: string, by: AttachActor, voice: boolean): AttachSayOutcome | Promise<AttachSayOutcome> =>
+		executeAttachSay({
+			text,
+			by,
+			voice,
+			deps,
+			screen,
+			lastPhase,
+			running,
+			getOpen: () => open,
+			isDisposed: () => disposed,
+			machine: controlFacade.ensure(),
+			currentMachine: () => controlFacade.controlMachine(),
 		});
-	};
 
 	const composeBrief = (): string =>
 		composeControllerBrief({
@@ -494,6 +852,17 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			}
 		},
 		interrupt: (by) => {
+			const machine = controlFacade.ensure();
+			if (by.linkId === undefined || by.grantId === undefined) {
+				return { status: "refused", detail: "only the current input holder can interrupt the run" };
+			}
+			const check = machine.authorizeInput({
+				sessionId: machine.sessionId,
+				linkId: by.linkId,
+				grantId: by.grantId,
+				kind: "interrupt",
+			});
+			if (!check.ok) return { status: "refused", detail: check.reason };
 			if (!running()) return { status: "refused", detail: "no run is active" };
 			const refusal = deps.chat.interruptRefusal();
 			if (refusal !== null) return { status: "refused", detail: refusal };
@@ -519,12 +888,21 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 					blocks: readBlocks,
 					brief: port.brief,
 					recall: (words) => screen.recallForComms?.(words) ?? null,
-					steer: (instruction, by, channel) =>
-						by.role !== "pair"
-							? { status: "refused", detail: "only a pair client can hand work to the session" }
-							: looksLikeSlashCommand(instruction)
-								? { status: "refused", detail: "slash commands stay with the host operator" }
-								: say(instruction, by, channel === "voice" || attachRegister("say", by.label) === "voice"),
+					steer: (instruction, by, channel) => {
+						const machine = controlFacade.ensure();
+						if (by.linkId === undefined || by.grantId === undefined) {
+							return { status: "refused", detail: "only the current input holder can hand work to the session" };
+						}
+						const check = machine.checkInputGrant({
+							sessionId: machine.sessionId,
+							linkId: by.linkId,
+							grantId: by.grantId,
+						});
+						if (!check.ok) return { status: "refused", detail: check.reason };
+						return looksLikeSlashCommand(instruction)
+							? { status: "refused", detail: "slash commands stay with the host operator" }
+							: say(instruction, by, channel === "voice" || attachRegister("say", by.label) === "voice");
+					},
 				});
 	if (comms !== null) {
 		port.talk = comms.talk;
@@ -596,6 +974,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			}
 			refresh();
 			open.host.publish({ type: "status", status: currentStatus() });
+			controlFacade.notifyChanged();
 			if (lastPhase !== "idle" && lastPhase !== "ended") return;
 			if (open.host.canTalk() && comms?.hasTalked() && (lastPhase === "ended" || !running())) comms.warm();
 			const onScreen = screen.cards?.().cardOnScreen()?.requestId;
@@ -619,6 +998,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				status: payload.status,
 				...(payload.decidedBy !== undefined ? { decidedBy: payload.decidedBy } : {}),
 			});
+			controlFacade.notifyChanged();
 		}),
 		deps.bus.subscribe("session.turn_switched", () => {
 			if (open === null) return;
@@ -655,6 +1035,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		opening = true;
 		const host = createAttachHost({
 			session: port,
+			control: controlFacade.ensure(id),
 			consent: {
 				ceiling: () => ceiling,
 				subscribe: (listener) => {
@@ -728,6 +1109,24 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	return {
 		pagePort,
 		snapshot: takeSnapshot,
+		configureHostMode: controlFacade.configureHostMode,
+		controlMachine: controlFacade.controlMachine,
+		controlView: controlFacade.controlView,
+		localLinkId: controlFacade.localLinkId,
+		localGrantId: controlFacade.localGrantId,
+		openLink: controlFacade.openLink,
+		closeLink: controlFacade.closeLink,
+		grantEligibility: controlFacade.grantEligibility,
+		handoverControl: controlFacade.handoverControl,
+		reclaimControl: controlFacade.reclaimControl,
+		rescueHeadless: controlFacade.rescueHeadless,
+		checkInputGrant: controlFacade.checkInputGrant,
+		checkLocalInputGrant: controlFacade.checkLocalInputGrant,
+		authorizeInput: controlFacade.authorizeInput,
+		authorizeQuestionAnswer: controlFacade.authorizeQuestionAnswer,
+		authorizeApproval: controlFacade.authorizeApproval,
+		stopSession: controlFacade.stopSession,
+		onControlChanged: controlFacade.onControlChanged,
 		bindScreen(ports) {
 			const bound: AttachScreenPorts = { ...deps, ...ports };
 			rebindScreen(bound);
@@ -762,6 +1161,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			if (disposed) return;
 			disposed = true;
 			stop("the host terminal is exiting");
+			controlFacade.dispose();
 			for (const unsubscribe of unsubscribers) unsubscribe();
 			consentListeners.clear();
 		},

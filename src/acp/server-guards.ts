@@ -17,7 +17,42 @@ import { ceilingBinds, ceilingMeta } from "./server-prompt-input.js";
 import type { AcpServerScope } from "./server-scope.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import { ACP_MAX_SESSION_ID_BYTES, listableSessionId } from "./session-list-row.js";
-import { ACP_CEILING_META_KEY } from "./types.js";
+import { ACP_CEILING_META_KEY, ACP_CONTROL_META_KEY } from "./types.js";
+
+export interface CapturedAcpControlGrant {
+	readonly linkId: string;
+	readonly grantId: string;
+}
+
+/**
+ * Resolve and authorize the caller's host input grant for a locally-owned ACP session.
+ * When `_meta["pancode/control"]` is present (e.g. a multi-client GUI server), requires
+ * explicit `{ linkId, grantId }` and never refreshes a stale grant; otherwise checks the
+ * ACP connection's own starter link grant and returns it for re-checking after async awaits.
+ */
+export function resolveAcpInputGrant(
+	options: PancodeAcpServerOptions,
+	params: unknown,
+): CapturedAcpControlGrant | null {
+	const attach = options.chat.attach;
+	if (attach === undefined) return null;
+	const meta = isRecord(params) && isRecord(params._meta) ? params._meta[ACP_CONTROL_META_KEY] : undefined;
+	if (meta !== undefined) {
+		if (!isRecord(meta)) {
+			throw new AcpRequestError(-32602, `${ACP_CONTROL_META_KEY} metadata must be an object`, {
+				code: "invalid_params",
+			});
+		}
+		const linkId = requireBoundedClientString(meta.linkId, "linkId", 128);
+		const grantId = requireBoundedClientString(meta.grantId, "grantId", 128);
+		const check = attach.checkInputGrant(linkId, grantId);
+		if (!check.ok) throw new AcpRequestError(-32002, check.reason, { code: check.code });
+		return { linkId: check.linkId, grantId: check.grantId };
+	}
+	const local = attach.checkLocalInputGrant();
+	if (!local.ok) throw new AcpRequestError(-32002, local.reason, { code: local.code });
+	return { linkId: local.linkId, grantId: local.grantId };
+}
 
 export function assertParamKeys(params: unknown, allowed: ReadonlySet<string>): Record<string, unknown> {
 	if (params === undefined) return {};

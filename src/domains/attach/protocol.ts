@@ -21,6 +21,7 @@
  */
 
 import { isRecord } from "../../core/type-guards.js";
+import type { SessionControlDenialCode, SessionControlView } from "../../core/views/session-control.js";
 
 export const ATTACH_PROTOCOL_VERSION = 2;
 /** Every version this host speaks; the newest is {@link ATTACH_PROTOCOL_VERSION}. */
@@ -33,10 +34,15 @@ const V2_COMMANDS: ReadonlySet<string> = new Set([
 	"page.ack",
 	"talk",
 	"talk.cancel",
+	"control.view",
+	"control.handover",
+	"control.reclaim",
+	"control.rescue",
 ]);
 const V2_EVENTS: ReadonlySet<string> = new Set([
 	"answer",
 	"brief",
+	"control",
 	"event",
 	"question.open",
 	"question.closed",
@@ -103,12 +109,16 @@ export function effectiveAttachRole(asked: AttachRole, ceiling: AttachRole | nul
 	return ROLE_RANK[asked] <= ROLE_RANK[ceiling] ? asked : ceiling;
 }
 
-/** Whether `role` may send `command`. Hello, bye and brief are open to every role. */
+/** Whether `role` may send `command`. Hello, bye, brief and control commands are gated by host control. */
 export function attachRoleAllows(role: AttachRole, command: AttachCommandType): boolean {
 	switch (command) {
 		case "hello":
 		case "bye":
 		case "brief":
+		case "control.view":
+		case "control.handover":
+		case "control.reclaim":
+		case "control.rescue":
 			return true;
 		case "approve":
 		case "deny":
@@ -127,6 +137,10 @@ export function attachRoleAllows(role: AttachRole, command: AttachCommandType): 
 const COMMAND_ORDER: ReadonlyArray<AttachCommandType> = [
 	"hello",
 	"brief",
+	"control.view",
+	"control.handover",
+	"control.reclaim",
+	"control.rescue",
 	"ask",
 	"talk",
 	"talk.cancel",
@@ -167,6 +181,7 @@ export interface AttachApprovalView {
 	target?: string;
 	consequence?: string[];
 	mutation?: { kind: "write" | "edit"; bytes: number; replacements: number; digest: string };
+	operatorOnly?: boolean;
 }
 
 export interface AttachQuestionOption {
@@ -190,6 +205,7 @@ export interface AttachQuestionItem {
 export interface AttachQuestionView {
 	requestId: string;
 	questions: AttachQuestionItem[];
+	operatorOnly?: boolean;
 }
 
 /** Readonly input accepted at the host screen boundary before projecting to wire `AttachQuestionView`. */
@@ -202,6 +218,7 @@ export interface AttachQuestionViewInput {
 		allowFreeText: boolean;
 		multiSelect?: boolean;
 	}>;
+	operatorOnly?: boolean;
 }
 
 /** One question's answer inside a v2 `reply` command; maps 1:1 onto AskUserAnswer.options and value. */
@@ -231,6 +248,7 @@ export interface AttachStatus {
 
 export interface AttachPresenceEntry {
 	clientId: string;
+	linkId?: string;
 	role: AttachRole;
 	label?: string;
 }
@@ -286,8 +304,16 @@ export type AttachTalkOutcome =
  * more is sent for that id after it.
  */
 export type AttachEventBody =
-	| { type: "hello"; clientId: string; sessionId: string | null; role: AttachRole; manifest?: AttachManifest }
+	| {
+			type: "hello";
+			clientId: string;
+			linkId?: string;
+			sessionId: string | null;
+			role: AttachRole;
+			manifest?: AttachManifest;
+	  }
 	| { type: "role"; role: AttachRole; manifest?: AttachManifest }
+	| { type: "control"; control: SessionControlView }
 	| { type: "presence"; clients: AttachPresenceEntry[] }
 	| { type: "replay"; blocks: AttachBlock[]; omitted: number; keys?: string[] }
 	| { type: "block"; block: AttachBlock; key?: string }
@@ -304,8 +330,28 @@ export type AttachEventBody =
 	| { type: "brief"; text: string }
 	/** `payload` is the one `_pancode/event` carries for that kind. */
 	| { type: "event"; kind: AttachEventKind; payload: Readonly<Record<string, unknown>> }
-	| { type: "ok"; command: "approve" | "deny" | "reply" | "say" | "interrupt"; detail: string; requestId?: string }
-	| { type: "error"; code: AttachErrorCode; message: string; command?: string; id?: string }
+	| {
+			type: "ok";
+			command:
+				| "approve"
+				| "deny"
+				| "reply"
+				| "say"
+				| "interrupt"
+				| "control.handover"
+				| "control.reclaim"
+				| "control.rescue";
+			detail: string;
+			requestId?: string;
+	  }
+	| {
+			type: "error";
+			code: AttachErrorCode;
+			denialCode?: SessionControlDenialCode;
+			message: string;
+			command?: string;
+			id?: string;
+	  }
 	| { type: "bye"; reason: string };
 
 /** Events the host sends, as they travel. */
@@ -354,6 +400,10 @@ export type AttachCommand =
 	| { type: "ask"; question: string }
 	| { type: "interrupt" }
 	| { type: "brief" }
+	| { type: "control.view" }
+	| { type: "control.handover"; targetLinkId: string }
+	| { type: "control.reclaim" }
+	| { type: "control.rescue" }
 	| { type: "bye" };
 export type AttachCommandType = AttachCommand["type"];
 
@@ -498,6 +548,15 @@ function parseCommand(
 				return malformed(`question is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
 			return { ok: true, value: { type: "ask", question: value.question } };
 		}
+		case "control.handover": {
+			if (!onlyKeys(value, ["targetLinkId"])) return malformed("unknown field");
+			if (typeof value.targetLinkId !== "string" || !REQUEST_ID.test(value.targetLinkId))
+				return malformed("targetLinkId names one live input-eligible target link");
+			return { ok: true, value: { type: "control.handover", targetLinkId: value.targetLinkId } };
+		}
+		case "control.view":
+		case "control.reclaim":
+		case "control.rescue":
 		case "interrupt":
 		case "brief":
 		case "bye":
@@ -506,7 +565,7 @@ function parseCommand(
 		default:
 			return fail(
 				"unknown-type",
-				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief and bye",
+				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief, control.view, control.handover, control.reclaim, control.rescue and bye",
 			);
 	}
 }
@@ -552,6 +611,7 @@ export function attachApprovalView(view: {
 	target?: string;
 	consequence?: ReadonlyArray<string>;
 	mutation?: { kind: "write" | "edit"; bytes: number; replacements: number; digest: string };
+	operatorOnly?: boolean;
 }): AttachApprovalView {
 	const mutation = view.mutation;
 	return {
@@ -575,6 +635,7 @@ export function attachApprovalView(view: {
 					},
 				}
 			: {}),
+		...(view.operatorOnly === true ? { operatorOnly: true } : {}),
 	};
 }
 
@@ -582,6 +643,7 @@ export function attachApprovalView(view: {
 export function attachQuestionView(view: AttachQuestionViewInput): AttachQuestionView {
 	return {
 		requestId: view.requestId,
+		...(view.operatorOnly === true ? { operatorOnly: true } : {}),
 		questions: view.questions.map((item) => {
 			const options = item.options?.length
 				? item.options.map((o) => ({
@@ -603,6 +665,7 @@ export function attachQuestionView(view: AttachQuestionViewInput): AttachQuestio
 const SERVER_TYPES: ReadonlySet<string> = new Set([
 	"hello",
 	"role",
+	"control",
 	"presence",
 	"replay",
 	"block",
@@ -636,6 +699,15 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 		case "hello":
 		case "role":
 			if (!isAttachRole(value.role)) return null;
+			break;
+		case "control":
+			if (
+				value.v !== 2 ||
+				!isRecord(value.control) ||
+				typeof value.control.sessionId !== "string" ||
+				typeof value.control.seq !== "number"
+			)
+				return null;
 			break;
 		case "replay":
 			if (!Array.isArray(value.blocks)) return null;

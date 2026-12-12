@@ -20,6 +20,12 @@
  * client.
  */
 
+import type {
+	SessionControlLinkConfig,
+	SessionControlMachine,
+	SessionControlResult,
+} from "../../core/session-control-machine.js";
+import type { SessionControlDenialCode, SessionControlView } from "../../core/views/session-control.js";
 import {
 	ATTACH_PAGE_QUEUE_MAX,
 	ATTACH_PAGE_TTL_MS,
@@ -75,6 +81,8 @@ export interface AttachTransport {
 interface AttachConsent {
 	ceiling(clientId: string): AttachRole | null;
 	subscribe(listener: () => void): () => void;
+	/** Optional host-verified link rights override; never derived from a client-supplied label. */
+	linkRights?(clientId: string, role: AttachRole): Partial<SessionControlLinkConfig>;
 }
 
 /** The client a session action is attributed to. */
@@ -82,6 +90,8 @@ export interface AttachActor {
 	clientId: string;
 	role: AttachRole;
 	label?: string;
+	linkId?: string;
+	grantId?: string;
 }
 
 export type AttachApprovalOutcome = { status: "resolved" } | { status: "stale" };
@@ -164,6 +174,8 @@ export interface AttachPageReceipt {
 interface AttachHostDeps {
 	session: AttachSessionPort;
 	consent: AttachConsent;
+	/** Shared host control machine; when set, all input/decision/transfer actions enforce single-holder grants. */
+	control?: SessionControlMachine;
 	/** Put one line in front of the host operator. */
 	notice(level: "info" | "warn", text: string): void;
 	newClientId?: () => string;
@@ -174,6 +186,13 @@ interface AttachHostDeps {
 export interface AttachHost {
 	connect(connection: AttachConnection): AttachChannel;
 	publish(event: AttachLiveEvent): void;
+	/** Broadcast each connected v2 client's current scoped `control` view. */
+	broadcastControl(): void;
+	/** Explicitly grant or revoke input eligibility for one live link without widening the global role ceiling. */
+	grantEligibility(
+		linkId: string,
+		inputEligible: boolean,
+	): SessionControlResult<{ readonly control: SessionControlView }> | null;
 	/** Send a page to every v2 pair or approver client and queue it until its first ack or its expiry. */
 	page(request: AttachPageRequest): AttachPageReceipt;
 	presence(): AttachPresenceEntry[];
@@ -192,6 +211,8 @@ export interface AttachOperations {
 
 interface Client {
 	id: string;
+	linkId: string | null;
+	explicitInputEligible: boolean | null;
 	connection: AttachConnection;
 	/** The version the client's hello was sent at; every event to it carries this `v`. */
 	version: AttachProtocolVersion;
@@ -206,6 +227,102 @@ interface Client {
 	talking: { id: string; abort: AbortController } | null;
 }
 
+function denialToAttachError(code: SessionControlDenialCode): AttachErrorCode {
+	if (code === "stale-request" || code === "stale-grant" || code === "stale-link") return "stale";
+	if (
+		code === "not-holder" ||
+		code === "not-eligible" ||
+		code === "not-owner" ||
+		code === "not-authorized" ||
+		code === "operator-only" ||
+		code === "not-admitted"
+	)
+		return "forbidden";
+	return "refused";
+}
+
+function attachLinkConfigFor(
+	client: Pick<Client, "id" | "label" | "explicitInputEligible">,
+	role: AttachRole,
+	override?: Partial<SessionControlLinkConfig>,
+): SessionControlLinkConfig {
+	const roleEligible = role === "pair";
+	const roleApprove = role === "approver" || role === "pair";
+	return {
+		principalId: override?.principalId ?? `attach:${client.id}`,
+		principalKind: override?.principalKind ?? "human",
+		surface: override?.surface ?? "attach",
+		...(client.label !== undefined ? { label: client.label } : {}),
+		inputEligible: override?.inputEligible ?? client.explicitInputEligible ?? roleEligible,
+		canApprove: override?.canApprove ?? roleApprove,
+		canAnswerOperatorOnly: override?.canAnswerOperatorOnly ?? false,
+		canRescueHeadless: override?.canRescueHeadless ?? roleEligible,
+		canStop: override?.canStop ?? false,
+	};
+}
+
+function executeControlCommand(
+	control: SessionControlMachine,
+	client: Pick<Client, "id" | "linkId" | "label">,
+	command: Extract<AttachCommand, { type: "control.view" | "control.handover" | "control.reclaim" | "control.rescue" }>,
+	callbacks: {
+		sendControl: () => void;
+		broadcastControl: () => void;
+		ok: (cmd: "control.handover" | "control.reclaim" | "control.rescue", detail: string) => void;
+		deny: (code: SessionControlDenialCode, message: string, cmd: string) => void;
+		notice: (level: "info" | "warn", text: string) => void;
+	},
+): void {
+	if (client.linkId === null) {
+		callbacks.deny("stale-link", "this link is not bound to host control", command.type);
+		return;
+	}
+	if (command.type === "control.view") {
+		callbacks.sendControl();
+		return;
+	}
+	if (command.type === "control.handover") {
+		const grantId = control.grantFor(client.linkId);
+		if (grantId === null) {
+			callbacks.deny("not-holder", "only the current input holder can hand over control", command.type);
+			return;
+		}
+		const res = control.handoverControl({
+			sessionId: control.sessionId,
+			fromLinkId: client.linkId,
+			grantId,
+			toLinkId: command.targetLinkId,
+		});
+		if (!res.ok) {
+			callbacks.deny(res.code, res.reason, command.type);
+			return;
+		}
+		callbacks.broadcastControl();
+		callbacks.ok("control.handover", `handed input control to ${res.holderLinkId}`);
+		callbacks.notice("info", `${who(client)} handed input control to ${res.holderLinkId}`);
+		return;
+	}
+	if (command.type === "control.reclaim") {
+		const res = control.reclaimControl({ sessionId: control.sessionId, linkId: client.linkId });
+		if (!res.ok) {
+			callbacks.deny(res.code, res.reason, command.type);
+			return;
+		}
+		callbacks.broadcastControl();
+		callbacks.ok("control.reclaim", "reclaimed input control");
+		callbacks.notice("info", `${who(client)} reclaimed input control`);
+		return;
+	}
+	const res = control.rescueHeadless({ sessionId: control.sessionId, linkId: client.linkId });
+	if (!res.ok) {
+		callbacks.deny(res.code, res.reason, command.type);
+		return;
+	}
+	callbacks.broadcastControl();
+	callbacks.ok("control.rescue", `rescued session ${control.sessionId}`);
+	callbacks.notice("warn", `${who(client)} rescued headless session ${control.sessionId}`);
+}
+
 /** How a host notice and a transcript row name an attached client: `attach c2 (apr)`. */
 export function attachActorName(actor: Pick<AttachActor, "clientId" | "label">): string {
 	return `attach ${actor.clientId}${actor.label !== undefined ? ` (${actor.label})` : ""}`;
@@ -218,6 +335,240 @@ function who(client: Pick<Client, "id" | "label">): string {
 function oneLine(text: string): string {
 	const flat = text.replace(/\s+/gu, " ").trim();
 	return flat.length <= NOTICE_TEXT_MAX ? flat : `${flat.slice(0, NOTICE_TEXT_MAX - 1)}…`;
+}
+
+function encodeForClient(client: Pick<Client, "version">, event: AttachEventBody): AttachEventBody {
+	if (client.version >= 2) return event;
+	switch (event.type) {
+		case "replay":
+			return { type: "replay", blocks: event.blocks, omitted: event.omitted };
+		case "block":
+			return { type: "block", block: event.block };
+		case "status":
+			return { type: "status", status: { phase: event.status.phase } };
+		default:
+			return event;
+	}
+}
+
+function handleApprovalCommand(
+	deps: AttachHostDeps,
+	client: Client,
+	actor: AttachActor,
+	command: Extract<AttachCommand, { type: "approve" | "deny" }>,
+	send: (client: Client, event: AttachEventBody) => void,
+	error: (
+		client: Client,
+		code: AttachErrorCode,
+		message: string,
+		command?: string,
+		id?: string,
+		denialCode?: SessionControlDenialCode,
+	) => void,
+): void {
+	const card = deps.session.pendingApprovals().find((request) => request.requestId === command.requestId);
+	if (deps.control !== undefined) {
+		if (client.linkId === null || actor.grantId === undefined) {
+			error(
+				client,
+				"forbidden",
+				"only the current input holder with approval rights can decide approvals",
+				command.type,
+				undefined,
+				"not-holder",
+			);
+			return;
+		}
+		const check = deps.control.authorizeApproval({
+			sessionId: deps.control.sessionId,
+			linkId: client.linkId,
+			grantId: actor.grantId,
+			...(card?.operatorOnly === true ? { operatorOnly: true } : {}),
+		});
+		if (!check.ok) {
+			error(client, denialToAttachError(check.code), check.reason, command.type, undefined, check.code);
+			return;
+		}
+	}
+	const verb = command.type === "approve" ? "approved" : "denied";
+	// Only a card the session lists as waiting can be answered; the port is the last word on whether it still is.
+	const outcome =
+		card === undefined
+			? { status: "stale" as const }
+			: deps.session.resolveApproval(command.requestId, command.type, actor);
+	if (outcome.status === "stale" || card === undefined) {
+		error(
+			client,
+			"stale",
+			`request ${command.requestId} is not waiting for an answer`,
+			command.type,
+			undefined,
+			"stale-request",
+		);
+		deps.notice("info", `${who(client)} tried to answer request ${command.requestId}, which is not pending`);
+		return;
+	}
+	send(client, { type: "ok", command: command.type, requestId: command.requestId, detail: verb });
+	const origin = card.origin.kind === "worker" ? `${card.origin.agentId}'s ` : "";
+	deps.notice(
+		command.type === "approve" ? "warn" : "info",
+		`${who(client)} ${verb} ${origin}${card.tool} call (request ${card.requestId})`,
+	);
+}
+
+function handleReplyCommand(
+	deps: AttachHostDeps,
+	client: Client,
+	actor: AttachActor,
+	command: Extract<AttachCommand, { type: "reply" }>,
+	send: (client: Client, event: AttachEventBody) => void,
+	error: (
+		client: Client,
+		code: AttachErrorCode,
+		message: string,
+		command?: string,
+		id?: string,
+		denialCode?: SessionControlDenialCode,
+	) => void,
+): void {
+	const pending = deps.session.pendingQuestions?.().find((request) => request.requestId === command.requestId);
+	if (deps.control !== undefined) {
+		if (client.linkId === null || actor.grantId === undefined) {
+			error(
+				client,
+				"forbidden",
+				"only the current input holder can answer a pending question",
+				"reply",
+				undefined,
+				"not-holder",
+			);
+			return;
+		}
+		const check = deps.control.authorizeQuestionAnswer({
+			sessionId: deps.control.sessionId,
+			linkId: client.linkId,
+			grantId: actor.grantId,
+			...(pending?.operatorOnly === true ? { operatorOnly: true } : {}),
+		});
+		if (!check.ok) {
+			error(client, denialToAttachError(check.code), check.reason, "reply", undefined, check.code);
+			return;
+		}
+	}
+	const outcome: AttachQuestionOutcome =
+		pending === undefined || deps.session.answerQuestion === undefined
+			? { status: "stale" }
+			: deps.session.answerQuestion(command.requestId, command.answers, actor);
+	if (outcome.status === "stale") {
+		error(
+			client,
+			"stale",
+			`question ${command.requestId} is not waiting for an answer`,
+			"reply",
+			undefined,
+			"stale-request",
+		);
+		deps.notice("info", `${who(client)} tried to answer question ${command.requestId}, which is not pending`);
+		return;
+	}
+	if (outcome.status === "refused") {
+		error(client, "refused", outcome.detail, "reply");
+		deps.notice("info", `${who(client)} reply to question ${command.requestId} not taken: ${outcome.detail}`);
+		return;
+	}
+	send(client, { type: "ok", command: "reply", requestId: command.requestId, detail: "answered" });
+	deps.notice("info", `${who(client)} answered question ${command.requestId}: ${oneLine(outcome.answers.join(" | "))}`);
+}
+
+function handleAskCommand(
+	deps: AttachHostDeps,
+	client: Client,
+	actor: AttachActor,
+	question: string,
+	send: (client: Client, event: AttachEventBody) => void,
+	refuse: (client: Client, code: AttachErrorCode, message: string, command?: string, id?: string) => void,
+): void {
+	if (client.asking !== null) {
+		refuse(client, "refused", "this client's side question is still being answered", "ask");
+		return;
+	}
+	const abort = new AbortController();
+	client.asking = abort;
+	deps.notice("info", `${who(client)} asked: ${oneLine(question)}`);
+	const answered = (answer: AttachAnswer): void => {
+		if (client.asking === abort) client.asking = null;
+		send(client, { type: "answer", ...answer });
+	};
+	deps.session
+		.ask(question, actor, abort.signal)
+		.then(answered, (thrown: unknown) =>
+			answered({ status: "failed", reason: thrown instanceof Error ? thrown.message : String(thrown) }),
+		);
+}
+
+function handleTalkCommand(
+	deps: AttachHostDeps,
+	client: Client,
+	command: Extract<AttachCommand, { type: "talk" }>,
+	send: (client: Client, event: AttachEventBody) => void,
+	error: (
+		client: Client,
+		code: AttachErrorCode,
+		message: string,
+		command?: string,
+		id?: string,
+		denialCode?: SessionControlDenialCode,
+	) => void,
+	refuse: (client: Client, code: AttachErrorCode, message: string, command?: string, id?: string) => void,
+): void {
+	const { id } = command;
+	if (deps.session.talk === undefined) {
+		error(client, "refused", "this host has no comms manager; send say", "talk", id);
+		return;
+	}
+	if (client.talking !== null) {
+		if (client.talking.id === id) {
+			// No id on this error: the talk it names is still being answered and ends with its own event.
+			refuse(client, "refused", `talk ${id} is still being answered`, "talk");
+		} else {
+			refuse(client, "refused", "this client's talk is still being answered", "talk", id);
+		}
+		return;
+	}
+	const talking = { id, abort: new AbortController() };
+	client.talking = talking;
+	// Capture the grant token at talk start; never refresh it after an async model round.
+	const capturedLinkId = client.linkId;
+	const capturedGrantId =
+		deps.control !== undefined && capturedLinkId !== null ? deps.control.grantFor(capturedLinkId) : null;
+	const actor: AttachActor = {
+		clientId: client.id,
+		// Read live at steer time so a demotion or drop while the reply streams cannot still steer.
+		get role(): AttachRole {
+			return client.gone || client.role === null ? "observer" : client.role;
+		},
+		...(client.label !== undefined ? { label: client.label } : {}),
+		...(capturedLinkId !== null ? { linkId: capturedLinkId } : {}),
+		...(capturedGrantId !== null ? { grantId: capturedGrantId } : {}),
+	};
+	deps.notice("info", `${who(client)} said on ${command.channel}: ${oneLine(command.text)}`);
+	const clear = (): void => {
+		if (client.talking === talking) client.talking = null;
+	};
+	deps.session
+		.talk({ text: command.text, channel: command.channel }, actor, talking.abort.signal, (text) =>
+			send(client, { type: "talk.delta", id, text }),
+		)
+		.then(
+			(outcome) => {
+				clear();
+				send(client, { type: "talk.done", id, ...outcome });
+			},
+			(thrown: unknown) => {
+				clear();
+				error(client, "internal", thrown instanceof Error ? thrown.message : String(thrown), "talk", id);
+			},
+		);
 }
 
 export function createAttachHost(deps: AttachHostDeps): AttachHost {
@@ -243,19 +594,6 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			...(keys !== undefined ? { keys: keys.slice(start) } : {}),
 		};
 	};
-	const encodeForClient = (client: Client, event: AttachEventBody): AttachEventBody => {
-		if (client.version >= 2) return event;
-		switch (event.type) {
-			case "replay":
-				return { type: "replay", blocks: event.blocks, omitted: event.omitted };
-			case "block":
-				return { type: "block", block: event.block };
-			case "status":
-				return { type: "status", status: { phase: event.status.phase } };
-			default:
-				return event;
-		}
-	};
 	const send = (client: Client, event: AttachEventBody): void => {
 		if (client.gone || !attachEventReaches(event.type, client.version)) return;
 		try {
@@ -264,10 +602,18 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			drop(client, null);
 		}
 	};
-	const error = (client: Client, code: AttachErrorCode, message: string, command?: string, id?: string): void => {
+	const error = (
+		client: Client,
+		code: AttachErrorCode,
+		message: string,
+		command?: string,
+		id?: string,
+		denialCode?: SessionControlDenialCode,
+	): void => {
 		send(client, {
 			type: "error",
 			code,
+			...(denialCode !== undefined ? { denialCode } : {}),
 			message,
 			...(command !== undefined ? { command } : {}),
 			...(id !== undefined ? { id } : {}),
@@ -295,20 +641,44 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		[...clients.values()].flatMap((client) =>
 			client.role === null
 				? []
-				: [{ clientId: client.id, role: client.role, ...(client.label !== undefined ? { label: client.label } : {}) }],
+				: [
+						{
+							clientId: client.id,
+							...(client.linkId !== null ? { linkId: client.linkId } : {}),
+							role: client.role,
+							...(client.label !== undefined ? { label: client.label } : {}),
+						},
+					],
 		);
 	const broadcastPresence = (): void => {
 		const event: AttachEventBody = { type: "presence", clients: presence() };
 		for (const client of clients.values()) if (client.role !== null) send(client, event);
+	};
+	const sendControlTo = (client: Client): void => {
+		if (deps.control === undefined || client.linkId === null || client.role === null) return;
+		send(client, { type: "control", control: deps.control.controlView(client.linkId) });
+	};
+	const broadcastControl = (): void => {
+		if (deps.control === undefined) return;
+		for (const client of clients.values()) sendControlTo(client);
 	};
 	/** End one client. `reason` null means the client went away by itself; nothing is sent to it. */
 	function drop(client: Client, reason: string | null): void {
 		if (client.gone) return;
 		if (reason !== null) send(client, { type: "bye", reason });
 		client.gone = true;
+		const lostLinkId = client.linkId;
+		client.linkId = null;
 		client.asking?.abort();
 		client.talking?.abort.abort();
 		clients.delete(client.id);
+		if (deps.control !== undefined && lostLinkId !== null) {
+			deps.control.loseLink({
+				sessionId: deps.control.sessionId,
+				linkId: lostLinkId,
+				...(reason !== null ? { reason } : {}),
+			});
+		}
 		try {
 			client.connection.close();
 		} catch {
@@ -316,6 +686,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		}
 		if (client.role !== null) {
 			deps.notice("info", `${who(client)} left${reason !== null ? `: ${reason}` : ""}`);
+			broadcastControl();
 			broadcastPresence();
 		}
 	}
@@ -339,9 +710,20 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		const snap = deps.session.snapshot();
 		client.asked = command.role;
 		client.role = role;
+		if (deps.control !== undefined) {
+			const linkCfg = attachLinkConfigFor(client, role, deps.consent.linkRights?.(client.id, role));
+			const admitted = deps.control.admitLink({ sessionId: deps.control.sessionId, ...linkCfg });
+			if (!admitted.ok) {
+				error(client, denialToAttachError(admitted.code), admitted.reason, "hello", undefined, admitted.code);
+				drop(client, admitted.reason);
+				return;
+			}
+			client.linkId = admitted.linkId;
+		}
 		send(client, {
 			type: "hello",
 			clientId: client.id,
+			...(client.linkId !== null ? { linkId: client.linkId } : {}),
 			sessionId: snap.sessionId,
 			role,
 			...manifest(client, role),
@@ -358,52 +740,18 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		send(client, { type: "status", status: snap.status });
 		for (const request of snap.pendingApprovals) send(client, { type: "approval.open", request });
 		for (const request of snap.pendingQuestions) send(client, { type: "question.open", request });
+		broadcastControl();
 		const narrowed = role !== command.role ? ` (asked for ${command.role})` : "";
 		deps.notice("info", `${who(client)} joined as ${role}${narrowed}`);
 		broadcastPresence();
 		if (canTalk()) deps.session.warmTalk?.();
 	};
 
-	const answer = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "approve" | "deny" }>) => {
-		const card = deps.session.pendingApprovals().find((request) => request.requestId === command.requestId);
-		const verb = command.type === "approve" ? "approved" : "denied";
-		// Only a card the session lists as waiting can be answered; the port is the last word on whether it still is.
-		const outcome =
-			card === undefined
-				? { status: "stale" as const }
-				: deps.session.resolveApproval(command.requestId, command.type, actor);
-		if (outcome.status === "stale" || card === undefined) {
-			error(client, "stale", `request ${command.requestId} is not waiting for an answer`, command.type);
-			deps.notice("info", `${who(client)} tried to answer request ${command.requestId}, which is not pending`);
-			return;
-		}
-		send(client, { type: "ok", command: command.type, requestId: command.requestId, detail: verb });
-		const origin = card.origin.kind === "worker" ? `${card.origin.agentId}'s ` : "";
-		deps.notice(
-			command.type === "approve" ? "warn" : "info",
-			`${who(client)} ${verb} ${origin}${card.tool} call (request ${card.requestId})`,
-		);
-	};
+	const answer = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "approve" | "deny" }>) =>
+		handleApprovalCommand(deps, client, actor, command, send, error);
 
-	const reply = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "reply" }>) => {
-		const pending = deps.session.pendingQuestions?.().find((request) => request.requestId === command.requestId);
-		const outcome: AttachQuestionOutcome =
-			pending === undefined || deps.session.answerQuestion === undefined
-				? { status: "stale" }
-				: deps.session.answerQuestion(command.requestId, command.answers, actor);
-		if (outcome.status === "stale") {
-			error(client, "stale", `question ${command.requestId} is not waiting for an answer`, "reply");
-			deps.notice("info", `${who(client)} tried to answer question ${command.requestId}, which is not pending`);
-			return;
-		}
-		if (outcome.status === "refused") {
-			error(client, "refused", outcome.detail, "reply");
-			deps.notice("info", `${who(client)} reply to question ${command.requestId} not taken: ${outcome.detail}`);
-			return;
-		}
-		send(client, { type: "ok", command: "reply", requestId: command.requestId, detail: "answered" });
-		deps.notice("info", `${who(client)} answered question ${command.requestId}: ${oneLine(outcome.answers.join(" | "))}`);
-	};
+	const reply = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "reply" }>) =>
+		handleReplyCommand(deps, client, actor, command, send, error);
 
 	const settle = (
 		client: Client,
@@ -433,69 +781,11 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		);
 	};
 
-	const ask = (client: Client, actor: AttachActor, question: string): void => {
-		if (client.asking !== null) {
-			refuse(client, "refused", "this client's side question is still being answered", "ask");
-			return;
-		}
-		const abort = new AbortController();
-		client.asking = abort;
-		deps.notice("info", `${who(client)} asked: ${oneLine(question)}`);
-		const answered = (answer: AttachAnswer): void => {
-			if (client.asking === abort) client.asking = null;
-			send(client, { type: "answer", ...answer });
-		};
-		deps.session
-			.ask(question, actor, abort.signal)
-			.then(answered, (thrown: unknown) =>
-				answered({ status: "failed", reason: thrown instanceof Error ? thrown.message : String(thrown) }),
-			);
-	};
+	const ask = (client: Client, actor: AttachActor, question: string): void =>
+		handleAskCommand(deps, client, actor, question, send, refuse);
 
-	const talk = (client: Client, command: Extract<AttachCommand, { type: "talk" }>): void => {
-		const { id } = command;
-		if (deps.session.talk === undefined) {
-			error(client, "refused", "this host has no comms manager; send say", "talk", id);
-			return;
-		}
-		if (client.talking !== null) {
-			if (client.talking.id === id) {
-				// No id on this error: the talk it names is still being answered and ends with its own event.
-				refuse(client, "refused", `talk ${id} is still being answered`, "talk");
-			} else {
-				refuse(client, "refused", "this client's talk is still being answered", "talk", id);
-			}
-			return;
-		}
-		const talking = { id, abort: new AbortController() };
-		client.talking = talking;
-		const actor: AttachActor = {
-			clientId: client.id,
-			// Read live at steer time so a demotion or drop while the reply streams cannot still steer.
-			get role(): AttachRole {
-				return client.gone || client.role === null ? "observer" : client.role;
-			},
-			...(client.label !== undefined ? { label: client.label } : {}),
-		};
-		deps.notice("info", `${who(client)} said on ${command.channel}: ${oneLine(command.text)}`);
-		const clear = (): void => {
-			if (client.talking === talking) client.talking = null;
-		};
-		deps.session
-			.talk({ text: command.text, channel: command.channel }, actor, talking.abort.signal, (text) =>
-				send(client, { type: "talk.delta", id, text }),
-			)
-			.then(
-				(outcome) => {
-					clear();
-					send(client, { type: "talk.done", id, ...outcome });
-				},
-				(thrown: unknown) => {
-					clear();
-					error(client, "internal", thrown instanceof Error ? thrown.message : String(thrown), "talk", id);
-				},
-			);
-	};
+	const talk = (client: Client, command: Extract<AttachCommand, { type: "talk" }>): void =>
+		handleTalkCommand(deps, client, command, send, error, refuse);
 
 	const ackPage = (pageId: string): void => {
 		const acked = livePages().find((page) => page.pageId === pageId);
@@ -534,8 +824,17 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			refuse(client, "already-ready", "this client already said hello", "hello");
 			return;
 		}
-		if (!attachRoleAllows(client.role, command.type)) {
-			refuse(client, "forbidden", `role ${client.role} cannot ${command.type}`, command.type, talkId);
+		const controlledInputAction =
+			deps.control !== undefined &&
+			client.linkId !== null &&
+			(command.type === "say" || command.type === "interrupt" || command.type === "reply");
+		const heldGrantId =
+			deps.control !== undefined && client.linkId !== null ? deps.control.grantFor(client.linkId) : null;
+		if (!attachRoleAllows(client.role, command.type) && !(controlledInputAction && heldGrantId !== null)) {
+			const denialCode: SessionControlDenialCode | undefined =
+				controlledInputAction && heldGrantId === null ? "not-holder" : undefined;
+			// Semantic action refusals never disconnect a watching client; protocol errors still use `refuse`.
+			error(client, "forbidden", `role ${client.role} cannot ${command.type}`, command.type, talkId, denialCode);
 			const what =
 				command.type === "approve" || command.type === "deny"
 					? `${command.type} request ${command.requestId}`
@@ -547,12 +846,34 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			deps.notice("warn", `${who(client)} (${client.role}) tried to ${what}; refused`);
 			return;
 		}
+		if (controlledInputAction && heldGrantId === null) {
+			error(client, "forbidden", `only the current input holder can ${command.type}`, command.type, talkId, "not-holder");
+			return;
+		}
 		const actor: AttachActor = {
 			clientId: client.id,
 			role: client.role,
 			...(client.label !== undefined ? { label: client.label } : {}),
+			...(client.linkId !== null ? { linkId: client.linkId } : {}),
+			...(heldGrantId !== null ? { grantId: heldGrantId } : {}),
 		};
 		switch (command.type) {
+			case "control.view":
+			case "control.handover":
+			case "control.reclaim":
+			case "control.rescue":
+				if (deps.control === undefined) {
+					error(client, "refused", "host control is unavailable on this session", command.type);
+					return;
+				}
+				executeControlCommand(deps.control, client, command, {
+					sendControl: () => sendControlTo(client),
+					broadcastControl,
+					ok: (cmd, detail) => send(client, { type: "ok", command: cmd, detail }),
+					deny: (code, message, cmd) => error(client, denialToAttachError(code), message, cmd, undefined, code),
+					notice: deps.notice,
+				});
+				return;
 			case "say":
 				say(client, actor, command.text);
 				return;
@@ -595,7 +916,20 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				continue;
 			}
 			if (role === client.role) continue;
+			const prevRole = client.role;
 			client.role = role;
+			if (deps.control !== undefined && client.linkId !== null) {
+				// Lowering the consent ceiling clears prior explicit eligibility so demotions take effect immediately.
+				if (role !== "pair" && prevRole === "pair") client.explicitInputEligible = null;
+				const cfg = attachLinkConfigFor(client, role, deps.consent.linkRights?.(client.id, role));
+				deps.control.updateLinkRights({
+					sessionId: deps.control.sessionId,
+					linkId: client.linkId,
+					inputEligible: cfg.inputEligible,
+					canApprove: cfg.canApprove,
+					canRescueHeadless: cfg.canRescueHeadless,
+				});
+			}
 			if (!attachRoleAllows(role, "ask")) {
 				client.asking?.abort();
 				client.talking?.abort.abort();
@@ -605,6 +939,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			if (!receivedPages) replayPages(client);
 			deps.notice("info", `${who(client)} is now ${role}`);
 		}
+		broadcastControl();
 		broadcastPresence();
 	};
 	const unsubscribe = deps.consent.subscribe(reconsider);
@@ -613,6 +948,8 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		connect(connection) {
 			const client: Client = {
 				id: newClientId(),
+				linkId: null,
+				explicitInputEligible: null,
 				connection,
 				// Until its hello says otherwise, a client is answered in the version every client reads.
 				version: 1,
@@ -653,6 +990,20 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 						? boundedReplay(event.blocks, event.omitted, event.keys)
 						: event;
 			for (const client of clients.values()) if (client.role !== null) send(client, sent);
+		},
+		broadcastControl,
+		grantEligibility(linkId, inputEligible) {
+			if (deps.control === undefined) return null;
+			for (const client of clients.values()) {
+				if (client.linkId === linkId) client.explicitInputEligible = inputEligible;
+			}
+			const res = deps.control.updateLinkRights({
+				sessionId: deps.control.sessionId,
+				linkId,
+				inputEligible,
+			});
+			if (res.ok) broadcastControl();
+			return res;
 		},
 		page(request) {
 			const ts = now();

@@ -23,6 +23,7 @@ import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import type { TelemetryReadModel } from "../domains/telemetry/contract.js";
 import type { AgentMessage, ImageContent } from "../engine/types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import type { AttachControlSurface } from "../session-control/attach-host.js";
 import type { MachineTurnProjectionHost } from "../session-control/job-turn-types.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
@@ -202,6 +203,8 @@ export interface AcpServerChat {
 	autonomyStatus?(): AutonomyStatus | null;
 	/** The skills armed for the next turn, by name, for the readouts. */
 	activeSkillSurface?(): ReadonlyArray<string>;
+	/** Shared host-authoritative session control surface on the chat loop. */
+	attach?: AttachControlSurface;
 	dispose?(): void;
 }
 

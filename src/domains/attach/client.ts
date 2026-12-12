@@ -12,6 +12,7 @@
  * host refuses what the role may not send.
  */
 
+import { foldSessionControlView, type SessionControlView } from "../../core/views/session-control.js";
 import type { AttachKeyedBlock } from "./host.js";
 import {
 	type AttachApprovalView,
@@ -59,8 +60,10 @@ function pruneAbsent(rendered: Set<string>, active: ReadonlyMap<string, unknown>
 
 export interface AttachClientView {
 	clientId: string | null;
+	linkId: string | null;
 	sessionId: string | null;
 	role: AttachRole | null;
+	control: SessionControlView | null;
 	/** Active branch blocks from the latest snapshot plus ordered live blocks, keyed by stable ledger key. */
 	blocks: Array<{ key: string; block: AttachBlock }>;
 	blockKeys: Set<string>;
@@ -91,8 +94,10 @@ export interface AttachClientView {
 export function createAttachClientView(): AttachClientView {
 	return {
 		clientId: null,
+		linkId: null,
 		sessionId: null,
 		role: null,
+		control: null,
 		blocks: [],
 		blockKeys: new Set(),
 		omitted: 0,
@@ -120,14 +125,21 @@ export function applyAttachEvent(view: AttachClientView, event: AttachServerEven
 			view.handshakes += 1;
 			view.hydrating = true;
 			view.clientId = event.clientId;
+			view.linkId = event.linkId ?? null;
 			view.sessionId = event.sessionId;
 			view.role = event.role;
+			view.control = null;
 			// Replace pending requests from the new snapshot rather than carrying stale ones across reconnects.
 			view.approvals.clear();
 			view.questions.clear();
 			break;
 		case "role":
 			view.role = event.role;
+			break;
+		case "control":
+			if (view.sessionId !== null) {
+				view.control = foldSessionControlView(view.control, event.control, view.sessionId, view.linkId);
+			}
 			break;
 		case "replay": {
 			const nextBlocks = attachReplayBlocks(event.blocks, event.omitted, event.keys);
@@ -241,6 +253,12 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 		}
 		case "role":
 			return [`the host changed your role to ${event.role}`];
+		case "control": {
+			const holder = event.control.holder;
+			if (event.control.you?.holdsInput) return ["control: you hold input"];
+			if (event.control.grantState === "reserved") return ["control: input reserved after holder loss"];
+			return [`control: held by ${holder?.label ?? holder?.linkId ?? "host"}`];
+		}
 		case "presence":
 			return [
 				...view.lastCleared.approvals.map((id) => `! approval ${id} no longer pending`),

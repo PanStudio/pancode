@@ -7,7 +7,7 @@ import { ACP_CONTEXT_META_KEY } from "./context-ledger.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import { boundString, requireBoundedClientString } from "./server-bounds.js";
 import { ACP_MAX_DISPATCH_ID_BYTES } from "./server-event-frames.js";
-import { assertParamKeys } from "./server-guards.js";
+import { assertParamKeys, resolveAcpInputGrant } from "./server-guards.js";
 import type { AcpQueuedEntryKind, PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";
 import type { AcpQueueEditOp, AcpSteeringMode } from "./server-session-input.js";
@@ -142,6 +142,7 @@ export function createAcpServerControl(scope: AcpServerScope) {
 
 	const cancel = (params: unknown): Record<string, unknown> => {
 		scope.guards.requireInitialized();
+		resolveAcpInputGrant(options, params);
 		const operationId = contextCancellationId(params);
 		const cancelled = cancelSession(scope.guards.getSession(params), "prompt cancelled", operationId);
 		return operationId === undefined ? {} : { _meta: { [ACP_CONTEXT_META_KEY]: { operationId, cancelled } } };
@@ -195,6 +196,7 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		}
 		const mode = (request.mode ?? "next-slot") as AcpSteeringMode;
 		const queue = mode === "next-slot" ? "steer" : "follow-up";
+		const capturedGrant = resolveAcpInputGrant(options, params);
 		const enqueue = mode === "next-slot" ? options.chat.steer : options.chat.queueFollowUp;
 		if (enqueue === undefined) {
 			return { accepted: false, queue, refusal: "this agent build does not expose the engine steering queues" };
@@ -203,6 +205,10 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		if (refusal !== null) return { accepted: false, queue, refusal };
 		if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(text)))
 			return { accepted: true, queue };
+		if (capturedGrant !== null && options.chat.attach !== undefined) {
+			const liveCheck = options.chat.attach.checkInputGrant(capturedGrant.linkId, capturedGrant.grantId);
+			if (!liveCheck.ok) return { accepted: false, queue, refusal: liveCheck.reason };
+		}
 		// The engine's own admission is the last word: it refuses a steer whose
 		// run stopped streaming between the check above and this call.
 		if (!enqueue.call(options.chat, text)) {
@@ -356,6 +362,7 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "reason"]));
 		const session = scope.guards.getSession(request);
+		resolveAcpInputGrant(options, params);
 		const reason =
 			request.reason === undefined
 				? null
