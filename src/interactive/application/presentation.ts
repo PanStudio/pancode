@@ -371,7 +371,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 	});
 	const busNoticeSink = {
 		appendReplayBlock: (renderBlock: Parameters<typeof chatPanel.appendReplayBlock>[0]) =>
-			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock), "bus-notice"),
+			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock)),
 		requestRender: () => {},
 	};
 	// Registered during presentation setup (before input/startup) so an early shutdown during lease
@@ -387,7 +387,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 					chatRenderer.mutate(() => {
 						chatPanel.appendReplayBlock(renderBlock);
 						inserted = true;
-					}, "bus-notice");
+					});
 				},
 				requestRender: () => {},
 			};

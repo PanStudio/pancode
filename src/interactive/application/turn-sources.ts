@@ -36,10 +36,9 @@ export function createAppTurnSources(scope: ApplicationScope) {
 	const { editorSubmit, interactiveTickers } = scope.appEditor;
 	// A turn another source starts (a handed task, a detached batch) is painted with where it came from.
 	const showMachineTurn = (text: string, origin: string): void => {
-		chatRenderer.mutate(() => chatPanel.appendUser(text), "user-submit");
+		chatRenderer.mutate(() => chatPanel.appendUser(text));
 		appendOperatorAside(origin, {
-			appendReplayBlock: (renderBlock) =>
-				chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock), "slash-output"),
+			appendReplayBlock: (renderBlock) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock)),
 			requestRender: () => tui.requestRender(),
 		});
 		tui.requestRender();
@@ -97,10 +96,7 @@ export function createAppTurnSources(scope: ApplicationScope) {
 		},
 		getSessionId: () => deps.chat.getSessionId(),
 		contextResult: (operation) => {
-			chatRenderer.mutate(
-				() => chatPanel.appendReplayBlock((width) => renderContextOperationResult(operation, width)),
-				"context-result",
-			);
+			chatRenderer.mutate(() => chatPanel.appendReplayBlock((width) => renderContextOperationResult(operation, width)));
 		},
 		readWorkerRunResult: (runId) => {
 			const receipt = readWorkerRunResultFacts(runId, deps.stateDir);
@@ -120,7 +116,7 @@ export function createAppTurnSources(scope: ApplicationScope) {
 		// The reducer mutates one state object per assignment, so the panel is
 		// handed that object rather than a copy: a streamed delta reaches the
 		// screen by invalidating a cached render, not by rebuilding the entry.
-		applyWorkerState: (state) => chatRenderer.mutate(() => chatPanel.applyWorkerState(state), "worker-state"),
+		applyWorkerState: (state) => chatRenderer.mutate(() => chatPanel.applyWorkerState(state)),
 		recordWorkerRun: (fields) => {
 			if (fields.origin === "agent" && !fields.helper) scope.appProjection.recordFeature("dispatch");
 			// A `/run` is an operator action that produced durable state, so it

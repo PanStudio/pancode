@@ -215,8 +215,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 				tui,
 				overlay: () => scope.overlayLifecycle,
 				notice: (notice) => scope.notifications.add(notice),
-				appendCard: (render) =>
-					scope.chatRenderer.mutate(() => scope.chatPanel.appendReplayBlock(render), "extension-card"),
+				appendCard: (render) => scope.chatRenderer.mutate(() => scope.chatPanel.appendReplayBlock(render)),
 				showText: (owner, text) =>
 					scope.slashRuntime.context.showReference?.({
 						command: owner,

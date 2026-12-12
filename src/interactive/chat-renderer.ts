@@ -17,6 +17,7 @@
 import { existsSync } from "node:fs";
 import { outputLimitCutOffToolCallIds } from "../core/assistant-output.js";
 import { CONTEXT_OPERATION_CUSTOM_TYPE, readContextOperation } from "../core/context-operation.js";
+import type { SmoothStreaming } from "../core/defaults.js";
 import type { FrameClock, FrameClockTimerHandle } from "../core/frame-clock.js";
 import type { PackActivity } from "../core/pack-activity.js";
 import { EXTENSION_ACTIVITY, PLUGIN_RESOURCE_USE, packageActivityText } from "../core/pack-activity.js";
@@ -79,12 +80,7 @@ import { type NoticeMark, renderNoticeRow, renderTranscriptNotice } from "./rend
 import { renderRetryStatus } from "./renderers/retry-status.js";
 import { renderSkillSurfaceRow } from "./renderers/skill-rows.js";
 import { renderBashTranscriptExecution, renderToolResultOnly } from "./renderers/tool-execution.js";
-import {
-	createStreamPacer,
-	type SmoothStreamingMode,
-	type StreamPacer,
-	type StreamPacerSlice,
-} from "./stream-pacer.js";
+import { createStreamPacer, type StreamPacerSlice } from "./stream-pacer.js";
 import { GLYPH } from "./theme/index.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
 import {
@@ -139,7 +135,7 @@ export interface CreateCoalescingChatRendererDeps {
 	onPanelApplied?: (eventSeq: number) => void;
 	/** Canonical presentation-ingress identity; absent keeps the unpaced path. */
 	streamIngress?: (event: ChatLoopEvent) => { sequence: number; generation: string | number; ingressAt: number } | null;
-	getSmoothStreamingMode?: () => SmoothStreamingMode;
+	getSmoothStreamingMode?: () => SmoothStreaming;
 	isAutoPacingAllowed?: () => boolean;
 	/** Force and await one actual frame plus any stdout drain. */
 	commitFrame?: (reason?: string) => Promise<unknown>;
@@ -150,13 +146,13 @@ export interface CoalescingChatRenderer {
 	/** Drain queued paced content and request one synchronous render. */
 	flush(): void;
 	/** Ordered barrier for replay, worker, command-output, and other panel mutations. */
-	mutate(mutation: () => void, reason?: string): void;
+	mutate(mutation: () => void): void;
 	/** Drop queued presentation content before replacing/resetting the transcript. */
 	reset(mutation: () => void): void;
 	/** Drain paced content and await the first committed frame containing it. */
 	flushAndCommit(reason?: string): Promise<void>;
 	/** Apply a live mode change as an immediate ordered drain boundary. */
-	setSmoothStreamingMode(mode: SmoothStreamingMode): void;
+	setSmoothStreamingMode(mode: SmoothStreaming): void;
 	dispose(): void;
 }
 
@@ -167,7 +163,6 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 	let mutationDepth = 0;
 	let transactionNeedsRender = false;
 	let disposed = false;
-	let pacer: StreamPacer | null = null;
 	/**
 	 * Text deltas waiting behind the cost gate. Held here and not at render: an
 	 * unapplied delta leaves the panel clean, so the frame a keystroke asks for
@@ -260,24 +255,25 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		}
 		requestTransactionalRender();
 	};
-	if (deps.streamIngress && deps.getSmoothStreamingMode) {
-		pacer = createStreamPacer({
-			mode: deps.getSmoothStreamingMode(),
-			frameClock,
-			onSlice: applySlice,
-			onDiscard: (sequence) => deps.onQueue?.(sequence, "dequeue"),
-			...(deps.isAutoPacingAllowed ? { isAutoPacingAllowed: deps.isAutoPacingAllowed } : {}),
-		});
-	}
-	const setSmoothStreamingMode = (mode: SmoothStreamingMode): void => {
+	const pacer =
+		deps.streamIngress && deps.getSmoothStreamingMode
+			? createStreamPacer({
+					mode: deps.getSmoothStreamingMode(),
+					frameClock,
+					onSlice: applySlice,
+					onDiscard: (sequence) => deps.onQueue?.(sequence, "dequeue"),
+					...(deps.isAutoPacingAllowed ? { isAutoPacingAllowed: deps.isAutoPacingAllowed } : {}),
+				})
+			: null;
+	const setSmoothStreamingMode = (mode: SmoothStreaming): void => {
 		if (disposed || !pacer || pacer.mode === mode) return;
 		transaction(() => {
-			pacer?.setMode(mode);
+			pacer.setMode(mode);
 			releaseGatedText();
 		});
 	};
-	const drainPacer = (reason: string): void => {
-		if (pacer?.snapshot().queuedItems) pacer.flush(reason);
+	const drainPacer = (): void => {
+		pacer?.flush();
 		releaseGatedText();
 	};
 	const applyUnpaced = (event: ChatLoopEvent): void => {
@@ -319,18 +315,18 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			// Even an unpaced delta must follow earlier paced slices. applyUnpaced
 			// keeps consecutive answer text together behind the layout cost gate.
 			transaction(() => {
-				if (pacer?.snapshot().queuedItems) pacer.flush(event.type);
+				pacer?.flush();
 				applyUnpaced(event);
 			});
 		},
 		flush() {
 			if (disposed) return;
-			transaction(() => drainPacer("explicit-flush"));
+			transaction(drainPacer);
 		},
-		mutate(mutation, reason = "panel-mutation") {
+		mutate(mutation) {
 			if (disposed) return;
 			transaction(() => {
-				drainPacer(reason);
+				drainPacer();
 				mutation();
 				requestTransactionalRender();
 			});
@@ -338,7 +334,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		reset(mutation) {
 			if (disposed) return;
 			transaction(() => {
-				pacer?.invalidateEpoch();
+				pacer?.reset();
 				lastTextAppliedAt = Number.NEGATIVE_INFINITY;
 				cancelGateTimer();
 				for (const held of gatedText.splice(0)) {
@@ -350,18 +346,15 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		},
 		async flushAndCommit(reason = "final-frame") {
 			if (disposed) return;
-			transaction(() => drainPacer(reason));
+			transaction(drainPacer);
 			if (deps.commitFrame) await deps.commitFrame(reason);
 			else deps.requestRender();
 		},
 		setSmoothStreamingMode,
 		dispose() {
 			if (disposed) return;
-			transaction(() => {
-				pacer?.dispose("renderer-dispose");
-				releaseGatedText();
-			});
 			disposed = true;
+			transaction(drainPacer);
 		},
 	};
 	return renderer;

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
+import type { SmoothStreaming } from "../core/defaults.js";
 import { setPresentationTier } from "../core/presentation-tier.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
@@ -58,7 +59,6 @@ import type { SessionTranscript } from "./session-transcript.js";
 import { createSlashCommandAutocompleteProvider } from "./slash-autocomplete.js";
 import type { StatusController, TurnSummary } from "./status/index.js";
 import { createStatusController } from "./status/index.js";
-import type { SmoothStreamingMode } from "./stream-pacer.js";
 import type { WorkspaceSurfaces } from "./surfaces/registry.js";
 import type { WelcomeDashboardComponent } from "./welcome-dashboard.js";
 import { createWelcomeDashboard } from "./welcome-dashboard.js";
@@ -184,7 +184,7 @@ export interface InteractivePresentationDeps {
 	) => { sequence: number; generation: string | number; ingressAt: number } | null;
 	commitFrame?: (reason?: string) => Promise<unknown>;
 	hasObservedBackpressure?: () => boolean;
-	onSmoothStreamingMode?: (mode: SmoothStreamingMode, pacingActive: boolean) => void;
+	onSmoothStreamingMode?: (mode: SmoothStreaming, pacingActive: boolean) => void;
 	scheduleInterval?: (callback: () => void, intervalMs: number) => PresentationTickerHandle;
 	clearScheduledInterval?: (handle: PresentationTickerHandle) => void;
 	now?: () => number;
@@ -403,13 +403,11 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			requestRender();
 		},
 		changeOutputStyle: (mutation) =>
-			chatRenderer.mutate(
-				() =>
-					preserveTranscriptScroll(scope.transcriptView, deps.terminal.columns, () => {
-						mutation();
-						setPresentationTier(readSettingState().output);
-					}),
-				"output-style",
+			chatRenderer.mutate(() =>
+				preserveTranscriptScroll(scope.transcriptView, deps.terminal.columns, () => {
+					mutation();
+					setPresentationTier(readSettingState().output);
+				}),
 			),
 		announceSettingChanges,
 		getQuotaSnapshots: () => {

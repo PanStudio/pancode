@@ -66,8 +66,7 @@ export function createPresentationLayout(
 			: {}),
 	});
 	const io = factories.createIo({
-		appendReplayBlock: (renderBlock) =>
-			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock), "command-output"),
+		appendReplayBlock: (renderBlock) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock)),
 		requestRender: () => {},
 	});
 	const pending: Component = deps.bootPending
