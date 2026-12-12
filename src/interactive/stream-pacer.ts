@@ -13,54 +13,6 @@ import type { FrameClock } from "../core/frame-clock.js";
 
 export type SmoothStreamingMode = "off" | "auto" | "on";
 
-export type StreamEventClass =
-	| "transparent-mirror"
-	| "paced-display-content"
-	| "ordered-content-boundary"
-	| "cumulative-live-state"
-	| "non-transcript-input";
-
-export interface StreamSemanticEvent {
-	type: string;
-	assistantMessageEvent?: { type?: unknown };
-}
-
-const NON_TRANSCRIPT_INPUT_TYPES: ReadonlySet<string> = new Set([
-	"cursor_move",
-	"editor_mutation",
-	"input",
-	"overlay_action",
-	"scroll",
-]);
-
-/**
- * Classify an ingress event by the ordering action its presentation consumer
- * must take. Unknown events are boundaries: an extra synchronous drain is
- * safer than allowing delayed assistant text to cross a new mutation kind.
- */
-export function classifyStreamEvent(event: StreamSemanticEvent): StreamEventClass {
-	if (event.type === "message_update") {
-		const innerType = event.assistantMessageEvent?.type;
-		if (
-			innerType === "text_start" ||
-			innerType === "text_delta" ||
-			innerType === "text_end" ||
-			innerType === "thinking_start" ||
-			innerType === "thinking_delta" ||
-			innerType === "thinking_end"
-		) {
-			return "transparent-mirror";
-		}
-		if (innerType === "toolcall_delta") return "cumulative-live-state";
-	}
-	if (event.type === "text_delta" || event.type === "thinking_delta") return "paced-display-content";
-	// A diffusion frame is the whole text so far, not a slice to pace: it
-	// drains anything queued ahead of it and replaces the live segment.
-	if (event.type === "tool_execution_update" || event.type === "text_frame") return "cumulative-live-state";
-	if (NON_TRANSCRIPT_INPUT_TYPES.has(event.type)) return "non-transcript-input";
-	return "ordered-content-boundary";
-}
-
 type StreamContentKind = "text" | "thinking";
 type StreamPacerGeneration = string | number;
 type StreamPacerSliceReason = "first" | "tick" | "deadline" | "capacity" | "flush" | "off" | "folded";

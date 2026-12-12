@@ -80,7 +80,6 @@ import { renderRetryStatus } from "./renderers/retry-status.js";
 import { renderSkillSurfaceRow } from "./renderers/skill-rows.js";
 import { renderBashTranscriptExecution, renderToolResultOnly } from "./renderers/tool-execution.js";
 import {
-	classifyStreamEvent,
 	createStreamPacer,
 	type SmoothStreamingMode,
 	type StreamPacer,
@@ -105,16 +104,6 @@ const COST_GATE_MIN_CODE_UNITS = 20 * 1_024;
 const COST_GATE_MAIN_THREAD_SHARE = 0.3;
 /** One slow sample (a collection pause, say) must not read as a frozen reply. */
 const COST_GATE_MAX_INTERVAL_MS = 2_000;
-/**
- * Event kinds whose render is deferred into a coalesce window. All other
- * `ChatLoopEvent` kinds render synchronously and cancel any pending timer.
- */
-const DELTA_TYPES: ReadonlySet<ChatLoopEvent["type"]> = new Set([
-	"text_delta",
-	"text_frame",
-	"thinking_delta",
-	"tool_execution_update",
-]);
 
 /**
  * A raw `message_update` wrapper whose inner event is a text or thinking
@@ -140,13 +129,6 @@ function isTransparentAssistantWrapper(event: ChatLoopEvent): boolean {
 	);
 }
 
-function isCoalescedDeltaEvent(event: ChatLoopEvent): boolean {
-	if (DELTA_TYPES.has(event.type)) return true;
-	if (event.type !== "message_update") return false;
-	const inner = (event as { assistantMessageEvent?: { type?: unknown } }).assistantMessageEvent;
-	return inner?.type === "toolcall_delta";
-}
-
 export interface CreateCoalescingChatRendererDeps {
 	chatPanel: ChatPanel;
 	frameClock: FrameClock;
@@ -155,8 +137,6 @@ export interface CreateCoalescingChatRendererDeps {
 	visibleEventSequence?: (event: ChatLoopEvent) => number | null;
 	onQueue?: (eventSeq: number, action: "admit" | "dequeue") => void;
 	onPanelApplied?: (eventSeq: number) => void;
-	/** Aggregate callback for non-text cumulative tool-update observations. */
-	onDelta?: () => void;
 	/** Canonical presentation-ingress identity; absent keeps the unpaced path. */
 	streamIngress?: (event: ChatLoopEvent) => { sequence: number; generation: string | number; ingressAt: number } | null;
 	getSmoothStreamingMode?: () => SmoothStreamingMode;
@@ -197,15 +177,14 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 	let gateTimer: FrameClockTimerHandle | null = null;
 	let lastTextAppliedAt = Number.NEGATIVE_INFINITY;
 
-	const requestTransactionalRender = (coalesce: boolean): void => {
+	const requestTransactionalRender = (): void => {
 		if (mutationDepth > 0) {
 			transactionNeedsRender = true;
 			return;
 		}
-		if (coalesce) deps.onDelta?.();
 		deps.requestRender();
 	};
-	const transaction = (operation: () => void, coalesce = false): void => {
+	const transaction = (operation: () => void): void => {
 		mutationDepth += 1;
 		try {
 			operation();
@@ -213,7 +192,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			mutationDepth -= 1;
 			if (mutationDepth === 0 && transactionNeedsRender) {
 				transactionNeedsRender = false;
-				requestTransactionalRender(coalesce);
+				deps.requestRender();
 			}
 		}
 	};
@@ -237,7 +216,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		gatedText = [];
 		lastTextAppliedAt = clock();
 		for (const held of released) applyText(held.contentIndex, held.delta, held.sequence);
-		requestTransactionalRender(true);
+		requestTransactionalRender();
 	};
 	const gateWaitMs = (): number => {
 		const cost = deps.chatPanel.liveTextRender();
@@ -253,14 +232,14 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			if (gateTimer === null) {
 				gateTimer = frameClock.setTimeout(() => {
 					gateTimer = null;
-					if (!disposed) transaction(releaseGatedText, true);
+					if (!disposed) transaction(releaseGatedText);
 				}, Math.ceil(wait));
 			}
 			return;
 		}
 		lastTextAppliedAt = clock();
 		applyText(contentIndex, delta, sequence);
-		requestTransactionalRender(true);
+		requestTransactionalRender();
 	};
 	const applySlice = (slice: StreamPacerSlice): void => {
 		if (slice.kind === "text") {
@@ -279,7 +258,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			deps.onPanelApplied?.(slice.sequence);
 			deps.onQueue?.(slice.sequence, "dequeue");
 		}
-		requestTransactionalRender(true);
+		requestTransactionalRender();
 	};
 	if (deps.streamIngress && deps.getSmoothStreamingMode) {
 		pacer = createStreamPacer({
@@ -290,10 +269,12 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			...(deps.isAutoPacingAllowed ? { isAutoPacingAllowed: deps.isAutoPacingAllowed } : {}),
 		});
 	}
-	const syncPacerMode = (): SmoothStreamingMode => {
-		const mode = deps.getSmoothStreamingMode?.() ?? "off";
-		if (pacer && pacer.mode !== mode) transaction(() => pacer?.setMode(mode));
-		return mode;
+	const setSmoothStreamingMode = (mode: SmoothStreamingMode): void => {
+		if (disposed || !pacer || pacer.mode === mode) return;
+		transaction(() => {
+			pacer?.setMode(mode);
+			releaseGatedText();
+		});
 	};
 	const drainPacer = (reason: string): void => {
 		if (pacer?.snapshot().queuedItems) pacer.flush(reason);
@@ -312,57 +293,33 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			deps.onPanelApplied?.(visibleEventSeq);
 			deps.onQueue?.(visibleEventSeq, "dequeue");
 		}
-		if (isCoalescedDeltaEvent(event)) {
-			requestTransactionalRender(true);
-			return;
-		}
-		requestTransactionalRender(false);
+		requestTransactionalRender();
 	};
 
 	const renderer: CoalescingChatRenderer = {
 		applyEvent(event) {
-			if (disposed) return;
-			if (isTransparentAssistantWrapper(event)) return;
-			const mode = syncPacerMode();
-			const ingress = deps.streamIngress?.(event) ?? null;
-			if (!pacer || mode === "off") {
-				applyUnpaced(event);
-				return;
-			}
-			const classification = classifyStreamEvent(event);
-			if (classification === "paced-display-content") {
-				if (ingress === null) {
-					applyUnpaced(event);
-					return;
-				}
-				const delta = event as Extract<ChatLoopEvent, { type: "text_delta" | "thinking_delta" }>;
-				if (delta.delta.length === 0) {
-					applyUnpaced(event);
-					return;
-				}
-				deps.onQueue?.(ingress.sequence, "admit");
-				transaction(() => {
-					pacer?.enqueue({
-						sequence: ingress.sequence,
-						generation: ingress.generation,
-						kind: delta.type === "text_delta" ? "text" : "thinking",
-						contentIndex: delta.contentIndex,
-						text: delta.delta,
-						ingressAt: ingress.ingressAt,
-						folded: delta.type === "thinking_delta" && !deps.chatPanel.isThinkingExpanded(),
+			if (disposed || isTransparentAssistantWrapper(event)) return;
+			if (event.type === "text_delta" || event.type === "thinking_delta") {
+				setSmoothStreamingMode(deps.getSmoothStreamingMode?.() ?? "off");
+				const ingress = pacer && pacer.mode !== "off" && event.delta ? deps.streamIngress?.(event) : null;
+				if (ingress) {
+					deps.onQueue?.(ingress.sequence, "admit");
+					transaction(() => {
+						pacer?.enqueue({
+							...ingress,
+							kind: event.type === "text_delta" ? "text" : "thinking",
+							contentIndex: event.contentIndex,
+							text: event.delta,
+							folded: event.type === "thinking_delta" && !deps.chatPanel.isThinkingExpanded(),
+						});
 					});
-				}, true);
-				return;
+					return;
+				}
 			}
-			if (classification === "cumulative-live-state") {
-				transaction(() => {
-					drainPacer("cumulative-live-state");
-					applyUnpaced(event);
-				}, true);
-				return;
-			}
+			// Even an unpaced delta must follow earlier paced slices. applyUnpaced
+			// keeps consecutive answer text together behind the layout cost gate.
 			transaction(() => {
-				drainPacer(`boundary:${event.type}`);
+				if (pacer?.snapshot().queuedItems) pacer.flush(event.type);
 				applyUnpaced(event);
 			});
 		},
@@ -375,19 +332,20 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			transaction(() => {
 				drainPacer(reason);
 				mutation();
-				requestTransactionalRender(false);
+				requestTransactionalRender();
 			});
 		},
 		reset(mutation) {
 			if (disposed) return;
 			transaction(() => {
 				pacer?.invalidateEpoch();
+				lastTextAppliedAt = Number.NEGATIVE_INFINITY;
 				cancelGateTimer();
 				for (const held of gatedText.splice(0)) {
 					if (held.sequence !== null) deps.onQueue?.(held.sequence, "dequeue");
 				}
 				mutation();
-				requestTransactionalRender(false);
+				requestTransactionalRender();
 			});
 		},
 		async flushAndCommit(reason = "final-frame") {
@@ -396,10 +354,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			if (deps.commitFrame) await deps.commitFrame(reason);
 			else deps.requestRender();
 		},
-		setSmoothStreamingMode(mode) {
-			if (disposed || !pacer || pacer.mode === mode) return;
-			transaction(() => pacer?.setMode(mode));
-		},
+		setSmoothStreamingMode,
 		dispose() {
 			if (disposed) return;
 			transaction(() => {
