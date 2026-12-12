@@ -6,9 +6,10 @@ import { join } from "node:path";
 import type { ClientCredential, ClientIdentity, TailnetDevice } from "../../contracts/auth.js";
 import { sha256Hex } from "../launcher/fs-util.js";
 import { safeResourceWrite } from "../pancode/http-shims.js";
+import { AppProblem } from "./problem.js";
 
 /**
- * Credentials live only in this process, so a restart or a stop revokes every one of them. A window
+ * Only remembered tailnet browsers survive a restart. A window
  * rotates its credential every few minutes, and the one it replaced stops working a minute later. The
  * lifetime bounds how long a window may stay silent and still come back signed in: a laptop that slept
  * overnight or a phone locked over a weekend (#2) cannot rotate, and on another machine a fresh launch
@@ -163,7 +164,7 @@ export class ClientRegistry {
 	private readonly challengeKey = randomBytes(32);
 	/** Challenges a valid proof has spent, until they expire. Only a holder of the launch token adds one. */
 	private readonly spentChallenges = new Map<string, number>();
-	private lastPersistedAt = 0;
+	private persistAfter = 0;
 	private dirty = false;
 	constructor(
 		private readonly now: () => number = Date.now,
@@ -187,9 +188,7 @@ export class ClientRegistry {
 			held.ttl = ttl;
 			if (persistent) held.persistent = true;
 			// The same window, so it keeps the name other windows already know it by.
-			const issued = this.issue(held, now);
-			if (held.persistent) this.persist(now);
-			return issued;
+			return this.issue(held, now);
 		}
 		this.prune(now);
 		const record: ClientRecord = {
@@ -204,9 +203,7 @@ export class ClientRegistry {
 			previous: null,
 		};
 		this.clients.set(record.clientId, record);
-		const issued = this.issue(record, now);
-		if (record.persistent) this.persist(now);
-		return issued;
+		return this.issue(record, now);
 	}
 
 	/** The client a bearer credential belongs to, or null when no live credential matches it. */
@@ -222,10 +219,8 @@ export class ClientRegistry {
 			(record.previous?.hash === hash && record.previous.expiresAt > now);
 		if (!valid) return null;
 		record.lastSeen = now;
-		if (record.persistent) {
-			this.dirty = true;
-			if (now - this.lastPersistedAt >= LAST_SEEN_PERSIST_MS) this.persist(now);
-		}
+		if (record.persistent && this.tailnetStateFile) this.dirty = true;
+		if (this.dirty && now >= this.persistAfter) this.persist(now);
 		return record;
 	}
 
@@ -237,9 +232,7 @@ export class ClientRegistry {
 			expiresAt: Math.min(record.credential.expiresAt, now + ROTATION_GRACE_MS),
 		};
 		record.lastSeen = now;
-		const issued = this.issue(record, now);
-		if (record.persistent) this.persist(now);
-		return issued;
+		return this.issue(record, now);
 	}
 
 	ticket(record: ClientRecord) {
@@ -350,7 +343,11 @@ export class ClientRegistry {
 		this.drop(record);
 		for (const [hash, entry] of this.tickets) if (entry.clientId === record.clientId) this.tickets.delete(hash);
 		for (const end of [...record.enders]) end();
-		if (record.persistent) this.persist(this.now());
+		if (record.persistent && !this.persist(this.now()))
+			throw new AppProblem(
+				"unavailable",
+				"The device was disconnected, but PanCode could not save the sign-out. Check the state directory before restarting.",
+			);
 	}
 
 	/** Remembered tailnet browsers that survive restarts, newest activity first. */
@@ -369,15 +366,12 @@ export class ClientRegistry {
 			}));
 	}
 
-	/** Sign out one remembered tailnet browser by id, closing its open streams immediately. */
-	revokeTailnetDevice(id: string): ClientRecord | null {
+	tailnetDevice(id: string): ClientRecord | null {
 		const record = this.clients.get(id);
-		if (!record?.persistent) return null;
-		this.revoke(record);
-		return record;
+		return record?.persistent ? record : null;
 	}
 
-	/** Flush throttled last-seen updates for persisted tailnet browsers before server shutdown. */
+	/** Flush throttled last-seen updates and any failed device writes before server shutdown. */
 	flush(): void {
 		if (this.dirty) this.persist(this.now());
 	}
@@ -417,6 +411,7 @@ export class ClientRegistry {
 		const hash = sha256Hex(credential);
 		record.credential = { hash, expiresAt: now + record.ttl };
 		this.byCredential.set(hash, record.clientId);
+		if (record.persistent) this.persist(now);
 		return {
 			clientId: record.clientId,
 			label: record.label,
@@ -485,11 +480,12 @@ export class ClientRegistry {
 			this.byCredential.set(record.credential.hash, record.clientId);
 			if (record.previous) this.byCredential.set(record.previous.hash, record.clientId);
 		}
-		this.lastPersistedAt = now;
+		this.persistAfter = now + LAST_SEEN_PERSIST_MS;
 	}
 
-	private persist(now: number): void {
-		if (!this.tailnetStateFile) return;
+	private persist(now: number): boolean {
+		if (!this.tailnetStateFile) return true;
+		this.dirty = true;
 		const devices: PersistedTailnetDevice[] = [];
 		for (const record of this.clients.values()) {
 			if (!record.persistent || this.expired(record, now)) continue;
@@ -503,10 +499,17 @@ export class ClientRegistry {
 		}
 		try {
 			safeResourceWrite(this.tailnetStateFile, `${JSON.stringify({ v: 1, devices }, null, 2)}\n`, { mode: 0o600 });
-			this.lastPersistedAt = now;
+			this.persistAfter = now + LAST_SEEN_PERSIST_MS;
 			this.dirty = false;
-		} catch {
-			// A disk write failure must not break active authenticated requests; the next mutation retries.
+			return true;
+		} catch (error) {
+			// The next request, even from a local window, must retry a failed write without the last-seen throttle.
+			this.persistAfter = 0;
+			console.error(
+				"[pancode:gui] Could not save signed-in devices:",
+				error instanceof Error ? error.message : String(error),
+			);
+			return false;
 		}
 	}
 }
