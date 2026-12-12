@@ -109,7 +109,7 @@ export async function runInteropReview(io: InteropReviewIo): Promise<number> {
 	}
 	if (declined.length > 0) {
 		declineInteropAgents(declined, report);
-		const line = `Declined ${declined.join(", ")}; PanCode stays quiet about them until their version or path changes.`;
+		const line = `Declined ${declined.join(", ")}. PanCode remembers this choice for the current executable and adapter.`;
 		if (io.presenter) io.presenter.note(line);
 		else output.write(`${line}\n`);
 	}

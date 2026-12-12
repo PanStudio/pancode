@@ -76,7 +76,7 @@ interface DetectedCopilotLogin {
 }
 
 /** The standalone CLI has no status-only verb. A marker can suggest setup but never proves sign-in. */
-function copilotCliHint(env: NodeJS.ProcessEnv): DetectedCopilotLogin | null {
+export function copilotCliHint(env: NodeJS.ProcessEnv): DetectedCopilotLogin | null {
 	const binary = findExecutableOnPath("copilot", { env });
 	if (!binary) return null;
 	const home = env.PANCODE_INTEROP_HOME?.trim()

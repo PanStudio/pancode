@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { get } from "node:http";
 import { userInfo } from "node:os";
-import { isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
@@ -25,7 +25,7 @@ import type { RuntimeComponentId } from "../domains/install/components.js";
 import { inspectRuntimeComponent } from "../domains/install/index.js";
 import type { Candidate } from "../domains/install/setup-status.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
-import { detectCopilotLogin } from "../domains/providers/copilot-setup.js";
+import { copilotCliHint, detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
 import { offeredAsChatModel, planRoutes } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -166,7 +166,7 @@ async function detectChatRoutes(
 		headless?: boolean;
 		env?: NodeJS.ProcessEnv;
 		inspectComponent?: typeof inspectRuntimeComponent;
-		copilotCheck?: "status" | "models" | "off";
+		copilotCheck?: "status" | "models" | "hint";
 	} = {},
 ): Promise<DetectedChatRoute[]> {
 	const registry = getRuntimeRegistry();
@@ -225,16 +225,18 @@ async function detectChatRoutes(
 	const local = localModels(readJson);
 	const copilot = runtimes.find((entry) => entry.id === "copilot-sdk");
 	if (
-		copilotCheck !== "off" &&
 		!interopDisabled(env) &&
 		copilot &&
 		!settings.connections.some((connection) => connection.runtime === copilot.id)
 	) {
-		const login = await detectCopilotLogin(copilotCheck === "status" ? 1500 : 3000, {
-			statusOnly: copilotCheck === "status",
-			...(env !== undefined ? { env } : {}),
-			...(inspectComponent !== undefined ? { inspectComponent } : {}),
-		});
+		const login =
+			copilotCheck === "hint"
+				? copilotCliHint(env ?? process.env)
+				: await detectCopilotLogin(copilotCheck === "status" ? 1500 : 3000, {
+						statusOnly: copilotCheck === "status",
+						...(env !== undefined ? { env } : {}),
+						...(inspectComponent !== undefined ? { inspectComponent } : {}),
+					});
 		if (login) {
 			const connection = buildDescriptor(copilot, deriveConnectionId(copilot.id, settings.connections), {
 				model: login.model,
@@ -296,9 +298,17 @@ async function signedInBinary(cli: "claude" | "codex", env: NodeJS.ProcessEnv): 
 	if (!binary || !isAbsolute(binary) || !home || !isAbsolute(home) || !existsSync(home)) return null;
 	const variable = cli === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
 	const root = explicitAgentHome(variable, env);
-	const status = await runCommandVector(binary, cli === "claude" ? ["auth", "status"] : ["login", "status"], {
-		cwd: home,
-		workspaceRoot: home,
+	const args = cli === "claude" ? ["auth", "status"] : ["login", "status"];
+	// Node refuses direct .cmd spawns. Keep the directory (including spaces) out of cmd.exe's command line.
+	const shim = process.platform === "win32" && /\.(?:cmd|bat)$/iu.test(binary);
+	if (shim && !/^[\w.-]+$/u.test(basename(binary))) return null;
+	const cwd = shim ? dirname(binary) : home;
+	const launch = shim
+		? { file: env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `.\\${basename(binary)}`, ...args] }
+		: { file: binary, args };
+	const status = await runCommandVector(launch.file, launch.args, {
+		cwd,
+		workspaceRoot: cwd,
 		timeoutMs: 1500,
 		killGraceMs: 100,
 		maxOutputBytes: 4096,
@@ -309,8 +319,11 @@ async function signedInBinary(cli: "claude" | "codex", env: NodeJS.ProcessEnv): 
 			...(root ? { [variable]: root } : {}),
 			CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
 		},
+	}).catch(() => {
+		// A synchronous spawn error (including EINVAL) means no status, not a failed setup.
+		return null;
 	});
-	if (status.timedOut || status.outputCapped || status.exitCode !== 0) return null;
+	if (!status || status.timedOut || status.outputCapped || status.exitCode !== 0) return null;
 	if (cli === "codex") return /^\s*logged in\b/imu.test(`${status.stdout}\n${status.stderr}`) ? binary : null;
 	try {
 		return JSON.parse(status.stdout)?.loggedIn === true ? binary : null;
@@ -375,12 +388,12 @@ async function rankChatRoutes(
 		readJson?: typeof readLoopbackJson;
 		env?: NodeJS.ProcessEnv;
 		inspectComponent?: typeof inspectRuntimeComponent;
-		copilotCheck?: "status" | "off";
+		copilotCheck?: "status" | "hint";
 	} = {},
 ): Promise<Array<DetectedChatRoute & { kind: Candidate<ConnectionDescriptor>["source"]; owner?: string }>> {
 	const routes = await detectChatRoutes(settings, options.readJson, {
 		headless: options.headless ?? false,
-		copilotCheck: options.copilotCheck ?? "off",
+		copilotCheck: options.copilotCheck ?? "hint",
 		...(options.env !== undefined ? { env: options.env } : {}),
 		...(options.inspectComponent !== undefined ? { inspectComponent: options.inspectComponent } : {}),
 	});
