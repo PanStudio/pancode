@@ -749,12 +749,19 @@ export function selectReplayEntries(
 }
 
 /**
- * Whether a reply followed a checkpoint's verbatim instructions before another operator turn. A request then carried
- * the block right after the summary, so it is sent history: retiring it would rewrite the cached prefix there, and a
- * resume would rebuild a request that diverges at that point (bt-40). Read from ledger order, which the live retirement
- * and the replay share, so the two cannot disagree.
+ * Whether a checkpoint's verbatim instructions stay in context: no later operator turn supersedes them, or a reply
+ * followed them before one did. A request then carried the block right after the summary, so it is sent history:
+ * retiring it would rewrite the cached prefix there, and a resume would rebuild a request that diverges at that point
+ * (bt-40). Mail and job turns supersede nothing. The live retirement and the replay both ask here, so they cannot
+ * disagree.
  */
-function userContextSent(activeEntries: ReadonlyArray<SessionEntry>, checkpoint: CompactionSummaryEntry): boolean {
+function userContextKept(
+	replayEntries: ReadonlyArray<SessionEntry>,
+	activeEntries: ReadonlyArray<SessionEntry>,
+	checkpoint: CompactionSummaryEntry,
+): boolean {
+	const latestOperator = findLastEntry(replayEntries, isOperatorMessage);
+	if (!latestOperator || latestOperator.turnId === checkpoint.userContext?.turnId) return true;
 	const start = activeEntries.findIndex((entry) => entry.turnId === checkpoint.turnId);
 	if (start < 0) return false;
 	for (const entry of activeEntries.slice(start + 1)) {
@@ -771,9 +778,10 @@ export function retireActiveUserContextForNextOperator(
 	turns: ReadonlyArray<SessionEntry>,
 	options: RehydrateChatPanelOptions = {},
 ): AgentMessage[] {
-	const checkpoint = selectReplayEntries(turns, options).find((entry) => entry.kind === "compactionSummary");
+	const replayEntries = selectReplayEntries(turns, options);
+	const checkpoint = replayEntries.find((entry) => entry.kind === "compactionSummary");
 	if (checkpoint?.kind !== "compactionSummary" || !checkpoint.userContext) return messages;
-	if (userContextSent(activeEntriesBeforeCompactionCut(turns, options), checkpoint)) return messages;
+	if (userContextKept(replayEntries, activeEntriesBeforeCompactionCut(turns, options), checkpoint)) return messages;
 	const text = `Active user instructions (verbatim):\n${checkpoint.userContext.text}`;
 	const timestamp = timestampMillis(checkpoint.timestamp);
 	return messages.filter(
@@ -1033,7 +1041,6 @@ export function renderReplayElements(
 	// history it would follow whatever prompt the render's cursor reaches, so a restore taken before a prompt and a
 	// render that includes it would disagree on the order.
 	const continuityCommitTurnId = [...replayEntries].reverse().find((entry) => entry.kind === "continuityCommit")?.turnId;
-	const latestOperator = findLastEntry(replayEntries, isOperatorMessage);
 	const inserts = visibleHostInserts(replayEntries, activeEntries);
 	const placeInserts = (records: ReadonlyArray<HostInsertRecord> | undefined): void => {
 		for (const record of records ?? []) {
@@ -1103,10 +1110,7 @@ export function renderReplayElements(
 				}
 				const decisions = checkpointIndex < 0 ? null : decisionsAsOfCheckpoint(activeEntries.slice(0, checkpointIndex));
 				if (decisions) out.push(makeTextMessage("user", decisions, entry.timestamp), entry.turnId);
-				if (
-					entry.userContext &&
-					(!latestOperator || latestOperator.turnId === entry.userContext.turnId || userContextSent(activeEntries, entry))
-				)
+				if (entry.userContext && userContextKept(replayEntries, activeEntries, entry))
 					out.push(
 						makeTextMessage("user", `Active user instructions (verbatim):\n${entry.userContext.text}`, entry.timestamp),
 						entry.turnId,
