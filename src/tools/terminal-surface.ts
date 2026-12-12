@@ -236,7 +236,7 @@ function parseDestinationCwd(
 ): { readonly ok: true; readonly cwd: string } | { readonly ok: false; readonly message: string } {
 	if (raw === undefined) return { ok: true, cwd: "" };
 	if (typeof raw !== "string" || raw.length === 0) {
-		return { ok: false, message: "cwd for another destination must be an absolute path" };
+		return { ok: false, message: "cwd for an explicit destination must be an absolute path" };
 	}
 	if (CONTROL_CHAR_RE.test(raw) || Buffer.byteLength(raw, "utf8") > MAX_DESTINATION_CWD_BYTES) {
 		return { ok: false, message: "cwd must not contain control characters or exceed 4096 bytes" };
@@ -289,7 +289,9 @@ async function planOpen(
 		const parsedDest = parseRemoteDestination(args.destination);
 		if (!parsedDest.ok) return refused(parsedDest.message);
 		if (args.task !== undefined) {
-			return refused("cross-host task mail is not supported; omit task when opening on another destination");
+			return refused(
+				"task cannot be combined with an explicit destination; omit destination for same-host task mail, or omit task",
+			);
 		}
 		destination = parsedDest.destination;
 	}
@@ -473,13 +475,21 @@ export const terminalToolSurface = {
 		destination: Type.Optional(
 			Type.String({
 				description:
-					"open in a remote tab lane (kind=panos, where=tab only): target fleet host id or 'local'; omit for the current host.",
+					"open in a remote tab lane (kind=panos, where=tab only): explicit fleet host id or 'local', defaulting to that destination's Home and taking no task; omit for the current host and same-host task mail.",
 			}),
 		),
 		near: Type.Optional(Type.String({ description: "open as a split: the surface to split (default self)." })),
-		cwd: Type.Optional(Type.String({ description: "open: working directory (default the workspace)." })),
+		cwd: Type.Optional(
+			Type.String({
+				description:
+					"open: working directory (default the workspace; with an explicit destination, defaults to that destination's Home and must be absolute when given).",
+			}),
+		),
 		task: Type.Optional(
-			Type.String({ description: "open kind=panos: the new session's first task, delivered as mail." }),
+			Type.String({
+				description:
+					"open kind=panos: the new session's first task, delivered as mail (same host only; omit destination when setting task).",
+			}),
 		),
 		run: Type.Optional(
 			Type.String({
