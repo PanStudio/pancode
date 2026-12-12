@@ -5,6 +5,7 @@ import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { interopAgentUserDir } from "../../core/interop-agents.js";
+import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { InteropAgentKind, InteropInventory, InteropInventoryItem, InteropResourceKind } from "./types.js";
 
@@ -21,8 +22,152 @@ function linkNotFollowed(link: string): string {
 	let target = "";
 	try {
 		target = ` -> ${readlinkSync(link)}`;
-	} catch {}
+	} catch {
+		/* link target may be unreadable; report the path alone */
+	}
 	return `${link}${target}: a symbolic link, which adoption never follows; replace it with a copy of its target to adopt it.`;
+}
+
+/** First symlink segment along `target` inside `base` (inclusive), or null when none exists. */
+function symlinkInPath(base: string, target: string): string | null {
+	const root = path.resolve(base);
+	const resolved = path.resolve(target);
+	const rel = path.relative(root, resolved);
+	if (relativePathEscapes(rel)) return null;
+	let cursor = root;
+	try {
+		if (lstatSync(cursor).isSymbolicLink()) return cursor;
+	} catch {
+		return null;
+	}
+	for (const part of rel.split(path.sep).filter(Boolean)) {
+		cursor = path.join(cursor, part);
+		try {
+			if (lstatSync(cursor).isSymbolicLink()) return cursor;
+		} catch {
+			return null;
+		}
+	}
+	return null;
+}
+
+function moduleConfigFiles(file: string): string[] {
+	return file === "opencode.json" ? ["opencode.json", "opencode.jsonc"] : [file];
+}
+
+function fallbackResourceName(file: string, resourceKind: InteropResourceKind): string {
+	if (resourceKind === "skill") return path.basename(path.dirname(file));
+	const base = path.basename(file);
+	const stripped = base.replace(/\.(?:agent|prompt|instructions)\.md$/iu, "");
+	return stripped !== base ? stripped : path.basename(file, path.extname(file));
+}
+
+interface InventoryHelpers {
+	unknown: (message: string) => void;
+	checkNoSymlink: (base: string, target: string) => boolean;
+	json: (file: string) => Record<string, unknown> | undefined;
+	add: (
+		file: string,
+		resourceKind: InteropResourceKind,
+		scope: "user" | "project",
+		plugin?: string,
+		metadata?: Partial<InteropInventoryItem>,
+	) => void;
+	plugin: (root: string, scope: "user" | "project", metadata?: Partial<InteropInventoryItem>) => void;
+}
+
+function scanCopilotUserRegistry(root: string, io: InventoryHelpers): void {
+	const settings = io.json(path.join(root, "settings.json"));
+	if (!isRecord(settings?.enabledPlugins)) return;
+	for (const [id, enabled] of Object.entries(settings.enabledPlugins)) {
+		const [name, market] = id.split("@");
+		const markets = settings.extraKnownMarketplaces;
+		const entry = isRecord(markets) && market ? markets[market] : undefined;
+		const source = isRecord(entry) ? entry.source : undefined;
+		if (
+			!name ||
+			!isRecord(source) ||
+			source.source !== "directory" ||
+			typeof source.path !== "string" ||
+			!path.isAbsolute(source.path)
+		) {
+			io.unknown(`Plugin source path is unknown: ${id}`);
+			io.add(path.join(root, "settings.json"), "plugin", "user", undefined, {
+				name: id,
+				installation: "installed",
+				marketplace: market ?? "unknown",
+				version: "unknown",
+			});
+			continue;
+		}
+		const marketRoot = path.resolve(source.path);
+		if (!io.checkNoSymlink(marketRoot, marketRoot)) continue;
+		const marketManifest =
+			io.json(path.join(marketRoot, ".claude-plugin/marketplace.json")) ??
+			io.json(path.join(marketRoot, "marketplace.json"));
+		const declaration = Array.isArray(marketManifest?.plugins)
+			? marketManifest.plugins.find((entry) => isRecord(entry) && entry.name === name)
+			: undefined;
+		if (!isRecord(declaration) || typeof declaration.source !== "string" || !declaration.source.startsWith(".")) {
+			io.unknown(`Plugin local source is unknown: ${id}`);
+			continue;
+		}
+		const resolved = path.resolve(marketRoot, declaration.source);
+		if (relativePathEscapes(path.relative(marketRoot, resolved))) {
+			io.unknown(`Plugin local source escapes marketplace root: ${id}`);
+			continue;
+		}
+		if (!io.checkNoSymlink(marketRoot, resolved)) continue;
+		io.plugin(resolved, "user", {
+			name,
+			marketplace: market ?? "unknown",
+			installation: "installed",
+			...(typeof enabled === "boolean" ? { enabled } : {}),
+		});
+	}
+}
+
+function scanInstalledRegistry(root: string, registryRel: string, cwdResolved: string, io: InventoryHelpers): void {
+	const registryPath = path.join(root, registryRel);
+	const data = io.checkNoSymlink(root, registryPath) ? io.json(registryPath) : undefined;
+	if (!isRecord(data?.plugins)) return;
+	const resolvedRoot = path.resolve(root);
+	for (const [id, records] of Object.entries(data.plugins)) {
+		if (!Array.isArray(records)) {
+			io.unknown("Unsupported installed plugin registry record.");
+			continue;
+		}
+		for (const record of records) {
+			if (!isRecord(record) || typeof record.installPath !== "string") {
+				io.unknown("Plugin install path is unknown.");
+				continue;
+			}
+			if (record.scope !== "user" && record.scope !== "project" && record.scope !== "local") {
+				io.unknown("Plugin scope is unknown.");
+				continue;
+			}
+			if (
+				record.scope !== "user" &&
+				(typeof record.projectPath !== "string" || path.resolve(record.projectPath) !== cwdResolved)
+			)
+				continue;
+			const installPath = path.resolve(record.installPath);
+			const insideUser = !relativePathEscapes(path.relative(resolvedRoot, installPath));
+			const insideCwd = record.scope !== "user" && !relativePathEscapes(path.relative(cwdResolved, installPath));
+			const containmentBase = insideUser ? resolvedRoot : insideCwd ? cwdResolved : null;
+			if (containmentBase === null) {
+				io.unknown(`Plugin install path is outside host root: ${id}`);
+				continue;
+			}
+			if (!io.checkNoSymlink(containmentBase, installPath)) continue;
+			io.plugin(installPath, record.scope === "user" ? "user" : "project", {
+				name: id.split("@")[0] ?? id,
+				marketplace: id.split("@")[1] ?? "unknown",
+				version: typeof record.version === "string" ? record.version : "unknown",
+				installation: "installed",
+			});
+		}
+	}
 }
 
 /** Only declared configuration/resource roots; never sessions, history or executable modules. */
@@ -36,17 +181,28 @@ export function discoverInteropInventory(
 	const result: InteropInventory = { status: "known", items: [], diagnostics: [], listing: "unknown" };
 	if (!layout) return { ...result, status: "unknown", diagnostics: ["Inventory is not extended for this host."] };
 	const seen = new Set<string>();
+	const jsonCache = new Map<string, Record<string, unknown> | undefined>();
 	let visited = 0;
 	const unknown = (message: string): void => {
 		result.status = "unknown";
 		result.diagnostics.push(message);
 	};
+	const checkNoSymlink = (base: string, target: string): boolean => {
+		const link = symlinkInPath(base, target);
+		if (link !== null) {
+			unknown(linkNotFollowed(link));
+			return false;
+		}
+		return true;
+	};
 	const entries = (dir: string): string[] => {
 		try {
-			if (lstatSync(dir).isSymbolicLink()) {
+			const stat = lstatSync(dir);
+			if (stat.isSymbolicLink()) {
 				unknown(linkNotFollowed(dir));
 				return [];
 			}
+			if (!stat.isDirectory()) return [];
 			return readdirSync(dir).sort();
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") unknown(`Cannot inspect ${dir}`);
@@ -54,14 +210,20 @@ export function discoverInteropInventory(
 		}
 	};
 	const json = (file: string): Record<string, unknown> | undefined => {
+		if (jsonCache.has(file)) return jsonCache.get(file);
+		let parsed: Record<string, unknown> | undefined;
 		try {
-			const value: unknown = JSON.parse(inventoryText(file));
-			if (!isRecord(value)) throw new Error("not object");
-			return value;
+			const raw = inventoryText(file);
+			if (raw.trim().length > 0) {
+				const value: unknown = JSON.parse(raw);
+				if (!isRecord(value)) throw new Error("not object");
+				parsed = value;
+			}
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") unknown(`Cannot parse ${file}`);
-			return undefined;
 		}
+		jsonCache.set(file, parsed);
+		return parsed;
 	};
 	const add = (
 		file: string,
@@ -83,28 +245,28 @@ export function discoverInteropInventory(
 					: frontmatter
 						? parseYaml(frontmatter[1] ?? "")
 						: undefined;
-				if (isRecord(data) && typeof data.name === "string") declaredName = data.name;
+				if (isRecord(data) && typeof data.name === "string" && data.name.trim()) declaredName = data.name.trim();
 			} catch {
 				unknown(`Resource metadata is unknown: ${file}`);
 			}
 		}
 		result.items.push({
 			kind: resourceKind,
-			name:
-				declaredName ??
-				(resourceKind === "skill" ? path.basename(path.dirname(file)) : path.basename(file, path.extname(file))),
+			name: declaredName ?? fallbackResourceName(file, resourceKind),
 			path: file,
 			scope,
 			...(plugin ? { plugin } : {}),
 			...metadata,
 		});
 	};
-	const walk = (dir: string, visit: (file: string) => void, depth = 0): void => {
-		if (depth > 12) {
-			unknown(`Depth limit reached: ${dir}`);
+	const walk = (dir: string, visit: (file: string) => void, depth = 0, maxDepth = 12, warnDepth = true): void => {
+		if (depth > maxDepth) {
+			if (warnDepth) unknown(`Depth limit reached: ${dir}`);
 			return;
 		}
 		for (const name of entries(dir)) {
+			// Hidden dot-directories (e.g. Codex `.system`, `.git`) hold generated defaults or VCS metadata.
+			if (name.startsWith(".")) continue;
 			if (++visited > MAX_FILES) {
 				unknown("Inventory file limit reached.");
 				return;
@@ -116,10 +278,28 @@ export function discoverInteropInventory(
 					unknown(linkNotFollowed(file));
 					continue;
 				}
-				if (stat.isDirectory()) walk(file, visit, depth + 1);
-				else if (stat.isFile()) visit(file);
+				if (stat.isDirectory()) {
+					if (depth < maxDepth || warnDepth) walk(file, visit, depth + 1, maxDepth, warnDepth);
+				} else if (stat.isFile()) visit(file);
 			} catch {
 				unknown(`Cannot inspect ${file}`);
+			}
+		}
+	};
+	const scanModulePlugins = (root: string, file: string, scope: "user" | "project", label: string): void => {
+		for (const candidate of moduleConfigFiles(file)) {
+			const full = path.join(root, candidate);
+			if (!checkNoSymlink(root, full)) continue;
+			const data = json(full);
+			if (!Array.isArray(data?.plugin)) continue;
+			for (const value of data.plugin) {
+				const name =
+					typeof value === "string" ? value : Array.isArray(value) && typeof value[0] === "string" ? value[0] : undefined;
+				if (name)
+					add(full, "executable", scope, undefined, {
+						name: name.startsWith("file:") || path.isAbsolute(name) ? path.basename(name) : name,
+					});
+				else unknown(`Unsupported ${label} executable plugin declaration.`);
 			}
 		}
 	};
@@ -130,8 +310,11 @@ export function discoverInteropInventory(
 		declarations = layout.declarations,
 		resourceRoots = layout.roots,
 	): void => {
+		if (!checkNoSymlink(root, root)) return;
 		for (const entry of resourceRoots) {
-			walk(path.join(root, entry.path), (file) => {
+			const target = path.join(root, entry.path);
+			if (!checkNoSymlink(root, target)) continue;
+			walk(target, (file) => {
 				if (
 					entry.kind === "skill" ? path.basename(file) === "SKILL.md" : entry.extensions.some((ext) => file.endsWith(ext))
 				)
@@ -140,9 +323,12 @@ export function discoverInteropInventory(
 		}
 		for (const entry of declarations) {
 			const file = path.join(root, entry.path);
+			if (!checkNoSymlink(root, file)) continue;
 			if (entry.path.endsWith(".toml")) {
 				try {
-					const data = parseToml(inventoryText(file));
+					const raw = inventoryText(file);
+					if (raw.trim().length === 0) continue;
+					const data = parseToml(raw);
 					if (isRecord(data.mcp_servers))
 						for (const name of Object.keys(data.mcp_servers)) add(file, "mcp", scope, plugin, { name });
 				} catch (error) {
@@ -168,23 +354,37 @@ export function discoverInteropInventory(
 	};
 
 	// A null home means PANCODE_INTEROP_HOME=none (interopUserHome): only the workspace is inventoried.
-	const cwdIsHome = home !== null && path.resolve(cwd) === path.resolve(home);
+	const cwdResolved = path.resolve(cwd);
+	const cwdIsHome = home !== null && cwdResolved === path.resolve(home);
 	if (home !== null) scan(home, "user", undefined, layout.userDeclarations ?? [], []);
 	if (!cwdIsHome) {
 		scan(cwd, "project", undefined, layout.projectDeclarations ?? [], []);
-		if (layout.projectModuleConfig) {
-			const file = path.join(cwd, layout.projectModuleConfig);
-			const data = json(file);
-			if (Array.isArray(data?.plugin))
-				for (const value of data.plugin) {
-					const name =
-						typeof value === "string" ? value : Array.isArray(value) && typeof value[0] === "string" ? value[0] : undefined;
-					if (name)
-						add(file, "executable", "project", undefined, {
-							name: name.startsWith("file:") || path.isAbsolute(name) ? path.basename(name) : name,
+		if (layout.projectModuleConfig) scanModulePlugins(cwd, layout.projectModuleConfig, "project", "project");
+		// Project rules and root instruction files are inventoried for visibility, never adopted as user handbook text.
+		for (const ruleDir of kind.ruleDirs ?? []) {
+			const dir = path.join(cwd, ruleDir.path);
+			if (!checkNoSymlink(cwd, dir)) continue;
+			walk(
+				dir,
+				(file) => {
+					if (ruleDir.suffixes.some((suffix) => file.endsWith(suffix)))
+						add(file, "instructions", "project", undefined, {
+							name: path.relative(cwd, file).split(path.sep).join("/"),
 						});
-					else unknown("Unsupported project executable plugin declaration.");
-				}
+				},
+				0,
+				ruleDir.depth,
+				false,
+			);
+		}
+		for (const rel of kind.rootInstructionFiles ?? []) {
+			const file = path.join(cwd, rel);
+			if (!checkNoSymlink(cwd, file)) continue;
+			try {
+				if (lstatSync(file).isFile()) add(file, "instructions", "project", undefined, { name: rel });
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") unknown(`Cannot inspect ${file}`);
+			}
 		}
 	}
 	// The same root the skill and prompt loaders read (interopAgentUserDir).
@@ -202,9 +402,10 @@ export function discoverInteropInventory(
 			.map((root) => ({ root, scope: "project" as const })),
 	];
 	const pluginRoots = new Set<string>();
-	if (userRoot !== undefined)
+	if (userRoot !== undefined && checkNoSymlink(userRoot, userRoot))
 		for (const relative of layout.userInstructions ?? []) {
 			const file = path.join(userRoot, relative);
+			if (!checkNoSymlink(userRoot, file)) continue;
 			try {
 				const stat = lstatSync(file);
 				if (stat.isFile()) add(file, "instructions", "user", undefined, { name: relative });
@@ -215,10 +416,13 @@ export function discoverInteropInventory(
 		}
 	const plugin = (root: string, scope: "user" | "project", metadata: Partial<InteropInventoryItem> = {}): void => {
 		if (pluginRoots.has(`${scope}:${root}`)) return;
+		if (!checkNoSymlink(root, root)) return;
 		pluginRoots.add(`${scope}:${root}`);
 		let manifest: Record<string, unknown> | undefined;
 		for (const manifestPath of layout.pluginManifests) {
-			manifest = json(path.join(root, manifestPath));
+			const candidate = path.join(root, manifestPath);
+			if (!checkNoSymlink(root, candidate)) continue;
+			manifest = json(candidate);
 			if (manifest) break;
 		}
 		add(root, "plugin", scope, undefined, {
@@ -229,94 +433,23 @@ export function discoverInteropInventory(
 			...metadata,
 		});
 		scan(root, scope, root);
-		for (const directory of ["scripts", "tools"])
-			walk(path.join(root, directory), (file) => add(file, "executable", scope, root));
+		for (const directory of ["scripts", "tools"]) {
+			const dir = path.join(root, directory);
+			if (checkNoSymlink(root, dir)) walk(dir, (file) => add(file, "executable", scope, root));
+		}
 	};
+	const io: InventoryHelpers = { unknown, checkNoSymlink, json, add, plugin };
 	for (const { root, scope } of roots) {
+		if (!checkNoSymlink(root, root)) continue;
 		scan(root, scope);
-		if (layout.moduleConfig) {
-			const data = json(path.join(root, layout.moduleConfig));
-			if (Array.isArray(data?.plugin))
-				for (const name of data.plugin) {
-					const source =
-						typeof name === "string" ? name : Array.isArray(name) && typeof name[0] === "string" ? name[0] : undefined;
-					if (source)
-						add(path.join(root, layout.moduleConfig), "executable", scope, undefined, {
-							name: path.isAbsolute(source)
-								? path.basename(source)
-								: source.startsWith("file:")
-									? path.basename(source)
-									: source,
-						});
-					else unknown("Unsupported executable plugin declaration.");
-				}
-		}
-		if (layout.settingsRegistry === "copilot") {
-			const settings = json(path.join(root, "settings.json"));
-			if (isRecord(settings?.enabledPlugins))
-				for (const [id, enabled] of Object.entries(settings.enabledPlugins)) {
-					const [name, market] = id.split("@");
-					const markets = settings.extraKnownMarketplaces;
-					const entry = isRecord(markets) && market ? markets[market] : undefined;
-					const source = isRecord(entry) ? entry.source : undefined;
-					if (!name || !isRecord(source) || source.source !== "directory" || typeof source.path !== "string") {
-						unknown(`Plugin source path is unknown: ${id}`);
-						add(path.join(root, "settings.json"), "plugin", scope, undefined, {
-							name: id,
-							installation: "installed",
-							marketplace: market ?? "unknown",
-							version: "unknown",
-						});
-						continue;
-					}
-					const marketManifest =
-						json(path.join(source.path, ".claude-plugin/marketplace.json")) ??
-						json(path.join(source.path, "marketplace.json"));
-					const declaration = Array.isArray(marketManifest?.plugins)
-						? marketManifest.plugins.find((entry) => isRecord(entry) && entry.name === name)
-						: undefined;
-					if (!isRecord(declaration) || typeof declaration.source !== "string" || !declaration.source.startsWith(".")) {
-						unknown(`Plugin local source is unknown: ${id}`);
-						continue;
-					}
-					plugin(path.resolve(source.path, declaration.source), scope, {
-						name,
-						marketplace: market ?? "unknown",
-						installation: "installed",
-						...(typeof enabled === "boolean" ? { enabled } : {}),
-					});
-				}
-		}
-
-		if (layout.installedRegistry) {
-			const data = json(path.join(root, layout.installedRegistry));
-			if (isRecord(data?.plugins)) {
-				for (const [id, records] of Object.entries(data.plugins)) {
-					if (!Array.isArray(records)) {
-						unknown("Unsupported installed plugin registry record.");
-						continue;
-					}
-					for (const record of records) {
-						if (!isRecord(record) || typeof record.installPath !== "string") {
-							unknown("Plugin install path is unknown.");
-							continue;
-						}
-						if (record.scope !== "user" && record.scope !== "project" && record.scope !== "local") {
-							unknown("Plugin scope is unknown.");
-							continue;
-						}
-						if (record.scope !== "user" && record.projectPath !== cwd) continue;
-						plugin(record.installPath, record.scope === "user" ? "user" : "project", {
-							name: id.split("@")[0] ?? id,
-							marketplace: id.split("@")[1] ?? "unknown",
-							version: typeof record.version === "string" ? record.version : "unknown",
-							installation: "installed",
-						});
-					}
-				}
-			}
-		}
+		if (layout.moduleConfig) scanModulePlugins(root, layout.moduleConfig, scope, "user");
+		// Plugin registries only ever run on user roots; a project repo must never point inventory outside itself.
+		if (scope === "user" && layout.settingsRegistry === "copilot") scanCopilotUserRegistry(root, io);
+		if (scope === "user" && layout.installedRegistry)
+			scanInstalledRegistry(root, layout.installedRegistry, cwdResolved, io);
 		for (const directory of layout.pluginDirs) {
+			const baseDir = path.join(root, directory);
+			if (!checkNoSymlink(root, baseDir)) continue;
 			// Disk caches establish available content, not activation or installation status.
 			const search = (dir: string, depth: number): void => {
 				if (depth > 4) {
@@ -327,48 +460,74 @@ export function discoverInteropInventory(
 				if (
 					layout.pluginManifests.some((name) => {
 						try {
-							return lstatSync(path.join(dir, name)).isFile();
+							return checkNoSymlink(dir, path.join(dir, name)) && lstatSync(path.join(dir, name)).isFile();
 						} catch {
 							return false;
 						}
 					})
 				) {
-					const relative = path.relative(path.join(root, directory), dir).split(path.sep);
+					const relative = path.relative(baseDir, dir).split(path.sep);
 					plugin(dir, scope, layout.cacheMarketplace ? { marketplace: relative[0] ?? "unknown" } : {});
 					return;
 				}
 				for (const name of names) {
+					if (name.startsWith(".")) continue;
 					if (++visited > MAX_FILES) {
 						unknown("Inventory file limit reached.");
 						return;
 					}
 					try {
-						if (lstatSync(path.join(dir, name)).isDirectory()) search(path.join(dir, name), depth + 1);
+						const child = path.join(dir, name);
+						const stat = lstatSync(child);
+						if (stat.isSymbolicLink()) {
+							unknown(linkNotFollowed(child));
+							continue;
+						}
+						if (stat.isDirectory()) search(child, depth + 1);
 					} catch {
 						unknown(`Cannot inspect ${dir}`);
 					}
 				}
 			};
-			search(path.join(root, directory), 0);
+			search(baseDir, 0);
+		}
+	}
+	if (kind.id === "claude-code" && home !== null) {
+		// Read only the nonsecret aggregate skillUsage ledger from ~/.claude.json for loose user skills.
+		const claudeFile = path.join(home, ".claude.json");
+		const claudeData = checkNoSymlink(home, claudeFile) ? json(claudeFile) : undefined;
+		if (isRecord(claudeData?.skillUsage)) {
+			const ledger = claudeData.skillUsage;
+			for (const item of result.items) {
+				if (item.kind !== "skill" || item.scope !== "user" || item.plugin !== undefined) continue;
+				const entry = ledger[item.name];
+				const count = isRecord(entry) ? entry.usageCount : undefined;
+				item.usageCount = typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? count : 0;
+			}
 		}
 	}
 	if (userRoot !== undefined && layout.settingsRegistry === "codex") {
-		try {
-			const data = parseToml(inventoryText(path.join(userRoot, "config.toml")));
-			if (isRecord(data.plugins))
-				for (const item of result.items.filter((item) => item.kind === "plugin" && item.scope === "user")) {
-					const state = data.plugins[`${item.name}@${item.marketplace}`];
-					if (isRecord(state) && typeof state.enabled === "boolean") {
-						item.enabled = state.enabled;
-						item.installation = "installed";
+		const codexConfig = path.join(userRoot, "config.toml");
+		if (checkNoSymlink(userRoot, codexConfig)) {
+			try {
+				const raw = inventoryText(codexConfig);
+				const data = raw.trim().length > 0 ? parseToml(raw) : {};
+				if (isRecord(data.plugins))
+					for (const item of result.items.filter((item) => item.kind === "plugin" && item.scope === "user")) {
+						const state = data.plugins[`${item.name}@${item.marketplace}`];
+						if (isRecord(state) && typeof state.enabled === "boolean") {
+							item.enabled = state.enabled;
+							item.installation = "installed";
+						}
 					}
-				}
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") unknown("Cannot parse Codex plugin settings.");
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") unknown("Cannot parse Codex plugin settings.");
+			}
 		}
 	}
 	if (userRoot !== undefined && layout.settingsRegistry === "antigravity") {
-		const manifest = json(path.join(userRoot, "import_manifest.json"));
+		const manifestFile = path.join(userRoot, "import_manifest.json");
+		const manifest = checkNoSymlink(userRoot, manifestFile) ? json(manifestFile) : undefined;
 		if (Array.isArray(manifest?.imports))
 			for (const item of result.items.filter((item) => item.kind === "plugin")) {
 				if (manifest.imports.some((entry) => isRecord(entry) && entry.name === item.name)) item.installation = "installed";

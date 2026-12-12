@@ -5,11 +5,15 @@ import type { InteropAgentId, InteropAgentKind, InteropInventoryLayout } from ".
 import { relativePathEscapes } from "./path-containment.js";
 import { explicitAgentHome, interopUserHome } from "./xdg.js";
 
-const MARKDOWN_ROOTS: InteropInventoryLayout["roots"] = [
+const SKILL_AGENT_ROOTS: InteropInventoryLayout["roots"] = [
 	{ path: "skills", kind: "skill", extensions: [".md"] },
 	{ path: "agents", kind: "agent", extensions: [".md", ".toml"] },
+];
+const MARKDOWN_ROOTS: InteropInventoryLayout["roots"] = [
+	...SKILL_AGENT_ROOTS,
 	{ path: "commands", kind: "prompt", extensions: [".md"] },
 ];
+const EMPTY_PLUGINS = { pluginDirs: [] as string[], pluginManifests: [] as string[], listCommand: [] as string[] };
 const INVENTORIES: Partial<Record<InteropAgentId, InteropInventoryLayout>> = {
 	"claude-code": {
 		userDeclarations: [{ path: ".claude.json", kind: "mcp", key: "mcpServers" }],
@@ -31,20 +35,17 @@ const INVENTORIES: Partial<Record<InteropAgentId, InteropInventoryLayout>> = {
 		listCommand: ["plugin", "list", "--json"],
 	},
 	codex: {
-		additionalUserRoots: [".agents"],
 		settingsRegistry: "codex",
 		cacheMarketplace: true,
 		userRoot: ".codex",
 		userInstructions: ["AGENTS.md"],
 		homeEnv: "CODEX_HOME",
-		projectRoots: [".codex", ".agents"],
-		roots: [
-			...MARKDOWN_ROOTS.filter((r) => r.kind !== "prompt"),
-			{ path: "prompts", kind: "prompt", extensions: [".md"] },
-		],
+		projectRoots: [".codex"],
+		roots: [...SKILL_AGENT_ROOTS, { path: "prompts", kind: "prompt", extensions: [".md"] }],
 		declarations: [
 			{ path: "config.toml", kind: "mcp" },
 			{ path: "mcp.json", kind: "mcp", key: "mcpServers" },
+			{ path: "hooks.json", kind: "hook", key: "hooks" },
 			{ path: "hooks/hooks.json", kind: "hook", key: "hooks" },
 		],
 		pluginDirs: ["plugins/cache"],
@@ -68,12 +69,21 @@ const INVENTORIES: Partial<Record<InteropAgentId, InteropInventoryLayout>> = {
 	copilot: {
 		settingsRegistry: "copilot",
 		userRoot: ".copilot",
+		userInstructions: ["copilot-instructions.md"],
 		homeEnv: "COPILOT_HOME",
 		projectRoots: [".github", ".copilot"],
-		roots: [...MARKDOWN_ROOTS, { path: "hooks", kind: "hook", extensions: [".json"] }],
+		projectDeclarations: [{ path: ".mcp.json", kind: "mcp", key: "mcpServers" }],
+		roots: [
+			...MARKDOWN_ROOTS,
+			{ path: "prompts", kind: "prompt", extensions: [".md"] },
+			{ path: "hooks", kind: "hook", extensions: [".json"] },
+		],
 		declarations: [
 			{ path: "mcp-config.json", kind: "mcp", key: "mcpServers" },
+			{ path: "mcp.json", kind: "mcp", key: "mcpServers" },
 			{ path: ".mcp.json", kind: "mcp", key: "mcpServers" },
+			{ path: "settings.json", kind: "hook", key: "hooks" },
+			{ path: "copilot/settings.json", kind: "hook", key: "hooks" },
 		],
 		pluginDirs: ["installed-plugins", "plugins"],
 		pluginManifests: ["plugin.json", ".claude-plugin/plugin.json"],
@@ -104,6 +114,84 @@ const INVENTORIES: Partial<Record<InteropAgentId, InteropInventoryLayout>> = {
 		pluginDirs: [],
 		pluginManifests: [],
 		listCommand: ["agent", "list"],
+	},
+	gemini: {
+		...EMPTY_PLUGINS,
+		userRoot: ".gemini",
+		userInstructions: ["GEMINI.md"],
+		homeEnv: "GEMINI_CLI_HOME",
+		projectRoots: [".gemini"],
+		roots: [
+			{ path: "skills", kind: "skill", extensions: [".md"] },
+			{ path: "agents", kind: "agent", extensions: [".md"] },
+			{ path: "commands", kind: "prompt", extensions: [".toml"] },
+		],
+		declarations: [
+			{ path: "settings.json", kind: "mcp", key: "mcpServers" },
+			{ path: "settings.json", kind: "hook", key: "hooks" },
+		],
+	},
+	cursor: {
+		...EMPTY_PLUGINS,
+		userRoot: ".cursor",
+		projectRoots: [".cursor"],
+		roots: [
+			{ path: "skills", kind: "skill", extensions: [".md"] },
+			{ path: "agents", kind: "agent", extensions: [".md"] },
+			{ path: "commands", kind: "prompt", extensions: [".md"] },
+		],
+		declarations: [
+			{ path: "mcp.json", kind: "mcp", key: "mcpServers" },
+			{ path: "hooks.json", kind: "hook", key: "hooks" },
+		],
+	},
+	pi: {
+		...EMPTY_PLUGINS,
+		userRoot: ".pi/agent",
+		userInstructions: ["AGENTS.md"],
+		projectRoots: [".pi"],
+		roots: [
+			{ path: "skills", kind: "skill", extensions: [".md"] },
+			{ path: "agents", kind: "agent", extensions: [".md"] },
+			{ path: "prompts", kind: "prompt", extensions: [".md"] },
+			{ path: "extensions", kind: "executable", extensions: [".js", ".ts", ".mjs"] },
+		],
+		declarations: [],
+	},
+	windsurf: {
+		...EMPTY_PLUGINS,
+		userRoot: ".codeium/windsurf",
+		userInstructions: ["memories/global_rules.md", "global_rules.md"],
+		projectRoots: [".windsurf"],
+		roots: [
+			{ path: "skills", kind: "skill", extensions: [".md"] },
+			{ path: "workflows", kind: "prompt", extensions: [".md"] },
+		],
+		declarations: [
+			{ path: "mcp_config.json", kind: "mcp", key: "mcpServers" },
+			{ path: "hooks.json", kind: "hook", key: "hooks" },
+		],
+	},
+	cline: {
+		...EMPTY_PLUGINS,
+		userRoot: ".cline",
+		homeEnv: "CLINE_DIR",
+		additionalUserRoots: ["Documents/Cline"],
+		projectRoots: [".cline", ".clinerules"],
+		roots: [
+			{ path: "skills", kind: "skill", extensions: [".md"] },
+			{ path: "agents", kind: "agent", extensions: [".md"] },
+			{ path: "workflows", kind: "prompt", extensions: [".md"] },
+		],
+		declarations: [{ path: "data/settings/cline_mcp_settings.json", kind: "mcp", key: "mcpServers" }],
+	},
+	agents: {
+		...EMPTY_PLUGINS,
+		userRoot: ".agents",
+		userInstructions: ["AGENTS.md"],
+		projectRoots: [".agents"],
+		roots: [{ path: "skills", kind: "skill", extensions: [".md"] }],
+		declarations: [],
 	},
 };
 
@@ -246,11 +334,16 @@ export const INTEROP_AGENT_KINDS: ReadonlyArray<InteropAgentKind> = [
 		id: "cline",
 		label: "Cline",
 		binaryNames: ["cline"],
-		userDir: "Documents/Cline",
-		projectDir: ".clinerules",
+		userDir: ".cline",
+		legacyUserDirs: ["Documents/Cline"],
+		projectDir: ".cline",
+		legacyProjectDirs: [".clinerules"],
 		instructionFiles: [],
 		rootInstructionFiles: [".clinerules"],
-		ruleDirs: [{ path: ".clinerules", suffixes: [".md", ".txt"], depth: 0 }],
+		ruleDirs: [
+			{ path: ".clinerules", suffixes: [".md", ".txt"], depth: 0 },
+			{ path: ".cline/rules", suffixes: [".md", ".txt"], depth: 0 },
+		],
 		adoptionProvider: "cline",
 	},
 	{
@@ -299,7 +392,8 @@ export function interopAgentUserDir(
 	env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
 	const named = explicitAgentHome(layout.homeEnv, env);
-	if (named !== undefined) return named;
+	// GEMINI_CLI_HOME is the parent home that holds `.gemini`, unlike the other host vars which replace the root itself.
+	if (named !== undefined) return layout.homeEnv === "GEMINI_CLI_HOME" ? path.join(named, layout.userRoot) : named;
 	if (home === null) return undefined;
 	// The XDG spec ignores a relative XDG_CONFIG_HOME.
 	const xdg = env.XDG_CONFIG_HOME?.trim();
