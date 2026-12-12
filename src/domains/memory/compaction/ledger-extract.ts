@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { expandChainMessages } from "../../../core/tool-surface.js";
 import { asRecord } from "../../../core/type-guards.js";
+import { pancodeDataDir } from "../../../core/xdg.js";
 import { foldWorkingSet, recallableRefs } from "../../context/index.js";
 import type { ContinuityCheckpointPayload } from "../../session/continuity/contract.js";
 import {
@@ -12,14 +13,18 @@ import {
 	type FileOperations,
 	findLastEntry,
 	formatExactFacts,
+	OPERATOR_NOTE_ENTRY,
 	type PreservedUserContext,
 	recordPriorFileOperations,
 	resolveContinuityProjection,
 	type SessionEntry,
+	standingOperatorNotes,
 	stripEchoedExactFacts,
 	summaryOutputBudget,
 	summaryRoomTokens,
 } from "../../session/index.js";
+import { forgetTextKey, readMemoryTombstones } from "../forget.js";
+import { detectOperatorMemoryIntent, normalizeOperatorStatement } from "../operator-statement.js";
 import type { CompactInput } from "./types.js";
 
 /**
@@ -142,7 +147,7 @@ const OPERATOR_NOTE_MAX_CHARS = 400;
 // The `/compact` instruction is the operator's own standing text: kept whole up to a hard bound.
 const COMPACT_NOTE_PREFIX = "/compact: ";
 const COMPACT_NOTE_MAX_CHARS = 8000;
-export const OPERATOR_NOTE_MAX_COUNT = 30;
+const OPERATOR_NOTE_MAX_COUNT = 30;
 const OPERATOR_NOTES_BLOCK = /<operator-notes\b([^>]*)>\s*\n([\s\S]*?)\n\s*<\/operator-notes\s*>/giu;
 
 function escapeOperatorNote(note: string): string {
@@ -176,7 +181,22 @@ export function operatorMessageText(entry: SessionEntry): string | null {
 	return parts.length > 0 ? parts.join("\n") : null;
 }
 
-export function extractOperatorNotes(entries: ReadonlyArray<SessionEntry>, latest?: string): string[] {
+export function extractOperatorNotes(
+	entries: ReadonlyArray<SessionEntry>,
+	latest?: string,
+	ledger = entries,
+): string[] {
+	// A withdrawal after the cut also retires a note copied into an earlier summary.
+	const pinned = standingOperatorNotes(ledger);
+	const withdrawn = new Set<string>();
+	for (const entry of ledger) {
+		if (entry.kind !== "custom" || entry.customType !== OPERATOR_NOTE_ENTRY) continue;
+		const data = asRecord(entry.data);
+		if (typeof data?.text === "string" && !pinned.some((note) => note.id === data.id)) {
+			const text = normalizeOperatorStatement(data.text);
+			if (text) withdrawn.add(text);
+		}
+	}
 	const notes = new Set<string>();
 	const add = (note: string): void => {
 		const trimmed = note.trim();
@@ -204,6 +224,21 @@ export function extractOperatorNotes(entries: ReadonlyArray<SessionEntry>, lates
 		}
 	}
 	if (latest !== undefined) add(latest);
+	if (notes.size) {
+		const tombstones = readMemoryTombstones(pancodeDataDir());
+		for (const note of notes) {
+			const normalized = normalizeOperatorStatement(note);
+			if ([...withdrawn].some((text) => normalized.includes(text))) notes.delete(note);
+			if (!tombstones.size) continue;
+			const intent = detectOperatorMemoryIntent(note);
+			if (
+				tombstones.has(forgetTextKey(note)) ||
+				(intent?.action === "remember" && tombstones.has(forgetTextKey(intent.text)))
+			)
+				notes.delete(note);
+		}
+	}
+	for (const note of pinned) notes.add(note.text.trim());
 	return [...notes].slice(-OPERATOR_NOTE_MAX_COUNT);
 }
 
