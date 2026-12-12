@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * CI workflow security and release-integrity checks for `.github/workflows/ci.yml`
- * and `scripts/ci/panterm-pins.json`. Replaces the older `checkCiScripts` in
- * `scripts/hygiene/repo-and-ci.ts` so path-gated runs and SHA-256-pinned PanTerm
- * reuse are checked alongside every release-integrity invariant.
+ * CI workflow security and release-integrity checks for `.github/workflows/ci.yml` and the shape of
+ * `scripts/ci/panterm-pins.json`.
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { fail, readRoot, root } from "../hygiene/context.js";
-import { readPantermLockVersion } from "../release/panterm.mjs";
 import { readPantermPins } from "./panterm-reuse.mjs";
 
 export function checkCiWorkflow(): void {
@@ -239,16 +236,9 @@ export function checkCiWorkflow(): void {
 	if (existsSync(join(root, ".github/workflows/pages.yml")))
 		fail("ci-scripts", "keep the existing gh-pages deployment without a duplicate main-triggered workflow");
 
-	// Validate SHA-256-pinned PanTerm archive manifest against apps/panterm/upstream.lock.
+	// The pinned archives must be well formed. A pin for another window version only means CI builds the window itself.
 	try {
-		const pins = readPantermPins();
-		const lockVersion = readPantermLockVersion();
-		if (pins.pantermVersion !== lockVersion) {
-			fail(
-				"ci-scripts",
-				`scripts/ci/panterm-pins.json pantermVersion (${pins.pantermVersion}) disagrees with apps/panterm/upstream.lock (${lockVersion})`,
-			);
-		}
+		readPantermPins();
 	} catch (error) {
 		fail("ci-scripts", error instanceof Error ? error.message : String(error));
 	}

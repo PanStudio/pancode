@@ -17,9 +17,6 @@
  *       Fetches the fonts pinned in apps/panterm/upstream.lock (verified by SHA-256)
  *       and runs apps/panterm/scripts/check-glyphs.py against src/ so reused PanTerm
  *       archives cannot ship a missing glyph added to src/.
- *
- *   node scripts/ci/panterm-reuse.mjs --check
- *       Validates panterm-pins.json against apps/panterm/upstream.lock.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -269,17 +266,6 @@ function checkGlyphs(cacheDirArg) {
 	}
 }
 
-function checkPins() {
-	const pins = readPantermPins();
-	const lockVersion = readPantermLockVersion();
-	if (pins.pantermVersion !== lockVersion) {
-		throw new Error(
-			`scripts/ci/panterm-pins.json pantermVersion (${pins.pantermVersion}) does not match apps/panterm/upstream.lock (${lockVersion})`,
-		);
-	}
-	console.log(`panterm-pins: ok (version ${pins.pantermVersion}, tree ${pins.treeSha.slice(0, 12)})`);
-}
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	try {
 		const { values, positionals } = parseArgs({
@@ -289,17 +275,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 				base: { type: "string" },
 				out: { type: "string" },
 				"cache-dir": { type: "string" },
-				check: { type: "boolean", default: false },
 			},
 		});
 		const [cmd, arg] = positionals;
-		if (values.check || cmd === "check") checkPins();
-		else if (cmd === "classify") classify(values.base);
+		if (cmd === "classify") classify(values.base);
 		else if (cmd === "fetch" && arg && values.out) fetchGroup(arg, values.out);
 		else if (cmd === "check-glyphs") checkGlyphs(values["cache-dir"]);
 		else
 			throw new Error(
-				"usage: panterm-reuse.mjs classify [--base <sha>] | fetch <macos|linux-win> --out <dir> | check-glyphs [--cache-dir <dir>] | --check",
+				"usage: panterm-reuse.mjs classify [--base <sha>] | fetch <macos|linux-win> --out <dir> | check-glyphs [--cache-dir <dir>]",
 			);
 	} catch (error) {
 		console.error(`panterm-reuse: ${error instanceof Error ? error.message : String(error)}`);
