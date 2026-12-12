@@ -34,6 +34,7 @@ import {
 	yamlErrorSummary,
 } from "./settings-issues.js";
 import { type SettingsValidationResult, validateSettings } from "./settings-validate.js";
+import { knownAgentsCacheKey } from "./settings-validate-sections.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import { provideStoreProjectId, provideStoreSettings } from "./store-paths.js";
 import { isRecord } from "./type-guards.js";
@@ -124,6 +125,7 @@ export function settingsReloadFailure(error: unknown): SettingsReloadFailure {
 interface ValidatedUserEntry {
 	text: string;
 	home: string;
+	knownAgentsKey: string | null;
 	result: SettingsValidationResult;
 }
 
@@ -161,8 +163,9 @@ export function validateSettingsFile(): SettingsValidationResult {
 		};
 	}
 	const home = homedir();
+	const knownAgentsKey = knownAgentsCacheKey();
 	const hit = validatedUserCache.get(path);
-	if (hit !== undefined && hit.text === textRead.text && hit.home === home) {
+	if (hit !== undefined && hit.text === textRead.text && hit.home === home && hit.knownAgentsKey === knownAgentsKey) {
 		return cloneValidationResult(hit.result);
 	}
 	const read = parseSettingsText(path, textRead.text);
@@ -185,7 +188,12 @@ export function validateSettingsFile(): SettingsValidationResult {
 			? result
 			: { ...result, issues: attachSettingsIssueLocations(combinedIssues, path, read.text) };
 	validatedUserCache.delete(path);
-	validatedUserCache.set(path, { text: textRead.text, home, result: cloneValidationResult(finalResult) });
+	validatedUserCache.set(path, {
+		text: textRead.text,
+		home,
+		knownAgentsKey,
+		result: cloneValidationResult(finalResult),
+	});
 	const oldest = validatedUserCache.keys().next();
 	if (validatedUserCache.size > MAX_VALIDATED_USER && !oldest.done) validatedUserCache.delete(oldest.value);
 	return finalResult;
@@ -236,7 +244,8 @@ provideStoreProjectId((root) => {
 
 export function readSettings(): PancodeSettings {
 	const result = validateSettingsFile();
-	if (result.issues.length > 0) throw new SettingsValidationError(result.issues);
+	const fatal = result.issues.filter((issue) => !issue.notice);
+	if (fatal.length > 0) throw new SettingsValidationError(fatal);
 	reportSettingsWarnings(result.settings);
 	return result.settings;
 }

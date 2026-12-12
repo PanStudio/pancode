@@ -70,6 +70,7 @@ import {
 } from "./settings-document.js";
 import { type SettingsIssue, SettingsValidationError } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
+import { filterKnownAgentRouteTable, knownAgentsCacheKey } from "./settings-validate-sections.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import { type ThreadConfig, threadSettingsBlob } from "./thread-config.js";
 import { isRecord } from "./type-guards.js";
@@ -119,6 +120,7 @@ export interface SettingsLayerIssue {
 	message: string;
 	kind?: NonNullable<SettingsIssue["kind"]>;
 	line?: number;
+	notice?: true;
 }
 
 interface SettingsLayerInfo {
@@ -1538,6 +1540,7 @@ function buildPerOriginRouteLayers(
 	routeSets: Readonly<Record<string, unknown>>,
 	issues: SettingsLayerIssue[],
 	projectDeclaresConnections: boolean,
+	externalAgentIds: ReadonlySet<string>,
 ): RouteLayer[] {
 	const declared = (id: string): boolean =>
 		Array.isArray(user.blob?.connections) && user.blob.connections.some((entry) => isRecord(entry) && entry.id === id);
@@ -1571,7 +1574,8 @@ function buildPerOriginRouteLayers(
 				}
 			}
 		}
-		const layer = buildRouteLayer(scope, rawRoutes, effectiveRouteSets);
+		const built = buildRouteLayer(scope, rawRoutes, effectiveRouteSets);
+		const layer: RouteLayer = { ...built, table: filterKnownAgentRouteTable(built.table, externalAgentIds) };
 		if (
 			Object.keys(layer.table.routes).length > 0 ||
 			Object.keys(layer.table.tasks).length > 0 ||
@@ -1643,6 +1647,7 @@ function validateLayerStack(
 			origin,
 			path: issue.path,
 			message: issue.message,
+			...(issue.notice ? { notice: true } : {}),
 			...(line !== undefined ? { line } : {}),
 		});
 	}
@@ -1663,6 +1668,7 @@ function validateLayerStack(
 			recordSources(effective, settingPathSegments(path), "built-in", sources);
 		}
 	}
+	const externalAgentIds = new Set(validation.settings.integrations.externalAgents.entries.map((entry) => entry.id));
 	const routeLayers = buildPerOriginRouteLayers(
 		user,
 		prepared,
@@ -1670,6 +1676,7 @@ function validateLayerStack(
 		validation.settings.routeSets,
 		issues,
 		sources.connections === "project" || sources.connections === "project.local",
+		externalAgentIds,
 	);
 	attachRouteLayers(validation.settings, routeLayers);
 	return { settings: validation.settings, sources, routeLayers };
@@ -1686,6 +1693,7 @@ interface ValidatedLayeredEntry {
 	localError: string | undefined;
 	localSurfacePath: string | undefined;
 	threadKey: string | null;
+	knownAgentsKey: string | null;
 	hasProjectConnections: boolean;
 	layered: LayeredSettings;
 	strictUserIssues: SettingsIssue[] | undefined;
@@ -1709,15 +1717,19 @@ function cloneLayeredSettings(layered: LayeredSettings): LayeredSettings {
 
 function strictIssuesForUser(user: RawLayer, userFile: string): SettingsIssue[] {
 	if (user.blob === undefined) return [];
-	const rawStrictUserIssues = validateSettings(user.blob).issues.map((issue) => ({
-		path: issue.path,
-		message: issue.message,
-		...(issue.kind ? { kind: issue.kind } : {}),
-	}));
+	const rawStrictUserIssues = validateSettings(user.blob)
+		.issues.filter((issue) => !issue.notice)
+		.map((issue) => ({
+			path: issue.path,
+			message: issue.message,
+			...(issue.kind ? { kind: issue.kind } : {}),
+		}));
 	return user.text !== undefined && rawStrictUserIssues.length > 0
 		? attachSettingsIssueLocations(rawStrictUserIssues, userFile, user.text)
 		: rawStrictUserIssues;
 }
+
+const noticeKey = (issue: Pick<SettingsIssue, "path" | "message">): string => `${issue.path}\u0000${issue.message}`;
 
 function readLayeredSettingsCore(
 	cwd: string | null,
@@ -1732,6 +1744,7 @@ function readLayeredSettingsCore(
 	const home = homedir();
 	const thread = threadLayerSource?.() ?? null;
 	const threadKey = thread === null ? null : JSON.stringify(thread);
+	const knownAgentsKey = knownAgentsCacheKey();
 	const cacheKey =
 		captured === undefined ? userFile : `${userFile}\u0000${captured.projectFile}\u0000${captured.localFile}`;
 
@@ -1750,7 +1763,8 @@ function readLayeredSettingsCore(
 			hit.localText === (localInfo?.text ?? null) &&
 			hit.localError === localInfo?.error &&
 			hit.localSurfacePath === localInfo?.path &&
-			hit.threadKey === threadKey
+			hit.threadKey === threadKey &&
+			hit.knownAgentsKey === knownAgentsKey
 		) {
 			if (hit.hasProjectConnections) noteProjectConnections(hit.layered.settings.connections);
 			reportSettingsWarnings(hit.layered.settings);
@@ -1808,6 +1822,7 @@ function readLayeredSettingsCore(
 			localError: localInfo?.error,
 			localSurfacePath: localInfo?.path,
 			threadKey,
+			knownAgentsKey,
 			hasProjectConnections: sources.connections === "project" || sources.connections === "project.local",
 			layered: cloneLayeredSettings(layered),
 			strictUserIssues: computeStrictUserIssues ? strictUserIssues.map((issue) => ({ ...issue })) : undefined,
@@ -1857,7 +1872,7 @@ export function readStrictLayeredSettings(cwd: string, options: ReadLayeredSetti
 	const { layered, strictUserIssues } = readLayeredSettingsCore(cwd, options, true);
 	const userFile = layered.layers.find((layer) => layer.origin === "user")?.path;
 	const reportedUserIssues = layered.issues
-		.filter((issue) => issue.origin === "user")
+		.filter((issue) => issue.origin === "user" && !issue.notice)
 		.map(
 			({ path, message, kind, line }): SettingsIssue => ({
 				path,
@@ -1878,8 +1893,14 @@ export function readStrictLayeredSettings(cwd: string, options: ReadLayeredSetti
  * connection or a route set only this workspace's project layers declare would stop PanCode everywhere else; such an
  * issue says where the route belongs.
  */
-function assertUserDocumentStandsAlone(nextSaved: unknown, cwd: string | null): void {
-	const issues = validateSettings(nextSaved).issues;
+function assertUserDocumentStandsAlone(
+	nextSaved: unknown,
+	cwd: string | null,
+	standingNotices?: ReadonlySet<string>,
+): void {
+	const isStandingNotice = (issue: Pick<SettingsIssue, "path" | "message" | "notice">): boolean =>
+		issue.notice === true && standingNotices?.has(noticeKey(issue)) === true;
+	const issues = validateSettings(nextSaved).issues.filter((issue) => !isStandingNotice(issue));
 	if (issues.length === 0) return;
 	let projectOnly = false;
 	if (cwd !== null) {
@@ -1891,7 +1912,7 @@ function assertUserDocumentStandsAlone(nextSaved: unknown, cwd: string | null): 
 			stackIssues,
 			threadLayerSource?.() ?? null,
 		);
-		projectOnly = !stackIssues.some((issue) => issue.origin === "user");
+		projectOnly = !stackIssues.some((issue) => issue.origin === "user" && !isStandingNotice(issue));
 	}
 	throw new SettingsValidationError(
 		projectOnly
@@ -1914,10 +1935,12 @@ export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutato
 	let committed: PancodeSettings | null = null;
 	updateSavedSettingsDocument((saved) => {
 		const userValidation = validateSettings(saved);
+		const fatalUserIssues = userValidation.issues.filter((issue) => !issue.notice);
 		const projectIdIssue = userStoreProjectIdIssue(saved);
-		if (userValidation.issues.length > 0 || projectIdIssue !== null) {
-			throw new SettingsValidationError([...userValidation.issues, ...(projectIdIssue !== null ? [projectIdIssue] : [])]);
+		if (fatalUserIssues.length > 0 || projectIdIssue !== null) {
+			throw new SettingsValidationError([...fatalUserIssues, ...(projectIdIssue !== null ? [projectIdIssue] : [])]);
 		}
+		const standingNotices = new Set(userValidation.issues.filter((issue) => issue.notice).map(noticeKey));
 		const issues: SettingsLayerIssue[] = [];
 		const prepared = prepareProjectLayers(cwd, issues, isRecord(saved) ? saved : undefined);
 		const user: RawLayer = {
@@ -1935,7 +1958,7 @@ export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutato
 		const nextSaved = applySettingsDelta(saved, before, candidateValidation.settings);
 		const savedIdIssue = userStoreProjectIdIssue(nextSaved);
 		if (savedIdIssue !== null) throw new SettingsValidationError([savedIdIssue]);
-		assertUserDocumentStandsAlone(nextSaved, cwd);
+		assertUserDocumentStandsAlone(nextSaved, cwd, standingNotices);
 		const finalIssues: SettingsLayerIssue[] = [];
 		const final = validateLayerStack(
 			{ origin: "user", path: settingsPath(), blob: isRecord(nextSaved) ? nextSaved : {} },
@@ -2031,7 +2054,10 @@ export function updateProjectLocalSettings(
 			stackIssues,
 			threadLayerSource?.() ?? null,
 		).settings;
-		if (stackIssues.length > 0 || !settingsValuesEqual(final, validation.settings)) {
+		if (
+			stackIssues.some((issue) => !(issue.origin === "user" && issue.notice)) ||
+			!settingsValuesEqual(final, validation.settings)
+		) {
 			throw new Error("project settings save would not produce the requested effective settings");
 		}
 		const bytes = renderYamlPreservingLayout(beforeSurface.files[1]?.text ?? null, saved);
@@ -2131,12 +2157,18 @@ export function writeUserRoutes(
 	cwd: string | null,
 ): void {
 	const normalized = entries.map(({ key, value }) => ({ key, value: validateRouteWriteEntry(key, value) }));
+	const touchedPaths = new Set(normalized.map(({ key }) => `routes.${key}`));
 	updateSavedSettingsDocument((saved) => {
 		const userBlob = isRecord(saved) ? saved : {};
+		const standingNotices = new Set(
+			validateSettings(userBlob)
+				.issues.filter((issue) => issue.notice && !touchedPaths.has(issue.path))
+				.map(noticeKey),
+		);
 		const nextSaved = mutateRawRoutesBatch(userBlob, normalized);
 		const projectIdIssue = userStoreProjectIdIssue(nextSaved);
 		if (projectIdIssue !== null) throw new SettingsValidationError([projectIdIssue]);
-		assertUserDocumentStandsAlone(nextSaved, cwd);
+		assertUserDocumentStandsAlone(nextSaved, cwd, standingNotices);
 		return nextSaved;
 	});
 }

@@ -22,7 +22,9 @@ export function formatSettingsLayerWarning(layered: LayeredSettings): string | n
 			.map((issue) => issue.origin),
 	);
 	const issues = layered.issues.filter(
-		(issue) => (issue.origin === "project" || issue.origin === "project.local") && !ignoredOrigins.has(issue.origin),
+		(issue) =>
+			!ignoredOrigins.has(issue.origin) &&
+			(issue.origin === "project" || issue.origin === "project.local" || issue.notice === true),
 	);
 	return issues.length === 0
 		? null

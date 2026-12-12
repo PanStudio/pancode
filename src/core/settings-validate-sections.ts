@@ -15,7 +15,14 @@ import type { PancodeSettings } from "./config.js";
 import { PROFILE_IDS, STORE_BACKEND_KINDS, type StoreS3Setting, type StoreSharedSetting } from "./defaults.js";
 import { MODEL_TIERS } from "./model-tier.js";
 import { formatRouteEntry, type RouteSetRaw, type RouteSetsRaw, type RouteTableRaw } from "./route-layers.js";
-import { parseRouteTable, RESERVED_ROUTE_NAMES, ROLE_WANTS, SIDE_ROLES } from "./routes.js";
+import {
+	parseRouteTable,
+	RESERVED_ROUTE_NAMES,
+	ROLE_WANTS,
+	type RouteEntry,
+	type RouteTable,
+	SIDE_ROLES,
+} from "./routes.js";
 import { parseEgressAllowEntry, upstreamProxyProblem } from "./sandbox/egress/policy.js";
 import { homeReadRootProblem } from "./sandbox/home-read-roots.js";
 import { EGRESS_MODES, EGRESS_PRESET_NAMES, HOME_READ_MODES, HOME_READ_TOOLCHAINS } from "./sandbox/types.js";
@@ -47,6 +54,36 @@ let knownAgentsSource: (() => ReadonlySet<string>) | null = null;
 /** Register the live known-agents provider (native recipes), used by route validation once the agents domain boots. */
 export function registerKnownAgentsSource(source: (() => ReadonlySet<string>) | null): void {
 	knownAgentsSource = source;
+}
+
+/** Cache fingerprint for the active known-agents provider, or null before the agents domain registers one. */
+export function knownAgentsCacheKey(): string | null {
+	const agents = knownAgentsSource?.();
+	return agents === undefined ? null : [...agents].sort().join("\u0000");
+}
+
+/** Drop route and task entries whose agent is unknown so a skipped line never leaks into a RouteLayer. */
+export function filterKnownAgentRouteTable(table: RouteTable, externalAgentIds: ReadonlySet<string>): RouteTable {
+	const activeKnownAgents = knownAgentsSource?.();
+	const isKnown = (agentId: string): boolean =>
+		externalAgentIds.has(agentId) || activeKnownAgents === undefined || activeKnownAgents.has(agentId);
+	const routes: Record<string, RouteEntry> = {};
+	for (const [key, entry] of Object.entries(table.routes)) {
+		if (
+			!NON_AGENT_ROUTE_KEYS.has(key) &&
+			!AGENT_GROUP_ROUTE_KEYS.has(key) &&
+			(RESERVED_ROUTE_NAMES.has(key) || !isKnown(key))
+		) {
+			continue;
+		}
+		routes[key] = entry;
+	}
+	const tasks: Record<string, string> = {};
+	for (const [job, agent] of Object.entries(table.tasks)) {
+		if (RESERVED_ROUTE_NAMES.has(agent) || !isKnown(agent)) continue;
+		tasks[job] = agent;
+	}
+	return { routes, tasks };
 }
 
 export function normalizeModelRefs(
@@ -373,7 +410,7 @@ function validateRouteEntries(
 	const externalAgentIds = new Set(settings.integrations.externalAgents.entries.map((entry) => entry.id));
 	const activeKnownAgents = knownAgents ?? knownAgentsSource?.();
 	const isKnownAgent = (agentId: string): boolean =>
-		externalAgentIds.has(agentId) || (activeKnownAgents !== undefined ? activeKnownAgents.has(agentId) : true);
+		externalAgentIds.has(agentId) || activeKnownAgents === undefined || activeKnownAgents.has(agentId);
 
 	const entries: RouteSetRaw = {};
 	for (const [key, entry] of Object.entries(parsed.table.routes)) {
@@ -386,7 +423,7 @@ function validateRouteEntries(
 				continue;
 			}
 			if (!isKnownAgent(key)) {
-				issues.add(path, `unknown agent '${key}'`);
+				issues.addNotice(path, `unknown agent '${key}'; route skipped`);
 				continue;
 			}
 		}
@@ -416,7 +453,7 @@ function validateRouteEntries(
 			continue;
 		}
 		if (!isKnownAgent(agent)) {
-			issues.add(path, `unknown agent '${agent}'`);
+			issues.addNotice(path, `unknown agent '${agent}'; route skipped`);
 			continue;
 		}
 		entries[`task.${job}`] = agent;

@@ -30,6 +30,8 @@ export interface SettingsIssue {
 	unknownKey?: true;
 	/** Closest valid dotted key path when an unknown key looks like a typo. */
 	suggestedKey?: string;
+	/** True when the offending entry was skipped with a notice instead of rejecting the whole file. */
+	notice?: true;
 }
 
 /**
@@ -217,6 +219,10 @@ export class Issues {
 
 	add(path: string, message: string): void {
 		this.list.push({ path, message });
+	}
+
+	addNotice(path: string, message: string): void {
+		this.list.push({ path, message, notice: true });
 	}
 
 	coerced(coercion: SettingsCoercion): void {
