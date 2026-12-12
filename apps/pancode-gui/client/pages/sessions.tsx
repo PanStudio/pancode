@@ -369,9 +369,6 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 						sessionId={id}
 						workspaceId={found.id}
 						live={live}
-						resuming={resume.isPending}
-						resumeError={resume.error}
-						onReleased={() => resume.mutate(found.id)}
 						onRecheck={() => void located.refetch()}
 					/>
 				</>

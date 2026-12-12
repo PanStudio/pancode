@@ -29,7 +29,7 @@ import { Empty, Id } from "./common.js";
 import { ConnectionProbe, SessionConnections } from "./connections.js";
 import { ContextLedger } from "./context-ledger.js";
 import { ContextOperationStatus } from "./context-work.js";
-import { SessionControl } from "./control.js";
+import { SessionControl, SessionControlAction } from "./control.js";
 import { ElicitationPrompt, ElicitationSubmission } from "./elicitation.js";
 import { ExtensionReload, SessionExtensions } from "./extensions.js";
 import { FleetPreview, FleetPreviewRequest, FleetRunRequest, FleetRunResult } from "./fleet-run.js";
@@ -55,7 +55,7 @@ import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
 import { SessionConfig, SetConfigOption } from "./session-config.js";
 import { SessionOverview } from "./session-overview.js";
-import { HostStartedSession, SessionSnapshot, SessionSummary, StoredTranscript, TakeOverResult } from "./sessions.js";
+import { HostStartedSession, SessionSnapshot, SessionSummary, StoredTranscript } from "./sessions.js";
 import {
 	CommandCatalog,
 	CommandRequest,
@@ -584,14 +584,6 @@ export const sessionRoutes = {
 		summary: "Read-only live observer stream for a session held open by another local process",
 		...runtimeRoutes.observeSession,
 	}),
-	takeOverSession: defineRoute({
-		...post,
-		status: 200,
-		params: Type.Object({ id: Id, sessionId: Id }, { additionalProperties: false }),
-		response: TakeOverResult,
-		summary: "End the other process holding a saved session (pancode session terminate) so this app can resume it",
-		...runtimeRoutes.takeOverSession,
-	}),
 	sessions: defineRoute({
 		...get,
 		response: Type.Array(SessionSnapshot),
@@ -660,13 +652,15 @@ export const sessionRoutes = {
 		summary: "Which client controls the session, and which client is asking",
 		...runtimeRoutes.sessionControl,
 	}),
-	takeSessionControl: defineRoute({
+	transferSessionControl: defineRoute({
 		...post,
 		status: 200,
 		params: operationParams,
+		body: SessionControlAction,
 		response: SessionControl,
-		summary: "Take control of the session from the client that holds it, which is told",
-		...runtimeRoutes.takeSessionControl,
+		summary:
+			"Hand over input control to a named eligible watcher (holder only) or reclaim after confirmed loss (owner only)",
+		...runtimeRoutes.transferSessionControl,
 	}),
 	viewSession: defineRoute({
 		...post,

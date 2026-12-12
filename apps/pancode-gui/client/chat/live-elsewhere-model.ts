@@ -25,12 +25,12 @@ export function liveElsewhereLabel(live: LiveElsewhere, since: string): string {
 	return `${WHERE[live.surface]} since ${since}`;
 }
 
-/** What Take over does to the holder, in the words the holder itself prints when it ends. */
-export function takeOverExplanation(live: LiveElsewhere): string {
-	if (!live.canTakeOver) return "It cannot be asked to end from here. Close it where it runs, then resume it here.";
-	if (live.stale)
-		return `Its heartbeat has stopped, so Take over releases it. If pid ${live.pid} on ${live.host} wakes, it finds the release and writes nothing more.`;
-	return `Take over asks pid ${live.pid} on ${live.host} to end. It says it was taken over, writes nothing more, and this session resumes here.`;
+/** Read-only explanation when another process holds this session open (kill-to-take-over is retired). */
+export function liveElsewhereExplanation(live: LiveElsewhere, showingLive: boolean): string {
+	if (showingLive) {
+		return `Watching live read-only from pid ${live.pid} on ${live.host}. This view never terminates or force-releases the owner.`;
+	}
+	return `Held open by pid ${live.pid} on ${live.host}. Saved history is read-only here; close it where it runs to resume it here.`;
 }
 
 export type LiveObserveConnection = "connecting" | "live" | "reconnecting" | "unavailable" | "ended";

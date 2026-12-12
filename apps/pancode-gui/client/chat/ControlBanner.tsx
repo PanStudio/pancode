@@ -1,43 +1,47 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { SessionControlAction } from "../../contracts/control.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
-import { controlState, VIEWER_RECHECK_MS, viewerBanner } from "./control-model.js";
+import { controlBanner, controlState } from "./control-model.js";
 import { ConversationBanner } from "./SessionStates.js";
 
 /**
- * Who drives a live task, and the explicit take-over. The banner and the composer read the same query, so
- * a take from either updates both.
+ * Who holds input control of a live session, plus explicit holder-only handover and owner-only reclaim.
+ * Updates arrive over the event stream (`session.control`); this query never polls for unlock.
  */
 export function useSessionControl(client: Client, sessionId: string, live: boolean) {
 	const queries = useQueryClient();
-	const input = { params: { id: sessionId }, query: {}, body: {} };
+	const params = { id: sessionId };
 	const control = useQuery({
 		queryKey: ["session-control", sessionId],
-		queryFn: () => client.call(routes.sessionControl, input),
+		queryFn: () => client.call(routes.sessionControl, { params, query: {}, body: {} }),
 		enabled: live,
-		// A holder whose window closed sends no event, so a viewer asks again until control frees up.
-		refetchInterval: (query) => (controlState(query.state.data).kind === "viewing" ? VIEWER_RECHECK_MS : false),
 	});
-	const take = useMutation({
-		mutationFn: () => client.call(routes.takeSessionControl, input),
-		onSuccess: (taken) => queries.setQueryData(["session-control", sessionId], taken),
+	const transfer = useMutation({
+		mutationFn: (body: SessionControlAction) => client.call(routes.transferSessionControl, { params, query: {}, body }),
+		onSuccess: (updated) => queries.setQueryData(["session-control", sessionId], updated),
 	});
 	const state = controlState(control.data);
-	return { viewing: live && state.kind === "viewing" ? state.controller : null, take };
+	return {
+		state,
+		viewing: live && state.kind === "viewing" ? state.controller : null,
+		reserved: live && state.kind === "reserved",
+		canReclaim: live && state.kind === "reserved" && state.canReclaim,
+		grantId: live && state.kind === "yours" ? state.grantId : undefined,
+		watchers: live && state.kind === "yours" ? state.watchers : [],
+		transfer,
+	};
 }
 
-/**
- * Says so when another window drives this task. That window is told through the event stream; this one
- * keeps following the conversation either way, and takes control from the composer.
- */
+/** Says so when another window controls this task or when control is reserved after holder loss. */
 export function ControlBanner({ client, session }: { client: Client; session: SessionSnapshot }) {
 	const live = session.state === "open" || session.state === "parked";
-	const { viewing } = useSessionControl(client, session.id, live);
-	if (viewing === null) return null;
-	const banner = viewerBanner(viewing);
+	const { state } = useSessionControl(client, session.id, live);
+	const banner = live ? controlBanner(state) : null;
+	if (!banner) return null;
 	return (
 		<ConversationBanner tone="quiet" title={banner.title}>
 			{banner.detail}

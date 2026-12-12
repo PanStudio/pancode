@@ -276,7 +276,7 @@ export function subscribe(
 					resetRemoteIdentity();
 					// A failed REST refresh can leave a conversation showing an error even
 					// after the event stream catches up. Heal the visible read on reconnect.
-					for (const key of ["session", "sessions", "session-interview", "session-elicitation"])
+					for (const key of ["session", "sessions", "session-control", "session-interview", "session-elicitation"])
 						void queries.invalidateQueries({ queryKey: [key] });
 					refreshAutonomy();
 					disconnected = false;
@@ -335,6 +335,8 @@ export function subscribe(
 				const notice = lostControlNotice(event.payload, you);
 				if (notice) controlLost(notice);
 				queries.setQueryData<SessionControl | undefined>(key, (control) => applyControl(control, controller));
+				// Re-read authoritative control state (watchers, grantId, canReclaim) without polling.
+				void queries.invalidateQueries({ queryKey: key, exact: true });
 			}
 			if (event.type === "app.launch" && clock.now() - Date.parse(event.at) < LAUNCH_FRESH_MS)
 				launched = event.payload.path;

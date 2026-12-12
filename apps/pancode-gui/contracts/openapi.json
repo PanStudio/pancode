@@ -27127,7 +27127,7 @@
 											},
 											"liveElsewhere": {
 												"type": "object",
-												"required": ["surface", "since", "host", "pid", "stale", "canTakeOver"],
+												"required": ["surface", "since", "host", "pid", "stale"],
 												"properties": {
 													"surface": {
 														"anyOf": [
@@ -27161,9 +27161,6 @@
 														"minimum": 1
 													},
 													"stale": {
-														"type": "boolean"
-													},
-													"canTakeOver": {
 														"type": "boolean"
 													}
 												},
@@ -27713,115 +27710,6 @@
 							"text/event-stream": {
 								"schema": {
 									"type": "string"
-								}
-							}
-						},
-						"headers": {
-							"X-Pancode-Epoch": {
-								"schema": {
-									"type": "string"
-								},
-								"description": "Server epoch"
-							},
-							"X-Pancode-Seq": {
-								"schema": {
-									"type": "integer"
-								},
-								"description": "Sequence before assembling the snapshot"
-							}
-						}
-					},
-					"default": {
-						"description": "Problem",
-						"content": {
-							"application/problem+json": {
-								"schema": {
-									"$ref": "#/components/schemas/Problem"
-								}
-							}
-						}
-					}
-				}
-			}
-		},
-		"/api/workspaces/{id}/sessions/{sessionId}/take-over": {
-			"post": {
-				"operationId": "takeOverSession",
-				"summary": "End the other process holding a saved session (pancode session terminate) so this app can resume it",
-				"security": [
-					{
-						"bearer": []
-					}
-				],
-				"parameters": [
-					{
-						"name": "id",
-						"in": "path",
-						"required": true,
-						"schema": {
-							"type": "string",
-							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-						}
-					},
-					{
-						"name": "sessionId",
-						"in": "path",
-						"required": true,
-						"schema": {
-							"type": "string",
-							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-						}
-					},
-					{
-						"name": "Idempotency-Key",
-						"in": "header",
-						"required": true,
-						"schema": {
-							"type": "string",
-							"minLength": 1,
-							"maxLength": 128
-						}
-					},
-					{
-						"name": "X-Pancode-Epoch",
-						"in": "header",
-						"required": false,
-						"schema": {
-							"type": "string"
-						},
-						"description": "Expected server epoch. A mismatch refuses the command before admission; refresh server state before retrying."
-					}
-				],
-				"requestBody": {
-					"required": true,
-					"content": {
-						"application/json": {
-							"schema": {
-								"type": "object",
-								"properties": {},
-								"additionalProperties": false
-							}
-						}
-					}
-				},
-				"responses": {
-					"200": {
-						"description": "Success",
-						"content": {
-							"application/json": {
-								"schema": {
-									"type": "object",
-									"required": ["released", "message"],
-									"properties": {
-										"released": {
-											"type": "boolean"
-										},
-										"message": {
-											"type": "string",
-											"maxLength": 2048
-										}
-									},
-									"additionalProperties": false
 								}
 							}
 						},
@@ -28599,14 +28487,43 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["sessionId", "controller", "you"],
+									"required": ["sessionId", "state", "controller", "owner", "grantId", "watchers", "canReclaim", "you"],
 									"properties": {
 										"sessionId": {
 											"type": "string",
 											"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 										},
+										"state": {
+											"anyOf": [
+												{
+													"type": "string",
+													"const": "held"
+												},
+												{
+													"type": "string",
+													"const": "reserved"
+												}
+											]
+										},
 										"controller": {
 											"$ref": "#/components/schemas/Union_e7b69f9a"
+										},
+										"owner": {
+											"$ref": "#/components/schemas/Union_e7b69f9a"
+										},
+										"grantId": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"watchers": {
+											"type": "array",
+											"items": {
+												"$ref": "#/components/schemas/Object_clientId_label_4ff410fa"
+											},
+											"maxItems": 64
+										},
+										"canReclaim": {
+											"type": "boolean"
 										},
 										"you": {
 											"$ref": "#/components/schemas/Object_clientId_label_4ff410fa"
@@ -28644,8 +28561,8 @@
 				}
 			},
 			"post": {
-				"operationId": "takeSessionControl",
-				"summary": "Take control of the session from the client that holds it, which is told",
+				"operationId": "transferSessionControl",
+				"summary": "Hand over input control to a named eligible watcher (holder only) or reclaim after confirmed loss (owner only)",
 				"security": [
 					{
 						"bearer": []
@@ -28686,9 +28603,38 @@
 					"content": {
 						"application/json": {
 							"schema": {
-								"type": "object",
-								"properties": {},
-								"additionalProperties": false
+								"anyOf": [
+									{
+										"type": "object",
+										"required": ["action", "targetClientId"],
+										"properties": {
+											"action": {
+												"type": "string",
+												"const": "handover"
+											},
+											"targetClientId": {
+												"type": "string",
+												"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+											},
+											"grantId": {
+												"type": "integer",
+												"minimum": 1
+											}
+										},
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"required": ["action"],
+										"properties": {
+											"action": {
+												"type": "string",
+												"const": "reclaim"
+											}
+										},
+										"additionalProperties": false
+									}
+								]
 							}
 						}
 					}
@@ -28700,14 +28646,43 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["sessionId", "controller", "you"],
+									"required": ["sessionId", "state", "controller", "owner", "grantId", "watchers", "canReclaim", "you"],
 									"properties": {
 										"sessionId": {
 											"type": "string",
 											"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 										},
+										"state": {
+											"anyOf": [
+												{
+													"type": "string",
+													"const": "held"
+												},
+												{
+													"type": "string",
+													"const": "reserved"
+												}
+											]
+										},
 										"controller": {
 											"$ref": "#/components/schemas/Union_e7b69f9a"
+										},
+										"owner": {
+											"$ref": "#/components/schemas/Union_e7b69f9a"
+										},
+										"grantId": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"watchers": {
+											"type": "array",
+											"items": {
+												"$ref": "#/components/schemas/Object_clientId_label_4ff410fa"
+											},
+											"maxItems": 64
+										},
+										"canReclaim": {
+											"type": "boolean"
 										},
 										"you": {
 											"$ref": "#/components/schemas/Object_clientId_label_4ff410fa"

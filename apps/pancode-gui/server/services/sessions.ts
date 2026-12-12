@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { Value } from "typebox/value";
 import { CollectivesDeltas, type CollectivesDeltasRequest, CollectivesSnapshot } from "../../contracts/collectives.js";
-import {
-	HostStartedSession,
-	type LiveElsewhere,
-	SessionSummary,
-	StoredTranscript,
-	type TakeOverResult,
-} from "../../contracts/sessions.js";
+import { HostStartedSession, type LiveElsewhere, SessionSummary, StoredTranscript } from "../../contracts/sessions.js";
 import {
 	ACP_ATTACH_JOIN_METHOD,
 	ACP_ATTACH_LEAVE_METHOD,
@@ -18,9 +13,11 @@ import {
 	ACP_SESSION_META_KEY,
 	ACP_UNREADABLE_SESSIONS_META_KEY,
 	AcpAttachJoinResultSchema,
+	type AcpAttachOwner,
 	AcpAttachUpdateNotificationSchema,
 	AcpSessionList,
 } from "../../contracts/wire.js";
+import type { AcpClient } from "../acp/client.js";
 import type { Supervisor } from "../acp/supervisor.js";
 import type { WorkerHost } from "../worker/host.js";
 import { BoardViewService } from "./board-views.js";
@@ -38,7 +35,19 @@ const SURFACE_WORDS: Readonly<Record<LiveElsewhere["surface"], string>> = {
 };
 const holderText = (live: LiveElsewhere) => `${SURFACE_WORDS[live.surface]} (pid ${live.pid} on ${live.host})`;
 const liveConflict = (live: LiveElsewhere) =>
-	new AppProblem("conflict", `${holderText(live)}. Take it over to continue here.`);
+	new AppProblem("conflict", `${holderText(live)}. Close it where it runs before resuming it here.`);
+
+/** One active authenticated viewer's live attach subscription, scoped to its workspace, session and ACP child. */
+export interface ObserveSubscription {
+	readonly subscriptionId: string;
+	readonly clientId: string;
+	readonly workspaceId: string;
+	readonly sessionId: string;
+	readonly watchId: string;
+	readonly owner: AcpAttachOwner;
+	readonly acpClient: AcpClient;
+	disposed: boolean;
+}
 
 export type { HostStartedSession };
 
@@ -104,11 +113,13 @@ export class SessionService {
 		string,
 		{ controller: AbortController; readers: Set<symbol>; result: Promise<SessionSummary[]> }
 	>();
+	/** Active viewer-scoped live attach subscriptions keyed by unique server subscriptionId (never ACP-local watchId). */
+	private readonly observeSubscriptions = new Map<string, ObserveSubscription>();
 	constructor(
 		readonly supervisor: Supervisor,
 		readonly workspaces: WorkspaceService,
 		private readonly reads: WorkerHost,
-		/** Runs `session terminate` for Take over; absent in a server that cannot take a session over. */
+		/** Runs fixed host session CLI commands (`session start` and `session list`). */
 		private readonly cli?: CliRunner,
 	) {
 		this.board = new BoardViewService(supervisor, workspaces, reads, supervisor.hub);
@@ -292,13 +303,34 @@ export class SessionService {
 		if (saved.liveElsewhere) throw liveConflict(saved.liveElsewhere);
 		return this.supervisor.open(workspaceId, id, saved.name);
 	}
+	/** Looks up an active live observer subscription only when all bindings (client, workspace, session) still match. */
+	getObserveSubscription(
+		subscriptionId: string,
+		clientId: string,
+		workspaceId: string,
+		sessionId: string,
+	): ObserveSubscription | null {
+		const sub = this.observeSubscriptions.get(subscriptionId);
+		if (
+			!sub ||
+			sub.disposed ||
+			sub.clientId !== clientId ||
+			sub.workspaceId !== workspaceId ||
+			sub.sessionId !== sessionId ||
+			sub.acpClient.transport.closed
+		) {
+			return null;
+		}
+		return sub;
+	}
 	/**
 	 * Read-only live attach observer over an admitted local session via an unbound ACP control child.
-	 * The child lives only as long as this callback; aborting `signal` tears down both the observer socket and child.
+	 * The child and registered subscription live strictly inside this callback; aborting `signal` tears down both.
 	 */
 	async observe(
 		workspaceId: string,
 		sessionId: string,
+		clientId: string,
 		onFrame: (event: "attach.snapshot" | "attach.update", data: unknown) => void,
 		signal: AbortSignal,
 	): Promise<void> {
@@ -308,20 +340,28 @@ export class SessionService {
 		await this.supervisor.workspaceControl(
 			workspaceId,
 			async (client, cwd) => {
+				const subscriptionId = randomUUID();
 				let watchId: string | null = null;
+				let subscription: ObserveSubscription | null = null;
 				const early: Array<unknown> = [];
 				let ended = false;
 				let finish: () => void = () => {};
+				const disposeSubscription = () => {
+					if (!subscription || subscription.disposed) return;
+					subscription.disposed = true;
+					this.observeSubscriptions.delete(subscriptionId);
+				};
 				const done = new Promise<void>((resolve) => {
 					finish = () => {
 						if (ended) return;
 						ended = true;
+						disposeSubscription();
 						resolve();
 					};
 				});
 				signal.addEventListener("abort", finish, { once: true });
 				const deliver = (params: unknown): void => {
-					if (signal.aborted) return;
+					if (signal.aborted || ended) return;
 					const update = Value.Clean(AcpAttachUpdateNotificationSchema, structuredClone(params));
 					if (!Value.Check(AcpAttachUpdateNotificationSchema, update)) return;
 					if (watchId === null || update.watchId !== watchId || update.sessionId !== sessionId) return;
@@ -329,7 +369,7 @@ export class SessionService {
 					if (update.event.type === "detached") finish();
 				};
 				const offNotification = client.transport.onNotification(ACP_ATTACH_UPDATE_NOTIFICATION, (params) => {
-					if (signal.aborted) return;
+					if (signal.aborted || ended) return;
 					if (watchId === null) {
 						if (early.length < 64) early.push(params);
 						return;
@@ -345,6 +385,17 @@ export class SessionService {
 					}
 					watchId = joined.watchId;
 					if (signal.aborted) return;
+					subscription = {
+						subscriptionId,
+						clientId,
+						workspaceId,
+						sessionId,
+						watchId,
+						owner: joined.owner,
+						acpClient: client,
+						disposed: false,
+					};
+					this.observeSubscriptions.set(subscriptionId, subscription);
 					onFrame("attach.snapshot", joined);
 					for (const queued of early.splice(0)) deliver(queued);
 					if (!ended && !signal.aborted && !client.transport.closed) {
@@ -357,6 +408,7 @@ export class SessionService {
 				} finally {
 					if (closedCheck !== null) clearInterval(closedCheck);
 					ended = true;
+					disposeSubscription();
 					signal.removeEventListener("abort", finish);
 					offNotification();
 					if (watchId !== null && !client.transport.closed) {
@@ -374,29 +426,6 @@ export class SessionService {
 		if (!Value.Check(StoredTranscript, value))
 			throw new AppProblem("unavailable", "The saved transcript returned an invalid projection.");
 		return value;
-	}
-	/**
-	 * Take over: the holder is asked to end through `pancode session terminate`, which it obeys on its next beat
-	 * and reports in its own window (#439). A holder whose heartbeat is stale cannot answer, so only then is the
-	 * session force-released. The result says whether it is free now; a holder on another host may need a beat.
-	 */
-	async takeOver(workspaceId: string, id: string): Promise<TakeOverResult> {
-		if (!this.cli) throw new AppProblem("unsupported", "This server cannot take a session over.");
-		const { path } = await this.workspaces.get(workspaceId);
-		const before = (await this.find(workspaceId, id)).liveElsewhere;
-		if (!before) return { released: true, message: "No other process holds this session." };
-		if (!before.canTakeOver)
-			throw new AppProblem(
-				"conflict",
-				`${holderText(before)} without a live record, so it cannot be asked to end. Close it there first.`,
-			);
-		const answer = await this.cli.run({ kind: "session.terminate", id, force: before.stale }, path);
-		const message =
-			typeof answer === "object" && answer !== null && typeof (answer as { message?: unknown }).message === "string"
-				? (answer as { message: string }).message.slice(0, 2048)
-				: "The other process was asked to end.";
-		const after = (await this.readHistory(workspaceId, new AbortController().signal)).find((row) => row.id === id);
-		return { released: !after?.liveElsewhere, message };
 	}
 	async ledgerCommand(id: string, action: "label" | "delete", workspaceId?: string, label?: string) {
 		const workspace = workspaceId ?? this.supervisor.get(id).workspaceId;

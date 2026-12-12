@@ -109,8 +109,8 @@ export const WorkspacePick = Type.Union([
 ]);
 export type WorkspacePick = Static<typeof WorkspacePick>;
 /**
- * Another process holds this saved session open: a terminal, a headless run, or another app. The app reads its
- * history but sends nothing into it until the operator takes it over (#439).
+ * Another process holds this saved session open: a terminal, a headless run, or another app. The app
+ * watches it read-only or reads its saved history without terminating or force-releasing its owner.
  */
 export const LiveElsewhere = Type.Object(
 	{
@@ -123,10 +123,8 @@ export const LiveElsewhere = Type.Object(
 		since: string,
 		host: Type.String({ maxLength: 255 }),
 		pid: Type.Integer({ minimum: 1 }),
-		/** Its heartbeat is older than the stale bound, so only a forced release frees it. */
+		/** Whether the owner's heartbeat is older than the stale bound (informational only; never triggers force-release). */
 		stale: Type.Boolean(),
-		/** A live record exists, which is what `session terminate` acts on. */
-		canTakeOver: Type.Boolean(),
 	},
 	closed,
 );
@@ -137,11 +135,6 @@ export const StoredTranscript = Type.Object(
 	closed,
 );
 export type StoredTranscript = Static<typeof StoredTranscript>;
-export const TakeOverResult = Type.Object(
-	{ released: Type.Boolean(), message: Type.String({ maxLength: 2048 }) },
-	closed,
-);
-export type TakeOverResult = Static<typeof TakeOverResult>;
 /** A host-owned PanCode session started through `pancode session start`. */
 export const HostStartedSession = Type.Object(
 	{

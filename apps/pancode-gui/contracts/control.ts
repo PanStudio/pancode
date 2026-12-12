@@ -4,12 +4,43 @@ import { type Static, Type } from "typebox";
 import { ClientIdentity } from "./auth.js";
 import { Id } from "./common.js";
 
-/** Who drives a session. Every other client views it until it takes control. */
+export const SessionControlState = Type.Union([Type.Literal("held"), Type.Literal("reserved")]);
+export type SessionControlState = Static<typeof SessionControlState>;
+
+export const SessionControlAction = Type.Union([
+	Type.Object(
+		{
+			action: Type.Literal("handover"),
+			targetClientId: Id,
+			/** Grant revision observed when initiating handover, preventing stale-grant upgrade after a round trip. */
+			grantId: Type.Optional(Type.Integer({ minimum: 1 })),
+		},
+		{ additionalProperties: false },
+	),
+	Type.Object(
+		{
+			action: Type.Literal("reclaim"),
+		},
+		{ additionalProperties: false },
+	),
+]);
+export type SessionControlAction = Static<typeof SessionControlAction>;
+
+/** Who currently holds input control of a live session, or whether control is reserved after holder loss. */
 export const SessionControl = Type.Object(
 	{
 		sessionId: Id,
-		/** Null while no present client holds it: the next one to act claims it. */
+		state: SessionControlState,
+		/** Current active holder, or null while control is reserved after holder loss. */
 		controller: Type.Union([ClientIdentity, Type.Null()]),
+		/** Verified owner allowed to reclaim control after confirmed holder loss. */
+		owner: Type.Union([ClientIdentity, Type.Null()]),
+		/** Monotonic grant id; every handover or reclaim issues a fresh id. */
+		grantId: Type.Integer({ minimum: 1 }),
+		/** Other connected, admitted watchers currently eligible to receive an explicit handover. */
+		watchers: Type.Array(ClientIdentity, { maxItems: 64 }),
+		/** True only when `you` is the verified owner and control is reserved after confirmed holder loss. */
+		canReclaim: Type.Boolean(),
 		you: ClientIdentity,
 	},
 	{ additionalProperties: false },

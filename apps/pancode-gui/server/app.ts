@@ -113,7 +113,14 @@ export function createApp(options: {
 	app.onError(problemResponse);
 	const controls = new SessionControls(clients, hub);
 	app.use("*", auth(options.origin, clients, options.network, options.tailnet));
-	app.use("/api/sessions/*", controlGuard(controls));
+	app.use(
+		"/api/sessions/*",
+		controlGuard(controls, (id) => {
+			if (!options.sessions.supervisor.knows(id)) return undefined;
+			const snap = options.sessions.supervisor.get(id);
+			return snap.state === "open" || snap.state === "parked" || snap.state === "starting" ? snap.workspaceId : undefined;
+		}),
+	);
 	if (process.env.NODE_ENV === "test" && options.runtime) {
 		const inspect = options.runtime;
 		app.get("/api/_diagnostics/runtime", async (context) => context.json(await inspect()));
@@ -193,7 +200,9 @@ export function createApp(options: {
 	arenaRoutes(app, hub, options.arena);
 	researchRoutes(app, hub, options.research);
 	evidenceRoutes(app, hub, options.evidence, artifacts);
-	sessionRoutes(app, hub, options.sessions, new Commands(), controls, options.snapshotHold);
+	sessionRoutes(app, hub, options.sessions, new Commands(), controls, options.snapshotHold, (client, end) =>
+		clients.stream(client, end),
+	);
 	app.all("/api/*", (context) => {
 		if (API_ROUTE_PATTERNS.some((pattern) => pattern.test(context.req.path)))
 			throw new AppProblem("unsupported", "Method is not supported for this API route.", 405);

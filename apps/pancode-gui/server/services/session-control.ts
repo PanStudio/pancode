@@ -1,87 +1,161 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ClientIdentity } from "../../contracts/auth.js";
-import type { SessionControl } from "../../contracts/control.js";
+import type { SessionControl, SessionControlAction, SessionControlState } from "../../contracts/control.js";
 import type { ClientRegistry } from "./clients.js";
 import type { EventHub } from "./event-hub.js";
 import { AppProblem } from "./problem.js";
 
 /**
- * One client drives a session; every other client views it. As with an ACP resume, a live holder is
- * never displaced by an ordinary request, a holder that went away (its window closed, its stream
- * dropped and no request for a while) is claimed by the next client to act, and only an explicit
- * take-over moves control from a present holder, which the event stream tells it about.
+ * Projection and host-forwarding boundary for session input control.
+ *
+ * This module is NOT a control authority: it never mints grants, never decides initialization,
+ * target eligibility, holder loss, handover or reclaim locally, and never treats a GUI client ID,
+ * presence timer or global SSE stream as proof of a host grant. All grant decisions come from the
+ * live host connection once wired through the shared ACP session control contract.
  */
-const MAX_HELD = 1024;
+export interface HostControlProjection {
+	readonly sessionId: string;
+	readonly workspaceId: string;
+	readonly state: SessionControlState;
+	readonly controller: ClientIdentity | null;
+	readonly owner: ClientIdentity | null;
+	readonly grantId: number;
+	readonly watchers: ReadonlyArray<ClientIdentity>;
+}
+
+export interface HostControlForwarder {
+	transfer(request: {
+		sessionId: string;
+		workspaceId: string;
+		clientId: string;
+		action: SessionControlAction;
+		expectedGrantId?: number;
+	}): Promise<HostControlProjection>;
+}
 
 export class SessionControls {
-	private readonly holders = new Map<string, string>();
+	private readonly projections = new Map<string, HostControlProjection>();
 	constructor(
 		private readonly clients: ClientRegistry,
 		private readonly hub: EventHub,
+		private readonly forwarder?: HostControlForwarder,
 	) {}
 
-	/** The present controller of a session, or null when nobody holds it or its holder went away. */
-	controller(sessionId: string): ClientIdentity | null {
-		const id = this.holders.get(sessionId);
-		if (id === undefined || !this.clients.present(id)) return null;
-		return this.clients.identity(id);
+	/** Stores a host-authoritative control projection and publishes holder changes. */
+	applyHostProjection(projection: HostControlProjection) {
+		const previous = this.projections.get(projection.sessionId)?.controller ?? null;
+		this.projections.set(projection.sessionId, projection);
+		if (previous?.clientId !== projection.controller?.clientId) {
+			this.publish(projection.sessionId, projection.controller, previous);
+		}
 	}
 
-	view(sessionId: string, clientId: string): SessionControl {
+	/** Whether this server holds a cached host projection for `sessionId`. */
+	hasProjection(sessionId: string): boolean {
+		return this.projections.has(sessionId);
+	}
+
+	/** The host-projected current holder, or null when reserved or unknown. Never consults local presence timers. */
+	controller(sessionId: string): ClientIdentity | null {
+		const projection = this.projections.get(sessionId);
+		if (projection?.state !== "held") return null;
+		return projection.controller;
+	}
+
+	/** Projects the latest host-reported control view for `clientId`; fails closed when unprojected. */
+	view(sessionId: string, clientId: string, workspaceId?: string): SessionControl {
 		const you = this.clients.identity(clientId);
 		if (!you) throw new AppProblem("unauthorized", "This client is not known to the server.");
-		return { sessionId, controller: this.controller(sessionId), you };
+		const projection = this.projections.get(sessionId);
+		if (!projection) {
+			return {
+				sessionId,
+				state: "reserved",
+				controller: null,
+				owner: null,
+				grantId: 1,
+				watchers: [],
+				canReclaim: false,
+				you,
+			};
+		}
+		assertWorkspaceMatch(projection, workspaceId);
+		const controller = projection.state === "held" ? projection.controller : null;
+		return {
+			sessionId,
+			state: projection.state,
+			controller,
+			owner: projection.owner,
+			grantId: projection.grantId,
+			watchers: [...projection.watchers],
+			canReclaim: projection.state === "reserved" && projection.owner?.clientId === clientId,
+			you,
+		};
 	}
 
-	/** Lets `clientId` act on the session, claiming it when free; refuses a viewer with the holder named. */
-	admit(sessionId: string, clientId: string) {
-		const controller = this.controller(sessionId);
-		if (controller?.clientId === clientId) return;
-		if (controller) throw refusal(sessionId, controller);
-		this.assign(sessionId, clientId);
+	/**
+	 * Checks the latest host-projected grant before forwarding an action.
+	 * Never claims on absence, never upgrades a stale grant revision, and never substitutes local presence.
+	 */
+	admit(sessionId: string, clientId: string, workspaceId?: string, expectedGrantId?: number) {
+		const projection = this.projections.get(sessionId);
+		if (!projection) {
+			throw new AppProblem("conflict", "No host control grant is projected for this session.");
+		}
+		assertWorkspaceMatch(projection, workspaceId);
+		if (expectedGrantId !== undefined && projection.grantId !== expectedGrantId) {
+			throw new AppProblem("conflict", "This action used a stale control grant and cannot be applied.");
+		}
+		if (projection.state === "held" && projection.controller?.clientId === clientId) return;
+		if (projection.state === "held" && projection.controller !== null) {
+			throw refusal(sessionId, projection.controller);
+		}
+		throw new AppProblem(
+			"conflict",
+			"Control of this session is reserved after the holder disconnected. Only the session owner can reclaim control on the host.",
+		);
 	}
 
-	/** Claims the session only when nobody present holds it, as opening one already driven elsewhere views it. */
-	claimIfFree(sessionId: string, clientId: string) {
-		if (!this.controller(sessionId)) this.assign(sessionId, clientId);
+	/** Forwards an explicit handover or owner reclaim to the live host; never decides transfer locally. */
+	async transfer(
+		sessionId: string,
+		clientId: string,
+		workspaceId: string,
+		action: SessionControlAction,
+		expectedGrantId?: number,
+	): Promise<SessionControl> {
+		if (!this.forwarder) {
+			throw new AppProblem(
+				"unsupported",
+				"Host-adjudicated session control transfer is not wired until the shared ACP control contract is available.",
+			);
+		}
+		const grantId = expectedGrantId ?? (action.action === "handover" ? action.grantId : undefined);
+		const updated = await this.forwarder.transfer({
+			sessionId,
+			workspaceId,
+			clientId,
+			action,
+			...(grantId !== undefined ? { expectedGrantId: grantId } : {}),
+		});
+		this.applyHostProjection(updated);
+		return this.view(sessionId, clientId, workspaceId);
 	}
 
-	/** The explicit take-over. The previous holder learns of it from the `session.control` event. */
-	take(sessionId: string, clientId: string): SessionControl {
-		this.assign(sessionId, clientId);
-		return this.view(sessionId, clientId);
+	/**
+	 * Sign-out / revocation hook: never unlocks or transfers any host grant locally.
+	 * Client revocation closes the viewer's streams directly, letting the host handle link loss.
+	 */
+	releaseAll(_clientId: string) {
+		// Host owns link-loss transitions; GUI sign-out revokes credentials and closes streams without mutating grants.
 	}
 
-	/** A fork moves the live session to a new id; control moves with it. */
-	move(from: string, to: string, clientId: string) {
-		if (from !== to) this.release(from);
-		this.assign(to, clientId);
-	}
-
-	/** Frees every session a client holds, so a client that signed out hands control on at once. */
-	releaseAll(clientId: string) {
-		for (const [sessionId, holder] of [...this.holders]) if (holder === clientId) this.release(sessionId);
-	}
-
+	/** Clears the cached host projection when a session has ended. */
 	release(sessionId: string) {
-		const previous = this.controller(sessionId);
-		if (!this.holders.delete(sessionId)) return;
+		const previous = this.projections.get(sessionId)?.controller ?? null;
+		if (!this.projections.delete(sessionId)) return;
 		this.publish(sessionId, null, previous);
-	}
-
-	private assign(sessionId: string, clientId: string) {
-		const previous = this.controller(sessionId);
-		const held = this.holders.get(sessionId);
-		if (held === undefined && this.holders.size >= MAX_HELD) this.forgetAbsent();
-		this.holders.set(sessionId, clientId);
-		if (held === clientId && previous?.clientId === clientId) return;
-		this.publish(sessionId, this.clients.identity(clientId), previous?.clientId === clientId ? null : previous);
-	}
-
-	// Ids come from request paths, so a holder that went away is forgotten before the map grows past bound.
-	private forgetAbsent() {
-		for (const [sessionId, clientId] of this.holders) if (!this.clients.present(clientId)) this.holders.delete(sessionId);
 	}
 
 	private publish(sessionId: string, controller: ClientIdentity | null, previous: ClientIdentity | null) {
@@ -89,10 +163,16 @@ export class SessionControls {
 	}
 }
 
+function assertWorkspaceMatch(projection: HostControlProjection, workspaceId: string | undefined) {
+	if (workspaceId !== undefined && projection.workspaceId !== workspaceId) {
+		throw new AppProblem("conflict", "Session control does not match this workspace.");
+	}
+}
+
 function refusal(sessionId: string, controller: ClientIdentity) {
 	return new AppProblem(
 		"conflict",
-		`${controller.label} controls this session. Take control to act on it here; ${controller.label} will be told.`,
+		`${controller.label} controls this session. Only the current holder can hand over input control.`,
 		undefined,
 		undefined,
 		{ control: { sessionId, controller } },

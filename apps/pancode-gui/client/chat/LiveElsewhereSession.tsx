@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
@@ -15,12 +15,12 @@ import {
 	applyLiveObserveStatus,
 	applyLiveObserveUpdate,
 	initialLiveObserveState,
+	liveElsewhereExplanation,
 	liveElsewhereLabel,
 	nextObserveReconnectDelay,
 	observeBlockHeading,
 	observeDisplayState,
 	observePhaseLabel,
-	takeOverExplanation,
 } from "./live-elsewhere-model.js";
 import "./live-elsewhere.css";
 
@@ -42,28 +42,22 @@ function renderBlockBody(block: AcpAttachBlock) {
 }
 
 /**
- * A live session another process holds open (#439). When that process admits attach observers,
+ * A live session another process holds open. When that process admits attach observers,
  * this view subscribes read-only over the authenticated workspace observe stream for one snapshot
- * plus keyed live updates, replacing state on reconnect. When attach is unavailable it falls back
- * to the saved ledger history. Nothing is sent into the session until the operator takes it over.
+ * plus keyed live updates, replacing state on reconnect. When attach is unavailable it shows
+ * the saved ledger history. It never terminates, force-releases, or reopens the session.
  */
 export function LiveElsewhereSession({
 	client,
 	sessionId,
 	workspaceId,
 	live,
-	resuming,
-	resumeError,
-	onReleased,
 	onRecheck,
 }: {
 	client: Client;
 	sessionId: string;
 	workspaceId: string;
 	live: LiveElsewhere;
-	resuming: boolean;
-	resumeError: Error | null;
-	onReleased: () => void;
 	onRecheck: () => void;
 }) {
 	const params = { id: workspaceId, sessionId };
@@ -161,34 +155,25 @@ export function LiveElsewhereSession({
 		retry: false,
 		meta: { errorSurface: "inline" },
 	});
-	const takeOver = useMutation({
-		mutationFn: () => client.call(routes.takeOverSession, { params, query: {}, body: {} }),
-		onSuccess: (result) => (result.released ? onReleased() : onRecheck()),
-	});
 	const label = liveElsewhereLabel(live, formatTime(live.since));
-	const busy = takeOver.isPending || resuming;
 	return (
 		<div className="live-elsewhere">
 			<div className="task-state live-elsewhere__banner" role="status">
 				<Icon name="warn" />
 				<h1>{label}</h1>
-				<p>{takeOverExplanation(live)}</p>
+				<p>{liveElsewhereExplanation(live, showingLive)}</p>
 				{showingLive ? (
 					<p className="live-elsewhere__status">
-						Read-only live view · {observePhaseLabel(observe.status?.phase)}
+						Read-only live · <code>{sessionId}</code>
+						{observe.owner ? ` · ${observe.owner.surface} ${observe.owner.pid}@${observe.owner.host}` : ""} ·{" "}
+						{observePhaseLabel(observe.status?.phase)}
 						{observe.connection === "reconnecting" ? " · Reconnecting…" : ""}
 						{observe.connection === "ended" ? " · Owner stopped" : ""}
 					</p>
 				) : null}
 				{observe.notice && observe.connection !== "live" ? <p className="live-elsewhere__note">{observe.notice}</p> : null}
-				{takeOver.data && !takeOver.data.released ? <p>{takeOver.data.message}</p> : null}
-				{takeOver.error ? <p role="alert">Could not take this session over. {takeOver.error.message}</p> : null}
-				{resumeError ? <p role="alert">Could not resume this session. {resumeError.message}</p> : null}
 				<div className="task-state__actions">
-					<button type="button" className="primary" disabled={!live.canTakeOver || busy} onClick={() => takeOver.mutate()}>
-						{takeOver.isPending ? "Taking over…" : resuming ? "Resuming…" : "Take over"}
-					</button>
-					<button type="button" disabled={busy} onClick={onRecheck}>
+					<button type="button" className="primary" onClick={onRecheck}>
 						Check again
 					</button>
 					<Link to="/">Back to a new session</Link>
@@ -252,7 +237,7 @@ export function LiveElsewhereSession({
 				</section>
 			)}
 			<form className="live-elsewhere__composer" aria-label="Message" onSubmit={(event) => event.preventDefault()}>
-				<textarea disabled aria-label="Message" placeholder="Read-only live view. Take over to send a message." />
+				<textarea disabled aria-label="Message" placeholder="Read-only view. Another process holds this session." />
 				<button type="submit" disabled>
 					Send
 				</button>

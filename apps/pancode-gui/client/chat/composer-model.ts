@@ -159,8 +159,10 @@ export interface ComposerSituation {
 	readonly steeringUnavailable?: "checking" | "failed";
 	/** The agent announced the operator shell line, so a draft that opens with `!` runs instead of being sent. */
 	readonly shell?: boolean;
-	/** The label of the other window that controls this task; this one only views it until it takes control. */
+	/** The label of the other window that controls this task; this one only views it until handed control. */
 	readonly viewing?: string;
+	/** Control is reserved after the holder disconnected; nobody can type until the verified owner reclaims. */
+	readonly controlReserved?: boolean;
 	/**
 	 * `slashNotice`'s warning for a `/name` the session does not serve. The child refuses that line,
 	 * so the composer holds it rather than warning and sending it anyway.
@@ -170,7 +172,8 @@ export interface ComposerSituation {
 
 /** Why a viewing window's composer takes nothing: the server refuses every message from a window without control. */
 const viewingReason = (controller: string) =>
-	`${controller} controls this session. Take control to send from this window.`;
+	`${controller} controls this session. Only the current holder can hand over input control.`;
+const RESERVED_REASON = "Control reserved after disconnect. Only the owner can reclaim it.";
 
 export interface ShellLine {
 	readonly command: string;
@@ -226,10 +229,12 @@ export function composerPlaceholder(
 	steering: SteeringAffordances,
 	initialFocus: boolean,
 	narrow: boolean,
+	reserved = false,
 ): string {
 	if (sessionState !== "open" && sessionState !== "parked") {
 		return narrow ? "Conversation not open" : "This conversation is not open";
 	}
+	if (reserved) return narrow ? "Control reserved" : "Control is reserved after holder disconnect.";
 	if (viewing !== null) return narrow ? "Viewing only" : `Viewing. ${viewing} controls this session.`;
 	if (running) return steering.steer || steering.queue ? "Steer Panos while it works" : "Draft your next message";
 	if (initialFocus) return narrow ? "Describe a task" : "Describe a task or ask a question";
@@ -291,6 +296,7 @@ export function submitIntent(draft: Draft, situation: ComposerSituation): Submit
 	if (situation.unreached) return blocked(UNREACHED[situation.unreached].detail);
 	if (situation.sending) return blocked("The previous send is still on the wire.");
 	if (situation.sessionControl) return blocked(controlMessage(situation.sessionControl));
+	if (situation.controlReserved) return blocked(RESERVED_REASON);
 	if (situation.viewing !== undefined) return blocked(viewingReason(situation.viewing));
 	if (situation.sessionState !== "open")
 		return blocked(CLOSED_SESSION_REASON[situation.sessionState] ?? "This session cannot take a message.");
@@ -343,9 +349,10 @@ export function composerSituation(facts: {
 	readonly steeringUnavailable: ComposerSituation["steeringUnavailable"];
 	readonly shell: boolean;
 	readonly viewing: string | null;
+	readonly controlReserved?: boolean;
 	readonly unknownSlash: string | undefined;
 }): ComposerSituation & { readonly shell: boolean } {
-	const { send, control, steeringUnavailable, viewing, unknownSlash } = facts;
+	const { send, control, steeringUnavailable, viewing, controlReserved, unknownSlash } = facts;
 	return {
 		sessionState: facts.sessionState,
 		turnRunning: facts.running,
@@ -358,6 +365,7 @@ export function composerSituation(facts: {
 		...(steeringUnavailable === undefined ? {} : { steeringUnavailable }),
 		shell: facts.shell,
 		...(viewing === null ? {} : { viewing }),
+		...(controlReserved ? { controlReserved: true } : {}),
 		...(unknownSlash === undefined ? {} : { unknownSlash }),
 	};
 }
@@ -1077,6 +1085,7 @@ export function composerDelivery(
 			detail: controlMessage(situation.sessionControl),
 			tone: situation.sessionControl === "unresolved" ? "warn" : "running",
 		};
+	if (situation.controlReserved) return { label: "Control reserved", detail: RESERVED_REASON, tone: "warn" };
 	if (situation.viewing !== undefined)
 		return { label: "Viewing", detail: `${situation.viewing} controls this session.`, tone: "warn" };
 	if (situation.sessionState !== "open")

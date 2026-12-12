@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Hono } from "hono";
 import { routes } from "../../contracts/routes.js";
+import type { ClientRecord } from "../services/clients.js";
 import type { Commands } from "../services/commands.js";
 import type { EventHub } from "../services/event-hub.js";
 import { AppProblem } from "../services/problem.js";
@@ -18,6 +19,7 @@ export function sessionRoutes(
 	commands: Commands,
 	controls: SessionControls,
 	snapshotHold?: () => Promise<void>,
+	bindStream?: (client: ClientRecord, end: () => void) => () => void,
 ) {
 	const { supervisor, workspaces } = sessions;
 	register(app, hub, routes.sessionInterview, ({ params }) => supervisor.interview(params.id));
@@ -110,12 +112,7 @@ export function sessionRoutes(
 		),
 	);
 	register(app, hub, routes.forkSession, ({ params, body }, context) =>
-		commands.run(`fork:${params.id}`, idempotencyKey(context), body, async () => {
-			const forked = await supervisor.fork(params.id, body.turnId);
-			// The live session moved to the fork, so control follows it.
-			controls.move(params.id, forked.sessionId, requestClient(context).clientId);
-			return forked;
-		}),
+		commands.run(`fork:${params.id}`, idempotencyKey(context), body, () => supervisor.fork(params.id, body.turnId)),
 	);
 	register(app, hub, routes.sessionExtensions, ({ params }) => supervisor.extensions(params.id));
 	register(app, hub, routes.reloadSessionExtensions, ({ params }, context) =>
@@ -157,12 +154,9 @@ export function sessionRoutes(
 		),
 	);
 	register(app, hub, routes.commitHandoff, ({ params, body }, context) =>
-		commands.run(`handoff.commit:${params.id}`, idempotencyKey(context), body, async () => {
-			const committed = await supervisor.commitHandoff(params.id, body.handoffId, body.document);
-			// As with a fork, the live session moved to a new id, and control follows it.
-			if (committed.status === "committed") controls.move(params.id, committed.sessionId, requestClient(context).clientId);
-			return committed;
-		}),
+		commands.run(`handoff.commit:${params.id}`, idempotencyKey(context), body, () =>
+			supervisor.commitHandoff(params.id, body.handoffId, body.document),
+		),
 	);
 	register(app, hub, routes.cancelHandoff, ({ params, body }, context) =>
 		commands.run(`handoff.cancel:${params.id}`, idempotencyKey(context), body, () =>
@@ -228,11 +222,7 @@ export function sessionRoutes(
 		sessions.history(params.id, context.req.raw.signal),
 	);
 	register(app, hub, routes.newSession, ({ params }, context) =>
-		commands.run(`session.new:${params.id}`, idempotencyKey(context), {}, async () => {
-			const opened = await sessions.create(params.id);
-			controls.claimIfFree(opened.id, requestClient(context).clientId);
-			return opened;
-		}),
+		commands.run(`session.new:${params.id}`, idempotencyKey(context), {}, () => sessions.create(params.id)),
 	);
 	register(app, hub, routes.startHostSession, ({ params, body }, context) => {
 		const key = idempotencyKey(context);
@@ -250,20 +240,17 @@ export function sessionRoutes(
 		if (supervisor.knows(params.sessionId)) {
 			throw new AppProblem("conflict", "Session is already open in this server.");
 		}
-		return observeStream(context, (send, signal) => sessions.observe(params.id, params.sessionId, send, signal));
+		const client = requestClient(context);
+		return observeStream(
+			context,
+			(send, signal) => sessions.observe(params.id, params.sessionId, client.clientId, send, signal),
+			bindStream ? (end) => bindStream(client, end) : undefined,
+		);
 	});
-	register(app, hub, routes.takeOverSession, ({ params }, context) =>
-		commands.run(`session.take-over:${params.sessionId}`, idempotencyKey(context), params, () =>
-			sessions.takeOver(params.id, params.sessionId),
-		),
-	);
 	register(app, hub, routes.loadSession, ({ params, body }, context) =>
-		commands.run(`session.load:${params.id}`, idempotencyKey(context), body, async () => {
-			const loaded = await sessions.load(body.workspaceId, params.id);
-			// Opening a session another window drives views it; that window keeps control.
-			controls.claimIfFree(loaded.id, requestClient(context).clientId);
-			return loaded;
-		}),
+		commands.run(`session.load:${params.id}`, idempotencyKey(context), body, () =>
+			sessions.load(body.workspaceId, params.id),
+		),
 	);
 	register(app, hub, routes.sessions, () => supervisor.list());
 	register(app, hub, routes.sessionOverview, () => supervisor.overview());

@@ -204,12 +204,17 @@ export const Composer = memo(function Composer({
 	const pickerId = useId();
 	const layerOwned = useLayersActive();
 	const running = runningTurnId !== null;
-	const { viewing: controller, take } = useSessionControl(
-		client,
-		sessionId,
-		sessionState === "open" || sessionState === "parked",
-	);
+	const {
+		viewing: controller,
+		reserved,
+		canReclaim,
+		grantId,
+		watchers,
+		transfer,
+	} = useSessionControl(client, sessionId, sessionState === "open" || sessionState === "parked");
 	const viewing = controller?.label ?? null;
+	const [handoverTarget, setHandoverTarget] = useState("");
+	const target = watchers.find((w) => w.clientId === handoverTarget)?.clientId ?? watchers[0]?.clientId ?? "";
 	const params = { params: { id: sessionId }, query: {}, body: {} };
 	useEffect(() => {
 		setAttachmentsStored(persistAttachments(sessionId, attachments));
@@ -732,6 +737,7 @@ export const Composer = memo(function Composer({
 		steeringUnavailable,
 		shell: capabilities.data?.shell !== undefined,
 		viewing,
+		controlReserved: reserved,
 		unknownSlash,
 	});
 	const intent = submitIntent(draft, situation);
@@ -878,20 +884,52 @@ export const Composer = memo(function Composer({
 			>
 				<div className="composer__delivery-note" data-tone={delivery.tone} data-quiet={delivery.quiet}>
 					<strong>{delivery.label}</strong>
-					<span>{viewing !== null && take.error ? take.error.message : delivery.detail}</span>
-					{viewing !== null ? (
+					<span>{transfer.error ? transfer.error.message : delivery.detail}</span>
+					{reserved && canReclaim ? (
 						<button
 							type="button"
 							className="composer__secondary composer__take-control"
-							disabled={take.isPending}
-							onClick={() => take.mutate()}
+							disabled={transfer.isPending}
+							onClick={() => transfer.mutate({ action: "reclaim" })}
 						>
-							{take.isPending ? "Taking control…" : "Take control"}
+							{transfer.isPending ? "Reclaiming…" : "Reclaim control"}
 						</button>
+					) : viewing === null && !reserved && watchers.length > 0 ? (
+						<>
+							{watchers.length > 1 ? (
+								<select
+									aria-label="Hand over control to"
+									value={target}
+									disabled={transfer.isPending}
+									onChange={(event) => setHandoverTarget(event.target.value)}
+								>
+									{watchers.map((w) => (
+										<option key={w.clientId} value={w.clientId}>
+											{w.label}
+										</option>
+									))}
+								</select>
+							) : null}
+							<button
+								type="button"
+								className="composer__secondary composer__take-control"
+								disabled={transfer.isPending || !target}
+								onClick={() => {
+									if (target)
+										transfer.mutate({
+											action: "handover",
+											targetClientId: target,
+											...(grantId !== undefined ? { grantId } : {}),
+										});
+								}}
+							>
+								{transfer.isPending ? "Handing over…" : "Hand over"}
+							</button>
+						</>
 					) : null}
 				</div>
-				{/* The server refuses every change from a window that only views the task, so none is offered. */}
-				<fieldset className="composer__body" disabled={viewing !== null}>
+				{/* The server refuses every change from a window without the active control grant, so none is offered. */}
+				<fieldset className="composer__body" disabled={viewing !== null || reserved}>
 					<label className="composer__label sr-only" htmlFor={fieldId}>
 						Message PanCode
 					</label>
@@ -996,7 +1034,7 @@ export const Composer = memo(function Composer({
 						rows={1}
 						// A paused task keeps its draft editable without waking its agent.
 						disabled={sessionState !== "open" && sessionState !== "parked"}
-						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus, narrow)}
+						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus, narrow, reserved)}
 						onChange={(event) => {
 							store.write(event.target.value);
 							setCaret(event.target.selectionStart);
