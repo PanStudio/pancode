@@ -289,36 +289,46 @@ export function createDictation(host: DictationHost): Dictation {
 			if (model !== null && cachedModelKey !== targetKey) clearCachedModel();
 
 			if (selection.kind === "local") {
-				setLoadStatus(`Verifying the local speech model${GLYPH.ellipsis}`);
-				const verified = await verifyLocalVoiceModel(selection, stale);
-				if (stale()) return null;
-				if (!verified.ok) {
-					if (verified.reason === "cancelled") return null;
-					// Never reuse a warm cached model when the underlying file is missing, unreadable, or modified.
-					clearCachedModel();
-					throw new Error(verified.error);
-				}
+				const verifyLocalOrThrow = async (): Promise<boolean> => {
+					setLoadStatus(`Verifying the local speech model${GLYPH.ellipsis}`);
+					const verified = await verifyLocalVoiceModel(selection, () => stale() || current === null);
+					if (stale()) return false;
+					if (!verified.ok) {
+						if (verified.reason === "cancelled") return false;
+						// Never reuse a warm cached model when the underlying file is missing, unreadable, or modified.
+						clearCachedModel();
+						throw new Error(verified.error);
+					}
+					return true;
+				};
 				if (model !== null && cachedModelKey === targetKey) {
-					return { instance: model, selection };
+					if (!(await verifyLocalOrThrow())) return null;
+					return model !== null && cachedModelKey === targetKey ? { instance: model, selection } : null;
 				}
 				const unsupported = engineUnsupported();
 				if (unsupported) throw new Error(unsupported);
 				let entry = engineEntry();
 				if (entry === null) {
+					// Refuse missing, unreadable, or tampered local files before prompting or installing the engine.
+					if (!(await verifyLocalOrThrow())) return null;
 					if (usesOperatorComponents()) throw new Error("Dictation's speech engine is not installed for this run.");
 					if (
 						!(await host.confirm(
 							`Dictation needs the transcribe.cpp speech engine (${ENGINE.pkg}@${ENGINE.version}, about 70 MB), downloaded once. Install now?`,
 						)) ||
-						stale()
+						stale() ||
+						current === null
 					)
 						return null;
 					setLoadStatus(`Installing the speech engine${GLYPH.ellipsis}`);
 					entry = await installSpeechEngine();
-					if (stale()) return null;
+					if (stale() || current === null) return null;
 				}
 				engine ??= (await import(pathToFileURL(entry).href)) as typeof TranscribeCpp;
-				if (stale()) return null;
+				if (stale() || current === null) return null;
+				// Verify immediately before native load after any setup or import wait (single hash when engine was installed).
+				if (!(await verifyLocalOrThrow())) return null;
+				if (current === null) return null;
 				setLoadStatus(`Loading the local speech model${GLYPH.ellipsis}`);
 				let loaded: TranscribeCpp.TranscribeModel;
 				try {

@@ -103,14 +103,6 @@ const LOCAL_KEYS = new Set(["version", "kind", "path", "sha256"]);
  */
 export function readVoiceModelSelection(): ReadVoiceModelResult {
 	const filePath = voiceModelSelectionFilePath();
-	if (!existsSync(filePath)) {
-		return {
-			ok: true,
-			explicit: false,
-			path: filePath,
-			selection: { kind: "pinned", id: PINNED_VOICE_MODEL.id },
-		};
-	}
 	try {
 		const st = statSync(filePath);
 		if (!st.isFile()) return { ok: false, path: filePath, error: "selection path is not a regular file" };
